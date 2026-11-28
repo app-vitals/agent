@@ -991,6 +991,76 @@ function renderConnectAction(
         </details>`;
 }
 
+export interface AgentSetupStep {
+  id: "slack" | "github";
+  label: string;
+  connected: boolean;
+  /** Where the connect action lives (the agent's access section). */
+  href: string;
+}
+
+/**
+ * Setup steps derived from the agent's env keys, the same keys the agent
+ * page connect cards hide on: SLACK_APP_TOKEN for Slack, GH_APP_ID or
+ * GH_TOKEN for GitHub. Pure and stateless.
+ */
+export function deriveAgentSetupSteps(
+  agentId: string,
+  envVars: Record<string, unknown>,
+): AgentSetupStep[] {
+  const href = agentSectionPath(agentId, "access");
+  return [
+    {
+      id: "slack",
+      label: "Connect Slack",
+      connected: "SLACK_APP_TOKEN" in envVars,
+      href,
+    },
+    {
+      id: "github",
+      label: "Connect GitHub",
+      connected: "GH_APP_ID" in envVars || "GH_TOKEN" in envVars,
+      href,
+    },
+  ];
+}
+
+/** GET /admin/agents/:id/setup — checklist of outstanding Slack/GitHub steps. */
+export function renderAgentSetupPage(
+  userName: string,
+  agent: { id: string; name: string },
+  steps: AgentSetupStep[],
+): string {
+  const allDone = steps.every((s) => s.connected);
+  const agentPath = agentSectionPath(agent.id);
+  const rows = steps
+    .map(
+      (s) => `<li class="setup-step" data-step="${s.id}" data-connected="${s.connected}" style="display:flex;justify-content:space-between;align-items:center;padding:8px 0">
+        <span>${s.connected ? "✅" : "⬜"} ${escapeHtml(s.id === "slack" ? "Slack" : "GitHub")}: ${s.connected ? "connected" : "not connected"}</span>
+        ${s.connected ? "" : `<a class="btn btn-primary" href="${escapeHtml(s.href)}">${escapeHtml(s.label)}</a>`}
+      </li>`,
+    )
+    .join("\n");
+  const doneHtml = allDone
+    ? `<div class="alert alert-success"><strong>All set.</strong> Slack and GitHub are connected. <a href="${escapeHtml(agentPath)}">Go to the agent page</a></div>`
+    : "";
+  return renderAdminPage({
+    title: `Setup — ${agent.name} — Shipwright Admin`,
+    body: `${renderAdminToolbar(userName, "/admin/agents")}
+  <div class="vos-page">
+    <div class="page-header">
+      <h1 class="page-title">Set up ${escapeHtml(agent.name)}</h1>
+    </div>
+    <div class="card">
+      ${doneHtml}
+      <ul style="list-style:none;padding:0;margin:0">
+        ${rows}
+      </ul>
+    </div>
+  </div>`,
+  });
+}
+
 export const AGENT_SECTIONS = [
   "general",
   "automation",

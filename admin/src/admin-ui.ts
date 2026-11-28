@@ -80,9 +80,11 @@ import {
   type AgentOption,
   type AgentSection,
   agentSectionPath,
+  deriveAgentSetupSteps,
   isAgentSection,
   type NewAgentTemplateItem,
   renderAgentDetailPage,
+  renderAgentSetupPage,
   renderAgentsPage,
   renderChatMessageBubble,
   renderChatPage,
@@ -2703,6 +2705,26 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     requireAuth,
     agentDetailHandler,
   );
+
+  // Setup checklist: outstanding Slack/GitHub steps from real env state.
+  app.get("/admin/agents/:id/setup", requireAuth, async (c) => {
+    const agentId = c.req.param("id");
+    const agent = await agentService.getDetail(agentId);
+    if (!agent) {
+      return new Response("Agent not found", { status: 404 });
+    }
+    if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const envResult = await agentEnvService.getByAgentId(agentId);
+    return html(
+      renderAgentSetupPage(
+        c.var.userEmail,
+        { id: agent.id, name: agent.name },
+        deriveAgentSetupSteps(agentId, envResult?.env ?? {}),
+      ),
+    );
+  });
 
   // ─── Env var mutations ────────────────────────────────────────────────────
 
