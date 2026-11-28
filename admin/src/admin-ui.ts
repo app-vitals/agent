@@ -1714,6 +1714,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     let ghAppId: string | undefined;
     let ghAppInstallationId: string | undefined;
     let ghAppPrivateKey: string | undefined;
+    let ghAppPublic = false;
     let templateDetachedRaw: string | undefined;
     let envRaw: string | undefined;
     try {
@@ -1746,6 +1747,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       ghAppMode = formData.get("ghAppMode")?.toString()?.trim();
       ghAppId = formData.get("ghAppId")?.toString();
       ghAppInstallationId = formData.get("ghAppInstallationId")?.toString();
+      ghAppPublic = formData.get("ghAppPublic")?.toString() === "true";
       // UAP-5.3: the "Use existing GitHub App" option submits the private
       // key as a file upload rather than pasted text — read its contents
       // server-side, mirroring the per-agent connect-github route.
@@ -1857,9 +1859,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     // Slack/GitHub can produce the final HTTP response. When both are
     // requested, GitHub's storage/redirect-prep runs first (PAT storage is
     // synchronous; the App-manifest flow can't run before Slack's redirect
-    // either, so it's skipped when Slack is also requested) so GH_TOKEN is
-    // already in place by the time the user lands back from Slack's OAuth
-    // callback — then Slack's redirect is returned last.
+    // either, so with Slack its non-secret inputs are carried in the signed
+    // provision-state cookie (SWI-17.2) and resumed after the callback). The
+    // manual-App branch is synchronous and runs inline before Slack's redirect
+    // like PAT, so GH_APP_* is in place by the time the user lands back — then
+    // Slack's redirect is returned last.
     //
     // UAP-5.1: this whole block only applies to in-cluster agents. Self-hosted
     // agents use local git config for GitHub auth, not admin-managed
@@ -1890,20 +1894,58 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         }
       }
 
+      // UAP-5.3 / SWI-17.2: "Use existing GitHub App" — validates and persists
+      // GH_APP_ID/GH_APP_INSTALLATION_ID/GH_APP_PRIVATE_KEY directly, no GitHub
+      // API call. Runs inline BEFORE Slack's redirect so it is never skipped
+      // when Slack is selected. Without Slack a failure redirects as before;
+      // with Slack it is carried as a non-blocking warning like the PAT failure.
+      let ghManualError: string | undefined;
+      if (ghAuthMode === "app" && ghAppMode === "manual") {
+        const manualResult =
+          await githubProvisioningService.startAppManualConnect(agent.id, {
+            ghAppId,
+            ghAppInstallationId,
+            ghAppPrivateKey,
+          });
+        if (!manualResult.ok) {
+          if (!connectSlack) {
+            return c.redirect(
+              `/admin/agents/${agent.id}?error=${encodeURIComponent(manualResult.error)}`,
+              302,
+            );
+          }
+          console.error(
+            "[admin-ui] GitHub App manual storage failed during combined Slack+GitHub connect:",
+            manualResult.error,
+          );
+          ghManualError = manualResult.error;
+        }
+      }
+
       if (connectSlack) {
         const redirectUri = `${appBaseUrl}/admin/agents/${agent.id}/connect-slack/callback`;
-        // Carry a failed-PAT-storage warning (UAP-2.1) through Slack's OAuth
-        // round trip via the signed provision-state cookie so it resurfaces on
-        // the post-callback landing page. Without this, a GitHub PAT that failed
-        // to store above would be silently swallowed and the operator misled
-        // into believing GH_TOKEN was connected.
+        // Carry a failed-PAT/manual-App storage warning (UAP-2.1) through
+        // Slack's OAuth round trip via the signed provision-state cookie so it
+        // resurfaces on the post-callback landing page.
         const ghConnectError =
-          ghPatResult && !ghPatResult.ok ? ghPatResult.error : undefined;
+          (ghPatResult && !ghPatResult.ok ? ghPatResult.error : undefined) ??
+          ghManualError;
+        // SWI-17.2: auto App can't run before Slack's redirect; carry its
+        // non-secret inputs (never tokens) so the callback can resume it.
+        const deferredGithub =
+          ghAuthMode === "app" && ghAppMode !== "manual"
+            ? {
+                githubOrg,
+                ghAppPublic,
+                resumeGithub: true,
+              }
+            : undefined;
         const slackResult = await slackProvisioningService.startConnect(
           agent.id,
           xoxpToken,
           redirectUri,
           ghConnectError,
+          deferredGithub,
         );
         if (!slackResult.ok) {
           return c.redirect(
@@ -1921,25 +1963,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         return c.redirect(slackResult.oauthRedirectUrl, 302);
       }
 
-      if (ghAuthMode === "app" && ghAppMode === "manual") {
-        // UAP-5.3: "Use existing GitHub App" — validates and persists
-        // GH_APP_ID/GH_APP_INSTALLATION_ID/GH_APP_PRIVATE_KEY directly, no
-        // GitHub API call. On success falls through to the shared
-        // redirectWithMembersWarning below, matching the ghAuthMode=pat
-        // branch's success path.
-        const manualResult =
-          await githubProvisioningService.startAppManualConnect(agent.id, {
-            ghAppId,
-            ghAppInstallationId,
-            ghAppPrivateKey,
-          });
-        if (!manualResult.ok) {
-          return c.redirect(
-            `/admin/agents/${agent.id}?error=${encodeURIComponent(manualResult.error)}`,
-            302,
-          );
-        }
-      } else if (ghAuthMode === "app") {
+      // Manual App was handled above; success falls through to the shared
+      // redirectWithMembersWarning below.
+      if (ghAuthMode === "app" && ghAppMode !== "manual") {
         const appResult = await githubProvisioningService.startAppAutoConnect(
           agent.id,
           githubOrg,
@@ -3864,7 +3890,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       // cookie — surface it now so the operator isn't misled into believing
       // GH_TOKEN was stored.
       const ghConnectWarning = result.ghConnectError
-        ? `GitHub was not connected — storing the PAT failed: ${result.ghConnectError}`
+        ? `GitHub was not connected — ${result.ghConnectError}`
         : undefined;
 
       if (result.outcome === "reinstalled") {

@@ -53,6 +53,16 @@ interface ProvisionStatePayload {
   redirectUri?: string;
 }
 
+/**
+ * SWI-17.2: non-secret GitHub inputs deferred across Slack's OAuth round trip
+ * (auto GitHub App selected together with Slack). Never carries secrets.
+ */
+export interface DeferredGithubState {
+  githubOrg?: string;
+  ghAppPublic?: boolean;
+  resumeGithub?: boolean;
+}
+
 type StartConnectResult =
   | {
       ok: true;
@@ -90,6 +100,10 @@ export type CompleteConnectResult =
        * isn't misled into believing GH_TOKEN was stored.
        */
       ghConnectError?: string;
+      /** SWI-17.2 deferred GitHub inputs (absent on older cookies). */
+      githubOrg?: string;
+      ghAppPublic?: boolean;
+      resumeGithub?: boolean;
     }
   | {
       /** Success, fresh provisioning — show the xapp-token page next. */
@@ -97,6 +111,9 @@ export type CompleteConnectResult =
       agentId: string;
       /** See `reinstalled.ghConnectError` — same non-fatal combined-flow warning. */
       ghConnectError?: string;
+      githubOrg?: string;
+      ghAppPublic?: boolean;
+      resumeGithub?: boolean;
     };
 
 type SaveAppTokenResult =
@@ -235,6 +252,7 @@ export class SlackProvisioningService {
     xoxpToken: string | undefined,
     redirectUri: string,
     ghConnectError?: string,
+    deferredGithub?: DeferredGithubState,
   ): Promise<StartConnectResult> {
     const prefixError = {
       ok: false,
@@ -286,7 +304,16 @@ export class SlackProvisioningService {
         appId,
         redirectUri,
       },
-      ghConnectError ? { ghConnectError } : undefined,
+      {
+        ...(ghConnectError ? { ghConnectError } : {}),
+        ...(deferredGithub?.githubOrg
+          ? { githubOrg: deferredGithub.githubOrg }
+          : {}),
+        ...(deferredGithub?.ghAppPublic !== undefined
+          ? { ghAppPublic: deferredGithub.ghAppPublic }
+          : {}),
+        ...(deferredGithub?.resumeGithub ? { resumeGithub: true } : {}),
+      },
     );
 
     return { ok: true, provisionStateToken, oauthRedirectUrl };
@@ -328,6 +355,7 @@ export class SlackProvisioningService {
     // escapes the verify() try block; kept separate from the
     // ProvisionStatePayload shape since it's flow-specific, not Slack state.
     let ghConnectError: string | undefined;
+    let deferred: DeferredGithubState = {};
     try {
       const payload = (await verify(
         rawStateCookie,
@@ -358,6 +386,18 @@ export class SlackProvisioningService {
         typeof payload.ghConnectError === "string"
           ? payload.ghConnectError
           : undefined;
+      deferred = {
+        githubOrg:
+          typeof payload.githubOrg === "string" ? payload.githubOrg : undefined,
+        ghAppPublic:
+          typeof payload.ghAppPublic === "boolean"
+            ? payload.ghAppPublic
+            : undefined,
+        resumeGithub:
+          typeof payload.resumeGithub === "boolean"
+            ? payload.resumeGithub
+            : undefined,
+      };
     } catch {
       return {
         outcome: "invalid_state",
@@ -425,6 +465,7 @@ export class SlackProvisioningService {
         outcome: "reinstalled",
         agentId: provisionState.agentId,
         ghConnectError,
+        ...deferred,
       };
     }
 
@@ -432,6 +473,7 @@ export class SlackProvisioningService {
       outcome: "needs_app_token",
       agentId: provisionState.agentId,
       ghConnectError,
+      ...deferred,
     };
   }
 
