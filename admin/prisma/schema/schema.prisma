@@ -29,6 +29,7 @@ model Agent {
   id                     String   @id @default(cuid())
   name                   String
   slackId                String?  @unique
+  slackTeamId            String?  // Slack workspace id from auth.test at connect; null = unknown
   slackBotToken          String?  // AES-256-GCM encrypted at the service layer
   anthropicApiKey        String?  // AES-256-GCM encrypted at the service layer
   selfHosted             Boolean  @default(false)

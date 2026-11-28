@@ -9,17 +9,19 @@
  * going through the Hono app.
  */
 
-import { describe, expect, it } from "bun:test";
+import { afterAll, beforeEach, describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { sign } from "hono/jwt";
 import type { AdminUISlackClient } from "./admin-ui.ts";
-import type { AgentDetail } from "./agents.ts";
+import { type AgentDetail, AgentService } from "./agents.ts";
+import { createAdminPrismaClient } from "./prisma-client.ts";
 import {
   isSlackConfigTokenRevokedError,
   type SlackConfigTokenResolver,
 } from "./slack-config-token.ts";
 import type { AppManifest } from "./slack-provisioning-client.ts";
 import { SlackProvisioningService } from "./slack-provisioning-service.ts";
+import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -43,6 +45,7 @@ interface ProvisionCassette {
   };
   authTest: {
     userId: string;
+    teamId?: string;
   };
 }
 
@@ -89,7 +92,9 @@ class RecordedSlackClient implements AdminUISlackClient {
     return { botToken: "xoxb-test-cassette-bot-token" };
   }
 
-  async authTest(botToken: string): Promise<{ userId: string }> {
+  async authTest(
+    botToken: string,
+  ): Promise<{ userId: string; teamId?: string }> {
     this.authTestBotTokens.push(botToken);
     return this.cassette.authTest;
   }
@@ -589,7 +594,10 @@ describe("SlackProvisioningService.completeConnect", () => {
     // The resolved user id (from the cassette) is persisted to agent.slackId.
     expect(updateFieldsCalls.length).toBe(1);
     expect(updateFieldsCalls[0].id).toBe(AGENT_ID);
-    expect(updateFieldsCalls[0].input).toEqual({ slackId: "U0AALR8M69X" });
+    expect(updateFieldsCalls[0].input).toEqual({
+      slackId: "U0AALR8M69X",
+      slackTeamId: "T0123456789",
+    });
   });
 
   it("reinstall (SLACK_APP_TOKEN already set) → returns reinstalled outcome, still resolves and persists slackId via auth.test", async () => {
@@ -621,7 +629,10 @@ describe("SlackProvisioningService.completeConnect", () => {
 
     expect(updateFieldsCalls.length).toBe(1);
     expect(updateFieldsCalls[0].id).toBe(AGENT_ID);
-    expect(updateFieldsCalls[0].input).toEqual({ slackId: "U0AALR8M69X" });
+    expect(updateFieldsCalls[0].input).toEqual({
+      slackId: "U0AALR8M69X",
+      slackTeamId: "T0123456789",
+    });
   });
 
   it("missing state cookie → invalid_state outcome, no Slack call, no env write", async () => {
@@ -823,3 +834,123 @@ describe("SlackProvisioningService.saveAppToken", () => {
     expect(patchCalls.length).toBe(0);
   });
 });
+
+// ─── Real-DB: slackTeamId persistence (SWI-18.2) ──────────────────────────────
+
+const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
+const describeDbOrSkip = TEST_DB ? describe : describe.skip;
+
+describeDbOrSkip(
+  "SlackProvisioningService.completeConnect — slackTeamId (real DB)",
+  () => {
+    const prisma = createAdminPrismaClient(TEST_DB as string);
+    const specialtyTypes = {
+      getType: () => ({
+        name: "coding",
+        displayName: "Coding Agent",
+        templatesDir: "workspace/",
+        tools: [],
+        requiredEnv: [],
+      }),
+      tryGetType: () => undefined,
+      listTypes: () => [],
+    } as unknown as SpecialtyTypeResolver;
+    const agentService = new AgentService(prisma, specialtyTypes);
+
+    beforeEach(async () => {
+      await prisma.agentEnv.deleteMany();
+      await prisma.agent.deleteMany();
+      await prisma.agent.create({
+        data: { id: AGENT_ID, name: "Test Agent", slackId: "UOLD" },
+      });
+    });
+
+    afterAll(async () => {
+      await prisma.agent.deleteMany();
+      await prisma.$disconnect();
+    });
+
+    function makeDbService(slackClient: AdminUISlackClient) {
+      return new SlackProvisioningService({
+        slackClient,
+        agentService,
+        agentEnvService: {
+          getConfigBundle: async () => null,
+          patch: async () => {},
+        },
+        agentCronJobService: {
+          reconcileSystemCrons: async () => ({
+            created: 0,
+            updated: 0,
+            deleted: 0,
+          }),
+        },
+        sessionSecret: SESSION_SECRET,
+        appBaseUrl: APP_BASE_URL,
+        secretEnvVars: new Set(["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"]),
+      });
+    }
+
+    function clientWithTeam(teamId: string | undefined): AdminUISlackClient {
+      return {
+        createAppManifest: async () => {
+          throw new Error("unused");
+        },
+        updateAppManifest: async () => {},
+        exchangeOAuthCode: async () => ({ botToken: "xoxb-db-test" }),
+        authTest: async () => ({
+          userId: "U0AALR8M69X",
+          ...(teamId ? { teamId } : {}),
+        }),
+      };
+    }
+
+    it("persists slackTeamId alongside slackId", async () => {
+      const result = await makeDbService(
+        clientWithTeam("T0123456789"),
+      ).completeConnect(
+        await makeProvisionStateToken(),
+        "code",
+        CONNECT_SLACK_CALLBACK,
+      );
+      expect(result.outcome).toBe("needs_app_token");
+      const row = await prisma.agent.findUniqueOrThrow({
+        where: { id: AGENT_ID },
+      });
+      expect(row.slackId).toBe("U0AALR8M69X");
+      expect(row.slackTeamId).toBe("T0123456789");
+    });
+
+    it("tolerates a missing team_id: connect succeeds and slackTeamId stays null", async () => {
+      const result = await makeDbService(
+        clientWithTeam(undefined),
+      ).completeConnect(
+        await makeProvisionStateToken(),
+        "code",
+        CONNECT_SLACK_CALLBACK,
+      );
+      expect(result.outcome).toBe("needs_app_token");
+      const row = await prisma.agent.findUniqueOrThrow({
+        where: { id: AGENT_ID },
+      });
+      expect(row.slackId).toBe("U0AALR8M69X");
+      expect(row.slackTeamId).toBeNull();
+    });
+
+    it("a reinstall into another workspace overwrites the stored team id", async () => {
+      await prisma.agent.update({
+        where: { id: AGENT_ID },
+        data: { slackTeamId: "TOLD" },
+      });
+      await makeDbService(clientWithTeam("TNEW")).completeConnect(
+        await makeProvisionStateToken(),
+        "code",
+        CONNECT_SLACK_CALLBACK,
+      );
+      const row = await prisma.agent.findUniqueOrThrow({
+        where: { id: AGENT_ID },
+      });
+      expect(row.slackTeamId).toBe("TNEW");
+    });
+  },
+);
