@@ -168,6 +168,12 @@ import {
   type SelfServeConfig,
 } from "./self-serve-config.ts";
 import {
+  SETUP_RESUME_COOKIE,
+  SETUP_RESUME_TTL_SECONDS,
+  signSetupResume,
+  verifySetupResume,
+} from "./setup-resume.ts";
+import {
   hasStoredSlackConfigToken,
   type SlackConfigTokenResolver,
   withSlackConfigToken,
@@ -2746,11 +2752,53 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       return new Response("Forbidden", { status: 403 });
     }
     const envResult = await agentEnvService.getByAgentId(agentId);
+    const steps = deriveAgentSetupSteps(agentId, envResult?.env ?? {});
+    // SWI-17.3: read-and-clear the Slack hand-off cookie. Anything invalid,
+    // expired or for another agent degrades to the plain checklist.
+    const rawResume = getCookie(c, SETUP_RESUME_COOKIE);
+    if (rawResume !== undefined) deleteCookie(c, SETUP_RESUME_COOKIE);
+    const verified = await verifySetupResume(rawResume, sessionSecret);
+    const resume = verified?.agentId === agentId ? verified : null;
+    let warning = resume?.warning;
+    const githubConnected = steps.find((s) => s.id === "github")?.connected;
+    if (resume?.resumeGithub && !githubConnected) {
+      const appResult = await githubProvisioningService.startAppAutoConnect(
+        agentId,
+        resume.githubOrg,
+        {
+          redirectUri: `${appBaseUrl}/admin/agents/${agentId}/connect-github/callback`,
+          setupUrl: `${appBaseUrl}/admin/agents/${agentId}/connect-github/installed`,
+        },
+        { public: resume.ghAppPublic === true },
+      );
+      if (appResult.ok) {
+        setCookie(
+          c,
+          GITHUB_PROVISION_STATE_COOKIE,
+          appResult.provisionStateToken,
+          {
+            httpOnly: true,
+            maxAge: GITHUB_PROVISION_STATE_TTL_SECONDS,
+            sameSite: "Lax",
+            path: "/",
+            secure: appBaseUrl.startsWith("https://"),
+          },
+        );
+        return c.html(
+          renderGithubAppManifestRedirectPage(c.var.userEmail, {
+            githubOrg: appResult.githubOrg,
+            manifest: appResult.manifest,
+          }),
+        );
+      }
+      warning = `GitHub was not connected — ${appResult.error}`;
+    }
     return html(
       renderAgentSetupPage(
         c.var.userEmail,
         { id: agent.id, name: agent.name },
-        deriveAgentSetupSteps(agentId, envResult?.env ?? {}),
+        steps,
+        warning,
       ),
     );
   });
@@ -3920,6 +3968,35 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           : `GitHub was not connected — storing the PAT failed: ${result.ghConnectError}`
         : undefined;
 
+      // SWI-17.3: a carried GitHub step hands off to the setup page via a
+      // short-lived signed cookie (the Slack cookie is consumed above).
+      if (result.resumeGithub) {
+        setCookie(
+          c,
+          SETUP_RESUME_COOKIE,
+          await signSetupResume(
+            {
+              agentId: result.agentId,
+              githubOrg: result.githubOrg,
+              ghAppPublic: result.ghAppPublic,
+              resumeGithub: true,
+              warning: ghConnectWarning,
+            },
+            sessionSecret,
+          ),
+          {
+            httpOnly: true,
+            maxAge: SETUP_RESUME_TTL_SECONDS,
+            sameSite: "Lax",
+            path: "/",
+            secure: appBaseUrl.startsWith("https://"),
+          },
+        );
+        if (result.outcome === "reinstalled") {
+          return c.redirect(`/admin/agents/${result.agentId}/setup`, 302);
+        }
+      }
+
       if (result.outcome === "reinstalled") {
         const query = ghConnectWarning
           ? `?success=reinstalled&warning=${encodeURIComponent(ghConnectWarning)}`
@@ -3930,8 +4007,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         );
       }
 
-      // result.outcome === "needs_app_token"
-      return html(
+      // result.outcome === "needs_app_token". c.html() so a Set-Cookie from
+      // the SWI-17.3 hand-off above is included.
+      return c.html(
         renderProvisionXappTokenPage(userEmail, {
           agentId: result.agentId,
           warning: ghConnectWarning,
@@ -3975,6 +4053,16 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             error: result.error,
           }),
         );
+      }
+
+      // SWI-17.3: a carried GitHub step (valid setup_resume cookie for this
+      // agent) continues on the setup page, which reads and clears the cookie.
+      const resume = await verifySetupResume(
+        getCookie(c, SETUP_RESUME_COOKIE),
+        sessionSecret,
+      );
+      if (resume?.resumeGithub && resume.agentId === result.agentId) {
+        return c.redirect(`/admin/agents/${result.agentId}/setup`, 302);
       }
 
       return html(
