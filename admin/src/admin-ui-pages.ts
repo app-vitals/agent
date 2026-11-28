@@ -536,11 +536,21 @@ export interface NewAgentTemplateItem {
  * workspace; otherwise it is required. One source so every surface (create
  * form, Sync Manifest, Connect later) cannot drift.
  */
-function slackTokenCopy(stored: boolean): {
+function slackTokenCopy(
+  stored: boolean,
+  workspaceMismatch = false,
+): {
   label: string;
   placeholder: string;
   help: string;
 } {
+  if (stored && workspaceMismatch) {
+    return {
+      label: "Slack App Configuration Token (required)",
+      placeholder: "xoxe.xoxp-...",
+      help: 'This app is in a different Slack workspace than the stored Slack config token, so the stored token cannot be used. Paste a Slack app configuration token (<span class="mono">xoxe.xoxp-</span>) for the app\'s workspace.',
+    };
+  }
   return stored
     ? {
         label: "Slack App Configuration Token (override, optional)",
@@ -1261,6 +1271,11 @@ export function renderAgentDetailPage(
      */
     slackConfigTokenStored?: boolean;
     /**
+     * SWI-18.3: the stored token's workspace differs from this agent's app
+     * workspace, so Sync Manifest requires a pasted token.
+     */
+    slackConfigTokenWorkspaceMismatch?: boolean;
+    /**
      * IRM-1.4: every repo (owner/repo) on the agent App's installation, when it
      * could be listed. Absent means unknown: no coverage warning is shown.
      */
@@ -1366,6 +1381,8 @@ export function renderAgentDetailPage(
   // "Connect later" actions (UAP-2.3) — each hidden once its AgentEnv key is
   // already set, mirroring the "Sync Manifest" visibility pattern.
   const slackStored = opts?.slackConfigTokenStored === true;
+  const slackMismatch =
+    slackStored && opts?.slackConfigTokenWorkspaceMismatch === true;
   const slackConnectActionConfigs: ConnectActionConfig[] = [
     {
       envKey: "SLACK_APP_TOKEN",
@@ -2384,14 +2401,14 @@ export function renderAgentDetailPage(
         <details>
           <summary class="btn btn-secondary" style="cursor:pointer;font-size:12px;list-style:none">Sync Manifest</summary>
           <div style="position:absolute;right:24px;margin-top:6px;background:var(--vos-surface);border:1px solid var(--vos-border);border-radius:6px;padding:12px;box-shadow:0 4px 12px rgba(0,0,0,0.08);z-index:10;min-width:320px">
-            <p style="font-size:12px;color:var(--vos-text-muted);margin:0 0 10px">Syncs the current manifest to the provisioned Slack app. ${slackTokenCopy(slackStored).help}</p>
+            <p style="font-size:12px;color:var(--vos-text-muted);margin:0 0 10px">Syncs the current manifest to the provisioned Slack app. ${slackTokenCopy(slackStored, slackMismatch).help}</p>
             <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/sync-manifest" style="display:flex;flex-direction:column;gap:8px">
               <input
                 name="xoxpToken"
                 type="password"
                 class="form-input mono"
-                placeholder="${slackTokenCopy(slackStored).placeholder}"
-                ${slackStored ? "" : "required"}
+                placeholder="${slackTokenCopy(slackStored, slackMismatch).placeholder}"
+                ${slackStored && !slackMismatch ? "" : "required"}
                 style="font-size:12px"
               />
               <button type="submit" class="btn btn-primary" style="font-size:12px;align-self:flex-start">Confirm Sync</button>

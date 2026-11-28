@@ -51,6 +51,7 @@ import { NotFoundError } from "./errors.ts";
 import type { DeletionServiceIntegration } from "./service-integration.ts";
 import {
   hasStoredSlackConfigToken,
+  resolveSlackConfigTokenRequirement,
   type SlackConfigTokenResolver,
   withSlackConfigToken,
 } from "./slack-config-token.ts";
@@ -119,6 +120,7 @@ interface DeleteAgentPrisma {
         anthropicServiceAccountId: true;
         k8sServiceAccountName: true;
         accountId: true;
+        slackTeamId: true;
       };
     }): Promise<
       | ({
@@ -126,6 +128,8 @@ interface DeleteAgentPrisma {
           name: string;
           /** Owning account; picks the stored Slack config token row. */
           accountId?: string | null;
+          /** Slack workspace the app lives in; null when unknown. */
+          slackTeamId?: string | null;
         } & LeftoverIdentity)
       | null
     >;
@@ -213,6 +217,7 @@ export async function deleteAgentFully(
     anthropicServiceAccountId: true,
     k8sServiceAccountName: true,
     accountId: true,
+    slackTeamId: true,
   } as const;
   const agent = await deps.prisma.agent.findUnique({
     where: { id: agentId },
@@ -290,7 +295,21 @@ export async function deleteAgentFully(
   if (slackAppIdRow) {
     const slackAppId = deps.decrypt(slackAppIdRow.value);
     const pasted = opts.xoxpToken?.trim() || undefined;
-    if (
+    // SWI-18.3: a stored token belongs to one workspace; when the app lives in
+    // another, never use it — fall through to the manual step.
+    const workspaceMismatch =
+      !pasted &&
+      (await resolveSlackConfigTokenRequirement(
+        deps.slackConfigTokens,
+        agent.accountId ?? null,
+        agent.slackTeamId ?? null,
+      )) === "required";
+    if (workspaceMismatch) {
+      manualSlackSteps.push({
+        key: "SLACK_APP_ID",
+        message: `Slack app ${slackAppId} was not deleted automatically — the app is in a different Slack workspace than the stored Slack config token. Delete it manually at api.slack.com/apps or retry with a token for that workspace.`,
+      });
+    } else if (
       pasted ||
       (await hasStoredSlackConfigToken(
         deps.slackConfigTokens,

@@ -175,6 +175,7 @@ import {
 } from "./setup-resume.ts";
 import {
   hasStoredSlackConfigToken,
+  resolveSlackConfigTokenRequirement,
   type SlackConfigTokenResolver,
   withSlackConfigToken,
 } from "./slack-config-token.ts";
@@ -2722,6 +2723,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             deps.slackConfigTokens,
             agent.accountId ?? null,
           ),
+          slackConfigTokenWorkspaceMismatch:
+            (await resolveSlackConfigTokenRequirement(
+              deps.slackConfigTokens,
+              agent.accountId ?? null,
+              agent.slackTeamId,
+            )) === "required",
           ...(installationRepos ? { installationRepos } : {}),
           ...(installationSync ? { installationSync } : {}),
           ...(agentsApi
@@ -3704,6 +3711,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
               deps.slackConfigTokens,
               agent.accountId ?? null,
             ),
+            slackConfigTokenWorkspaceMismatch:
+              (await resolveSlackConfigTokenRequirement(
+                deps.slackConfigTokens,
+                agent.accountId ?? null,
+                agent.slackTeamId,
+              )) === "required",
             ...(agentsApi
               ? { template: { detached: agent.templateDetached === true } }
               : {}),
@@ -3767,6 +3780,24 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     // A pasted token wins and must be well-formed; with none pasted, a stored
     // Slack config token (account row, else default) is minted instead.
     xoxpToken = xoxpToken?.trim() || undefined;
+    // SWI-18.3: a stored token belongs to one workspace; when this app lives in
+    // another, the stored token cannot sync it, so a pasted token is required.
+    if (
+      !xoxpToken &&
+      (await resolveSlackConfigTokenRequirement(
+        deps.slackConfigTokens,
+        agent.accountId ?? null,
+        agent.slackTeamId,
+      )) === "required"
+    ) {
+      return c.redirect(
+        agentSectionPath(agentId, "general", {
+          error:
+            "This Slack app is in a different Slack workspace than the stored Slack config token. Paste a Slack app configuration token (xoxe.xoxp-) for the app's workspace.",
+        }),
+        302,
+      );
+    }
     if (
       xoxpToken
         ? !xoxpToken.startsWith("xoxe.xoxp-")

@@ -29,6 +29,7 @@ interface AgentRow {
   anthropicServiceAccountId?: string | null;
   k8sServiceAccountName?: string | null;
   accountId?: string | null;
+  slackTeamId?: string | null;
 }
 
 /** Minimal in-memory Prisma double tracking whether the Agent row exists. */
@@ -49,6 +50,7 @@ class FakePrisma {
         anthropicServiceAccountId: true;
         k8sServiceAccountName: true;
         accountId: true;
+        slackTeamId: true;
       };
     }) => {
       if (this.deleted || !this.row) return null;
@@ -59,6 +61,7 @@ class FakePrisma {
         anthropicServiceAccountId: this.row.anthropicServiceAccountId ?? null,
         k8sServiceAccountName: this.row.k8sServiceAccountName ?? null,
         accountId: this.row.accountId ?? null,
+        slackTeamId: this.row.slackTeamId ?? null,
       };
     },
     delete: async (_args: { where: { id: string } }): Promise<unknown> => {
@@ -359,17 +362,21 @@ describe("deleteAgentFully — Slack app without a token", () => {
 // ─── Stored Slack config token (SCT-4.1) ─────────────────────────────────────
 
 /** Fake resolver: `rows` are the scopes with a stored token. */
-function fakeStored(rows: Array<string | null>, rejectFirst = false) {
+function fakeStored(
+  rows: Array<string | null>,
+  rejectFirst = false,
+  slackTeamId?: string,
+) {
   const minted: Array<{ scope: string | null; token: string }> = [];
   let rotations = 0;
   const resolver = {
     get: async (accountId: string | null) =>
-      rows.includes(accountId) ? { accountId } : null,
+      rows.includes(accountId) ? { accountId, slackTeamId } : null,
     resolveForAccount: async (accountId: string) =>
       rows.includes(accountId)
-        ? { accountId }
+        ? { accountId, slackTeamId }
         : rows.includes(null)
-          ? { accountId: null }
+          ? { accountId: null, slackTeamId }
           : null,
     withSlackConfigAccessToken: async <T>(
       scope: string | null,
@@ -549,5 +556,66 @@ describe("deleteAgentFully — anthropic identity step", () => {
       "anthropicServiceAccountId",
       "k8sServiceAccountName",
     ]);
+  });
+});
+
+describe("deleteAgentFully — Slack workspace mismatch (SWI-18.3)", () => {
+  const withApp = (slackTeamId: string | null) =>
+    new FakePrisma({ ...AGENT, accountId: null, slackTeamId }, [
+      { key: "SLACK_APP_ID", value: "A777", secret: true },
+    ]);
+
+  it("mismatch + no pasted token: manual step, no Slack call, row still deleted", async () => {
+    const { resolver, minted } = fakeStored([null], false, "T-stored");
+    const prisma = withApp("T-app");
+    const { deps, log } = makeDeps({ prisma, slackConfigTokens: resolver });
+    const result = await deleteAgentFully(AGENT.id, deps);
+    expect(result.agentDeleted).toBe(true);
+    expect(result.failed).toEqual([]);
+    expect(prisma.deleted).toBe(true);
+    expect(log.slackDeleted).toEqual([]);
+    expect(minted).toEqual([]);
+    const step = result.manualStepsRequired.find(
+      (s) => s.key === "SLACK_APP_ID",
+    );
+    expect(step?.message).toContain("different Slack workspace");
+    expect(step?.message).toContain("api.slack.com/apps");
+  });
+
+  it("mismatch + pasted token: app deleted with the pasted token", async () => {
+    const { resolver, minted } = fakeStored([null], false, "T-stored");
+    const { deps, log } = makeDeps({
+      prisma: withApp("T-app"),
+      slackConfigTokens: resolver,
+    });
+    const result = await deleteAgentFully(AGENT.id, deps, {
+      xoxpToken: "xoxp-paste",
+    });
+    expect(result.completed).toContain("slack-app");
+    expect(log.slackDeleted).toEqual([{ token: "xoxp-paste", appId: "A777" }]);
+    expect(minted).toEqual([]);
+  });
+
+  it("match: stored token is used", async () => {
+    const { resolver } = fakeStored([null], false, "T-same");
+    const { deps, log } = makeDeps({
+      prisma: withApp("T-same"),
+      slackConfigTokens: resolver,
+    });
+    const result = await deleteAgentFully(AGENT.id, deps);
+    expect(result.completed).toContain("slack-app");
+    expect(log.slackDeleted).toEqual([
+      { token: "minted-default-1", appId: "A777" },
+    ]);
+  });
+
+  it("null agent team id: stored token is used (legacy)", async () => {
+    const { resolver } = fakeStored([null], false, "T-stored");
+    const { deps, log } = makeDeps({
+      prisma: withApp(null),
+      slackConfigTokens: resolver,
+    });
+    await deleteAgentFully(AGENT.id, deps);
+    expect(log.slackDeleted).toHaveLength(1);
   });
 });

@@ -100,6 +100,8 @@ export interface AgentDetail extends Partial<AgentAnthropicIdentity> {
   id: string;
   name: string;
   slackId: string | null;
+  /** Slack workspace the app was connected in; null when unknown. */
+  slackTeamId?: string | null;
   selfHosted: boolean;
   repos: string[];
   reviewAuthorAllowlist: string[];
@@ -292,6 +294,7 @@ const DETAIL_SELECT = {
   id: true,
   name: true,
   slackId: true,
+  slackTeamId: true,
   selfHosted: true,
   repos: true,
   reviewAuthorAllowlist: true,
