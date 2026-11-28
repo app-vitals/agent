@@ -482,7 +482,7 @@ function envEntryEqual(a: KubernetesEnvVar, b: KubernetesEnvVar): boolean {
 
 /**
  * True when the live container is missing anything the desired container
- * specifies (image, env entries, resource values).
+ * specifies (image, env entries, resource values, probe settings).
  *
  * Subset semantics: extra live env vars (added manually via kubectl) and extra
  * resource keys (injected by cluster autoscalers like GKE Autopilot) are NOT
@@ -510,6 +510,38 @@ export function containerDrifted(
     }
   }
 
+  for (const probe of PROBE_FIELDS) {
+    if (probeDrifted(current[probe], desired[probe])) return true;
+  }
+
+  return false;
+}
+
+/** The container probes the manifest builder owns. */
+const PROBE_FIELDS = [
+  "startupProbe",
+  "livenessProbe",
+  "readinessProbe",
+] as const;
+
+type Probe = KubernetesContainer["livenessProbe"];
+
+/**
+ * True when the live probe is missing, or differs on any field the desired
+ * probe sets. Fields only the live probe has (API-server defaults such as
+ * successThreshold or httpGet.scheme) are not drift. A probe the manifest does
+ * not define is never drift.
+ */
+function probeDrifted(current: Probe, desired: Probe): boolean {
+  if (desired === undefined) return false;
+  if (current === undefined) return true;
+  for (const [key, value] of Object.entries(desired)) {
+    if (key === "httpGet") continue;
+    if (current[key] !== value) return true;
+  }
+  for (const [key, value] of Object.entries(desired.httpGet ?? {})) {
+    if (current.httpGet?.[key] !== value) return true;
+  }
   return false;
 }
 
@@ -1432,7 +1464,7 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
       } else {
         // Deployment already exists — re-apply the desired container spec when
         // it has drifted. The manifest builder is the single source of truth
-        // for image, env, and resources; the strategic-merge patch upserts env
+        // for image, env, resources and probes; the strategic-merge patch upserts env
         // entries by name, so manually-added extra vars survive. (Patching only
         // the image here would mean existing Deployments never pick up env or
         // resource changes shipped in a new admin version.)
@@ -1557,6 +1589,14 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
                 : {
                     image: desired.image,
                     resources: desired.resources,
+                    // Probes too: a Deployment created before a probe change
+                    // otherwise keeps its old probes for ever (two agents ran
+                    // a 1s liveness timeout and no startup probe for months).
+                    ...Object.fromEntries(
+                      PROBE_FIELDS.filter(
+                        (probe) => desired[probe] !== undefined,
+                      ).map((probe) => [probe, desired[probe]]),
+                    ),
                   }),
               ...(volumeMounts.length > 0 ? { volumeMounts } : {}),
               ...(env.length > 0 || !policyOnly ? { env } : {}),

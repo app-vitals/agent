@@ -474,6 +474,54 @@ describe("KubernetesAgentProvisioner.reconcile() — image-update detection", ()
     expect(resources?.requests?.cpu).toBe("500m");
     expect(resources?.limits?.cpu).toBe("2");
   });
+  it("patches a Deployment whose probes predate the current manifest", async () => {
+    const agentId = "agent-old-probes";
+    const resourceName = sanitizeAgentName(agentId);
+    const stale = buildAgentDeploymentManifest({
+      agentId,
+      namespace: NAMESPACE,
+      image: BASE_CONFIG.image,
+      imageTag: BASE_CONFIG.imageTag,
+      apiUrl: BASE_CONFIG.apiUrl,
+      pvcName: `${resourceName}-home`,
+      secretName: `${resourceName}-token`,
+      tokenSecretKey: "token",
+    });
+    const container = stale.spec.template.spec.containers[0];
+    const want = structuredClone(container);
+    container.startupProbe = undefined;
+    container.livenessProbe = {
+      ...container.livenessProbe,
+      timeoutSeconds: 1,
+      successThreshold: 1,
+    };
+
+    const k8s = new RecordedKubernetesClient({
+      deployments: { [`${NAMESPACE}/${resourceName}`]: stale },
+      secrets: {},
+      pvcs: {},
+    });
+    const provisioner = new KubernetesAgentProvisioner(
+      k8s,
+      stubTokens() as AgentTokenService,
+      BASE_CONFIG,
+    );
+
+    const result = await provisioner.reconcile([{ id: agentId }]);
+
+    expect(result.updated).toEqual([agentId]);
+    expect(result.failed).toEqual([]);
+    const live = (await k8s.getDeployment(NAMESPACE, resourceName)).spec
+      .template.spec.containers[0];
+    expect(live.startupProbe).toEqual(want.startupProbe);
+    expect(live.livenessProbe?.timeoutSeconds).toBe(
+      want.livenessProbe?.timeoutSeconds,
+    );
+
+    // A second pass finds nothing left to change.
+    const again = await provisioner.reconcile([{ id: agentId }]);
+    expect(again.updated).toEqual([]);
+  });
 });
 
 // ─── containerDrifted ─────────────────────────────────────────────────────────
@@ -514,6 +562,54 @@ describe("containerDrifted", () => {
       e.name === "SHIPWRIGHT_WORKTREE_DIR" ? { ...e, value: "/elsewhere" } : e,
     );
     expect(containerDrifted(current, desired())).toBe(true);
+  });
+
+  it("drifts when the live container has no startup probe", () => {
+    const current = desired();
+    current.startupProbe = undefined;
+    expect(containerDrifted(current, desired())).toBe(true);
+  });
+
+  it("drifts when a live probe setting differs from the desired one", () => {
+    const current = desired();
+    current.livenessProbe = { ...current.livenessProbe, timeoutSeconds: 1 };
+    expect(containerDrifted(current, desired())).toBe(true);
+  });
+
+  it("drifts when a live probe targets a different port", () => {
+    const current = desired();
+    current.readinessProbe = {
+      ...current.readinessProbe,
+      httpGet: { path: "/health", port: 1 },
+    };
+    expect(containerDrifted(current, desired())).toBe(true);
+  });
+
+  it("API-server probe defaults on the live container are not drift", () => {
+    const current = desired();
+    for (const probe of [
+      "startupProbe",
+      "livenessProbe",
+      "readinessProbe",
+    ] as const) {
+      current[probe] = {
+        ...current[probe],
+        successThreshold: 1,
+        httpGet: { ...current[probe]?.httpGet, port: 3459, scheme: "HTTP" },
+      };
+    }
+    const want = desired();
+    for (const probe of [
+      "startupProbe",
+      "livenessProbe",
+      "readinessProbe",
+    ] as const) {
+      want[probe] = {
+        ...want[probe],
+        httpGet: { ...want[probe]?.httpGet, port: 3459 },
+      };
+    }
+    expect(containerDrifted(current, want)).toBe(false);
   });
 
   it("extra live env vars are not drift", () => {
