@@ -1378,6 +1378,122 @@ describe("admin UI — new local agent create flow", () => {
     );
   });
 
+  // ── SWI-17.2: Slack + GitHub App no longer skips the App branch ──
+
+  const slackCookiePayload = (res: Response) => {
+    const m = (res.headers.get("Set-Cookie") ?? "").match(
+      /slack_provision_state=([^;]+)/,
+    );
+    expect(m).toBeTruthy();
+    return JSON.parse(
+      Buffer.from(
+        decodeURIComponent(m?.[1] ?? "").split(".")[1] ?? "",
+        "base64url",
+      ).toString("utf-8"),
+    );
+  };
+
+  const manualAppForm = (extra: Record<string, string>, withId = true) => {
+    const form = new FormData();
+    form.append("name", "slack-gh-manual");
+    form.append("type", TYPE);
+    form.append("runtime", "in-cluster");
+    form.append("connectSlack", "true");
+    form.append("xoxpToken", "xoxe.xoxp-test-token");
+    form.append("ghAuthMode", "app");
+    form.append("ghAppMode", "manual");
+    if (withId) form.append("ghAppId", "12345");
+    form.append("ghAppInstallationId", "67890");
+    form.append(
+      "ghAppPrivateKeyFile",
+      new File(
+        ["-----BEGIN RSA PRIVATE KEY-----\nk\n-----END RSA PRIVATE KEY-----"],
+        "k.pem",
+      ),
+    );
+    for (const [k, v] of Object.entries(extra)) form.append(k, v);
+    return form;
+  };
+
+  it("Slack + manual GitHub App stores the App env before redirecting to Slack", async () => {
+    const { deps, calls } = makeProvisioningDeps();
+    const res = await createAdminUIApp(deps).request("/admin/agents", {
+      method: "POST",
+      body: manualAppForm({}),
+      headers: { Cookie: `admin_session=${adminCookie}` },
+    });
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Location") ?? "").toContain(
+      "slack.com/oauth/authorize",
+    );
+    expect(calls.envPatches.find((p) => p.env.GH_APP_ID)?.env.GH_APP_ID).toBe(
+      "12345",
+    );
+    expect(
+      calls.envPatches.find((p) => p.env.GH_APP_INSTALLATION_ID),
+    ).toBeDefined();
+    expect(
+      calls.envPatches.find((p) => p.env.GH_APP_PRIVATE_KEY),
+    ).toBeDefined();
+    expect(slackCookiePayload(res).ghConnectError).toBeUndefined();
+  });
+
+  it("Slack + manual GitHub App failure does not block Slack and is carried as a warning", async () => {
+    const { deps, calls } = makeProvisioningDeps();
+    const res = await createAdminUIApp(deps).request("/admin/agents", {
+      method: "POST",
+      body: manualAppForm({}, false),
+      headers: { Cookie: `admin_session=${adminCookie}` },
+    });
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Location") ?? "").toContain(
+      "slack.com/oauth/authorize",
+    );
+    expect(calls.envPatches.find((p) => p.env.GH_APP_ID)).toBeUndefined();
+    expect(typeof slackCookiePayload(res).ghConnectError).toBe("string");
+    expect(slackCookiePayload(res).ghConnectSource).toBe("app");
+  });
+
+  it("Slack + auto GitHub App redirects to Slack and carries non-secret deferred inputs in the cookie", async () => {
+    const { deps } = makeProvisioningDeps();
+    const res = await postAgent(deps, {
+      name: "slack-gh-auto",
+      type: TYPE,
+      runtime: "in-cluster",
+      connectSlack: "true",
+      xoxpToken: "xoxe.xoxp-test-token",
+      ghAuthMode: "app",
+      ghAppMode: "auto",
+      githubOrg: "my-org",
+      ghAppPublic: "true",
+    });
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Location") ?? "").toContain(
+      "slack.com/oauth/authorize",
+    );
+    const payload = slackCookiePayload(res);
+    expect(payload.githubOrg).toBe("my-org");
+    expect(payload.ghAppPublic).toBe(true);
+    expect(payload.resumeGithub).toBe(true);
+    expect(JSON.stringify(payload)).not.toContain("xoxe.xoxp-test-token");
+  });
+
+  it("Slack + PAT does not add deferred GitHub fields to the cookie", async () => {
+    const { deps } = makeProvisioningDeps();
+    const res = await postAgent(deps, {
+      name: "slack-pat-nodefer",
+      type: TYPE,
+      runtime: "in-cluster",
+      connectSlack: "true",
+      xoxpToken: "xoxe.xoxp-test-token",
+      ghAuthMode: "pat",
+      ghPat: "ghp_x",
+    });
+    const payload = slackCookiePayload(res);
+    expect(payload.resumeGithub).toBeUndefined();
+    expect(payload.githubOrg).toBeUndefined();
+  });
+
   // ── UAP-5.1: runtime=self-hosted must never trigger Slack/GitHub provisioning ──
 
   it("runtime=self-hosted with connectSlack=true performs no Slack provisioning — plain redirect, no OAuth redirect, no env writes", async () => {
