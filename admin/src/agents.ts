@@ -254,6 +254,8 @@ export interface UpdateAgentFieldsInput {
   restrictSlackToMembers?: boolean;
   selfHosted?: boolean;
   slackId?: string | null;
+  /** Slack workspace (team) id recorded at connect; null = unknown. */
+  slackTeamId?: string | null;
   /**
    * ATE-2.1: stamped internally by TrialExpiryWarningSweeper once a warning
    * Slack alert has been sent — never accepted from PATCH /agents/:id (see
@@ -687,6 +689,9 @@ export class AgentService {
           selfHosted: input.selfHosted,
         }),
         ...(input.slackId !== undefined && { slackId: input.slackId }),
+        ...(input.slackTeamId !== undefined && {
+          slackTeamId: input.slackTeamId,
+        }),
         ...(input.trialExpiryWarnedAt !== undefined && {
           trialExpiryWarnedAt: input.trialExpiryWarnedAt,
         }),

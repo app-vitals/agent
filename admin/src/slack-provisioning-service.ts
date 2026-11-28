@@ -422,6 +422,7 @@ export class SlackProvisioningService {
 
     let botToken: string;
     let slackUserId: string;
+    let slackTeamId: string | undefined;
     try {
       const result = await this.deps.slackClient.exchangeOAuthCode(
         code,
@@ -439,6 +440,7 @@ export class SlackProvisioningService {
       // stored but no resolved slackId.
       const authTestResult = await this.deps.slackClient.authTest(botToken);
       slackUserId = authTestResult.userId;
+      slackTeamId = authTestResult.teamId;
     } catch (err) {
       const msg =
         err instanceof Error
@@ -464,6 +466,8 @@ export class SlackProvisioningService {
     // also resolve a fresh/different user id.
     await this.deps.agentService.updateFields(provisionState.agentId, {
       slackId: slackUserId,
+      // Fail soft: a missing team_id leaves slackTeamId null, never fails connect.
+      slackTeamId: slackTeamId ?? null,
     });
 
     if (existingBundle?.env.SLACK_APP_TOKEN) {
