@@ -87,7 +87,7 @@ import {
 import { HttpChatServiceClient } from "./http-chat-service-client.ts";
 import { buildLogPrefix } from "./log-prefix.ts";
 import { validatePiperVoice } from "./piper-voice.ts";
-import { createPluginSyncGate } from "./plugin-sync-gate.ts";
+import { createPluginSyncGate, trackExecFailures } from "./plugin-sync-gate.ts";
 import {
   createRepoAccessProbe,
   createRepoAccessTokenFor,
@@ -98,7 +98,12 @@ import {
   startSessionPruner,
   threadKey,
 } from "./sessions.ts";
-import { ensureAgentHome, installPlugins, runMiseStartup } from "./setup.ts";
+import {
+  defaultExec,
+  ensureAgentHome,
+  installPlugins,
+  runMiseStartup,
+} from "./setup.ts";
 import { checkCredentialHelper, setupGitHubAuth } from "./setup-github-auth.ts";
 import { HttpShipwrightRuntimeClient } from "./shipwright-runtime-client.ts";
 import { singleFlight } from "./single-flight.ts";
@@ -563,9 +568,13 @@ export async function startAgent(
         await pluginSyncGate
           .run(
             { plugins: agentPlugins, marketplaces: bundle.marketplaces },
-            () =>
-              installPlugins(
-                undefined,
+            async () => {
+              // installPlugins never throws and only warns on a failed
+              // command, so watch the exit codes: a failed run must retry on
+              // the next tick, not wait out the refresh interval.
+              const tracked = trackExecFailures(defaultExec);
+              await installPlugins(
+                tracked.exec,
                 undefined,
                 agentPlugins,
                 undefined,
@@ -574,7 +583,9 @@ export async function startAgent(
                 undefined,
                 undefined,
                 bundle.marketplaces,
-              ),
+              );
+              return !tracked.failed();
+            },
           )
           .catch((err) =>
             console.warn(

@@ -8,7 +8,9 @@
  * when the bundle's plugins or marketplaces change, and otherwise only once per
  * refresh interval so new plugin versions on a remote marketplace still land.
  *
- * A run that throws is forgotten, so the next tick retries it.
+ * A run that throws or reports failure is forgotten, so the next tick retries
+ * it. `installPlugins` swallows its own errors (a non-zero `claude plugin` exit
+ * only warns), so callers detect failure with `trackExecFailures`.
  */
 
 /** How often an unchanged bundle is re-installed to pick up plugin updates. */
@@ -21,10 +23,11 @@ export interface PluginSyncGateOptions {
 
 export interface PluginSyncGate {
   /**
-   * Runs `install` when `desired` differs from the last completed run or the
-   * refresh interval has passed. Resolves true when it ran, false when skipped.
+   * Runs `install` when `desired` differs from the last successful run or the
+   * refresh interval has passed. `install` resolves false to report a failed
+   * run. Resolves true when it ran, false when skipped.
    */
-  run(desired: unknown, install: () => Promise<void>): Promise<boolean>;
+  run(desired: unknown, install: () => Promise<boolean>): Promise<boolean>;
 }
 
 export function createPluginSyncGate(
@@ -42,15 +45,45 @@ export function createPluginSyncGate(
       const startedAt = now();
       const unchanged = key === lastKey;
       if (unchanged && startedAt - lastRunAt < refreshIntervalMs) return false;
+      let succeeded = false;
       try {
-        await install();
-      } catch (err) {
-        lastKey = null;
-        throw err;
+        succeeded = await install();
+      } finally {
+        if (succeeded) {
+          lastKey = key;
+          lastRunAt = startedAt;
+        } else {
+          lastKey = null;
+        }
       }
-      lastKey = key;
-      lastRunAt = startedAt;
       return true;
     },
+  };
+}
+
+type Exec<A extends unknown[]> = (
+  ...args: A
+) => Promise<{ stdout: string; exitCode: number }>;
+
+/**
+ * Wraps a subprocess runner so a caller can tell afterwards whether any command
+ * exited non-zero or threw. The wrapped runner behaves exactly like `exec`.
+ */
+export function trackExecFailures<A extends unknown[]>(
+  exec: Exec<A>,
+): { exec: Exec<A>; failed: () => boolean } {
+  let failed = false;
+  return {
+    exec: async (...args) => {
+      try {
+        const result = await exec(...args);
+        if (result.exitCode !== 0) failed = true;
+        return result;
+      } catch (err) {
+        failed = true;
+        throw err;
+      }
+    },
+    failed: () => failed,
   };
 }
