@@ -530,6 +530,30 @@ export interface NewAgentTemplateItem {
   scope: string;
 }
 
+/**
+ * Shared Slack config-token copy (SWI-18.1). When a stored token resolves, the
+ * pasted token is an optional override that can target a different Slack
+ * workspace; otherwise it is required. One source so every surface (create
+ * form, Sync Manifest, Connect later) cannot drift.
+ */
+function slackTokenCopy(stored: boolean): {
+  label: string;
+  placeholder: string;
+  help: string;
+} {
+  return stored
+    ? {
+        label: "Slack App Configuration Token (override, optional)",
+        placeholder: "xoxe.xoxp-... (optional override)",
+        help: 'Leave blank to use the stored Slack config token; paste a token (<span class="mono">xoxe.xoxp-</span>) only to create the app in a different Slack workspace.',
+      }
+    : {
+        label: "Slack App Configuration Token",
+        placeholder: "xoxe.xoxp-...",
+        help: 'Requires a Slack app configuration token (<span class="mono">xoxe.xoxp-</span>).',
+      };
+}
+
 export function renderNewLocalAgentPage(
   userName: string,
   types: SpecialtyOption[],
@@ -621,7 +645,7 @@ export function renderNewLocalAgentPage(
       }
       <p style="font-size:13px;color:var(--vos-text-muted);margin-bottom:4px">Have these ready before you start:</p>
       <ul style="font-size:13px;color:var(--vos-text-muted);margin-left:20px">
-        <li>A Slack App Configuration Token</li>
+        ${opts?.slackConfigTokenStored ? "" : "<li>A Slack App Configuration Token</li>"}
         <li>A GitHub org with an App, or a personal access token (PAT)</li>
         <li>A Claude API key or OAuth token</li>
       </ul>
@@ -815,20 +839,16 @@ export function renderNewLocalAgentPage(
           </div>
           <div id="slack-fields" style="display:none;margin-top:12px">
             <div class="form-group">
-              <label class="form-label" for="xoxpToken">Slack App Configuration Token</label>
+              <label class="form-label" for="xoxpToken">${slackTokenCopy(opts?.slackConfigTokenStored === true).label}</label>
               <input
                 id="xoxpToken"
                 name="xoxpToken"
                 type="password"
                 class="form-input"
-                placeholder="xoxe.xoxp-..."
+                placeholder="${slackTokenCopy(opts?.slackConfigTokenStored === true).placeholder}"
               />
               <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">
-                ${
-                  opts?.slackConfigTokenStored
-                    ? "Optional: a stored Slack config token is configured in Settings and is used when this is left blank. A token pasted here is used instead. "
-                    : ""
-                }A pasted token is used once to create the Slack app manifest. It is not stored. After
+                ${opts?.slackConfigTokenStored ? `${slackTokenCopy(true).help} ` : ""}A pasted token is used once to create the Slack app manifest. It is not stored. After
                 creating the agent you'll be redirected to authorize the Slack app.
               </p>
             </div>
@@ -1350,17 +1370,13 @@ export function renderAgentDetailPage(
     {
       envKey: "SLACK_APP_TOKEN",
       label: "Connect Slack",
-      description: slackStored
-        ? `Connects this agent to a Slack app. Optional: a stored Slack config token is used unless you paste a Slack app configuration token (<span class="mono">xoxe.xoxp-</span>).`
-        : `Connects this agent to a Slack app. Requires a Slack app configuration token (<span class="mono">xoxe.xoxp-</span>).`,
+      description: `Connects this agent to a Slack app. ${slackTokenCopy(slackStored).help}`,
       action: `/admin/agents/${escapeHtml(agent.id)}/connect-slack`,
       inputs: [
         {
           name: "xoxpToken",
           type: "password",
-          placeholder: slackStored
-            ? "xoxe.xoxp-... (optional)"
-            : "xoxe.xoxp-...",
+          placeholder: slackTokenCopy(slackStored).placeholder,
           mono: true,
           optional: slackStored,
         },
@@ -2368,17 +2384,13 @@ export function renderAgentDetailPage(
         <details>
           <summary class="btn btn-secondary" style="cursor:pointer;font-size:12px;list-style:none">Sync Manifest</summary>
           <div style="position:absolute;right:24px;margin-top:6px;background:var(--vos-surface);border:1px solid var(--vos-border);border-radius:6px;padding:12px;box-shadow:0 4px 12px rgba(0,0,0,0.08);z-index:10;min-width:320px">
-            <p style="font-size:12px;color:var(--vos-text-muted);margin:0 0 10px">Syncs the current manifest to the provisioned Slack app. ${
-              slackStored
-                ? 'Optional: a stored Slack config token is used unless you paste a Slack app configuration token (<span class="mono">xoxe.xoxp-</span>).'
-                : 'Requires a Slack app configuration token (<span class="mono">xoxe.xoxp-</span>).'
-            }</p>
+            <p style="font-size:12px;color:var(--vos-text-muted);margin:0 0 10px">Syncs the current manifest to the provisioned Slack app. ${slackTokenCopy(slackStored).help}</p>
             <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/sync-manifest" style="display:flex;flex-direction:column;gap:8px">
               <input
                 name="xoxpToken"
                 type="password"
                 class="form-input mono"
-                placeholder="xoxe.xoxp-..."
+                placeholder="${slackTokenCopy(slackStored).placeholder}"
                 ${slackStored ? "" : "required"}
                 style="font-size:12px"
               />

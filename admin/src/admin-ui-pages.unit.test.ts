@@ -1192,7 +1192,10 @@ describe("renderAgentDetailPage — connect-later actions", () => {
       { timezone: "UTC", slackConfigTokenStored: true },
     );
     expect(field(stored)).not.toMatch(/required/);
-    expect(stored).toContain("stored Slack config token");
+    expect(stored).toContain(
+      "Leave blank to use the stored Slack config token",
+    );
+    expect(stored).toContain("xoxe.xoxp-... (optional override)");
   });
 
   test("new-agent form hint says the token is optional when a stored token resolves", () => {
@@ -1201,11 +1204,70 @@ describe("renderAgentDetailPage — connect-later actions", () => {
       canProvision: true,
       slackConfigTokenStored: true,
     });
-    expect(withStored).toContain("Optional: a stored Slack config token");
+    expect(withStored).toContain(
+      "Slack App Configuration Token (override, optional)",
+    );
+    expect(withStored).toContain(
+      'placeholder="xoxe.xoxp-... (optional override)"',
+    );
+    expect(withStored).toContain(
+      "Leave blank to use the stored Slack config token",
+    );
+    expect(withStored).toContain("different Slack workspace");
     const without = renderNewLocalAgentPage(USER_NAME, [CODING_TYPE], {
       canProvision: true,
     });
-    expect(without).not.toContain("Optional: a stored Slack config token");
+    expect(without).not.toContain(
+      "Leave blank to use the stored Slack config token",
+    );
+    expect(without).not.toContain("override, optional");
+    expect(without).toContain('placeholder="xoxe.xoxp-..."');
+  });
+
+  test("Sync Manifest uses the override copy when stored, required copy otherwise", () => {
+    const sync = (stored: boolean) =>
+      renderAgentDetailPage(
+        { ...AGENT, slackId: "U123" },
+        {},
+        [],
+        [],
+        [],
+        [],
+        [],
+        USER_NAME,
+        true,
+        { timezone: "UTC", slackConfigTokenStored: stored },
+      ).match(
+        /action="\/admin\/agents\/agent-123\/sync-manifest"[\s\S]*?<\/form>/,
+      )?.[0] as string;
+    expect(sync(true)).toContain(
+      'placeholder="xoxe.xoxp-... (optional override)"',
+    );
+    expect(sync(true)).not.toMatch(/required/);
+    expect(sync(false)).toContain('placeholder="xoxe.xoxp-..."');
+    expect(sync(false)).toMatch(/required/);
+  });
+
+  test("Connect-later copy differs for stored vs not stored", () => {
+    const stored = renderAgentDetailPage(
+      AGENT,
+      {},
+      [],
+      [],
+      [],
+      [],
+      [],
+      USER_NAME,
+      true,
+      {
+        timezone: "UTC",
+        slackConfigTokenStored: true,
+      },
+    );
+    expect(stored).toContain(
+      "Leave blank to use the stored Slack config token",
+    );
+    expect(render({})).toContain("Requires a Slack app configuration token");
   });
 
   test("Connect Slack action is hidden once SLACK_APP_TOKEN is set", () => {
@@ -4261,8 +4323,17 @@ describe("renderNewLocalAgentPage — self-serve account user (SSP-4.2)", () => 
       selfServe,
     });
     expect(html).toContain("2 of 3");
-    expect(html).toContain("Slack App Configuration Token");
+    expect(html).toContain("A Slack App Configuration Token</li>");
     expect(html).toContain("GitHub");
+    expect(html).toContain("Claude API key");
+  });
+
+  test("checklist drops the Slack token item when a stored token resolves", () => {
+    const html = renderNewLocalAgentPage(USER_NAME, [CODING_TYPE], {
+      selfServe,
+      slackConfigTokenStored: true,
+    });
+    expect(html).not.toContain("A Slack App Configuration Token</li>");
     expect(html).toContain("Claude API key");
   });
 
