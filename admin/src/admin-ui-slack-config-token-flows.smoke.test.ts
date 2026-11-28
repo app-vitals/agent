@@ -341,6 +341,6 @@ describe("admin UI — stored Slack config token flows", () => {
     expect(without).toMatch(/name="xoxpToken"[^>]*required/);
     const withStored = await get(makeResolver([null]).resolver);
     expect(withStored).not.toMatch(/name="xoxpToken"[^>]*required/);
-    expect(withStored).toContain("Optional");
+    expect(withStored).toContain("optional override");
   });
 });
