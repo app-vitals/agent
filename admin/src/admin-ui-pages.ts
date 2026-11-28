@@ -10,7 +10,6 @@
  * coding/ (AEP-3.2) and are mounted by the coding AdminExtension.
  */
 
-import type { GithubAppsState } from "./github-apps-state.ts";
 import { PROGRESS_LABELS } from "@app-vitals/agent-lib/progress-phases";
 import { getSelfServeSpecialty } from "./account-agent-create.ts";
 import {
@@ -36,6 +35,7 @@ import {
 import type { ManualStep } from "./agent-deletion-checklist.ts";
 import { isAudioFilename } from "./attachment-validation.ts";
 import { parseChatMarkers } from "./chat-markers.ts";
+import type { GithubAppsState } from "./github-apps-state.ts";
 import type {
   ChatMessage,
   ChatThread,
@@ -2405,8 +2405,12 @@ export function renderGithubAppManifestRedirectPage(
  */
 export function renderGithubAppInstallPage(
   userName: string,
-  opts: { installUrl: string },
+  opts: { installUrl: string; autoInstallWarning?: string },
 ): string {
+  const warning = opts.autoInstallWarning
+    ? `<div class="alert alert-error">${escapeHtml(opts.autoInstallWarning)}</div>
+      `
+    : "";
   return renderAdminPage({
     title: "Provision Agent — Shipwright Admin",
     body: `${renderAdminToolbar(userName, "/admin/provision")}
@@ -2420,7 +2424,7 @@ export function renderGithubAppInstallPage(
       <span class="provision-step">3. Complete</span>
     </div>
     <div class="card">
-      <div class="alert alert-success">
+      ${warning}      <div class="alert alert-success">
         <strong>GitHub App created!</strong> Click the link below to install it.
       </div>
       <a href="${escapeHtml(opts.installUrl)}" class="btn btn-primary" rel="noopener noreferrer">
@@ -2458,14 +2462,18 @@ export function renderGithubAppInstalledPage(
     error?: string;
     /** Stored installation ID was kept; this was an additional-org install. */
     alreadyStored?: boolean;
+    /** Enterprise auto-install: App was already installed on the org (created:false). */
+    orgAlreadyInstalled?: boolean;
   },
 ): string {
   const bodyHtml = opts.success
     ? `<div class="alert alert-success">
         ${
-          opts.alreadyStored
-            ? "<strong>Install received.</strong> — the agent's existing installation ID was left unchanged."
-            : "<strong>GitHub App installed!</strong> — installation ID stored."
+          opts.orgAlreadyInstalled
+            ? "<strong>GitHub App already installed</strong> on the organization."
+            : opts.alreadyStored
+              ? "<strong>Install received.</strong> — the agent's existing installation ID was left unchanged."
+              : "<strong>GitHub App installed!</strong> — installation ID stored."
         }
       </div>
       <a href="/admin/provision" class="btn btn-secondary">Back to Provisioning</a>`

@@ -53,11 +53,11 @@ import { registerAdminGithubEnterpriseRoutes } from "./admin-ui-github-enterpris
 import type { GheOrgs } from "./admin-ui-github-enterprise-pages.ts";
 import {
   type GithubAccessPreviewView,
+  type GithubUninstallPreviewView,
   renderGithubAccessError,
   renderGithubAccessResult,
   renderGithubOrgsFragment,
   renderGithubUninstallConfirm,
-  type GithubUninstallPreviewView,
 } from "./admin-ui-github-identity-pages.ts";
 import {
   actuallyBlockedWork,
@@ -134,12 +134,12 @@ import {
   scopeIncludesAgent,
 } from "./caller-scope.ts";
 import { ForbiddenError, UnprocessableEntityError } from "./errors.ts";
+import type { GithubAppsState } from "./github-apps-state.ts";
 import {
   GITHUB_PROVISION_STATE_COOKIE,
   GITHUB_PROVISION_STATE_TTL_SECONDS,
   GithubProvisioningService,
 } from "./github-provisioning-service.ts";
-import type { GithubAppsState } from "./github-apps-state.ts";
 import type { GoogleAuthClient } from "./google-auth-client.ts";
 import {
   type ChatClient,
@@ -4120,9 +4120,46 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       }
 
       // result.outcome === "success"
+      // Admin + both enterprise apps configured: install on the cookie's org
+      // via the enterprise API instead of the manual install page.
+      let autoInstallWarning: string | undefined;
+      if (
+        githubEnterpriseApi &&
+        (await githubAppsState(c)) === "both" &&
+        result.githubOrg
+      ) {
+        const res = await callApi(
+          c,
+          githubEnterpriseApi,
+          `/github-enterprise/orgs/${encodeURIComponent(result.githubOrg)}/install`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ agentId }),
+          },
+        );
+        if (res?.ok) {
+          let created = true;
+          try {
+            created =
+              ((await res.json()) as { created?: boolean }).created !== false;
+          } catch {
+            // treat as created
+          }
+          return html(
+            renderGithubAppInstalledPage(userEmail, {
+              success: true,
+              orgAlreadyInstalled: !created,
+            }),
+          );
+        }
+        autoInstallWarning =
+          "Automatic installation failed — install the GitHub App manually below.";
+      }
       return html(
         renderGithubAppInstallPage(userEmail, {
           installUrl: result.installUrl,
+          autoInstallWarning,
         }),
       );
     },
