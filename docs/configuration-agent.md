@@ -234,6 +234,8 @@ The Slack App Configuration refresh token (used for `app_configurations:write` m
 
 **Stored token vs. pasted token:** When creating/syncing/deleting a Slack app, a pasted `xoxe.xoxp-...` user token (sent as `xoxpToken` in the request) **wins**; it is used as-is with no retry. When no pasted token is supplied, the resolution falls back to the agent's account row, then the deployment-wide default row. If neither exists, create/sync cannot call Slack, and agent deletion skips the Slack app and adds a manual-steps checklist entry instead of failing. This preserves backward compatibility: existing flows with pasted tokens continue to work and take precedence.
 
+**Workspace binding:** A stored token belongs to one Slack workspace. When the agent's Slack app is known to live in a different workspace than the resolved stored row (both team IDs present and different), the stored token is not used. Sync Manifest in the admin UI then requires a pasted token, and agent deletion skips the Slack app with a manual-steps checklist entry naming the app instead of attempting a delete with the wrong token. If either team ID is unknown, the stored token is used as before.
+
 **Unchanged:** The app-level token (`xapp-...`) is still pasted manually after the OAuth callback; there is no API to mint it. The bot OAuth install step is unchanged.
 
 ### Dev-only
