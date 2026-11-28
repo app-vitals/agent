@@ -2534,8 +2534,13 @@ export function renderGithubAppInstalledPage(
     alreadyStored?: boolean;
     /** Enterprise auto-install: App was already installed on the org (created:false). */
     orgAlreadyInstalled?: boolean;
+    /** When set, the success path links back to the agent's setup page. */
+    agentId?: string;
   },
 ): string {
+  const successLink = opts.agentId
+    ? `<a href="/admin/agents/${escapeHtml(opts.agentId)}/setup" class="btn btn-primary">Continue to setup →</a>`
+    : `<a href="/admin/provision" class="btn btn-secondary">Back to Provisioning</a>`;
   const bodyHtml = opts.success
     ? `<div class="alert alert-success">
         ${
@@ -2546,7 +2551,7 @@ export function renderGithubAppInstalledPage(
               : "<strong>GitHub App installed!</strong> — installation ID stored."
         }
       </div>
-      <a href="/admin/provision" class="btn btn-secondary">Back to Provisioning</a>`
+      ${successLink}`
     : `<div class="alert alert-error">${escapeHtml(opts.error ?? "GitHub App installation failed.")}</div>
       <a href="/admin/provision" class="btn btn-secondary">Try again</a>`;
 

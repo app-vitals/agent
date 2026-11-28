@@ -5422,6 +5422,7 @@ describe("admin UI — GET /admin/agents/:id/connect-github/installed", () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain("alert-success");
+    expect(html).toContain(`href="/admin/agents/${AGENT_ID}/setup"`);
     expect(
       patchCalls.some(
         (c) =>
