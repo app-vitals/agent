@@ -320,4 +320,75 @@ describeOrSkip("deleteAgentFully (integration)", () => {
       await prisma.agentCronJob.findUnique({ where: { id: failCron.id } }),
     ).not.toBeNull();
   });
+
+  describe("Slack workspace mismatch (SWI-18.3)", () => {
+    const resolverFor = (slackTeamId: string) =>
+      ({
+        get: async () => ({ accountId: null, slackTeamId }),
+        resolveForAccount: async () => ({ accountId: null, slackTeamId }),
+        withSlackConfigAccessToken: async <T>(
+          _scope: string | null,
+          fn: (t: string) => Promise<T>,
+        ) => fn("minted-stored"),
+      }) as unknown as DeleteAgentFullyDeps["slackConfigTokens"];
+
+    async function seed(): Promise<string> {
+      const agent = await prisma.agent.create({
+        data: { name: "Mismatch Agent", slackTeamId: "T-app" },
+      });
+      await prisma.agentEnv.create({
+        data: {
+          agentId: agent.id,
+          key: "SLACK_APP_ID",
+          value: "A777",
+          secret: true,
+        },
+      });
+      return agent.id;
+    }
+
+    function depsWith(slackTeamId: string) {
+      const deleted: string[] = [];
+      const deps = makeSucceedingDeps(prisma);
+      deps.slack = {
+        deleteApp: async (token: string) => {
+          deleted.push(token);
+        },
+      };
+      deps.slackConfigTokens = resolverFor(slackTeamId);
+      return { deps, deleted };
+    }
+
+    it("mismatch + no token -> manual step, app not deleted, row deleted", async () => {
+      const agentId = await seed();
+      const { deps, deleted } = depsWith("T-stored");
+      const result = await deleteAgentFully(agentId, deps);
+      expect(result.agentDeleted).toBe(true);
+      expect(deleted).toEqual([]);
+      expect(result.manualStepsRequired.map((s) => s.key)).toContain(
+        "SLACK_APP_ID",
+      );
+      expect(
+        await prisma.agent.findUnique({ where: { id: agentId } }),
+      ).toBeNull();
+    });
+
+    it("mismatch + pasted token -> app deleted with the pasted token", async () => {
+      const agentId = await seed();
+      const { deps, deleted } = depsWith("T-stored");
+      const result = await deleteAgentFully(agentId, deps, {
+        xoxpToken: "xoxp-paste",
+      });
+      expect(result.agentDeleted).toBe(true);
+      expect(deleted).toEqual(["xoxp-paste"]);
+    });
+
+    it("match -> stored token used", async () => {
+      const agentId = await seed();
+      const { deps, deleted } = depsWith("T-app");
+      const result = await deleteAgentFully(agentId, deps);
+      expect(result.agentDeleted).toBe(true);
+      expect(deleted).toEqual(["minted-stored"]);
+    });
+  });
 });
