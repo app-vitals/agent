@@ -61,6 +61,8 @@ export interface DeferredGithubState {
   githubOrg?: string;
   ghAppPublic?: boolean;
   resumeGithub?: boolean;
+  /** Which GitHub step produced `ghConnectError`; absent means the PAT. */
+  ghConnectSource?: "app";
 }
 
 type StartConnectResult =
@@ -104,6 +106,7 @@ export type CompleteConnectResult =
       githubOrg?: string;
       ghAppPublic?: boolean;
       resumeGithub?: boolean;
+      ghConnectSource?: "app";
     }
   | {
       /** Success, fresh provisioning — show the xapp-token page next. */
@@ -114,6 +117,7 @@ export type CompleteConnectResult =
       githubOrg?: string;
       ghAppPublic?: boolean;
       resumeGithub?: boolean;
+      ghConnectSource?: "app";
     };
 
 type SaveAppTokenResult =
@@ -313,6 +317,7 @@ export class SlackProvisioningService {
           ? { ghAppPublic: deferredGithub.ghAppPublic }
           : {}),
         ...(deferredGithub?.resumeGithub ? { resumeGithub: true } : {}),
+        ...(deferredGithub?.ghConnectSource ? { ghConnectSource: "app" } : {}),
       },
     );
 
@@ -397,6 +402,7 @@ export class SlackProvisioningService {
           typeof payload.resumeGithub === "boolean"
             ? payload.resumeGithub
             : undefined,
+        ghConnectSource: payload.ghConnectSource === "app" ? "app" : undefined,
       };
     } catch {
       return {

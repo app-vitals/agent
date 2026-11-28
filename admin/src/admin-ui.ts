@@ -176,6 +176,7 @@ import {
   buildAgentManifest,
 } from "./slack-provisioning-client.ts";
 import {
+  type DeferredGithubState,
   PROVISION_STATE_COOKIE,
   PROVISION_STATE_TTL_SECONDS,
   SlackProvisioningService,
@@ -1932,14 +1933,16 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           ghManualError;
         // SWI-17.2: auto App can't run before Slack's redirect; carry its
         // non-secret inputs (never tokens) so the callback can resume it.
-        const deferredGithub =
+        const deferredGithub: DeferredGithubState | undefined =
           ghAuthMode === "app" && ghAppMode !== "manual"
             ? {
                 githubOrg,
                 ghAppPublic,
                 resumeGithub: true,
               }
-            : undefined;
+            : ghManualError
+              ? { ghConnectSource: "app" }
+              : undefined;
         const slackResult = await slackProvisioningService.startConnect(
           agent.id,
           xoxpToken,
@@ -3890,7 +3893,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       // cookie — surface it now so the operator isn't misled into believing
       // GH_TOKEN was stored.
       const ghConnectWarning = result.ghConnectError
-        ? `GitHub was not connected — ${result.ghConnectError}`
+        ? result.ghConnectSource === "app"
+          ? `GitHub was not connected — storing the GitHub App credentials failed: ${result.ghConnectError}`
+          : `GitHub was not connected — storing the PAT failed: ${result.ghConnectError}`
         : undefined;
 
       if (result.outcome === "reinstalled") {

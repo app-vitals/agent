@@ -1451,6 +1451,7 @@ describe("admin UI — new local agent create flow", () => {
     );
     expect(calls.envPatches.find((p) => p.env.GH_APP_ID)).toBeUndefined();
     expect(typeof slackCookiePayload(res).ghConnectError).toBe("string");
+    expect(slackCookiePayload(res).ghConnectSource).toBe("app");
   });
 
   it("Slack + auto GitHub App redirects to Slack and carries non-secret deferred inputs in the cookie", async () => {
