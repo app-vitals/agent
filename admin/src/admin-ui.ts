@@ -861,11 +861,22 @@ export function createHtmlResponder(appBaseUrl: string): AdminHtmlResponder {
 
 // ─── Agent access ─────────────────────────────────────────────────────────────
 
+/** Case-insensitive name order, id as stable tiebreak; returns a new array. */
+function sortAgentsByName<T extends { id: string; name: string }>(
+  agents: readonly T[],
+): T[] {
+  return [...agents].sort(
+    (a, b) =>
+      a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) ||
+      a.id.localeCompare(b.id),
+  );
+}
+
 /**
  * Agent access checks shared by the platform UI and extension UIs (AEP-3.2).
  * resolveAccessibleAgents: admins see the full fleet, non-admins only the
- * agents in their caller scope (no ordering beyond what listAll()/listByIds()
- * return). assertAgentAccess: admins always, others when the agent is in scope.
+ * agents in their caller scope; both are sorted case-insensitively by name
+ * (id tiebreak). assertAgentAccess: admins always, others when the agent is in scope.
  */
 export function createAgentAccessChecks(deps: {
   agentService: Pick<AgentService, "listAll" | "listByIds">;
@@ -878,10 +889,14 @@ export function createAgentAccessChecks(deps: {
       isAdmin: boolean,
     ): Promise<Awaited<ReturnType<AgentService["listAll"]>>> {
       if (isAdmin) {
-        return agentService.listAll();
+        return sortAgentsByName(await agentService.listAll());
       }
       const scope = await callerScopeResolver(userEmail, false);
-      return agentService.listByIds(scope.kind === "all" ? [] : scope.agentIds);
+      return sortAgentsByName(
+        await agentService.listByIds(
+          scope.kind === "all" ? [] : scope.agentIds,
+        ),
+      );
     },
     async assertAgentAccess(
       agentId: string,
