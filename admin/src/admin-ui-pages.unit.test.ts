@@ -4666,3 +4666,27 @@ describe("renderAgentDetailPage — plugins add/remove (PUI-1.2)", () => {
     expect(html).not.toContain("<b>x</b>");
   });
 });
+
+describe("GitHub App install pages (SWI-16.1)", () => {
+  test("install page shows the auto-install warning only when provided", () => {
+    const url = "https://github.com/apps/x/installations/new";
+    expect(
+      renderGithubAppInstallPage(USER_NAME, { installUrl: url }),
+    ).not.toContain("Automatic installation failed");
+    const html = renderGithubAppInstallPage(USER_NAME, {
+      installUrl: url,
+      autoInstallWarning: "Automatic installation failed <b>",
+    });
+    expect(html).toContain("Automatic installation failed &lt;b&gt;");
+    expect(html).toContain(url);
+  });
+
+  test("installed page renders already-installed when orgAlreadyInstalled", () => {
+    expect(
+      renderGithubAppInstalledPage(USER_NAME, {
+        success: true,
+        orgAlreadyInstalled: true,
+      }),
+    ).toContain("already installed");
+  });
+});
