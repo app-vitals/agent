@@ -2443,7 +2443,7 @@ export function renderAgentDetailPage(
  */
 export function renderGithubAppManifestRedirectPage(
   userName: string,
-  opts: { githubOrg: string; manifest: unknown },
+  opts: { githubOrg: string; manifest: unknown; warning?: string },
 ): string {
   const actionUrl = `https://github.com/organizations/${encodeURIComponent(opts.githubOrg)}/settings/apps/new`;
   const manifestJson = JSON.stringify(opts.manifest);
@@ -2461,6 +2461,7 @@ export function renderGithubAppManifestRedirectPage(
       <span class="provision-step">3. Complete</span>
     </div>
     <div class="card">
+      ${opts.warning ? `<div class="alert alert-warning">${escapeHtml(opts.warning)}</div>` : ""}
       <p style="font-size:14px;margin-bottom:16px;color:var(--vos-text-muted)">
         Redirecting to GitHub to create the GitHub App under <strong>${escapeHtml(opts.githubOrg)}</strong>…
       </p>

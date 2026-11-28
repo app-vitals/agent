@@ -2788,6 +2788,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           renderGithubAppManifestRedirectPage(c.var.userEmail, {
             githubOrg: appResult.githubOrg,
             manifest: appResult.manifest,
+            warning,
           }),
         );
       }

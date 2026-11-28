@@ -104,6 +104,25 @@ describe("Slack -> setup hand-off (SWI-17.3)", () => {
     expect(res.status).toBe(200);
   });
 
+  it("a carried warning still surfaces on the auto-started manifest redirect page", async () => {
+    const token = await signSetupResume(
+      {
+        agentId: AGENT_ID,
+        githubOrg: "my-org",
+        resumeGithub: true,
+        warning: "GitHub was not connected — boom",
+      },
+      SESSION_SECRET,
+    );
+    const res = await makeApp().request(`/admin/agents/${AGENT_ID}/setup`, {
+      headers: headers(`; setup_resume=${token}`),
+    });
+    expect(res.status).toBe(200);
+    const body = await res.text();
+    expect(body).toContain("github-app-manifest-form");
+    expect(body).toContain("GitHub was not connected — boom");
+  });
+
   it("carried GitHub step: callback shows xapp form, app-token redirects to setup, setup auto-starts the manifest redirect", async () => {
     const app = makeApp();
     const cb = await callback(app, {
