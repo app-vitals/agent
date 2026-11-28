@@ -87,17 +87,23 @@ import {
 import { HttpChatServiceClient } from "./http-chat-service-client.ts";
 import { buildLogPrefix } from "./log-prefix.ts";
 import { validatePiperVoice } from "./piper-voice.ts";
+import { createPluginSyncGate, trackExecFailures } from "./plugin-sync-gate.ts";
 import {
   createRepoAccessProbe,
   createRepoAccessTokenFor,
 } from "./repo-access-probe.ts";
+import { SCRIPTS_BIN } from "./scripts-bin.ts";
 import {
   createFileSessionStore,
   startSessionPruner,
   threadKey,
 } from "./sessions.ts";
-import { ensureAgentHome, installPlugins, runMiseStartup } from "./setup.ts";
-import { SCRIPTS_BIN } from "./scripts-bin.ts";
+import {
+  defaultExec,
+  ensureAgentHome,
+  installPlugins,
+  runMiseStartup,
+} from "./setup.ts";
 import { checkCredentialHelper, setupGitHubAuth } from "./setup-github-auth.ts";
 import { HttpShipwrightRuntimeClient } from "./shipwright-runtime-client.ts";
 import { singleFlight } from "./single-flight.ts";
@@ -515,6 +521,7 @@ export async function startAgent(
     };
     let bundleVoiceKeys = new Set<string>();
 
+    const pluginSyncGate = createPluginSyncGate();
     async function syncConfig() {
       if (!runtimeClient || !agentId) return;
       try {
@@ -555,22 +562,37 @@ export async function startAgent(
 
         // Install agent-specific plugins from bundle (non-fatal)
         // An empty bundle still reconciles (the last row may have been removed).
-        await installPlugins(
-          undefined,
-          undefined,
-          bundle.plugins ?? [],
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          bundle.marketplaces,
-        ).catch((err) =>
-          console.warn(
-            "[config-sync] agent plugin install failed (non-fatal):",
-            (err as Error).message,
-          ),
-        );
+        // Gated: only when the plugins or marketplaces changed, or the refresh
+        // interval has passed (see plugin-sync-gate.ts).
+        const agentPlugins = bundle.plugins ?? [];
+        await pluginSyncGate
+          .run(
+            { plugins: agentPlugins, marketplaces: bundle.marketplaces },
+            async () => {
+              // installPlugins never throws and only warns on a failed
+              // command, so watch the exit codes: a failed run must retry on
+              // the next tick, not wait out the refresh interval.
+              const tracked = trackExecFailures(defaultExec);
+              await installPlugins(
+                tracked.exec,
+                undefined,
+                agentPlugins,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                bundle.marketplaces,
+              );
+              return !tracked.failed();
+            },
+          )
+          .catch((err) =>
+            console.warn(
+              "[config-sync] agent plugin install failed (non-fatal):",
+              (err as Error).message,
+            ),
+          );
 
         // Sync the agent's scoped repos live ref
         agentReposRef.set(bundle.repos);
