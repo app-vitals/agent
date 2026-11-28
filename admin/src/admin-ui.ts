@@ -4172,6 +4172,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             renderGithubAppInstalledPage(userEmail, {
               success: true,
               orgAlreadyInstalled: !created,
+              agentId,
             }),
           );
         }
@@ -4236,6 +4237,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         renderGithubAppInstalledPage(userEmail, {
           success: true,
           alreadyStored: result.alreadyStored,
+          agentId,
         }),
       );
     },

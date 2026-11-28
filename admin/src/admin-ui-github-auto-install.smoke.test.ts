@@ -102,6 +102,7 @@ describe("admin UI — connect-github callback auto-install (SWI-16.1)", () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain("GitHub App installed!");
+    expect(html).toContain(`href="/admin/agents/${AGENT_ID}/setup"`);
     expect(html).not.toContain("installations/new");
     expect(installCalls).toEqual([
       {

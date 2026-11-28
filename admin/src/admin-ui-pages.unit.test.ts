@@ -4689,4 +4689,22 @@ describe("GitHub App install pages (SWI-16.1)", () => {
       }),
     ).toContain("already installed");
   });
+
+  test("installed page links to setup on success only when agentId given", () => {
+    const ok = renderGithubAppInstalledPage(USER_NAME, {
+      success: true,
+      agentId: "a<1>",
+    });
+    expect(ok).toContain('href="/admin/agents/a&lt;1&gt;/setup"');
+    expect(
+      renderGithubAppInstalledPage(USER_NAME, { success: true }),
+    ).toContain("Back to Provisioning");
+    expect(
+      renderGithubAppInstalledPage(USER_NAME, {
+        success: false,
+        error: "x",
+        agentId: "a1",
+      }),
+    ).not.toContain("/setup");
+  });
 });
