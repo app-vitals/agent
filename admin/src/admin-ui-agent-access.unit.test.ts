@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createAgentAccessChecks } from "./admin-ui.js";
+import { createAgentAccessChecks } from "./admin-ui.ts";
 
 const unsorted = [
   { id: "3", name: "zeta" },
