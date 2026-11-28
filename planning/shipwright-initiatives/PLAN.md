@@ -99,3 +99,75 @@ All four tasks are additive (a new route, new optional fields on the signed cook
 - Setup page auto-starts the carried step, checklist for the rest (confirmed by Dan).
 - SWI-17.4 depends on SWI-16.1; other tasks may start immediately (confirmed by Dan).
 - Task IDs: SWI-17.x (next milestone after SWI-16 in this session).
+
+## Pass 3 — 2026-11-28 — specs none (planned from initiative SWI-15)
+
+### Input
+No spec document. The description of initiative SWI-15 ("Admin: make Slack app config token clearly optional when stored/refresh configured") was the input, refined with Dan in chat. Home repo: `app-vitals/agent`.
+
+### Design
+**Approach.** Make the Slack app configuration token read as an optional *override* whenever a stored token exists, and make it *required* again when a stored token cannot manage the app (the app lives in a different Slack workspace). All in `app-vitals/agent` `admin/`.
+
+**What the code does today (verified).**
+- A stored token and "refresh configured" are the same thing: `hasStoredSlackConfigToken()` (`slack-config-token.ts`) is true when a `SlackConfigToken` row exists (refresh token + cached access token that rotates on use). The page opts already carry it as `slackConfigTokenStored`.
+- A pasted token always wins (`withSlackConfigToken`, `startConnect`): used as-is, never stored, no stored-token fallback. Slack creates the app in the token's workspace, so a pasted token can target a different workspace than the stored one, with no check.
+- Copy gaps still open in `admin/src/admin-ui-pages.ts`: the create form label and placeholder (~818) are unconditional, the "Have these ready" checklist (~624) lists the token unconditionally, and the Sync Manifest input placeholder (~2304) is unconditional (its `required` and help text are already conditional; Connect-later is already conditional).
+- Later operations (Sync Manifest `admin-ui.ts` ~3802, agent deletion `agent-deletion.ts` ~292) resolve a token with the same rule, ignoring the workspace the app was created in. An app created with an override from workspace B cannot be synced or deleted with the stored workspace-A token.
+- The stored row's team id is reliable: the only write path (`/save` in `admin-ui-slack-config-token.ts`) rotates first and saves `rotated.teamId`; `rotateConfigToken` throws if Slack omits `team_id`.
+- The agent's team id is not recorded anywhere. `exchangeOAuthCode` returns only `{ botToken }` and `authTest` returns only `{ userId }`. Slack's `auth.test` also returns `team_id`, and `completeConnect` already calls it right after the exchange.
+
+**Changes.**
+- **A (copy)** — one shared copy helper (label, placeholder, help text) keyed on `slackConfigTokenStored`. Stored: label "Slack App Configuration Token (override, optional)", placeholder `xoxe.xoxp-... (optional override)`, help "Leave blank to use the stored token. Paste one only to create the app in a different workspace."; checklist drops the Slack token item. Not stored: unchanged. Applied to the create form, checklist, Sync Manifest and Connect-later.
+- **B (record workspace)** — widen `authTest` to return `teamId`; persist it in `completeConnect` in the same `updateFields` call as `slackId`, so a reinstall into another workspace is also captured. New nullable `Agent.slackTeamId` (additive migration). Fail soft: missing `team_id` leaves it null.
+- **C (enforce)** — a new helper returns the *resolved* stored row's `slackTeamId` (the account row, else the deployment default; `hasStoredSlackConfigToken` only returns a boolean). Two enforcement sites, because the code shows they differ:
+  - **Sync Manifest** (`admin-ui.ts` `sync-manifest` route, `slackProvisioningService.syncManifest`) compares `agent.slackTeamId` with the resolved row's team id. On mismatch the token field is required, the copy says why, and the route returns a clear error instead of an opaque Slack error.
+  - **Agent deletion** (`agent-deletion.ts` Step 5): the admin UI delete route passes no token at all (only `DELETE /agents/:id` accepts `xoxpToken`), and a failed `slack-app` step blocks deleting the Agent row, so a mismatch would trap the agent. On mismatch with no pasted token, take the existing manual-step path (checklist entry: "app is in a different workspace; delete it at api.slack.com/apps or retry with a token") instead of attempting the stored token. With a pasted token the delete proceeds as today.
+  - **Connect / reconnect is not an enforcement site**: `connect-slack` creates a new app each time, so any valid token works and the override framing from A applies.
+  - A null `slackTeamId` (legacy agent or fail-soft) or null stored team id keeps today's behavior; a match keeps the token optional.
+- **Out of scope** — no change to token storage/rotation; no backfill of `slackTeamId` for existing agents (they fill in on next reconnect).
+
+### Tasks
+| ID | Title | Deps | HITL |
+|----|-------|------|------|
+| SWI-18.1 | feat: present Slack config token as optional override when one is stored | — | |
+| SWI-18.2 | feat: record the Slack workspace id on the agent at connect | — | |
+| SWI-18.3 | feat: require the Slack config token when the app's workspace differs from the stored one | SWI-18.1, SWI-18.2 | |
+
+### Dependency Map
+```
+[PRIOR TASKS IN SESSION]  SWI-16.1, SWI-17.x all released
+
+[START]
+  ├─ SWI-18.1: override copy (no deps)
+  │     └─ SWI-18.3: enforce on workspace mismatch (needs 18.1, 18.2)
+  └─ SWI-18.2: record Agent.slackTeamId (no deps)
+        └─ SWI-18.3
+```
+
+| Task | Depends on | Blocks | HITL |
+|------|------------|--------|------|
+| SWI-18.1 | — | 18.3 | |
+| SWI-18.2 | — | 18.3 | |
+| SWI-18.3 | 18.1, 18.2 | — | |
+
+### Breaking Change Safety
+- 18.1: copy only. Safe to deploy standalone: yes.
+- 18.2: additive (nullable column, widened client return type; `authTest` callers ignore the new field). Safe to deploy standalone: yes. This is a nullable add, not a constraint addition, so no backfill is required.
+- 18.3: adds a stricter requirement (Sync) and a manual-step downgrade (delete) only when `slackTeamId` is set and differs from the stored row's; null keeps current behavior. Safe to deploy standalone: yes.
+
+### Test strategy
+- **Unit**: copy helper (stored vs not stored, each of the three surfaces); `authTest` parse including missing `team_id`; workspace-compare helper (match, mismatch, either side null).
+- **Integration**: `completeConnect` persists `slackTeamId` (real DB); `deleteAgentFully` with matching and mismatched team ids (mismatch + no pasted token → manual step and the Agent row is still deleted; pasted token → app deleted).
+- **Smoke** (`app.request()`): Sync Manifest rejects with the explanatory message on mismatch without a pasted token and succeeds with one; UI delete on mismatch completes with the manual-step checklist.
+- **Retired**: none outright; existing optional-token assertions are updated to the override wording.
+
+### Assumptions to confirm during execution
+- Slack returns `team_id` from `auth.test` with a bot token (documented; not exercised against live Slack here). 18.2 fails soft if absent.
+
+### Decision Log
+- Pasted token is an override that can target another workspace, not merely optional (raised by Dan).
+- Follow-up enforcement belongs in this session because a mismatched app requires the token (decided by Dan).
+- Agent team id comes from `auth.test` at connect; stored token team id from `rotateConfigToken` (already persisted).
+- Legacy agents with null `slackTeamId` keep today's behavior; no backfill.
+- Sanity check against code shipped in SWI-16/17 (Dan): the setup page and callbacks do not touch the token; UI delete has no token field, so delete degrades to the manual-step path rather than 422; connect/reconnect creates a new app so it is not an enforcement site (corrected 18.3 scope).
+- Task IDs: SWI-18.x (next milestone after SWI-17 in this session).
