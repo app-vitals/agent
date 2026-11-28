@@ -1030,12 +1030,18 @@ export function renderAgentSetupPage(
   userName: string,
   agent: { id: string; name: string },
   steps: AgentSetupStep[],
+  warning?: string,
 ): string {
+  const warningHtml = warning
+    ? `<div class="alert alert-warning">${escapeHtml(warning)}</div>`
+    : "";
   const allDone = steps.every((s) => s.connected);
   const agentPath = agentSectionPath(agent.id);
   const rows = steps
     .map(
-      (s) => `<li class="setup-step" data-step="${s.id}" data-connected="${s.connected}" style="display:flex;justify-content:space-between;align-items:center;padding:8px 0">
+      (
+        s,
+      ) => `<li class="setup-step" data-step="${s.id}" data-connected="${s.connected}" style="display:flex;justify-content:space-between;align-items:center;padding:8px 0">
         <span>${s.connected ? "✅" : "⬜"} ${escapeHtml(s.id === "slack" ? "Slack" : "GitHub")}: ${s.connected ? "connected" : "not connected"}</span>
         ${s.connected ? "" : `<a class="btn btn-primary" href="${escapeHtml(s.href)}">${escapeHtml(s.label)}</a>`}
       </li>`,
@@ -1052,6 +1058,7 @@ export function renderAgentSetupPage(
       <h1 class="page-title">Set up ${escapeHtml(agent.name)}</h1>
     </div>
     <div class="card">
+      ${warningHtml}
       ${doneHtml}
       <ul style="list-style:none;padding:0;margin:0">
         ${rows}
@@ -2436,7 +2443,7 @@ export function renderAgentDetailPage(
  */
 export function renderGithubAppManifestRedirectPage(
   userName: string,
-  opts: { githubOrg: string; manifest: unknown },
+  opts: { githubOrg: string; manifest: unknown; warning?: string },
 ): string {
   const actionUrl = `https://github.com/organizations/${encodeURIComponent(opts.githubOrg)}/settings/apps/new`;
   const manifestJson = JSON.stringify(opts.manifest);
@@ -2454,6 +2461,7 @@ export function renderGithubAppManifestRedirectPage(
       <span class="provision-step">3. Complete</span>
     </div>
     <div class="card">
+      ${opts.warning ? `<div class="alert alert-warning">${escapeHtml(opts.warning)}</div>` : ""}
       <p style="font-size:14px;margin-bottom:16px;color:var(--vos-text-muted)">
         Redirecting to GitHub to create the GitHub App under <strong>${escapeHtml(opts.githubOrg)}</strong>…
       </p>
