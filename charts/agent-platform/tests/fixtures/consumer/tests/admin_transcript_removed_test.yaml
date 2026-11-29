@@ -1,0 +1,42 @@
+suite: admin transcript envs removed (prompt-audit-removal 2.3)
+# The cron-run transcript API and its flags were removed from the admin. The
+# chart no longer renders SHIPWRIGHT_TRANSCRIPT_API_ENABLED or
+# SHIPWRIGHT_LOOP_TRANSCRIPT_AGENT_IDS, and a values file that still sets the
+# old admin.transcriptApi / admin.loopTranscriptUpload keys keeps rendering.
+templates:
+  - templates/admin-deployment.yaml
+release:
+  name: r
+tests:
+  - it: renders no transcript envs by default
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content:
+            name: SHIPWRIGHT_TRANSCRIPT_API_ENABLED
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content:
+            name: SHIPWRIGHT_LOOP_TRANSCRIPT_AGENT_IDS
+
+  - it: still renders, without transcript envs, when the legacy values are set
+    set:
+      admin.transcriptApi.enabled: true
+      admin.loopTranscriptUpload.agentIds: [agent-a, agent-b]
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: Deployment
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content:
+            name: SHIPWRIGHT_TRANSCRIPT_API_ENABLED
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content:
+            name: SHIPWRIGHT_LOOP_TRANSCRIPT_AGENT_IDS

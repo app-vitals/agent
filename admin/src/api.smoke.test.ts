@@ -246,8 +246,6 @@ function buildApp(opts?: {
   maxFindings?: number;
   cleanupMergedWorktrees?: boolean;
   cleanupAfterDays?: number;
-  transcriptUploadEnabled?: boolean;
-  loopTranscriptAgentIds?: string[];
   repoAccessCheckEnabled?: boolean;
 }) {
   const hasAgent = opts?.hasAgent ?? true;
@@ -322,8 +320,6 @@ function buildApp(opts?: {
     agentTokenService: { validate: async () => null },
     sessionSecret: SESSION_SECRET,
     anthropicFederationEnabled: opts?.anthropicFederationEnabled,
-    transcriptUploadEnabled: opts?.transcriptUploadEnabled,
-    loopTranscriptAgentIds: opts?.loopTranscriptAgentIds,
     repoAccessCheckEnabled: opts?.repoAccessCheckEnabled,
   });
 }
@@ -358,72 +354,13 @@ describe("GET /:id/config deprecated typeName alias (AGR-6.3)", () => {
   });
 });
 
-describe("GET /:id/config features (COS-43.1)", () => {
-  const get = (app: ReturnType<typeof buildApp>) =>
-    app.request(`/${KNOWN_AGENT_ID}/config`, {
+describe("GET /:id/config features", () => {
+  test("features default to all off and carry no transcript flags", async () => {
+    const res = await buildApp().request(`/${KNOWN_AGENT_ID}/config`, {
       headers: { Authorization: `Bearer ${VALID_ADMIN_KEY}` },
     });
-
-  test("features default to all off", async () => {
-    const body = await (await get(buildApp())).json();
-    expect(body.features).toEqual({
-      transcriptUpload: false,
-      repoAccessCheck: false,
-      loopTranscriptUpload: false,
-    });
-  });
-
-  test("features.transcriptUpload follows the transcript flag", async () => {
-    const body = await (
-      await get(buildApp({ transcriptUploadEnabled: true }))
-    ).json();
-    expect(body.features).toEqual({
-      transcriptUpload: true,
-      repoAccessCheck: false,
-      loopTranscriptUpload: false,
-    });
-  });
-});
-
-describe("GET /:id/config features.loopTranscriptUpload", () => {
-  const loopFlag = async (opts: Parameters<typeof buildApp>[0]) => {
-    const res = await buildApp(opts).request(`/${KNOWN_AGENT_ID}/config`, {
-      headers: { Authorization: `Bearer ${VALID_ADMIN_KEY}` },
-    });
-    return (await res.json()).features.loopTranscriptUpload;
-  };
-
-  test("truth table: only a listed agent with the transcript flag on is true", async () => {
-    expect(await loopFlag({})).toBe(false);
-    expect(await loopFlag({ loopTranscriptAgentIds: [] })).toBe(false);
-    expect(
-      await loopFlag({
-        transcriptUploadEnabled: true,
-        loopTranscriptAgentIds: ["other-agent"],
-      }),
-    ).toBe(false);
-    expect(
-      await loopFlag({
-        transcriptUploadEnabled: false,
-        loopTranscriptAgentIds: [KNOWN_AGENT_ID],
-      }),
-    ).toBe(false);
-    expect(
-      await loopFlag({
-        transcriptUploadEnabled: true,
-        loopTranscriptAgentIds: [KNOWN_AGENT_ID],
-      }),
-    ).toBe(true);
-  });
-
-  test("leaves features.transcriptUpload untouched", async () => {
-    const res = await buildApp({
-      transcriptUploadEnabled: false,
-      loopTranscriptAgentIds: [KNOWN_AGENT_ID],
-    }).request(`/${KNOWN_AGENT_ID}/config`, {
-      headers: { Authorization: `Bearer ${VALID_ADMIN_KEY}` },
-    });
-    expect((await res.json()).features.transcriptUpload).toBe(false);
+    const body = await res.json();
+    expect(body.features).toEqual({ repoAccessCheck: false });
   });
 });
 
@@ -433,11 +370,7 @@ describe("GET /:id/config features.repoAccessCheck (COS-44.1)", () => {
     const res = await app.request(`/${KNOWN_AGENT_ID}/config`, {
       headers: { Authorization: `Bearer ${VALID_ADMIN_KEY}` },
     });
-    expect((await res.json()).features).toEqual({
-      transcriptUpload: false,
-      repoAccessCheck: true,
-      loopTranscriptUpload: false,
-    });
+    expect((await res.json()).features).toEqual({ repoAccessCheck: true });
   });
 });
 

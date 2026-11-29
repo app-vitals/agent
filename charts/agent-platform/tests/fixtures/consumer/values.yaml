@@ -306,14 +306,6 @@ admin:
   cronRunNow:
     # -- Enable the cron run-now route (sets SHIPWRIGHT_CRON_RUN_NOW_ENABLED).
     enabled: false
-  # -- Cron-run transcript API configuration.
-  transcriptApi:
-    # -- Enable the transcript API routes (sets SHIPWRIGHT_TRANSCRIPT_API_ENABLED).
-    enabled: false
-  # -- Coding-loop transcript upload opt-in (needs transcriptApi.enabled).
-  loopTranscriptUpload:
-    # -- Agent ids whose coding-loop runs upload transcripts (sets SHIPWRIGHT_LOOP_TRANSCRIPT_AGENT_IDS).
-    agentIds: []
   # -- Agent repo-access check configuration.
   repoAccessCheck:
     # -- Enable the agent repo-access check (sets SHIPWRIGHT_AGENT_REPO_ACCESS_CHECK_ENABLED).
