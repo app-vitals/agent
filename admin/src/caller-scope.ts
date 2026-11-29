@@ -7,8 +7,9 @@
  *
  * Resolved per request from the caller's email — the account is deliberately
  * NOT stored in the session JWT, so membership changes take effect
- * immediately. Account membership contributes agents only when the self-serve
- * flag is on; with it off the scope is exactly the AgentMember-only scope.
+ * immediately. Account agents contribute to the scope only for account owners
+ * and only when the self-serve flag is on; members (and flag off) get exactly
+ * the AgentMember-only scope.
  */
 
 import type { AccountService } from "./accounts.ts";
@@ -32,6 +33,36 @@ export interface CallerScopeDeps {
   listAgentIdsByAccount(accountId: string): Promise<string[]>;
   /** Ids of agents the email holds an AgentMember row for. */
   listMemberAgentIds(email: string): Promise<string[]>;
+  /**
+   * Account id + AccountMember.role for the email, or null. Optional so
+   * existing consumers keep compiling; when absent, the role is unknown and
+   * account agents contribute as before.
+   */
+  getAccountMembershipByEmail?(
+    email: string,
+  ): Promise<{ accountId: string; role: string } | null>;
+}
+
+/** How the caller relates to the platform/account: see resolveViewerRole. */
+export type ViewerRole = "admin" | "owner" | "member";
+
+/**
+ * The caller's role: `admin` for allowlisted callers, otherwise the
+ * AccountMember.role (`owner` | `member`), or null when the caller has no
+ * account. Independent of the self-serve flag.
+ */
+export async function resolveViewerRole(
+  input: { email: string; isAdmin: boolean },
+  deps: Pick<CallerScopeDeps, "getAccountMembershipByEmail">,
+): Promise<ViewerRole | null> {
+  if (input.isAdmin) return "admin";
+  const membership = await deps.getAccountMembershipByEmail?.(
+    input.email.toLowerCase(),
+  );
+  if (membership?.role === "owner" || membership?.role === "member") {
+    return membership.role;
+  }
+  return null;
 }
 
 export async function resolveCallerScope(
@@ -44,8 +75,18 @@ export async function resolveCallerScope(
   const accountId = input.flagEnabled
     ? await deps.getAccountIdByEmail(email)
     : null;
+  // Only owners get account-wide agents; with no role dep the role is unknown
+  // and the legacy behavior (account agents contribute) is kept.
+  const role = accountId
+    ? await resolveViewerRole({ email, isAdmin: false }, deps)
+    : null;
+  const includeAccountAgents =
+    accountId !== null &&
+    (role === "owner" || !deps.getAccountMembershipByEmail);
   const [accountAgentIds, memberAgentIds] = await Promise.all([
-    accountId ? deps.listAgentIdsByAccount(accountId) : [],
+    includeAccountAgents && accountId
+      ? deps.listAgentIdsByAccount(accountId)
+      : [],
     deps.listMemberAgentIds(email),
   ]);
   return {
@@ -100,14 +141,20 @@ export function createCallerScopeResolver(
 
 /** Wire the resolver's I/O to the real services. */
 export function callerScopeDepsFromServices(services: {
-  accountService: Pick<AccountService, "getByMemberEmail" | "listAgentIds">;
+  accountService: Pick<AccountService, "getByMemberEmail" | "listAgentIds"> &
+    Partial<Pick<AccountService, "getMembershipByEmail">>;
   agentMemberService: Pick<AgentMemberService, "listByEmail">;
 }): CallerScopeDeps {
+  const getMembership = services.accountService.getMembershipByEmail?.bind(
+    services.accountService,
+  );
   return {
     getAccountIdByEmail: async (email) =>
       (await services.accountService.getByMemberEmail(email))?.id ?? null,
     listAgentIdsByAccount: (accountId) =>
       services.accountService.listAgentIds(accountId),
+    getAccountMembershipByEmail:
+      getMembership && ((email) => getMembership(email)),
     listMemberAgentIds: async (email) =>
       (await services.agentMemberService.listByEmail(email)).map(
         (m) => m.agentId,
