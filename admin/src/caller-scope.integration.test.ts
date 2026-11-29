@@ -11,8 +11,10 @@ import { AccountMemberService } from "./account-members.ts";
 import { AccountService } from "./accounts.ts";
 import { AgentMemberService } from "./agent-members.ts";
 import {
+  agentRepoDepsFromPrisma,
   callerScopeDepsFromServices,
   resolveCallerScope,
+  resolveMemberRepoScope,
   resolveViewerRole,
 } from "./caller-scope.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
@@ -90,5 +92,37 @@ describeOrSkip("caller scope role resolver (integration)", () => {
       accountId: null,
       agentIds: [],
     });
+  });
+
+  it("unions and dedupes Agent.repos across the caller's agents", async () => {
+    await prisma.agent.update({
+      where: { id: accountAgentIds[0] as string },
+      data: { repos: ["o/x", "o/y"] },
+    });
+    await prisma.agent.update({
+      where: { id: accountAgentIds[1] as string },
+      data: { repos: ["o/y", "o/z"] },
+    });
+    await prisma.agent.update({
+      where: { id: sideAgentId },
+      data: { repos: ["o/side"] },
+    });
+    const repoDeps = agentRepoDepsFromPrisma(prisma);
+    const scope = (email: string) =>
+      resolveCallerScope({ email, isAdmin: false, flagEnabled: true }, deps);
+
+    const owner = await resolveMemberRepoScope(
+      await scope("owner@acme.com"),
+      repoDeps,
+    );
+    expect(owner?.sort()).toEqual(["o/x", "o/y", "o/z"]);
+    const member = await resolveMemberRepoScope(
+      await scope("member@acme.com"),
+      repoDeps,
+    );
+    expect(member).toEqual(["o/side"]);
+    expect(
+      await resolveMemberRepoScope(await scope("stranger@x.com"), repoDeps),
+    ).toEqual([]);
   });
 });
