@@ -126,6 +126,16 @@ export function renderPushToggle(args: PushToggleArgs): string {
           window.location.href = '/admin/login?returnTo=' + encodeURIComponent(location.pathname + location.search);
           return;
         }
+        if (res && res.status === 409) {
+          btn.disabled = false;
+          setStatus("Notifications can't be enabled: your account has no member record. Ask an owner or admin to add you.");
+          return;
+        }
+        if (res && !res.ok) {
+          btn.disabled = false;
+          setStatus("Notifications couldn't be enabled. Please try again.");
+          return;
+        }
         setStatus('Notifications enabled.');
         btn.textContent = 'Notifications on';
       });
