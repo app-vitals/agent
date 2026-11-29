@@ -132,6 +132,8 @@ through `PrincipalLookupService`; rows with a null `memberId` are skipped; prune
 (thread-page toggle; renders `""` when push is off), `admin-ui-push-test.ts`
 (`POST /admin/push/test`).
 
+Subscribing requires an `AccountMember` record for the caller's email. When none exists, `PushService.subscribe` stores nothing and the subscribe route answers `409 {"error":"no_member"}`; the push toggle then tells the user to ask an owner or admin to add them.
+
 ### Admin UI
 
 Server-rendered HTML, no client framework. `admin-ui.ts` (`createAdminUIApp`:

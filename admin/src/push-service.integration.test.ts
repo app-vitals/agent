@@ -120,6 +120,18 @@ describeOrSkip("PushService by memberId (integration)", () => {
       expect(row.memberId).toBe(bobId);
     });
 
+    it("subscribe for an email with no member record stores nothing", async () => {
+      expect(
+        await service.subscribe(
+          "ghost@nowhere.com",
+          "https://p/g",
+          P256DH,
+          AUTH,
+        ),
+      ).toEqual({ ok: false, reason: "no_member" });
+      expect(await prisma.pushSubscription.count()).toBe(0);
+    });
+
     it("sendToUsers resolves emails to members and skips null-memberId subscriptions", async () => {
       await service.subscribe(
         "alice@acme.com",

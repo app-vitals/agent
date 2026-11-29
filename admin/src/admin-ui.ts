@@ -1140,6 +1140,34 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   // ─── Login / OAuth / Logout ───────────────────────────────────────────────
 
   /**
+   * Best-effort: an allowlisted platform admin signs in with an AccountMember
+   * record (role member; admin powers come from the allowlist), so push
+   * subscriptions and other member-keyed rows attach to them. Never blocks
+   * sign-in: no/ambiguous account or any error is logged and ignored (the
+   * ensure operation runs in one transaction, so a failure writes nothing).
+   */
+  async function ensureAdminMemberRecord(email: string): Promise<void> {
+    if (!ensureAccountMember) return;
+    try {
+      const ensured = await ensureAccountMember({
+        email: email.toLowerCase(),
+        agentAccountId: null,
+        creator: { platformAdmin: true, ownerOfAccountId: null },
+      });
+      if (!ensured.ok) {
+        console.warn(
+          `[admin] sign-in: no account member created for admin (${ensured.code})`,
+        );
+      }
+    } catch (err) {
+      console.error(
+        "[admin] sign-in: ensuring admin account member failed",
+        err,
+      );
+    }
+  }
+
+  /**
    * Shared post-authentication step for every OAuth provider (Google, Okta):
    * checks the verified-email + admin-allowlist/AgentMember-fallback rules,
    * mints the session JWT, sets the session cookie, and redirects to
@@ -1171,7 +1199,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       .map((e) => e.toLowerCase())
       .includes(userInfo.email.toLowerCase());
 
-    if (!isAdmin) {
+    if (isAdmin) {
+      await ensureAdminMemberRecord(userInfo.email);
+    } else {
       const memberships = await agentMemberService.listByEmail(
         userInfo.email.toLowerCase(),
       );
@@ -1540,6 +1570,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       "dev@localhost",
       true,
     );
+    await ensureAdminMemberRecord("dev@localhost");
     setCookie(c, SESSION_COOKIE, token, {
       httpOnly: true,
       secure: appBaseUrl.startsWith("https://"),
@@ -5339,6 +5370,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       auth,
     );
     if (!result?.ok) {
+      if (result?.reason === "no_member") {
+        return c.json({ error: "no_member" }, 409);
+      }
       if (result?.reason === "store_failed") {
         return c.json({ error: "store_failed" }, 500);
       }

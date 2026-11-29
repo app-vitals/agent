@@ -7491,7 +7491,8 @@ function makeFakePushService(
     p256dh: string,
     auth: string,
   ) => Promise<
-    { ok: true } | { ok: false; reason: "unavailable" | "store_failed" }
+    | { ok: true }
+    | { ok: false; reason: "unavailable" | "store_failed" | "no_member" }
   > = async () => ({ ok: true }),
   unsubscribe: (
     userEmail: string,
@@ -7567,6 +7568,27 @@ describe("admin UI — POST /admin/chat/:agentId/push/subscribe", () => {
     });
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: "bad_request" });
+  });
+
+  it("returns 409 no_member when the user has no account member record", async () => {
+    const deps = makeMockDeps({
+      pushService: makeFakePushService(undefined, async () => ({
+        ok: false,
+        reason: "no_member",
+      })),
+      vapidPublicKey: "test-vapid-public-key",
+    });
+    const app = createAdminUIApp(deps);
+    const res = await app.request(`/admin/chat/${AGENT_ID}/push/subscribe`, {
+      method: "POST",
+      body: JSON.stringify(PUSH_SUBSCRIPTION_BODY),
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `admin_session=${cookie}`,
+      },
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "no_member" });
   });
 
   it("upserts the subscription and returns ok:true when push is enabled", async () => {
@@ -7990,5 +8012,145 @@ describe("agent create requires owner or admin (ACM-7.3)", () => {
       headers: { Cookie: `admin_session=${await userCookie()}` },
     });
     expect(res.status).toBe(200);
+  });
+});
+
+// ─── Admin sign-in ensures an account member record ──────────────────────────
+
+describe("admin UI — admin sign-in ensures an AccountMember", () => {
+  type EnsureFn = NonNullable<
+    Parameters<typeof makeMockDeps>[0]
+  >["ensureAccountMember"];
+
+  function googleCb(nonce = "n1"): Request {
+    const oauthState = encodeURIComponent(JSON.stringify({ nonce }));
+    return new Request(
+      `https://example.com/admin/auth/callback?state=${nonce}&code=c`,
+      { headers: { Cookie: `oauth_state=${oauthState}` } },
+    );
+  }
+  function oktaCb(nonce = "n1"): Request {
+    const oauthState = encodeURIComponent(JSON.stringify({ nonce }));
+    return new Request(
+      `https://example.com/admin/auth/okta/callback?state=${nonce}&code=c`,
+      { headers: { Cookie: `oauth_state=${oauthState}` } },
+    );
+  }
+  const okResult = {
+    ok: true,
+    created: true,
+    member: { id: "m1" },
+  } as unknown as Awaited<ReturnType<NonNullable<EnsureFn>>>;
+
+  for (const [name, mk] of [
+    ["Google", googleCb],
+    ["Okta", oktaCb],
+  ] as const) {
+    it(`${name}: an allowlisted admin gets ensured with no agent, role via admin creator`, async () => {
+      const calls: unknown[] = [];
+      const app = createAdminUIApp(
+        makeMockDeps({
+          ensureAccountMember: async (input) => {
+            calls.push(input);
+            return okResult;
+          },
+        }),
+      );
+      const res = await app.request(mk());
+      expect(res.status).toBe(302);
+      expect(res.headers.get("Location")).toBe("/admin/agents");
+      expect(res.headers.get("Set-Cookie") ?? "").toContain("admin_session=");
+      expect(calls).toEqual([
+        {
+          email: "admin@example.com",
+          agentAccountId: null,
+          creator: { platformAdmin: true, ownerOfAccountId: null },
+        },
+      ]);
+    });
+
+    it(`${name}: sign-in succeeds when no account can be chosen`, async () => {
+      for (const code of ["no_account", "ambiguous_account"] as const) {
+        const app = createAdminUIApp(
+          makeMockDeps({
+            ensureAccountMember: async () => ({
+              ok: false,
+              code,
+              message: "nope",
+            }),
+          }),
+        );
+        const res = await app.request(mk());
+        expect(res.status).toBe(302);
+        expect(res.headers.get("Location")).toBe("/admin/agents");
+        expect(res.headers.get("Set-Cookie") ?? "").toContain("admin_session=");
+      }
+    });
+
+    it(`${name}: sign-in succeeds when ensure throws`, async () => {
+      const app = createAdminUIApp(
+        makeMockDeps({
+          ensureAccountMember: async () => {
+            throw new Error("db down");
+          },
+        }),
+      );
+      const res = await app.request(mk());
+      expect(res.status).toBe(302);
+      expect(res.headers.get("Location")).toBe("/admin/agents");
+      expect(res.headers.get("Set-Cookie") ?? "").toContain("admin_session=");
+    });
+
+    it(`${name}: a non-admin sign-in does not run ensure`, async () => {
+      let called = false;
+      const app = createAdminUIApp(
+        makeMockDeps({
+          adminAllowedEmails: ["someone-else@example.com"],
+          ensureAccountMember: async () => {
+            called = true;
+            return okResult;
+          },
+        }),
+      );
+      const res = await app.request(mk());
+      expect(called).toBe(false);
+      // Unchanged behavior: no AgentMember rows -> the existing outcome.
+      const baseline = await createAdminUIApp(
+        makeMockDeps({ adminAllowedEmails: ["someone-else@example.com"] }),
+      ).request(mk());
+      expect(res.status).toBe(baseline.status);
+    });
+  }
+
+  it("an existing record is passed through unchanged (created:false)", async () => {
+    const app = createAdminUIApp(
+      makeMockDeps({
+        ensureAccountMember: async () =>
+          ({
+            ok: true,
+            created: false,
+            member: { id: "m1" },
+          }) as unknown as Awaited<ReturnType<NonNullable<EnsureFn>>>,
+      }),
+    );
+    const res = await app.request(googleCb());
+    expect(res.status).toBe(302);
+  });
+
+  it("dev-login ensures the dev admin and still signs in when ensure throws", async () => {
+    const emails: string[] = [];
+    const app = createAdminUIApp(
+      makeMockDeps({
+        devAuthEnabled: true,
+        ensureAccountMember: async (input) => {
+          emails.push(input.email);
+          throw new Error("boom");
+        },
+      }),
+    );
+    const res = await app.request("/admin/dev-login");
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Set-Cookie") ?? "").toContain("admin_session=");
+    expect(emails).toEqual(["dev@localhost"]);
   });
 });
