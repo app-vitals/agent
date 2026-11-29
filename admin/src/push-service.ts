@@ -84,9 +84,9 @@ interface PushPrismaLike {
   };
 }
 
-/** Outcome of PushService.subscribe — distinguishes the response shapes
- * the route handler maps to HTTP status (503 unavailable / 409 no_member / 500 store_failed /
- * 200 ok). */
+/** Outcome of PushService.subscribe — distinguishes the response shapes the
+ * route handler maps to HTTP status (503 unavailable / 409 no_member /
+ * 500 store_failed / 200 ok). */
 type PushSubscribeResult =
   | { ok: true }
   | { ok: false; reason: "unavailable" | "store_failed" | "no_member" };
