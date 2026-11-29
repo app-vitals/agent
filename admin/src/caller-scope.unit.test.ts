@@ -3,6 +3,7 @@ import {
   type CallerScope,
   type CallerScopeDeps,
   resolveCallerScope,
+  resolveMemberRepoScope,
   resolveViewerRole,
   scopeIncludesAgent,
   taskStoreViewScope,
@@ -225,5 +226,65 @@ describe("resolveCallerScope matrix: role x flag", () => {
   it("admin is all regardless of flag", async () => {
     expect(await run("a@x.com", true, false)).toEqual({ kind: "all" });
     expect(await run("a@x.com", true, true)).toEqual({ kind: "all" });
+  });
+});
+
+describe("resolveMemberRepoScope", () => {
+  const scoped = (agentIds: string[]): CallerScope => ({
+    kind: "scoped",
+    accountId: null,
+    agentIds,
+  });
+  const repoDeps = (byAgent: Record<string, string[]>) => ({
+    listAgentRepos: async (ids: string[]) => ids.map((i) => byAgent[i] ?? []),
+  });
+
+  it("returns null for admins without a lookup", async () => {
+    const deps = {
+      listAgentRepos: async () => {
+        throw new Error("should not be called");
+      },
+    };
+    expect(await resolveMemberRepoScope({ kind: "all" }, deps)).toBeNull();
+  });
+
+  it("unions repos across the caller's agents", async () => {
+    const r = await resolveMemberRepoScope(
+      scoped(["a1", "a2"]),
+      repoDeps({ a1: ["o/x"], a2: ["o/y"] }),
+    );
+    expect(r?.sort()).toEqual(["o/x", "o/y"]);
+  });
+
+  it("dedupes overlapping repos", async () => {
+    const r = await resolveMemberRepoScope(
+      scoped(["a1", "a2"]),
+      repoDeps({ a1: ["o/x", "o/y"], a2: ["o/y", "o/z"] }),
+    );
+    expect(r?.sort()).toEqual(["o/x", "o/y", "o/z"]);
+  });
+
+  it("returns [] for an empty agent set without a lookup", async () => {
+    const deps = {
+      listAgentRepos: async () => {
+        throw new Error("should not be called");
+      },
+    };
+    expect(await resolveMemberRepoScope(scoped([]), deps)).toEqual([]);
+  });
+
+  it("returns [] when agents have no repos", async () => {
+    expect(await resolveMemberRepoScope(scoped(["a1"]), repoDeps({}))).toEqual(
+      [],
+    );
+  });
+
+  it("fails closed with [] when the lookup throws", async () => {
+    const deps = {
+      listAgentRepos: async () => {
+        throw new Error("db down");
+      },
+    };
+    expect(await resolveMemberRepoScope(scoped(["a1"]), deps)).toEqual([]);
   });
 });

@@ -132,6 +132,26 @@ export function taskStoreViewScope(scope: CallerScope): TaskStoreViewScope {
   };
 }
 
+/**
+ * Repos a caller's views may show (ACM-7.5): the deduplicated union of
+ * Agent.repos over the agents in their scope. `null` means unrestricted
+ * (admin). Fails closed: an empty scope or any lookup failure yields `[]`
+ * (no access), matching the task store's own agent-token scope.
+ */
+export async function resolveMemberRepoScope(
+  scope: CallerScope,
+  deps: { listAgentRepos(agentIds: string[]): Promise<string[][]> },
+): Promise<string[] | null> {
+  if (scope.kind === "all") return null;
+  if (scope.agentIds.length === 0) return [];
+  try {
+    const lists = await deps.listAgentRepos(scope.agentIds);
+    return [...new Set(lists.flat())];
+  } catch {
+    return [];
+  }
+}
+
 /** Per-request resolver with the flag already bound. */
 export type CallerScopeResolver = (
   email: string,
@@ -182,4 +202,24 @@ export function memberOnlyCallerScopeResolver(
     },
     false,
   );
+}
+
+/** Wire the repo-scope resolver's I/O to Prisma. */
+export function agentRepoDepsFromPrisma(prisma: {
+  agent: {
+    findMany(args: {
+      where: { id: { in: string[] } };
+      select: { repos: true };
+    }): Promise<{ repos: string[] }[]>;
+  };
+}): Parameters<typeof resolveMemberRepoScope>[1] {
+  return {
+    listAgentRepos: async (agentIds) =>
+      (
+        await prisma.agent.findMany({
+          where: { id: { in: agentIds } },
+          select: { repos: true },
+        })
+      ).map((a) => a.repos),
+  };
 }
