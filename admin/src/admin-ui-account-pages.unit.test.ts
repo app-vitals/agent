@@ -72,6 +72,10 @@ describe("renderAccountPage", () => {
     expect(html).toContain('action="/admin/account/rename"');
   });
 
+  test("remove form confirms that access and notification settings are removed", () => {
+    expect(render(true)).toContain("notification settings are removed");
+  });
+
   test("member sees read-only page", () => {
     const html = render(false);
     expect(html).not.toContain('action="/admin/account/');

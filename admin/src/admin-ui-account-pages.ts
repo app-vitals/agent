@@ -32,13 +32,20 @@ interface AccountPageOpts {
   isAdmin?: boolean;
 }
 
+export const REMOVE_MEMBER_CONFIRM =
+  "Remove this member? Their agent access and notification settings are removed too.";
+
 function emailForm(
   action: string,
   email: string,
   label: string,
   danger = false,
+  confirmText?: string,
 ): string {
-  return `<form method="POST" action="${ACCOUNT_PATH}/${action}" style="display:inline;margin:0">
+  const onsubmit = confirmText
+    ? ` onsubmit="return confirm('${confirmText}')"`
+    : "";
+  return `<form method="POST" action="${ACCOUNT_PATH}/${action}"${onsubmit} style="display:inline;margin:0">
     <input type="hidden" name="email" value="${escapeHtml(email)}" />
     <button type="submit" class="btn ${danger ? "btn-danger" : "btn-secondary"}" style="font-size:12px;padding:4px 10px">${label}</button>
   </form>`;
@@ -50,7 +57,13 @@ function renderMemberRow(m: AccountMember, isOwner: boolean): string {
         m.role === "owner"
           ? emailForm("members/demote", m.email, "Demote")
           : emailForm("members/promote", m.email, "Make owner"),
-        emailForm("members/remove", m.email, "Remove", true),
+        emailForm(
+          "members/remove",
+          m.email,
+          "Remove",
+          true,
+          REMOVE_MEMBER_CONFIRM,
+        ),
       ].join(" ")
     : "";
   return `<tr>

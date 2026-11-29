@@ -8,6 +8,7 @@
 
 import type { AccountMember, PrismaClient } from "../prisma/client/client.ts";
 import { normalizeEmail } from "./account-email.ts";
+import { deleteMemberRows, stampMemberId } from "./member-id-stamp.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 
 export type { AccountMember };
@@ -48,6 +49,10 @@ export class AccountMemberService {
    * Add a member. Throws (unique-constraint violation) if the email already
    * belongs to any account.
    *
+   * Null memberId rows for the email (AgentMember, ChatThreadWatch,
+   * PushSubscription, UserNotificationPrefs) get the new id in the same
+   * transaction.
+   *
    * @param client - pass a `tx` from `prisma.$transaction` to participate in it.
    */
   async add(
@@ -56,13 +61,27 @@ export class AccountMemberService {
     role: AccountRole = "member",
     client: PrismaTransactionClient = this.prisma,
   ): Promise<AccountMember> {
-    return client.accountMember.create({
-      data: { accountId, email: normalizeEmail(email), role },
-    });
+    const normalized = normalizeEmail(email);
+    const run = async (tx: PrismaTransactionClient) => {
+      const member = await tx.accountMember.create({
+        data: { accountId, email: normalized, role },
+      });
+      await stampMemberId(tx, normalized, member.id);
+      return member;
+    };
+    return "$transaction" in client
+      ? (client as PrismaClient).$transaction(run)
+      : run(client);
   }
 
+  /**
+   * Remove a member and their access and notification rows (AgentMember,
+   * ChatThreadWatch, PushSubscription, UserNotificationPrefs), matched by
+   * memberId and by email where memberId is null, in one transaction.
+   */
   async remove(accountId: string, email: string): Promise<void> {
     await this.guardedChange(accountId, email, async (tx, member) => {
+      await deleteMemberRows(tx, member.email, member.id);
       await tx.accountMember.delete({ where: { id: member.id } });
     });
   }

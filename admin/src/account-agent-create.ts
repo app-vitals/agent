@@ -40,3 +40,19 @@ export function isAccountCreateErrorCode(
 ): code is keyof typeof ACCOUNT_CREATE_ERROR_MESSAGES {
   return code in ACCOUNT_CREATE_ERROR_MESSAGES;
 }
+
+/**
+ * Who may create agents (ACM-7.3): platform admins, and account owners (with
+ * an account). Members are denied. When the resolver could not determine a
+ * role (no membership dep), an account user keeps the legacy behavior.
+ */
+export function canCreateAgent(scope: CallerScope): boolean {
+  if (scope.kind === "all") return true;
+  if (scope.accountId === null) return false;
+  return scope.role === undefined || scope.role === "owner";
+}
+
+/** Account to stamp on a new agent, or null when the caller may not create. */
+export function createAccountIdFromScope(scope: CallerScope): string | null {
+  return canCreateAgent(scope) ? accountIdFromScope(scope) : null;
+}

@@ -31,6 +31,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { sign, verify } from "hono/jwt";
 import {
   accountIdFromScope,
+  createAccountIdFromScope,
   getSelfServeSpecialty,
 } from "./account-agent-create.ts";
 import type { AccountCreatedNotifier } from "./account-created-notifier.ts";
@@ -137,6 +138,11 @@ import {
   scopeIncludesAgent,
   type ViewerRole,
 } from "./caller-scope.ts";
+import {
+  creatorFromScope,
+  type EnsureAccountMemberResult,
+  type MemberCreator,
+} from "./ensure-account-member.ts";
 import { ForbiddenError, UnprocessableEntityError } from "./errors.ts";
 import type { GithubAppsState } from "./github-apps-state.ts";
 import {
@@ -529,6 +535,16 @@ export interface AdminUIDeps {
   ) => Response | Promise<Response>;
   /** Best-effort operator push on auto-created accounts (SSP-3.3). */
   accountCreatedNotifier?: AccountCreatedNotifier;
+  /**
+   * Ensures an email has an AccountMember before it is added to an agent
+   * (ensureAccountMember). Absent → the add route skips the step and an email
+   * without a record is saved with a null memberId, the pre-fix behavior.
+   */
+  ensureAccountMember?: (input: {
+    email: string;
+    agentAccountId: string | null;
+    creator?: MemberCreator;
+  }) => Promise<EnsureAccountMemberResult>;
   /**
    * Account page + nav services (SSP-3.2). Used only when selfServe.enabled;
    * absent → no /admin/account routes content, no nav entry, no quota notice.
@@ -965,6 +981,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     accountService,
     accountOnboarding,
     accountCreatedNotifier,
+    ensureAccountMember,
     accountServices,
     githubEnterpriseApi,
     templateService,
@@ -1123,6 +1140,34 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   // ─── Login / OAuth / Logout ───────────────────────────────────────────────
 
   /**
+   * Best-effort: an allowlisted platform admin signs in with an AccountMember
+   * record (role member; admin powers come from the allowlist), so push
+   * subscriptions and other member-keyed rows attach to them. Never blocks
+   * sign-in: no/ambiguous account or any error is logged and ignored (the
+   * ensure operation runs in one transaction, so a failure writes nothing).
+   */
+  async function ensureAdminMemberRecord(email: string): Promise<void> {
+    if (!ensureAccountMember) return;
+    try {
+      const ensured = await ensureAccountMember({
+        email: email.toLowerCase(),
+        agentAccountId: null,
+        creator: { platformAdmin: true, ownerOfAccountId: null },
+      });
+      if (!ensured.ok) {
+        console.warn(
+          `[admin] sign-in: no account member created for admin (${ensured.code})`,
+        );
+      }
+    } catch (err) {
+      console.error(
+        "[admin] sign-in: ensuring admin account member failed",
+        err,
+      );
+    }
+  }
+
+  /**
    * Shared post-authentication step for every OAuth provider (Google, Okta):
    * checks the verified-email + admin-allowlist/AgentMember-fallback rules,
    * mints the session JWT, sets the session cookie, and redirects to
@@ -1154,7 +1199,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       .map((e) => e.toLowerCase())
       .includes(userInfo.email.toLowerCase());
 
-    if (!isAdmin) {
+    if (isAdmin) {
+      await ensureAdminMemberRecord(userInfo.email);
+    } else {
       const memberships = await agentMemberService.listByEmail(
         userInfo.email.toLowerCase(),
       );
@@ -1523,6 +1570,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       "dev@localhost",
       true,
     );
+    await ensureAdminMemberRecord("dev@localhost");
     setCookie(c, SESSION_COOKIE, token, {
       httpOnly: true,
       secure: appBaseUrl.startsWith("https://"),
@@ -1644,7 +1692,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     isAdmin: boolean,
   ): Promise<string | null> {
     if (isAdmin) return null;
-    return accountIdFromScope(await callerScopeResolver(userEmail, false));
+    return createAccountIdFromScope(
+      await callerScopeResolver(userEmail, false),
+    );
   }
 
   // ATP-2.4: the template items a new agent in this scope would inherit,
@@ -1881,6 +1931,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         ...(Object.keys(explicitEnv).length > 0 ? { env: explicitEnv } : {}),
         // PAI-1.2: owner is the authenticated session user, never form data.
         ownerEmail: c.var.userEmail,
+        memberCreator: c.var.isAdmin
+          ? { platformAdmin: true, ownerOfAccountId: null }
+          : creatorFromScope(await callerScopeResolver(c.var.userEmail, false)),
       },
     );
     if (!result.ok) {
@@ -4466,6 +4519,23 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       return c.redirect(agentSectionPath(agentId, "access"), 302);
     }
     if (email) {
+      if (ensureAccountMember) {
+        const agent = await agentService.getDetail(agentId);
+        const creator = c.var.isAdmin
+          ? { platformAdmin: true, ownerOfAccountId: null }
+          : creatorFromScope(await callerScopeResolver(c.var.userEmail, false));
+        const ensured = await ensureAccountMember({
+          email,
+          agentAccountId: agent?.accountId ?? null,
+          creator,
+        });
+        if (!ensured.ok) {
+          return c.redirect(
+            agentSectionPath(agentId, "access", { error: ensured.message }),
+            302,
+          );
+        }
+      }
       try {
         await agentMemberService.add(agentId, email);
       } catch {
@@ -5300,6 +5370,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       auth,
     );
     if (!result?.ok) {
+      if (result?.reason === "no_member") {
+        return c.json({ error: "no_member" }, 409);
+      }
       if (result?.reason === "store_failed") {
         return c.json({ error: "store_failed" }, 500);
       }

@@ -36,6 +36,7 @@ import type { PrismaClient } from "../prisma/client/client.ts";
 import {
   ACCOUNT_CREATE_ERROR_MESSAGES,
   accountIdFromScope,
+  createAccountIdFromScope,
   getSelfServeSpecialty,
   isAccountCreateErrorCode,
 } from "./account-agent-create.ts";
@@ -97,6 +98,10 @@ import {
   type CronRunNowDeps,
   registerCronRunNowRoutes,
 } from "./cron-run-now.ts";
+import {
+  creatorFromScope,
+  type MemberCreator,
+} from "./ensure-account-member.ts";
 import {
   ApiError,
   BadGatewayError,
@@ -2710,14 +2715,25 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     // agents in THEIR account only: accountId comes from the resolved scope —
     // never the body — and the type is forced to the self-serve specialty.
     let accountId: string | undefined;
+    let memberCreator: MemberCreator = {
+      platformAdmin: true,
+      ownerOfAccountId: null,
+    };
     if (c.get("isAdmin") !== true) {
       const email = c.get("callerEmail");
-      const callerAccountId =
+      const callerScope =
         email === undefined
+          ? undefined
+          : await callerScopeResolver(email, false);
+      if (callerScope) memberCreator = creatorFromScope(callerScope);
+      const callerAccountId =
+        callerScope === undefined
           ? null
-          : accountIdFromScope(await callerScopeResolver(email, false));
+          : createAccountIdFromScope(callerScope);
       if (callerAccountId === null) {
-        throw new ForbiddenError("Admin access required to create agent");
+        throw new ForbiddenError(
+          "Owner or admin access required to create agent",
+        );
       }
       accountId = callerAccountId;
     }
@@ -2771,6 +2787,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         restrictSlackToMembersRaw: body.restrictSlackToMembersRaw,
         claudeCodeOauthToken: body.claudeCodeOauthToken,
         anthropicApiKey: body.anthropicApiKey,
+        memberCreator,
         ...(body.templateDetached ? { templateDetached: true } : {}),
         ...(body.env ? { env: body.env } : {}),
       },
@@ -2783,6 +2800,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       if (isAccountCreateErrorCode(result.errorCode)) {
         throw new ForbiddenError(
           ACCOUNT_CREATE_ERROR_MESSAGES[result.errorCode],
+        );
+      }
+      if (result.errorCode === "member_not_permitted") {
+        throw new ForbiddenError(
+          result.errorMessage ?? "Not permitted to add this member.",
         );
       }
       if (result.errorCode === ANTHROPIC_CREDENTIALS_BLOCKED_CODE) {

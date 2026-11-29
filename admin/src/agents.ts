@@ -7,24 +7,29 @@
  */
 
 import { findRepoNameCollisions } from "@app-vitals/agent-lib/clone-plan";
-import { resolveDefaultPlugins } from "@app-vitals/agent-lib/default-plugins";
 import { DEFAULT_AGENT_ENV } from "@app-vitals/agent-lib/default-agent-env";
+import { resolveDefaultPlugins } from "@app-vitals/agent-lib/default-plugins";
 import { isGithubLogin } from "@app-vitals/agent-lib/github-login";
 import { isOrgRepo } from "@app-vitals/agent-lib/org-repo";
 import { SECRET_ENV_VARS } from "@app-vitals/agent-lib/secret-env-vars";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import type { AgentAnthropicIdentity } from "./agent-anthropic-identity.ts";
-import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import type { AgentCronJobService } from "./agent-cron-jobs.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
 import { AgentMemberService } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
+import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import type { AgentToolService } from "./agent-tools.ts";
 import {
   ANTHROPIC_CREDENTIALS_BLOCKED_CODE,
   anthropicCredentialKeysIn,
 } from "./anthropic-credential-guard.ts";
+import {
+  type EnsureAccountMemberResult,
+  ensureAccountMember,
+  type MemberCreator,
+} from "./ensure-account-member.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
 import {
@@ -778,6 +783,12 @@ export interface CreateAgentFormInput {
    * never touch them.
    */
   env?: Record<string, string>;
+  /**
+   * Who is creating the agent, for member emails that have no AccountMember
+   * yet (ensureAccountMember). Service-level input only, resolved from the
+   * authenticated principal. Absent: such emails fail instead of being created.
+   */
+  memberCreator?: MemberCreator;
 }
 
 // Deliberately simple: one @, no whitespace, a dotted domain. Enough to keep
@@ -818,6 +829,8 @@ type CreateAgentErrorCode =
   | "provision_failed"
   | "quota_exceeded"
   | "account_inactive"
+  | "member_account_unresolved"
+  | "member_not_permitted"
   | typeof ANTHROPIC_CREDENTIALS_BLOCKED_CODE;
 
 type CreateAgentResult =
@@ -904,6 +917,15 @@ async function checkAccountQuota(
   if (account.status !== "active") return "account_inactive";
   const count = await tx.agent.count({ where: { accountId } });
   return count >= account.maxAgents ? "quota_exceeded" : null;
+}
+
+/** Thrown inside the create transaction so a member failure rolls everything back. */
+class MemberEnsureFailure extends Error {
+  constructor(
+    public readonly failure: Extract<EnsureAccountMemberResult, { ok: false }>,
+  ) {
+    super(failure.message);
+  }
 }
 
 /** Discriminated outcome of the transactional portion of createAgent(). */
@@ -999,162 +1021,194 @@ export async function createAgent(
   const restrictSlackToMembers = input.restrictSlackToMembersRaw === "true";
   const ownerEmail = input.ownerEmail?.trim().toLowerCase() || undefined;
 
-  const txResult = await deps.agentService.runTransaction<CreateAgentTxOutcome>(
-    async (tx) => {
-      // Quota enforcement must precede the create so a rejected request
-      // writes nothing. Skipped when tx is undefined (admin-ui.ts test
-      // doubles without runTransaction pass no real transaction).
-      if (input.accountId !== undefined && tx) {
-        const denied = await checkAccountQuota(tx, input.accountId);
-        if (denied) return { ok: false, errorCode: denied };
-      }
+  let txResult: CreateAgentTxOutcome;
+  try {
+    txResult = await deps.agentService.runTransaction<CreateAgentTxOutcome>(
+      async (tx) => {
+        // Quota enforcement must precede the create so a rejected request
+        // writes nothing. Skipped when tx is undefined (admin-ui.ts test
+        // doubles without runTransaction pass no real transaction).
+        if (input.accountId !== undefined && tx) {
+          const denied = await checkAccountQuota(tx, input.accountId);
+          if (denied) return { ok: false, errorCode: denied };
+        }
 
-      const agent = await deps.agentService.create(
-        {
-          name,
-          selfHosted: !inCluster,
-          specialty,
-          restrictSlackToMembers,
-          ...(input.accountId !== undefined
-            ? { accountId: input.accountId }
-            : {}),
-          ...(ownerEmail !== undefined ? { ownerEmail } : {}),
-          ...(input.templateDetached ? { templateDetached: true } : {}),
-        },
-        tx,
-      );
+        const agent = await deps.agentService.create(
+          {
+            name,
+            selfHosted: !inCluster,
+            specialty,
+            restrictSlackToMembers,
+            ...(input.accountId !== undefined
+              ? { accountId: input.accountId }
+              : {}),
+            ...(ownerEmail !== undefined ? { ownerEmail } : {}),
+            ...(input.templateDetached ? { templateDetached: true } : {}),
+          },
+          tx,
+        );
 
-      // Seed AgentTool/AgentPlugin rows from the extension's defaults, else
-      // the type's tools floor. Roll the agent row back on any seeding
-      // failure so a retry with the same name doesn't collide with a
-      // half-seeded agent. Members/repos have their own dedicated handling
-      // below.
-      //
-      // ATP-2.2: an attached agent takes the resolved template (specialty
-      // defaults + deployment/account layers) from the reconcile engine in
-      // this same transaction; a detached agent (or a deployment without the
-      // engine) gets the built-in specialty defaults copied directly.
-      const seededEnvKeys = new Set<string>();
-      try {
-        if (deps.templateReconcile && !input.templateDetached) {
-          await deps.templateReconcile.reconcile(agent.id, tx);
-          if (tx) {
-            const rows = await tx.agentEnv.findMany({
-              where: { agentId: agent.id },
-              select: { key: true },
-            });
-            for (const r of rows) seededEnvKeys.add(r.key);
+        // Seed AgentTool/AgentPlugin rows from the extension's defaults, else
+        // the type's tools floor. Roll the agent row back on any seeding
+        // failure so a retry with the same name doesn't collide with a
+        // half-seeded agent. Members/repos have their own dedicated handling
+        // below.
+        //
+        // ATP-2.2: an attached agent takes the resolved template (specialty
+        // defaults + deployment/account layers) from the reconcile engine in
+        // this same transaction; a detached agent (or a deployment without the
+        // engine) gets the built-in specialty defaults copied directly.
+        const seededEnvKeys = new Set<string>();
+        try {
+          if (deps.templateReconcile && !input.templateDetached) {
+            await deps.templateReconcile.reconcile(agent.id, tx);
+            if (tx) {
+              const rows = await tx.agentEnv.findMany({
+                where: { agentId: agent.id },
+                select: { key: true },
+              });
+              for (const r of rows) seededEnvKeys.add(r.key);
+            }
+          } else {
+            for (const pattern of extensionDefaults?.tools ??
+              type?.tools ??
+              []) {
+              await deps.agentToolService.add(agent.id, pattern, tx);
+            }
+            for (const pluginName of resolveDefaultPlugins(
+              extensionDefaults?.plugins,
+            )) {
+              await deps.agentPluginService.add(
+                agent.id,
+                pluginName,
+                undefined,
+                tx,
+              );
+            }
           }
-        } else {
-          for (const pattern of extensionDefaults?.tools ?? type?.tools ?? []) {
-            await deps.agentToolService.add(agent.id, pattern, tx);
+        } catch (err) {
+          console.error(
+            "[agents] createAgent: tool/plugin seeding failed, rolling back:",
+            err,
+          );
+          await deps.agentService.delete(agent.id, tx).catch((cleanupErr) => {
+            console.error(
+              "[agents] createAgent: failed to roll back agent after seeding error:",
+              cleanupErr,
+            );
+          });
+          return { ok: false, errorCode: "seed_failed" };
+        }
+
+        // Attach repos if provided.
+        if (input.reposRaw) {
+          const repos = parseLines(input.reposRaw);
+          const invalid = repos.filter((r) => !isOrgRepo(r));
+          if (invalid.length > 0) {
+            await deps.agentService.delete(agent.id, tx);
+            return { ok: false, errorCode: "invalid_repo_format" };
           }
-          for (const pluginName of resolveDefaultPlugins(
-            extensionDefaults?.plugins,
-          )) {
-            await deps.agentPluginService.add(
+          const collision = describeRepoNameCollision(repos);
+          if (collision) {
+            await deps.agentService.delete(agent.id, tx);
+            return {
+              ok: false,
+              errorCode: "repo_name_collision",
+              errorMessage: collision,
+            };
+          }
+          if (repos.length > 0) {
+            await deps.agentService.updateFields(agent.id, { repos }, tx);
+          }
+        }
+
+        // Attach authorAllowlist if provided.
+        if (input.authorAllowlistRaw) {
+          const authorAllowlist = parseLines(input.authorAllowlistRaw, {
+            dedup: true,
+          });
+          const invalid = authorAllowlist.filter((l) => !isGithubLogin(l));
+          if (invalid.length > 0) {
+            await deps.agentService.delete(agent.id, tx);
+            return { ok: false, errorCode: "invalid_author_allowlist_format" };
+          }
+          if (authorAllowlist.length > 0) {
+            await deps.agentService.updateFields(
               agent.id,
-              pluginName,
-              undefined,
+              { reviewAuthorAllowlist: authorAllowlist },
               tx,
             );
           }
         }
-      } catch (err) {
-        console.error(
-          "[agents] createAgent: tool/plugin seeding failed, rolling back:",
-          err,
-        );
-        await deps.agentService.delete(agent.id, tx).catch((cleanupErr) => {
-          console.error(
-            "[agents] createAgent: failed to roll back agent after seeding error:",
-            cleanupErr,
+
+        // Attach patchAuthorAllowlist if provided.
+        if (input.patchAuthorAllowlistRaw) {
+          const patchAuthorAllowlist = parseLines(
+            input.patchAuthorAllowlistRaw,
+            {
+              dedup: true,
+            },
           );
-        });
-        return { ok: false, errorCode: "seed_failed" };
-      }
-
-      // Attach repos if provided.
-      if (input.reposRaw) {
-        const repos = parseLines(input.reposRaw);
-        const invalid = repos.filter((r) => !isOrgRepo(r));
-        if (invalid.length > 0) {
-          await deps.agentService.delete(agent.id, tx);
-          return { ok: false, errorCode: "invalid_repo_format" };
-        }
-        const collision = describeRepoNameCollision(repos);
-        if (collision) {
-          await deps.agentService.delete(agent.id, tx);
-          return {
-            ok: false,
-            errorCode: "repo_name_collision",
-            errorMessage: collision,
-          };
-        }
-        if (repos.length > 0) {
-          await deps.agentService.updateFields(agent.id, { repos }, tx);
-        }
-      }
-
-      // Attach authorAllowlist if provided.
-      if (input.authorAllowlistRaw) {
-        const authorAllowlist = parseLines(input.authorAllowlistRaw, {
-          dedup: true,
-        });
-        const invalid = authorAllowlist.filter((l) => !isGithubLogin(l));
-        if (invalid.length > 0) {
-          await deps.agentService.delete(agent.id, tx);
-          return { ok: false, errorCode: "invalid_author_allowlist_format" };
-        }
-        if (authorAllowlist.length > 0) {
-          await deps.agentService.updateFields(
-            agent.id,
-            { reviewAuthorAllowlist: authorAllowlist },
-            tx,
-          );
-        }
-      }
-
-      // Attach patchAuthorAllowlist if provided.
-      if (input.patchAuthorAllowlistRaw) {
-        const patchAuthorAllowlist = parseLines(input.patchAuthorAllowlistRaw, {
-          dedup: true,
-        });
-        const invalid = patchAuthorAllowlist.filter((l) => !isGithubLogin(l));
-        if (invalid.length > 0) {
-          await deps.agentService.delete(agent.id, tx);
-          return { ok: false, errorCode: "invalid_author_allowlist_format" };
-        }
-        if (patchAuthorAllowlist.length > 0) {
-          await deps.agentService.updateFields(
-            agent.id,
-            { patchAuthorAllowlist },
-            tx,
-          );
-        }
-      }
-
-      // Attach member emails if provided — best-effort, mirrors the
-      // single-add POST /admin/agents/:id/members route: no format
-      // validation, and a failed/duplicate add is silently ignored rather
-      // than rolling back the agent.
-      if (input.memberEmailsRaw) {
-        const memberEmails = parseLines(input.memberEmailsRaw, {
-          lower: true,
-          dedup: true,
-        });
-        for (const email of memberEmails) {
-          try {
-            await deps.agentMemberService.add(agent.id, email, tx);
-          } catch {
-            // unique constraint violation — already a member, ignore
+          const invalid = patchAuthorAllowlist.filter((l) => !isGithubLogin(l));
+          if (invalid.length > 0) {
+            await deps.agentService.delete(agent.id, tx);
+            return { ok: false, errorCode: "invalid_author_allowlist_format" };
+          }
+          if (patchAuthorAllowlist.length > 0) {
+            await deps.agentService.updateFields(
+              agent.id,
+              { patchAuthorAllowlist },
+              tx,
+            );
           }
         }
-      }
 
-      return { ok: true, agent, seededEnvKeys };
-    },
-  );
+        // Attach member emails if provided. Each email first gets an
+        // AccountMember (ensureAccountMember: reused if present, else created
+        // under the account rule when the creator may). A failure throws so the
+        // whole transaction, agent and any records created for earlier emails
+        // included, rolls back. No format validation (mirrors the single-add
+        // route); a duplicate add is ignored.
+        if (input.memberEmailsRaw) {
+          const memberEmails = parseLines(input.memberEmailsRaw, {
+            lower: true,
+            dedup: true,
+          });
+          for (const email of memberEmails) {
+            if (tx) {
+              const ensured = await ensureAccountMember(tx, {
+                email,
+                agentAccountId: input.accountId ?? null,
+                ...(input.memberCreator
+                  ? { creator: input.memberCreator }
+                  : {}),
+              });
+              if (!ensured.ok) throw new MemberEnsureFailure(ensured);
+            }
+            try {
+              await deps.agentMemberService.add(agent.id, email, tx);
+            } catch {
+              // unique constraint violation — already a member, ignore
+            }
+          }
+        }
+
+        return { ok: true, agent, seededEnvKeys };
+      },
+    );
+  } catch (err) {
+    if (err instanceof MemberEnsureFailure) {
+      return {
+        ok: false,
+        errorCode:
+          err.failure.code === "not_permitted"
+            ? "member_not_permitted"
+            : "member_account_unresolved",
+        errorMessage: err.failure.message,
+      };
+    }
+    throw err;
+  }
 
   if (!txResult.ok) {
     return {

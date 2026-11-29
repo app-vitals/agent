@@ -181,6 +181,7 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
   }
 
   it("happy path: creates the Agent row, seeds manifest tools/plugins, and attaches repos/allowlists/members — matching today's form-handler end state", async () => {
+    await prisma.account.create({ data: { name: "Only" } });
     const result = await createAgent(
       deps(),
       baseInput({
@@ -189,6 +190,7 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
         patchAuthorAllowlistRaw: "patcher1",
         memberEmailsRaw: "dev@example.com",
         restrictSlackToMembersRaw: "true",
+        memberCreator: { platformAdmin: true, ownerOfAccountId: null },
       }),
     );
 
@@ -224,6 +226,52 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
       where: { agentId: result.agent.id },
     });
     expect(members.map((m) => m.email)).toEqual(["dev@example.com"]);
+    // The email got an AccountMember (the only Account), so the row is listed.
+    const record = await prisma.accountMember.findUniqueOrThrow({
+      where: { email: "dev@example.com" },
+    });
+    expect(record.role).toBe("member");
+    expect(members[0]?.memberId).toBe(record.id);
+  });
+
+  it("a member email that cannot get an account member fails with a message and writes nothing", async () => {
+    await prisma.account.create({ data: { name: "Other" } });
+    const result = await createAgent(
+      deps(),
+      baseInput({
+        memberEmailsRaw: "first@example.com\nsecond@example.com",
+        // A member-role caller: may reuse records but not create them.
+        memberCreator: { platformAdmin: false, ownerOfAccountId: null },
+      }),
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("expected failure");
+    expect(result.errorCode).toBe("member_not_permitted");
+    expect(result.errorMessage).toContain("first@example.com");
+    expect(await prisma.agent.findMany()).toEqual([]);
+    expect(await prisma.agentMember.findMany()).toEqual([]);
+    expect(await prisma.accountMember.findMany()).toEqual([]);
+  });
+
+  it("with several accounts and none on the agent, creation fails and rolls back records made for earlier emails", async () => {
+    const acct = await prisma.account.create({ data: { name: "A" } });
+    await prisma.accountMember.create({
+      data: { accountId: acct.id, email: "known@example.com", role: "owner" },
+    });
+    await prisma.account.create({ data: { name: "B" } });
+    const result = await createAgent(
+      deps(),
+      baseInput({
+        memberEmailsRaw: "known@example.com\nnew@example.com",
+        memberCreator: { platformAdmin: true, ownerOfAccountId: null },
+      }),
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("expected failure");
+    expect(result.errorCode).toBe("member_account_unresolved");
+    expect(await prisma.agent.findMany()).toEqual([]);
+    expect(await prisma.agentMember.findMany()).toEqual([]);
+    expect(await prisma.accountMember.count()).toBe(1);
   });
 
   it("a failure at the tool-seeding step leaves ZERO Agent row behind in the real database (single-transaction rollback)", async () => {

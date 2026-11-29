@@ -1,5 +1,6 @@
 {
   "maxExcludedPct": 5,
   "excludePrefixes": [],
-  "excludeSubstrings": []
+  "excludeSubstrings": [],
+  "minLinePct": 94.9
 }

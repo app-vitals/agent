@@ -219,12 +219,12 @@ describe("agent-chat image", () => {
     expect(gate.name).toBe("CI");
     expect(gate.if).toBe("always()");
     const others = Object.keys(ci.jobs).filter(
-      (j) => j !== "ci-gate" && j !== "ci" && j !== "coverage",
+      (j) => j !== "ci-gate" && j !== "coverage",
     );
     expect([...gate.needs].sort()).toEqual(others.sort());
-    expect(gate.needs).toHaveLength(10);
-    // The old aggregate check keeps reporting until the rules are switched.
-    expect(ci.jobs.ci.name).toBe("lint / typecheck / boundary / test");
+    expect(gate.needs).toHaveLength(11);
+    // The old aggregate check is gone; CI is the only required aggregate.
+    expect(ci.jobs.ci).toBeUndefined();
     const run = gate.steps.map((s: Step) => s.run ?? "").join("\n");
     expect(run).toContain('[ "$r" != "success" ]');
   });

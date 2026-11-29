@@ -84,12 +84,12 @@ interface PushPrismaLike {
   };
 }
 
-/** Outcome of PushService.subscribe — distinguishes the three response shapes
- * the route handler maps to HTTP status (503 unavailable / 500 store_failed /
- * 200 ok). */
+/** Outcome of PushService.subscribe — distinguishes the response shapes the
+ * route handler maps to HTTP status (503 unavailable / 409 no_member /
+ * 500 store_failed / 200 ok). */
 type PushSubscribeResult =
   | { ok: true }
-  | { ok: false; reason: "unavailable" | "store_failed" };
+  | { ok: false; reason: "unavailable" | "store_failed" | "no_member" };
 
 /** Outcome of PushService.unsubscribe — delete failures are swallowed/logged
  * inside the service (best-effort), so only "unavailable" (model missing) is
@@ -344,6 +344,9 @@ export class PushService {
       return { ok: false, reason: "unavailable" };
     try {
       const memberId = await this.memberIdForEmail(userEmail);
+      // No account member record: nothing to attach the subscription to, so
+      // store nothing and let the caller say why.
+      if (!memberId) return { ok: false, reason: "no_member" };
       await this.prisma.pushSubscription.upsert({
         where: { endpoint },
         create: { userEmail, memberId, endpoint, p256dh, auth },

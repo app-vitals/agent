@@ -85,6 +85,7 @@ describe("renderAccountDetailPage", () => {
 
   test("edit form, suspend button, agents, members, invites", () => {
     const html = renderAccountDetailPage(base);
+    expect(html).toContain("notification settings are removed");
     expect(html).toContain('action="/admin/accounts/a1/update"');
     expect(html).toContain('name="maxAgents"');
     expect(html).toContain('value="2026-03-05"');

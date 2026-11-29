@@ -597,6 +597,30 @@ describe("PushService.subscribe", () => {
     ]);
   });
 
+  it("returns reason:no_member and stores nothing when the email has no member record", async () => {
+    const calls: unknown[] = [];
+    const prisma = {
+      chatThreadWatch: { findMany: async () => [] },
+      pushSubscription: {
+        findMany: async () => [],
+        deleteMany: async () => ({ count: 0 }),
+        upsert: async (args: unknown) => {
+          calls.push(args);
+          return { id: "sub_1" };
+        },
+      },
+    };
+    const service = makeService(prisma as never, vapid, unusedFetch, "title");
+    const result = await service.subscribe(
+      "nobody@x.com",
+      "https://push/ok",
+      P256DH,
+      AUTH,
+    );
+    expect(result).toEqual({ ok: false, reason: "no_member" });
+    expect(calls).toEqual([]);
+  });
+
   it("returns reason:unavailable when the pushSubscription model is absent", async () => {
     const prisma = {
       chatThreadWatch: { findMany: async () => [] },

@@ -7,6 +7,7 @@
 import type { AccountInvite } from "./account-invites.ts";
 import type { AccountMember } from "./account-members.ts";
 import type { AccountWithCounts } from "./accounts.ts";
+import { REMOVE_MEMBER_CONFIRM } from "./admin-ui-account-pages.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
 import {
   buildSettingsNav,
@@ -101,14 +102,18 @@ function postForm(
   fields: Record<string, string>,
   label: string,
   danger = false,
+  confirmText?: string,
 ): string {
+  const onsubmit = confirmText
+    ? ` onsubmit="return confirm('${confirmText}')"`
+    : "";
   const hidden = Object.entries(fields)
     .map(
       ([k, v]) =>
         `<input type="hidden" name="${escapeHtml(k)}" value="${escapeHtml(v)}" />`,
     )
     .join("");
-  return `<form method="POST" action="${ADMIN_ACCOUNTS_PATH}/${escapeHtml(accountId)}/${action}" style="display:inline;margin:0">${hidden}
+  return `<form method="POST" action="${ADMIN_ACCOUNTS_PATH}/${escapeHtml(accountId)}/${action}"${onsubmit} style="display:inline;margin:0">${hidden}
     <button type="submit" class="btn ${danger ? "btn-danger" : "btn-secondary"}" style="font-size:12px;padding:4px 10px">${label}</button>
   </form>`;
 }
@@ -139,7 +144,14 @@ export function renderAccountDetailPage(opts: AccountDetailPageOpts): string {
       m.role === "owner"
         ? postForm(id, "members/demote", { email: m.email }, "Demote")
         : postForm(id, "members/promote", { email: m.email }, "Make owner"),
-      postForm(id, "members/remove", { email: m.email }, "Remove", true),
+      postForm(
+        id,
+        "members/remove",
+        { email: m.email },
+        "Remove",
+        true,
+        REMOVE_MEMBER_CONFIRM,
+      ),
     ].join(" ")}</td>
   </tr>`,
     )
