@@ -210,6 +210,25 @@ describe("agent-chat image", () => {
     expect(df).not.toMatch(/COPY\s+(\.|runtime|admin)\s/);
   });
 
+  test("the CI gate job needs every ci.yml job except the main-only coverage job and fails on anything but success", () => {
+    // biome-ignore lint/suspicious/noExplicitAny: workflow YAML is untyped
+    const ci = Bun.YAML.parse(
+      readFileSync(join(root, ".github/workflows/ci.yml"), "utf8"),
+    ) as any;
+    const gate = ci.jobs["ci-gate"];
+    expect(gate.name).toBe("CI");
+    expect(gate.if).toBe("always()");
+    const others = Object.keys(ci.jobs).filter(
+      (j) => j !== "ci-gate" && j !== "ci" && j !== "coverage",
+    );
+    expect([...gate.needs].sort()).toEqual(others.sort());
+    expect(gate.needs).toHaveLength(10);
+    // The old aggregate check keeps reporting until the rules are switched.
+    expect(ci.jobs.ci.name).toBe("lint / typecheck / boundary / test");
+    const run = gate.steps.map((s: Step) => s.run ?? "").join("\n");
+    expect(run).toContain('[ "$r" != "success" ]');
+  });
+
   test("the chat image is built by CI before a release can proceed", () => {
     const ci = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
     expect(ci).toContain("docker build -f chat/Dockerfile");
@@ -309,23 +328,15 @@ describe("automatic release on merge to main", () => {
     expect(wf.jobs.release.if).toContain("!cancelled()");
   });
 
-  test("the wait job requires all three CI check-runs and fails on red, missing or timeout", () => {
+  test("the wait job requires the single CI check-run and fails on red, missing or timeout", () => {
     const job = wf.jobs.wait;
     expect(job.permissions.checks).toBe("read");
     expect(job["timeout-minutes"]).toBeGreaterThan(25);
     const run = runText("wait");
-    for (const name of [
-      "lint / typecheck / boundary / test",
-      "runtime docker build",
-      "admin docker build",
-      "chat docker build",
-    ]) {
-      expect(run).toContain(name);
-      // Must match the job names CI actually reports.
-      expect(
-        readFileSync(join(root, ".github/workflows/ci.yml"), "utf8"),
-      ).toContain(`name: ${name}`);
-    }
+    expect(run).toContain('REQUIRED=("CI")');
+    // Must match the job name CI actually reports.
+    const ciRaw = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
+    expect(ciRaw).toContain("name: CI\n    needs:");
     expect(run).toContain("commits/$SHA/check-runs");
     // red: any completed conclusion other than success exits 1
     expect(run).toMatch(/success\) ;;/);

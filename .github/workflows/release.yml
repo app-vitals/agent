@@ -79,7 +79,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SHA: ${{ github.sha }}
         run: |
-          REQUIRED=("lint / typecheck / boundary / test" "runtime docker build" "admin docker build" "chat docker build")
+          REQUIRED=("CI")
           DEADLINE=$((SECONDS + 25 * 60))
           while true; do
             RUNS=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?per_page=100" --paginate --jq '.check_runs[] | {name, status, conclusion}' | jq -s '.')

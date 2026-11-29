@@ -283,6 +283,39 @@ jobs:
             fi
           done
 
+  # Single required check covering every job above except the main-only
+  # coverage publisher. `always()` so a failed, cancelled or skipped job fails
+  # it instead of skipping it. It reports late (it needs every other job), so
+  # anything waiting on it must treat a missing check as pending.
+  ci-gate:
+    name: CI
+    needs:
+      - gates
+      - unit
+      - integration
+      - smoke
+      - admin-e2e
+      - workflow-lint
+      - pack-smoke
+      - admin-docker-build
+      - chat-docker-build
+      - runtime-docker-build
+    if: always()
+    timeout-minutes: 2
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every job to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "needs results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then
+              echo "::error::a CI job did not succeed ($RESULTS)"
+              exit 1
+            fi
+          done
+
   # Publishes one all-layer shipwright-coverage artifact (unit + integration +
   # smoke lcov) for the cross-repo coverage gate. Main only; `always()` so a
   # failed layer still publishes whatever lcov it produced.
