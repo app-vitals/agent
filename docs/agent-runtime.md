@@ -82,7 +82,7 @@ kubelet probes stay green during setup.
    dispatch kind changed) and the periodic reconciler tick.
 7. Slack Socket Mode app, chat poller, session pruner.
 
-Three hooks wired in `boot.ts` ride on the config sync and are gated by the
+Two hooks wired in `boot.ts` ride on the config sync and are gated by the
 bundle's `features` object (held in `agent-features-ref.ts`; absent means all
 off):
 
