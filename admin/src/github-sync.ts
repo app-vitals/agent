@@ -34,7 +34,10 @@
  */
 
 import type { GithubAccessPreviewFn } from "./github-access-preview.ts";
-import { DEPLOYMENT_WIDE_ACCOUNT_KEY } from "./github-agent-installation-crawler.ts";
+import {
+  DEPLOYMENT_WIDE_ACCOUNT_KEY,
+  getAccessRowsAcrossKeys,
+} from "./github-agent-installation-crawler.ts";
 import {
   GITHUB_APPS_STATE_REASONS,
   type GithubAppsState,
@@ -755,8 +758,8 @@ export class GithubSyncService {
       let failed = readFailed;
       if (!failed && repos.size > 0) {
         try {
-          rows = await cache.getAccessRows({
-            accountId,
+          rows = await getAccessRowsAcrossKeys(cache, {
+            accountId: agent.accountId,
             org,
             username,
             repos: [...repos.values()].map((f) => f.slice(f.indexOf("/") + 1)),
