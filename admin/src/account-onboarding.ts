@@ -12,6 +12,7 @@
 
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { normalizeEmail } from "./account-email.ts";
+import { stampMemberId } from "./member-id-stamp.ts";
 
 type OnboardingResult =
   | { kind: "created"; accountId: string }
@@ -73,9 +74,10 @@ export class AccountOnboardingService {
         data: { acceptedAt: new Date() },
       });
       if (claimed.count === 1) {
-        await tx.accountMember.create({
+        const member = await tx.accountMember.create({
           data: { accountId: invite.accountId, email, role: "member" },
         });
+        await stampMemberId(tx, email, member.id);
         return { kind: "joined", accountId: invite.accountId };
       }
     }
@@ -87,9 +89,10 @@ export class AccountOnboardingService {
         maxAgents: this.defaultMaxAgents,
       },
     });
-    await tx.accountMember.create({
+    const owner = await tx.accountMember.create({
       data: { accountId: account.id, email, role: "owner" },
     });
+    await stampMemberId(tx, email, owner.id);
     return { kind: "created", accountId: account.id };
   }
 }
