@@ -113,6 +113,7 @@ export function renderSlackConfigTokenPage(
         buildSettingsNav({ githubEnterprise: true, slackConfigToken: true }),
       active: BASE,
       isAdmin: o.isAdmin ?? false,
+      isOwner: true,
       body: `${error}${notice}${encryptionWarning}
     <div class="card">
       <p class="help-text">The Slack App Configuration token used to create and update agent Slack apps. A deployment-wide token is the default; an account's own token overrides it. Tokens are stored encrypted and never shown.</p>

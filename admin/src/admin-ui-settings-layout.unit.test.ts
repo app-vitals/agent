@@ -6,6 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   buildSettingsNav,
+  filterSettingsNavForRole,
   firstVisibleSettingsItem,
   renderSettingsLayout,
   type SettingsNav,
@@ -121,7 +122,11 @@ describe("buildSettingsNav / firstVisibleSettingsItem (SGL-2.2)", () => {
               path: "/admin/settings/github-enterprise",
               adminOnly: true,
             },
-            { label: "Templates", path: "/admin/settings/templates" },
+            {
+              label: "Templates",
+              path: "/admin/settings/templates",
+              ownerOnly: true,
+            },
           ],
         },
       ],
@@ -150,17 +155,107 @@ describe("buildSettingsNav / firstVisibleSettingsItem (SGL-2.2)", () => {
       "A",
     ]);
   });
-  test("first visible item respects adminOnly", () => {
+  test("first visible item respects the viewer role", () => {
     const nav = buildSettingsNav(both);
-    expect(firstVisibleSettingsItem(nav, true)?.label).toBe(
+    expect(firstVisibleSettingsItem(nav, "admin")?.label).toBe(
       "GitHub Enterprise",
     );
-    expect(firstVisibleSettingsItem(nav, false)?.label).toBe("Templates");
+    expect(firstVisibleSettingsItem(nav, "owner")?.label).toBe("Templates");
+    expect(firstVisibleSettingsItem(nav, "member")).toBeUndefined();
     expect(
       firstVisibleSettingsItem(
         buildSettingsNav({ githubEnterprise: true }),
-        false,
+        "owner",
       ),
     ).toBeUndefined();
+  });
+  test("a member lands on the unflagged Notifications item", () => {
+    const nav = buildSettingsNav({
+      ...both,
+      accounts: true,
+      extraItems: [
+        { section: "Account", label: "Notifications", path: "/n" },
+        {
+          section: "Platform",
+          label: "System crons",
+          path: "/c",
+          adminOnly: true,
+        },
+      ],
+    });
+    expect(firstVisibleSettingsItem(nav, "member")).toBeDefined();
+    expect(
+      firstVisibleSettingsItem(
+        filterSettingsNavForRole(nav, "member"),
+        "member",
+      )?.label,
+    ).toBe("Notifications");
+  });
+});
+
+describe("filterSettingsNavForRole (ACM-7.2)", () => {
+  const nav = buildSettingsNav({
+    githubEnterprise: true,
+    templates: true,
+    slackConfigToken: true,
+    accounts: true,
+    extraItems: [
+      { section: "Account", label: "Notifications", path: "/n" },
+      {
+        section: "Platform",
+        label: "System crons",
+        path: "/c",
+        adminOnly: true,
+      },
+    ],
+  });
+  const labels = (role: Parameters<typeof filterSettingsNavForRole>[1]) =>
+    filterSettingsNavForRole(nav, role).sections.flatMap((s) =>
+      s.items.map((i) => i.label),
+    );
+
+  test("flags Templates and Slack config token ownerOnly", () => {
+    const items = nav.sections.flatMap((s) => s.items);
+    const flag = (l: string) => items.find((i) => i.label === l);
+    expect(flag("Templates")?.ownerOnly).toBe(true);
+    expect(flag("Slack config token")?.ownerOnly).toBe(true);
+    expect(flag("GitHub Enterprise")?.adminOnly).toBe(true);
+    expect(flag("Notifications")?.ownerOnly).toBeUndefined();
+  });
+  test("admin sees every item", () => {
+    expect(labels("admin")).toEqual([
+      "Account",
+      "Notifications",
+      "GitHub Enterprise",
+      "Slack config token",
+      "Templates",
+      "Accounts",
+      "System crons",
+    ]);
+  });
+  test("owner sees all non-adminOnly items", () => {
+    expect(labels("owner")).toEqual([
+      "Account",
+      "Notifications",
+      "Slack config token",
+      "Templates",
+    ]);
+  });
+  test("member sees only unflagged items and not Account", () => {
+    expect(labels("member")).toEqual(["Notifications"]);
+  });
+  test("no role behaves like a member except Account is left to the caller", () => {
+    expect(labels(null)).toContain("Notifications");
+    expect(labels(null)).not.toContain("Templates");
+  });
+  test("renderSettingsLayout hides ownerOnly unless isOwner or isAdmin", () => {
+    const base = { userName: "u", title: "T", nav, active: "/n", body: "" };
+    expect(renderSettingsLayout(base)).not.toContain("Templates");
+    expect(renderSettingsLayout({ ...base, isOwner: true })).toContain(
+      "Templates",
+    );
+    expect(renderSettingsLayout({ ...base, isAdmin: true })).toContain(
+      "Templates",
+    );
   });
 });

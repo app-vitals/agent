@@ -94,7 +94,12 @@ function fakeService() {
 }
 
 function setup(
-  opts: { isAdmin?: boolean; scope?: CallerScope } = {},
+  opts: {
+    isAdmin?: boolean;
+    scope?: CallerScope;
+    /** Role of u@x.com in acct-1; default "owner" (a non-admin is an owner). */
+    role?: "owner" | "member";
+  } = {},
 ): { app: Hono<AdminUIEnv> } & ReturnType<typeof fakeService> {
   const svc = fakeService();
   const app = new Hono<AdminUIEnv>();
@@ -108,6 +113,16 @@ function setup(
     templateService: svc.service,
     callerScopeResolver: async () =>
       opts.scope ?? { kind: "scoped", accountId: null, agentIds: [] },
+    members: {
+      getByEmail: async () =>
+        ({
+          id: "m1",
+          accountId: "acct-1",
+          email: "u@x.com",
+          role: opts.role ?? "owner",
+          createdAt: now,
+        }) as never,
+    },
     accounts: {
       listWithCounts: async () =>
         [
@@ -136,7 +151,7 @@ const form = (fields: Record<string, string>) => ({
   headers: { "Content-Type": "application/x-www-form-urlencoded" },
   body: new URLSearchParams(fields).toString(),
 });
-const member: CallerScope = {
+const ownerScope: CallerScope = {
   kind: "scoped",
   accountId: "acct-1",
   agentIds: [],
@@ -257,16 +272,16 @@ describe("/admin/settings/templates smoke", () => {
     expect(await res.text()).toContain("unknown specialty ghost");
   });
 
-  it("offers an account member only their own account", async () => {
-    const { app } = setup({ isAdmin: false, scope: member });
+  it("offers an account owner only their own account", async () => {
+    const { app } = setup({ isAdmin: false, scope: ownerScope });
     const html = await (await app.request(BASE)).text();
     expect(html).toContain("Acme");
     expect(html).not.toContain("Globex");
     expect(html).not.toContain("Deployment-wide");
   });
 
-  it("pins member writes to their account and rejects other accounts", async () => {
-    const { app, rows } = setup({ isAdmin: false, scope: member });
+  it("pins owner writes to their account and rejects other accounts", async () => {
+    const { app, rows } = setup({ isAdmin: false, scope: ownerScope });
     const ok = await app.request(
       `${BASE}/items`,
       form({ accountId: "", specialty: "", kind: "tool", key: "Bash" }),
@@ -317,6 +332,28 @@ describe("/admin/settings/templates smoke", () => {
     // Still editable: the seeded row keeps its Save and Remove buttons.
     expect(seeded).toContain("Save");
     expect(seeded).toContain("Remove");
+  });
+
+  it("403s a plain account member on GET and every mutating route (ACM-7.2)", async () => {
+    const { app, rows } = setup({
+      isAdmin: false,
+      scope: ownerScope,
+      role: "member",
+    });
+    expect((await app.request(BASE)).status).toBe(403);
+    for (const path of ["items", "items/delete", "delete"]) {
+      const res = await app.request(
+        `${BASE}/${path}`,
+        form({ accountId: "", specialty: "", kind: "tool", key: "Bash" }),
+      );
+      expect(res.status).toBe(403);
+    }
+    expect(rows).toHaveLength(0);
+  });
+
+  it("lets an account owner in, scoped to their own account (ACM-7.2)", async () => {
+    const { app } = setup({ isAdmin: false, scope: ownerScope });
+    expect((await app.request(BASE)).status).toBe(200);
   });
 
   it("403s a non-admin without an account", async () => {

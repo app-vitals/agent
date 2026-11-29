@@ -45,6 +45,45 @@ export function lookupAccountKeys(accountId?: string | null): string[] {
     : [DEPLOYMENT_WIDE_ACCOUNT_KEY];
 }
 
+/**
+ * Reads per-user access rows under every key in lookupAccountKeys(accountId)
+ * and merges them. The writer files rows under the resolved lookup App's scope
+ * key, which is DEPLOYMENT_WIDE_ACCOUNT_KEY when an account's agent falls back
+ * to a deployment-wide lookup App, so a single-key read under the agent's own
+ * account finds nothing. For the same repo the agent's own account row wins
+ * over the deployment row. Read-side only; the store keeps its single-key shape.
+ */
+export async function getAccessRowsAcrossKeys<R extends { repo: string }>(
+  store: {
+    getAccessRows(query: {
+      accountId: string;
+      org: string;
+      username: string;
+      repos: string[];
+    }): Promise<R[]>;
+  },
+  query: {
+    accountId?: string | null;
+    org: string;
+    username: string;
+    repos: string[];
+  },
+): Promise<R[]> {
+  const merged = new Map<string, R>();
+  for (const accountId of lookupAccountKeys(query.accountId)) {
+    const rows = await store.getAccessRows({
+      accountId,
+      org: query.org,
+      username: query.username,
+      repos: query.repos,
+    });
+    for (const row of rows) {
+      if (!merged.has(row.repo)) merged.set(row.repo, row);
+    }
+  }
+  return [...merged.values()];
+}
+
 /** The slice of the installer client the crawl needs. */
 export type AgentInstallationClient = Pick<
   InstallationRepoClient,

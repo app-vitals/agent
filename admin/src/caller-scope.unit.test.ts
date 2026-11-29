@@ -3,6 +3,7 @@ import {
   type CallerScope,
   type CallerScopeDeps,
   resolveCallerScope,
+  resolveViewerRole,
   scopeIncludesAgent,
   taskStoreViewScope,
 } from "./caller-scope.ts";
@@ -11,18 +12,39 @@ function makeDeps(opts: {
   account?: Record<string, string>;
   accountAgents?: Record<string, string[]>;
   members?: Record<string, string[]>;
+  roles?: Record<string, string>;
 }): CallerScopeDeps {
   return {
     getAccountIdByEmail: async (e) => opts.account?.[e] ?? null,
     listAgentIdsByAccount: async (id) => opts.accountAgents?.[id] ?? [],
     listMemberAgentIds: async (e) => opts.members?.[e] ?? [],
+    getAccountMembershipByEmail: async (e) => {
+      const accountId = opts.account?.[e];
+      const role = opts.roles?.[e];
+      return accountId && role ? { accountId, role } : null;
+    },
   };
 }
 
 const deps = makeDeps({
-  account: { "a@x.com": "acct-a", "both@x.com": "acct-a" },
+  account: {
+    "a@x.com": "acct-a",
+    "both@x.com": "acct-a",
+    "mem@x.com": "acct-a",
+    "memboth@x.com": "acct-a",
+  },
+  roles: {
+    "a@x.com": "owner",
+    "both@x.com": "owner",
+    "mem@x.com": "member",
+    "memboth@x.com": "member",
+  },
   accountAgents: { "acct-a": ["ag-1", "ag-2"] },
-  members: { "m@x.com": ["ag-9"], "both@x.com": ["ag-2", "ag-9"] },
+  members: {
+    "m@x.com": ["ag-9"],
+    "both@x.com": ["ag-2", "ag-9"],
+    "memboth@x.com": ["ag-9"],
+  },
 });
 
 const run = (email: string, isAdmin = false, flagEnabled = true) =>
@@ -33,8 +55,35 @@ describe("resolveCallerScope", () => {
     expect(await run("a@x.com", true)).toEqual({ kind: "all" });
   });
 
-  it("account member gets every account agent", async () => {
+  it("account owner gets every account agent", async () => {
     expect(await run("a@x.com")).toEqual({
+      kind: "scoped",
+      accountId: "acct-a",
+      agentIds: ["ag-1", "ag-2"],
+    });
+  });
+
+  it("account member (flag on) gets only AgentMember agents, keeps accountId", async () => {
+    expect(await run("mem@x.com")).toEqual({
+      kind: "scoped",
+      accountId: "acct-a",
+      agentIds: [],
+    });
+    expect(await run("memboth@x.com")).toEqual({
+      kind: "scoped",
+      accountId: "acct-a",
+      agentIds: ["ag-9"],
+    });
+  });
+
+  it("deps without the role lookup keep the legacy account-agent behavior", async () => {
+    const { getAccountMembershipByEmail: _omit, ...legacy } = deps;
+    expect(
+      await resolveCallerScope(
+        { email: "mem@x.com", isAdmin: false, flagEnabled: true },
+        legacy,
+      ),
+    ).toEqual({
       kind: "scoped",
       accountId: "acct-a",
       agentIds: ["ag-1", "ag-2"],
@@ -112,5 +161,66 @@ describe("taskStoreViewScope (SSP-6.8)", () => {
     expect(
       taskStoreViewScope({ kind: "scoped", accountId: null, agentIds: ["a1"] }),
     ).toEqual({ kind: "none" });
+  });
+});
+
+describe("resolveViewerRole", () => {
+  const role = (email: string, isAdmin = false) =>
+    resolveViewerRole({ email, isAdmin }, deps);
+
+  it("admin for allowlisted callers, even with a member row", async () => {
+    expect(await role("mem@x.com", true)).toBe("admin");
+    expect(await role("nobody@x.com", true)).toBe("admin");
+  });
+
+  it("owner or member from the account role, case-insensitive", async () => {
+    expect(await role("A@x.com")).toBe("owner");
+    expect(await role("mem@x.com")).toBe("member");
+  });
+
+  it("null for a caller with no account", async () => {
+    expect(await role("none@x.com")).toBeNull();
+    expect(await role("m@x.com")).toBeNull();
+  });
+
+  it("null for an unknown role value or deps without the lookup", async () => {
+    expect(
+      await resolveViewerRole(
+        { email: "x@x.com", isAdmin: false },
+        {
+          getAccountMembershipByEmail: async () => ({
+            accountId: "a",
+            role: "weird",
+          }),
+        },
+      ),
+    ).toBeNull();
+    expect(
+      await resolveViewerRole({ email: "x@x.com", isAdmin: false }, {}),
+    ).toBeNull();
+  });
+});
+
+describe("resolveCallerScope matrix: role x flag", () => {
+  const cases: Array<[string, boolean, string[], string | null]> = [
+    ["a@x.com", true, ["ag-1", "ag-2"], "acct-a"], // owner, flag on
+    ["a@x.com", false, [], null], // owner, flag off
+    ["memboth@x.com", true, ["ag-9"], "acct-a"], // member, flag on
+    ["memboth@x.com", false, ["ag-9"], null], // member, flag off
+    ["none@x.com", true, [], null], // no account
+    ["none@x.com", false, [], null],
+  ];
+  for (const [email, flag, agentIds, accountId] of cases) {
+    it(`${email} flag=${flag}`, async () => {
+      expect(await run(email, false, flag)).toEqual({
+        kind: "scoped",
+        accountId,
+        agentIds,
+      });
+    });
+  }
+  it("admin is all regardless of flag", async () => {
+    expect(await run("a@x.com", true, false)).toEqual({ kind: "all" });
+    expect(await run("a@x.com", true, true)).toEqual({ kind: "all" });
   });
 });

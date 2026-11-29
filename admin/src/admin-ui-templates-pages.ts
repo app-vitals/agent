@@ -178,6 +178,7 @@ export function renderTemplatesPage(o: TemplatesPageOpts): string {
         o.nav ?? buildSettingsNav({ githubEnterprise: true, templates: true }),
       active: BASE,
       isAdmin: o.isAdmin ?? false,
+      isOwner: true,
       body: `${error}${notice}
     <div class="card">
       <p class="help-text">Default env vars, tools, plugins, crons and plugin marketplaces for new agents in a scope. Secret values are masked after saving; leave <code>***</code> to keep the stored value.</p>

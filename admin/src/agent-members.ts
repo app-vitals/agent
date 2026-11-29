@@ -2,46 +2,81 @@
  * agent/src/agent-members.ts
  * AgentMemberService — authorized human members per agent (access control).
  *
- * Membership rows are keyed by [agentId, email] (unique constraint) — an
- * email can be a member of multiple agents, and an agent can have multiple
- * member emails.
+ * ACM-4.1: reads and writes key on AgentMember.memberId (AccountMember.id).
+ * Callers still pass emails; they are resolved to a member id through the
+ * AccountMember lookup, and emails handed back are resolved the same way. Rows
+ * whose memberId is null (not yet backfilled) are skipped. The [agentId, email]
+ * unique constraint stays in place and still guards duplicate adds.
  */
 
 import type { AgentMember, PrismaClient } from "../prisma/client/client.ts";
+import { normalizeEmail } from "./account-email.ts";
+import { PrincipalLookupService } from "./principal-lookup.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 
 export type { AgentMember };
 
 export class AgentMemberService {
-  constructor(private prisma: PrismaClient) {}
+  private readonly lookup: PrincipalLookupService;
+
+  constructor(private prisma: PrismaClient) {
+    this.lookup = new PrincipalLookupService(prisma);
+  }
+
+  private async memberIdForEmail(email: string): Promise<string | null> {
+    return (await this.lookup.findIdByEmail(email))?.id ?? null;
+  }
 
   /**
-   * List all memberships for a given agent.
+   * List all memberships for a given agent. Rows with a null memberId, or a
+   * memberId that no longer resolves, are skipped; `email` on each returned
+   * row is the member's current email from the lookup.
    */
   async listByAgentId(agentId: string): Promise<AgentMember[]> {
-    return this.prisma.agentMember.findMany({ where: { agentId } });
+    const rows = await this.prisma.agentMember.findMany({
+      where: { agentId, memberId: { not: null } },
+    });
+    const { principals } = await this.lookup.resolveMany(
+      rows.flatMap((r) => (r.memberId ? [r.memberId] : [])),
+    );
+    const emails = new Map(principals.map((p) => [p.id, p.email]));
+    return rows.flatMap((r) => {
+      const email = r.memberId ? emails.get(r.memberId) : null;
+      return email ? [{ ...r, email }] : [];
+    });
+  }
+
+  /** List all memberships for a given AccountMember id. */
+  async listByMemberId(memberId: string): Promise<AgentMember[]> {
+    return this.prisma.agentMember.findMany({ where: { memberId } });
   }
 
   /**
-   * List all memberships for a given email, case-sensitive as stored.
-   * Callers are expected to lowercase the email before calling.
+   * List all memberships for the member owning `email` (case-insensitive).
+   * Empty when the email has no AccountMember.
    */
   async listByEmail(email: string): Promise<AgentMember[]> {
-    return this.prisma.agentMember.findMany({ where: { email } });
+    const memberId = await this.memberIdForEmail(email);
+    return memberId ? this.listByMemberId(memberId) : [];
   }
 
   /**
-   * Returns whether a membership row exists for the given agentId+email pair.
+   * Returns whether the member owning `email` has a membership row for the agent.
    */
   async exists(agentId: string, email: string): Promise<boolean> {
-    const membership = await this.prisma.agentMember.findUnique({
-      where: { agentId_email: { agentId, email } },
+    const memberId = await this.memberIdForEmail(email);
+    if (!memberId) return false;
+    const membership = await this.prisma.agentMember.findFirst({
+      where: { agentId, memberId },
+      select: { id: true },
     });
     return membership !== null;
   }
 
   /**
-   * Create a membership row for the given agentId and email.
+   * Create a membership row for the given agentId and email, stamped with the
+   * email's AccountMember id (null when the email has no member yet — such a
+   * row is skipped by reads until backfilled).
    * Throws (unique-constraint violation) if the membership already exists —
    * callers are expected to catch and handle "already a member" as a no-op.
    *
@@ -54,7 +89,14 @@ export class AgentMemberService {
     email: string,
     client: PrismaTransactionClient = this.prisma,
   ): Promise<AgentMember> {
-    return client.agentMember.create({ data: { agentId, email } });
+    const normalized = normalizeEmail(email);
+    const member = await client.accountMember.findUnique({
+      where: { email: normalized },
+      select: { id: true },
+    });
+    return client.agentMember.create({
+      data: { agentId, email: normalized, memberId: member?.id ?? null },
+    });
   }
 
   /**

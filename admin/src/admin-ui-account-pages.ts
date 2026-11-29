@@ -105,6 +105,7 @@ export function renderAccountPage(opts: AccountPageOpts): string {
       active: ACCOUNT_PATH,
       toolbarPath: "/admin/settings",
       isAdmin: opts.isAdmin ?? false,
+      isOwner: true,
       body: `${errorHtml}
     <div class="card">
       <div class="card-title">Account</div>

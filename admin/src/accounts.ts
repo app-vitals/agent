@@ -71,6 +71,17 @@ export class AccountService {
     return member?.account ?? null;
   }
 
+  /** Account id + role of the member with this email, or null. */
+  async getMembershipByEmail(
+    email: string,
+  ): Promise<{ accountId: string; role: string } | null> {
+    const member = await this.prisma.accountMember.findUnique({
+      where: { email: normalizeEmail(email) },
+      select: { accountId: true, role: true },
+    });
+    return member ?? null;
+  }
+
   async list(): Promise<Account[]> {
     return this.prisma.account.findMany({ orderBy: { createdAt: "asc" } });
   }
