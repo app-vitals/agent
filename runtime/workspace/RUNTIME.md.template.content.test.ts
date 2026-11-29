@@ -111,3 +111,28 @@ describe("RUNTIME.md.template — Slack Style section", () => {
     expect(slackStyle()).toContain("stay full-length");
   });
 });
+
+describe("RUNTIME.md.template — sender email in message prefix (ACM-8.2)", () => {
+  function messageFormat(): string {
+    const template = readTemplate();
+    const start = template.indexOf("### Message Format");
+    expect(start).toBeGreaterThan(-1);
+    return template.slice(start, template.indexOf("\n### ", start + 1));
+  }
+
+  it("documents the [Name <email>]: prefix form", () => {
+    expect(messageFormat()).toContain("[Name <email>]: ");
+  });
+
+  it("states the email identifies the requester of that message", () => {
+    expect(messageFormat().toLowerCase()).toContain("requester");
+  });
+
+  it("forbids writing the email into repo files, branch names or PR text", () => {
+    const section = messageFormat().toLowerCase();
+    expect(section).toContain("must not");
+    expect(section).toContain("repo files");
+    expect(section).toContain("branch names");
+    expect(section).toContain("pr text");
+  });
+});

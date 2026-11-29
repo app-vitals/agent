@@ -261,24 +261,58 @@ function gateNotice(
 }
 
 /**
- * Resolves the sender's email and checks it against isAllowedSlackSender(),
+ * Checks an already-resolved sender email against isAllowedSlackSender(),
  * logging a debug line for rejected senders. Returns true when the handler
- * should return early (reject) — shared by all three event handlers so the
- * resolve/check/log sequence isn't repeated per handler.
+ * should return early (reject). The email is resolved once per handler via
+ * resolveSenderEmail() and shared with the prompt prefix (ACM-8.2).
  */
-async function shouldRejectSlackSender(
+function shouldRejectSlackSender(
+  userId: string,
+  senderEmail: string | undefined,
+  membershipRef: AgentSlackMembershipRef,
+): boolean {
+  if (isAllowedSlackSender(senderEmail, membershipRef)) return false;
+  console.log(`[slack] rejected sender (not a member): user=${userId}`);
+  return true;
+}
+
+/**
+ * Resolves a Slack user's email for the sender prefix and membership gate.
+ * Never throws: a failed or rejected lookup yields undefined, which callers
+ * treat as "no email known" (ACM-8.2).
+ */
+export async function resolveSenderEmail(
   userId: string,
   // biome-ignore lint/suspicious/noExplicitAny: Bolt client type is complex
   client: any,
   resolveUserEmailFn: ResolveUserEmailFn,
-  membershipRef: AgentSlackMembershipRef,
-): Promise<boolean> {
-  const senderEmail = await resolveUserEmailFn(userId, client).catch(
-    () => undefined,
-  );
-  if (isAllowedSlackSender(senderEmail, membershipRef)) return false;
-  console.log(`[slack] rejected sender (not a member): user=${userId}`);
-  return true;
+): Promise<string | undefined> {
+  try {
+    return await resolveUserEmailFn(userId, client);
+  } catch {
+    return undefined;
+  }
+}
+
+// A plain `local@domain` address with no whitespace or brackets. Anything
+// else (e.g. a value smuggling `>]: ` or a newline) is rejected outright.
+const SENDER_EMAIL_PATTERN = /^[^\s@<>[\]]+@[^\s@<>[\]]+$/;
+
+/**
+ * Builds the prefix that marks who sent a prompt: `[Name]: ` or, when a
+ * plain email is known, `[Name <email>]: ` (ACM-8.2). The display name is
+ * untrusted, so square brackets, angle brackets, `@` and line breaks are
+ * removed (line breaks collapse to spaces) — a name cannot close the prefix
+ * early, pose as an email, or forge a second sender.
+ */
+export function formatSenderPrefix(name: string, email?: string): string {
+  const safeName = name
+    .replace(/[[\]<>@]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return email && SENDER_EMAIL_PATTERN.test(email)
+    ? `[${safeName} <${email}>]: `
+    : `[${safeName}]: `;
 }
 
 // Normalizes text for the speak-marker fallback's duplicate-content check:
@@ -680,14 +714,12 @@ export function createSlackApp(
       return;
     }
 
+    const senderEmail = msg.user
+      ? await resolveSenderEmail(msg.user, client, resolveUserEmailFn)
+      : undefined;
     if (
       msg.user &&
-      (await shouldRejectSlackSender(
-        msg.user,
-        client,
-        resolveUserEmailFn,
-        membershipRef,
-      ))
+      shouldRejectSlackSender(msg.user, senderEmail, membershipRef)
     ) {
       return;
     }
@@ -731,7 +763,7 @@ export function createSlackApp(
 
     if (msg.user) {
       const name = await resolveUserFn(msg.user, client);
-      prompt = `[${name}]: ${prompt}`;
+      prompt = `${formatSenderPrefix(name, senderEmail)}${prompt}`;
     }
 
     if (!isDM && msg.thread_ts) {
@@ -894,14 +926,12 @@ export function createSlackApp(
       return;
     }
 
+    const senderEmail = ev.user
+      ? await resolveSenderEmail(ev.user, client, resolveUserEmailFn)
+      : undefined;
     if (
       ev.user &&
-      (await shouldRejectSlackSender(
-        ev.user,
-        client,
-        resolveUserEmailFn,
-        membershipRef,
-      ))
+      shouldRejectSlackSender(ev.user, senderEmail, membershipRef)
     ) {
       return;
     }
@@ -936,7 +966,7 @@ export function createSlackApp(
 
     if (ev.user) {
       const name = await resolveUserFn(ev.user as string, client);
-      prompt = `[${name}]: ${prompt}`;
+      prompt = `${formatSenderPrefix(name, senderEmail)}${prompt}`;
     }
 
     if (event.thread_ts && !(await getSessionFn(sessionKey))) {
@@ -958,8 +988,19 @@ export function createSlackApp(
                 m.ts !== (event.ts as string),
             )
             .map(async (m) => {
-              const name = await resolveUserFn(m.user as string, client);
-              return `[${name}]: ${m.text}`;
+              const userId = m.user as string;
+              const name = await resolveUserFn(userId, client);
+              // The current sender's email was already resolved above —
+              // reuse it rather than a second lookup.
+              const email =
+                userId === ev.user
+                  ? senderEmail
+                  : await resolveSenderEmail(
+                      userId,
+                      client,
+                      resolveUserEmailFn,
+                    );
+              return `${formatSenderPrefix(name, email)}${m.text}`;
             }),
         );
         if (historyLines.length > 0) {
@@ -1110,14 +1151,12 @@ export function createSlackApp(
       return;
     }
 
-    if (
-      await shouldRejectSlackSender(
-        ev.user,
-        client,
-        resolveUserEmailFn,
-        membershipRef,
-      )
-    ) {
+    const senderEmail = await resolveSenderEmail(
+      ev.user,
+      client,
+      resolveUserEmailFn,
+    );
+    if (shouldRejectSlackSender(ev.user, senderEmail, membershipRef)) {
       return;
     }
 
