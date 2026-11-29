@@ -10,11 +10,8 @@ describe("createAgentFeaturesRef", () => {
   it("is undefined until set, then reflects the latest features", () => {
     const ref = createAgentFeaturesRef();
     expect(ref.get()).toBeUndefined();
-    ref.set({ transcriptUpload: true, repoAccessCheck: false });
-    expect(ref.get()).toEqual({
-      transcriptUpload: true,
-      repoAccessCheck: false,
-    });
+    ref.set({ repoAccessCheck: true });
+    expect(ref.get()).toEqual({ repoAccessCheck: true });
     ref.set(undefined);
     expect(ref.get()).toBeUndefined();
   });
