@@ -123,8 +123,10 @@ account). Expiry disables crons only; nothing is deprovisioned.
 
 ### Web Push
 
-`push-service.ts` (targets users via `ChatThreadWatch`, prunes 404/410
-subscriptions), `push-sender.ts` (injected `fetch`, VAPID JWT), `push-crypto.ts`
+`push-service.ts` (targets watchers by `ChatThreadWatch.memberId` and delivers to
+`PushSubscription.memberId` rows; emails from callers are resolved to member ids
+through `PrincipalLookupService`; rows with a null `memberId` are skipped; prunes
+404/410 subscriptions), `push-sender.ts` (injected `fetch`, VAPID JWT), `push-crypto.ts`
 (hand-rolled RFC 8291/8292 on `node:crypto`), `push-content.ts` (content policy
 `generic` < `title` < `preview`, capped by the operator ceiling), `push-toggle.ts`
 (thread-page toggle; renders `""` when push is off), `admin-ui-push-test.ts`
