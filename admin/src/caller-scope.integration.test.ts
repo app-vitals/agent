@@ -84,6 +84,7 @@ describeOrSkip("caller scope role resolver (integration)", () => {
       kind: "scoped",
       accountId,
       agentIds: [sideAgentId],
+      role: "member",
     });
     expect(await scope("owner@acme.com", false)).toEqual({
       kind: "scoped",
