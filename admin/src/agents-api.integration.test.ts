@@ -96,6 +96,22 @@ const CODING_TYPE: SpecialtyType = {
  * specialty. tryGetType() returns undefined (no fallback) for anything
  * not in the map, mirroring SpecialtyTypes's real contract.
  */
+// ACM-4.1: AgentMember reads key on memberId, so seeded members need an
+// AccountMember to resolve through.
+async function seedAgentMember(
+  prisma: PrismaClient,
+  agentId: string,
+  email: string,
+) {
+  const account = await prisma.account.create({ data: { name: "Acme" } });
+  const member = await prisma.accountMember.create({
+    data: { accountId: account.id, email, role: "member" },
+  });
+  await prisma.agentMember.create({
+    data: { agentId, email, memberId: member.id },
+  });
+}
+
 function fakeSpecialtyTypes(
   byType: Record<string, SpecialtyType> = { coding: CODING_TYPE },
 ): SpecialtyTypeResolver {
@@ -181,6 +197,8 @@ describeOrSkip("admin CRUD API (integration)", () => {
     await prisma.agentEnv.deleteMany();
     await prisma.agentMember.deleteMany();
     await prisma.agent.deleteMany();
+    await prisma.accountMember.deleteMany();
+    await prisma.account.deleteMany();
 
     agentId = await createAgent(prisma);
     cookie = await makeSessionCookie();
@@ -615,9 +633,7 @@ describeOrSkip("admin CRUD API (integration)", () => {
         Cookie: `admin_session=${cookie}`,
       },
     });
-    await prisma.agentMember.create({
-      data: { agentId, email: "member@example.com" },
-    });
+    await seedAgentMember(prisma, agentId, "member@example.com");
 
     const secondPatchRes = await app.request(`/agents/${agentId}`, {
       method: "PATCH",
@@ -745,6 +761,8 @@ describeOrSkip("PATCH /agents/:id podServiceAccountName (integration)", () => {
     await prisma.agentEnv.deleteMany();
     await prisma.agentMember.deleteMany();
     await prisma.agent.deleteMany();
+    await prisma.accountMember.deleteMany();
+    await prisma.account.deleteMany();
     agentId = await createAgent(prisma);
     cookie = await makeSessionCookie();
     reconciled.length = 0;
@@ -784,9 +802,7 @@ describeOrSkip("PATCH /agents/:id podServiceAccountName (integration)", () => {
       SESSION_SECRET,
       "HS256",
     );
-    await prisma.agentMember.create({
-      data: { agentId, email: "member@example.com" },
-    });
+    await seedAgentMember(prisma, agentId, "member@example.com");
     const res = await patch(
       appWith(true),
       { podServiceAccountName: "sa" },
