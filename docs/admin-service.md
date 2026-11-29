@@ -254,7 +254,8 @@ suite in `admin/e2e/` against a local server on port 3490. Docker:
 nullable `memberId` columns (UserNotificationPrefs, ChatThreadWatch, PushSubscription,
 AgentMember) by email match against AccountMember. It needs
 `DATABASE_URL_SHIPWRIGHT_ADMIN` and takes `--dry-run`, `--overrides <file>` and
-`--report <file>`.
+`--report <file>`. `--verify` is read-only: it prints null and dangling `memberId` counts and
+emails per table and exits 1 when any exist.
 
 `admin-spec.ts` references `scripts/generate-admin-spec.ts` as the generator of
 the composed `openapi.json`; that script is not present in this repo tree, so

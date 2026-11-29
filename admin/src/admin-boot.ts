@@ -47,6 +47,7 @@ import { createAccountCreatedNotifier } from "./account-created-notifier.ts";
 import { AccountInviteService } from "./account-invites.ts";
 import { AccountLifecycle } from "./account-lifecycle.ts";
 import { AccountMemberService } from "./account-members.ts";
+import { ensureAccountMember } from "./ensure-account-member.ts";
 import { AccountOnboardingService } from "./account-onboarding.ts";
 import { AccountTrialExpirySweeper } from "./account-trial-expiry-sweeper.ts";
 import { AccountTrialWarningSweeper } from "./account-trial-warning-sweeper.ts";
@@ -730,6 +731,8 @@ export async function startAdmin(
     githubEnterpriseApi: (path, init) =>
       githubEnterpriseApp.request(path, init),
     agentsApi: (path, init) => adminApiApp.request(path, init),
+    ensureAccountMember: (input) =>
+      prisma.$transaction((tx) => ensureAccountMember(tx, input)),
     accountServices: {
       accounts: new AccountService(prisma),
       members: new AccountMemberService(prisma),

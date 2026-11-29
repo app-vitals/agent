@@ -178,3 +178,76 @@ export async function runMemberIdBackfill(
     ),
   };
 }
+
+export interface MemberIdProblems {
+  count: number;
+  /** Distinct emails of the affected rows, sorted. */
+  emails: string[];
+}
+
+export interface MemberIdVerifyReport {
+  tables: Record<
+    BackfillTable,
+    { null: MemberIdProblems; dangling: MemberIdProblems }
+  >;
+  /** True when any table has a null or dangling memberId. */
+  hasProblems: boolean;
+}
+
+/**
+ * Read-only check (--verify): per table, the rows whose memberId is null and
+ * the rows whose memberId names no AccountMember, each with a count and the
+ * distinct emails. Writes nothing.
+ */
+export async function verifyMemberIds(
+  prisma: PrismaClient,
+): Promise<MemberIdVerifyReport> {
+  const known = new Set(
+    (await prisma.accountMember.findMany({ select: { id: true } })).map(
+      (m) => m.id,
+    ),
+  );
+  const rowsByTable: Record<
+    BackfillTable,
+    () => Promise<{ email: string; memberId: string | null }[]>
+  > = {
+    UserNotificationPrefs: async () =>
+      (
+        await prisma.userNotificationPrefs.findMany({
+          select: { userEmail: true, memberId: true },
+        })
+      ).map((r) => ({ email: r.userEmail, memberId: r.memberId })),
+    ChatThreadWatch: async () =>
+      (
+        await prisma.chatThreadWatch.findMany({
+          select: { userEmail: true, memberId: true },
+        })
+      ).map((r) => ({ email: r.userEmail, memberId: r.memberId })),
+    PushSubscription: async () =>
+      (
+        await prisma.pushSubscription.findMany({
+          select: { userEmail: true, memberId: true },
+        })
+      ).map((r) => ({ email: r.userEmail, memberId: r.memberId })),
+    AgentMember: async () =>
+      prisma.agentMember.findMany({ select: { email: true, memberId: true } }),
+  };
+
+  const summarize = (rows: { email: string }[]): MemberIdProblems => ({
+    count: rows.length,
+    emails: [...new Set(rows.map((r) => normalizeEmail(r.email)))].sort(),
+  });
+
+  const tables = {} as MemberIdVerifyReport["tables"];
+  let hasProblems = false;
+  for (const table of BACKFILL_TABLES) {
+    const rows = await rowsByTable[table]();
+    const nullRows = summarize(rows.filter((r) => r.memberId === null));
+    const dangling = summarize(
+      rows.filter((r) => r.memberId !== null && !known.has(r.memberId)),
+    );
+    if (nullRows.count > 0 || dangling.count > 0) hasProblems = true;
+    tables[table] = { null: nullRows, dangling };
+  }
+  return { tables, hasProblems };
+}
