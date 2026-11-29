@@ -98,19 +98,19 @@ jobs:
           echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
           start=$(date +%s)
           rc=0
-          bun run test:unit --coverage --coverage-reporter=lcov || rc=$?
+          bun run test:unit --coverage --coverage-reporter=lcov --coverage-dir=coverage/unit || rc=$?
           end=$(date +%s)
           echo "| unit | $((end - start))s (exit $rc) |" >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
 
-      # Published for the cross-repo coverage gate, which reads exclusions from
-      # .shipwright/coverage.json rather than hardcoding them.
-      - name: Upload coverage artifact
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      # Per-layer lcov; the coverage job below merges the three layers into the
+      # single shipwright-coverage artifact the cross-repo coverage gate reads.
+      - name: Upload unit coverage
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: shipwright-coverage
-          path: coverage/lcov.info
+          name: coverage-unit
+          path: coverage/unit/lcov.info
           if-no-files-found: error
 
   # Layer 2: real Postgres. Skipped when unit (or the gates) fail. Timeout is
@@ -175,10 +175,18 @@ jobs:
           echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
           start=$(date +%s)
           rc=0
-          bun run test:integration || rc=$?
+          bun run test:integration --coverage --coverage-reporter=lcov --coverage-dir=coverage/integration || rc=$?
           end=$(date +%s)
           echo "| integration | $((end - start))s (exit $rc) |" >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
+
+      - name: Upload integration coverage
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-integration
+          path: coverage/integration/lcov.info
+          if-no-files-found: error
 
   # Layer 3: in-process apps against the Postgres service. Skipped when
   # integration (and so unit / gates) fail. Step-level timeout, see unit job.
@@ -238,10 +246,18 @@ jobs:
           echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
           start=$(date +%s)
           rc=0
-          bun run test:smoke || rc=$?
+          bun run test:smoke --coverage --coverage-reporter=lcov --coverage-dir=coverage/smoke || rc=$?
           end=$(date +%s)
           echo "| smoke | $((end - start))s (exit $rc) |" >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
+
+      - name: Upload smoke coverage
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-smoke
+          path: coverage/smoke/lcov.info
+          if-no-files-found: error
 
   # Aggregate result under the original check name. Branch protection and
   # release.yml (and scripts/release-workflow.unit.test.ts) match
@@ -266,6 +282,40 @@ jobs:
               exit 1
             fi
           done
+
+  # Publishes one all-layer shipwright-coverage artifact (unit + integration +
+  # smoke lcov) for the cross-repo coverage gate. Main only; `always()` so a
+  # failed layer still publishes whatever lcov it produced.
+  coverage:
+    name: publish all-layer coverage
+    needs: [unit, integration, smoke]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: coverage-*
+          path: coverage
+
+      # download-artifact extracts each artifact into coverage/<artifact-name>/;
+      # rename to coverage/{unit,integration,smoke}/ so the published artifact
+      # holds unit/, integration/, smoke/ lcov.info. A pattern download (not one
+      # step per name) tolerates a layer that was skipped and uploaded nothing.
+      - name: Lay out per-layer lcov
+        run: |
+          for dir in coverage/coverage-*/; do
+            [ -d "$dir" ] || continue
+            layer=$(basename "$dir")
+            mv "$dir" "coverage/${layer#coverage-}"
+          done
+          ls -R coverage
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: shipwright-coverage
+          path: coverage/*/lcov.info
+          if-no-files-found: error
 
   admin-e2e:
     name: admin e2e
