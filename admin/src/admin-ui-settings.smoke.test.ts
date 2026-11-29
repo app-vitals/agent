@@ -30,7 +30,10 @@ const adminCookie = async () => `admin_session=${await makeSessionCookie()}`;
 const userCookie = async (email = "m@acme.com") =>
   `admin_session=${await makeSessionCookie(undefined, "u2", email, false)}`;
 
-const memberAccounts = (member: string | null) =>
+const memberAccounts = (
+  member: string | null,
+  role: "owner" | "member" = "owner",
+) =>
   ({
     accounts: {
       getByMemberEmail: async (e: string) =>
@@ -38,7 +41,10 @@ const memberAccounts = (member: string | null) =>
       listWithCounts: async () => [{ id: "acct-1", name: "Acme" }],
       getWithCounts: async (id: string) => ({ id, name: "Acme" }),
     },
-    members: {},
+    members: {
+      getByEmail: async (e: string) =>
+        e === member ? { accountId: "acct-1", email: e, role } : null,
+    },
   }) as never;
 
 describe("GET /admin/settings", () => {
@@ -63,7 +69,7 @@ describe("GET /admin/settings", () => {
     expect(res.headers.get("location")).toBe("/admin/settings/templates");
   });
 
-  it("redirects a non-admin member past the adminOnly item", async () => {
+  it("redirects an account owner past the adminOnly item", async () => {
     const app = createAdminUIApp(
       makeMockDeps({
         githubEnterpriseApi: ghe,
@@ -76,6 +82,28 @@ describe("GET /admin/settings", () => {
     });
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("/admin/settings/templates");
+  });
+
+  it("lands an account member on Notifications (ACM-7.2)", async () => {
+    const app = createAdminUIApp(
+      makeMockDeps({
+        githubEnterpriseApi: ghe,
+        templateService,
+        settingsNavItems: [
+          {
+            section: "Account",
+            label: "Notifications",
+            path: "/admin/notifications",
+          },
+        ],
+        accountServices: memberAccounts("m@acme.com", "member"),
+      }),
+    );
+    const res = await app.request("/admin/settings", {
+      headers: { cookie: await userCookie() },
+    });
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("/admin/notifications");
   });
 
   it("404s a non-admin when only admin-only items exist", async () => {
@@ -126,7 +154,7 @@ describe("settings shell pages", () => {
     );
   });
 
-  it("renders Templates in the shell and hides the GHE item from members", async () => {
+  it("renders Templates in the shell and hides the GHE item from owners", async () => {
     const app = createAdminUIApp(
       makeMockDeps({
         githubEnterpriseApi: ghe,
@@ -203,12 +231,34 @@ describe("GET /admin/settings with accounts (SGL-2.3)", () => {
       } as never),
     );
 
-  it("lands an account member on Account", async () => {
+  it("lands an account owner on Account", async () => {
     const res = await build("m@acme.com").request("/admin/settings", {
       headers: { cookie: await userCookie("m@acme.com") },
     });
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("/admin/account");
+  });
+
+  it("lands an account member on Notifications, not Account (ACM-7.2)", async () => {
+    const app = createAdminUIApp(
+      makeMockDeps({
+        templateService,
+        selfServe,
+        settingsNavItems: [
+          {
+            section: "Account",
+            label: "Notifications",
+            path: "/admin/notifications",
+          },
+        ],
+        accountServices: memberAccounts("m@acme.com", "member"),
+      } as never),
+    );
+    const res = await app.request("/admin/settings", {
+      headers: { cookie: await userCookie("m@acme.com") },
+    });
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("/admin/notifications");
   });
 
   it("skips Account for an admin without an account", async () => {

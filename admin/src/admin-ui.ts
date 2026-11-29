@@ -100,6 +100,7 @@ import {
 } from "./admin-ui-pages.ts";
 import {
   buildSettingsNav,
+  filterSettingsNavForRole,
   firstVisibleSettingsItem,
   SETTINGS_NAV_CONTEXT_KEY,
   type SettingsNav,
@@ -134,6 +135,7 @@ import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
   scopeIncludesAgent,
+  type ViewerRole,
 } from "./caller-scope.ts";
 import { ForbiddenError, UnprocessableEntityError } from "./errors.ts";
 import type { GithubAppsState } from "./github-apps-state.ts";
@@ -1023,16 +1025,31 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   // Expose the viewer-resolved nav to every /admin/* handler registered after
   // this point, including extension adminUiRoutes (mounted after this app).
+  // Viewer role for the nav: admin, else the AccountMember.role, else null.
+  const resolveNavRole = async (
+    email: string,
+    isAdmin: boolean,
+  ): Promise<ViewerRole | null> => {
+    if (isAdmin) return "admin";
+    if (!accountServices) return null;
+    const me = await accountServices.members
+      .getByEmail(email)
+      .catch(() => null);
+    return me?.role === "owner" || me?.role === "member" ? me.role : null;
+  };
+
   app.use("/admin/*", async (c, next) => {
     let nav = settingsNav;
-    if (accountNavEnabled && accountServices) {
-      const token = getCookie(c, SESSION_COOKIE);
-      const user = token ? await getSessionUser(token, sessionSecret) : null;
-      if (user) {
+    const token = getCookie(c, SESSION_COOKIE);
+    const user = token ? await getSessionUser(token, sessionSecret) : null;
+    if (user) {
+      const role = await resolveNavRole(user.email, user.isAdmin === true);
+      nav = filterSettingsNavForRole(settingsNav, role);
+      if (accountNavEnabled && accountServices) {
         const account = await accountServices.accounts
           .getByMemberEmail(user.email)
           .catch(() => null);
-        if (!account) nav = withoutAccountItem(settingsNav);
+        if (!account) nav = withoutAccountItem(nav);
       }
     }
     c.set(SETTINGS_NAV_CONTEXT_KEY, nav);
@@ -4493,6 +4510,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   ) {
     app.get("/admin/settings", requireAuth, async (c) => {
       // Admins without an account would 404 on the Account item; skip it.
+      const role = await resolveNavRole(
+        c.var.userEmail,
+        c.var.isAdmin === true,
+      );
       let nav = settingsNav;
       if (accountNavEnabled && accountServices) {
         const account = await accountServices.accounts
@@ -4500,7 +4521,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           .catch(() => null);
         if (!account) nav = withoutAccountItem(settingsNav);
       }
-      const first = firstVisibleSettingsItem(nav, c.var.isAdmin === true);
+      const first = firstVisibleSettingsItem(
+        filterSettingsNavForRole(nav, role),
+        role,
+      );
       if (!first) {
         return new Response("No settings are available for your account.", {
           status: 404,
@@ -4528,7 +4552,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       templateService,
       settingsNav,
       callerScopeResolver,
-      ...(accountServices ? { accounts: accountServices.accounts } : {}),
+      ...(accountServices
+        ? {
+            accounts: accountServices.accounts,
+            members: accountServices.members,
+          }
+        : {}),
       specialtyRegistry,
       html,
     });
