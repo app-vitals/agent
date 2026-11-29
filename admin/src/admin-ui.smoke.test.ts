@@ -7941,3 +7941,54 @@ describe("admin UI — Anthropic federation credential guards (WIF-2.1)", () => 
     expect(html).not.toContain('name="claudeCodeOauthToken"');
   });
 });
+
+describe("agent create requires owner or admin (ACM-7.3)", () => {
+  const scoped = (role: "owner" | "member") => async () => ({
+    kind: "scoped" as const,
+    accountId: "acct-a",
+    agentIds: [],
+    role,
+  });
+  const userCookie = () =>
+    makeSessionCookie(SESSION_SECRET, "google-sub-u", "u@example.com", false);
+
+  it("member gets 403 on the create form and POST; no agent is created", async () => {
+    const created: unknown[] = [];
+    const plain = makeMockDeps();
+    const app = createAdminUIApp(
+      makeMockDeps({
+        callerScopeResolver: scoped("member"),
+        agentService: {
+          ...plain.agentService,
+          create: async (
+            ...a: Parameters<typeof plain.agentService.create>
+          ) => {
+            created.push(a[0]);
+            return plain.agentService.create(...a);
+          },
+        },
+      }),
+    );
+    const Cookie = `admin_session=${await userCookie()}`;
+    expect(
+      (await app.request("/admin/agents/new", { headers: { Cookie } })).status,
+    ).toBe(403);
+    const res = await app.request("/admin/agents", {
+      method: "POST",
+      body: new URLSearchParams({ name: "X", accountId: "acct-b" }).toString(),
+      headers: { Cookie, "Content-Type": "application/x-www-form-urlencoded" },
+    });
+    expect(res.status).toBe(403);
+    expect(created).toHaveLength(0);
+  });
+
+  it("owner can open the create form", async () => {
+    const app = createAdminUIApp(
+      makeMockDeps({ callerScopeResolver: scoped("owner") }),
+    );
+    const res = await app.request("/admin/agents/new", {
+      headers: { Cookie: `admin_session=${await userCookie()}` },
+    });
+    expect(res.status).toBe(200);
+  });
+});

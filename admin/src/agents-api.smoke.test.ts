@@ -5350,7 +5350,10 @@ describe("admin API — account users create and delete agents (SSP-4.2)", () =>
     );
   }
 
-  function makeAccountDeps(accountId: string | null): {
+  function makeAccountDeps(
+    accountId: string | null,
+    role: "owner" | "member" = "owner",
+  ): {
     deps: AdminDeps;
     created: Array<Record<string, unknown>>;
   } {
@@ -5362,6 +5365,7 @@ describe("admin API — account users create and delete agents (SSP-4.2)", () =>
         kind: "scoped",
         accountId,
         agentIds: accountId ? [ACCOUNT_AGENT_ID] : [],
+        role,
       }),
       agentService: {
         ...base.agentService,
@@ -5415,6 +5419,17 @@ describe("admin API — account users create and delete agents (SSP-4.2)", () =>
       accountId: "acct-a",
       specialty: getSelfServeSpecialty(),
     });
+  });
+
+  it("an account member (not owner) gets 403 on create", async () => {
+    const { deps, created } = makeAccountDeps("acct-a", "member");
+    const res = await post(
+      createAdminApp(deps),
+      { name: "Nope", specialty: "coding", accountId: "acct-a" },
+      await accountCookie(),
+    );
+    expect(res.status).toBe(403);
+    expect(created).toHaveLength(0);
   });
 
   it("non-admin without an account (flag off / no membership) gets 403 on create", async () => {

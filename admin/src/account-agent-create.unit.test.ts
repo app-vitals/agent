@@ -4,7 +4,12 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { getSelfServeSpecialty } from "./account-agent-create.ts";
+import {
+  canCreateAgent,
+  createAccountIdFromScope,
+  getSelfServeSpecialty,
+} from "./account-agent-create.ts";
+import type { CallerScope } from "./caller-scope.ts";
 
 describe("getSelfServeSpecialty", () => {
   it("defaults to specialist", () => {
@@ -24,5 +29,28 @@ describe("getSelfServeSpecialty", () => {
     expect(
       getSelfServeSpecialty({ SHIPWRIGHT_SELF_SERVE_AGENT_TYPE: "base" }),
     ).toBe("base");
+  });
+});
+
+describe("canCreateAgent / createAccountIdFromScope", () => {
+  const scoped = (
+    accountId: string | null,
+    role?: "owner" | "member" | null,
+  ): CallerScope => ({ kind: "scoped", accountId, agentIds: [], role });
+
+  it("allows platform admins", () => {
+    expect(canCreateAgent({ kind: "all" })).toBe(true);
+    expect(createAccountIdFromScope({ kind: "all" })).toBeNull();
+  });
+
+  it("allows owners and stamps their account", () => {
+    expect(canCreateAgent(scoped("a", "owner"))).toBe(true);
+    expect(createAccountIdFromScope(scoped("a", "owner"))).toBe("a");
+  });
+
+  it("denies members and callers without an account", () => {
+    expect(canCreateAgent(scoped("a", "member"))).toBe(false);
+    expect(createAccountIdFromScope(scoped("a", "member"))).toBeNull();
+    expect(canCreateAgent(scoped(null, "owner"))).toBe(false);
   });
 });

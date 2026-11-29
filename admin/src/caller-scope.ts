@@ -17,7 +17,13 @@ import type { AgentMemberService } from "./agent-members.ts";
 
 export type CallerScope =
   | { kind: "all" }
-  | { kind: "scoped"; accountId: string | null; agentIds: string[] };
+  | {
+      kind: "scoped";
+      accountId: string | null;
+      agentIds: string[];
+      /** AccountMember.role when known (resolver has the membership dep). */
+      role?: ViewerRole | null;
+    };
 
 interface CallerScopeInput {
   email: string;
@@ -93,6 +99,7 @@ export async function resolveCallerScope(
     kind: "scoped",
     accountId,
     agentIds: [...new Set([...accountAgentIds, ...memberAgentIds])],
+    ...(role ? { role } : {}),
   };
 }
 
