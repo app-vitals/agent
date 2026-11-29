@@ -11,6 +11,9 @@ import { buildSessionNotificationPayload } from "./push-content.ts";
 import type { PushSubscriptionLike } from "./push-sender.ts";
 import { PushService } from "./push-service.ts";
 
+const unusedFetch = (async () =>
+  new Response(null, { status: 201 })) as unknown as typeof fetch;
+
 const vapid = {
   publicKey:
     "BAl-hYOXgpZwx-qqRoAapu5iSeHrlcJdy89wjv1NyctfsYSyGKCVO97vvlOVR4h61MROU8CZLAxzQEj8vIFsTaI",
@@ -31,18 +34,38 @@ interface Row {
   detailOptIn: string;
 }
 
+// Member ids equal emails in these doubles: the injected lookup maps an email
+// to itself, and a "member" exists for every email except nobody@x.com.
+const lookup = {
+  findIdByEmail: async (email: string) =>
+    email === "nobody@x.com" ? null : { id: email },
+};
+
+function makeService(
+  prisma: never,
+  vapidConfig: typeof vapid,
+  fetchImpl: typeof fetch,
+  maxDetail: string,
+) {
+  return new PushService(prisma, vapidConfig, fetchImpl, maxDetail, lookup);
+}
+
 function fakePrisma(watchers: string[], subs: Row[]) {
   const deleted: string[] = [];
   const prisma = {
     chatThreadWatch: {
-      findMany: async () => watchers.map((email) => ({ userEmail: email })),
+      findMany: async () => watchers.map((email) => ({ memberId: email })),
     },
     pushSubscription: {
-      findMany: async ({ where }: { where: { userEmail: { in: string[] } } }) =>
-        subs.filter((s) => where.userEmail.in.includes(s.userEmail)),
+      findMany: async ({ where }: { where: { memberId: { in: string[] } } }) =>
+        subs
+          .filter((s) => where.memberId.in.includes(s.userEmail))
+          .map((s) => ({ ...s, memberId: s.userEmail })),
       deleteMany: async ({
         where,
-      }: { where: { endpoint: { in: string[] } } }) => {
+      }: {
+        where: { endpoint: { in: string[] } };
+      }) => {
         deleted.push(...where.endpoint.in);
         return { count: where.endpoint.in.length };
       },
@@ -85,7 +108,7 @@ describe("PushService.notifyThreadReply", () => {
       });
     }) as unknown as typeof fetch;
 
-    const service = new PushService(prisma as never, vapid, fetchImpl, "title");
+    const service = makeService(prisma as never, vapid, fetchImpl, "title");
     const result = await service.notifyThreadReply({
       threadId: "thr_1",
       agentId: "agt_1",
@@ -105,7 +128,7 @@ describe("PushService.notifyThreadReply", () => {
       called += 1;
       return new Response(null, { status: 201 });
     }) as unknown as typeof fetch;
-    const service = new PushService(prisma as never, vapid, fetchImpl, "title");
+    const service = makeService(prisma as never, vapid, fetchImpl, "title");
     const result = await service.notifyThreadReply({
       threadId: "thr_x",
       agentId: "agt_x",
@@ -115,6 +138,27 @@ describe("PushService.notifyThreadReply", () => {
     expect(called).toBe(0);
     expect(result.delivered).toBe(0);
     expect(deleted).toEqual([]);
+  });
+
+  it("skips watchers whose memberId is null without crashing", async () => {
+    const prisma = {
+      chatThreadWatch: {
+        findMany: async () => [{ memberId: null }, { memberId: "a@x.com" }],
+      },
+      pushSubscription: {
+        findMany: async ({
+          where,
+        }: {
+          where: { memberId: { in: string[] } };
+        }) => {
+          expect(where.memberId.in).toEqual(["a@x.com"]);
+          return [];
+        },
+        deleteMany: async () => ({ count: 0 }),
+      },
+    };
+    const service = makeService(prisma as never, vapid, unusedFetch, "title");
+    expect(await service.resolveLevelsForThread("thr_1")).toEqual([]);
   });
 
   it("caps each subscription's detail at the operator ceiling", async () => {
@@ -139,12 +183,7 @@ describe("PushService.notifyThreadReply", () => {
       bodies.push(String(init.method));
       return new Response(null, { status: 201 });
     }) as unknown as typeof fetch;
-    const service = new PushService(
-      prisma as never,
-      vapid,
-      fetchImpl,
-      "generic",
-    );
+    const service = makeService(prisma as never, vapid, fetchImpl, "generic");
     const levels = await service.resolveLevelsForThread("thr_1");
     expect(levels).toEqual(["generic"]);
   });
@@ -181,7 +220,7 @@ describe("PushService.sendToUsers", () => {
       });
     }) as unknown as typeof fetch;
 
-    const service = new PushService(prisma as never, vapid, fetchImpl, "title");
+    const service = makeService(prisma as never, vapid, fetchImpl, "title");
     const result = await service.sendToUsers(["a@x.com", "b@x.com"], (level) =>
       JSON.stringify({ level }),
     );
@@ -199,7 +238,7 @@ describe("PushService.sendToUsers", () => {
       called += 1;
       return new Response(null, { status: 201 });
     }) as unknown as typeof fetch;
-    const service = new PushService(prisma as never, vapid, fetchImpl, "title");
+    const service = makeService(prisma as never, vapid, fetchImpl, "title");
     const result = await service.sendToUsers(["nobody@x.com"], () => "{}");
 
     expect(called).toBe(0);
@@ -227,7 +266,7 @@ describe("PushService.notifySession", () => {
       sent.push(url);
       return new Response(null, { status: 201 });
     }) as unknown as typeof fetch;
-    const service = new PushService(prisma as never, vapid, fetchImpl, "title");
+    const service = makeService(prisma as never, vapid, fetchImpl, "title");
 
     const result = await service.notifySession(
       { slug: "sesh_1", emails: ["a@x.com"] },
@@ -256,7 +295,7 @@ describe("PushService.notifySession", () => {
     );
     const fetchImpl = (async () =>
       new Response(null, { status: 201 })) as unknown as typeof fetch;
-    const service = new PushService(prisma as never, vapid, fetchImpl, "title");
+    const service = makeService(prisma as never, vapid, fetchImpl, "title");
 
     // The encrypted push body isn't inspectable end-to-end, so capture the
     // payload builder notifySession hands to the extracted core — same
@@ -287,7 +326,7 @@ describe("PushService.notifySession", () => {
       called += 1;
       return new Response(null, { status: 201 });
     }) as unknown as typeof fetch;
-    const service = new PushService(prisma as never, vapid, fetchImpl, "title");
+    const service = makeService(prisma as never, vapid, fetchImpl, "title");
 
     const result = await service.notifySession(
       { slug: "sesh_1", emails: [] },
@@ -317,7 +356,7 @@ describe("PushService.notifySession", () => {
       new Response(null, { status: 201 })) as unknown as typeof fetch;
     // Operator ceiling = title, so every subscription resolves to at most
     // "title" before the caller's own ceiling is applied.
-    const service = new PushService(prisma as never, vapid, fetchImpl, "title");
+    const service = makeService(prisma as never, vapid, fetchImpl, "title");
 
     // The encrypted push body isn't inspectable, so capture the payload
     // builder notifySession hands to the extracted core and exercise it with
@@ -376,7 +415,7 @@ describe("PushService.notifySession", () => {
     );
     const fetchImpl = (async () =>
       new Response(null, { status: 201 })) as unknown as typeof fetch;
-    const service = new PushService(prisma as never, vapid, fetchImpl, "title");
+    const service = makeService(prisma as never, vapid, fetchImpl, "title");
 
     const built: string[] = [];
     const realSendToUsers = service.sendToUsers.bind(service);
@@ -432,7 +471,7 @@ describe("PushService.notifySession", () => {
     };
     const fetchImpl = (async () =>
       new Response(null, { status: 201 })) as unknown as typeof fetch;
-    const service = new PushService(prisma as never, vapid, fetchImpl, "title");
+    const service = makeService(prisma as never, vapid, fetchImpl, "title");
 
     await expect(
       service.notifySession(
@@ -447,9 +486,6 @@ describe("PushService.notifySession", () => {
 // A fetchImpl is required by the PushService constructor but unused by the
 // write-path methods under test below (recordWatch/subscribe/unsubscribe
 // never touch PushSender).
-const unusedFetch = (async () =>
-  new Response(null, { status: 201 })) as unknown as typeof fetch;
-
 describe("PushService.recordWatch", () => {
   it("upserts a ChatThreadWatch row scoped to userEmail+threadId", async () => {
     const calls: unknown[] = [];
@@ -466,12 +502,7 @@ describe("PushService.recordWatch", () => {
         deleteMany: async () => ({ count: 0 }),
       },
     };
-    const service = new PushService(
-      prisma as never,
-      vapid,
-      unusedFetch,
-      "title",
-    );
+    const service = makeService(prisma as never, vapid, unusedFetch, "title");
     await service.recordWatch("a@x.com", "agt_1", "thr_1");
 
     expect(calls).toEqual([
@@ -479,8 +510,13 @@ describe("PushService.recordWatch", () => {
         where: {
           userEmail_threadId: { userEmail: "a@x.com", threadId: "thr_1" },
         },
-        create: { userEmail: "a@x.com", threadId: "thr_1", agentId: "agt_1" },
-        update: { agentId: "agt_1" },
+        create: {
+          userEmail: "a@x.com",
+          threadId: "thr_1",
+          agentId: "agt_1",
+          memberId: "a@x.com",
+        },
+        update: { agentId: "agt_1", memberId: "a@x.com" },
       },
     ]);
   });
@@ -492,12 +528,7 @@ describe("PushService.recordWatch", () => {
         deleteMany: async () => ({ count: 0 }),
       },
     };
-    const service = new PushService(
-      prisma as never,
-      vapid,
-      unusedFetch,
-      "title",
-    );
+    const service = makeService(prisma as never, vapid, unusedFetch, "title");
     await expect(
       service.recordWatch("a@x.com", "agt_1", "thr_1"),
     ).resolves.toBeUndefined();
@@ -516,12 +547,7 @@ describe("PushService.recordWatch", () => {
         deleteMany: async () => ({ count: 0 }),
       },
     };
-    const service = new PushService(
-      prisma as never,
-      vapid,
-      unusedFetch,
-      "title",
-    );
+    const service = makeService(prisma as never, vapid, unusedFetch, "title");
     await expect(
       service.recordWatch("a@x.com", "agt_1", "thr_1"),
     ).resolves.toBeUndefined();
@@ -542,12 +568,7 @@ describe("PushService.subscribe", () => {
         },
       },
     };
-    const service = new PushService(
-      prisma as never,
-      vapid,
-      unusedFetch,
-      "title",
-    );
+    const service = makeService(prisma as never, vapid, unusedFetch, "title");
     const result = await service.subscribe(
       "a@x.com",
       "https://push/ok",
@@ -561,11 +582,17 @@ describe("PushService.subscribe", () => {
         where: { endpoint: "https://push/ok" },
         create: {
           userEmail: "a@x.com",
+          memberId: "a@x.com",
           endpoint: "https://push/ok",
           p256dh: P256DH,
           auth: AUTH,
         },
-        update: { userEmail: "a@x.com", p256dh: P256DH, auth: AUTH },
+        update: {
+          userEmail: "a@x.com",
+          memberId: "a@x.com",
+          p256dh: P256DH,
+          auth: AUTH,
+        },
       },
     ]);
   });
@@ -574,12 +601,7 @@ describe("PushService.subscribe", () => {
     const prisma = {
       chatThreadWatch: { findMany: async () => [] },
     };
-    const service = new PushService(
-      prisma as never,
-      vapid,
-      unusedFetch,
-      "title",
-    );
+    const service = makeService(prisma as never, vapid, unusedFetch, "title");
     const result = await service.subscribe(
       "a@x.com",
       "https://push/ok",
@@ -600,12 +622,7 @@ describe("PushService.subscribe", () => {
         },
       },
     };
-    const service = new PushService(
-      prisma as never,
-      vapid,
-      unusedFetch,
-      "title",
-    );
+    const service = makeService(prisma as never, vapid, unusedFetch, "title");
     const result = await service.subscribe(
       "a@x.com",
       "https://push/ok",
@@ -617,7 +634,7 @@ describe("PushService.subscribe", () => {
 });
 
 describe("PushService.unsubscribe", () => {
-  it("deletes the subscription scoped to endpoint+userEmail and returns ok:true", async () => {
+  it("deletes the subscription scoped to endpoint+memberId and returns ok:true", async () => {
     const calls: unknown[] = [];
     const prisma = {
       chatThreadWatch: { findMany: async () => [] },
@@ -629,17 +646,12 @@ describe("PushService.unsubscribe", () => {
         },
       },
     };
-    const service = new PushService(
-      prisma as never,
-      vapid,
-      unusedFetch,
-      "title",
-    );
+    const service = makeService(prisma as never, vapid, unusedFetch, "title");
     const result = await service.unsubscribe("a@x.com", "https://push/ok");
 
     expect(result).toEqual({ ok: true });
     expect(calls).toEqual([
-      { where: { endpoint: "https://push/ok", userEmail: "a@x.com" } },
+      { where: { endpoint: "https://push/ok", memberId: "a@x.com" } },
     ]);
   });
 
@@ -647,12 +659,7 @@ describe("PushService.unsubscribe", () => {
     const prisma = {
       chatThreadWatch: { findMany: async () => [] },
     };
-    const service = new PushService(
-      prisma as never,
-      vapid,
-      unusedFetch,
-      "title",
-    );
+    const service = makeService(prisma as never, vapid, unusedFetch, "title");
     const result = await service.unsubscribe("a@x.com", "https://push/ok");
     expect(result).toEqual({ ok: false, reason: "unavailable" });
   });
@@ -667,12 +674,7 @@ describe("PushService.unsubscribe", () => {
         },
       },
     };
-    const service = new PushService(
-      prisma as never,
-      vapid,
-      unusedFetch,
-      "title",
-    );
+    const service = makeService(prisma as never, vapid, unusedFetch, "title");
     const result = await service.unsubscribe("a@x.com", "https://push/ok");
     expect(result).toEqual({ ok: true });
   });
