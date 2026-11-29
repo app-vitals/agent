@@ -141,19 +141,20 @@ export function createCallerScopeResolver(
 
 /** Wire the resolver's I/O to the real services. */
 export function callerScopeDepsFromServices(services: {
-  accountService: Pick<
-    AccountService,
-    "getByMemberEmail" | "listAgentIds" | "getMembershipByEmail"
-  >;
+  accountService: Pick<AccountService, "getByMemberEmail" | "listAgentIds"> &
+    Partial<Pick<AccountService, "getMembershipByEmail">>;
   agentMemberService: Pick<AgentMemberService, "listByEmail">;
 }): CallerScopeDeps {
+  const getMembership = services.accountService.getMembershipByEmail?.bind(
+    services.accountService,
+  );
   return {
     getAccountIdByEmail: async (email) =>
       (await services.accountService.getByMemberEmail(email))?.id ?? null,
     listAgentIdsByAccount: (accountId) =>
       services.accountService.listAgentIds(accountId),
-    getAccountMembershipByEmail: (email) =>
-      services.accountService.getMembershipByEmail(email),
+    getAccountMembershipByEmail:
+      getMembership && ((email) => getMembership(email)),
     listMemberAgentIds: async (email) =>
       (await services.agentMemberService.listByEmail(email)).map(
         (m) => m.agentId,
