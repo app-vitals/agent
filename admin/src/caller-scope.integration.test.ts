@@ -54,9 +54,7 @@ describeOrSkip("caller scope role resolver (integration)", () => {
     accountAgentIds = [a1.id, a2.id];
     const side = await prisma.agent.create({ data: { name: "side" } });
     sideAgentId = side.id;
-    await prisma.agentMember.create({
-      data: { agentId: side.id, email: "member@acme.com" },
-    });
+    await agentMemberService.add(side.id, "member@acme.com");
   });
 
   afterEach(async () => {
