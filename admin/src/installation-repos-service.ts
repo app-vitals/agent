@@ -13,7 +13,10 @@ import {
   type GithubAppsStateFn,
 } from "./github-apps-state.ts";
 import type { GithubAccessPreviewFn } from "./github-access-preview.ts";
-import { DEPLOYMENT_WIDE_ACCOUNT_KEY } from "./github-agent-installation-crawler.ts";
+import {
+  DEPLOYMENT_WIDE_ACCOUNT_KEY,
+  getAccessRowsAcrossKeys,
+} from "./github-agent-installation-crawler.ts";
 import {
   type AppIdentity,
   type AppInstallationPort,
@@ -317,8 +320,8 @@ export class InstallationReposService {
       }));
       if (cache && username && s.completedAt && names.length > 0) {
         try {
-          const rows = await cache.getAccessRows({
-            accountId,
+          const rows = await getAccessRowsAcrossKeys(cache, {
+            accountId: agent.accountId,
             org: s.org,
             username,
             repos: names.map((f) => f.slice(f.indexOf("/") + 1)),

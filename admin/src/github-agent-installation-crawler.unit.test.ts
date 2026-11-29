@@ -11,6 +11,7 @@ import {
   agentInstallationPageSource,
   crawlAgentInstallation,
   DEPLOYMENT_WIDE_ACCOUNT_KEY,
+  getAccessRowsAcrossKeys,
   lookupAccountKeys,
   type AgentInstallationClient,
 } from "./github-agent-installation-crawler.ts";
@@ -162,7 +163,11 @@ describe("agentInstallationPageSource", () => {
 
   it("resolves the installation once and caches it", async () => {
     const { client, calls } = fakeClient();
-    const src = agentInstallationPageSource({ client, org: "acme", appId: 777 });
+    const src = agentInstallationPageSource({
+      client,
+      org: "acme",
+      appId: 777,
+    });
     await src.fetchPage(1);
     await src.fetchPage(2);
     await src.resolveInstallationId();
@@ -187,7 +192,11 @@ describe("agentInstallationPageSource", () => {
 
   it("throws AppNotInstalledError when no installation matches", async () => {
     const { client } = fakeClient({ installs: [{ id: 1, appId: 5 }] });
-    const src = agentInstallationPageSource({ client, org: "acme", appId: 777 });
+    const src = agentInstallationPageSource({
+      client,
+      org: "acme",
+      appId: 777,
+    });
     await expect(src.fetchPage(1)).rejects.toBeInstanceOf(AppNotInstalledError);
   });
 });
@@ -235,10 +244,19 @@ describe("crawlAgentInstallation", () => {
     const dup: AgentInstallationClient = {
       listOrgInstallations: client.listOrgInstallations,
       async listInstallationRepositoriesPage(org, id, page) {
-        const res = await client.listInstallationRepositoriesPage(org, id, page);
+        const res = await client.listInstallationRepositoriesPage(
+          org,
+          id,
+          page,
+        );
         // page 2 repeats a row from page 1 and loses its own
         return page === 2
-          ? { ...res, repos: [res.repos[0], { id: 1, fullName: "acme/r1" }].filter((r): r is NonNullable<typeof r> => !!r) }
+          ? {
+              ...res,
+              repos: [res.repos[0], { id: 1, fullName: "acme/r1" }].filter(
+                (r): r is NonNullable<typeof r> => !!r,
+              ),
+            }
           : res;
       },
     };
@@ -299,7 +317,11 @@ describe("crawlAgentInstallation", () => {
       store,
       clock,
     });
-    expect(res).toEqual({ outcome: "not_installed", pagesFetched: 0, swept: 1 });
+    expect(res).toEqual({
+      outcome: "not_installed",
+      pagesFetched: 0,
+      swept: 1,
+    });
     expect(calls.pages).toEqual([]);
     expect(store.rows.size).toBe(0);
     expect(store.snap).toMatchObject({
@@ -449,5 +471,74 @@ describe("crawlAgentInstallation repository selection (GIS-1.1)", () => {
     const res = await run(store, failing);
     expect(res.outcome).toBe("failed");
     expect(selection(store)).toBe("selected");
+  });
+});
+
+describe("getAccessRowsAcrossKeys", () => {
+  type Row = { repo: string; canPush: boolean; from: string };
+
+  /** A store keyed by accountId; records each query it receives. */
+  const storeOf = (byKey: Record<string, Row[]>) => {
+    const queried: string[] = [];
+    return {
+      queried,
+      async getAccessRows(q: {
+        accountId: string;
+        org: string;
+        username: string;
+        repos: string[];
+      }) {
+        queried.push(q.accountId);
+        return (byKey[q.accountId] ?? []).filter((r) =>
+          q.repos.includes(r.repo),
+        );
+      },
+    };
+  };
+  const query = {
+    accountId: "acct",
+    org: "acme",
+    username: "octocat",
+    repos: ["a", "b"],
+  };
+
+  it("the agent's own account row wins over a deployment row for the same repo", async () => {
+    const store = storeOf({
+      acct: [{ repo: "a", canPush: false, from: "own" }],
+      [DEPLOYMENT_WIDE_ACCOUNT_KEY]: [
+        { repo: "a", canPush: true, from: "deployment" },
+      ],
+    });
+    const rows = await getAccessRowsAcrossKeys(store, query);
+    expect(rows).toEqual([{ repo: "a", canPush: false, from: "own" }]);
+    expect(store.queried).toEqual(["acct", DEPLOYMENT_WIDE_ACCOUNT_KEY]);
+  });
+
+  it("uses a deployment row when there is no own row, and merges the rest", async () => {
+    const store = storeOf({
+      acct: [{ repo: "b", canPush: true, from: "own" }],
+      [DEPLOYMENT_WIDE_ACCOUNT_KEY]: [
+        { repo: "a", canPush: true, from: "deployment" },
+      ],
+    });
+    const rows = await getAccessRowsAcrossKeys(store, query);
+    expect(rows.map((r) => [r.repo, r.from]).sort()).toEqual([
+      ["a", "deployment"],
+      ["b", "own"],
+    ]);
+  });
+
+  it("an agent with no account reads only the deployment key", async () => {
+    const store = storeOf({
+      [DEPLOYMENT_WIDE_ACCOUNT_KEY]: [
+        { repo: "a", canPush: true, from: "deployment" },
+      ],
+    });
+    const rows = await getAccessRowsAcrossKeys(store, {
+      ...query,
+      accountId: null,
+    });
+    expect(rows).toHaveLength(1);
+    expect(store.queried).toEqual([DEPLOYMENT_WIDE_ACCOUNT_KEY]);
   });
 });
