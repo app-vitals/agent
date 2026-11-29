@@ -96,6 +96,8 @@ type CompleteConnectResult =
       outcome: "success";
       agentId: string;
       installUrl: string;
+      /** Org from the signed provision-state cookie (for enterprise auto-install). */
+      githubOrg: string;
     };
 
 type CompleteInstalledResult =
@@ -449,6 +451,7 @@ export class GithubProvisioningService {
       outcome: "success",
       agentId: state.agentId,
       installUrl: `https://github.com/apps/${exchangeResult.slug}/installations/new`,
+      githubOrg: state.githubOrg,
     };
   }
 

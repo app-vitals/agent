@@ -20,17 +20,17 @@ import {
 import { resolveDefaultSpecialtyName } from "./specialty-types.ts";
 
 /** Resolver double: `scopes` are the rows that exist; mints sequential tokens. */
-function makeResolver(scopes: Array<string | null>) {
+function makeResolver(scopes: Array<string | null>, slackTeamId?: string) {
   const mintedFor: Array<string | null> = [];
   let n = 0;
   const resolver = {
     get: async (a: string | null) =>
-      scopes.includes(a) ? { accountId: a } : null,
+      scopes.includes(a) ? { accountId: a, slackTeamId } : null,
     resolveForAccount: async (a: string) =>
       scopes.includes(a)
-        ? { accountId: a }
+        ? { accountId: a, slackTeamId }
         : scopes.includes(null)
-          ? { accountId: null }
+          ? { accountId: null, slackTeamId }
           : null,
     withSlackConfigAccessToken: async <T>(
       scope: string | null,
@@ -49,7 +49,8 @@ function makeResolver(scopes: Array<string | null>) {
   return { resolver, mintedFor };
 }
 
-const agentIn = (accountId: string | null) => ({
+const agentIn = (accountId: string | null, slackTeamId?: string) => ({
+  slackTeamId: slackTeamId ?? null,
   id: AGENT_ID,
   name: "Test Agent",
   accountId,
@@ -65,11 +66,11 @@ const agentIn = (accountId: string | null) => ({
   missingRequiredEnv: [],
 });
 
-function agentServiceIn(accountId: string | null) {
+function agentServiceIn(accountId: string | null, slackTeamId?: string) {
   const base = makeMockDeps().agentService;
   return {
     ...base,
-    getDetail: async () => agentIn(accountId),
+    getDetail: async () => agentIn(accountId, slackTeamId),
   } as unknown as ReturnType<typeof makeMockDeps>["agentService"];
 }
 
@@ -96,9 +97,13 @@ describe("admin UI — stored Slack config token flows", () => {
 
   const syncDeps = (
     tokens: string[],
-    opts: { rejectFirst?: boolean; accountId?: string | null } = {},
+    opts: {
+      rejectFirst?: boolean;
+      accountId?: string | null;
+      slackTeamId?: string;
+    } = {},
   ) => ({
-    agentService: agentServiceIn(opts.accountId ?? null),
+    agentService: agentServiceIn(opts.accountId ?? null, opts.slackTeamId),
     agentEnvService: {
       getByAgentId: async () => ({ env: {}, secretKeys: [] }),
       upsert: async () => {},
@@ -200,6 +205,130 @@ describe("admin UI — stored Slack config token flows", () => {
     const res = await post(app, `/admin/agents/${AGENT_ID}/sync-manifest`, {});
     expect(res.headers.get("location")).toContain("success=manifest_synced");
     expect(tokens).toEqual(["minted-1", "minted-2"]);
+  });
+
+  // ── workspace mismatch (SWI-18.3) ─────────────────────────────────────────
+
+  it("sync-manifest: workspace mismatch + nothing pasted → clear error, no Slack call", async () => {
+    const tokens: string[] = [];
+    const { resolver, mintedFor } = makeResolver([null], "T-stored");
+    const app = createAdminUIApp(
+      makeMockDeps({
+        ...syncDeps(tokens, { slackTeamId: "T-app" }),
+        slackConfigTokens: resolver,
+      }),
+    );
+    const res = await post(app, `/admin/agents/${AGENT_ID}/sync-manifest`, {});
+    const loc = decodeURIComponent(res.headers.get("location") ?? "");
+    expect(loc).toContain("error=");
+    expect(loc).toContain("different Slack workspace");
+    expect(tokens).toEqual([]);
+    expect(mintedFor).toEqual([]);
+  });
+
+  it("sync-manifest: workspace mismatch + pasted token → syncs with the pasted token", async () => {
+    const tokens: string[] = [];
+    const { resolver, mintedFor } = makeResolver([null], "T-stored");
+    const app = createAdminUIApp(
+      makeMockDeps({
+        ...syncDeps(tokens, { slackTeamId: "T-app" }),
+        slackConfigTokens: resolver,
+      }),
+    );
+    const res = await post(app, `/admin/agents/${AGENT_ID}/sync-manifest`, {
+      xoxpToken: "xoxe.xoxp-1-other",
+    });
+    expect(res.headers.get("location")).toContain("success=manifest_synced");
+    expect(tokens).toEqual(["xoxe.xoxp-1-other"]);
+    expect(mintedFor).toEqual([]);
+  });
+
+  it("sync-manifest: matching workspace keeps the stored-token fallback", async () => {
+    const tokens: string[] = [];
+    const { resolver } = makeResolver([null], "T-same");
+    const app = createAdminUIApp(
+      makeMockDeps({
+        ...syncDeps(tokens, { slackTeamId: "T-same" }),
+        slackConfigTokens: resolver,
+      }),
+    );
+    const res = await post(app, `/admin/agents/${AGENT_ID}/sync-manifest`, {});
+    expect(res.headers.get("location")).toContain("success=manifest_synced");
+    expect(tokens).toEqual(["minted-1"]);
+  });
+
+  it("agent page: Sync Manifest field is required with explanatory copy on workspace mismatch", async () => {
+    const get = async (stored: string, agentTeam: string) => {
+      const app = createAdminUIApp(
+        makeMockDeps({
+          agentService: agentServiceIn(null, agentTeam),
+          slackConfigTokens: makeResolver([null], stored).resolver,
+        }),
+      );
+      const res = await app.request(`/admin/agents/${AGENT_ID}`, {
+        headers: { Cookie: `admin_session=${cookie}` },
+      });
+      return res.text();
+    };
+    const mismatch = await get("T-stored", "T-app");
+    expect(mismatch).toMatch(/name="xoxpToken"[^>]*required/);
+    expect(mismatch).toContain("different Slack workspace");
+    const match = await get("T-same", "T-same");
+    expect(match).not.toMatch(/name="xoxpToken"[^>]*required/);
+    expect(match).toContain("optional override");
+  });
+
+  // ── UI delete on workspace mismatch (SWI-18.3) ─────────────────────────────
+
+  it("UI delete: workspace mismatch → Slack app left as a manual step, agent still deleted", async () => {
+    const deleted: string[] = [];
+    let rowDeleted = false;
+    const base = makeMockDeps();
+    const { resolver, mintedFor } = makeResolver([null], "T-stored");
+    const app = createAdminUIApp(
+      makeMockDeps({
+        slackConfigTokens: resolver,
+        slack: {
+          deleteApp: async (token: string) => {
+            deleted.push(token);
+          },
+        },
+        prisma: {
+          ...base.prisma,
+          agent: {
+            ...base.prisma.agent,
+            findUnique: async () => ({
+              id: AGENT_ID,
+              name: "Test Agent",
+              accountId: null,
+              slackTeamId: "T-app",
+              anthropicFederationRuleId: null,
+              anthropicServiceAccountId: null,
+              k8sServiceAccountName: null,
+            }),
+            delete: async () => {
+              rowDeleted = true;
+              return {};
+            },
+          },
+          agentEnv: {
+            ...base.prisma.agentEnv,
+            findMany: async () => [
+              { key: "SLACK_APP_ID", value: "A777", secret: true },
+            ],
+          },
+        } as never,
+      }),
+    );
+    const res = await post(app, `/admin/agents/${AGENT_ID}/delete`, {});
+    const loc = res.headers.get("location") ?? "";
+    expect(loc.startsWith("/admin/agents?success=deleted&manualSteps=")).toBe(
+      true,
+    );
+    expect(decodeURIComponent(loc)).toContain("different Slack workspace");
+    expect(rowDeleted).toBe(true);
+    expect(deleted).toEqual([]);
+    expect(mintedFor).toEqual([]);
   });
 
   // ── connect-slack ──────────────────────────────────────────────────────────
@@ -341,6 +470,6 @@ describe("admin UI — stored Slack config token flows", () => {
     expect(without).toMatch(/name="xoxpToken"[^>]*required/);
     const withStored = await get(makeResolver([null]).resolver);
     expect(withStored).not.toMatch(/name="xoxpToken"[^>]*required/);
-    expect(withStored).toContain("Optional");
+    expect(withStored).toContain("optional override");
   });
 });

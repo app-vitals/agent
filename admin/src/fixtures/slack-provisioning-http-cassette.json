@@ -83,6 +83,10 @@
     "status": 200,
     "body": { "ok": true, "user_id": "U0AALR8M69X", "team_id": "T0123456789" }
   },
+  "authTest_missing_team_id": {
+    "status": 200,
+    "body": { "ok": true, "user_id": "U0AALR8M69X" }
+  },
   "authTest_http_error": {
     "status": 500,
     "body": { "ok": false, "error": "internal_error" }

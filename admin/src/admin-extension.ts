@@ -211,6 +211,8 @@ export interface SettingsNavContribution {
   label: string;
   path: string;
   adminOnly?: boolean;
+  /** Hidden from account members; admins and owners see it. */
+  ownerOnly?: boolean;
 }
 
 export interface AdminExtension {

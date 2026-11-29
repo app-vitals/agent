@@ -1,12 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import {
   hasStoredSlackConfigToken,
+  resolveSlackConfigTokenRequirement,
   type SlackConfigTokenResolver,
+  slackConfigTokenRequirement,
   withSlackConfigToken,
 } from "./slack-config-token.ts";
 
 interface Row {
   accountId: string | null;
+  slackTeamId?: string | null;
 }
 
 /** Fake resolver: rows by scope; records which scope minted tokens. */
@@ -104,5 +107,41 @@ describe("withSlackConfigToken", () => {
     await expect(
       withSlackConfigToken(undefined, {}, async (t) => t),
     ).rejects.toThrow(/No .*Slack config token/);
+  });
+});
+
+describe("slackConfigTokenRequirement", () => {
+  test("match -> optional", () => {
+    expect(slackConfigTokenRequirement("T1", "T1")).toBe("optional");
+  });
+  test("mismatch -> required", () => {
+    expect(slackConfigTokenRequirement("T1", "T2")).toBe("required");
+  });
+  test("either side null/undefined -> optional (legacy)", () => {
+    expect(slackConfigTokenRequirement(null, "T2")).toBe("optional");
+    expect(slackConfigTokenRequirement("T1", null)).toBe("optional");
+    expect(slackConfigTokenRequirement(null, null)).toBe("optional");
+    expect(slackConfigTokenRequirement(undefined, "T2")).toBe("optional");
+  });
+});
+
+describe("resolveSlackConfigTokenRequirement", () => {
+  test("compares against the account row, not the default row", async () => {
+    const { resolver } = fake([
+      { accountId: null, slackTeamId: "T-default" },
+      { accountId: "a1", slackTeamId: "T-acct" },
+    ]);
+    expect(await resolveSlackConfigTokenRequirement(resolver, "a1", "T-acct")).toBe("optional");
+    expect(await resolveSlackConfigTokenRequirement(resolver, "a1", "T-default")).toBe("required");
+  });
+  test("falls back to the default row", async () => {
+    const { resolver } = fake([{ accountId: null, slackTeamId: "T-default" }]);
+    expect(await resolveSlackConfigTokenRequirement(resolver, "a1", "T-other")).toBe("required");
+    expect(await resolveSlackConfigTokenRequirement(resolver, "a1", "T-default")).toBe("optional");
+  });
+  test("no resolver, no row, or null team ids -> optional", async () => {
+    expect(await resolveSlackConfigTokenRequirement(undefined, "a1", "T1")).toBe("optional");
+    expect(await resolveSlackConfigTokenRequirement(fake([]).resolver, "a1", "T1")).toBe("optional");
+    expect(await resolveSlackConfigTokenRequirement(fake([{ accountId: null }]).resolver, "a1", "T1")).toBe("optional");
   });
 });

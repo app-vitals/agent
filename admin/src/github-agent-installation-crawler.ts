@@ -32,6 +32,58 @@ import {
  */
 export const DEPLOYMENT_WIDE_ACCOUNT_KEY = "deployment";
 
+/**
+ * The SnapshotKey.accountId values a lookup reads for an agent: its own
+ * account (when it has one) plus DEPLOYMENT_WIDE_ACCOUNT_KEY, where the
+ * crawler files deployment-wide App snapshots. A null/empty account reads only
+ * the deployment key. Note: a real account literally named "deployment" would
+ * collide with this fallback key; that is known and deliberately not fixed.
+ */
+export function lookupAccountKeys(accountId?: string | null): string[] {
+  return accountId
+    ? [accountId, DEPLOYMENT_WIDE_ACCOUNT_KEY]
+    : [DEPLOYMENT_WIDE_ACCOUNT_KEY];
+}
+
+/**
+ * Reads per-user access rows under every key in lookupAccountKeys(accountId)
+ * and merges them. The writer files rows under the resolved lookup App's scope
+ * key, which is DEPLOYMENT_WIDE_ACCOUNT_KEY when an account's agent falls back
+ * to a deployment-wide lookup App, so a single-key read under the agent's own
+ * account finds nothing. For the same repo the agent's own account row wins
+ * over the deployment row. Read-side only; the store keeps its single-key shape.
+ */
+export async function getAccessRowsAcrossKeys<R extends { repo: string }>(
+  store: {
+    getAccessRows(query: {
+      accountId: string;
+      org: string;
+      username: string;
+      repos: string[];
+    }): Promise<R[]>;
+  },
+  query: {
+    accountId?: string | null;
+    org: string;
+    username: string;
+    repos: string[];
+  },
+): Promise<R[]> {
+  const merged = new Map<string, R>();
+  for (const accountId of lookupAccountKeys(query.accountId)) {
+    const rows = await store.getAccessRows({
+      accountId,
+      org: query.org,
+      username: query.username,
+      repos: query.repos,
+    });
+    for (const row of rows) {
+      if (!merged.has(row.repo)) merged.set(row.repo, row);
+    }
+  }
+  return [...merged.values()];
+}
+
 /** The slice of the installer client the crawl needs. */
 export type AgentInstallationClient = Pick<
   InstallationRepoClient,
@@ -42,6 +94,8 @@ export type AgentInstallationClient = Pick<
 export interface AgentInstallationPageSource extends PageSource {
   /** The agent App's installation id on the org; throws AppNotInstalledError. Cached. */
   resolveInstallationId(): Promise<number>;
+  /** The installation's repository selection ('all' | 'selected'); null if unknown. Resolves like resolveInstallationId. */
+  resolveRepositorySelection?(): Promise<"all" | "selected" | null>;
 }
 
 export interface AgentInstallationSourceOptions {
@@ -65,23 +119,34 @@ export function agentInstallationPageSource(
   opts: AgentInstallationSourceOptions,
 ): AgentInstallationPageSource {
   const { client, org, appId, identity } = opts;
-  let installationId: Promise<number> | undefined;
-  const resolveInstallationId = (): Promise<number> => {
-    installationId ??= client
+  let installation:
+    | Promise<{ id: number; selection: "all" | "selected" | null }>
+    | undefined;
+  const resolveInstallation = () => {
+    installation ??= client
       .listOrgInstallations(org, identity?.accountId)
       .then((installs) => {
         const found = matchInstallation(installs, appId, identity);
         if (!found) throw new AppNotInstalledError(appId, org);
-        return found.id;
+        const sel = found.repositorySelection;
+        return {
+          id: found.id,
+          // "none" or an absent value is unknown, never "all".
+          selection: sel === "all" || sel === "selected" ? sel : null,
+        };
       });
     // Do not cache a failure: a later page or run may succeed.
-    installationId.catch(() => {
-      installationId = undefined;
+    installation.catch(() => {
+      installation = undefined;
     });
-    return installationId;
+    return installation;
   };
+  const resolveInstallationId = async (): Promise<number> =>
+    (await resolveInstallation()).id;
   return {
     resolveInstallationId,
+    resolveRepositorySelection: async () =>
+      (await resolveInstallation()).selection,
     async fetchPage(page: number): Promise<RepoPage> {
       const id = await resolveInstallationId();
       const res = await client.listInstallationRepositoriesPage(
@@ -145,8 +210,10 @@ export async function crawlAgentInstallation(
     appId: agent.appId,
     identity: identityOf(agent),
   });
+  let selection: "all" | "selected" | null;
   try {
-    await source.resolveInstallationId();
+    selection = (await source.resolveRepositorySelection?.()) ?? null;
+    if (!source.resolveRepositorySelection) await source.resolveInstallationId();
   } catch (err) {
     if (!(err instanceof AppNotInstalledError)) {
       // Let the engine record GitHub failures and rate limits on the snapshot.
@@ -164,10 +231,14 @@ export async function crawlAgentInstallation(
       nextAttemptAt: null,
       rateLimitResetAt: null,
       lastTickAt: now,
+      repositorySelection: null,
     });
     const swept = await store.sweepGeneration(snap.id);
     return { outcome: "not_installed", pagesFetched: 0, swept };
   }
+  // Record the selection on every crawl; null clears a stale value. A GitHub
+  // failure above returns early and leaves the previous value untouched.
+  await store.upsertSnapshot(key, { repositorySelection: selection });
   return crawlRepos({ ...engineOpts(), key, source });
 
   function engineOpts() {

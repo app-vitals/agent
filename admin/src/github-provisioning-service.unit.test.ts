@@ -121,3 +121,36 @@ describe("GithubProvisioningService.completeInstalled", () => {
     expect(result.outcome).toBe("agent_mismatch");
   });
 });
+
+describe("GithubProvisioningService.completeConnect (SWI-16.1)", () => {
+  it("success result exposes githubOrg from the state cookie", async () => {
+    const service = new GithubProvisioningService({
+      githubAppClient: {
+        exchangeManifestCode: async () => ({
+          appId: "1",
+          slug: "my-app",
+          pem: "pem",
+          clientId: "cid",
+          clientSecret: "secret",
+        }),
+      } as never,
+      agentService: {} as never,
+      agentEnvService: { patch: async () => {} } as never,
+      agentCronJobService: {} as never,
+      sessionSecret: SESSION_SECRET,
+      appBaseUrl: "https://example.com",
+      secretEnvVars: new Set(),
+    });
+    const result = await service.completeConnect(
+      await stateCookie(),
+      "code",
+      AGENT_ID,
+    );
+    expect(result).toEqual({
+      outcome: "success",
+      agentId: AGENT_ID,
+      installUrl: "https://github.com/apps/my-app/installations/new",
+      githubOrg: "my-org",
+    });
+  });
+});

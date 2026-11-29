@@ -183,42 +183,10 @@ describe("release workflow", () => {
     }
   });
 
-  test("notifies shipwright with a platform-release dispatch carrying the version, after publishing", () => {
-    const job = wf.jobs["notify-shipwright"];
-    expect(job.needs).toEqual(["resolve", "publish-npm", "publish-image"]);
-    expect(job.if).toContain("dry_run != 'true'");
-    const dispatch = job.steps.find((s: Step) => s.id === "dispatch");
-    expect(dispatch.env.GH_TOKEN).toBe("${{ secrets.DISPATCH_TOKEN }}");
-    expect(dispatch.run).toContain("repos/app-vitals/shipwright/dispatches");
-    expect(dispatch.run).toContain("event_type=platform-release");
-    expect(dispatch.run).toContain("client_payload[version]=$VERSION");
-    // Chat takes the platform version; the payload names the image so the
-    // chart bump can pick it up.
-    expect(dispatch.run).toContain(
-      "client_payload[chat_image]=ghcr.io/app-vitals/agent-chat:$VERSION",
-    );
-    expect(job.env.VERSION).toBe("${{ needs.resolve.outputs.version }}");
-  });
-
-  test("notify-shipwright is skipped only when the LEGACY_RELEASE_NOTIFY variable is 'false' (default on)", () => {
-    const cond = wf.jobs["notify-shipwright"].if;
-    expect(cond).toContain("vars.LEGACY_RELEASE_NOTIFY != 'false'");
-    // Unset must stay on: the guard may only be a `!= 'false'` comparison.
-    expect(cond).not.toContain("LEGACY_RELEASE_NOTIFY == 'true'");
-  });
-
-  test("a failed dispatch fails the workflow (no continue-on-error) and opens an issue", () => {
-    const job = wf.jobs["notify-shipwright"];
-    expect(job.permissions.issues).toBe("write");
-    expect(job["continue-on-error"]).toBeUndefined();
-    const dispatch = job.steps.find((s: Step) => s.id === "dispatch");
-    expect(dispatch["continue-on-error"]).toBeUndefined();
-    const alert = job.steps.find((s: Step) =>
-      s.run?.includes("gh issue create"),
-    );
-    expect(alert.if).toContain("failure()");
-    expect(alert.if).toContain("steps.dispatch.outcome == 'failure'");
-    expect(alert.run).toContain("$VERSION");
+  test("no job dispatches to another repository", () => {
+    expect(wf.jobs["notify-shipwright"]).toBeUndefined();
+    expect(raw).not.toContain("DISPATCH_TOKEN");
+    expect(raw).not.toContain("repos/app-vitals/shipwright/dispatches");
   });
 });
 
@@ -240,6 +208,25 @@ describe("agent-chat image", () => {
     expect(df).toContain("USER 1000");
     expect(df).toContain('ENTRYPOINT ["bun", "run", "chat/src/main.ts"]');
     expect(df).not.toMatch(/COPY\s+(\.|runtime|admin)\s/);
+  });
+
+  test("the CI gate job needs every ci.yml job except the main-only coverage job and fails on anything but success", () => {
+    // biome-ignore lint/suspicious/noExplicitAny: workflow YAML is untyped
+    const ci = Bun.YAML.parse(
+      readFileSync(join(root, ".github/workflows/ci.yml"), "utf8"),
+    ) as any;
+    const gate = ci.jobs["ci-gate"];
+    expect(gate.name).toBe("CI");
+    expect(gate.if).toBe("always()");
+    const others = Object.keys(ci.jobs).filter(
+      (j) => j !== "ci-gate" && j !== "ci" && j !== "coverage",
+    );
+    expect([...gate.needs].sort()).toEqual(others.sort());
+    expect(gate.needs).toHaveLength(10);
+    // The old aggregate check keeps reporting until the rules are switched.
+    expect(ci.jobs.ci.name).toBe("lint / typecheck / boundary / test");
+    const run = gate.steps.map((s: Step) => s.run ?? "").join("\n");
+    expect(run).toContain('[ "$r" != "success" ]');
   });
 
   test("the chat image is built by CI before a release can proceed", () => {
@@ -301,21 +288,6 @@ describe("image scan and digest hand-off", () => {
       idxByName("Push image"),
     );
   });
-
-  test("notify-shipwright downloads the chat digest and adds chat_image_digest without touching chat_image", () => {
-    const job = wf.jobs["notify-shipwright"];
-    const dl = job.steps.find((s: Step) =>
-      String(s.uses).startsWith("actions/download-artifact@"),
-    );
-    expect(dl.with.name).toBe("image-digest-agent-chat");
-    const dispatch = job.steps.find((s: Step) => s.id === "dispatch");
-    expect(job.steps.indexOf(dl)).toBeLessThan(job.steps.indexOf(dispatch));
-    expect(dispatch.run).toContain("client_payload[chat_image_digest]=");
-    expect(dispatch.run).toContain(
-      '-f "client_payload[chat_image]=ghcr.io/app-vitals/agent-chat:$VERSION"',
-    );
-    expect(dispatch.run).toContain("client_payload[version]=$VERSION");
-  });
 });
 
 describe("automatic release on merge to main", () => {
@@ -356,23 +328,15 @@ describe("automatic release on merge to main", () => {
     expect(wf.jobs.release.if).toContain("!cancelled()");
   });
 
-  test("the wait job requires all three CI check-runs and fails on red, missing or timeout", () => {
+  test("the wait job requires the single CI check-run and fails on red, missing or timeout", () => {
     const job = wf.jobs.wait;
     expect(job.permissions.checks).toBe("read");
     expect(job["timeout-minutes"]).toBeGreaterThan(25);
     const run = runText("wait");
-    for (const name of [
-      "lint / typecheck / boundary / test",
-      "runtime docker build",
-      "admin docker build",
-      "chat docker build",
-    ]) {
-      expect(run).toContain(name);
-      // Must match the job names CI actually reports.
-      expect(
-        readFileSync(join(root, ".github/workflows/ci.yml"), "utf8"),
-      ).toContain(`name: ${name}`);
-    }
+    expect(run).toContain('REQUIRED=("CI")');
+    // Must match the job name CI actually reports.
+    const ciRaw = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
+    expect(ciRaw).toContain("name: CI\n    needs:");
     expect(run).toContain("commits/$SHA/check-runs");
     // red: any completed conclusion other than success exits 1
     expect(run).toMatch(/success\) ;;/);
@@ -389,7 +353,6 @@ describe("automatic release on merge to main", () => {
       [
         "consumer-smoke",
         "guard",
-        "notify-shipwright",
         "publish-image",
         "publish-npm",
         "release",
@@ -408,7 +371,6 @@ describe("tag-push publish gating", () => {
   const downstream = [
     "publish-npm",
     "publish-image",
-    "notify-shipwright",
     "consumer-smoke",
   ];
 
@@ -421,7 +383,7 @@ describe("tag-push publish gating", () => {
     },
   );
 
-  test.each(["notify-shipwright", "consumer-smoke"])(
+  test.each(["consumer-smoke"])(
     "%s also requires both publish jobs to succeed",
     (name) => {
       const cond: string = wf.jobs[name].if;
@@ -466,7 +428,7 @@ describe("consumer-smoke workflow", () => {
     expect(job.permissions).toEqual({ contents: "read", packages: "read" });
   });
 
-  test("least privilege, pinned actions, bun 1.4.4 with no cache", () => {
+  test("least privilege, pinned actions, bun 1.4.5 with no cache", () => {
     expect(cwf.permissions).toEqual({ contents: "read" });
     const uses = [...cRaw.matchAll(/^\s*-?\s*uses:\s*(\S+)/gm)].map(
       (m) => m[1],
@@ -476,7 +438,7 @@ describe("consumer-smoke workflow", () => {
     // Same SHAs as release.yml.
     for (const u of uses) expect(raw).toContain(u);
     const bun = cSteps.find((s) => String(s.uses).includes("setup-bun"));
-    expect(bun?.with["bun-version"]).toBe("1.4.4");
+    expect(bun?.with["bun-version"]).toBe("1.4.5");
     expect(bun?.with["no-cache"]).toBe(true);
   });
 
@@ -486,7 +448,7 @@ describe("consumer-smoke workflow", () => {
     expect(checkout?.with["persist-credentials"]).toBe(false);
     expect(cRun).toContain("scripts/consumer-smoke.ts");
     expect(cRun).toContain(
-      'SHIPWRIGHT_CONTRACT_BASE_IMAGE="ghcr.io/app-vitals/agent:$VERSION" bun test runtime/base-image-contract.smoke.test.ts',
+      'SHIPWRIGHT_CONTRACT_BASE_IMAGE="ghcr.io/app-vitals/agent:$VERSION" bun test --config=bunfig.smoke.toml runtime/base-image-contract.smoke.test.ts',
     );
   });
 });

@@ -11,28 +11,12 @@ permissions:
   contents: read
 
 jobs:
-  ci:
-    name: lint / typecheck / boundary / test
+  # Fast gates (layer 0). The unit job needs this one, so a lint / type /
+  # boundary failure skips every test layer.
+  gates:
+    name: gates (lint / typecheck / boundary)
     timeout-minutes: 15
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:18@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
-        env:
-          POSTGRES_USER: agent
-          POSTGRES_PASSWORD: agent
-          POSTGRES_DB: agent_admin_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-    env:
-      DATABASE_URL_ADMIN_TEST: postgres://agent:agent@localhost:5432/agent_admin_test
-      DATABASE_URL_SHIPWRIGHT_ADMIN: postgres://agent:agent@localhost:5432/agent_admin_test
-      DATABASE_URL_SHIPWRIGHT_CHAT: postgres://agent:agent@localhost:5432/shipwright_chat_test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,7 +26,7 @@ jobs:
         with:
           # Pinned, not floating: Bun 1.4.0 changed `process.env.KEY = undefined`
           # to coerce to the string "undefined" instead of deleting the key.
-          bun-version: "1.4.4"
+          bun-version: "1.4.5"
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -80,11 +64,98 @@ jobs:
             exit 1
           fi
 
+  # Layer 1. No database or browser: unit tests mock Prisma and only read the
+  # DATABASE_URL_* names as strings (verified by grep over *.unit.test.ts).
+  # Timeout decision: the plan sets the layer budget as suite target x 1.5
+  # (unit 1 min), which covers the test command only, not checkout + install.
+  # So `timeout-minutes` is per test step with the per-layer value, and the job
+  # level stays generous to cover setup.
+  unit:
+    name: unit
+    needs: gates
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          # Pinned, not floating: Bun 1.4.0 changed `process.env.KEY = undefined`
+          # to coerce to the string "undefined" instead of deleting the key.
+          bun-version: "1.4.5"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # Wall-clock of the layer's test command goes to the job summary (the
+      # first Tier 1 speed measurement; see docs/test-readiness/test-readiness-plan.md).
+      - name: Unit tests
+        timeout-minutes: 1
+        run: |
+          echo "| Layer | Wall-clock |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          start=$(date +%s)
+          rc=0
+          bun run test:unit --coverage --coverage-reporter=lcov --coverage-dir=coverage/unit || rc=$?
+          end=$(date +%s)
+          echo "| unit | $((end - start))s (exit $rc) |" >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+      # Per-layer lcov; the coverage job below merges the three layers into the
+      # single shipwright-coverage artifact the cross-repo coverage gate reads.
+      - name: Upload unit coverage
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-unit
+          path: coverage/unit/lcov.info
+          if-no-files-found: error
+
+  # Layer 2: real Postgres. Skipped when unit (or the gates) fail. Timeout is
+  # on the test step (budget 5 min); job level covers setup, see unit job.
+  integration:
+    name: integration
+    needs: unit
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18@sha256:a47637053e65dc7112aeb7353feb8b87954982ad5fd4524908c284d90d71b5e3
+        env:
+          POSTGRES_USER: agent
+          POSTGRES_PASSWORD: agent
+          POSTGRES_DB: agent_admin_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL_ADMIN_TEST: postgres://agent:agent@localhost:5432/agent_admin_test
+      DATABASE_URL_SHIPWRIGHT_ADMIN: postgres://agent:agent@localhost:5432/agent_admin_test
+      DATABASE_URL_SHIPWRIGHT_CHAT: postgres://agent:agent@localhost:5432/shipwright_chat_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          # Pinned, not floating: Bun 1.4.0 changed `process.env.KEY = undefined`
+          # to coerce to the string "undefined" instead of deleting the key.
+          bun-version: "1.4.5"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
       - name: Sync test DB schema
         run: cd admin && bunx prisma migrate deploy --schema=prisma/schema
 
-      # Dedicated chat database; the chat unit, integration and smoke suites
-      # run against it in the Test step (DATABASE_URL_SHIPWRIGHT_CHAT above).
+      # Dedicated chat database (DATABASE_URL_SHIPWRIGHT_CHAT above).
       - name: Create chat test database
         run: createdb -h localhost -U agent shipwright_chat_test
         env:
@@ -93,11 +164,191 @@ jobs:
       - name: Sync chat test DB schema
         run: cd chat && bunx prisma migrate deploy
 
+      # Needed by runtime/browser*.integration.test.ts only.
       - name: Install Playwright chromium-headless-shell
         run: bunx playwright install --with-deps chromium-headless-shell
 
-      - name: Test
-        run: bun test
+      - name: Integration tests
+        timeout-minutes: 5
+        run: |
+          echo "| Layer | Wall-clock |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          start=$(date +%s)
+          rc=0
+          bun run test:integration --coverage --coverage-reporter=lcov --coverage-dir=coverage/integration || rc=$?
+          end=$(date +%s)
+          echo "| integration | $((end - start))s (exit $rc) |" >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+      - name: Upload integration coverage
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-integration
+          path: coverage/integration/lcov.info
+          if-no-files-found: error
+
+  # Layer 3: in-process apps against the Postgres service. Skipped when
+  # integration (and so unit / gates) fail. Step-level timeout, see unit job.
+  smoke:
+    name: smoke
+    needs: integration
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18@sha256:a47637053e65dc7112aeb7353feb8b87954982ad5fd4524908c284d90d71b5e3
+        env:
+          POSTGRES_USER: agent
+          POSTGRES_PASSWORD: agent
+          POSTGRES_DB: agent_admin_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL_ADMIN_TEST: postgres://agent:agent@localhost:5432/agent_admin_test
+      DATABASE_URL_SHIPWRIGHT_ADMIN: postgres://agent:agent@localhost:5432/agent_admin_test
+      DATABASE_URL_SHIPWRIGHT_CHAT: postgres://agent:agent@localhost:5432/shipwright_chat_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          # Pinned, not floating: Bun 1.4.0 changed `process.env.KEY = undefined`
+          # to coerce to the string "undefined" instead of deleting the key.
+          bun-version: "1.4.5"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Sync test DB schema
+        run: cd admin && bunx prisma migrate deploy --schema=prisma/schema
+
+      # Dedicated chat database (DATABASE_URL_SHIPWRIGHT_CHAT above).
+      - name: Create chat test database
+        run: createdb -h localhost -U agent shipwright_chat_test
+        env:
+          PGPASSWORD: agent
+
+      - name: Sync chat test DB schema
+        run: cd chat && bunx prisma migrate deploy
+
+      - name: Smoke tests
+        timeout-minutes: 2
+        run: |
+          echo "| Layer | Wall-clock |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          start=$(date +%s)
+          rc=0
+          bun run test:smoke --coverage --coverage-reporter=lcov --coverage-dir=coverage/smoke || rc=$?
+          end=$(date +%s)
+          echo "| smoke | $((end - start))s (exit $rc) |" >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+      - name: Upload smoke coverage
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-smoke
+          path: coverage/smoke/lcov.info
+          if-no-files-found: error
+
+  # Aggregate result under the original check name. Branch protection and
+  # release.yml (and scripts/release-workflow.unit.test.ts) match
+  # "lint / typecheck / boundary / test" by name, so it keeps meaning "gates and
+  # every test layer passed" until T-004 moves the required checks onto the
+  # split jobs. `always()` so a skipped layer fails it instead of skipping it.
+  ci:
+    name: lint / typecheck / boundary / test
+    needs: [gates, unit, integration, smoke]
+    if: always()
+    timeout-minutes: 2
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every layer to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "needs results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then
+              echo "::error::a gate or test layer did not succeed ($RESULTS)"
+              exit 1
+            fi
+          done
+
+  # Single required check covering every job above except the main-only
+  # coverage publisher. `always()` so a failed, cancelled or skipped job fails
+  # it instead of skipping it. It reports late (it needs every other job), so
+  # anything waiting on it must treat a missing check as pending.
+  ci-gate:
+    name: CI
+    needs:
+      - gates
+      - unit
+      - integration
+      - smoke
+      - admin-e2e
+      - workflow-lint
+      - pack-smoke
+      - admin-docker-build
+      - chat-docker-build
+      - runtime-docker-build
+    if: always()
+    timeout-minutes: 2
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every job to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "needs results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then
+              echo "::error::a CI job did not succeed ($RESULTS)"
+              exit 1
+            fi
+          done
+
+  # Publishes one all-layer shipwright-coverage artifact (unit + integration +
+  # smoke lcov) for the cross-repo coverage gate. Main only; `always()` so a
+  # failed layer still publishes whatever lcov it produced.
+  coverage:
+    name: publish all-layer coverage
+    needs: [unit, integration, smoke]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: coverage-*
+          path: coverage
+
+      # download-artifact extracts each artifact into coverage/<artifact-name>/;
+      # rename to coverage/{unit,integration,smoke}/ so the published artifact
+      # holds unit/, integration/, smoke/ lcov.info. A pattern download (not one
+      # step per name) tolerates a layer that was skipped and uploaded nothing.
+      - name: Lay out per-layer lcov
+        run: |
+          for dir in coverage/coverage-*/; do
+            [ -d "$dir" ] || continue
+            layer=$(basename "$dir")
+            mv "$dir" "coverage/${layer#coverage-}"
+          done
+          ls -R coverage
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: shipwright-coverage
+          path: coverage/*/lcov.info
+          if-no-files-found: error
 
   admin-e2e:
     name: admin e2e
@@ -110,7 +361,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.4"
+          bun-version: "1.4.5"
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -152,7 +403,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.4"
+          bun-version: "1.4.5"
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -192,7 +443,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.4"
+          bun-version: "1.4.5"
 
       # Boots the CI-built chat image against a throwaway Postgres: it must
       # apply its migrations and answer GET /health, in this PR rather than
@@ -230,10 +481,10 @@ jobs:
       # the entrypoint path runs under `bun run`.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.4"
+          bun-version: "1.4.5"
 
       - name: Base-image contract smoke test
-        run: SHIPWRIGHT_CONTRACT_BASE_IMAGE=agent:ci bun test runtime/base-image-contract.smoke.test.ts
+        run: SHIPWRIGHT_CONTRACT_BASE_IMAGE=agent:ci bun test --config=bunfig.smoke.toml runtime/base-image-contract.smoke.test.ts
 
       # Boots the CI-built agent image through the consumer smoke's boot check
       # (packed tarballs, no release needed). Proves the image reaches

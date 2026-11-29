@@ -270,7 +270,17 @@ describe("HttpSlackProvisioningClient — authTest", () => {
     expect(req.url).toBe("https://slack.com/api/auth.test");
     expect(req.headers.get("authorization")).toBe("Bearer xoxb-bot-token");
 
-    expect(result).toEqual({ userId: "U0AALR8M69X" });
+    expect(result).toEqual({
+      userId: "U0AALR8M69X",
+      teamId: "T0123456789",
+    });
+  });
+
+  it("returns an undefined teamId (and does not throw) when team_id is absent", async () => {
+    const { client } = makeClient("authTest_missing_team_id");
+    const result = await client.authTest("xoxb-bot-token");
+    expect(result.userId).toBe("U0AALR8M69X");
+    expect(result.teamId).toBeUndefined();
   });
 
   it("throws on an HTTP error response", async () => {

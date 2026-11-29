@@ -814,7 +814,12 @@ describe("AgentService.getById", () => {
         },
       ],
     }) as unknown as FakePrisma;
-    const service = new AgentService(prisma as never);
+    // ACM-4.1: AgentMemberService resolves emails through AccountMember and is
+    // covered by agent-members.integration.test.ts; here it is a seeded double.
+    const service = new AgentService(prisma as never, undefined, {
+      listByAgentId: async (agentId: string) =>
+        (await prisma.agentMember.findMany({ where: { agentId } })) as never,
+    });
 
     const result = await service.getById("a1");
 

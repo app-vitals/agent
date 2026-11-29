@@ -53,9 +53,11 @@ import { registerAdminGithubEnterpriseRoutes } from "./admin-ui-github-enterpris
 import type { GheOrgs } from "./admin-ui-github-enterprise-pages.ts";
 import {
   type GithubAccessPreviewView,
+  type GithubUninstallPreviewView,
   renderGithubAccessError,
   renderGithubAccessResult,
   renderGithubOrgsFragment,
+  renderGithubUninstallConfirm,
 } from "./admin-ui-github-identity-pages.ts";
 import {
   actuallyBlockedWork,
@@ -78,9 +80,11 @@ import {
   type AgentOption,
   type AgentSection,
   agentSectionPath,
+  deriveAgentSetupSteps,
   isAgentSection,
   type NewAgentTemplateItem,
   renderAgentDetailPage,
+  renderAgentSetupPage,
   renderAgentsPage,
   renderChatMessageBubble,
   renderChatPage,
@@ -96,6 +100,7 @@ import {
 } from "./admin-ui-pages.ts";
 import {
   buildSettingsNav,
+  filterSettingsNavForRole,
   firstVisibleSettingsItem,
   SETTINGS_NAV_CONTEXT_KEY,
   type SettingsNav,
@@ -130,8 +135,10 @@ import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
   scopeIncludesAgent,
+  type ViewerRole,
 } from "./caller-scope.ts";
 import { ForbiddenError, UnprocessableEntityError } from "./errors.ts";
+import type { GithubAppsState } from "./github-apps-state.ts";
 import {
   GITHUB_PROVISION_STATE_COOKIE,
   GITHUB_PROVISION_STATE_TTL_SECONDS,
@@ -163,7 +170,14 @@ import {
   type SelfServeConfig,
 } from "./self-serve-config.ts";
 import {
+  SETUP_RESUME_COOKIE,
+  SETUP_RESUME_TTL_SECONDS,
+  signSetupResume,
+  verifySetupResume,
+} from "./setup-resume.ts";
+import {
   hasStoredSlackConfigToken,
+  resolveSlackConfigTokenRequirement,
   type SlackConfigTokenResolver,
   withSlackConfigToken,
 } from "./slack-config-token.ts";
@@ -173,6 +187,7 @@ import {
   buildAgentManifest,
 } from "./slack-provisioning-client.ts";
 import {
+  type DeferredGithubState,
   PROVISION_STATE_COOKIE,
   PROVISION_STATE_TTL_SECONDS,
   SlackProvisioningService,
@@ -220,7 +235,7 @@ export interface AdminUISlackClient {
     clientSecret: string,
     redirectUri: string,
   ): Promise<{ botToken: string }>;
-  authTest(botToken: string): Promise<{ userId: string }>;
+  authTest(botToken: string): Promise<{ userId: string; teamId?: string }>;
 }
 
 /**
@@ -848,11 +863,22 @@ export function createHtmlResponder(appBaseUrl: string): AdminHtmlResponder {
 
 // ─── Agent access ─────────────────────────────────────────────────────────────
 
+/** Case-insensitive name order, id as stable tiebreak; returns a new array. */
+function sortAgentsByName<T extends { id: string; name: string }>(
+  agents: readonly T[],
+): T[] {
+  return [...agents].sort(
+    (a, b) =>
+      a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) ||
+      a.id.localeCompare(b.id),
+  );
+}
+
 /**
  * Agent access checks shared by the platform UI and extension UIs (AEP-3.2).
  * resolveAccessibleAgents: admins see the full fleet, non-admins only the
- * agents in their caller scope (no ordering beyond what listAll()/listByIds()
- * return). assertAgentAccess: admins always, others when the agent is in scope.
+ * agents in their caller scope; both are sorted case-insensitively by name
+ * (id tiebreak). assertAgentAccess: admins always, others when the agent is in scope.
  */
 export function createAgentAccessChecks(deps: {
   agentService: Pick<AgentService, "listAll" | "listByIds">;
@@ -865,10 +891,14 @@ export function createAgentAccessChecks(deps: {
       isAdmin: boolean,
     ): Promise<Awaited<ReturnType<AgentService["listAll"]>>> {
       if (isAdmin) {
-        return agentService.listAll();
+        return sortAgentsByName(await agentService.listAll());
       }
       const scope = await callerScopeResolver(userEmail, false);
-      return agentService.listByIds(scope.kind === "all" ? [] : scope.agentIds);
+      return sortAgentsByName(
+        await agentService.listByIds(
+          scope.kind === "all" ? [] : scope.agentIds,
+        ),
+      );
     },
     async assertAgentAccess(
       agentId: string,
@@ -995,16 +1025,31 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   // Expose the viewer-resolved nav to every /admin/* handler registered after
   // this point, including extension adminUiRoutes (mounted after this app).
+  // Viewer role for the nav: admin, else the AccountMember.role, else null.
+  const resolveNavRole = async (
+    email: string,
+    isAdmin: boolean,
+  ): Promise<ViewerRole | null> => {
+    if (isAdmin) return "admin";
+    if (!accountServices) return null;
+    const me = await accountServices.members
+      .getByEmail(email)
+      .catch(() => null);
+    return me?.role === "owner" || me?.role === "member" ? me.role : null;
+  };
+
   app.use("/admin/*", async (c, next) => {
     let nav = settingsNav;
-    if (accountNavEnabled && accountServices) {
-      const token = getCookie(c, SESSION_COOKIE);
-      const user = token ? await getSessionUser(token, sessionSecret) : null;
-      if (user) {
+    const token = getCookie(c, SESSION_COOKIE);
+    const user = token ? await getSessionUser(token, sessionSecret) : null;
+    if (user) {
+      const role = await resolveNavRole(user.email, user.isAdmin === true);
+      nav = filterSettingsNavForRole(settingsNav, role);
+      if (accountNavEnabled && accountServices) {
         const account = await accountServices.accounts
           .getByMemberEmail(user.email)
           .catch(() => null);
-        if (!account) nav = withoutAccountItem(settingsNav);
+        if (!account) nav = withoutAccountItem(nav);
       }
     }
     c.set(SETTINGS_NAV_CONTEXT_KEY, nav);
@@ -1711,6 +1756,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     let ghAppId: string | undefined;
     let ghAppInstallationId: string | undefined;
     let ghAppPrivateKey: string | undefined;
+    let ghAppPublic = false;
     let templateDetachedRaw: string | undefined;
     let envRaw: string | undefined;
     try {
@@ -1743,6 +1789,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       ghAppMode = formData.get("ghAppMode")?.toString()?.trim();
       ghAppId = formData.get("ghAppId")?.toString();
       ghAppInstallationId = formData.get("ghAppInstallationId")?.toString();
+      ghAppPublic = formData.get("ghAppPublic")?.toString() === "true";
       // UAP-5.3: the "Use existing GitHub App" option submits the private
       // key as a file upload rather than pasted text — read its contents
       // server-side, mirroring the per-agent connect-github route.
@@ -1854,9 +1901,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     // Slack/GitHub can produce the final HTTP response. When both are
     // requested, GitHub's storage/redirect-prep runs first (PAT storage is
     // synchronous; the App-manifest flow can't run before Slack's redirect
-    // either, so it's skipped when Slack is also requested) so GH_TOKEN is
-    // already in place by the time the user lands back from Slack's OAuth
-    // callback — then Slack's redirect is returned last.
+    // either, so with Slack its non-secret inputs are carried in the signed
+    // provision-state cookie (SWI-17.2) and resumed after the callback). The
+    // manual-App branch is synchronous and runs inline before Slack's redirect
+    // like PAT, so GH_APP_* is in place by the time the user lands back — then
+    // Slack's redirect is returned last.
     //
     // UAP-5.1: this whole block only applies to in-cluster agents. Self-hosted
     // agents use local git config for GitHub auth, not admin-managed
@@ -1887,20 +1936,60 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         }
       }
 
+      // UAP-5.3 / SWI-17.2: "Use existing GitHub App" — validates and persists
+      // GH_APP_ID/GH_APP_INSTALLATION_ID/GH_APP_PRIVATE_KEY directly, no GitHub
+      // API call. Runs inline BEFORE Slack's redirect so it is never skipped
+      // when Slack is selected. Without Slack a failure redirects as before;
+      // with Slack it is carried as a non-blocking warning like the PAT failure.
+      let ghManualError: string | undefined;
+      if (ghAuthMode === "app" && ghAppMode === "manual") {
+        const manualResult =
+          await githubProvisioningService.startAppManualConnect(agent.id, {
+            ghAppId,
+            ghAppInstallationId,
+            ghAppPrivateKey,
+          });
+        if (!manualResult.ok) {
+          if (!connectSlack) {
+            return c.redirect(
+              `/admin/agents/${agent.id}?error=${encodeURIComponent(manualResult.error)}`,
+              302,
+            );
+          }
+          console.error(
+            "[admin-ui] GitHub App manual storage failed during combined Slack+GitHub connect:",
+            manualResult.error,
+          );
+          ghManualError = manualResult.error;
+        }
+      }
+
       if (connectSlack) {
         const redirectUri = `${appBaseUrl}/admin/agents/${agent.id}/connect-slack/callback`;
-        // Carry a failed-PAT-storage warning (UAP-2.1) through Slack's OAuth
-        // round trip via the signed provision-state cookie so it resurfaces on
-        // the post-callback landing page. Without this, a GitHub PAT that failed
-        // to store above would be silently swallowed and the operator misled
-        // into believing GH_TOKEN was connected.
+        // Carry a failed-PAT/manual-App storage warning (UAP-2.1) through
+        // Slack's OAuth round trip via the signed provision-state cookie so it
+        // resurfaces on the post-callback landing page.
         const ghConnectError =
-          ghPatResult && !ghPatResult.ok ? ghPatResult.error : undefined;
+          (ghPatResult && !ghPatResult.ok ? ghPatResult.error : undefined) ??
+          ghManualError;
+        // SWI-17.2: auto App can't run before Slack's redirect; carry its
+        // non-secret inputs (never tokens) so the callback can resume it.
+        const deferredGithub: DeferredGithubState | undefined =
+          ghAuthMode === "app" && ghAppMode !== "manual"
+            ? {
+                githubOrg,
+                ghAppPublic,
+                resumeGithub: true,
+              }
+            : ghManualError
+              ? { ghConnectSource: "app" }
+              : undefined;
         const slackResult = await slackProvisioningService.startConnect(
           agent.id,
           xoxpToken,
           redirectUri,
           ghConnectError,
+          deferredGithub,
         );
         if (!slackResult.ok) {
           return c.redirect(
@@ -1918,25 +2007,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         return c.redirect(slackResult.oauthRedirectUrl, 302);
       }
 
-      if (ghAuthMode === "app" && ghAppMode === "manual") {
-        // UAP-5.3: "Use existing GitHub App" — validates and persists
-        // GH_APP_ID/GH_APP_INSTALLATION_ID/GH_APP_PRIVATE_KEY directly, no
-        // GitHub API call. On success falls through to the shared
-        // redirectWithMembersWarning below, matching the ghAuthMode=pat
-        // branch's success path.
-        const manualResult =
-          await githubProvisioningService.startAppManualConnect(agent.id, {
-            ghAppId,
-            ghAppInstallationId,
-            ghAppPrivateKey,
-          });
-        if (!manualResult.ok) {
-          return c.redirect(
-            `/admin/agents/${agent.id}?error=${encodeURIComponent(manualResult.error)}`,
-            302,
-          );
-        }
-      } else if (ghAuthMode === "app") {
+      // Manual App was handled above; success falls through to the shared
+      // redirectWithMembersWarning below.
+      if (ghAuthMode === "app" && ghAppMode !== "manual") {
         const appResult = await githubProvisioningService.startAppAutoConnect(
           agent.id,
           githubOrg,
@@ -2003,33 +2076,35 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
   };
 
-  // True only for a platform admin when BOTH the installer and the lookup
-  // enterprise GitHub Apps are configured (GHE-1.3 status) and the agents API
-  // seam is wired. One role alone is not enough: the access preview and Sync
-  // both need the pair.
-  const githubEnterpriseConfigured = async (
+  // Which enterprise GitHub Apps are configured (GHE-1.3 status), for a
+  // platform admin with the agents API seam wired. undefined = nothing to show
+  // (not an admin, seam unwired, status unavailable, or neither App set).
+  // "both": today's behavior. "lookup_only": access preview works, Sync and
+  // installation repos need an installer App. "lookup_missing": the lookup App
+  // is missing (the installer alone cannot preview access or sync).
+  const githubAppsState = async (
     c: Context<AdminUIEnv>,
-  ): Promise<boolean> => {
-    if (!c.var.isAdmin || !githubEnterpriseApi || !agentsApi) return false;
+  ): Promise<GithubAppsState | undefined> => {
+    if (!c.var.isAdmin || !githubEnterpriseApi || !agentsApi) return undefined;
     const res = await callApi(
       c,
       githubEnterpriseApi,
       "/github-enterprise/apps",
     );
-    if (!res?.ok) return false;
+    if (!res?.ok) return undefined;
     try {
       const status = (await res.json()) as {
         configured?: unknown;
         installer?: unknown;
         lookup?: unknown;
       };
-      return (
-        status.configured === true &&
-        status.installer != null &&
-        status.lookup != null
-      );
+      if (status.configured !== true) return undefined;
+      if (status.lookup == null) {
+        return status.installer != null ? "lookup_missing" : undefined;
+      }
+      return status.installer != null ? "both" : "lookup_only";
     } catch {
-      return false;
+      return undefined;
     }
   };
 
@@ -2208,6 +2283,74 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     },
   );
 
+  // GIS-1.6: Uninstall confirm (the GIS-1.5 preview) and the uninstall itself.
+  app.get(
+    "/admin/agents/:id/github-orgs/:org/uninstall-confirm",
+    requireAuth,
+    async (c) => {
+      const agentId = c.req.param("id");
+      if (!c.var.isAdmin || !githubEnterpriseApi) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const res = await callApi(
+        c,
+        githubEnterpriseApi,
+        `/github-enterprise/orgs/${encodeURIComponent(c.req.param("org"))}/install?agentId=${encodeURIComponent(agentId)}&preview=true`,
+        { method: "DELETE" },
+      );
+      if (!res?.ok) {
+        return html(
+          renderGithubAccessError(
+            await gheError(res, "Could not preview the uninstall."),
+          ),
+          { status: res && res.status >= 400 ? res.status : 502 },
+        );
+      }
+      return html(
+        renderGithubUninstallConfirm(
+          agentId,
+          (await res.json()) as GithubUninstallPreviewView,
+        ),
+      );
+    },
+  );
+
+  app.post(
+    "/admin/agents/:id/github-orgs/:org/uninstall",
+    requireAuth,
+    async (c) => {
+      const agentId = c.req.param("id");
+      if (!c.var.isAdmin || !githubEnterpriseApi) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      let confirm = "";
+      try {
+        const form = await c.req.parseBody();
+        if (form.confirmRemovals === "true") confirm = "&confirmRemovals=true";
+      } catch {
+        // no body: no confirmRemovals
+      }
+      const res = await callApi(
+        c,
+        githubEnterpriseApi,
+        `/github-enterprise/orgs/${encodeURIComponent(c.req.param("org"))}/install?agentId=${encodeURIComponent(agentId)}${confirm}`,
+        { method: "DELETE" },
+      );
+      if (!res?.ok) {
+        return c.redirect(
+          agentSectionPath(agentId, "access", {
+            error: await gheError(res, "Could not uninstall the agent app."),
+          }),
+          302,
+        );
+      }
+      return c.redirect(
+        `${agentSectionPath(agentId, "access")}?success=github_app_uninstalled`,
+        302,
+      );
+    },
+  );
+
   // IRM-1.4: thin proxies over the installation repos list (IRM-1.2) and
   // the repo-removal preview (IRM-1.7).
   // They return HTML fragments for the Installation repos card and the agent's
@@ -2270,7 +2413,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         }
       }
     }
-    return html(renderInstallationReposBody(view, { appIdMismatch }));
+    return html(renderInstallationReposBody(view, { appIdMismatch, timezone }));
   });
 
   // IRM-3.2: the single Sync confirm (over the IRM-3.1 preview) and its apply.
@@ -2288,6 +2431,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       renderSyncConfirm(
         c.req.param("id") ?? "",
         (await res.json()) as GithubSyncPreviewView,
+        timezone,
       ),
     );
   });
@@ -2357,6 +2501,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                 warnings,
               )
             : [],
+          timezone,
         ),
       );
     },
@@ -2502,7 +2647,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                   ? "Agent app installed."
                   : successParam === "github_app_already_installed"
                     ? "The agent app was already installed on that organization."
-                    : undefined;
+                    : successParam === "github_app_uninstalled"
+                      ? "Agent app uninstalled."
+                      : undefined;
     const warningParam = c.req.query("warning");
     const warning =
       warningParam === "restrict_slack_no_members"
@@ -2542,7 +2689,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
     // IRM-1.4: the repos the agent App's installation covers, for the repos
     // list's coverage warning. Best effort: unknown means no warning.
-    const enterpriseConfigured = await githubEnterpriseConfigured(c);
+    const appsState = await githubAppsState(c);
+    const enterpriseConfigured = appsState === "both";
     let installationRepos: string[] | undefined;
     let installationSync: InstallationSyncView | undefined;
     if (
@@ -2602,11 +2750,17 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           configurationCardsHtml: cards.configuration,
           queueActivityLinks: deps.queueActivityLinks,
           marketplaces,
-          githubEnterpriseConfigured: enterpriseConfigured,
+          ...(appsState ? { githubAppsState: appsState } : {}),
           slackConfigTokenStored: await hasStoredSlackConfigToken(
             deps.slackConfigTokens,
             agent.accountId ?? null,
           ),
+          slackConfigTokenWorkspaceMismatch:
+            (await resolveSlackConfigTokenRequirement(
+              deps.slackConfigTokens,
+              agent.accountId ?? null,
+              agent.slackTeamId,
+            )) === "required",
           ...(installationRepos ? { installationRepos } : {}),
           ...(installationSync ? { installationSync } : {}),
           ...(agentsApi
@@ -2625,6 +2779,69 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     requireAuth,
     agentDetailHandler,
   );
+
+  // Setup checklist: outstanding Slack/GitHub steps from real env state.
+  app.get("/admin/agents/:id/setup", requireAuth, async (c) => {
+    const agentId = c.req.param("id");
+    const agent = await agentService.getDetail(agentId);
+    if (!agent) {
+      return new Response("Agent not found", { status: 404 });
+    }
+    if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const envResult = await agentEnvService.getByAgentId(agentId);
+    const steps = deriveAgentSetupSteps(agentId, envResult?.env ?? {});
+    // SWI-17.3: read-and-clear the Slack hand-off cookie. Anything invalid,
+    // expired or for another agent degrades to the plain checklist.
+    const rawResume = getCookie(c, SETUP_RESUME_COOKIE);
+    if (rawResume !== undefined) deleteCookie(c, SETUP_RESUME_COOKIE);
+    const verified = await verifySetupResume(rawResume, sessionSecret);
+    const resume = verified?.agentId === agentId ? verified : null;
+    let warning = resume?.warning;
+    const githubConnected = steps.find((s) => s.id === "github")?.connected;
+    if (resume?.resumeGithub && !githubConnected) {
+      const appResult = await githubProvisioningService.startAppAutoConnect(
+        agentId,
+        resume.githubOrg,
+        {
+          redirectUri: `${appBaseUrl}/admin/agents/${agentId}/connect-github/callback`,
+          setupUrl: `${appBaseUrl}/admin/agents/${agentId}/connect-github/installed`,
+        },
+        { public: resume.ghAppPublic === true },
+      );
+      if (appResult.ok) {
+        setCookie(
+          c,
+          GITHUB_PROVISION_STATE_COOKIE,
+          appResult.provisionStateToken,
+          {
+            httpOnly: true,
+            maxAge: GITHUB_PROVISION_STATE_TTL_SECONDS,
+            sameSite: "Lax",
+            path: "/",
+            secure: appBaseUrl.startsWith("https://"),
+          },
+        );
+        return c.html(
+          renderGithubAppManifestRedirectPage(c.var.userEmail, {
+            githubOrg: appResult.githubOrg,
+            manifest: appResult.manifest,
+            warning,
+          }),
+        );
+      }
+      warning = `GitHub was not connected — ${appResult.error}`;
+    }
+    return html(
+      renderAgentSetupPage(
+        c.var.userEmail,
+        { id: agent.id, name: agent.name },
+        steps,
+        warning,
+      ),
+    );
+  });
 
   // ─── Env var mutations ────────────────────────────────────────────────────
 
@@ -3519,11 +3736,19 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             configurationCardsHtml: cards.configuration,
             queueActivityLinks: deps.queueActivityLinks,
             marketplaces,
-            githubEnterpriseConfigured: await githubEnterpriseConfigured(c),
+            ...(await githubAppsState(c).then((st) =>
+              st ? { githubAppsState: st } : {},
+            )),
             slackConfigTokenStored: await hasStoredSlackConfigToken(
               deps.slackConfigTokens,
               agent.accountId ?? null,
             ),
+            slackConfigTokenWorkspaceMismatch:
+              (await resolveSlackConfigTokenRequirement(
+                deps.slackConfigTokens,
+                agent.accountId ?? null,
+                agent.slackTeamId,
+              )) === "required",
             ...(agentsApi
               ? { template: { detached: agent.templateDetached === true } }
               : {}),
@@ -3587,6 +3812,24 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     // A pasted token wins and must be well-formed; with none pasted, a stored
     // Slack config token (account row, else default) is minted instead.
     xoxpToken = xoxpToken?.trim() || undefined;
+    // SWI-18.3: a stored token belongs to one workspace; when this app lives in
+    // another, the stored token cannot sync it, so a pasted token is required.
+    if (
+      !xoxpToken &&
+      (await resolveSlackConfigTokenRequirement(
+        deps.slackConfigTokens,
+        agent.accountId ?? null,
+        agent.slackTeamId,
+      )) === "required"
+    ) {
+      return c.redirect(
+        agentSectionPath(agentId, "general", {
+          error:
+            "This Slack app is in a different Slack workspace than the stored Slack config token. Paste a Slack app configuration token (xoxe.xoxp-) for the app's workspace.",
+        }),
+        302,
+      );
+    }
     if (
       xoxpToken
         ? !xoxpToken.startsWith("xoxe.xoxp-")
@@ -3784,8 +4027,39 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       // cookie — surface it now so the operator isn't misled into believing
       // GH_TOKEN was stored.
       const ghConnectWarning = result.ghConnectError
-        ? `GitHub was not connected — storing the PAT failed: ${result.ghConnectError}`
+        ? result.ghConnectSource === "app"
+          ? `GitHub was not connected — storing the GitHub App credentials failed: ${result.ghConnectError}`
+          : `GitHub was not connected — storing the PAT failed: ${result.ghConnectError}`
         : undefined;
+
+      // SWI-17.3: a carried GitHub step hands off to the setup page via a
+      // short-lived signed cookie (the Slack cookie is consumed above).
+      if (result.resumeGithub) {
+        setCookie(
+          c,
+          SETUP_RESUME_COOKIE,
+          await signSetupResume(
+            {
+              agentId: result.agentId,
+              githubOrg: result.githubOrg,
+              ghAppPublic: result.ghAppPublic,
+              resumeGithub: true,
+              warning: ghConnectWarning,
+            },
+            sessionSecret,
+          ),
+          {
+            httpOnly: true,
+            maxAge: SETUP_RESUME_TTL_SECONDS,
+            sameSite: "Lax",
+            path: "/",
+            secure: appBaseUrl.startsWith("https://"),
+          },
+        );
+        if (result.outcome === "reinstalled") {
+          return c.redirect(`/admin/agents/${result.agentId}/setup`, 302);
+        }
+      }
 
       if (result.outcome === "reinstalled") {
         const query = ghConnectWarning
@@ -3797,8 +4071,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         );
       }
 
-      // result.outcome === "needs_app_token"
-      return html(
+      // result.outcome === "needs_app_token". c.html() so a Set-Cookie from
+      // the SWI-17.3 hand-off above is included.
+      return c.html(
         renderProvisionXappTokenPage(userEmail, {
           agentId: result.agentId,
           warning: ghConnectWarning,
@@ -3842,6 +4117,16 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             error: result.error,
           }),
         );
+      }
+
+      // SWI-17.3: a carried GitHub step (valid setup_resume cookie for this
+      // agent) continues on the setup page, which reads and clears the cookie.
+      const resume = await verifySetupResume(
+        getCookie(c, SETUP_RESUME_COOKIE),
+        sessionSecret,
+      );
+      if (resume?.resumeGithub && resume.agentId === result.agentId) {
+        return c.redirect(`/admin/agents/${result.agentId}/setup`, 302);
       }
 
       return html(
@@ -4040,9 +4325,47 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       }
 
       // result.outcome === "success"
+      // Admin + both enterprise apps configured: install on the cookie's org
+      // via the enterprise API instead of the manual install page.
+      let autoInstallWarning: string | undefined;
+      if (
+        githubEnterpriseApi &&
+        (await githubAppsState(c)) === "both" &&
+        result.githubOrg
+      ) {
+        const res = await callApi(
+          c,
+          githubEnterpriseApi,
+          `/github-enterprise/orgs/${encodeURIComponent(result.githubOrg)}/install`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ agentId }),
+          },
+        );
+        if (res?.ok) {
+          let created = true;
+          try {
+            created =
+              ((await res.json()) as { created?: boolean }).created !== false;
+          } catch {
+            // treat as created
+          }
+          return html(
+            renderGithubAppInstalledPage(userEmail, {
+              success: true,
+              orgAlreadyInstalled: !created,
+              agentId,
+            }),
+          );
+        }
+        autoInstallWarning =
+          "Automatic installation failed — install the GitHub App manually below.";
+      }
       return html(
         renderGithubAppInstallPage(userEmail, {
           installUrl: result.installUrl,
+          autoInstallWarning,
         }),
       );
     },
@@ -4097,6 +4420,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         renderGithubAppInstalledPage(userEmail, {
           success: true,
           alreadyStored: result.alreadyStored,
+          agentId,
         }),
       );
     },
@@ -4186,6 +4510,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   ) {
     app.get("/admin/settings", requireAuth, async (c) => {
       // Admins without an account would 404 on the Account item; skip it.
+      const role = await resolveNavRole(
+        c.var.userEmail,
+        c.var.isAdmin === true,
+      );
       let nav = settingsNav;
       if (accountNavEnabled && accountServices) {
         const account = await accountServices.accounts
@@ -4193,7 +4521,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           .catch(() => null);
         if (!account) nav = withoutAccountItem(settingsNav);
       }
-      const first = firstVisibleSettingsItem(nav, c.var.isAdmin === true);
+      const first = firstVisibleSettingsItem(
+        filterSettingsNavForRole(nav, role),
+        role,
+      );
       if (!first) {
         return new Response("No settings are available for your account.", {
           status: 404,
@@ -4221,7 +4552,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       templateService,
       settingsNav,
       callerScopeResolver,
-      ...(accountServices ? { accounts: accountServices.accounts } : {}),
+      ...(accountServices
+        ? {
+            accounts: accountServices.accounts,
+            members: accountServices.members,
+          }
+        : {}),
       specialtyRegistry,
       html,
     });

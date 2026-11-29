@@ -2,15 +2,13 @@
  * runtime/agent-features-ref.ts
  *
  * A tiny mutable box holding the `features` object from the most recently
- * synced config bundle (COS-43.1), so consumers such as the transcript
- * uploader read a live view without closing over one syncConfig() tick.
+ * synced config bundle, so consumers read a live view without closing over
+ * one syncConfig() tick.
  * Absent until the first successful sync (and when talking to an older admin
  * that does not send `features`) — consumers treat that as "all off".
  */
 
 export interface AgentFeatures {
-  transcriptUpload?: boolean;
-  loopTranscriptUpload?: boolean;
   repoAccessCheck?: boolean;
 }
 

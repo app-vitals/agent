@@ -126,7 +126,7 @@ export interface SlackProvisioningClient {
    * Call auth.test with a bot token to resolve the bot's own Slack user id.
    * Used right after exchangeOAuthCode() to persist `agent.slackId`.
    */
-  authTest(botToken: string): Promise<{ userId: string }>;
+  authTest(botToken: string): Promise<{ userId: string; teamId?: string }>;
 }
 
 // ─── SlackConfigTokenClient ───────────────────────────────────────────────────
@@ -299,7 +299,9 @@ export class HttpSlackProvisioningClient
     return { botToken: data.access_token };
   }
 
-  async authTest(botToken: string): Promise<{ userId: string }> {
+  async authTest(
+    botToken: string,
+  ): Promise<{ userId: string; teamId?: string }> {
     const url = `${this.apiBase}/auth.test`;
     const resp = await this.fetchFn(url, {
       method: "POST",
@@ -318,6 +320,7 @@ export class HttpSlackProvisioningClient
       ok: boolean;
       error?: string;
       user_id?: string;
+      team_id?: string;
     };
 
     if (!data.ok) {
@@ -328,7 +331,11 @@ export class HttpSlackProvisioningClient
       throw new Error("Slack auth.test response missing user_id");
     }
 
-    return { userId: data.user_id };
+    // team_id is best-effort: absent => undefined, never a failure.
+    return {
+      userId: data.user_id,
+      ...(data.team_id ? { teamId: data.team_id } : {}),
+    };
   }
 
   async updateAppManifest(

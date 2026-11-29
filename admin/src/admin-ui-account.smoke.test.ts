@@ -4,17 +4,17 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
-import {
-  type AccountRouteDeps,
-  registerAccountRoutes,
-} from "./admin-ui-account.ts";
-import type { AdminUIEnv } from "./admin-ui.ts";
+import { Hono } from "hono";
 import {
   AccountMemberNotFoundError,
   LastOwnerError,
 } from "./account-members.ts";
+import type { AdminUIEnv } from "./admin-ui.ts";
+import {
+  type AccountRouteDeps,
+  registerAccountRoutes,
+} from "./admin-ui-account.ts";
 
 const d = new Date("2026-01-01T00:00:00Z");
 
@@ -58,7 +58,7 @@ function setup(
     enabled: opts.enabled ?? true,
     requireAuth: (async (c, next) => {
       c.set("userEmail", c.req.header("x-test-user-email") ?? "owner@x.com");
-      c.set("isAdmin", false);
+      c.set("isAdmin", c.req.header("x-test-admin") === "1");
       await next();
     }) as MiddlewareHandler<AdminUIEnv>,
     html: (content, o) =>
@@ -169,10 +169,10 @@ describe("/admin/account", () => {
     expect(res.status).toBe(404);
   });
 
-  it("GET renders the account for a member", async () => {
+  it("GET renders the account for an owner", async () => {
     const { app } = setup();
     const res = await app.request("/admin/account", {
-      headers: { "x-test-user-email": "member@x.com" },
+      headers: { "x-test-user-email": "owner@x.com" },
     });
     expect(res.status).toBe(200);
     const body = await res.text();
@@ -182,6 +182,22 @@ describe("/admin/account", () => {
     expect(body).toContain("settings-sidebar");
     expect(body).toContain('href="/admin/account" aria-current="page"');
     expect(body).not.toContain('class="vos-nav-link" href="/admin/account"');
+  });
+
+  it("GET renders the account for an admin who belongs to it", async () => {
+    const { app } = setup();
+    const res = await app.request("/admin/account", {
+      headers: { "x-test-user-email": "member@x.com", "x-test-admin": "1" },
+    });
+    expect(res.status).toBe(200);
+  });
+
+  it("GET 404s for a plain member (ACM-7.2)", async () => {
+    const { app } = setup();
+    const res = await app.request("/admin/account", {
+      headers: { "x-test-user-email": "member@x.com" },
+    });
+    expect(res.status).toBe(404);
   });
 
   it("owner can invite, see it pending, and revoke it", async () => {
@@ -212,7 +228,7 @@ describe("/admin/account", () => {
     ).toBe(400);
   });
 
-  it("member gets 403 on every mutation", async () => {
+  it("member gets 404 on every mutation (ACM-7.2)", async () => {
     const { app } = setup();
     for (const [path, fields] of [
       ["/admin/account/invite", { email: "a@b.co" }],
@@ -223,7 +239,7 @@ describe("/admin/account", () => {
       ["/admin/account/rename", { name: "X" }],
     ] as const) {
       const res = await post(app, path, { ...fields }, "member@x.com");
-      expect(res.status).toBe(403);
+      expect(res.status).toBe(404);
     }
   });
 

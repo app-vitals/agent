@@ -14,13 +14,14 @@
  * only constructs a PushService when isPushEnabled() is true.
  */
 
+import { PrincipalLookupService } from "./principal-lookup.ts";
 import {
-  type NotificationThread,
-  type PushDetailLevel,
-  type SessionNotificationKind,
   buildNotificationPayload,
   buildSessionNotificationPayload,
+  type NotificationThread,
+  type PushDetailLevel,
   resolveDetailLevel,
+  type SessionNotificationKind,
 } from "./push-content.ts";
 import {
   PushSender,
@@ -33,21 +34,24 @@ import {
 interface PushPrismaLike {
   chatThreadWatch: {
     findMany(args: {
-      where: { threadId: string };
-      select: { userEmail: true };
-    }): Promise<Array<{ userEmail: string }>>;
+      where: { threadId: string; memberId: { not: null } };
+      select: { memberId: true };
+    }): Promise<Array<{ memberId: string | null }>>;
     upsert(args: {
       where: { userEmail_threadId: { userEmail: string; threadId: string } };
-      create: { userEmail: string; threadId: string; agentId: string };
-      update: { agentId: string };
+      create: {
+        userEmail: string;
+        threadId: string;
+        agentId: string;
+        memberId: string | null;
+      };
+      update: { agentId: string; memberId: string | null };
     }): Promise<{ id: string }>;
   };
   pushSubscription: {
-    findMany(args: {
-      where: { userEmail: { in: string[] } };
-    }): Promise<
+    findMany(args: { where: { memberId: { in: string[] } } }): Promise<
       Array<{
-        userEmail: string;
+        memberId: string | null;
         endpoint: string;
         p256dh: string;
         auth: string;
@@ -58,16 +62,24 @@ interface PushPrismaLike {
       where: { endpoint: string };
       create: {
         userEmail: string;
+        memberId: string | null;
         endpoint: string;
         p256dh: string;
         auth: string;
       };
-      update: { userEmail: string; p256dh: string; auth: string };
+      update: {
+        userEmail: string;
+        memberId: string | null;
+        p256dh: string;
+        auth: string;
+      };
     }): Promise<{ id: string }>;
     deleteMany(
       args:
         | { where: { endpoint: { in: string[] } } }
-        | { where: { endpoint: string; userEmail?: string } },
+        | {
+            where: { endpoint: string; memberId?: string; userEmail?: string };
+          },
     ): Promise<{ count: number }>;
   };
 }
@@ -103,39 +115,59 @@ export interface NotificationSession {
   title?: string | null;
 }
 
+/** The slice of PrincipalLookupService PushService needs (email -> member id). */
+export interface MemberIdLookup {
+  findIdByEmail(email: string): Promise<{ id: string } | null>;
+}
+
 export class PushService {
   private readonly sender: PushSender;
+  private readonly lookup: MemberIdLookup;
 
+  /**
+   * ACM-4.1: watches and subscriptions are read and written by memberId
+   * (AccountMember.id); rows with a null memberId are skipped. `lookup`
+   * resolves the emails callers still pass; it defaults to a
+   * PrincipalLookupService over `prisma`.
+   */
   constructor(
     private readonly prisma: PushPrismaLike,
     vapid: VapidConfig,
     fetchImpl: typeof fetch,
     private readonly maxDetail: PushDetailLevel | string,
+    lookup?: MemberIdLookup,
   ) {
     this.sender = new PushSender(vapid, fetchImpl);
+    this.lookup = lookup ?? new PrincipalLookupService(prisma as never);
   }
 
-  /** The deduped set of emails watching a thread. */
+  private async memberIdForEmail(email: string): Promise<string | null> {
+    return (await this.lookup.findIdByEmail(email))?.id ?? null;
+  }
+
+  /** The deduped set of member ids watching a thread (null-memberId rows skipped). */
   private async watchersForThread(threadId: string): Promise<string[]> {
     const watchers = await this.prisma.chatThreadWatch.findMany({
-      where: { threadId },
-      select: { userEmail: true },
+      where: { threadId, memberId: { not: null } },
+      select: { memberId: true },
     });
-    return [...new Set(watchers.map((w) => w.userEmail))];
+    return [
+      ...new Set(watchers.flatMap((w) => (w.memberId ? [w.memberId] : []))),
+    ];
   }
 
-  /** All push subscriptions belonging to the given emails. */
-  private async subscriptionsForEmails(emails: string[]) {
-    if (emails.length === 0) return [];
+  /** All push subscriptions belonging to the given member ids. */
+  private async subscriptionsForMembers(memberIds: string[]) {
+    if (memberIds.length === 0) return [];
     return this.prisma.pushSubscription.findMany({
-      where: { userEmail: { in: emails } },
+      where: { memberId: { in: memberIds } },
     });
   }
 
   /** All subscriptions belonging to the users watching a thread. */
   private async subscriptionsForThread(threadId: string) {
-    const emails = await this.watchersForThread(threadId);
-    return this.subscriptionsForEmails(emails);
+    const memberIds = await this.watchersForThread(threadId);
+    return this.subscriptionsForMembers(memberIds);
   }
 
   /**
@@ -161,7 +193,21 @@ export class PushService {
     emails: string[],
     buildPayload: (level: PushDetailLevel) => string,
   ): Promise<{ delivered: number; pruned: number }> {
-    const subs = await this.subscriptionsForEmails(emails);
+    const resolved = await Promise.all(
+      [...new Set(emails)].map((e) => this.memberIdForEmail(e)),
+    );
+    return this.sendToMembers(
+      resolved.flatMap((id) => (id ? [id] : [])),
+      buildPayload,
+    );
+  }
+
+  /** sendToUsers for callers that already hold AccountMember ids. */
+  async sendToMembers(
+    memberIds: string[],
+    buildPayload: (level: PushDetailLevel) => string,
+  ): Promise<{ delivered: number; pruned: number }> {
+    const subs = await this.subscriptionsForMembers(memberIds);
     if (subs.length === 0) return { delivered: 0, pruned: 0 };
 
     // Group subscriptions by their effective detail level so each group gets
@@ -205,9 +251,9 @@ export class PushService {
     thread: NotificationThread,
   ): Promise<{ delivered: number; pruned: number }> {
     try {
-      const emails = await this.watchersForThread(thread.threadId);
-      if (emails.length === 0) return { delivered: 0, pruned: 0 };
-      return await this.sendToUsers(emails, (level) =>
+      const memberIds = await this.watchersForThread(thread.threadId);
+      if (memberIds.length === 0) return { delivered: 0, pruned: 0 };
+      return await this.sendToMembers(memberIds, (level) =>
         JSON.stringify(buildNotificationPayload(level, thread)),
       );
     } catch (err) {
@@ -270,10 +316,11 @@ export class PushService {
   ): Promise<void> {
     if (!this.prisma.chatThreadWatch) return;
     try {
+      const memberId = await this.memberIdForEmail(userEmail);
       await this.prisma.chatThreadWatch.upsert({
         where: { userEmail_threadId: { userEmail, threadId } },
-        create: { userEmail, threadId, agentId },
-        update: { agentId },
+        create: { userEmail, threadId, agentId, memberId },
+        update: { agentId, memberId },
       });
     } catch (err) {
       console.error("[push] watchThread upsert failed:", err);
@@ -296,10 +343,11 @@ export class PushService {
     if (!this.prisma.pushSubscription)
       return { ok: false, reason: "unavailable" };
     try {
+      const memberId = await this.memberIdForEmail(userEmail);
       await this.prisma.pushSubscription.upsert({
         where: { endpoint },
-        create: { userEmail, endpoint, p256dh, auth },
-        update: { userEmail, p256dh, auth },
+        create: { userEmail, memberId, endpoint, p256dh, auth },
+        update: { userEmail, memberId, p256dh, auth },
       });
       return { ok: true };
     } catch (err) {
@@ -310,7 +358,7 @@ export class PushService {
 
   /**
    * Deletes a browser push subscription, scoped to both endpoint and
-   * userEmail — this scoping prevents a stale endpoint from pruning another
+   * the owning member (memberId; falls back to userEmail for an email with no member) — this scoping prevents a stale endpoint from pruning another
    * user's subscription. Delete failures are best-effort: logged and
    * swallowed, never surfaced as a distinct outcome.
    */
@@ -321,8 +369,9 @@ export class PushService {
     if (!this.prisma.pushSubscription)
       return { ok: false, reason: "unavailable" };
     try {
+      const memberId = await this.memberIdForEmail(userEmail);
       await this.prisma.pushSubscription.deleteMany({
-        where: { endpoint, userEmail },
+        where: memberId ? { endpoint, memberId } : { endpoint, userEmail },
       });
     } catch (err) {
       console.error("[push] unsubscribe delete failed:", err);

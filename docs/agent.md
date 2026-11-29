@@ -32,7 +32,9 @@ How the pieces fit:
 - [admin-service.md](admin-service.md): module map, boot order, data flows and
   configuration of the admin process.
 - [agent-runtime.md](agent-runtime.md): the two runtime processes, boot order,
-  Claude invocation, Slack, chat, cron, GitHub auth and health.
+  extension seam, GitHub auth and health.
+- [agent-runtime-claude.md](agent-runtime-claude.md): runtime configuration,
+  Claude invocation, sessions, and the Slack, chat and cron entry points.
 - [agent-types.md](agent-types.md): the built-in specialist type record and the workspace templates that seed a new agent.
 - [shared-lib.md](shared-lib.md): modules shared by `admin/` and `runtime/`.
 
@@ -119,10 +121,10 @@ service layer, not by the database.
 | `AgentToken` | Scoped API tokens | `token` (SHA-256 hash, unique), `label`, `revokedAt`. |
 | `AgentPlugin` | Installed Claude Code plugins | `name` (canonical `plugin@marketplace` spec, or a bare plugin name that defaults to the `shipwright` marketplace), `version` (null means latest), `enabled`, `source`; unique per `[agentId, name]`. |
 | `AgentMarketplace` | Registered Claude Code plugin marketplaces | `agentId`, `name` (marketplace name; used in `plugin@name` spec), `source` (marketplace source URL or reference), `ref` (optional branch/tag pin), `rowSource` (`template` or `custom`, default `custom`; not named `source`, which holds the git URL), `enabled` (default true; false marks a tombstone); unique per `[agentId, name]`. **TMK-2.1:** `upsert` stamps `custom`/enabled, `remove` tombstones a template row and deletes a custom one, `addFromTemplate` (internal) never modifies a custom row, and the config bundle omits disabled rows. **TMK-2.3:** the template reconcile creates, updates in place, adopts, and deletes `template` marketplace rows, and reports a same-named custom row with a different source/ref as a `marketplace_conflict` (see [agent-ops.md](agent-ops.md#template-managed-marketplaces)). |
-| `AgentMember` | Authorized human members | `agentId`, `email`; unique per `[agentId, email]`. Managed by `AgentMemberService`. Admins bypass this table. |
-| `PushSubscription` | Browser Web Push subscription (RFC 8291) | `userEmail`, `endpoint` (unique), `p256dh`, `auth`, `detailOptIn` (`generic` / `title` / `preview`, default `generic`). User-scoped with no agent foreign key. |
-| `ChatThreadWatch` | User watches a chat thread | `userEmail`, `threadId`, `agentId`; unique per `[userEmail, threadId]`. Upserted whenever a user sends a message from the admin console; targets the reply push, then `PushSubscription` supplies the device endpoints. |
-| `UserNotificationPrefs` | Per-user notification preferences | `userEmail` (primary key), `autoFollowSessions` (default true), `reminderHourLocal` (0 to 23, default 9, validated in the service layer), `autoFollowSince` (nullable). |
+| `AgentMember` | Authorized human members | `agentId`, `email`; unique per `[agentId, email]`. `memberId` (nullable `AccountMember.id`, ACM-1.1) is the key reads use (ACM-4.1): `AgentMemberService` resolves emails to member ids, and rows with a null `memberId` are skipped until `member-id-backfill` fills them. Admins bypass this table. |
+| `PushSubscription` | Browser Web Push subscription (RFC 8291) | `userEmail`, `memberId` (nullable `AccountMember.id`, ACM-1.1; reads and delivery key on it per ACM-4.1), `endpoint` (unique), `p256dh`, `auth`, `detailOptIn` (`generic` / `title` / `preview`, default `generic`). User-scoped with no agent foreign key. |
+| `ChatThreadWatch` | User watches a chat thread | `userEmail`, `memberId` (nullable `AccountMember.id`, ACM-1.1), `threadId`, `agentId`; unique per `[userEmail, threadId]`. Upserted whenever a user sends a message from the admin console; push targets watchers by `memberId` (rows with a null `memberId` are skipped), then `PushSubscription` supplies the device endpoints. |
+| `UserNotificationPrefs` | Per-user notification preferences | `userEmail` (primary key), `memberId` (nullable `AccountMember.id`, ACM-1.1; `UserNotificationPrefsService` reads by member id and resolves the email on writes), `autoFollowSessions` (default true), `reminderHourLocal` (0 to 23, default 9, validated in the service layer), `autoFollowSince` (nullable). |
 | `Account` | Self-serve account owner | `name`, `status` (`active` / `suspended` / `trial_expired`, default `active`), `maxAgents` (default 0), `plan`, `trialExpiresAt` / `trialExpiryWarnedAt`. Owns agents via `Agent.accountId`. Managed by `AccountService`. |
 | `AccountMember` | Account member | `accountId` (cascade), `email` (unique, lowercased: one account per email), `role` (`owner` / `member`). Created with the account for the owner. |
 | `AccountInvite` | Pending invite | `accountId` (cascade), `email` (lowercased), `invitedBy`, `acceptedAt` (non-null once converted to a member); unique per `[accountId, email]`. |
@@ -164,8 +166,12 @@ outside the agents API plumbing reads the coding columns, or any platform module
 
 ## Testing
 
-Unit, integration and smoke layers (`bun run test` at the repo root, which sets
-`NODE_ENV=test`). Database integration tests run against a real Postgres database
+Unit, integration and smoke layers, split by file suffix. At the repo root
+`bun run test` (alias `test:unit`) runs the unit layer only, `bun run test:integration`
+and `bun run test:smoke` run the other two (each sets `NODE_ENV=test` and uses its own
+`bunfig.integration.toml` / `bunfig.smoke.toml`; `bunfig.toml` ignores integration, smoke,
+canary and `admin/e2e/` files). CI runs them as separate `unit`, `integration` and `smoke`
+jobs. Database integration tests run against a real Postgres database
 (`DATABASE_URL_ADMIN_TEST`) and apply the schema with `prisma migrate deploy`, with no
 Prisma mocking. Smoke tests drive the Hono apps through `app.request()`, except
 `runtime/health.smoke.test.ts`, which boots the bare `Bun.serve()` health server

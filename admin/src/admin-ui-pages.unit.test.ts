@@ -201,7 +201,9 @@ describe("renderLoginPage", () => {
 
   test("XSS: error string is escaped", () => {
     const html = renderLoginPage({ error: '<script>alert("xss")</script>' });
-    expect(html).not.toContain("<script>");
+    // The page shell carries its own theme script, so assert on the payload.
+    expect(html).not.toContain("<script>alert");
+    expect(html).not.toContain('alert("xss")');
     expect(html).toContain("&lt;script&gt;");
   });
 
@@ -1190,7 +1192,10 @@ describe("renderAgentDetailPage — connect-later actions", () => {
       { timezone: "UTC", slackConfigTokenStored: true },
     );
     expect(field(stored)).not.toMatch(/required/);
-    expect(stored).toContain("stored Slack config token");
+    expect(stored).toContain(
+      "Leave blank to use the stored Slack config token",
+    );
+    expect(stored).toContain("xoxe.xoxp-... (optional override)");
   });
 
   test("new-agent form hint says the token is optional when a stored token resolves", () => {
@@ -1199,11 +1204,70 @@ describe("renderAgentDetailPage — connect-later actions", () => {
       canProvision: true,
       slackConfigTokenStored: true,
     });
-    expect(withStored).toContain("Optional: a stored Slack config token");
+    expect(withStored).toContain(
+      "Slack App Configuration Token (override, optional)",
+    );
+    expect(withStored).toContain(
+      'placeholder="xoxe.xoxp-... (optional override)"',
+    );
+    expect(withStored).toContain(
+      "Leave blank to use the stored Slack config token",
+    );
+    expect(withStored).toContain("different Slack workspace");
     const without = renderNewLocalAgentPage(USER_NAME, [CODING_TYPE], {
       canProvision: true,
     });
-    expect(without).not.toContain("Optional: a stored Slack config token");
+    expect(without).not.toContain(
+      "Leave blank to use the stored Slack config token",
+    );
+    expect(without).not.toContain("override, optional");
+    expect(without).toContain('placeholder="xoxe.xoxp-..."');
+  });
+
+  test("Sync Manifest uses the override copy when stored, required copy otherwise", () => {
+    const sync = (stored: boolean) =>
+      renderAgentDetailPage(
+        { ...AGENT, slackId: "U123" },
+        {},
+        [],
+        [],
+        [],
+        [],
+        [],
+        USER_NAME,
+        true,
+        { timezone: "UTC", slackConfigTokenStored: stored },
+      ).match(
+        /action="\/admin\/agents\/agent-123\/sync-manifest"[\s\S]*?<\/form>/,
+      )?.[0] as string;
+    expect(sync(true)).toContain(
+      'placeholder="xoxe.xoxp-... (optional override)"',
+    );
+    expect(sync(true)).not.toMatch(/required/);
+    expect(sync(false)).toContain('placeholder="xoxe.xoxp-..."');
+    expect(sync(false)).toMatch(/required/);
+  });
+
+  test("Connect-later copy differs for stored vs not stored", () => {
+    const stored = renderAgentDetailPage(
+      AGENT,
+      {},
+      [],
+      [],
+      [],
+      [],
+      [],
+      USER_NAME,
+      true,
+      {
+        timezone: "UTC",
+        slackConfigTokenStored: true,
+      },
+    );
+    expect(stored).toContain(
+      "Leave blank to use the stored Slack config token",
+    );
+    expect(render({})).toContain("Requires a Slack app configuration token");
   });
 
   test("Connect Slack action is hidden once SLACK_APP_TOKEN is set", () => {
@@ -1885,7 +1949,7 @@ describe("renderAgentDetailPage — tokens", () => {
     const noLabel: TokenItem = { ...TOKEN_ACTIVE, label: null };
     const html = render([noLabel]);
     // The template renders a grey dash span when label is null
-    expect(html).toContain("color:#9ca3af");
+    expect(html).toContain("color:var(--vos-text-faint)");
   });
 
   test("XSS: token label is escaped", () => {
@@ -2770,7 +2834,7 @@ describe("renderChatThreadPage", () => {
       [ASSISTANT_MSG],
       "alice",
     );
-    expect(html).toContain("#f0fdf4");
+    expect(html).toContain("var(--vos-success-bg)");
     expect(html).toContain("flex-start");
   });
 
@@ -4259,8 +4323,17 @@ describe("renderNewLocalAgentPage — self-serve account user (SSP-4.2)", () => 
       selfServe,
     });
     expect(html).toContain("2 of 3");
-    expect(html).toContain("Slack App Configuration Token");
+    expect(html).toContain("A Slack App Configuration Token</li>");
     expect(html).toContain("GitHub");
+    expect(html).toContain("Claude API key");
+  });
+
+  test("checklist drops the Slack token item when a stored token resolves", () => {
+    const html = renderNewLocalAgentPage(USER_NAME, [CODING_TYPE], {
+      selfServe,
+      slackConfigTokenStored: true,
+    });
+    expect(html).not.toContain("A Slack App Configuration Token</li>");
     expect(html).toContain("Claude API key");
   });
 
@@ -4662,5 +4735,47 @@ describe("renderAgentDetailPage — plugins add/remove (PUI-1.2)", () => {
   test("escapes plugin names", () => {
     const html = render([{ ...plugin, name: "<b>x</b>" }]);
     expect(html).not.toContain("<b>x</b>");
+  });
+});
+
+describe("GitHub App install pages (SWI-16.1)", () => {
+  test("install page shows the auto-install warning only when provided", () => {
+    const url = "https://github.com/apps/x/installations/new";
+    expect(
+      renderGithubAppInstallPage(USER_NAME, { installUrl: url }),
+    ).not.toContain("Automatic installation failed");
+    const html = renderGithubAppInstallPage(USER_NAME, {
+      installUrl: url,
+      autoInstallWarning: "Automatic installation failed <b>",
+    });
+    expect(html).toContain("Automatic installation failed &lt;b&gt;");
+    expect(html).toContain(url);
+  });
+
+  test("installed page renders already-installed when orgAlreadyInstalled", () => {
+    expect(
+      renderGithubAppInstalledPage(USER_NAME, {
+        success: true,
+        orgAlreadyInstalled: true,
+      }),
+    ).toContain("already installed");
+  });
+
+  test("installed page links to setup on success only when agentId given", () => {
+    const ok = renderGithubAppInstalledPage(USER_NAME, {
+      success: true,
+      agentId: "a<1>",
+    });
+    expect(ok).toContain('href="/admin/agents/a&lt;1&gt;/setup"');
+    expect(
+      renderGithubAppInstalledPage(USER_NAME, { success: true }),
+    ).toContain("Back to Provisioning");
+    expect(
+      renderGithubAppInstalledPage(USER_NAME, {
+        success: false,
+        error: "x",
+        agentId: "a1",
+      }),
+    ).not.toContain("/setup");
   });
 });

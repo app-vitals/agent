@@ -17,7 +17,6 @@
  *  8. Graceful SIGTERM/SIGINT shutdown
  */
 
-import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { initSentry } from "@app-vitals/agent-lib/sentry";
 import * as Sentry from "@sentry/bun";
@@ -87,19 +86,26 @@ import {
 import { HttpChatServiceClient } from "./http-chat-service-client.ts";
 import { buildLogPrefix } from "./log-prefix.ts";
 import { validatePiperVoice } from "./piper-voice.ts";
+import { createPluginSyncGate, trackExecFailures } from "./plugin-sync-gate.ts";
 import {
   createRepoAccessProbe,
   createRepoAccessTokenFor,
 } from "./repo-access-probe.ts";
+import { SCRIPTS_BIN } from "./scripts-bin.ts";
 import {
   createFileSessionStore,
   startSessionPruner,
   threadKey,
 } from "./sessions.ts";
-import { ensureAgentHome, installPlugins, runMiseStartup } from "./setup.ts";
-import { SCRIPTS_BIN } from "./scripts-bin.ts";
+import {
+  defaultExec,
+  ensureAgentHome,
+  installPlugins,
+  runMiseStartup,
+} from "./setup.ts";
 import { checkCredentialHelper, setupGitHubAuth } from "./setup-github-auth.ts";
 import { HttpShipwrightRuntimeClient } from "./shipwright-runtime-client.ts";
+import { singleFlight } from "./single-flight.ts";
 import { createSlackApp, hasSlackCredentials } from "./slack.ts";
 import {
   type StartableSlackApp,
@@ -112,10 +118,6 @@ import {
   buildProductionDeps as buildSyncConfigCloneDeps,
   syncClonedRepos,
 } from "./sync-config-clone.ts";
-import {
-  createTranscriptUploader,
-  type TranscriptUploaderDeps,
-} from "./transcript-uploader.ts";
 import { resolveDisplayName, resolveUserEmail } from "./users.ts";
 import {
   buildVoiceConfig,
@@ -302,25 +304,6 @@ export async function startAgent(
     claudeCodeVersion: () => claudeVersionState.version,
   });
 
-  // COS-43.1: redacted transcript upload deps, shared by the cron handler and
-  // the extension capability (they differ only in the gating feature flag).
-  const transcriptUploadDeps: TranscriptUploaderDeps | undefined =
-    config.shipwright.apiUrl && config.shipwright.agentId
-      ? {
-          fs: {
-            readFile: (path) => readFile(path, "utf8"),
-            readdir: (path) => readdir(path),
-          },
-          fetch,
-          clock: SystemClock(),
-          env: process.env,
-          log: (line) => console.warn(line),
-          apiUrl: config.shipwright.apiUrl,
-          agentId: config.shipwright.agentId,
-          getFeatures: () => agentFeaturesRef.get(),
-        }
-      : undefined;
-
   const cronDeps: CronHandlerDeps = {
     // SLK-1.1: a getter, not a plain field — Slack may start after boot (see
     // slack-startup.ts's startSlackIfPossible()), so cron dispatch must read
@@ -357,11 +340,6 @@ export async function startAgent(
     // GOR-1.3: cron spawns carry the default installation's org as the gh hint.
     getDefaultOwner: () =>
       defaultOwnerOf(githubInstallationsManagerRef.get()?.getState?.()),
-    // COS-43.1: redacted transcript upload after completeRun; gated by the
-    // synced features.transcriptUpload flag, failures swallowed.
-    ...(transcriptUploadDeps
-      ? { transcriptUploader: createTranscriptUploader(transcriptUploadDeps) }
-      : {}),
   };
 
   // ARD-3.1: the specialty extension seam (agent-extension.ts). The consumer
@@ -376,15 +354,6 @@ export async function startAgent(
     cronRunReporter,
     contextStamp,
     sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
-    // Same uploader (redaction, size cap, retention), gated by the loop flag.
-    ...(transcriptUploadDeps
-      ? {
-          transcriptUploader: createTranscriptUploader({
-            ...transcriptUploadDeps,
-            featureFlag: "loopTranscriptUpload",
-          }),
-        }
-      : {}),
   };
   const extension = composeExtensions(
     extensions.map((createExtension) => createExtension(extensionContext)),
@@ -514,6 +483,7 @@ export async function startAgent(
     };
     let bundleVoiceKeys = new Set<string>();
 
+    const pluginSyncGate = createPluginSyncGate();
     async function syncConfig() {
       if (!runtimeClient || !agentId) return;
       try {
@@ -554,22 +524,37 @@ export async function startAgent(
 
         // Install agent-specific plugins from bundle (non-fatal)
         // An empty bundle still reconciles (the last row may have been removed).
-        await installPlugins(
-          undefined,
-          undefined,
-          bundle.plugins ?? [],
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          bundle.marketplaces,
-        ).catch((err) =>
-          console.warn(
-            "[config-sync] agent plugin install failed (non-fatal):",
-            (err as Error).message,
-          ),
-        );
+        // Gated: only when the plugins or marketplaces changed, or the refresh
+        // interval has passed (see plugin-sync-gate.ts).
+        const agentPlugins = bundle.plugins ?? [];
+        await pluginSyncGate
+          .run(
+            { plugins: agentPlugins, marketplaces: bundle.marketplaces },
+            async () => {
+              // installPlugins never throws and only warns on a failed
+              // command, so watch the exit codes: a failed run must retry on
+              // the next tick, not wait out the refresh interval.
+              const tracked = trackExecFailures(defaultExec);
+              await installPlugins(
+                tracked.exec,
+                undefined,
+                agentPlugins,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                bundle.marketplaces,
+              );
+              return !tracked.failed();
+            },
+          )
+          .catch((err) =>
+            console.warn(
+              "[config-sync] agent plugin install failed (non-fatal):",
+              (err as Error).message,
+            ),
+          );
 
         // Sync the agent's scoped repos live ref
         agentReposRef.set(bundle.repos);
@@ -636,7 +621,7 @@ export async function startAgent(
         // runtime's worktree reaper.
         cleanupAfterDaysRef.set(bundle.cleanupAfterDays);
 
-        // Sync the feature flags (COS-43.1) — read by the transcript uploader.
+        // Sync the feature flags (repoAccessCheck etc.).
         agentFeaturesRef.set(bundle.features);
       } catch (err) {
         if (
@@ -699,7 +684,16 @@ export async function startAgent(
 
     // Await first sync so ANTHROPIC_API_KEY is set before Slack starts
     await syncConfig();
-    setInterval(() => void syncConfig(), 60_000);
+    // A tick installs plugins by spawning `claude plugin …` subprocesses, so
+    // one that outlasts the 60s interval must not overlap the next: the
+    // overlapping ticks starve each other until the health probe times out.
+    const syncConfigTick = singleFlight(syncConfig, {
+      onSkip: (inFlightMs) =>
+        console.warn(
+          `[config-sync] tick skipped: the previous sync has been running for ${inFlightMs}ms`,
+        ),
+    });
+    setInterval(() => void syncConfigTick(), 60_000);
     console.log("[agent] config sync started (60s interval)");
   }
 

@@ -11,11 +11,19 @@
  * dynamic value is escaped. Inputs carry repo names and ids only.
  */
 
+import type { components } from "@app-vitals/agent-lib/admin-types";
 import { escapeHtml } from "./admin-ui-styles.ts";
+import {
+  type GithubAppsState,
+  LOOKUP_MISSING_REASON,
+  LOOKUP_ONLY_REASON,
+} from "./github-apps-state.ts";
 import {
   MAX_UNCONFIRMED_REMOVALS,
   MISSING_APP_ID_REASON,
 } from "./installation-ports.ts";
+
+type SkipDetail = components["schemas"]["GithubSyncOrgSkipDetail"];
 
 export interface OpenWorkView {
   id: string;
@@ -69,20 +77,43 @@ const hasSyncDetail = (v: InstallationSyncView): boolean =>
   v.leaseHolder !== undefined ||
   v.lastTickAt !== undefined;
 
-const utc = (iso: string): string =>
-  `${escapeHtml(iso.slice(0, 16).replace("T", " "))} UTC`;
+/**
+ * Display text for a UTC ISO instant: "Nov 23, 5:02 PM PST" in the given IANA
+ * timezone, or "2026-11-23 17:02 UTC" when none is set. Unparseable input is
+ * returned as-is. Not HTML-escaped.
+ */
+export function formatSyncTime(iso: string, timezone?: string): string {
+  const d = new Date(iso);
+  if (!timezone || Number.isNaN(d.getTime())) {
+    return `${iso.slice(0, 16).replace("T", " ")} UTC`;
+  }
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: timezone,
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  }).format(d);
+}
+
+const fmt = (iso: string, timezone?: string): string =>
+  escapeHtml(formatSyncTime(iso, timezone));
 
 /**
  * One-line sync status: synced-at, "N of M repos", last error and the rate-limit
  * reset. Empty when the view has no sync detail (older API).
  */
-export function renderInstallationSyncStatus(v: InstallationSyncView): string {
+export function renderInstallationSyncStatus(
+  v: InstallationSyncView,
+  timezone?: string,
+): string {
   if (!hasSyncDetail(v)) return "";
   const complete = installationSnapshotComplete(v);
   const parts: string[] = [];
   parts.push(
     v.syncedAt
-      ? `Synced ${escapeHtml(v.syncedAt.slice(0, 16).replace("T", " "))} UTC`
+      ? `Synced ${fmt(v.syncedAt, timezone)}`
       : complete
         ? "Synced"
         : "Sync in progress",
@@ -96,20 +127,19 @@ export function renderInstallationSyncStatus(v: InstallationSyncView): string {
   }
   if (v.lastError) parts.push(`Last error: ${escapeHtml(v.lastError)}`);
   if (v.rateLimitResetAt) {
-    parts.push(
-      `GitHub rate limit resets ${escapeHtml(v.rateLimitResetAt.slice(0, 16).replace("T", " "))} UTC`,
-    );
+    parts.push(`GitHub rate limit resets ${fmt(v.rateLimitResetAt, timezone)}`);
   }
   if (v.attempts) {
     parts.push(
       `${v.attempts} failed ${v.attempts === 1 ? "attempt" : "attempts"}`,
     );
   }
-  if (v.nextAttemptAt) parts.push(`Next attempt ${utc(v.nextAttemptAt)}`);
+  if (v.nextAttemptAt)
+    parts.push(`Next attempt ${fmt(v.nextAttemptAt, timezone)}`);
   if (v.leaseHolder) parts.push(`Refreshing (${escapeHtml(v.leaseHolder)})`);
-  if (v.lastTickAt) parts.push(`Last tick ${utc(v.lastTickAt)}`);
+  if (v.lastTickAt) parts.push(`Last tick ${fmt(v.lastTickAt, timezone)}`);
   const cls = v.lastError || v.rateLimitResetAt ? "alert alert-warning" : "";
-  return `<div class="${cls}" data-installation-sync="${complete ? "complete" : "incomplete"}" style="color:#6b7280;font-size:12px;margin:8px 0">${parts.join(" &middot; ")}</div>`;
+  return `<div class="${cls}" data-installation-sync="${complete ? "complete" : "incomplete"}" style="color:var(--vos-text-muted);font-size:12px;margin:8px 0">${parts.join(" &middot; ")}</div>`;
 }
 
 /** JSON body of GET /agents/:id/repos/:owner/:name/removal-preview. */
@@ -174,10 +204,12 @@ export const APP_ID_MISMATCH_MESSAGE =
 export interface GithubSyncPreviewView {
   status: "previewed" | "skipped";
   reason?: string;
+  appsState?: "lookup_only" | "lookup_missing";
   appAdds?: string[];
   appRemoves?: string[];
   agentRemoves?: string[];
-  skippedOrgs?: { org: string; reason: string }[];
+  selectionSwitches?: { org: string; repos: string[] }[];
+  skippedOrgs?: { org: string; reason: string; detail?: SkipDetail }[];
   openWork?: OpenWorkView[];
   warnings?: string[];
 }
@@ -186,11 +218,12 @@ export interface GithubSyncPreviewView {
 export interface GithubSyncApplyView {
   status: "applied" | "noop" | "skipped";
   reason?: string;
+  appsState?: "lookup_only" | "lookup_missing";
   appAdds?: string[];
   appRemoves?: string[];
   agentRemoves?: string[];
   notApplied?: { repo: string; reason: string }[];
-  skippedOrgs?: { org: string; reason: string }[];
+  skippedOrgs?: { org: string; reason: string; detail?: SkipDetail }[];
   warnings?: string[];
 }
 
@@ -198,6 +231,12 @@ export interface GithubSyncCardState {
   /** The agent has a GH_APP_ID in its env. */
   hasAppId: boolean;
   githubUsername?: string | null;
+  /**
+   * Which enterprise Apps are configured. Default "both" (today's card).
+   * "lookup_only" explains that Sync needs an installer App; "lookup_missing"
+   * says the lookup App is missing. Neither loads installer-backed data.
+   */
+  appsState?: GithubAppsState;
 }
 
 /**
@@ -211,21 +250,30 @@ export function renderGithubSyncCard(
 ): string {
   const id = escapeHtml(agentId);
   const base = `/admin/agents/${id}/github-installation`;
+  const appsState = state.appsState ?? "both";
   let action: string;
-  if (!state.hasAppId) {
+  if (appsState === "lookup_only") {
+    action = `<div class="alert alert-warning" data-reason="lookup-only">${escapeHtml(LOOKUP_ONLY_REASON)}</div>`;
+  } else if (appsState === "lookup_missing") {
+    action = `<div class="alert alert-warning" data-reason="lookup-missing">${escapeHtml(LOOKUP_MISSING_REASON)}</div>`;
+  } else if (!state.hasAppId) {
     action = `<div class="alert alert-warning" data-reason="missing-app-id">${escapeHtml(MISSING_APP_ID_REASON)}</div>`;
   } else if (!state.githubUsername?.trim()) {
     action = `<div class="alert alert-warning" data-reason="no-username">${escapeHtml(NO_USERNAME_REASON)}</div>`;
   } else {
     action = `<button type="button" class="btn btn-primary" id="github-sync-btn" data-url="/admin/agents/${id}/github-sync/confirm">Sync</button><div id="github-sync-confirm" style="margin-top:12px"></div>`;
   }
-  const loader = state.hasAppId
-    ? `<div id="github-installation-body">Loading...</div>`
-    : "";
-  const refresh = `<div style="margin:0 0 12px"><button type="button" class="btn btn-secondary" id="github-refresh-btn" data-url="/admin/agents/${id}/github-cache/refresh">Refresh</button> <span style="color:#6b7280;font-size:12px">Re-reads the cached repo lists in the background. Reload the page to see progress.</span></div>`;
+  const loader =
+    state.hasAppId && appsState === "both"
+      ? `<div id="github-installation-body">Loading...</div>`
+      : "";
+  const refresh =
+    appsState === "lookup_missing"
+      ? ""
+      : `<div style="margin:0 0 12px"><button type="button" class="btn btn-secondary" id="github-refresh-btn" data-url="/admin/agents/${id}/github-cache/refresh">Refresh</button> <span style="color:var(--vos-text-muted);font-size:12px">Re-reads the cached repo lists in the background. Reload the page to see progress.</span></div>`;
   return `<div id="github-installation-card" data-base-url="${base}" style="margin-top:20px">
       <div class="form-label" style="font-weight:600;margin-bottom:6px">GitHub sync</div>
-      <p style="color:#6b7280;font-size:12px;margin:0 0 12px">Brings this agent's App installation and its repos in line with what the bound GitHub user can push to.</p>
+      <p style="color:var(--vos-text-muted);font-size:12px;margin:0 0 12px">Brings this agent's App installation and its repos in line with what the bound GitHub user can push to.</p>
       ${refresh}
       ${action}
       ${loader}
@@ -287,9 +335,9 @@ export function renderGithubSyncCard(
 /** The card body: read-only repos per org with the user-can-push hint (only when known). */
 export function renderInstallationReposBody(
   view: InstallationReposView,
-  opts: { appIdMismatch?: boolean } = {},
+  opts: { appIdMismatch?: boolean; timezone?: string } = {},
 ): string {
-  const sync = renderInstallationSyncStatus(view);
+  const sync = renderInstallationSyncStatus(view, opts.timezone);
   if (view.orgs.length === 0 || view.orgs.every((o) => o.repos.length === 0)) {
     if (opts.appIdMismatch) {
       return `${sync}<div class="alert alert-warning" data-reason="app-id-mismatch">${escapeHtml(APP_ID_MISMATCH_MESSAGE)}</div>`;
@@ -326,12 +374,12 @@ export function renderInstallationReposBody(
                     r.accessError ? `error: ${escapeHtml(r.accessError)}` : "",
                   ].filter(Boolean);
                   const meta = detail.length
-                    ? ` <span style="color:#6b7280;font-size:12px">${detail.join("; ")}</span>`
+                    ? ` <span style="color:var(--vos-text-muted);font-size:12px">${detail.join("; ")}</span>`
                     : "";
                   return `<tr><td class="mono">${escapeHtml(r.fullName)}</td><td>${hint}${meta}</td></tr>`;
                 })
                 .join("");
-        return `<div class="github-installation-org" data-org="${escapeHtml(o.org)}" style="margin-bottom:16px"><div style="font-weight:600;margin-bottom:6px">${escapeHtml(o.org)}</div>${renderInstallationSyncStatus(o)}<table class="detail-table"><thead><tr><th>Repo</th><th>Bound user</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+        return `<div class="github-installation-org" data-org="${escapeHtml(o.org)}" style="margin-bottom:16px"><div style="font-weight:600;margin-bottom:6px">${escapeHtml(o.org)}</div>${renderInstallationSyncStatus(o, opts.timezone)}<table class="detail-table"><thead><tr><th>Repo</th><th>Bound user</th></tr></thead><tbody>${rows}</tbody></table></div>`;
       })
       .join("")
   );
@@ -415,33 +463,118 @@ const repoList = (kind: string, title: string, repos: readonly string[]) =>
     ? ""
     : `<div data-list="${kind}" style="margin-top:8px"><div style="font-weight:600">${escapeHtml(title)} (${repos.length})</div><ul style="margin:4px 0 0 18px">${repos.map((r) => `<li class="mono">${escapeHtml(r)}</li>`).join("")}</ul></div>`;
 
-const skippedOrgsHtml = (
+const plural = (n: number, one: string, many: string) =>
+  `${n} ${n === 1 ? one : many}`;
+
+/** Orgs the confirmed sync switches from "all repositories" to "selected repositories". */
+const selectionSwitchesHtml = (
+  switches: readonly { org: string; repos: readonly string[] }[],
+) =>
+  switches.length === 0
+    ? ""
+    : `<div data-list="selection-switches" style="margin-top:8px"><div style="font-weight:600">Switch from all repositories to selected repositories (${switches.length})</div><ul style="margin:4px 0 0 18px">${switches
+        .map(
+          (s) =>
+            `<li data-switch-org="${escapeHtml(s.org)}"><span class="mono">${escapeHtml(s.org)}</span>: keeps ${plural(s.repos.length, "repo", "repos")}</li>`,
+        )
+        .join("")}</ul></div>`;
+
+/** One readable sentence-list describing why an org's cached access was skipped. */
+function skipDetailText(d: SkipDetail, timezone?: string): string {
+  const out: string[] = [];
+  const crawls = d.crawls ?? [];
+  const failed = crawls.filter((c) => c.lastError);
+  if (d.lookupSnapshotFound === false) {
+    out.push("Lookup crawl not found for this App");
+  } else if (failed.length > 0) {
+    for (const c of failed) {
+      out.push(
+        `Lookup crawl failed: ${c.lastError}${c.rateLimitResetAt ? `; next attempt ${formatSyncTime(c.rateLimitResetAt, timezone)}` : ""}`,
+      );
+    }
+  } else if (crawls.some((c) => c.completedAt === null)) {
+    out.push("Lookup crawl not complete yet");
+  } else if (crawls.length > 0) {
+    out.push(
+      `Lookup crawl complete${d.totalRepos === undefined ? "" : ` (${plural(d.totalRepos, "repo", "repos")})`}`,
+    );
+  }
+  if (d.reposMissingAnswer) {
+    out.push(
+      `${plural(d.reposMissingAnswer, "repo has", "repos have")} no access answer yet`,
+    );
+  }
+  if (d.errorRows) out.push(`${plural(d.errorRows, "repo", "repos")} errored`);
+  if (d.terminalRows) {
+    out.push(
+      `${plural(d.terminalRows, "repo", "repos")} gave up${d.maxAttempts ? ` (max ${d.maxAttempts} attempts)` : ""}`,
+    );
+  }
+  if (d.rowErrors?.length) out.push(`Row errors: ${d.rowErrors.join("; ")}`);
+  if (d.oldestCheckedAt)
+    out.push(`Oldest check ${formatSyncTime(d.oldestCheckedAt, timezone)}`);
+  return out
+    .map((x) => `${x}.`)
+    .join(" ")
+    .replace(/\.\.$/, ".");
+}
+
+/** Drop the `<org>: skipped (<reason>)` warnings the skippedOrgs block already shows. */
+const withoutSkipWarnings = (
+  warnings: readonly string[] | undefined,
   skipped: readonly { org: string; reason: string }[],
+): string[] =>
+  (warnings ?? []).filter(
+    (w) => !skipped.some((s) => w === `${s.org}: skipped (${s.reason})`),
+  );
+
+const skippedOrgsHtml = (
+  skipped: readonly { org: string; reason: string; detail?: SkipDetail }[],
+  timezone?: string,
 ) =>
   skipped.length === 0
     ? ""
-    : `<div class="alert alert-warning" data-skipped-orgs="1"><div style="font-weight:600">Skipped orgs (nothing added or removed there)</div>${skipped.map((s) => `<div><span class="mono">${escapeHtml(s.org)}</span>: ${escapeHtml(s.reason)}</div>`).join("")}</div>`;
+    : `<div class="alert alert-warning" data-skipped-orgs="1"><div style="font-weight:600">Skipped orgs (nothing added or removed there)</div>${skipped
+        .map((s) => {
+          const text = s.detail ? skipDetailText(s.detail, timezone) : "";
+          return `<div><span class="mono">${escapeHtml(s.org)}</span>: ${escapeHtml(s.reason)}${text ? `<div class="muted" data-skip-detail="1" style="font-size:0.9em">${escapeHtml(text)}</div>` : ""}</div>`;
+        })
+        .join("")}</div>`;
 
 /**
- * The single confirm step of Sync: the installation adds, installation
- * removes, agent-repo removes and the open work the removals would block. One
+ * The single confirm step of Sync: the selection switches, installation adds,
+ * installation removes, agent-repo removes and the open work the removals would block. One
  * confirmation applies them all; more than the removal cap needs the extra
  * checkbox (confirmRemovals).
  */
 export function renderSyncConfirm(
   agentId: string,
   preview: GithubSyncPreviewView,
+  timezone?: string,
 ): string {
   if (preview.status === "skipped") {
-    return `<div class="alert alert-warning" data-sync="skipped">Sync was skipped: ${escapeHtml(preview.reason ?? "unknown reason")}</div>`;
+    return `<div class="alert alert-warning" data-sync="skipped"${preview.appsState ? ` data-apps-state="${escapeHtml(preview.appsState)}"` : ""}>Sync was skipped: ${escapeHtml(preview.reason ?? "unknown reason")}</div>`;
   }
   const appAdds = preview.appAdds ?? [];
   const appRemoves = preview.appRemoves ?? [];
   const agentRemoves = preview.agentRemoves ?? [];
-  const skipped = skippedOrgsHtml(preview.skippedOrgs ?? []);
-  const warnings = warningsHtml(preview.warnings);
-  if (appAdds.length + appRemoves.length + agentRemoves.length === 0) {
-    return `<div class="alert alert-success" data-sync="in-sync">Already in sync: nothing to add or remove.</div>${skipped}${warnings}`;
+  const switches = preview.selectionSwitches ?? [];
+  const skippedList = preview.skippedOrgs ?? [];
+  const skipped = skippedOrgsHtml(skippedList, timezone);
+  const warnings = warningsHtml(
+    withoutSkipWarnings(preview.warnings, skippedList),
+  );
+  if (
+    appAdds.length +
+      appRemoves.length +
+      agentRemoves.length +
+      switches.length ===
+    0
+  ) {
+    if (skippedList.length > 0) {
+      return `<div class="alert alert-warning" data-sync="nothing-synced">Nothing was synced: ${skippedList.length} org(s) skipped, see below.</div>${skipped}${warnings}`;
+    }
+    return `<div class="alert alert-success" data-sync="in-sync">Already in sync: nothing to add or remove.</div>${warnings}`;
   }
   const removals = new Set([...appRemoves, ...agentRemoves].map(lc)).size;
   const overCap = removals > MAX_UNCONFIRMED_REMOVALS;
@@ -452,7 +585,7 @@ export function renderSyncConfirm(
   const capBox = overCap
     ? `<label style="display:block;margin:12px 0"><input type="checkbox" id="github-sync-confirm-removals" /> I confirm removing ${removals} repos (more than ${MAX_UNCONFIRMED_REMOVALS}).</label>`
     : "";
-  return `<div class="alert alert-warning" data-sync="confirm">Apply these changes?</div>${repoList("app-adds", "Add to the agent App installation", appAdds)}${repoList("app-removes", "Remove from the agent App installation", appRemoves)}${repoList("agent-removes", "Remove from the agent's repos", agentRemoves)}${renderOpenWorkByRepo(
+  return `<div class="alert alert-warning" data-sync="confirm">Apply these changes?</div>${selectionSwitchesHtml(switches)}${repoList("app-adds", "Add to the agent App installation", appAdds)}${repoList("app-removes", "Remove from the agent App installation", appRemoves)}${repoList("agent-removes", "Remove from the agent's repos", agentRemoves)}${renderOpenWorkByRepo(
     preview.openWork ?? [],
     "Open tasks and PRs that will be blocked",
     "No open tasks or PRs would be blocked.",
@@ -463,21 +596,23 @@ export function renderSyncConfirm(
 export function renderSyncResult(
   result: GithubSyncApplyView,
   blocked: readonly OpenWorkView[],
+  timezone?: string,
 ): string {
   if (result.status === "skipped") {
-    return `<div class="alert alert-warning" data-sync="skipped">Sync was skipped: ${escapeHtml(result.reason ?? "unknown reason")}</div>`;
+    return `<div class="alert alert-warning" data-sync="skipped"${result.appsState ? ` data-apps-state="${escapeHtml(result.appsState)}"` : ""}>Sync was skipped: ${escapeHtml(result.reason ?? "unknown reason")}</div>`;
   }
   if (result.status === "noop") {
-    return `<div class="alert alert-success" data-sync="noop">Nothing was changed.</div>${warningsHtml(result.warnings)}`;
+    const skippedList = result.skippedOrgs ?? [];
+    return `<div class="alert alert-success" data-sync="noop">Nothing was changed.</div>${skippedOrgsHtml(skippedList, timezone)}${warningsHtml(withoutSkipWarnings(result.warnings, skippedList))}`;
   }
   const notApplied = result.notApplied ?? [];
   return `<div class="alert alert-success" data-sync="applied">Sync applied. Reload the page to refresh the lists.</div>${repoList("app-adds", "Added to the agent App installation", result.appAdds ?? [])}${repoList("app-removes", "Removed from the agent App installation", result.appRemoves ?? [])}${repoList("agent-removes", "Removed from the agent's repos", result.agentRemoves ?? [])}${
     notApplied.length === 0
       ? ""
       : `<div class="alert alert-warning" data-not-applied="1"><div style="font-weight:600">Left alone</div>${notApplied.map((n) => `<div><span class="mono">${escapeHtml(n.repo)}</span>: ${escapeHtml(n.reason)}</div>`).join("")}</div>`
-  }${skippedOrgsHtml(result.skippedOrgs ?? [])}${renderOpenWorkByRepo(
+  }${skippedOrgsHtml(result.skippedOrgs ?? [], timezone)}${renderOpenWorkByRepo(
     blocked,
     "Open tasks and PRs that were blocked",
     "No open tasks or PRs were blocked.",
-  )}${warningsHtml(result.warnings)}`;
+  )}${warningsHtml(withoutSkipWarnings(result.warnings, result.skippedOrgs ?? []))}`;
 }

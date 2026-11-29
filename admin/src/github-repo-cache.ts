@@ -33,6 +33,8 @@ export type SnapshotProgress = Partial<{
   crawlStartedAt: Date | null;
   completedAt: Date | null;
   totalCount: number | null;
+  /** Agent snapshots: the App installation's repository selection; null = unknown. */
+  repositorySelection: "all" | "selected" | null;
   lastError: string | null;
   attempts: number;
   nextAttemptAt: Date | null;
@@ -70,6 +72,11 @@ export interface AccessQuery {
 }
 
 const REPO_BATCH_SIZE = 500;
+
+/** A stored selection narrowed to the known values; anything else is unknown (null). */
+function asSelection(raw: string | null): "all" | "selected" | null {
+  return raw === "all" || raw === "selected" ? raw : null;
+}
 
 function requireNonEmpty(name: string, value: unknown): void {
   if (typeof value !== "string" || value.trim() === "") {
@@ -151,12 +158,14 @@ export class GitHubRepoCacheService {
     requireNonEmpty("appRef", appRef);
     const rows = await this.prisma.gitHubRepoSnapshot.findMany({
       where: { accountId: { in: accountIds }, appKind: "lookup", appRef },
-      include: { repos: { select: { fullName: true } } },
+      include: { repos: { select: { fullName: true, archived: true } } },
       orderBy: { org: "asc" },
     });
     return rows.map((r) => ({
       org: r.org,
       completedAt: r.completedAt,
+      lastError: r.lastError,
+      rateLimitResetAt: r.rateLimitResetAt,
       repos: r.repos,
     }));
   }
@@ -176,6 +185,7 @@ export class GitHubRepoCacheService {
       totalCount: r.totalCount,
       lastError: r.lastError,
       rateLimitResetAt: r.rateLimitResetAt,
+      repositorySelection: asSelection(r.repositorySelection),
       attempts: r.attempts,
       nextAttemptAt: r.nextAttemptAt,
       leaseHolder: r.leaseHolder,
@@ -233,11 +243,20 @@ export class GitHubRepoCacheService {
     });
   }
 
-  /** Full names (owner/repo) of every repo cached for the snapshot, sorted. */
-  async listRepoFullNames(snapshotId: string): Promise<string[]> {
+  /**
+   * Full names (owner/repo) of the repos cached for the snapshot, sorted.
+   * Every repo by default; `excludeArchived` leaves out archived ones.
+   */
+  async listRepoFullNames(
+    snapshotId: string,
+    opts: { excludeArchived?: boolean } = {},
+  ): Promise<string[]> {
     requireNonEmpty("snapshotId", snapshotId);
     const rows = await this.prisma.gitHubCachedRepo.findMany({
-      where: { snapshotId },
+      where: {
+        snapshotId,
+        ...(opts.excludeArchived ? { archived: false } : {}),
+      },
       select: { fullName: true },
       orderBy: { fullName: "asc" },
     });

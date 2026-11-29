@@ -461,6 +461,38 @@ export async function hasStoredSlackConfigToken(
   return (await resolveStoredScope(resolver, accountId)) !== null;
 }
 
+export type SlackConfigTokenRequirement = "required" | "optional";
+
+/**
+ * SWI-18.3: whether a pasted Slack config token is required. A stored token is
+ * bound to one Slack workspace, so when the app's workspace is known on both
+ * sides and differs, the stored token cannot act on the app and a pasted one is
+ * required. A null/undefined team id on either side keeps the legacy behavior
+ * (optional).
+ */
+export function slackConfigTokenRequirement(
+  agentTeamId: string | null | undefined,
+  storedTeamId: string | null | undefined,
+): SlackConfigTokenRequirement {
+  return agentTeamId && storedTeamId && agentTeamId !== storedTeamId
+    ? "required"
+    : "optional";
+}
+
+/**
+ * slackConfigTokenRequirement against the *resolved* stored row for the
+ * account (its own row, else the deployment default). No row, or no resolver,
+ * is "optional": the existing no-stored-token handling applies instead.
+ */
+export async function resolveSlackConfigTokenRequirement(
+  resolver: SlackConfigTokenResolver | undefined,
+  accountId: string | null | undefined,
+  agentTeamId: string | null | undefined,
+): Promise<SlackConfigTokenRequirement> {
+  const row = await resolveStoredScope(resolver, accountId);
+  return slackConfigTokenRequirement(agentTeamId, row?.slackTeamId);
+}
+
 /**
  * Run `fn` with a Slack config token: a pasted token wins (used as-is, no
  * retry); otherwise mint an access token from the account's stored row, else
