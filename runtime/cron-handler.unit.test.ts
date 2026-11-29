@@ -32,6 +32,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { WebClient } from "@slack/web-api";
+import { type AgentFeatures, agentFeaturesRef } from "./agent-features-ref.ts";
 import {
   ClaudeRunError,
   type ClaudeRunResult,
@@ -1204,60 +1205,45 @@ describe("handleCronRequest — commandVariant (COS-42.1)", () => {
   });
 });
 
-// ─── transcript upload hook (COS-43.1) ───────────────────────────────────────
+// ─── legacy transcript feature flags ─────────────────────────────────────────
 
-describe("handleCronRequest — transcript upload (COS-43.1)", () => {
-  function recordingReporter(order: string[]): CronRunReporter {
-    return {
-      async createRun() {
-        return "run-tx-1";
-      },
-      async completeRun() {
-        order.push("completeRun");
-      },
-      async skipRun() {},
-      async recordProgress() {},
-      async recordSessionId() {},
-    };
-  }
-
-  test("uploads after completeRun with the run's cron, run, session and cwd", async () => {
+describe("handleCronRequest — legacy transcript feature flags", () => {
+  test("a config bundle still carrying the old flags triggers no upload and no error", async () => {
     const order: string[] = [];
-    const calls: unknown[] = [];
-    await handleCronRequest(
-      { jobId: "j-tx", prompt: "hello", silent: true },
-      {
-        ...deps,
-        workspace: "/ws",
-        cronRunReporter: recordingReporter(order),
-        transcriptUploader: {
-          async upload(args) {
-            order.push("upload");
-            calls.push(args);
-          },
+    const fetchCalls: unknown[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = ((...args: unknown[]) => {
+      fetchCalls.push(args);
+      return Promise.resolve(new Response("{}"));
+    }) as typeof fetch;
+    // Admin (until 2.3) still emits these keys; the runtime must ignore them.
+    agentFeaturesRef.set({
+      transcriptUpload: true,
+      loopTranscriptUpload: true,
+    } as AgentFeatures);
+    try {
+      const reporter: CronRunReporter = {
+        async createRun() {
+          return "run-legacy-1";
         },
-      },
-    );
-    expect(order).toEqual(["completeRun", "upload"]);
-    expect(calls).toEqual([
-      { cronId: "j-tx", runId: "run-tx-1", sessionId: "sess-1", cwd: "/ws" },
-    ]);
-  });
-
-  test("an uploader rejection never fails the run", async () => {
-    await expect(
-      handleCronRequest(
-        { jobId: "j-tx2", prompt: "hello", silent: true },
-        {
-          ...deps,
-          cronRunReporter: recordingReporter([]),
-          transcriptUploader: {
-            async upload() {
-              throw new Error("boom");
-            },
-          },
+        async completeRun() {
+          order.push("completeRun");
         },
-      ),
-    ).resolves.toBeUndefined();
+        async skipRun() {},
+        async recordProgress() {},
+        async recordSessionId() {},
+      };
+      await expect(
+        handleCronRequest(
+          { jobId: "j-legacy", prompt: "hello", silent: true },
+          { ...deps, cronRunReporter: reporter },
+        ),
+      ).resolves.toBeUndefined();
+      expect(order).toEqual(["completeRun"]);
+      expect(fetchCalls).toEqual([]);
+    } finally {
+      agentFeaturesRef.set(undefined);
+      globalThis.fetch = realFetch;
+    }
   });
 });
