@@ -298,6 +298,19 @@ jobs:
           pattern: coverage-*
           path: coverage
 
+      # download-artifact extracts each artifact into coverage/<artifact-name>/;
+      # rename to coverage/{unit,integration,smoke}/ so the published artifact
+      # holds unit/, integration/, smoke/ lcov.info. A pattern download (not one
+      # step per name) tolerates a layer that was skipped and uploaded nothing.
+      - name: Lay out per-layer lcov
+        run: |
+          for dir in coverage/coverage-*/; do
+            [ -d "$dir" ] || continue
+            layer=$(basename "$dir")
+            mv "$dir" "coverage/${layer#coverage-}"
+          done
+          ls -R coverage
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: shipwright-coverage
