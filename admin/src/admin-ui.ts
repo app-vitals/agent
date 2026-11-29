@@ -31,6 +31,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { sign, verify } from "hono/jwt";
 import {
   accountIdFromScope,
+  createAccountIdFromScope,
   getSelfServeSpecialty,
 } from "./account-agent-create.ts";
 import type { AccountCreatedNotifier } from "./account-created-notifier.ts";
@@ -1644,7 +1645,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     isAdmin: boolean,
   ): Promise<string | null> {
     if (isAdmin) return null;
-    return accountIdFromScope(await callerScopeResolver(userEmail, false));
+    return createAccountIdFromScope(
+      await callerScopeResolver(userEmail, false),
+    );
   }
 
   // ATP-2.4: the template items a new agent in this scope would inherit,

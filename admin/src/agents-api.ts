@@ -36,6 +36,7 @@ import type { PrismaClient } from "../prisma/client/client.ts";
 import {
   ACCOUNT_CREATE_ERROR_MESSAGES,
   accountIdFromScope,
+  createAccountIdFromScope,
   getSelfServeSpecialty,
   isAccountCreateErrorCode,
 } from "./account-agent-create.ts";
@@ -2724,9 +2725,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       const callerAccountId =
         email === undefined
           ? null
-          : accountIdFromScope(await callerScopeResolver(email, false));
+          : createAccountIdFromScope(await callerScopeResolver(email, false));
       if (callerAccountId === null) {
-        throw new ForbiddenError("Admin access required to create agent");
+        throw new ForbiddenError(
+          "Owner or admin access required to create agent",
+        );
       }
       accountId = callerAccountId;
     }

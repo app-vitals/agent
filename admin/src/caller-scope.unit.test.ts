@@ -60,6 +60,7 @@ describe("resolveCallerScope", () => {
       kind: "scoped",
       accountId: "acct-a",
       agentIds: ["ag-1", "ag-2"],
+      role: "owner",
     });
   });
 
@@ -68,11 +69,13 @@ describe("resolveCallerScope", () => {
       kind: "scoped",
       accountId: "acct-a",
       agentIds: [],
+      role: "member",
     });
     expect(await run("memboth@x.com")).toEqual({
       kind: "scoped",
       accountId: "acct-a",
       agentIds: ["ag-9"],
+      role: "member",
     });
   });
 
@@ -212,7 +215,7 @@ describe("resolveCallerScope matrix: role x flag", () => {
   ];
   for (const [email, flag, agentIds, accountId] of cases) {
     it(`${email} flag=${flag}`, async () => {
-      expect(await run(email, false, flag)).toEqual({
+      expect(await run(email, false, flag)).toMatchObject({
         kind: "scoped",
         accountId,
         agentIds,
