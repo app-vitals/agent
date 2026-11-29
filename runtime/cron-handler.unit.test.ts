@@ -1216,7 +1216,7 @@ describe("handleCronRequest — legacy transcript feature flags", () => {
       fetchCalls.push(args);
       return Promise.resolve(new Response("{}"));
     }) as typeof fetch;
-    // Admin (until 2.3) still emits these keys; the runtime must ignore them.
+    // An older admin may still emit these keys; the runtime must ignore them.
     agentFeaturesRef.set({
       transcriptUpload: true,
       loopTranscriptUpload: true,

@@ -31,7 +31,7 @@
 | `admin/src/agent-manifest.ts`, `agent-template-merge.ts`, `agent-template-items.ts`, `agent-envs.ts`, `agent-tools.ts`, `agent-plugins.ts`, `agent-marketplaces.ts` | Pure business logic | unit | high | n |
 | `admin/src/agent-template-reconcile.ts`, `agent-templates.ts`, `template-seed.ts`, `startup-policy-reconcile.ts`, `reconcile-open-work.ts` | Service boundary | integration | high | n |
 | `admin/src/agent-deletion.ts`, `agent-deletion-checklist.ts`, `repo-removal-open-work.ts` | Error / data-loss paths | integration | critical | n |
-| `admin/src/agent-cron-jobs.ts`, `agent-cron-runs.ts`, `agent-cron-run-stats.ts`, `cron-run-now.ts`, `cron-run-transcripts.ts` | Service boundary | integration | high | n |
+| `admin/src/agent-cron-jobs.ts`, `agent-cron-runs.ts`, `agent-cron-run-stats.ts`, `cron-run-now.ts` | Service boundary | integration | high | n |
 | `admin/src/account-trial-*-sweeper.ts`, `trial-expiry-*-sweeper.ts`, `account-created-notifier.ts` | Service boundary (scheduled) | integration | high | n |
 | `admin/src/github-enterprise-client.ts`, `github-lookup-client.ts`, `github-provisioning-service.ts`, `github-sync.ts`, `github-installation-wiring.ts`, `installation-*.ts`, `github-enterprise-apps.ts` | External integration (GitHub) | integration (recorded fixtures) | high | n |
 | `admin/src/slack-provisioning-*.ts`, `slack-config-token.ts`, `chat-service-provisioning-client.ts`, `http-chat-client.ts` | External integration (Slack / chat) | integration (recorded fixtures) | high | n |

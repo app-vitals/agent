@@ -103,7 +103,6 @@ import {
 } from "./installation-ports.ts";
 import { CronRunNowService } from "./cron-run-now.ts";
 import { parseCronRunNowConfig } from "./cron-run-now-config.ts";
-import { CronRunTranscriptService } from "./cron-run-transcripts.ts";
 import { isDevAuthAllowed } from "./dev-auth-guard.ts";
 import { HttpGithubAppProvisioningClient } from "./github-app-provisioning-client.ts";
 import {
@@ -139,7 +138,6 @@ import { SpecialtyTypes } from "./specialty-types.ts";
 import { runStartupPolicyReconcile } from "./startup-policy-reconcile.ts";
 import { runTemplateSeed } from "./template-seed.ts";
 import { makeStrictTokenCrypto, makeTokenCrypto } from "./token-crypto.ts";
-import { parseTranscriptConfig } from "./transcript-config.ts";
 import {
   resolveTrialExpirySweepIntervalMs,
   TrialExpirySweeper,
@@ -371,9 +369,6 @@ export async function startAdmin(
   // Cron run-now (COS-42.1).
   const cronRunNowConfig = parseCronRunNowConfig(process.env);
 
-  // Cron-run transcript API (COS-43.1): flag off by default.
-  const transcriptConfig = parseTranscriptConfig(process.env);
-
   // Per-repo GitHub access check (COS-44.1): flag off by default.
   const repoAccessConfig = parseRepoAccessConfig(process.env);
 
@@ -545,8 +540,6 @@ export async function startAdmin(
       adminApiKeys,
       agentTokenService,
       anthropicFederationEnabled,
-      transcriptUploadEnabled: transcriptConfig.enabled,
-      loopTranscriptAgentIds: transcriptConfig.loopAgentIds,
       repoAccessCheckEnabled: repoAccessConfig.enabled,
     },
     adminApi: {
@@ -600,10 +593,6 @@ export async function startAdmin(
         store: new CronRunNowService(prisma),
       },
       ...(chatClient ? { chatClient } : {}),
-      transcripts: {
-        config: transcriptConfig,
-        store: new CronRunTranscriptService(prisma),
-      },
       ...resolvedExtensions.apiDeps,
     },
     doc: {

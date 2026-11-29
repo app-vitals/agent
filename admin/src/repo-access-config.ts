@@ -5,7 +5,7 @@
  * injected env object (no process.env reads) so it is deterministically
  * unit-testable; admin-boot reads it once at startup and feeds it into the
  * config bundle as `features.repoAccessCheck`. Same "enabled" convention as
- * transcript-config.ts.
+ * the other platform feature flags.
  */
 
 type RepoAccessEnv = Readonly<Record<string, string | undefined>>;
