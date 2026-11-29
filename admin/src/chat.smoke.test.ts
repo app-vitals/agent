@@ -1800,6 +1800,150 @@ describe("chat routes — agent member access", () => {
   });
 });
 
+// ─── ACM-7.4: per-route scope matrix (member / owner / admin) ─────────────────
+
+describe("chat routes — caller scope matrix (ACM-7.4)", () => {
+  type Role = "member" | "owner" | "admin";
+  const ROLE_EMAIL: Record<Role, string> = {
+    member: "scope-member@example.com",
+    owner: "scope-owner@example.com",
+    admin: "admin@example.com",
+  };
+  const cookies = {} as Record<Role, string>;
+
+  beforeAll(async () => {
+    for (const role of ["member", "owner", "admin"] as Role[]) {
+      cookies[role] = await makeSessionCookie(
+        SESSION_SECRET,
+        `sub-scope-${role}`,
+        ROLE_EMAIL[role],
+        role === "admin",
+      );
+    }
+  });
+
+  // Member: AgentMember-only scope. Owner: account-wide scope. Both contain
+  // AGENT_ID and exclude OTHER_AGENT_ID.
+  function scopedDeps(role: Role): AdminUIDeps {
+    const base = makeBaseDeps();
+    return makeBaseDeps({
+      chatClient: makeMockChatClient({
+        getThread: async (id: string) => ({
+          ...MOCK_THREAD,
+          id,
+          agentId: id.startsWith("other") ? OTHER_AGENT_ID : AGENT_ID,
+        }),
+      }),
+      callerScopeResolver: async () =>
+        role === "admin"
+          ? { kind: "all" }
+          : {
+              kind: "scoped",
+              accountId: role === "owner" ? "acct-scope" : null,
+              agentIds: [AGENT_ID],
+            },
+      agentService: {
+        ...base.agentService,
+        listByIds: async (ids: string[]) =>
+          ids.map((id) => ({
+            id,
+            name: `Agent ${id}`,
+            slackId: null,
+            createdAt: new Date("2024-01-01"),
+          })) as never,
+      },
+    });
+  }
+
+  const json = (body: unknown) => ({
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const form = () => {
+    const fd = new FormData();
+    fd.set("file", new File(["x"], "x.txt"));
+    return { headers: {}, body: fd };
+  };
+
+  const ROUTES: {
+    name: string;
+    method: "GET" | "POST";
+    path: (agent: string, thread: string) => string;
+    init?: () => { headers: Record<string, string>; body: BodyInit };
+  }[] = [
+    { name: "thread view", method: "GET", path: (a, t) => `/admin/chat/${a}/threads/${t}` },
+    { name: "create thread", method: "POST", path: (a) => `/admin/chat/${a}/threads`, init: () => ({ headers: {}, body: new FormData() }) },
+    { name: "post message (form)", method: "POST", path: (a, t) => `/admin/chat/${a}/threads/${t}/messages`, init: () => ({ headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "body=hi" }) },
+    { name: "upload", method: "POST", path: (a, t) => `/admin/chat/${a}/threads/${t}/messages/upload`, init: form },
+    { name: "attachment", method: "GET", path: (a, t) => `/admin/chat/${a}/threads/${t}/messages/m1/attachment` },
+    { name: "rename", method: "POST", path: (a, t) => `/admin/chat/${a}/threads/${t}/rename`, init: () => json({ title: "x" }) },
+    { name: "delete", method: "POST", path: (a, t) => `/admin/chat/${a}/threads/${t}/delete`, init: () => json({}) },
+    { name: "messages.json GET", method: "GET", path: (a, t) => `/admin/chat/${a}/threads/${t}/messages.json` },
+    { name: "messages.json POST", method: "POST", path: (a, t) => `/admin/chat/${a}/threads/${t}/messages.json`, init: () => json({ body: "hi" }) },
+    { name: "push subscribe", method: "POST", path: (a) => `/admin/chat/${a}/push/subscribe`, init: () => json({}) },
+    { name: "push unsubscribe", method: "POST", path: (a) => `/admin/chat/${a}/push/unsubscribe`, init: () => json({}) },
+  ];
+
+  async function call(
+    role: Role,
+    r: (typeof ROUTES)[number],
+    agent: string,
+    thread: string,
+  ) {
+    const app = createAdminUIApp(scopedDeps(role));
+    const init = r.init?.();
+    return app.request(r.path(agent, thread), {
+      method: r.method,
+      headers: { ...init?.headers, Cookie: `admin_session=${cookies[role]}` },
+      body: init?.body,
+    });
+  }
+
+  for (const role of ["member", "owner"] as Role[]) {
+    for (const r of ROUTES) {
+      it(`${role}: ${r.name} denies an out-of-scope agent`, async () => {
+        const res = await call(role, r, OTHER_AGENT_ID, "other-thread");
+        expect(res.status).toBe(403);
+      });
+      it(`${role}: ${r.name} allows an in-scope agent`, async () => {
+        const res = await call(role, r, AGENT_ID, THREAD_ID);
+        expect(res.status).not.toBe(403);
+      });
+    }
+  }
+
+  for (const r of ROUTES) {
+    it(`admin: ${r.name} is allowed on any agent`, async () => {
+      for (const agent of [AGENT_ID, OTHER_AGENT_ID]) {
+        const res = await call(
+          "admin",
+          r,
+          agent,
+          agent === AGENT_ID ? THREAD_ID : "other-thread",
+        );
+        expect(res.status).not.toBe(403);
+      }
+    });
+  }
+
+  it("landing page lists only in-scope agents for member and owner, all for admin", async () => {
+    for (const role of ["member", "owner", "admin"] as Role[]) {
+      const app = createAdminUIApp(scopedDeps(role));
+      const res = await app.request("/admin/chat", {
+        headers: { Cookie: `admin_session=${cookies[role]}` },
+      });
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      if (role === "admin") {
+        expect(html).toContain("Test Agent");
+      } else {
+        expect(html).toContain(`Agent ${AGENT_ID}`);
+        expect(html).not.toContain(OTHER_AGENT_ID);
+      }
+    }
+  });
+});
+
 // ─── SSP-8.4: account-status send gate ────────────────────────────────────────
 
 describe("account status gates chat message-send (SSP-8.4)", () => {
