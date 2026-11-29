@@ -8,11 +8,12 @@
  * errors (denylisted env key, unknown specialty, bad payload) are shown inline.
  */
 
-import type { SettingsNav } from "./admin-ui-settings-layout.ts";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { accountIdFromScope } from "./account-agent-create.ts";
+import type { AccountMemberService } from "./account-members.ts";
 import type { AccountService } from "./accounts.ts";
 import type { AdminUIEnv } from "./admin-ui.ts";
+import type { SettingsNav } from "./admin-ui-settings-layout.ts";
 import {
   ADMIN_TEMPLATES_PATH as BASE,
   renderTemplatesPage,
@@ -40,6 +41,8 @@ export interface AdminTemplatesRouteDeps {
     "list" | "replace" | "putItem" | "deleteItem" | "delete"
   >;
   callerScopeResolver: CallerScopeResolver;
+  /** Needed to tell account owners from plain members; absent = admins only. */
+  members?: Pick<AccountMemberService, "getByEmail">;
   /** Settings sidebar nav (SGL-2.2). */
   settingsNav?: SettingsNav;
   /** Optional: without it admins can only pick deployment-wide. */
@@ -73,8 +76,12 @@ export function registerAdminTemplatesRoutes(
     const accountId = accountIdFromScope(
       await deps.callerScopeResolver(c.var.userEmail, false),
     );
-    if (accountId === null) {
-      throw new ForbiddenError("Admin or account access required");
+    if (accountId === null || !deps.members) {
+      throw new ForbiddenError("Admin or account owner access required");
+    }
+    const me = await deps.members.getByEmail(c.var.userEmail);
+    if (!me || me.role !== "owner" || me.accountId !== accountId) {
+      throw new ForbiddenError("Admin or account owner access required");
     }
     return { kind: "account", accountId };
   }

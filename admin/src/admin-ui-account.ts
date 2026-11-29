@@ -88,6 +88,8 @@ export function registerAccountRoutes(
     const account = await deps.accounts.getByMemberEmail(c.var.userEmail);
     if (!account) return notFound();
     const me = await deps.members.getByEmail(c.var.userEmail);
+    // Plain members never see the Account page; admins with an account may.
+    if (me?.role !== "owner" && c.var.isAdmin !== true) return notFound();
     return { account, isOwner: me?.role === "owner" };
   }
 

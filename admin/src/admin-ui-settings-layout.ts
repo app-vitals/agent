@@ -7,11 +7,15 @@
 
 import type { SettingsNavContribution } from "./admin-extension.ts";
 import { escapeHtml, renderAdminToolbar } from "./admin-ui-styles.ts";
+import type { ViewerRole } from "./caller-scope.ts";
 
 export interface SettingsNavItem {
   label: string;
   path: string;
+  /** Visible to platform admins only. */
   adminOnly?: boolean;
+  /** Visible to platform admins and account owners, hidden from members. */
+  ownerOnly?: boolean;
 }
 
 export interface SettingsNavSection {
@@ -36,16 +40,33 @@ export interface RenderSettingsLayoutOptions {
   toolbarPath?: string;
   /** Show adminOnly items. Default false. */
   isAdmin?: boolean;
+  /** Show ownerOnly items (admins always see them). Default false. */
+  isOwner?: boolean;
+}
+
+/** Whether an item is visible to a viewer with the given role. */
+export function isSettingsItemVisible(
+  item: SettingsNavItem,
+  role: ViewerRole | null,
+): boolean {
+  if (role === "admin") return true;
+  if (item.adminOnly) return false;
+  if (item.ownerOnly) return role === "owner";
+  return true;
 }
 
 export function renderSettingsLayout(
   opts: RenderSettingsLayoutOptions,
 ): string {
-  const isAdmin = opts.isAdmin ?? false;
+  const role: ViewerRole = opts.isAdmin
+    ? "admin"
+    : opts.isOwner
+      ? "owner"
+      : "member";
   const sections = opts.nav.sections
     .map((s) => ({
       label: s.label,
-      items: s.items.filter((i) => isAdmin || !i.adminOnly),
+      items: s.items.filter((i) => isSettingsItemVisible(i, role)),
     }))
     .filter((s) => s.items.length > 0);
 
@@ -137,14 +158,19 @@ export function buildSettingsNav(
     });
   }
   if (opts.slackConfigToken) {
-    // Not adminOnly, like Templates: account owners manage their own row.
+    // ownerOnly, like Templates: account owners manage their own row.
     platform.push({
       label: "Slack config token",
       path: SETTINGS_SLACK_CONFIG_TOKEN_PATH,
+      ownerOnly: true,
     });
   }
   if (opts.templates) {
-    platform.push({ label: "Templates", path: SETTINGS_TEMPLATES_PATH });
+    platform.push({
+      label: "Templates",
+      path: SETTINGS_TEMPLATES_PATH,
+      ownerOnly: true,
+    });
   }
   if (opts.accounts) {
     platform.push({
@@ -176,6 +202,30 @@ export function withoutAccountItem(nav: SettingsNav): SettingsNav {
   };
 }
 
+/**
+ * The nav as the viewer's role sees it: items the role may not see are
+ * dropped (adminOnly / ownerOnly), the Account item is hidden from members,
+ * and sections left empty are removed. A null role (no account) sees only
+ * unflagged items.
+ */
+export function filterSettingsNavForRole(
+  nav: SettingsNav,
+  role: ViewerRole | null,
+): SettingsNav {
+  return {
+    sections: nav.sections
+      .map((sec) => ({
+        ...sec,
+        items: sec.items.filter(
+          (i) =>
+            isSettingsItemVisible(i, role) &&
+            !(role === "member" && i.path === SETTINGS_ACCOUNT_PATH),
+        ),
+      }))
+      .filter((sec) => sec.items.length > 0),
+  };
+}
+
 /** Request-context key under which the viewer-resolved nav is stored. */
 export const SETTINGS_NAV_CONTEXT_KEY = "settingsNav";
 
@@ -195,9 +245,9 @@ export function getSettingsNav(c: {
 /** First nav item visible to the viewer, or undefined. */
 export function firstVisibleSettingsItem(
   nav: SettingsNav,
-  isAdmin: boolean,
+  role: ViewerRole | null,
 ): SettingsNavItem | undefined {
   return nav.sections
     .flatMap((s) => s.items)
-    .find((i) => isAdmin || !i.adminOnly);
+    .find((i) => isSettingsItemVisible(i, role));
 }
