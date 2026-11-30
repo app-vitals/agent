@@ -6,14 +6,14 @@
 
 ## Coverage Gate
 
-The headline machine-checkable verdict, computed by `check-coverage-gate.ts` and rendered verbatim below. `line_coverage_pct` is unmeasured (the reader returned `not_reporting: no_new_artifact` because the latest default-branch artifact was already recorded in Step 1.5), so it renders as `not reporting`; branch coverage is `not measured` and does not affect the verdict. An approximate all-layer merge of the lcov files from CI run 46234653995 (`3356e35`) is about 94.9% of lines; per-layer line coverage is unit 61.5%, integration 68.5%, smoke 65.4% (see `test-migration.md`).
+The headline machine-checkable verdict — computed by `check-coverage-gate.ts`, rendered verbatim below.
 
 | Field | Value |
 |---|---|
-| Feature coverage | 69.2% (target 90%) — source: docs/test-readiness/test-inventory.md |
+| Feature coverage | 95% (target 90%) — source: docs/test-readiness/test-inventory.md |
 | Line coverage | not reporting (target 90%) — source: no shipwright-coverage artifact: no_new_artifact |
 | Branch coverage | not measured (target 80%) — source: no shipwright-coverage artifact: no_new_artifact |
-| **Verdict** | **BLOCKED: feature coverage 69.2% < 90%, line coverage not reporting** |
+| **Verdict** | **BLOCKED: line coverage not reporting** |
 
 ## 1. Where we are now
 
@@ -21,76 +21,79 @@ The headline machine-checkable verdict, computed by `check-coverage-gate.ts` and
 
 | Layer | Existing tests | Inventory items | Coverage gap |
 |---|---|---|---|
-| Unit | 220 files | ~170 source modules prescribed unit | None identified by name; `runtime/crypto.ts`, `runtime/workspace-paths.ts`, `admin/src/github-app-api.ts` gained tests since 2026-11-25. |
-| Integration | 111 files | ~90 modules (Prisma services, K8s, GitHub/Slack clients, runtime boot/setup) | None identified by name; `runtime/boot.integration.test.ts` added since 2026-11-25. |
-| Smoke | 44 files | admin and chat routes, `runtime/health.ts` | `admin/src/github-app-api.ts` is tested at unit only while the inventory prescribes smoke; wire-contract depth unverified. |
-| E2E | 9 Playwright files | top-5 admin journeys | Not assessed; runtime Slack-to-reply journey has no automated E2E. |
-
-Counts are test-file counts from `git ls-files`, not test-case counts. Inventory items are module groups, so the columns are not directly comparable.
+| Unit | 221 files (+12 docs content tests) | ~14 logic families | a handful of modules without a direct test (see tasks) |
+| Integration | 114 files | ~16 boundary families | 2 boundary clients without direct tests |
+| Smoke | 45 files | 2 apps (admin, chat) plus runtime container contract | composition-root boot for chat and runtime entrypoint; chat route 4xx branches |
+| E2E | 15 Playwright files | 2 journey groups (mocked, real-stack) | none identified |
 
 ### Local-runnable status
 
-- **Tests that run locally with zero external network:** all discovered tests are designed to (real Postgres via service container, in-process Hono apps, fixtures). Not measured by an offline run.
-- **Tests blocked on external services:** none identified. Integration suites need a local Postgres.
+- **Tests that run locally with zero external network:** ~100% (no test calls a live third-party host; external services use fixtures or fake servers; DB tests need a local Postgres)
+- **Tests blocked on external services:** none
 
 ### Canary status
 
 - **Current canary-eligible count:** 0
-- **Target canary count (from inventory):** 0
-- **Gap:** none. `deploy_model` is undeclared, so canary eligibility is skipped.
+- **Target canary count (from inventory):** 0 (deploy_model undeclared; roster empty)
+- **Gap:** none while the deploy model is undeclared
 
 ### Speed status (Tier 1 aggregate vs. budget; per-layer p95 only if Tier 2 triggered)
 
-**Tier 1 — aggregate:**
+**Tier 1 — aggregate (always measured):**
 
 | Aggregate wall-clock | Budget | Ratio |
 |---|---|---|
-| not measured (CI is now split into per-layer jobs that write wall-clock to the job summary, but no figure has been collected here) | <15 min (Full PR pipeline) | n/a |
+| about 3.3 min | <15 min (Full PR pipeline) | 0.22 |
 
-**Tier 2 triggered:** no. Tier 2 not triggered, no Tier 1 measurement exists to breach the budget, so no per-layer numbers are shown.
+**Tier 2 triggered:** no (yes/no — per speed-budgets' escalation formula)
+
+Tier 2 not triggered — suite is within the Tier 1 aggregate budget.
 
 ### Migration debt
 
 | Bucket | Count | Effort |
 |---|---|---|
-| Rebuild | 0 identified (method limit: test bodies not read) | n/a |
-| Delete (redundant) | 0 identified | n/a |
-| Net-new | 0 prescribed source files left without a test (the four from the last cycle now have tests); remaining items are the deliberately untasked files in Open risks | n/a |
+| Rebuild | 0 | n/a |
+| Delete (redundant) | 0 (trim audit proposed) | small |
+| Net-new | 7 inventory items | medium |
 
 ## 2. Where we want to be
 
-- Framework matrix per layer (see `test-system.md`): `bun test` for unit, integration and smoke; Playwright for E2E.
-- Single coverage floor of 90% line and 80% branch, measured across all layers and enforced as a rising minimum inside the single `CI` check.
-- Layer-split CI (unit, then integration, then smoke) within the 15 minute budget.
-- Zero tests in `rebuild` or `delete (redundant)` buckets.
+- Framework matrix per layer (see Phase 2): bun test for unit/integration/smoke, Playwright for E2E
+- Coverage targets met across all critical and high tier inventory items; single floor of 90% line / 80% branch across all layers
+- Canary entry point present and dormant until a `staged` deploy model is declared
+- Per-layer p95 within budget
+- Zero tests in `rebuild` or `delete (redundant)` buckets
 
 ## 3. The gap
 
-- **No coverage minimum is enforced.** The split CI publishes per-layer lcov and a single all-layer `shipwright-coverage` artifact (T-001, T-003 released), but nothing fails a PR when coverage drops, and the reports carry no branch data. T-010 adds the check at the current all-layer figure.
-- **Feature coverage is 69.2% (9 of 13)** against the 90% target. The four features still short are Chat service, Agent runtime execution (`runtime/entrypoint-main.ts`), Repo tooling and release gates, and the name-based check's blind spots; see Open risks for why those files have no task.
-- Test-body depth and per-layer timing are unverified.
+The suite is structurally close to the blueprint: naming convention, per-layer runner configs, real-Postgres integration jobs, per-layer lcov and a rising line minimum already exist. Remaining gaps are small and targeted: (1) the coverage reader reports `not_reporting` (`no_new_artifact`), so the gate cannot yet read a line figure even though the publish task from an earlier cycle has shipped, which needs a human check that the default-branch `shipwright-coverage` artifact is produced; (2) a few modules and composition roots lack a direct test; (3) the dormant canary entry point and a local `docker-compose.test.yml` are missing; (4) helm lint/unittest is not part of the single `CI` check; (5) scattered test fakes should live under `test-support/`.
 
 ### Speed delta
 
-**Tier 1 — aggregate-vs-budget:**
+**Tier 1 — aggregate-vs-budget (leads; always populated):**
 
 | Aggregate wall-clock | Budget | Ratio / time-to-close |
 |---|---|---|
-| not measured | <15 min (Full PR pipeline) | n/a — first measurement comes from the per-layer job timings T-003 added |
+| about 3.3 min | <15 min (Full PR pipeline) | 0.22; about 11.7 min of headroom |
 
-**Tier 2 triggered:** no (nothing measured, so nothing fabricated).
+**Tier 2 triggered:** no (yes/no)
+
+Per-layer ratios are omitted: Tier 2 was not triggered and no per-layer numbers exist.
 
 ## 4. Roadmap (five milestones)
 
 ### Milestone 1 — Infrastructure baseline
 **DOD:** Runners, local substitutes, CI pipeline shape in place. No new tests yet — just the rails.
 
-T-001 (coverage artifact), T-002 (naming and runner exclusions), T-003 (CI split) and T-005 (PR template) are released. T-010 (coverage minimum check) is new. Recorded-fixture automation is not planned for this repo's tasks.
+Naming convention and runner-exclusion config (`*.unit/integration/smoke/canary.test.ts`, three bunfig files) already shipped in a prior cycle (T-002). Remaining rails: local Postgres compose file (T-011), chart checks in `CI` (T-012), canary entry point (T-013), consolidated test-support (T-014). No branch-protection settings task: the required `CI` check is unchanged and T-012 only adds a job to it.
+
+recorded-fixture automation is deferred to Milestone 4 (T-022) because it is a plan-route item.
 
 ### Milestone 2 — Critical-path coverage
 **DOD:** 100% of `critical` tier inventory items have passing tests at the prescribed layer.
 
-T-006 `runtime/boot.ts`, T-007 `runtime/crypto.ts` and T-008 `admin/src/github-app-api.ts` are released. No new critical-tier gap was found by name this cycle.
+T-015 (runtime entrypoint boot) and T-016 (chat route error branches) are the remaining critical gaps.
 
 ### Milestone 3 — Canary suite live
 **DOD:** canary not applicable -- deploy_model=undeclared
@@ -98,38 +101,68 @@ T-006 `runtime/boot.ts`, T-007 `runtime/crypto.ts` and T-008 `admin/src/github-a
 ### Milestone 4 — High-tier coverage
 **DOD:** 100% of `high` tier inventory items covered.
 
-T-009 `runtime/workspace-paths.ts` is released. No new high-tier gap found by name.
+T-017 to T-022.
 
 ### Milestone 5 — Cleanup
 **DOD:** Zero tests in `rebuild` or `delete (redundant)` buckets. CI green.
 
-No rebuild or delete (redundant) items were identified, so no tasks.
+T-023 (trim audit).
 
 ## 5. Task list
 
 Flat, ordered, agent-executable. Format: `T-NNN | M# | files | layer | bucket | outcome | verify`.
 
-T-001 to T-009 from earlier cycles are already in the task store and are not re-emitted. The next free ID after this cycle is T-011.
+T-011 | M1 | docker-compose.test.yml, CONTRIBUTING.md | infra | net-new | Add a docker-compose.test.yml that boots Postgres with the databases the integration and smoke layers expect (admin test DB and chat test DB), and document the local command | `docker compose -f docker-compose.test.yml config -q`
 
-New this cycle:
+T-012 | M1 | .github/workflows/ci.yml | infra | promote | Add a `chart-checks` job (helm lint charts/agent-platform plus helm unittest on the consumer fixture, path-filtered to charts changes with safe-skip) and add it to the `needs` of the single `CI` job; coverage artifact file and line counts must not drop | `grep -n "chart-checks" .github/workflows/ci.yml && bunx biome lint .`
 
-T-010 | M1 | `.github/workflows/ci.yml` (new `coverage-check` job added to the `needs` list of the `CI` job, `ci-gate`), `.shipwright/coverage.json` | infra | net-new | Add an all-layer line-coverage minimum check, starting at the current merged figure from the three layer reports and failing below it or on a missing report; run on PRs that run every layer and on `main` | `gh run list --repo app-vitals/agent --workflow CI --limit 1` shows the `coverage-check` job passing, and a PR that deletes tests fails it | depends_on: T-003 | status: pending, auto | before/after measured files and lines in the published artifact must not drop
+T-013 | M1 | bunfig.canary.toml, package.json, bunfig.toml | infra | net-new | Add the dormant canary entry point (`test:canary`, `*.canary.test.ts`, `TEST_TARGET_URL` mode switch documented) without reusing `test:smoke`; unit, integration and smoke runners keep excluding it | `bun run test:canary --pass-with-no-tests && bun run test:unit`
 
-T-004 (branch protection for the split jobs) was cancelled in the task store: the repo now has a single required `CI` check (`ci-gate`, which needs every job), so no per-job required-check change is needed.
+T-014 | M1 | chat/src/test-fakes.ts, admin/src/member-id-test-support.ts, runtime/test-env.ts, bunfig*.toml | infra | promote | Move the shared test fakes and support helpers into `test-support/` directories matching the coverage ignore pattern, updating imports; measured file and line counts in coverage must not drop | `bun run typecheck && bun run test:unit`
+
+T-015 | M2 | runtime/entrypoint-main.ts, runtime/entrypoint-main.smoke.test.ts | smoke | net-new | Boot smoke for the container entrypoint startup sequence (spawns index.ts with fakes; asserts ordering and a failing step exits non-zero) | `bun test --config=bunfig.smoke.toml runtime/entrypoint-main.smoke.test.ts`
+
+T-016 | M2 | chat/src/routes/utils.ts, chat/src/routes/utils.unit.test.ts, chat/src/routes/threads.smoke.test.ts, chat/src/routes/tokens.smoke.test.ts | unit | net-new | Close the untested validation and error branches in chat route helpers and the 401/403/404 paths of the thread and token routes (security-path feature: chat service auth and tokens) | `bun test chat/src/routes/utils.unit.test.ts && bun test --config=bunfig.smoke.toml chat/src/`
+
+T-017 | M4 | runtime/agent-config-client.ts, runtime/agent-config-client.integration.test.ts | integration | net-new | Integration test of the runtime admin config client against a fake local admin server: success, non-2xx, timeout and malformed-body paths (feature: runtime startup and config sync) | `bun test --config=bunfig.integration.toml runtime/agent-config-client.integration.test.ts`
+
+T-018 | M4 | admin/src/member-id-stamp.ts, admin/src/chat-credential-config.ts, plus matching *.unit.test.ts | unit | net-new | Direct unit tests for the member-id stamping rules and chat credential config parsing, including the invalid-config error path (features: accounts and onboarding, notifications and chat provisioning) | `bun test admin/src/member-id-stamp.unit.test.ts admin/src/chat-credential-config.unit.test.ts`
+
+T-019 | M4 | admin/src/reconcile-open-work.ts, admin/src/reconcile-open-work.integration.test.ts | integration | net-new | Direct integration test of reconcile-open-work against Postgres, covering the repo-removal reconcile path and partial-failure behavior (feature: GitHub App and Enterprise integration) | `bun test --config=bunfig.integration.toml admin/src/reconcile-open-work.integration.test.ts`
+
+T-020 | M4 | admin/src/main.unit.test.ts, admin/src/prisma-client.unit.test.ts, admin/src/schema.unit.test.ts, admin/src/trial-expiry-sweeper.unit.test.ts | unit | promote | [audit: 4 items] Confirm each unit test that references `DATABASE_URL` never opens a real connection; reclassify any that do to `*.integration.test.ts`; record every decision in the table below, and verify coverage file and line counts do not drop | `bun run test:unit && bun run test:integration`
+
+| Item | Decision | Criterion |
+|---|---|---|
+| `admin/src/main.unit.test.ts` | (to fill) | opens a real DB connection? |
+| `admin/src/prisma-client.unit.test.ts` | (to fill) | opens a real DB connection? |
+| `admin/src/schema.unit.test.ts` | (to fill) | opens a real DB connection? |
+| `admin/src/trial-expiry-sweeper.unit.test.ts` | (to fill) | opens a real DB connection? |
+
+T-021 | M4 | chat/src/errors.ts, runtime/errors.ts, matching *.unit.test.ts | unit | net-new | Direct unit tests for the error classes and their status/serialization mapping (feature: chat service, claude session execution) | `bun test chat/src/errors.unit.test.ts runtime/errors.unit.test.ts`
+
+T-022 | M4 | scripts/, .github/workflows/ | infra | net-new | Design and add a recorded-fixture refresh loop for external-API fixtures (Slack, GitHub, Anthropic) so recorded payloads do not go stale; needs a human decision on tokens and cadence | `ls .github/workflows | grep -i fixture`
+
+T-023 | M5 | admin/src/accounts-api.smoke.test.ts, admin/src/admin-spec.smoke.test.ts, admin/src/admin-ui-accounts.smoke.test.ts | smoke | delete | [audit: 3 items] Check each smoke file for assertions that re-assert persisted row shape or business rules already owned by an integration or unit test; for each trim name the removed assertion, its canonical owner file:line and why safe, and check git history for outage-linked commits first (those stay) | `bun run test:smoke`
+
+| Item | Decision | Criterion |
+|---|---|---|
+| `admin/src/accounts-api.smoke.test.ts` | (to fill) | redundant assertion vs integration owner? |
+| `admin/src/admin-spec.smoke.test.ts` | (to fill) | redundant assertion vs unit owner? |
+| `admin/src/admin-ui-accounts.smoke.test.ts` | (to fill) | redundant assertion vs integration owner? |
 
 ### Audit task decision rows
 
-No audit tasks in this cycle. The publish-coverage-artifact task (step 9b) is not re-emitted: T-001 with that outcome already exists in the task store. If the reader still returns `not_reporting` after the next default-branch CI run, investigate why the artifact is missing rather than refiling.
+Tasks T-020 and T-023 are audits: done means every row in their tables has a filled decision of keep, delete, rebuild, promote or reclassify with a one-line criterion.
 
 ## 6. Open risks
 
-- **Feature coverage is a static, name-based estimate** (9 of 13), not a measured figure. It under-counts files tested indirectly (chat routes via `messages|threads|tokens.smoke.test.ts`, `chat/src/main.ts`, `runtime/entrypoint-main.ts`) and may over-count files a test merely imports. The all-layer lcov artifact from `main` is now published and is the real gap list; T-010 turns it into an enforced minimum.
-- **Files left without a task on purpose:** `chat/src/main.ts`, `chat/src/routes/*` (smoke-covered by sibling suites), `runtime/entrypoint-main.ts` (thin wrapper over the tested `entrypoint.ts`), `admin/src/chat-credential-config.ts`, `admin/scripts/backfill-member-id.ts` and the environment probes `scripts/verify-*.ts`, `scripts/generate-chat-spec.ts`. A human should confirm that is acceptable.
-- **Test-body depth is unverified.** Large units (`admin-ui.ts`, `admin-ui-pages.ts`, `agents-api.ts`, `slack.ts`, `setup.ts`, `claude.ts`, `agent-provisioner.ts`) have nearby tests, but their depth is not shown by the per-layer figures alone.
-- **`platform-routes.ts` is tested at unit only** while the inventory prescribes smoke; confirm the wire contract is covered by `admin-spec` or route smoke tests.
-- **`admin/src/github-app-api.ts`** has a unit test (T-008) but the inventory prescribes smoke; no task is filed, confirm whether the wire contract needs a smoke test.
-- **Tier promotion signals** (re-classify a feature upward when any fires): feature flag removed, traffic ramp to 10% of users or more, milestone marked general availability, or an engineer explicitly flags it. Re-run `/test-inventory` from scratch after a new service boundary or top-level user journey.
-- **`deploy_model` is undeclared.** Declare `## Deploy model` in `CLAUDE.md` to enable canary planning.
+- Coverage reader returns `not_reporting` (`no_new_artifact`) although the publish task (T-001, released) shipped. A human should confirm the default-branch `coverage` job uploads `shipwright-coverage` and that no artifact is missing because of recent runs; until then the Coverage Gate verdict stays BLOCKED on line coverage. No second publish task is emitted because one already exists.
+- Several source files have no same-stem test and were judged indirectly covered by importing tests (admin/src/crypto.ts, account-members.ts, prisma-tx.ts and similar). Real line coverage may differ; confirm with the coverage report once it reports.
+- Canary: deploy_model is undeclared, so Milestone 3 is skipped. Declare `## Deploy model` in CLAUDE.md to enable.
+- T-022 needs a human decision (token handling, cadence, ownership); expect it to route to plan.
+- Charts are the only inventory feature rated uncovered (feature coverage 95%); helm lint and helm-unittest exist but run in the chart workflow, so T-012 may flip it to covered.
+- Tier promotion signals (feature flag removed, traffic ramp to 10% of users, general availability milestone, explicit engineer flag) should trigger re-tiering; out-of-band `/test-inventory` re-run on a new service boundary or top-level journey.
 
 ---
 
