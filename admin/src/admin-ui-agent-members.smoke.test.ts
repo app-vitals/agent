@@ -12,6 +12,7 @@ import {
   makeSessionCookie,
 } from "./admin-ui.fixtures.ts";
 import { createAdminUIApp } from "./admin-ui.ts";
+import { NoAccountMemberError } from "./agent-members.ts";
 import type { CallerScope } from "./caller-scope.ts";
 import {
   ensureAccountMember,
@@ -31,6 +32,7 @@ function setup(opts: {
   accountIds: string[];
   records?: Record[];
   scope?: CallerScope;
+  addThrows?: Error;
 }) {
   const records = [...(opts.records ?? [])];
   const added: string[] = [];
@@ -75,6 +77,7 @@ function setup(opts: {
     agentMemberService: {
       ...base.agentMemberService,
       add: async (agentId: string, email: string) => {
+        if (opts.addThrows) throw opts.addThrows;
         added.push(email);
         return {
           id: "am1",
@@ -198,5 +201,30 @@ describe("POST /admin/agents/:id/members ensures an account member", () => {
     const res = await post(app, false, "n@example.com");
     expect(res.headers.get("Location")).toBe(OK_PATH);
     expect(records).toHaveLength(1);
+  });
+
+  it("shows a not-an-account-member message when add throws NoAccountMemberError", async () => {
+    const { app, added } = setup({
+      agentAccountId: "acct-1",
+      accountIds: ["acct-1"],
+      addThrows: new NoAccountMemberError("n@example.com"),
+    });
+    const res = await post(app, true, "n@example.com");
+    const location = res.headers.get("Location") ?? "";
+    expect(location.startsWith(`${OK_PATH}?error=`)).toBe(true);
+    expect(decodeURIComponent(location)).toContain(
+      "n@example.com is not an account member",
+    );
+    expect(added).toEqual([]);
+  });
+
+  it("treats any other add error as already-a-member and redirects cleanly", async () => {
+    const { app } = setup({
+      agentAccountId: "acct-1",
+      accountIds: ["acct-1"],
+      addThrows: Object.assign(new Error("dup"), { code: "P2002" }),
+    });
+    const res = await post(app, true, "n@example.com");
+    expect(res.headers.get("Location")).toBe(OK_PATH);
   });
 });
