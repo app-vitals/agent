@@ -45,7 +45,9 @@ describeOrSkip("drop_email_key_columns migration (ACM-5.1)", () => {
     ).rows.map((r) => r.column_name);
 
   const seed = async (memberId: string | null): Promise<void> => {
-    await client.query(`INSERT INTO "Agent" ("id","name") VALUES ('a1','a1')`);
+    await client.query(
+      `INSERT INTO "Agent" ("id","name","typeName") VALUES ('a1','a1','coding')`,
+    );
     await client.query(
       `INSERT INTO "AgentMember" ("id","agentId","email","memberId")
        VALUES ('am1','a1','x@acme.com',$1)`,

@@ -55,7 +55,6 @@ export async function seedAdminDb(databaseUrl: string): Promise<void> {
       // AgentMember reads key on memberId (AccountMember.id), not email.
       data: {
         agentId: AGENTS.alpha.id,
-        email: EMAILS.member1,
         memberId: MEMBER1_ID,
       },
     });

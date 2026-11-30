@@ -8,7 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
-import { AgentMemberService } from "./agent-members.ts";
+import { AgentMemberService, NoAccountMemberError } from "./agent-members.ts";
 import { resetMemberIdFixture } from "./member-id-test-support.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 
@@ -52,9 +52,11 @@ describeOrSkip("AgentMemberService by memberId (integration)", () => {
     expect(rows.map((r) => r.memberId)).toEqual([bobId]);
   });
 
-  it("add for an email with no AccountMember stores a null memberId", async () => {
-    const row = await service.add(agentId, "ghost@nowhere.com");
-    expect(row.memberId).toBeNull();
+  it("add for an email with no AccountMember throws and writes nothing", async () => {
+    await expect(service.add(agentId, "ghost@nowhere.com")).rejects.toThrow(
+      NoAccountMemberError,
+    );
+    expect(await prisma.agentMember.count()).toBe(0);
   });
 
   it("listByEmail and listByMemberId return the member's agents", async () => {
@@ -82,10 +84,13 @@ describeOrSkip("AgentMemberService by memberId (integration)", () => {
 
   it("listByAgentId returns rows with the email resolved through the lookup", async () => {
     await service.add(agentId, "alice@acme.com");
-    // Stored email drifted from the member's current email.
-    await prisma.agentMember.updateMany({ data: { email: "stale@old.com" } });
+    // The member's email changed after the row was written.
+    await prisma.accountMember.update({
+      where: { id: aliceId },
+      data: { email: "alice2@acme.com" },
+    });
     const rows = await service.listByAgentId(agentId);
-    expect(rows.map((r) => r.email)).toEqual(["alice@acme.com"]);
+    expect(rows.map((r) => r.email)).toEqual(["alice2@acme.com"]);
   });
 
   it("remove deletes by row id scoped to the agent", async () => {

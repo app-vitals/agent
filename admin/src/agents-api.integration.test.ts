@@ -108,7 +108,7 @@ async function seedAgentMember(
     data: { accountId: account.id, email, role: "member" },
   });
   await prisma.agentMember.create({
-    data: { agentId, email, memberId: member.id },
+    data: { agentId, memberId: member.id },
   });
 }
 

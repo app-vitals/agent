@@ -46,10 +46,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "agentId",
-                "error"
-              ]
+              "required": ["agentId", "error"]
             }
           },
           "migrated": {
@@ -88,9 +85,7 @@
             "example": "not found"
           }
         },
-        "required": [
-          "error"
-        ]
+        "required": ["error"]
       },
       "StripCredentialsResult": {
         "type": "object",
@@ -113,17 +108,11 @@
                   }
                 }
               },
-              "required": [
-                "agentId",
-                "keys"
-              ]
+              "required": ["agentId", "keys"]
             }
           }
         },
-        "required": [
-          "dryRun",
-          "agents"
-        ]
+        "required": ["dryRun", "agents"]
       },
       "ProvisionAgentResult": {
         "type": "object",
@@ -138,29 +127,20 @@
             "type": "string"
           }
         },
-        "required": [
-          "resourceName",
-          "secretName",
-          "deploymentName"
-        ]
+        "required": ["resourceName", "secretName", "deploymentName"]
       },
       "ProvisionSkippedResult": {
         "type": "object",
         "properties": {
           "skipped": {
             "type": "boolean",
-            "enum": [
-              true
-            ]
+            "enum": [true]
           },
           "reason": {
             "type": "string"
           }
         },
-        "required": [
-          "skipped",
-          "reason"
-        ]
+        "required": ["skipped", "reason"]
       },
       "GetAgentResult": {
         "type": "object",
@@ -172,10 +152,7 @@
             "type": "string"
           },
           "slackId": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "selfHosted": {
             "type": "boolean"
@@ -205,16 +182,10 @@
             "type": "string"
           },
           "podServiceAccountName": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "accountId": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "createdAt": {
             "type": "string",
@@ -234,24 +205,15 @@
             "type": "string"
           },
           "trialExpiresAt": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date-time"
           },
           "trialExpiryWarnedAt": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date-time"
           },
           "githubUsername": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "octocat"
           },
           "autoPostReviews": {
@@ -279,31 +241,19 @@
             "example": 14
           },
           "ownerEmail": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "jane.doe@example.com"
           },
           "anthropicIdentityName": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "shipwright-my-agent"
           },
           "anthropicServiceAccountId": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "svac_01ABC"
           },
           "anthropicFederationRuleId": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "fdrl_01XYZ"
           }
         },
@@ -337,10 +287,7 @@
         "type": "object",
         "properties": {
           "slackId": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "U0AALR8M69X"
           },
           "selfHosted": {
@@ -357,61 +304,43 @@
             "items": {
               "type": "string"
             },
-            "example": [
-              "my-org/my-repo"
-            ]
+            "example": ["my-org/my-repo"]
           },
           "reviewAuthorAllowlist": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "example": [
-              "octocat"
-            ]
+            "example": ["octocat"]
           },
           "patchAuthorAllowlist": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "example": [
-              "octocat"
-            ]
+            "example": ["octocat"]
           },
           "restrictSlackToMembers": {
             "type": "boolean",
             "example": false
           },
           "accountId": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "minLength": 1,
             "example": "acct_123"
           },
           "podServiceAccountName": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "maxLength": 63,
             "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
             "example": "agent-pod-sa"
           },
           "githubUsername": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "octocat"
           },
           "trialExpiresAt": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date-time",
             "example": "2026-12-01T00:00:00.000Z"
           },
@@ -491,10 +420,7 @@
             "example": "k8s API timeout"
           }
         },
-        "required": [
-          "step",
-          "error"
-        ]
+        "required": ["step", "error"]
       },
       "ManualStep": {
         "type": "object",
@@ -508,10 +434,7 @@
             "example": "GH_TOKEN was not automatically revoked — rotate or revoke it manually."
           }
         },
-        "required": [
-          "key",
-          "message"
-        ]
+        "required": ["key", "message"]
       },
       "DeleteAgentBody": {
         "type": "object",
@@ -542,12 +465,7 @@
             "example": "coding"
           }
         },
-        "required": [
-          "id",
-          "name",
-          "selfHosted",
-          "specialty"
-        ]
+        "required": ["id", "name", "selfHosted", "specialty"]
       },
       "CreateAgentBody": {
         "type": "object",
@@ -593,24 +511,17 @@
             "type": "string"
           }
         },
-        "required": [
-          "name",
-          "specialty"
-        ]
+        "required": ["name", "specialty"]
       },
       "Ok": {
         "type": "object",
         "properties": {
           "ok": {
             "type": "boolean",
-            "enum": [
-              true
-            ]
+            "enum": [true]
           }
         },
-        "required": [
-          "ok"
-        ]
+        "required": ["ok"]
       },
       "AgentEnvBody": {
         "type": "object",
@@ -635,15 +546,10 @@
             "items": {
               "type": "string"
             },
-            "example": [
-              "MY_SECRET"
-            ]
+            "example": ["MY_SECRET"]
           }
         },
-        "required": [
-          "env",
-          "secretKeys"
-        ]
+        "required": ["env", "secretKeys"]
       },
       "AgentEnvPatchBody": {
         "type": "object",
@@ -662,14 +568,10 @@
             "items": {
               "type": "string"
             },
-            "example": [
-              "MY_SECRET"
-            ]
+            "example": ["MY_SECRET"]
           }
         },
-        "required": [
-          "env"
-        ]
+        "required": ["env"]
       },
       "CronWrapper": {
         "type": "object",
@@ -678,9 +580,7 @@
             "$ref": "#/components/schemas/AgentCronJob"
           }
         },
-        "required": [
-          "cron"
-        ]
+        "required": ["cron"]
       },
       "AgentCronJob": {
         "type": "object",
@@ -702,17 +602,11 @@
             "example": "Run the morning brief."
           },
           "channel": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "C01234567"
           },
           "user": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "U0AALR8M69X"
           },
           "silent": {
@@ -724,17 +618,11 @@
             "example": true
           },
           "preCheck": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "shipwright:check-dev-task.ts"
           },
           "name": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "morning-brief"
           },
           "system": {
@@ -742,10 +630,7 @@
             "example": false
           },
           "parentCronId": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": null
           },
           "createdAt": {
@@ -788,17 +673,11 @@
             "example": "Run the morning brief."
           },
           "channel": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "C01234567"
           },
           "user": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "U0AALR8M69X"
           },
           "silent": {
@@ -810,24 +689,15 @@
             "example": true
           },
           "preCheck": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "shipwright:check-dev-task.ts"
           },
           "name": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "morning-brief"
           }
         },
-        "required": [
-          "schedule",
-          "prompt"
-        ]
+        "required": ["schedule", "prompt"]
       },
       "ReconcileCronResult": {
         "type": "object",
@@ -842,11 +712,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "created",
-          "updated",
-          "deleted"
-        ]
+        "required": ["created", "updated", "deleted"]
       },
       "PatchAgentCronJobBody": {
         "type": "object",
@@ -860,17 +726,11 @@
             "example": "Run the morning brief."
           },
           "channel": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "C01234567"
           },
           "user": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "U0AALR8M69X"
           },
           "silent": {
@@ -878,10 +738,7 @@
             "example": false
           },
           "preCheck": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "shipwright:check-dev-task.ts"
           },
           "enabled": {
@@ -900,9 +757,7 @@
             }
           }
         },
-        "required": [
-          "crons"
-        ]
+        "required": ["crons"]
       },
       "AgentCronJobWithRunSummary": {
         "allOf": [
@@ -920,18 +775,12 @@
                 "example": 3
               }
             },
-            "required": [
-              "lastRun",
-              "runCountToday"
-            ]
+            "required": ["lastRun", "runCountToday"]
           }
         ]
       },
       "CronRunLastRun": {
-        "type": [
-          "object",
-          "null"
-        ],
+        "type": ["object", "null"],
         "properties": {
           "startedAt": {
             "type": "string",
@@ -939,10 +788,7 @@
             "example": "2026-01-01T08:00:00.000Z"
           },
           "completedAt": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date-time",
             "example": null
           },
@@ -951,19 +797,11 @@
             "example": false
           },
           "outcome": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "success"
           }
         },
-        "required": [
-          "startedAt",
-          "completedAt",
-          "skipped",
-          "outcome"
-        ],
+        "required": ["startedAt", "completedAt", "skipped", "outcome"],
         "example": null
       },
       "CronRunWrapper": {
@@ -973,9 +811,7 @@
             "$ref": "#/components/schemas/AgentCronRun"
           }
         },
-        "required": [
-          "run"
-        ]
+        "required": ["run"]
       },
       "AgentCronRun": {
         "type": "object",
@@ -998,10 +834,7 @@
             "example": "2026-01-01T08:00:00.000Z"
           },
           "completedAt": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date-time",
             "example": "2026-01-01T08:00:05.000Z"
           },
@@ -1010,99 +843,60 @@
             "example": false
           },
           "skipReason": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "pre-check returned false"
           },
           "outcome": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "success"
           },
           "error": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": null
           },
           "phaseId": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "clx0987654321",
             "description": "Child AgentCronJob id (FK) of the pipeline phase this run served (dev-task/review/patch/deploy). Null for legacy five-job crons or ticks with no phase attribution."
           },
           "itemType": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "task",
             "description": "Work item type this run was dispatched against (\"task\" | \"pr\"). Null when the tick had no dispatch (skipped tick, empty queue)."
           },
           "itemId": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "WLS-2.2",
             "description": "Work item id this run was dispatched against (e.g. \"WLS-2.2\" or \"acme/x#123\"). Null when the tick had no dispatch."
           },
           "commandVariant": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "default",
             "description": "Slash-command variant this dispatch ran (\"default\" | \"alternate\"). Null when the run had no variant attribution."
           },
           "inputTokens": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "example": 1234
           },
           "outputTokens": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "example": 567
           },
           "cacheReadTokens": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "example": 89
           },
           "cacheCreationTokens": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "example": 10
           },
           "sessionId": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "session-abc-123",
             "description": "Agent session id this run was executed under. Null for runs with no recorded session."
           },
           "lastHeartbeatAt": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date-time",
             "example": "2026-01-01T08:00:03.000Z",
             "description": "Most recent debounced progress-push (recordProgress()) timestamp, sourced from the agent's injected Clock. Null for runs that never reported progress (short/legacy runs)."
@@ -1119,10 +913,7 @@
             }
           },
           "contextBaseline": {
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": ["object", "null"],
             "properties": {
               "model": {
                 "type": "string",
@@ -1155,38 +946,23 @@
             "description": "First-turn context baseline (null for resumed sessions and runs from older agent builds)."
           },
           "turns": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "example": 12
           },
           "toolCalls": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "example": 7
           },
           "contextFingerprint": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "abc123def456"
           },
           "pluginVersion": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "1.363.0"
           },
           "claudeCodeVersion": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "2.1.285"
           }
         },
@@ -1246,9 +1022,7 @@
             "example": 0.002
           }
         },
-        "required": [
-          "model"
-        ]
+        "required": ["model"]
       },
       "CreateAgentCronRunBody": {
         "type": "object",
@@ -1259,10 +1033,7 @@
             "example": "2026-01-01T08:00:00.000Z"
           },
           "completedAt": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date-time",
             "example": null
           },
@@ -1271,62 +1042,39 @@
             "example": false
           },
           "skipReason": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "pre-check returned false"
           },
           "outcome": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "success"
           },
           "error": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": null
           },
           "phaseId": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "clx0987654321",
             "description": "Child AgentCronJob id (FK) of the pipeline phase this run served (dev-task/review/patch/deploy)"
           },
           "itemType": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "task",
             "description": "Work item type this run was dispatched against (\"task\" | \"pr\")"
           },
           "itemId": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "WLS-2.2",
             "description": "Work item id this run was dispatched against (e.g. \"WLS-2.2\" or \"acme/x#123\")"
           },
           "commandVariant": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "alternate",
             "description": "Slash-command variant this dispatch ran (\"default\" | \"alternate\")"
           }
         },
-        "required": [
-          "startedAt"
-        ]
+        "required": ["startedAt"]
       },
       "CronRunsList": {
         "type": "object",
@@ -1350,12 +1098,7 @@
             "example": 0
           }
         },
-        "required": [
-          "items",
-          "total",
-          "limit",
-          "offset"
-        ]
+        "required": ["items", "total", "limit", "offset"]
       },
       "PatchCronRunWrapper": {
         "type": "object",
@@ -1364,33 +1107,22 @@
             "$ref": "#/components/schemas/AgentCronRun"
           }
         },
-        "required": [
-          "run"
-        ]
+        "required": ["run"]
       },
       "PatchAgentCronRunBody": {
         "type": "object",
         "properties": {
           "completedAt": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date-time",
             "example": "2026-01-01T08:05:00.000Z"
           },
           "outcome": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "success"
           },
           "error": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": null
           },
           "skipped": {
@@ -1398,53 +1130,32 @@
             "example": false
           },
           "skipReason": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "pre-check returned false"
           },
           "inputTokens": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "example": 1234
           },
           "outputTokens": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "example": 567
           },
           "cacheReadTokens": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "example": 89
           },
           "cacheCreationTokens": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "example": 10
           },
           "sessionId": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "session-abc-123",
             "description": "Agent session id this run was executed under."
           },
           "lastHeartbeatAt": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date-time",
             "example": "2026-01-01T08:00:03.000Z",
             "description": "Most recent debounced progress-push (recordProgress()) timestamp, sourced from the agent's injected Clock."
@@ -1460,41 +1171,26 @@
             "$ref": "#/components/schemas/ContextBaselineEntry"
           },
           "turns": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "example": 12,
             "description": "Distinct usage-bearing assistant turns in the run."
           },
           "toolCalls": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "example": 7,
             "description": "Distinct tool_use blocks in the run."
           },
           "contextFingerprint": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "abc123def456",
             "description": "sha256[:12] over the workspace's always-loaded markdown (CLAUDE.md, its @imports, no-`paths` rules) + plugin version. Groups runs by what the model was given."
           },
           "pluginVersion": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "1.363.0"
           },
           "claudeCodeVersion": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "2.1.285"
           },
           "skillUsage": {
@@ -1544,11 +1240,7 @@
         "properties": {
           "kind": {
             "type": "string",
-            "enum": [
-              "skill",
-              "agent",
-              "root"
-            ],
+            "enum": ["skill", "agent", "root"],
             "example": "skill"
           },
           "name": {
@@ -1580,10 +1272,7 @@
             "example": 9300
           },
           "invokeContextDelta": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": ["integer", "null"],
             "example": 9103,
             "description": "input + cacheCreation of the first usage-bearing turn after the skill's first invoke — the new context admitted when its body loaded. Null for root/agent rows."
           }
@@ -1606,9 +1295,7 @@
             "$ref": "#/components/schemas/AgentTool"
           }
         },
-        "required": [
-          "tool"
-        ]
+        "required": ["tool"]
       },
       "AgentTool": {
         "type": "object",
@@ -1635,13 +1322,7 @@
             "example": "2026-01-01T00:00:00.000Z"
           }
         },
-        "required": [
-          "id",
-          "agentId",
-          "pattern",
-          "enabled",
-          "createdAt"
-        ]
+        "required": ["id", "agentId", "pattern", "enabled", "createdAt"]
       },
       "CreateAgentToolBody": {
         "type": "object",
@@ -1652,9 +1333,7 @@
             "example": "Bash"
           }
         },
-        "required": [
-          "pattern"
-        ]
+        "required": ["pattern"]
       },
       "ToolsWrapper": {
         "type": "object",
@@ -1666,9 +1345,7 @@
             }
           }
         },
-        "required": [
-          "tools"
-        ]
+        "required": ["tools"]
       },
       "PatchAgentToolBody": {
         "type": "object",
@@ -1678,9 +1355,7 @@
             "example": false
           }
         },
-        "required": [
-          "enabled"
-        ]
+        "required": ["enabled"]
       },
       "CreateAgentTokenResponse": {
         "type": "object",
@@ -1693,10 +1368,7 @@
             "example": "swt_v1_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
           }
         },
-        "required": [
-          "token",
-          "rawToken"
-        ]
+        "required": ["token", "rawToken"]
       },
       "AgentToken": {
         "type": "object",
@@ -1710,10 +1382,7 @@
             "example": "clx1234567890"
           },
           "label": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "ci-runner"
           },
           "createdAt": {
@@ -1722,19 +1391,12 @@
             "example": "2026-01-01T00:00:00.000Z"
           },
           "revokedAt": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date-time",
             "example": null
           }
         },
-        "required": [
-          "id",
-          "agentId",
-          "createdAt"
-        ]
+        "required": ["id", "agentId", "createdAt"]
       },
       "CreateAgentTokenBody": {
         "type": "object",
@@ -1755,9 +1417,7 @@
             }
           }
         },
-        "required": [
-          "tokens"
-        ]
+        "required": ["tokens"]
       },
       "PluginWrapper": {
         "type": "object",
@@ -1766,9 +1426,7 @@
             "$ref": "#/components/schemas/AgentPlugin"
           }
         },
-        "required": [
-          "plugin"
-        ]
+        "required": ["plugin"]
       },
       "AgentPlugin": {
         "type": "object",
@@ -1786,10 +1444,7 @@
             "example": "@shipwright/plugin"
           },
           "version": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "1.2.3"
           },
           "enabled": {
@@ -1825,16 +1480,11 @@
             "example": "@shipwright/plugin"
           },
           "version": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "1.2.3"
           }
         },
-        "required": [
-          "name"
-        ]
+        "required": ["name"]
       },
       "PluginsWrapper": {
         "type": "object",
@@ -1846,18 +1496,13 @@
             }
           }
         },
-        "required": [
-          "plugins"
-        ]
+        "required": ["plugins"]
       },
       "PatchAgentPluginBody": {
         "type": "object",
         "properties": {
           "version": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "1.3.0"
           }
         }
@@ -1872,9 +1517,7 @@
             }
           }
         },
-        "required": [
-          "phaseMethodology"
-        ]
+        "required": ["phaseMethodology"]
       },
       "AgentPhaseMethodology": {
         "type": "object",
@@ -1900,10 +1543,7 @@
             "example": "review"
           },
           "subagentType": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "shipwright:code-reviewer"
           },
           "updatedAt": {
@@ -1912,13 +1552,7 @@
             "example": "2026-01-01T00:00:00.000Z"
           }
         },
-        "required": [
-          "id",
-          "agentId",
-          "phase",
-          "subagentType",
-          "updatedAt"
-        ]
+        "required": ["id", "agentId", "phase", "subagentType", "updatedAt"]
       },
       "PhaseMethodologyWrapper": {
         "type": "object",
@@ -1927,25 +1561,18 @@
             "$ref": "#/components/schemas/AgentPhaseMethodology"
           }
         },
-        "required": [
-          "phaseMethodology"
-        ]
+        "required": ["phaseMethodology"]
       },
       "PutAgentPhaseMethodologyBody": {
         "type": "object",
         "properties": {
           "subagentType": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "minLength": 1,
             "example": "shipwright:code-reviewer"
           }
         },
-        "required": [
-          "subagentType"
-        ]
+        "required": ["subagentType"]
       },
       "CronRunTokenStats": {
         "type": "object",
@@ -2040,13 +1667,7 @@
             "example": 0.006
           }
         },
-        "required": [
-          "input",
-          "output",
-          "cacheRead",
-          "cacheCreation",
-          "total"
-        ]
+        "required": ["input", "output", "cacheRead", "cacheCreation", "total"]
       },
       "KeyedTokenAggregate": {
         "allOf": [
@@ -2061,9 +1682,7 @@
                 "example": "agent-id-123"
               }
             },
-            "required": [
-              "key"
-            ]
+            "required": ["key"]
           }
         ]
       },
@@ -2084,17 +1703,11 @@
                 "example": "morning-brief"
               },
               "phase": {
-                "type": [
-                  "string",
-                  "null"
-                ],
+                "type": ["string", "null"],
                 "example": "dev-task"
               }
             },
-            "required": [
-              "key1",
-              "key2"
-            ]
+            "required": ["key1", "key2"]
           }
         ]
       },
@@ -2111,9 +1724,7 @@
                 "example": "2026-01-10"
               }
             },
-            "required": [
-              "period"
-            ]
+            "required": ["period"]
           }
         ]
       },
@@ -2157,10 +1768,7 @@
             "example": 30
           },
           "avgInvokeContextDelta": {
-            "type": [
-              "number",
-              "null"
-            ],
+            "type": ["number", "null"],
             "example": 1200
           }
         },
@@ -2181,24 +1789,15 @@
         "type": "object",
         "properties": {
           "contextFingerprint": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "a1b2c3"
           },
           "baselineModel": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "claude-sonnet-5-5"
           },
           "phase": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "dev-task"
           },
           "runs": {
@@ -2218,17 +1817,11 @@
             "example": 25000
           },
           "avgTurns": {
-            "type": [
-              "number",
-              "null"
-            ],
+            "type": ["number", "null"],
             "example": 30
           },
           "avgToolCalls": {
-            "type": [
-              "number",
-              "null"
-            ],
+            "type": ["number", "null"],
             "example": 55
           },
           "firstSeen": {
@@ -2264,25 +1857,17 @@
             }
           }
         },
-        "required": [
-          "series"
-        ]
+        "required": ["series"]
       },
       "CronRunOutcomeSeries": {
         "type": "object",
         "properties": {
           "phase": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "dev-task"
           },
           "contextFingerprint": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "a1b2c3d4e5f6"
           },
           "runs": {
@@ -2307,34 +1892,19 @@
             }
           },
           "avgDurationMs": {
-            "type": [
-              "number",
-              "null"
-            ]
+            "type": ["number", "null"]
           },
           "p50DurationMs": {
-            "type": [
-              "number",
-              "null"
-            ]
+            "type": ["number", "null"]
           },
           "avgTurns": {
-            "type": [
-              "number",
-              "null"
-            ]
+            "type": ["number", "null"]
           },
           "avgToolCalls": {
-            "type": [
-              "number",
-              "null"
-            ]
+            "type": ["number", "null"]
           },
           "avgContextTokens": {
-            "type": [
-              "number",
-              "null"
-            ]
+            "type": ["number", "null"]
           }
         },
         "required": [
@@ -2377,12 +1947,7 @@
             }
           }
         },
-        "required": [
-          "totals",
-          "byAgent",
-          "byModel",
-          "daily"
-        ]
+        "required": ["totals", "byAgent", "byModel", "daily"]
       },
       "AgentChatTokenUsageDailyByModel": {
         "type": "object",
@@ -2465,10 +2030,7 @@
             "description": "Per-model token usage increments"
           }
         },
-        "required": [
-          "date",
-          "modelBreakdown"
-        ]
+        "required": ["date", "modelBreakdown"]
       },
       "ChatTokenModelEntry": {
         "type": "object",
@@ -2519,9 +2081,7 @@
             "$ref": "#/components/schemas/AgentWorkQueueSnapshot"
           }
         },
-        "required": [
-          "snapshot"
-        ]
+        "required": ["snapshot"]
       },
       "AgentWorkQueueSnapshot": {
         "type": "object",
@@ -2551,23 +2111,14 @@
             "example": "2026-01-01T00:00:00.000Z"
           }
         },
-        "required": [
-          "id",
-          "agentId",
-          "computedAt",
-          "items",
-          "createdAt"
-        ]
+        "required": ["id", "agentId", "computedAt", "items", "createdAt"]
       },
       "RankedWorkItem": {
         "type": "object",
         "properties": {
           "type": {
             "type": "string",
-            "enum": [
-              "task",
-              "pr"
-            ],
+            "enum": ["task", "pr"],
             "example": "task"
           },
           "id": {
@@ -2580,13 +2131,7 @@
           },
           "phase": {
             "type": "string",
-            "enum": [
-              "dev-task",
-              "plan",
-              "review",
-              "patch",
-              "deploy"
-            ],
+            "enum": ["dev-task", "plan", "review", "patch", "deploy"],
             "example": "dev-task"
           },
           "age": {
@@ -2595,12 +2140,7 @@
             "description": "ISO timestamp"
           }
         },
-        "required": [
-          "type",
-          "id",
-          "phase",
-          "age"
-        ]
+        "required": ["type", "id", "phase", "age"]
       },
       "PushWorkQueueSnapshotBody": {
         "type": "object",
@@ -2617,10 +2157,7 @@
             }
           }
         },
-        "required": [
-          "computedAt",
-          "items"
-        ]
+        "required": ["computedAt", "items"]
       },
       "GitHubInstallationsSnapshotWrapper": {
         "type": "object",
@@ -2629,9 +2166,7 @@
             "$ref": "#/components/schemas/AgentGitHubInstallationsSnapshot"
           }
         },
-        "required": [
-          "snapshot"
-        ]
+        "required": ["snapshot"]
       },
       "AgentGitHubInstallationsSnapshot": {
         "type": "object",
@@ -2656,10 +2191,7 @@
             }
           },
           "repoAccess": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": ["array", "null"],
             "items": {
               "$ref": "#/components/schemas/RepoAccessEntry"
             },
@@ -2701,20 +2233,13 @@
             "example": "active"
           },
           "lastError": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "maxLength": 500,
             "description": "Sanitized last error message (max 500 chars). Must not contain credentials.",
             "example": "installation suspended"
           }
         },
-        "required": [
-          "owner",
-          "installationId",
-          "state"
-        ],
+        "required": ["owner", "installationId", "state"],
         "additionalProperties": false
       },
       "RepoAccessEntry": {
@@ -2747,23 +2272,12 @@
           },
           "error": {
             "type": "string",
-            "enum": [
-              "not_found",
-              "forbidden",
-              "rate_limited",
-              "network"
-            ],
+            "enum": ["not_found", "forbidden", "rate_limited", "network"],
             "description": "Why the probe could not read the repo; absent when the probe succeeded.",
             "example": "not_found"
           }
         },
-        "required": [
-          "repo",
-          "owner",
-          "read",
-          "write",
-          "checkedAt"
-        ],
+        "required": ["repo", "owner", "read", "write", "checkedAt"],
         "additionalProperties": false
       },
       "PutGitHubInstallationsBody": {
@@ -2788,10 +2302,7 @@
             "description": "Per-repo access probe result (COS-44.1). Omit to leave the stored result unchanged; send [] to clear it."
           }
         },
-        "required": [
-          "reportedAt",
-          "installations"
-        ],
+        "required": ["reportedAt", "installations"],
         "additionalProperties": false
       },
       "GithubAccessPreview": {
@@ -2799,11 +2310,7 @@
         "properties": {
           "status": {
             "type": "string",
-            "enum": [
-              "ok",
-              "user_not_found",
-              "unconfigured"
-            ],
+            "enum": ["ok", "user_not_found", "unconfigured"],
             "description": "`unconfigured` when the lookup App or its key is not set (no GitHub call was made). The installer App is optional."
           },
           "access": {
@@ -2814,10 +2321,7 @@
               },
               "outcome": {
                 "type": "string",
-                "enum": [
-                  "ok",
-                  "user_not_found"
-                ]
+                "enum": ["ok", "user_not_found"]
               },
               "userVerified": {
                 "type": "boolean"
@@ -2863,23 +2367,14 @@
                             "type": "boolean"
                           }
                         },
-                        "required": [
-                          "fullName",
-                          "level",
-                          "canPush"
-                        ]
+                        "required": ["fullName", "level", "canPush"]
                       }
                     },
                     "unresolved": {
                       "type": "integer"
                     }
                   },
-                  "required": [
-                    "org",
-                    "status",
-                    "repos",
-                    "unresolved"
-                  ]
+                  "required": ["org", "status", "repos", "unresolved"]
                 }
               },
               "unresolved": {
@@ -2904,9 +2399,7 @@
             "description": "Resolver output; absent when unconfigured."
           }
         },
-        "required": [
-          "status"
-        ]
+        "required": ["status"]
       },
       "AgentConfigResponse": {
         "type": "object",
@@ -2925,10 +2418,7 @@
             "items": {
               "type": "string"
             },
-            "example": [
-              "Read",
-              "Write"
-            ]
+            "example": ["Read", "Write"]
           },
           "plugins": {
             "type": "array",
@@ -2947,28 +2437,21 @@
             "items": {
               "type": "string"
             },
-            "example": [
-              "org/repo1",
-              "org/repo2"
-            ]
+            "example": ["org/repo1", "org/repo2"]
           },
           "reviewAuthorAllowlist": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "example": [
-              "octocat"
-            ]
+            "example": ["octocat"]
           },
           "patchAuthorAllowlist": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "example": [
-              "octocat"
-            ]
+            "example": ["octocat"]
           },
           "autoPostReviews": {
             "type": "boolean",
@@ -3003,23 +2486,15 @@
             "items": {
               "type": "string"
             },
-            "example": [
-              "dev@example.com"
-            ]
+            "example": ["dev@example.com"]
           },
           "trialExpiresAt": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date-time",
             "example": "2026-12-01T00:00:00.000Z"
           },
           "accountStatus": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "active"
           },
           "specialty": {
@@ -3034,10 +2509,7 @@
           "phaseMethodology": {
             "type": "object",
             "additionalProperties": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": ["string", "null"]
             },
             "example": {
               "prd": null,
@@ -3083,10 +2555,7 @@
             "example": "shipwright"
           }
         },
-        "required": [
-          "marketplace",
-          "plugin"
-        ]
+        "required": ["marketplace", "plugin"]
       },
       "RuntimeError": {
         "type": "object",
@@ -3096,9 +2565,7 @@
             "example": "Not found"
           }
         },
-        "required": [
-          "error"
-        ]
+        "required": ["error"]
       },
       "AddAgentReposBody": {
         "type": "object",
@@ -3108,14 +2575,10 @@
             "items": {
               "type": "string"
             },
-            "example": [
-              "my-org/my-repo"
-            ]
+            "example": ["my-org/my-repo"]
           }
         },
-        "required": [
-          "repos"
-        ]
+        "required": ["repos"]
       },
       "CreateChatCredentialResponse": {
         "type": "object",
@@ -3137,12 +2600,7 @@
             "example": "clx1234567890"
           }
         },
-        "required": [
-          "tokenId",
-          "rawToken",
-          "label",
-          "agentId"
-        ]
+        "required": ["tokenId", "rawToken", "label", "agentId"]
       },
       "CreateChatCredentialBody": {
         "type": "object",
@@ -3153,9 +2611,7 @@
             "example": "ask-caller"
           }
         },
-        "required": [
-          "label"
-        ],
+        "required": ["label"],
         "additionalProperties": false
       },
       "ChatCredentialsWrapper": {
@@ -3168,9 +2624,7 @@
             }
           }
         },
-        "required": [
-          "credentials"
-        ]
+        "required": ["credentials"]
       },
       "ChatCredential": {
         "type": "object",
@@ -3180,10 +2634,7 @@
             "example": "clx0987654321"
           },
           "label": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "ask-caller"
           },
           "agentId": {
@@ -3191,11 +2642,7 @@
             "example": "clx1234567890"
           }
         },
-        "required": [
-          "tokenId",
-          "label",
-          "agentId"
-        ]
+        "required": ["tokenId", "label", "agentId"]
       },
       "AgentAskResponse": {
         "type": "object",
@@ -3210,10 +2657,7 @@
           },
           "status": {
             "type": "string",
-            "enum": [
-              "replied",
-              "pending"
-            ],
+            "enum": ["replied", "pending"],
             "example": "pending"
           },
           "reply": {
@@ -3222,11 +2666,7 @@
             "example": "acme/web is deployed and green."
           }
         },
-        "required": [
-          "askId",
-          "threadId",
-          "status"
-        ]
+        "required": ["askId", "threadId", "status"]
       },
       "AgentAskBody": {
         "type": "object",
@@ -3267,10 +2707,7 @@
             "example": 600
           }
         },
-        "required": [
-          "from",
-          "question"
-        ]
+        "required": ["from", "question"]
       },
       "AgentAskList": {
         "type": "object",
@@ -3294,12 +2731,7 @@
             "example": 0
           }
         },
-        "required": [
-          "asks",
-          "total",
-          "limit",
-          "offset"
-        ]
+        "required": ["asks", "total", "limit", "offset"]
       },
       "AgentAskRecord": {
         "type": "object",
@@ -3317,10 +2749,7 @@
             "example": "clx1234567890"
           },
           "threadId": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "clx2222222222"
           },
           "depth": {
@@ -3349,10 +2778,7 @@
             "example": "2026-10-25T12:00:00.000Z"
           },
           "repliedAt": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": null
           }
         },
@@ -3379,9 +2805,7 @@
             "example": false
           }
         },
-        "required": [
-          "repoAccessCheck"
-        ]
+        "required": ["repoAccessCheck"]
       },
       "AgentMarketplace": {
         "type": "object",
@@ -3403,18 +2827,12 @@
             "example": "app-vitals/shipwright"
           },
           "ref": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "main"
           },
           "rowSource": {
             "type": "string",
-            "enum": [
-              "template",
-              "custom"
-            ],
+            "enum": ["template", "custom"],
             "example": "custom"
           },
           "enabled": {
@@ -3455,17 +2873,11 @@
             "example": "app-vitals/shipwright"
           },
           "ref": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "main"
           }
         },
-        "required": [
-          "name",
-          "source"
-        ]
+        "required": ["name", "source"]
       },
       "MarketplaceWrapper": {
         "type": "object",
@@ -3474,9 +2886,7 @@
             "$ref": "#/components/schemas/AgentMarketplace"
           }
         },
-        "required": [
-          "marketplace"
-        ]
+        "required": ["marketplace"]
       },
       "MarketplacesWrapper": {
         "type": "object",
@@ -3488,9 +2898,7 @@
             }
           }
         },
-        "required": [
-          "marketplaces"
-        ]
+        "required": ["marketplaces"]
       },
       "AgentConfigMarketplace": {
         "type": "object",
@@ -3504,18 +2912,11 @@
             "example": "app-vitals/shipwright"
           },
           "ref": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "main"
           }
         },
-        "required": [
-          "name",
-          "source",
-          "ref"
-        ]
+        "required": ["name", "source", "ref"]
       },
       "GithubEnterpriseStatus": {
         "type": "object",
@@ -3530,17 +2931,10 @@
             "$ref": "#/components/schemas/GithubEnterpriseApp"
           }
         },
-        "required": [
-          "configured",
-          "installer",
-          "lookup"
-        ]
+        "required": ["configured", "installer", "lookup"]
       },
       "GithubEnterpriseApp": {
-        "type": [
-          "object",
-          "null"
-        ],
+        "type": ["object", "null"],
         "properties": {
           "role": {
             "type": "string",
@@ -3555,10 +2949,7 @@
             "example": "example-installer"
           },
           "enterpriseSlug": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "acme"
           },
           "keySet": {
@@ -3566,23 +2957,14 @@
             "description": "True when a private key is stored. The key is never returned."
           },
           "lastValidationStatus": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "example": "valid"
           },
           "lastValidatedAt": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "lastValidationError": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "createdAt": {
             "type": "string"
@@ -3618,10 +3000,7 @@
             "example": "example-installer"
           },
           "enterpriseSlug": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$",
             "description": "Required for the installer role.",
             "example": "acme"
@@ -3632,11 +3011,7 @@
             "description": "PEM private key. Write-only: encrypted at rest, never returned."
           }
         },
-        "required": [
-          "appId",
-          "slug",
-          "privateKey"
-        ]
+        "required": ["appId", "slug", "privateKey"]
       },
       "GithubEnterpriseValidateResult": {
         "type": "object",
@@ -3649,11 +3024,7 @@
           },
           "status": {
             "type": "string",
-            "enum": [
-              "valid",
-              "missing_permission",
-              "error"
-            ]
+            "enum": ["valid", "missing_permission", "error"]
           },
           "requiredPermission": {
             "type": "string"
@@ -3665,10 +3036,7 @@
             }
           },
           "error": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "app": {
             "$ref": "#/components/schemas/GithubEnterpriseApp"
@@ -3691,10 +3059,7 @@
             "type": "boolean"
           },
           "agentAppSlug": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "orgs": {
             "type": "array",
@@ -3708,17 +3073,11 @@
                   "type": "string"
                 },
                 "lookupAppInstalled": {
-                  "type": [
-                    "boolean",
-                    "null"
-                  ],
+                  "type": ["boolean", "null"],
                   "description": "Null when no lookup App is configured."
                 },
                 "agentAppInstalled": {
-                  "type": [
-                    "boolean",
-                    "null"
-                  ],
+                  "type": ["boolean", "null"],
                   "description": "Null when no agentId (or no slug) was given."
                 }
               },
@@ -3731,10 +3090,7 @@
             }
           }
         },
-        "required": [
-          "configured",
-          "orgs"
-        ]
+        "required": ["configured", "orgs"]
       },
       "GithubEnterpriseInstallResult": {
         "type": "object",
@@ -3760,26 +3116,13 @@
               },
               "repositorySelection": {
                 "type": "string",
-                "enum": [
-                  "all",
-                  "selected",
-                  "none"
-                ]
+                "enum": ["all", "selected", "none"]
               }
             },
-            "required": [
-              "id",
-              "appSlug",
-              "accountLogin",
-              "repositorySelection"
-            ]
+            "required": ["id", "appSlug", "accountLogin", "repositorySelection"]
           }
         },
-        "required": [
-          "org",
-          "created",
-          "installation"
-        ]
+        "required": ["org", "created", "installation"]
       },
       "GithubEnterpriseInstallBody": {
         "type": "object",
@@ -3791,11 +3134,7 @@
           },
           "repositorySelection": {
             "type": "string",
-            "enum": [
-              "all",
-              "selected",
-              "none"
-            ],
+            "enum": ["all", "selected", "none"],
             "default": "all"
           },
           "repositories": {
@@ -3807,19 +3146,14 @@
             "maxItems": 50
           }
         },
-        "required": [
-          "agentId"
-        ]
+        "required": ["agentId"]
       },
       "GithubEnterpriseUninstallResult": {
         "type": "object",
         "properties": {
           "status": {
             "type": "string",
-            "enum": [
-              "preview",
-              "uninstalled"
-            ]
+            "enum": ["preview", "uninstalled"]
           },
           "org": {
             "type": "string"
@@ -3849,10 +3183,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "id",
-                "repo"
-              ]
+              "required": ["id", "repo"]
             }
           },
           "warnings": {
@@ -3886,10 +3217,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": [
-                "true",
-                "false"
-              ],
+              "enum": ["true", "false"],
               "default": "false",
               "description": "Defaults to false (reconcile for real). Pass true to report what would be recreated, updated and moved to per-agent identity without changing anything."
             },
@@ -3931,10 +3259,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": [
-                "true",
-                "false"
-              ],
+              "enum": ["true", "false"],
               "default": "true",
               "description": "Defaults to true (report only). Pass false to delete the keys."
             },
@@ -4502,9 +3827,7 @@
         }
       },
       "get": {
-        "tags": [
-          "runtime"
-        ],
+        "tags": ["runtime"],
         "summary": "List agent cron jobs",
         "description": "Returns the agent's cron jobs as a plain array (not wrapped), used by the agent harness's scheduler. Returns 404 if the agent doesn't exist.",
         "security": [
@@ -6378,9 +5701,7 @@
     },
     "/agents/{id}/config": {
       "get": {
-        "tags": [
-          "runtime"
-        ],
+        "tags": ["runtime"],
         "summary": "Get agent config bundle",
         "description": "Returns the agent's full runtime config bundle — decrypted env vars, allowed-tools patterns, installed plugins (with derived marketplace), scoped repos, review/patch author allowlists, and Slack membership-restriction settings. Polled by the agent harness on startup and during its config sync loop. Returns 404 if the agent doesn't exist.",
         "security": [
@@ -6870,10 +6191,7 @@
           },
           {
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": ["integer", "null"],
               "minimum": 0,
               "default": 0,
               "example": 0
@@ -7055,9 +6373,7 @@
     },
     "/github-enterprise/apps": {
       "get": {
-        "tags": [
-          "github-enterprise"
-        ],
+        "tags": ["github-enterprise"],
         "summary": "GitHub Enterprise App status",
         "description": "Admin-only. Metadata and key-set flag per role; never the key. Returns configured=false with null roles when nothing is set.",
         "responses": {
@@ -7096,19 +6412,14 @@
     },
     "/github-enterprise/apps/{role}": {
       "put": {
-        "tags": [
-          "github-enterprise"
-        ],
+        "tags": ["github-enterprise"],
         "summary": "Create or replace the App for a role",
         "description": "Admin-only. Stores the App id, slug, enterprise slug (installer) and the encrypted private key, and resets validation state. 422 when SHIPWRIGHT_ENCRYPTION_KEY is not configured.",
         "parameters": [
           {
             "schema": {
               "type": "string",
-              "enum": [
-                "installer",
-                "lookup"
-              ],
+              "enum": ["installer", "lookup"],
               "example": "installer"
             },
             "required": true,
@@ -7179,19 +6490,14 @@
         }
       },
       "delete": {
-        "tags": [
-          "github-enterprise"
-        ],
+        "tags": ["github-enterprise"],
         "summary": "Remove the App for a role",
         "description": "Admin-only. No-op when the role is not configured.",
         "parameters": [
           {
             "schema": {
               "type": "string",
-              "enum": [
-                "installer",
-                "lookup"
-              ],
+              "enum": ["installer", "lookup"],
               "example": "installer"
             },
             "required": true,
@@ -7228,19 +6534,14 @@
     },
     "/github-enterprise/apps/{role}/validate": {
       "post": {
-        "tags": [
-          "github-enterprise"
-        ],
+        "tags": ["github-enterprise"],
         "summary": "Validate the App for a role",
         "description": "Admin-only. Authenticates as the App and checks the required permission (installer: enterprise_organization_installations write; lookup: metadata read). The outcome is persisted and returned; GitHub failures are reported as status=error with a generic message.",
         "parameters": [
           {
             "schema": {
               "type": "string",
-              "enum": [
-                "installer",
-                "lookup"
-              ],
+              "enum": ["installer", "lookup"],
               "example": "installer"
             },
             "required": true,
@@ -7294,9 +6595,7 @@
     },
     "/github-enterprise/orgs": {
       "get": {
-        "tags": [
-          "github-enterprise"
-        ],
+        "tags": ["github-enterprise"],
         "summary": "List installable organizations",
         "description": "Admin-only. Lists the enterprise's installable organizations, whether each has the lookup App installed, and (with agentId) whether each has that agent's App installed. Returns configured=false and no orgs when the installer App is not set.",
         "parameters": [
@@ -7406,9 +6705,7 @@
     },
     "/github-enterprise/orgs/{org}/install": {
       "post": {
-        "tags": [
-          "github-enterprise"
-        ],
+        "tags": ["github-enterprise"],
         "summary": "Install an agent's App on an organization",
         "description": "Admin-only. Resolves the agent's stored GH_APP_SLUG, looks the App up through the public GET /apps/{slug} to get its client id, and installs it on the org with the installer App. 422 for an agent with no slug and for a private App (not visible to the public lookup); 409 when the installer App is not configured.",
         "parameters": [
@@ -7546,9 +6843,7 @@
         }
       },
       "delete": {
-        "tags": [
-          "github-enterprise"
-        ],
+        "tags": ["github-enterprise"],
         "summary": "Uninstall an agent's App from an organization",
         "description": "Admin-only. Finds the agent App's installation on the org (client id, slug or app id) and deletes it with the installer App, removes that org's repos from the agent's repos, blocks the agent's open tasks and PRs on them through the open-work port (a port failure is a warning) and writes one audit row (uninstall:org). `preview=true` lists the repos and open work that would be affected and changes nothing. 404 when the App is not installed on the org; 422 when more than 10 repos would be removed without `confirmRemovals=true`; 502 (with a failed audit row) when GitHub refuses.",
         "parameters": [
@@ -7586,10 +6881,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": [
-                "true",
-                "false"
-              ],
+              "enum": ["true", "false"],
               "description": "true: list the repos and open work an uninstall would affect and change nothing."
             },
             "required": false,
@@ -7600,10 +6892,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": [
-                "true",
-                "false"
-              ],
+              "enum": ["true", "false"],
               "description": "Required when more than 10 agent repos would be removed."
             },
             "required": false,
