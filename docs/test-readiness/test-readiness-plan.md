@@ -67,7 +67,7 @@ Tier 2 not triggered — suite is within the Tier 1 aggregate budget.
 
 ## 3. The gap
 
-The suite is structurally close to the blueprint: naming convention, per-layer runner configs, real-Postgres integration jobs, per-layer lcov and a rising line minimum already exist. Remaining gaps are small and targeted: (1) the coverage reader reports `not_reporting` (`no_new_artifact`), so the gate cannot yet read a line figure even though the publish task from an earlier cycle has shipped, which needs a human check that the default-branch `shipwright-coverage` artifact is produced; (2) a few modules and composition roots lack a direct test; (3) the dormant canary entry point and a local `docker-compose.test.yml` are missing; (4) helm lint/unittest is not part of the single `CI` check; (5) scattered test fakes should live under `test-support/`.
+The suite is structurally close to the blueprint: naming convention, per-layer runner configs, real-Postgres integration jobs, per-layer lcov and a rising line minimum already exist. Remaining gaps are small and targeted: (1) the coverage reader reports `not_reporting` (`no_new_artifact`), so the gate cannot yet read a line figure even though the publish task from an earlier cycle has shipped, which needs a human check that the default-branch `shipwright-coverage` artifact is produced; (2) a few modules and composition roots lack a direct test; (3) the dormant canary entry point and local Postgres setup docs are missing; (4) helm lint/unittest is not part of the single `CI` check; (5) scattered test fakes should live under `test-support/`.
 
 ### Speed delta
 
