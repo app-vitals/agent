@@ -50,6 +50,28 @@ export function githubOwnerOfSource(source: string): string | null {
   return slug === null ? null : ownerOfRepo(slug);
 }
 
+/** stderr patterns that mean the gh token is invalid or expired. */
+const GH_AUTH_STDERR = /Bad credentials|HTTP 401/;
+
+/**
+ * Thrown by the gh helpers when gh fails with an authentication error
+ * (HTTP 401 / "Bad credentials"). Message format matches the plain Error
+ * thrown for other failures, so existing consumers are unaffected.
+ */
+export class GhAuthError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GhAuthError";
+  }
+}
+
+/** Build the failure error: GhAuthError on 401, plain Error otherwise. */
+function ghFailure(message: string, stderr: string): Error {
+  return GH_AUTH_STDERR.test(stderr)
+    ? new GhAuthError(message)
+    : new Error(message);
+}
+
 /**
  * Run a gh CLI command and return the parsed JSON output.
  * Throws on non-zero exit.
@@ -66,7 +88,10 @@ export async function ghJson<T>(args: string[], owner: string): Promise<T> {
     proc.exited,
   ]);
   if (status !== 0) {
-    throw new Error(`gh ${args.join(" ")} failed (exit ${status}): ${stderr}`);
+    throw ghFailure(
+      `gh ${args.join(" ")} failed (exit ${status}): ${stderr}`,
+      stderr,
+    );
   }
   return JSON.parse(stdout) as T;
 }
@@ -86,7 +111,10 @@ export async function ghRun(args: string[], owner: string): Promise<void> {
     proc.exited,
   ]);
   if (status !== 0) {
-    throw new Error(`gh ${args.join(" ")} failed (exit ${status}): ${stderr}`);
+    throw ghFailure(
+      `gh ${args.join(" ")} failed (exit ${status}): ${stderr}`,
+      stderr,
+    );
   }
 }
 
@@ -98,8 +126,8 @@ const GH_TRANSIENT_STDERR = /HTTP 50[234]\b|timed? ?out/i;
  * Run a gh API graphql command and return the raw response.
  *
  * Retries (exponential backoff) when gh fails with a transient gateway error
- * (HTTP 502/503/504 or a timeout). Any other failure — auth, query errors —
- * throws immediately. After exhausting retries the last error is thrown in
+ * (HTTP 502/503/504 or a timeout). Any other failure — query errors —
+ * throws immediately; auth failures (401) throw GhAuthError. After exhausting retries the last error is thrown in
  * the same format as a non-retried failure.
  *
  * `owner` is required and set as SHIPWRIGHT_GH_OWNER in the spawned env for
@@ -130,7 +158,10 @@ export async function ghGraphql<T>(
       attempt >= GH_GRAPHQL_MAX_ATTEMPTS ||
       !GH_TRANSIENT_STDERR.test(stderr)
     ) {
-      throw new Error(`gh api graphql failed (exit ${status}): ${stderr}`);
+      throw ghFailure(
+        `gh api graphql failed (exit ${status}): ${stderr}`,
+        stderr,
+      );
     }
     await Bun.sleep(baseDelayMs * 2 ** (attempt - 1));
   }

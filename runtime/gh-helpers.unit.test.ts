@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  GhAuthError,
   getCurrentUser,
   ghGraphql,
   ghJson,
@@ -294,4 +295,47 @@ describe("githubRepoSlugOfSource", () => {
     ).toBe("Example-Org/Plugins");
     expect(githubRepoSlugOfSource("https://example.test/a/b")).toBeNull();
   });
+});
+
+describe("GhAuthError", () => {
+  let tmpDir: string;
+  let savedPath: string | undefined;
+
+  beforeEach(() => {
+    tmpDir = mkdtempSync(join(tmpdir(), "gh-auth-error-test-"));
+    savedPath = process.env.PATH;
+    process.env.PATH = `${tmpDir}:${savedPath}`;
+  });
+
+  afterEach(() => {
+    if (savedPath !== undefined) process.env.PATH = savedPath;
+    rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const calls: [string, () => Promise<unknown>][] = [
+    ["ghGraphql", () => ghGraphql("query { x }", "acme", { baseDelayMs: 1 })],
+    ["ghJson", () => ghJson(["pr", "list"], "acme")],
+    ["ghRun", () => ghRun(["pr", "merge"], "acme")],
+  ];
+
+  for (const [name, call] of calls) {
+    test(`${name} throws GhAuthError on Bad credentials`, async () => {
+      writeFailingGhBinary(tmpDir, 1, "HTTP 401: Bad credentials");
+      const err = await call().catch((e) => e);
+      expect(err).toBeInstanceOf(GhAuthError);
+      expect(err.message).toContain("failed (exit 1): HTTP 401: Bad credentials");
+    });
+
+    test(`${name} throws GhAuthError on bare HTTP 401`, async () => {
+      writeFailingGhBinary(tmpDir, 1, "gh: HTTP 401");
+      expect(await call().catch((e) => e)).toBeInstanceOf(GhAuthError);
+    });
+
+    test(`${name} keeps a plain Error for non-401 failures`, async () => {
+      writeFailingGhBinary(tmpDir, 1, "net/http: TLS handshake timeout");
+      const err = await call().catch((e) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect(err).not.toBeInstanceOf(GhAuthError);
+    });
+  }
 });
