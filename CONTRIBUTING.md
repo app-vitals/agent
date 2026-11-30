@@ -79,6 +79,8 @@ The required `shipwright consumer compat` check (`scripts/consumer-compat.ts`) p
 2. Run `bun run lint`, `bun run typecheck`, `bun run check:boundary` and `bun run test` (unit layer; also `test:integration` and `test:smoke` when your change touches them) before pushing. CI runs the layers as separate `unit`, `integration` and `smoke` jobs.
 3. Open a PR with a Conventional Commit title.
 
+A pre-commit hook (`.githooks/pre-commit`, enabled automatically by `bun install` via `core.hooksPath`) runs `biome lint` and `biome format` on staged files. Bypass it in an emergency with `git commit --no-verify`.
+
 ## Release process
 
 Releases are driven by semantic-release through the `Release` workflow, on demand or automatically on merge to main.

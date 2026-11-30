@@ -18,6 +18,7 @@
     "test:canary": "NODE_ENV=test bun test --config=bunfig.canary.toml .canary.test.ts",
     "lint": "bunx biome lint .",
     "format": "bunx biome format --write .",
+    "prepare": "git config core.hooksPath .githooks || true",
     "typecheck": "tsc --noEmit",
     "generate:chat-spec": "bun scripts/generate-chat-spec.ts",
     "generate:admin-types": "bunx openapi-typescript@7.13.0 admin/openapi.platform.json --output lib/admin-types.ts",

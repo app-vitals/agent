@@ -1,0 +1,7 @@
+#!/bin/sh
+# Pre-commit: run the same biome checks as `bun run lint` / `bun run format`,
+# scoped to staged files. Installed via `core.hooksPath` by `bun install`
+# (`prepare` script in package.json). Bypass with `git commit --no-verify`.
+set -e
+bunx biome lint --staged --no-errors-on-unmatched
+bunx biome format --staged --no-errors-on-unmatched
