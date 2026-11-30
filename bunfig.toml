@@ -1,6 +1,7 @@
 # admin/e2e/ holds Playwright *.e2e.ts tests that run via `bunx playwright test`,
 # not the Bun runner. *.canary.test.ts is reserved for a future canary suite that
-# runs through its own entry point. The default run is the unit layer only:
+# runs through its own entry point (test:canary, bunfig.canary.toml; set
+# TEST_TARGET_URL for canary mode). The default run is the unit layer only:
 # integration and smoke suites run through the test:integration / test:smoke
 # scripts (see bunfig.integration.toml / bunfig.smoke.toml).
 [test]
@@ -15,7 +16,6 @@ coverageSkipTestFiles = true
 coveragePathIgnorePatterns = [
   "**/*.fixtures.ts",
   "**/test-support/**",
-  "chat/src/test-fakes.ts",
   "lib/admin-types.ts",
   "runtime/fixtures/**",
 ]

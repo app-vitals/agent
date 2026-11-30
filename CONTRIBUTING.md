@@ -29,6 +29,40 @@ Tests ship in the same PR as the change, at the right layer:
 - **smoke** (`*.smoke.test.ts`): endpoints exercised in-process, or image-level checks in CI
 - **e2e** (`admin/e2e/`): browser flows through Playwright (`*.e2e.ts`, not picked up by `bun test`; CI runs them in the `admin e2e` job)
 
+### Running integration and smoke locally
+
+The integration and smoke layers need Postgres. CI uses a `postgres:18` service container (user `agent`, password `agent`, database `agent_admin_test`, port 5432); mirror that locally with a Postgres 18 install, driven by `pg_ctl`. The repo has no `mise.toml`, so install Postgres explicitly with `mise use -g postgres@18` (or your system package, e.g. `postgresql-18`, making sure its `bin/` with `initdb` and `pg_ctl` is on `PATH`):
+
+```bash
+mise use -g postgres@18                        # or install the system package
+export PGDATA="$HOME/.pgdata-agent"            # scratch directory outside the repo
+initdb -U agent --auth=trust "$PGDATA"         # once
+pg_ctl -D "$PGDATA" -l "$PGDATA/pg.log" -o "-p 5432" start
+createdb -h localhost -U agent agent_admin_test
+createdb -h localhost -U agent shipwright_chat_test
+```
+
+Then export the variables the layers read (the same values as the `env:` block in `.github/workflows/ci.yml`):
+
+```bash
+export DATABASE_URL_ADMIN_TEST=postgres://agent:agent@localhost:5432/agent_admin_test
+export DATABASE_URL_SHIPWRIGHT_ADMIN=postgres://agent:agent@localhost:5432/agent_admin_test
+export DATABASE_URL_SHIPWRIGHT_CHAT=postgres://agent:agent@localhost:5432/shipwright_chat_test
+```
+
+Sync both schemas, as the CI jobs do, then run the layers:
+
+```bash
+bun install --frozen-lockfile
+(cd admin && bunx prisma migrate deploy --schema=prisma/schema)
+(cd chat && bunx prisma migrate deploy)
+bunx playwright install chromium-headless-shell   # only for runtime/browser*.integration.test.ts
+bun run test:integration
+bun run test:smoke
+```
+
+Stop the server with `pg_ctl -D "$PGDATA" stop`. If port 5432 is taken, change `-p` and the port in the three URLs together.
+
 ### The import boundary
 
 Everything in `runtime/`, `admin/`, `lib/` and `agent-types/` must resolve inside this repository. `bun run check:boundary` fails on any import that leaves it.

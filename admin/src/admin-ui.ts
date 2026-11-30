@@ -174,6 +174,7 @@ import {
   renderPwaHeadTags,
   sanitizeStartUrl,
 } from "./pwa.ts";
+import { secretsEqual } from "./secrets-equal.ts";
 import {
   DEFAULT_SELF_SERVE_CONTACT_EMAIL,
   type SelfServeConfig,
@@ -5428,7 +5429,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
     const auth = c.req.header("authorization") ?? "";
     const presented = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-    if (!presented || presented !== pushWebhookToken) {
+    if (!presented || !secretsEqual(presented, pushWebhookToken)) {
       return c.json({ error: "unauthorized" }, 401);
     }
     let body: {

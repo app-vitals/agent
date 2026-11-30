@@ -1,0 +1,22 @@
+# Runner config for `bun run test:canary`: the dormant canary entry point. Only
+# *.canary.test.ts files run here; unit, integration, smoke and e2e are ignored.
+# It never reuses test:smoke.
+#
+# Mode switch: TEST_TARGET_URL unset -> local mode (boot dependencies inline, hit
+# localhost); TEST_TARGET_URL set -> canary mode (skip boot, hit that deployed URL,
+# canary-only auth). Dormant until the repo declares a staged deploy model.
+[test]
+pathIgnorePatterns = [
+  "**/admin/e2e/**",
+  "**/*.integration.test.ts",
+  "**/*.smoke.test.ts",
+]
+coverageSkipTestFiles = true
+coveragePathIgnorePatterns = [
+  "**/*.fixtures.ts",
+  "**/test-support/**",
+  "chat/src/test-fakes.ts",
+  "lib/admin-types.ts",
+  "runtime/fixtures/**",
+]
+preload = ["./scripts/test-env-preload.ts"]

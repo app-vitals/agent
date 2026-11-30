@@ -222,7 +222,7 @@ describe("agent-chat image", () => {
       (j) => j !== "ci-gate" && j !== "coverage",
     );
     expect([...gate.needs].sort()).toEqual(others.sort());
-    expect(gate.needs).toHaveLength(11);
+    expect(gate.needs).toHaveLength(12);
     // The old aggregate check is gone; CI is the only required aggregate.
     expect(ci.jobs.ci).toBeUndefined();
     const run = gate.steps.map((s: Step) => s.run ?? "").join("\n");
