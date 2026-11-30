@@ -367,6 +367,24 @@ jobs:
     name: admin e2e
     timeout-minutes: 15
     runs-on: ubuntu-latest
+    # Throwaway Postgres for the real-services project: the harness creates a
+    # temporary admin and chat database per run on this server and drops them.
+    services:
+      postgres:
+        image: postgres:18@sha256:a47637053e65dc7112aeb7353feb8b87954982ad5fd4524908c284d90d71b5e3
+        env:
+          POSTGRES_USER: agent
+          POSTGRES_PASSWORD: agent
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      ADMIN_E2E_PG_URL: postgres://agent:agent@localhost:5432/postgres
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -386,7 +404,9 @@ jobs:
 
       # Boots admin/e2e/test-server.ts (in-memory deps, no database) per spec
       # file and drives it with headless Chromium. `bun test` does not pick
-      # these up (*.e2e.ts), so this job is their only CI runner.
+      # these up (*.e2e.ts), so this job is their only CI runner. The
+      # real-services project (*.real.e2e.ts) also boots the real admin app and
+      # chat service on the Postgres service container above.
       - name: Admin Playwright e2e
         run: cd admin && bunx playwright test --reporter=list
 
