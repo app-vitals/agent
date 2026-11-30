@@ -22,7 +22,7 @@ import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import pg from "pg";
 import { CHAT_ADMIN_TOKEN, EMAILS, SESSION_SECRET } from "./constants.ts";
-import { seedAdminDb } from "./seed.ts";
+import { seedAdminDb, seedChatService } from "./seed.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
 const DEFAULT_PG_URL = "postgres://postgres:postgres@localhost:5432/postgres";
@@ -152,6 +152,7 @@ export async function startHarness(opts: HarnessOptions): Promise<Harness> {
       waitFor(`${chatUrl}/health`, chat, "chat"),
       waitFor(`${adminUrl}/health`, admin, "admin"),
     ]);
+    await seedChatService(chatUrl);
     return { adminUrl, chatUrl, stop };
   } catch (err) {
     await stop().catch(() => {});

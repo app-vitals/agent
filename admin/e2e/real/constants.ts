@@ -48,3 +48,26 @@ export const AGENTS = {
     accountId: ACCOUNTS.two.id,
   },
 } as const;
+
+/**
+ * Chat threads seeded through the real chat service (seed.ts `seedChatService`),
+ * one per agent. Specs find the generated thread ids by listing the chat
+ * service (CHAT_ADMIN_TOKEN) and matching on title.
+ */
+export const THREADS = {
+  alpha: {
+    title: "Alpha seeded thread",
+    message: "alpha seeded message body",
+    agent: "alpha",
+  },
+  beta: {
+    title: "Beta seeded thread",
+    message: "beta seeded message body",
+    agent: "beta",
+  },
+  gamma: {
+    title: "Gamma seeded thread",
+    message: "gamma seeded message body",
+    agent: "gamma",
+  },
+} as const;
