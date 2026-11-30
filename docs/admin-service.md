@@ -251,7 +251,11 @@ The `real-services` project (`bunx playwright test --project=real-services`,
 `*.real.e2e.ts`) instead boots the real admin app and chat service on temporary
 databases created on the Postgres server in `ADMIN_E2E_PG_URL`, seeds roles
 (platform admin, owner, member; three agents across two accounts) and signs in
-with minted `admin_session` cookies, with self-serve off and on. The `admin-e2e`
+with minted `admin_session` cookies, with self-serve off and on. The harness also seeds one
+chat thread with one message per agent through the chat service. `member-agents` and `member-chat`
+(`*.real.e2e.ts`, self-serve off) cover what a member sees and what is refused: Agents, Chat,
+Settings, Account and agent creation (UI and JSON API), by direct URL and request, and check that
+refused writes changed nothing. Shared spawn/sign-in helpers live in `e2e/real/fixture.ts`. The `admin-e2e`
 CI job provides a throwaway Postgres service container. Docker:
 `docker build -f admin/Dockerfile -t shipwright-admin .` from the repo root.
 

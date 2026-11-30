@@ -11,7 +11,13 @@
  */
 
 import { createAdminPrismaClient } from "../../src/prisma-client.ts";
-import { ACCOUNTS, AGENTS, EMAILS } from "./constants.ts";
+import {
+  ACCOUNTS,
+  AGENTS,
+  CHAT_ADMIN_TOKEN,
+  EMAILS,
+  THREADS,
+} from "./constants.ts";
 
 const MEMBER1_ID = "member-e2e-member1";
 
@@ -55,6 +61,36 @@ export async function seedAdminDb(databaseUrl: string): Promise<void> {
     });
   } finally {
     await prisma.$disconnect();
+  }
+}
+
+/**
+ * Seeds one chat thread (with one message) per agent through the real chat
+ * service HTTP API, using the seeded admin token. Additive to seedAdminDb.
+ */
+export async function seedChatService(chatUrl: string): Promise<void> {
+  const headers = {
+    Authorization: `Bearer ${CHAT_ADMIN_TOKEN}`,
+    "Content-Type": "application/json",
+  };
+  for (const t of Object.values(THREADS)) {
+    const created = await fetch(`${chatUrl}/threads`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ agentId: AGENTS[t.agent].id, title: t.title }),
+    });
+    if (!created.ok) {
+      throw new Error(`seed thread ${t.title} failed: ${created.status}`);
+    }
+    const thread = (await created.json()) as { id: string };
+    const msg = await fetch(`${chatUrl}/threads/${thread.id}/messages`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ role: "user", body: t.message }),
+    });
+    if (!msg.ok) {
+      throw new Error(`seed message for ${t.title} failed: ${msg.status}`);
+    }
   }
 }
 
