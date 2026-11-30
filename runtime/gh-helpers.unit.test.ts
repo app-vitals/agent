@@ -321,7 +321,7 @@ describe("GhAuthError", () => {
   for (const [name, call] of calls) {
     test(`${name} throws GhAuthError on Bad credentials`, async () => {
       writeFailingGhBinary(tmpDir, 1, "HTTP 401: Bad credentials");
-      const err = await call().catch((e) => e);
+      const err = (await call().catch((e) => e)) as Error;
       expect(err).toBeInstanceOf(GhAuthError);
       expect(err.message).toContain("failed (exit 1): HTTP 401: Bad credentials");
     });
@@ -333,7 +333,7 @@ describe("GhAuthError", () => {
 
     test(`${name} keeps a plain Error for non-401 failures`, async () => {
       writeFailingGhBinary(tmpDir, 1, "net/http: TLS handshake timeout");
-      const err = await call().catch((e) => e);
+      const err = (await call().catch((e) => e)) as Error;
       expect(err).toBeInstanceOf(Error);
       expect(err).not.toBeInstanceOf(GhAuthError);
     });
