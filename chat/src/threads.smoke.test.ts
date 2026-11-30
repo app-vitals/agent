@@ -21,7 +21,7 @@ import {
   fakeAgentTokenService,
   fakeMessageService,
   fakeThreadService,
-} from "./test-fakes.ts";
+} from "./test-support/test-fakes.ts";
 
 const ADMIN_TOKEN = "admin-token";
 const AGENT_TOKEN = "agent-token";
