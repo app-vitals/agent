@@ -1,0 +1,58 @@
+/**
+ * chat/src/routes/utils.unit.test.ts
+ * Unit tests for shared route helpers.
+ */
+
+import { describe, expect, it } from "bun:test";
+import { parseIntParam, toApiMessage } from "./utils.ts";
+
+describe("parseIntParam", () => {
+  it("returns the default when undefined", () => {
+    expect(parseIntParam(undefined, 50)).toBe(50);
+  });
+
+  it("returns the default for non-numeric input", () => {
+    expect(parseIntParam("abc", 50)).toBe(50);
+    expect(parseIntParam("", 50)).toBe(50);
+  });
+
+  it("returns the default for negative input", () => {
+    expect(parseIntParam("-1", 50)).toBe(50);
+  });
+
+  it("returns zero for zero", () => {
+    expect(parseIntParam("0", 50)).toBe(0);
+  });
+
+  it("parses a valid integer", () => {
+    expect(parseIntParam("25", 50)).toBe(25);
+  });
+
+  it("parses the leading digits of a partial value like 12abc", () => {
+    expect(parseIntParam("12abc", 50)).toBe(12);
+  });
+});
+
+describe("toApiMessage", () => {
+  it("strips attachmentBytes and keeps other fields", () => {
+    const msg = {
+      id: "m1",
+      content: "hi",
+      attachmentBytes: new Uint8Array([1, 2, 3]),
+    };
+    const out = toApiMessage(msg);
+    expect("attachmentBytes" in out).toBe(false);
+    expect(out).toEqual({ id: "m1", content: "hi" });
+  });
+
+  it("is a no-op when attachmentBytes is absent", () => {
+    const msg = { id: "m2", content: "yo" };
+    expect(toApiMessage(msg)).toEqual(msg);
+  });
+
+  it("does not mutate the input", () => {
+    const msg = { id: "m3", attachmentBytes: new Uint8Array([9]) };
+    toApiMessage(msg);
+    expect(msg.attachmentBytes).toBeDefined();
+  });
+});
