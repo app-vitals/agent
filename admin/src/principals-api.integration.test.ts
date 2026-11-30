@@ -109,6 +109,7 @@ describeOrSkip("/principals API (integration)", () => {
       FROM information_schema.table_constraints tc
       JOIN information_schema.constraint_column_usage ccu USING (constraint_name)
       WHERE ccu.column_name = 'memberId'
+        AND tc.constraint_type = 'FOREIGN KEY'
         AND tc.table_name IN ('UserNotificationPrefs','ChatThreadWatch','PushSubscription','AgentMember')`;
     expect(Number(fks[0]?.n)).toBe(0);
   });
