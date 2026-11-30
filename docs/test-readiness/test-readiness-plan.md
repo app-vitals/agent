@@ -147,9 +147,9 @@ T-023 | M5 | admin/src/accounts-api.smoke.test.ts, admin/src/admin-spec.smoke.te
 
 | Item | Decision | Criterion |
 |---|---|---|
-| `admin/src/accounts-api.smoke.test.ts` | (to fill) | redundant assertion vs integration owner? |
-| `admin/src/admin-spec.smoke.test.ts` | (to fill) | redundant assertion vs unit owner? |
-| `admin/src/admin-ui-accounts.smoke.test.ts` | (to fill) | redundant assertion vs integration owner? |
+| `admin/src/accounts-api.smoke.test.ts` | delete (partial): removed "POST /accounts with an already-used owner email -> 409" and the PATCH response-echo `maxAgents` assertion | Redundant vs integration owners `accounts-api.integration.test.ts:90` (409, real DB, same app) and `:107` (maxAgents 0 -> 3 reflected); safe because both run the real `createAccountsApp`. 422 body, 404s, 400 and arg pass-through stay (no integration owner). No outage-linked commits in history. |
+| `admin/src/admin-spec.smoke.test.ts` | keep | No unit owner: `admin-spec.unit.test.ts:15` only checks banned strings; flag gating, auth classes, byte-for-byte body and committed-file match are owned only here. |
+| `admin/src/admin-ui-accounts.smoke.test.ts` | delete (partial): removed "suspend and reactivate set status" (302 assertions folded into the SSP-8.2 lifecycle test) | Status persistence is owned by `account-lifecycle.integration.test.ts:179` (suspend) and `:210` (reactivate); the removed test only re-read a double. Route/auth/validation tests stay. No outage-linked commits in history. |
 
 ### Audit task decision rows
 
