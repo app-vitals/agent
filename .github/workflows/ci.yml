@@ -259,6 +259,61 @@ jobs:
           path: coverage/smoke/lcov.info
           if-no-files-found: error
 
+  # Chart checks (infra layer): helm lint plus helm-unittest on the consumer
+  # fixture. Path-filtered to chart changes with a safe skip: the job always
+  # runs (so the required `CI` check never waits on a skipped job) and only its
+  # steps are skipped when the diff provably touches no chart files. If the
+  # diff base can't be resolved it runs the checks. Pins mirror chart-release.yml.
+  chart-checks:
+    name: chart checks (helm lint / unittest)
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect chart changes
+        id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          base="$BASE_SHA"
+          [ "$EVENT" = "push" ] && base="$PUSH_BEFORE"
+          run=true
+          if [ -n "$base" ] && git cat-file -e "${base}^{commit}" 2>/dev/null \
+            && files=$(git diff --name-only "$base" "$HEAD_SHA" 2>/dev/null); then
+            if ! echo "$files" | grep -qE '^(charts/|\.github/workflows/ci\.yml$)'; then
+              run=false
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "chart checks run: $run"
+
+      - name: Install Helm
+        if: steps.changes.outputs.run == 'true'
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+
+      - name: Lint chart
+        if: steps.changes.outputs.run == 'true'
+        run: helm lint charts/agent-platform
+
+      - name: Install helm-unittest
+        if: steps.changes.outputs.run == 'true'
+        run: helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.0.3 --verify=false
+
+      - name: Unit-test shared helpers
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          helm dependency build charts/agent-platform/tests/fixtures/consumer
+          helm unittest charts/agent-platform/tests/fixtures/consumer
+
   # Single required check covering every job above except the main-only
   # coverage publisher. `always()` so a failed, cancelled or skipped job fails
   # it instead of skipping it. It reports late (it needs every other job), so
@@ -277,6 +332,7 @@ jobs:
       - admin-docker-build
       - chat-docker-build
       - runtime-docker-build
+      - chart-checks
     if: always()
     timeout-minutes: 2
     runs-on: ubuntu-latest
