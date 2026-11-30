@@ -86,7 +86,7 @@ Per-layer ratios are omitted: Tier 2 was not triggered and no per-layer numbers 
 ### Milestone 1 — Infrastructure baseline
 **DOD:** Runners, local substitutes, CI pipeline shape in place. No new tests yet — just the rails.
 
-Naming convention and runner-exclusion config (`*.unit/integration/smoke/canary.test.ts`, three bunfig files) already shipped in a prior cycle (T-002). Remaining rails: local Postgres compose file (T-011), chart checks in `CI` (T-012), canary entry point (T-013), consolidated test-support (T-014). No branch-protection settings task: the required `CI` check is unchanged and T-012 only adds a job to it.
+Naming convention and runner-exclusion config (`*.unit/integration/smoke/canary.test.ts`, three bunfig files) already shipped in a prior cycle (T-002). Remaining rails: local Postgres setup docs (T-011), chart checks in `CI` (T-012), canary entry point (T-013), consolidated test-support (T-014). No branch-protection settings task: the required `CI` check is unchanged and T-012 only adds a job to it.
 
 recorded-fixture automation is deferred to Milestone 4 (T-022) because it is a plan-route item.
 
@@ -112,7 +112,7 @@ T-023 (trim audit).
 
 Flat, ordered, agent-executable. Format: `T-NNN | M# | files | layer | bucket | outcome | verify`.
 
-T-011 | M1 | docker-compose.test.yml, CONTRIBUTING.md | infra | net-new | Add a docker-compose.test.yml that boots Postgres with the databases the integration and smoke layers expect (admin test DB and chat test DB), and document the local command | `docker compose -f docker-compose.test.yml config -q`
+T-011 | M1 | CONTRIBUTING.md | infra | net-new | Document how to run the integration and smoke layers locally: provision Postgres with mise `pg_ctl`, the databases and the `DATABASE_URL_*` variables the layers expect (matching the CI service container) | `grep -n "DATABASE_URL_ADMIN_TEST" CONTRIBUTING.md`
 
 T-012 | M1 | .github/workflows/ci.yml | infra | promote | Add a `chart-checks` job (helm lint charts/agent-platform plus helm unittest on the consumer fixture, path-filtered to charts changes with safe-skip) and add it to the `needs` of the single `CI` job; coverage artifact file and line counts must not drop | `grep -n "chart-checks" .github/workflows/ci.yml && bunx biome lint .`
 

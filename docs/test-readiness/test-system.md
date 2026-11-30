@@ -23,7 +23,7 @@ Every external dependency from the inventory, with its local substitute. No test
 
 | Dependency | Local substitute | Setup file |
 |---|---|---|
-| Postgres (admin DB, chat DB) | Real Postgres via a CI service container / `docker-compose.test.yml` locally; one database per service, migrations applied once per run | `docker-compose.test.yml`, `scripts/test-env-preload.ts` |
+| Postgres (admin DB, chat DB) | Real Postgres via a CI service container; locally a mise-provisioned `pg_ctl` instance (testcontainers where Docker is available); one database per service, migrations applied once per run | `scripts/test-env-preload.ts`, CONTRIBUTING.md local setup section |
 | Slack API | Recorded fixtures plus a hand-written fake Web API client interface | `runtime/test-support/slack-fake.ts` |
 | GitHub API (App, Enterprise, lookups) | Mock the client interfaces (`github-*-client`) for unit; recorded JSON fixtures for integration | `admin/src/fixtures/github/` |
 | Google / Okta OIDC | Local fake OIDC token issuer (signed JWTs from a test key) | `admin/test-support/fake-oidc.ts` |

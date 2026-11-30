@@ -97,7 +97,7 @@ None.
 ### Net-new
 
 - `bunfig.canary.toml` and `test:canary` script
-- `docker-compose.test.yml` for local Postgres parity with CI service containers
+- CONTRIBUTING.md section documenting local Postgres (`pg_ctl`) setup for the integration and smoke layers
 
 ## Risk callouts
 
