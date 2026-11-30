@@ -388,3 +388,67 @@ describe("DELETE /threads/:id", () => {
     expect(res.status).toBe(404);
   });
 });
+
+// ─── 401 / 403 / 404 gaps ─────────────────────────────────────────────────────
+
+describe("thread routes — auth failures", () => {
+  const routes: Array<[string, string, string?]> = [
+    ["GET", "/threads"],
+    ["POST", "/threads", JSON.stringify({ agentId: "a1" })],
+    ["GET", "/threads/t1"],
+    ["PATCH", "/threads/t1", JSON.stringify({ title: "X" })],
+    ["DELETE", "/threads/t1"],
+  ];
+
+  for (const [method, path, body] of routes) {
+    it(`${method} ${path} returns 401 without a bearer token`, async () => {
+      const res = await adminApp().request(path, {
+        method,
+        headers: body ? { "content-type": "application/json" } : {},
+        body,
+      });
+      expect(res.status).toBe(401);
+    });
+
+    it(`${method} ${path} returns 401 with an invalid bearer token`, async () => {
+      const res = await adminApp().request(path, {
+        method,
+        headers: body ? HP("wrong-token") : HA("wrong-token"),
+        body,
+      });
+      expect(res.status).toBe(401);
+    });
+  }
+});
+
+describe("thread routes — agent scoped to own threads", () => {
+  it("PATCH another agent's thread returns 403 and leaves it unchanged", async () => {
+    const ts = fakeThreadService();
+    const thread = await ts.create({ agentId: "other-agent", title: "Keep" });
+    const res = await agentApp(ts).request(`/threads/${thread.id}`, {
+      method: "PATCH",
+      headers: HP(AGENT_TOKEN),
+      body: JSON.stringify({ title: "Hijacked" }),
+    });
+    expect(res.status).toBe(403);
+    expect((await ts.findById(thread.id))?.title).toBe("Keep");
+  });
+
+  it("DELETE another agent's thread returns 403 and does not delete it", async () => {
+    const ts = fakeThreadService();
+    const thread = await ts.create({ agentId: "other-agent" });
+    const res = await agentApp(ts).request(`/threads/${thread.id}`, {
+      method: "DELETE",
+      headers: HA(AGENT_TOKEN),
+    });
+    expect(res.status).toBe(403);
+    expect(await ts.findById(thread.id)).not.toBeNull();
+  });
+
+  it("agent GET unknown thread returns 404", async () => {
+    const res = await agentApp().request("/threads/nonexistent", {
+      headers: HA(AGENT_TOKEN),
+    });
+    expect(res.status).toBe(404);
+  });
+});

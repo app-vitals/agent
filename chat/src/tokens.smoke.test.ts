@@ -177,3 +177,81 @@ describe("agent token attempting token management", () => {
     expect(res.status).toBe(403);
   });
 });
+
+describe("token routes — 401 and remaining 403/404 paths", () => {
+  const routes: Array<[string, string]> = [
+    ["GET", "/tokens"],
+    ["POST", "/tokens"],
+    ["PATCH", "/tokens/tok-1"],
+    ["DELETE", "/tokens/tok-1"],
+  ];
+
+  for (const [method, path] of routes) {
+    it(`${method} ${path} returns 401 without a bearer token`, async () => {
+      const app = makeApp(fakeAdminTokenService());
+      const res = await app.request(path, {
+        method,
+        headers: { "content-type": "application/json" },
+        body: method === "GET" || method === "DELETE" ? undefined : "{}",
+      });
+      expect(res.status).toBe(401);
+    });
+
+    it(`${method} ${path} returns 401 with an invalid bearer token`, async () => {
+      const app = makeApp(fakeAdminTokenService());
+      const res = await app.request(path, {
+        method,
+        headers: { ...auth("wrong-token"), "content-type": "application/json" },
+        body: method === "GET" || method === "DELETE" ? undefined : "{}",
+      });
+      expect(res.status).toBe(401);
+    });
+
+    it(`${method} ${path} returns 403 with an agent token`, async () => {
+      const app = makeApp(fakeAgentTokenService(AGENT_TOKEN));
+      const res = await app.request(path, {
+        method,
+        headers: { ...auth(AGENT_TOKEN), "content-type": "application/json" },
+        body: method === "GET" || method === "DELETE" ? undefined : "{}",
+      });
+      expect(res.status).toBe(403);
+    });
+  }
+});
+
+describe("PATCH /tokens/:id", () => {
+  it("returns 200 with updated token for admin", async () => {
+    const app = makeApp(fakeAdminTokenService());
+    const res = await app.request("/tokens/tok-1", {
+      method: "PATCH",
+      headers: { ...auth(), "content-type": "application/json" },
+      body: JSON.stringify({ label: "renamed" }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as ChatToken;
+    expect(body.label).toBe("renamed");
+  });
+
+  it("returns 404 when token does not exist", async () => {
+    const app = makeApp(fakeAdminTokenService());
+    const res = await app.request("/tokens/nonexistent", {
+      method: "PATCH",
+      headers: { ...auth(), "content-type": "application/json" },
+      body: JSON.stringify({ label: "x" }),
+    });
+    expect(res.status).toBe(404);
+  });
+
+  it("returns 400 when the token is revoked", async () => {
+    const svc = fakeAdminTokenService();
+    svc.update = async () => {
+      throw Object.assign(new Error("revoked"), { code: "REVOKED" });
+    };
+    const res = await makeApp(svc).request("/tokens/tok-1", {
+      method: "PATCH",
+      headers: { ...auth(), "content-type": "application/json" },
+      body: JSON.stringify({ label: "x" }),
+    });
+    expect(res.status).toBe(400);
+  });
+});
