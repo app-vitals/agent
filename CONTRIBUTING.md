@@ -31,10 +31,10 @@ Tests ship in the same PR as the change, at the right layer:
 
 ### Running integration and smoke locally
 
-The integration and smoke layers need Postgres. CI uses a `postgres:18` service container (user `agent`, password `agent`, database `agent_admin_test`, port 5432); mirror that locally with the Postgres that mise installs (`postgres` in `mise.toml`), driven by `pg_ctl`:
+The integration and smoke layers need Postgres. CI uses a `postgres:18` service container (user `agent`, password `agent`, database `agent_admin_test`, port 5432); mirror that locally with a Postgres 18 install, driven by `pg_ctl`. The repo has no `mise.toml`, so install Postgres explicitly with `mise use -g postgres@18` (or your system package, e.g. `postgresql-18`, making sure its `bin/` with `initdb` and `pg_ctl` is on `PATH`):
 
 ```bash
-mise install                                   # installs postgres, bun, etc.
+mise use -g postgres@18                        # or install the system package
 export PGDATA="$HOME/.pgdata-agent"            # scratch directory outside the repo
 initdb -U agent --auth=trust "$PGDATA"         # once
 pg_ctl -D "$PGDATA" -l "$PGDATA/pg.log" -o "-p 5432" start
