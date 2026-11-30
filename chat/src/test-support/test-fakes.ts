@@ -1,19 +1,19 @@
 /**
- * chat/src/test-fakes.ts
+ * chat/src/test-support/test-fakes.ts
  * In-memory fake implementations for smoke tests.
  * Do not import from production code paths.
  */
 
 import { PROGRESS_PHASES } from "@app-vitals/agent-lib/progress-phases";
-import type { Prisma } from "../prisma/client/client.ts";
-import { BadRequestError } from "./errors.ts";
-import type { Message, MessageServiceLike } from "./message-service.ts";
+import type { Prisma } from "../../prisma/client/client.ts";
+import { BadRequestError } from "../errors.ts";
+import type { Message, MessageServiceLike } from "../message-service.ts";
 import type {
   Thread,
   ThreadServiceLike,
   ThreadStats,
-} from "./thread-service.ts";
-import type { ChatToken, ChatTokenServiceLike } from "./token-service.ts";
+} from "../thread-service.ts";
+import type { ChatToken, ChatTokenServiceLike } from "../token-service.ts";
 
 // ─── Token fakes ──────────────────────────────────────────────────────────────
 

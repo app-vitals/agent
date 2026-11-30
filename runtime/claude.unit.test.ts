@@ -6,7 +6,7 @@
  * Note: Identity injection removed — identity is now handled via CLAUDE.md in the workspace.
  */
 
-import "./test-env.ts";
+import "./test-support/test-env.ts";
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import {
   existsSync,
@@ -18,7 +18,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
-import { TEST_AGENT_HOME } from "./test-env.ts";
+import { TEST_AGENT_HOME } from "./test-support/test-env.ts";
 
 const MODEL = "claude-opus-4-6";
 const WORKSPACE = join(TEST_AGENT_HOME, "workspace");

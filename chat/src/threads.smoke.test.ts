@@ -20,7 +20,7 @@ import {
   fakeAgentTokenService,
   fakeMessageService,
   fakeThreadService,
-} from "./test-fakes.ts";
+} from "./test-support/test-fakes.ts";
 import type { Thread } from "./thread-service.ts";
 
 const ADMIN_TOKEN = "admin-token";

@@ -1,11 +1,11 @@
 /**
- * admin/src/member-id-test-support.ts
+ * admin/src/test-support/member-id-test-support.ts
  * Shared seed helpers for the ACM-4.1 per-table memberId integration tests.
  * Wipes the four per-user tables plus accounts, then seeds one account with
  * two members and one agent.
  */
 
-import type { PrismaClient } from "../prisma/client/client.ts";
+import type { PrismaClient } from "../../prisma/client/client.ts";
 
 export async function resetMemberIdFixture(prisma: PrismaClient) {
   await prisma.userNotificationPrefs.deleteMany();

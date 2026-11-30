@@ -17,7 +17,7 @@ import {
   fakeAdminTokenService,
   fakeMessageService,
   fakeThreadService,
-} from "./test-fakes.ts";
+} from "./test-support/test-fakes.ts";
 
 function makeApp() {
   return createChatServiceApp({

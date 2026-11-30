@@ -17,7 +17,7 @@ import {
   fakeAgentTokenService,
   fakeMessageService,
   fakeThreadService,
-} from "./test-fakes.ts";
+} from "./test-support/test-fakes.ts";
 import type { ChatToken, ChatTokenServiceLike } from "./token-service.ts";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
