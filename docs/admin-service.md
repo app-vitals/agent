@@ -246,7 +246,13 @@ Tests (repo root): `bun run test` runs the unit layer only (sets `NODE_ENV=test`
 and `bun run test:smoke` run the other layers. Integration tests need Postgres via
 `DATABASE_URL_ADMIN_TEST` (CI also sets `DATABASE_URL_SHIPWRIGHT_ADMIN`).
 `cd admin && bun run typecheck` for types; `bun run test:e2e` runs the Playwright
-suite in `admin/e2e/` against a local server on port 3490. Docker:
+suite in `admin/e2e/` against a local server on port 3490.
+The `real-services` project (`bunx playwright test --project=real-services`,
+`*.real.e2e.ts`) instead boots the real admin app and chat service on temporary
+databases created on the Postgres server in `ADMIN_E2E_PG_URL`, seeds roles
+(platform admin, owner, member; three agents across two accounts) and signs in
+with minted `admin_session` cookies, with self-serve off and on. The `admin-e2e`
+CI job provides a throwaway Postgres service container. Docker:
 `docker build -f admin/Dockerfile -t shipwright-admin .` from the repo root.
 
 `member-id-backfill.ts` (run via `admin/scripts/backfill-member-id.ts`, ACM-1.2) fills the

@@ -18,7 +18,18 @@ export default defineConfig({
   },
   projects: [
     {
+      // Fake-data specs: each boots admin/e2e/test-server.ts (in-memory deps).
       name: "chromium",
+      testIgnore: "**/*.real.e2e.ts",
+      use: { browserName: "chromium" },
+    },
+    {
+      // Real-service specs: real admin + chat on temporary Postgres databases
+      // (ADMIN_E2E_PG_URL), seeded roles. See e2e/real/harness.ts.
+      name: "real-services",
+      testMatch: "**/*.real.e2e.ts",
+      timeout: 60_000,
+      retries: 0,
       use: { browserName: "chromium" },
     },
   ],
