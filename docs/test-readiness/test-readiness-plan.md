@@ -134,10 +134,10 @@ T-020 | M4 | admin/src/main.unit.test.ts, admin/src/prisma-client.unit.test.ts, 
 
 | Item | Decision | Criterion |
 |---|---|---|
-| `admin/src/main.unit.test.ts` | (to fill) | opens a real DB connection? |
-| `admin/src/prisma-client.unit.test.ts` | (to fill) | opens a real DB connection? |
-| `admin/src/schema.unit.test.ts` | (to fill) | opens a real DB connection? |
-| `admin/src/trial-expiry-sweeper.unit.test.ts` | (to fill) | opens a real DB connection? |
+| `admin/src/main.unit.test.ts` | keep (stays unit) | no real connection: `runMigrations` test only exercises the early return with `DATABASE_URL_SHIPWRIGHT_ADMIN` unset, before Prisma/`Bun.spawn`; `checkDbReady` uses a stub `{}` PrismaClient / mocked `$queryRaw`. |
+| `admin/src/prisma-client.unit.test.ts` | keep (stays unit) | no real connection: `pg.Pool` does not connect on construction (dummy URL, pool `.end()`ed); `observeAdminPool` tests use a fake pool whose `connect` is an in-memory double; the empty-URL tests throw before any pool is built. |
+| `admin/src/schema.unit.test.ts` | keep (stays unit) | no real connection: only reads `prisma.config.ts` and migration files from disk and asserts the `DATABASE_URL_SHIPWRIGHT_ADMIN` string is referenced. |
+| `admin/src/trial-expiry-sweeper.unit.test.ts` | keep (stays unit) | no real connection: the only `DATABASE_URL` mention is a header comment; the sweeper runs on injected doubles and a FixedClock, and the real-DB path is already in `trial-expiry-sweeper.integration.test.ts`. |
 
 T-021 | M4 | chat/src/errors.ts, runtime/errors.ts, matching *.unit.test.ts | unit | net-new | Direct unit tests for the error classes and their status/serialization mapping (feature: chat service, claude session execution) | `bun test chat/src/errors.unit.test.ts runtime/errors.unit.test.ts`
 
