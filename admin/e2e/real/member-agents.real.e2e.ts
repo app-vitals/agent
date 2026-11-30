@@ -168,6 +168,19 @@ test.describe("member, self-serve off: settings and account", () => {
     expect(landing?.status()).toBe(404);
     await expect(page.locator("nav.settings-sidebar")).toHaveCount(0);
 
+    // A page the member can reach links to none of the admin-only or
+    // owner-only items.
+    await page.goto(`${base}/admin/agents`);
+    for (const href of [
+      "/admin/settings/github-enterprise",
+      "/admin/settings/templates",
+      "/admin/settings/slack-config-token",
+      "/admin/accounts",
+      "/admin/account",
+    ]) {
+      await expect(page.locator(`a[href^="${href}"]`)).toHaveCount(0);
+    }
+
     // Admin-only (GitHub Enterprise, Accounts) and owner-only (Templates,
     // Slack config token) items, plus the Account page: refused on GET.
     const paths = [
