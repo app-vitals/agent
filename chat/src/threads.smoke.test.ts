@@ -15,13 +15,13 @@
 
 import { describe, expect, it } from "bun:test";
 import { createChatServiceApp } from "./app.ts";
-import type { Thread } from "./thread-service.ts";
 import {
   fakeAdminTokenService,
   fakeAgentTokenService,
   fakeMessageService,
   fakeThreadService,
 } from "./test-fakes.ts";
+import type { Thread } from "./thread-service.ts";
 
 const ADMIN_TOKEN = "admin-token";
 const AGENT_TOKEN = "agent-token";
@@ -443,6 +443,33 @@ describe("thread routes — agent scoped to own threads", () => {
     });
     expect(res.status).toBe(403);
     expect(await ts.findById(thread.id)).not.toBeNull();
+  });
+
+  it("GET another agent's thread returns 403", async () => {
+    const ts = fakeThreadService();
+    const thread = await ts.create({ agentId: "other-agent" });
+    const res = await agentApp(ts).request(`/threads/${thread.id}`, {
+      headers: HA(AGENT_TOKEN),
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it("GET stats of another agent's thread returns 403", async () => {
+    const ts = fakeThreadService();
+    const thread = await ts.create({ agentId: "other-agent" });
+    const res = await agentApp(ts).request(`/threads/${thread.id}/stats`, {
+      headers: HA(AGENT_TOKEN),
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it("agent PATCH unknown thread returns 404", async () => {
+    const res = await agentApp().request("/threads/nonexistent", {
+      method: "PATCH",
+      headers: HP(AGENT_TOKEN),
+      body: JSON.stringify({ title: "X" }),
+    });
+    expect(res.status).toBe(404);
   });
 
   it("agent GET unknown thread returns 404", async () => {
