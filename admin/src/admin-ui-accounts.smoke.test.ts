@@ -355,8 +355,12 @@ describe("/admin/accounts", () => {
 
   it("suspend and reactivate go through the account lifecycle (SSP-8.2)", async () => {
     const { app, lifecycleCalls } = setup();
-    await post(app, "/admin/accounts/a1/suspend", {});
-    await post(app, "/admin/accounts/a1/reactivate", {});
+    expect((await post(app, "/admin/accounts/a1/suspend", {})).status).toBe(
+      302,
+    );
+    expect((await post(app, "/admin/accounts/a1/reactivate", {})).status).toBe(
+      302,
+    );
     expect(lifecycleCalls).toEqual([
       { id: "a1", data: { status: "suspended" } },
       { id: "a1", data: { status: "active" } },
@@ -370,18 +374,6 @@ describe("/admin/accounts", () => {
     expect(res.status).toBe(400);
     expect(await res.text()).toContain("Clear or extend trialExpiresAt");
     expect(account.status).toBe("trial_expired");
-  });
-
-  it("suspend and reactivate set status", async () => {
-    const { app, account } = setup();
-    expect((await post(app, "/admin/accounts/a1/suspend", {})).status).toBe(
-      302,
-    );
-    expect(account.status).toBe("suspended");
-    expect((await post(app, "/admin/accounts/a1/reactivate", {})).status).toBe(
-      302,
-    );
-    expect(account.status).toBe("active");
   });
 
   it("adds member and owner; rejects invalid and duplicate emails", async () => {

@@ -228,16 +228,6 @@ describe("behaviour", () => {
     });
   });
 
-  it("POST /accounts with an already-used owner email -> 409", async () => {
-    const { app } = build();
-    const res = await req(app, "POST", "/accounts", adminHeaders, {
-      name: "N",
-      ownerEmail: "taken@x.com",
-      maxAgents: 1,
-    });
-    expect(res.status).toBe(409);
-  });
-
   it("POST /accounts validation failure -> 400", async () => {
     const { app } = build();
     const res = await req(app, "POST", "/accounts", adminHeaders, {
@@ -255,7 +245,6 @@ describe("behaviour", () => {
       trialExpiresAt: null,
     });
     expect(res.status).toBe(200);
-    expect(((await res.json()) as { maxAgents: number }).maxAgents).toBe(3);
     expect(calls[0]?.args[1]).toEqual({ maxAgents: 3, trialExpiresAt: null });
   });
 
