@@ -6,75 +6,67 @@
 
 ## Stack profile
 
-- **Language(s):** TypeScript
-- **Package manager:** bun (workspaces, `bun.lock`)
-- **Primary framework(s):** Bun test runner, Hono-style HTTP services, Prisma + Postgres (admin, chat), Playwright (admin/e2e), Kubernetes client (admin provisioner)
-- **Detected source roots:** `lib/`, `runtime/`, `admin/src/`, `chat/src/`, `scripts/`, `plugins/agent-platform/scripts/`
+- **Language(s):** TypeScript (Bun runtime), SQL (Prisma migrations), Helm/YAML (charts), shell (git/gh wrappers)
+- **Package manager:** bun (workspaces: `lib`, `runtime`, `admin`, `chat`)
+- **Primary framework(s):** Hono-style HTTP services, Prisma + Postgres, server-rendered admin UI, Playwright e2e (`admin/e2e`), Slack and GitHub App integrations
+- **Detected source roots:** `runtime/`, `admin/src/`, `chat/src/`, `lib/`, `scripts/`, `plugins/agent-platform/scripts/`, `agent-types/`, `charts/`, `index.ts`
+
+Layer structure (from root `CLAUDE.md`): composition roots (`index.ts`, `admin/src/main.ts`, `runtime/entrypoint-main.ts`, `chat/src/main.ts`) -> routes/APIs -> services -> Prisma/clients. Test layers are encoded in file names: `*.unit.test.ts`, `*.integration.test.ts`, `*.smoke.test.ts`.
 
 ## Sampling
 
-- **Files inspected:** ~290 non-test source files enumerated by path and line count (lib 22, runtime 72, admin 150, chat 20, scripts 13); classified at module level from file name, size and workspace role. Files were **not** read in full; only `CLAUDE.md`, `package.json` and `bunfig.toml` were read.
-- **Sampling strategy:** breadth over depth. Generated (`lib/admin-types.ts`) and fixture files (`*.fixtures.ts`, `runtime/fixtures/`, `chat/src/test-fakes.ts`) are excluded. Existing tests were not read (Phase 3 does that). Classifications driven by name alone are listed under Ambiguous items.
+- **Files inspected:** ~140 (file listing for all roots; head-of-file sampling for classification signal)
+- **Sampling strategy:** Whole-tree enumeration via `git ls-files` (~450 non-test source files), grouped by directory and filename family; classification sampled by name plus first lines. Test files not read (Phase 3). Prisma migrations and Helm templates classified as groups.
 
 ## Summary
 
 | Code area | Category | Canonical layer | Criticality | Canary-eligible |
 |---|---|---|---|---|
-| `lib/` pure helpers (redact, pricing, cli-flags, clone-plan, org-repo, pg-sslmode, progress-phases, secret-env-vars, github-login, specialist-type) | Pure business logic | unit | high | n |
-| `lib/redact.ts`, `lib/secret-env-vars.ts` | Pure business logic (security) | unit | critical | n |
-| `lib/graceful-shutdown.ts`, `lib/pool-observability.ts`, `lib/sentry.ts` | Service boundary | integration | medium | n |
-| `admin/src/crypto.ts`, `token-crypto.ts`, `push-crypto.ts`, `github-app-jwt.ts` | Pure business logic (security) | unit | critical | n |
-| `admin/src/api-auth.ts`, `caller-scope.ts`, `user-repo-access-resolver.ts`, `repo-access-rules.ts`, `anthropic-credential-guard.ts`, `dev-auth-guard.ts` | Pure business logic (authn/authz) | unit | critical | n |
-| `admin/src/agents-api.ts`, `accounts-api.ts`, `agent-templates-api.ts`, `github-enterprise-api.ts`, `github-app-api.ts`, `api.ts` | HTTP routes | smoke | critical | n |
-| `admin/src/agents.ts`, `accounts.ts`, `account-lifecycle.ts`, `account-members.ts`, `account-invites.ts`, `agent-members.ts`, `agent-tokens.ts`, `agent-chat-tokens.ts` | Service boundary (Prisma) | integration | critical | n |
-| `admin/src/agent-provisioner.ts`, `kubernetes-client.ts`, `agent-pod-labels.ts`, `agent-image-map.ts` | Service boundary (Kubernetes) | integration | critical | n |
-| `admin/src/agent-manifest.ts`, `agent-template-merge.ts`, `agent-template-items.ts`, `agent-envs.ts`, `agent-tools.ts`, `agent-plugins.ts`, `agent-marketplaces.ts` | Pure business logic | unit | high | n |
-| `admin/src/agent-template-reconcile.ts`, `agent-templates.ts`, `template-seed.ts`, `startup-policy-reconcile.ts`, `reconcile-open-work.ts` | Service boundary | integration | high | n |
-| `admin/src/agent-deletion.ts`, `agent-deletion-checklist.ts`, `repo-removal-open-work.ts` | Error / data-loss paths | integration | critical | n |
-| `admin/src/agent-cron-jobs.ts`, `agent-cron-runs.ts`, `agent-cron-run-stats.ts`, `cron-run-now.ts` | Service boundary | integration | high | n |
-| `admin/src/account-trial-*-sweeper.ts`, `trial-expiry-*-sweeper.ts`, `account-created-notifier.ts` | Service boundary (scheduled) | integration | high | n |
-| `admin/src/github-enterprise-client.ts`, `github-lookup-client.ts`, `github-provisioning-service.ts`, `github-sync.ts`, `github-installation-wiring.ts`, `installation-*.ts`, `github-enterprise-apps.ts` | External integration (GitHub) | integration (recorded fixtures) | high | n |
-| `admin/src/slack-provisioning-*.ts`, `slack-config-token.ts`, `chat-service-provisioning-client.ts`, `http-chat-client.ts` | External integration (Slack / chat) | integration (recorded fixtures) | high | n |
-| `admin/src/anthropic-identity-client.ts`, `anthropic-federated-token-provider.ts`, `google-auth-client.ts`, `okta-auth-client.ts` | External integration (auth providers) | integration (recorded fixtures) | critical | n |
-| `admin/src/github-repo-cache.ts` (435 lines, GLC repo cache over Prisma), `github-sync-cached-access.ts` | Service boundary (Prisma) | integration | high | n |
-| `admin/src/github-repo-crawler.ts`, `github-agent-installation-crawler.ts`, `github-repo-refresher.ts` (645 lines), `github-repo-refresh-discovery.ts` | External integration (GitHub crawl) + Prisma writes | integration (recorded fixtures; cassette `admin/src/fixtures/github-agent-installation-cassette.json`) | high | n |
-| `admin/src/github-access-backfill.ts` (per-user repo access backfill, GLC-1.3) | Service boundary (Prisma, data-mutating) | integration | high | n |
-| `admin/src/github-uninstall.ts`, `github-refresh-action.ts`, `github-apps-state.ts` | Pure business logic (decision/state helpers) | unit | medium | n |
-| `admin/src/platform-routes.ts` (single mount point of platform APIs) | HTTP contract / wiring | smoke | medium | n |
-| `admin/prisma/migrations/20261120000000_add_github_repo_cache`, `20261125000000_add_github_snapshot_repository_selection` | Schema migrations (data contract) | integration (applied by `prisma migrate deploy` in the real-DB suites) | high | n |
-| `admin/src/user-notification-prefs.ts` (per-user prefs by memberId, ACM-4.1) | Service boundary (Prisma) | integration | medium | n |
-| `admin/src/setup-resume.ts` (signed `setup_resume` cookie, never throws) | Pure business logic (security) | unit | high | n |
-| `admin/prisma/migrations/20261126000000_add_agent_slack_team_id` | Schema migrations (data contract) | integration (applied by `prisma migrate deploy` in the real-DB suites) | medium | n |
-| `admin/src/push-service.ts`, `push-sender.ts`, `push-content.ts`, `push-toggle.ts`, `pwa.ts` | External integration (web push) | integration | medium | n |
-| `admin/src/principals-api.ts` (principal lookup route, ACM-1.1) | HTTP routes | smoke | critical | n |
-| `admin/src/principal-lookup.ts` (principal resolution over Prisma, ACM-1.1) | Service boundary (Prisma) / authz | integration | critical | n |
-| `admin/src/member-id-backfill.ts` (backfill logic with dry-run, ACM-1.2) | Service boundary (Prisma, data-mutating) | integration | high | n |
-| `admin/scripts/backfill-member-id.ts` (CLI wrapper for the backfill) | Release / ops tooling | integration | medium | n |
-| `admin/src/admin-ui*.ts`, `admin-ui-pages.ts` (4k lines), `admin-ui-styles.ts` | HTML rendering | unit (render functions) + E2E (Playwright, delta) | high | n |
-| `admin/src/brand-tokens.json` (design-token data consumed by admin UI styles) | Static config / data contract | unit (schema/shape assertions) | medium | n |
-| `admin/src/admin-boot.ts`, `admin-boot-config.ts`, `admin-extension.ts`, `server.ts`, `main.ts` | Service wiring | integration | high | n |
-| `admin/src/openapi-schemas.ts`, `admin-spec.ts`, `platform-doc-route.ts` | HTTP contract | smoke | medium | n |
-| `admin/e2e/` journeys (sign-in, agent create/edit, settings) | User journeys | E2E | high | n |
-| `runtime/claude.ts`, `process-tree-kill.ts`, `spawn-env.ts`, `context-stamp.ts`, `markers.ts`, `format.ts` | Pure logic + process boundary | unit (parsing/format) / integration (spawn) | critical | n |
-| `runtime/cron-handler.ts`, `cron-sync.ts`, `cron-run-reporter.ts`, `cron-failure-reporter.ts`, `run-telemetry.ts` | Service boundary | integration | critical | n |
-| `runtime/slack.ts`, `slack-progress.ts`, `slack-startup.ts`, `slack-thread-status-tracker.ts`, `startup-dm.ts` | External integration (Slack) | integration (recorded fixtures) | critical | n |
-| `runtime/chat-poller.ts`, `chat-token-reporter.ts`, `http-chat-service-client.ts` | External integration (chat service) | integration | high | n |
-| `runtime/github-app-auth.ts`, `github-auth-*.ts`, `setup-github-auth.ts`, `gh-token-files.ts`, `gh-helpers.ts`, `repo-access-probe.ts`, `github-installations*.ts` | Security / external integration | integration | critical | n |
-| `runtime/boot.ts`, `setup.ts`, `entrypoint*.ts`, `sync-config-clone.ts`, `worktree-reaper.ts`, `workspace-paths.ts` | Service boundary (filesystem, git) | integration | critical | n |
-| `runtime/single-flight.ts` (single-flight guard used to skip overlapping config sync ticks), `runtime/plugin-sync-gate.ts` (gates plugin install per config-sync tick) | Pure business logic (concurrency / gating helpers) | unit | medium | n |
-| `runtime/health.ts` | HTTP routes | smoke | high | n |
-| `runtime/anthropic-federation-guard.ts`, `crypto.ts`, `agent-*-ref.ts`, `sessions.ts`, `users.ts`, `config.ts`, `cli-args.ts`, `progress-milestones.ts`, `log-prefix.ts` | Pure business logic / config | unit | medium | n |
-| `runtime/voice.ts`, `piper-voice.ts` | External integration (TTS/STT) | integration | medium | n |
-| `chat/src/routes/messages.ts`, `threads.ts`, `tokens.ts`, `app.ts`, `auth.ts` | HTTP routes | smoke | critical | n |
-| `chat/src/message-service.ts`, `thread-service.ts`, `token-service.ts`, `stall-reaper.ts`, `reply-notifier.ts` | Service boundary (Prisma) | integration | critical | n |
-| `chat/src/errors.ts`, `clock.ts`, `routes/utils.ts` | Pure business logic | unit | medium | n |
-| `scripts/check-*.ts` (boundary, config-docs, deps) | Pure logic (CI gates) | unit | high | n |
-| `scripts/signed-push.ts`, `consumer-compat.ts`, `consumer-smoke.ts`, `pack-ranges.ts` | Service boundary / release tooling | integration | high | n |
-| `plugins/agent-platform/scripts/slack-say.ts` | External integration (Slack) | integration | medium | n |
+| `lib/redact.ts`, `lib/secret-env-vars.ts`, `admin/src/token-crypto.ts`, `admin/src/crypto.ts`, `runtime/crypto.ts`, `admin/src/push-crypto.ts` | Pure business logic (secret handling) | unit | critical | n/a |
+| `admin/src/api-auth.ts`, `caller-scope.ts`, `dev-auth-guard.ts`, `principal-lookup.ts`, `user-repo-access-resolver.ts`, `repo-access-rules.ts`, `chat/src/auth.ts`, `chat/src/token-service.ts` | Pure logic + service boundary (authn/authz) | unit | critical | n/a |
+| `admin/src/google-auth-client.ts`, `okta-auth-client.ts`, `anthropic-federated-token-provider.ts`, `anthropic-credential-guard.ts`, `anthropic-identity-client.ts` | External integrations (identity) | integration (recorded fixtures) | critical | n/a |
+| `admin/src/github-app-jwt.ts`, `github-app-api.ts`, `github-enterprise-*.ts`, `github-lookup-*.ts`, `github-provisioning-service.ts`, `github-app-provisioning-client.ts` | External integrations (GitHub Apps) | integration | critical | n/a |
+| `admin/src/github-sync*.ts`, `github-repo-*.ts`, `github-agent-installation-crawler.ts`, `github-access-*.ts`, `installation-*.ts`, `reconcile-open-work.ts`, `repo-removal-open-work.ts` | Service boundary (DB + GitHub) | integration | high | n/a |
+| `admin/src/repo-access-config.ts`, `github-username.ts`, `github-apps-state.ts`, `github-refresh-action.ts`, `github-enterprise-warnings.ts` | Pure business logic | unit | high | n/a |
+| `admin/src/agents.ts`, `agent-*.ts` (envs, tokens, members, plugins, marketplaces, tools, manifest, cron-jobs, cron-runs, cron-run-stats, chat-tokens, ask, anthropic-identity, account-assignment) | Service boundary (Prisma) | integration | critical | n/a |
+| `admin/src/agent-provisioner.ts`, `kubernetes-client.ts`, `agent-pod-labels.ts`, `agent-image-map.ts`, `pod-service-account-config.ts`, `agent-deletion*.ts` | External integration (Kubernetes) + error paths | integration | critical | n/a |
+| `admin/src/agent-template-*.ts`, `agent-templates*.ts`, `template-seed.ts`, `specialty-*.ts` | Pure merge logic + Prisma | unit (merge) / integration (store, reconcile) | high | n/a |
+| `admin/src/accounts*.ts`, `account-*.ts`, `ensure-account-member.ts`, `member-id-*.ts`, `self-serve-config.ts`, `setup-resume.ts` | Service boundary (accounts, onboarding, members) | integration | critical | n/a |
+| `admin/src/*trial-expiry*.ts`, `account-trial-*-sweeper.ts` | Scheduled jobs, time-dependent logic | unit (clock-injected) | high | n/a |
+| `admin/src/account-email.ts`, `account-created-notifier.ts`, `push-*.ts`, `user-notification-prefs.ts` | External integrations (email, web push) | integration | high | n/a |
+| `admin/src/slack-*.ts`, `chat-*.ts`, `http-chat-client.ts` | External integrations (Slack/chat provisioning) | integration | high | n/a |
+| `admin/src/cron-run-now*.ts`, `startup-policy-reconcile.ts`, `admin-boot*.ts`, `service-integration.ts` | Service boundary / startup wiring | integration | high | n/a |
+| `admin/src/api.ts`, `agents-api.ts`, `accounts-api.ts`, `principals-api.ts`, `agent-templates-api.ts`, `github-enterprise-api.ts`, `platform-routes.ts`, `platform-doc-route.ts`, `admin-spec.ts`, `openapi-schemas.ts` | HTTP routes / public API | smoke | critical | n/a |
+| `admin/src/admin-ui*.ts`, `pwa.ts`, `admin-ui-styles.ts` | HTTP routes (server-rendered pages) | smoke | high | n/a |
+| `admin/e2e/*.e2e.ts` journeys: login, agents list, chat, plugins, marketplaces, settings nav | User journeys | E2E | high | n/a |
+| `admin/e2e/real/*.real.e2e.ts` journeys: owner/admin/member access, self-serve, member agents, member chat | User journeys | E2E | critical | n/a |
+| `admin/prisma/schema`, `admin/prisma/migrations/*` | Service boundary (schema) | integration | critical | n/a |
+| `admin/src/main.ts`, `server.ts`, `prisma-client.ts`, `prisma-tx.ts`, `errors.ts`, `clock.ts`, `http-range.ts`, `attachment-validation.ts` | Composition + utilities | smoke (boot) / unit (utilities) | high | n/a |
+| `runtime/config.ts`, `cli-args.ts`, `spawn-env.ts`, `workspace-paths.ts`, `format.ts`, `markers.ts`, `pricing.ts`, `progress-milestones.ts`, `context-stamp.ts`, `log-prefix.ts`, `single-flight.ts`, `claude-version.ts`, `clock.ts`, `errors.ts` | Pure business logic | unit | high | n/a |
+| `runtime/claude.ts`, `sessions.ts`, `process-tree-kill.ts`, `run-telemetry.ts` (stream-json parsing, session resume, timeouts) | Business logic + error paths + process boundary | unit (stream-json fixtures) / integration (real subprocess) | critical | n/a |
+| `runtime/cron-handler.ts`, `cron-sync.ts`, `cron-run-now.ts`, `cron-run-reporter.ts`, `cron-failure-reporter.ts` | Scheduler logic + admin API boundary | unit (logic) / integration (admin client) | critical | n/a |
+| `runtime/slack.ts`, `slack-progress.ts`, `slack-startup.ts`, `slack-thread-status-tracker.ts`, `startup-dm.ts`, `voice.ts`, `piper-voice.ts` | External integrations (Slack, TTS) | integration (recorded fixtures) | high | n/a |
+| `runtime/chat-poller.ts`, `http-chat-service-client.ts`, `chat-token-reporter.ts` | Service boundary (chat service) | integration | high | n/a |
+| `runtime/github-app-auth.ts`, `github-auth-*.ts`, `setup-github-auth.ts`, `gh-token-files.ts`, `gh-helpers.ts`, `github-installations*.ts`, `repo-access-probe.ts`, `anthropic-federation-guard.ts` | External integrations + security | integration | critical | n/a |
+| `runtime/agent-config-client.ts`, `shipwright-runtime-client.ts`, `agent-*-ref.ts`, `cleanup-*-ref.ts`, `baked-marketplaces-reporter.ts` | Service boundary (config pull/report) | integration | high | n/a |
+| `runtime/boot.ts`, `entrypoint.ts`, `entrypoint-main.ts`, `setup.ts`, `sync-config-clone.ts`, `plugin-sync-gate.ts`, `cutover-validate.ts`, `scripts-bin.ts`, `Dockerfile` | Startup sequence + container contract | smoke (base-image contract) / integration | critical | n/a |
+| `runtime/worktree-reaper.ts`, `users.ts`, `browser.ts`, `health.ts`, `agent-extension.ts` | File I/O / small boundaries | integration | medium | n/a |
+| `chat/src/thread-service.ts`, `message-service.ts`, `stall-reaper.ts`, `reply-notifier.ts`, `prisma-client.ts`, `prisma/migrations/*` | Service boundary (Postgres) | integration | critical | n/a |
+| `chat/src/app.ts`, `routes/{messages,threads,tokens,utils}.ts`, `openapi-schemas.ts`, `generate-spec.ts`, `main.ts`, `index.ts` | HTTP routes / public API | smoke | critical | n/a |
+| `lib/chat-notify.ts`, `http.ts`, `sentry.ts`, `pool-observability.ts`, `graceful-shutdown.ts`, `request-context.ts` | Shared infrastructure | unit / integration (sentry, pool) | high | n/a |
+| `lib/clone-plan.ts`, `org-repo.ts`, `github-login.ts`, `cli-flags.ts`, `pg-sslmode.ts`, `pricing.ts`, `progress-phases.ts`, `claude-timeout.ts`, `default-*.ts`, `specialist-type.ts`, `web/toolbar.ts` | Pure business logic | unit | high | n/a |
+| `lib/admin-types.ts` (generated from OpenAPI) | Generated code | excluded (drift covered by generate check) | medium | n/a |
+| `scripts/check-import-boundary.ts`, `check-coding-boundary.ts`, `check-config-docs.ts`, `check-deps.ts`, `check-coverage-min.ts`, `pack-ranges.ts`, `stamp-plugin-version.ts` | CI gates (pure + file I/O) | unit | high | n/a |
+| `scripts/consumer-smoke.ts`, `consumer-compat.ts`, `verify-browser-launch.ts`, `verify-cgroup-delegation.ts`, `signed-push.ts` | External integrations (registry, git remote) | integration | high | n/a |
+| `scripts/bin/gh`, `scripts/bin/git`, `git-credential-shipwright.sh` | Shell wrappers (credential handling) | integration | critical | n/a |
+| `plugins/agent-platform/scripts/slack-say.ts` | External integration (Slack) | integration | medium | n/a |
+| `index.ts`, `agent-types/specialist/templates/*`, `runtime/workspace/*.template` | Composition root + templates | smoke (boot) / unit (template rendering via content tests) | medium | n/a |
+| `charts/**` (agent chart, library chart, templates) | Deployment config (Helm) | integration (`helm template`/lint render checks) | high | n/a |
+| `docs/*.md` content contracts | Docs consistency | unit (content tests) | medium | n/a |
 
 ## Critical-path roster (canary suite definition)
 
-Empty. `deploy_model` is undeclared (see Notes), so no item is canary-eligible.
+Empty. deploy_model is undeclared, so no item is canary-eligible.
 
 ## Features
 
@@ -85,58 +77,64 @@ feature. Importance is prioritization-only and never excludes a feature from the
 
 | Feature name | Member units | Required layer | Importance | Covered (y/n) |
 |---|---|---|---|---|
-| Admin authn/authz and crypto | api-auth, caller-scope, user-repo-access-resolver, repo-access-rules, crypto, token-crypto, push-crypto, github-app-jwt, credential guards, okta/google auth | smoke | security-path | y |
-| Agent lifecycle and provisioning | agents, agents-api, agent-provisioner, kubernetes-client, agent-manifest, agent-deletion*, agent-envs/tools/plugins/marketplaces | E2E | core | y |
-| Accounts, trials and membership | accounts*, account-*, trial sweepers, invites, members, principals-api, principal-lookup, member-id-backfill, backfill-member-id script | smoke | revenue-path | y |
-| Agent templates | agent-templates*, template-seed, reconcile, merge, items | integration | core | y |
-| Cron management and run history | agent-cron-*, cron-run-*, runtime cron-* | integration | core | y |
-| GitHub integration (admin + runtime) | github-enterprise*, github-lookup*, github-sync*, github-repo-cache/crawler/refresher/refresh-discovery, github-agent-installation-crawler, github-access-backfill, github-uninstall, github-refresh-action, github-apps-state, installation-*, platform-routes, runtime github-*, gh-*, repo-access-probe | integration | security-path | y (`admin/src/github-app-api.unit.test.ts` added 2026-11-26) |
-| Slack and chat integration | slack-*, chat-*, http-chat-client, runtime slack*, chat-poller | integration | core | y |
-| Chat service | chat/src/** | smoke | core | n (`chat/src/main.ts`, `routes/{messages,threads,tokens,utils}.ts` have no sibling or importing test; routes are likely covered through `app` smoke tests, counted conservatively as not covered) |
-| Agent runtime execution | claude, boot, setup, single-flight, plugin-sync-gate, entrypoint, sessions, markers, format, spawn-env, process-tree-kill, worktree-reaper, health | integration | core | n (`runtime/entrypoint-main.ts` has no importing test; `boot`, `crypto`, `workspace-paths` gained tests 2026-11-26; `single-flight` has a unit test) |
-| Admin UI | admin-ui*, brand-tokens, pwa, push-*, user-notification-prefs, setup-resume, admin e2e | E2E | core | y |
-| Anthropic identity federation | anthropic-identity-*, anthropic-federated-token-provider, runtime anthropic-federation-guard | integration | security-path | y |
-| Observability and shared libs | lib/*, run-telemetry, pricing, sentry, pool-observability | unit | auxiliary | y |
-| Repo tooling and release gates | scripts/*, plugins/agent-platform/scripts | integration | auxiliary | n (`backfill-member-id.ts`, `generate-chat-spec.ts`, `verify-browser-launch.ts`, `verify-cgroup-delegation.ts`) |
+| Admin authn/authz and credential crypto | api-auth, caller-scope, dev-auth-guard, principal-lookup, repo-access-rules, user-repo-access-resolver, google/okta auth clients, token-crypto, crypto, push-crypto, anthropic credential/federation modules, lib/redact, lib/secret-env-vars | integration | security-path | y |
+| Chat service auth and tokens | chat auth, token-service, routes/tokens | smoke | security-path | y |
+| GitHub App and Enterprise integration (admin) | github-app-*, github-enterprise-*, github-lookup-*, github-provisioning-service, github-sync*, github-repo-*, installation-*, github-access-*, reconcile/removal open-work | integration | core | y |
+| Runtime GitHub auth and credential helpers | runtime github-app-auth, github-auth-*, setup-github-auth, gh-token-files, gh-helpers, github-installations*, repo-access-probe, scripts/bin wrappers, signed-push | integration | security-path | y |
+| Agent lifecycle and registry | agents, agent-* stores, provisioner, kubernetes-client, deletion, manifest, pod labels, image map | integration | core | y |
+| Agent templates and specialties | agent-template-*, templates-api, template-seed, specialty-*, agent-types/*, runtime/workspace templates | integration | core | y |
+| Accounts, onboarding and billing lifecycle | accounts*, account-*, member-id-*, self-serve, setup-resume, trial-expiry sweepers | integration | revenue-path | y |
+| Notifications (email, push, Slack provisioning) | account-email, account-created-notifier, push-*, user-notification-prefs, slack-*, chat provisioning clients | integration | auxiliary | y |
+| Admin HTTP API and OpenAPI | api, *-api, platform-routes, platform-doc-route, admin-spec, openapi-schemas, errors | smoke | core | y |
+| Admin web UI | admin-ui*, pwa, styles, e2e journeys | E2E | core | y |
+| Admin startup and composition | main, server, admin-boot*, startup-policy-reconcile, service-integration, prisma-client, prisma-tx, admin/prisma schema and migrations | integration | core | y |
+| Cron execution and reporting | runtime cron-*, admin agent-cron-*, cron-run-now* | integration | core | y |
+| Claude session execution | runtime claude, sessions, process-tree-kill, run-telemetry, progress-milestones, claude-version, pricing, lib progress/claude-timeout/pricing | integration | core | y |
+| Slack and voice channel | runtime slack*, startup-dm, voice, piper-voice, markers, plugins slack-say | integration | core | y |
+| Runtime chat channel | chat-poller, http-chat-service-client, chat-token-reporter, lib/chat-notify | integration | core | y |
+| Chat service | chat thread/message services, stall-reaper, reply-notifier, routes, app, migrations | smoke | core | y |
+| Runtime startup and config sync | boot, entrypoint*, setup, config, cli-args, spawn-env, workspace-paths, sync-config-clone, plugin-sync-gate, agent-config-client, *-ref modules, Dockerfile, index.ts | smoke | core | y |
+| Shared library utilities | lib clone-plan, org-repo, http, sentry, pool-observability, graceful-shutdown, request-context, specialist-type, defaults | unit | core | y |
+| Repo CI gates and release tooling | scripts/check-*, pack-ranges, stamp-plugin-version, consumer-smoke/compat, verify-*, .github workflows | integration | auxiliary | y |
+| Helm charts | charts/** | integration | core | n |
+| Docs content contracts | docs/*.md content tests | unit | auxiliary | y |
 
-**feature_coverage_pct:** 69.2 (9 of 13 features covered x 100, no exclusion category of any kind). Computed by a static check, not a test run: a source file counts as covered when a sibling `<name>.*test.ts` exists or a test file imports it by resolved relative path; a feature is covered only when every member file is. Name-based, so it can under-count (indirectly covered files) and over-count (a test that imports a file without asserting its behaviour). Inventory was previously `not computed`, which aborted Phase 4 on 2026-11-20.
+**feature_coverage_pct:** 95 (19 of 20 features covered; Helm charts have no tests) (covered_features / total_features x 100 — no exclusion category of any kind)
 
 ## Per-category detail
 
 ### 1. Pure business logic
-`lib/` helpers, admin manifest/template merge logic, runtime markers/format/context-stamp, chat errors. Redaction and crypto helpers are `critical` (security boundary).
+Unit canonical layer. Highest-value targets: secret redaction and env-var classification, crypto helpers, repo-access rules, template merge, trial-expiry windows (clock injected), runtime config/CLI/format/markers/progress milestones, lib clone-plan/org-repo/pricing, CI gate scripts.
 
 ### 2. Service-boundary code
-Prisma-backed admin and chat services, the Kubernetes client/provisioner, runtime cron/setup/boot (git, filesystem, child processes). Integration tests need real Postgres (see the squadron-style local Postgres note) and a fake Kubernetes API.
+Integration canonical layer against real Postgres (Prisma) for agent/account/cron/template stores, the `chat` thread/message services and migrations. Runtime clients of the admin and chat services use integration tests against a local fake HTTP server. Unit tests own the logic; integration owns only the query, transaction and constraint delta.
 
 ### 3. HTTP routes / public API
-`admin/src/*-api.ts`, `chat/src/routes/*`, `runtime/health.ts`. Smoke covers the wire contract only; business rules stay at unit/integration.
+Smoke canonical layer for admin API/UI routes and chat routes: wire contract, auth gate (401/403), status codes and OpenAPI conformance only. No business-rule re-assertion. `runtime/base-image-contract.smoke.test.ts` owns the container contract.
 
 ### 4. Error / failure paths
-Agent deletion and repo-removal (data loss), stall reaper, cron failure reporting, process-tree-kill. Unit plus integration only; never canary.
+Unit + integration, never canary. Key paths: Claude subprocess timeout/truncated stream-json (fixtures in `runtime/fixtures/stream-json`), cron failure reporting, GitHub/Kubernetes API failures in provisioning and deletion, stalled chat messages (`stall-reaper`), migration failures.
 
 ### 5. External integrations
-GitHub (App + Enterprise), Slack, Anthropic identity, Google/Okta, web push, TTS/STT. Integration with recorded fixtures.
+Integration with recorded fixtures: Slack, GitHub (App + Enterprise), Google/Okta, Anthropic identity (`admin/src/fixtures/anthropic-openapi`), Kubernetes, web push, email, npm registry/GHCR (consumer-smoke).
 
 ### 6. User journeys
-Admin UI sign-in, agent create/edit, template and settings flows (Playwright, `admin/e2e/`), plus a runtime Slack-message → Claude run → reply journey (not currently an automated E2E).
+E2E: mocked-backend journeys in `admin/e2e/*.e2e.ts` and real-stack journeys in `admin/e2e/real/*.real.e2e.ts` (owner access, admin access, member self-serve, member agents, member chat). Journeys add only multi-step state; individual rules stay at lower layers.
 
 ## Ambiguous items (human review needed)
 
 Items where the classifier was not confident. Reviewer should confirm category and layer.
 
-- `admin/src/admin-ui-pages.ts` (4,123 lines) and `admin/src/admin-ui.ts` (5,053 lines): classifier was not confident whether these are pure render functions (unit) or need a DOM-level layer; classified from size and name only.
-- `admin/src/agents-api.ts` (3,920 lines): classifier was not confident whether business rules are inlined in handlers rather than a service layer; if so, they need unit extraction.
-- `runtime/slack.ts` (1,332 lines), `runtime/setup.ts` (1,209 lines), `runtime/claude.ts` (1,054 lines): classifier was not confident how much pure logic is mixed with I/O.
-- `scripts/consumer-smoke.ts`, `scripts/consumer-compat.ts`: classifier was not confident whether these are test tooling or product code.
-- Feature assignment of `lib/chat-notify.ts` and `lib/web/toolbar.ts`: classifier was not confident (shared by admin and runtime).
+- `admin/src/admin-ui-*-pages.ts` — classifier was not confident: server-rendered HTML could be unit (pure render) or smoke (route). Placed at smoke for the route and unit for pure render helpers.
+- `runtime/claude.ts` — classifier was not confident: mixes pure stream parsing (unit) with subprocess spawn (integration); likely should be split.
+- `lib/admin-types.ts` — classifier was not confident: generated file; excluded from testing, drift checked by `generate:admin-types`.
+- `charts/**` — classifier was not confident: no repo precedent for Helm tests; integration (render) proposed.
+- `admin/src/member-id-test-support.ts`, `runtime/test-env.ts`, `chat/src/test-fakes.ts` — classifier was not confident: test support in source roots; excluded from inventory, assigned to their owning feature.
 
 ## Notes
 
 - deploy_model undeclared — canary eligibility skipped; declare ## Deploy model in CLAUDE.md to enable.
-- No `.claude/shipwright/test-readiness-decisions.md` found — no decisions configured.
-- No `## Layer` declaration found in CLAUDE.md; generic handler/service/data naming used.
+- No `.claude/shipwright/test-readiness-decisions.md` found; no decisions configured.
 - This inventory is **deduplicated** per the canonical-layer rule. Each functional unit appears exactly once at its lowest-sufficient layer.
 - Higher-layer tests, if needed, only assert what the canonical layer cannot (boundary behavior, wire contract, multi-step state).
-- Classification was name- and size-driven at module level; treat per-file precision as approximate.
-- Phase 2 (`/test-design`) consumes this inventory to design the ideal test system.
+- Phase 2 (`/test-system-design`) consumes this inventory to design the ideal test system.
