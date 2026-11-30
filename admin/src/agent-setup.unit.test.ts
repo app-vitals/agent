@@ -1,5 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { deriveAgentSetupSteps, renderAgentSetupPage } from "./admin-ui-pages.ts";
+import {
+  deriveAgentSetupSteps,
+  renderAgentSetupPage,
+} from "./admin-ui-pages.ts";
 
 const state = (env: Record<string, unknown>) =>
   Object.fromEntries(
@@ -29,7 +32,11 @@ describe("deriveAgentSetupSteps", () => {
 describe("renderAgentSetupPage", () => {
   const agent = { id: "a1", name: "Bot <b>" };
   it("shows connect links and no done state when incomplete", () => {
-    const html = renderAgentSetupPage("u@x.com", agent, deriveAgentSetupSteps("a1", { GH_TOKEN: "t" }));
+    const html = renderAgentSetupPage(
+      "u@x.com",
+      agent,
+      deriveAgentSetupSteps("a1", { GH_TOKEN: "t" }),
+    );
     expect(html).toContain("Slack: not connected");
     expect(html).toContain("GitHub: connected");
     expect(html).toContain('href="/admin/agents/a1/access"');
@@ -37,7 +44,11 @@ describe("renderAgentSetupPage", () => {
     expect(html).toContain("Bot &lt;b&gt;");
   });
   it("shows all-done state linking to the agent page", () => {
-    const html = renderAgentSetupPage("u@x.com", agent, deriveAgentSetupSteps("a1", { SLACK_APP_TOKEN: "x", GH_TOKEN: "t" }));
+    const html = renderAgentSetupPage(
+      "u@x.com",
+      agent,
+      deriveAgentSetupSteps("a1", { SLACK_APP_TOKEN: "x", GH_TOKEN: "t" }),
+    );
     expect(html).toContain("All set");
     expect(html).toContain('href="/admin/agents/a1"');
   });

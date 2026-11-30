@@ -1,7 +1,7 @@
 /**
  * admin/src/user-notification-prefs.integration.test.ts (ACM-4.1)
- * UserNotificationPrefs reads and writes by memberId; the email primary key
- * is resolved through the AccountMember lookup. Null-memberId rows are skipped.
+ * UserNotificationPrefs reads and writes by memberId; memberId is the primary key;
+ * email is resolved through the AccountMember lookup. Rows whose member no longer resolves are skipped.
  *
  * Requires DATABASE_URL_ADMIN_TEST; skips otherwise.
  */
@@ -37,12 +37,11 @@ describeOrSkip("UserNotificationPrefsService by memberId (integration)", () => {
     expect(await service.getByMemberId(aliceId)).toBeNull();
   });
 
-  it("upsert creates the row stamped with memberId and the member's email", async () => {
+  it("upsert creates the row keyed on memberId", async () => {
     const row = await service.upsertByMemberId(aliceId, {
       reminderHourLocal: 7,
     });
     expect(row?.memberId).toBe(aliceId);
-    expect(row?.userEmail).toBe("alice@acme.com");
     expect(row?.reminderHourLocal).toBe(7);
     expect((await service.getByMemberId(aliceId))?.reminderHourLocal).toBe(7);
   });
@@ -56,26 +55,16 @@ describeOrSkip("UserNotificationPrefsService by memberId (integration)", () => {
     expect(row?.reminderHourLocal).toBe(7);
   });
 
-  it("upsert adopts an email-only legacy row for the same member", async () => {
-    await prisma.userNotificationPrefs.create({
-      data: { userEmail: "alice@acme.com", reminderHourLocal: 5 },
-    });
-    const row = await service.upsertByMemberId(aliceId, {});
-    expect(row?.memberId).toBe(aliceId);
-    expect(row?.reminderHourLocal).toBe(5);
-    expect(await prisma.userNotificationPrefs.count()).toBe(1);
-  });
-
   it("upsert for an unknown member id returns null and writes nothing", async () => {
     expect(await service.upsertByMemberId("nope", {})).toBeNull();
     expect(await prisma.userNotificationPrefs.count()).toBe(0);
   });
 
-  it("listAutoFollowers skips null-memberId rows and resolves email via the lookup", async () => {
+  it("listAutoFollowers skips unresolvable members and resolves email via the lookup", async () => {
     await service.upsertByMemberId(aliceId, {});
     await service.upsertByMemberId(bobId, { autoFollowSessions: false });
     await prisma.userNotificationPrefs.create({
-      data: { userEmail: "legacy@old.com" },
+      data: { memberId: "gone-member" },
     });
     const followers = await service.listAutoFollowers();
     expect(followers.map((f) => f.email)).toEqual(["alice@acme.com"]);

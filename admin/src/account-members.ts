@@ -8,7 +8,7 @@
 
 import type { AccountMember, PrismaClient } from "../prisma/client/client.ts";
 import { normalizeEmail } from "./account-email.ts";
-import { deleteMemberRows, stampMemberId } from "./member-id-stamp.ts";
+import { deleteMemberRows } from "./member-rows.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 
 export type { AccountMember };
@@ -63,11 +63,9 @@ export class AccountMemberService {
   ): Promise<AccountMember> {
     const normalized = normalizeEmail(email);
     const run = async (tx: PrismaTransactionClient) => {
-      const member = await tx.accountMember.create({
+      return tx.accountMember.create({
         data: { accountId, email: normalized, role },
       });
-      await stampMemberId(tx, normalized, member.id);
-      return member;
     };
     return "$transaction" in client
       ? (client as PrismaClient).$transaction(run)
@@ -77,11 +75,11 @@ export class AccountMemberService {
   /**
    * Remove a member and their access and notification rows (AgentMember,
    * ChatThreadWatch, PushSubscription, UserNotificationPrefs), matched by
-   * memberId and by email where memberId is null, in one transaction.
+   * memberId, in one transaction.
    */
   async remove(accountId: string, email: string): Promise<void> {
     await this.guardedChange(accountId, email, async (tx, member) => {
-      await deleteMemberRows(tx, member.email, member.id);
+      await deleteMemberRows(tx, member.id);
       await tx.accountMember.delete({ where: { id: member.id } });
     });
   }

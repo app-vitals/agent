@@ -22,9 +22,11 @@ import type { PushDetailLevel } from "./push-content.ts";
 
 const DEFAULT_EMAIL = "dave@example.com";
 
-function makeFakeRequireAuth(
-  { isAdmin = true }: { isAdmin?: boolean } = {},
-): MiddlewareHandler<AdminUIEnv> {
+function makeFakeRequireAuth({
+  isAdmin = true,
+}: {
+  isAdmin?: boolean;
+} = {}): MiddlewareHandler<AdminUIEnv> {
   return async (c, next) => {
     c.set("userEmail", c.req.header("x-test-user-email") ?? DEFAULT_EMAIL);
     c.set("isAdmin", isAdmin);

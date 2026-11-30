@@ -71,10 +71,9 @@ describeOrSkip("AgentMemberService by memberId (integration)", () => {
     expect(await service.exists(agentId, "ghost@nowhere.com")).toBe(false);
   });
 
-  it("skips null-memberId rows on every read without crashing", async () => {
-    // Legacy row: email only, never backfilled.
+  it("rows whose member no longer resolves are skipped on every read", async () => {
     await prisma.agentMember.create({
-      data: { agentId, email: "alice@acme.com" },
+      data: { agentId, memberId: "gone-member" },
     });
     expect(await service.listByEmail("alice@acme.com")).toEqual([]);
     expect(await service.exists(agentId, "alice@acme.com")).toBe(false);

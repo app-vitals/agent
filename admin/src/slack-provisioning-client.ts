@@ -142,9 +142,7 @@ export interface SlackConfigTokenClient {
    * Throws SlackConfigTokenError on Slack API errors (invalid_refresh_token, token_revoked, etc.)
    * or on HTTP errors.
    */
-  rotateConfigToken(
-    refreshToken: string,
-  ): Promise<{
+  rotateConfigToken(refreshToken: string): Promise<{
     accessToken: string;
     refreshToken: string;
     teamId: string;
@@ -460,9 +458,7 @@ export class HttpSlackProvisioningClient
     };
   }
 
-  async rotateConfigToken(
-    refreshToken: string,
-  ): Promise<{
+  async rotateConfigToken(refreshToken: string): Promise<{
     accessToken: string;
     refreshToken: string;
     teamId: string;

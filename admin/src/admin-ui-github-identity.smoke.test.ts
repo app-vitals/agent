@@ -354,7 +354,10 @@ describe("admin UI — GitHub identity (GHE-2.5)", () => {
       const { app, calls } = setup({
         enterpriseApi: () => json({ status: "uninstalled" }),
       });
-      const res = await app.request(`${orgsUrl}/acme/uninstall`, opts(admin, "POST"));
+      const res = await app.request(
+        `${orgsUrl}/acme/uninstall`,
+        opts(admin, "POST"),
+      );
       expect(res.status).toBe(302);
       expect(res.headers.get("location")).toBe(
         `/admin/agents/${AGENT_ID}/access?success=github_app_uninstalled`,
@@ -388,10 +391,12 @@ describe("admin UI — GitHub identity (GHE-2.5)", () => {
     it("uninstall routes are forbidden for a non-admin and make no call", async () => {
       const { app, calls } = setup({});
       expect(
-        (await app.request(`${orgsUrl}/acme/uninstall`, opts(member, "POST"))).status,
+        (await app.request(`${orgsUrl}/acme/uninstall`, opts(member, "POST")))
+          .status,
       ).toBe(403);
       expect(
-        (await app.request(`${orgsUrl}/acme/uninstall-confirm`, opts(member))).status,
+        (await app.request(`${orgsUrl}/acme/uninstall-confirm`, opts(member)))
+          .status,
       ).toBe(403);
       expect(calls.length).toBe(0);
     });

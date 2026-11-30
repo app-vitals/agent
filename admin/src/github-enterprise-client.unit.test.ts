@@ -131,7 +131,9 @@ describe("repository client validation", () => {
   });
 
   it("rejects a non-integer installation id before any network call", async () => {
-    const err = await client.listInstallationRepositories("o", Number.NaN).catch((e) => e);
+    const err = await client
+      .listInstallationRepositories("o", Number.NaN)
+      .catch((e) => e);
     expect(err.kind).toBe("validation");
   });
 
@@ -145,7 +147,10 @@ describe("repository client validation", () => {
   it("rejects selected with more than 50 repositories", async () => {
     const repositories = Array.from({ length: 51 }, (_, i) => `r${i}`);
     const err = await client
-      .setRepositorySelection("o", 1, { repositorySelection: "selected", repositories })
+      .setRepositorySelection("o", 1, {
+        repositorySelection: "selected",
+        repositories,
+      })
       .catch((e) => e);
     expect(err.kind).toBe("validation");
   });

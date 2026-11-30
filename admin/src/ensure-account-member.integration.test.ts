@@ -1,19 +1,15 @@
 /**
  * admin/src/ensure-account-member.integration.test.ts
- * ensureAccountMember, stamping on every AccountMember creation path, re-add
- * repair of a hidden agent member, and the --verify report. Real Postgres.
+ * ensureAccountMember and its interplay with AgentMemberService.add. Real
+ * Postgres.
  *
  * Requires DATABASE_URL_ADMIN_TEST; skips otherwise.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
-import { AccountMemberService } from "./account-members.ts";
-import { AccountOnboardingService } from "./account-onboarding.ts";
-import { AccountService } from "./accounts.ts";
-import { AgentMemberService } from "./agent-members.ts";
+import { AgentMemberService, NoAccountMemberError } from "./agent-members.ts";
 import { ensureAccountMember } from "./ensure-account-member.ts";
-import { verifyMemberIds } from "./member-id-backfill.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
@@ -26,32 +22,6 @@ describeOrSkip("ensureAccountMember (integration)", () => {
   let acme: string;
   let other: string;
   let agentId: string;
-
-  async function seedNullRows(email: string) {
-    await prisma.agentMember.create({ data: { agentId, email } });
-    await prisma.chatThreadWatch.create({
-      data: { userEmail: email, threadId: `t-${email}`, agentId },
-    });
-    await prisma.pushSubscription.create({
-      data: {
-        userEmail: email,
-        endpoint: `ep-${email}`,
-        p256dh: "p",
-        auth: "a",
-      },
-    });
-    await prisma.userNotificationPrefs.create({ data: { userEmail: email } });
-  }
-
-  async function memberIdsFor(email: string) {
-    const [a, b, c, d] = await Promise.all([
-      prisma.agentMember.findMany({ where: { email } }),
-      prisma.chatThreadWatch.findMany({ where: { userEmail: email } }),
-      prisma.pushSubscription.findMany({ where: { userEmail: email } }),
-      prisma.userNotificationPrefs.findMany({ where: { userEmail: email } }),
-    ]);
-    return [a, b, c, d].map((rows) => rows.map((r) => r.memberId));
-  }
 
   beforeEach(async () => {
     prisma = createAdminPrismaClient(TEST_DB as string);
@@ -172,212 +142,27 @@ describeOrSkip("ensureAccountMember (integration)", () => {
     expect(result.ok).toBe(true);
   });
 
-  it("stamps null rows in all four tables when it creates the record", async () => {
-    await seedNullRows("late@acme.com");
+  it("AgentMemberService.add fails without writing when the email has no AccountMember", async () => {
+    const service = new AgentMemberService(prisma);
+    await expect(service.add(agentId, "ghost@acme.com")).rejects.toThrow(
+      NoAccountMemberError,
+    );
+    expect(await prisma.agentMember.count()).toBe(0);
+  });
+
+  it("ensureAccountMember then AgentMemberService.add keys the row on the member id", async () => {
     const ensured = await ensureAccountMember(prisma, {
-      email: "late@acme.com",
+      email: "later@acme.com",
       agentAccountId: acme,
       creator: ADMIN,
     });
     if (!ensured.ok) throw new Error(ensured.message);
-    expect(await memberIdsFor("late@acme.com")).toEqual([
-      [ensured.member.id],
-      [ensured.member.id],
-      [ensured.member.id],
-      [ensured.member.id],
-    ]);
-  });
-
-  it("re-adding a hidden agent member repairs its null memberId", async () => {
-    await seedNullRows("hidden@acme.com");
     const service = new AgentMemberService(prisma);
-    expect(await service.listByAgentId(agentId)).toEqual([]);
-
-    const ensured = await ensureAccountMember(prisma, {
-      email: "hidden@acme.com",
-      agentAccountId: acme,
-      creator: ADMIN,
-    });
-    expect(ensured.ok).toBe(true);
-    await service.add(agentId, "hidden@acme.com").catch(() => {});
+    await service.add(agentId, "later@acme.com");
+    const rows = await prisma.agentMember.findMany();
+    expect(rows.map((r) => r.memberId)).toEqual([ensured.member.id]);
     expect((await service.listByAgentId(agentId)).map((m) => m.email)).toEqual([
-      "hidden@acme.com",
+      "later@acme.com",
     ]);
-    expect(await prisma.agentMember.count()).toBe(1);
-  });
-
-  it("repairs when the record already exists but the rows were left null", async () => {
-    const rec = await prisma.accountMember.create({
-      data: { accountId: other, email: "ex@x.com", role: "member" },
-    });
-    await seedNullRows("ex@x.com");
-    await ensureAccountMember(prisma, {
-      email: "ex@x.com",
-      agentAccountId: acme,
-    });
-    expect(await memberIdsFor("ex@x.com")).toEqual([
-      [rec.id],
-      [rec.id],
-      [rec.id],
-      [rec.id],
-    ]);
-  });
-
-  describe("stamping on every AccountMember creation path", () => {
-    it("AccountMemberService.add", async () => {
-      await seedNullRows("svc@x.com");
-      const m = await new AccountMemberService(prisma).add(acme, "SVC@x.com");
-      expect(await memberIdsFor("svc@x.com")).toEqual([
-        [m.id],
-        [m.id],
-        [m.id],
-        [m.id],
-      ]);
-    });
-
-    it("AccountMemberService.add inside a caller transaction rolls the stamping back with it", async () => {
-      await seedNullRows("rb@x.com");
-      await prisma
-        .$transaction(async (tx) => {
-          await new AccountMemberService(prisma).add(
-            acme,
-            "rb@x.com",
-            "member",
-            tx,
-          );
-          throw new Error("abort");
-        })
-        .catch(() => {});
-      expect(await memberIdsFor("rb@x.com")).toEqual([
-        [null],
-        [null],
-        [null],
-        [null],
-      ]);
-    });
-
-    it("AccountService.create", async () => {
-      await seedNullRows("boss@x.com");
-      const account = await new AccountService(prisma).create(
-        "New",
-        "boss@x.com",
-      );
-      const owner = await prisma.accountMember.findFirstOrThrow({
-        where: { accountId: account.id },
-      });
-      expect(await memberIdsFor("boss@x.com")).toEqual([
-        [owner.id],
-        [owner.id],
-        [owner.id],
-        [owner.id],
-      ]);
-    });
-
-    it("AccountOnboardingService (new account and invite)", async () => {
-      const onboarding = new AccountOnboardingService(prisma, 3);
-      await seedNullRows("first@x.com");
-      await onboarding.provisionForEmail("first@x.com");
-      const first = await prisma.accountMember.findUniqueOrThrow({
-        where: { email: "first@x.com" },
-      });
-      expect(await memberIdsFor("first@x.com")).toEqual([
-        [first.id],
-        [first.id],
-        [first.id],
-        [first.id],
-      ]);
-
-      await prisma.accountInvite.create({
-        data: { accountId: acme, email: "inv@x.com", invitedBy: "o@x.com" },
-      });
-      await seedNullRows("inv@x.com");
-      await onboarding.provisionForEmail("inv@x.com");
-      const invited = await prisma.accountMember.findUniqueOrThrow({
-        where: { email: "inv@x.com" },
-      });
-      expect(invited.accountId).toBe(acme);
-      expect(await memberIdsFor("inv@x.com")).toEqual([
-        [invited.id],
-        [invited.id],
-        [invited.id],
-        [invited.id],
-      ]);
-    });
-  });
-
-  describe("verifyMemberIds", () => {
-    it("reports nothing wrong on a clean database", async () => {
-      const report = await verifyMemberIds(prisma);
-      expect(report.hasProblems).toBe(false);
-    });
-
-    async function runScript() {
-      const proc = Bun.spawn(
-        [
-          "bun",
-          `${import.meta.dir}/../scripts/backfill-member-id.ts`,
-          "--verify",
-        ],
-        {
-          env: {
-            ...process.env,
-            DATABASE_URL_SHIPWRIGHT_ADMIN: TEST_DB as string,
-          },
-          stdout: "pipe",
-          stderr: "pipe",
-        },
-      );
-      const [out, code] = await Promise.all([
-        new Response(proc.stdout).text(),
-        proc.exited,
-      ]);
-      return { out, code };
-    }
-
-    it("the --verify script exits 0 when clean and non-zero with a report otherwise, writing nothing", async () => {
-      expect((await runScript()).code).toBe(0);
-      await seedNullRows("nul@x.com");
-      const { out, code } = await runScript();
-      expect(code).toBe(1);
-      expect(JSON.parse(out).tables.AgentMember.null.emails).toEqual([
-        "nul@x.com",
-      ]);
-      expect((await prisma.agentMember.findFirstOrThrow()).memberId).toBeNull();
-    });
-
-    it("reports null and dangling memberId per table, and writes nothing", async () => {
-      await seedNullRows("nul@x.com");
-      const good = await prisma.accountMember.create({
-        data: { accountId: acme, email: "ok@x.com", role: "member" },
-      });
-      await prisma.agentMember.create({
-        data: { agentId, email: "ok@x.com", memberId: good.id },
-      });
-      // Dangling: a memberId naming no AccountMember (there is no FK).
-      await prisma.userNotificationPrefs.create({
-        data: { userEmail: "dang@x.com", memberId: "gone-id" },
-      });
-      const before = await prisma.agentMember.findMany({
-        orderBy: { id: "asc" },
-      });
-
-      const report = await verifyMemberIds(prisma);
-      expect(report.hasProblems).toBe(true);
-      expect(report.tables.AgentMember.null).toEqual({
-        count: 1,
-        emails: ["nul@x.com"],
-      });
-      expect(report.tables.ChatThreadWatch.null.count).toBe(1);
-      expect(report.tables.PushSubscription.null.emails).toEqual(["nul@x.com"]);
-      expect(report.tables.UserNotificationPrefs.null.count).toBe(1);
-      expect(report.tables.AgentMember.dangling.count).toBe(0);
-      expect(report.tables.UserNotificationPrefs.dangling).toEqual({
-        count: 1,
-        emails: ["dang@x.com"],
-      });
-      expect(
-        await prisma.agentMember.findMany({ orderBy: { id: "asc" } }),
-      ).toEqual(before);
-    });
   });
 });

@@ -1,9 +1,8 @@
 /**
  * admin/src/user-notification-prefs.ts
  * UserNotificationPrefsService (ACM-4.1): per-user notification preferences
- * read and written by memberId (AccountMember.id). The row's primary key stays
- * userEmail for now, so writes resolve the member's email through the
- * AccountMember lookup. Rows with a null memberId are skipped on reads.
+ * read and written by memberId (AccountMember.id), which is the row's primary
+ * key (ACM-5.1 dropped the userEmail column).
  */
 
 import type {
@@ -35,43 +34,38 @@ export class UserNotificationPrefsService {
 
   /**
    * Creates or updates the member's row. Returns null when `memberId` does not
-   * resolve to a user (no email to key the row on). An email-only legacy row
-   * for the same member is adopted rather than duplicated.
+   * resolve to a user.
    */
   async upsertByMemberId(
     memberId: string,
     patch: UserNotificationPrefsPatch,
   ): Promise<UserNotificationPrefs | null> {
     const { principals } = await this.lookup.resolveMany([memberId]);
-    const email = principals.find((p) => p.type === "user")?.email;
-    if (!email) return null;
-    const existing = await this.getByMemberId(memberId);
+    if (!principals.some((p) => p.type === "user")) return null;
     return this.prisma.userNotificationPrefs.upsert({
-      where: { userEmail: existing?.userEmail ?? email },
-      create: { userEmail: email, memberId, ...patch },
-      update: { memberId, ...patch },
+      where: { memberId },
+      create: { memberId, ...patch },
+      update: patch,
     });
   }
 
   /**
    * Members with auto-follow on, each with their email resolved through the
-   * lookup. Null-memberId rows and members that no longer resolve are skipped.
+   * lookup. Members that no longer resolve are skipped.
    */
   async listAutoFollowers(): Promise<
     Array<{ memberId: string; email: string; prefs: UserNotificationPrefs }>
   > {
     const rows = await this.prisma.userNotificationPrefs.findMany({
-      where: { autoFollowSessions: true, memberId: { not: null } },
+      where: { autoFollowSessions: true },
     });
     const { principals } = await this.lookup.resolveMany(
-      rows.flatMap((r) => (r.memberId ? [r.memberId] : [])),
+      rows.map((r) => r.memberId),
     );
     const emails = new Map(principals.map((p) => [p.id, p.email]));
     return rows.flatMap((prefs) => {
-      const email = prefs.memberId ? emails.get(prefs.memberId) : null;
-      return prefs.memberId && email
-        ? [{ memberId: prefs.memberId, email, prefs }]
-        : [];
+      const email = emails.get(prefs.memberId);
+      return email ? [{ memberId: prefs.memberId, email, prefs }] : [];
     });
   }
 }

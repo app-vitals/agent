@@ -437,7 +437,7 @@ function makeMockDeps(): AdminDeps {
         id: "member-1",
         agentId,
         email,
-        memberId: null,
+        memberId: "member-1",
         createdAt: new Date(),
       }),
       listByAgentId: async () => [],

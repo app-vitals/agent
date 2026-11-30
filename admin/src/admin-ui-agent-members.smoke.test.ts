@@ -80,7 +80,7 @@ function setup(opts: {
           id: "am1",
           agentId,
           email,
-          memberId: null,
+          memberId: "member-1",
           createdAt: new Date(),
         };
       },

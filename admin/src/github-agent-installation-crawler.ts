@@ -213,7 +213,8 @@ export async function crawlAgentInstallation(
   let selection: "all" | "selected" | null;
   try {
     selection = (await source.resolveRepositorySelection?.()) ?? null;
-    if (!source.resolveRepositorySelection) await source.resolveInstallationId();
+    if (!source.resolveRepositorySelection)
+      await source.resolveInstallationId();
   } catch (err) {
     if (!(err instanceof AppNotInstalledError)) {
       // Let the engine record GitHub failures and rate limits on the snapshot.

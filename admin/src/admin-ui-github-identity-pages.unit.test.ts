@@ -337,7 +337,9 @@ describe("Install on org block (GHC-1.2)", () => {
     });
     expect(html).toContain("acme/&lt;r&gt;");
     expect(html).toContain("T-1");
-    expect(html).toContain('action="/admin/agents/agent-123/github-orgs/acme/uninstall"');
+    expect(html).toContain(
+      'action="/admin/agents/agent-123/github-orgs/acme/uninstall"',
+    );
     expect(html).not.toContain("confirmRemovals");
   });
 
