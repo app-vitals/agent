@@ -15,7 +15,6 @@ coverageSkipTestFiles = true
 coveragePathIgnorePatterns = [
   "**/*.fixtures.ts",
   "**/test-support/**",
-  "chat/src/test-fakes.ts",
   "lib/admin-types.ts",
   "runtime/fixtures/**",
 ]
