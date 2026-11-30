@@ -13,6 +13,8 @@
 import { createAdminPrismaClient } from "../../src/prisma-client.ts";
 import { ACCOUNTS, AGENTS, EMAILS } from "./constants.ts";
 
+const MEMBER1_ID = "member-e2e-member1";
+
 export async function seedAdminDb(databaseUrl: string): Promise<void> {
   const prisma = createAdminPrismaClient(databaseUrl);
   try {
@@ -24,7 +26,12 @@ export async function seedAdminDb(databaseUrl: string): Promise<void> {
     await prisma.accountMember.createMany({
       data: [
         { accountId: ACCOUNTS.one.id, email: EMAILS.owner1, role: "owner" },
-        { accountId: ACCOUNTS.one.id, email: EMAILS.member1, role: "member" },
+        {
+          id: MEMBER1_ID,
+          accountId: ACCOUNTS.one.id,
+          email: EMAILS.member1,
+          role: "member",
+        },
         { accountId: ACCOUNTS.two.id, email: EMAILS.owner2, role: "owner" },
       ],
     });
@@ -39,7 +46,12 @@ export async function seedAdminDb(databaseUrl: string): Promise<void> {
       });
     }
     await prisma.agentMember.create({
-      data: { agentId: AGENTS.alpha.id, email: EMAILS.member1 },
+      // AgentMember reads key on memberId (AccountMember.id), not email.
+      data: {
+        agentId: AGENTS.alpha.id,
+        email: EMAILS.member1,
+        memberId: MEMBER1_ID,
+      },
     });
   } finally {
     await prisma.$disconnect();
