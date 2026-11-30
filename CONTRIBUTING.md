@@ -35,7 +35,7 @@ The integration and smoke layers need Postgres. CI uses a `postgres:18` service 
 
 ```bash
 mise install                                   # installs postgres, bun, etc.
-export PGDATA="$PWD/.pgdata"                   # any scratch directory outside git
+export PGDATA="$HOME/.pgdata-agent"            # scratch directory outside the repo
 initdb -U agent --auth=trust "$PGDATA"         # once
 pg_ctl -D "$PGDATA" -l "$PGDATA/pg.log" -o "-p 5432" start
 createdb -h localhost -U agent agent_admin_test
