@@ -1521,6 +1521,41 @@ describe("connection-lost-mid-response retry", () => {
     expect(capturedExceptions).toHaveLength(0);
   });
 
+  test("is_error result with no result text rethrows ClaudeRunError, not a TypeError (error-7854213708)", async () => {
+    const noResultText = JSON.stringify({
+      type: "result",
+      subtype: "error",
+      session_id: "sess-undef",
+      is_error: true,
+      api_error_status: 403,
+    });
+    const mockSpawn = mock(
+      () =>
+        fakeProc(noResultText, "", 1) as ReturnType<typeof Bun.spawn>,
+    );
+
+    mockGetSession.mockClear();
+    mockGetSession.mockReturnValue(undefined);
+    capturedMessages = [];
+    capturedExceptions = [];
+
+    const { ClaudeRunError } = await import("./claude.ts");
+    const runClaude = createRunClaude(
+      mockSpawn as typeof Bun.spawn,
+      testSessions,
+      MODEL,
+      WORKSPACE,
+      fakeSentryClient,
+    );
+
+    const err = await runClaude("hello").catch((e) => e);
+    expect(err).toBeInstanceOf(ClaudeRunError);
+    expect(err).not.toBeInstanceOf(TypeError);
+    expect((err as InstanceType<typeof ClaudeRunError>).apiErrorStatus).toBe(
+      403,
+    );
+  });
+
   test("does not retry a second time when the retry also hits connection-lost-mid-response", async () => {
     const mockSpawn = mock(
       () =>

@@ -225,7 +225,9 @@ const CONNECTION_LOST_MID_RESPONSE = "Connection lost mid-response";
 function _isConnectionLostMidResponse(err: unknown): err is ClaudeRunError {
   return (
     err instanceof ClaudeRunError &&
-    err.resultMessage.includes(CONNECTION_LOST_MID_RESPONSE)
+    // resultMessage can be undefined at runtime (CLI is_error result with no
+    // result text); a TypeError here would mask the original ClaudeRunError.
+    err.resultMessage?.includes(CONNECTION_LOST_MID_RESPONSE) === true
   );
 }
 
@@ -749,7 +751,7 @@ export function createRunClaude(
         throw new ClaudeRunError(
           `claude exited ${exitCode}: api_error_status=${result.api_error_status ?? "unknown"} ${result.result}`,
           result.api_error_status,
-          result.result,
+          result.result ?? "",
           result.session_id,
           result.modelUsage ?? modelUsage,
           telemetry,
@@ -789,7 +791,7 @@ export function createRunClaude(
       throw new ClaudeRunError(
         `claude error: ${result.result}`,
         result.api_error_status,
-        result.result,
+        result.result ?? "",
         result.session_id,
         result.modelUsage ?? modelUsage,
         telemetry,
