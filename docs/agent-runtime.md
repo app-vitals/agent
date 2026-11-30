@@ -60,7 +60,8 @@ kubelet probes stay green during setup.
    from specialty templates).
 4. First config sync (awaited), then repeated every 60 s: fetch the bundle,
    re-apply env, update the live Claude config, repos and policy refs, reconcile
-   remote marketplaces from the bundle, install agent plugins (and uninstall
+   remote marketplaces from the bundle, install agent plugins through the plugin
+   sync gate (runs on a bundle change, a failed run, or every 10 min; and uninstall
    ones removed or disabled since, ledger-scoped; see
    [agent-ops.md](./agent-ops.md#removal-and-the-ledger)), clone newly
    configured repos, and start Slack if credentials have appeared.
