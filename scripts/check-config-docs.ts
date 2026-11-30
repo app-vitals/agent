@@ -49,6 +49,10 @@ const ALLOWLIST: Set<string> = new Set([
   "ADMIN_E2E_CHAT_PENDING",
   "ADMIN_E2E_PORT",
   "ADMIN_E2E_SESSION_SECRET",
+  "ADMIN_E2E_PG_URL",
+  "ADMIN_E2E_SELF_SERVE",
+  "ADMIN_E2E_CHAT_PORT",
+  "ADMIN_E2E_SEED_URL",
   // Injected by Kubernetes into every pod, never set by operators
   "KUBERNETES_SERVICE_HOST",
   "KUBERNETES_SERVICE_PORT",
