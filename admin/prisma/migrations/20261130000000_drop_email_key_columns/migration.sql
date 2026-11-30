@@ -18,7 +18,7 @@ BEGIN
     SELECT 'UserNotificationPrefs', count(*) FROM "UserNotificationPrefs" WHERE "memberId" IS NULL
   ) c WHERE n > 0;
   IF offenders IS NOT NULL THEN
-    RAISE EXCEPTION 'ACM-5.1 aborted: rows with NULL memberId remain (%). Run the member-id backfill and resolve them first.', offenders;
+    RAISE EXCEPTION 'ACM-5.1 aborted: rows with NULL memberId remain (%). Stamp each listed row with its AccountMember id, or delete it, then re-run the migration.', offenders;
   END IF;
 END $$;
 

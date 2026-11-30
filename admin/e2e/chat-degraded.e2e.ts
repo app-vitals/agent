@@ -73,8 +73,7 @@ test.beforeAll(async () => {
 
   serverProcess.stderr?.on("data", (data: Buffer) => {
     const msg = data.toString();
-    if (msg.trim())
-      console.error("[admin-e2e-chat-degraded-server]", msg.trim());
+    if (msg.trim()) console.error("[admin-e2e-chat-degraded-server]", msg.trim());
   });
 
   serverProcess.stdout?.on("data", (data: Buffer) => {
@@ -141,7 +140,9 @@ test.describe("GET /admin/chat* — CFB-2.3 degraded mode (chatClient absent)", 
     context,
   }) => {
     await authenticate(context);
-    await page.goto(`${BASE_URL}/admin/chat/${AGENT_ID}/threads/${THREAD_ID}`);
+    await page.goto(
+      `${BASE_URL}/admin/chat/${AGENT_ID}/threads/${THREAD_ID}`,
+    );
 
     await expect(page.locator(".alert.alert-error")).toContainText(
       "Chat service not configured.",

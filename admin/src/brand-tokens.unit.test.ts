@@ -42,21 +42,14 @@ describe("brand-tokens.json", () => {
   });
 
   it("covers the status/badge families", () => {
-    for (const k of [
-      "success",
-      "warning",
-      "danger",
-      "info",
-      "violet",
-      "teal",
-    ]) {
+    for (const k of ["success", "warning", "danger", "info", "violet", "teal"]) {
       expect(Object.keys(tokens.color), k).toContain(k);
     }
   });
 
   it("is exported via the package exports map", () => {
-    expect((pkg.exports as Record<string, string>)["./brand-tokens.json"]).toBe(
-      "./src/brand-tokens.json",
-    );
+    expect(
+      (pkg.exports as Record<string, string>)["./brand-tokens.json"],
+    ).toBe("./src/brand-tokens.json");
   });
 });

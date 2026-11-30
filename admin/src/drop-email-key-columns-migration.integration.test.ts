@@ -92,7 +92,7 @@ describeOrSkip("drop_email_key_columns migration (ACM-5.1)", () => {
   it("aborts, changing nothing, while any row has a NULL memberId", async () => {
     await seed(null);
     await expect(client.query(migrationSql(DROP))).rejects.toThrow(
-      /ACM-5\.1 aborted/,
+      /ACM-5\.1 aborted.*Stamp each listed row with its AccountMember id, or delete it/,
     );
     expect(await columns("AgentMember")).toContain("email");
     expect(await columns("UserNotificationPrefs")).toContain("userEmail");

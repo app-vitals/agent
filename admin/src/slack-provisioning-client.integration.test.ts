@@ -193,16 +193,16 @@ describe("HttpSlackProvisioningClient — deleteApp", () => {
 
   it("throws on an HTTP error response", async () => {
     const { client } = makeClient("deleteApp_http_error");
-    await expect(client.deleteApp("xoxp-token", "A0123456789")).rejects.toThrow(
-      /Slack apps\.manifest\.delete HTTP error: 500/,
-    );
+    await expect(
+      client.deleteApp("xoxp-token", "A0123456789"),
+    ).rejects.toThrow(/Slack apps\.manifest\.delete HTTP error: 500/);
   });
 
   it("throws when Slack returns ok: false", async () => {
     const { client } = makeClient("deleteApp_slack_error");
-    await expect(client.deleteApp("xoxp-token", "A0123456789")).rejects.toThrow(
-      /Slack apps\.manifest\.delete failed: app_not_found/,
-    );
+    await expect(
+      client.deleteApp("xoxp-token", "A0123456789"),
+    ).rejects.toThrow(/Slack apps\.manifest\.delete failed: app_not_found/);
   });
 });
 
@@ -369,9 +369,7 @@ describe("HttpSlackProvisioningClient — rotateConfigToken", () => {
     } catch (err: unknown) {
       expect(err instanceof Error).toBe(true);
       const error = err as Error;
-      expect(error.message).toMatch(
-        /Slack tooling\.tokens\.rotate HTTP error: 500/,
-      );
+      expect(error.message).toMatch(/Slack tooling\.tokens\.rotate HTTP error: 500/);
       if (err && typeof err === "object" && "code" in err) {
         expect((err as any).code).toBe("http_error");
       }

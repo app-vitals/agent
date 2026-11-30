@@ -82,11 +82,7 @@ export class GithubEnterpriseError extends Error {
   constructor(
     kind: GithubEnterpriseErrorKind,
     message: string,
-    opts?: {
-      status?: number;
-      retryAfterSeconds?: number;
-      step?: "installation_lookup";
-    },
+    opts?: { status?: number; retryAfterSeconds?: number; step?: "installation_lookup" },
   ) {
     super(message);
     this.name = "GithubEnterpriseError";
@@ -109,9 +105,7 @@ export function mapGithubEnterpriseError(
   secrets: readonly string[] = [],
 ): GithubEnterpriseError {
   let detail =
-    body &&
-    typeof body === "object" &&
-    typeof (body as { message?: unknown }).message === "string"
+    body && typeof body === "object" && typeof (body as { message?: unknown }).message === "string"
       ? (body as { message: string }).message
       : "";
   for (const s of secrets) if (s) detail = detail.split(s).join("[redacted]");
@@ -122,25 +116,17 @@ export function mapGithubEnterpriseError(
   const retryAfterSeconds = Number.isFinite(ra) && ra > 0 ? ra : undefined;
   const opts = { status, retryAfterSeconds };
 
-  if (status === 429)
-    return new GithubEnterpriseError("rate_limit", message, opts);
+  if (status === 429) return new GithubEnterpriseError("rate_limit", message, opts);
   if (status === 403) {
     const limited =
       headers.get("retry-after") !== null ||
       headers.get("x-ratelimit-remaining") === "0" ||
       /rate limit/i.test(detail);
-    return new GithubEnterpriseError(
-      limited ? "rate_limit" : "permission",
-      message,
-      opts,
-    );
+    return new GithubEnterpriseError(limited ? "rate_limit" : "permission", message, opts);
   }
-  if (status === 401)
-    return new GithubEnterpriseError("unauthorized", message, opts);
-  if (status === 404)
-    return new GithubEnterpriseError("not_found", message, opts);
-  if (status === 422)
-    return new GithubEnterpriseError("validation", message, opts);
+  if (status === 401) return new GithubEnterpriseError("unauthorized", message, opts);
+  if (status === 404) return new GithubEnterpriseError("not_found", message, opts);
+  if (status === 422) return new GithubEnterpriseError("validation", message, opts);
   if (status >= 500) return new GithubEnterpriseError("server", message, opts);
   return new GithubEnterpriseError("unexpected", message, opts);
 }
@@ -262,8 +248,7 @@ export class GithubEnterpriseClient {
   async getInstallationToken(): Promise<EnterpriseInstallationToken> {
     if (
       this.cached &&
-      Date.parse(this.cached.expiresAt) - this.now().getTime() >
-        TOKEN_REFRESH_SKEW_MS
+      Date.parse(this.cached.expiresAt) - this.now().getTime() > TOKEN_REFRESH_SKEW_MS
     ) {
       return this.cached;
     }
@@ -345,21 +330,12 @@ export class GithubEnterpriseClient {
   }
 
   /** Install an App on an enterprise-owned org. */
-  async installOnOrg(
-    org: string,
-    input: InstallOnOrgInput,
-  ): Promise<InstallOnOrgResult> {
+  async installOnOrg(org: string, input: InstallOnOrgInput): Promise<InstallOnOrgResult> {
     if (!input.clientId) {
-      throw new GithubEnterpriseError(
-        "validation",
-        "installOnOrg: clientId is required",
-      );
+      throw new GithubEnterpriseError("validation", "installOnOrg: clientId is required");
     }
     const repos = input.repositories ?? [];
-    if (
-      input.repositorySelection === "selected" &&
-      (repos.length === 0 || repos.length > MAX_REPOSITORIES)
-    ) {
+    if (input.repositorySelection === "selected" && (repos.length === 0 || repos.length > MAX_REPOSITORIES)) {
       throw new GithubEnterpriseError(
         "validation",
         `installOnOrg: repositories must list 1-${MAX_REPOSITORIES} names when repositorySelection is "selected"`,
@@ -380,15 +356,9 @@ export class GithubEnterpriseClient {
       body,
     );
     if (typeof res.data?.id !== "number") {
-      throw new GithubEnterpriseError(
-        "unexpected",
-        "GitHub install App on org: response missing id",
-      );
+      throw new GithubEnterpriseError("unexpected", "GitHub install App on org: response missing id");
     }
-    return {
-      installation: toInstallation(res.data),
-      created: res.status === 201,
-    };
+    return { installation: toInstallation(res.data), created: res.status === 201 };
   }
 
   /**
@@ -436,10 +406,7 @@ export class GithubEnterpriseClient {
     page: number,
   ): Promise<InstallationRepositoriesPage> {
     if (!Number.isInteger(page) || page < 1) {
-      throw new GithubEnterpriseError(
-        "validation",
-        "page must be a positive integer",
-      );
+      throw new GithubEnterpriseError("validation", "page must be a positive integer");
     }
     const context = "GitHub installation repositories";
     const path = this.repositoriesPath(org, installationId);
@@ -451,14 +418,10 @@ export class GithubEnterpriseClient {
       context,
     );
     if (!Array.isArray(res.data)) {
-      throw new GithubEnterpriseError(
-        "unexpected",
-        `${context}: response is not a list`,
-      );
+      throw new GithubEnterpriseError("unexpected", `${context}: response is not a list`);
     }
     const link = res.headers.get("link");
-    const hasNext =
-      link !== null ? /rel="next"/.test(link) : res.data.length >= PER_PAGE;
+    const hasNext = link !== null ? /rel="next"/.test(link) : res.data.length >= PER_PAGE;
     return {
       repos: res.data.map((r) => ({
         ...toRepository(r),
@@ -475,13 +438,7 @@ export class GithubEnterpriseClient {
     installationId: number,
     names: readonly string[],
   ): Promise<AccessibleRepository[]> {
-    return this.patchRepositories(
-      org,
-      installationId,
-      "add",
-      names,
-      "GitHub add installation repositories",
-    );
+    return this.patchRepositories(org, installationId, "add", names, "GitHub add installation repositories");
   }
 
   /** Remove repository access from an installation, in batches of at most 50. */
@@ -508,32 +465,18 @@ export class GithubEnterpriseClient {
     const context = "GitHub set installation repository selection";
     const path = this.repositoriesPath(org, installationId);
     const repos = input.repositories ?? [];
-    if (
-      input.repositorySelection === "selected" &&
-      (repos.length === 0 || repos.length > MAX_REPOSITORIES)
-    ) {
+    if (input.repositorySelection === "selected" && (repos.length === 0 || repos.length > MAX_REPOSITORIES)) {
       throw new GithubEnterpriseError(
         "validation",
         `setRepositorySelection: repositories must list 1-${MAX_REPOSITORIES} names when repositorySelection is "selected"`,
       );
     }
-    const body: Record<string, unknown> = {
-      repository_selection: input.repositorySelection,
-    };
+    const body: Record<string, unknown> = { repository_selection: input.repositorySelection };
     if (input.repositorySelection === "selected") body.repositories = repos;
     const { token } = await this.getInstallationToken();
-    const res = await this.request<RawInstallation>(
-      "PATCH",
-      path,
-      token,
-      context,
-      body,
-    );
+    const res = await this.request<RawInstallation>("PATCH", path, token, context, body);
     if (typeof res.data?.id !== "number") {
-      throw new GithubEnterpriseError(
-        "unexpected",
-        `${context}: response missing id`,
-      );
+      throw new GithubEnterpriseError("unexpected", `${context}: response missing id`);
     }
     return toInstallation(res.data);
   }
@@ -542,10 +485,7 @@ export class GithubEnterpriseClient {
 
   private repositoriesPath(org: string, installationId: number): string {
     if (!Number.isInteger(installationId) || installationId <= 0) {
-      throw new GithubEnterpriseError(
-        "validation",
-        "installationId must be a positive integer",
-      );
+      throw new GithubEnterpriseError("validation", "installationId must be a positive integer");
     }
     const ent = encodeURIComponent(this.enterprise);
     return `/enterprises/${ent}/apps/organizations/${encodeURIComponent(org)}/installations/${installationId}/repositories`;
@@ -565,18 +505,9 @@ export class GithubEnterpriseClient {
     const { token } = await this.getInstallationToken();
     const out: AccessibleRepository[] = [];
     for (const repositories of batches) {
-      const res = await this.request<RawRepository[]>(
-        "PATCH",
-        path,
-        token,
-        context,
-        { repositories },
-      );
+      const res = await this.request<RawRepository[]>("PATCH", path, token, context, { repositories });
       if (!Array.isArray(res.data)) {
-        throw new GithubEnterpriseError(
-          "unexpected",
-          `${context}: response is not a list`,
-        );
+        throw new GithubEnterpriseError("unexpected", `${context}: response is not a list`);
       }
       out.push(...res.data.map(toRepository));
     }
@@ -594,15 +525,11 @@ export class GithubEnterpriseClient {
         context,
       );
       if (!Array.isArray(res.data)) {
-        throw new GithubEnterpriseError(
-          "unexpected",
-          `${context}: response is not a list`,
-        );
+        throw new GithubEnterpriseError("unexpected", `${context}: response is not a list`);
       }
       all.push(...res.data);
       const link = res.headers.get("link");
-      const hasNext =
-        link !== null ? /rel="next"/.test(link) : res.data.length >= PER_PAGE;
+      const hasNext = link !== null ? /rel="next"/.test(link) : res.data.length >= PER_PAGE;
       if (!hasNext) break;
     }
     return all;

@@ -279,9 +279,7 @@ describe("planGithubSync (archived repos)", () => {
       }),
     );
     expect(p.skippedOrgs).toEqual([]);
-    expect(p.notApplied).toEqual([
-      { repo: "other/old", reason: ARCHIVED_REASON },
-    ]);
+    expect(p.notApplied).toEqual([{ repo: "other/old", reason: ARCHIVED_REASON }]);
   });
 
   test("an installed archived repo in an unchecked org is kept, not removed", () => {
