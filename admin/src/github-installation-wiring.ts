@@ -18,6 +18,7 @@ import type { Clock } from "./clock.ts";
 import type { GitHubEnterpriseAppService } from "./github-enterprise-apps.ts";
 import { GithubEnterpriseClient } from "./github-enterprise-client.ts";
 import {
+  crawlAgentInstallation,
   DEPLOYMENT_WIDE_ACCOUNT_KEY,
   lookupKeysForApp,
 } from "./github-agent-installation-crawler.ts";
@@ -259,6 +260,16 @@ export function createGithubSync(
       } catch {
         return undefined;
       }
+    },
+    // Re-crawl just the changed org so the UI list is current after apply.
+    refreshAgentSnapshot: async (appId, org, accountId) => {
+      await crawlAgentInstallation({
+        agent: { appId, accountId },
+        org,
+        client,
+        store: cache,
+        clock: { now: deps.now ?? (() => new Date()) },
+      });
     },
     ...deps.syncOverrides,
     installation:
