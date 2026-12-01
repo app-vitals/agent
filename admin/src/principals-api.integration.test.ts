@@ -93,13 +93,13 @@ describeOrSkip("/principals API (integration)", () => {
       }[]
     >`SELECT table_name, is_nullable, column_default FROM information_schema.columns
       WHERE column_name = 'memberId'
-        AND table_name IN ('UserNotificationPrefs','ChatThreadWatch','PushSubscription','AgentMember')
+        AND table_name IN ('UserPrefs','ChatThreadWatch','PushSubscription','AgentMember')
       ORDER BY table_name`;
     expect(cols.map((c) => c.table_name)).toEqual([
       "AgentMember",
       "ChatThreadWatch",
       "PushSubscription",
-      "UserNotificationPrefs",
+      "UserPrefs",
     ]);
     for (const c of cols) {
       expect(c.is_nullable).toBe("NO");
@@ -110,7 +110,7 @@ describeOrSkip("/principals API (integration)", () => {
       JOIN information_schema.constraint_column_usage ccu USING (constraint_name)
       WHERE ccu.column_name = 'memberId'
         AND tc.constraint_type = 'FOREIGN KEY'
-        AND tc.table_name IN ('UserNotificationPrefs','ChatThreadWatch','PushSubscription','AgentMember')`;
+        AND tc.table_name IN ('UserPrefs','ChatThreadWatch','PushSubscription','AgentMember')`;
     expect(Number(fks[0]?.n)).toBe(0);
   });
 });
