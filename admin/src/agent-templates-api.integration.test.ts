@@ -86,11 +86,18 @@ describeOrSkip("/templates (integration)", () => {
       callerScopeResolver: async (email, isAdmin) =>
         isAdmin
           ? { kind: "all" }
-          : {
-              kind: "scoped",
-              accountId: accountByEmail[email] ?? null,
-              agentIds: [],
-            },
+          : email === "member-a@example.com"
+            ? {
+                kind: "scoped",
+                accountId: accountA,
+                agentIds: [],
+                role: "member",
+              }
+            : {
+                kind: "scoped",
+                accountId: accountByEmail[email] ?? null,
+                agentIds: [],
+              },
       sessionSecret: SECRET,
       adminApiKeys: parseAdminApiKeys("root:tok-admin:*,bot:tok-agent:agent-1"),
       agentTokenService: { validate: async () => null },
@@ -504,5 +511,16 @@ describeOrSkip("/templates (integration)", () => {
       expect(res.status).toBe(201);
       expect(((await res.json()) as { accountId: null }).accountId).toBeNull();
     });
+  });
+
+  it("an account member (not owner) is refused on read and write", async () => {
+    const member = await cookie("member-a@example.com");
+    expect((await call("GET", "/templates", member)).status).toBe(403);
+    const put = await call("PUT", "/templates", member, {
+      accountId: accountA,
+      items: [{ kind: "env", key: "FOO", payload: { value: "x" } }],
+    });
+    expect(put.status).toBe(403);
+    expect(await prisma.agentTemplate.count()).toBe(0);
   });
 });

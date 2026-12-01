@@ -4222,7 +4222,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (caller has no account, or names another account / the deployment scope) */
+                /** @description Forbidden (caller is not an account owner, or names another account / the deployment scope) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -4295,7 +4295,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (caller has no account, or names another account / the deployment scope) */
+                /** @description Forbidden (caller is not an account owner, or names another account / the deployment scope) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -4371,7 +4371,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (caller has no account, or names another account / the deployment scope) */
+                /** @description Forbidden (caller is not an account owner, or names another account / the deployment scope) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -4424,7 +4424,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (caller has no account, or names another account / the deployment scope) */
+                /** @description Forbidden (caller is not an account owner, or names another account / the deployment scope) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -4503,7 +4503,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (caller has no account, or names another account / the deployment scope) */
+                /** @description Forbidden (caller is not an account owner, or names another account / the deployment scope) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -4567,7 +4567,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (caller has no account, or names another account / the deployment scope) */
+                /** @description Forbidden (caller is not an account owner, or names another account / the deployment scope) */
                 403: {
                     headers: {
                         [name: string]: unknown;
