@@ -565,11 +565,7 @@ export class GithubSyncService {
     });
     // Refresh the cached snapshot for every org that changed, even after a
     // partial failure (some changes may have landed).
-    await this.refreshChangedOrgs(
-      agent,
-      [...added, ...removed],
-      [...switchedOrgs],
-    );
+    await this.refreshChangedOrgs(agent, [...added, ...removed]);
     if (error !== undefined) {
       return { status: "failed", plan, auditId, error };
     }
@@ -586,13 +582,11 @@ export class GithubSyncService {
   private async refreshChangedOrgs(
     agent: InstallationAgentRecord,
     repos: readonly string[],
-    switchedOrgs: readonly string[],
   ): Promise<void> {
     const refresh = this.deps.refreshAgentSnapshot;
     if (!refresh) return;
     const orgs = new Map<string, string>();
     for (const r of repos) orgs.set(lower(repoOrg(r)), repoOrg(r));
-    for (const o of switchedOrgs) if (!orgs.has(o)) orgs.set(o, o);
     for (const org of orgs.values()) {
       try {
         await refresh(agent, org);
