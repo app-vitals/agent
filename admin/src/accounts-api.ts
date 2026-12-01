@@ -64,7 +64,7 @@ const jsonError = { content: { "application/json": { schema: ErrorSchema } } };
 const errorResponses = {
   401: { description: "Unauthorized", ...jsonError },
   403: { description: "Forbidden (non-admin caller)", ...jsonError },
-  404: { description: "Not found (or self-serve disabled)", ...jsonError },
+  404: { description: "Not found", ...jsonError },
 };
 
 const listAccountsRoute = createRoute({

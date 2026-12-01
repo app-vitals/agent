@@ -92,7 +92,7 @@ export function mountPlatformApis(
   const adminApiApp = createAdminApp(deps.adminApi);
   mount({ name: "admin", prefix: "/", app: adminApiApp, inSpec: true });
 
-  // Platform OpenAPI document — GET /doc, flag-gated (not mounted when off).
+  // Platform OpenAPI document — GET /doc (mounted when the host supplies doc deps).
   if (deps.doc) mountPlatformDoc(root, deps.doc);
 
   mount({
