@@ -8,7 +8,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { GithubSyncService, type GithubSyncDeps } from "./github-sync.ts";
+import { type GithubSyncDeps, GithubSyncService } from "./github-sync.ts";
 import type { InstallationReposPort } from "./installation-repos-service.ts";
 
 const NOW = new Date("2026-11-25T12:00:00.000Z");
@@ -16,7 +16,8 @@ const NOW = new Date("2026-11-25T12:00:00.000Z");
 function setup(opts: { refreshFails?: boolean; noRefresh?: boolean } = {}) {
   let live = ["acme/a", "acme/b", "acme/c"];
   let snapshot = [...live];
-  const refreshed: [number, string, string | null | undefined][] = [];
+  const refreshed: [number | undefined, string, string | null | undefined][] =
+    [];
   const port: InstallationReposPort = {
     listRepos: async () => ({ acme: live }),
     listInstalled: async () => ({
@@ -78,11 +79,10 @@ function setup(opts: { refreshFails?: boolean; noRefresh?: boolean } = {}) {
       ? {}
       : {
           refreshAgentSnapshot: async (
-            appId: number,
+            agent: { appId?: number; accountId?: string | null },
             org: string,
-            accountId?: string | null,
           ) => {
-            refreshed.push([appId, org, accountId]);
+            refreshed.push([agent.appId, org, agent.accountId]);
             if (opts.refreshFails) throw new Error("github down");
             snapshot = [...live];
           },

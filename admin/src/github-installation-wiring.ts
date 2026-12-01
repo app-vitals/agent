@@ -9,25 +9,24 @@
 
 import type { PrismaClient } from "../prisma/client/client.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
-import type {
-  GithubAppsState,
-  GithubAppsStateFn,
-} from "./github-apps-state.ts";
-import type { GithubAccessPreviewFn } from "./github-access-preview.ts";
 import type { Clock } from "./clock.ts";
-import type { GitHubEnterpriseAppService } from "./github-enterprise-apps.ts";
-import { GithubEnterpriseClient } from "./github-enterprise-client.ts";
+import type { GithubAccessPreviewFn } from "./github-access-preview.ts";
 import {
   crawlAgentInstallation,
   DEPLOYMENT_WIDE_ACCOUNT_KEY,
   lookupKeysForApp,
 } from "./github-agent-installation-crawler.ts";
+import type {
+  GithubAppsState,
+  GithubAppsStateFn,
+} from "./github-apps-state.ts";
+import type { GitHubEnterpriseAppService } from "./github-enterprise-apps.ts";
+import { GithubEnterpriseClient } from "./github-enterprise-client.ts";
 import { GithubLookupClient } from "./github-lookup-client.ts";
 import { GitHubRepoCacheService } from "./github-repo-cache.ts";
 import type { CrawlStore } from "./github-repo-crawler.ts";
 import { createRefreshDiscovery } from "./github-repo-refresh-discovery.ts";
 import type { RefreshDiscovery } from "./github-repo-refresher.ts";
-import { canPushForRole } from "./user-repo-access-resolver.ts";
 import { type GithubSyncDeps, GithubSyncService } from "./github-sync.ts";
 import {
   createInstallationPort,
@@ -43,6 +42,7 @@ import {
   type InstalledOrgsClient,
 } from "./installation-repos-service.ts";
 import type { OpenWorkPort } from "./reconcile-open-work.ts";
+import { canPushForRole } from "./user-repo-access-resolver.ts";
 
 export interface GithubInstallationWiringDeps {
   prisma: PrismaClient;
@@ -262,9 +262,9 @@ export function createGithubSync(
       }
     },
     // Re-crawl just the changed org so the UI list is current after apply.
-    refreshAgentSnapshot: async (appId, org, accountId) => {
+    refreshAgentSnapshot: async (agent, org) => {
       await crawlAgentInstallation({
-        agent: { appId, accountId },
+        agent,
         org,
         client,
         store: cache,

@@ -416,9 +416,8 @@ export interface GithubSyncDeps {
    * never fail the apply.
    */
   refreshAgentSnapshot?: (
-    appId: number,
+    agent: InstallationAgentRecord,
     org: string,
-    accountId?: string | null,
   ) => Promise<void>;
 }
 
@@ -621,8 +620,7 @@ export class GithubSyncService {
     // Refresh the cached snapshot for every org that changed, even after a
     // partial failure (some changes may have landed).
     await this.refreshChangedOrgs(
-      appId,
-      agent.accountId,
+      agent,
       [...added, ...removed],
       [...switchedOrgs],
     );
@@ -640,8 +638,7 @@ export class GithubSyncService {
 
   /** Targeted per-org snapshot refresh; a failure is logged, never thrown. */
   private async refreshChangedOrgs(
-    appId: number,
-    accountId: string | null | undefined,
+    agent: InstallationAgentRecord,
     repos: readonly string[],
     switchedOrgs: readonly string[],
   ): Promise<void> {
@@ -652,7 +649,7 @@ export class GithubSyncService {
     for (const o of switchedOrgs) if (!orgs.has(o)) orgs.set(o, o);
     for (const org of orgs.values()) {
       try {
-        await refresh(appId, org, accountId);
+        await refresh(agent, org);
       } catch (err) {
         console.error(
           `[github-sync] snapshot refresh for ${org} failed: ${err instanceof Error ? err.message : String(err)}`,
