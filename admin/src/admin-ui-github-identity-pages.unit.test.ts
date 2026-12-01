@@ -235,6 +235,16 @@ describe("Install on org block (GHC-1.2)", () => {
     expect(html).not.toContain("confirmRemovals");
   });
 
+  test("uninstall confirm shows empty states when nothing would be removed or blocked", () => {
+    const html = renderGithubUninstallConfirm("a", {
+      org: "acme",
+      repos: [],
+      openWork: [],
+    });
+    expect(html).toContain("No agent repos would be removed.");
+    expect(html).toContain("No open tasks or PRs would be blocked.");
+  });
+
   test("uninstall confirm carries confirmRemovals for more than 10 repos", () => {
     const repos = Array.from({ length: 11 }, (_, i) => `acme/r${i}`);
     expect(
