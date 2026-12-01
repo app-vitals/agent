@@ -1,7 +1,7 @@
 /**
  * admin/src/admin-ui-github-identity.smoke.test.ts
- * Smoke tests (app.request()) for the GHE-2.5 GitHub username form post and
- * access preview on the agent detail page. The GHE-1.3 status and the agents
+ * Smoke tests (app.request()) for the GHE-2.5 GitHub username form post on the
+ * agent detail page. The GHE-1.3 status and the agents
  * API are stubbed seams; no DB, no network.
  */
 

@@ -126,7 +126,7 @@ describe("admin UI — GitHub sync card (IRM-3.2)", () => {
       expect(cardHtml).not.toContain("<input");
     });
 
-    it("lookup-only: shows the access preview and the plain installer explanation, no Sync button or installer-backed body", async () => {
+    it("lookup-only: shows the plain installer explanation, no Sync button or installer-backed body", async () => {
       const { app, calls } = setup({
         enterprise: {
           configured: true,

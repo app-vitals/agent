@@ -1275,7 +1275,7 @@ export function renderAgentDetailPage(
     marketplaces?: MarketplaceItem[];
     /**
      * GHE-2.5: the enterprise GitHub apps are configured. With isAdmin this
-     * adds the GitHub username row and the Preview access card; absent or
+     * adds the GitHub username row; absent or
      * false renders the card without them.
      */
     githubEnterpriseConfigured?: boolean;
@@ -1846,7 +1846,7 @@ export function renderAgentDetailPage(
   const appsState: GithubAppsState | undefined =
     opts?.githubAppsState ??
     (opts?.githubEnterpriseConfigured === true ? "both" : undefined);
-  // Username, access preview and the repo-removal flow need the lookup App;
+  // Username and the repo-removal flow need the lookup App;
   // the Sync/Install cards also show for a missing lookup App, to say so.
   const showGithubIdentity =
     isAdmin && (appsState === "both" || appsState === "lookup_only");
@@ -2258,7 +2258,7 @@ export function renderAgentDetailPage(
     </div>`;
 
   // One GitHub card: connect actions plus (admin + enterprise GitHub) the
-  // Preview access and GitHub sync fragments.
+  // GitHub sync fragments.
   const githubCardBody = `${githubConnectActionsHtml}${showGithubCards ? renderGithubSyncCard(agent.id, { hasAppId: "GH_APP_ID" in envVars, githubUsername: agent.githubUsername, ...(appsState === "both" ? {} : { appsState }) }) : ""}${showGithubIdentity ? renderGithubInstallCard(agent.id, appsState) : ""}`;
   const githubSection =
     canManage && githubCardBody.trim() !== ""
