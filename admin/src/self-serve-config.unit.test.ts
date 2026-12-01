@@ -20,7 +20,6 @@ describe("parseSelfServeConfig", () => {
     expect(config).toEqual({
       enabled: false,
       defaultMaxAgents: 0,
-      contactEmail: "dan@app-vitals.com",
     });
     expect(warnings).toEqual([]);
   });
@@ -64,16 +63,10 @@ describe("parseSelfServeConfig", () => {
     },
   );
 
-  it("uses a custom contact email, trimmed", () => {
+  it("no longer reads a contact email", () => {
     expect(
-      parse({ SHIPWRIGHT_SELF_SERVE_CONTACT_EMAIL: " ops@example.com " }).config
+      parse({ SHIPWRIGHT_SELF_SERVE_CONTACT_EMAIL: "ops@example.com" }).config
         .contactEmail,
-    ).toBe("ops@example.com");
-  });
-
-  it("falls back to the default contact when blank", () => {
-    expect(
-      parse({ SHIPWRIGHT_SELF_SERVE_CONTACT_EMAIL: "  " }).config.contactEmail,
-    ).toBe("dan@app-vitals.com");
+    ).toBeUndefined();
   });
 });

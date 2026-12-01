@@ -88,9 +88,11 @@ describe("renderAccountPage", () => {
 });
 
 describe("renderZeroQuotaNotice", () => {
-  test("shows request-a-trial message with escaped contact address", () => {
-    const html = renderZeroQuotaNotice("dan@app-vitals.com");
-    expect(html).toContain("Email dan@app-vitals.com to request a trial");
+  test("shows a neutral limit message with no contact address", () => {
+    const html = renderZeroQuotaNotice();
+    expect(html).toContain("This account has reached its agent limit.");
+    expect(html).not.toContain("trial");
+    expect(html).not.toContain("mailto:");
   });
 });
 

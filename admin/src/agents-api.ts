@@ -37,7 +37,7 @@ import {
   ACCOUNT_CREATE_ERROR_MESSAGES,
   accountIdFromScope,
   createAccountIdFromScope,
-  getSelfServeSpecialty,
+  getOwnerAgentSpecialty,
   isAccountCreateErrorCode,
 } from "./account-agent-create.ts";
 import {
@@ -2716,7 +2716,9 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     // unassigned agents). A session user with an account (flag on) may create
     // agents in THEIR account only: accountId comes from the resolved scope —
     // never the body — and the type is forced to the self-serve specialty.
-    let accountId: string | undefined;
+    // Admins may name an account (body.accountId); with none named,
+    // createAgent() picks the only account or asks for a choice.
+    let accountId: string | undefined = body.accountId;
     let memberCreator: MemberCreator = {
       platformAdmin: true,
       ownerOfAccountId: null,
@@ -2776,7 +2778,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       {
         name: body.name,
         specialty:
-          accountId !== undefined ? getSelfServeSpecialty() : body.specialty,
+          c.get("isAdmin") === true ? body.specialty : getOwnerAgentSpecialty(),
         ...(accountId !== undefined ? { accountId } : {}),
         // PAI-1.2: owner comes from the authenticated caller only; the body
         // schema has no owner field, so a client-supplied one is stripped.

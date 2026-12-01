@@ -829,6 +829,7 @@ type CreateAgentErrorCode =
   | "provision_failed"
   | "quota_exceeded"
   | "account_inactive"
+  | "account_required"
   | "member_account_unresolved"
   | "member_not_permitted"
   | typeof ANTHROPIC_CREDENTIALS_BLOCKED_CODE;
@@ -909,15 +910,22 @@ function parseLines(
 async function checkAccountQuota(
   tx: PrismaTransactionClient,
   accountId: string,
+  opts: { enforceQuota?: boolean } = {},
 ): Promise<"account_inactive" | "quota_exceeded" | null> {
   const rows = await tx.$queryRaw<{ status: string; maxAgents: number }[]>`
     SELECT "status", "maxAgents" FROM "Account" WHERE "id" = ${accountId} FOR UPDATE`;
   const account = rows[0];
   if (!account) return "account_inactive";
   if (account.status !== "active") return "account_inactive";
+  // Platform admins are not limited by the per-account agent count.
+  if (opts.enforceQuota === false) return null;
   const count = await tx.agent.count({ where: { accountId } });
   return count >= account.maxAgents ? "quota_exceeded" : null;
 }
+
+/** Shown when an admin creates an agent without an account and several exist. */
+export const ACCOUNT_REQUIRED_MESSAGE =
+  "More than one account exists. Choose the account for this agent.";
 
 /** Thrown inside the create transaction so a member failure rolls everything back. */
 class MemberEnsureFailure extends Error {
@@ -1028,8 +1036,33 @@ export async function createAgent(
         // Quota enforcement must precede the create so a rejected request
         // writes nothing. Skipped when tx is undefined (admin-ui.ts test
         // doubles without runTransaction pass no real transaction).
-        if (input.accountId !== undefined && tx) {
-          const denied = await checkAccountQuota(tx, input.accountId);
+        // Every new agent gets an account when accounts exist: a platform
+        // admin who names none gets the only account, or must choose one when
+        // there are several. No account rows keeps the unassigned behavior.
+        let accountId = input.accountId;
+        if (
+          accountId === undefined &&
+          tx &&
+          input.memberCreator?.platformAdmin
+        ) {
+          const accounts = await tx.account.findMany({
+            select: { id: true },
+            take: 2,
+          });
+          if (accounts.length === 1) {
+            accountId = (accounts[0] as { id: string }).id;
+          } else if (accounts.length > 1) {
+            return {
+              ok: false,
+              errorCode: "account_required",
+              errorMessage: ACCOUNT_REQUIRED_MESSAGE,
+            };
+          }
+        }
+        if (accountId !== undefined && tx) {
+          const denied = await checkAccountQuota(tx, accountId, {
+            enforceQuota: input.memberCreator?.platformAdmin !== true,
+          });
           if (denied) return { ok: false, errorCode: denied };
         }
 
@@ -1039,9 +1072,7 @@ export async function createAgent(
             selfHosted: !inCluster,
             specialty,
             restrictSlackToMembers,
-            ...(input.accountId !== undefined
-              ? { accountId: input.accountId }
-              : {}),
+            ...(accountId !== undefined ? { accountId } : {}),
             ...(ownerEmail !== undefined ? { ownerEmail } : {}),
             ...(input.templateDetached ? { templateDetached: true } : {}),
           },
@@ -1178,7 +1209,7 @@ export async function createAgent(
             if (tx) {
               const ensured = await ensureAccountMember(tx, {
                 email,
-                agentAccountId: input.accountId ?? null,
+                agentAccountId: accountId ?? null,
                 ...(input.memberCreator
                   ? { creator: input.memberCreator }
                   : {}),

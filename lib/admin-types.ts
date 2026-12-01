@@ -5018,6 +5018,8 @@ export interface components {
             restrictSlackToMembersRaw?: string;
             claudeCodeOauthToken?: string;
             anthropicApiKey?: string;
+            /** @example acct_123 */
+            accountId?: string;
             /**
              * @example {
              *       "ANTHROPIC_MODEL": "claude-opus-4-1"

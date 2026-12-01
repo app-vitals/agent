@@ -32,7 +32,7 @@ import { sign, verify } from "hono/jwt";
 import {
   accountIdFromScope,
   createAccountIdFromScope,
-  getSelfServeSpecialty,
+  getOwnerAgentSpecialty,
 } from "./account-agent-create.ts";
 import type { AccountCreatedNotifier } from "./account-created-notifier.ts";
 import { fireAccountCreatedNotification } from "./account-created-notifier.ts";
@@ -129,7 +129,11 @@ import type { AgentTemplateService } from "./agent-templates.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
 import type { AgentToolService } from "./agent-tools.ts";
 import type { AgentService } from "./agents.ts";
-import { createAgent, describeRepoNameCollision } from "./agents.ts";
+import {
+  ACCOUNT_REQUIRED_MESSAGE,
+  createAgent,
+  describeRepoNameCollision,
+} from "./agents.ts";
 import { AnthropicCredentialsBlockedError } from "./anthropic-credential-guard.ts";
 import {
   audioContentTypeForFilename,
@@ -176,10 +180,7 @@ import {
   sanitizeStartUrl,
 } from "./pwa.ts";
 import { secretsEqual } from "./secrets-equal.ts";
-import {
-  DEFAULT_SELF_SERVE_CONTACT_EMAIL,
-  type SelfServeConfig,
-} from "./self-serve-config.ts";
+import type { SelfServeConfig } from "./self-serve-config.ts";
 import {
   SETUP_RESUME_COOKIE,
   SETUP_RESUME_TTL_SECONDS,
@@ -1624,17 +1625,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         // malformed/tampered query param — render without the panel
       }
     }
-    // SSP-3.2: a zero-quota account sees a request-a-trial message and a
-    // disabled create button instead of the create CTA.
-    let zeroQuotaContactEmail: string | undefined;
-    if (accountServices) {
+    // SSP-3.2: a zero-quota account sees a limit message and a disabled
+    // create button instead of the create CTA. Platform admins are not limited.
+    let zeroQuota = false;
+    if (accountServices && !c.var.isAdmin) {
       const account = await accountServices.accounts.getByMemberEmail(
         c.var.userEmail,
       );
-      if (account && account.maxAgents === 0) {
-        zeroQuotaContactEmail =
-          selfServe?.contactEmail ?? DEFAULT_SELF_SERVE_CONTACT_EMAIL;
-      }
+      zeroQuota = account?.maxAgents === 0;
     }
     // SSP-5.2: admins get an Account column.
     let accountNames: Map<string, string> | undefined;
@@ -1652,9 +1650,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         queueActivityLinks: deps.queueActivityLinks,
         successMsg,
         manualSteps,
-        zeroQuotaNotice: zeroQuotaContactEmail
-          ? renderZeroQuotaNotice(zeroQuotaContactEmail)
-          : undefined,
+        zeroQuotaNotice: zeroQuota ? renderZeroQuotaNotice() : undefined,
       }),
     );
   });
@@ -1694,8 +1690,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       "In-cluster provisioning is not enabled on this admin service — create a self-hosted agent instead.",
     provision_failed:
       "Failed to provision the agent's cluster resources — the agent was not created.",
-    quota_exceeded: "This account has reached its agent limit.",
+    quota_exceeded:
+      "This account has reached its agent limit. Delete an agent to free a slot.",
     account_inactive: "This account is not active.",
+    account_required: ACCOUNT_REQUIRED_MESSAGE,
     ...deps.agentDetailErrorMessages,
   };
 
@@ -1754,9 +1752,15 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     if (!c.var.isAdmin && accountId === null) {
       return new Response("Forbidden", { status: 403 });
     }
-    let selfServeOpts:
-      | { remaining: number; max: number; contactEmail: string }
-      | undefined;
+    let selfServeOpts: { remaining: number; max: number } | undefined;
+    // Platform admins pick the account when more than one exists.
+    let accountChoices: { id: string; name: string }[] | undefined;
+    if (c.var.isAdmin && accountServices) {
+      const all = await accountServices.accounts.listWithCounts();
+      if (all.length > 1) {
+        accountChoices = all.map((a) => ({ id: a.id, name: a.name }));
+      }
+    }
     if (accountId !== null && accountService) {
       const [account, count] = await Promise.all([
         accountService.getById(accountId),
@@ -1765,8 +1769,6 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       selfServeOpts = {
         remaining: Math.max(0, (account?.maxAgents ?? 0) - count),
         max: account?.maxAgents ?? 0,
-        contactEmail:
-          selfServe?.contactEmail ?? DEFAULT_SELF_SERVE_CONTACT_EMAIL,
       };
     }
     const rawError = c.req.query("error") ?? undefined;
@@ -1782,6 +1784,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           accountId,
         ),
         ...(selfServeOpts ? { selfServe: selfServeOpts } : {}),
+        ...(accountChoices ? { accountChoices } : {}),
         ...(templateService
           ? {
               template: {
@@ -1806,6 +1809,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
     let name: string | undefined;
     let specialty: string | undefined;
+    let chosenAccountId: string | undefined;
     let reposRaw: string | undefined;
     let authorAllowlistRaw: string | undefined;
     let patchAuthorAllowlistRaw: string | undefined;
@@ -1832,6 +1836,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       envRaw = formData.get("env")?.toString();
       name = formData.get("name")?.toString()?.trim();
       specialty = formData.get("type")?.toString()?.trim();
+      chosenAccountId =
+        formData.get("accountId")?.toString()?.trim() || undefined;
       reposRaw = formData.get("repos")?.toString()?.trim();
       authorAllowlistRaw = formData.get("authorAllowlist")?.toString()?.trim();
       patchAuthorAllowlistRaw = formData
@@ -1878,9 +1884,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       );
     }
     const connectSlack = connectSlackRaw === "true";
-    // SSP-4.2: account users always create self-serve-specialty agents in their own
-    // account — any submitted type/accountId is ignored.
-    if (accountId !== null) specialty = getSelfServeSpecialty();
+    // Account owners always create the default agent type in their own
+    // account — any submitted type/accountId is ignored. Platform admins
+    // choose the type, and the account when several exist.
+    const targetAccountId = c.var.isAdmin
+      ? chosenAccountId
+      : (accountId ?? undefined);
+    if (accountId !== null) specialty = getOwnerAgentSpecialty();
     // Absent/unrecognized runtime means self-hosted — the historical behavior
     // of this form. createAgent() below re-derives this same value itself
     // (it owns the runtime/provisioning validation); it's recomputed here
@@ -1943,7 +1953,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         restrictSlackToMembersRaw,
         claudeCodeOauthToken,
         anthropicApiKey,
-        ...(accountId !== null ? { accountId } : {}),
+        ...(targetAccountId !== undefined
+          ? { accountId: targetAccountId }
+          : {}),
         ...(templateDetachedRaw === "true" ? { templateDetached: true } : {}),
         ...(Object.keys(explicitEnv).length > 0 ? { env: explicitEnv } : {}),
         // PAI-1.2: owner is the authenticated session user, never form data.

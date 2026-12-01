@@ -11,7 +11,7 @@
  */
 
 import { PROGRESS_LABELS } from "@app-vitals/agent-lib/progress-phases";
-import { getSelfServeSpecialty } from "./account-agent-create.ts";
+import { getOwnerAgentSpecialty } from "./account-agent-create.ts";
 import {
   renderGithubAccessCard,
   renderGithubInstallCard,
@@ -579,7 +579,9 @@ export function renderNewLocalAgentPage(
      * remaining agent quota and the prerequisites, and pins the type to
      * the self-serve specialty (the server forces it regardless).
      */
-    selfServe?: { remaining: number; max: number; contactEmail: string };
+    selfServe?: { remaining: number; max: number };
+    /** Platform admins: accounts to pick from when more than one exists. */
+    accountChoices?: { id: string; name: string }[];
     /**
      * ATP-2.4: present when agent templates are available. Lists the
      * template-provided defaults and adds the opt-out checkbox; `allowEnv`
@@ -648,8 +650,7 @@ export function renderNewLocalAgentPage(
       ${
         selfServe.remaining <= 0
           ? `<p style="font-size:13px;color:var(--vos-danger-text);margin-bottom:8px">
-        This account has reached its agent limit. Delete an agent to free a slot,
-        or contact <a href="mailto:${escapeHtml(selfServe.contactEmail)}">${escapeHtml(selfServe.contactEmail)}</a> for more.
+        This account has reached its agent limit. Delete an agent to free a slot.
       </p>`
           : ""
       }
@@ -701,8 +702,17 @@ export function renderNewLocalAgentPage(
           </div>
         </fieldset>`
     : "";
+  const accountFieldHtml = opts?.accountChoices
+    ? `<div class="form-group">
+          <label class="form-label" for="accountId">Account <span style="color:#ef4444">*</span></label>
+          <select id="accountId" name="accountId" class="form-input" required>
+            <option value="">Choose an account</option>
+            ${opts.accountChoices.map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.name)}</option>`).join("\n")}
+          </select>
+        </div>`
+    : "";
   const typeFieldHtml = selfServe
-    ? `<input type="hidden" name="type" value="${escapeHtml(getSelfServeSpecialty())}" />`
+    ? `<input type="hidden" name="type" value="${escapeHtml(getOwnerAgentSpecialty())}" />`
     : `<div class="form-group">
           <label class="form-label" for="type">Specialty <span style="color:#ef4444">*</span></label>
           <select id="type" name="type" class="form-input" required>
@@ -742,6 +752,7 @@ export function renderNewLocalAgentPage(
           />
         </div>
         ${typeFieldHtml}
+        ${accountFieldHtml}
         <fieldset style="border:1px solid var(--vos-border);border-radius:8px;padding:16px">
           <legend style="font-size:13px;font-weight:600;padding:0 8px">Runtime</legend>
           <div class="form-group" style="margin-bottom:0">

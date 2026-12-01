@@ -8325,11 +8325,7 @@ describe("admin UI — agents list account features, self-serve off and on", () 
     const base = makeMockDeps();
     return createAdminUIApp(
       makeMockDeps({
-        selfServe: {
-          enabled,
-          defaultMaxAgents: 0,
-          contactEmail: "quota@example.com",
-        },
+        selfServe: { enabled, defaultMaxAgents: 0 },
         callerScopeResolver: async () => ({
           kind: "scoped" as const,
           accountId: "acct-a",
@@ -8368,7 +8364,7 @@ describe("admin UI — agents list account features, self-serve off and on", () 
       expect(body).toContain('href="/admin/accounts/acct-a"');
     });
 
-    it(`self-serve ${label}: an owner of a zero-limit account sees the contact notice`, async () => {
+    it(`self-serve ${label}: an owner of a zero-limit account sees the limit notice`, async () => {
       const cookie = await makeSessionCookie(
         SESSION_SECRET,
         "google-sub-owner",
@@ -8379,7 +8375,10 @@ describe("admin UI — agents list account features, self-serve off and on", () 
         headers: { Cookie: `admin_session=${cookie}` },
       });
       expect(res.status).toBe(200);
-      expect(await res.text()).toContain("quota@example.com");
+      const body = await res.text();
+      expect(body).toContain("This account has reached its agent limit.");
+      expect(body).not.toContain("request a trial");
+      expect(body).not.toContain("quota@example.com");
     });
   }
 });

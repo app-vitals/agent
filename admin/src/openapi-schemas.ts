@@ -190,6 +190,12 @@ export const CreateAgentBodySchema = z
     claudeCodeOauthToken: z.string().optional(),
     anthropicApiKey: z.string().optional(),
     /**
+     * Account for the new agent. Platform admins only: with one account it is
+     * used when omitted, with several it must be given. Ignored for account
+     * owners, whose agents always go to their own account.
+     */
+    accountId: z.string().min(1).optional().openapi({ example: "acct_123" }),
+    /**
      * Explicit env values. They override the agent template per key and are
      * kept as the agent's own (never overwritten by a template reconcile).
      */

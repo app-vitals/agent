@@ -445,8 +445,6 @@ spec:
               value: "enabled"
             - name: SHIPWRIGHT_SELF_SERVE_DEFAULT_MAX_AGENTS
               value: {{ .defaultMaxAgents | default 0 | quote }}
-            - name: SHIPWRIGHT_SELF_SERVE_CONTACT_EMAIL
-              value: {{ .contactEmail | quote }}
             {{- end }}
             {{- end }}
             {{- with .Values.admin.ask }}

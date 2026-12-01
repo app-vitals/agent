@@ -619,6 +619,11 @@
           "anthropicApiKey": {
             "type": "string"
           },
+          "accountId": {
+            "type": "string",
+            "minLength": 1,
+            "example": "acct_123"
+          },
           "env": {
             "type": "object",
             "additionalProperties": {

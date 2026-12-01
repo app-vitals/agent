@@ -22,7 +22,6 @@ Enable it with the Helm chart's `selfServe.enabled=true`, which injects `SHIPWRI
 |---|---|
 | `SHIPWRIGHT_SELF_SERVE_ENABLED` | `enabled` opens signup and turns on the tenant pod restrictions; anything else leaves both off. |
 | `SHIPWRIGHT_SELF_SERVE_DEFAULT_MAX_AGENTS` | Quota given to self-created accounts (default `0`). |
-| `SHIPWRIGHT_SELF_SERVE_CONTACT_EMAIL` | Address shown to users who need quota (default `dan@app-vitals.com`). |
 
 ## Sign-in and invites
 
@@ -60,7 +59,7 @@ A non-admin session is non-admin at the JSON API too: the `admin_session` cookie
 
 Owners create, configure and delete agents in their account, up to quota; members use them:
 
-- Agents are provisioned with the resolved self-serve specialty (configurable via `SHIPWRIGHT_SELF_SERVE_AGENT_TYPE`, defaulting to the platform's default specialty).
+- Account owners create only the deployment default agent type (`SHIPWRIGHT_DEFAULT_AGENT_TYPE`); platform admins choose any type.
 - **Bring your own credentials:** an Anthropic API key or Claude Code OAuth token supplied at create time, a Slack app (can use a Slack App Configuration Token stored by the account owner at `/admin/settings/slack-config-token`, or pasted per agent), and a GitHub PAT, manual GitHub App entry or the auto App manifest flow under the customer's own org. The new-agent form lists these prerequisites and the remaining quota.
 - Full per-agent control: settings, repos, allowlists, envs (including `ANTHROPIC_*`, `SLACK_*`, `GH_*`), crons, tools, plugins, tokens, chat, members and delete. There is **no reserved-key lockdown** in Phase 1 — tenants can run arbitrary shell in their pods through tools and cron `preCheck`, so containment relies on the isolation below.
 - The Tasks, PRs and Sessions views show only the account's own rows.
