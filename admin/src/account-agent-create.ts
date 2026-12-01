@@ -3,8 +3,8 @@
  *
  * Shared rules for self-serve agent creation by account users (SSP-4.2),
  * used by both the admin UI form handler and the JSON API route so the two
- * cannot drift: account users always create the self-serve specialty (see
- * getSelfServeSpecialty) stamped with THEIR account (never a client-supplied
+ * cannot drift: account owners always create the default agent type (see
+ * getOwnerAgentSpecialty) stamped with THEIR account (never a client-supplied
  * one), and quota / account-status failures surface as clear messages.
  */
 
@@ -12,16 +12,24 @@ import type { CallerScope } from "./caller-scope.ts";
 import { resolveDefaultSpecialtyName } from "./specialty-types.ts";
 
 /**
- * The only specialty account users may create: SHIPWRIGHT_SELF_SERVE_AGENT_TYPE
- * when set, else the platform's default specialty (SHIPWRIGHT_DEFAULT_AGENT_TYPE,
- * "specialist" when unset).
+ * The only type an account owner may create: the deployment's default agent
+ * type (SHIPWRIGHT_DEFAULT_AGENT_TYPE, "specialist" when unset). Platform
+ * admins choose any type.
+ */
+export function getOwnerAgentSpecialty(
+  env: Record<string, string | undefined> = process.env,
+): string {
+  return resolveDefaultSpecialtyName(env);
+}
+
+/**
+ * @deprecated The separate self-serve agent type setting is no longer read;
+ * this is the default agent type. Use getOwnerAgentSpecialty().
  */
 export function getSelfServeSpecialty(
   env: Record<string, string | undefined> = process.env,
 ): string {
-  return (
-    env.SHIPWRIGHT_SELF_SERVE_AGENT_TYPE || resolveDefaultSpecialtyName(env)
-  );
+  return getOwnerAgentSpecialty(env);
 }
 
 /** Account the caller may create agents in, or null when they have none. */
@@ -31,7 +39,8 @@ export function accountIdFromScope(scope: CallerScope): string | null {
 
 /** Clear, user-facing messages for the account-specific createAgent() errors. */
 export const ACCOUNT_CREATE_ERROR_MESSAGES = {
-  quota_exceeded: "This account has reached its agent limit.",
+  quota_exceeded:
+    "This account has reached its agent limit. Delete an agent to free a slot.",
   account_inactive: "This account is not active.",
 } as const;
 

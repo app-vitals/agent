@@ -16,17 +16,11 @@ tests:
           content:
             name: SHIPWRIGHT_SELF_SERVE_DEFAULT_MAX_AGENTS
             value: "0"
-      - notContains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: SHIPWRIGHT_SELF_SERVE_CONTACT_EMAIL
-            value: "dan@app-vitals.com"
 
-  - it: renders all three env vars when enabled
+  - it: renders both env vars when enabled
     set:
       selfServe.enabled: true
       selfServe.defaultMaxAgents: 3
-      selfServe.contactEmail: ops@example.com
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
@@ -38,7 +32,7 @@ tests:
           content:
             name: SHIPWRIGHT_SELF_SERVE_DEFAULT_MAX_AGENTS
             value: "3"
-      - contains:
+      - notContains:
           path: spec.template.spec.containers[0].env
           content:
             name: SHIPWRIGHT_SELF_SERVE_CONTACT_EMAIL

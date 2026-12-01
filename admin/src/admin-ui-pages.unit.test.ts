@@ -4333,7 +4333,7 @@ describe("renderAgentDetailPage — canManage gating (SSP-4.3)", () => {
 
 describe("renderNewLocalAgentPage — self-serve account user (SSP-4.2)", () => {
   const CODING_TYPE = { name: "coding", displayName: "Coding Agent" };
-  const selfServe = { remaining: 2, max: 3, contactEmail: "help@example.com" };
+  const selfServe = { remaining: 2, max: 3 };
 
   test("shows remaining quota and the credential prerequisites", () => {
     const html = renderNewLocalAgentPage(USER_NAME, [CODING_TYPE], {
@@ -4355,31 +4355,22 @@ describe("renderNewLocalAgentPage — self-serve account user (SSP-4.2)", () => 
   });
 
   describe("hidden type input", () => {
-    const saved = {
-      selfServe: process.env.SHIPWRIGHT_SELF_SERVE_AGENT_TYPE,
-      defaultType: process.env.SHIPWRIGHT_DEFAULT_AGENT_TYPE,
-    };
-    const restore = (key: string, value: string | undefined) => {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    };
+    const saved = process.env.SHIPWRIGHT_DEFAULT_AGENT_TYPE;
     afterEach(() => {
-      restore("SHIPWRIGHT_SELF_SERVE_AGENT_TYPE", saved.selfServe);
-      restore("SHIPWRIGHT_DEFAULT_AGENT_TYPE", saved.defaultType);
+      if (saved === undefined) delete process.env.SHIPWRIGHT_DEFAULT_AGENT_TYPE;
+      else process.env.SHIPWRIGHT_DEFAULT_AGENT_TYPE = saved;
     });
 
-    test("carries the SHIPWRIGHT_SELF_SERVE_AGENT_TYPE value instead of a type select", () => {
-      process.env.SHIPWRIGHT_SELF_SERVE_AGENT_TYPE = "base";
+    test("carries the deployment default type instead of a type select", () => {
+      process.env.SHIPWRIGHT_DEFAULT_AGENT_TYPE = "base";
       const html = renderNewLocalAgentPage(USER_NAME, [CODING_TYPE], {
         selfServe,
       });
       expect(html).toContain('<input type="hidden" name="type" value="base"');
-      expect(html).not.toContain('name="type" value="coding"');
       expect(html).not.toMatch(/<select[^>]*name="type"/);
     });
 
-    test("falls back to the resolved default specialty when the env is unset", () => {
-      delete process.env.SHIPWRIGHT_SELF_SERVE_AGENT_TYPE;
+    test("falls back to specialist when the default is unset", () => {
       delete process.env.SHIPWRIGHT_DEFAULT_AGENT_TYPE;
       const html = renderNewLocalAgentPage(USER_NAME, [CODING_TYPE], {
         selfServe,
@@ -4390,12 +4381,26 @@ describe("renderNewLocalAgentPage — self-serve account user (SSP-4.2)", () => 
     });
   });
 
-  test("at zero remaining, explains the limit and points at the contact email", () => {
+  test("at zero remaining, explains the limit without a contact address", () => {
     const html = renderNewLocalAgentPage(USER_NAME, [CODING_TYPE], {
       selfServe: { ...selfServe, remaining: 0 },
     });
     expect(html).toContain("agent limit");
-    expect(html).toContain("help@example.com");
+    expect(html).not.toContain("mailto:");
+  });
+
+  test("admin form offers an account select only when choices are given", () => {
+    const withChoices = renderNewLocalAgentPage(USER_NAME, [CODING_TYPE], {
+      accountChoices: [
+        { id: "a1", name: "Alpha" },
+        { id: "a2", name: "Beta" },
+      ],
+    });
+    expect(withChoices).toMatch(/<select[^>]*name="accountId"/);
+    expect(withChoices).toContain('value="a2">Beta');
+    expect(renderNewLocalAgentPage(USER_NAME, [CODING_TYPE])).not.toContain(
+      'name="accountId"',
+    );
   });
 
   test("admin form (no selfServe opt) is unchanged", () => {
@@ -4408,9 +4413,9 @@ describe("renderNewLocalAgentPage — self-serve account user (SSP-4.2)", () => 
 describe("renderAgentsPage zero-quota notice (SSP-3.2)", () => {
   test("replaces the create CTA with the notice and a disabled button", () => {
     const html = renderAgentsPage([], "u@x.com", true, "UTC", {
-      zeroQuotaNotice: renderZeroQuotaNotice("dan@app-vitals.com"),
+      zeroQuotaNotice: renderZeroQuotaNotice(),
     });
-    expect(html).toContain("Email dan@app-vitals.com to request a trial");
+    expect(html).toContain("This account has reached its agent limit.");
     expect(html).toContain("disabled");
     expect(html).not.toContain(
       '<a href="/admin/agents/new" class="btn btn-primary">',

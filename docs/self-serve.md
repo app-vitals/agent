@@ -22,7 +22,6 @@ Enable it with the Helm chart's `selfServe.enabled=true`, which injects `SHIPWRI
 |---|---|
 | `SHIPWRIGHT_SELF_SERVE_ENABLED` | `enabled` opens signup and turns on the tenant pod restrictions; anything else leaves both off. |
 | `SHIPWRIGHT_SELF_SERVE_DEFAULT_MAX_AGENTS` | Quota given to self-created accounts (default `0`). |
-| `SHIPWRIGHT_SELF_SERVE_CONTACT_EMAIL` | Address shown to users who need quota (default `dan@app-vitals.com`). |
 
 ## Sign-in and invites
 
@@ -38,7 +37,7 @@ Account owners can invite by email, list and revoke pending invites, remove memb
 
 ## Quota and trials
 
-Each account has a `maxAgents` quota. Self-created accounts start at the configured default, normally `0`. At zero quota the agents page shows an empty state telling the user to email the contact address to request a trial, and the create button is disabled.
+Each account has a `maxAgents` quota. Self-created accounts start at the configured default, normally `0`. At zero quota the agents page shows an empty state telling the user the account has reached its agent limit, and the create button is disabled.
 
 - **Quota** counts the account's non-deleted agents. Creation fails with a clear error when `count >= maxAgents` or the account is not `active`, and nothing is created or provisioned. The check runs inside the creating transaction, so concurrent creates cannot exceed the quota. Deleting an agent frees quota immediately.
 - **Granting quota.** A platform admin raises `maxAgents` on the account from `/admin/accounts` (or `PATCH /accounts/:id`). The admin can also edit `name` and `plan`, set `trialExpiresAt`, suspend or reactivate the account, and manage its members and invites.
@@ -60,7 +59,7 @@ A non-admin session is non-admin at the JSON API too: the `admin_session` cookie
 
 Owners create, configure and delete agents in their account, up to quota; members use them:
 
-- Agents are provisioned with the resolved self-serve specialty (configurable via `SHIPWRIGHT_SELF_SERVE_AGENT_TYPE`, defaulting to the platform's default specialty).
+- Account owners create only the deployment default agent type (`SHIPWRIGHT_DEFAULT_AGENT_TYPE`); platform admins choose any type.
 - **Bring your own credentials:** an Anthropic API key or Claude Code OAuth token supplied at create time, a Slack app (can use a Slack App Configuration Token stored by the account owner at `/admin/settings/slack-config-token`, or pasted per agent), and a GitHub PAT, manual GitHub App entry or the auto App manifest flow under the customer's own org. The new-agent form lists these prerequisites and the remaining quota.
 - Full per-agent control: settings, repos, allowlists, envs (including `ANTHROPIC_*`, `SLACK_*`, `GH_*`), crons, tools, plugins, tokens, chat, members and delete. There is **no reserved-key lockdown** in Phase 1 — tenants can run arbitrary shell in their pods through tools and cron `preCheck`, so containment relies on the isolation below.
 - The Tasks, PRs and Sessions views show only the account's own rows.

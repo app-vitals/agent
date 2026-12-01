@@ -1671,6 +1671,71 @@ describe("admin UI — account users create / delete agents (SSP-4.2)", () => {
     });
   });
 
+  describe("platform admin account choice", () => {
+    let adminCookie: string;
+    beforeAll(async () => {
+      adminCookie = await makeSessionCookie(true, "admin@example.com");
+    });
+
+    const accountRows = (ids: string[]) =>
+      ids.map((id) => ({ id, name: `Acct ${id}` }));
+
+    function adminDeps(ids: string[]) {
+      const { deps, created } = depsCapturingCreate(null);
+      return {
+        created,
+        deps: {
+          ...deps,
+          accountServices: {
+            accounts: {
+              listWithCounts: async () => accountRows(ids),
+              getByMemberEmail: async () => null,
+            },
+            members: { getByEmail: async () => null },
+          } as never,
+        } as AdminUIDeps,
+      };
+    }
+
+    it("GET /admin/agents/new — shows an account select only with several accounts", async () => {
+      const several = await createAdminUIApp(
+        adminDeps(["a1", "a2"]).deps,
+      ).request("/admin/agents/new", {
+        headers: { Cookie: `admin_session=${adminCookie}` },
+      });
+      const severalHtml = await several.text();
+      expect(severalHtml).toContain('name="accountId"');
+      expect(severalHtml).toContain("Acct a2");
+      expect(severalHtml).toMatch(/<select[^>]*name="type"/);
+
+      const one = await createAdminUIApp(adminDeps(["a1"]).deps).request(
+        "/admin/agents/new",
+        { headers: { Cookie: `admin_session=${adminCookie}` } },
+      );
+      expect(await one.text()).not.toContain('name="accountId"');
+    });
+
+    it("GET /admin/agents/new — an owner never sees an account or type choice", async () => {
+      const { deps } = depsCapturingCreate("acct-a");
+      const res = await createAdminUIApp(deps).request("/admin/agents/new", {
+        headers: { Cookie: `admin_session=${accountCookie}` },
+      });
+      const html = await res.text();
+      expect(html).not.toContain('name="accountId"');
+      expect(html).not.toMatch(/<select[^>]*name="type"/);
+    });
+
+    it("POST /admin/agents — the chosen account and type are used", async () => {
+      const { deps, created } = adminDeps(["a1", "a2"]);
+      const res = await createAdminUIApp(deps).request(
+        "/admin/agents",
+        form(adminCookie, { name: "made", type: TYPE, accountId: "a2" }),
+      );
+      expect(res.status).toBe(302);
+      expect(created[0]).toMatchObject({ accountId: "a2", specialty: TYPE });
+    });
+  });
+
   it("POST /admin/agents — non-admin without an account gets 403", async () => {
     const { deps, created } = depsCapturingCreate(null);
     const res = await createAdminUIApp(deps).request(

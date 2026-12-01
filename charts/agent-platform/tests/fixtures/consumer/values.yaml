@@ -717,8 +717,6 @@ selfServe:
   enabled: false
   # -- Default per-account agent quota (integer >= 0).
   defaultMaxAgents: 0
-  # -- Contact address shown when a user needs more quota.
-  contactEmail: dan@app-vitals.com
   networkPolicy:
     # -- Render a NetworkPolicy isolating tenant agent pods (label
     # shipwright.dev/tenant=true) in the agent namespace: egress to DNS, the

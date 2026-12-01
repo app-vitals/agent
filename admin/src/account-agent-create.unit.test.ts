@@ -7,28 +7,26 @@ import { describe, expect, it } from "bun:test";
 import {
   canCreateAgent,
   createAccountIdFromScope,
+  getOwnerAgentSpecialty,
   getSelfServeSpecialty,
 } from "./account-agent-create.ts";
 import type { CallerScope } from "./caller-scope.ts";
 
-describe("getSelfServeSpecialty", () => {
-  it("defaults to specialist", () => {
-    expect(getSelfServeSpecialty({})).toBe("specialist");
+describe("getOwnerAgentSpecialty", () => {
+  it("is the deployment default agent type", () => {
+    expect(getOwnerAgentSpecialty({})).toBe("specialist");
     expect(
-      getSelfServeSpecialty({ SHIPWRIGHT_DEFAULT_AGENT_TYPE: "fixture" }),
+      getOwnerAgentSpecialty({ SHIPWRIGHT_DEFAULT_AGENT_TYPE: "fixture" }),
     ).toBe("fixture");
-    expect(
-      getSelfServeSpecialty({
-        SHIPWRIGHT_DEFAULT_AGENT_TYPE: "fixture",
-        SHIPWRIGHT_SELF_SERVE_AGENT_TYPE: "other",
-      }),
-    ).toBe("other");
   });
 
-  it("honours SHIPWRIGHT_SELF_SERVE_AGENT_TYPE", () => {
-    expect(
-      getSelfServeSpecialty({ SHIPWRIGHT_SELF_SERVE_AGENT_TYPE: "base" }),
-    ).toBe("base");
+  it("ignores the retired self-serve agent type setting", () => {
+    const env = {
+      SHIPWRIGHT_DEFAULT_AGENT_TYPE: "fixture",
+      SHIPWRIGHT_SELF_SERVE_AGENT_TYPE: "other",
+    };
+    expect(getOwnerAgentSpecialty(env)).toBe("fixture");
+    expect(getSelfServeSpecialty(env)).toBe("fixture");
   });
 });
 

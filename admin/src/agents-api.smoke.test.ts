@@ -11,7 +11,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { sign } from "hono/jwt";
 import type { Prisma } from "../prisma/client/client.ts";
-import { getSelfServeSpecialty } from "./account-agent-create.ts";
+import { getOwnerAgentSpecialty } from "./account-agent-create.ts";
 import type { PatchAgentCronRunInput } from "./agent-cron-runs.ts";
 import { AgentEnvService } from "./agent-envs.ts";
 import type {
@@ -68,7 +68,7 @@ function fakeSpecialtyTypes(
   // (the platform test run points it at the fixture specialty, not "coding").
   byType: Record<string, SpecialtyType> = {
     coding: CODING_TYPE,
-    [getSelfServeSpecialty()]: CODING_TYPE,
+    [getOwnerAgentSpecialty()]: CODING_TYPE,
   },
 ): AdminDeps["specialtyRegistry"] {
   return {
@@ -5392,7 +5392,7 @@ describe("admin API — account users create and delete agents (SSP-4.2)", () =>
       },
     });
 
-  it("account user creates an agent stamped with their own accountId and the self-serve specialty", async () => {
+  it("account user creates an agent stamped with their own accountId and the default type", async () => {
     const { deps, created } = makeAccountDeps("acct-a");
     const res = await post(
       createAdminApp(deps),
@@ -5403,7 +5403,7 @@ describe("admin API — account users create and delete agents (SSP-4.2)", () =>
     expect(created).toHaveLength(1);
     expect(created[0]).toMatchObject({
       accountId: "acct-a",
-      specialty: getSelfServeSpecialty(),
+      specialty: getOwnerAgentSpecialty(),
     });
   });
 
@@ -5417,7 +5417,7 @@ describe("admin API — account users create and delete agents (SSP-4.2)", () =>
     expect(res.status).toBe(200);
     expect(created[0]).toMatchObject({
       accountId: "acct-a",
-      specialty: getSelfServeSpecialty(),
+      specialty: getOwnerAgentSpecialty(),
     });
   });
 
@@ -5443,15 +5443,113 @@ describe("admin API — account users create and delete agents (SSP-4.2)", () =>
     expect(created).toHaveLength(0);
   });
 
-  it("platform admin create stays unassigned (no accountId)", async () => {
-    const { deps, created } = makeAccountDeps("acct-a");
+  // A transaction double answering the few queries createAgent() makes for
+  // account assignment and the quota check.
+  function fakeTx(accounts: string[], opts: { agents?: number } = {}) {
+    return {
+      account: {
+        findMany: async () => accounts.map((id) => ({ id })),
+      },
+      $queryRaw: async () => [{ status: "active", maxAgents: 1 }],
+      agent: { count: async () => opts.agents ?? 0 },
+      agentEnv: { findMany: async () => [] },
+    } as never;
+  }
+
+  function depsWithAccounts(
+    accounts: string[],
+    opts: { agents?: number } = {},
+    accountId: string | null = "acct-a",
+  ) {
+    const made = makeAccountDeps(accountId);
+    const tx = fakeTx(accounts, opts);
+    made.deps = {
+      ...made.deps,
+      agentService: {
+        ...made.deps.agentService,
+        runTransaction: async (fn: (tx: never) => Promise<unknown>) => fn(tx),
+      } as never,
+    };
+    return made;
+  }
+
+  it("platform admin create with no accounts stays unassigned", async () => {
+    const { deps, created } = depsWithAccounts([]);
+    const res = await post(
+      createAdminApp(deps),
+      { name: "Admin Made", specialty: "coding" },
+      await makeSessionCookie(),
+    );
+    expect(res.status).toBe(200);
+    expect(created[0]?.accountId).toBeUndefined();
+  });
+
+  it("platform admin create with one account assigns it without asking", async () => {
+    const { deps, created } = depsWithAccounts(["acct-only"]);
+    const res = await post(
+      createAdminApp(deps),
+      { name: "Admin Made", specialty: "coding" },
+      await makeSessionCookie(),
+    );
+    expect(res.status).toBe(200);
+    expect(created[0]).toMatchObject({
+      accountId: "acct-only",
+      specialty: "coding",
+    });
+  });
+
+  it("platform admin create with several accounts and none named is a clear 400", async () => {
+    const { deps, created } = depsWithAccounts(["acct-a", "acct-b"]);
+    const res = await post(
+      createAdminApp(deps),
+      { name: "Admin Made", specialty: "coding" },
+      await makeSessionCookie(),
+    );
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toContain(
+      "Choose the account",
+    );
+    expect(created).toHaveLength(0);
+  });
+
+  it("platform admin create with several accounts uses the named account and type", async () => {
+    const { deps, created } = depsWithAccounts(["acct-a", "acct-b"]);
     const res = await post(
       createAdminApp(deps),
       { name: "Admin Made", specialty: "coding", accountId: "acct-b" },
       await makeSessionCookie(),
     );
     expect(res.status).toBe(200);
-    expect(created[0]?.accountId).toBeUndefined();
+    expect(created[0]).toMatchObject({
+      accountId: "acct-b",
+      specialty: "coding",
+    });
+  });
+
+  it("platform admin is not limited by the account's agent limit", async () => {
+    const { deps, created } = depsWithAccounts(["acct-a"], { agents: 5 });
+    const res = await post(
+      createAdminApp(deps),
+      { name: "Admin Made", specialty: "coding" },
+      await makeSessionCookie(),
+    );
+    expect(res.status).toBe(200);
+    expect(created).toHaveLength(1);
+  });
+
+  it("an owner at the limit gets the neutral limit message", async () => {
+    const { deps, created } = depsWithAccounts(["acct-a"], { agents: 1 });
+    const res = await post(
+      createAdminApp(deps),
+      { name: "Mine", specialty: "coding" },
+      await accountCookie(),
+    );
+    expect(res.status).toBe(403);
+    const message = ((await res.json()) as { error: string }).error;
+    expect(message).toContain("agent limit");
+    expect(message.toLowerCase()).not.toContain("trial");
+    expect(message).not.toContain("@");
+    expect(created).toHaveLength(0);
   });
 
   it.each([

@@ -7,7 +7,11 @@
  * resolved config as deps.
  */
 
-export const DEFAULT_SELF_SERVE_CONTACT_EMAIL = "dan@app-vitals.com";
+/**
+ * @deprecated The contact address is no longer used; kept as an export so
+ * existing consumers keep compiling.
+ */
+export const DEFAULT_SELF_SERVE_CONTACT_EMAIL = "";
 
 /** Structural env shape — accepts `process.env` or a plain test object. */
 type SelfServeEnv = Readonly<Record<string, string | undefined>>;
@@ -17,8 +21,8 @@ export interface SelfServeConfig {
   enabled: boolean;
   /** Default per-account agent quota (integer >= 0). */
   defaultMaxAgents: number;
-  /** Contact address shown when a user needs more quota. */
-  contactEmail: string;
+  /** @deprecated No longer set or read; kept optional for existing consumers. */
+  contactEmail?: string;
 }
 
 /**
@@ -44,9 +48,5 @@ export function parseSelfServeConfig(
     }
   }
 
-  const contactEmail =
-    env.SHIPWRIGHT_SELF_SERVE_CONTACT_EMAIL?.trim() ||
-    DEFAULT_SELF_SERVE_CONTACT_EMAIL;
-
-  return { enabled, defaultMaxAgents, contactEmail };
+  return { enabled, defaultMaxAgents };
 }

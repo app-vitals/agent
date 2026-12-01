@@ -252,7 +252,7 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
     expect(await prisma.accountMember.findMany()).toEqual([]);
   });
 
-  it("with several accounts and none on the agent, creation fails and rolls back records made for earlier emails", async () => {
+  it("with several accounts and an owner-less agent, a member email still fails and rolls back records made for earlier emails", async () => {
     const acct = await prisma.account.create({ data: { name: "A" } });
     await prisma.accountMember.create({
       data: { accountId: acct.id, email: "known@example.com", role: "owner" },
@@ -262,7 +262,9 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
       deps(),
       baseInput({
         memberEmailsRaw: "known@example.com\nnew@example.com",
-        memberCreator: { platformAdmin: true, ownerOfAccountId: null },
+        // No memberCreator: no account is chosen for the agent, so the new
+        // email has nowhere to go.
+        memberCreator: { platformAdmin: false, ownerOfAccountId: null },
       }),
     );
     expect(result.ok).toBe(false);
@@ -590,6 +592,114 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
       expect(await prisma.agentTool.count({ where: { agentId } })).toBe(
         CODING_TYPE.tools.length,
       );
+    });
+  });
+
+  describe("account assignment for new agents", () => {
+    const admin = { platformAdmin: true, ownerOfAccountId: null };
+
+    it("with no accounts, an admin create stays unassigned", async () => {
+      const result = await createAgent(
+        deps(),
+        baseInput({ memberCreator: admin }),
+      );
+      if (!result.ok) throw new Error("expected success");
+      expect(result.agent.accountId).toBeNull();
+    });
+
+    it("with one account, an admin create is assigned to it without asking", async () => {
+      const acct = await prisma.account.create({ data: { name: "Solo" } });
+      const result = await createAgent(
+        deps(),
+        baseInput({ memberCreator: admin }),
+      );
+      if (!result.ok) throw new Error("expected success");
+      expect(result.agent.accountId).toBe(acct.id);
+    });
+
+    it("with one account, a new member email gets a membership in the agent's account", async () => {
+      const acct = await prisma.account.create({ data: { name: "Solo" } });
+      const result = await createAgent(
+        deps(),
+        baseInput({ memberCreator: admin, memberEmailsRaw: "new@example.com" }),
+      );
+      if (!result.ok) throw new Error("expected success");
+      const member = await prisma.accountMember.findUniqueOrThrow({
+        where: { email: "new@example.com" },
+      });
+      expect(member.accountId).toBe(acct.id);
+    });
+
+    it("with several accounts, an admin create without an account is rejected and writes nothing", async () => {
+      await prisma.account.create({ data: { name: "One" } });
+      await prisma.account.create({ data: { name: "Two" } });
+      const result = await createAgent(
+        deps(),
+        baseInput({ memberCreator: admin }),
+      );
+      expect(result.ok).toBe(false);
+      if (result.ok) throw new Error("expected failure");
+      expect(result.errorCode).toBe("account_required");
+      expect(result.errorMessage).toContain("Choose the account");
+      expect(await prisma.agent.count()).toBe(0);
+    });
+
+    it("with several accounts, an admin create naming an account uses it and adds members there", async () => {
+      await prisma.account.create({ data: { name: "One" } });
+      const two = await prisma.account.create({ data: { name: "Two" } });
+      const result = await createAgent(
+        deps(),
+        baseInput({
+          memberCreator: admin,
+          accountId: two.id,
+          memberEmailsRaw: "new@example.com",
+        }),
+      );
+      if (!result.ok) throw new Error("expected success");
+      expect(result.agent.accountId).toBe(two.id);
+      expect(
+        (
+          await prisma.accountMember.findUniqueOrThrow({
+            where: { email: "new@example.com" },
+          })
+        ).accountId,
+      ).toBe(two.id);
+    });
+
+    it("an owner stays limited by maxAgents while an admin is not", async () => {
+      const acct = await prisma.account.create({
+        data: { name: "Capped", maxAgents: 1 },
+      });
+      const owner = { platformAdmin: false, ownerOfAccountId: acct.id };
+      const first = await createAgent(
+        deps(),
+        baseInput({ name: "first", accountId: acct.id, memberCreator: owner }),
+      );
+      expect(first.ok).toBe(true);
+      const blocked = await createAgent(
+        deps(),
+        baseInput({ name: "second", accountId: acct.id, memberCreator: owner }),
+      );
+      expect(blocked).toEqual({ ok: false, errorCode: "quota_exceeded" });
+      const byAdmin = await createAgent(
+        deps(),
+        baseInput({ name: "third", accountId: acct.id, memberCreator: admin }),
+      );
+      expect(byAdmin.ok).toBe(true);
+      expect(await prisma.agent.count({ where: { accountId: acct.id } })).toBe(
+        2,
+      );
+    });
+
+    it("an admin cannot create in an inactive account", async () => {
+      const acct = await prisma.account.create({
+        data: { name: "Off", status: "suspended" },
+      });
+      const result = await createAgent(
+        deps(),
+        baseInput({ accountId: acct.id, memberCreator: admin }),
+      );
+      expect(result).toEqual({ ok: false, errorCode: "account_inactive" });
     });
   });
 
