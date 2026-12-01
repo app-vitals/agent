@@ -133,6 +133,40 @@ describe("renderInstallationReposBody", () => {
     expect(html).not.toContain('data-reason="app-id-mismatch"');
   });
 
+  it("says the snapshot is still syncing when it is incomplete", () => {
+    const html = renderInstallationReposBody({
+      complete: false,
+      orgs: [{ org: "acme", repos: [] }],
+    });
+    expect(html).toContain("have not finished syncing yet");
+  });
+
+  it("renders empty orgs, cannot-push hints and access details", () => {
+    const html = renderInstallationReposBody({
+      orgs: [
+        { org: "empty", repos: [] },
+        {
+          org: "acme",
+          repos: [
+            {
+              fullName: "acme/ro",
+              userCanPush: false,
+              accessCheckedAt: "2026-11-25T00:00:00.000Z",
+              accessAttempts: 2,
+              accessError: "boom <e>",
+            },
+            { fullName: "acme/rw", userCanPush: true },
+          ],
+        },
+      ],
+    });
+    expect(html).toContain("No repos.");
+    expect(html).toContain("user cannot push");
+    expect(html).toContain("user can push");
+    expect(html).toContain("2 failed attempts");
+    expect(html).toContain("error: boom &lt;e&gt;");
+  });
+
   it("shows a distinct GH_APP_ID mismatch message", () => {
     const html = renderInstallationReposBody(
       { orgs: [] },
