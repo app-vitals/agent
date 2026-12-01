@@ -1,0 +1,22 @@
+{
+  "accounts": [
+    {
+      "id": "example-account-a",
+      "name": "Example Account A",
+      "maxAgents": 1,
+      "agents": ["example-agent-one"],
+      "members": [
+        { "email": "owner@example.com", "role": "owner" },
+        { "email": "teammate@example.com", "role": "member" }
+      ]
+    },
+    {
+      "id": "example-home",
+      "agents": ["example-agent-two", "example-agent-three"]
+    }
+  ],
+  "settings": [
+    { "setting": "githubLookupApp", "toAccountId": "example-home" },
+    { "setting": "slackConfigToken", "toAccountId": "example-home" }
+  ]
+}

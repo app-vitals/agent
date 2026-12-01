@@ -19,6 +19,7 @@ const DOCS = [
   "agent-api-resources.md",
   "anthropic-usage-by-agent.md",
   "self-serve.md",
+  "account-move.md",
   "agent.md",
   "agent-ops.md",
   "agent-web-ui.md",

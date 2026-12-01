@@ -107,6 +107,11 @@ restore, shared by the API, UI and sweeper), `account-email.ts`,
 `account-trial-warning-sweeper.ts` and `account-trial-expiry-sweeper.ts` (per
 account). Expiry disables crons only; nothing is deprovisioned.
 
+Moving between accounts: `account-move.ts` (plan, apply and reverse) and its
+CLI `move-accounts.ts` create accounts and move members (in place), agents and
+deployment-wide settings, driven by a mapping file; see
+[account-move.md](account-move.md).
+
 Email-to-member helpers: `ensure-account-member.ts` (`ensureAccountMember()`, shared by the agent member add route and by member emails at agent creation) reuses an existing `AccountMember` unchanged, otherwise creates a `member` record only when the target account is unambiguous (the agent's account, or the sole Account). `member-rows.ts` (`deleteMemberRows()`) removes the member-keyed rows (AgentMember, ChatThreadWatch, PushSubscription, UserNotificationPrefs) in the same transaction when an `AccountMember` is deleted.
 
 ### External integrations

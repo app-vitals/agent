@@ -66,6 +66,13 @@ Owners create, configure and delete agents in their account, up to quota; member
 
 The create path is shared with `POST /agents`; see [Agent API](./agent-api.md).
 
+## Splitting a deployment into accounts
+
+To move existing agents, members and deployment-wide settings into accounts,
+use the admin account move tool; see [account-move.md](account-move.md). Task
+data moves separately with the task store's own move script, in the order that
+page describes.
+
 ## Isolation model and known limits
 
 Phase 1 is "option A": tenants share one Kubernetes namespace (`SHIPWRIGHT_K8S_NAMESPACE`) with these controls. The label and CPU limit are applied only with `SHIPWRIGHT_SELF_SERVE_ENABLED=enabled`:

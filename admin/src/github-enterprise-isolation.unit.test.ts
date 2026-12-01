@@ -18,6 +18,9 @@ const ALLOWED = new Set([
   "admin/src/github-enterprise-api.ts",
   "admin/src/admin-boot.ts",
   "admin/src/github-installation-wiring.ts",
+  // multi-account-2.6: the account move tool re-scopes rows (id, accountId,
+  // role only); the last test below keeps it away from the key column.
+  "admin/src/account-move.ts",
 ]);
 
 function sources(dir: string, out: string[] = []): string[] {
@@ -106,6 +109,20 @@ describe("GitHub Enterprise key isolation", () => {
       expect(src).not.toMatch(/github-enterprise-apps/);
       // Uploaded content is never logged.
       expect(src).not.toMatch(/console\.|logger\./);
+    }
+  });
+
+  it("the account move tool never selects or returns the private key", () => {
+    const src = readFileSync(join(REPO, "admin/src/account-move.ts"), "utf-8");
+    expect(src).not.toMatch(
+      /privateKeyEncrypted|getPrivateKey|github-enterprise-apps/,
+    );
+    // Every query on the table names its columns, so the key is never loaded.
+    const calls = src.split("gitHubEnterpriseApp.").slice(1);
+    expect(calls.length).toBeGreaterThan(0);
+    for (const call of calls) {
+      const body = call.slice(0, call.indexOf("})") + 2);
+      expect(body).toMatch(/select/);
     }
   });
 
