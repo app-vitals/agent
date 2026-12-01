@@ -378,52 +378,6 @@ jobs:
           DOCKERFILE: ${{ matrix.dockerfile }}
         run: docker build -f "$DOCKERFILE" -t "$IMAGE:$VERSION" .
 
-      # Report-only (exit-code 0): fixable HIGH/CRITICAL findings, OS packages
-      # and application dependencies scanned separately. Not gated on dry_run, so
-      # a rehearsal exercises the scan; it runs before any push.
-      - name: Trivy scan (OS packages)
-        if: ${{ steps.exists.outputs.exists != 'true' }}
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: ${{ env.IMAGE }}:${{ env.VERSION }}
-          scan-type: image
-          vuln-type: os
-          version: v0.76.2
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: "0"
-          format: table
-          output: trivy-os.txt
-
-      - name: Trivy scan (application dependencies)
-        if: ${{ steps.exists.outputs.exists != 'true' }}
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: ${{ env.IMAGE }}:${{ env.VERSION }}
-          scan-type: image
-          vuln-type: library
-          version: v0.76.2
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: "0"
-          format: table
-          output: trivy-deps.txt
-
-      - name: Trivy findings to job summary
-        if: ${{ !cancelled() && steps.exists.outputs.exists != 'true' }}
-        run: |
-          {
-            echo "## Trivy $IMAGE:$VERSION (report-only, HIGH/CRITICAL, fixable)"
-            echo "### OS packages"
-            echo '```'
-            cat trivy-os.txt
-            echo '```'
-            echo "### Application dependencies"
-            echo '```'
-            cat trivy-deps.txt
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
       - name: Verify browser launch under sandbox restrictions
         if: ${{ matrix.image == 'agent' && steps.exists.outputs.exists != 'true' }}
         run: |

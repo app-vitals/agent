@@ -139,7 +139,9 @@ describe("release workflow", () => {
       "${{ needs.resolve.outputs.version }}",
     );
     const i = names.indexOf("Stamp the agent-platform plugin version");
-    expect(i).toBeGreaterThan(names.indexOf("Check whether the image tag already exists"));
+    expect(i).toBeGreaterThan(
+      names.indexOf("Check whether the image tag already exists"),
+    );
     expect(i).toBeLessThan(names.indexOf("Build image"));
     // bun must be installed before the stamp step runs.
     const bun = names.findIndex((n) => String(n).includes("setup-bun"));
@@ -235,43 +237,28 @@ describe("agent-chat image", () => {
   });
 });
 
-describe("image scan and digest hand-off", () => {
-  const TRIVY =
-    "aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25";
+describe("image build and digest hand-off", () => {
   const steps = () => stepsOf("publish-image");
   const idxByName = (n: string) => steps().findIndex((s) => s.name === n);
-  const scans = () => steps().filter((s) => String(s.uses).startsWith(TRIVY));
 
-  test("Trivy scans OS packages and dependencies after Build and before Push, report-only", () => {
-    const found = scans();
-    expect(found.map((s) => s.with["vuln-type"]).sort()).toEqual([
-      "library",
-      "os",
-    ]);
-    for (const s of found) {
-      expect(s.with["image-ref"]).toBe("${{ env.IMAGE }}:${{ env.VERSION }}");
-      expect(s.with.severity).toBe("HIGH,CRITICAL");
-      expect(s.with["ignore-unfixed"]).toBe(true);
-      expect(s.with["exit-code"]).toBe("0");
-      const i = steps().indexOf(s);
-      expect(i).toBeGreaterThan(idxByName("Build image"));
-      expect(i).toBeLessThan(idxByName("Push image"));
-    }
+  test("the release workflow runs no image scan; scanning is the scheduled image-scan workflow", () => {
+    const raw = readFileSync(
+      join(root, ".github/workflows/release.yml"),
+      "utf8",
+    );
+    expect(raw.toLowerCase()).not.toContain("trivy");
+    expect(
+      steps().some((s) => String(s.run ?? "").includes("GITHUB_STEP_SUMMARY")),
+    ).toBe(false);
   });
 
-  test("dry runs still scan: scan steps are not gated on dry_run", () => {
-    for (const s of scans()) {
-      expect(String(s.if)).not.toContain("dry_run");
-      expect(String(s.if)).toContain("exists != 'true'");
-    }
-    const summary = steps().find((s) =>
-      String(s.run).includes("GITHUB_STEP_SUMMARY"),
-    );
-    expect(summary).toBeDefined();
-    expect(String(summary?.if ?? "")).not.toContain("dry_run");
-    expect(steps().indexOf(summary as Step)).toBeLessThan(
-      idxByName("Push image"),
-    );
+  test("the image is built and smoke-tested before it is pushed", () => {
+    const build = idxByName("Build image");
+    const push = idxByName("Push image");
+    expect(build).toBeGreaterThanOrEqual(0);
+    expect(push).toBeGreaterThan(build);
+    expect(idxByName("Base-image contract smoke test")).toBeGreaterThan(build);
+    expect(idxByName("Base-image contract smoke test")).toBeLessThan(push);
   });
 
   test("the push step captures the pushed digest and uploads it per matrix entry", () => {
@@ -368,11 +355,7 @@ describe("tag-push publish gating", () => {
   // `guard` is skipped on a tag push, and the default success() condition
   // fails when any ancestor was skipped, so every downstream job must opt out
   // with !cancelled() and gate on the results it actually depends on.
-  const downstream = [
-    "publish-npm",
-    "publish-image",
-    "consumer-smoke",
-  ];
+  const downstream = ["publish-npm", "publish-image", "consumer-smoke"];
 
   test.each(downstream)(
     "%s runs when guard is skipped but not when resolve fails or the run is cancelled",
