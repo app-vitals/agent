@@ -1172,11 +1172,12 @@ describe("canProvision", () => {
   });
 });
 
-describe("KubernetesAgentProvisioner.reconcile() — tenant drift (SSP-7.1)", () => {
+describe("KubernetesAgentProvisioner — tenant pod restrictions (SSP-7.1)", () => {
   const agentId = "cmqalfjcm000m4101iharq28k";
   const resourceName = sanitizeAgentName(agentId);
+  const TENANT = "shipwright.dev/tenant";
 
-  async function seededWithPlatformManifest() {
+  function build(tenantPodRestrictions?: boolean) {
     const k8s = new RecordedKubernetesClient({
       deployments: {},
       secrets: {},
@@ -1185,43 +1186,116 @@ describe("KubernetesAgentProvisioner.reconcile() — tenant drift (SSP-7.1)", ()
     const provisioner = new KubernetesAgentProvisioner(
       k8s,
       stubTokens() as AgentTokenService,
-      BASE_CONFIG,
+      {
+        ...BASE_CONFIG,
+        ...(tenantPodRestrictions === undefined
+          ? {}
+          : { tenantPodRestrictions }),
+      },
     );
-    await provisioner.provision(agentId); // created as a platform agent
     return { k8s, provisioner };
   }
 
-  it("detects a missing tenant label + CPU limit as drift and patches", async () => {
-    const { k8s, provisioner } = await seededWithPlatformManifest();
+  async function seededWithPlatformManifest(tenantPodRestrictions?: boolean) {
+    const built = build(tenantPodRestrictions);
+    await built.provisioner.provision(agentId); // created as a platform agent
+    return built;
+  }
 
-    const result = await provisioner.reconcile([
-      { id: agentId, accountId: "acct_1" },
-    ]);
-
-    expect(result.updated).toEqual([agentId]);
+  async function deployment(
+    k8s: RecordedKubernetesClient,
+  ): Promise<Record<string, string | undefined>> {
     const dep = await k8s.getDeployment(NAMESPACE, resourceName);
-    expect(dep.spec.template.metadata.labels["shipwright.dev/tenant"]).toBe(
-      "true",
-    );
-    expect(dep.spec.template.spec.containers[0]?.resources?.limits?.cpu).toBe(
-      "2",
-    );
+    return {
+      podLabel: dep.spec.template.metadata.labels[TENANT],
+      deploymentLabel: dep.metadata.labels?.[TENANT],
+      cpuLimit: dep.spec.template.spec.containers[0]?.resources?.limits?.cpu,
+    };
+  }
+
+  describe("restrictions on (self-serve signup enabled)", () => {
+    it("provisions an account agent with the tenant label and a CPU limit", async () => {
+      const { k8s, provisioner } = build(true);
+      await provisioner.provision(agentId, { accountId: "acct_1" });
+      expect(await deployment(k8s)).toEqual({
+        podLabel: "true",
+        deploymentLabel: "true",
+        cpuLimit: "2",
+      });
+    });
+
+    it("detects a missing tenant label + CPU limit as drift and patches", async () => {
+      const { k8s, provisioner } = await seededWithPlatformManifest(true);
+
+      const result = await provisioner.reconcile([
+        { id: agentId, accountId: "acct_1" },
+      ]);
+
+      expect(result.updated).toEqual([agentId]);
+      const dep = await deployment(k8s);
+      expect(dep.podLabel).toBe("true");
+      expect(dep.cpuLimit).toBe("2");
+    });
+
+    it("is a no-op once the tenant Deployment matches", async () => {
+      const { provisioner } = await seededWithPlatformManifest(true);
+      await provisioner.reconcile([{ id: agentId, accountId: "acct_1" }]);
+      const second = await provisioner.reconcile([
+        { id: agentId, accountId: "acct_1" },
+      ]);
+      expect(second.updated).toEqual([]);
+    });
+
+    it("does not touch platform agents (no accountId)", async () => {
+      const { provisioner } = await seededWithPlatformManifest(true);
+      const result = await provisioner.reconcile([{ id: agentId }]);
+      expect(result.updated).toEqual([]);
+    });
   });
 
-  it("is a no-op once the tenant Deployment matches", async () => {
-    const { provisioner } = await seededWithPlatformManifest();
-    await provisioner.reconcile([{ id: agentId, accountId: "acct_1" }]);
-    const second = await provisioner.reconcile([
-      { id: agentId, accountId: "acct_1" },
-    ]);
-    expect(second.updated).toEqual([]);
-  });
+  const offCases: Array<[string, boolean | undefined]> = [
+    ["restrictions off", false],
+    ["restrictions unset", undefined],
+  ];
+  for (const [label, setting] of offCases) {
+    describe(`${label} (self-serve signup disabled)`, () => {
+      it("provisions an account agent with no tenant label and no CPU limit", async () => {
+        const { k8s, provisioner } = build(setting);
+        await provisioner.provision(agentId, { accountId: "acct_1" });
+        expect(await deployment(k8s)).toEqual({
+          podLabel: undefined,
+          deploymentLabel: undefined,
+          cpuLimit: undefined,
+        });
+      });
 
-  it("does not touch platform agents (no accountId)", async () => {
-    const { provisioner } = await seededWithPlatformManifest();
-    const result = await provisioner.reconcile([{ id: agentId }]);
-    expect(result.updated).toEqual([]);
-  });
+      it("reconciling an account agent adds no tenant label and no CPU limit", async () => {
+        const { k8s, provisioner } = await seededWithPlatformManifest(setting);
+        const result = await provisioner.reconcile([
+          { id: agentId, accountId: "acct_1" },
+        ]);
+        expect(result.updated).toEqual([]);
+        expect(await deployment(k8s)).toEqual({
+          podLabel: undefined,
+          deploymentLabel: undefined,
+          cpuLimit: undefined,
+        });
+      });
+
+      it("recreating a missing account agent adds no tenant label and no CPU limit", async () => {
+        const { k8s, provisioner } = build(setting);
+        const result = await provisioner.reconcile([
+          { id: agentId, accountId: "acct_1" },
+        ]);
+        expect(result.recreated).toEqual([agentId]);
+        expect(await deployment(k8s)).toEqual({
+          podLabel: undefined,
+          deploymentLabel: undefined,
+          cpuLimit: undefined,
+        });
+      });
+    });
+  }
 });
 
 // ─── Claude policy drift + reconcile patch ──────────────────────────────────

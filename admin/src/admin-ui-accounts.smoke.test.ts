@@ -279,15 +279,15 @@ describe("/admin/accounts", () => {
     }
   });
 
-  it("404 everywhere when flag is off, even for admin", async () => {
+  it("serves every route to admins with the self-serve flag off", async () => {
     const { app } = setup({ enabled: false });
     expect(
       (await app.request("/admin/accounts", { headers: ADMIN })).status,
-    ).toBe(404);
+    ).toBe(200);
     expect(
       (await app.request("/admin/accounts/a1", { headers: ADMIN })).status,
-    ).toBe(404);
-    expect((await post(app, "/admin/accounts/a1/suspend", {})).status).toBe(
+    ).toBe(200);
+    expect((await post(app, "/admin/accounts/a1/suspend", {})).status).not.toBe(
       404,
     );
   });

@@ -101,7 +101,7 @@ export function mountPlatformApis(
     app: createAccountsApp(deps.accounts),
     inSpec: false,
     specExclusion:
-      "flag-gated (self-serve signup); never part of the committed platform spec",
+      "account administration (admin-only); never part of the committed platform spec",
   });
   // The three apps below own disjoint prefixes, so their relative order does
   // not affect routing; it is fixed to keep the committed spec's key order.

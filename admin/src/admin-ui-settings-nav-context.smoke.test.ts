@@ -147,6 +147,30 @@ describe("contract: nav item present iff its route is registered", () => {
       present: true,
     },
     {
+      name: "Accounts on, self-serve off",
+      deps: {
+        selfServe: { ...selfServe, enabled: false },
+        accountServices: accountServices("admin@example.com"),
+      },
+      path: SETTINGS_ACCOUNTS_PATH,
+      present: true,
+    },
+    {
+      name: "Accounts on, no self-serve config",
+      deps: { accountServices: accountServices("admin@example.com") },
+      path: SETTINGS_ACCOUNTS_PATH,
+      present: true,
+    },
+    {
+      name: "Account page, self-serve off",
+      deps: {
+        selfServe: { ...selfServe, enabled: false },
+        accountServices: accountServices("admin@example.com"),
+      },
+      path: SETTINGS_ACCOUNT_PATH,
+      present: true,
+    },
+    {
       name: "Accounts off",
       deps: {},
       path: SETTINGS_ACCOUNTS_PATH,

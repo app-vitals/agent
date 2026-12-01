@@ -41,3 +41,30 @@ describe("buildProvisioner pod label configuration", () => {
     ).toThrow("reserved key");
   });
 });
+
+describe("buildProvisioner tenant pod restrictions", () => {
+  const config = (env: Record<string, string>) =>
+    (
+      buildProvisioner(
+        { SHIPWRIGHT_K8S_PROVISIONING: "enabled", ...env },
+        {} as AgentTokenService,
+      ) as unknown as { config: { tenantPodRestrictions?: boolean } }
+    ).config;
+
+  it("are on only when SHIPWRIGHT_SELF_SERVE_ENABLED is exactly enabled", () => {
+    expect(
+      config({ SHIPWRIGHT_SELF_SERVE_ENABLED: "enabled" })
+        .tenantPodRestrictions,
+    ).toBe(true);
+  });
+
+  it.each(["", "true", "disabled"])(
+    "are off for SHIPWRIGHT_SELF_SERVE_ENABLED=%p and when unset",
+    (value) => {
+      expect(
+        config({ SHIPWRIGHT_SELF_SERVE_ENABLED: value }).tenantPodRestrictions,
+      ).toBe(false);
+      expect(config({}).tenantPodRestrictions).toBe(false);
+    },
+  );
+});

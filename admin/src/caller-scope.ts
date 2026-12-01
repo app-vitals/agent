@@ -7,9 +7,10 @@
  *
  * Resolved per request from the caller's email — the account is deliberately
  * NOT stored in the session JWT, so membership changes take effect
- * immediately. Account agents contribute to the scope only for account owners
- * and only when the self-serve flag is on; members (and flag off) get exactly
- * the AgentMember-only scope.
+ * immediately. Account agents contribute to the scope only for account
+ * owners; members get exactly the AgentMember-only scope. The self-serve
+ * setting does not change the scope (it controls only signup and the tenant
+ * pod restrictions).
  */
 
 import type { AccountService } from "./accounts.ts";
@@ -28,7 +29,11 @@ export type CallerScope =
 interface CallerScopeInput {
   email: string;
   isAdmin: boolean;
-  flagEnabled: boolean;
+  /**
+   * @deprecated Ignored. The self-serve setting no longer changes the scope;
+   * kept optional so existing callers keep compiling.
+   */
+  flagEnabled?: boolean;
 }
 
 /** I/O boundary of the resolver — injected so the logic stays unit-testable. */
@@ -55,7 +60,7 @@ export type ViewerRole = "admin" | "owner" | "member";
 /**
  * The caller's role: `admin` for allowlisted callers, otherwise the
  * AccountMember.role (`owner` | `member`), or null when the caller has no
- * account. Independent of the self-serve flag.
+ * account. Independent of the self-serve setting.
  */
 export async function resolveViewerRole(
   input: { email: string; isAdmin: boolean },
@@ -78,9 +83,7 @@ export async function resolveCallerScope(
   if (input.isAdmin) return { kind: "all" };
   const email = input.email.toLowerCase();
 
-  const accountId = input.flagEnabled
-    ? await deps.getAccountIdByEmail(email)
-    : null;
+  const accountId = await deps.getAccountIdByEmail(email);
   // Only owners get account-wide agents; with no role dep the role is unknown
   // and the legacy behavior (account agents contribute) is kept.
   const role = accountId
@@ -114,9 +117,8 @@ export function scopeIncludesAgent(
  * The single "may manage this agent" predicate (settings, members,
  * credentials, tools, crons, tokens, delete): platform admins, or the owner
  * of the agent's own account. Everything else (members, owners of another
- * account, callers with no account) only uses the agent. The scope carries
- * an accountId only when the self-serve flag is on, so flag-off owners never
- * manage. An unknown role or an agent with no account fails closed.
+ * account, callers with no account) only uses the agent. An unknown role or
+ * an agent with no account fails closed.
  */
 export function scopeCanManageAgent(
   scope: CallerScope,
@@ -134,7 +136,7 @@ export function scopeCanManageAgent(
 /**
  * How a caller may read the admin UI's task-store views — Tasks, PRs and
  * Sessions (SSP-6.8). Platform admins see every account; an account user
- * (self-serve flag on, so the resolver produced an accountId) sees exactly
+ * (the resolver produced an accountId) sees exactly
  * their account, filtered server-side via the task-store's `?accountId=`;
  * anyone else keeps today's admin-only gate.
  */
@@ -173,18 +175,22 @@ export async function resolveMemberRepoScope(
   }
 }
 
-/** Per-request resolver with the flag already bound. */
+/** Per-request resolver for the caller's scope. */
 export type CallerScopeResolver = (
   email: string,
   isAdmin: boolean,
 ) => Promise<CallerScope>;
 
+/**
+ * `_flagEnabled` is deprecated and ignored (the self-serve setting no longer
+ * changes the scope); it stays as an optional parameter so existing callers
+ * keep compiling.
+ */
 export function createCallerScopeResolver(
   deps: CallerScopeDeps,
-  flagEnabled: boolean,
+  _flagEnabled?: boolean,
 ): CallerScopeResolver {
-  return (email, isAdmin) =>
-    resolveCallerScope({ email, isAdmin, flagEnabled }, deps);
+  return (email, isAdmin) => resolveCallerScope({ email, isAdmin }, deps);
 }
 
 /** Wire the resolver's I/O to the real services. */
@@ -210,19 +216,19 @@ export function callerScopeDepsFromServices(services: {
   };
 }
 
-/** Flag-off resolver backed only by AgentMember rows (today's behavior). */
+/**
+ * Resolver backed only by AgentMember rows, for hosts without account
+ * services (no account ever contributes agents).
+ */
 export function memberOnlyCallerScopeResolver(
   agentMemberService: Pick<AgentMemberService, "listByEmail">,
 ): CallerScopeResolver {
-  return createCallerScopeResolver(
-    {
-      getAccountIdByEmail: async () => null,
-      listAgentIdsByAccount: async () => [],
-      listMemberAgentIds: async (email) =>
-        (await agentMemberService.listByEmail(email)).map((m) => m.agentId),
-    },
-    false,
-  );
+  return createCallerScopeResolver({
+    getAccountIdByEmail: async () => null,
+    listAgentIdsByAccount: async () => [],
+    listMemberAgentIds: async (email) =>
+      (await agentMemberService.listByEmail(email)).map((m) => m.agentId),
+  });
 }
 
 /** Wire the repo-scope resolver's I/O to Prisma. */

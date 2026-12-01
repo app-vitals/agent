@@ -1,8 +1,8 @@
 /**
  * admin/src/admin-ui-accounts.ts
  * GET/POST /admin/accounts[/:id] — platform-admin account management
- * (SSP-5.2). Admin only (403 otherwise) and flag-gated (404 when self-serve
- * is off). Status and trial edits go through AccountLifecycle (SSP-8.2), so
+ * (SSP-5.2). Admin only (403 otherwise), independent of the self-serve
+ * setting. Status and trial edits go through AccountLifecycle (SSP-8.2), so
  * suspend locks down the account's crons and reactivate restores them.
  */
 
@@ -30,8 +30,11 @@ import type { AgentService } from "./agents.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 
 export interface AdminAccountsRouteDeps {
-  /** SHIPWRIGHT_SELF_SERVE_ENABLED === "enabled". */
-  enabled: boolean;
+  /**
+   * @deprecated Ignored: these routes no longer depend on the self-serve
+   * setting. Kept optional so existing callers keep compiling.
+   */
+  enabled?: boolean;
   requireAuth: MiddlewareHandler<AdminUIEnv>;
   accounts: Pick<
     AccountService,
@@ -61,13 +64,6 @@ export function registerAdminAccountsRoutes(
 ): void {
   const notFound = () => new Response("Not Found", { status: 404 });
   const forbidden = () => new Response("Forbidden", { status: 403 });
-
-  app.use(ADMIN_ACCOUNTS_PATH, async (_c, next) =>
-    deps.enabled ? next() : notFound(),
-  );
-  app.use(`${ADMIN_ACCOUNTS_PATH}/*`, async (_c, next) =>
-    deps.enabled ? next() : notFound(),
-  );
 
   const requireAdmin: MiddlewareHandler<AdminUIEnv> = async (c, next) =>
     c.var.isAdmin === true ? next() : forbidden();

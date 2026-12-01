@@ -613,7 +613,77 @@ describe("admin UI — Google callback self-serve signup (SSP-3.1)", () => {
     expect(notified).toEqual([]);
   });
 
-  it("flag off: unknown email still gets 403 and nothing is provisioned", async () => {
+  it("flag off: unknown email still gets 403 and no account is created", async () => {
+    const calls: string[] = [];
+    const app = createAdminUIApp(
+      makeMockDeps({
+        googleClient: identity(),
+        selfServe: { ...enabled, enabled: false },
+        accountOnboarding: {
+          provisionForEmail: async () => {
+            calls.push("provision");
+            return { kind: "created", accountId: "acc-1" };
+          },
+          joinForEmail: async (email) => {
+            calls.push(`join:${email}`);
+            return null;
+          },
+        },
+      }),
+    );
+    const res = await app.request(callbackRequest(nonce));
+    expect(res.status).toBe(403);
+    expect(res.headers.get("Set-Cookie") ?? "").not.toContain("admin_session=");
+    expect(calls).toEqual(["join:new.user@example.com"]);
+  });
+
+  it("flag off: an invited email joins its account and signs in, without a notification", async () => {
+    const notified: unknown[] = [];
+    let provisioned = false;
+    const app = createAdminUIApp(
+      makeMockDeps({
+        googleClient: identity(),
+        selfServe: { ...enabled, enabled: false },
+        accountOnboarding: {
+          provisionForEmail: async () => {
+            provisioned = true;
+            return { kind: "created", accountId: "acc-1" };
+          },
+          joinForEmail: async () => ({ kind: "joined", accountId: "acc-1" }),
+        },
+        accountCreatedNotifier: async (info) => {
+          notified.push(info);
+        },
+      }),
+    );
+    const res = await app.request(callbackRequest(nonce));
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Location")).toBe("/admin/agents");
+    expect(res.headers.get("Set-Cookie")).toContain("admin_session=");
+    expect(provisioned).toBe(false);
+    expect(notified).toEqual([]);
+  });
+
+  it("flag off: an existing account owner with no agent memberships signs in", async () => {
+    const app = createAdminUIApp(
+      makeMockDeps({
+        googleClient: identity(),
+        selfServe: { ...enabled, enabled: false },
+        accountOnboarding: {
+          provisionForEmail: async () => {
+            throw new Error("must not create");
+          },
+          joinForEmail: async () => ({ kind: "existing", accountId: "acc-1" }),
+        },
+      }),
+    );
+    const res = await app.request(callbackRequest(nonce));
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Location")).toBe("/admin/agents");
+    expect(res.headers.get("Set-Cookie")).toContain("admin_session=");
+  });
+
+  it("flag off: onboarding without joinForEmail keeps the 403", async () => {
     let called = false;
     const app = createAdminUIApp(
       makeMockDeps({
@@ -630,6 +700,25 @@ describe("admin UI — Google callback self-serve signup (SSP-3.1)", () => {
     const res = await app.request(callbackRequest(nonce));
     expect(res.status).toBe(403);
     expect(called).toBe(false);
+  });
+
+  it("flag off: a join failure redirects to server_error without a session", async () => {
+    const app = createAdminUIApp(
+      makeMockDeps({
+        googleClient: identity(),
+        selfServe: { ...enabled, enabled: false },
+        accountOnboarding: {
+          provisionForEmail: async () => ({ kind: "created", accountId: "a" }),
+          joinForEmail: async () => {
+            throw new Error("db down");
+          },
+        },
+      }),
+    );
+    const res = await app.request(callbackRequest(nonce));
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Location")).toContain("error=server_error");
+    expect(res.headers.get("Set-Cookie") ?? "").not.toContain("admin_session=");
   });
 
   it("flag on: unverified email creates nothing", async () => {
@@ -7884,7 +7973,7 @@ describe("admin UI — agent management is limited to admins and account owners"
       expect(res.status).toBe(403);
     });
 
-    it(`flag off (no account on scope): owner gets 403 on POST /admin/agents/:id/${path}`, async () => {
+    it(`owner with no account on the scope gets 403 on POST /admin/agents/:id/${path}`, async () => {
       const res = await makeApp(scopeOf(null, "owner")).request(
         `/admin/agents/${AGENT_ID}/${path}`,
         form(fields, await callerCookie()),
@@ -8216,4 +8305,81 @@ describe("admin UI — admin sign-in ensures an AccountMember", () => {
     expect(res.headers.get("Set-Cookie") ?? "").toContain("admin_session=");
     expect(emails).toEqual(["dev@localhost"]);
   });
+});
+
+// ─── Agents list account features do not depend on the self-serve flag ─────
+
+describe("admin UI — agents list account features, self-serve off and on", () => {
+  const OWNER = "owner@example.com";
+  const agent = {
+    id: AGENT_ID,
+    name: "Test Agent",
+    slackId: "U123456",
+    selfHosted: false,
+    specialty: "coding",
+    accountId: "acct-a",
+    createdAt: new Date("2024-01-01"),
+    updatedAt: new Date("2024-01-01"),
+  };
+  const makeApp = (enabled: boolean) => {
+    const base = makeMockDeps();
+    return createAdminUIApp(
+      makeMockDeps({
+        selfServe: {
+          enabled,
+          defaultMaxAgents: 0,
+          contactEmail: "quota@example.com",
+        },
+        callerScopeResolver: async () => ({
+          kind: "scoped" as const,
+          accountId: "acct-a",
+          agentIds: [AGENT_ID],
+          role: "owner" as const,
+        }),
+        agentService: {
+          ...base.agentService,
+          listAll: async () => [agent],
+          listByIds: async () => [agent],
+        } as never,
+        accountServices: {
+          accounts: {
+            getByMemberEmail: async (email: string) =>
+              email === OWNER
+                ? { id: "acct-a", name: "Acme Co", maxAgents: 0 }
+                : null,
+            listWithCounts: async () => [{ id: "acct-a", name: "Acme Co" }],
+          },
+          members: { getByEmail: async () => null },
+        } as never,
+      }),
+    );
+  };
+
+  for (const enabled of [false, true]) {
+    const label = enabled ? "on" : "off";
+
+    it(`self-serve ${label}: admins see the Account column`, async () => {
+      const res = await makeApp(enabled).request("/admin/agents", {
+        headers: { Cookie: `admin_session=${await makeSessionCookie()}` },
+      });
+      expect(res.status).toBe(200);
+      const body = await res.text();
+      expect(body).toContain("<th>Account</th>");
+      expect(body).toContain('href="/admin/accounts/acct-a"');
+    });
+
+    it(`self-serve ${label}: an owner of a zero-limit account sees the contact notice`, async () => {
+      const cookie = await makeSessionCookie(
+        SESSION_SECRET,
+        "google-sub-owner",
+        OWNER,
+        false,
+      );
+      const res = await makeApp(enabled).request("/admin/agents", {
+        headers: { Cookie: `admin_session=${cookie}` },
+      });
+      expect(res.status).toBe(200);
+      expect(await res.text()).toContain("quota@example.com");
+    });
+  }
 });

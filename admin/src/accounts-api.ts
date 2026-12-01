@@ -1,9 +1,8 @@
 /**
  * admin/src/accounts-api.ts
  * Admin-only /accounts API (SSP-5.1): list/get/create/patch self-serve
- * accounts. Flag-gated (404 when SHIPWRIGHT_SELF_SERVE_ENABLED is off, checked
- * before auth) and admin-only (admin cookie or scope "*" key); every other
- * caller class gets 403.
+ * accounts. Admin-only (admin cookie or scope "*" key); every other caller
+ * class gets 403. Available whether or not self-serve signup is enabled.
  *
  * POST /accounts goes through AccountService.create(), which seeds the owner
  * AccountMember row — so that owner's first login joins this account instead
@@ -50,6 +49,10 @@ interface AccountsApiDeps {
    * lockdown/restore side effect (SSP-8.2).
    */
   accountLifecycle: Pick<AccountLifecycle, "update">;
+  /**
+   * @deprecated Ignored: the accounts API no longer depends on the self-serve
+   * setting. Kept optional so existing callers keep compiling.
+   */
   selfServe?: SelfServeConfig;
   sessionSecret: string;
   adminApiKeys?: Map<string, AdminApiKey>;
@@ -70,7 +73,7 @@ const listAccountsRoute = createRoute({
   tags: ["accounts"],
   summary: "List accounts",
   description:
-    "Admin-only, flag-gated. Returns every account with agentCount and memberCount.",
+    "Admin-only. Returns every account with agentCount and memberCount.",
   responses: {
     200: {
       description: "Accounts",
@@ -85,7 +88,7 @@ const getAccountRoute = createRoute({
   path: "/accounts/{id}",
   tags: ["accounts"],
   summary: "Get an account",
-  description: "Admin-only, flag-gated.",
+  description: "Admin-only.",
   request: { params: AccountIdParamSchema },
   responses: {
     200: {
@@ -102,7 +105,7 @@ const createAccountRoute = createRoute({
   tags: ["accounts"],
   summary: "Create an account",
   description:
-    "Admin-only, flag-gated. Creates the account and seeds ownerEmail as its owner member, so that owner's first login joins this account. 409 if ownerEmail already belongs to an account.",
+    "Admin-only. Creates the account and seeds ownerEmail as its owner member, so that owner's first login joins this account. 409 if ownerEmail already belongs to an account.",
   request: {
     body: {
       content: { "application/json": { schema: CreateAccountBodySchema } },
@@ -125,7 +128,7 @@ const patchAccountRoute = createRoute({
   tags: ["accounts"],
   summary: "Update an account",
   description:
-    "Admin-only, flag-gated. Updates name, maxAgents, plan, status and/or trialExpiresAt. status=suspended (or trial_expired) disables every enabled cron of the account's agents with a lockdown marker; status=active re-enables exactly those, and requires trialExpiresAt to be cleared or in the future (422 otherwise). Nothing is deleted.",
+    "Admin-only. Updates name, maxAgents, plan, status and/or trialExpiresAt. status=suspended (or trial_expired) disables every enabled cron of the account's agents with a lockdown marker; status=active re-enables exactly those, and requires trialExpiresAt to be cleared or in the future (422 otherwise). Nothing is deleted.",
   request: {
     params: AccountIdParamSchema,
     body: {
@@ -175,7 +178,7 @@ function serialize(a: {
 export function createAccountsApp(
   deps: AccountsApiDeps,
 ): OpenAPIHono<AdminAuthEnv> {
-  const { accountService, selfServe } = deps;
+  const { accountService } = deps;
 
   const app = new OpenAPIHono<AdminAuthEnv>({
     defaultHook: (result, c) => {
@@ -208,13 +211,7 @@ export function createAccountsApp(
     adminApiKeys: deps.adminApiKeys,
   });
 
-  // Flag gate runs before auth so a disabled deployment reveals nothing.
-  const flagGate: Parameters<typeof app.use>[1] = async (c, next) => {
-    if (selfServe?.enabled !== true) return c.json({ error: "Not found" }, 404);
-    return next();
-  };
   // "/accounts/*" also matches the bare "/accounts" path in Hono.
-  app.use("/accounts/*", flagGate);
   app.use("/accounts/*", authMiddleware);
 
   const requireAdmin = (c: { get: (k: "isAdmin") => unknown }) => {

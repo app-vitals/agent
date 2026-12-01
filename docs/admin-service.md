@@ -33,7 +33,7 @@ All paths are under `admin/src/`. Most modules have sibling `*.unit.test.ts`,
 | `admin-extension.ts` | The `AdminExtension` seam: optional hooks `serviceIntegrations`, `specialtyDefaults(name)` (default crons/tools/plugins, consulted by the cron reconcile and create-time seeding before the built-in specialist type, which stays the fallback), `agentTypes()` (agent types this extension offers, merged over the built-in types), `services` (its `openWork?: OpenWorkPort` seam feeds the GitHub reconcile; the last supplier wins, none means nothing is listed or blocked), `apiRoutes`, `adminUiRoutes`, `agentDetailCards`, `backgroundPasses`, `settingsNavItems(ctx)` (extra settings-sidebar entries `{section, label, path, adminOnly?}`, merged via `mergeSettingsNavItems`; a throwing hook is logged and skipped), plus static `openApi()`. Hook order is `ADMIN_EXTENSION_HOOK_ORDER`. `server.ts` also exports `renderSettingsLayout`, `buildSettingsNav`, `mergeSettingsNavItems`, `firstVisibleSettingsItem` and the settings-nav types for extensions. |
 | `service-integration.ts` | Interface for per-agent service integrations (token mint/revoke, Secret key, URL/token env) supplied by extensions; chat-service stays built in. |
 | `server.ts` | Package entry (`exports["."]`): re-exports app factories, services, error classes and clients. It does not start a server. |
-| `self-serve-config.ts` | Parses `SHIPWRIGHT_SELF_SERVE_*` into `{enabled, defaultMaxAgents, contactEmail}`. |
+| `self-serve-config.ts` | Parses `SHIPWRIGHT_SELF_SERVE_*` into `{enabled, defaultMaxAgents, contactEmail}`. `enabled` controls only open signup (and, read by `buildProvisioner`, the tenant pod label and CPU limit); account features do not depend on it. |
 | `agent-ask-config.ts` | Parses `SHIPWRIGHT_AGENT_ASK_ENABLED` and the `SHIPWRIGHT_AGENT_ASK_ALLOWLIST` `from>to` pairs into `{enabled, allowlist}`; a malformed pair throws. |
 | `template-seed.ts` | TMK-3.2: parses and validates `SHIPWRIGHT_TEMPLATE_SEED` (`parseTemplateSeed`) and, once per boot after `Bun.serve`, applies it to the deployment-wide template as `managedBy="helm"` items through `AgentTemplateService.applyManagedItems()` (`runTemplateSeed`, never throws). |
 | `startup-policy-reconcile.ts` | One-shot, never-throwing policy-only reconcile of managed agents after `Bun.serve`. Also reconciles configured pod labels. Also exports `managedReconcileTargets`, shared with `POST /agents/reconcile`. |
@@ -63,10 +63,10 @@ All paths are under `admin/src/`. Most modules have sibling `*.unit.test.ts`,
 | `cron-run-now-config.ts` | Parses `SHIPWRIGHT_CRON_RUN_NOW_ENABLED` into `{enabled}`. |
 | `cron-run-now.ts` | `registerCronRunNowRoutes` (`POST /agents/{id}/crons/{cronId}/run-now`, flag gated) and `CronRunNowService`, which stamps the job and writes the `AgentCronRunRequest` audit row. |
 | `agent-ask.ts` | `registerAgentAskRoutes` (`POST /agents/{id}/ask`, `GET /agents/{id}/asks`, flag gated) and `AgentAskService`, the AgentAsk audit store. |
-| `accounts-api.ts` | `createAccountsApp`: `/accounts` list/get/create/patch, admin-only and self-serve-flag gated. |
+| `accounts-api.ts` | `createAccountsApp`: `/accounts` list/get/create/patch, admin-only (independent of the self-serve setting). |
 | `principals-api.ts`, `principal-lookup.ts` | `createPrincipalsApp` and `PrincipalLookupService` (ACM-1.1): admin-only `POST /principals/lookup` (batch-resolve AccountMember and Agent ids to type and email; unknown ids go in `notFound`) and `GET /principals/by-email` (case-insensitive, 404 when unknown). |
 | `api-auth.ts` | Combined bearer-or-session-cookie middleware, scope kinds, `PLATFORM_OPS_ROUTES`. |
-| `caller-scope.ts` | Resolves which agents a caller may see (`all` vs `scoped`), per request from the caller's email. `ViewerRole` is `admin`, `owner` or `member`. Account agents join the scope only for account owners and only when self-serve is on; members get the AgentMember-only scope. |
+| `caller-scope.ts` | Resolves which agents a caller may see (`all` vs `scoped`), per request from the caller's email. `ViewerRole` is `admin`, `owner` or `member`. Account agents join the scope only for account owners (with the self-serve setting on or off); members get the AgentMember-only scope. |
 | `dev-auth-guard.ts` | `isDevAuthAllowed`: `/admin/dev-login` needs `ADMIN_DEV_AUTH=true` and is always off when `NODE_ENV=production`. |
 | `openapi-schemas.ts`, `admin-spec.ts` | Zod/OpenAPI schemas and the in-process spec builder (stubs only, no DB). |
 | `agent-chat-tokens.ts`, `agent-cron-run-stats.ts`, `agent-cron-runs.ts`, `agent-github-installations.ts` | Usage rollups (atomic upsert per agent/model/day), cron run history and stats, latest GitHub App installation snapshot per agent. |
@@ -201,8 +201,8 @@ Route mount order matters because both the runtime and admin apps live under
 4. Admin UI at `/admin/*`, then extension UI routes.
 
 Sweepers start after the routes: per-agent warning (hourly) and expiry
-(`SHIPWRIGHT_ADMIN_TRIAL_EXPIRY_SWEEP_INTERVAL_MS`) always; the account pair only
-when self-serve is enabled. The GitHub repo/access cache refresher
+(`SHIPWRIGHT_ADMIN_TRIAL_EXPIRY_SWEEP_INTERVAL_MS`) always, and the account pair
+on the same cadences, also always. The GitHub repo/access cache refresher
 (`github-repo-refresher.ts`, GLC-1.4) starts after them on
 `SHIPWRIGHT_ADMIN_GITHUB_REFRESH_INTERVAL_MS`. They are registered in
 `admin-boot.ts`, never inside an app factory.
@@ -212,7 +212,7 @@ when self-serve is enabled. The GitHub repo/access cache refresher
 - **Agent create and provision:** `POST /agents` (or the UI form) writes the Agent row; `POST /agents/{id}/provision` has the provisioner mint a scoped token, create the Secret and Deployment, plus extension-integration and chat-service tokens. With `SHIPWRIGHT_K8S_PROVISIONING` not `enabled`, the provisioner is a no-op.
 - **Agent config fetch:** a running agent calls `GET /agents/:id/config` with its bearer token; the runtime app returns the decrypted env bundle, plugins, marketplaces, repos and author allowlists.
 - **Delete:** `deleteAgentFully()` as described above; a failed step leaves the row so the call can be retried.
-- **Self-serve login:** OAuth callback, verified-email and allowlist/membership check, `AccountOnboardingService` (join or create account), session JWT cookie. Account is resolved per request, not stored in the JWT.
+- **Account login (Google):** OAuth callback, verified-email and allowlist/membership check, then `AccountOnboardingService`: existing account member or pending invite signs in (`joinForEmail`); an unknown email gets a new account only with self-serve signup on (`provisionForEmail`), else 403. Session JWT cookie. Account is resolved per request, not stored in the JWT.
 - **Trial expiry:** warning sweeper posts to the agent's Slack alert channel; expiry sweeper disables enabled crons (stamping `lockdownDisabledAt`); account suspend/reactivate goes through `AccountLifecycle`.
 - **Push:** chat reply, `PushService.sendToUsers` to subscriptions of thread watchers, encrypted and VAPID-signed by `PushSender`.
 
@@ -225,7 +225,7 @@ Read at startup in `admin-boot.ts` and `admin-boot-config.ts`. Highlights; see
 |---|---|
 | Core | `DATABASE_URL_SHIPWRIGHT_ADMIN`, `PORT` (3000), `SHIPWRIGHT_SESSION_SECRET`, `SHIPWRIGHT_ENCRYPTION_KEY`, `SHIPWRIGHT_ADMIN_API_KEYS`, `SHIPWRIGHT_ADMIN_APP_BASE_URL`, `SHIPWRIGHT_ADMIN_TZ` (validated; invalid exits), `SENTRY_DSN` |
 | Login | `GOOGLE_CLIENT_ID/SECRET`, `OKTA_ISSUER/CLIENT_ID/CLIENT_SECRET` (Okta only when issuer set), `SHIPWRIGHT_ADMIN_ALLOWED_EMAILS`, `ADMIN_DEV_AUTH` |
-| Self-serve | `SHIPWRIGHT_SELF_SERVE_ENABLED=enabled`, `_DEFAULT_MAX_AGENTS`, `_CONTACT_EMAIL`, `_AGENT_TYPE` |
+| Self-serve | `SHIPWRIGHT_SELF_SERVE_ENABLED=enabled` (open signup plus tenant pod label and CPU limit only), `_DEFAULT_MAX_AGENTS`, `_CONTACT_EMAIL`, `_AGENT_TYPE` |
 | Cron run-now | `SHIPWRIGHT_CRON_RUN_NOW_ENABLED=enabled` (404 when off) |
 | Agent ask | `SHIPWRIGHT_AGENT_ASK_ENABLED=enabled`, `SHIPWRIGHT_AGENT_ASK_ALLOWLIST` (`from>to` pairs; empty denies all, malformed throws at boot); also needs the chat service vars |
 | K8s provisioning | `SHIPWRIGHT_K8S_PROVISIONING=enabled`, `SHIPWRIGHT_K8S_NAMESPACE`, `SHIPWRIGHT_AGENT_IMAGE`/`_IMAGE_TAG`/`_REPLICAS`, `SHIPWRIGHT_AGENT_IMAGES` (optional JSON map of specialty to `{repository, tag}`; unmapped specialties and a `default` key fall back to the single image; malformed throws at boot)/`_PVC_*`, `SHIPWRIGHT_API_URL`, `SHIPWRIGHT_K8S_AGENT_*` (resources, service account, Claude policy configmap/hash) |
@@ -254,7 +254,9 @@ The `real-services` project (`bunx playwright test --project=real-services`,
 databases created on the Postgres server in `ADMIN_E2E_PG_URL`, seeds roles
 (platform admin, owner, member; three agents across two accounts) and signs in
 with minted `admin_session` cookies, with self-serve off and on. The harness also seeds one
-chat thread with one message per agent through the chat service. `member-agents` and `member-chat`
+chat thread with one message per agent through the chat service. `admin-access`, `owner-access`
+and `agent-management` run once with self-serve off and once on, since the setting must not change
+account behavior (including cross-account refusal). `member-agents` and `member-chat`
 (`*.real.e2e.ts`, self-serve off) cover what a member sees and what is refused: Agents, Chat,
 Settings, Account and agent creation (UI and JSON API), by direct URL and request, and check that
 refused writes changed nothing. Shared spawn/sign-in helpers live in `e2e/real/fixture.ts`. The `admin-e2e`

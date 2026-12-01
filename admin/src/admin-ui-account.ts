@@ -1,11 +1,11 @@
 /**
  * admin/src/admin-ui-account.ts
- * GET/POST /admin/account — self-serve account management (SSP-3.2): name,
- * quota, members, pending invites. Owners manage; members are read-only.
+ * GET/POST /admin/account — account management (SSP-3.2): name, quota,
+ * members, pending invites. Owners manage; members are read-only.
  *
- * Registered into admin-ui.ts's app via registerAccountRoutes(). Flag-gated:
- * every route 404s when self-serve is off, and for signed-in users with no
- * account.
+ * Registered into admin-ui.ts's app via registerAccountRoutes(). Every route
+ * 404s for signed-in users with no account. Independent of the self-serve
+ * setting.
  */
 
 import type { Context, Hono, MiddlewareHandler } from "hono";
@@ -22,8 +22,11 @@ import type { AdminUIEnv } from "./admin-ui.ts";
 import type { SettingsNav } from "./admin-ui-settings-layout.ts";
 
 export interface AccountRouteDeps {
-  /** SHIPWRIGHT_SELF_SERVE_ENABLED === "enabled". */
-  enabled: boolean;
+  /**
+   * @deprecated Ignored: these routes no longer depend on the self-serve
+   * setting. Kept optional so existing callers keep compiling.
+   */
+  enabled?: boolean;
   requireAuth: MiddlewareHandler<AdminUIEnv>;
   accounts: Pick<AccountService, "getByMemberEmail" | "update" | "countAgents">;
   members: Pick<
@@ -44,14 +47,6 @@ export function registerAccountRoutes(
   deps: AccountRouteDeps,
 ): void {
   const notFound = () => new Response("Not Found", { status: 404 });
-
-  // Flag-off 404s before auth so the route is indistinguishable from absent.
-  app.use(`${ACCOUNT_PATH}`, async (_c, next) =>
-    deps.enabled ? next() : notFound(),
-  );
-  app.use(`${ACCOUNT_PATH}/*`, async (_c, next) =>
-    deps.enabled ? next() : notFound(),
-  );
 
   async function render(
     c: Context<AdminUIEnv>,

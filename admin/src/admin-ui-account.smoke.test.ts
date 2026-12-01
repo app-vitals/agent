@@ -153,12 +153,16 @@ function post(
 }
 
 describe("/admin/account", () => {
-  it("returns 404 for every route when the flag is off", async () => {
+  it("serves the page and invites with the self-serve flag off", async () => {
     const { app } = setup({ enabled: false });
-    expect((await app.request("/admin/account")).status).toBe(404);
+    const res = await app.request("/admin/account", {
+      headers: { "x-test-user-email": "owner@x.com" },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("Acme");
     expect(
       (await post(app, "/admin/account/invite", { email: "a@b.co" })).status,
-    ).toBe(404);
+    ).not.toBe(404);
   });
 
   it("returns 404 for a signed-in user without an account", async () => {

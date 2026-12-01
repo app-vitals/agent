@@ -262,7 +262,8 @@ export interface AgentDeploymentOpts {
   /**
    * Owning account. When set the pod is a tenant pod: the tenant label is added
    * to the Deployment and pod template, and a CPU limit is applied. Omit for
-   * platform agents (manifest unchanged).
+   * platform agents (manifest unchanged). The Kubernetes provisioner passes it
+   * only when tenant pod restrictions are on (SHIPWRIGHT_SELF_SERVE_ENABLED).
    */
   accountId?: string | null;
   /**
