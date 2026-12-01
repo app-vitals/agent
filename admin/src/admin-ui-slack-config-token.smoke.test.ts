@@ -26,6 +26,8 @@ interface Opts {
   role?: "owner" | "member";
   encryption?: boolean;
   rotateFails?: string;
+  /** Number of accounts listed; default 2. */
+  accounts?: number;
 }
 
 function setup(opts: Opts = {}) {
@@ -100,7 +102,7 @@ function setup(opts: Opts = {}) {
         [
           { id: "acct-1", name: "Acme" },
           { id: "acct-2", name: "Globex" },
-        ] as never,
+        ].slice(0, opts.accounts ?? 2) as never,
       getWithCounts: async (id: string) => ({ id, name: "Acme" }) as never,
     },
     html: (content, o) =>
@@ -129,7 +131,7 @@ const expectNoSecrets = (s: string) => {
 
 describe("/admin/settings/slack-config-token smoke", () => {
   it("renders the page with the scope picker for an admin", async () => {
-    const { app } = setup();
+    const { app } = setup({ accounts: 1 });
     const res = await app.request(BASE);
     expect(res.status).toBe(200);
     const html = await res.text();
@@ -139,7 +141,7 @@ describe("/admin/settings/slack-config-token smoke", () => {
   });
 
   it("admin saves the default row: validates by rotating, stores the rotated pair, no secrets in redirect or page", async () => {
-    const { app, saved, rotateCalls } = setup();
+    const { app, saved, rotateCalls } = setup({ accounts: 1 });
     const res = await app.request(
       `${BASE}/save`,
       form({ accountId: "", refreshToken: PASTED }),
@@ -283,5 +285,39 @@ describe("/admin/settings/slack-config-token smoke", () => {
   it("callers without an account get 403", async () => {
     const { app } = setup({ isAdmin: false });
     expect((await app.request(BASE)).status).toBe(403);
+  });
+});
+
+describe("/admin/settings/slack-config-token with several accounts", () => {
+  it("opens the first account when none is named and hides the deployment-wide option", async () => {
+    const { app } = setup();
+    const html = await (await app.request(BASE)).text();
+    expect(html).toContain('<option value="acct-1" selected>Acme</option>');
+    expect(html).not.toContain("Deployment-wide (all accounts)");
+    expect(html).not.toContain("cannot be created or replaced");
+  });
+
+  it("still opens the deployment-wide row on request, with a notice and no save", async () => {
+    const { app, rows } = setup();
+    rows.set(null, {
+      id: "id-null",
+      accountId: null,
+      refreshTokenSet: true,
+      accessTokenSet: true,
+      accessTokenExpiresAt: null,
+      slackTeamId: "T1",
+      slackUserId: "U1",
+      lastRotatedAt: now,
+      lastError: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const html = await (await app.request(`${BASE}?accountId=`)).text();
+    expect(html).toContain("Deployment-wide (all accounts)");
+    expect(html).toContain("cannot be created or replaced");
+    expect(html).toContain("Clear token");
+    expect(html).toMatch(
+      /<button type="submit" class="btn btn-primary" disabled>/,
+    );
   });
 });

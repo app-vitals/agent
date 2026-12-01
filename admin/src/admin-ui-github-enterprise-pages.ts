@@ -192,8 +192,15 @@ function scopeQuery(accountId: string | undefined): string {
 
 function accountSelector(opts: GithubEnterpriseSettingsPageOpts): string {
   if (!opts.accounts) return "";
+  // With several accounts a deployment-wide pair cannot be created or
+  // changed, so the option is offered only while it is the open scope.
+  const showDeployment = opts.accounts.length <= 1 || !opts.accountId;
   const options = [
-    `<option value=""${opts.accountId ? "" : " selected"}>Deployment-wide default</option>`,
+    ...(showDeployment
+      ? [
+          `<option value=""${opts.accountId ? "" : " selected"}>Deployment-wide default</option>`,
+        ]
+      : []),
     ...opts.accounts.map(
       (a) =>
         `<option value="${escapeHtml(a.id)}"${a.id === opts.accountId ? " selected" : ""}>${escapeHtml(a.name)}</option>`,
@@ -211,7 +218,11 @@ function scopeNote(
   opts: GithubEnterpriseSettingsPageOpts,
   own: GheApp | null,
 ): string {
-  if (!opts.accountId) return "";
+  if (!opts.accountId) {
+    return opts.accounts && opts.accounts.length > 1
+      ? `<p class="help-text gh-ent-scope" style="font-size:12px;margin:8px 0"><span class="badge badge-gray">Several accounts</span> A deployment-wide ${role} App cannot be created or replaced while there is more than one account; choose an account. An existing one can still be deleted.</p>`
+      : "";
+  }
   if (own)
     return `<p class="help-text gh-ent-scope" style="font-size:12px;margin:8px 0"><span class="badge badge-green">Account's own App</span> This account uses its own ${role} App.</p>`;
   const fallback = opts.defaultStatus?.[role];

@@ -21,6 +21,7 @@
 
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { type Clock, SystemClock } from "./clock.ts";
+import { assertDeploymentWideAllowed } from "./deployment-wide-settings.ts";
 import { ApiError, UnprocessableEntityError } from "./errors.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 
@@ -150,6 +151,9 @@ export class GitHubEnterpriseAppService {
       throw new UnprocessableEntityError("privateKey is required");
     }
     const accountId = input.accountId ?? null;
+    if (accountId === null) {
+      await assertDeploymentWideAllowed(this.prisma, "a GitHub App");
+    }
     const data = {
       appId: input.appId,
       slug: input.slug,

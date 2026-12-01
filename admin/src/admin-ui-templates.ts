@@ -118,18 +118,50 @@ export function registerAdminTemplatesRoutes(
     );
   }
 
-  async function accountOptions(
+  /**
+   * With several accounts a deployment-wide template cannot be created or
+   * changed, so an admin who did not name an account lands on the first one.
+   * An explicit empty accountId still opens the deployment-wide scope (its
+   * templates stay readable and removable).
+   */
+  async function defaultedAccount(
     actor: TemplateActor,
-  ): Promise<TemplateScopeOption[]> {
-    if (actor.kind === "account") {
-      const acct = await deps.accounts?.getWithCounts(actor.accountId);
-      return [{ value: actor.accountId, label: acct?.name ?? actor.accountId }];
+    requested: string | undefined,
+  ): Promise<string> {
+    if (requested !== undefined || actor.kind === "account") {
+      return requested ?? "";
     }
     const accounts = (await deps.accounts?.listWithCounts()) ?? [];
-    return [
-      { value: "", label: "Deployment-wide (all accounts)" },
-      ...accounts.map((a) => ({ value: a.id, label: a.name })),
-    ];
+    return accounts.length > 1 ? (accounts[0]?.id ?? "") : "";
+  }
+
+  async function accountOptions(
+    actor: TemplateActor,
+    selected: string,
+  ): Promise<{
+    options: TemplateScopeOption[];
+    deploymentWideBlocked: boolean;
+  }> {
+    if (actor.kind === "account") {
+      const acct = await deps.accounts?.getWithCounts(actor.accountId);
+      return {
+        options: [
+          { value: actor.accountId, label: acct?.name ?? actor.accountId },
+        ],
+        deploymentWideBlocked: false,
+      };
+    }
+    const accounts = (await deps.accounts?.listWithCounts()) ?? [];
+    const blocked = accounts.length > 1;
+    return {
+      options: [
+        ...(!blocked || selected === ""
+          ? [{ value: "", label: "Deployment-wide (all accounts)" }]
+          : []),
+        ...accounts.map((a) => ({ value: a.id, label: a.name })),
+      ],
+      deploymentWideBlocked: blocked,
+    };
   }
 
   function specialtyOptions(): TemplateScopeOption[] {
@@ -148,12 +180,15 @@ export function registerAdminTemplatesRoutes(
     flash: { error?: string; notice?: string; status?: number } = {},
   ): Promise<Response> {
     const template = await findTemplate(actor, scope);
+    const scopes = await accountOptions(actor, scope.accountId);
     return deps.html(
       renderTemplatesPage({
         userEmail: c.var.userEmail,
         isAdmin: c.var.isAdmin === true,
         ...(deps.settingsNav ? { nav: deps.settingsNav } : {}),
-        accountOptions: await accountOptions(actor),
+        accountOptions: scopes.options,
+        deploymentWideBlocked:
+          scopes.deploymentWideBlocked && scope.accountId === "",
         specialtyOptions: specialtyOptions(),
         accountId: scope.accountId,
         specialty: scope.specialty,
@@ -281,7 +316,7 @@ export function registerAdminTemplatesRoutes(
     try {
       scope = resolveScope(
         actor,
-        c.req.query("accountId")?.trim() ?? "",
+        await defaultedAccount(actor, c.req.query("accountId")?.trim()),
         c.req.query("specialty")?.trim() ?? "",
       );
     } catch {

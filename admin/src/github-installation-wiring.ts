@@ -17,7 +17,7 @@ import type { GithubAccessPreviewFn } from "./github-access-preview.ts";
 import type { Clock } from "./clock.ts";
 import type { GitHubEnterpriseAppService } from "./github-enterprise-apps.ts";
 import { GithubEnterpriseClient } from "./github-enterprise-client.ts";
-import { lookupAccountKeys } from "./github-agent-installation-crawler.ts";
+import { lookupKeysForApp } from "./github-agent-installation-crawler.ts";
 import { GithubLookupClient } from "./github-lookup-client.ts";
 import { GitHubRepoCacheService } from "./github-repo-cache.ts";
 import type { CrawlStore } from "./github-repo-crawler.ts";
@@ -188,7 +188,15 @@ export function createGithubSync(
       });
       lookupClients.set(cacheKey, c);
     }
-    return { client: c, appId: meta.appId };
+    return {
+      client: c,
+      appId: meta.appId,
+      keys: await lookupKeysForApp(
+        meta,
+        accountId,
+        async () => (await deps.appService.get("lookup", null)) !== null,
+      ),
+    };
   };
   return new GithubSyncService({
     agents: new PrismaInstallationAgents(deps.prisma, deps.agentEnv),
@@ -199,7 +207,7 @@ export function createGithubSync(
       const lookup = await lookupClient(accountId);
       if (!lookup) return [];
       const snapshots = await cache.listLookupOrgSnapshots(
-        lookupAccountKeys(accountId),
+        lookup.keys,
         lookup.appId,
       );
       return snapshots.map((s) => ({

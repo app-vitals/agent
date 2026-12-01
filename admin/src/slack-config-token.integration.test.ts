@@ -97,12 +97,27 @@ describeOrSkip("SlackConfigTokenService (integration)", () => {
     await service.clear(acctA); // no-op
   });
 
+  /** A deployment-wide row that predates the second account. */
+  const seedDefault = async () => {
+    const row = await prisma.slackConfigToken.create({
+      data: {
+        accountId: null,
+        refreshTokenEncrypted: (
+          makeStrictTokenCrypto(KEY) as TokenCrypto
+        ).encrypt(REFRESH),
+      },
+    });
+    return row;
+  };
+
   it("allows a token with no access token", async () => {
+    await prisma.account.deleteMany();
     const saved = await service.save(null, { refreshToken: REFRESH });
     expect(saved.accessTokenSet).toBe(false);
   });
 
   it("upserts one row per scope, including two NULL-scope saves", async () => {
+    await prisma.account.deleteMany();
     const first = await service.save(null, { refreshToken: REFRESH });
     const second = await service.save(null, {
       refreshToken: "test-refresh-OTHER",
@@ -114,6 +129,8 @@ describeOrSkip("SlackConfigTokenService (integration)", () => {
       await prisma.slackConfigToken.count({ where: { accountId: null } }),
     ).toBe(1);
 
+    acctA = (await prisma.account.create({ data: { name: "A" } })).id;
+    acctB = (await prisma.account.create({ data: { name: "B" } })).id;
     const a1 = await service.save(acctA, { refreshToken: REFRESH });
     const a2 = await service.save(acctA, { refreshToken: REFRESH });
     expect(a2.id).toBe(a1.id);
@@ -145,7 +162,7 @@ describeOrSkip("SlackConfigTokenService (integration)", () => {
 
   it("resolveForAccount prefers the account row, then default, then null", async () => {
     expect(await service.resolveForAccount(acctA)).toBeNull();
-    const def = await service.save(null, { refreshToken: REFRESH });
+    const def = await seedDefault();
     expect((await service.resolveForAccount(acctA))?.id).toBe(def.id);
     const own = await service.save(acctA, { refreshToken: REFRESH });
     expect((await service.resolveForAccount(acctA))?.id).toBe(own.id);
@@ -156,7 +173,7 @@ describeOrSkip("SlackConfigTokenService (integration)", () => {
   });
 
   it("clears only the targeted scope", async () => {
-    await service.save(null, { refreshToken: REFRESH });
+    await seedDefault();
     await service.save(acctA, { refreshToken: REFRESH });
     await service.clear(acctA);
     expect(await service.get(null)).not.toBeNull();

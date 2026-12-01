@@ -182,7 +182,22 @@ export function registerAdminGithubEnterpriseRoutes(
   const fail = (c: Context<AdminUIEnv>, r: ApiResult<unknown>) =>
     renderPage(c, { error: r.error, status: r.status >= 400 ? r.status : 400 });
 
-  app.get(BASE, deps.requireAuth, requireAdmin, (c) => renderPage(c));
+  // With several accounts a deployment-wide pair cannot be created or
+  // changed, so a request that names no account lands on the first one. An
+  // explicit empty accountId still opens the deployment-wide pair (it stays
+  // readable and removable).
+  app.get(BASE, deps.requireAuth, requireAdmin, async (c) => {
+    if (c.req.query("accountId") === undefined && deps.accounts) {
+      const accounts = await deps.accounts.listWithCounts().catch(() => []);
+      const first = accounts[0];
+      if (accounts.length > 1 && first) {
+        const url = new URL(c.req.url);
+        url.searchParams.set("accountId", first.id);
+        return c.redirect(`${BASE}${url.search}`, 302);
+      }
+    }
+    return renderPage(c);
+  });
 
   app.post(`${BASE}/apps/:role`, deps.requireAuth, requireAdmin, async (c) => {
     const role = c.req.param("role");

@@ -91,18 +91,54 @@ export function registerAdminSlackConfigTokenRoutes(
     return requested === "" ? null : requested;
   }
 
+  async function allAccounts(): Promise<{ id: string; name: string }[]> {
+    return (await deps.accounts?.listWithCounts()) ?? [];
+  }
+
+  /**
+   * With several accounts a deployment-wide token cannot be created or
+   * changed, so an admin who did not name a scope lands on the first account.
+   * An explicit empty accountId still opens the deployment-wide row (it stays
+   * readable and removable).
+   */
+  async function defaultedScope(
+    actor: Actor,
+    requested: string | undefined,
+  ): Promise<string> {
+    if (requested !== undefined || actor.kind === "account") {
+      return requested ?? "";
+    }
+    const accounts = await allAccounts();
+    return accounts.length > 1 ? (accounts[0]?.id ?? "") : "";
+  }
+
   async function accountOptions(
     actor: Actor,
-  ): Promise<SlackConfigTokenScopeOption[]> {
+    selected: string | null,
+  ): Promise<{
+    options: SlackConfigTokenScopeOption[];
+    deploymentWideBlocked: boolean;
+  }> {
     if (actor.kind === "account") {
       const acct = await deps.accounts?.getWithCounts(actor.accountId);
-      return [{ value: actor.accountId, label: acct?.name ?? actor.accountId }];
+      return {
+        options: [
+          { value: actor.accountId, label: acct?.name ?? actor.accountId },
+        ],
+        deploymentWideBlocked: false,
+      };
     }
-    const accounts = (await deps.accounts?.listWithCounts()) ?? [];
-    return [
-      { value: "", label: "Deployment-wide (all accounts)" },
-      ...accounts.map((a) => ({ value: a.id, label: a.name })),
-    ];
+    const accounts = await allAccounts();
+    const blocked = accounts.length > 1;
+    return {
+      options: [
+        ...(!blocked || selected === null
+          ? [{ value: "", label: "Deployment-wide (all accounts)" }]
+          : []),
+        ...accounts.map((a) => ({ value: a.id, label: a.name })),
+      ],
+      deploymentWideBlocked: blocked,
+    };
   }
 
   async function renderPage(
@@ -112,12 +148,15 @@ export function registerAdminSlackConfigTokenRoutes(
     flash: { error?: string; notice?: string; status?: number } = {},
   ): Promise<Response> {
     const row = await deps.tokens.get(accountId);
+    const scopes = await accountOptions(actor, accountId);
     return deps.html(
       renderSlackConfigTokenPage({
         userEmail: c.var.userEmail,
         isAdmin: c.var.isAdmin === true,
         ...(deps.settingsNav ? { nav: deps.settingsNav } : {}),
-        accountOptions: await accountOptions(actor),
+        accountOptions: scopes.options,
+        deploymentWideBlocked:
+          scopes.deploymentWideBlocked && accountId === null,
         accountId: accountId ?? "",
         status: row
           ? {
@@ -196,7 +235,10 @@ export function registerAdminSlackConfigTokenRoutes(
     let accountId: string | null;
     try {
       actor = await resolveActor(c);
-      accountId = resolveScope(actor, c.req.query("accountId")?.trim() ?? "");
+      accountId = resolveScope(
+        actor,
+        await defaultedScope(actor, c.req.query("accountId")?.trim()),
+      );
     } catch {
       return new Response("Forbidden", { status: 403 });
     }

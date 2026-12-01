@@ -242,9 +242,28 @@ describe("account selector", () => {
     const { app } = setup({ accounts: true });
     const html = await (await app.request(`${BASE}?accountId=acct-2`)).text();
     expect(html.match(/gh-ent-account-selector/g)?.length).toBe(2);
-    expect(html).toContain("Deployment-wide default");
+    // With several accounts the deployment-wide scope is not offered.
+    expect(html).not.toContain("Deployment-wide default");
     expect(html).toContain('<option value="acct-1">Acme</option>');
     expect(html).toContain('<option value="acct-2" selected>Globex</option>');
+  });
+
+  it("defaults to the first account when several exist and none is named", async () => {
+    const { app } = setup({ accounts: true });
+    const res = await app.request(`${BASE}?notice=saved`);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe(
+      `${BASE}?notice=saved&accountId=acct-1`,
+    );
+  });
+
+  it("still opens the deployment-wide pair when asked for it explicitly", async () => {
+    const { app } = setup({ accounts: true });
+    const res = await app.request(`${BASE}?accountId=`);
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain("Deployment-wide default");
+    expect(html).toContain("cannot be created or replaced");
   });
 
   it("saves under the chosen account and marks own vs fallback", async () => {

@@ -64,6 +64,8 @@ export interface TemplatesPageOpts {
   /** Items of the template at the selected scope (empty when none exists yet). */
   items: TemplateItemRow[];
   templateExists: boolean;
+  /** Deployment-wide scope selected while several accounts exist (read/remove only). */
+  deploymentWideBlocked?: boolean;
   error?: string;
   notice?: string;
 }
@@ -169,6 +171,10 @@ export function renderTemplatesPage(o: TemplatesPageOpts): string {
   const del = o.templateExists
     ? `<form method="POST" action="${BASE}/delete" style="margin:8px 0">${scopeFields(o)}<button type="submit" class="btn btn-danger">Delete this template</button></form>`
     : `<p class="help-text">No template exists for this scope yet. Adding an item creates it.</p>`;
+  const blocked =
+    o.deploymentWideBlocked === true
+      ? `<div class="alert alert-error">There is more than one account, so a deployment-wide template cannot be created or changed. Choose an account above. An existing deployment-wide template can still be removed.</div>`
+      : "";
   return renderAdminPage({
     title: "Templates — Settings — Shipwright Admin",
     body: renderSettingsLayout({
@@ -179,7 +185,7 @@ export function renderTemplatesPage(o: TemplatesPageOpts): string {
       active: BASE,
       isAdmin: o.isAdmin ?? false,
       isOwner: true,
-      body: `${error}${notice}
+      body: `${error}${notice}${blocked}
     <div class="card">
       <p class="help-text">Default env vars, tools, plugins, crons and plugin marketplaces for new agents in a scope. Secret values are masked after saving; leave <code>***</code> to keep the stored value.</p>
       ${scopePicker(o)}
