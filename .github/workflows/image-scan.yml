@@ -1,0 +1,79 @@
+name: image-scan
+
+# Scheduled Grype scan of the latest published tag of every container image
+# this repo publishes (see release.yml `publish-image`). Findings never fail
+# the job: only auth, pull, download, or checksum errors do. The reports are
+# uploaded as the `image-scan-report` artifact, one `grype-<image>.json` each.
+on:
+  schedule:
+    - cron: "0 6 * * 1" # weekly, Monday 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  image-scan:
+    name: Scan latest published images
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GRYPE_VERSION: "0.116.0"
+      GRYPE_SHA256: "40aff724297312f91ea390d003bed8d8651c74cc7f5b26732db80b3a408d2fc5"
+      # One image per line, without a tag. Keep in sync with the
+      # `publish-image` matrix in release.yml.
+      IMAGES: |
+        ghcr.io/app-vitals/agent
+        ghcr.io/app-vitals/agent-admin
+        ghcr.io/app-vitals/agent-chat
+    steps:
+      - name: Log in to ghcr.io
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+
+      - name: Install Grype (pinned, sha256-verified)
+        run: |
+          set -euo pipefail
+          curl -sSfL "https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_linux_amd64.tar.gz" -o "$RUNNER_TEMP/grype.tar.gz"
+          echo "${GRYPE_SHA256}  $RUNNER_TEMP/grype.tar.gz" | sha256sum -c
+          tar -xz -f "$RUNNER_TEMP/grype.tar.gz" -C "$RUNNER_TEMP" grype
+
+      # Images are tagged X.Y.Z (the vX.Y.Z release tag without the `v`), and
+      # every image is published for each release, so the latest GitHub
+      # release names the latest published tag.
+      - name: Resolve latest published tag
+        id: tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          release_tag="$(gh release view --repo "$REPO" --json tagName --jq .tagName)"
+          if ! [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Error: latest release tag '$release_tag' is not vX.Y.Z" >&2
+            exit 1
+          fi
+          echo "tag=${release_tag#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Scan latest published tag of each image
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p image-scan-report
+          for image in $IMAGES; do
+            name="${image##*/}"
+            # Findings never fail this job (no failure threshold flag).
+            "$RUNNER_TEMP/grype" "${image}:${TAG}" -o json --file "image-scan-report/grype-${name}.json"
+          done
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-scan-report
+          path: image-scan-report/grype-*.json
+          if-no-files-found: error
