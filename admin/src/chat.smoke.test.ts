@@ -346,7 +346,7 @@ function makeBaseDeps(overrides?: Partial<AdminUIDeps>): AdminUIDeps {
         id: "m1",
         agentId,
         email,
-        memberId: null,
+        memberId: "member-1",
         createdAt: new Date(),
       }),
       remove: async () => {},
@@ -1610,8 +1610,7 @@ function makeMemberDeps(
           ? memberOf.map((agentId) => ({
               id: `m-${agentId}`,
               agentId,
-              email,
-              memberId: null,
+              memberId: `member-${email}`,
               createdAt: new Date(),
             }))
           : [],
@@ -1871,17 +1870,72 @@ describe("chat routes — caller scope matrix (ACM-7.4)", () => {
     path: (agent: string, thread: string) => string;
     init?: () => { headers: Record<string, string>; body: BodyInit };
   }[] = [
-    { name: "thread view", method: "GET", path: (a, t) => `/admin/chat/${a}/threads/${t}` },
-    { name: "create thread", method: "POST", path: (a) => `/admin/chat/${a}/threads`, init: () => ({ headers: {}, body: new FormData() }) },
-    { name: "post message (form)", method: "POST", path: (a, t) => `/admin/chat/${a}/threads/${t}/messages`, init: () => ({ headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "body=hi" }) },
-    { name: "upload", method: "POST", path: (a, t) => `/admin/chat/${a}/threads/${t}/messages/upload`, init: form },
-    { name: "attachment", method: "GET", path: (a, t) => `/admin/chat/${a}/threads/${t}/messages/m1/attachment` },
-    { name: "rename", method: "POST", path: (a, t) => `/admin/chat/${a}/threads/${t}/rename`, init: () => json({ title: "x" }) },
-    { name: "delete", method: "POST", path: (a, t) => `/admin/chat/${a}/threads/${t}/delete`, init: () => json({}) },
-    { name: "messages.json GET", method: "GET", path: (a, t) => `/admin/chat/${a}/threads/${t}/messages.json` },
-    { name: "messages.json POST", method: "POST", path: (a, t) => `/admin/chat/${a}/threads/${t}/messages.json`, init: () => json({ body: "hi" }) },
-    { name: "push subscribe", method: "POST", path: (a) => `/admin/chat/${a}/push/subscribe`, init: () => json({}) },
-    { name: "push unsubscribe", method: "POST", path: (a) => `/admin/chat/${a}/push/unsubscribe`, init: () => json({}) },
+    {
+      name: "thread view",
+      method: "GET",
+      path: (a, t) => `/admin/chat/${a}/threads/${t}`,
+    },
+    {
+      name: "create thread",
+      method: "POST",
+      path: (a) => `/admin/chat/${a}/threads`,
+      init: () => ({ headers: {}, body: new FormData() }),
+    },
+    {
+      name: "post message (form)",
+      method: "POST",
+      path: (a, t) => `/admin/chat/${a}/threads/${t}/messages`,
+      init: () => ({
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: "body=hi",
+      }),
+    },
+    {
+      name: "upload",
+      method: "POST",
+      path: (a, t) => `/admin/chat/${a}/threads/${t}/messages/upload`,
+      init: form,
+    },
+    {
+      name: "attachment",
+      method: "GET",
+      path: (a, t) => `/admin/chat/${a}/threads/${t}/messages/m1/attachment`,
+    },
+    {
+      name: "rename",
+      method: "POST",
+      path: (a, t) => `/admin/chat/${a}/threads/${t}/rename`,
+      init: () => json({ title: "x" }),
+    },
+    {
+      name: "delete",
+      method: "POST",
+      path: (a, t) => `/admin/chat/${a}/threads/${t}/delete`,
+      init: () => json({}),
+    },
+    {
+      name: "messages.json GET",
+      method: "GET",
+      path: (a, t) => `/admin/chat/${a}/threads/${t}/messages.json`,
+    },
+    {
+      name: "messages.json POST",
+      method: "POST",
+      path: (a, t) => `/admin/chat/${a}/threads/${t}/messages.json`,
+      init: () => json({ body: "hi" }),
+    },
+    {
+      name: "push subscribe",
+      method: "POST",
+      path: (a) => `/admin/chat/${a}/push/subscribe`,
+      init: () => json({}),
+    },
+    {
+      name: "push unsubscribe",
+      method: "POST",
+      path: (a) => `/admin/chat/${a}/push/unsubscribe`,
+      init: () => json({}),
+    },
   ];
 
   async function call(

@@ -26,31 +26,23 @@ describeOrSkip("AccountMemberService.remove cleanup (integration)", () => {
   let acme: string;
   let agentId: string;
 
-  async function seedRows(email: string, memberId: string | null) {
-    await prisma.agentMember.create({ data: { agentId, email, memberId } });
+  async function seedRows(label: string, memberId: string) {
+    await prisma.agentMember.create({ data: { agentId, memberId } });
     await prisma.chatThreadWatch.create({
-      data: { userEmail: email, threadId: `t-${email}`, agentId, memberId },
+      data: { threadId: `t-${label}`, agentId, memberId },
     });
     await prisma.pushSubscription.create({
-      data: {
-        userEmail: email,
-        endpoint: `ep-${email}`,
-        p256dh: "p",
-        auth: "a",
-        memberId,
-      },
+      data: { endpoint: `ep-${label}`, p256dh: "p", auth: "a", memberId },
     });
-    await prisma.userNotificationPrefs.create({
-      data: { userEmail: email, memberId },
-    });
+    await prisma.userNotificationPrefs.create({ data: { memberId } });
   }
 
-  async function rowCounts(email: string) {
+  async function rowCounts(memberId: string) {
     return Promise.all([
-      prisma.agentMember.count({ where: { email } }),
-      prisma.chatThreadWatch.count({ where: { userEmail: email } }),
-      prisma.pushSubscription.count({ where: { userEmail: email } }),
-      prisma.userNotificationPrefs.count({ where: { userEmail: email } }),
+      prisma.agentMember.count({ where: { memberId } }),
+      prisma.chatThreadWatch.count({ where: { memberId } }),
+      prisma.pushSubscription.count({ where: { memberId } }),
+      prisma.userNotificationPrefs.count({ where: { memberId } }),
     ]);
   }
 
@@ -84,55 +76,48 @@ describeOrSkip("AccountMemberService.remove cleanup (integration)", () => {
     await prisma.$disconnect();
   });
 
-  it("deletes the person's rows by memberId and by email where memberId is null, and no one else's", async () => {
+  it("deletes the person's rows by memberId, and no one else's", async () => {
     const bob = await addMember("bob@acme.com", "member");
     const carol = await addMember("carol@acme.com", "member");
-    await seedRows("bob@acme.com", bob.id);
-    await seedRows("carol@acme.com", carol.id);
+    await seedRows("bob", bob.id);
+    await seedRows("carol", carol.id);
     await service.remove(acme, "bob@acme.com");
 
-    expect(await rowCounts("bob@acme.com")).toEqual([0, 0, 0, 0]);
-    expect(await rowCounts("carol@acme.com")).toEqual([1, 1, 1, 1]);
+    expect(await rowCounts(bob.id)).toEqual([0, 0, 0, 0]);
+    expect(await rowCounts(carol.id)).toEqual([1, 1, 1, 1]);
     expect(await prisma.accountMember.count({ where: { id: bob.id } })).toBe(0);
   });
 
-  it("deletes null-memberId rows matched by email (case-insensitive)", async () => {
-    await addMember("dee@acme.com", "member");
-    await seedRows("Dee@Acme.com", null);
-    await service.remove(acme, "dee@acme.com");
-    expect(await rowCounts("Dee@Acme.com")).toEqual([0, 0, 0, 0]);
-  });
-
-  it("deletes rows stamped with the member's id even if the stored email differs", async () => {
-    const eve = await addMember("eve@acme.com", "member");
-    await seedRows("eve-old@acme.com", eve.id);
-    await service.remove(acme, "eve@acme.com");
-    expect(await rowCounts("eve-old@acme.com")).toEqual([0, 0, 0, 0]);
+  it("matches the member by case-insensitive email when removing", async () => {
+    const dee = await addMember("dee@acme.com", "member");
+    await seedRows("dee", dee.id);
+    await service.remove(acme, "Dee@Acme.com");
+    expect(await rowCounts(dee.id)).toEqual([0, 0, 0, 0]);
   });
 
   it("deletes nothing when the last owner is refused", async () => {
     const owner = await prisma.accountMember.findUniqueOrThrow({
       where: { email: "owner@acme.com" },
     });
-    await seedRows("owner@acme.com", owner.id);
+    await seedRows("owner", owner.id);
     await expect(service.remove(acme, "owner@acme.com")).rejects.toBeInstanceOf(
       LastOwnerError,
     );
-    expect(await rowCounts("owner@acme.com")).toEqual([1, 1, 1, 1]);
+    expect(await rowCounts(owner.id)).toEqual([1, 1, 1, 1]);
     expect(await prisma.accountMember.count()).toBe(1);
   });
 
   it("deletes nothing when the member is unknown", async () => {
-    await seedRows("ghost@acme.com", null);
+    await seedRows("ghost", "ghost-member-id");
     await expect(service.remove(acme, "ghost@acme.com")).rejects.toBeInstanceOf(
       AccountMemberNotFoundError,
     );
-    expect(await rowCounts("ghost@acme.com")).toEqual([1, 1, 1, 1]);
+    expect(await rowCounts("ghost-member-id")).toEqual([1, 1, 1, 1]);
   });
 
   it("rolls back the removal and the deletes when a step fails partway", async () => {
     const fay = await addMember("fay@acme.com", "member");
-    await seedRows("fay@acme.com", fay.id);
+    await seedRows("fay", fay.id);
     // Fail the final AccountMember delete after the row deletes have run.
     const failing = new Proxy(prisma, {
       get(target, prop, receiver) {
@@ -163,13 +148,13 @@ describeOrSkip("AccountMemberService.remove cleanup (integration)", () => {
     await expect(
       new AccountMemberService(failing).remove(acme, "fay@acme.com"),
     ).rejects.toThrow("boom");
-    expect(await rowCounts("fay@acme.com")).toEqual([1, 1, 1, 1]);
+    expect(await rowCounts(fay.id)).toEqual([1, 1, 1, 1]);
     expect(await prisma.accountMember.count({ where: { id: fay.id } })).toBe(1);
   });
 
   it("after re-adding, the person can be added to the same agent again with no earlier settings", async () => {
     const gus = await addMember("gus@acme.com", "member");
-    await seedRows("gus@acme.com", gus.id);
+    await seedRows("gus", gus.id);
     await service.remove(acme, "gus@acme.com");
 
     const readded = await service.add(acme, "gus@acme.com");
@@ -179,10 +164,12 @@ describeOrSkip("AccountMemberService.remove cleanup (integration)", () => {
     await agentMembers.add(agentId, "gus@acme.com");
     expect(await agentMembers.exists(agentId, "gus@acme.com")).toBe(true);
     const rows = await prisma.agentMember.findMany({
-      where: { email: "gus@acme.com" },
+      where: { memberId: readded.id },
     });
     expect(rows).toHaveLength(1);
-    expect(rows[0]?.id).not.toBe(undefined);
+    expect(
+      await prisma.agentMember.count({ where: { memberId: gus.id } }),
+    ).toBe(0);
     expect(await prisma.chatThreadWatch.count()).toBe(0);
     expect(await prisma.pushSubscription.count()).toBe(0);
     expect(await prisma.userNotificationPrefs.count()).toBe(0);

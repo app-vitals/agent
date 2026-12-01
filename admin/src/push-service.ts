@@ -34,24 +34,19 @@ import {
 interface PushPrismaLike {
   chatThreadWatch: {
     findMany(args: {
-      where: { threadId: string; memberId: { not: null } };
+      where: { threadId: string };
       select: { memberId: true };
-    }): Promise<Array<{ memberId: string | null }>>;
+    }): Promise<Array<{ memberId: string }>>;
     upsert(args: {
-      where: { userEmail_threadId: { userEmail: string; threadId: string } };
-      create: {
-        userEmail: string;
-        threadId: string;
-        agentId: string;
-        memberId: string | null;
-      };
-      update: { agentId: string; memberId: string | null };
+      where: { memberId_threadId: { memberId: string; threadId: string } };
+      create: { threadId: string; agentId: string; memberId: string };
+      update: { agentId: string };
     }): Promise<{ id: string }>;
   };
   pushSubscription: {
     findMany(args: { where: { memberId: { in: string[] } } }): Promise<
       Array<{
-        memberId: string | null;
+        memberId: string;
         endpoint: string;
         p256dh: string;
         auth: string;
@@ -61,25 +56,17 @@ interface PushPrismaLike {
     upsert(args: {
       where: { endpoint: string };
       create: {
-        userEmail: string;
-        memberId: string | null;
+        memberId: string;
         endpoint: string;
         p256dh: string;
         auth: string;
       };
-      update: {
-        userEmail: string;
-        memberId: string | null;
-        p256dh: string;
-        auth: string;
-      };
+      update: { memberId: string; p256dh: string; auth: string };
     }): Promise<{ id: string }>;
     deleteMany(
       args:
         | { where: { endpoint: { in: string[] } } }
-        | {
-            where: { endpoint: string; memberId?: string; userEmail?: string };
-          },
+        | { where: { endpoint: string; memberId: string } },
     ): Promise<{ count: number }>;
   };
 }
@@ -125,8 +112,8 @@ export class PushService {
   private readonly lookup: MemberIdLookup;
 
   /**
-   * ACM-4.1: watches and subscriptions are read and written by memberId
-   * (AccountMember.id); rows with a null memberId are skipped. `lookup`
+   * Watches and subscriptions are read and written by memberId
+   * (AccountMember.id; ACM-5.1 dropped the email columns). `lookup`
    * resolves the emails callers still pass; it defaults to a
    * PrincipalLookupService over `prisma`.
    */
@@ -145,15 +132,13 @@ export class PushService {
     return (await this.lookup.findIdByEmail(email))?.id ?? null;
   }
 
-  /** The deduped set of member ids watching a thread (null-memberId rows skipped). */
+  /** The deduped set of member ids watching a thread . */
   private async watchersForThread(threadId: string): Promise<string[]> {
     const watchers = await this.prisma.chatThreadWatch.findMany({
-      where: { threadId, memberId: { not: null } },
+      where: { threadId },
       select: { memberId: true },
     });
-    return [
-      ...new Set(watchers.flatMap((w) => (w.memberId ? [w.memberId] : []))),
-    ];
+    return [...new Set(watchers.map((w) => w.memberId))];
   }
 
   /** All push subscriptions belonging to the given member ids. */
@@ -317,10 +302,12 @@ export class PushService {
     if (!this.prisma.chatThreadWatch) return;
     try {
       const memberId = await this.memberIdForEmail(userEmail);
+      // No account member record: nothing to key the watch on, so skip.
+      if (!memberId) return;
       await this.prisma.chatThreadWatch.upsert({
-        where: { userEmail_threadId: { userEmail, threadId } },
-        create: { userEmail, threadId, agentId, memberId },
-        update: { agentId, memberId },
+        where: { memberId_threadId: { memberId, threadId } },
+        create: { memberId, threadId, agentId },
+        update: { agentId },
       });
     } catch (err) {
       console.error("[push] watchThread upsert failed:", err);
@@ -349,8 +336,8 @@ export class PushService {
       if (!memberId) return { ok: false, reason: "no_member" };
       await this.prisma.pushSubscription.upsert({
         where: { endpoint },
-        create: { userEmail, memberId, endpoint, p256dh, auth },
-        update: { userEmail, memberId, p256dh, auth },
+        create: { memberId, endpoint, p256dh, auth },
+        update: { memberId, p256dh, auth },
       });
       return { ok: true };
     } catch (err) {
@@ -361,8 +348,8 @@ export class PushService {
 
   /**
    * Deletes a browser push subscription, scoped to both endpoint and
-   * the owning member (memberId; falls back to userEmail for an email with no member) — this scoping prevents a stale endpoint from pruning another
-   * user's subscription. Delete failures are best-effort: logged and
+   * the owning member (memberId) — this scoping prevents a stale endpoint from
+   * pruning another user's subscription. An email with no member is a no-op. Delete failures are best-effort: logged and
    * swallowed, never surfaced as a distinct outcome.
    */
   async unsubscribe(
@@ -373,9 +360,11 @@ export class PushService {
       return { ok: false, reason: "unavailable" };
     try {
       const memberId = await this.memberIdForEmail(userEmail);
-      await this.prisma.pushSubscription.deleteMany({
-        where: memberId ? { endpoint, memberId } : { endpoint, userEmail },
-      });
+      if (memberId) {
+        await this.prisma.pushSubscription.deleteMany({
+          where: { endpoint, memberId },
+        });
+      }
     } catch (err) {
       console.error("[push] unsubscribe delete failed:", err);
     }

@@ -108,7 +108,7 @@ async function seedAgentMember(
     data: { accountId: account.id, email, role: "member" },
   });
   await prisma.agentMember.create({
-    data: { agentId, email, memberId: member.id },
+    data: { agentId, memberId: member.id },
   });
 }
 
@@ -372,7 +372,7 @@ describeOrSkip("admin CRUD API (integration)", () => {
       data: { agentId: preExisting.id, key: "FOO", value: "encrypted-value" },
     });
     const member = await prisma.agentMember.create({
-      data: { agentId: preExisting.id, email: "member@example.com" },
+      data: { agentId: preExisting.id, memberId: "member-1" },
     });
 
     // Re-running `prisma migrate deploy` against an already-migrated schema

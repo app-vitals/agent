@@ -2,11 +2,11 @@
  * agent/src/agent-members.ts
  * AgentMemberService — authorized human members per agent (access control).
  *
- * ACM-4.1: reads and writes key on AgentMember.memberId (AccountMember.id).
- * Callers still pass emails; they are resolved to a member id through the
- * AccountMember lookup, and emails handed back are resolved the same way. Rows
- * whose memberId is null (not yet backfilled) are skipped. The [agentId, email]
- * unique constraint stays in place and still guards duplicate adds.
+ * Reads and writes key on AgentMember.memberId (AccountMember.id); the
+ * [agentId, memberId] unique constraint guards duplicate adds. Callers still
+ * pass emails; they are resolved to a member id through the AccountMember
+ * lookup, and emails handed back are resolved the same way (ACM-5.1 dropped the
+ * email column).
  */
 
 import type { AgentMember, PrismaClient } from "../prisma/client/client.ts";
@@ -15,6 +15,17 @@ import { PrincipalLookupService } from "./principal-lookup.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 
 export type { AgentMember };
+
+/** An AgentMember row plus the member's current email, resolved via the lookup. */
+export type AgentMemberWithEmail = AgentMember & { email: string };
+
+/** Thrown when an agent membership is requested for an email with no AccountMember. */
+export class NoAccountMemberError extends Error {
+  constructor(readonly email: string) {
+    super(`No account member exists for ${email}`);
+    this.name = "NoAccountMemberError";
+  }
+}
 
 export class AgentMemberService {
   private readonly lookup: PrincipalLookupService;
@@ -28,20 +39,18 @@ export class AgentMemberService {
   }
 
   /**
-   * List all memberships for a given agent. Rows with a null memberId, or a
-   * memberId that no longer resolves, are skipped; `email` on each returned
-   * row is the member's current email from the lookup.
+   * List all memberships for a given agent. Rows whose memberId no longer
+   * resolves are skipped; `email` on each returned row is the member's current
+   * email from the lookup.
    */
-  async listByAgentId(agentId: string): Promise<AgentMember[]> {
-    const rows = await this.prisma.agentMember.findMany({
-      where: { agentId, memberId: { not: null } },
-    });
+  async listByAgentId(agentId: string): Promise<AgentMemberWithEmail[]> {
+    const rows = await this.prisma.agentMember.findMany({ where: { agentId } });
     const { principals } = await this.lookup.resolveMany(
-      rows.flatMap((r) => (r.memberId ? [r.memberId] : [])),
+      rows.map((r) => r.memberId),
     );
     const emails = new Map(principals.map((p) => [p.id, p.email]));
     return rows.flatMap((r) => {
-      const email = r.memberId ? emails.get(r.memberId) : null;
+      const email = emails.get(r.memberId);
       return email ? [{ ...r, email }] : [];
     });
   }
@@ -74,9 +83,9 @@ export class AgentMemberService {
   }
 
   /**
-   * Create a membership row for the given agentId and email, stamped with the
-   * email's AccountMember id (null when the email has no member yet — such a
-   * row is skipped by reads until backfilled).
+   * Create a membership row for the given agentId and email, keyed on the
+   * email's AccountMember id. Throws `NoAccountMemberError` when the email has
+   * no AccountMember (a row cannot be written without a member id).
    * Throws (unique-constraint violation) if the membership already exists —
    * callers are expected to catch and handle "already a member" as a no-op.
    *
@@ -94,8 +103,9 @@ export class AgentMemberService {
       where: { email: normalized },
       select: { id: true },
     });
+    if (!member) throw new NoAccountMemberError(normalized);
     return client.agentMember.create({
-      data: { agentId, email: normalized, memberId: member?.id ?? null },
+      data: { agentId, memberId: member.id },
     });
   }
 

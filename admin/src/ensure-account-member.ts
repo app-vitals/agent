@@ -8,14 +8,11 @@
  *   only Account when the agent has none and exactly one exists. No other case
  *   picks an account: the operation fails with a clear message and writes nothing.
  * - Creating a record needs a platform admin or the owner of the target account.
- * - Null memberId rows for the email are stamped either way, so a hidden agent
- *   member becomes visible again on re-add.
  */
 
 import type { AccountMember } from "../prisma/client/client.ts";
 import { normalizeEmail } from "./account-email.ts";
 import type { CallerScope } from "./caller-scope.ts";
-import { stampMemberId } from "./member-id-stamp.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 
 /** Who is asking, as far as creating account members is concerned. */
@@ -92,7 +89,6 @@ export async function ensureAccountMember(
   const email = normalizeEmail(input.email);
   const existing = await client.accountMember.findUnique({ where: { email } });
   if (existing) {
-    await stampMemberId(client, email, existing.id);
     return { ok: true, member: existing, created: false };
   }
 
@@ -124,6 +120,5 @@ export async function ensureAccountMember(
     create: { accountId: choice.accountId, email, role: "member" },
     update: {},
   });
-  await stampMemberId(client, email, member.id);
   return { ok: true, member, created: true };
 }

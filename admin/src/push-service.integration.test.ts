@@ -64,20 +64,16 @@ describeOrSkip("PushService by memberId (integration)", () => {
       expect(rows[0]?.memberId).toBe(aliceId);
     });
 
-    it("recordWatch for an email with no member still stores the row with null memberId", async () => {
+    it("recordWatch for an email with no member stores nothing", async () => {
       await service.recordWatch("ghost@nowhere.com", agentId, "t1");
       const rows = await prisma.chatThreadWatch.findMany();
-      expect(rows.map((r) => r.memberId)).toEqual([null]);
+      expect(rows).toEqual([]);
     });
 
-    it("notifyThreadReply reaches watchers by memberId and skips null-memberId watches", async () => {
+    it("notifyThreadReply reaches watchers by memberId only", async () => {
       await service.recordWatch("alice@acme.com", agentId, "t1");
-      await prisma.chatThreadWatch.create({
-        data: { userEmail: "bob@acme.com", threadId: "t1", agentId },
-      }); // legacy, memberId null
       await prisma.pushSubscription.create({
         data: {
-          userEmail: "alice@acme.com",
           memberId: aliceId,
           endpoint: "https://push/alice",
           p256dh: P256DH,
@@ -86,7 +82,6 @@ describeOrSkip("PushService by memberId (integration)", () => {
       });
       await prisma.pushSubscription.create({
         data: {
-          userEmail: "bob@acme.com",
           memberId: bobId,
           endpoint: "https://push/bob",
           p256dh: P256DH,
@@ -132,7 +127,7 @@ describeOrSkip("PushService by memberId (integration)", () => {
       expect(await prisma.pushSubscription.count()).toBe(0);
     });
 
-    it("sendToUsers resolves emails to members and skips null-memberId subscriptions", async () => {
+    it("sendToUsers resolves emails to members and skips emails with no member", async () => {
       await service.subscribe(
         "alice@acme.com",
         "https://p/alice",
@@ -141,14 +136,14 @@ describeOrSkip("PushService by memberId (integration)", () => {
       );
       await prisma.pushSubscription.create({
         data: {
-          userEmail: "bob@acme.com",
-          endpoint: "https://p/legacy",
+          memberId: bobId,
+          endpoint: "https://p/bob",
           p256dh: P256DH,
           auth: AUTH,
         },
       });
       const res = await service.sendToUsers(
-        ["alice@acme.com", "bob@acme.com", "ghost@nowhere.com"],
+        ["alice@acme.com", "ghost@nowhere.com"],
         () => "{}",
       );
       expect(res.delivered).toBe(1);

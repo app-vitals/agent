@@ -78,7 +78,7 @@ async function seedFullFixture(
     data: { agentId, name: "@shipwright/plugin" },
   });
   await prisma.agentMember.create({
-    data: { agentId, email: "member@example.com" },
+    data: { agentId, memberId: "member-1" },
   });
   await prisma.agentChatTokenUsageDailyByModel.create({
     data: {

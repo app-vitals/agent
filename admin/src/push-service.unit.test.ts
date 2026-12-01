@@ -140,10 +140,13 @@ describe("PushService.notifyThreadReply", () => {
     expect(deleted).toEqual([]);
   });
 
-  it("skips watchers whose memberId is null without crashing", async () => {
+  it("dedupes watchers by memberId", async () => {
     const prisma = {
       chatThreadWatch: {
-        findMany: async () => [{ memberId: null }, { memberId: "a@x.com" }],
+        findMany: async () => [
+          { memberId: "a@x.com" },
+          { memberId: "a@x.com" },
+        ],
       },
       pushSubscription: {
         findMany: async ({
@@ -487,7 +490,7 @@ describe("PushService.notifySession", () => {
 // write-path methods under test below (recordWatch/subscribe/unsubscribe
 // never touch PushSender).
 describe("PushService.recordWatch", () => {
-  it("upserts a ChatThreadWatch row scoped to userEmail+threadId", async () => {
+  it("upserts a ChatThreadWatch row scoped to memberId+threadId", async () => {
     const calls: unknown[] = [];
     const prisma = {
       chatThreadWatch: {
@@ -508,15 +511,14 @@ describe("PushService.recordWatch", () => {
     expect(calls).toEqual([
       {
         where: {
-          userEmail_threadId: { userEmail: "a@x.com", threadId: "thr_1" },
+          memberId_threadId: { memberId: "a@x.com", threadId: "thr_1" },
         },
         create: {
-          userEmail: "a@x.com",
           threadId: "thr_1",
           agentId: "agt_1",
           memberId: "a@x.com",
         },
-        update: { agentId: "agt_1", memberId: "a@x.com" },
+        update: { agentId: "agt_1" },
       },
     ]);
   });
@@ -581,14 +583,12 @@ describe("PushService.subscribe", () => {
       {
         where: { endpoint: "https://push/ok" },
         create: {
-          userEmail: "a@x.com",
           memberId: "a@x.com",
           endpoint: "https://push/ok",
           p256dh: P256DH,
           auth: AUTH,
         },
         update: {
-          userEmail: "a@x.com",
           memberId: "a@x.com",
           p256dh: P256DH,
           auth: AUTH,

@@ -131,7 +131,9 @@ describe("repository client validation", () => {
   });
 
   it("rejects a non-integer installation id before any network call", async () => {
-    const err = await client.listInstallationRepositories("o", Number.NaN).catch((e) => e);
+    const err = await client
+      .listInstallationRepositories("o", Number.NaN)
+      .catch((e) => e);
     expect(err.kind).toBe("validation");
   });
 
@@ -145,7 +147,10 @@ describe("repository client validation", () => {
   it("rejects selected with more than 50 repositories", async () => {
     const repositories = Array.from({ length: 51 }, (_, i) => `r${i}`);
     const err = await client
-      .setRepositorySelection("o", 1, { repositorySelection: "selected", repositories })
+      .setRepositorySelection("o", 1, {
+        repositorySelection: "selected",
+        repositories,
+      })
       .catch((e) => e);
     expect(err.kind).toBe("validation");
   });
@@ -213,5 +218,60 @@ describe("GithubEnterpriseClient.uninstallFromOrg", () => {
     const err = await client.uninstallFromOrg("org-1", 0).catch((e) => e);
     expect(err.kind).toBe("validation");
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe("GithubEnterpriseClient malformed responses", () => {
+  const { privateKey } = require("node:crypto").generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const make = (bodies: { installation?: unknown; token?: unknown }) => {
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const u = new URL(input.toString());
+      if (u.pathname === "/enterprises/acme/installation")
+        return Response.json(bodies.installation ?? { id: 4242 });
+      if (u.pathname === "/app/installations/4242/access_tokens")
+        return Response.json(
+          bodies.token ?? {
+            token: "ghs_t",
+            expires_at: "2099-01-01T00:00:00Z",
+          },
+          { status: 201 },
+        );
+      if (init?.method === "POST") return Response.json({}, { status: 201 });
+      throw new Error(`unexpected ${init?.method} ${u.pathname}`);
+    }) as typeof fetch;
+    return new GithubEnterpriseClient({
+      appId: "1",
+      enterprise: "acme",
+      privateKey,
+      fetchFn,
+    });
+  };
+
+  it("rejects an installation lookup without an id", async () => {
+    const err = await make({ installation: {} })
+      .getInstallationToken()
+      .catch((e) => e);
+    expect(err.kind).toBe("unexpected");
+    expect(err.message).toContain("response missing id");
+  });
+
+  it("rejects an access token response without token or expires_at", async () => {
+    const err = await make({ token: { token: "ghs_t" } })
+      .getInstallationToken()
+      .catch((e) => e);
+    expect(err.kind).toBe("unexpected");
+    expect(err.message).toContain("missing token or expires_at");
+  });
+
+  it("rejects an install-on-org response without an id", async () => {
+    const err = await make({})
+      .installOnOrg("org-1", { clientId: "c", repositorySelection: "all" })
+      .catch((e) => e);
+    expect(err.kind).toBe("unexpected");
+    expect(err.message).toContain("install App on org: response missing id");
   });
 });

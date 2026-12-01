@@ -84,7 +84,7 @@ describeOrSkip("/principals API (integration)", () => {
     expect(miss.status).toBe(404);
   });
 
-  it("memberId columns exist, are nullable and default to NULL", async () => {
+  it("memberId columns exist, are NOT NULL and have no default", async () => {
     const cols = await prisma.$queryRaw<
       {
         table_name: string;
@@ -102,13 +102,14 @@ describeOrSkip("/principals API (integration)", () => {
       "UserNotificationPrefs",
     ]);
     for (const c of cols) {
-      expect(c.is_nullable).toBe("YES");
+      expect(c.is_nullable).toBe("NO");
       expect(c.column_default).toBeNull();
     }
     const fks = await prisma.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n
       FROM information_schema.table_constraints tc
       JOIN information_schema.constraint_column_usage ccu USING (constraint_name)
       WHERE ccu.column_name = 'memberId'
+        AND tc.constraint_type = 'FOREIGN KEY'
         AND tc.table_name IN ('UserNotificationPrefs','ChatThreadWatch','PushSubscription','AgentMember')`;
     expect(Number(fks[0]?.n)).toBe(0);
   });

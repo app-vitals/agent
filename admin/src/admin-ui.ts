@@ -118,7 +118,10 @@ import { deleteAgentFully } from "./agent-deletion.ts";
 import type { ManualStep } from "./agent-deletion-checklist.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
 import type { AgentMarketplaceService } from "./agent-marketplaces.ts";
-import type { AgentMemberService } from "./agent-members.ts";
+import {
+  type AgentMemberService,
+  NoAccountMemberError,
+} from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
 import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
@@ -328,16 +331,13 @@ interface PrismaLike {
   };
   agentMember: {
     findMany(args: {
-      where: { email?: string; agentId?: string };
-    }): Promise<
-      Array<{ id: string; agentId: string; email: string; createdAt: Date }>
-    >;
-    findUnique(args: {
-      where: { agentId_email: { agentId: string; email: string } };
-    }): Promise<{ id: string; agentId: string; email: string } | null>;
-    create(args: {
-      data: { agentId: string; email: string };
-    }): Promise<{ id: string; agentId: string; email: string }>;
+      where: { memberId?: string; agentId?: string };
+    }): Promise<Array<{ id: string; agentId: string; createdAt: Date }>>;
+    findUnique(args: { where: unknown }): Promise<{
+      id: string;
+      agentId: string;
+    } | null>;
+    create(args: { data: unknown }): Promise<{ id: string; agentId: string }>;
     deleteMany(args: { where: { id: string; agentId: string } }): Promise<{
       count: number;
     }>;
@@ -4539,7 +4539,15 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       }
       try {
         await agentMemberService.add(agentId, email);
-      } catch {
+      } catch (err) {
+        if (err instanceof NoAccountMemberError) {
+          return c.redirect(
+            agentSectionPath(agentId, "access", {
+              error: `${email} is not an account member, so it cannot be added to this agent.`,
+            }),
+            302,
+          );
+        }
         // unique constraint violation — already a member, ignore
       }
     }

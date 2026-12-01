@@ -6,7 +6,6 @@
 
 import type { Account, PrismaClient } from "../prisma/client/client.ts";
 import { normalizeEmail } from "./account-email.ts";
-import { stampMemberId } from "./member-id-stamp.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 
 export type { Account };
@@ -50,10 +49,9 @@ export class AccountService {
     return this.prisma.$transaction(async (tx) => {
       const account = await tx.account.create({ data: { name, ...opts } });
       const email = normalizeEmail(ownerEmail);
-      const owner = await tx.accountMember.create({
+      await tx.accountMember.create({
         data: { accountId: account.id, email, role: "owner" },
       });
-      await stampMemberId(tx, email, owner.id);
       return account;
     });
   }

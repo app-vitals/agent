@@ -225,13 +225,12 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
     const members = await prisma.agentMember.findMany({
       where: { agentId: result.agent.id },
     });
-    expect(members.map((m) => m.email)).toEqual(["dev@example.com"]);
     // The email got an AccountMember (the only Account), so the row is listed.
     const record = await prisma.accountMember.findUniqueOrThrow({
       where: { email: "dev@example.com" },
     });
     expect(record.role).toBe("member");
-    expect(members[0]?.memberId).toBe(record.id);
+    expect(members.map((m) => m.memberId)).toEqual([record.id]);
   });
 
   it("a member email that cannot get an account member fails with a message and writes nothing", async () => {

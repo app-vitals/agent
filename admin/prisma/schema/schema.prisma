@@ -264,14 +264,13 @@ model AgentPlugin {
 model AgentMember {
   id        String   @id @default(cuid())
   agentId   String
-  email     String
-  // ACM-1.1: AccountMember.id, additive/nullable; email column stays the key until backfilled.
-  memberId  String?
+  // AccountMember.id; the member's email is resolved through the lookup (ACM-5.1).
+  memberId  String
   createdAt DateTime @default(now())
   agent     Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
 
-  @@unique([agentId, email])
-  @@index([email])
+  @@unique([agentId, memberId])
+  @@index([memberId])
 }
 
 // ─── Accounts ─────────────────────────────────────────────────────────────────
@@ -614,19 +613,18 @@ model AgentGitHubInstallationsSnapshot {
 // how much notification detail they want on a locked screen — the effective
 // level is min(operator ceiling SHIPWRIGHT_ADMIN_PUSH_MAX_DETAIL, detailOptIn).
 // Values: "generic" | "title" | "preview". Never carries an agentId — targeting
-// is by userEmail via ChatThreadWatch, so a subscription is agent-agnostic.
+// is by memberId via ChatThreadWatch, so a subscription is agent-agnostic.
 model PushSubscription {
   id          String   @id @default(cuid())
-  userEmail   String
   endpoint    String   @unique
   p256dh      String   // base64url of the UA public key
   auth        String   // base64url of the UA auth secret
   detailOptIn String   @default("generic") // user opt-in: generic | title | preview
-  memberId    String?  // ACM-1.1: AccountMember.id, additive/nullable
+  memberId    String   // AccountMember.id
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  @@index([userEmail])
+  @@index([memberId])
 }
 
 // ─── Chat Thread Watch ──────────────────────────────────────────────────────
@@ -638,19 +636,18 @@ model PushSubscription {
 // targeting lives here, not in the chat service.
 model ChatThreadWatch {
   id        String   @id @default(cuid())
-  userEmail String
   threadId  String
   agentId   String
-  memberId  String?  // ACM-1.1: AccountMember.id, additive/nullable
+  memberId  String   // AccountMember.id
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@unique([userEmail, threadId])
+  @@unique([memberId, threadId])
   @@index([threadId])
 }
 
 // ─── User Notification Prefs ─────────────────────────────────────────────────
-// One row per user, holding their notification preferences. `userEmail` is
+// One row per user, holding their notification preferences. `memberId` (AccountMember.id) is
 // the primary key (one row per user, not per session). `autoFollowSessions`
 // controls whether sessions *visible to* the user (any session in an agent or
 // repo they can see — not only sessions they started) are auto-followed by
@@ -667,11 +664,10 @@ model ChatThreadWatch {
 // [0, 23] at the service layer (session-follow-service.ts), not here — Prisma
 // has no native CHECK constraint support in this schema style.
 model UserNotificationPrefs {
-  userEmail          String    @id
+  memberId           String    @id // AccountMember.id
   autoFollowSessions Boolean   @default(true)
   reminderHourLocal  Int       @default(9)
   autoFollowSince    DateTime?
-  memberId           String?   // ACM-1.1: AccountMember.id, additive/nullable
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 }
