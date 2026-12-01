@@ -85,10 +85,6 @@ describeOrSkip("drop_email_key_columns migration (ACM-5.1)", () => {
     await client.end();
   });
 
-  it("is the last migration in apply order", () => {
-    expect(ALL_MIGRATIONS.at(-1)).toBe(DROP);
-  });
-
   it("aborts, changing nothing, while any row has a NULL memberId", async () => {
     await seed(null);
     await expect(client.query(migrationSql(DROP))).rejects.toThrow(

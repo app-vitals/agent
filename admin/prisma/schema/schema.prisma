@@ -665,11 +665,14 @@ model ChatThreadWatch {
 // has no native CHECK constraint support in this schema style.
 model UserNotificationPrefs {
   memberId           String    @id // AccountMember.id
+  timezone           String? // IANA zone name, validated in UserPrefsService
   autoFollowSessions Boolean   @default(true)
   reminderHourLocal  Int       @default(9)
   autoFollowSince    DateTime?
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
+
+  @@map("UserPrefs") // model rename to UserPrefs is deferred to ACM 4.1
 }
 
 
