@@ -99,6 +99,8 @@ function setup(
     scope?: CallerScope;
     /** Role of u@x.com in acct-1; default "owner" (a non-admin is an owner). */
     role?: "owner" | "member";
+    /** Number of accounts listed; default 2. */
+    accounts?: number;
   } = {},
 ): { app: Hono<AdminUIEnv> } & ReturnType<typeof fakeService> {
   const svc = fakeService();
@@ -128,7 +130,7 @@ function setup(
         [
           { id: "acct-1", name: "Acme" },
           { id: "acct-2", name: "Globex" },
-        ] as never,
+        ].slice(0, opts.accounts ?? 2) as never,
       getWithCounts: async (id: string) =>
         ({ id, name: id === "acct-1" ? "Acme" : "Globex" }) as never,
     },
@@ -160,7 +162,7 @@ const ownerScope: CallerScope = {
 describe("/admin/settings/templates smoke", () => {
   it("renders the page with the scope picker for an admin", async () => {
     const { app } = setup();
-    const res = await app.request(BASE);
+    const res = await app.request(`${BASE}?accountId=`);
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain("Deployment-wide");
@@ -171,7 +173,7 @@ describe("/admin/settings/templates smoke", () => {
   });
 
   it("creates a deployment-wide secret env var and shows it masked", async () => {
-    const { app, rows, secrets } = setup();
+    const { app, rows, secrets } = setup({ accounts: 1 });
     const res = await app.request(
       `${BASE}/items`,
       form({
@@ -297,7 +299,7 @@ describe("/admin/settings/templates smoke", () => {
   });
 
   it('shows a "from Helm values" badge only on seeded items (TMK-3.2)', async () => {
-    const { app, rows } = setup();
+    const { app, rows } = setup({ accounts: 1 });
     rows.push({
       id: "t-seed",
       accountId: null,
@@ -370,7 +372,7 @@ describe("/admin/settings/templates marketplace items (TMK-3.1)", () => {
   const scope = { accountId: "", specialty: "" };
 
   it("creates a marketplace item with name, source and ref and lists it", async () => {
-    const { app, rows } = setup();
+    const { app, rows } = setup({ accounts: 1 });
     const res = await app.request(
       `${BASE}/items`,
       form({
@@ -444,5 +446,29 @@ describe("/admin/settings/templates marketplace items (TMK-3.1)", () => {
     );
     expect(res.status).toBe(302);
     expect(rows[0]?.items).toHaveLength(0);
+  });
+});
+
+describe("/admin/settings/templates with several accounts", () => {
+  it("opens the first account when none is named and hides the deployment-wide option", async () => {
+    const { app } = setup();
+    const html = await (await app.request(BASE)).text();
+    expect(html).toContain('<option value="acct-1" selected>Acme</option>');
+    expect(html).not.toContain("Deployment-wide (all accounts)");
+    expect(html).not.toContain("cannot be created or changed");
+  });
+
+  it("still opens the deployment-wide scope on request, with a notice", async () => {
+    const { app } = setup();
+    const html = await (await app.request(`${BASE}?accountId=`)).text();
+    expect(html).toContain("Deployment-wide (all accounts)");
+    expect(html).toContain("cannot be created or changed");
+  });
+
+  it("with one account the deployment-wide scope is the default", async () => {
+    const { app } = setup({ accounts: 1 });
+    const html = await (await app.request(BASE)).text();
+    expect(html).toContain("Deployment-wide (all accounts)");
+    expect(html).not.toContain("cannot be created or changed");
   });
 });

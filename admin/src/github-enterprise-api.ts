@@ -36,7 +36,7 @@ import {
   UnprocessableEntityError,
 } from "./errors.ts";
 import type { GithubAccessPreviewFn } from "./github-access-preview.ts";
-import { lookupAccountKeys } from "./github-agent-installation-crawler.ts";
+import { lookupKeysForApp } from "./github-agent-installation-crawler.ts";
 import { fetchAuthenticatedApp, fetchPublicApp } from "./github-app-api.ts";
 import {
   GITHUB_ENTERPRISE_APP_ROLES,
@@ -660,7 +660,11 @@ export function createGithubLookupService(
         return { configured: false, repos: [] };
       }
       const snapshots = await deps.cache.listLookupSnapshots(
-        lookupAccountKeys(accountId),
+        await lookupKeysForApp(
+          lookup,
+          accountId,
+          async () => (await deps.appService.get("lookup", null)) !== null,
+        ),
         lookup.appId,
       );
       return summarizeLookupSnapshots(

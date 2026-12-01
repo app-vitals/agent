@@ -19,6 +19,7 @@
 
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { type Clock, SystemClock } from "./clock.ts";
+import { assertDeploymentWideAllowed } from "./deployment-wide-settings.ts";
 import {
   BadGatewayError,
   NotFoundError,
@@ -202,7 +203,8 @@ export class SlackConfigTokenService {
 
   /**
    * Create or replace the token for a scope (accountId null = deployment-wide
-   * default). Resets lastError; stamps lastRotatedAt.
+   * default, refused while there are several accounts). Resets lastError;
+   * stamps lastRotatedAt.
    */
   async save(
     accountId: string | null,
@@ -211,6 +213,9 @@ export class SlackConfigTokenService {
     if (!this.crypto) throw new SlackConfigTokenEncryptionUnavailableError();
     if (!input.refreshToken) {
       throw new UnprocessableEntityError("refreshToken is required");
+    }
+    if (accountId === null) {
+      await assertDeploymentWideAllowed(this.prisma, "the Slack config token");
     }
     const now = this.clock.now();
     const data = {

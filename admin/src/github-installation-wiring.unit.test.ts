@@ -8,6 +8,7 @@ import {
   withLookupSnapshots,
 } from "./github-installation.fixtures.ts";
 import {
+  accessCache,
   createGithubInstallationRepos,
   createGithubSync,
 } from "./github-installation-wiring.ts";
@@ -15,6 +16,14 @@ import type { GitHubEnterpriseAppMetadata } from "./github-enterprise-apps.ts";
 import type { InstallationReposPort } from "./installation-repos-service.ts";
 
 const noApp = { get: async () => null, getPrivateKey: async () => null };
+// A deployment-wide lookup App exists: its cached access rows apply.
+const withDeploymentLookup = {
+  get: async (role: string, accountId?: string | null) =>
+    role === "lookup" && !accountId
+      ? ({ accountId: null, appId: 1 } as never)
+      : null,
+  getPrivateKey: async () => null,
+};
 
 const portWith = (
   seen: number[],
@@ -88,7 +97,7 @@ describe("createGithubSync", () => {
     const verified: string[] = [];
     const svc = createGithubSync({
       prisma,
-      appService: noApp,
+      appService: withDeploymentLookup,
       access: accessFor(["acme/api"]),
       agentEnv: envWith({ GH_APP_ID: "42" }),
       installationRepos: portWith([]),
@@ -257,5 +266,33 @@ describe("createGithubSync lookup snapshot read", () => {
     expect(preview.plan.skippedOrgs).toMatchObject([
       { org: "acme", reason: "access data is incomplete" },
     ]);
+  });
+});
+
+describe("accessCache", () => {
+  const query = (accountId: string) => ({
+    accountId,
+    org: "acme",
+    username: "dev",
+    repos: ["api"],
+  });
+
+  it("ignores stale deployment-key access rows once no deployment-wide lookup App exists", async () => {
+    const { prisma } = fakePrisma(
+      ["acme/api"],
+      freshCache("acme", ["acme/api"], ["acme/api"], new Date()),
+    );
+    const cache = accessCache({ prisma, appService: noApp });
+    expect(await cache.getAccessRows(query("deployment"))).toEqual([]);
+    expect((await cache.getAccessRows(query("acct-1"))).length).toBe(1);
+  });
+
+  it("keeps deployment-key rows while the deployment-wide lookup App exists", async () => {
+    const { prisma } = fakePrisma(
+      ["acme/api"],
+      freshCache("acme", ["acme/api"], ["acme/api"], new Date()),
+    );
+    const cache = accessCache({ prisma, appService: withDeploymentLookup });
+    expect((await cache.getAccessRows(query("deployment"))).length).toBe(1);
   });
 });

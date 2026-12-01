@@ -155,6 +155,31 @@ describeOrSkip("GitHubEnterpriseAppService (integration)", () => {
     let acctA: string;
     let acctB: string;
 
+    /** A deployment-wide row that predates the second account. */
+    const seedGlobal = async (input: typeof lookup) => {
+      const data = {
+        appId: input.appId,
+        slug: input.slug,
+        enterpriseSlug: null,
+        privateKeyEncrypted: (
+          makeStrictTokenCrypto(KEY_A) as { encrypt(v: string): string }
+        ).encrypt(input.privateKey),
+      };
+      const existing = await prisma.gitHubEnterpriseApp.findFirst({
+        where: { role: input.role, accountId: null },
+      });
+      if (existing) {
+        await prisma.gitHubEnterpriseApp.update({
+          where: { id: existing.id },
+          data,
+        });
+      } else {
+        await prisma.gitHubEnterpriseApp.create({
+          data: { role: input.role, accountId: null, ...data },
+        });
+      }
+    };
+
     beforeEach(async () => {
       await prisma.account.deleteMany({
         where: { name: { in: ["ghe-a", "ghe-b"] } },
@@ -171,7 +196,7 @@ describeOrSkip("GitHubEnterpriseAppService (integration)", () => {
     });
 
     it("get(role, accountId) prefers the account row, else falls back to deployment-wide", async () => {
-      await service.save(lookup);
+      await seedGlobal(lookup);
       expect((await service.get("lookup", acctA))?.appId).toBe("900");
       await service.save({ ...lookup, accountId: acctA, appId: "901" });
       const own = await service.get("lookup", acctA);
@@ -182,7 +207,7 @@ describeOrSkip("GitHubEnterpriseAppService (integration)", () => {
     });
 
     it("listAccountIds returns each account with Apps of its own once, never the deployment scope", async () => {
-      await service.save(lookup);
+      await seedGlobal(lookup);
       expect(await service.listAccountIds()).toEqual([]);
       await service.save({ ...lookup, accountId: acctA });
       await service.save({ ...installer, accountId: acctA });
@@ -200,7 +225,7 @@ describeOrSkip("GitHubEnterpriseAppService (integration)", () => {
     });
 
     it("accounts are isolated: save/delete/recordValidation hit only the targeted row", async () => {
-      await service.save(lookup);
+      await seedGlobal(lookup);
       await service.save({ ...lookup, accountId: acctA, appId: "A" });
       await service.save({ ...lookup, accountId: acctB, appId: "B" });
       await service.recordValidation("lookup", { status: "ok" }, acctA);
@@ -218,7 +243,7 @@ describeOrSkip("GitHubEnterpriseAppService (integration)", () => {
     });
 
     it("getPrivateKey follows the same fallback and decrypts the right row", async () => {
-      await service.save(lookup);
+      await seedGlobal(lookup);
       await service.save({
         ...lookup,
         accountId: acctA,
@@ -230,15 +255,15 @@ describeOrSkip("GitHubEnterpriseAppService (integration)", () => {
     });
 
     it("save is idempotent per (accountId, role), including the NULL scope", async () => {
-      await service.save(lookup);
-      await service.save({ ...lookup, appId: "again" });
+      await seedGlobal(lookup);
+      await seedGlobal({ ...lookup, appId: "again" });
       await service.save({ ...lookup, accountId: acctA });
       await service.save({ ...lookup, accountId: acctA, appId: "again" });
       expect(await prisma.gitHubEnterpriseApp.count()).toBe(2);
     });
 
     it("the database rejects a second deployment-wide row for a role", async () => {
-      await service.save(lookup);
+      await seedGlobal(lookup);
       const dup = async () =>
         prisma.gitHubEnterpriseApp.create({
           data: {
@@ -252,7 +277,7 @@ describeOrSkip("GitHubEnterpriseAppService (integration)", () => {
     });
 
     it("deleting an account cascades to its apps only", async () => {
-      await service.save(lookup);
+      await seedGlobal(lookup);
       await service.save({ ...lookup, accountId: acctA });
       await prisma.account.delete({ where: { id: acctA } });
       expect(await prisma.gitHubEnterpriseApp.count()).toBe(1);

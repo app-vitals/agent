@@ -311,7 +311,13 @@ export class InstallationReposService {
     const snapshots = cache
       ? await cache.listAgentSnapshots(accountId, String(agent.appId))
       : [];
-    const username = agent.githubUsername?.trim();
+    const state = this.deps.appsState
+      ? await this.deps.appsState(agent.accountId)
+      : "both";
+    // Without a usable lookup App no access rows apply (they may be left over
+    // from a removed deployment-wide App).
+    const username =
+      state === "lookup_missing" ? undefined : agent.githubUsername?.trim();
     const orgs: InstallationOrgView[] = [];
     for (const s of snapshots) {
       const names = s.repos.map((r) => r.fullName);
@@ -353,9 +359,6 @@ export class InstallationReposService {
         ...(s.lastTickAt ? { lastTickAt: iso(s.lastTickAt) } : {}),
       });
     }
-    const state = this.deps.appsState
-      ? await this.deps.appsState(agent.accountId)
-      : "both";
     return {
       status: "ok",
       appId: agent.appId,

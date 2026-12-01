@@ -28,6 +28,7 @@ import {
   sealTemplateItemPayload,
   type TemplateItemPayload,
 } from "./agent-template-items.ts";
+import { assertDeploymentWideAllowed } from "./deployment-wide-settings.ts";
 import {
   ConflictError,
   ForbiddenError,
@@ -397,7 +398,9 @@ export class AgentTemplateService {
       return item;
     });
 
-    if (accountId !== null) {
+    if (accountId === null) {
+      await assertDeploymentWideAllowed(this.prisma, "an agent template");
+    } else {
       const account = await this.prisma.account.findUnique({
         where: { id: accountId },
         select: { id: true },
@@ -470,6 +473,9 @@ export class AgentTemplateService {
     input: TemplateItemInput,
   ): Promise<TemplateView> {
     const existing = await this.load(actor, templateId);
+    if (existing.accountId === null) {
+      await assertDeploymentWideAllowed(this.prisma, "an agent template");
+    }
     const item = normalizeTemplateItem(input);
     const prior = existing.items.find(
       (it) => it.kind === item.kind && it.key === item.key,

@@ -46,6 +46,22 @@ export function lookupAccountKeys(accountId?: string | null): string[] {
 }
 
 /**
+ * lookupAccountKeys for an agent whose lookup App resolved to `app`. The
+ * deployment key holds snapshots of the deployment-wide App only, so it is
+ * left out when the agent uses its own account's App and no deployment-wide
+ * lookup App exists any more (a removed App's cache must not leak to accounts).
+ * `hasDeploymentApp` is asked only in that case.
+ */
+export async function lookupKeysForApp(
+  app: { accountId?: string | null },
+  accountId: string | null | undefined,
+  hasDeploymentApp: () => Promise<boolean>,
+): Promise<string[]> {
+  if (app.accountId && !(await hasDeploymentApp())) return [app.accountId];
+  return lookupAccountKeys(accountId);
+}
+
+/**
  * Reads per-user access rows under every key in lookupAccountKeys(accountId)
  * and merges them. The writer files rows under the resolved lookup App's scope
  * key, which is DEPLOYMENT_WIDE_ACCOUNT_KEY when an account's agent falls back
@@ -213,7 +229,8 @@ export async function crawlAgentInstallation(
   let selection: "all" | "selected" | null;
   try {
     selection = (await source.resolveRepositorySelection?.()) ?? null;
-    if (!source.resolveRepositorySelection) await source.resolveInstallationId();
+    if (!source.resolveRepositorySelection)
+      await source.resolveInstallationId();
   } catch (err) {
     if (!(err instanceof AppNotInstalledError)) {
       // Let the engine record GitHub failures and rate limits on the snapshot.

@@ -107,6 +107,10 @@ describeOrSkip("github-enterprise API (integration)", () => {
     await prisma.agentCronJob.deleteMany();
     await prisma.agentTool.deleteMany();
     await prisma.agent.deleteMany();
+    // Deployment-wide Apps cannot be saved while there are several accounts.
+    await prisma.accountInvite.deleteMany();
+    await prisma.accountMember.deleteMany();
+    await prisma.account.deleteMany();
     appService = new GitHubEnterpriseAppService(
       prisma,
       makeStrictTokenCrypto(ENC_KEY),
@@ -371,6 +375,9 @@ describeOrSkip("DELETE /orgs/{org}/install (integration)", () => {
     await prisma.agentCronJob.deleteMany();
     await prisma.agentTool.deleteMany();
     await prisma.agent.deleteMany();
+    await prisma.accountInvite.deleteMany();
+    await prisma.accountMember.deleteMany();
+    await prisma.account.deleteMany();
   });
 
   afterEach(async () => {
