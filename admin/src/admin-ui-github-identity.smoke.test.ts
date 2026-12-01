@@ -1,7 +1,7 @@
 /**
  * admin/src/admin-ui-github-identity.smoke.test.ts
- * Smoke tests (app.request()) for the GHE-2.5 GitHub username form post and
- * access preview on the agent detail page. The GHE-1.3 status and the agents
+ * Smoke tests (app.request()) for the GHE-2.5 GitHub username form post on the
+ * agent detail page. The GHE-1.3 status and the agents
  * API are stubbed seams; no DB, no network.
  */
 
@@ -24,6 +24,10 @@ function setup(opts: {
   configured?: boolean | "installer-only";
   agentsApi?: (path: string, init?: RequestInit) => Response;
   enterpriseApi?: (path: string, init?: RequestInit) => Response;
+  installRepoChoices?: (
+    agentId: string,
+    orgs: string[],
+  ) => Promise<Record<string, string[]>>;
 }) {
   const calls: { path: string; init?: RequestInit }[] = [];
   const base = makeMockDeps();
@@ -46,6 +50,9 @@ function setup(opts: {
         githubUsername: "octo",
       }),
     },
+    ...(opts.installRepoChoices
+      ? { installRepoChoices: opts.installRepoChoices }
+      : {}),
     githubEnterpriseApi: (path: string, init?: RequestInit) => {
       if (path !== "/github-enterprise/apps" && opts.enterpriseApi) {
         calls.push({ path, init });
@@ -105,12 +112,12 @@ describe("admin UI — GitHub identity (GHE-2.5)", () => {
       body: new URLSearchParams({ githubUsername: v }),
     });
 
-  it("shows the row and preview card to an admin when configured", async () => {
+  it("shows the username row to an admin when configured", async () => {
     const { app } = setup({});
     const html = await (await get(app, admin)).text();
     expect(html).toContain("Owner &amp; identities");
     expect(html).toContain("GitHub username");
-    expect(html).toContain('id="github-access-btn"');
+    expect(html).not.toContain("github-access-btn");
   });
 
   it("hides both when not configured", async () => {
@@ -171,62 +178,6 @@ describe("admin UI — GitHub identity (GHE-2.5)", () => {
   it("form post is forbidden for a non-admin and makes no call", async () => {
     const { app, calls } = setup({});
     const res = await post(app, member, "octo");
-    expect(res.status).toBe(403);
-    expect(calls.length).toBe(0);
-  });
-
-  it("preview route calls the access API and renders the table", async () => {
-    const { app, calls } = setup({
-      agentsApi: () =>
-        json({
-          status: "ok",
-          access: {
-            username: "octo",
-            outcome: "ok",
-            userVerified: true,
-            orgs: [
-              {
-                org: "acme",
-                status: "partial",
-                unresolved: 1,
-                repos: [
-                  { fullName: "acme/api", level: "admin", canPush: true },
-                ],
-              },
-            ],
-            unresolved: 1,
-            complete: false,
-            checkedAt: "2026-11-10T00:00:00Z",
-          },
-        }),
-    });
-    const res = await app.request(`/admin/agents/${AGENT_ID}/github-access`, {
-      headers: { Cookie: `admin_session=${admin}` },
-    });
-    expect(res.status).toBe(200);
-    const html = await res.text();
-    expect(calls.at(-1)?.path).toBe(`/agents/${AGENT_ID}/github-access`);
-    expect(html).toContain("acme/api");
-    expect(html).toContain("Partial results");
-    expect(html).toContain("Can push");
-  });
-
-  it("preview route surfaces an API error (no username bound)", async () => {
-    const { app } = setup({
-      agentsApi: () => json({ error: "no githubUsername bound" }, 422),
-    });
-    const res = await app.request(`/admin/agents/${AGENT_ID}/github-access`, {
-      headers: { Cookie: `admin_session=${admin}` },
-    });
-    expect(res.status).toBe(422);
-    expect(await res.text()).toContain("no githubUsername bound");
-  });
-
-  it("preview route is forbidden for a non-admin", async () => {
-    const { app, calls } = setup({});
-    const res = await app.request(`/admin/agents/${AGENT_ID}/github-access`, {
-      headers: { Cookie: `admin_session=${member}` },
-    });
     expect(res.status).toBe(403);
     expect(calls.length).toBe(0);
   });
@@ -294,6 +245,90 @@ describe("admin UI — GitHub identity (GHE-2.5)", () => {
       expect(JSON.parse(String(c?.init?.body))).toEqual({ agentId: AGENT_ID });
     });
 
+    const form = (body: URLSearchParams) => ({
+      method: "POST",
+      headers: {
+        Cookie: `admin_session=${admin}`,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body,
+    });
+
+    it("install: selected passes repositorySelection and repositories", async () => {
+      const { app, calls } = setup({
+        enterpriseApi: () => json({ created: true }),
+      });
+      const body = new URLSearchParams();
+      body.append("repositorySelection", "selected");
+      body.append("repositories", "api");
+      body.append("repositories", "web");
+      const res = await app.request(installUrl, form(body));
+      expect(res.headers.get("location")).toContain("github_app_installed");
+      expect(JSON.parse(String(calls.at(-1)?.init?.body))).toEqual({
+        agentId: AGENT_ID,
+        repositorySelection: "selected",
+        repositories: ["api", "web"],
+      });
+    });
+
+    it("install: all posts only the agent id", async () => {
+      const { app, calls } = setup({
+        enterpriseApi: () => json({ created: true }),
+      });
+      const res = await app.request(
+        installUrl,
+        form(new URLSearchParams({ repositorySelection: "all" })),
+      );
+      expect(res.status).toBe(302);
+      expect(JSON.parse(String(calls.at(-1)?.init?.body))).toEqual({
+        agentId: AGENT_ID,
+      });
+    });
+
+    it("install: selected with none or over 50 is refused before the API", async () => {
+      const { app, calls } = setup({
+        enterpriseApi: () => json({ created: true }),
+      });
+      const before = calls.length;
+      const none = await app.request(
+        installUrl,
+        form(new URLSearchParams({ repositorySelection: "selected" })),
+      );
+      expect(none.headers.get("location")).toContain("error=");
+      const many = new URLSearchParams({ repositorySelection: "selected" });
+      for (let i = 0; i < 51; i++) many.append("repositories", `r${i}`);
+      const over = await app.request(installUrl, form(many));
+      expect(over.headers.get("location")).toContain("error=");
+      expect(calls.length).toBe(before);
+    });
+
+    it("fragment pre-fills from the cached choices dep, no GitHub call", async () => {
+      const calls2: string[] = [];
+      const { app } = setup({
+        enterpriseApi: () =>
+          json({
+            configured: true,
+            agentAppReason: null,
+            orgs: [
+              {
+                id: 1,
+                login: "acme",
+                lookupAppInstalled: true,
+                agentAppInstalled: false,
+              },
+            ],
+          }),
+        installRepoChoices: async (_id, orgs) => {
+          calls2.push(orgs.join(","));
+          return { acme: ["api"] };
+        },
+      });
+      const html = await (await app.request(orgsUrl, opts(admin))).text();
+      expect(calls2).toEqual(["acme"]);
+      expect(html).toContain('name="repositories" value="api" checked');
+      expect(html).toContain('value="selected" checked');
+    });
+
     it("install: already installed", async () => {
       const { app } = setup({
         enterpriseApi: () => json({ created: false }),
@@ -354,7 +389,10 @@ describe("admin UI — GitHub identity (GHE-2.5)", () => {
       const { app, calls } = setup({
         enterpriseApi: () => json({ status: "uninstalled" }),
       });
-      const res = await app.request(`${orgsUrl}/acme/uninstall`, opts(admin, "POST"));
+      const res = await app.request(
+        `${orgsUrl}/acme/uninstall`,
+        opts(admin, "POST"),
+      );
       expect(res.status).toBe(302);
       expect(res.headers.get("location")).toBe(
         `/admin/agents/${AGENT_ID}/access?success=github_app_uninstalled`,
@@ -388,10 +426,12 @@ describe("admin UI — GitHub identity (GHE-2.5)", () => {
     it("uninstall routes are forbidden for a non-admin and make no call", async () => {
       const { app, calls } = setup({});
       expect(
-        (await app.request(`${orgsUrl}/acme/uninstall`, opts(member, "POST"))).status,
+        (await app.request(`${orgsUrl}/acme/uninstall`, opts(member, "POST")))
+          .status,
       ).toBe(403);
       expect(
-        (await app.request(`${orgsUrl}/acme/uninstall-confirm`, opts(member))).status,
+        (await app.request(`${orgsUrl}/acme/uninstall-confirm`, opts(member)))
+          .status,
       ).toBe(403);
       expect(calls.length).toBe(0);
     });

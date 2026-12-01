@@ -22,7 +22,7 @@ Layer structure (from root `CLAUDE.md`): composition roots (`index.ts`, `admin/s
 
 | Code area | Category | Canonical layer | Criticality | Canary-eligible |
 |---|---|---|---|---|
-| `lib/redact.ts`, `lib/secret-env-vars.ts`, `admin/src/token-crypto.ts`, `admin/src/crypto.ts`, `runtime/crypto.ts`, `admin/src/push-crypto.ts` | Pure business logic (secret handling) | unit | critical | n/a |
+| `lib/redact.ts`, `lib/secret-env-vars.ts`, `admin/src/secrets-equal.ts`, `admin/src/token-crypto.ts`, `admin/src/crypto.ts`, `runtime/crypto.ts`, `admin/src/push-crypto.ts` | Pure business logic (secret handling) | unit | critical | n/a |
 | `admin/src/api-auth.ts`, `caller-scope.ts`, `dev-auth-guard.ts`, `principal-lookup.ts`, `user-repo-access-resolver.ts`, `repo-access-rules.ts`, `chat/src/auth.ts`, `chat/src/token-service.ts` | Pure logic + service boundary (authn/authz) | unit | critical | n/a |
 | `admin/src/google-auth-client.ts`, `okta-auth-client.ts`, `anthropic-federated-token-provider.ts`, `anthropic-credential-guard.ts`, `anthropic-identity-client.ts` | External integrations (identity) | integration (recorded fixtures) | critical | n/a |
 | `admin/src/github-app-jwt.ts`, `github-app-api.ts`, `github-enterprise-*.ts`, `github-lookup-*.ts`, `github-provisioning-service.ts`, `github-app-provisioning-client.ts` | External integrations (GitHub Apps) | integration | critical | n/a |
@@ -31,7 +31,7 @@ Layer structure (from root `CLAUDE.md`): composition roots (`index.ts`, `admin/s
 | `admin/src/agents.ts`, `agent-*.ts` (envs, tokens, members, plugins, marketplaces, tools, manifest, cron-jobs, cron-runs, cron-run-stats, chat-tokens, ask, anthropic-identity, account-assignment) | Service boundary (Prisma) | integration | critical | n/a |
 | `admin/src/agent-provisioner.ts`, `kubernetes-client.ts`, `agent-pod-labels.ts`, `agent-image-map.ts`, `pod-service-account-config.ts`, `agent-deletion*.ts` | External integration (Kubernetes) + error paths | integration | critical | n/a |
 | `admin/src/agent-template-*.ts`, `agent-templates*.ts`, `template-seed.ts`, `specialty-*.ts` | Pure merge logic + Prisma | unit (merge) / integration (store, reconcile) | high | n/a |
-| `admin/src/accounts*.ts`, `account-*.ts`, `ensure-account-member.ts`, `member-id-*.ts`, `self-serve-config.ts`, `setup-resume.ts` | Service boundary (accounts, onboarding, members) | integration | critical | n/a |
+| `admin/src/accounts*.ts`, `account-*.ts` (incl. `account-move.ts`, `move-accounts.ts`, `account-repo-lookup*.ts`), `ensure-account-member.ts`, `member-rows.ts`, `deployment-wide-settings.ts`, `self-serve-config.ts`, `setup-resume.ts` | Service boundary (accounts, onboarding, members, account move, repo lookup) | integration | critical | n/a |
 | `admin/src/*trial-expiry*.ts`, `account-trial-*-sweeper.ts` | Scheduled jobs, time-dependent logic | unit (clock-injected) | high | n/a |
 | `admin/src/account-email.ts`, `account-created-notifier.ts`, `push-*.ts`, `user-notification-prefs.ts` | External integrations (email, web push) | integration | high | n/a |
 | `admin/src/slack-*.ts`, `chat-*.ts`, `http-chat-client.ts` | External integrations (Slack/chat provisioning) | integration | high | n/a |
@@ -56,7 +56,7 @@ Layer structure (from root `CLAUDE.md`): composition roots (`index.ts`, `admin/s
 | `lib/chat-notify.ts`, `http.ts`, `sentry.ts`, `pool-observability.ts`, `graceful-shutdown.ts`, `request-context.ts` | Shared infrastructure | unit / integration (sentry, pool) | high | n/a |
 | `lib/clone-plan.ts`, `org-repo.ts`, `github-login.ts`, `cli-flags.ts`, `pg-sslmode.ts`, `pricing.ts`, `progress-phases.ts`, `claude-timeout.ts`, `default-*.ts`, `specialist-type.ts`, `web/toolbar.ts` | Pure business logic | unit | high | n/a |
 | `lib/admin-types.ts` (generated from OpenAPI) | Generated code | excluded (drift covered by generate check) | medium | n/a |
-| `scripts/check-import-boundary.ts`, `check-coding-boundary.ts`, `check-config-docs.ts`, `check-deps.ts`, `check-coverage-min.ts`, `pack-ranges.ts`, `stamp-plugin-version.ts` | CI gates (pure + file I/O) | unit | high | n/a |
+| `scripts/check-import-boundary.ts`, `check-coding-boundary.ts`, `check-private-terms.ts`, `check-config-docs.ts`, `check-deps.ts`, `check-coverage-min.ts`, `pack-ranges.ts`, `stamp-plugin-version.ts` | CI gates (pure + file I/O) | unit | high | n/a |
 | `scripts/consumer-smoke.ts`, `consumer-compat.ts`, `verify-browser-launch.ts`, `verify-cgroup-delegation.ts`, `signed-push.ts` | External integrations (registry, git remote) | integration | high | n/a |
 | `scripts/bin/gh`, `scripts/bin/git`, `git-credential-shipwright.sh` | Shell wrappers (credential handling) | integration | critical | n/a |
 | `plugins/agent-platform/scripts/slack-say.ts` | External integration (Slack) | integration | medium | n/a |
@@ -77,13 +77,13 @@ feature. Importance is prioritization-only and never excludes a feature from the
 
 | Feature name | Member units | Required layer | Importance | Covered (y/n) |
 |---|---|---|---|---|
-| Admin authn/authz and credential crypto | api-auth, caller-scope, dev-auth-guard, principal-lookup, repo-access-rules, user-repo-access-resolver, google/okta auth clients, token-crypto, crypto, push-crypto, anthropic credential/federation modules, lib/redact, lib/secret-env-vars | integration | security-path | y |
+| Admin authn/authz and credential crypto | api-auth, caller-scope, dev-auth-guard, principal-lookup, secrets-equal, repo-access-rules, user-repo-access-resolver, google/okta auth clients, token-crypto, crypto, push-crypto, anthropic credential/federation modules, lib/redact, lib/secret-env-vars | integration | security-path | y |
 | Chat service auth and tokens | chat auth, token-service, routes/tokens | smoke | security-path | y |
 | GitHub App and Enterprise integration (admin) | github-app-*, github-enterprise-*, github-lookup-*, github-provisioning-service, github-sync*, github-repo-*, installation-*, github-access-*, reconcile/removal open-work | integration | core | y |
 | Runtime GitHub auth and credential helpers | runtime github-app-auth, github-auth-*, setup-github-auth, gh-token-files, gh-helpers, github-installations*, repo-access-probe, scripts/bin wrappers, signed-push | integration | security-path | y |
 | Agent lifecycle and registry | agents, agent-* stores, provisioner, kubernetes-client, deletion, manifest, pod labels, image map | integration | core | y |
 | Agent templates and specialties | agent-template-*, templates-api, template-seed, specialty-*, agent-types/*, runtime/workspace templates | integration | core | y |
-| Accounts, onboarding and billing lifecycle | accounts*, account-*, member-id-*, self-serve, setup-resume, trial-expiry sweepers | integration | revenue-path | y |
+| Accounts, onboarding and billing lifecycle | accounts*, account-*, member-rows, deployment-wide-settings, account-move, move-accounts, account-repo-lookup*, self-serve, setup-resume, trial-expiry sweepers | integration | revenue-path | y |
 | Notifications (email, push, Slack provisioning) | account-email, account-created-notifier, push-*, user-notification-prefs, slack-*, chat provisioning clients | integration | auxiliary | y |
 | Admin HTTP API and OpenAPI | api, *-api, platform-routes, platform-doc-route, admin-spec, openapi-schemas, errors | smoke | core | y |
 | Admin web UI | admin-ui*, pwa, styles, e2e journeys | E2E | core | y |
@@ -129,7 +129,7 @@ Items where the classifier was not confident. Reviewer should confirm category a
 - `runtime/claude.ts` — classifier was not confident: mixes pure stream parsing (unit) with subprocess spawn (integration); likely should be split.
 - `lib/admin-types.ts` — classifier was not confident: generated file; excluded from testing, drift checked by `generate:admin-types`.
 - `charts/**` — classifier was not confident: no repo precedent for Helm tests; integration (render) proposed.
-- `admin/src/member-id-test-support.ts`, `runtime/test-env.ts`, `chat/src/test-fakes.ts` — classifier was not confident: test support in source roots; excluded from inventory, assigned to their owning feature.
+- `admin/src/test-support/member-id-test-support.ts`, `runtime/test-support/test-env.ts`, `chat/src/test-support/test-fakes.ts` — classifier was not confident: test support in source roots; excluded from inventory, assigned to their owning feature.
 
 ## Notes
 

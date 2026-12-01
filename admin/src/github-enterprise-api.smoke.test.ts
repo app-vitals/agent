@@ -722,6 +722,32 @@ describe("POST install", () => {
     expect(h.calls).toContain(INSTALL);
   });
 
+  it("rejects selected with no repositories and over 50 with a clear 400", async () => {
+    const h = build({
+      routes: { "GET /apps/example-agent-app": "public_app_success" },
+    });
+    await seed(h);
+    const empty = await post(h, {
+      agentId: "agent-1",
+      repositorySelection: "selected",
+      repositories: [],
+    });
+    expect(empty.status).toBe(400);
+    expect(((await empty.json()) as { error: string }).error).toMatch(
+      /at least one repository/,
+    );
+    const many = await post(h, {
+      agentId: "agent-1",
+      repositorySelection: "selected",
+      repositories: Array.from({ length: 51 }, (_, i) => `r${i}`),
+    });
+    expect(many.status).toBe(400);
+    expect(((await many.json()) as { error: string }).error).toMatch(
+      /at most 50/,
+    );
+    expect(h.calls).not.toContain(INSTALL);
+  });
+
   it("refuses a private App (public lookup 404) with a clear 422", async () => {
     const h = build({
       routes: { "GET /apps/example-agent-app": "public_app_private_404" },

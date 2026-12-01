@@ -24,7 +24,6 @@ import type { AgentTokenService } from "./agent-tokens.ts";
 import type { AdminDeps } from "./agents-api.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
 import { PLATFORM_OPS_ROUTES } from "./api-auth.ts";
-import { createGithubAccessPreview } from "./github-enterprise-api.ts";
 import { accessFor, envWith } from "./github-installation.fixtures.ts";
 import {
   createGithubInstallationRepos,
@@ -7285,278 +7284,6 @@ describe("admin API — PATCH /agents/:id githubUsername (GHE-2.1)", () => {
   });
 });
 
-// ─── GHE-2.4: GET /agents/:id/github-access ──────────────────────────────────
-
-describe("admin API — GET /agents/:id/github-access (GHE-2.4)", () => {
-  const OPS = "gha-ops-token";
-  const READER = "gha-read-token";
-  const AGENT_KEY = "gha-agent-token";
-  const ACCESS = {
-    username: "octocat",
-    outcome: "ok" as const,
-    userVerified: true,
-    orgs: [
-      {
-        org: "acme-eng",
-        status: "ok" as const,
-        repos: [
-          { fullName: "acme-eng/api", level: "write" as const, canPush: true },
-        ],
-        unresolved: 0,
-      },
-    ],
-    unresolved: 0,
-    complete: true,
-    checkedAt: "2026-11-09T12:00:00.000Z",
-  };
-
-  function setup(opts: {
-    githubUsername?: string | null;
-    preview?: AdminDeps["githubAccessPreview"];
-  }) {
-    const base = makeMockDeps();
-    const calls: string[] = [];
-    const deps: AdminDeps = {
-      ...base,
-      adminApiKeys: parseAdminApiKeys(
-        `root:${ADMIN_API_KEY}:*,operator:${OPS}:platform.ops,reader:${READER}:platform.read`,
-      ),
-      agentTokenService: {
-        ...base.agentTokenService,
-        validate: async (t: string) =>
-          t === AGENT_KEY ? { agentId: AGENT_ID } : null,
-      },
-      agentService: {
-        ...base.agentService,
-        getDetail: async (id: string) => {
-          const d = await base.agentService.getDetail(id);
-          return d ? { ...d, githubUsername: opts.githubUsername ?? null } : d;
-        },
-      },
-      githubAccessPreview:
-        opts.preview ??
-        (async (u) => {
-          calls.push(u);
-          return { status: "ok", access: ACCESS };
-        }),
-    };
-    return { app: createAdminApp(deps), calls };
-  }
-
-  const get = (
-    app: ReturnType<typeof createAdminApp>,
-    headers: Record<string, string>,
-    id = AGENT_ID,
-  ) => app.request(`/agents/${id}/github-access`, { headers });
-  const asAdmin = { Authorization: `Bearer ${ADMIN_API_KEY}` };
-
-  it("platform admin gets the resolver output unchanged", async () => {
-    const { app, calls } = setup({ githubUsername: "octocat" });
-    const res = await get(app, asAdmin);
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ status: "ok", access: ACCESS });
-    expect(calls).toEqual(["octocat"]);
-  });
-
-  it("403 for a session member, ops key, read key and agent key", async () => {
-    const { app, calls } = setup({ githubUsername: "octocat" });
-    const memberApp = createAdminApp({
-      ...makeMockDeps(),
-      callerScopeResolver: async () => ({
-        kind: "scoped",
-        accountId: "acct-a",
-        agentIds: [AGENT_ID],
-      }),
-    });
-    const cookie = await sign(
-      {
-        isAdmin: false,
-        userId: "user-acct",
-        email: "owner@acct-a.example.com",
-        iat: Math.floor(Date.now() / 1000),
-        exp: Math.floor(Date.now() / 1000) + 3600,
-      },
-      SESSION_SECRET,
-      "HS256",
-    );
-    expect(
-      (await get(memberApp, { Cookie: `admin_session=${cookie}` })).status,
-    ).toBe(403);
-    for (const key of [OPS, READER, AGENT_KEY]) {
-      const res = await get(app, { Authorization: `Bearer ${key}` });
-      expect(res.status).toBe(403);
-    }
-    expect(calls).toEqual([]);
-  });
-
-  it("404 for an unknown agent", async () => {
-    const { app, calls } = setup({ githubUsername: "octocat" });
-    expect((await get(app, asAdmin, "no-such-agent")).status).toBe(404);
-    expect(calls).toEqual([]);
-  });
-
-  it("422 with a clear message when no githubUsername is bound", async () => {
-    const { app, calls } = setup({ githubUsername: null });
-    const res = await get(app, asAdmin);
-    expect(res.status).toBe(422);
-    expect(((await res.json()) as { error: string }).error).toContain(
-      "githubUsername",
-    );
-    expect(calls).toEqual([]);
-  });
-
-  it("unconfigured is a 200 status, not an error", async () => {
-    const { app } = setup({
-      githubUsername: "octocat",
-      preview: async () => ({ status: "unconfigured" }),
-    });
-    const res = await get(app, asAdmin);
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ status: "unconfigured" });
-  });
-
-  describe("real preview over a fake GitHub (lookup-only and both Apps)", () => {
-    const { privateKey: PEM } = generateKeyPairSync("rsa", {
-      modulusLength: 2048,
-      privateKeyEncoding: { type: "pkcs8", format: "pem" },
-      publicKeyEncoding: { type: "spki", format: "pem" },
-    });
-    type Role = "installer" | "lookup";
-    const record = (role: Role) => ({
-      role,
-      appId: role === "lookup" ? "555" : "12345",
-      slug: `example-${role}`,
-      enterpriseSlug: role === "installer" ? "acme" : null,
-    });
-
-    function preview(roles: Role[]) {
-      const paths: string[] = [];
-      const json = (body: unknown, status = 200) =>
-        new Response(JSON.stringify(body), {
-          status,
-          headers: { "Content-Type": "application/json" },
-        });
-      const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
-        const path = new URL(input.toString()).pathname;
-        paths.push(`${init?.method ?? "GET"} ${path}`);
-        if (path === "/app/installations")
-          return json([
-            { id: 7001, account: { login: "acme-eng", type: "Organization" } },
-          ]);
-        if (path === "/enterprises/acme/installation")
-          return json({
-            id: 4242,
-            access_tokens_url:
-              "https://ghe.test/app/installations/4242/access_tokens",
-          });
-        if (path === "/app/installations/4242/access_tokens")
-          return json({ token: "ghs_i", expires_at: "2099-01-01T00:00:00Z" });
-        if (path === "/enterprises/acme/apps/installable_organizations")
-          return json([{ id: 1, login: "acme-eng" }]);
-        if (path === "/orgs/acme-eng/installation")
-          return json({ id: 7001, repository_selection: "all" });
-        if (path === "/app/installations/7001/access_tokens")
-          return json({ token: "ghs_l", expires_at: "2099-01-01T00:00:00Z" });
-        if (path === "/installation/repositories")
-          return json({
-            total_count: 1,
-            repositories: [
-              {
-                id: 1,
-                name: "api",
-                full_name: "acme-eng/api",
-                private: true,
-                archived: false,
-              },
-            ],
-          });
-        if (path === "/users/octocat")
-          return json({ id: 9, login: "octocat", type: "User" });
-        if (path === "/repos/acme-eng/api/collaborators/octocat/permission")
-          return json({ permission: "write", role_name: "write" });
-        return json({ message: "Not Found" }, 404);
-      }) as typeof fetch;
-      const appService = {
-        get: async (role: Role) => (roles.includes(role) ? record(role) : null),
-        getPrivateKey: async (role: Role) =>
-          roles.includes(role) ? PEM : null,
-      } as unknown as Parameters<
-        typeof createGithubAccessPreview
-      >[0]["appService"];
-      return {
-        paths,
-        fn: createGithubAccessPreview({
-          appService,
-          fetchFn,
-          apiBase: "https://ghe.test",
-          now: () => new Date("2026-11-09T12:00:00Z"),
-        }),
-      };
-    }
-
-    const expectedOrgs = [
-      {
-        org: "acme-eng",
-        status: "ok",
-        repos: [{ fullName: "acme-eng/api", level: "write", canPush: true }],
-        unresolved: 0,
-      },
-    ];
-
-    it("lookup-only: status ok with the repos the lookup App sees", async () => {
-      const p = preview(["lookup"]);
-      const { app } = setup({ githubUsername: "octocat", preview: p.fn });
-      const res = await get(app, asAdmin);
-      expect(res.status).toBe(200);
-      const body = (await res.json()) as {
-        status: string;
-        access: { orgs: unknown[]; complete: boolean };
-      };
-      expect(body.status).toBe("ok");
-      expect(body.access.orgs).toEqual(expectedOrgs);
-      expect(body.access.complete).toBe(true);
-      expect(p.paths).toContain("GET /app/installations");
-      expect(p.paths.some((x) => x.includes("/enterprises/"))).toBe(false);
-    });
-
-    it("both Apps: same result, orgs come from the installer", async () => {
-      const p = preview(["installer", "lookup"]);
-      const { app } = setup({ githubUsername: "octocat", preview: p.fn });
-      const body = (await (await get(app, asAdmin)).json()) as {
-        status: string;
-        access: { orgs: unknown[] };
-      };
-      expect(body.status).toBe("ok");
-      expect(body.access.orgs).toEqual(expectedOrgs);
-      expect(p.paths).toContain(
-        "GET /enterprises/acme/apps/installable_organizations",
-      );
-      expect(p.paths).not.toContain("GET /app/installations");
-    });
-
-    it("installer-only is unconfigured with no GitHub call", async () => {
-      const p = preview(["installer"]);
-      const { app } = setup({ githubUsername: "octocat", preview: p.fn });
-      const res = await get(app, asAdmin);
-      expect(await res.json()).toEqual({ status: "unconfigured" });
-      expect(p.paths).toEqual([]);
-    });
-  });
-
-  it("user_not_found is passed through", async () => {
-    const access = { ...ACCESS, outcome: "user_not_found" as const, orgs: [] };
-    const { app } = setup({
-      githubUsername: "ghost",
-      preview: async () => ({ status: "user_not_found", access }),
-    });
-    const res = await get(app, asAdmin);
-    expect(res.status).toBe(200);
-    expect(((await res.json()) as { status: string }).status).toBe(
-      "user_not_found",
-    );
-  });
-});
-
 // ─── IRM-1.2 / IRM-3.1: installation repos list and GitHub Sync ───────────────
 
 describe("admin API — agent App installation repos and GitHub Sync (IRM-1.2, IRM-3.1)", () => {
@@ -8304,7 +8031,7 @@ describe("admin API — agent App installation repos and GitHub Sync (IRM-1.2, I
     expect(state.repos).toEqual([]);
   });
 
-  // GIS-1.2: an agent App installed on All repositories is switched to Selected.
+  // GIS-1.2: an agent App installed on All repositories is skipped, never switched.
   const allSnapshot = () => [
     {
       org: "acme-eng",
@@ -8316,61 +8043,45 @@ describe("admin API — agent App installation repos and GitHub Sync (IRM-1.2, I
       repos: [{ fullName: "acme-eng/repo-1" }, { fullName: "acme-eng/repo-2" }],
     },
   ];
+  const ALL_REPOS_MESSAGE =
+    "Sync does not work when the app has access to all repositories; uninstall the app and install again with selected repositories.";
 
-  it("sync preview lists the selection switch for an 'all' installation", async () => {
-    const { app, events } = setup({ snapshots: allSnapshot() });
+  it("sync preview reports an 'all' installation as skipped with the reinstall message", async () => {
+    const { app, gh } = setup({ snapshots: allSnapshot() });
     const res = await app.request(previewUrl, { headers: asAdmin });
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
-      selectionSwitches: unknown[];
       appRemoves: string[];
+      skippedOrgs: { org: string; reason: string }[];
+      selectionSwitches?: unknown;
     };
-    expect(body.selectionSwitches).toEqual([
-      { org: "acme-eng", repos: ["acme-eng/repo-1"] },
+    expect(body.skippedOrgs).toEqual([
+      { org: "acme-eng", reason: ALL_REPOS_MESSAGE },
     ]);
-    expect(body.appRemoves).toEqual(["acme-eng/repo-2"]);
-    // Read-only: only the open-work listing, no GitHub change.
-    expect(events.map((e) => e[0])).toEqual(["list"]);
+    expect(body.appRemoves).toEqual([]);
+    expect(body.selectionSwitches).toBeUndefined();
+    expect(gh.filter((c) => c.startsWith("PATCH"))).toEqual([]);
   });
 
-  it("sync apply switches before removing, folds the removal and audits once", async () => {
-    const { app, audits, events } = setup({ snapshots: allSnapshot() });
+  it("sync apply on an 'all' installation never calls the installation PATCH", async () => {
+    const { app, audits, gh } = setup({ snapshots: allSnapshot() });
     const res = await apply(app, {
       appRemoves: ["acme-eng/repo-2"],
-      agentRemoves: ["acme-eng/repo-2"],
+      appAdds: ["acme-eng/repo-3"],
     });
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({
-      status: "applied",
-      appRemoves: ["acme-eng/repo-2"],
-      selectionSwitches: [{ org: "acme-eng", repos: ["acme-eng/repo-1"] }],
-    });
-    expect(events.map((e) => e[0])).toEqual([
-      "switch",
-      "setRepos",
-      "audit",
-      "block",
+    const body = (await res.json()) as {
+      status: string;
+      skippedOrgs: { org: string; reason: string }[];
+      selectionSwitches?: unknown;
+    };
+    expect(body.status).toBe("noop");
+    expect(body.skippedOrgs).toEqual([
+      { org: "acme-eng", reason: ALL_REPOS_MESSAGE },
     ]);
-    expect(events[0]).toEqual(["switch", ["repo-1"]]);
-    expect(audits[0]?.diff).toMatchObject({
-      installationRemoves: ["acme-eng/repo-2"],
-      selectionSwitches: [{ org: "acme-eng", repos: ["acme-eng/repo-1"] }],
-    });
-  });
-
-  it("sync apply: a 403 on the switch is a 502 naming the missing permission, with a failed audit", async () => {
-    const { app, audits } = setup({
-      snapshots: allSnapshot(),
-      override: { [`PATCH ${INST}/501/repositories`]: "install_selection_403" },
-    });
-    const res = await apply(app, { appRemoves: ["acme-eng/repo-2"] });
-    expect(res.status).toBe(502);
-    expect(JSON.stringify(await res.json())).toContain(
-      "enterprise_organization_installation_repositories",
-    );
-    expect(audits).toHaveLength(1);
-    expect(audits[0]).toMatchObject({ result: { status: "failed" } });
-    expect(audits[0]?.diff).toMatchObject({ installationRemoves: [] });
+    expect(body.selectionSwitches).toBeUndefined();
+    expect(gh.filter((c) => c.startsWith("PATCH"))).toEqual([]);
+    expect(audits).toEqual([]);
   });
 
   it("sync apply: noop when nothing confirmed still applies; 400 for bad names", async () => {

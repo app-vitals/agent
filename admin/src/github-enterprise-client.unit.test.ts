@@ -136,24 +136,6 @@ describe("repository client validation", () => {
       .catch((e) => e);
     expect(err.kind).toBe("validation");
   });
-
-  it("rejects selected without repositories before any network call", async () => {
-    const err = await client
-      .setRepositorySelection("o", 1, { repositorySelection: "selected" })
-      .catch((e) => e);
-    expect(err.kind).toBe("validation");
-  });
-
-  it("rejects selected with more than 50 repositories", async () => {
-    const repositories = Array.from({ length: 51 }, (_, i) => `r${i}`);
-    const err = await client
-      .setRepositorySelection("o", 1, {
-        repositorySelection: "selected",
-        repositories,
-      })
-      .catch((e) => e);
-    expect(err.kind).toBe("validation");
-  });
 });
 
 describe("GithubEnterpriseClient.uninstallFromOrg", () => {

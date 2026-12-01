@@ -20,14 +20,11 @@
  * MAX_UNCONFIRMED_REMOVALS removals need confirmRemovals.
  *
  * An org whose agent installation is on "All repositories" (read from the
- * crawl cache; unknown is never "all") cannot take add/remove calls, so Sync
- * switches it to "selected" first (GIS-1.2): target = installed repos minus the
- * confirmed app removes for that org. The first MAX_SELECTION_PATCH_REPOS go in
- * the PATCH, the rest through the batched add. The org's removes fold into the
- * switch but still count in removedRepos. An empty target skips the org with a
- * warning and leaves it on "all".
+ * crawl cache; unknown is never "all") cannot take add/remove calls, and
+ * switching it in-app fails on large orgs (GitHub HTTP 400, 100 implicit
+ * removals max). Sync skips it with ALL_REPOS_INSTALLATION_REASON.
  *
- * Order: selection switches, installation adds, installation removals,
+ * Order: installation adds, installation removals,
  * agent-repo removals, one audit entry, then the agent's open work on the
  * removed repos is blocked through the optional OpenWorkPort (a port failure is
  * a warning).
@@ -94,21 +91,9 @@ export const NOT_PRESENT_REASON =
 export const ARCHIVED_REASON =
   "the repo is archived (read-only), so it is not added to the installation";
 
-/** GitHub caps the repositories in a selection-switch PATCH at 50. */
-export const MAX_SELECTION_PATCH_REPOS = 50;
-
-export const EMPTY_SWITCH_TARGET_REASON =
-  "the bound user can push to none of this org's repos, so it cannot be switched to selected repositories and stays on All repositories; use Uninstall to remove the agent App from this org";
-
-/** The installer App's permission a selection switch needs. */
-export const SWITCH_PERMISSION_MESSAGE = (org: string): string =>
-  `GitHub refused to switch the agent App on ${org} to selected repositories (403): the installer App needs the enterprise_organization_installation_repositories permission with write access`;
-
-/** An "all" installation Sync switches to "selected" with this repo list. */
-export interface SelectionSwitch {
-  org: string;
-  repos: string[];
-}
+/** Shown for an org whose agent installation is on All repositories. */
+export const ALL_REPOS_INSTALLATION_REASON =
+  "Sync does not work when the app has access to all repositories; uninstall the app and install again with selected repositories.";
 
 export interface SyncLists {
   appAdds: readonly string[];
@@ -158,8 +143,6 @@ export interface GithubSyncPlan {
   agentRemoves: string[];
   /** Every repo removed from either place, sorted. */
   removedRepos: string[];
-  /** "All" installations to switch to "selected" first (additive). */
-  selectionSwitches?: SelectionSwitch[];
   skippedOrgs: OrgSkip[];
   notApplied: NotAppliedRepo[];
   warnings: string[];
@@ -176,40 +159,9 @@ function skippedPlan(reason: string): GithubSyncPlan {
     appRemoves: [],
     agentRemoves: [],
     removedRepos: [],
-    selectionSwitches: [],
     skippedOrgs: [],
     notApplied: [],
     warnings: [],
-  };
-}
-
-/**
- * Pure: the orgs on "all" and the "selected" list each switches to (installed
- * repos minus `appRemoves`). An org with an empty target is returned in
- * `emptyOrgs` instead. Only orgs `eligible` returns true for are considered.
- */
-export function planSelectionSwitches(input: {
-  installationRepos: Readonly<Record<string, readonly string[]>>;
-  selections?: GithubSyncPlanInput["selections"];
-  appRemoves: readonly string[];
-  eligible?: (org: string) => boolean;
-}): { switches: SelectionSwitch[]; emptyOrgs: string[] } {
-  const selections = new Map(
-    Object.entries(input.selections ?? {}).map(([o, v]) => [lower(o), v]),
-  );
-  const removed = new Set(input.appRemoves.map(lower));
-  const switches: SelectionSwitch[] = [];
-  const emptyOrgs: string[] = [];
-  for (const [org, repos] of Object.entries(input.installationRepos)) {
-    if (selections.get(lower(org)) !== "all") continue;
-    if (input.eligible && !input.eligible(org)) continue;
-    const target = sorted(repos.filter((r) => !removed.has(lower(r))));
-    if (target.length === 0) emptyOrgs.push(org);
-    else switches.push({ org, repos: target });
-  }
-  return {
-    switches: switches.sort((a, b) => a.org.localeCompare(b.org)),
-    emptyOrgs: emptyOrgs.sort(),
   };
 }
 
@@ -248,6 +200,16 @@ export function planGithubSync(input: GithubSyncPlanInput): GithubSyncPlan {
     : [...configured.values()];
 
   const skipReasons = new Map<string, string>();
+  // Orgs whose installation is on "all" (unknown is never "all"): always reported.
+  const selections = new Map(
+    Object.entries(input.selections ?? {}).map(([o, v]) => [lower(o), v]),
+  );
+  const allOrgs = new Map<string, string>();
+  for (const org of Object.keys(input.installationRepos)) {
+    if (selections.get(lower(org)) !== "all") continue;
+    allOrgs.set(lower(org), org);
+    skipReasons.set(org, ALL_REPOS_INSTALLATION_REASON);
+  }
   const skipDetails = new Map<string, OrgSkipDetail>();
   const notApplied = new Map<string, NotAppliedRepo>();
   const leave = (repo: string, reason: string) => {
@@ -257,6 +219,11 @@ export function planGithubSync(input: GithubSyncPlanInput): GithubSyncPlan {
   // Unknown is never none: false (with the reason recorded) for a skipped org.
   const orgUsable = (repo: string): boolean => {
     const org = repoOrg(repo);
+    const allOrg = allOrgs.get(lower(org));
+    if (allOrg !== undefined) {
+      leave(repo, `skipped for org: ${ALL_REPOS_INSTALLATION_REASON}`);
+      return false;
+    }
     const result = orgResults.get(lower(org));
     const reason = orgSkipReason(result);
     if (!reason) return true;
@@ -321,20 +288,7 @@ export function planGithubSync(input: GithubSyncPlanInput): GithubSyncPlan {
   const confirmedAppRemoves = removable(appRemoveCandidates, installed);
   const agentRemoves = removable(agentRemoveCandidates, configured);
 
-  const { switches, emptyOrgs } = planSelectionSwitches({
-    installationRepos: input.installationRepos,
-    ...(input.selections ? { selections: input.selections } : {}),
-    appRemoves: [...confirmedAppRemoves],
-    eligible: (o) => !orgSkipReason(orgResults.get(lower(o))),
-  });
-  // An empty target leaves the org on "all", where removes cannot be applied.
-  const emptySet = new Set(emptyOrgs.map(lower));
-  const appRemoves = new Set<string>();
-  for (const r of confirmedAppRemoves) {
-    if (emptySet.has(lower(repoOrg(r)))) leave(r, EMPTY_SWITCH_TARGET_REASON);
-    else appRemoves.add(r);
-  }
-  for (const o of emptyOrgs) skipReasons.set(o, EMPTY_SWITCH_TARGET_REASON);
+  const appRemoves = confirmedAppRemoves;
 
   const skippedOrgs = sorted(skipReasons.keys()).map((org) => ({
     org,
@@ -347,7 +301,6 @@ export function planGithubSync(input: GithubSyncPlanInput): GithubSyncPlan {
     appRemoves: sorted(appRemoves),
     agentRemoves: sorted(agentRemoves),
     removedRepos: sorted(new Set([...appRemoves, ...agentRemoves])),
-    selectionSwitches: switches,
     skippedOrgs,
     notApplied: [...notApplied.values()].sort((a, b) =>
       a.repo.localeCompare(b.repo),
@@ -403,13 +356,22 @@ export interface GithubSyncDeps {
   ) => Promise<boolean | undefined>;
   installation: Pick<
     InstallationReposPort,
-    "listInstalled" | "addRepos" | "removeRepos" | "setRepositorySelection"
+    "listInstalled" | "addRepos" | "removeRepos"
   >;
   audit: InstallationAuditPort;
   /** Optional: with none, nothing is listed or blocked. */
   openWork?: OpenWorkPort;
   /** Optional: which Apps are usable; without both, Sync is skipped with a specific reason. */
   appsState?: GithubAppsStateFn;
+  /**
+   * Optional: re-crawl one org's agent-App snapshot (the cache the admin UI
+   * lists). Called after apply for each org it changed; errors are logged and
+   * never fail the apply.
+   */
+  refreshAgentSnapshot?: (
+    agent: InstallationAgentRecord,
+    org: string,
+  ) => Promise<void>;
 }
 
 export type GithubSyncPreviewResult =
@@ -450,20 +412,11 @@ export type GithubSyncApplyResult =
     }
   | { status: "failed"; plan: GithubSyncPlan; auditId: string; error: string };
 
-/** A plan plus the installation context a re-verified plan recomputes switches from. */
+/** A plan plus the installation context it was computed from. */
 interface PlannedSync {
   plan: GithubSyncPlan;
   installationRepos: Record<string, string[]>;
   selections?: Record<string, "all" | "selected" | null>;
-}
-
-/** A 403 on a selection switch becomes a message naming the missing permission. */
-function switchError(org: string, err: unknown): Error {
-  const e = err as { kind?: string; status?: number } | undefined;
-  if (e?.kind === "permission" || (e?.status === 403 && e.kind === undefined)) {
-    return new Error(SWITCH_PERMISSION_MESSAGE(org));
-  }
-  return err instanceof Error ? err : new Error(String(err));
 }
 
 function groupByOrg(repos: readonly string[]): Map<string, string[]> {
@@ -477,6 +430,50 @@ function groupByOrg(repos: readonly string[]): Map<string, string[]> {
 
 export class GithubSyncService {
   constructor(private readonly deps: GithubSyncDeps) {}
+
+  /**
+   * Repo names (not owner/name) the bound user can push to, per org, for the
+   * org Install picker. Cache only: it never calls GitHub. An org with no
+   * completed cached crawl, or no ok push row, is absent (unknown is never
+   * none). Returns {} when there is no cache, lookup source or bound user.
+   */
+  async installRepoChoices(
+    agentId: string,
+    orgs: readonly string[],
+  ): Promise<Record<string, string[]>> {
+    const { cache, lookupRepos } = this.deps;
+    if (!cache || !lookupRepos) return {};
+    const agent = await this.deps.agents.get(agentId);
+    const username = agent?.githubUsername?.trim();
+    if (!agent || !username) return {};
+    const lookup = await lookupRepos(agent.accountId);
+    const out: Record<string, string[]> = {};
+    for (const org of orgs) {
+      const lk = lookup.filter(
+        (l) => l.org.toLowerCase() === org.toLowerCase() && l.completedAt,
+      );
+      const names = [
+        ...new Set(
+          lk.flatMap((l) => l.repos).map((r) => r.slice(r.indexOf("/") + 1)),
+        ),
+      ];
+      if (names.length === 0) continue;
+      const rows = await getAccessRowsAcrossKeys(cache, {
+        accountId: agent.accountId,
+        org,
+        username,
+        repos: names,
+      });
+      const pushable = new Set(
+        rows
+          .filter((r) => r.status === "ok" && r.canPush)
+          .map((r) => r.repo.toLowerCase()),
+      );
+      const picked = names.filter((n) => pushable.has(n.toLowerCase()));
+      if (picked.length > 0) out[org] = picked.sort();
+    }
+    return out;
+  }
 
   /** Read-only: what would change and the open work the removals would block. */
   async preview(agentId: string): Promise<GithubSyncPreviewResult> {
@@ -515,12 +512,8 @@ export class GithubSyncService {
         ...(plan.appsState ? { appsState: plan.appsState } : {}),
       };
     }
-    plan = await this.reverifyRemovals(plan, agent, planned);
-    const switches = plan.selectionSwitches ?? [];
-    if (
-      plan.appAdds.length + plan.removedRepos.length + switches.length ===
-      0
-    ) {
+    plan = await this.reverifyRemovals(plan, agent);
+    if (plan.appAdds.length + plan.removedRepos.length === 0) {
       return { status: "noop", plan };
     }
     const removals = plan.removedRepos.length;
@@ -532,49 +525,14 @@ export class GithubSyncService {
     const identity = identityOf(agent);
     const added: string[] = [];
     const removed: string[] = [];
-    const switchRecords: SelectionSwitch[] = [];
-    const switchedOrgs = new Set(switches.map((s) => lower(s.org)));
     let configDone = false;
     let error: string | undefined;
     try {
-      for (const sw of switches) {
-        const record: SelectionSwitch = { org: sw.org, repos: [] };
-        const head = sw.repos.slice(0, MAX_SELECTION_PATCH_REPOS);
-        const rest = sw.repos.slice(MAX_SELECTION_PATCH_REPOS);
-        const setSelection = this.deps.installation.setRepositorySelection;
-        if (!setSelection) {
-          throw new Error(
-            `cannot switch ${sw.org} to selected repositories: the installation port does not support it`,
-          );
-        }
-        try {
-          await setSelection.call(
-            this.deps.installation,
-            appId,
-            sw.org,
-            head,
-            identity,
-          );
-        } catch (err) {
-          throw switchError(sw.org, err);
-        }
-        // The switch landed: the org's confirmed removes are now off the installation.
-        record.repos = head;
-        switchRecords.push(record);
-        removed.push(
-          ...plan.appRemoves.filter((r) => lower(repoOrg(r)) === lower(sw.org)),
-        );
-        if (rest.length > 0) {
-          await this.deps.installation.addRepos(appId, sw.org, rest, identity);
-          record.repos = sw.repos;
-        }
-      }
       for (const [org, repos] of groupByOrg(plan.appAdds)) {
         await this.deps.installation.addRepos(appId, org, repos, identity);
         added.push(...repos);
       }
       for (const [org, repos] of groupByOrg(plan.appRemoves)) {
-        if (switchedOrgs.has(lower(org))) continue;
         await this.deps.installation.removeRepos(appId, org, repos, identity);
         removed.push(...repos);
       }
@@ -599,15 +557,15 @@ export class GithubSyncService {
         installationRemoves: removed,
         configAdds: [],
         configRemoves: configDone ? plan.agentRemoves : [],
-        ...(switchRecords.length > 0
-          ? { selectionSwitches: switchRecords }
-          : {}),
       },
       result:
         error === undefined
           ? { status: "applied" }
           : { status: "failed", error },
     });
+    // Refresh the cached snapshot for every org that changed, even after a
+    // partial failure (some changes may have landed).
+    await this.refreshChangedOrgs(agent, [...added, ...removed]);
     if (error !== undefined) {
       return { status: "failed", plan, auditId, error };
     }
@@ -620,11 +578,30 @@ export class GithubSyncService {
     return { status: "applied", plan, auditId, warnings };
   }
 
+  /** Targeted per-org snapshot refresh; a failure is logged, never thrown. */
+  private async refreshChangedOrgs(
+    agent: InstallationAgentRecord,
+    repos: readonly string[],
+  ): Promise<void> {
+    const refresh = this.deps.refreshAgentSnapshot;
+    if (!refresh) return;
+    const orgs = new Map<string, string>();
+    for (const r of repos) orgs.set(lower(repoOrg(r)), repoOrg(r));
+    for (const org of orgs.values()) {
+      try {
+        await refresh(agent, org);
+      } catch (err) {
+        console.error(
+          `[github-sync] snapshot refresh for ${org} failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+  }
+
   /** Drops every removal the live permission call does not confirm (unknown is never none). */
   private async reverifyRemovals(
     plan: GithubSyncPlan,
     agent: InstallationAgentRecord,
-    planned: PlannedSync,
   ): Promise<GithubSyncPlan> {
     const verify = this.deps.verifyPush;
     const username = agent.githubUsername?.trim();
@@ -647,21 +624,10 @@ export class GithubSyncService {
     const keep = (repos: string[]) => repos.filter((r) => !dropped.has(r));
     const appRemoves = keep(plan.appRemoves);
     const agentRemoves = keep(plan.agentRemoves);
-    // A removal the user can still push to goes back on the switch target.
-    const switchOrgs = new Set(
-      (plan.selectionSwitches ?? []).map((s) => lower(s.org)),
-    );
-    const { switches } = planSelectionSwitches({
-      installationRepos: planned.installationRepos,
-      ...(planned.selections ? { selections: planned.selections } : {}),
-      appRemoves,
-      eligible: (o) => switchOrgs.has(lower(o)),
-    });
     return {
       ...plan,
       appRemoves,
       agentRemoves,
-      selectionSwitches: switches,
       removedRepos: sorted(new Set([...appRemoves, ...agentRemoves])),
       notApplied: [
         ...plan.notApplied,

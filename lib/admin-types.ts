@@ -3041,92 +3041,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/agents/{id}/github-access": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Preview the repos the agent's bound GitHub user can reach
-         * @description Platform-admin only (session members, ops keys and agent keys get 403): the response lists repo names the bound user can reach. Read-only; nothing is stored. 404 for an unknown agent; 422 when no githubUsername is bound. Returns `status: unconfigured` (not an error, no GitHub call) when the lookup App is not configured (the installer App is optional), and `status: user_not_found` when the user does not exist on GitHub; otherwise `access` is the resolver output (per-org status, repos with level and canPush, unresolved count, complete flag).
-         */
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Access preview */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["GithubAccessPreview"];
-                    };
-                };
-                /** @description Unauthorized */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-                /** @description Platform admin required */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-                /** @description Agent not found */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-                /** @description Agent has no githubUsername */
-                422: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-                /** @description GitHub unavailable or refused */
-                502: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["Error"];
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/agents/{id}/github-installation/repos": {
         parameters: {
             query?: never;
@@ -6021,35 +5935,6 @@ export interface components {
              */
             names: string[];
         };
-        GithubAccessPreview: {
-            /**
-             * @description `unconfigured` when the lookup App or its key is not set (no GitHub call was made). The installer App is optional.
-             * @enum {string}
-             */
-            status: "ok" | "user_not_found" | "unconfigured";
-            /** @description Resolver output; absent when unconfigured. */
-            access?: {
-                username: string;
-                /** @enum {string} */
-                outcome: "ok" | "user_not_found";
-                userVerified: boolean;
-                orgs: {
-                    org: string;
-                    /** @enum {string} */
-                    status: "ok" | "lookup_app_not_installed" | "rate_limited" | "partial" | "error";
-                    repos: {
-                        fullName: string;
-                        /** @enum {string} */
-                        level: "admin" | "maintain" | "write" | "triage" | "read" | "none";
-                        canPush: boolean;
-                    }[];
-                    unresolved: number;
-                }[];
-                unresolved: number;
-                complete: boolean;
-                checkedAt: string;
-            };
-        };
         GithubInstallationReposList: {
             appId: number;
             /**
@@ -6130,12 +6015,7 @@ export interface components {
             appRemoves?: string[];
             /** @description Configured agent repos the bound user can no longer push to. The agent's repos are never added to. */
             agentRemoves?: string[];
-            /** @description Orgs whose agent App installation is on All repositories. Sync switches each to Selected repositories (first 50 repos in the switch, the rest added in batches) before any add or remove; `repos` is the resulting list: the installed repos minus the org's confirmed removals. An org the bound user can push to nothing in is skipped (see `skippedOrgs`) and stays on All repositories. */
-            selectionSwitches?: {
-                org: string;
-                repos: string[];
-            }[];
-            /** @description Orgs whose access listing is missing, partial or failed, whose cached access data is incomplete or stale, or whose lookup App is not installed or installed on selected repositories only; nothing there is added or removed. `reason` says why (for stale data, when it was checked). */
+            /** @description Orgs whose access listing is missing, partial or failed, whose cached access data is incomplete or stale, or whose lookup App is not installed or installed on selected repositories only, or whose agent App installation is on All repositories (uninstall and reinstall with selected repositories); nothing there is added or removed. `reason` says why (for stale data, when it was checked). */
             skippedOrgs?: {
                 org: string;
                 reason: string;
@@ -6179,11 +6059,6 @@ export interface components {
             appAdds?: string[];
             appRemoves?: string[];
             agentRemoves?: string[];
-            /** @description Orgs whose agent App installation is on All repositories. Sync switches each to Selected repositories (first 50 repos in the switch, the rest added in batches) before any add or remove; `repos` is the resulting list: the installed repos minus the org's confirmed removals. An org the bound user can push to nothing in is skipped (see `skippedOrgs`) and stays on All repositories. */
-            selectionSwitches?: {
-                org: string;
-                repos: string[];
-            }[];
             /** @description Confirmed repos left alone: access changed since the preview, the org was skipped, or the repo is not where the change expected it. */
             notApplied?: {
                 repo: string;

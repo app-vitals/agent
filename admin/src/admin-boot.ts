@@ -491,21 +491,21 @@ export async function startAdmin(
   //    GET /agents/:id/config and GET /agents/:id/crons from root.
   //    Admin CRUD API (/agents/:id/*) MUST be mounted before admin-ui (/admin/*)
   //    to avoid shadowing.
-  // Built before the admin API: GHE-2.4's access preview reads the same Apps.
+  // Built before the admin API: the installation-repos service and Sync read the same Apps.
   // Strict crypto: no plain-text key storage.
-  const githubAccessPreview = createGithubAccessPreview({
+  const githubAccess = createGithubAccessPreview({
     appService: githubEnterpriseAppService,
   });
   const githubInstallationRepos = createGithubInstallationRepos({
     prisma,
     appService: githubEnterpriseAppService,
-    access: githubAccessPreview,
+    access: githubAccess,
     agentEnv: agentEnvService,
   });
   const githubSync = createGithubSync({
     prisma,
     appService: githubEnterpriseAppService,
-    access: githubAccessPreview,
+    access: githubAccess,
     agentEnv: agentEnvService,
     openWork: resolvedExtensions.openWork,
   });
@@ -545,7 +545,6 @@ export async function startAdmin(
       repoAccessCheckEnabled: repoAccessConfig.enabled,
     },
     adminApi: {
-      githubAccessPreview,
       ...(resolvedExtensions.openWork
         ? { openWork: resolvedExtensions.openWork }
         : {}),
@@ -726,6 +725,8 @@ export async function startAdmin(
     })(),
     githubEnterpriseApi: (path, init) =>
       githubEnterpriseApp.request(path, init),
+    installRepoChoices: (agentId, orgs) =>
+      githubSync.installRepoChoices(agentId, orgs),
     agentsApi: (path, init) => adminApiApp.request(path, init),
     ensureAccountMember: (input) =>
       prisma.$transaction((tx) => ensureAccountMember(tx, input)),

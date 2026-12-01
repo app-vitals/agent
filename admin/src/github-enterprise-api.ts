@@ -251,7 +251,10 @@ const InstallBodySchema = z
   .object({
     agentId: z.string().min(1).openapi({ example: "agent-id" }),
     repositorySelection: z.enum(["all", "selected", "none"]).default("all"),
-    repositories: z.array(z.string().min(1)).max(50).optional(),
+    repositories: z
+      .array(z.string().min(1))
+      .max(50, "at most 50 repositories can be selected")
+      .optional(),
   })
   .openapi("GithubEnterpriseInstallBody");
 
@@ -572,7 +575,7 @@ function serializeApp(m: GitHubEnterpriseAppMetadata) {
 // ─── Access preview (GHE-2.4) ─────────────────────────────────────────────────
 
 /**
- * Backs GET /agents/:id/github-access. Unconfigured (the lookup App, or its
+ * Live access resolver used by the installation-repos service and Sync. Unconfigured (the lookup App, or its
  * key, missing) returns before any GitHub
  * call. A GitHub failure while listing orgs is rethrown as a 502 carrying only
  * the mapped, non-leaky message.
@@ -1034,6 +1037,19 @@ export function createGithubEnterpriseApp(
     const { org } = c.req.valid("param");
     const body = c.req.valid("json");
     const { accountId } = c.req.valid("query");
+
+    if (
+      body.repositorySelection === "selected" &&
+      (body.repositories ?? []).length === 0
+    ) {
+      return c.json(
+        {
+          error:
+            "repositories: select at least one repository when repositorySelection is selected",
+        },
+        400,
+      );
+    }
 
     const installer = await appService.get("installer", accountId);
     if (!installer) {
