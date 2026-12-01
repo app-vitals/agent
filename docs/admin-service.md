@@ -131,7 +131,7 @@ Email-to-member helpers: `ensure-account-member.ts` (`ensureAccountMember()`, sh
 
 `push-service.ts` (targets watchers by `ChatThreadWatch.memberId` and delivers to
 `PushSubscription.memberId` rows; emails from callers are resolved to member ids
-through `PrincipalLookupService`; rows with a null `memberId` are skipped; prunes
+through `PrincipalLookupService` (the email columns were dropped in ACM-5.1); prunes
 404/410 subscriptions), `push-sender.ts` (injected `fetch`, VAPID JWT), `push-crypto.ts`
 (hand-rolled RFC 8291/8292 on `node:crypto`), `push-content.ts` (content policy
 `generic` < `title` < `preview`, capped by the operator ceiling), `push-toggle.ts`
