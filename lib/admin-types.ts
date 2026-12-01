@@ -4739,6 +4739,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/account-lookup/by-repos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve repos to the accounts of the agents that list them
+         * @description Admin-only. For each repo, the distinct accounts of the agents that list it, matched case-insensitively. An agent with no account counts as the default account. Also reports whether the deployment has exactly one account and its id.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["AccountRepoLookupBody"];
+                };
+            };
+            responses: {
+                /** @description Accounts per repo and the single-account report */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AccountRepoLookupResponse"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden (non-admin caller) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -6445,6 +6515,24 @@ export interface components {
         };
         PrincipalLookupBody: {
             ids: string[];
+        };
+        AccountRepoLookupResponse: {
+            repos: {
+                /** @example acme/widgets */
+                repo: string;
+                /**
+                 * @example [
+                 *       "acct-a"
+                 *     ]
+                 */
+                accountIds: string[];
+            }[];
+            singleAccount: boolean;
+            /** @description Set only when singleAccount is true */
+            singleAccountId: string | null;
+        };
+        AccountRepoLookupBody: {
+            repos: string[];
         };
     };
     responses: never;

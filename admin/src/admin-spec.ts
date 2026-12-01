@@ -130,6 +130,12 @@ export function buildPlatformAdminSpec(): AdminOpenApiDocument {
       adminApiKeys,
       agentTokenService: { validate: async () => null },
     },
+    accountRepoLookup: {
+      lookup: {} as never,
+      sessionSecret: SESSION_SECRET,
+      adminApiKeys,
+      agentTokenService: { validate: async () => null },
+    },
     templates: {
       templateService: {} as never,
       callerScopeResolver: async () => ({ kind: "all" }),

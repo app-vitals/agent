@@ -20,10 +20,12 @@ import { type AdminDeps, createAdminApp } from "./agents-api.ts";
 import { createAgentRuntimeApp } from "./api.ts";
 import { createGithubEnterpriseApp } from "./github-enterprise-api.ts";
 import { mountPlatformDoc } from "./platform-doc-route.ts";
+import { createAccountRepoLookupApp } from "./account-repo-lookup-api.ts";
 import { createPrincipalsApp } from "./principals-api.ts";
 
 type AgentRuntimeDeps = Parameters<typeof createAgentRuntimeApp>[0];
 type AccountsDeps = Parameters<typeof createAccountsApp>[0];
+type AccountRepoLookupDeps = Parameters<typeof createAccountRepoLookupApp>[0];
 type PrincipalsDeps = Parameters<typeof createPrincipalsApp>[0];
 type TemplatesDeps = Parameters<typeof createAgentTemplatesApp>[0];
 type GithubEnterpriseDeps = Parameters<typeof createGithubEnterpriseApp>[0];
@@ -38,6 +40,8 @@ export interface PlatformApiDeps {
   };
   accounts: AccountsDeps;
   principals: PrincipalsDeps;
+  /** Optional so existing callers need not change (additive). */
+  accountRepoLookup?: AccountRepoLookupDeps;
   templates: TemplatesDeps;
   githubEnterprise: GithubEnterpriseDeps;
 }
@@ -124,6 +128,14 @@ export function mountPlatformApis(
     app: createPrincipalsApp(deps.principals),
     inSpec: true,
   });
+  if (deps.accountRepoLookup) {
+    mount({
+      name: "account-repo-lookup",
+      prefix: "/",
+      app: createAccountRepoLookupApp(deps.accountRepoLookup),
+      inSpec: true,
+    });
+  }
 
   return {
     mounted,

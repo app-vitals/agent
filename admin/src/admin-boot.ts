@@ -127,6 +127,7 @@ import { HttpChatClient } from "./http-chat-client.ts";
 import { HttpOktaAuthClient } from "./okta-auth-client.ts";
 import { mountPlatformApis } from "./platform-routes.ts";
 import { parsePodServiceAccountConfig } from "./pod-service-account-config.ts";
+import { AccountRepoLookupService } from "./account-repo-lookup.ts";
 import { PrincipalLookupService } from "./principal-lookup.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { isPushEnabled } from "./push-sender.ts";
@@ -616,6 +617,12 @@ export async function startAdmin(
     },
     principals: {
       lookup: new PrincipalLookupService(prisma),
+      sessionSecret,
+      adminApiKeys,
+      agentTokenService,
+    },
+    accountRepoLookup: {
+      lookup: new AccountRepoLookupService(prisma),
       sessionSecret,
       adminApiKeys,
       agentTokenService,

@@ -1630,3 +1630,25 @@ export const PrincipalByEmailQuerySchema = z.object({
     .min(1)
     .openapi({ param: { name: "email", in: "query" }, example: "o@acme.com" }),
 });
+
+// ─── Account lookup by repo (MA-2.5) ──────────────────────────────────────────
+
+export const AccountRepoLookupBodySchema = z
+  .object({ repos: z.array(z.string().min(1)).max(500) })
+  .openapi("AccountRepoLookupBody");
+
+export const AccountRepoLookupResponseSchema = z
+  .object({
+    repos: z.array(
+      z.object({
+        repo: z.string().openapi({ example: "acme/widgets" }),
+        accountIds: z.array(z.string()).openapi({ example: ["acct-a"] }),
+      }),
+    ),
+    singleAccount: z.boolean(),
+    singleAccountId: z
+      .string()
+      .nullable()
+      .openapi({ description: "Set only when singleAccount is true" }),
+  })
+  .openapi("AccountRepoLookupResponse");
