@@ -78,7 +78,7 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000;
  * match.
  *
  * `worktrees/<dirname>` uses the BARE repo name convention (e.g.
- * "ok-wow-agency-feat-foo"), but agentReposRef.get() (and therefore
+ * "acme-agency-feat-foo"), but agentReposRef.get() (and therefore
  * deps.getScopedRepos()) returns "org/repo"-formatted strings in production
  * (see agent-repos-ref.ts's doc comment) — so every scoped entry is first
  * normalized to its bare repo name via splitOrgRepo() (the same helper

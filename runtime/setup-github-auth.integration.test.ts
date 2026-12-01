@@ -65,8 +65,8 @@ function makeSpawnSync(status = 0) {
 
 function makeBotIdentity(
   identity: BotIdentity = {
-    slug: "keanu-hifriends",
-    name: "Keanu HiFriends",
+    slug: "sample-agent",
+    name: "Sample Agent",
     userId: 987654,
   },
 ) {
@@ -101,8 +101,8 @@ describe("setupGitHubAuth — App path", () => {
     const spawnSync = makeSpawnSync();
     const writeToken = makeWriteToken();
     const getBotIdentity = makeBotIdentity({
-      slug: "keanu-hifriends",
-      name: "Keanu HiFriends",
+      slug: "sample-agent",
+      name: "Sample Agent",
       userId: 987654,
     });
 
@@ -163,7 +163,7 @@ describe("setupGitHubAuth — App path", () => {
     );
     expect(spawnSync).toHaveBeenCalledWith(
       "git",
-      ["config", "--global", "user.name", "keanu-hifriends[bot]"],
+      ["config", "--global", "user.name", "sample-agent[bot]"],
       { stdio: "inherit", env: expectedEnv },
     );
     expect(spawnSync).toHaveBeenCalledWith(
@@ -172,7 +172,7 @@ describe("setupGitHubAuth — App path", () => {
         "config",
         "--global",
         "user.email",
-        "987654+keanu-hifriends[bot]@users.noreply.github.com",
+        "987654+sample-agent[bot]@users.noreply.github.com",
       ],
       { stdio: "inherit", env: expectedEnv },
     );
