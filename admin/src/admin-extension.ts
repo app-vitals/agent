@@ -113,6 +113,15 @@ export interface AdminExtensionContext {
   appBaseUrl: string;
   /** SHIPWRIGHT_ADMIN_TZ, when set: the admin UI's display timezone. */
   timezone?: string;
+  /**
+   * Per-request display timezone: the signed-in user's saved setting, then
+   * the browser `tz` cookie, then the deployment default. Prefer this over
+   * the boot-time `timezone` when rendering a page for a request.
+   */
+  resolveTimezone?: (input: {
+    email?: string | undefined;
+    cookie?: string | undefined;
+  }) => Promise<string>;
   /** Web Push, present only when VAPID is fully configured. */
   push?: { service: PushService; maxDetail: string; vapidPublicKey: string };
   /** Sentry, present only when SENTRY_DSN is set (as the admin API gets it). */
@@ -157,7 +166,7 @@ export interface AgentDetailCardContext {
   isAdmin: boolean;
   /** The agent's owning account; null for unassigned agents. */
   accountId?: string | null;
-  /** The admin UI's display timezone (IANA name). */
+  /** The display timezone (IANA name), resolved for this request. */
   timezone?: string;
 }
 

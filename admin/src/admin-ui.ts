@@ -54,8 +54,8 @@ import { registerAdminGithubEnterpriseRoutes } from "./admin-ui-github-enterpris
 import type { GheOrgs } from "./admin-ui-github-enterprise-pages.ts";
 import {
   type GithubUninstallPreviewView,
-  renderGithubAccessError,
   MAX_INSTALL_REPOSITORIES,
+  renderGithubAccessError,
   renderGithubOrgsFragment,
   renderGithubUninstallConfirm,
 } from "./admin-ui-github-identity-pages.ts";
@@ -98,6 +98,7 @@ import {
   renderProvisionXappTokenPage,
   settingsRedirectSection,
 } from "./admin-ui-pages.ts";
+import { registerAdminPreferencesRoutes } from "./admin-ui-preferences.ts";
 import {
   buildSettingsNav,
   filterSettingsNavForRole,
@@ -208,12 +209,20 @@ import {
   type SpecialtyTypeResolver,
   SpecialtyTypes,
 } from "./specialty-types.ts";
+import {
+  createTimezoneResolver,
+  DEFAULT_TIMEZONE,
+  TIMEZONE_COOKIE,
+} from "./timezone-resolver.ts";
+import type { UserPrefsService } from "./user-prefs.ts";
 
 export type AdminUIEnv = {
   Variables: {
     userEmail: string;
     isAdmin: boolean;
     settingsNav?: SettingsNav;
+    /** Display timezone resolved for this request (user, cookie, default). */
+    timezone?: string;
   };
 };
 
@@ -590,6 +599,13 @@ export interface AdminUIDeps {
    * Defaults to "America/Los_Angeles" when absent.
    */
   timezone?: string;
+  /**
+   * Per-user preferences store. When present (with `accountServices`), the
+   * display timezone is resolved per request from the user's saved setting,
+   * then the browser `tz` cookie, then `timezone`, and Settings > Preferences
+   * is registered. Absent: the fixed `timezone` is used for every request.
+   */
+  userPrefs?: Pick<UserPrefsService, "getTimezone" | "upsertByMemberId">;
   /**
    * Extra `?error=` codes (code → message) an extension's routes redirect to
    * the agent detail page with — merged over the platform's own codes.
@@ -1027,7 +1043,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     githubAppClient,
     appBaseUrl,
     devAuthEnabled = false,
-    timezone = "America/Los_Angeles",
+    timezone: deploymentTimezone,
     chatClient,
     pwaAssetsDir = PWA_ASSETS_DIR,
     appVersion = "0.0.0",
@@ -1041,6 +1057,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   // toggle-render gate and the route-503 gate can't drift.
   const pushEnabled = Boolean(pushService && vapidPublicKey);
 
+  // Fixed display timezone for requests the per-request resolver does not
+  // cover (and the deployment default it falls back to).
+  const timezone = deploymentTimezone ?? DEFAULT_TIMEZONE;
+
   const app = new Hono<AdminUIEnv>();
 
   const requireAuth = createUIAuthMiddleware(sessionSecret, {
@@ -1050,12 +1070,19 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   });
 
   const accountNavEnabled = accountServices !== undefined;
+  const preferencesEnabled = Boolean(deps.userPrefs && accountServices);
+  const resolveRequestTimezone = createTimezoneResolver({
+    ...(deps.userPrefs ? { userPrefs: deps.userPrefs } : {}),
+    ...(accountServices ? { members: accountServices.members } : {}),
+    deployment: timezone,
+  });
 
   const settingsNav = buildSettingsNav({
     githubEnterprise: Boolean(githubEnterpriseApi),
     templates: Boolean(templateService),
     slackConfigToken: Boolean(slackConfigToken),
     accounts: accountNavEnabled,
+    preferences: preferencesEnabled,
     extraItems: deps.settingsNavItems ?? [],
   });
 
@@ -1092,12 +1119,32 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     await next();
   });
 
+  // Per-request display timezone: the user's saved setting, then the tz
+  // cookie, then the deployment default. Only when preferences are wired;
+  // otherwise handlers fall back to the fixed timezone.
+  if (preferencesEnabled) {
+    app.use("/admin/*", async (c, next) => {
+      const token = getCookie(c, SESSION_COOKIE);
+      const user = token ? await getSessionUser(token, sessionSecret) : null;
+      c.set(
+        "timezone",
+        await resolveRequestTimezone({
+          email: user?.email,
+          cookie: getCookie(c, TIMEZONE_COOKIE),
+        }),
+      );
+      await next();
+    });
+  }
+  const tzOf = (c: Context<AdminUIEnv>): string => c.var.timezone ?? timezone;
+
   // GHE-1.4: per-request toolbar audience; TOOLBAR_NAV_ITEMS decides visibility.
   if (
     githubEnterpriseApi ||
     templateService ||
     slackConfigToken ||
-    accountNavEnabled
+    accountNavEnabled ||
+    preferencesEnabled
   ) {
     app.use("/admin/*", async (c, next) => {
       const token = getCookie(c, SESSION_COOKIE);
@@ -1652,7 +1699,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       );
     }
     return html(
-      renderAgentsPage(agents, c.var.userEmail, c.var.isAdmin, timezone, {
+      renderAgentsPage(agents, c.var.userEmail, c.var.isAdmin, tzOf(c), {
         accountNames,
         queueActivityLinks: deps.queueActivityLinks,
         successMsg,
@@ -2510,7 +2557,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         }
       }
     }
-    return html(renderInstallationReposBody(view, { appIdMismatch, timezone }));
+    return html(
+      renderInstallationReposBody(view, {
+        appIdMismatch,
+        timezone: tzOf(c),
+      }),
+    );
   });
 
   // IRM-3.2: the single Sync confirm (over the IRM-3.1 preview) and its apply.
@@ -2528,7 +2580,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       renderSyncConfirm(
         c.req.param("id") ?? "",
         (await res.json()) as GithubSyncPreviewView,
-        timezone,
+        tzOf(c),
       ),
     );
   });
@@ -2598,7 +2650,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                 warnings,
               )
             : [],
-          timezone,
+          tzOf(c),
         ),
       );
     },
@@ -2785,7 +2837,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         userEmail: c.var.userEmail,
         isAdmin: c.var.isAdmin,
         accountId: agent.accountId ?? null,
-        timezone,
+        timezone: tzOf(c),
       },
     );
 
@@ -2847,7 +2899,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           newToken,
           successMsg,
           warning,
-          timezone,
+          timezone: tzOf(c),
           extensionCardsHtml: cards.header,
           configurationCardsHtml: cards.configuration,
           queueActivityLinks: deps.queueActivityLinks,
@@ -3859,7 +3911,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           userEmail: c.var.userEmail,
           isAdmin: c.var.isAdmin,
           accountId: agent.accountId ?? null,
-          timezone,
+          timezone: tzOf(c),
         },
         ["configuration"],
       );
@@ -3878,7 +3930,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             section: "access",
             canManage,
             newToken: rawToken,
-            timezone,
+            timezone: tzOf(c),
             extensionCardsHtml: cards.header,
             configurationCardsHtml: cards.configuration,
             queueActivityLinks: deps.queueActivityLinks,
@@ -4696,7 +4748,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     githubEnterpriseApi ||
     templateService ||
     slackConfigToken ||
-    accountNavEnabled
+    accountNavEnabled ||
+    preferencesEnabled
   ) {
     app.get("/admin/settings", requireAuth, async (c) => {
       // Admins without an account would 404 on the Account item; skip it.
@@ -4767,6 +4820,19 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             members: accountServices.members,
           }
         : {}),
+      html,
+    });
+  }
+
+  // ─── Preferences (per-user display timezone) ─────────────────────────────
+
+  if (deps.userPrefs && accountServices) {
+    registerAdminPreferencesRoutes(app, {
+      requireAuth,
+      userPrefs: deps.userPrefs,
+      members: accountServices.members,
+      settingsNav,
+      effectiveTimezone: (c) => c.var.timezone ?? timezone,
       html,
     });
   }

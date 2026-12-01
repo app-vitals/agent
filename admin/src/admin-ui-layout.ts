@@ -16,6 +16,7 @@
 
 import { themeBootScript } from "@app-vitals/agent-lib/web/toolbar.ts";
 import { baseStyles, escapeHtml } from "./admin-ui-styles.ts";
+import { tzCookieScript } from "./timezone-resolver.ts";
 
 interface RenderAdminPageOptions {
   /** Raw, unescaped page title — HTML-escaped internally before rendering. */
@@ -54,6 +55,7 @@ export function renderAdminPage(opts: RenderAdminPageOptions): string {
   <title>${escapeHtml(opts.title)}</title>
   <meta name="color-scheme" content="light dark" />
   ${themeBootScript()}
+  ${tzCookieScript()}
   <style>${baseStyles()}${opts.extraStyles ?? ""}</style>${opts.headExtra ? `\n  ${opts.headExtra}` : ""}
 </head>
 ${bodyTag}
