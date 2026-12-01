@@ -93,4 +93,5 @@ Releases are driven by semantic-release through the `Release` workflow, on deman
 6. Automatic release: set the repo variable `AUTO_RELEASE` to `true` and every push to main waits for the `CI` check (it passes only when every CI job passes) for up to 25 minutes, then runs semantic-release. `feat` releases a minor; `fix`, `perf`, `refactor`, `build` and `revert` release a patch; a breaking change (`!` or a `BREAKING CHANGE` footer) releases a major. `docs`, `test`, `ci`, `style` and `chore` (including `chore(deps)`) produce no release, so docs refreshes do not restart pods. The rules are the `releaseRules` in `.releaserc.json`. A red, missing or timed-out check fails the run; the red build is the alert. Unset or clear the variable to turn it off.
 
 Release notes live on the GitHub release; there is no committed changelog (main is protected, so semantic-release does not push commits).
-- Use generic names in plans, task text, branches, commits, PRs, code and test data. CI runs a private-terms check (`bun run check:private-terms`, list from a CI secret); it skips when no list is available, such as on fork PRs.
+
+Use generic names in plans, task text, branches, commits, PRs, code and test data. CI runs a private-terms check (`bun run check:private-terms`, list from a CI secret); it skips when no list is available, such as on fork PRs.
