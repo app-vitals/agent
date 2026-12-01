@@ -37,7 +37,7 @@ Account owners can invite by email, list and revoke pending invites, remove memb
 
 ## Quota and trials
 
-Each account has a `maxAgents` quota. Self-created accounts start at the configured default, normally `0`. At zero quota the agents page shows an empty state telling the user to email the contact address to request a trial, and the create button is disabled.
+Each account has a `maxAgents` quota. Self-created accounts start at the configured default, normally `0`. At zero quota the agents page shows an empty state telling the user the account has reached its agent limit, and the create button is disabled.
 
 - **Quota** counts the account's non-deleted agents. Creation fails with a clear error when `count >= maxAgents` or the account is not `active`, and nothing is created or provisioned. The check runs inside the creating transaction, so concurrent creates cannot exceed the quota. Deleting an agent frees quota immediately.
 - **Granting quota.** A platform admin raises `maxAgents` on the account from `/admin/accounts` (or `PATCH /accounts/:id`). The admin can also edit `name` and `plan`, set `trialExpiresAt`, suspend or reactivate the account, and manage its members and invites.
