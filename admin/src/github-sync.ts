@@ -478,6 +478,50 @@ function groupByOrg(repos: readonly string[]): Map<string, string[]> {
 export class GithubSyncService {
   constructor(private readonly deps: GithubSyncDeps) {}
 
+  /**
+   * Repo names (not owner/name) the bound user can push to, per org, for the
+   * org Install picker. Cache only: it never calls GitHub. An org with no
+   * completed cached crawl, or no ok push row, is absent (unknown is never
+   * none). Returns {} when there is no cache, lookup source or bound user.
+   */
+  async installRepoChoices(
+    agentId: string,
+    orgs: readonly string[],
+  ): Promise<Record<string, string[]>> {
+    const { cache, lookupRepos } = this.deps;
+    if (!cache || !lookupRepos) return {};
+    const agent = await this.deps.agents.get(agentId);
+    const username = agent?.githubUsername?.trim();
+    if (!agent || !username) return {};
+    const lookup = await lookupRepos(agent.accountId);
+    const out: Record<string, string[]> = {};
+    for (const org of orgs) {
+      const lk = lookup.filter(
+        (l) => l.org.toLowerCase() === org.toLowerCase() && l.completedAt,
+      );
+      const names = [
+        ...new Set(
+          lk.flatMap((l) => l.repos).map((r) => r.slice(r.indexOf("/") + 1)),
+        ),
+      ];
+      if (names.length === 0) continue;
+      const rows = await getAccessRowsAcrossKeys(cache, {
+        accountId: agent.accountId,
+        org,
+        username,
+        repos: names,
+      });
+      const pushable = new Set(
+        rows
+          .filter((r) => r.status === "ok" && r.canPush)
+          .map((r) => r.repo.toLowerCase()),
+      );
+      const picked = names.filter((n) => pushable.has(n.toLowerCase()));
+      if (picked.length > 0) out[org] = picked.sort();
+    }
+    return out;
+  }
+
   /** Read-only: what would change and the open work the removals would block. */
   async preview(agentId: string): Promise<GithubSyncPreviewResult> {
     const agent = await this.deps.agents.get(agentId);

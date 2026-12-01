@@ -279,7 +279,9 @@ describe("planGithubSync (archived repos)", () => {
       }),
     );
     expect(p.skippedOrgs).toEqual([]);
-    expect(p.notApplied).toEqual([{ repo: "other/old", reason: ARCHIVED_REASON }]);
+    expect(p.notApplied).toEqual([
+      { repo: "other/old", reason: ARCHIVED_REASON },
+    ]);
   });
 
   test("an installed archived repo in an unchecked org is kept, not removed", () => {
@@ -861,5 +863,59 @@ describe("skippedOrgs detail", () => {
         terminalRows: 0,
       },
     });
+  });
+});
+
+describe("GithubSyncService.installRepoChoices", () => {
+  const svc = (username: string | undefined, calls: string[]) =>
+    new GithubSyncService({
+      agents: {
+        get: async () => ({
+          id: "ag",
+          githubUsername: username ?? null,
+          appId: 7,
+          repos: [],
+        }),
+        setRepos: async () => {},
+      },
+      access: async () => {
+        throw new Error("live resolver must not be used");
+      },
+      installation: {} as never,
+      audit: {} as never,
+      cache: {
+        listAgentSnapshots: async () => [],
+        getAccessRows: async (q: { repos: string[] }) => {
+          calls.push(q.repos.join(","));
+          return q.repos.map((r) => ({
+            repo: r,
+            status: "ok",
+            canPush: r !== "ro",
+          }));
+        },
+      } as never,
+      lookupRepos: async () => [
+        {
+          org: "acme",
+          completedAt: new Date(),
+          repos: ["acme/web", "acme/ro", "acme/api"],
+        },
+        { org: "beta", completedAt: null, repos: ["beta/x"] },
+      ],
+    });
+
+  it("returns sorted pushable repo names; skips incomplete orgs", async () => {
+    const calls: string[] = [];
+    expect(
+      await svc("octo", calls).installRepoChoices("ag", ["acme", "beta"]),
+    ).toEqual({
+      acme: ["api", "web"],
+    });
+  });
+
+  it("returns nothing without a bound user", async () => {
+    expect(await svc(undefined, []).installRepoChoices("ag", ["acme"])).toEqual(
+      {},
+    );
   });
 });

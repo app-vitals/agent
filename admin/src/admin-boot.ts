@@ -726,6 +726,8 @@ export async function startAdmin(
     })(),
     githubEnterpriseApi: (path, init) =>
       githubEnterpriseApp.request(path, init),
+    installRepoChoices: (agentId, orgs) =>
+      githubSync.installRepoChoices(agentId, orgs),
     agentsApi: (path, init) => adminApiApp.request(path, init),
     ensureAccountMember: (input) =>
       prisma.$transaction((tx) => ensureAccountMember(tx, input)),

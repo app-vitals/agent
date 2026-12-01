@@ -306,6 +306,38 @@ describe("Install on org block (GHC-1.2)", () => {
     expect(html).not.toContain('name="agentId"');
   });
 
+  test("install form defaults to All with a hint when no cached repos", () => {
+    const html = renderGithubOrgsFragment("agent-123", orgs());
+    expect(html).toContain('value="all" checked');
+    expect(html).toContain('value="selected"');
+    expect(html).not.toContain('name="repositories"');
+    expect(html).toContain("Refresh the GitHub cache");
+  });
+
+  test("install form defaults to Selected with an escaped cached checklist", () => {
+    const html = renderGithubOrgsFragment("agent-123", orgs(), {
+      acme: ["api", "<i>web</i>"],
+    });
+    expect(html).toContain('value="selected" checked');
+    expect(html).toContain(
+      '<input type="checkbox" name="repositories" value="api" checked>',
+    );
+    expect(html).toContain("&lt;i&gt;web&lt;/i&gt;");
+    expect(html).not.toContain("<i>web</i>");
+    expect(html).toContain("2 of 50 selected");
+    expect(html).toContain(">Install</button>");
+  });
+
+  test("the 50 cap: only 50 pre-checked, JS blocks submit above 50", () => {
+    const repos = Array.from({ length: 60 }, (_, i) => `r${i}`);
+    const html = renderGithubOrgsFragment("agent-123", orgs(), { acme: repos });
+    expect(html.match(/name="repositories"[^>]* checked>/g)?.length).toBe(50);
+    expect(html.match(/name="repositories"/g)?.length).toBe(60);
+    expect(html).toContain("50 of 50 selected");
+    expect(html).toContain("n&gt;50");
+    expect(html).toContain("b.disabled=bad");
+  });
+
   test("installed org shows Uninstall, not installed keeps Install", () => {
     const html = renderGithubOrgsFragment("agent-123", orgs());
     expect(html.match(/>Uninstall<\/button>/g)?.length).toBe(1);
@@ -337,7 +369,9 @@ describe("Install on org block (GHC-1.2)", () => {
     });
     expect(html).toContain("acme/&lt;r&gt;");
     expect(html).toContain("T-1");
-    expect(html).toContain('action="/admin/agents/agent-123/github-orgs/acme/uninstall"');
+    expect(html).toContain(
+      'action="/admin/agents/agent-123/github-orgs/acme/uninstall"',
+    );
     expect(html).not.toContain("confirmRemovals");
   });
 

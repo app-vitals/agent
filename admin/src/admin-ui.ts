@@ -57,6 +57,7 @@ import {
   type GithubUninstallPreviewView,
   renderGithubAccessError,
   renderGithubAccessResult,
+  MAX_INSTALL_REPOSITORIES,
   renderGithubOrgsFragment,
   renderGithubUninstallConfirm,
 } from "./admin-ui-github-identity-pages.ts";
@@ -531,6 +532,14 @@ export interface AdminUIDeps {
     AdminSlackConfigTokenRouteDeps,
     "tokens" | "rotateClient" | "encryptionConfigured"
   >;
+  /**
+   * Cached repo names the bound user can push to, per org, for the org Install
+   * picker. Cache only (no GitHub call). Optional: absent = no pre-fill.
+   */
+  installRepoChoices?: (
+    agentId: string,
+    orgs: string[],
+  ) => Promise<Record<string, string[]>>;
   githubEnterpriseApi?: (
     path: string,
     init?: RequestInit,
@@ -996,6 +1005,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     ensureAccountMember,
     accountServices,
     githubEnterpriseApi,
+    installRepoChoices,
     templateService,
     slackConfigToken,
     templateReconcile,
@@ -2291,9 +2301,19 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         { status: res && res.status >= 400 ? res.status : 502 },
       );
     }
-    return html(
-      renderGithubOrgsFragment(agentId, (await res.json()) as GheOrgs),
-    );
+    const orgsData = (await res.json()) as GheOrgs;
+    let choices: Record<string, string[]> = {};
+    if (installRepoChoices) {
+      try {
+        choices = await installRepoChoices(
+          agentId,
+          orgsData.orgs.filter((o) => !o.agentAppInstalled).map((o) => o.login),
+        );
+      } catch {
+        // The pre-fill is advisory: fall back to no cached choices.
+      }
+    }
+    return html(renderGithubOrgsFragment(agentId, orgsData, choices));
   });
 
   // GLC-2.4: fire-and-forget Refresh. Proxies the 202 API route and redirects
@@ -2333,6 +2353,27 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       if (!c.var.isAdmin || !githubEnterpriseApi) {
         return new Response("Forbidden", { status: 403 });
       }
+      const form: Record<string, unknown> = await c.req
+        .parseBody({ all: true })
+        .catch(() => ({}));
+      const selected = form.repositorySelection === "selected";
+      const repositories = [form.repositories ?? []]
+        .flat()
+        .filter((r): r is string => typeof r === "string")
+        .map((r) => r.trim())
+        .filter(Boolean);
+      if (
+        selected &&
+        (repositories.length === 0 ||
+          repositories.length > MAX_INSTALL_REPOSITORIES)
+      ) {
+        return c.redirect(
+          agentSectionPath(agentId, "access", {
+            error: `Select between 1 and ${MAX_INSTALL_REPOSITORIES} repositories, or install on all.`,
+          }),
+          302,
+        );
+      }
       const res = await callApi(
         c,
         githubEnterpriseApi,
@@ -2340,7 +2381,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ agentId }),
+          body: JSON.stringify(
+            selected
+              ? { agentId, repositorySelection: "selected", repositories }
+              : { agentId },
+          ),
         },
       );
       if (!res?.ok) {
