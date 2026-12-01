@@ -24,6 +24,7 @@ function mountWithStubs() {
     adminApi: { ...common, provisioner: undefined },
     accounts: { accountService: {}, accountLifecycle: {}, ...common },
     principals: { lookup: {}, ...common },
+    accountRepoLookup: { lookup: {}, ...common },
     templates: {
       templateService: {},
       callerScopeResolver: async () => ({ kind: "all" }),
@@ -55,6 +56,7 @@ describe("mountPlatformApis", () => {
       "github-enterprise",
       "templates",
       "principals",
+      "account-repo-lookup",
     ]);
   });
 
