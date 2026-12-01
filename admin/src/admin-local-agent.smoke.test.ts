@@ -1698,18 +1698,29 @@ describe("admin UI — account users create / delete agents (SSP-4.2)", () => {
     );
   });
 
-  function deleteDeps(ownerAccount: string) {
+  function deleteDeps(
+    ownerAccount: string,
+    role: "owner" | "member" = "owner",
+  ) {
     const deleted: string[] = [];
     const base = makeMockDeps();
     const deps = makeMockDeps({
-      // SSP-4.3: delete is gated by agent access + self-serve on, so the
-      // caller's scope only includes the agent when its account owns it.
+      // Delete needs the owner of the agent's account (or a platform admin);
+      // the caller here is always in acct-a, the agent lives in ownerAccount.
       selfServe: { enabled: true, defaultMaxAgents: 2, contactEmail: "x@y.z" },
       callerScopeResolver: (async () => ({
         kind: "scoped" as const,
         accountId: "acct-a",
         agentIds: ownerAccount === "acct-a" ? [ACCOUNT_AGENT_ID] : [],
+        role,
       })) satisfies NonNullable<AdminUIDeps["callerScopeResolver"]>,
+      agentService: {
+        ...base.agentService,
+        getDetail: async (id: string) => {
+          const detail = await base.agentService.getDetail(id);
+          return detail && { ...detail, accountId: ownerAccount };
+        },
+      },
       accountService: {
         ...accountServiceStub(),
         listAgentIds: async (id: string) =>
@@ -1726,6 +1737,7 @@ describe("admin UI — account users create / delete agents (SSP-4.2)", () => {
               slackId: null,
               selfHosted: true,
               repos: [],
+              accountId: ownerAccount,
               createdAt: new Date("2024-01-01"),
               updatedAt: new Date("2024-01-01"),
             }) as never,
@@ -1750,6 +1762,16 @@ describe("admin UI — account users create / delete agents (SSP-4.2)", () => {
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe("/admin/agents?success=deleted");
     expect(deleted).toEqual([ACCOUNT_AGENT_ID]);
+  });
+
+  it("POST /admin/agents/:id/delete — a member of the agent's account is 403 and untouched", async () => {
+    const { deps, deleted } = deleteDeps("acct-a", "member");
+    const res = await createAdminUIApp(deps).request(
+      `/admin/agents/${ACCOUNT_AGENT_ID}/delete`,
+      { method: "POST", headers: { Cookie: `admin_session=${accountCookie}` } },
+    );
+    expect(res.status).toBe(403);
+    expect(deleted).toEqual([]);
   });
 
   it("POST /admin/agents/:id/delete — another account's agent is 403 and untouched", async () => {

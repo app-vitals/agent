@@ -138,6 +138,7 @@ import {
 import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
+  scopeCanManageAgent,
   scopeIncludesAgent,
   type ViewerRole,
 } from "./caller-scope.ts";
@@ -1646,21 +1647,21 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   // ─── Agent detail ─────────────────────────────────────────────────────────
 
   /**
-   * SSP-4.3: with self-serve on, anyone who passes assertAgentAccess for an
-   * agent (owner or member) fully controls it — settings, members, delete.
-   * Flag off: admin-only, so existing platform AgentMembers gain no power.
+   * Agent management (settings, members, credentials, tools, crons, tokens,
+   * delete) is limited to platform admins and the owner of the agent's own
+   * account (scopeCanManageAgent). Members keep using the agent (read, chat).
    */
-  const canManageAgents = (isAdmin: boolean): boolean =>
-    isAdmin || deps.selfServe?.enabled === true;
-
   async function assertCanManageAgent(
     agentId: string,
     userEmail: string,
     isAdmin: boolean,
   ): Promise<boolean> {
     if (isAdmin) return true;
-    if (!canManageAgents(false)) return false;
-    return assertAgentAccess(agentId, userEmail, false);
+    const [scope, agent] = await Promise.all([
+      callerScopeResolver(userEmail, false),
+      agentService.getDetail(agentId),
+    ]);
+    return scopeCanManageAgent(scope, agent?.accountId);
   }
 
   const ERROR_MESSAGES: Record<string, string> = {
@@ -2681,6 +2682,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
       return new Response("Forbidden", { status: 403 });
     }
+    const canManage = await assertCanManageAgent(
+      agentId,
+      c.var.userEmail,
+      c.var.isAdmin,
+    );
 
     const rawError = c.req.query("error") ?? undefined;
     const error = rawError ? (ERROR_MESSAGES[rawError] ?? rawError) : undefined;
@@ -2722,7 +2728,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         agentToolService.list(agentId),
         agentTokenService.listForAgent(agentId),
         agentPluginService.list(agentId),
-        canManageAgents(c.var.isAdmin)
+        canManage
           ? agentMemberService.listByAgentId(agentId)
           : Promise.resolve([]),
         agentMarketplaceService?.list(agentId) ?? Promise.resolve([]),
@@ -2794,7 +2800,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         c.var.isAdmin,
         {
           section,
-          canManage: canManageAgents(c.var.isAdmin),
+          canManage,
           error,
           newToken,
           successMsg,
@@ -2841,7 +2847,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     if (!agent) {
       return new Response("Agent not found", { status: 404 });
     }
-    if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
     const envResult = await agentEnvService.getByAgentId(agentId);
@@ -2901,7 +2909,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   app.post("/admin/agents/:id/envs", requireAuth, async (c) => {
     const agentId = c.req.param("id");
-    if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
     let key: string | undefined;
@@ -2940,7 +2950,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   app.post("/admin/agents/:id/envs/delete", requireAuth, async (c) => {
     const agentId = c.req.param("id");
-    if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
     let key: string | undefined;
@@ -2977,7 +2989,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   ): Promise<Response> {
     const agentId = c.req.param("id") ?? "";
     if (!agentsApi) return new Response("Not found", { status: 404 });
-    if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
     const res = await callApi(
@@ -3046,7 +3060,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   app.post("/admin/agents/:id/repos/add", requireAuth, async (c) => {
     const agentId = c.req.param("id");
-    if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
     let repo: string | undefined;
@@ -3083,7 +3099,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   app.post("/admin/agents/:id/repos/delete", requireAuth, async (c) => {
     const agentId = c.req.param("id");
-    if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
     let repo: string | undefined;
@@ -3111,7 +3129,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     requireAuth,
     async (c) => {
       const agentId = c.req.param("id");
-      if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+      if (
+        !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+      ) {
         return new Response("Forbidden", { status: 403 });
       }
       let login: string | undefined;
@@ -3149,7 +3169,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     requireAuth,
     async (c) => {
       const agentId = c.req.param("id");
-      if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+      if (
+        !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+      ) {
         return new Response("Forbidden", { status: 403 });
       }
       let login: string | undefined;
@@ -3182,7 +3204,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     requireAuth,
     async (c) => {
       const agentId = c.req.param("id");
-      if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+      if (
+        !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+      ) {
         return new Response("Forbidden", { status: 403 });
       }
       let login: string | undefined;
@@ -3220,7 +3244,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     requireAuth,
     async (c) => {
       const agentId = c.req.param("id");
-      if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+      if (
+        !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+      ) {
         return new Response("Forbidden", { status: 403 });
       }
       let login: string | undefined;
@@ -3332,7 +3358,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   app.post("/admin/agents/:id/crons", requireAuth, async (c) => {
     const agentId = c.req.param("id");
-    if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
     let schedule: string | undefined;
@@ -3409,7 +3437,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   app.post("/admin/agents/:id/crons/:cronId/toggle", requireAuth, async (c) => {
     const agentId = c.req.param("id");
     const cronId = c.req.param("cronId");
-    if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
     let enabled = true;
@@ -3430,7 +3460,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   app.post("/admin/agents/:id/crons/:cronId/update", requireAuth, async (c) => {
     const agentId = c.req.param("id");
     const cronId = c.req.param("cronId");
-    if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
     let schedule = "";
@@ -3493,7 +3525,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   app.post("/admin/agents/:id/crons/:cronId/delete", requireAuth, async (c) => {
     const agentId = c.req.param("id");
     const cronId = c.req.param("cronId");
-    if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
     try {
@@ -3518,7 +3552,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   app.post("/admin/agents/:id/tools", requireAuth, async (c) => {
     const agentId = c.req.param("id");
-    if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
     let pattern: string | undefined;
@@ -3545,7 +3581,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   app.post("/admin/agents/:id/tools/:toolId/toggle", requireAuth, async (c) => {
     const agentId = c.req.param("id");
     const toolId = c.req.param("toolId");
-    if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
     let enabled = true;
@@ -3566,7 +3604,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   app.post("/admin/agents/:id/tools/:toolId/delete", requireAuth, async (c) => {
     const agentId = c.req.param("id");
     const toolId = c.req.param("toolId");
-    if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
     try {
@@ -3583,7 +3623,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   app.post("/admin/agents/:id/marketplaces", requireAuth, async (c) => {
     const agentId = c.req.param("id");
-    if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
     let name: string | undefined;
@@ -3619,7 +3661,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   app.post("/admin/agents/:id/marketplaces/delete", requireAuth, async (c) => {
     const agentId = c.req.param("id");
-    if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
     let marketplaceId: string | undefined;
@@ -3646,7 +3690,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   app.post("/admin/agents/:id/plugins", requireAuth, async (c) => {
     const agentId = c.req.param("id");
-    if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
     let raw: string | undefined;
@@ -3675,7 +3721,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   app.post("/admin/agents/:id/plugins/delete", requireAuth, async (c) => {
     const agentId = c.req.param("id");
-    if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
     let pluginId: string | undefined;
@@ -3699,9 +3747,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   app.post("/admin/agents/:id/tokens", requireAuth, async (c) => {
     const agentId = c.req.param("id");
-    if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
+    const canManage = true; // gated by assertCanManageAgent above
     let label: string | undefined;
     try {
       const formData = await c.req.formData();
@@ -3752,7 +3803,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           agentToolService.list(agentId),
           agentTokenService.listForAgent(agentId),
           agentPluginService.list(agentId),
-          canManageAgents(c.var.isAdmin)
+          canManage
             ? agentMemberService.listByAgentId(agentId)
             : Promise.resolve([]),
           agentMarketplaceService?.list(agentId) ?? Promise.resolve([]),
@@ -3783,7 +3834,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           c.var.isAdmin,
           {
             section: "access",
-            canManage: canManageAgents(c.var.isAdmin),
+            canManage,
             newToken: rawToken,
             timezone,
             extensionCardsHtml: cards.header,
@@ -3823,7 +3874,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     async (c) => {
       const agentId = c.req.param("id");
       const tokenId = c.req.param("tokenId");
-      if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+      if (
+        !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+      ) {
         return new Response("Forbidden", { status: 403 });
       }
       try {
@@ -3846,7 +3899,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   app.post("/admin/agents/:id/sync-manifest", requireAuth, async (c) => {
     const agentId = c.req.param("id");
-    if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
     const agent = await agentService.getDetail(agentId);
@@ -3987,7 +4042,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   app.post("/admin/agents/:id/connect-slack", requireAuth, async (c) => {
     const agentId = c.req.param("id");
-    if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
 
@@ -4031,7 +4088,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     requireAuth,
     async (c) => {
       const agentId = c.req.param("id");
-      if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+      if (
+        !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+      ) {
         return new Response("Forbidden", { status: 403 });
       }
       const userEmail = c.var.userEmail;
@@ -4141,7 +4200,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     requireAuth,
     async (c) => {
       const agentId = c.req.param("id");
-      if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+      if (
+        !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+      ) {
         return new Response("Forbidden", { status: 403 });
       }
       const userEmail = c.var.userEmail;
@@ -4202,7 +4263,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   app.post("/admin/agents/:id/connect-github", requireAuth, async (c) => {
     const agentId = c.req.param("id");
-    if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
     const userEmail = c.var.userEmail;
@@ -4328,7 +4391,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     requireAuth,
     async (c) => {
       const agentId = c.req.param("id");
-      if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+      if (
+        !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+      ) {
         return new Response("Forbidden", { status: 403 });
       }
       const userEmail = c.var.userEmail;
@@ -4430,7 +4495,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     requireAuth,
     async (c) => {
       const agentId = c.req.param("id");
-      if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+      if (
+        !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+      ) {
         return new Response("Forbidden", { status: 403 });
       }
       const userEmail = c.var.userEmail;
@@ -4485,7 +4552,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     requireAuth,
     async (c) => {
       const agentId = c.req.param("id");
-      if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
+      if (
+        !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+      ) {
         return new Response("Forbidden", { status: 403 });
       }
       const result = await githubProvisioningService.getAddOrgUrl(agentId);

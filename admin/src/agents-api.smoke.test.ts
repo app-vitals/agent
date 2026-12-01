@@ -5476,11 +5476,24 @@ describe("admin API — account users create and delete agents (SSP-4.2)", () =>
     expect(((await res.json()) as { error: string }).error).toContain(fragment);
   });
 
-  it("account user can delete an agent in their account scope", async () => {
-    const { deps } = makeAccountDeps("acct-a");
+  // Management (here: DELETE) needs a platform admin or the owner of the
+  // agent's own account; members and owners of other accounts are 403.
+  const deleteAs = async (
+    role: "owner" | "member",
+    agentAccountId: string | null,
+    callerAccountId = "acct-a",
+  ) => {
+    const { deps } = makeAccountDeps(callerAccountId, role);
     const base = deps.prisma;
     const app = createAdminApp({
       ...deps,
+      agentService: {
+        ...deps.agentService,
+        getDetail: async (id: string) => {
+          const detail = await deps.agentService.getDetail(AGENT_ID);
+          return detail && { ...detail, id, accountId: agentAccountId };
+        },
+      },
       prisma: {
         ...base,
         agent: {
@@ -5497,8 +5510,40 @@ describe("admin API — account users create and delete agents (SSP-4.2)", () =>
         },
       } as unknown as AdminDeps["prisma"],
     });
-    const res = await app.request(`/agents/${ACCOUNT_AGENT_ID}`, {
+    return app.request(`/agents/${ACCOUNT_AGENT_ID}`, {
       method: "DELETE",
+      headers: { Cookie: `admin_session=${await accountCookie()}` },
+    });
+  };
+
+  it("account owner can delete an agent in their own account", async () => {
+    expect((await deleteAs("owner", "acct-a")).status).toBe(200);
+  });
+
+  it("account member gets 403 deleting an agent in their own account", async () => {
+    expect((await deleteAs("member", "acct-a")).status).toBe(403);
+  });
+
+  it("owner of another account gets 403 even when they hold access to the agent", async () => {
+    expect((await deleteAs("owner", "acct-b")).status).toBe(403);
+  });
+
+  it("owner gets 403 when the agent has no account", async () => {
+    expect((await deleteAs("owner", null)).status).toBe(403);
+  });
+
+  it("account member can still read the agent (GET) in their account scope", async () => {
+    const { deps } = makeAccountDeps("acct-a", "member");
+    const res = await createAdminApp({
+      ...deps,
+      agentService: {
+        ...deps.agentService,
+        getDetail: async (id: string) => {
+          const detail = await deps.agentService.getDetail(AGENT_ID);
+          return detail && { ...detail, id, accountId: "acct-a" };
+        },
+      },
+    }).request(`/agents/${ACCOUNT_AGENT_ID}`, {
       headers: { Cookie: `admin_session=${await accountCookie()}` },
     });
     expect(res.status).toBe(200);
@@ -6315,11 +6360,12 @@ describe("admin API — repo removal blocks open work", () => {
     expect(calls).toEqual([blockCall("a/one")]);
   });
 
-  it("DELETE as a session member blocks open work too", async () => {
-    const { app, calls } = makeApp(["a/one", "b/two"]);
+  it("DELETE as a session member is 403 and touches nothing", async () => {
+    const { app, calls, repos } = makeApp(["a/one", "b/two"]);
     const res = await memberCall(app, "DELETE", `${url}/a/one`);
-    expect(res.status).toBe(200);
-    expect(calls).toEqual([blockCall("a/one")]);
+    expect(res.status).toBe(403);
+    expect(calls).toEqual([]);
+    expect(repos()).toEqual(["a/one", "b/two"]);
   });
 
   it("a port failure is a warning and the removal still succeeds", async () => {
@@ -6345,11 +6391,20 @@ describe("admin API — repo removal blocks open work", () => {
 
   it("PATCH that drops repos blocks only the dropped ones", async () => {
     const { app, calls } = makeApp(["a/one", "b/two", "c/three"]);
-    const res = await memberCall(app, "PATCH", `/agents/${AGENT_ID}`, {
+    const res = await adminCall(app, "PATCH", `/agents/${AGENT_ID}`, {
       repos: ["b/two"],
     });
     expect(res.status).toBe(200);
     expect(calls).toEqual([blockCall("a/one"), blockCall("c/three")]);
+  });
+
+  it("PATCH as a session member is 403 and touches nothing", async () => {
+    const { app, calls } = makeApp(["a/one", "b/two", "c/three"]);
+    const res = await memberCall(app, "PATCH", `/agents/${AGENT_ID}`, {
+      repos: ["b/two"],
+    });
+    expect(res.status).toBe(403);
+    expect(calls).toEqual([]);
   });
 
   it("adding a repo (POST, or PATCH that only adds) never touches open work", async () => {

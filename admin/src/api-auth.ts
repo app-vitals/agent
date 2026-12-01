@@ -17,6 +17,7 @@ import type { AgentTokenService } from "./agent-tokens.ts";
 import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
+  scopeCanManageAgent,
   scopeIncludesAgent,
 } from "./caller-scope.ts";
 import { ForbiddenError } from "./errors.ts";
@@ -132,6 +133,23 @@ function routeMatchers(routes: readonly PlatformOpsRoute[]) {
     matchers.some((m) => m.method === method && m.re.test(path));
 }
 
+/**
+ * Routes a non-admin session caller who merely has access to an agent may
+ * use: reads, and asking the agent (chat-style use). Every other method/path
+ * on an agent is management and needs scopeCanManageAgent.
+ */
+export const MEMBER_USE_ROUTES: readonly PlatformOpsRoute[] = [
+  { method: "POST", path: "/agents/{id}/ask" },
+  { method: "POST", path: "/agents/{id}/asks" },
+];
+
+const isMemberUseListed = routeMatchers(MEMBER_USE_ROUTES);
+function isMemberUseRoute(method: string, path: string): boolean {
+  return (
+    method === "GET" || method === "HEAD" || isMemberUseListed(method, path)
+  );
+}
+
 const isPlatformOpsRoute = routeMatchers(PLATFORM_OPS_ROUTES);
 const isAgentCrossRoute = routeMatchers(AGENT_CROSS_ROUTES);
 
@@ -231,6 +249,12 @@ export function createAdminAuthMiddleware(deps: {
    * AgentMember-only resolver built from agentMemberService.
    */
   callerScopeResolver?: CallerScopeResolver;
+  /**
+   * The account an agent belongs to (null when none). Needed to let an
+   * account owner manage their account's agents; absent, session callers
+   * that are not admins never pass the management check (fail closed).
+   */
+  getAgentAccountId?: (agentId: string) => Promise<string | null | undefined>;
 }): MiddlewareHandler<AdminAuthEnv> {
   const { sessionSecret, agentTokenService, adminApiKeys, agentMemberService } =
     deps;
@@ -255,7 +279,13 @@ export function createAdminAuthMiddleware(deps: {
     if (path === "/templates" || path.startsWith("/templates/")) return true;
     const agentId = extractAgentId(path);
     if (!agentId || !callerScopeResolver) return false;
-    return scopeIncludesAgent(await callerScopeResolver(email, false), agentId);
+    const scope = await callerScopeResolver(email, false);
+    if (!scopeIncludesAgent(scope, agentId)) return false;
+    if (isMemberUseRoute(method, path)) return true;
+    // Everything else on an agent is management: admins (handled earlier) and
+    // the owner of the agent's own account only.
+    if (!deps.getAgentAccountId) return false;
+    return scopeCanManageAgent(scope, await deps.getAgentAccountId(agentId));
   }
 
   return async (c, next) => {
