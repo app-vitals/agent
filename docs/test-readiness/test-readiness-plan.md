@@ -55,7 +55,7 @@ Tier 2 not triggered — suite is within the Tier 1 aggregate budget.
 |---|---|---|
 | Rebuild | 0 | n/a |
 | Delete (redundant) | 0 (trim audit proposed) | small |
-| Net-new | 7 inventory items | medium |
+| Net-new | 6 inventory items | medium |
 
 ## 2. Where we want to be
 
@@ -101,7 +101,7 @@ T-015 (runtime entrypoint boot) and T-016 (chat route error branches) are the re
 ### Milestone 4 — High-tier coverage
 **DOD:** 100% of `high` tier inventory items covered.
 
-T-017 to T-022.
+T-017 and T-019 to T-022 (T-018 dropped: `admin/src/chat-credential-config.unit.test.ts` already covers parsing and the invalid-value fail-closed path).
 
 ### Milestone 5 — Cleanup
 **DOD:** Zero tests in `rebuild` or `delete (redundant)` buckets. CI green.
@@ -125,8 +125,6 @@ T-015 | M2 | runtime/entrypoint-main.ts, runtime/entrypoint-main.smoke.test.ts |
 T-016 | M2 | chat/src/routes/utils.ts, chat/src/routes/utils.unit.test.ts, chat/src/routes/threads.smoke.test.ts, chat/src/routes/tokens.smoke.test.ts | unit | net-new | Close the untested validation and error branches in chat route helpers and the 401/403/404 paths of the thread and token routes (security-path feature: chat service auth and tokens) | `bun test chat/src/routes/utils.unit.test.ts && bun test --config=bunfig.smoke.toml chat/src/`
 
 T-017 | M4 | runtime/agent-config-client.ts, runtime/agent-config-client.integration.test.ts | integration | net-new | Integration test of the runtime admin config client against a fake local admin server: success, non-2xx, timeout and malformed-body paths (feature: runtime startup and config sync) | `bun test --config=bunfig.integration.toml runtime/agent-config-client.integration.test.ts`
-
-T-018 | M4 | admin/src/chat-credential-config.ts, plus matching *.unit.test.ts | unit | net-new | Direct unit tests for chat credential config parsing, including the invalid-config error path (features: accounts and onboarding, notifications and chat provisioning) | `bun test admin/src/chat-credential-config.unit.test.ts`
 
 T-019 | M4 | admin/src/reconcile-open-work.ts, admin/src/reconcile-open-work.integration.test.ts | integration | net-new | Direct integration test of reconcile-open-work against Postgres, covering the repo-removal reconcile path and partial-failure behavior (feature: GitHub App and Enterprise integration) | `bun test --config=bunfig.integration.toml admin/src/reconcile-open-work.integration.test.ts`
 

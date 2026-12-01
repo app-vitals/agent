@@ -14,7 +14,7 @@ The suite is large (407 test files: 221 unit, 114 integration, 45 smoke, 15 Play
 | Promote / deepen | ~8 (families) | 4 | medium |
 | Rebuild | 0 | 0 | n/a |
 | Trim (redundant assertions) | 0 confirmed | 0 | small (audit only) |
-| Net-new | 7 inventory items | 2 | medium |
+| Net-new | 6 inventory items | 2 | medium |
 
 ## Tests — bucketed
 
@@ -39,12 +39,12 @@ The suite is large (407 test files: 221 unit, 114 integration, 45 smoke, 15 Play
 
 | Test file | Layer | Gap | Fix |
 |---|---|---|---|
-| `chat/src/routes/*.ts` (no same-stem test) | smoke | covered only indirectly via `threads/messages/tokens.smoke.test.ts`; error branches in `routes/utils.ts` may be unreached | add per-route 4xx cases and a unit test for `routes/utils.ts` |
+| `chat/src/routes/*.ts` (no same-stem test) | smoke | covered only indirectly via `threads/messages/tokens.smoke.test.ts`; `routes/utils.ts` has a direct `routes/utils.unit.test.ts` | add per-route 4xx cases where missing |
 | `chat/src/errors.ts`, `runtime/errors.ts` | unit | no direct test | add focused unit tests |
 | `admin/src/reconcile-open-work.ts`, `account-invites.ts`, `account-members.ts`, `account-trial-expiry-sweeper.ts` | integration/unit | no same-stem test; coverage inferred from neighbouring suites | verify with coverage report, add direct tests for gaps |
-| `admin/src/platform-doc-route.ts`, `chat-credential-config.ts`, `specialty-defaults.ts`, `prisma-tx.ts`, `github-apps-state.ts` | unit | no direct test | add unit tests or confirm indirect coverage |
-| `runtime/agent-config-client.ts`, `github-auth-deps.ts`, `entrypoint-main.ts` | integration | no direct test | add boundary tests (config client against fake admin) |
-| `chat/src/main.ts`, `index.ts`, `runtime/entrypoint-main.ts` | smoke | composition roots lack a boot test | add boot smoke tests |
+| `admin/src/platform-doc-route.ts`, `specialty-defaults.ts`, `prisma-tx.ts`, `github-apps-state.ts` | unit | no direct test | add unit tests or confirm indirect coverage |
+| `runtime/agent-config-client.ts`, `github-auth-deps.ts` | integration | no direct test | add boundary tests (config client against fake admin) |
+| `chat/src/main.ts`, `index.ts` | smoke | composition roots lack a boot test (`runtime/entrypoint-main.ts` is covered by `entrypoint-main.smoke.test.ts`) | add boot smoke tests |
 | Unit tests that reference `DATABASE_URL` (`admin/src/main.unit.test.ts`, `prisma-client.unit.test.ts`, `schema.unit.test.ts`, `trial-expiry-sweeper.unit.test.ts`) | unit | appear to touch DB/env wiring; confirm none opens a real connection | verify; move DB-touching ones to integration if so (otherwise keep) |
 | Whole suite | all | no `*.canary.test.ts` and no `test:canary` entry point | add `bunfig.canary.toml` + script (dormant until a `staged` deploy model is declared) |
 
@@ -62,8 +62,7 @@ No trim is recommended from this pass. A trim needs line-level evidence of an as
 |---|---|---|---|
 | Canary entry point and read-only canary roster (health, OpenAPI, 401/403 gates) | smoke (canary) | high | small (dormant until `staged`) |
 | `charts/**` render checks as part of the single `CI` check (`helm lint` + `helm-unittest` run today in `chart-release.yml`'s pull_request dry-run, outside `CI`) | integration | high | small |
-| Composition-root boot smoke for chat and runtime entrypoint | smoke | critical | small |
-| Direct tests for `admin/src/chat-credential-config.ts`, `chat/src/routes/utils.ts`, `runtime/entrypoint-main.ts` (no importing test found) | unit | high | small |
+| Composition-root boot smoke for chat | smoke | critical | small |
 | Direct tests for `reconcile-open-work` and `repo-removal-open-work` paths | integration | high | medium |
 | Test-support: shared fake Kubernetes / Slack / OIDC / capture senders (consolidate from per-test copies) | integration | high | medium |
 | Fixture re-record loop for recorded external payloads | integration | medium | large (deferred) |
