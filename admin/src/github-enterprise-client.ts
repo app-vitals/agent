@@ -456,31 +456,6 @@ export class GithubEnterpriseClient {
     );
   }
 
-  /** Toggle an installation between "all" and "selected" repositories. */
-  async setRepositorySelection(
-    org: string,
-    installationId: number,
-    input: SetRepositorySelectionInput,
-  ): Promise<AppInstallation> {
-    const context = "GitHub set installation repository selection";
-    const path = this.repositoriesPath(org, installationId);
-    const repos = input.repositories ?? [];
-    if (input.repositorySelection === "selected" && (repos.length === 0 || repos.length > MAX_REPOSITORIES)) {
-      throw new GithubEnterpriseError(
-        "validation",
-        `setRepositorySelection: repositories must list 1-${MAX_REPOSITORIES} names when repositorySelection is "selected"`,
-      );
-    }
-    const body: Record<string, unknown> = { repository_selection: input.repositorySelection };
-    if (input.repositorySelection === "selected") body.repositories = repos;
-    const { token } = await this.getInstallationToken();
-    const res = await this.request<RawInstallation>("PATCH", path, token, context, body);
-    if (typeof res.data?.id !== "number") {
-      throw new GithubEnterpriseError("unexpected", `${context}: response missing id`);
-    }
-    return toInstallation(res.data);
-  }
-
   // ─── internals ──────────────────────────────────────────────────────────────
 
   private repositoriesPath(org: string, installationId: number): string {

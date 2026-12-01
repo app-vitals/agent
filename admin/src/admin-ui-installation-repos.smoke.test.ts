@@ -126,7 +126,7 @@ describe("admin UI — GitHub sync card (IRM-3.2)", () => {
       expect(cardHtml).not.toContain("<input");
     });
 
-    it("lookup-only: shows the access preview and the plain installer explanation, no Sync button or installer-backed body", async () => {
+    it("lookup-only: shows the plain installer explanation, no Sync button or installer-backed body", async () => {
       const { app, calls } = setup({
         enterprise: {
           configured: true,
@@ -135,7 +135,7 @@ describe("admin UI — GitHub sync card (IRM-3.2)", () => {
         },
       });
       const html = await (await get(app, "/access")).text();
-      expect(html).toContain('id="github-access-btn"');
+      expect(html).not.toContain('id="github-access-btn"');
       const card = html.slice(html.indexOf('id="github-installation-card"'));
       const cardHtml = card.slice(0, card.indexOf("</script>"));
       expect(cardHtml).toContain('data-reason="lookup-only"');
@@ -158,7 +158,7 @@ describe("admin UI — GitHub sync card (IRM-3.2)", () => {
     it("both Apps: renders as before, with no lookup-only or lookup-missing text", async () => {
       const { app } = setup({ agentsApi: () => json(INSTALLED) });
       const html = await (await get(app, "/access")).text();
-      expect(html).toContain('id="github-access-btn"');
+      expect(html).not.toContain('id="github-access-btn"');
       expect(html).toContain('id="github-sync-btn"');
       expect(html).toContain('id="github-installation-body"');
       expect(html).toContain(
@@ -397,18 +397,19 @@ describe("admin UI — GitHub sync card (IRM-3.2)", () => {
       expect(html).toContain("30 repos have no access answer yet.");
     });
 
-    it("renders a selection switch row in the Sync confirm fragment", async () => {
+    it("shows the all-repositories reinstall message for a skipped org", async () => {
+      const reason =
+        "Sync does not work when the app has access to all repositories; uninstall the app and install again with selected repositories.";
       const { app } = setup({
         agentsApi: () =>
           json({
             status: "previewed",
-            selectionSwitches: [{ org: "acme", repos: ["acme/a", "acme/b"] }],
+            skippedOrgs: [{ org: "acme", reason }],
           }),
       });
       const html = await (await get(app, "/github-sync/confirm")).text();
-      expect(html).toContain('data-list="selection-switches"');
-      expect(html).toContain('data-switch-org="acme"');
-      expect(html).toContain("keeps 2 repos");
+      expect(html).toContain('data-sync="nothing-synced"');
+      expect(html).toContain("uninstall the app and install again");
     });
 
     it("shows the reason for a skipped preview", async () => {

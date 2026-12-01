@@ -111,7 +111,6 @@ import {
   NotFoundError,
   UnprocessableEntityError,
 } from "./errors.ts";
-import type { GithubAccessPreviewFn } from "./github-access-preview.ts";
 import type { GithubSyncService } from "./github-sync.ts";
 import { normalizeGithubUsername } from "./github-username.ts";
 import type { InstallationReposService } from "./installation-repos-service.ts";
@@ -276,11 +275,6 @@ export interface AdminDeps {
     AgentGitHubInstallationsService,
     "push" | "get"
   >;
-  /**
-   * GHE-2.4: backs GET /agents/:id/github-access. Optional (additive); absent
-   * means the enterprise Apps are not wired, reported as `unconfigured`.
-   */
-  githubAccessPreview?: GithubAccessPreviewFn;
   /**
    * IRM-1.7: optional host-supplied open-work port. When an agent's own repos
    * lose a repo (DELETE /agents/{id}/repos/{owner}/{name} or a PATCH that
@@ -591,46 +585,6 @@ const GitHubInstallationsSnapshotWrapperSchema = z
   .object({ snapshot: AgentGitHubInstallationsSnapshotSchema })
   .openapi("GitHubInstallationsSnapshotWrapper");
 
-const GithubAccessOrgSchema = z.object({
-  org: z.string(),
-  status: z.enum([
-    "ok",
-    "lookup_app_not_installed",
-    "rate_limited",
-    "partial",
-    "error",
-  ]),
-  repos: z.array(
-    z.object({
-      fullName: z.string(),
-      level: z.enum(["admin", "maintain", "write", "triage", "read", "none"]),
-      canPush: z.boolean(),
-    }),
-  ),
-  unresolved: z.number().int(),
-});
-
-const GithubAccessPreviewSchema = z
-  .object({
-    status: z.enum(["ok", "user_not_found", "unconfigured"]).openapi({
-      description:
-        "`unconfigured` when the lookup App or its key is not set (no GitHub call was made). The installer App is optional.",
-    }),
-    access: z
-      .object({
-        username: z.string(),
-        outcome: z.enum(["ok", "user_not_found"]),
-        userVerified: z.boolean(),
-        orgs: z.array(GithubAccessOrgSchema),
-        unresolved: z.number().int(),
-        complete: z.boolean(),
-        checkedAt: z.string(),
-      })
-      .optional()
-      .openapi({ description: "Resolver output; absent when unconfigured." }),
-  })
-  .openapi("GithubAccessPreview");
-
 const GITHUB_APPS_UNCONFIGURED = "GitHub Apps are not configured";
 
 const RepoFullNameSchema = z
@@ -762,13 +716,6 @@ const SkippedOrgsSchema = z.array(
   }),
 );
 
-const SelectionSwitchesSchema = z
-  .array(z.object({ org: z.string(), repos: z.array(z.string()) }))
-  .openapi({
-    description:
-      "Orgs whose agent App installation is on All repositories. Sync switches each to Selected repositories (first 50 repos in the switch, the rest added in batches) before any add or remove; `repos` is the resulting list: the installed repos minus the org's confirmed removals. An org the bound user can push to nothing in is skipped (see `skippedOrgs`) and stays on All repositories.",
-  });
-
 const GithubSyncPreviewSchema = z
   .object({
     status: z.enum(["previewed", "skipped"]).openapi({
@@ -788,10 +735,9 @@ const GithubSyncPreviewSchema = z
       description:
         "Configured agent repos the bound user can no longer push to. The agent's repos are never added to.",
     }),
-    selectionSwitches: SelectionSwitchesSchema.optional(),
     skippedOrgs: SkippedOrgsSchema.optional().openapi({
       description:
-        "Orgs whose access listing is missing, partial or failed, whose cached access data is incomplete or stale, or whose lookup App is not installed or installed on selected repositories only; nothing there is added or removed. `reason` says why (for stale data, when it was checked).",
+        "Orgs whose access listing is missing, partial or failed, whose cached access data is incomplete or stale, or whose lookup App is not installed or installed on selected repositories only, or whose agent App installation is on All repositories (uninstall and reinstall with selected repositories); nothing there is added or removed. `reason` says why (for stale data, when it was checked).",
     }),
     openWork: z.array(OpenWorkItemSchema).optional().openapi({
       description:
@@ -831,7 +777,6 @@ const GithubSyncApplyResultSchema = z
     appAdds: z.array(z.string()).optional(),
     appRemoves: z.array(z.string()).optional(),
     agentRemoves: z.array(z.string()).optional(),
-    selectionSwitches: SelectionSwitchesSchema.optional(),
     notApplied: z
       .array(z.object({ repo: z.string(), reason: z.string() }))
       .optional()
@@ -1856,26 +1801,6 @@ const getGitHubInstallationsRoute = createRoute({
       ...jsonError,
     },
     404: { description: "No snapshot reported yet", ...jsonError },
-  },
-});
-
-const getGithubAccessRoute = createRoute({
-  method: "get",
-  path: "/agents/{id}/github-access",
-  summary: "Preview the repos the agent's bound GitHub user can reach",
-  description:
-    "Platform-admin only (session members, ops keys and agent keys get 403): the response lists repo names the bound user can reach. Read-only; nothing is stored. 404 for an unknown agent; 422 when no githubUsername is bound. Returns `status: unconfigured` (not an error, no GitHub call) when the lookup App is not configured (the installer App is optional), and `status: user_not_found` when the user does not exist on GitHub; otherwise `access` is the resolver output (per-org status, repos with level and canPush, unresolved count, complete flag).",
-  request: { params: AgentIdParamSchema },
-  responses: {
-    200: {
-      description: "Access preview",
-      content: { "application/json": { schema: GithubAccessPreviewSchema } },
-    },
-    401: { description: "Unauthorized", ...jsonError },
-    403: { description: "Platform admin required", ...jsonError },
-    404: { description: "Agent not found", ...jsonError },
-    422: { description: "Agent has no githubUsername", ...jsonError },
-    502: { description: "GitHub unavailable or refused", ...jsonError },
   },
 });
 
@@ -3512,31 +3437,6 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     return c.json({ bakedMarketplaces: stored }, 200);
   });
 
-  // GET /agents/:id/github-access — GHE-2.4 read-only preview. Platform admin
-  // only: never session members, ops/read keys or agent keys.
-  app.openapi(getGithubAccessRoute, async (c) => {
-    if (c.get("isAdmin") !== true) {
-      throw new ForbiddenError(
-        "Admin access required to preview GitHub access",
-      );
-    }
-    const { id: agentId } = c.req.valid("param");
-    const agent = await agentService.getDetail(agentId);
-    if (!agent) throw new NotFoundError(`agent ${agentId} not found`);
-    if (!agent.githubUsername) {
-      throw new UnprocessableEntityError(
-        "agent has no githubUsername bound; set one with PATCH /agents/{id}",
-      );
-    }
-    if (!deps.githubAccessPreview)
-      return c.json({ status: "unconfigured" as const }, 200);
-    const preview = await deps.githubAccessPreview(
-      agent.githubUsername,
-      agent.accountId,
-    );
-    return c.json(preview, 200);
-  });
-
   // /agents/:id/github-installation/repos — IRM-1.2. Platform admin only;
   // responses carry repo names and ids, never tokens.
   const installationReposService = (c: {
@@ -3611,9 +3511,6 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         appAdds: plan.appAdds,
         appRemoves: plan.appRemoves,
         agentRemoves: plan.agentRemoves,
-        ...(plan.selectionSwitches?.length
-          ? { selectionSwitches: plan.selectionSwitches }
-          : {}),
         skippedOrgs: plan.skippedOrgs,
         openWork: result.openWork,
         warnings: result.warnings,
@@ -3673,9 +3570,6 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
             appAdds: plan.appAdds,
             appRemoves: plan.appRemoves,
             agentRemoves: plan.agentRemoves,
-            ...(plan.selectionSwitches?.length
-              ? { selectionSwitches: plan.selectionSwitches }
-              : {}),
             notApplied: plan.notApplied,
             skippedOrgs: plan.skippedOrgs,
             warnings:

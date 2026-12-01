@@ -137,7 +137,6 @@ describeOrSkip("reconcile-open-work (integration)", () => {
           calls.push("removeRepos");
           if (removeFails) throw new Error("installation PATCH failed");
         },
-        setRepositorySelection: async () => {},
       },
       audit: new PrismaInstallationAudit(prisma),
       ...(openWork ? { openWork } : {}),

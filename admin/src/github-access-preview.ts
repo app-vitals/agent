@@ -1,7 +1,7 @@
 /**
  * admin/src/github-access-preview.ts
- * Result type and port for GET /agents/:id/github-access (GHE-2.4): a
- * read-only preview of the repos an agent's bound GitHub user can reach.
+ * Result type and port (GHE-2.4) for the live resolver of the repos an agent's
+ * bound GitHub user can reach, consumed by the installation-repos service and Sync.
  * The implementation lives in github-enterprise-api.ts (the only module that
  * may read the App keys); agents-api.ts only sees this port.
  */
