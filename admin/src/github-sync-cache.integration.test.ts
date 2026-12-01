@@ -29,11 +29,18 @@ const port: InstallationReposPort = {
   removeRepos: async () => {},
 };
 
+// A deployment-wide lookup App exists, so cached rows under the deployment key apply.
+const deploymentLookupApp = {
+  get: async () =>
+    ({ accountId: null }) as unknown as GitHubEnterpriseAppMetadata,
+  getPrivateKey: async () => null,
+};
+
 function preview(cache: ReturnType<typeof freshCache>, now = new Date()) {
   const { prisma } = fakePrisma(REPOS, cache);
   const svc = createGithubSync({
     prisma,
-    appService: { get: async () => null, getPrivateKey: async () => null },
+    appService: deploymentLookupApp,
     access: accessFor([]), // the live resolver must not be consulted
     agentEnv: envWith({ GH_APP_ID: "42" }),
     installationRepos: port,
@@ -118,7 +125,7 @@ describe("installation list access detail", () => {
     const { prisma } = fakePrisma(REPOS, cache);
     const svc = createGithubInstallationRepos({
       prisma,
-      appService: { get: async () => null, getPrivateKey: async () => null },
+      appService: deploymentLookupApp,
       access: accessFor([]),
       agentEnv: envWith({ GH_APP_ID: "42" }),
       installationRepos: port,
