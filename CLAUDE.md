@@ -20,6 +20,7 @@ bun run typecheck       # tsc --noEmit
 bun run check:boundary  # import-boundary gate + coding-vs-platform gate (scripts/coding-boundary-allowlist.txt may only shrink)
 bun run check:config-docs  # every runtime/admin env var documented
 bun run check:deps      # published packages declare every third-party import
+bun run check:private-terms  # CI check: fails if a term from the PRIVATE_TERMS secret appears in tracked files, commits, branch or PR text; skips (passes) with no list
 bun run test            # unit layer only (bun test); also test:integration and test:smoke
 bun test path/to/file.unit.test.ts   # single file (integration/smoke files need --config=bunfig.<layer>.toml)
 ```
@@ -37,3 +38,7 @@ Post-release consumer smoke (`.github/workflows/consumer-smoke.yml`, a reusable 
 - `runtime/Dockerfile` keeps the module-resolution guard (a `bun build` over every runtime source file) and the base-image contract (`/opt/shipwright/marketplaces/`, `installPlugins()`, the entrypoint path). Change them only together with `runtime/base-image-contract.smoke.test.ts`.
 - Types, return shapes and dependency objects that `@app-vitals/agent-*` exports to consumers (shipwright) are additive-only: they may gain optional members. A new required member, a removed or renamed member, or a new required dependency is a breaking change; migrate the consumer first, then change the export. The `shipwright consumer compat` PR check enforces this with four fast checks (admin-gen, typecheck, seed-dev-agent, migration-guard) against shipwright's real code, not its full suite; see CONTRIBUTING.md.
 - Never hand-edit version fields (the release tag stamps them at publish time); releases are automated.
+
+## Writing guidance: keep private terms out
+
+Plans (including `planning/`), task text, branches, commits, PRs, code and test data use generic names. Keep sensitive terms out of branch names, commit subjects and PR titles/bodies **before pushing**: checkout and other CI steps print them in a log anyone signed in to GitHub can read. Tests use made-up terms only. The `check:private-terms` step in the `gates` CI job (`scripts/check-private-terms.ts`) fails on any term from the `PRIVATE_TERMS` secret (one per line, never committed) and never prints the term; it is a backstop, not a substitute for this discipline.
