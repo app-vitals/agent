@@ -139,7 +139,7 @@ export function renderAccountPage(opts: AccountPageOpts): string {
     </div>
     <div class="card">
       <div class="card-title">Members</div>
-      <div class="data-table-wrapper">
+      <div class="data-table-wrapper"${isOwner ? ' style="overflow:visible"' : ""}>
         <table class="data-table">
           <thead><tr><th>Email</th><th>Role</th>${actionTh}</tr></thead>
           <tbody>${memberRows}</tbody>

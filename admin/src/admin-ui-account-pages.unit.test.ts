@@ -120,6 +120,13 @@ describe("renderAccountPage", () => {
     expect(row).toContain(">Remove</button>");
   });
 
+  test("owner members table wrapper does not clip the Edit popover", () => {
+    const html = render(true);
+    expect(html).toContain(
+      '<div class="data-table-wrapper" style="overflow:visible">',
+    );
+  });
+
   test("remove form in the Edit popover confirms REMOVE_MEMBER_CONFIRM", () => {
     const html = render(true);
     expect(html).toContain(
