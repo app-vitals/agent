@@ -5,7 +5,7 @@
  * between accounts in the admin database, driven by a mapping file kept
  * outside the repo. Members move in place (same AccountMember.id), so every
  * row keyed by the member id (AgentMember, ChatThreadWatch, PushSubscription,
- * UserNotificationPrefs) keeps pointing at them.
+ * UserPrefs) keeps pointing at them.
  *
  * planMove() reads only. applyMove() re-plans inside one serializable
  * transaction and refuses (MoveRefusedError, nothing written) on any unclear

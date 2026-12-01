@@ -1,6 +1,6 @@
 /**
  * admin/src/user-prefs.integration.test.ts (ACM-4.1)
- * UserNotificationPrefs reads and writes by memberId; memberId is the primary key;
+ * UserPrefs reads and writes by memberId; memberId is the primary key;
  * email is resolved through the AccountMember lookup. Rows whose member no longer resolves are skipped.
  *
  * Requires DATABASE_URL_ADMIN_TEST; skips otherwise.
@@ -49,7 +49,7 @@ describeOrSkip("UserPrefsService by memberId (integration)", () => {
   it("upsert updates the existing row instead of duplicating", async () => {
     await service.upsertByMemberId(aliceId, { reminderHourLocal: 7 });
     await service.upsertByMemberId(aliceId, { autoFollowSessions: false });
-    expect(await prisma.userNotificationPrefs.count()).toBe(1);
+    expect(await prisma.userPrefs.count()).toBe(1);
     const row = await service.getByMemberId(aliceId);
     expect(row?.autoFollowSessions).toBe(false);
     expect(row?.reminderHourLocal).toBe(7);
@@ -57,13 +57,13 @@ describeOrSkip("UserPrefsService by memberId (integration)", () => {
 
   it("upsert for an unknown member id returns null and writes nothing", async () => {
     expect(await service.upsertByMemberId("nope", {})).toBeNull();
-    expect(await prisma.userNotificationPrefs.count()).toBe(0);
+    expect(await prisma.userPrefs.count()).toBe(0);
   });
 
   it("listAutoFollowers skips unresolvable members and resolves email via the lookup", async () => {
     await service.upsertByMemberId(aliceId, {});
     await service.upsertByMemberId(bobId, { autoFollowSessions: false });
-    await prisma.userNotificationPrefs.create({
+    await prisma.userPrefs.create({
       data: { memberId: "gone-member" },
     });
     const followers = await service.listAutoFollowers();
@@ -85,6 +85,6 @@ describeOrSkip("UserPrefsService by memberId (integration)", () => {
         service.upsertByMemberId(aliceId, { timezone: tz }),
       ).rejects.toBeInstanceOf(InvalidTimezoneError);
     }
-    expect(await prisma.userNotificationPrefs.count()).toBe(0);
+    expect(await prisma.userPrefs.count()).toBe(0);
   });
 });

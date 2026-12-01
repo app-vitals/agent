@@ -50,7 +50,7 @@ export class AccountMemberService {
    * belongs to any account.
    *
    * Null memberId rows for the email (AgentMember, ChatThreadWatch,
-   * PushSubscription, UserNotificationPrefs) get the new id in the same
+   * PushSubscription, UserPrefs) get the new id in the same
    * transaction.
    *
    * @param client - pass a `tx` from `prisma.$transaction` to participate in it.
@@ -74,7 +74,7 @@ export class AccountMemberService {
 
   /**
    * Remove a member and their access and notification rows (AgentMember,
-   * ChatThreadWatch, PushSubscription, UserNotificationPrefs), matched by
+   * ChatThreadWatch, PushSubscription, UserPrefs), matched by
    * memberId, in one transaction.
    */
   async remove(accountId: string, email: string): Promise<void> {

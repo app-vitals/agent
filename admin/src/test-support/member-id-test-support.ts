@@ -8,7 +8,7 @@
 import type { PrismaClient } from "../../prisma/client/client.ts";
 
 export async function resetMemberIdFixture(prisma: PrismaClient) {
-  await prisma.userNotificationPrefs.deleteMany();
+  await prisma.userPrefs.deleteMany();
   await prisma.chatThreadWatch.deleteMany();
   await prisma.pushSubscription.deleteMany();
   await prisma.agentMember.deleteMany();

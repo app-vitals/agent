@@ -1,7 +1,7 @@
 /**
  * admin/src/member-rows.ts
  * Cleanup of the per-user rows keyed on AccountMember.id (AgentMember,
- * ChatThreadWatch, PushSubscription, UserNotificationPrefs). Callers that
+ * ChatThreadWatch, PushSubscription, UserPrefs). Callers that
  * delete an AccountMember run this with their own transaction client so the
  * record and its rows go together.
  */
@@ -18,7 +18,7 @@ export async function deleteMemberRows(
     client.agentMember.deleteMany({ where }),
     client.chatThreadWatch.deleteMany({ where }),
     client.pushSubscription.deleteMany({ where }),
-    client.userNotificationPrefs.deleteMany({ where }),
+    client.userPrefs.deleteMany({ where }),
   ]);
   return results.reduce((n, r) => n + r.count, 0);
 }

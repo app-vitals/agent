@@ -58,7 +58,7 @@ function setup(opts: {
     agentMember: { updateMany: async () => ({ count: 0 }) },
     chatThreadWatch: { updateMany: async () => ({ count: 0 }) },
     pushSubscription: { updateMany: async () => ({ count: 0 }) },
-    userNotificationPrefs: { updateMany: async () => ({ count: 0 }) },
+    userPrefs: { updateMany: async () => ({ count: 0 }) },
   } as unknown as PrismaTransactionClient;
 
   const base = makeMockDeps();

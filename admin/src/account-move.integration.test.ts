@@ -101,7 +101,7 @@ describeOrSkip("admin account move (integration)", () => {
 
   beforeEach(async () => {
     prisma = createAdminPrismaClient(TEST_DB as string);
-    await prisma.userNotificationPrefs.deleteMany();
+    await prisma.userPrefs.deleteMany();
     await prisma.chatThreadWatch.deleteMany();
     await prisma.pushSubscription.deleteMany();
     await prisma.agentMember.deleteMany();
@@ -175,7 +175,7 @@ describeOrSkip("admin account move (integration)", () => {
     await prisma.pushSubscription.create({
       data: { endpoint: "ep-1", p256dh: "p", auth: "a", memberId: ownerId },
     });
-    await prisma.userNotificationPrefs.create({ data: { memberId: ownerId } });
+    await prisma.userPrefs.create({ data: { memberId: ownerId } });
   });
 
   afterEach(async () => {
@@ -239,7 +239,7 @@ describeOrSkip("admin account move (integration)", () => {
       await prisma.pushSubscription.count({ where: { memberId: ownerId } }),
     ).toBe(1);
     expect(
-      await prisma.userNotificationPrefs.count({
+      await prisma.userPrefs.count({
         where: { memberId: ownerId },
       }),
     ).toBe(1);
@@ -324,7 +324,7 @@ describeOrSkip("admin account move (integration)", () => {
     expect(await snapshot(prisma)).toEqual(before);
     // The member rows still point at the same member.
     expect(
-      await prisma.userNotificationPrefs.count({
+      await prisma.userPrefs.count({
         where: { memberId: ownerId },
       }),
     ).toBe(1);

@@ -2,7 +2,7 @@
  * admin/src/account-member-removal.integration.test.ts
  * AccountMemberService.remove deletes the removed person's access and
  * notification rows (AgentMember, ChatThreadWatch, PushSubscription,
- * UserNotificationPrefs), atomically with the removal. Real Postgres.
+ * UserPrefs), atomically with the removal. Real Postgres.
  *
  * Requires DATABASE_URL_ADMIN_TEST; skips otherwise.
  */
@@ -34,7 +34,7 @@ describeOrSkip("AccountMemberService.remove cleanup (integration)", () => {
     await prisma.pushSubscription.create({
       data: { endpoint: `ep-${label}`, p256dh: "p", auth: "a", memberId },
     });
-    await prisma.userNotificationPrefs.create({ data: { memberId } });
+    await prisma.userPrefs.create({ data: { memberId } });
   }
 
   async function rowCounts(memberId: string) {
@@ -42,7 +42,7 @@ describeOrSkip("AccountMemberService.remove cleanup (integration)", () => {
       prisma.agentMember.count({ where: { memberId } }),
       prisma.chatThreadWatch.count({ where: { memberId } }),
       prisma.pushSubscription.count({ where: { memberId } }),
-      prisma.userNotificationPrefs.count({ where: { memberId } }),
+      prisma.userPrefs.count({ where: { memberId } }),
     ]);
   }
 
@@ -55,7 +55,7 @@ describeOrSkip("AccountMemberService.remove cleanup (integration)", () => {
   beforeEach(async () => {
     prisma = createAdminPrismaClient(TEST_DB as string);
     service = new AccountMemberService(prisma);
-    await prisma.userNotificationPrefs.deleteMany();
+    await prisma.userPrefs.deleteMany();
     await prisma.chatThreadWatch.deleteMany();
     await prisma.pushSubscription.deleteMany();
     await prisma.agentMember.deleteMany();
@@ -172,6 +172,6 @@ describeOrSkip("AccountMemberService.remove cleanup (integration)", () => {
     ).toBe(0);
     expect(await prisma.chatThreadWatch.count()).toBe(0);
     expect(await prisma.pushSubscription.count()).toBe(0);
-    expect(await prisma.userNotificationPrefs.count()).toBe(0);
+    expect(await prisma.userPrefs.count()).toBe(0);
   });
 });
