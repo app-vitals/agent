@@ -24,7 +24,10 @@ import { createAdminPrismaClient } from "./prisma-client.ts";
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
 
-describeOrSkip("/accounts API (integration)", () => {
+/** Run with the self-serve setting off and on; the outcome must not differ. */
+const SELF_SERVE = [false, true];
+
+describeOrSkip.each(SELF_SERVE)("/accounts API, self-serve=%p", (enabled) => {
   let prisma: PrismaClient;
   let accounts: AccountService;
   let app: ReturnType<typeof createAccountsApp>;
@@ -43,7 +46,7 @@ describeOrSkip("/accounts API (integration)", () => {
     accounts = new AccountService(prisma);
     app = createAccountsApp({
       selfServe: {
-        enabled: true,
+        enabled,
         defaultMaxAgents: 0,
         contactEmail: "c@x.com",
       },

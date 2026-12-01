@@ -8,7 +8,7 @@ Other admin pages (agent list, create form and detail, `/admin/account`, `/admin
 
 ## Admin chat UI (`admin-ui.ts`, `admin-ui-pages.ts`, `http-chat-client.ts`)
 
-Mounted at `/admin/chat*`. Requires a session cookie or bearer token (the same auth as the rest of the admin UI). Admins see every agent. Other users see and use only agents they may access (agent members, and account members when self-serve is on); every route checks access, and thread-scoped routes also verify that the thread belongs to the agent in the URL (`403` otherwise). When the chat client is configured, the pages show a thread browser, thread detail and message creation. When it is absent, every route renders in degraded mode.
+Mounted at `/admin/chat*`. Requires a session cookie or bearer token (the same auth as the rest of the admin UI). Admins see every agent. Other users see and use only agents they may access (agent members, and account owners for their account's agents); every route checks access, and thread-scoped routes also verify that the thread belongs to the agent in the URL (`403` otherwise). When the chat client is configured, the pages show a thread browser, thread detail and message creation. When it is absent, every route renders in degraded mode.
 
 | Method | Path | Description |
 |---|---|---|

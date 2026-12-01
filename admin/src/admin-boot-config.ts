@@ -204,6 +204,8 @@ export function buildProvisioner(
 
   return new KubernetesAgentProvisioner(k8s, agentTokenService, {
     namespace,
+    // Tenant pod label + CPU limit only on deployments with open signup.
+    tenantPodRestrictions: env.SHIPWRIGHT_SELF_SERVE_ENABLED === "enabled",
     image,
     imageTag,
     ...(images ? { images } : {}),

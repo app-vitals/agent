@@ -81,7 +81,8 @@ describe("GET /admin/settings", () => {
       headers: { cookie: await userCookie() },
     });
     expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toBe("/admin/settings/templates");
+    // Account comes first for an owner, with or without self-serve signup.
+    expect(res.headers.get("location")).toBe("/admin/account");
   });
 
   it("lands an account member on Notifications (ACM-7.2)", async () => {
@@ -233,6 +234,21 @@ describe("GET /admin/settings with accounts (SGL-2.3)", () => {
 
   it("lands an account owner on Account", async () => {
     const res = await build("m@acme.com").request("/admin/settings", {
+      headers: { cookie: await userCookie("m@acme.com") },
+    });
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("/admin/account");
+  });
+
+  it("lands an account owner on Account with self-serve off", async () => {
+    const app = createAdminUIApp(
+      makeMockDeps({
+        templateService,
+        selfServe: { ...selfServe, enabled: false },
+        accountServices: memberAccounts("m@acme.com"),
+      } as never),
+    );
+    const res = await app.request("/admin/settings", {
       headers: { cookie: await userCookie("m@acme.com") },
     });
     expect(res.status).toBe(302);

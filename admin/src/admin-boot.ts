@@ -241,15 +241,14 @@ export async function startAdmin(
   const agentPluginService = new AgentPluginService(prisma);
   const agentMarketplaceService = new AgentMarketplaceService(prisma);
   const agentMemberService = new AgentMemberService(prisma);
-  // Account-aware caller scope (SSP-2.1). Account membership contributes
-  // agents only when the self-serve flag is on; off → AgentMember-only.
+  // Account-aware caller scope (SSP-2.1). Owners get their account's agents
+  // whether or not self-serve signup is enabled.
   const accountService = new AccountService(prisma);
   const callerScopeResolver = createCallerScopeResolver(
     callerScopeDepsFromServices({
       accountService,
       agentMemberService,
     }),
-    process.env.SHIPWRIGHT_SELF_SERVE_ENABLED === "enabled",
   );
   const agentChatTokenService = new AgentChatTokenService(prisma);
   const agentCronRunStatsService = new AgentCronRunStatsService(prisma);
@@ -297,8 +296,9 @@ export async function startAdmin(
     .then((v) => v.trim())
     .catch(() => "0.0.0");
   const adminApiKeys = parseAdminApiKeys(process.env.SHIPWRIGHT_ADMIN_API_KEYS);
-  // Self-serve provisioning config (SSP-1.3) — read once at startup and
-  // injected as deps; no consumers yet.
+  // Self-serve config (SSP-1.3), read once at startup. `enabled` controls only
+  // open signup (an unknown verified user creating an account); the tenant pod
+  // restrictions read the same env var in buildProvisioner.
   const selfServe = parseSelfServeConfig(process.env);
   // Account status transitions → cron lockdown/restore (SSP-8.2). Shared by
   // the /accounts PATCH handler, the admin UI and the account sweepers.
@@ -810,11 +810,12 @@ export async function startAdmin(
   }
 
   // Account trial sweepers (SSP-8.2) — the account-level counterparts of the
-  // two per-agent sweepers above (which keep running unchanged). Flag-gated:
-  // accounts only exist when self-serve is enabled. Same cadences as the
-  // per-agent pair: hourly warning, minutely expiry/lockdown. Registered
-  // HERE, never inside an app factory. No deleteAgentFully call anywhere.
-  if (selfServe.enabled) {
+  // two per-agent sweepers above (which keep running unchanged). Accounts
+  // exist whether or not self-serve signup is enabled, so they always run.
+  // Same cadences as the per-agent pair: hourly warning, minutely
+  // expiry/lockdown. Registered HERE, never inside an app factory. No
+  // deleteAgentFully call anywhere.
+  {
     const accountTrialWarningSweeper = new AccountTrialWarningSweeper({
       accounts: accountService,
       agentEnvService,

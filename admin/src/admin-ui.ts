@@ -494,13 +494,21 @@ export interface AdminUIDeps {
   appBaseUrl: string;
   /** Enable the /admin/dev-login route. Hard-blocked in production regardless of this value. */
   devAuthEnabled?: boolean;
-  /** Resolved self-serve provisioning config (SSP-1.3). */
+  /**
+   * Resolved self-serve config (SSP-1.3). `enabled` controls only open signup
+   * (an unknown verified Google user creating an account); `contactEmail` is
+   * shown on the agent-limit notices.
+   */
   selfServe?: SelfServeConfig;
   /**
-   * First-login account provisioning (SSP-3.1). Consulted by the Google
-   * callback only, and only when selfServe.enabled; absent → no auto-create.
+   * First-login account resolution (SSP-3.1), consulted by the Google callback
+   * only, for a verified email with no AgentMember rows. Signup on
+   * (selfServe.enabled): provisionForEmail (join, existing or create). Signup
+   * off: joinForEmail (join or existing, never create); without it the
+   * caller gets 403. Absent → 403.
    */
-  accountOnboarding?: Pick<AccountOnboardingService, "provisionForEmail">;
+  accountOnboarding?: Pick<AccountOnboardingService, "provisionForEmail"> &
+    Partial<Pick<AccountOnboardingService, "joinForEmail">>;
   /**
    * GHE-1.4: the GHE-1.3 /github-enterprise API app's `request`. Optional
    * (additive): when absent the Settings page and its nav entry are not
@@ -548,8 +556,9 @@ export interface AdminUIDeps {
     creator?: MemberCreator;
   }) => Promise<EnsureAccountMemberResult>;
   /**
-   * Account page + nav services (SSP-3.2). Used only when selfServe.enabled;
-   * absent → no /admin/account routes content, no nav entry, no quota notice.
+   * Account page + nav services (SSP-3.2), independent of the self-serve
+   * setting; absent → no /admin/account(s) routes, no nav entry, no quota
+   * notice and no Account column.
    */
   accountServices?: {
     accounts: Pick<
@@ -1032,7 +1041,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     devAuthEnabled,
   });
 
-  const accountNavEnabled = Boolean(selfServe?.enabled && accountServices);
+  const accountNavEnabled = accountServices !== undefined;
 
   const settingsNav = buildSettingsNav({
     githubEnterprise: Boolean(githubEnterpriseApi),
@@ -1064,7 +1073,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     if (user) {
       const role = await resolveNavRole(user.email, user.isAdmin === true);
       nav = filterSettingsNavForRole(settingsNav, role);
-      if (accountNavEnabled && accountServices) {
+      if (accountServices) {
         const account = await accountServices.accounts
           .getByMemberEmail(user.email)
           .catch(() => null);
@@ -1186,7 +1195,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     c: Context<AdminUIEnv, any>,
     userInfo: { sub: string; email?: string; email_verified?: boolean },
     returnTo: string | undefined,
-    opts: { selfServeSignup?: boolean } = {},
+    opts: { accountSignIn?: boolean } = {},
   ): Promise<Response> {
     if (!userInfo.email) {
       return c.redirect("/admin/login?error=auth_failed", 302);
@@ -1208,21 +1217,26 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         userInfo.email.toLowerCase(),
       );
       if (memberships.length === 0) {
-        // Self-serve (SSP-3.1): a verified Google email with no AgentMember
-        // rows joins its invited account or gets a new one. Okta and flag-off
-        // keep the existing 403.
-        const onboarding = accountOnboarding;
-        if (!(opts.selfServeSignup && selfServe?.enabled && onboarding)) {
+        // SSP-3.1: a verified Google email with no AgentMember rows signs in
+        // through its account: an existing membership, else a pending invite,
+        // else (signup on only) a new account. Okta keeps the existing 403.
+        const onboarding = opts.accountSignIn ? accountOnboarding : undefined;
+        const resolveAccount =
+          selfServe?.enabled === true
+            ? onboarding?.provisionForEmail.bind(onboarding)
+            : onboarding?.joinForEmail?.bind(onboarding);
+        if (!resolveAccount) {
           return new Response("Forbidden", { status: 403 });
         }
         const email = userInfo.email.toLowerCase();
-        let result: Awaited<ReturnType<typeof onboarding.provisionForEmail>>;
+        let result: Awaited<ReturnType<typeof resolveAccount>>;
         try {
-          result = await onboarding.provisionForEmail(email);
+          result = await resolveAccount(email);
         } catch (err) {
-          console.error("[admin] self-serve account provisioning failed", err);
+          console.error("[admin] account sign-in resolution failed", err);
           return c.redirect("/admin/login?error=server_error", 302);
         }
+        if (!result) return new Response("Forbidden", { status: 403 });
         if (result.kind !== "existing") {
           console.log(
             JSON.stringify({
@@ -1476,7 +1490,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       return c.redirect("/admin/login?error=auth_failed", 302);
     }
 
-    return completeLogin(c, userInfo, returnTo, { selfServeSignup: true });
+    return completeLogin(c, userInfo, returnTo, { accountSignIn: true });
   });
 
   app.get("/admin/auth/okta", (c) => {
@@ -1613,17 +1627,18 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     // SSP-3.2: a zero-quota account sees a request-a-trial message and a
     // disabled create button instead of the create CTA.
     let zeroQuotaContactEmail: string | undefined;
-    if (accountNavEnabled && accountServices && selfServe) {
+    if (accountServices) {
       const account = await accountServices.accounts.getByMemberEmail(
         c.var.userEmail,
       );
       if (account && account.maxAgents === 0) {
-        zeroQuotaContactEmail = selfServe.contactEmail;
+        zeroQuotaContactEmail =
+          selfServe?.contactEmail ?? DEFAULT_SELF_SERVE_CONTACT_EMAIL;
       }
     }
-    // SSP-5.2: admins get an Account column (flag on only).
+    // SSP-5.2: admins get an Account column.
     let accountNames: Map<string, string> | undefined;
-    if (c.var.isAdmin && accountNavEnabled && accountServices) {
+    if (c.var.isAdmin && accountServices) {
       accountNames = new Map(
         (await accountServices.accounts.listWithCounts()).map((a) => [
           a.id,
@@ -4572,7 +4587,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   app.get("/admin/provision", (c) => c.redirect("/admin/agents/new", 302));
 
-  // ─── Member management (admin, or any agent-access holder when self-serve is on) ──────────────────────────────────────
+  // ─── Member management (platform admin, or the owner of the agent's account) ───
 
   app.post("/admin/agents/:id/members", requireAuth, async (c) => {
     const agentId = c.req.param("id");
@@ -4663,7 +4678,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         c.var.isAdmin === true,
       );
       let nav = settingsNav;
-      if (accountNavEnabled && accountServices) {
+      if (accountServices) {
         const account = await accountServices.accounts
           .getByMemberEmail(c.var.userEmail)
           .catch(() => null);
@@ -4733,14 +4748,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   if (accountServices) {
     registerAccountRoutes(app, {
-      enabled: accountNavEnabled,
       requireAuth,
       settingsNav,
       ...accountServices,
       html,
     });
     registerAdminAccountsRoutes(app, {
-      enabled: accountNavEnabled,
       requireAuth,
       settingsNav,
       ...accountServices,

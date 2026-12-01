@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   type CallerScope,
   type CallerScopeDeps,
+  createCallerScopeResolver,
   resolveCallerScope,
   resolveMemberRepoScope,
   resolveViewerRole,
@@ -120,16 +121,19 @@ describe("resolveCallerScope", () => {
     });
   });
 
-  it("flag off: account membership contributes nothing", async () => {
-    expect(await run("both@x.com", false, false)).toEqual({
+  it("the self-serve flag does not change the scope", async () => {
+    for (const email of ["a@x.com", "both@x.com", "mem@x.com", "m@x.com"]) {
+      expect(await run(email, false, false)).toEqual(await run(email));
+    }
+  });
+
+  it("createCallerScopeResolver works without a flag", async () => {
+    const resolve = createCallerScopeResolver(deps);
+    expect(await resolve("a@x.com", false)).toEqual({
       kind: "scoped",
-      accountId: null,
-      agentIds: ["ag-2", "ag-9"],
-    });
-    expect(await run("a@x.com", false, false)).toEqual({
-      kind: "scoped",
-      accountId: null,
-      agentIds: [],
+      accountId: "acct-a",
+      agentIds: ["ag-1", "ag-2"],
+      role: "owner",
     });
   });
 });
@@ -209,9 +213,9 @@ describe("resolveViewerRole", () => {
 describe("resolveCallerScope matrix: role x flag", () => {
   const cases: Array<[string, boolean, string[], string | null]> = [
     ["a@x.com", true, ["ag-1", "ag-2"], "acct-a"], // owner, flag on
-    ["a@x.com", false, [], null], // owner, flag off
+    ["a@x.com", false, ["ag-1", "ag-2"], "acct-a"], // owner, flag off
     ["memboth@x.com", true, ["ag-9"], "acct-a"], // member, flag on
-    ["memboth@x.com", false, ["ag-9"], null], // member, flag off
+    ["memboth@x.com", false, ["ag-9"], "acct-a"], // member, flag off
     ["none@x.com", true, [], null], // no account
     ["none@x.com", false, [], null],
   ];

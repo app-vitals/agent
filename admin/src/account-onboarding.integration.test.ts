@@ -98,4 +98,73 @@ describeOrSkip("AccountOnboardingService (integration)", () => {
     expect(results.every((r) => r.accountId === owner.id)).toBe(true);
     expect(results.filter((r) => r.kind === "joined")).toHaveLength(1);
   });
+
+  describe("joinForEmail (signup off)", () => {
+    it("returns null for an unknown email and creates nothing", async () => {
+      expect(await onboarding.joinForEmail("Stranger@x.com")).toBeNull();
+      expect(await prisma.account.count()).toBe(0);
+      expect(await prisma.accountMember.count()).toBe(0);
+    });
+
+    it("joins the invited account as member and marks the invite accepted", async () => {
+      const owner = await new AccountService(prisma).create(
+        "Acme",
+        "o@acme.com",
+      );
+      await new AccountInviteService(prisma).create(
+        owner.id,
+        "invitee@acme.com",
+        "o@acme.com",
+      );
+      expect(await onboarding.joinForEmail("Invitee@Acme.com")).toEqual({
+        kind: "joined",
+        accountId: owner.id,
+      });
+      expect(await prisma.account.count()).toBe(1);
+      const member = await prisma.accountMember.findUniqueOrThrow({
+        where: { email: "invitee@acme.com" },
+      });
+      expect(member.role).toBe("member");
+      const invite = await prisma.accountInvite.findFirstOrThrow({
+        where: { email: "invitee@acme.com" },
+      });
+      expect(invite.acceptedAt).not.toBeNull();
+    });
+
+    it("returns existing for an account owner with no agents", async () => {
+      const owner = await new AccountService(prisma).create(
+        "Acme",
+        "o@acme.com",
+      );
+      expect(await onboarding.joinForEmail("O@acme.com")).toEqual({
+        kind: "existing",
+        accountId: owner.id,
+      });
+      expect(await prisma.account.count()).toBe(1);
+    });
+
+    it("concurrent joins with a pending invite join once", async () => {
+      const owner = await new AccountService(prisma).create(
+        "Acme",
+        "o@acme.com",
+      );
+      await new AccountInviteService(prisma).create(
+        owner.id,
+        "race@acme.com",
+        "o@acme.com",
+      );
+      const results = await Promise.all(
+        Array.from({ length: 6 }, () =>
+          onboarding.joinForEmail("race@acme.com"),
+        ),
+      );
+      expect(new Set(results.map((r) => r?.accountId))).toEqual(
+        new Set([owner.id]),
+      );
+      expect(await prisma.account.count()).toBe(1);
+      expect(
+        await prisma.accountMember.count({ where: { email: "race@acme.com" } }),
+      ).toBe(1);
+    });
+  });
 });

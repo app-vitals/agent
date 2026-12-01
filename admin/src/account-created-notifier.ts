@@ -1,6 +1,6 @@
 /**
  * admin/src/account-created-notifier.ts
- * Best-effort operator notification when self-serve sign-in auto-creates an
+ * Best-effort operator notification when self-serve signup auto-creates an
  * account (SSP-3.3). Reuses the existing web-push wiring — no new integration.
  * When push isn't configured, the structured `account_created` log emitted by
  * the Google callback (SSP-3.1) is the only signal.

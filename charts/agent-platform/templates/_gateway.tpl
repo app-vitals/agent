@@ -250,7 +250,9 @@ spec:
 agent-platform.tenantNetworkPolicy — tenant agent NetworkPolicy, opt-in
 (selfServe.networkPolicy.enabled). Selects the self-serve tenant agent pods
 (label shipwright.dev/tenant=true) in the agent namespace
-(agent.provisioning.namespace, else the release namespace).
+(agent.provisioning.namespace, else the release namespace). The admin
+provisioner sets that label (with a CPU limit) on agents that have an account
+only when selfServe.enabled (SHIPWRIGHT_SELF_SERVE_ENABLED=enabled).
 
 Ingress: only from the admin pods. Egress: cluster DNS (kube-dns plus the
 selfServe.networkPolicy.dnsCidrs node-local resolvers), the admin pods, one

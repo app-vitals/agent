@@ -1,7 +1,8 @@
 /**
  * admin/src/agent-management-access.integration.test.ts
- * Agent management (JSON API) against a real PostgreSQL DB with self-serve on:
- * only platform admins and the owner of the agent's own account may manage an
+ * Agent management (JSON API) against a real PostgreSQL DB, with the
+ * self-serve setting off and on (it must not change the outcome): only
+ * platform admins and the owner of the agent's own account may manage an
  * agent; a member of the agent (or of its account) and an owner of another
  * account get 403, while read access is unchanged.
  *
@@ -145,7 +146,10 @@ const cookieFor = (email: string, isAdmin: boolean) =>
     "HS256",
   );
 
-describeOrSkip("agent management access (integration)", () => {
+/** Run with the self-serve setting off and on; the outcome must not differ. */
+const SELF_SERVE = [false, true];
+
+describeOrSkip.each(SELF_SERVE)("management, self-serve=%p", (enabled) => {
   let prisma: PrismaClient;
   let app: ReturnType<typeof createAdminApp>;
   let agentId: string;
@@ -180,8 +184,12 @@ describeOrSkip("agent management access (integration)", () => {
     await prisma.accountMember.deleteMany();
     await prisma.account.deleteMany();
 
-    const one = await prisma.account.create({ data: { name: "Account One" } });
-    const two = await prisma.account.create({ data: { name: "Account Two" } });
+    const one = await prisma.account.create({
+      data: { name: "Account One" },
+    });
+    const two = await prisma.account.create({
+      data: { name: "Account Two" },
+    });
     const mk = (accountId: string, email: string, role: string) =>
       prisma.accountMember.create({ data: { accountId, email, role } });
     await mk(one.id, "owner-one@example.com", "owner");
@@ -199,12 +207,16 @@ describeOrSkip("agent management access (integration)", () => {
     const deps = makeDeps(prisma);
     app = createAdminApp({
       ...deps,
+      selfServe: {
+        enabled,
+        defaultMaxAgents: 0,
+        contactEmail: "ops@example.com",
+      },
       callerScopeResolver: createCallerScopeResolver(
         callerScopeDepsFromServices({
           accountService: new AccountService(prisma),
           agentMemberService: new AgentMemberService(prisma),
         }),
-        true,
       ),
     });
   });

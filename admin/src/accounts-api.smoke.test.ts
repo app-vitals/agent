@@ -120,11 +120,27 @@ function req(
   });
 }
 
-describe("flag off", () => {
-  it.each(ROUTES)("%s %s -> 404", async (method, path, body) => {
-    const { app } = build(false);
-    const res = await req(app, method, path, adminHeaders, body);
-    expect(res.status).toBe(404);
+describe("self-serve flag off", () => {
+  it.each(ROUTES)(
+    "%s %s answers exactly as with the flag on",
+    async (method, path, body) => {
+      const off = await req(build(false).app, method, path, adminHeaders, body);
+      const on = await req(build(true).app, method, path, adminHeaders, body);
+      expect(off.status).not.toBe(404);
+      expect(off.status).toBe(on.status);
+      expect(await off.json()).toEqual(await on.json());
+    },
+  );
+
+  it.each(ROUTES)("%s %s: non-admin cookie -> 403", async (m, p, b) => {
+    const res = await req(
+      build(false).app,
+      m,
+      p,
+      { Cookie: `admin_session=${await cookie(false)}` },
+      b,
+    );
+    expect(res.status).toBe(403);
   });
 });
 

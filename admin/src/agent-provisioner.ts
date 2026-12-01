@@ -241,6 +241,14 @@ export interface AgentProvisioner {
 export interface KubernetesAgentProvisionerConfig {
   /** Additional labels managed on new and existing agent pod templates. */
   podLabels?: Record<string, string>;
+  /**
+   * Tenant pod restrictions (SSP-7.1): when true, an agent with an account
+   * gets the tenant label (`shipwright.dev/tenant`, selected by the tenant
+   * NetworkPolicy) and a CPU limit, on provision and reconcile. Off when
+   * unset. Sourced from SHIPWRIGHT_SELF_SERVE_ENABLED in buildProvisioner, so
+   * the restrictions apply only on deployments with open signup.
+   */
+  tenantPodRestrictions?: boolean;
   /** Namespace the agent resources live in. */
   namespace: string;
   /** Agent container image (without tag). */
@@ -982,7 +990,8 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
       chatServiceUrl: this.config.chatServiceUrl,
       claudePolicy: this.config.claudePolicy,
       anthropicFederation: federation,
-      accountId,
+      // The manifest treats an accountId as a tenant pod (label + CPU limit).
+      accountId: this.config.tenantPodRestrictions === true ? accountId : null,
       ...(this.config.podServiceAccount?.enabled && podServiceAccountName
         ? { podServiceAccountName }
         : {}),

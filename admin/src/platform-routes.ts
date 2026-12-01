@@ -96,7 +96,7 @@ export function mountPlatformApis(
   const adminApiApp = createAdminApp(deps.adminApi);
   mount({ name: "admin", prefix: "/", app: adminApiApp, inSpec: true });
 
-  // Platform OpenAPI document — GET /doc, flag-gated (not mounted when off).
+  // Platform OpenAPI document — GET /doc (mounted when the host supplies doc deps).
   if (deps.doc) mountPlatformDoc(root, deps.doc);
 
   mount({
@@ -105,7 +105,7 @@ export function mountPlatformApis(
     app: createAccountsApp(deps.accounts),
     inSpec: false,
     specExclusion:
-      "flag-gated (self-serve signup); never part of the committed platform spec",
+      "account administration (admin-only); never part of the committed platform spec",
   });
   // The three apps below own disjoint prefixes, so their relative order does
   // not affect routing; it is fixed to keep the committed spec's key order.

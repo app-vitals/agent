@@ -72,7 +72,7 @@ describeOrSkip("caller scope role resolver (integration)", () => {
     expect(await role("stranger@x.com")).toBeNull();
   });
 
-  it("owner gets account agents; member only AgentMember agents (flag on)", async () => {
+  it("owner gets account agents; member only AgentMember agents (flag off and on)", async () => {
     const scope = (email: string, flagEnabled: boolean) =>
       resolveCallerScope({ email, isAdmin: false, flagEnabled }, deps);
 
@@ -88,11 +88,13 @@ describeOrSkip("caller scope role resolver (integration)", () => {
       agentIds: [sideAgentId],
       role: "member",
     });
-    expect(await scope("owner@acme.com", false)).toEqual({
-      kind: "scoped",
-      accountId: null,
-      agentIds: [],
-    });
+    // The self-serve flag no longer changes the scope.
+    expect(await scope("owner@acme.com", false)).toEqual(
+      await scope("owner@acme.com", true),
+    );
+    expect(await scope("member@acme.com", false)).toEqual(
+      await scope("member@acme.com", true),
+    );
   });
 
   it("unions and dedupes Agent.repos across the caller's agents", async () => {

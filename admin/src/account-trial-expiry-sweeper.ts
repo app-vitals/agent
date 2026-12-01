@@ -18,7 +18,7 @@
  * Idempotent by construction: once an account is trial_expired and its crons
  * are disabled, neither query matches anything, so a re-run writes nothing.
  * Never deletes anything (no deleteAgentFully call). Registered via setInterval
- * in main.ts, flag-gated on self-serve.
+ * in admin-boot.ts; always runs (independent of the self-serve setting).
  */
 
 import type { AccountLifecycle } from "./account-lifecycle.ts";

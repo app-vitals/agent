@@ -4,15 +4,16 @@
  * templates and their items.
  *
  * Auth: platform admins (admin key or admin session) manage every template,
- * including deployment-wide ones. A session user with an account (resolved
- * through the caller-scope resolver, never from the request) manages only that
- * account's templates. Every other caller (agent keys, platform.* keys,
- * members without an account) gets 403.
+ * including deployment-wide ones. An account owner session (resolved through
+ * the caller-scope resolver, never from the request) manages only that
+ * account's templates, like the Settings > Templates page. Every other caller
+ * (agent keys, platform.* keys, account members, users without an account)
+ * gets 403.
  */
 
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
-import { accountIdFromScope } from "./account-agent-create.ts";
+import { createAccountIdFromScope } from "./account-agent-create.ts";
 import type {
   AgentTemplateService,
   TemplateActor,
@@ -54,7 +55,7 @@ const errorResponses = {
   401: { description: "Unauthorized", ...jsonError },
   403: {
     description:
-      "Forbidden (caller has no account, or names another account / the deployment scope)",
+      "Forbidden (caller is not an account owner, or names another account / the deployment scope)",
     ...jsonError,
   },
   404: {
@@ -231,12 +232,14 @@ export function createAgentTemplatesApp(
   }): Promise<TemplateActor> {
     if (c.get("isAdmin") === true) return { kind: "admin" };
     const email = c.get("callerEmail");
+    // Owners only (members use agents, they do not manage account settings):
+    // the same rule as agent creation.
     const accountId =
       email === undefined
         ? null
-        : accountIdFromScope(await callerScopeResolver(email, false));
+        : createAccountIdFromScope(await callerScopeResolver(email, false));
     if (accountId === null) {
-      throw new ForbiddenError("Admin or account access required");
+      throw new ForbiddenError("Admin or account owner access required");
     }
     return { kind: "account", accountId };
   }
