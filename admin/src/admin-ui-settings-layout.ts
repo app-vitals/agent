@@ -186,7 +186,9 @@ export function buildSettingsNav(
   if (opts.accounts) {
     sections.push({
       label: "Account",
-      items: [{ label: "Account", path: SETTINGS_ACCOUNT_PATH }],
+      items: [
+        { label: "Account", path: SETTINGS_ACCOUNT_PATH, ownerOnly: true },
+      ],
     });
   }
   if (opts.preferences) {
