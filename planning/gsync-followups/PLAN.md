@@ -1,6 +1,6 @@
 # Plan: gsync-followups
 
-Follow-up to `gsync-deployment-fix`. Repo: `app-vitals/agent`.
+Follow-up to an earlier (removed) plan. Repo: `app-vitals/agent`.
 
 ## Scope
 

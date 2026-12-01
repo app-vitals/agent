@@ -278,19 +278,19 @@ describe("reconcileStaleWorktrees", () => {
   test("RCO-1.1: an org/repo scoped entry matches its corresponding bare-name worktree dirname", async () => {
     const oldMtime = new Date("2026-07-08T00:00:00.000Z");
     const { deps, removeCalls } = makeDeps({
-      dirs: ["ok-wow-agency-feat-foo"],
-      scopedRepos: ["ok-wow/ok-wow-agency"],
-      mtimes: { "ok-wow-agency-feat-foo": oldMtime },
+      dirs: ["acme-agency-feat-foo"],
+      scopedRepos: ["acme/acme-agency"],
+      mtimes: { "acme-agency-feat-foo": oldMtime },
     });
 
     await reconcileStaleWorktrees(deps);
 
-    // The bare repo name ("ok-wow-agency"), not the raw "org/repo" string, is
+    // The bare repo name ("acme-agency"), not the raw "org/repo" string, is
     // what's passed to removeWorktree — mirrors pr-state-reconciler.ts's own
     // splitOrgRepo(record.repo) -> shortRepo usage for the same worktree path
     // shape.
     expect(removeCalls).toEqual([
-      { repo: "ok-wow-agency", dirname: "ok-wow-agency-feat-foo" },
+      { repo: "acme-agency", dirname: "acme-agency-feat-foo" },
     ]);
   });
 

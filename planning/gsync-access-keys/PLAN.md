@@ -1,6 +1,6 @@
 # Plan: gsync-access-keys
 
-Repo: app-vitals/agent. Follow-up to `gsync-deployment-fix` and `gsync-followups`.
+Repo: app-vitals/agent. Follow-up to `gsync-followups`.
 GFU-1.1 (the cache round-trip test, PR #294) is already released, so this adds a new task rather than editing it.
 
 ## Finding (confirmed from code)

@@ -407,18 +407,18 @@ describeOrSkip("KubernetesAgentProvisioner (integration)", () => {
   // ─── PVC name template ───────────────────────────────────────────────────────
 
   it("provision() uses slug for PVC name when pvcName template is configured", async () => {
-    const agentId = await createAgent("OkWOW Agent");
+    const agentId = await createAgent("Widget Agent");
     const k8s = emptyClient();
     const provisioner = new KubernetesAgentProvisioner(k8s, tokens, {
       ...CONFIG,
       pvcName: (name) => `acme-agent-${name}-home`,
     });
 
-    await provisioner.provision(agentId, { slug: "okwow" });
+    await provisioner.provision(agentId, { slug: "widget" });
 
     // PVC must use the slug, not the sanitized agentId.
     await expect(
-      k8s.getPvc(NAMESPACE, "acme-agent-okwow-home"),
+      k8s.getPvc(NAMESPACE, "acme-agent-widget-home"),
     ).resolves.toBeDefined();
     // Default-named PVC must NOT exist.
     const resourceName = sanitizeAgentName(agentId);
@@ -477,13 +477,13 @@ describeOrSkip("KubernetesAgentProvisioner (integration)", () => {
 
     // Agent exists in DB, no k8s Deployment — reconcile should provision it.
     const result = await provisioner.reconcile([
-      { id: agentId, slug: "okwow" },
+      { id: agentId, slug: "widget" },
     ]);
 
     expect(result.recreated).toEqual([agentId]);
     // PVC must use the slug passed through reconcile.
     await expect(
-      k8s.getPvc(NAMESPACE, "acme-agent-okwow-home"),
+      k8s.getPvc(NAMESPACE, "acme-agent-widget-home"),
     ).resolves.toBeDefined();
   });
 
@@ -533,22 +533,22 @@ describeOrSkip("KubernetesAgentProvisioner (integration)", () => {
   });
 
   it("deprovision() deletes the templated PVC name derived from slug", async () => {
-    const agentId = await createAgent("OkWOW Agent");
+    const agentId = await createAgent("Widget Agent");
     const k8s = emptyClient();
     const provisioner = new KubernetesAgentProvisioner(k8s, tokens, {
       ...CONFIG,
       pvcName: (name) => `acme-agent-${name}-home`,
     });
 
-    await provisioner.provision(agentId, { slug: "okwow" });
+    await provisioner.provision(agentId, { slug: "widget" });
     await expect(
-      k8s.getPvc(NAMESPACE, "acme-agent-okwow-home"),
+      k8s.getPvc(NAMESPACE, "acme-agent-widget-home"),
     ).resolves.toBeDefined();
 
-    await provisioner.deprovision(agentId, { slug: "okwow" });
+    await provisioner.deprovision(agentId, { slug: "widget" });
 
     await expect(
-      k8s.getPvc(NAMESPACE, "acme-agent-okwow-home"),
+      k8s.getPvc(NAMESPACE, "acme-agent-widget-home"),
     ).rejects.toThrow();
   });
 

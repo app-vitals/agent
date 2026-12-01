@@ -125,7 +125,7 @@ describe("KubernetesAgentProvisioner.provision() — default PVC naming", () => 
 describe("KubernetesAgentProvisioner.provision() — templated PVC naming", () => {
   it("creates a PVC named by the template when slug is provided via opts", async () => {
     const agentId = "cmqalfjcm000m4101iharq28k";
-    const slug = "okwow";
+    const slug = "widget";
 
     const config: KubernetesAgentProvisionerConfig = {
       ...BASE_CONFIG,
@@ -143,7 +143,7 @@ describe("KubernetesAgentProvisioner.provision() — templated PVC naming", () =
 
     // PVC must use the slug, not the sanitized agentId
     await expect(
-      k8s.getPvc(NAMESPACE, "acme-agent-okwow-home"),
+      k8s.getPvc(NAMESPACE, "acme-agent-widget-home"),
     ).resolves.toBeDefined();
 
     // The default name must NOT exist
@@ -155,8 +155,8 @@ describe("KubernetesAgentProvisioner.provision() — templated PVC naming", () =
 
   it("Deployment is created alongside the template-derived PVC", async () => {
     const agentId = "cmqalfjcm000m4101iharq28k";
-    const slug = "okwow";
-    const expectedPvcName = "acme-agent-okwow-home";
+    const slug = "widget";
+    const expectedPvcName = "acme-agent-widget-home";
 
     const config: KubernetesAgentProvisionerConfig = {
       ...BASE_CONFIG,
@@ -973,8 +973,8 @@ describe("KubernetesAgentProvisioner.deprovision() — PVC deletion", () => {
 
   it("calls deletePvc with the templated name derived from slug", async () => {
     const agentId = "cmqalfjcm000m4101iharq28k";
-    const slug = "okwow";
-    const expectedPvcName = "acme-agent-okwow-home";
+    const slug = "widget";
+    const expectedPvcName = "acme-agent-widget-home";
 
     const config: KubernetesAgentProvisionerConfig = {
       ...BASE_CONFIG,
