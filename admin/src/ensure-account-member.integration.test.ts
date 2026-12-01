@@ -25,7 +25,7 @@ describeOrSkip("ensureAccountMember (integration)", () => {
 
   beforeEach(async () => {
     prisma = createAdminPrismaClient(TEST_DB as string);
-    await prisma.userNotificationPrefs.deleteMany();
+    await prisma.userPrefs.deleteMany();
     await prisma.chatThreadWatch.deleteMany();
     await prisma.pushSubscription.deleteMany();
     await prisma.agentMember.deleteMany();

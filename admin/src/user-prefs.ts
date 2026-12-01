@@ -1,17 +1,14 @@
 /**
  * admin/src/user-prefs.ts
- * UserPrefsService (formerly UserPrefsService, ACM-4.1): per-user preferences
+ * UserPrefsService: per-user preferences
  * read and written by memberId (AccountMember.id), which is the row's primary
  * key (ACM-5.1 dropped the userEmail column).
  */
 
-import type {
-  PrismaClient,
-  UserNotificationPrefs,
-} from "../prisma/client/client.ts";
+import type { PrismaClient, UserPrefs } from "../prisma/client/client.ts";
 import { PrincipalLookupService } from "./principal-lookup.ts";
 
-export type { UserNotificationPrefs };
+export type { UserPrefs };
 
 /** Thrown when a timezone is not a valid IANA zone name. */
 export class InvalidTimezoneError extends Error {
@@ -46,8 +43,8 @@ export class UserPrefsService {
     this.lookup = new PrincipalLookupService(prisma);
   }
 
-  async getByMemberId(memberId: string): Promise<UserNotificationPrefs | null> {
-    return this.prisma.userNotificationPrefs.findFirst({
+  async getByMemberId(memberId: string): Promise<UserPrefs | null> {
+    return this.prisma.userPrefs.findFirst({
       where: { memberId },
     });
   }
@@ -63,13 +60,13 @@ export class UserPrefsService {
   async upsertByMemberId(
     memberId: string,
     patch: UserPrefsPatch,
-  ): Promise<UserNotificationPrefs | null> {
+  ): Promise<UserPrefs | null> {
     if (patch.timezone != null && !isValidIanaTimezone(patch.timezone)) {
       throw new InvalidTimezoneError(patch.timezone);
     }
     const { principals } = await this.lookup.resolveMany([memberId]);
     if (!principals.some((p) => p.type === "user")) return null;
-    return this.prisma.userNotificationPrefs.upsert({
+    return this.prisma.userPrefs.upsert({
       where: { memberId },
       create: { memberId, ...patch },
       update: patch,
@@ -81,9 +78,9 @@ export class UserPrefsService {
    * lookup. Members that no longer resolve are skipped.
    */
   async listAutoFollowers(): Promise<
-    Array<{ memberId: string; email: string; prefs: UserNotificationPrefs }>
+    Array<{ memberId: string; email: string; prefs: UserPrefs }>
   > {
-    const rows = await this.prisma.userNotificationPrefs.findMany({
+    const rows = await this.prisma.userPrefs.findMany({
       where: { autoFollowSessions: true },
     });
     const { principals } = await this.lookup.resolveMany(

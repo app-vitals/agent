@@ -6,7 +6,7 @@ const TABLES = [
   "agentMember",
   "chatThreadWatch",
   "pushSubscription",
-  "userNotificationPrefs",
+  "userPrefs",
 ] as const;
 
 type Call = { table: string; where: unknown };
@@ -41,7 +41,7 @@ describe("deleteMemberRows", () => {
     const { client } = fakeClient({
       agentMember: 1,
       chatThreadWatch: 1,
-      userNotificationPrefs: 4,
+      userPrefs: 4,
     });
     expect(await deleteMemberRows(client, "m1")).toBe(6);
   });
