@@ -156,17 +156,21 @@ test.describe("member, self-serve off: agents", () => {
 });
 
 test.describe("member, self-serve off: settings and account", () => {
-  test("no settings are available: no nav and refused URLs", async ({
+  test("only Preferences is available: no admin-only nav and refused URLs", async ({
     page,
     context,
   }) => {
     await harness.signIn(context, EMAILS.member1);
     const base = harness.adminUrl;
 
-    // /admin/settings has no first item for a member and shows no sidebar.
+    // /admin/settings lands a member on Preferences, the only item every role
+    // has, so the sidebar lists that one entry and nothing admin- or owner-only.
     const landing = await page.goto(`${base}/admin/settings`);
-    expect(landing?.status()).toBe(404);
-    await expect(page.locator("nav.settings-sidebar")).toHaveCount(0);
+    expect(landing?.status()).toBe(200);
+    await expect(page.locator("nav.settings-sidebar a")).toHaveCount(1);
+    await expect(
+      page.locator('nav.settings-sidebar a[href^="/admin/settings/preferences"]'),
+    ).toHaveCount(1);
 
     // A page the member can reach links to none of the admin-only or
     // owner-only items.
