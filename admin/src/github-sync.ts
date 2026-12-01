@@ -363,6 +363,15 @@ export interface GithubSyncDeps {
   openWork?: OpenWorkPort;
   /** Optional: which Apps are usable; without both, Sync is skipped with a specific reason. */
   appsState?: GithubAppsStateFn;
+  /**
+   * Optional: re-crawl one org's agent-App snapshot (the cache the admin UI
+   * lists). Called after apply for each org it changed; errors are logged and
+   * never fail the apply.
+   */
+  refreshAgentSnapshot?: (
+    agent: InstallationAgentRecord,
+    org: string,
+  ) => Promise<void>;
 }
 
 export type GithubSyncPreviewResult =
@@ -554,6 +563,13 @@ export class GithubSyncService {
           ? { status: "applied" }
           : { status: "failed", error },
     });
+    // Refresh the cached snapshot for every org that changed, even after a
+    // partial failure (some changes may have landed).
+    await this.refreshChangedOrgs(
+      agent,
+      [...added, ...removed],
+      [...switchedOrgs],
+    );
     if (error !== undefined) {
       return { status: "failed", plan, auditId, error };
     }
@@ -564,6 +580,28 @@ export class GithubSyncService {
       repoLostAccessBlockReason,
     );
     return { status: "applied", plan, auditId, warnings };
+  }
+
+  /** Targeted per-org snapshot refresh; a failure is logged, never thrown. */
+  private async refreshChangedOrgs(
+    agent: InstallationAgentRecord,
+    repos: readonly string[],
+    switchedOrgs: readonly string[],
+  ): Promise<void> {
+    const refresh = this.deps.refreshAgentSnapshot;
+    if (!refresh) return;
+    const orgs = new Map<string, string>();
+    for (const r of repos) orgs.set(lower(repoOrg(r)), repoOrg(r));
+    for (const o of switchedOrgs) if (!orgs.has(o)) orgs.set(o, o);
+    for (const org of orgs.values()) {
+      try {
+        await refresh(agent, org);
+      } catch (err) {
+        console.error(
+          `[github-sync] snapshot refresh for ${org} failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
   }
 
   /** Drops every removal the live permission call does not confirm (unknown is never none). */
