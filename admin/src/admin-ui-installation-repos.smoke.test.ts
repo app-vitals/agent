@@ -397,18 +397,19 @@ describe("admin UI — GitHub sync card (IRM-3.2)", () => {
       expect(html).toContain("30 repos have no access answer yet.");
     });
 
-    it("renders a selection switch row in the Sync confirm fragment", async () => {
+    it("shows the all-repositories reinstall message for a skipped org", async () => {
+      const reason =
+        "Sync does not work when the app has access to all repositories; uninstall the app and install again with selected repositories.";
       const { app } = setup({
         agentsApi: () =>
           json({
             status: "previewed",
-            selectionSwitches: [{ org: "acme", repos: ["acme/a", "acme/b"] }],
+            skippedOrgs: [{ org: "acme", reason }],
           }),
       });
       const html = await (await get(app, "/github-sync/confirm")).text();
-      expect(html).toContain('data-list="selection-switches"');
-      expect(html).toContain('data-switch-org="acme"');
-      expect(html).toContain("keeps 2 repos");
+      expect(html).toContain('data-sync="nothing-synced"');
+      expect(html).toContain("uninstall the app and install again");
     });
 
     it("shows the reason for a skipped preview", async () => {

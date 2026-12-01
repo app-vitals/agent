@@ -8031,7 +8031,7 @@ describe("admin API — agent App installation repos and GitHub Sync (IRM-1.2, I
     expect(state.repos).toEqual([]);
   });
 
-  // GIS-1.2: an agent App installed on All repositories is switched to Selected.
+  // GIS-1.2: an agent App installed on All repositories is skipped, never switched.
   const allSnapshot = () => [
     {
       org: "acme-eng",
@@ -8043,61 +8043,45 @@ describe("admin API — agent App installation repos and GitHub Sync (IRM-1.2, I
       repos: [{ fullName: "acme-eng/repo-1" }, { fullName: "acme-eng/repo-2" }],
     },
   ];
+  const ALL_REPOS_MESSAGE =
+    "Sync does not work when the app has access to all repositories; uninstall the app and install again with selected repositories.";
 
-  it("sync preview lists the selection switch for an 'all' installation", async () => {
-    const { app, events } = setup({ snapshots: allSnapshot() });
+  it("sync preview reports an 'all' installation as skipped with the reinstall message", async () => {
+    const { app, gh } = setup({ snapshots: allSnapshot() });
     const res = await app.request(previewUrl, { headers: asAdmin });
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
-      selectionSwitches: unknown[];
       appRemoves: string[];
+      skippedOrgs: { org: string; reason: string }[];
+      selectionSwitches?: unknown;
     };
-    expect(body.selectionSwitches).toEqual([
-      { org: "acme-eng", repos: ["acme-eng/repo-1"] },
+    expect(body.skippedOrgs).toEqual([
+      { org: "acme-eng", reason: ALL_REPOS_MESSAGE },
     ]);
-    expect(body.appRemoves).toEqual(["acme-eng/repo-2"]);
-    // Read-only: only the open-work listing, no GitHub change.
-    expect(events.map((e) => e[0])).toEqual(["list"]);
+    expect(body.appRemoves).toEqual([]);
+    expect(body.selectionSwitches).toBeUndefined();
+    expect(gh.filter((c) => c.startsWith("PATCH"))).toEqual([]);
   });
 
-  it("sync apply switches before removing, folds the removal and audits once", async () => {
-    const { app, audits, events } = setup({ snapshots: allSnapshot() });
+  it("sync apply on an 'all' installation never calls the installation PATCH", async () => {
+    const { app, audits, gh } = setup({ snapshots: allSnapshot() });
     const res = await apply(app, {
       appRemoves: ["acme-eng/repo-2"],
-      agentRemoves: ["acme-eng/repo-2"],
+      appAdds: ["acme-eng/repo-3"],
     });
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({
-      status: "applied",
-      appRemoves: ["acme-eng/repo-2"],
-      selectionSwitches: [{ org: "acme-eng", repos: ["acme-eng/repo-1"] }],
-    });
-    expect(events.map((e) => e[0])).toEqual([
-      "switch",
-      "setRepos",
-      "audit",
-      "block",
+    const body = (await res.json()) as {
+      status: string;
+      skippedOrgs: { org: string; reason: string }[];
+      selectionSwitches?: unknown;
+    };
+    expect(body.status).toBe("noop");
+    expect(body.skippedOrgs).toEqual([
+      { org: "acme-eng", reason: ALL_REPOS_MESSAGE },
     ]);
-    expect(events[0]).toEqual(["switch", ["repo-1"]]);
-    expect(audits[0]?.diff).toMatchObject({
-      installationRemoves: ["acme-eng/repo-2"],
-      selectionSwitches: [{ org: "acme-eng", repos: ["acme-eng/repo-1"] }],
-    });
-  });
-
-  it("sync apply: a 403 on the switch is a 502 naming the missing permission, with a failed audit", async () => {
-    const { app, audits } = setup({
-      snapshots: allSnapshot(),
-      override: { [`PATCH ${INST}/501/repositories`]: "install_selection_403" },
-    });
-    const res = await apply(app, { appRemoves: ["acme-eng/repo-2"] });
-    expect(res.status).toBe(502);
-    expect(JSON.stringify(await res.json())).toContain(
-      "enterprise_organization_installation_repositories",
-    );
-    expect(audits).toHaveLength(1);
-    expect(audits[0]).toMatchObject({ result: { status: "failed" } });
-    expect(audits[0]?.diff).toMatchObject({ installationRemoves: [] });
+    expect(body.selectionSwitches).toBeUndefined();
+    expect(gh.filter((c) => c.startsWith("PATCH"))).toEqual([]);
+    expect(audits).toEqual([]);
   });
 
   it("sync apply: noop when nothing confirmed still applies; 400 for bad names", async () => {
