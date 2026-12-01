@@ -125,6 +125,7 @@ export const SETTINGS_GHE_PATH = "/admin/settings/github-enterprise";
 export const SETTINGS_ACCOUNT_PATH = "/admin/account";
 export const SETTINGS_ACCOUNTS_PATH = "/admin/accounts";
 export const SETTINGS_TEMPLATES_PATH = "/admin/settings/templates";
+export const SETTINGS_PREFERENCES_PATH = "/admin/settings/preferences";
 export const SETTINGS_SLACK_CONFIG_TOKEN_PATH =
   "/admin/settings/slack-config-token";
 
@@ -137,6 +138,8 @@ export interface BuildSettingsNavOptions {
   templates?: boolean;
   /** Include the Slack config token item (its routes are registered). */
   slackConfigToken?: boolean;
+  /** Include the Preferences item (per-user timezone), visible to every role. */
+  preferences?: boolean;
   /** Extension-contributed items (SGL-2.1). */
   extraItems?: readonly SettingsNavContribution[];
 }
@@ -183,8 +186,16 @@ export function buildSettingsNav(
   if (opts.accounts) {
     sections.push({
       label: "Account",
-      items: [{ label: "Account", path: SETTINGS_ACCOUNT_PATH }],
+      items: [
+        { label: "Account", path: SETTINGS_ACCOUNT_PATH, ownerOnly: true },
+      ],
     });
+  }
+  if (opts.preferences) {
+    const section = sections.find((s) => s.label === "Account");
+    const item = { label: "Preferences", path: SETTINGS_PREFERENCES_PATH };
+    if (section) section.items.push(item);
+    else sections.push({ label: "Account", items: [item] });
   }
   if (platform.length > 0)
     sections.push({ label: "Platform", items: platform });

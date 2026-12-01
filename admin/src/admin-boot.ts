@@ -47,8 +47,8 @@ import { createAccountCreatedNotifier } from "./account-created-notifier.ts";
 import { AccountInviteService } from "./account-invites.ts";
 import { AccountLifecycle } from "./account-lifecycle.ts";
 import { AccountMemberService } from "./account-members.ts";
-import { ensureAccountMember } from "./ensure-account-member.ts";
 import { AccountOnboardingService } from "./account-onboarding.ts";
+import { AccountRepoLookupService } from "./account-repo-lookup.ts";
 import { AccountTrialExpirySweeper } from "./account-trial-expiry-sweeper.ts";
 import { AccountTrialWarningSweeper } from "./account-trial-warning-sweeper.ts";
 import { AccountService } from "./accounts.ts";
@@ -98,13 +98,10 @@ import {
 import { parseChatCredentialConfig } from "./chat-credential-config.ts";
 import { HttpChatServiceProvisioningClient } from "./chat-service-provisioning-client.ts";
 import { SystemClock } from "./clock.ts";
-import {
-  PrismaInstallationAgents,
-  PrismaInstallationAudit,
-} from "./installation-ports.ts";
 import { CronRunNowService } from "./cron-run-now.ts";
 import { parseCronRunNowConfig } from "./cron-run-now-config.ts";
 import { isDevAuthAllowed } from "./dev-auth-guard.ts";
+import { ensureAccountMember } from "./ensure-account-member.ts";
 import { HttpGithubAppProvisioningClient } from "./github-app-provisioning-client.ts";
 import {
   createGithubAccessPreview,
@@ -124,10 +121,13 @@ import {
 } from "./github-repo-refresher.ts";
 import { HttpGoogleAuthClient } from "./google-auth-client.ts";
 import { HttpChatClient } from "./http-chat-client.ts";
+import {
+  PrismaInstallationAgents,
+  PrismaInstallationAudit,
+} from "./installation-ports.ts";
 import { HttpOktaAuthClient } from "./okta-auth-client.ts";
 import { mountPlatformApis } from "./platform-routes.ts";
 import { parsePodServiceAccountConfig } from "./pod-service-account-config.ts";
-import { AccountRepoLookupService } from "./account-repo-lookup.ts";
 import { PrincipalLookupService } from "./principal-lookup.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { isPushEnabled } from "./push-sender.ts";
@@ -139,12 +139,14 @@ import { HttpSlackProvisioningClient } from "./slack-provisioning-client.ts";
 import { SpecialtyTypes } from "./specialty-types.ts";
 import { runStartupPolicyReconcile } from "./startup-policy-reconcile.ts";
 import { runTemplateSeed } from "./template-seed.ts";
+import { createTimezoneResolver } from "./timezone-resolver.ts";
 import { makeStrictTokenCrypto, makeTokenCrypto } from "./token-crypto.ts";
 import {
   resolveTrialExpirySweepIntervalMs,
   TrialExpirySweeper,
 } from "./trial-expiry-sweeper.ts";
 import { TrialExpiryWarningSweeper } from "./trial-expiry-warning-sweeper.ts";
+import { UserPrefsService } from "./user-prefs.ts";
 
 // startAdmin() is the process boot: it runs the real migration preflight,
 // constructs a real PrismaClient (live DB connection), calls Bun.serve to bind
@@ -394,7 +396,13 @@ export async function startAdmin(
   // may build on exists and before any route is mounted. With no extensions
   // (or hookless ones) every contribution below is empty and the admin is the
   // bare platform.
+  const resolveTimezone = createTimezoneResolver({
+    userPrefs: new UserPrefsService(prisma),
+    members: new AccountMemberService(prisma),
+    deployment: process.env.SHIPWRIGHT_ADMIN_TZ,
+  });
   const extensionContext: AdminExtensionContext = {
+    resolveTimezone,
     env: process.env,
     prisma,
     sessionSecret,
@@ -737,6 +745,7 @@ export async function startAdmin(
       lifecycle: accountLifecycle,
     },
     timezone: adminTz,
+    userPrefs: new UserPrefsService(prisma),
     ...(chatClient ? { chatClient } : {}),
     ...(pushService
       ? {
