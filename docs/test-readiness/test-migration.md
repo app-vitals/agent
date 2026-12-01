@@ -11,10 +11,10 @@ The suite is large (407 test files: 221 unit, 114 integration, 45 smoke, 15 Play
 | Bucket | Test count | Infra count | Effort |
 |---|---|---|---|
 | Reuse as-is | ~395 | 6 | small |
-| Promote / deepen | ~8 (families) | 4 | medium |
+| Promote / deepen | ~6 (families) | 4 | medium |
 | Rebuild | 0 | 0 | n/a |
 | Trim (redundant assertions) | 0 confirmed | 0 | small (audit only) |
-| Net-new | 6 inventory items | 2 | medium |
+| Net-new | 5 inventory items | 2 | medium |
 
 ## Tests — bucketed
 
@@ -34,16 +34,18 @@ The suite is large (407 test files: 221 unit, 114 integration, 45 smoke, 15 Play
 | `admin/e2e/*.e2e.ts`, `admin/e2e/real/*.real.e2e.ts` | E2E | admin journeys | Playwright, two projects, run in the `admin e2e` CI job; outage-linked history is possible, so no assertion trims |
 | `scripts/*.unit.test.ts` | unit | CI gates and release tooling | right layer |
 | `docs/*.content.test.ts`, `plugins/**/*.test.ts` | unit | docs contracts, plugin script | cheap and local |
+| `chat/src/threads.smoke.test.ts`, `tokens.smoke.test.ts`, `messages.smoke.test.ts`, `chat/src/routes/utils.unit.test.ts` | smoke / unit | chat routes (`chat/src/routes/*.ts`) | 401/403/404 paths per route plus route-helper branches |
+| `chat/src/errors.unit.test.ts`, `runtime/errors.unit.test.ts` | unit | error classes | every subclass's status, default message, instanceof and `{ error }` body |
+| `runtime/agent-config-client.integration.test.ts` | integration | runtime config client | fake admin server: success, 401/404/500, timeout, malformed body |
+| `admin/src/reconcile-open-work.integration.test.ts`, `repo-removal-open-work.unit.test.ts` | integration / unit | open-work reconcile on repo removal | preview, per-repo blocking, port failure, failed apply, no-port path |
 
 ### Promote / deepen
 
 | Test file | Layer | Gap | Fix |
 |---|---|---|---|
-| `chat/src/routes/*.ts` (no same-stem test) | smoke | covered only indirectly via `threads/messages/tokens.smoke.test.ts`; `routes/utils.ts` has a direct `routes/utils.unit.test.ts` | add per-route 4xx cases where missing |
-| `chat/src/errors.ts`, `runtime/errors.ts` | unit | no direct test | add focused unit tests |
-| `admin/src/reconcile-open-work.ts`, `account-invites.ts`, `account-members.ts`, `account-trial-expiry-sweeper.ts` | integration/unit | no same-stem test; coverage inferred from neighbouring suites | verify with coverage report, add direct tests for gaps |
+| `admin/src/account-invites.ts`, `account-members.ts`, `account-trial-expiry-sweeper.ts` | integration/unit | no same-stem test; coverage inferred from neighbouring suites | verify with coverage report, add direct tests for gaps |
 | `admin/src/platform-doc-route.ts`, `specialty-defaults.ts`, `prisma-tx.ts`, `github-apps-state.ts` | unit | no direct test | add unit tests or confirm indirect coverage |
-| `runtime/agent-config-client.ts`, `github-auth-deps.ts` | integration | no direct test | add boundary tests (config client against fake admin) |
+| `runtime/github-auth-deps.ts` | integration | no direct test (`runtime/agent-config-client.ts` is covered by `agent-config-client.integration.test.ts`) | add a boundary test or confirm indirect coverage |
 | `chat/src/main.ts`, `index.ts` | smoke | composition roots lack a boot test (`runtime/entrypoint-main.ts` is covered by `entrypoint-main.smoke.test.ts`) | add boot smoke tests |
 | Unit tests that reference `DATABASE_URL` (`admin/src/main.unit.test.ts`, `prisma-client.unit.test.ts`, `schema.unit.test.ts`, `trial-expiry-sweeper.unit.test.ts`) | unit | appear to touch DB/env wiring; confirm none opens a real connection | verify; move DB-touching ones to integration if so (otherwise keep) |
 | Whole suite | all | no `*.canary.test.ts` and no `test:canary` entry point | add `bunfig.canary.toml` + script (dormant until a `staged` deploy model is declared) |
@@ -63,7 +65,6 @@ No trim is recommended from this pass. A trim needs line-level evidence of an as
 | Canary entry point and read-only canary roster (health, OpenAPI, 401/403 gates) | smoke (canary) | high | small (dormant until `staged`) |
 | `charts/**` render checks as part of the single `CI` check (`helm lint` + `helm-unittest` run today in `chart-release.yml`'s pull_request dry-run, outside `CI`) | integration | high | small |
 | Composition-root boot smoke for chat | smoke | critical | small |
-| Direct tests for `reconcile-open-work` and `repo-removal-open-work` paths | integration | high | medium |
 | Test-support: shared fake Kubernetes / Slack / OIDC / capture senders (consolidate from per-test copies) | integration | high | medium |
 | Fixture re-record loop for recorded external payloads | integration | medium | large (deferred) |
 

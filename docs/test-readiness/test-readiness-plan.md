@@ -21,9 +21,9 @@ The headline machine-checkable verdict — computed by `check-coverage-gate.ts`,
 
 | Layer | Existing tests | Inventory items | Coverage gap |
 |---|---|---|---|
-| Unit | 221 files (+12 docs content tests) | ~14 logic families | a handful of modules without a direct test (see tasks) |
-| Integration | 114 files | ~16 boundary families | 2 boundary clients without direct tests |
-| Smoke | 45 files | 2 apps (admin, chat) plus runtime container contract | composition-root boot for chat and runtime entrypoint; chat route 4xx branches |
+| Unit | 221 files (+12 docs content tests) | ~14 logic families | a handful of modules without a direct test (see test-migration.md Promote / deepen) |
+| Integration | 114 files | ~16 boundary families | `runtime/github-auth-deps.ts` without a direct test |
+| Smoke | 45 files | 2 apps (admin, chat) plus runtime container contract | composition-root boot for chat (runtime entrypoint boot and chat route 401/403/404 paths are already covered) |
 | E2E | 15 Playwright files | 2 journey groups (mocked, real-stack) | none identified |
 
 ### Local-runnable status
@@ -55,7 +55,7 @@ Tier 2 not triggered — suite is within the Tier 1 aggregate budget.
 |---|---|---|
 | Rebuild | 0 | n/a |
 | Delete (redundant) | 0 (trim audit proposed) | small |
-| Net-new | 6 inventory items | medium |
+| Net-new | 5 inventory items | medium |
 
 ## 2. Where we want to be
 
@@ -93,7 +93,7 @@ recorded-fixture automation is deferred to Milestone 4 (T-022) because it is a p
 ### Milestone 2 — Critical-path coverage
 **DOD:** 100% of `critical` tier inventory items have passing tests at the prescribed layer.
 
-T-015 (runtime entrypoint boot) and T-016 (chat route error branches) are the remaining critical gaps.
+No tasks. T-015 and T-016 dropped: `runtime/entrypoint-main.smoke.test.ts` already asserts startup step ordering, exit-code propagation and non-zero exit on a failing config fetch or missing variables; `chat/src/threads.smoke.test.ts`, `tokens.smoke.test.ts` and `messages.smoke.test.ts` already cover the 401/403/404 route paths, and `chat/src/routes/utils.unit.test.ts` covers the route helpers' default and invalid-input branches.
 
 ### Milestone 3 — Canary suite live
 **DOD:** canary not applicable -- deploy_model=undeclared
@@ -101,7 +101,7 @@ T-015 (runtime entrypoint boot) and T-016 (chat route error branches) are the re
 ### Milestone 4 — High-tier coverage
 **DOD:** 100% of `high` tier inventory items covered.
 
-T-017 and T-019 to T-022 (T-018 dropped: `admin/src/chat-credential-config.unit.test.ts` already covers parsing and the invalid-value fail-closed path).
+T-020 and T-022. Dropped because existing tests already cover them: T-017 (`runtime/agent-config-client.integration.test.ts` covers success, 401/404/500, timeout and malformed body), T-018 (`admin/src/chat-credential-config.unit.test.ts` covers parsing and the invalid-value fail-closed path), T-019 (`admin/src/reconcile-open-work.integration.test.ts` covers the repo-removal preview/apply, per-repo port failure and failed-apply paths), T-021 (`chat/src/errors.unit.test.ts` and `runtime/errors.unit.test.ts` cover every error class's status, default message, instanceof and `{ error }` serialization).
 
 ### Milestone 5 — Cleanup
 **DOD:** Zero tests in `rebuild` or `delete (redundant)` buckets. CI green.
@@ -120,14 +120,6 @@ T-013 | M1 | bunfig.canary.toml, package.json, bunfig.toml | infra | net-new | A
 
 T-014 | M1 | chat/src/test-support/test-fakes.ts, admin/src/test-support/member-id-test-support.ts, runtime/test-support/test-env.ts, bunfig*.toml | infra | promote | Move the shared test fakes and support helpers into `test-support/` directories matching the coverage ignore pattern, updating imports; measured file and line counts in coverage must not drop | `bun run typecheck && bun run test:unit`
 
-T-015 | M2 | runtime/entrypoint-main.ts, runtime/entrypoint-main.smoke.test.ts | smoke | net-new | Boot smoke for the container entrypoint startup sequence (spawns index.ts with fakes; asserts ordering and a failing step exits non-zero) | `bun test --config=bunfig.smoke.toml runtime/entrypoint-main.smoke.test.ts`
-
-T-016 | M2 | chat/src/routes/utils.ts, chat/src/routes/utils.unit.test.ts, chat/src/routes/threads.smoke.test.ts, chat/src/routes/tokens.smoke.test.ts | unit | net-new | Close the untested validation and error branches in chat route helpers and the 401/403/404 paths of the thread and token routes (security-path feature: chat service auth and tokens) | `bun test chat/src/routes/utils.unit.test.ts && bun test --config=bunfig.smoke.toml chat/src/`
-
-T-017 | M4 | runtime/agent-config-client.ts, runtime/agent-config-client.integration.test.ts | integration | net-new | Integration test of the runtime admin config client against a fake local admin server: success, non-2xx, timeout and malformed-body paths (feature: runtime startup and config sync) | `bun test --config=bunfig.integration.toml runtime/agent-config-client.integration.test.ts`
-
-T-019 | M4 | admin/src/reconcile-open-work.ts, admin/src/reconcile-open-work.integration.test.ts | integration | net-new | Direct integration test of reconcile-open-work against Postgres, covering the repo-removal reconcile path and partial-failure behavior (feature: GitHub App and Enterprise integration) | `bun test --config=bunfig.integration.toml admin/src/reconcile-open-work.integration.test.ts`
-
 T-020 | M4 | admin/src/main.unit.test.ts, admin/src/prisma-client.unit.test.ts, admin/src/schema.unit.test.ts, admin/src/trial-expiry-sweeper.unit.test.ts | unit | promote | [audit: 4 items] Confirm each unit test that references `DATABASE_URL` never opens a real connection; reclassify any that do to `*.integration.test.ts`; record every decision in the table below, and verify coverage file and line counts do not drop | `bun run test:unit && bun run test:integration`
 
 | Item | Decision | Criterion |
@@ -136,8 +128,6 @@ T-020 | M4 | admin/src/main.unit.test.ts, admin/src/prisma-client.unit.test.ts, 
 | `admin/src/prisma-client.unit.test.ts` | keep (stays unit) | no real connection: `pg.Pool` does not connect on construction (dummy URL, pool `.end()`ed); `observeAdminPool` tests use a fake pool whose `connect` is an in-memory double; the empty-URL tests throw before any pool is built. |
 | `admin/src/schema.unit.test.ts` | keep (stays unit) | no real connection: only reads `prisma.config.ts` and migration files from disk and asserts the `DATABASE_URL_SHIPWRIGHT_ADMIN` string is referenced. |
 | `admin/src/trial-expiry-sweeper.unit.test.ts` | keep (stays unit) | no real connection: the only `DATABASE_URL` mention is a header comment; the sweeper runs on injected doubles and a FixedClock, and the real-DB path is already in `trial-expiry-sweeper.integration.test.ts`. |
-
-T-021 | M4 | chat/src/errors.ts, runtime/errors.ts, matching *.unit.test.ts | unit | net-new | Direct unit tests for the error classes and their status/serialization mapping (feature: chat service, claude session execution) | `bun test chat/src/errors.unit.test.ts runtime/errors.unit.test.ts`
 
 T-022 | M4 | scripts/, .github/workflows/ | infra | net-new | Design and add a recorded-fixture refresh loop for external-API fixtures (Slack, GitHub, Anthropic) so recorded payloads do not go stale; needs a human decision on tokens and cadence | `ls .github/workflows | grep -i fixture`
 
