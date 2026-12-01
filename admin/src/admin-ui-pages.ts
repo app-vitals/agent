@@ -13,7 +13,6 @@
 import { PROGRESS_LABELS } from "@app-vitals/agent-lib/progress-phases";
 import { getOwnerAgentSpecialty } from "./account-agent-create.ts";
 import {
-  renderGithubAccessCard,
   renderGithubInstallCard,
   renderGithubUsernameRow,
 } from "./admin-ui-github-identity-pages.ts";
@@ -2260,7 +2259,7 @@ export function renderAgentDetailPage(
 
   // One GitHub card: connect actions plus (admin + enterprise GitHub) the
   // Preview access and GitHub sync fragments.
-  const githubCardBody = `${githubConnectActionsHtml}${showGithubIdentity ? renderGithubAccessCard(agent.id) : ""}${showGithubCards ? renderGithubSyncCard(agent.id, { hasAppId: "GH_APP_ID" in envVars, githubUsername: agent.githubUsername, ...(appsState === "both" ? {} : { appsState }) }) : ""}${showGithubIdentity ? renderGithubInstallCard(agent.id, appsState) : ""}`;
+  const githubCardBody = `${githubConnectActionsHtml}${showGithubCards ? renderGithubSyncCard(agent.id, { hasAppId: "GH_APP_ID" in envVars, githubUsername: agent.githubUsername, ...(appsState === "both" ? {} : { appsState }) }) : ""}${showGithubIdentity ? renderGithubInstallCard(agent.id, appsState) : ""}`;
   const githubSection =
     canManage && githubCardBody.trim() !== ""
       ? `<div class="card">

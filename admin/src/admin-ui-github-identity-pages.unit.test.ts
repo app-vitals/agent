@@ -1,14 +1,10 @@
 /**
  * admin/src/admin-ui-github-identity-pages.unit.test.ts
- * Unit tests for the GHE-2.5 GitHub identity row, preview card and result
- * renderers, and for their placement in renderAgentDetailPage.
+ * Unit tests for the GHE-2.5 GitHub identity row and install blocks, and for their placement in renderAgentDetailPage.
  */
 
 import { describe, expect, test } from "bun:test";
 import {
-  type GithubAccessPreviewView,
-  renderGithubAccessCard,
-  renderGithubAccessResult,
   renderGithubInstallCard,
   renderGithubOrgsFragment,
   renderGithubUninstallConfirm,
@@ -82,23 +78,6 @@ function page(
   );
 }
 
-const analysis = (
-  over: Partial<NonNullable<GithubAccessPreviewView["access"]>>,
-) =>
-  ({
-    status: "ok",
-    access: {
-      username: "octo",
-      outcome: "ok",
-      userVerified: true,
-      orgs: [],
-      unresolved: 0,
-      complete: true,
-      checkedAt: "2026-11-10T00:00:00Z",
-      ...over,
-    },
-  }) as GithubAccessPreviewView;
-
 describe("agent detail — identity card (GHE-2.5)", () => {
   test("card is retitled Owner & identities", () => {
     const html = page(true, false);
@@ -123,15 +102,14 @@ describe("agent detail — identity card (GHE-2.5)", () => {
     expect(html).not.toContain("Preview access");
   });
 
-  test("admin with configured apps sees save, clear and the preview card", () => {
+  test("admin with configured apps sees save and clear", () => {
     const html = page(true, true, "octo");
     expect(html).toContain("GitHub username");
     expect(html).toContain('action="/admin/agents/agent-123/github-username"');
     expect(html).toContain('value="octo"');
     expect(html).toContain("Save");
     expect(html).toContain("Clear");
-    expect(html).toContain('id="github-access-btn"');
-    expect(html).toContain("Preview access");
+    expect(html).not.toContain("Preview access");
   });
 
   test("clear is omitted when no username is bound", () => {
@@ -142,124 +120,6 @@ describe("agent detail — identity card (GHE-2.5)", () => {
   test("username is escaped", () => {
     const row = renderGithubUsernameRow("a", '"><script>x</script>');
     expect(row).not.toContain("<script>x</script>");
-  });
-
-  test("card renders no key material", () => {
-    expect(renderGithubAccessCard("a")).not.toMatch(/BEGIN|token|private/i);
-  });
-});
-
-describe("renderGithubAccessResult", () => {
-  test("empty org list", () => {
-    const html = renderGithubAccessResult(analysis({}));
-    expect(html).toContain("No organizations to check.");
-    expect(html).not.toContain("Partial results");
-  });
-
-  test("complete: table grouped by org with push marker and ok badge", () => {
-    const html = renderGithubAccessResult(
-      analysis({
-        orgs: [
-          {
-            org: "acme",
-            status: "ok",
-            unresolved: 0,
-            repos: [
-              { fullName: "acme/api", level: "write", canPush: true },
-              { fullName: "acme/docs", level: "read", canPush: false },
-            ],
-          },
-        ],
-      }),
-    );
-    expect(html).toContain("acme");
-    expect(html).toContain("acme/api");
-    expect(html).toContain("write");
-    expect(html).toContain("badge-green");
-    expect(html.match(/title="Can push"/g)?.length).toBe(1);
-    expect(html).not.toContain("Partial results");
-  });
-
-  test.each([
-    ["lookup_app_not_installed", "lookup app not installed"],
-    ["rate_limited", "rate-limited"],
-    ["partial", "partial"],
-    ["error", "error"],
-  ] as const)("status %s renders a badge and the warning", (status, label) => {
-    const html = renderGithubAccessResult(
-      analysis({
-        complete: false,
-        unresolved: 3,
-        orgs: [{ org: "acme", status, repos: [], unresolved: 3 }],
-      }),
-    );
-    expect(html).toContain(`>${label}</span>`);
-    expect(html).toContain("Partial results");
-  });
-
-  test("partial org with a reason shows the reason in the banner", () => {
-    const html = renderGithubAccessResult(
-      analysis({
-        complete: false,
-        orgs: [
-          {
-            org: "acme",
-            status: "partial",
-            repos: [],
-            unresolved: 0,
-            reason: "lookup app installed on selected repositories only <x>",
-          },
-        ],
-      }),
-    );
-    expect(html).toContain("Partial results");
-    expect(html).toContain("selected repositories only &lt;x&gt;");
-    expect(html).not.toContain("<x>");
-  });
-
-  test("incomplete with all orgs ok still warns", () => {
-    const html = renderGithubAccessResult(
-      analysis({
-        complete: false,
-        orgs: [{ org: "a", status: "ok", repos: [], unresolved: 0 }],
-      }),
-    );
-    expect(html).toContain("Partial results");
-  });
-
-  test("user not found", () => {
-    const html = renderGithubAccessResult({
-      status: "user_not_found",
-      access: {
-        username: "ghost",
-        outcome: "user_not_found",
-        userVerified: true,
-        orgs: [],
-        unresolved: 0,
-        complete: false,
-        checkedAt: "x",
-      },
-    });
-    expect(html).toContain("was not found");
-    expect(html).toContain("ghost");
-    expect(html).not.toContain("<table");
-  });
-
-  test("escapes org and repo names", () => {
-    const html = renderGithubAccessResult(
-      analysis({
-        orgs: [
-          {
-            org: "<b>o</b>",
-            status: "ok",
-            unresolved: 0,
-            repos: [{ fullName: "<i>r</i>", level: "read", canPush: false }],
-          },
-        ],
-      }),
-    );
-    expect(html).not.toContain("<b>o</b>");
-    expect(html).not.toContain("<i>r</i>");
   });
 });
 
@@ -423,17 +283,15 @@ describe("GitHub identity surfaces by App state (GFU-2.2)", () => {
       { timezone: "UTC", ...(appsState ? { githubAppsState: appsState } : {}) },
     );
 
-  test("both: preview, sync button and the install org list", () => {
+  test("both: sync button and the install org list", () => {
     const html = pageState("both");
-    expect(html).toContain('id="github-access-btn"');
     expect(html).toContain('id="github-sync-btn"');
     expect(html).toContain('id="github-install-result"');
     expect(html).not.toContain('data-reason="lookup-only"');
   });
 
-  test("lookup-only: preview stays, Sync and Install explain the installer need", () => {
+  test("lookup-only: Sync and Install explain the installer need", () => {
     const html = pageState("lookup_only");
-    expect(html).toContain('id="github-access-btn"');
     expect(html).toContain('data-reason="lookup-only"');
     expect(html).not.toContain('id="github-sync-btn"');
     expect(html).not.toContain('id="github-install-result"');
@@ -443,7 +301,6 @@ describe("GitHub identity surfaces by App state (GFU-2.2)", () => {
   test("lookup-missing: only the Sync card, saying the lookup App is missing", () => {
     const html = pageState("lookup_missing");
     expect(html).toContain('data-reason="lookup-missing"');
-    expect(html).not.toContain('id="github-access-btn"');
     expect(html).not.toContain("Install on org");
   });
 
@@ -451,30 +308,6 @@ describe("GitHub identity surfaces by App state (GFU-2.2)", () => {
     expect(pageState()).not.toContain('id="github-installation-card"');
     expect(page(true, true)).toContain('id="github-installation-card"');
     expect(page(true, true)).not.toContain('data-reason="lookup-only"');
-  });
-
-  test("access preview: unconfigured is the lookup-missing message", () => {
-    const html = renderGithubAccessResult({ status: "unconfigured" });
-    expect(html).toContain('data-reason="lookup-missing"');
-    expect(html).toContain("lookup GitHub App is not configured");
-    expect(html).not.toContain("installer");
-  });
-
-  test("access preview: escapes the username and org values", () => {
-    const html = renderGithubAccessResult({
-      status: "user_not_found",
-      access: {
-        username: "<img src=x>",
-        outcome: "user_not_found",
-        userVerified: false,
-        orgs: [],
-        unresolved: 0,
-        complete: true,
-        checkedAt: "2026-11-10T00:00:00Z",
-      },
-    } as GithubAccessPreviewView);
-    expect(html).not.toContain("<img src=x>");
-    expect(html).toContain("&lt;img src=x&gt;");
   });
 
   test("install card: lookup-only explains; both lazy-loads; id escaped", () => {

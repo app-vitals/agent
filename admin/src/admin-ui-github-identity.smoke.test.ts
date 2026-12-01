@@ -112,12 +112,12 @@ describe("admin UI — GitHub identity (GHE-2.5)", () => {
       body: new URLSearchParams({ githubUsername: v }),
     });
 
-  it("shows the row and preview card to an admin when configured", async () => {
+  it("shows the username row to an admin when configured", async () => {
     const { app } = setup({});
     const html = await (await get(app, admin)).text();
     expect(html).toContain("Owner &amp; identities");
     expect(html).toContain("GitHub username");
-    expect(html).toContain('id="github-access-btn"');
+    expect(html).not.toContain("github-access-btn");
   });
 
   it("hides both when not configured", async () => {
@@ -178,62 +178,6 @@ describe("admin UI — GitHub identity (GHE-2.5)", () => {
   it("form post is forbidden for a non-admin and makes no call", async () => {
     const { app, calls } = setup({});
     const res = await post(app, member, "octo");
-    expect(res.status).toBe(403);
-    expect(calls.length).toBe(0);
-  });
-
-  it("preview route calls the access API and renders the table", async () => {
-    const { app, calls } = setup({
-      agentsApi: () =>
-        json({
-          status: "ok",
-          access: {
-            username: "octo",
-            outcome: "ok",
-            userVerified: true,
-            orgs: [
-              {
-                org: "acme",
-                status: "partial",
-                unresolved: 1,
-                repos: [
-                  { fullName: "acme/api", level: "admin", canPush: true },
-                ],
-              },
-            ],
-            unresolved: 1,
-            complete: false,
-            checkedAt: "2026-11-10T00:00:00Z",
-          },
-        }),
-    });
-    const res = await app.request(`/admin/agents/${AGENT_ID}/github-access`, {
-      headers: { Cookie: `admin_session=${admin}` },
-    });
-    expect(res.status).toBe(200);
-    const html = await res.text();
-    expect(calls.at(-1)?.path).toBe(`/agents/${AGENT_ID}/github-access`);
-    expect(html).toContain("acme/api");
-    expect(html).toContain("Partial results");
-    expect(html).toContain("Can push");
-  });
-
-  it("preview route surfaces an API error (no username bound)", async () => {
-    const { app } = setup({
-      agentsApi: () => json({ error: "no githubUsername bound" }, 422),
-    });
-    const res = await app.request(`/admin/agents/${AGENT_ID}/github-access`, {
-      headers: { Cookie: `admin_session=${admin}` },
-    });
-    expect(res.status).toBe(422);
-    expect(await res.text()).toContain("no githubUsername bound");
-  });
-
-  it("preview route is forbidden for a non-admin", async () => {
-    const { app, calls } = setup({});
-    const res = await app.request(`/admin/agents/${AGENT_ID}/github-access`, {
-      headers: { Cookie: `admin_session=${member}` },
-    });
     expect(res.status).toBe(403);
     expect(calls.length).toBe(0);
   });

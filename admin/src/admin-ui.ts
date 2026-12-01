@@ -53,10 +53,8 @@ import { registerAdminAccountsRoutes } from "./admin-ui-accounts.ts";
 import { registerAdminGithubEnterpriseRoutes } from "./admin-ui-github-enterprise.ts";
 import type { GheOrgs } from "./admin-ui-github-enterprise-pages.ts";
 import {
-  type GithubAccessPreviewView,
   type GithubUninstallPreviewView,
   renderGithubAccessError,
-  renderGithubAccessResult,
   MAX_INSTALL_REPOSITORIES,
   renderGithubOrgsFragment,
   renderGithubUninstallConfirm,
@@ -545,9 +543,8 @@ export interface AdminUIDeps {
     init?: RequestInit,
   ) => Response | Promise<Response>;
   /**
-   * GHE-2.5: the admin API app's `request` (PATCH /agents/:id and
-   * GET /agents/:id/github-access). Optional (additive): absent hides the
-   * GitHub username row and the access preview.
+   * GHE-2.5: the admin API app's `request` (PATCH /agents/:id).
+   * Optional (additive): absent hides the GitHub username row.
    */
   agentsApi?: (
     path: string,
@@ -2241,33 +2238,6 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     return c.redirect(
       agentSectionPath(agentId, "access", { error: message }),
       302,
-    );
-  });
-
-  app.get("/admin/agents/:id/github-access", requireAuth, async (c) => {
-    const agentId = c.req.param("id");
-    if (!c.var.isAdmin || !agentsApi) {
-      return new Response("Forbidden", { status: 403 });
-    }
-    const res = await callApi(
-      c,
-      agentsApi,
-      `/agents/${encodeURIComponent(agentId)}/github-access`,
-    );
-    if (!res?.ok) {
-      let message = "Could not load the access preview.";
-      try {
-        const j = (await res?.json()) as { error?: unknown };
-        if (typeof j.error === "string" && j.error) message = j.error;
-      } catch {
-        // keep the generic message
-      }
-      return html(renderGithubAccessError(message), {
-        status: res && res.status >= 400 ? res.status : 502,
-      });
-    }
-    return html(
-      renderGithubAccessResult((await res.json()) as GithubAccessPreviewView),
     );
   });
 

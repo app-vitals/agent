@@ -25,13 +25,12 @@ With the lookup App configured and no installer (or an installer with no enterpr
 |------------|-------------|---------------------|
 | Repo crawl and the repo/access cache | Works | |
 | System-crons repo picker | Works | |
-| Access preview (`GET /agents/{id}/github-access`, **Preview access** card) | Works: orgs come from the lookup App's own installations | |
 | Installation repos list (`GET /agents/{id}/github-installation/repos`) | | Needs the installer: the agent App's installation is found through it |
 | Sync (`github-sync/preview` and `apply`) | | Needs the installer |
 | Install on org (`POST /github-enterprise/orgs/{org}/install`) | | Needs the installer, on Enterprise Cloud |
 | Uninstall from org (`DELETE /github-enterprise/orgs/{org}/install`) | | Needs the installer, on Enterprise Cloud |
 
-With no lookup App (or no key) nothing in this table works (`appsState: lookup_missing`), and the access preview reports `unconfigured`.
+With no lookup App (or no key) nothing in this table works (`appsState: lookup_missing`).
 
 Each role can be configured at two scopes: **deployment-wide** (no account) and **per account**. An account uses its own App for a role when it has one, otherwise it falls back to the deployment-wide App for that role. Roles resolve independently, so an account can have its own lookup App and still use the deployment-wide installer. The settings page has an account selector on both cards (deployment-wide default plus each account); saving, validating and deleting act on the chosen scope, and the card says whether the account is using its own App or the deployment-wide fallback. With more than one account the deployment-wide pair can no longer be saved, validated or replaced (`DeploymentWideSettingBlockedError`, 422; it stays readable and removable), so the page opens on the first account and the deployment-wide option is hidden unless it is already the selected scope. Over the API, pass `accountId` as a query parameter; omit it for the deployment-wide pair.
 

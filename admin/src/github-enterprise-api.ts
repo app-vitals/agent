@@ -575,7 +575,7 @@ function serializeApp(m: GitHubEnterpriseAppMetadata) {
 // ─── Access preview (GHE-2.4) ─────────────────────────────────────────────────
 
 /**
- * Backs GET /agents/:id/github-access. Unconfigured (the lookup App, or its
+ * Live access resolver used by the installation-repos service and Sync. Unconfigured (the lookup App, or its
  * key, missing) returns before any GitHub
  * call. A GitHub failure while listing orgs is rethrown as a 502 carrying only
  * the mapped, non-leaky message.
