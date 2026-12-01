@@ -1196,6 +1196,17 @@ export function settingsRedirectSection(formData: FormData): AgentSection {
   return formData.has("restrictSlackToMembers") ? "access" : "configuration";
 }
 
+/** Remove every state-changing control (POST forms, repo-removal buttons). */
+function stripManagementControls(html: string): string {
+  return html
+    .replace(
+      /<details>\s*<summary[^>]*>Sync Manifest<\/summary>[\s\S]*?<\/details>/gi,
+      "",
+    )
+    .replace(/<form\b[^>]*\bmethod="POST"[\s\S]*?<\/form>/gi, "")
+    .replace(/<button\b[^>]*repo-removal-preview-btn[\s\S]*?<\/button>/gi, "");
+}
+
 export function renderAgentDetailPage(
   agent: AgentDetail,
   envResult:
@@ -2420,7 +2431,7 @@ export function renderAgentDetailPage(
       }
     </div>`;
 
-  const sectionBodies: Record<AgentSection, string> = {
+  const rawSectionBodies: Record<AgentSection, string> = {
     general: `${headerInfoHtml}
     ${(opts?.extensionCardsHtml ?? []).join("\n    ")}
 
@@ -2432,6 +2443,17 @@ export function renderAgentDetailPage(
     access: `${identitySection}${canManage ? membersSection : ""}${authorAllowlistReviewSection}${authorAllowlistPatchSection}${slackSection}${githubSection}${tokensSection}`,
     extensions: `${toolsSection}${pluginsSection}${marketplacesSection}`,
   };
+
+  // Members use the agent but do not manage it: no POST form (add/remove/
+  // save/revoke/delete) and no repo-removal button is rendered for them.
+  const sectionBodies: Record<AgentSection, string> = canManage
+    ? rawSectionBodies
+    : (Object.fromEntries(
+        Object.entries(rawSectionBodies).map(([k, v]) => [
+          k,
+          stripManagementControls(v),
+        ]),
+      ) as Record<AgentSection, string>);
 
   return renderAdminPage({
     title: `${agent.name} — Shipwright Admin`,

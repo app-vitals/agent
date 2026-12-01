@@ -2215,6 +2215,8 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     adminApiKeys,
     agentMemberService,
     callerScopeResolver,
+    getAgentAccountId: async (id) =>
+      (await agentService.getDetail(id))?.accountId,
   });
 
   // Platform readers/operators (platform.read / platform.ops admin keys): the

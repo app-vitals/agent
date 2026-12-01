@@ -166,7 +166,7 @@ describe("POST /admin/agents/:id/members ensures an account member", () => {
     expect(added).toEqual([]);
   });
 
-  it("denies a member-role caller creating a record: message, nothing written", async () => {
+  it("denies a member-role caller with a 403: nothing written", async () => {
     const { app, records, added } = setup({
       agentAccountId: "acct-1",
       accountIds: ["acct-1"],
@@ -178,11 +178,7 @@ describe("POST /admin/agents/:id/members ensures an account member", () => {
       },
     });
     const res = await post(app, false, "n@example.com");
-    const location = res.headers.get("Location") ?? "";
-    expect(location.startsWith(`${OK_PATH}?error=`)).toBe(true);
-    expect(decodeURIComponent(location)).toContain(
-      "platform admin or an owner",
-    );
+    expect(res.status).toBe(403);
     expect(records).toEqual([]);
     expect(added).toEqual([]);
   });

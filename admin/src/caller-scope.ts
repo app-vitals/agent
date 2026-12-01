@@ -111,6 +111,27 @@ export function scopeIncludesAgent(
 }
 
 /**
+ * The single "may manage this agent" predicate (settings, members,
+ * credentials, tools, crons, tokens, delete): platform admins, or the owner
+ * of the agent's own account. Everything else (members, owners of another
+ * account, callers with no account) only uses the agent. The scope carries
+ * an accountId only when the self-serve flag is on, so flag-off owners never
+ * manage. An unknown role or an agent with no account fails closed.
+ */
+export function scopeCanManageAgent(
+  scope: CallerScope,
+  agentAccountId: string | null | undefined,
+): boolean {
+  if (scope.kind === "all") return true;
+  return (
+    scope.role === "owner" &&
+    scope.accountId !== null &&
+    !!agentAccountId &&
+    scope.accountId === agentAccountId
+  );
+}
+
+/**
  * How a caller may read the admin UI's task-store views — Tasks, PRs and
  * Sessions (SSP-6.8). Platform admins see every account; an account user
  * (self-serve flag on, so the resolver produced an accountId) sees exactly

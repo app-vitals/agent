@@ -4312,6 +4312,23 @@ describe("renderAgentDetailPage — canManage gating (SSP-4.3)", () => {
   test("admin defaults to canManage", () => {
     expect(render(true)).toContain("Danger Zone");
   });
+
+  test("without canManage no section renders a POST form; with it they do", () => {
+    const sections = [
+      "general",
+      "automation",
+      "configuration",
+      "access",
+      "extensions",
+    ] as const;
+    for (const section of sections) {
+      const member = render(false, { section });
+      expect(member).not.toMatch(/<form[^>]*action="\/admin\/agents\/[^"]*"/i);
+      expect(member).not.toContain("repo-removal-preview-btn");
+    }
+    const owner = render(false, { canManage: true, section: "access" });
+    expect(owner).toMatch(/<form[^>]*action="\/admin\/agents\/[^"]*"/i);
+  });
 });
 
 describe("renderNewLocalAgentPage — self-serve account user (SSP-4.2)", () => {

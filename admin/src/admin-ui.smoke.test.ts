@@ -3913,7 +3913,7 @@ describe("admin UI — marketplaces (PMK-1.5)", () => {
     expect(res.headers.get("location")).toContain("error=source%20must%20be");
   });
 
-  it("an agent member can add and remove; a non-member gets 403", async () => {
+  it("an agent member and a non-member both get 403 on add and remove", async () => {
     let removed: string | null = null;
     const service = {
       list: async () => [],
@@ -3945,8 +3945,8 @@ describe("admin UI — marketplaces (PMK-1.5)", () => {
       `/admin/agents/${AGENT_ID}/marketplaces/delete`,
       form({ marketplaceId: "mk1" }, memberCookie),
     );
-    expect([add.status, del.status]).toEqual([302, 302]);
-    expect(removed as string | null).toBe("mk1");
+    expect([add.status, del.status]).toEqual([403, 403]);
+    expect(removed as string | null).toBeNull();
     for (const path of ["marketplaces", "marketplaces/delete"]) {
       const res = await app.request(
         `/admin/agents/${AGENT_ID}/${path}`,
@@ -4062,7 +4062,7 @@ describe("admin UI — plugin add/remove (PUI-1.2)", () => {
     expect(removed).toEqual(["pl1"]);
   });
 
-  it("a member can add and remove; a non-member gets 403", async () => {
+  it("an agent member and a non-member both get 403 on add and remove", async () => {
     const calls: unknown[][] = [];
     const removed: string[] = [];
     const memberCookie = await makeSessionCookie(
@@ -4108,7 +4108,9 @@ describe("admin UI — plugin add/remove (PUI-1.2)", () => {
       `/admin/agents/${AGENT_ID}/plugins/delete`,
       form({ pluginId: "pl1" }, memberCookie),
     );
-    expect([add.status, del.status]).toEqual([302, 302]);
+    expect([add.status, del.status]).toEqual([403, 403]);
+    expect(calls).toEqual([]);
+    expect(removed).toEqual([]);
     for (const path of ["plugins", "plugins/delete"]) {
       const res = await app.request(
         `/admin/agents/${AGENT_ID}/${path}`,
@@ -4116,8 +4118,8 @@ describe("admin UI — plugin add/remove (PUI-1.2)", () => {
       );
       expect(res.status).toBe(403);
     }
-    expect(calls.length).toBe(1);
-    expect(removed).toEqual(["pl1"]);
+    expect(calls).toEqual([]);
+    expect(removed).toEqual([]);
   });
 });
 
@@ -7392,7 +7394,7 @@ describe("admin UI — Okta-authenticated access control", () => {
     expect(provisionRes.status).toBe(403);
   });
 
-  it("Okta-authenticated non-admin can configure their own agent's settings", async () => {
+  it("Okta-authenticated member cannot configure the agent's settings (403)", async () => {
     const memberCookie = await makeSessionCookie(
       SESSION_SECRET,
       "okta-sub-member",
@@ -7447,8 +7449,8 @@ describe("admin UI — Okta-authenticated access control", () => {
       body: form,
       headers: { Cookie: `admin_session=${memberCookie}` },
     });
-    expect(res.status).toBe(302);
-    expect(upsertCalledWith.length).toBeGreaterThan(0);
+    expect(res.status).toBe(403);
+    expect(upsertCalledWith.length).toBe(0);
   });
 
   it("/admin/chat?agentId=<unrelated agent> returns 403 for an Okta-authenticated non-member", async () => {
@@ -7787,104 +7789,165 @@ describe("admin UI — POST /admin/push/notify", () => {
   });
 });
 
-// ─── SSP-4.3: agent-access holders manage their agent when self-serve is on ──
+// ─── Agent management: platform admins and the agent's account owner only ───
 
-describe("admin UI — self-serve agent management (SSP-4.3)", () => {
-  const HOLDER = "holder@example.com";
-  const selfServe = (enabled: boolean) => ({
-    enabled,
+describe("admin UI — agent management is limited to admins and account owners", () => {
+  const CALLER = "caller@example.com";
+  const selfServe = {
+    enabled: true,
     defaultMaxAgents: 1,
     contactEmail: "ops@example.com",
-  });
-  const scopedTo = (agentIds: string[]) => async () => ({
-    kind: "scoped" as const,
-    accountId: "acct-a",
-    agentIds,
-  });
-  const holderCookie = () =>
-    makeSessionCookie(SESSION_SECRET, "google-sub-holder", HOLDER, false);
-  const form = (fields: Record<string, string>) => ({
+  };
+  const scopeOf =
+    (accountId: string | null, role: "owner" | "member") => async () => ({
+      kind: "scoped" as const,
+      accountId,
+      agentIds: [AGENT_ID],
+      role,
+    });
+  const form = (fields: Record<string, string>, cookie: string) => ({
     method: "POST",
     body: new URLSearchParams(fields).toString(),
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Cookie: `admin_session=${cookie}`,
+    },
   });
+  const makeApp = (
+    scope: ReturnType<typeof scopeOf>,
+    agentAccountId: string | null = "acct-a",
+  ) => {
+    const base = makeMockDeps();
+    return createAdminUIApp(
+      makeMockDeps({
+        selfServe,
+        callerScopeResolver: scope,
+        agentService: {
+          ...base.agentService,
+          getDetail: async (id: string) => {
+            const detail = await base.agentService.getDetail(id);
+            return detail && { ...detail, accountId: agentAccountId };
+          },
+        },
+      }),
+    );
+  };
+  const callerCookie = (isAdmin = false) =>
+    makeSessionCookie(SESSION_SECRET, "google-sub-caller", CALLER, isAdmin);
 
-  const routes: Array<[string, Record<string, string>]> = [
+  // Every management POST (UI actions) and GET (setup wizard).
+  const postRoutes: Array<[string, Record<string, string>]> = [
     ["settings", { restrictSlackToMembers: "true" }],
     ["members", { email: "new@example.com" }],
     ["members/delete", { memberId: "m1" }],
     ["delete", {}],
+    ["envs", { key: "A", value: "b" }],
+    ["envs/delete", { key: "A" }],
+    ["repos/add", { repo: "org/repo" }],
+    ["repos/delete", { repo: "org/repo" }],
+    ["review-author-allowlist/add", { author: "someone" }],
+    ["review-author-allowlist/delete", { author: "someone" }],
+    ["patch-author-allowlist/add", { author: "someone" }],
+    ["patch-author-allowlist/delete", { author: "someone" }],
+    ["crons", { name: "n", schedule: "* * * * *", prompt: "p" }],
+    ["crons/c1/toggle", {}],
+    ["crons/c1/update", { schedule: "* * * * *" }],
+    ["crons/c1/delete", {}],
+    ["tools", { name: "t" }],
+    ["tools/t1/toggle", {}],
+    ["tools/t1/delete", {}],
+    ["marketplaces", { name: "x", source: "a/b" }],
+    ["marketplaces/delete", { marketplaceId: "mk1" }],
+    ["plugins", { spec: "x" }],
+    ["plugins/delete", { spec: "x" }],
+    ["tokens", { label: "l" }],
+    ["tokens/t1/revoke", {}],
+    ["sync-manifest", {}],
+    ["connect-slack", {}],
+    ["connect-github", {}],
   ];
 
-  for (const [path, fields] of routes) {
-    it(`flag on: access holder is not blocked on POST /admin/agents/:id/${path}`, async () => {
-      const cookie = await holderCookie();
-      const app = createAdminUIApp(
-        makeMockDeps({
-          selfServe: selfServe(true),
-          callerScopeResolver: scopedTo([AGENT_ID]),
-        }),
+  for (const [path, fields] of postRoutes) {
+    it(`member gets 403 on POST /admin/agents/:id/${path}`, async () => {
+      const res = await makeApp(scopeOf("acct-a", "member")).request(
+        `/admin/agents/${AGENT_ID}/${path}`,
+        form(fields, await callerCookie()),
       );
-      const res = await app.request(`/admin/agents/${AGENT_ID}/${path}`, {
-        ...form(fields),
-        headers: {
-          ...form(fields).headers,
-          Cookie: `admin_session=${cookie}`,
-        },
-      });
-      expect(res.status).not.toBe(403);
-    });
-
-    it(`flag on: user without access gets 403 on POST /admin/agents/:id/${path}`, async () => {
-      const cookie = await holderCookie();
-      const app = createAdminUIApp(
-        makeMockDeps({
-          selfServe: selfServe(true),
-          callerScopeResolver: scopedTo(["some-other-agent"]),
-        }),
-      );
-      const res = await app.request(`/admin/agents/${AGENT_ID}/${path}`, {
-        ...form(fields),
-        headers: {
-          ...form(fields).headers,
-          Cookie: `admin_session=${cookie}`,
-        },
-      });
       expect(res.status).toBe(403);
     });
 
-    it(`flag off: access holder gets 403 on POST /admin/agents/:id/${path} (regression)`, async () => {
-      const cookie = await holderCookie();
-      const app = createAdminUIApp(
-        makeMockDeps({
-          selfServe: selfServe(false),
-          callerScopeResolver: scopedTo([AGENT_ID]),
-        }),
+    it(`other-account owner gets 403 on POST /admin/agents/:id/${path}`, async () => {
+      const res = await makeApp(scopeOf("acct-b", "owner")).request(
+        `/admin/agents/${AGENT_ID}/${path}`,
+        form(fields, await callerCookie()),
       );
-      const res = await app.request(`/admin/agents/${AGENT_ID}/${path}`, {
-        ...form(fields),
-        headers: {
-          ...form(fields).headers,
-          Cookie: `admin_session=${cookie}`,
-        },
-      });
+      expect(res.status).toBe(403);
+    });
+
+    it(`flag off (no account on scope): owner gets 403 on POST /admin/agents/:id/${path}`, async () => {
+      const res = await makeApp(scopeOf(null, "owner")).request(
+        `/admin/agents/${AGENT_ID}/${path}`,
+        form(fields, await callerCookie()),
+      );
       expect(res.status).toBe(403);
     });
   }
 
-  for (const [enabled, shown] of [
-    [true, true],
-    [false, false],
-  ] as const) {
-    it(`agent detail for an access holder ${shown ? "renders" : "hides"} Danger Zone / Slack / Members cards when flag is ${enabled ? "on" : "off"}`, async () => {
-      const cookie = await holderCookie();
-      const app = createAdminUIApp(
-        makeMockDeps({
-          selfServe: selfServe(enabled),
-          callerScopeResolver: scopedTo([AGENT_ID]),
-        }),
+  for (const path of ["settings", "members", "members/delete", "delete"]) {
+    const fields = Object.fromEntries(postRoutes)[path] ?? {};
+    it(`owner of the agent's account is not blocked on POST /admin/agents/:id/${path}`, async () => {
+      const res = await makeApp(scopeOf("acct-a", "owner")).request(
+        `/admin/agents/${AGENT_ID}/${path}`,
+        form(fields, await callerCookie()),
       );
-      const headers = { Cookie: `admin_session=${cookie}` };
+      expect(res.status).not.toBe(403);
+    });
+
+    it(`platform admin is not blocked on POST /admin/agents/:id/${path}`, async () => {
+      const res = await makeApp(scopeOf("acct-b", "member")).request(
+        `/admin/agents/${AGENT_ID}/${path}`,
+        form(fields, await callerCookie(true)),
+      );
+      expect(res.status).not.toBe(403);
+    });
+  }
+
+  it("member gets 403 on the setup page but keeps read access to the agent pages", async () => {
+    const headers = { Cookie: `admin_session=${await callerCookie()}` };
+    const app = makeApp(scopeOf("acct-a", "member"));
+    expect(
+      (await app.request(`/admin/agents/${AGENT_ID}/setup`, { headers }))
+        .status,
+    ).toBe(403);
+    expect(
+      (await app.request(`/admin/agents/${AGENT_ID}`, { headers })).status,
+    ).toBe(200);
+    expect(
+      (await app.request(`/admin/agents/${AGENT_ID}/access`, { headers }))
+        .status,
+    ).toBe(200);
+  });
+
+  it("member keeps chat access to the agent", async () => {
+    const headers = { Cookie: `admin_session=${await callerCookie()}` };
+    const res = await makeApp(scopeOf("acct-a", "member")).request(
+      `/admin/chat?agentId=${AGENT_ID}`,
+      { headers },
+    );
+    expect(res.status).not.toBe(403);
+  });
+
+  for (const [label, scope, admin, shown] of [
+    ["member", scopeOf("acct-a", "member"), false, false],
+    ["other-account owner", scopeOf("acct-b", "owner"), false, false],
+    ["owner of the agent's account", scopeOf("acct-a", "owner"), false, true],
+    ["platform admin", scopeOf("acct-a", "member"), true, true],
+  ] as const) {
+    it(`agent detail for ${label} ${shown ? "renders" : "hides"} the management controls`, async () => {
+      const headers = {
+        Cookie: `admin_session=${await callerCookie(admin)}`,
+      };
+      const app = makeApp(scope);
       const res = await app.request(`/admin/agents/${AGENT_ID}`, { headers });
       const accessRes = await app.request(`/admin/agents/${AGENT_ID}/access`, {
         headers,

@@ -462,7 +462,15 @@ async function makeMemberJwt(
   );
 }
 
-function buildScopedApp(memberOf: Array<[string, string]>) {
+function buildScopedApp(
+  memberOf: Array<[string, string]>,
+  manage?: {
+    scope?: Parameters<
+      typeof createAdminAuthMiddleware
+    >[0]["callerScopeResolver"];
+    agentAccountId?: string | null;
+  },
+) {
   const app = new Hono<AdminAuthEnv>();
   app.use(
     "*",
@@ -475,6 +483,10 @@ function buildScopedApp(memberOf: Array<[string, string]>) {
             .filter(([, e]) => e === email)
             .map(([agentId]) => ({ agentId }) as never),
       },
+      ...(manage?.scope ? { callerScopeResolver: manage.scope } : {}),
+      ...(manage && "agentAccountId" in manage
+        ? { getAgentAccountId: async () => manage.agentAccountId }
+        : {}),
     }),
   );
   app.all("*", (c) =>
@@ -511,14 +523,102 @@ describe("createAdminAuthMiddleware — non-admin session cookie scoping", () =>
     expect(res.status).toBe(403);
   });
 
-  it("allows /agents/:id/** for a member agent", async () => {
+  it("lets a member agent read /agents/:id/** and ask, but not manage it", async () => {
     const app = buildScopedApp(member);
     const jwt = await makeMemberJwt();
-    const res = await app.request(`/agents/${AGENT_ID}/crons`, {
-      method: "PATCH",
-      headers: { Cookie: `admin_session=${jwt}` },
+    const allowed: Array<[string, string]> = [
+      ["GET", `/agents/${AGENT_ID}`],
+      ["GET", `/agents/${AGENT_ID}/crons`],
+      ["POST", `/agents/${AGENT_ID}/ask`],
+    ];
+    for (const [method, path] of allowed) {
+      const res = await app.request(path, {
+        method,
+        headers: { Cookie: `admin_session=${jwt}` },
+      });
+      expect([method, path, res.status]).toEqual([method, path, 200]);
+    }
+    const denied: Array<[string, string]> = [
+      ["PATCH", `/agents/${AGENT_ID}`],
+      ["DELETE", `/agents/${AGENT_ID}`],
+      ["PATCH", `/agents/${AGENT_ID}/crons`],
+      ["POST", `/agents/${AGENT_ID}/envs`],
+      ["POST", `/agents/${AGENT_ID}/tokens`],
+      ["DELETE", `/agents/${AGENT_ID}/tokens/t1`],
+      ["POST", `/agents/${AGENT_ID}/tools`],
+      ["POST", `/agents/${AGENT_ID}/chat-credentials`],
+      ["PUT", `/agents/${AGENT_ID}/github-installations`],
+    ];
+    for (const [method, path] of denied) {
+      const res = await app.request(path, {
+        method,
+        headers: { Cookie: `admin_session=${jwt}` },
+      });
+      expect([method, path, res.status]).toEqual([method, path, 403]);
+    }
+  });
+
+  describe("management (platform admin or owner of the agent's account)", () => {
+    const scopeOf =
+      (accountId: string | null, role: "owner" | "member" | null) =>
+      async () => ({
+        kind: "scoped" as const,
+        accountId,
+        agentIds: [AGENT_ID],
+        ...(role ? { role } : {}),
+      });
+    const manageStatus = async (
+      scope: ReturnType<typeof scopeOf>,
+      agentAccountId: string | null,
+      withLookup = true,
+    ) => {
+      const app = buildScopedApp(
+        member,
+        withLookup ? { scope, agentAccountId } : { scope },
+      );
+      const jwt = await makeMemberJwt();
+      const res = await app.request(`/agents/${AGENT_ID}`, {
+        method: "PATCH",
+        headers: { Cookie: `admin_session=${jwt}` },
+      });
+      return res.status;
+    };
+
+    it("allows the owner of the agent's account", async () => {
+      expect(await manageStatus(scopeOf("acct-1", "owner"), "acct-1")).toBe(
+        200,
+      );
     });
-    expect(res.status).toBe(200);
+    it("denies an owner of another account", async () => {
+      expect(await manageStatus(scopeOf("acct-2", "owner"), "acct-1")).toBe(
+        403,
+      );
+    });
+    it("denies a member of the agent's own account", async () => {
+      expect(await manageStatus(scopeOf("acct-1", "member"), "acct-1")).toBe(
+        403,
+      );
+    });
+    it("denies an owner when the agent has no account", async () => {
+      expect(await manageStatus(scopeOf("acct-1", "owner"), null)).toBe(403);
+    });
+    it("denies an owner when the account lookup is not wired (fail closed)", async () => {
+      expect(
+        await manageStatus(scopeOf("acct-1", "owner"), "acct-1", false),
+      ).toBe(403);
+    });
+    it("denies when self-serve is off (resolver yields no accountId)", async () => {
+      expect(await manageStatus(scopeOf(null, "owner"), "acct-1")).toBe(403);
+    });
+    it("allows a platform admin cookie", async () => {
+      const app = buildScopedApp([]);
+      const jwt = await makeMemberJwt("admin@example.com", true);
+      const res = await app.request(`/agents/${AGENT_ID}`, {
+        method: "DELETE",
+        headers: { Cookie: `admin_session=${jwt}` },
+      });
+      expect(res.status).toBe(200);
+    });
   });
 
   it("returns 403 for an agent outside the membership", async () => {

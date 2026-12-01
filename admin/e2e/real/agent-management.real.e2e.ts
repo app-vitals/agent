@@ -1,0 +1,195 @@
+/**
+ * admin/e2e/real/agent-management.real.e2e.ts
+ *
+ * Real-service e2e, self-serve ON: who may MANAGE an agent (settings, members,
+ * credentials, tools, crons, tokens, delete). Only platform admins and the
+ * owner of the agent's own account may. A member of the agent keeps using it
+ * (pages, JSON reads) but every management action is 403 and the controls are
+ * not rendered; an owner of another account is refused entirely.
+ *
+ * Subject agent: Alpha (Account One). member1 is an AgentMember of it, owner1
+ * owns Account One, owner2 owns Account Two.
+ */
+
+import { expect, test } from "@playwright/test";
+import { AGENTS, EMAILS } from "./constants.ts";
+import { RealHarness } from "./fixture.ts";
+
+const harness = new RealHarness({
+  selfServe: true,
+  adminPort: 3524,
+  chatPort: 3525,
+});
+
+test.describe.configure({ mode: "serial" });
+
+test.beforeAll(async () => {
+  test.setTimeout(240_000);
+  await harness.start();
+});
+test.afterAll(async () => {
+  await harness.stop();
+});
+
+const alpha = AGENTS.alpha;
+const REFUSED = [403, 404];
+
+/** JSON management routes: [method, path, body]. */
+const jsonWrites: [string, string, unknown?][] = [
+  ["PATCH", `/agents/${alpha.id}`, { cleanupAfterDays: 20 }],
+  ["POST", `/agents/${alpha.id}/repos`, { repos: ["evil-org/pwn"] }],
+  ["POST", `/agents/${alpha.id}/envs`, { key: "K", value: "V" }],
+  ["POST", `/agents/${alpha.id}/tokens`, { label: "pwn" }],
+  ["POST", `/agents/${alpha.id}/tools`, { name: "pwn" }],
+  ["POST", `/agents/${alpha.id}/chat-credentials`, { label: "pwn" }],
+  ["DELETE", `/agents/${alpha.id}`],
+];
+
+/** UI management form posts. */
+const uiWrites = [
+  "settings",
+  "members",
+  "members/delete",
+  "envs",
+  "envs/delete",
+  "crons",
+  "tools",
+  "tokens",
+  "plugins",
+  "marketplaces",
+  "connect-slack",
+  "delete",
+].map((p) => `/admin/agents/${alpha.id}/${p}`);
+
+test.describe("member of the agent: uses it, cannot manage it", () => {
+  test("reads and pages still work; management controls are not shown", async ({
+    page,
+    context,
+  }) => {
+    await harness.signIn(context, EMAILS.member1);
+    const base = harness.adminUrl;
+    const res = await page.goto(`${base}/admin/agents/${alpha.id}`);
+    expect(res?.status()).toBe(200);
+    await expect(page.getByText(alpha.name).first()).toBeVisible();
+    await expect(page.getByText("Danger Zone")).toHaveCount(0);
+    await expect(page.locator(`form[action$="/delete"]`)).toHaveCount(0);
+
+    const access = await page.goto(`${base}/admin/agents/${alpha.id}/access`);
+    expect(access?.status()).toBe(200);
+    await expect(
+      page.locator(`form[action="/admin/agents/${alpha.id}/members"]`),
+    ).toHaveCount(0);
+    await expect(
+      page.locator(`form[action="/admin/agents/${alpha.id}/tokens"]`),
+    ).toHaveCount(0);
+
+    for (const path of [`/agents/${alpha.id}`, `/agents/${alpha.id}/envs`]) {
+      expect((await context.request.get(`${base}${path}`)).status()).toBe(200);
+    }
+    const chat = await page.goto(`${base}/admin/chat?agentId=${alpha.id}`);
+    expect(chat?.status()).toBe(200);
+  });
+
+  test("every JSON and UI management action is 403", async ({ context }) => {
+    await harness.signIn(context, EMAILS.member1);
+    const base = harness.adminUrl;
+    for (const [method, path, data] of jsonWrites) {
+      const res = await context.request.fetch(`${base}${path}`, {
+        method,
+        ...(data ? { data } : {}),
+      });
+      expect(res.status(), `${method} ${path}`).toBe(403);
+    }
+    for (const path of uiWrites) {
+      const res = await context.request.post(`${base}${path}`, {
+        form: { email: "n@example.com", key: "K", value: "V" },
+        maxRedirects: 0,
+      });
+      expect(res.status(), `POST ${path}`).toBe(403);
+    }
+    const setup = await context.request.get(
+      `${base}/admin/agents/${alpha.id}/setup`,
+    );
+    expect(setup.status()).toBe(403);
+  });
+});
+
+test.describe("owner of another account: refused entirely", () => {
+  test("pages, reads and every management action are refused", async ({
+    page,
+    context,
+  }) => {
+    await harness.signIn(context, EMAILS.owner2);
+    const base = harness.adminUrl;
+    const res = await page.goto(`${base}/admin/agents/${alpha.id}`);
+    expect(REFUSED).toContain(res?.status());
+    await expect(page.getByText(alpha.name)).toHaveCount(0);
+    const read = await context.request.get(`${base}/agents/${alpha.id}`);
+    expect(REFUSED).toContain(read.status());
+    for (const [method, path, data] of jsonWrites) {
+      const w = await context.request.fetch(`${base}${path}`, {
+        method,
+        ...(data ? { data } : {}),
+      });
+      expect(REFUSED, `${method} ${path}`).toContain(w.status());
+    }
+    for (const path of uiWrites) {
+      const w = await context.request.post(`${base}${path}`, {
+        form: { email: "n@example.com", key: "K", value: "V" },
+        maxRedirects: 0,
+      });
+      expect(REFUSED, `POST ${path}`).toContain(w.status());
+    }
+  });
+});
+
+test.describe("nothing changed by refused requests", () => {
+  test("agent record is untouched", async ({ context }) => {
+    await harness.signIn(context, EMAILS.admin);
+    const res = await context.request.get(
+      `${harness.adminUrl}/agents/${alpha.id}`,
+    );
+    expect(res.status()).toBe(200);
+    const row = (await res.json()) as {
+      name: string;
+      repos: string[];
+      cleanupAfterDays: number | null;
+    };
+    expect(row.name).toBe(alpha.name);
+    expect(row.repos).toEqual([...alpha.repos]);
+    expect(row.cleanupAfterDays).not.toBe(20);
+  });
+});
+
+test.describe("owner of the agent's account and platform admin manage it", () => {
+  for (const [label, email] of [
+    ["account owner", EMAILS.owner1],
+    ["platform admin", EMAILS.admin],
+  ] as const) {
+    test(`${label}: controls shown, settings change succeeds`, async ({
+      page,
+      context,
+    }) => {
+      await harness.signIn(context, email);
+      const base = harness.adminUrl;
+      const res = await page.goto(`${base}/admin/agents/${alpha.id}`);
+      expect(res?.status()).toBe(200);
+      await expect(page.getByText("Danger Zone").first()).toBeVisible();
+      const access = await page.goto(`${base}/admin/agents/${alpha.id}/access`);
+      expect(access?.status()).toBe(200);
+      await expect(
+        page.locator(`form[action="/admin/agents/${alpha.id}/members"]`),
+      ).toHaveCount(1);
+
+      const patch = await context.request.patch(`${base}/agents/${alpha.id}`, {
+        data: { cleanupAfterDays: label === "account owner" ? 21 : 22 },
+      });
+      expect(patch.status()).toBe(200);
+      const env = await context.request.post(
+        `${base}/admin/agents/${alpha.id}/envs`,
+        { form: { key: "E2E_KEY", value: "v" }, maxRedirects: 0 },
+      );
+      expect(env.status()).toBe(302);
+    });
+  }
+});
