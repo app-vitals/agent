@@ -232,6 +232,33 @@ describe("/admin/account", () => {
     ).toBe(400);
   });
 
+  it("owner page renders one Edit popover per member posting to the role and remove routes", async () => {
+    const { app } = setup();
+    const body = await (
+      await app.request("/admin/account", {
+        headers: { "x-test-user-email": "owner@x.com" },
+      })
+    ).text();
+    expect(body.match(/<summary[^>]*>Edit<\/summary>/g)?.length).toBe(2);
+    expect(body).toContain('action="/admin/account/members/demote"');
+    expect(body).toContain('action="/admin/account/members/promote"');
+    expect(body).toContain('action="/admin/account/members/remove"');
+    expect(body).toContain(">Make member</button>");
+    expect(body).toContain(">Make owner</button>");
+  });
+
+  it("non-owner admin view has no Edit control", async () => {
+    const { app } = setup();
+    const res = await app.request("/admin/account", {
+      headers: { "x-test-user-email": "member@x.com", "x-test-admin": "1" },
+    });
+    expect(res.status).toBe(200);
+    const body = await res.text();
+    expect(body).toContain("member@x.com");
+    expect(body).not.toContain(">Edit</summary>");
+    expect(body).not.toContain(">Edit</button>");
+  });
+
   it("member gets 404 on every mutation (ACM-7.2)", async () => {
     const { app } = setup();
     for (const [path, fields] of [

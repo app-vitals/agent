@@ -51,25 +51,37 @@ function emailForm(
   </form>`;
 }
 
+/**
+ * One "Edit" popover per member row (owner viewers only): a no-JS
+ * `<details>/<summary>` disclosure mirroring the "Sync Manifest" pattern. It
+ * holds the role change (owners demote, members promote) and the remove form.
+ */
+function renderMemberEditMenu(m: AccountMember): string {
+  const roleForm =
+    m.role === "owner"
+      ? emailForm("members/demote", m.email, "Make member")
+      : emailForm("members/promote", m.email, "Make owner");
+  const removeForm = emailForm(
+    "members/remove",
+    m.email,
+    "Remove",
+    true,
+    REMOVE_MEMBER_CONFIRM,
+  );
+  return `<details style="position:relative;display:inline-block">
+      <summary class="btn btn-secondary" style="cursor:pointer;font-size:12px;list-style:none">Edit</summary>
+      <div style="position:absolute;right:0;margin-top:6px;background:var(--vos-surface);border:1px solid var(--vos-border);border-radius:6px;padding:12px;box-shadow:0 4px 12px rgba(0,0,0,0.08);z-index:10;min-width:160px;display:flex;flex-direction:column;gap:8px;align-items:flex-start">
+        ${roleForm}
+        ${removeForm}
+      </div>
+    </details>`;
+}
+
 function renderMemberRow(m: AccountMember, isOwner: boolean): string {
-  const actions = isOwner
-    ? [
-        m.role === "owner"
-          ? emailForm("members/demote", m.email, "Demote")
-          : emailForm("members/promote", m.email, "Make owner"),
-        emailForm(
-          "members/remove",
-          m.email,
-          "Remove",
-          true,
-          REMOVE_MEMBER_CONFIRM,
-        ),
-      ].join(" ")
-    : "";
   return `<tr>
     <td>${escapeHtml(m.email)}</td>
     <td><span class="badge ${m.role === "owner" ? "badge-purple" : "badge-gray"}">${escapeHtml(m.role)}</span></td>
-    ${isOwner ? `<td style="text-align:right">${actions}</td>` : ""}
+    ${isOwner ? `<td style="text-align:right">${renderMemberEditMenu(m)}</td>` : ""}
   </tr>`;
 }
 

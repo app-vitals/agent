@@ -5,6 +5,7 @@
 
 import { describe, expect, test } from "bun:test";
 import {
+  REMOVE_MEMBER_CONFIRM,
   renderAccountPage,
   renderZeroQuotaNotice,
 } from "./admin-ui-account-pages.ts";
@@ -72,13 +73,67 @@ describe("renderAccountPage", () => {
     expect(html).toContain('action="/admin/account/rename"');
   });
 
-  test("remove form confirms that access and notification settings are removed", () => {
-    expect(render(true)).toContain("notification settings are removed");
+  test("owner sees exactly one Edit control per member row", () => {
+    const html = render(true);
+    expect(html.match(/<summary[^>]*>Edit<\/summary>/g)?.length).toBe(
+      members.length,
+    );
   });
 
-  test("member sees read-only page", () => {
+  test("member rows have no top-level Demote/Make owner/Remove buttons", () => {
+    const outsidePopovers = render(true).replace(
+      /<details[\s\S]*?<\/details>/g,
+      "",
+    );
+    expect(outsidePopovers).not.toContain("members/promote");
+    expect(outsidePopovers).not.toContain("members/demote");
+    expect(outsidePopovers).not.toContain("members/remove");
+    expect(outsidePopovers).not.toContain(">Demote<");
+    expect(outsidePopovers).not.toContain(">Make owner<");
+    expect(outsidePopovers).not.toContain(">Remove<");
+  });
+
+  test("member popover offers Make owner and Remove, not Make member", () => {
+    const html = render(true);
+    const rowStart = html.indexOf("m@x.com</td>");
+    const row = html.slice(rowStart, html.indexOf("</tr>", rowStart));
+    expect(row).toContain("<details");
+    expect(row).toContain('action="/admin/account/members/promote"');
+    expect(row).toContain(">Make owner</button>");
+    expect(row).not.toContain("members/demote");
+    expect(row).not.toContain(">Make member</button>");
+    expect(row).toContain('action="/admin/account/members/remove"');
+    expect(row).toContain(">Remove</button>");
+    expect(row).toContain("btn-danger");
+  });
+
+  test("owner popover offers Make member and Remove, not Make owner", () => {
+    const html = render(true);
+    const rowStart = html.indexOf("o@x.com</td>");
+    const row = html.slice(rowStart, html.indexOf("</tr>", rowStart));
+    expect(row).toContain("<details");
+    expect(row).toContain('action="/admin/account/members/demote"');
+    expect(row).toContain(">Make member</button>");
+    expect(row).not.toContain("members/promote");
+    expect(row).not.toContain(">Make owner</button>");
+    expect(row).toContain('action="/admin/account/members/remove"');
+    expect(row).toContain(">Remove</button>");
+  });
+
+  test("remove form in the Edit popover confirms REMOVE_MEMBER_CONFIRM", () => {
+    const html = render(true);
+    expect(html).toContain(
+      `onsubmit="return confirm('${REMOVE_MEMBER_CONFIRM}')"`,
+    );
+    expect(html).toContain("notification settings are removed");
+  });
+
+  test("member sees read-only page with no Edit control or actions column", () => {
     const html = render(false);
     expect(html).not.toContain('action="/admin/account/');
+    expect(html).not.toContain(">Edit</summary>");
+    expect(html).not.toContain(">Edit</button>");
+    expect(html).not.toContain("<th></th>");
     expect(html).toContain("m@x.com");
   });
 
