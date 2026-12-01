@@ -7,6 +7,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   ALL_REPOS_INSTALLATION_REASON,
+  NOT_INSTALLED_ORG_REASON,
   planGithubSync,
 } from "./github-sync.ts";
 import type { UserRepoAccessResult } from "./user-repo-access-resolver.ts";
@@ -96,5 +97,20 @@ describe("planGithubSync on an All repositories installation", () => {
       expect(p.appAdds).toEqual(["acme/new"]);
       expect(p.appRemoves).toEqual(["acme/b"]);
     }
+  });
+
+  it("still reports an add for an org with no installation as not applied", () => {
+    const p = planGithubSync({
+      username: "octo",
+      access: access(["acme/a", "acme/new"], [...INSTALLED, "acme/new"]),
+      agentRepos: [],
+      installationRepos: { other: ["other/x"] },
+      requested: { appAdds: ["acme/new"], appRemoves: [], agentRemoves: [] },
+    });
+    expect(p.appAdds).toEqual([]);
+    expect(p.notApplied).toContainEqual({
+      repo: "acme/new",
+      reason: NOT_INSTALLED_ORG_REASON,
+    });
   });
 });

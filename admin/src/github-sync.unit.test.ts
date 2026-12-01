@@ -919,3 +919,28 @@ describe("GithubSyncService.installRepoChoices", () => {
     );
   });
 });
+
+describe("GithubSyncService.preview with an incomplete apps state", () => {
+  it("skips with the apps-state reason and plans nothing", async () => {
+    const svc = new GithubSyncService({
+      agents: {
+        get: async () => ({
+          id: "ag",
+          accountId: "acct",
+          githubUsername: "octo",
+          appId: 7,
+          repos: [],
+        }),
+        setRepos: async () => {},
+      },
+      access: async () => {
+        throw new Error("live resolver must not be used");
+      },
+      installation: {} as never,
+      audit: {} as never,
+      appsState: async () => "lookup_only",
+    } as never);
+    const r = await svc.preview("ag");
+    expect(r).toMatchObject({ status: "skipped", appsState: "lookup_only" });
+  });
+});
