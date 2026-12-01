@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # `edited` reruns CI (and the private-terms check) when the PR title or body changes.
+    types: [opened, synchronize, reopened, edited]
 
 # Least privilege: every job only reads the repo (checkout, build, test,
 # docker build). None pushes, opens PRs or publishes packages.
@@ -21,6 +23,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Full history so the private-terms check can read the PR commit range.
+          fetch-depth: 0
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -52,6 +56,28 @@ jobs:
       # docs/configuration-agent.md (or allowlisted in the script).
       - name: Config-docs gate
         run: bun run check:config-docs
+
+      # Private-terms check: the list comes only from the PRIVATE_TERMS secret
+      # (empty on fork PRs, where the check is skipped and passes). Everything
+      # reaches the script through env, never interpolated into shell text;
+      # shell tracing is never enabled. Runs on the plain `pull_request`
+      # trigger only; forks never receive the secret.
+      - name: Check private terms
+        env:
+          PRIVATE_TERMS: ${{ secrets.PRIVATE_TERMS }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        # Output is silenced: ref and branch names must not reach the log. On
+        # failure only a fixed, term-free hint is printed.
+        run: |
+          if [ -f "$(git rev-parse --git-dir)/shallow" ]; then
+            git fetch --no-tags --quiet --unshallow origin >/dev/null 2>&1 \
+              || echo "private-terms: unshallow fetch failed; commit-range check may report an internal error."
+          fi
+          bun run check:private-terms
 
       # lib/admin-types.ts is generated from admin/openapi.platform.json by a
       # pinned bunx openapi-typescript (needs network; not a dependency). A
