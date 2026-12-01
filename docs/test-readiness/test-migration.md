@@ -11,10 +11,10 @@ The suite is large (407 test files: 221 unit, 114 integration, 45 smoke, 15 Play
 | Bucket | Test count | Infra count | Effort |
 |---|---|---|---|
 | Reuse as-is | ~395 | 6 | small |
-| Promote / deepen | ~8 (families) | 4 | medium |
+| Promote / deepen | ~6 (families) | 4 | medium |
 | Rebuild | 0 | 0 | n/a |
 | Trim (redundant assertions) | 0 confirmed | 0 | small (audit only) |
-| Net-new | 7 inventory items | 2 | medium |
+| Net-new | 5 inventory items | 2 | medium |
 
 ## Tests — bucketed
 
@@ -34,17 +34,19 @@ The suite is large (407 test files: 221 unit, 114 integration, 45 smoke, 15 Play
 | `admin/e2e/*.e2e.ts`, `admin/e2e/real/*.real.e2e.ts` | E2E | admin journeys | Playwright, two projects, run in the `admin e2e` CI job; outage-linked history is possible, so no assertion trims |
 | `scripts/*.unit.test.ts` | unit | CI gates and release tooling | right layer |
 | `docs/*.content.test.ts`, `plugins/**/*.test.ts` | unit | docs contracts, plugin script | cheap and local |
+| `chat/src/threads.smoke.test.ts`, `tokens.smoke.test.ts`, `messages.smoke.test.ts`, `chat/src/routes/utils.unit.test.ts` | smoke / unit | chat routes (`chat/src/routes/*.ts`) | 401/403/404 paths per route plus route-helper branches |
+| `chat/src/errors.unit.test.ts`, `runtime/errors.unit.test.ts` | unit | error classes | every subclass's status, default message, instanceof and `{ error }` body |
+| `runtime/agent-config-client.integration.test.ts` | integration | runtime config client | fake admin server: success, 401/404/500, timeout, malformed body |
+| `admin/src/reconcile-open-work.integration.test.ts`, `repo-removal-open-work.unit.test.ts` | integration / unit | open-work reconcile on repo removal | preview, per-repo blocking, port failure, failed apply, no-port path |
 
 ### Promote / deepen
 
 | Test file | Layer | Gap | Fix |
 |---|---|---|---|
-| `chat/src/routes/*.ts` (no same-stem test) | smoke | covered only indirectly via `threads/messages/tokens.smoke.test.ts`; error branches in `routes/utils.ts` may be unreached | add per-route 4xx cases and a unit test for `routes/utils.ts` |
-| `chat/src/errors.ts`, `runtime/errors.ts` | unit | no direct test | add focused unit tests |
-| `admin/src/reconcile-open-work.ts`, `account-invites.ts`, `account-members.ts`, `account-trial-expiry-sweeper.ts` | integration/unit | no same-stem test; coverage inferred from neighbouring suites | verify with coverage report, add direct tests for gaps |
-| `admin/src/platform-doc-route.ts`, `chat-credential-config.ts`, `specialty-defaults.ts`, `prisma-tx.ts`, `github-apps-state.ts`, `member-id-stamp.ts` | unit | no direct test | add unit tests or confirm indirect coverage |
-| `runtime/agent-config-client.ts`, `github-auth-deps.ts`, `entrypoint-main.ts` | integration | no direct test | add boundary tests (config client against fake admin) |
-| `chat/src/main.ts`, `index.ts`, `runtime/entrypoint-main.ts` | smoke | composition roots lack a boot test | add boot smoke tests |
+| `admin/src/account-invites.ts`, `account-members.ts`, `account-trial-expiry-sweeper.ts` | integration/unit | no same-stem test; coverage inferred from neighbouring suites | verify with coverage report, add direct tests for gaps |
+| `admin/src/platform-doc-route.ts`, `specialty-defaults.ts`, `prisma-tx.ts`, `github-apps-state.ts` | unit | no direct test | add unit tests or confirm indirect coverage |
+| `runtime/github-auth-deps.ts` | integration | no direct test (`runtime/agent-config-client.ts` is covered by `agent-config-client.integration.test.ts`) | add a boundary test or confirm indirect coverage |
+| `chat/src/main.ts`, `index.ts` | smoke | composition roots lack a boot test (`runtime/entrypoint-main.ts` is covered by `entrypoint-main.smoke.test.ts`) | add boot smoke tests |
 | Unit tests that reference `DATABASE_URL` (`admin/src/main.unit.test.ts`, `prisma-client.unit.test.ts`, `schema.unit.test.ts`, `trial-expiry-sweeper.unit.test.ts`) | unit | appear to touch DB/env wiring; confirm none opens a real connection | verify; move DB-touching ones to integration if so (otherwise keep) |
 | Whole suite | all | no `*.canary.test.ts` and no `test:canary` entry point | add `bunfig.canary.toml` + script (dormant until a `staged` deploy model is declared) |
 
@@ -62,9 +64,7 @@ No trim is recommended from this pass. A trim needs line-level evidence of an as
 |---|---|---|---|
 | Canary entry point and read-only canary roster (health, OpenAPI, 401/403 gates) | smoke (canary) | high | small (dormant until `staged`) |
 | `charts/**` render checks as part of the single `CI` check (`helm lint` + `helm-unittest` run today in `chart-release.yml`'s pull_request dry-run, outside `CI`) | integration | high | small |
-| Composition-root boot smoke for chat and runtime entrypoint | smoke | critical | small |
-| Direct tests for `admin/src/member-id-stamp.ts`, `chat-credential-config.ts`, `chat/src/routes/utils.ts`, `runtime/entrypoint-main.ts` (no importing test found) | unit | high | small |
-| Direct tests for `reconcile-open-work` and `repo-removal-open-work` paths | integration | high | medium |
+| Composition-root boot smoke for chat | smoke | critical | small |
 | Test-support: shared fake Kubernetes / Slack / OIDC / capture senders (consolidate from per-test copies) | integration | high | medium |
 | Fixture re-record loop for recorded external payloads | integration | medium | large (deferred) |
 
@@ -83,7 +83,7 @@ No trim is recommended from this pass. A trim needs line-level evidence of an as
 
 - `.github/workflows/ci.yml` `admin e2e` job: runs the Playwright projects; confirm it is a `needs` of the single `CI` check and that the real-stack project is a merge gate or consciously post-merge
 - `chart-release.yml` helm lint/unittest already runs as a pull_request dry-run; make it a `needs` of the single `CI` check so it is a merge gate
-- Fakes scattered across test files (`chat/src/test-fakes.ts`, `admin/src/member-id-test-support.ts`, `runtime/test-env.ts`): consolidate into `test-support/` dirs matching the coverage ignore pattern
+- Fakes scattered across test files (`chat/src/test-support/test-fakes.ts`, `admin/src/test-support/member-id-test-support.ts`, `runtime/test-support/test-env.ts`): consolidate into `test-support/` dirs matching the coverage ignore pattern
 - Coverage reader currently returns `not_reporting`: verify the `shipwright-coverage` artifact is produced on main (see Speed measurement)
 
 ### Rebuild

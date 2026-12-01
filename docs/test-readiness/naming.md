@@ -18,7 +18,7 @@ The file suffix decides which layer a test belongs to and which runner executes 
 
 ## Coverage exclusions
 
-`coveragePathIgnorePatterns` in `bunfig.toml` excludes `**/*.fixtures.ts`, `**/test-support/**`, `chat/src/test-fakes.ts`, `lib/admin-types.ts` (generated) and `runtime/fixtures/**`.
+`coveragePathIgnorePatterns` in `bunfig.toml` excludes `**/*.fixtures.ts`, `**/test-support/**`, `lib/admin-types.ts` (generated) and `runtime/fixtures/**`.
 
 ## Adding a test
 
