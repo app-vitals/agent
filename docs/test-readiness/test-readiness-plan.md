@@ -118,7 +118,7 @@ T-012 | M1 | .github/workflows/ci.yml | infra | promote | Add a `chart-checks` j
 
 T-013 | M1 | bunfig.canary.toml, package.json, bunfig.toml | infra | net-new | Add the dormant canary entry point (`test:canary`, `*.canary.test.ts`, `TEST_TARGET_URL` mode switch documented) without reusing `test:smoke`; unit, integration and smoke runners keep excluding it | `bun run test:canary --pass-with-no-tests && bun run test:unit`
 
-T-014 | M1 | chat/src/test-fakes.ts, admin/src/member-id-test-support.ts, runtime/test-env.ts, bunfig*.toml | infra | promote | Move the shared test fakes and support helpers into `test-support/` directories matching the coverage ignore pattern, updating imports; measured file and line counts in coverage must not drop | `bun run typecheck && bun run test:unit`
+T-014 | M1 | chat/src/test-support/test-fakes.ts, admin/src/test-support/member-id-test-support.ts, runtime/test-support/test-env.ts, bunfig*.toml | infra | promote | Move the shared test fakes and support helpers into `test-support/` directories matching the coverage ignore pattern, updating imports; measured file and line counts in coverage must not drop | `bun run typecheck && bun run test:unit`
 
 T-015 | M2 | runtime/entrypoint-main.ts, runtime/entrypoint-main.smoke.test.ts | smoke | net-new | Boot smoke for the container entrypoint startup sequence (spawns index.ts with fakes; asserts ordering and a failing step exits non-zero) | `bun test --config=bunfig.smoke.toml runtime/entrypoint-main.smoke.test.ts`
 
@@ -126,7 +126,7 @@ T-016 | M2 | chat/src/routes/utils.ts, chat/src/routes/utils.unit.test.ts, chat/
 
 T-017 | M4 | runtime/agent-config-client.ts, runtime/agent-config-client.integration.test.ts | integration | net-new | Integration test of the runtime admin config client against a fake local admin server: success, non-2xx, timeout and malformed-body paths (feature: runtime startup and config sync) | `bun test --config=bunfig.integration.toml runtime/agent-config-client.integration.test.ts`
 
-T-018 | M4 | admin/src/member-id-stamp.ts, admin/src/chat-credential-config.ts, plus matching *.unit.test.ts | unit | net-new | Direct unit tests for the member-id stamping rules and chat credential config parsing, including the invalid-config error path (features: accounts and onboarding, notifications and chat provisioning) | `bun test admin/src/member-id-stamp.unit.test.ts admin/src/chat-credential-config.unit.test.ts`
+T-018 | M4 | admin/src/chat-credential-config.ts, plus matching *.unit.test.ts | unit | net-new | Direct unit tests for chat credential config parsing, including the invalid-config error path (features: accounts and onboarding, notifications and chat provisioning) | `bun test admin/src/chat-credential-config.unit.test.ts`
 
 T-019 | M4 | admin/src/reconcile-open-work.ts, admin/src/reconcile-open-work.integration.test.ts | integration | net-new | Direct integration test of reconcile-open-work against Postgres, covering the repo-removal reconcile path and partial-failure behavior (feature: GitHub App and Enterprise integration) | `bun test --config=bunfig.integration.toml admin/src/reconcile-open-work.integration.test.ts`
 
