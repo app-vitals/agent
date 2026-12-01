@@ -17,7 +17,10 @@ import type { GithubAccessPreviewFn } from "./github-access-preview.ts";
 import type { Clock } from "./clock.ts";
 import type { GitHubEnterpriseAppService } from "./github-enterprise-apps.ts";
 import { GithubEnterpriseClient } from "./github-enterprise-client.ts";
-import { lookupKeysForApp } from "./github-agent-installation-crawler.ts";
+import {
+  DEPLOYMENT_WIDE_ACCOUNT_KEY,
+  lookupKeysForApp,
+} from "./github-agent-installation-crawler.ts";
 import { GithubLookupClient } from "./github-lookup-client.ts";
 import { GitHubRepoCacheService } from "./github-repo-cache.ts";
 import type { CrawlStore } from "./github-repo-crawler.ts";
@@ -131,6 +134,24 @@ function appsStateDep(
     : { appsState: githubAppsStateProbe(deps) };
 }
 
+/**
+ * The repo cache for the access-row reads. Rows filed under the deployment key
+ * belong to the deployment-wide lookup App; once that App is gone they are
+ * stale and must not reach any account.
+ */
+export function accessCache(
+  deps: Pick<InstallationReposWiringDeps, "prisma" | "appService">,
+): GitHubRepoCacheService {
+  const cache = new GitHubRepoCacheService(deps.prisma);
+  const read = cache.getAccessRows.bind(cache);
+  cache.getAccessRows = async (query) =>
+    query.accountId === DEPLOYMENT_WIDE_ACCOUNT_KEY &&
+    (await deps.appService.get("lookup", null)) === null
+      ? []
+      : read(query);
+  return cache;
+}
+
 export interface InstallationReposWiringDeps
   extends GithubInstallationWiringDeps {
   /** Test seam: replaces the installer-App-backed port. */
@@ -153,7 +174,7 @@ export function createGithubInstallationRepos(
     installation:
       deps.installationRepos ??
       createInstallationReposPort(createInstallationPort(client), client),
-    cache: new GitHubRepoCacheService(deps.prisma),
+    cache: accessCache(deps),
     ...appsStateDep(deps),
   });
 }
@@ -168,7 +189,7 @@ export function createGithubSync(
   deps: InstallationReposWiringDeps,
 ): GithubSyncService {
   const client = lazyInstallerClient(deps);
-  const cache = new GitHubRepoCacheService(deps.prisma);
+  const cache = accessCache(deps);
   const lookupClients = new Map<string, GithubLookupClient>();
   // The lookup client per App (and key version), reused with its installation tokens.
   const lookupClient = async (accountId?: string | null) => {
