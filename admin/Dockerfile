@@ -47,6 +47,10 @@ COPY . .
 # dependency, so run the lockfile-pinned CLI from node_modules (no bunx download).
 RUN cd admin && ../node_modules/.bin/prisma generate --schema=prisma/schema
 
+# The account move tool (docs/account-move.md) runs inside this image; loading
+# its --help fails the build if the script or anything it imports is missing.
+RUN bun admin/src/move-accounts.ts --help > /dev/null
+
 EXPOSE 3000
 
 USER 1000
