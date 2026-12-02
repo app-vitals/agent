@@ -1000,4 +1000,5 @@ export async function startAgent(
 
   process.on("SIGTERM", () => void shutdown("SIGTERM"));
   process.on("SIGINT", () => void shutdown("SIGINT"));
+  console.log("[agent] ready");
 }
