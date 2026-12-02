@@ -128,6 +128,7 @@ import type { AgentTemplateReconcileService } from "./agent-template-reconcile.t
 import type { AgentTemplateService } from "./agent-templates.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
 import type { AgentToolService } from "./agent-tools.ts";
+import type { ToolsTokenEnsurer } from "./agent-tools-token.ts";
 import type { AgentService } from "./agents.ts";
 import {
   ACCOUNT_REQUIRED_MESSAGE,
@@ -461,6 +462,8 @@ export interface AdminUIDeps {
   specialtyDefaults?: SpecialtyDefaultsResolver;
   /** ATP-2.2: seeds the resolved agent template inside the create transaction. */
   templateReconcile?: Pick<AgentTemplateReconcileService, "reconcile">;
+  /** Mints the tools-kind token for a newly created agent. */
+  toolsTokenService?: ToolsTokenEnsurer;
   /**
    * Cleanup deps for the full delete-agent orchestration (POST
    * /admin/agents/:id/delete → deleteAgentFully()). Matches
@@ -1022,6 +1025,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     templateService,
     slackConfigToken,
     templateReconcile,
+    toolsTokenService,
     agentsApi,
     specialtyRegistry = new SpecialtyTypes(),
     specialtyDefaults,
@@ -1995,6 +1999,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         specialtyDefaults,
         anthropicFederationEnabled: deps.anthropicFederationEnabled,
         ...(templateReconcile ? { templateReconcile } : {}),
+        ...(toolsTokenService ? { toolsTokenService } : {}),
       },
       {
         name,

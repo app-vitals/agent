@@ -240,6 +240,22 @@ export class AgentEnvService {
   }
 
   /**
+   * Decrypted value of one enabled env key, or null when the key is absent,
+   * disabled, or cannot be decrypted. Never logs the value.
+   */
+  async getValue(agentId: string, key: string): Promise<string | null> {
+    const row = await this.prisma.agentEnv.findUnique({
+      where: { agentId_key: { agentId, key } },
+    });
+    if (!row?.enabled) return null;
+    try {
+      return this.crypto.decrypt(row.value);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * Returns the full env bundle for an agent — stored env vars (decrypted) plus
    * allowed tools. Always decrypts regardless of the secret flag.
    *

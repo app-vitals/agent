@@ -31,6 +31,7 @@ describe("SECRET_ENV_VARS", () => {
       "SHIPWRIGHT_ADMIN_PUSH_WEBHOOK_TOKEN",
       "SHIPWRIGHT_CHAT_PUSH_WEBHOOK_TOKEN",
       "GOOGLE_CLIENT_SECRET",
+      "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
       "GROQ_API_KEY",
       "ELEVENLABS_API_KEY",
     ];
@@ -41,7 +42,7 @@ describe("SECRET_ENV_VARS", () => {
   });
 
   test("has exactly the expected number of entries (catches accidental additions/removals)", () => {
-    expect(SECRET_ENV_VARS.length).toBe(24);
+    expect(SECRET_ENV_VARS.length).toBe(25);
   });
 
   test("every entry is a non-empty string", () => {

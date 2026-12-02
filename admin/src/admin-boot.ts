@@ -87,6 +87,7 @@ import { AgentPluginService } from "./agent-plugins.ts";
 import { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import { AgentTemplateService } from "./agent-templates.ts";
 import { AgentTokenService } from "./agent-tokens.ts";
+import { AgentToolsTokenService } from "./agent-tools-token.ts";
 import { AgentToolService } from "./agent-tools.ts";
 import { AgentService } from "./agents.ts";
 import { parseAdminApiKeys } from "./agents-api.ts";
@@ -241,6 +242,10 @@ export async function startAdmin(
   const agentCronRunService = new AgentCronRunService(prisma);
   const agentToolService = new AgentToolService(prisma);
   const agentTokenService = new AgentTokenService(prisma);
+  const toolsTokenService = new AgentToolsTokenService(
+    agentTokenService,
+    agentEnvService,
+  );
   const agentPluginService = new AgentPluginService(prisma);
   const agentMarketplaceService = new AgentMarketplaceService(prisma);
   const agentMemberService = new AgentMemberService(prisma);
@@ -583,6 +588,7 @@ export async function startAdmin(
       decrypt: crypto.decrypt,
       slackConfigTokens,
       agentTemplateReconcileService: templateReconcileService,
+      toolsTokenService,
       sessionSecret,
       adminApiKeys,
       toolsTokenPolicy: resolvedExtensions.toolsTokenPolicy,
@@ -713,6 +719,7 @@ export async function startAdmin(
       encryptionConfigured: () => makeStrictTokenCrypto() !== null,
     },
     templateReconcile: templateReconcileService,
+    toolsTokenService,
     serviceIntegrations,
     chatService: deletionChatService,
     slack: slackClient,
@@ -929,6 +936,20 @@ export async function startAdmin(
     templateService,
     logger: console,
   });
+
+  // Tools-token backfill: every non-self-hosted agent gets a tools-kind token
+  // and env row. Fire-and-forget; per-agent failures are logged, never thrown.
+  void agentService
+    .list()
+    .then((agents) =>
+      toolsTokenService.ensureAll(agents.filter((a) => !a.selfHosted)),
+    )
+    .catch((err) =>
+      console.error(
+        "[admin] tools token backfill failed:",
+        err instanceof Error ? err.message : String(err),
+      ),
+    );
 
   // Policy-only reconcile (ACP-1.3): a Claude policy change restarts admin via
   // the chart's policy-hash env var, so rolling only the agents whose policy

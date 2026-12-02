@@ -75,7 +75,10 @@ All paths are under `admin/src/`. Most modules have sibling `*.unit.test.ts`,
 ### Agent records and configuration services
 
 `agents.ts` (`AgentService`), `agent-envs.ts` (encrypted env bundle; applies the
-Anthropic credential guard), `agent-cron-jobs.ts` (includes `applySystemCronDefaults`, shared with template reconcile), `agent-tools.ts`,
+Anthropic credential guard), `agent-tools-token.ts` (`AgentToolsTokenService`: mints
+the tools-kind token `SHIPWRIGHT_AGENT_TOOLS_API_KEY` into the env bundle, via
+`ensureToolsToken` on agent creation and `ensureAll` at startup and reconcile),
+`agent-cron-jobs.ts` (includes `applySystemCronDefaults`, shared with template reconcile), `agent-tools.ts`,
 `agent-tokens.ts`, `agent-plugins.ts`, `agent-members.ts`,
 `agent-anthropic-identity.ts` (owner and Anthropic identity columns),
 `anthropic-credential-guard.ts` (with federation on, `CLAUDE_CODE_OAUTH_TOKEN`,
@@ -194,9 +197,10 @@ coding modules (also `bun run check:boundary` at the repo root).
 `collectServiceIntegrations`, provisioner, extension resolution, routes, sweepers,
 extension background passes, `Bun.serve`, graceful shutdown, then the template
 seed (`SHIPWRIGHT_TEMPLATE_SEED` applied to the deployment-wide template, see
-[agent-ops.md](agent-ops.md#seeding-the-deployment-wide-template-from-helm-values))
-and the startup policy reconcile, both fire and forget and never throwing. The
-order is pinned by `admin-boot.boot-order.unit.test.ts`.
+[agent-ops.md](agent-ops.md#seeding-the-deployment-wide-template-from-helm-values)),
+the tools-token backfill (`AgentToolsTokenService.ensureAll` over non-self-hosted
+agents), and the startup policy reconcile, all fire and forget and never throwing.
+The order is pinned by `admin-boot.boot-order.unit.test.ts`.
 
 Route mount order matters because both the runtime and admin apps live under
 `/agents`:
