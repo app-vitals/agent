@@ -34,4 +34,12 @@ describe("makeProcessNonDumpable", () => {
     expect(() => makeProcessNonDumpable(prctl, "darwin")).not.toThrow();
     expect(called).toBe(false);
   });
+
+  test.skipIf(process.platform !== "linux")(
+    "uses the real prctl when none is injected",
+    () => {
+      // Real libc call: marks this test process non-dumpable (idempotent, harmless).
+      expect(() => makeProcessNonDumpable()).not.toThrow();
+    },
+  );
 });
