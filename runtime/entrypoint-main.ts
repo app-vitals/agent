@@ -27,7 +27,8 @@ import { SCRIPTS_BIN } from "@app-vitals/agent-runtime/scripts-bin";
 import { setupGitHubAuth } from "@app-vitals/agent-runtime/setup-github-auth";
 import { HttpShipwrightRuntimeClient } from "@app-vitals/agent-runtime/shipwright-runtime-client";
 
-// First thing, before any config or secret is loaded.
+// Before any config or secret is read. Static imports above evaluate first,
+// but none of them load config or secrets at module scope.
 makeProcessNonDumpable();
 
 const { agentId, apiUrl, apiKey } = parseCliArgs(

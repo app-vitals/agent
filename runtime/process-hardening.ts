@@ -6,8 +6,10 @@
  * /proc/<pid>/fd root-owned, so same-uid children get EACCES. Side effect:
  * strace/gdb cannot attach.
  *
- * Call first thing in each entrypoint, before any config or secret loads.
- * Throws if the call fails so the process exits instead of running exposed.
+ * Call at the top of each entrypoint's body, before any config or secret is
+ * read. On Linux, throws if the call fails so the process exits instead of
+ * running exposed. On other platforms (macOS dev machines) prctl does not
+ * exist, so this is a no-op.
  */
 
 const PR_SET_DUMPABLE = 4;
@@ -26,7 +28,11 @@ function realPrctl(): PrctlFn {
   return (option, arg2) => lib.symbols.prctl(option, arg2, 0, 0, 0);
 }
 
-export function makeProcessNonDumpable(prctl?: PrctlFn): void {
+export function makeProcessNonDumpable(
+  prctl?: PrctlFn,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  if (platform !== "linux") return;
   let rc: number;
   try {
     rc = (prctl ?? realPrctl())(PR_SET_DUMPABLE, 0);
