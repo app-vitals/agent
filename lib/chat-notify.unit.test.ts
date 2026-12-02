@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
-  parseReplyNotificationEvent,
   type ReplyNotificationEvent,
+  parseReplyNotificationEvent,
 } from "./chat-notify.ts";
 
 describe("parseReplyNotificationEvent — valid shapes", () => {

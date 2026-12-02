@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
   CONTEXT_WINDOW,
-  calculateCost,
-  normalizeModelToRateKey,
   OPUS_MODEL,
   RATES,
+  calculateCost,
+  normalizeModelToRateKey,
 } from "./pricing.ts";
 
 const SAMPLE_USAGE = {
@@ -56,15 +56,11 @@ describe("normalizeModelToRateKey — haiku family", () => {
   });
 
   test('"claude-haiku-4-5" maps to haiku canonical key', () => {
-    expect(normalizeModelToRateKey("claude-haiku-4-5")).toBe(
-      "claude-haiku-4-5",
-    );
+    expect(normalizeModelToRateKey("claude-haiku-4-5")).toBe("claude-haiku-4-5");
   });
 
   test('"claude-haiku-4-6" maps to haiku canonical key', () => {
-    expect(normalizeModelToRateKey("claude-haiku-4-6")).toBe(
-      "claude-haiku-4-5",
-    );
+    expect(normalizeModelToRateKey("claude-haiku-4-6")).toBe("claude-haiku-4-5");
   });
 });
 
@@ -74,9 +70,7 @@ describe("normalizeModelToRateKey — sonnet family", () => {
   });
 
   test('"claude-sonnet-4-6" maps to sonnet canonical key', () => {
-    expect(normalizeModelToRateKey("claude-sonnet-4-6")).toBe(
-      "claude-sonnet-4-6",
-    );
+    expect(normalizeModelToRateKey("claude-sonnet-4-6")).toBe("claude-sonnet-4-6");
   });
 });
 
@@ -145,7 +139,7 @@ describe("normalizeModelToRateKey — dated CLI snapshot IDs", () => {
     );
   });
 
-  test("unknown dated snapshot still returns null (no crash)", () => {
+  test('unknown dated snapshot still returns null (no crash)', () => {
     expect(normalizeModelToRateKey("claude-nope-1-0-20251001")).toBeNull();
   });
 });
@@ -155,7 +149,7 @@ describe("normalizeModelToRateKey — unknown inputs", () => {
     expect(normalizeModelToRateKey("unknown-model")).toBeNull();
   });
 
-  test("empty string returns null", () => {
+  test('empty string returns null', () => {
     expect(normalizeModelToRateKey("")).toBeNull();
   });
 
@@ -203,9 +197,7 @@ describe("normalizeModelToRateKey — bare aliases resolve to 5.5 keys", () => {
 
 describe("CONTEXT_WINDOW", () => {
   test("has exactly the same keys as RATES", () => {
-    expect(Object.keys(CONTEXT_WINDOW).sort()).toEqual(
-      Object.keys(RATES).sort(),
-    );
+    expect(Object.keys(CONTEXT_WINDOW).sort()).toEqual(Object.keys(RATES).sort());
   });
 
   test("every window is a positive integer", () => {

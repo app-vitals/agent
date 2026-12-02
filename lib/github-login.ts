@@ -14,5 +14,7 @@ export function isGithubLogin(s: string): boolean {
     return slug.length > 0 && slug.length <= 39 && LOGIN_PATTERN.test(slug);
   }
 
-  return s.length > 0 && s.length <= 39 && LOGIN_PATTERN.test(s);
+  return (
+    s.length > 0 && s.length <= 39 && LOGIN_PATTERN.test(s)
+  );
 }

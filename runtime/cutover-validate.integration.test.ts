@@ -101,17 +101,19 @@ function makePatEnv(): Record<string, string> {
 
 describe("validateCutover", () => {
   it("returns all passing when SLACK_BOT_TOKEN + GitHub App creds + crons present", async () => {
-    const client = new RecordedAgentConfigClient(makeConfig(makeAppAuthEnv()), [
-      makeCron("cron-1"),
-    ]);
+    const client = new RecordedAgentConfigClient(
+      makeConfig(makeAppAuthEnv()),
+      [makeCron("cron-1")],
+    );
     const results = await validateCutover(client, AGENT_ID);
     expect(results.every((r) => r.passed)).toBe(true);
   });
 
   it("returns all passing when SLACK_BOT_TOKEN + GH_TOKEN (PAT) + crons present", async () => {
-    const client = new RecordedAgentConfigClient(makeConfig(makePatEnv()), [
-      makeCron("cron-1"),
-    ]);
+    const client = new RecordedAgentConfigClient(
+      makeConfig(makePatEnv()),
+      [makeCron("cron-1")],
+    );
     const results = await validateCutover(client, AGENT_ID);
     expect(results.every((r) => r.passed)).toBe(true);
   });
@@ -131,9 +133,10 @@ describe("validateCutover", () => {
   });
 
   it("reports SLACK_BOT_TOKEN as present when it is set", async () => {
-    const client = new RecordedAgentConfigClient(makeConfig(makeAppAuthEnv()), [
-      makeCron("cron-1"),
-    ]);
+    const client = new RecordedAgentConfigClient(
+      makeConfig(makeAppAuthEnv()),
+      [makeCron("cron-1")],
+    );
     const results = await validateCutover(client, AGENT_ID);
     const slackCheck = results.find((r) => r.name === "SLACK_BOT_TOKEN");
     expect(slackCheck?.passed).toBe(true);
@@ -220,9 +223,10 @@ describe("validateCutover", () => {
       ...makeCron("cron-disabled"),
       enabled: false,
     };
-    const client = new RecordedAgentConfigClient(makeConfig(makeAppAuthEnv()), [
-      disabledCron,
-    ]);
+    const client = new RecordedAgentConfigClient(
+      makeConfig(makeAppAuthEnv()),
+      [disabledCron],
+    );
     const results = await validateCutover(client, AGENT_ID);
     const cronCheck = results.find((r) => r.name === "crons");
     expect(cronCheck).toBeDefined();

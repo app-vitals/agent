@@ -19,8 +19,8 @@ import type {
   InstallationState,
   InstallationsSnapshot,
 } from "./github-installations.ts";
-import type { RepoAccessEntry, RepoAccessProbe } from "./repo-access-probe.ts";
 import type { CredentialHelperCheck } from "./setup-github-auth.ts";
+import type { RepoAccessEntry, RepoAccessProbe } from "./repo-access-probe.ts";
 
 export const INSTALLATIONS_HEARTBEAT_MS = 30 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 10_000;
