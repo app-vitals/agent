@@ -72,6 +72,10 @@ import { AGENT_TEMPLATE_ITEM_KINDS } from "./agent-template-items.ts";
 import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import { type AgentTokenService, agentTokenKindOf } from "./agent-tokens.ts";
 import type { AgentToolService } from "./agent-tools.ts";
+import type {
+  AgentToolsTokenService,
+  ToolsTokenEnsurer,
+} from "./agent-tools-token.ts";
 import type { AgentService } from "./agents.ts";
 import {
   createAgent,
@@ -258,6 +262,10 @@ export interface AdminDeps {
   specialtyRegistry: SpecialtyTypeResolver;
   /** Extension-supplied specialty defaults, consulted before the built-in type. */
   specialtyDefaults?: SpecialtyDefaultsResolver;
+  /** Mints and backfills per-agent tools-kind tokens (create, startup, reconcile). */
+  toolsTokenService?: Pick<AgentToolsTokenService, "ensureAll"> &
+    ToolsTokenEnsurer;
+
   /**
    * ATP-2.2: per-agent template reconcile engine. Optional (additive): backs
    * the /agents/{id}/template/* routes (503 when absent) and seeds the
@@ -2182,10 +2190,18 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       );
     }
     const dryRun = c.req.valid("query").dryRun === "true";
+    const agents = await agentService.list();
     const result = await provisioner.reconcile(
-      managedReconcileTargets(await agentService.list()),
+      managedReconcileTargets(agents),
       { dryRun },
     );
+    // Backfill tools tokens for managed agents; per-agent failures are logged
+    // inside ensureAll and never fail the reconcile.
+    if (!dryRun && deps.toolsTokenService) {
+      await deps.toolsTokenService.ensureAll(
+        agents.filter((a) => !a.selfHosted),
+      );
+    }
     return c.json(result, 200);
   });
 
@@ -2690,6 +2706,9 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         specialtyRegistry,
         specialtyDefaults,
         anthropicFederationEnabled: deps.anthropicFederationEnabled,
+        ...(deps.toolsTokenService
+          ? { toolsTokenService: deps.toolsTokenService }
+          : {}),
         ...(deps.agentTemplateReconcileService
           ? {
               templateReconcile: {

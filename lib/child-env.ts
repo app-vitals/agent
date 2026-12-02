@@ -42,6 +42,8 @@ export const CHILD_ALLOWED_SECRET_ENV_VARS = [
   "GH_TOKEN",
   "SLACK_BOT_TOKEN",
   "SHIPWRIGHT_AGENT_API_KEY",
+  // Tools-kind token for the model's process; passes through for now.
+  "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
   "SHIPWRIGHT_TASK_STORE_TOKEN",
   "SHIPWRIGHT_CHAT_SERVICE_TOKEN",
   // The shipped shipwright task-store skill still mints scoped tokens with

@@ -21,6 +21,7 @@ import type { AgentPluginService } from "./agent-plugins.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
 import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import type { AgentToolService } from "./agent-tools.ts";
+import type { ToolsTokenEnsurer } from "./agent-tools-token.ts";
 import {
   ANTHROPIC_CREDENTIALS_BLOCKED_CODE,
   anthropicCredentialKeysIn,
@@ -880,6 +881,12 @@ export interface CreateAgentDeps {
    * defaults are copied directly.
    */
   templateReconcile?: Pick<AgentTemplateReconcileService, "reconcile">;
+  /**
+   * Mints the agent's tools-kind token and stores it in the env bundle.
+   * Optional (additive); a failure is logged and never fails creation
+   * (startup and POST /agents/reconcile backfill).
+   */
+  toolsTokenService?: ToolsTokenEnsurer;
 }
 
 /**
@@ -1277,6 +1284,17 @@ export async function createAgent(
     initialEnv,
     new Set(SECRET_ENV_VARS),
   );
+
+  if (deps.toolsTokenService) {
+    try {
+      await deps.toolsTokenService.ensureToolsToken(agent.id);
+    } catch (err) {
+      console.error(
+        `[agents] createAgent: failed to mint tools token for agent ${agent.id} (non-fatal):`,
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
 
   if (inCluster) {
     // Kubernetes provisioning is an external side effect that cannot join

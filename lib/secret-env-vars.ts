@@ -19,6 +19,9 @@ export const SECRET_ENV_VARS = [
   "SLACK_CLIENT_SECRET",
   "SLACK_ADMIN_TOKEN",
   "SHIPWRIGHT_AGENT_API_KEY",
+  // Tools-kind agent token minted by admin and stored in the agent's env
+  // bundle; the runtime hands it to the model's process.
+  "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
   "SHIPWRIGHT_TASK_STORE_TOKEN",
   "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
   "SHIPWRIGHT_CHAT_SERVICE_TOKEN",
