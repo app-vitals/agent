@@ -38,4 +38,7 @@ export const SECRET_ENV_VARS = [
   // var name (chat-side vs. admin-side).
   "SHIPWRIGHT_CHAT_PUSH_WEBHOOK_TOKEN",
   "GOOGLE_CLIENT_SECRET",
+  // Voice provider keys, written onto the agent pod when voice is configured.
+  "GROQ_API_KEY",
+  "ELEVENLABS_API_KEY",
 ] as const;
