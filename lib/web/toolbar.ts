@@ -60,6 +60,18 @@ export interface ShipwrightToolbarOptions {
   adminBaseUrl?: string;
   /** Public task board URL, used only for the public audience. Defaults to "/public/tasks". */
   tasksUrl?: string;
+  /**
+   * Optional logo rendered beside the wordmark. Must be a same-origin path
+   * (starts with a single "/"); anything else is ignored. Unset = no logo.
+   */
+  logoUrl?: string;
+}
+
+/** Returns an escaped <img> for a same-origin logo path, or "" if unset/unsafe. */
+export function renderToolbarLogo(logoUrl: string | undefined): string {
+  if (!logoUrl) return "";
+  if (!/^\/(?![/\\])[^\s\\]*$/.test(logoUrl)) return "";
+  return `<img src="${escapeHtml(logoUrl)}" alt="" class="vos-logo" width="20" height="20" />`;
 }
 
 /** localStorage key holding the visitor's saved theme: "light" or "dark". */
@@ -220,6 +232,7 @@ export function baseStyles(): string {
       letter-spacing: -0.3px;
       flex-shrink: 0;
     }
+    .vos-logo { vertical-align: middle; margin-right: 8px; border-radius: 4px; }
     .vos-wordmark:hover { color: var(--vos-brand); }
     .vos-nav {
       display: flex;
@@ -437,7 +450,7 @@ export function renderShipwrightToolbar(
 
   return `<input type="checkbox" id="vos-nav-toggle" class="vos-nav-toggle" aria-hidden="true">
   <nav class="vos-toolbar" aria-label="Site navigation">
-    <a href="${adminBase}/admin/agents" class="vos-wordmark">Shipwright</a>
+    <a href="${adminBase}/admin/agents" class="vos-wordmark">${renderToolbarLogo(opts.logoUrl)}Shipwright</a>
     <div id="vos-nav-content" class="vos-nav">
       ${links}
     </div>

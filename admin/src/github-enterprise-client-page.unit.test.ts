@@ -19,8 +19,7 @@ function make(repoResp: () => Response) {
   const fetchFn = (async (input: RequestInfo | URL) => {
     const u = new URL(input.toString());
     paths.push(`${u.pathname}${u.search}`);
-    if (u.pathname.endsWith("/installation"))
-      return Response.json({ id: 1 });
+    if (u.pathname.endsWith("/installation")) return Response.json({ id: 1 });
     if (u.pathname.endsWith("/access_tokens"))
       return Response.json(
         { token: "t", expires_at: "2099-01-01T00:00:00Z" },
@@ -65,10 +64,18 @@ describe("listInstallationRepositoriesPage", () => {
       full_name: "o/n",
     }));
     expect(
-      (await make(() => Response.json(full)).client.listInstallationRepositoriesPage("o", 5, 1)).hasNext,
+      (
+        await make(() =>
+          Response.json(full),
+        ).client.listInstallationRepositoriesPage("o", 5, 1)
+      ).hasNext,
     ).toBe(true);
     expect(
-      (await make(() => Response.json(full.slice(0, 3))).client.listInstallationRepositoriesPage("o", 5, 1)).hasNext,
+      (
+        await make(() =>
+          Response.json(full.slice(0, 3)),
+        ).client.listInstallationRepositoriesPage("o", 5, 1)
+      ).hasNext,
     ).toBe(false);
   });
 
@@ -90,10 +97,15 @@ describe("listInstallationRepositoriesPage", () => {
   it("rejects a bad page or installation id before any request", async () => {
     const { client, paths } = make(() => Response.json([]));
     expect(
-      (await client.listInstallationRepositoriesPage("o", 5, 0).catch((e) => e)).kind,
+      (await client.listInstallationRepositoriesPage("o", 5, 0).catch((e) => e))
+        .kind,
     ).toBe("validation");
     expect(
-      (await client.listInstallationRepositoriesPage("o", Number.NaN, 1).catch((e) => e)).kind,
+      (
+        await client
+          .listInstallationRepositoriesPage("o", Number.NaN, 1)
+          .catch((e) => e)
+      ).kind,
     ).toBe("validation");
     expect(paths).toEqual([]);
   });
