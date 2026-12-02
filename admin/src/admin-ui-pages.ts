@@ -196,8 +196,11 @@ export interface ToolItem {
 export interface TokenItem {
   id: string;
   label: string | null;
-  /** Optional so older callers that omit it still compile; shown as runtime. */
-  kind?: "runtime" | "tools";
+  /**
+   * Stored token kind ("runtime" | "tools"; a TEXT column). Optional so older
+   * callers that omit it still compile; shown as runtime.
+   */
+  kind?: string;
   createdAt: Date;
   revokedAt: Date | null;
 }

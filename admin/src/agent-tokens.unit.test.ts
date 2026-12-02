@@ -6,14 +6,19 @@
 
 import { describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
-import { AgentTokenService } from "./agent-tokens.ts";
+import {
+  type AgentTokenKind,
+  AgentTokenService,
+  agentTokenKindOf,
+  isAgentTokenKind,
+} from "./agent-tokens.ts";
 
 interface Row {
   id: string;
   agentId: string;
   token: string;
   label: string | null;
-  kind: "runtime" | "tools";
+  kind: string;
   createdAt: Date;
   revokedAt: Date | null;
 }
@@ -30,7 +35,7 @@ function makeService() {
           agentId: string;
           token: string;
           label?: string;
-          kind?: "runtime" | "tools";
+          kind?: string;
         };
       }) => {
         const row: Row = {
@@ -87,5 +92,36 @@ describe("AgentTokenService kind", () => {
   it("validate() returns null for an unknown token", async () => {
     const { service } = makeService();
     expect(await service.validate("nope")).toBeNull();
+  });
+
+  it("create() rejects an unknown kind before writing a row", async () => {
+    const { service, rows } = makeService();
+    await expect(
+      service.create("agent-1", "x", "admin" as AgentTokenKind),
+    ).rejects.toThrow("kind must be runtime or tools");
+    expect(rows).toHaveLength(0);
+  });
+
+  it("validate() fails closed on a stored kind it does not recognize", async () => {
+    const { service, rows } = makeService();
+    const { rawToken } = await service.create("agent-1");
+    (rows[0] as Row).kind = "admin";
+    expect(await service.validate(rawToken)).toBeNull();
+  });
+});
+
+describe("AgentTokenKind helpers", () => {
+  it("isAgentTokenKind() accepts only runtime and tools", () => {
+    expect(isAgentTokenKind("runtime")).toBe(true);
+    expect(isAgentTokenKind("tools")).toBe(true);
+    expect(isAgentTokenKind("admin")).toBe(false);
+    expect(isAgentTokenKind("")).toBe(false);
+    expect(isAgentTokenKind(undefined)).toBe(false);
+  });
+
+  it("agentTokenKindOf() keeps known kinds and reports unknown as runtime", () => {
+    expect(agentTokenKindOf("tools")).toBe("tools");
+    expect(agentTokenKindOf("runtime")).toBe("runtime");
+    expect(agentTokenKindOf("bogus")).toBe("runtime");
   });
 });

@@ -70,7 +70,7 @@ import {
 } from "./agent-provisioner.ts";
 import { AGENT_TEMPLATE_ITEM_KINDS } from "./agent-template-items.ts";
 import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
-import type { AgentTokenService } from "./agent-tokens.ts";
+import { type AgentTokenService, agentTokenKindOf } from "./agent-tokens.ts";
 import type { AgentToolService } from "./agent-tools.ts";
 import type { AgentService } from "./agents.ts";
 import {
@@ -3104,6 +3104,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       {
         token: {
           ...tokenMeta,
+          kind: agentTokenKindOf(tokenMeta.kind),
           createdAt: tokenMeta.createdAt.toISOString(),
           revokedAt: tokenMeta.revokedAt
             ? tokenMeta.revokedAt.toISOString()
@@ -3122,6 +3123,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     // Never expose the stored hash — return only metadata
     const tokens = records.map(({ token: _hash, ...meta }) => ({
       ...meta,
+      kind: agentTokenKindOf(meta.kind),
       createdAt: meta.createdAt.toISOString(),
       revokedAt: meta.revokedAt ? meta.revokedAt.toISOString() : null,
     }));
