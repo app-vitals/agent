@@ -262,13 +262,15 @@ export interface AdminDeps {
   specialtyRegistry: SpecialtyTypeResolver;
   /** Extension-supplied specialty defaults, consulted before the built-in type. */
   specialtyDefaults?: SpecialtyDefaultsResolver;
+  /** Mints and backfills per-agent tools-kind tokens (create, startup, reconcile). */
+  toolsTokenService?: Pick<AgentToolsTokenService, "ensureAll"> &
+    ToolsTokenEnsurer;
+
   /**
    * ATP-2.2: per-agent template reconcile engine. Optional (additive): backs
    * the /agents/{id}/template/* routes (503 when absent) and seeds the
    * resolved template inside POST /agents.
    */
-  toolsTokenService?: Pick<AgentToolsTokenService, "ensureAll"> &
-    ToolsTokenEnsurer;
   agentTemplateReconcileService?: Pick<
     AgentTemplateReconcileService,
     "reconcile" | "reset" | "setDetached"

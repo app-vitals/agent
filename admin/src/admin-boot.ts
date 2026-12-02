@@ -923,11 +923,6 @@ export async function startAdmin(
     logger: console,
   });
 
-  // Policy-only reconcile (ACP-1.3): a Claude policy change restarts admin via
-  // the chart's policy-hash env var, so rolling only the agents whose policy
-  // wiring drifted happens here. Runs even with no policy configured so agents
-  // lose the mount once it is disabled. Fire-and-forget: it never throws and
-  // must not delay serving.
   // Tools-token backfill: every non-self-hosted agent gets a tools-kind token
   // and env row. Fire-and-forget; per-agent failures are logged, never thrown.
   void agentService
@@ -942,6 +937,11 @@ export async function startAdmin(
       ),
     );
 
+  // Policy-only reconcile (ACP-1.3): a Claude policy change restarts admin via
+  // the chart's policy-hash env var, so rolling only the agents whose policy
+  // wiring drifted happens here. Runs even with no policy configured so agents
+  // lose the mount once it is disabled. Fire-and-forget: it never throws and
+  // must not delay serving.
   void runStartupPolicyReconcile({
     agentService,
     provisioner,
