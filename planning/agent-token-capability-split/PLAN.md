@@ -90,3 +90,46 @@ Repo: `app-vitals/agent`. Spec: `planning/agent-token-capability-split/PRODUCT-S
 - Tools tokens cannot write env at all (not an allowlist), and cannot manage tools, plugins, marketplaces or tokens. Confirmed in chat.
 - A HITL gate before fail-closed, with `@released` edges into it, because `deployed` is never reached for this repo. Confirmed in chat.
 - Cron `preCheck` is limited to `plugin:script` for tools tokens rather than denied outright, so ordinary cron management keeps working.
+
+## Pass 2 — 2026-12-02 — specs (none new; consumer-compat follow-up)
+
+Task 1.1's PR failed the `shipwright consumer compat` check, which runs against shipwright's `main`, so a consumer change has to merge before the agent PR can pass. This pass reviews the whole plan for consumer impact, amends two tasks and adds three.
+
+### Findings
+
+- **Typecheck (1.1).** Three test stubs in shipwright (`admin/src/admin-spec.smoke.test.ts` twice, `admin/src/coding/admin-ui-account-scope.smoke.test.ts` once) build `AgentToken` rows as literals without `kind`. Once `AgentToken` has a required `kind`, they fail with a missing-property error. A fixture helper that compiles against both the current and the next type fixes it, and it must merge first.
+- **Migration guard (1.1).** Shipwright's `platform-migrations.unit.test.ts` rejects `CREATE TYPE`, so the Prisma enum is the violation. The same guard accepts `ADD COLUMN ... TEXT NOT NULL DEFAULT ...`, so `kind` becomes `TEXT NOT NULL DEFAULT 'runtime'`, validated in code as `runtime | tools`.
+- **Route policy (1.2).** Routes the shipwright coding extension adds under `/agents/:id` are not in the platform spec. They default to allowed (`work-queue` GET and POST, `phase-methodology` GET, `dev-task-adherence`). `PUT /agents/{id}/phase-methodology/{phase}` has no gate beyond agent scope, so a tools token could repoint its own review and patch phases; the policy needs an optional extension hook so shipwright can declare it denied.
+- **No shipwright PR needed:** 2.1 (shipwright's admin boots through `startAdmin()`, so the backfill reaches it; new dependencies must be optional; `seed-dev-agent` passes today), 2.2 and 2.4 (shipwright has no `claude` spawns of its own), 3.1 and the `agent-env-secret-hardening` tasks (additive).
+
+### Amendments to existing tasks
+
+- **1.1:** column is `kind TEXT NOT NULL DEFAULT 'runtime'` with no enum; depends on 4.1. PR #421 is reworked, not replaced.
+- **1.2:** adds an optional `toolsTokenPolicy` member to `AdminExtension` (additive) so extensions can declare allow or deny for their own routes; routes with no declaration default to allowed.
+
+### Tasks
+
+| Task | Repo | Title | Layer | Hours | Complexity | Model | Depends on |
+|------|------|-------|-------|-------|------------|-------|------------|
+| agent-token-capability-split-4.1 | shipwright | test: build agent-token fixtures through a helper that tolerates the new kind field | Shared | 1 | 1 | haiku | — |
+| agent-token-capability-split-4.2 | shipwright | feat: deny phase-methodology writes for tools tokens through the extension hook | API | 2 | 3 | sonnet | agent-token-capability-split-1.2@released |
+| agent-token-capability-split-4.3 | agent | chore: unblock the token-kind task after the shipwright fixture helper merges (HITL) | CLI | 1 | 1 | haiku | 4.1 |
+
+### Dependency Map
+
+```
+agent-token-capability-split-4.1 (shipwright: fixture helper)
+  ├─ agent-token-capability-split-1.1 (amended: needs 4.1)
+  └─ agent-token-capability-split-4.3 (HITL: unblock 1.1)
+
+agent-token-capability-split-1.2
+  └─ agent-token-capability-split-4.2 (shipwright: declare the deny through the hook; needs 1.2@released)
+```
+
+`4.2` also needs shipwright's pinned `@app-vitals/agent-admin` to include the hook. That arrives through shipwright's normal bump PR after the agent release; if it has not landed when the task starts, the task should block with that reason rather than guess.
+
+### Decision Log
+
+- `kind` is a text column with a default, not a Prisma enum, to satisfy shipwright's additive-migration guard without changing the guard. Confirmed in chat.
+- Compat fixes that shipwright needs go in shipwright tasks inside this session, ordered before the agent tasks they unblock. Confirmed in chat.
+- Task 1.1 stays blocked until 4.1 has merged; 4.3 is the HITL that unblocks it. Confirmed in chat.
