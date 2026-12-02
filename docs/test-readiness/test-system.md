@@ -34,7 +34,7 @@ Every external dependency from the inventory, with its local substitute. No test
 | Claude CLI subprocess | Stream-json fixture scripts (clean, truncated, multi-turn) executed as a fake `claude` binary | `runtime/fixtures/stream-json/` |
 | npm registry / GHCR (consumer smoke) | Locally packed tarballs (`--pack`) | `scripts/consumer-smoke.ts` |
 | Filesystem / git / gh | Temp dirs and the `scripts/bin` wrappers pointed at a local bare repo | `runtime/test-support/tmp-workspace.ts` |
-| libc `prctl` (process hardening, Linux-only) | Injected `PrctlFn` fake that records `(option, arg2)` and can return failure; real syscall exercised only by a Linux-gated integration test | `runtime/process-hardening.ts` (injection seam) |
+| libc `prctl` (process hardening, Linux-only) | Injected `PrctlFn` fake that records `(option, arg2)` and can return failure; real syscall exercised by the Linux-gated smoke test `runtime/process-hardening.smoke.test.ts` | `runtime/process-hardening.ts` (injection seam) |
 | Helm | `helm lint` and `helm template` rendered output checks, no cluster | `charts/tests/render.test.sh` |
 
 **Blockers (no clean local substitute):**

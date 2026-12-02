@@ -130,7 +130,7 @@ Items where the classifier was not confident. Reviewer should confirm category a
 - `admin/src/admin-ui-*-pages.ts` — classifier was not confident: server-rendered HTML could be unit (pure render) or smoke (route). Placed at smoke for the route and unit for pure render helpers.
 - `runtime/claude.ts` — classifier was not confident: mixes pure stream parsing (unit) with subprocess spawn (integration); likely should be split.
 - `lib/admin-types.ts` — classifier was not confident: generated file; excluded from testing, drift checked by `generate:admin-types`.
-- `charts/**` — classifier was not confident: no repo precedent for Helm tests; integration (render) proposed.
+- `charts/**` — integration (render) via the `chart-checks` job in `CI`; that job is now the repo precedent for Helm tests.
 - `admin/src/test-support/member-id-test-support.ts`, `runtime/test-support/test-env.ts`, `chat/src/test-support/test-fakes.ts` — classifier was not confident: test support in source roots; excluded from inventory, assigned to their owning feature.
 
 ## Notes

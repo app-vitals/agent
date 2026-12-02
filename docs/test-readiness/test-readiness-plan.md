@@ -11,9 +11,11 @@ The headline machine-checkable verdict — computed by `check-coverage-gate.ts`,
 | Field | Value |
 |---|---|
 | Feature coverage | 100% (target 90%) — source: docs/test-readiness/test-inventory.md |
-| Line coverage | 94.9% (target 90%) — source: lcov snapshot 1834f55 (https://github.com/app-vitals/agent/actions/runs/46813160162) |
+| Line coverage | 94.8995% (target 90%; repo `minLinePct` 94.9 not met, see T-024) — source: lcov snapshot 1834f55 (https://github.com/app-vitals/agent/actions/runs/46813160162) |
 | Branch coverage | not measured (target 80%) — source: not measured |
 | **Verdict** | **READY** |
+
+The READY verdict is against the 90% line-coverage target only. Merged line coverage (94.8995%) is below the repo's own `minLinePct` 94.9 in `.shipwright/coverage.json`, so the `all-layer coverage minimum` check in `CI` is red on main until T-024 lands.
 
 ## 1. Where we are now
 
@@ -120,7 +122,6 @@ T-022 | M4 | scripts/, .github/workflows/ | infra | net-new | Design and add a r
 - Branch coverage is not measured (lcov from bun carries no branch data), so the 80% branch target cannot be checked; function coverage is 67.9%.
 - Canary: deploy_model is undeclared, so Milestone 3 is skipped. Declare `## Deploy model` in CLAUDE.md to enable.
 - T-022 needs a human decision (token handling, cadence, ownership); expect it to route to plan.
-- Charts feature is marked uncovered in the inventory although `chart-checks` now runs inside `CI`; a later inventory pass should flip it.
 - Tier promotion signals (feature flag removed, traffic ramp to 10% of users, general availability milestone, explicit engineer flag) should trigger re-tiering; out-of-band `/test-inventory` re-run on a new service boundary or top-level journey.
 
 ---
