@@ -21,6 +21,10 @@ import {
   scopeIncludesAgent,
 } from "./caller-scope.ts";
 import { ForbiddenError } from "./errors.ts";
+import {
+  type ToolsTokenPolicyRule,
+  toolsTokenDecision,
+} from "./tools-token-policy.ts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -260,6 +264,11 @@ export function createAdminAuthMiddleware(deps: {
    * that are not admins never pass the management check (fail closed).
    */
   getAgentAccountId?: (agentId: string) => Promise<string | null | undefined>;
+  /**
+   * Extension-declared allow/deny rules for tools-kind tokens, merged with the
+   * platform table (tools-token-policy.ts). Undeclared routes are allowed.
+   */
+  toolsTokenPolicy?: readonly ToolsTokenPolicyRule[];
 }): MiddlewareHandler<AdminAuthEnv> {
   const { sessionSecret, agentTokenService, adminApiKeys, agentMemberService } =
     deps;
@@ -370,6 +379,15 @@ export function createAdminAuthMiddleware(deps: {
         match &&
         result.agentId !== match[1] &&
         !isAgentCrossRoute(c.req.method, c.req.path)
+      ) {
+        return c.json({ error: "Forbidden" }, 403);
+      }
+      // Tools-kind tokens are restricted by one route policy (see
+      // tools-token-policy.ts); runtime-kind tokens are unaffected.
+      if (
+        result.kind === "tools" &&
+        toolsTokenDecision(c.req.method, c.req.path, deps.toolsTokenPolicy) ===
+          "deny"
       ) {
         return c.json({ error: "Forbidden" }, 403);
       }

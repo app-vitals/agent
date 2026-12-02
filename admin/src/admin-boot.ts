@@ -141,6 +141,7 @@ import { runStartupPolicyReconcile } from "./startup-policy-reconcile.ts";
 import { runTemplateSeed } from "./template-seed.ts";
 import { createTimezoneResolver } from "./timezone-resolver.ts";
 import { makeStrictTokenCrypto, makeTokenCrypto } from "./token-crypto.ts";
+import { createToolsTokenGuard } from "./tools-token-policy.ts";
 import {
   resolveTrialExpirySweepIntervalMs,
   TrialExpirySweeper,
@@ -548,6 +549,7 @@ export async function startAdmin(
         : {}),
       sessionSecret,
       adminApiKeys,
+      toolsTokenPolicy: resolvedExtensions.toolsTokenPolicy,
       agentTokenService,
       anthropicFederationEnabled,
       repoAccessCheckEnabled: repoAccessConfig.enabled,
@@ -583,6 +585,7 @@ export async function startAdmin(
       agentTemplateReconcileService: templateReconcileService,
       sessionSecret,
       adminApiKeys,
+      toolsTokenPolicy: resolvedExtensions.toolsTokenPolicy,
       sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
       pool: adminPool,
       selfServe,
@@ -661,6 +664,17 @@ export async function startAdmin(
 
   // 3c. Extension API routes — after every platform API, before the admin UI
   //     (same no-shadowing rule as the admin CRUD API above).
+  //     Extension routes authenticate on their own, so the tools-token guard
+  //     (registered after the platform APIs, so it only sees fall-through
+  //     requests) applies the route policy to tools-kind bearers here.
+  root.use(
+    "/agents/*",
+    createToolsTokenGuard({
+      agentTokenService,
+      adminApiKeys,
+      extensionRules: resolvedExtensions.toolsTokenPolicy,
+    }),
+  );
   mountRouteContributions(root, resolvedExtensions.apiRoutes);
 
   // 4. Admin UI — /admin/* — session JWT

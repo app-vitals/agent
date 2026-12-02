@@ -54,6 +54,7 @@ describe("resolveAdminExtensions", () => {
       agentDetailCards: [],
       backgroundPasses: [],
       settingsNavItems: [],
+      toolsTokenPolicy: [],
     });
   });
 
