@@ -5,14 +5,14 @@
 
 import { describe, expect, test } from "bun:test";
 import type { InstallationsSnapshot } from "./github-installations.ts";
-import type { CredentialHelperCheck } from "./setup-github-auth.ts";
-import type { RepoAccessEntry, RepoAccessProbe } from "./repo-access-probe.ts";
 import {
   HttpGitHubInstallationsReporter,
   INSTALLATIONS_HEARTBEAT_MS,
   NoopGitHubInstallationsReporter,
   startInstallationsHeartbeat,
 } from "./github-installations-reporter.ts";
+import type { RepoAccessEntry, RepoAccessProbe } from "./repo-access-probe.ts";
+import type { CredentialHelperCheck } from "./setup-github-auth.ts";
 
 function snap(
   health: "ok" | "broken" | "unknown" = "ok",

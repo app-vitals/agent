@@ -17,12 +17,12 @@ import { applyEnvToProcess } from "@app-vitals/agent-runtime/anthropic-federatio
 import { parseCliArgs } from "@app-vitals/agent-runtime/cli-args";
 import { runEntrypoint } from "@app-vitals/agent-runtime/entrypoint";
 import { buildGitHubAuthDeps } from "@app-vitals/agent-runtime/github-auth-deps";
+import { SCRIPTS_BIN } from "@app-vitals/agent-runtime/scripts-bin";
 import {
   ensureDotClaudeSymlink,
   installPlugins,
   runMiseStartup,
 } from "@app-vitals/agent-runtime/setup";
-import { SCRIPTS_BIN } from "@app-vitals/agent-runtime/scripts-bin";
 import { setupGitHubAuth } from "@app-vitals/agent-runtime/setup-github-auth";
 import { HttpShipwrightRuntimeClient } from "@app-vitals/agent-runtime/shipwright-runtime-client";
 

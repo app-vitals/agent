@@ -351,6 +351,36 @@ describe("runClaude", () => {
     }
   });
 
+  test("strips runtime-only secrets but keeps child-allowed secrets and operator vars", async () => {
+    const keys = [
+      "GH_APP_PRIVATE_KEY",
+      "SLACK_SIGNING_SECRET",
+      "SHIPWRIGHT_TASK_STORE_TOKEN",
+      "OPERATOR_VAR",
+    ];
+    const prior = keys.map((k) => process.env[k]);
+    process.env.GH_APP_PRIVATE_KEY = "pem";
+    process.env.SLACK_SIGNING_SECRET = "sign";
+    process.env.SHIPWRIGHT_TASK_STORE_TOKEN = "tok";
+    process.env.OPERATOR_VAR = "v";
+    try {
+      await runClaude("test");
+      const [, opts] = mockSpawn.mock.calls[0] as [
+        string[],
+        { env: Record<string, string | undefined> },
+      ];
+      expect(opts.env.GH_APP_PRIVATE_KEY).toBeUndefined();
+      expect(opts.env.SLACK_SIGNING_SECRET).toBeUndefined();
+      expect(opts.env.SHIPWRIGHT_TASK_STORE_TOKEN).toBe("tok");
+      expect(opts.env.OPERATOR_VAR).toBe("v");
+    } finally {
+      keys.forEach((k, i) => {
+        if (prior[i] === undefined) delete process.env[k];
+        else process.env[k] = prior[i];
+      });
+    }
+  });
+
   test("layers extraEnv on top of the spawned child's env alongside existing vars", async () => {
     await runClaude("test", undefined, undefined, undefined, {
       MY_VAR: "my-value",
@@ -1530,8 +1560,7 @@ describe("connection-lost-mid-response retry", () => {
       api_error_status: 403,
     });
     const mockSpawn = mock(
-      () =>
-        fakeProc(noResultText, "", 1) as ReturnType<typeof Bun.spawn>,
+      () => fakeProc(noResultText, "", 1) as ReturnType<typeof Bun.spawn>,
     );
 
     mockGetSession.mockClear();

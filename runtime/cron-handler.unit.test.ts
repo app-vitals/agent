@@ -158,7 +158,7 @@ describe("handleCronRequest — preCheck", () => {
     expect(runArg).toContain("precheck prompt");
   });
 
-  test("preCheck inherits runtime process.env mutations (env: process.env passthrough)", async () => {
+  test("preCheck inherits runtime process.env mutations (live snapshot minus runtime-only secrets)", async () => {
     // config-sync mutates process.env at runtime (Object.assign every 60s). The
     // preCheck child must see those mutations, not a Bun-startup snapshot —
     // regression for a rotated SHIPWRIGHT_TASK_STORE_TOKEN causing 401s until
@@ -187,9 +187,11 @@ describe("handleCronRequest — preCheck", () => {
       string[],
       { env: NodeJS.ProcessEnv },
     ];
-    // Must be the SAME live process.env object (not a boot-time snapshot) so
-    // runtime mutations (e.g. config-sync's Object.assign) are visible.
-    expect(opts.env).toBe(process.env);
+    // Built from the live process.env at spawn time (not a boot-time snapshot)
+    // so runtime mutations (e.g. config-sync's Object.assign) are visible,
+    // minus runtime-only secrets.
+    expect(opts.env.PATH).toBe(process.env.PATH);
+    expect(opts.env.GH_APP_PRIVATE_KEY).toBeUndefined();
   });
 
   test("runs preCheck with cwd = workspace (resolves state relative to workspace)", async () => {

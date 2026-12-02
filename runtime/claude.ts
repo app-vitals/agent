@@ -1,3 +1,4 @@
+import { buildChildEnv } from "@app-vitals/agent-lib/child-env";
 import { DEFAULT_ANTHROPIC_MODEL } from "@app-vitals/agent-lib/default-agent-env";
 import type { ProgressPhase } from "@app-vitals/agent-lib/progress-phases";
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
@@ -594,18 +595,20 @@ export function createRunClaude(
     // which runs in this parent process against its own client, unaffected
     // by the child's env.
     const { SENTRY_DSN: _sentryDsn, ...spawnEnv } = process.env;
-    // extraEnv is layered on last (after the SENTRY_DSN strip) as a per-run
-    // override point — if a caller somehow passed SENTRY_DSN in extraEnv, it
-    // would deliberately win.
+    // Runtime-only secrets (GitHub App key, Slack signing/app secrets, admin
+    // tokens, ...) are stripped by buildChildEnv: the model's process never
+    // needs them. extraEnv is layered on last (after both strips) as a
+    // per-run override point — if a caller somehow passed SENTRY_DSN in
+    // extraEnv, it would deliberately win.
     //
-    // Nothing else is filtered: the CLI (and every install/build it runs in
-    // turn) inherits the ambient environment wholesale, so tooling cache vars
-    // like npm_config_cache / YARN_CACHE_FOLDER / PIP_CACHE_DIR reach child
-    // install processes intact. See plugins/shipwright/references/
-    // toolchain-patterns.md ("Environment Passthrough to Install Children")
-    // for the one place that is NOT true — a target repo whose task runner
-    // enforces a strict env allowlist.
-    const spawnEnvironment = { ...spawnEnv, ...extraEnv };
+    // Every other variable is passed through: the CLI (and every install/build
+    // it runs in turn) inherits the ambient environment, so operator-defined
+    // vars and tooling cache vars like npm_config_cache / YARN_CACHE_FOLDER /
+    // PIP_CACHE_DIR reach child install processes intact. See
+    // plugins/shipwright/references/toolchain-patterns.md ("Environment
+    // Passthrough to Install Children") for the one place that is NOT true — a
+    // target repo whose task runner enforces a strict env allowlist.
+    const spawnEnvironment = buildChildEnv(spawnEnv, extraEnv);
     // Two literal option objects rather than one spread: the "pipe" literals
     // have to stay literal for Bun.spawn's overloads to type stdout/stderr as
     // readable streams rather than the widened number|stream|undefined union.
