@@ -42,8 +42,6 @@ export const CHILD_ALLOWED_SECRET_ENV_VARS = [
   "GH_TOKEN",
   "SLACK_BOT_TOKEN",
   "SHIPWRIGHT_AGENT_API_KEY",
-  // Tools-kind token for the model's process; passes through for now.
-  "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
   "SHIPWRIGHT_TASK_STORE_TOKEN",
   "SHIPWRIGHT_CHAT_SERVICE_TOKEN",
   // The shipped shipwright task-store skill still mints scoped tokens with
@@ -62,8 +60,33 @@ export const CHILD_ALLOWED_SECRET_ENV_VARS = [
 ] as const satisfies readonly SecretEnvVar[];
 
 /**
- * Copy `env`, drop every runtime-only key, then layer `extra` last so a
- * per-run override still wins.
+ * Secrets the child receives under a different name. The tools-kind token is
+ * handed to the child as SHIPWRIGHT_AGENT_API_KEY (the name skills read), and
+ * the tools variable itself is not passed on. The runtime keeps the pod's own
+ * SHIPWRIGHT_AGENT_API_KEY for its admin calls.
+ */
+export const MAPPED_ENV_VARS = [
+  "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
+] as const satisfies readonly SecretEnvVar[];
+
+const TOOLS_KEY = "SHIPWRIGHT_AGENT_TOOLS_API_KEY";
+const AGENT_KEY = "SHIPWRIGHT_AGENT_API_KEY";
+
+let warnedMissingToolsKey = false;
+
+/** Test hook: re-arm the once-per-process fallback warning. */
+export function resetChildEnvWarning(): void {
+  warnedMissingToolsKey = false;
+}
+
+/**
+ * Copy `env`, drop every runtime-only key, map the tools token onto
+ * SHIPWRIGHT_AGENT_API_KEY, then layer `extra` last so a per-run override
+ * still wins.
+ *
+ * Phase A fallback: with no tools token the child keeps the old key and one
+ * warning is logged per process, so a runtime deployed before admin's backfill
+ * keeps working.
  */
 export function buildChildEnv(
   env: Record<string, string | undefined>,
@@ -71,5 +94,15 @@ export function buildChildEnv(
 ): Record<string, string | undefined> {
   const child: Record<string, string | undefined> = { ...env };
   for (const key of RUNTIME_ONLY_ENV_VARS) delete child[key];
+  const toolsKey = child[TOOLS_KEY];
+  delete child[TOOLS_KEY];
+  if (toolsKey) {
+    child[AGENT_KEY] = toolsKey;
+  } else if (!warnedMissingToolsKey) {
+    warnedMissingToolsKey = true;
+    console.warn(
+      `[child-env] ${TOOLS_KEY} is not set; the child keeps ${AGENT_KEY} (fallback)`,
+    );
+  }
   return { ...child, ...extra };
 }
