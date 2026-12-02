@@ -11,31 +11,44 @@ import {
 
 describe("permissionWarnings", () => {
   it("installer: warns unless the repositories permission is write", () => {
-    expect(permissionWarnings("installer", {})).toEqual([GHE_WARNINGS.installer_repositories_write]);
+    expect(permissionWarnings("installer", {})).toEqual([
+      GHE_WARNINGS.installer_repositories_write,
+    ]);
     expect(
-      permissionWarnings("installer", { enterprise_organization_installation_repositories: "read" }),
+      permissionWarnings("installer", {
+        enterprise_organization_installation_repositories: "read",
+      }),
     ).toHaveLength(1);
     expect(
-      permissionWarnings("installer", { enterprise_organization_installation_repositories: "write" }),
+      permissionWarnings("installer", {
+        enterprise_organization_installation_repositories: "write",
+      }),
     ).toEqual([]);
   });
 
   it("installer warning says the repositories permission is needed for Sync", () => {
     const msg = GHE_WARNINGS.installer_repositories_write;
-    expect(msg).toContain("enterprise_organization_installation_repositories (write)");
+    expect(msg).toContain(
+      "enterprise_organization_installation_repositories (write)",
+    );
     expect(msg).toContain("Sync");
     expect(msg).not.toContain("not needed yet");
   });
 
   it("lookup: warns unless members is read or write", () => {
-    expect(permissionWarnings("lookup", { metadata: "read" })).toEqual([GHE_WARNINGS.lookup_members_read]);
+    expect(permissionWarnings("lookup", { metadata: "read" })).toEqual([
+      GHE_WARNINGS.lookup_members_read,
+    ]);
     expect(permissionWarnings("lookup", { members: "read" })).toEqual([]);
     expect(permissionWarnings("lookup", { members: "write" })).toEqual([]);
   });
 });
 
 describe("resolveValidation", () => {
-  const installer = { name: "enterprise_organization_installations", levels: ["write"] };
+  const installer = {
+    name: "enterprise_organization_installations",
+    levels: ["write"],
+  };
 
   it("a warning never turns a valid result invalid", () => {
     const r = resolveValidation("installer", installer, {

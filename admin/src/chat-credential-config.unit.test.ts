@@ -4,7 +4,9 @@ import { parseChatCredentialConfig } from "./chat-credential-config.ts";
 describe("parseChatCredentialConfig", () => {
   it("is enabled only for the exact value 'enabled'", () => {
     expect(
-      parseChatCredentialConfig({ SHIPWRIGHT_CHAT_TOKEN_MINT_ENABLED: "enabled" }),
+      parseChatCredentialConfig({
+        SHIPWRIGHT_CHAT_TOKEN_MINT_ENABLED: "enabled",
+      }),
     ).toEqual({ enabled: true });
   });
 
@@ -17,7 +19,9 @@ describe("parseChatCredentialConfig", () => {
     "fails closed (disabled) for invalid value %p",
     (value) => {
       expect(
-        parseChatCredentialConfig({ SHIPWRIGHT_CHAT_TOKEN_MINT_ENABLED: value }),
+        parseChatCredentialConfig({
+          SHIPWRIGHT_CHAT_TOKEN_MINT_ENABLED: value,
+        }),
       ).toEqual({ enabled: false });
     },
   );
