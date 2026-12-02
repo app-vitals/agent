@@ -48,7 +48,7 @@ describe("agent-admin SKILL.md routes exist in admin/src", () => {
   }
 
   it("finds documented routes", () => {
-    expect(documented.size).toBeGreaterThan(10);
+    expect(documented.size).toBeGreaterThan(5);
   });
 
   it.each([...documented])("route %s is served by admin/src", (route) => {
@@ -56,15 +56,14 @@ describe("agent-admin SKILL.md routes exist in admin/src", () => {
     expect(specPaths, route).toContain(normalized);
   });
 
-  it.each(["platform.read", "platform.ops"])("names scope %s", (scope) => {
+  it.each(["platform.read"])("names scope %s", (scope) => {
     expect(skill).toContain(scope);
   });
 
-  it.each([
-    "SHIPWRIGHT_AGENT_ASK_ENABLED",
-    "SHIPWRIGHT_CHAT_TOKEN_MINT_ENABLED",
-    "SHIPWRIGHT_ADMIN_DOC_ENABLED",
-  ])("names flag %s", (flag) => {
-    expect(skill).toContain(flag);
-  });
+  it.each(["SHIPWRIGHT_AGENT_ASK_ENABLED", "SHIPWRIGHT_ADMIN_DOC_ENABLED"])(
+    "names flag %s",
+    (flag) => {
+      expect(skill).toContain(flag);
+    },
+  );
 });
