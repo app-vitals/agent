@@ -686,11 +686,19 @@ export const PatchAgentToolBodySchema = z
 /**
  * Token metadata returned from list/create (never the hash).
  */
+export const AgentTokenKindSchema = z
+  .enum(["runtime", "tools"])
+  .openapi("AgentTokenKind", {
+    description:
+      "What the token is for: `runtime` (the agent process) or `tools` (the model's own process).",
+  });
+
 export const AgentTokenSchema = z
   .object({
     id: z.string().openapi({ example: "clx1234567890" }),
     agentId: z.string().openapi({ example: "clx1234567890" }),
     label: z.string().nullable().optional().openapi({ example: "ci-runner" }),
+    kind: AgentTokenKindSchema,
     createdAt: z
       .string()
       .datetime()
@@ -721,6 +729,9 @@ export const CreateAgentTokenResponseSchema = z
 export const CreateAgentTokenBodySchema = z
   .object({
     label: z.string().optional().openapi({ example: "ci-runner" }),
+    kind: AgentTokenKindSchema.optional().openapi({
+      description: "Token kind; defaults to `runtime`.",
+    }),
   })
   .openapi("CreateAgentTokenBody");
 

@@ -517,6 +517,7 @@ function makeMockDeps(): AdminDeps {
           id: TOKEN_ID,
           agentId: AGENT_ID,
           token: "sha256hash",
+          kind: "runtime" as const,
           label: "test token",
           createdAt: new Date("2024-01-01"),
           revokedAt: null,
@@ -529,6 +530,7 @@ function makeMockDeps(): AdminDeps {
           id: TOKEN_ID,
           agentId: AGENT_ID,
           token: "sha256hashvalue",
+          kind: "runtime" as const,
           label: "test token",
           createdAt: new Date("2024-01-01"),
           revokedAt: null,
@@ -538,11 +540,12 @@ function makeMockDeps(): AdminDeps {
         id: TOKEN_ID,
         agentId: AGENT_ID,
         token: "sha256hashvalue",
+        kind: "runtime" as const,
         label: "test token",
         createdAt: new Date("2024-01-01"),
         revokedAt: new Date("2024-01-02"),
       }),
-      validate: async () => ({ agentId: AGENT_ID }),
+      validate: async () => ({ agentId: AGENT_ID, kind: "runtime" as const }),
     },
     agentPluginService: {
       list: async () => [
@@ -1392,7 +1395,10 @@ describe("admin API — GitHub installations snapshot", () => {
 
   it("the agent's own bearer token is accepted (200)", async () => {
     const app = createAdminApp(
-      makeDepsWithTokenValidation(async () => ({ agentId: AGENT_ID })),
+      makeDepsWithTokenValidation(async () => ({
+        agentId: AGENT_ID,
+        kind: "runtime" as const,
+      })),
     );
     const res = await put(app, BODY, {
       Cookie: "",
@@ -1403,7 +1409,10 @@ describe("admin API — GitHub installations snapshot", () => {
 
   it("a bearer token owned by a different agent is rejected (403)", async () => {
     const app = createAdminApp(
-      makeDepsWithTokenValidation(async () => ({ agentId: "other-agent" })),
+      makeDepsWithTokenValidation(async () => ({
+        agentId: "other-agent",
+        kind: "runtime" as const,
+      })),
     );
     const putRes = await put(app, BODY, {
       Cookie: "",
@@ -1510,6 +1519,78 @@ describe("admin API — tokens", () => {
     expect(body.rawToken).toBeDefined();
     expect(typeof body.rawToken).toBe("string");
     expect(body.token).toBeDefined();
+  });
+
+  it("POST /agents/:id/tokens with kind tools: list shows the kind", async () => {
+    type Row = {
+      id: string;
+      agentId: string;
+      token: string;
+      label: string | null;
+      kind: "runtime" | "tools";
+      createdAt: Date;
+      revokedAt: Date | null;
+    };
+    const rows: Row[] = [];
+    const base = makeMockDeps();
+    const deps: AdminDeps = {
+      ...base,
+      agentTokenService: {
+        ...base.agentTokenService,
+        create: async (agentId, label, kind = "runtime") => {
+          const token: Row = {
+            id: `tok-${rows.length + 1}`,
+            agentId,
+            token: "hash",
+            label: label ?? null,
+            kind,
+            createdAt: new Date("2024-01-01"),
+            revokedAt: null,
+          };
+          rows.push(token);
+          return { token, rawToken: "raw" };
+        },
+        listForAgent: async () => rows,
+      },
+    };
+    const app = createAdminApp(deps);
+    const headers = {
+      "Content-Type": "application/json",
+      Cookie: `admin_session=${cookie}`,
+    };
+    const created = await app.request(`/agents/${AGENT_ID}/tokens`, {
+      method: "POST",
+      body: JSON.stringify({ label: "tools", kind: "tools" }),
+      headers,
+    });
+    expect(created.status).toBe(201);
+    expect((await created.json()).token.kind).toBe("tools");
+    // Omitted kind defaults to runtime.
+    await app.request(`/agents/${AGENT_ID}/tokens`, {
+      method: "POST",
+      body: JSON.stringify({ label: "default" }),
+      headers,
+    });
+    const list = await app.request(`/agents/${AGENT_ID}/tokens`, { headers });
+    expect(list.status).toBe(200);
+    const { tokens } = await list.json();
+    expect(tokens.map((t: { kind: string }) => t.kind)).toEqual([
+      "tools",
+      "runtime",
+    ]);
+  });
+
+  it("POST /agents/:id/tokens rejects an invalid kind with 400", async () => {
+    const app = createAdminApp(makeMockDeps());
+    const res = await app.request(`/agents/${AGENT_ID}/tokens`, {
+      method: "POST",
+      body: JSON.stringify({ kind: "admin" }),
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `admin_session=${cookie}`,
+      },
+    });
+    expect(res.status).toBe(400);
   });
 
   it("GET /agents/:id/tokens returns list WITHOUT rawToken", async () => {
@@ -1862,7 +1943,7 @@ describe("admin API — POST /agents", () => {
       ...makeMockDeps(),
       agentTokenService: {
         ...makeMockDeps().agentTokenService,
-        validate: async () => ({ agentId: AGENT_ID }),
+        validate: async () => ({ agentId: AGENT_ID, kind: "runtime" as const }),
       },
     };
     const app = createAdminApp(deps);
@@ -2292,7 +2373,10 @@ describe("admin API — delete agent", () => {
   it("DELETE /agents/:id with per-agent bearer → 403", async () => {
     const provisioner = new RecordingProvisioner();
     const deps: AdminDeps = {
-      ...makeDepsWithTokenValidation(async () => ({ agentId: AGENT_ID })),
+      ...makeDepsWithTokenValidation(async () => ({
+        agentId: AGENT_ID,
+        kind: "runtime" as const,
+      })),
       provisioner,
     };
     const app = createAdminApp(deps);
@@ -2317,6 +2401,7 @@ describe("admin API — POST /agents/reconcile", () => {
   it("POST /agents/reconcile with per-agent bearer → 403", async () => {
     const deps = makeDepsWithTokenValidation(async () => ({
       agentId: AGENT_ID,
+      kind: "runtime" as const,
     }));
     const app = createAdminApp(deps);
     const res = await app.request("/agents/reconcile", {
@@ -2548,7 +2633,10 @@ describe("admin API — POST /agents/federation/strip-credentials", () => {
       ...deps,
       agentTokenService: {
         ...deps.agentTokenService,
-        validate: async () => ({ agentId: "managed-a" }),
+        validate: async () => ({
+          agentId: "managed-a",
+          kind: "runtime" as const,
+        }),
       },
     });
     const res = await app.request(
@@ -2570,7 +2658,10 @@ describe("admin API — POST /agents/federation/strip-credentials", () => {
       ...deps,
       agentTokenService: {
         ...deps.agentTokenService,
-        validate: async () => ({ agentId: "federation" }),
+        validate: async () => ({
+          agentId: "federation",
+          kind: "runtime" as const,
+        }),
       },
     });
     const res = await app.request(
@@ -2658,6 +2749,7 @@ describe("admin API — bearer token auth", () => {
   it("GET /agents/:id/envs accepts a valid bearer token (200)", async () => {
     const deps = makeDepsWithTokenValidation(async () => ({
       agentId: AGENT_ID,
+      kind: "runtime" as const,
     }));
     const app = createAdminApp(deps);
     const res = await app.request(`/agents/${AGENT_ID}/envs`, {
@@ -2669,6 +2761,7 @@ describe("admin API — bearer token auth", () => {
   it("GET /agents/:id/tools accepts a valid bearer token (200)", async () => {
     const deps = makeDepsWithTokenValidation(async () => ({
       agentId: AGENT_ID,
+      kind: "runtime" as const,
     }));
     const app = createAdminApp(deps);
     const res = await app.request(`/agents/${AGENT_ID}/tools`, {
@@ -2747,7 +2840,10 @@ describe("admin API — provision agent", () => {
   it("POST /agents/:id/provision with per-agent bearer → 403 (no provision call)", async () => {
     const provisioner = new RecordingProvisioner();
     const deps: AdminDeps = {
-      ...makeDepsWithTokenValidation(async () => ({ agentId: AGENT_ID })),
+      ...makeDepsWithTokenValidation(async () => ({
+        agentId: AGENT_ID,
+        kind: "runtime" as const,
+      })),
       provisioner,
     };
     const app = createAdminApp(deps);
@@ -7028,6 +7124,7 @@ describe("admin API — baked marketplaces report", () => {
     let baked: string[] = [];
     const base = makeDepsWithTokenValidation(async () => ({
       agentId: tokenAgentId,
+      kind: "runtime" as const,
     }));
     const deps: AdminDeps = {
       ...base,
@@ -7144,7 +7241,9 @@ describe("admin API — PATCH /agents/:id githubUsername (GHE-2.1)", () => {
       agentTokenService: {
         ...base.agentTokenService,
         validate: async (t: string) =>
-          t === AGENT_KEY ? { agentId: AGENT_ID } : null,
+          t === AGENT_KEY
+            ? { agentId: AGENT_ID, kind: "runtime" as const }
+            : null,
       },
       agentService: {
         ...base.agentService,
@@ -7535,7 +7634,9 @@ describe("admin API — agent App installation repos and GitHub Sync (IRM-1.2, I
       agentTokenService: {
         ...base.agentTokenService,
         validate: async (t: string) =>
-          t === AGENT_KEY ? { agentId: AGENT_ID } : null,
+          t === AGENT_KEY
+            ? { agentId: AGENT_ID, kind: "runtime" as const }
+            : null,
       },
       githubInstallationRepos,
       githubSync,

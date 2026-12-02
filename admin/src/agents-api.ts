@@ -3096,6 +3096,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { token, rawToken } = await agentTokenService.create(
       agentId,
       body?.label,
+      body?.kind,
     );
     // Return the token record (without the hashed token value) + rawToken
     const { token: _hash, ...tokenMeta } = token;

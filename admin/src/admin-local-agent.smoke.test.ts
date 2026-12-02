@@ -206,6 +206,7 @@ function makeMockDeps(overrides?: Partial<AdminUIDeps>): AdminUIDeps {
           revokedAt: null,
           agentId: NEW_AGENT_ID,
           token: "hash",
+          kind: "runtime" as const,
         },
         rawToken: "sw_raw123456",
       }),

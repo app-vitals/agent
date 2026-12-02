@@ -1908,6 +1908,16 @@ describe("renderAgentDetailPage — tokens", () => {
     expect(html).toContain(">Active<");
   });
 
+  test("token list shows each token's kind (runtime when unset)", () => {
+    const html = render([
+      { ...TOKEN_ACTIVE, kind: "tools" },
+      { ...TOKEN_REVOKED, kind: undefined },
+    ]);
+    expect(html).toContain("<th>Kind</th>");
+    expect(html).toContain("<td>tools</td>");
+    expect(html).toContain("<td>runtime</td>");
+  });
+
   test("active token: Revoke form present", () => {
     const html = render([TOKEN_ACTIVE]);
     expect(html).toContain(

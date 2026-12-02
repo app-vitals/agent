@@ -7,14 +7,19 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import type { AgentToken, PrismaClient } from "../prisma/client/client.ts";
+import type {
+  AgentToken,
+  AgentTokenKind,
+  PrismaClient,
+} from "../prisma/client/client.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 
-export type { AgentToken };
+export type { AgentToken, AgentTokenKind };
 
 export interface AgentTokenValidated {
   agentId: string;
+  kind: AgentTokenKind;
 }
 
 function hashToken(raw: string): string {
@@ -39,6 +44,7 @@ export class AgentTokenService {
   async create(
     agentId: string,
     label?: string,
+    kind: AgentTokenKind = "runtime",
   ): Promise<{ token: AgentToken; rawToken: string }> {
     const agent = await this.prisma.agent.findUnique({
       where: { id: agentId },
@@ -51,14 +57,14 @@ export class AgentTokenService {
     const hashed = hashToken(rawToken);
 
     const token = await this.prisma.agentToken.create({
-      data: { agentId, token: hashed, label },
+      data: { agentId, token: hashed, label, kind },
     });
 
     return { token, rawToken };
   }
 
   /**
-   * Validate a raw token. Returns { agentId } if valid and not revoked,
+   * Validate a raw token. Returns { agentId, kind } if valid and not revoked,
    * or null if the token is unknown or revoked.
    */
   async validate(raw: string): Promise<AgentTokenValidated | null> {
@@ -67,7 +73,7 @@ export class AgentTokenService {
       where: { token: hashed },
     });
     if (!record || record.revokedAt !== null) return null;
-    return { agentId: record.agentId };
+    return { agentId: record.agentId, kind: record.kind };
   }
 
   /**

@@ -397,6 +397,7 @@ function makeMockDeps(): AdminDeps {
           id: "token-id",
           agentId: AGENT_ID,
           token: "sha256hash",
+          kind: "runtime" as const,
           label: null,
           createdAt: new Date(),
           revokedAt: null,
@@ -409,6 +410,7 @@ function makeMockDeps(): AdminDeps {
         id: "token-id",
         agentId: AGENT_ID,
         token: "sha256hash",
+        kind: "runtime" as const,
         label: null,
         createdAt: new Date(),
         revokedAt: new Date(),
@@ -778,7 +780,7 @@ describe("admin API — GET /agents/all/cron-runs/stats", () => {
       agentTokenService: {
         ...makeMockDeps().agentTokenService,
         // Returns a per-agent token (not admin)
-        validate: async () => ({ agentId: AGENT_ID }),
+        validate: async () => ({ agentId: AGENT_ID, kind: "runtime" as const }),
       },
     };
     const app = createAdminApp(deps);
@@ -803,7 +805,7 @@ describe("admin API — GET /agents/:id/cron-runs/stats", () => {
       },
       agentTokenService: {
         ...base.agentTokenService,
-        validate: async () => ({ agentId: AGENT_ID }),
+        validate: async () => ({ agentId: AGENT_ID, kind: "runtime" as const }),
       },
     };
   }
@@ -859,7 +861,7 @@ describe("admin API — GET /agents/:id/cron-runs/outcomes", () => {
       },
       agentTokenService: {
         ...base.agentTokenService,
-        validate: async () => ({ agentId: AGENT_ID }),
+        validate: async () => ({ agentId: AGENT_ID, kind: "runtime" as const }),
       },
     };
   }
@@ -962,7 +964,7 @@ describe("admin API — GET /agents/all/cron-runs/outcomes", () => {
       ...makeMockDeps(),
       agentTokenService: {
         ...makeMockDeps().agentTokenService,
-        validate: async () => ({ agentId: AGENT_ID }),
+        validate: async () => ({ agentId: AGENT_ID, kind: "runtime" as const }),
       },
     };
     const app = createAdminApp(deps);

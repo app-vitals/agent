@@ -210,6 +210,7 @@ const MOCK_TOKEN = {
   id: "token-1",
   agentId: AGENT_ID,
   token: "hashed",
+  kind: "runtime" as const,
   label: "CI",
   createdAt: new Date("2024-01-01"),
   revokedAt: null,

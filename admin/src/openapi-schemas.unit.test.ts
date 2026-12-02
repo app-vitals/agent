@@ -58,6 +58,7 @@ const validToken = {
   id: "cuid4",
   agentId: "cuid1",
   label: "ci-token",
+  kind: "runtime" as const,
   createdAt: now,
   revokedAt: null,
 };

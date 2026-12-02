@@ -228,12 +228,20 @@ model AgentTool {
 // creation; only the SHA-256 hash is stored. Token validation is O(1) via the
 // hash index.
 
+// What an agent API token is for: `runtime` (the agent process) or `tools`
+// (the model's own process). Existing rows are `runtime`.
+enum AgentTokenKind {
+  runtime
+  tools
+}
+
 model AgentToken {
   id        String    @id @default(cuid())
   agentId   String
   agent     Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
   token     String    @unique // SHA-256 hash of the raw token (hex)
   label     String?
+  kind      AgentTokenKind @default(runtime)
   createdAt DateTime  @default(now())
   revokedAt DateTime?
 }

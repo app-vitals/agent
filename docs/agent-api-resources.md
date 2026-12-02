@@ -54,7 +54,7 @@ Per-agent bearer tokens for scoped API access. The raw token is returned once at
 POST /agents/:id/tokens
 ```
 
-Body (optional): `{ label?: string }`. Returns `201` with `{ token: { id, agentId, label, createdAt, revokedAt }, rawToken }` where `rawToken` is the raw value — save it immediately.
+Body (optional): `{ label?: string, kind?: "runtime" | "tools" }`. `kind` says what the token is for: `runtime` (the agent process, the default) or `tools` (the model's own process); any other value is rejected with `400`. Returns `201` with `{ token: { id, agentId, label, kind, createdAt, revokedAt }, rawToken }` where `rawToken` is the raw value — save it immediately.
 
 ### List tokens
 
@@ -62,7 +62,7 @@ Body (optional): `{ label?: string }`. Returns `201` with `{ token: { id, agentI
 GET /agents/:id/tokens
 ```
 
-Returns `{ tokens: AgentToken[] }` (metadata only — the hash is never returned). Raw token values are never returned after creation.
+Returns `{ tokens: AgentToken[] }` (each with its `kind`; metadata only — the hash is never returned). Raw token values are never returned after creation.
 
 ### Revoke token
 
