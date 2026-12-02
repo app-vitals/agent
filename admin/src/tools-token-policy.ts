@@ -447,7 +447,9 @@ export function isToolsKindScope(scope: AdminScope | undefined): boolean {
 
 // ─── Content-level exceptions ─────────────────────────────────────────────────
 
-const PRECHECK_PART = "[A-Za-z0-9_.-]+";
+// Each part must start alphanumeric so `.`/`..` can't traverse out of the
+// plugin dir when the runtime joins `<cache>/<plugin>/scripts/<script>`.
+const PRECHECK_PART = "[A-Za-z0-9][A-Za-z0-9_.-]*";
 const TOOLS_PRECHECK_RE = new RegExp(`^${PRECHECK_PART}:${PRECHECK_PART}$`);
 
 /** True for a `plugin:script` reference (no path forms, no spaces or slashes). */
