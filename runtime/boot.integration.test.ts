@@ -210,6 +210,8 @@ async function shutdownAndWait(
   b: Booted,
   signal: "SIGTERM" | "SIGINT" = "SIGTERM",
 ) {
+  // Signal handlers register at the end of startAgent; wait for them.
+  await b.waitFor("[agent] ready");
   b.proc.kill(signal);
   return await b.exited;
 }
