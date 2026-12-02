@@ -47,7 +47,7 @@ Repo: `app-vitals/agent`. Spec: `planning/agent-token-capability-split/PRODUCT-S
 
 | Task | Title | Layer | Hours | Complexity | Model | Depends on |
 |------|-------|-------|-------|------------|-------|------------|
-| agent-token-capability-split-1.1 | feat: add a runtime or tools kind to agent tokens and carry it through auth | Database | 3 | 4 | sonnet | — |
+| agent-token-capability-split-1.1 | feat: add a runtime or tools kind to agent tokens and carry it through auth | Database | 3 | 4 | sonnet | agent-token-capability-split-4.3 (added in pass 2) |
 | agent-token-capability-split-1.2 | feat: enforce a tools-token route policy | API | 4 | 4 | sonnet | 1.1 |
 | agent-token-capability-split-2.1 | feat: mint a tools token per agent and store it in the env bundle | Background | 3 | 4 | sonnet | 1.1, agent-env-secret-hardening-1.2, agent-env-secret-hardening-2.1 |
 | agent-token-capability-split-2.2 | feat: give the model's process the tools token, with a fallback | Shared | 2 | 3 | sonnet | 2.1, 1.2 |
@@ -61,7 +61,7 @@ Repo: `app-vitals/agent`. Spec: `planning/agent-token-capability-split/PRODUCT-S
 [PRIOR SESSION]  agent-env-secret-hardening-1.2 (PR open), agent-env-secret-hardening-2.1 (pending)
 
 [START]
-  └─ agent-token-capability-split-1.1: token kind
+  └─ agent-token-capability-split-1.1: token kind (pass 2: needs 4.3, see the pass 2 map)
         ├─ agent-token-capability-split-1.2: tools policy
         │     ├─ agent-token-capability-split-3.1: docs and skill (needs 1.2)
         │     └─ agent-token-capability-split-2.2: child gets tools token (needs 2.1, 1.2)
@@ -104,7 +104,7 @@ Task 1.1's PR failed the `shipwright consumer compat` check, which runs against 
 
 ### Amendments to existing tasks
 
-- **1.1:** column is `kind TEXT NOT NULL DEFAULT 'runtime'` with no enum; depends on 4.1. PR #421 is reworked, not replaced.
+- **1.1:** column is `kind TEXT NOT NULL DEFAULT 'runtime'` with no enum; depends on 4.3 (which depends on 4.1). PR #421 is reworked, not replaced.
 - **1.2:** adds an optional `toolsTokenPolicy` member to `AdminExtension` (additive) so extensions can declare allow or deny for their own routes; routes with no declaration default to allowed.
 
 ### Tasks
@@ -119,8 +119,8 @@ Task 1.1's PR failed the `shipwright consumer compat` check, which runs against 
 
 ```
 agent-token-capability-split-4.1 (shipwright: fixture helper)
-  ├─ agent-token-capability-split-1.1 (amended: needs 4.1)
-  └─ agent-token-capability-split-4.3 (HITL: unblock 1.1)
+  └─ agent-token-capability-split-4.3 (HITL: confirm 4.1 merged to shipwright main)
+        └─ agent-token-capability-split-1.1 (amended: needs 4.3)
 
 agent-token-capability-split-1.2
   └─ agent-token-capability-split-4.2 (shipwright: declare the deny through the hook; needs 1.2@released)
