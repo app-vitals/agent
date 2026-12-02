@@ -588,18 +588,12 @@ export function createRunClaude(
     extraEnv?: Record<string, string>,
     onEarlySessionId?: EarlySessionIdCallback,
   ): Promise<ClaudeRunResult> {
-    // Strip SENTRY_DSN so a spawned Claude Code session (and any `bun test`
-    // it runs internally) can never construct a real Sentry client from
-    // ambient env — this is not the agent's own operational Sentry
-    // reporting (see the reportCronFailure / captureException call sites),
-    // which runs in this parent process against its own client, unaffected
-    // by the child's env.
-    const { SENTRY_DSN: _sentryDsn, ...spawnEnv } = process.env;
-    // Runtime-only secrets (GitHub App key, Slack signing/app secrets, admin
-    // tokens, ...) are stripped by buildChildEnv: the model's process never
-    // needs them. extraEnv is layered on last (after both strips) as a
-    // per-run override point — if a caller somehow passed SENTRY_DSN in
-    // extraEnv, it would deliberately win.
+    // buildChildEnv strips runtime-only vars (GitHub App key, Slack
+    // signing/app secrets, voice keys, SENTRY_DSN, ...): the model's process
+    // never needs them, and without SENTRY_DSN a spawned Claude Code session
+    // (and any `bun test` it runs) can't construct a real Sentry client. This
+    // is not the agent's own Sentry reporting, which runs in this parent
+    // process. extraEnv is layered on last as a per-run override point.
     //
     // Every other variable is passed through: the CLI (and every install/build
     // it runs in turn) inherits the ambient environment, so operator-defined
@@ -608,7 +602,7 @@ export function createRunClaude(
     // plugins/shipwright/references/toolchain-patterns.md ("Environment
     // Passthrough to Install Children") for the one place that is NOT true — a
     // target repo whose task runner enforces a strict env allowlist.
-    const spawnEnvironment = buildChildEnv(spawnEnv, extraEnv);
+    const spawnEnvironment = buildChildEnv(process.env, extraEnv);
     // Two literal option objects rather than one spread: the "pipe" literals
     // have to stay literal for Bun.spawn's overloads to type stdout/stderr as
     // readable streams rather than the widened number|stream|undefined union.

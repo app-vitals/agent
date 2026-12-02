@@ -18,9 +18,42 @@ describe("buildChildEnv", () => {
     expect(child.MY_OPERATOR_VAR).toBe("x");
   });
 
-  test("keeps SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN for the task-store skill", () => {
-    const child = buildChildEnv({ SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "admin" });
-    expect(child.SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN).toBe("admin");
+  test("RUNTIME_ONLY_ENV_VARS is exactly the runtime-consumed set", () => {
+    expect([...(RUNTIME_ONLY_ENV_VARS as readonly string[])].sort()).toEqual(
+      [
+        "GH_APP_PRIVATE_KEY",
+        "GH_APP_CLIENT_SECRET",
+        "SLACK_APP_TOKEN",
+        "SLACK_SIGNING_SECRET",
+        "SLACK_CLIENT_SECRET",
+        "SENTRY_DSN",
+        "GROQ_API_KEY",
+        "ELEVENLABS_API_KEY",
+      ].sort(),
+    );
+  });
+
+  test("service-side secrets pass through when an operator set them on the agent", () => {
+    const names = [
+      "SLACK_ADMIN_TOKEN",
+      "SHIPWRIGHT_ADMIN_API_KEYS",
+      "SHIPWRIGHT_ENCRYPTION_KEY",
+      "SHIPWRIGHT_SESSION_SECRET",
+      "SHIPWRIGHT_ADMIN_VAPID_PRIVATE_KEY",
+      "SHIPWRIGHT_ADMIN_PUSH_WEBHOOK_TOKEN",
+      "SHIPWRIGHT_CHAT_PUSH_WEBHOOK_TOKEN",
+      "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
+      "SHIPWRIGHT_CHAT_SERVICE_ADMIN_TOKEN",
+      "GOOGLE_CLIENT_SECRET",
+    ];
+    const env = Object.fromEntries(names.map((n) => [n, "v"]));
+    const child = buildChildEnv(env);
+    for (const n of names) expect(child[n]).toBe("v");
+  });
+
+  test("drops SENTRY_DSN, which is runtime-only but not a secret-shaped var", () => {
+    const child = buildChildEnv({ SENTRY_DSN: "https://x@sentry.invalid/1" });
+    expect("SENTRY_DSN" in child).toBe(false);
   });
 
   test("extra is applied last and wins, even over a runtime-only key", () => {
