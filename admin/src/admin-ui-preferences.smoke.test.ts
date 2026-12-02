@@ -121,6 +121,22 @@ describe("Settings > Preferences", () => {
     expect(store.has("mem-1")).toBe(false);
   });
 
+  it("treats a save with an unreadable body as clear", async () => {
+    const { app, store } = setup();
+    store.set("mem-1", "Asia/Tokyo");
+    const res = await app.request("/admin/settings/preferences/save", {
+      method: "POST",
+      body: "not-a-form",
+      headers: {
+        "Content-Type": "multipart/form-data",
+        cookie: await session(),
+      },
+      redirect: "manual",
+    });
+    expect(res.status).toBe(302);
+    expect(store.get("mem-1")).toBeNull();
+  });
+
   it("403s a save from a viewer with no member profile", async () => {
     const { app } = setup({ member: false });
     const res = await post(app, "/admin/settings/preferences/save", {

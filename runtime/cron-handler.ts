@@ -9,6 +9,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { buildChildEnv } from "@app-vitals/agent-lib/child-env";
 import type { WebClient } from "@slack/web-api";
 import {
   ClaudeRunError,
@@ -353,7 +354,8 @@ export async function handleCronRequest(
       // preCheck reads boot-time credentials — e.g. a rotated
       // SHIPWRIGHT_TASK_STORE_TOKEN — and fails (401) until the pod restarts.
       // Mirrors setup.ts defaultExec, which documents the same gotcha.
-      env: process.env,
+      // buildChildEnv strips runtime-only secrets from that live snapshot.
+      env: buildChildEnv(process.env),
       stdout: "pipe",
       stderr: "pipe",
     });

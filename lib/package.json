@@ -14,6 +14,7 @@
   "exports": {
     "./admin-types": "./admin-types.ts",
     "./chat-notify": "./chat-notify.ts",
+    "./child-env": "./child-env.ts",
     "./claude-timeout": "./claude-timeout.ts",
     "./cli-flags": "./cli-flags.ts",
     "./clone-plan": "./clone-plan.ts",

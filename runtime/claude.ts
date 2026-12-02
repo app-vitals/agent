@@ -1,3 +1,4 @@
+import { buildChildEnv } from "@app-vitals/agent-lib/child-env";
 import { DEFAULT_ANTHROPIC_MODEL } from "@app-vitals/agent-lib/default-agent-env";
 import type { ProgressPhase } from "@app-vitals/agent-lib/progress-phases";
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
@@ -587,25 +588,21 @@ export function createRunClaude(
     extraEnv?: Record<string, string>,
     onEarlySessionId?: EarlySessionIdCallback,
   ): Promise<ClaudeRunResult> {
-    // Strip SENTRY_DSN so a spawned Claude Code session (and any `bun test`
-    // it runs internally) can never construct a real Sentry client from
-    // ambient env — this is not the agent's own operational Sentry
-    // reporting (see the reportCronFailure / captureException call sites),
-    // which runs in this parent process against its own client, unaffected
-    // by the child's env.
-    const { SENTRY_DSN: _sentryDsn, ...spawnEnv } = process.env;
-    // extraEnv is layered on last (after the SENTRY_DSN strip) as a per-run
-    // override point — if a caller somehow passed SENTRY_DSN in extraEnv, it
-    // would deliberately win.
+    // buildChildEnv strips runtime-only vars (GitHub App key, Slack
+    // signing/app secrets, voice keys, SENTRY_DSN, ...): the model's process
+    // never needs them, and without SENTRY_DSN a spawned Claude Code session
+    // (and any `bun test` it runs) can't construct a real Sentry client. This
+    // is not the agent's own Sentry reporting, which runs in this parent
+    // process. extraEnv is layered on last as a per-run override point.
     //
-    // Nothing else is filtered: the CLI (and every install/build it runs in
-    // turn) inherits the ambient environment wholesale, so tooling cache vars
-    // like npm_config_cache / YARN_CACHE_FOLDER / PIP_CACHE_DIR reach child
-    // install processes intact. See plugins/shipwright/references/
-    // toolchain-patterns.md ("Environment Passthrough to Install Children")
-    // for the one place that is NOT true — a target repo whose task runner
-    // enforces a strict env allowlist.
-    const spawnEnvironment = { ...spawnEnv, ...extraEnv };
+    // Every other variable is passed through: the CLI (and every install/build
+    // it runs in turn) inherits the ambient environment, so operator-defined
+    // vars and tooling cache vars like npm_config_cache / YARN_CACHE_FOLDER /
+    // PIP_CACHE_DIR reach child install processes intact. See
+    // plugins/shipwright/references/toolchain-patterns.md ("Environment
+    // Passthrough to Install Children") for the one place that is NOT true — a
+    // target repo whose task runner enforces a strict env allowlist.
+    const spawnEnvironment = buildChildEnv(process.env, extraEnv);
     // Two literal option objects rather than one spread: the "pipe" literals
     // have to stay literal for Bun.spawn's overloads to type stdout/stderr as
     // readable streams rather than the widened number|stream|undefined union.
