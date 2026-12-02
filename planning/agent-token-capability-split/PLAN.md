@@ -133,3 +133,50 @@ agent-token-capability-split-1.2
 - `kind` is a text column with a default, not a Prisma enum, to satisfy shipwright's additive-migration guard without changing the guard. Confirmed in chat.
 - Compat fixes that shipwright needs go in shipwright tasks inside this session, ordered before the agent tasks they unblock. Confirmed in chat.
 - Task 1.1 stays blocked until 4.1 has merged; 4.3 is the HITL that unblocks it. Confirmed in chat.
+
+## Pass 3 — 2026-12-02 — specs (none new; restrict the runtime token)
+
+Pass 1 restricts the tools token. The runtime-kind token is still broad: it can mint tokens and write env, tools, plugins, marketplaces and crons, though the runtime never does any of that. This pass adds a denylist for the runtime kind, with a kill switch and a human observation gate before the switch is removed. Task 1.2 is in progress, so it is not amended; everything here is new tasks, plus one amendment to the pending task 4.2.
+
+### What the runtime token actually calls
+
+From a read of `runtime/` in the agent repo and the coding extension in shipwright: `GET /config`, `GET /crons`, `POST /crons/reconcile`, `POST /template/reconcile`, cron run `POST`, `PATCH` and `GET`, `PUT` and `GET /github-installations`, `PUT` and `GET /baked-marketplaces`, `POST` and `GET /chat-tokens/daily`, and `POST /work-queue` (the coding extension's work-queue reporter). The runtime token is used only by runtime code, a closed set, which keeps the risk of a missed route low.
+
+### Design
+
+- **Denylist, not allowlist.** For a runtime-kind token the policy layer from 1.2 returns 403 on: token create, list and revoke; env POST, PATCH and DELETE; tool POST, PATCH and DELETE; plugin POST, PATCH and DELETE; marketplace POST and DELETE; cron create (`POST /crons`) and cron `PATCH` and `DELETE` by id. Everything else, including every route the runtime uses and every route an extension adds, stays allowed. Platform code does not know shipwright's coding routes, so denying `PUT phase-methodology` for the runtime kind is out of scope (accepted gap).
+- **Kill switch.** An admin env var `SHIPWRIGHT_RUNTIME_TOKEN_POLICY` with values `enforce` (default) and `off`. With `off`, runtime-kind tokens are not restricted. A one-line log, `[token-policy] runtime token denied METHOD path`, is written on every denial so the observation gate has something to read.
+- **Ordering.** After 1.2 (the policy layer) and 2.4 (fail-closed), so tools enforcement and the runtime change do not roll out together.
+- **Observation, then removal.** A HITL gate watches the denial log and config-sync health across agents for a full cron cycle after the release; a final task removes the switch once the gate is done.
+
+### Amendment to 4.2 (shipwright, pending)
+
+Also declare `POST /agents/{id}/work-queue` denied for tools tokens. Only the runtime's coding extension posts it (`work-queue-reporter.ts`); a tools token could otherwise forge the admin's queue view. `GET /work-queue` stays allowed because skills read it to investigate crons.
+
+### Tasks
+
+| Task | Title | Layer | Hours | Complexity | Model | Depends on |
+|------|-------|-------|-------|------------|-------|------------|
+| agent-token-capability-split-5.1 | feat: enforce a runtime-token denylist with an admin kill switch | API | 3 | 3 | sonnet | 1.2, 2.4 |
+| agent-token-capability-split-5.2 | chore: observe runtime-token denials across agents (HITL) | CLI | 1 | 1 | haiku | 5.1@released |
+| agent-token-capability-split-5.3 | chore: remove the runtime-token policy kill switch | API | 1 | 2 | haiku | 5.2 |
+
+### Dependency Map
+
+```
+agent-token-capability-split-1.2 ─┐
+agent-token-capability-split-2.4 ─┴─ agent-token-capability-split-5.1: enforce + kill switch
+                                          └─ agent-token-capability-split-5.2 (HITL: observe; needs 5.1@released)
+                                                └─ agent-token-capability-split-5.3: remove the switch
+```
+
+`5.1@released` was checked: tasks in `app-vitals/agent` reach `released`, not `deployed`, so the gate is a HITL.
+
+### Breaking Change Scan
+
+5.1 changes runtime-token behavior but no types: new env var (documented for `check:config-docs`), no new required dependency. A missed runtime route would 403 config sync, which is why the kill switch exists. 5.3 removes the env var introduced in 5.1; an unknown env var is ignored by existing deployments, so removal is safe. Safe to deploy standalone: yes.
+
+### Decision Log
+
+- No observe-only mode in the policy layer; enforce with a kill switch, then observe the denial log under a HITL gate, then remove the switch. Confirmed in chat.
+- Runtime denylist covers platform routes only; extension routes default to allowed for the runtime kind. Confirmed in chat.
