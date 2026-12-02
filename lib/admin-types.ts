@@ -5467,6 +5467,7 @@ export interface components {
             agentId: string;
             /** @example ci-runner */
             label?: string | null;
+            kind: components["schemas"]["AgentTokenKind"];
             /**
              * Format: date-time
              * @example 2026-01-01T00:00:00.000Z
@@ -5478,9 +5479,15 @@ export interface components {
              */
             revokedAt?: string | null;
         };
+        /**
+         * @description What the token is for: `runtime` (the agent process) or `tools` (the model's own process).
+         * @enum {string}
+         */
+        AgentTokenKind: "runtime" | "tools";
         CreateAgentTokenBody: {
             /** @example ci-runner */
             label?: string;
+            kind?: components["schemas"]["AgentTokenKind"] & unknown;
         };
         TokensWrapper: {
             tokens: components["schemas"]["AgentToken"][];

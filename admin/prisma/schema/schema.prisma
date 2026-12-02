@@ -234,6 +234,11 @@ model AgentToken {
   agent     Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
   token     String    @unique // SHA-256 hash of the raw token (hex)
   label     String?
+  // What the token is for: "runtime" (the agent process) or "tools" (the
+  // model's own process). Existing rows are "runtime". A TEXT column with a
+  // DB CHECK constraint (not a native enum) so the migration stays additive;
+  // values are validated in code by AgentTokenService (agent-tokens.ts).
+  kind      String    @default("runtime")
   createdAt DateTime  @default(now())
   revokedAt DateTime?
 }

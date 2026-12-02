@@ -11,7 +11,7 @@ import type { Caller } from "@app-vitals/agent-lib/request-context";
 import { Hono } from "hono";
 import { sign } from "hono/jwt";
 import type { AgentTokenService, AgentTokenValidated } from "./agent-tokens.ts";
-import type { AdminAuthEnv } from "./api-auth.ts";
+import type { AdminAuthEnv, AdminScope } from "./api-auth.ts";
 import {
   AGENT_CROSS_ROUTES,
   createAdminAuthMiddleware,
@@ -133,7 +133,9 @@ describe("createAdminAuthMiddleware — session cookie", () => {
 describe("createAdminAuthMiddleware — bearer token", () => {
   it("passes when a valid bearer token is provided", async () => {
     const app = buildApp(async (raw) =>
-      raw === VALID_RAW_TOKEN ? { agentId: AGENT_ID } : null,
+      raw === VALID_RAW_TOKEN
+        ? { agentId: AGENT_ID, kind: "runtime" as const }
+        : null,
     );
     const res = await app.request("/test", {
       headers: { Authorization: `Bearer ${VALID_RAW_TOKEN}` },
@@ -141,6 +143,58 @@ describe("createAdminAuthMiddleware — bearer token", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.ok).toBe(true);
+  });
+
+  it("exposes the token kind on the caller scope", async () => {
+    for (const kind of ["runtime", "tools"] as const) {
+      let seen: AdminScope | undefined;
+      const mock: Pick<AgentTokenService, "validate"> = {
+        validate: async () => ({ agentId: AGENT_ID, kind }),
+      };
+      const app = new Hono<AdminAuthEnv>();
+      app.use(
+        "*",
+        createAdminAuthMiddleware({
+          sessionSecret: SESSION_SECRET,
+          agentTokenService: mock,
+        }),
+      );
+      app.get("/test", (c) => {
+        seen = c.get("scope");
+        return c.json({ ok: true });
+      });
+      const res = await app.request("/test", {
+        headers: { Authorization: `Bearer ${VALID_RAW_TOKEN}` },
+      });
+      expect(res.status).toBe(200);
+      expect(seen).toEqual({
+        kind: "agent",
+        agentId: AGENT_ID,
+        tokenKind: kind,
+      });
+    }
+  });
+
+  it("does not set tokenKind for env-key callers", async () => {
+    let seen: AdminScope | undefined;
+    const app = new Hono<AdminAuthEnv>();
+    app.use(
+      "*",
+      createAdminAuthMiddleware({
+        sessionSecret: SESSION_SECRET,
+        agentTokenService: { validate: async () => null },
+        adminApiKeys: new Map([["env-key", { name: "env", scope: AGENT_ID }]]),
+      }),
+    );
+    app.get("/test", (c) => {
+      seen = c.get("scope");
+      return c.json({ ok: true });
+    });
+    const res = await app.request("/test", {
+      headers: { Authorization: "Bearer env-key" },
+    });
+    expect(res.status).toBe(200);
+    expect(seen?.tokenKind).toBeUndefined();
   });
 
   it("returns 401 when bearer token is invalid (validate returns null)", async () => {
@@ -209,7 +263,9 @@ describe("createAdminAuthMiddleware — bearer token", () => {
 describe("createAdminAuthMiddleware — bearer token scope enforcement", () => {
   it("passes when token agentId matches the :id route param", async () => {
     const app = buildApp(async (raw) =>
-      raw === VALID_RAW_TOKEN ? { agentId: AGENT_ID } : null,
+      raw === VALID_RAW_TOKEN
+        ? { agentId: AGENT_ID, kind: "runtime" as const }
+        : null,
     );
     const res = await app.request(`/agents/${AGENT_ID}/envs`, {
       headers: { Authorization: `Bearer ${VALID_RAW_TOKEN}` },
@@ -221,7 +277,9 @@ describe("createAdminAuthMiddleware — bearer token scope enforcement", () => {
 
   it("returns 403 when token agentId does not match the :id route param", async () => {
     const app = buildApp(async (raw) =>
-      raw === VALID_RAW_TOKEN ? { agentId: AGENT_ID } : null,
+      raw === VALID_RAW_TOKEN
+        ? { agentId: AGENT_ID, kind: "runtime" as const }
+        : null,
     );
     const res = await app.request("/agents/agent-different-id/envs", {
       headers: { Authorization: `Bearer ${VALID_RAW_TOKEN}` },
@@ -234,7 +292,9 @@ describe("createAdminAuthMiddleware — bearer token scope enforcement", () => {
   it("passes for routes without an :id param (no scope to enforce)", async () => {
     // Unscoped route — token is valid, no :id to compare against
     const app = buildApp(async (raw) =>
-      raw === VALID_RAW_TOKEN ? { agentId: AGENT_ID } : null,
+      raw === VALID_RAW_TOKEN
+        ? { agentId: AGENT_ID, kind: "runtime" as const }
+        : null,
     );
     const res = await app.request("/test", {
       headers: { Authorization: `Bearer ${VALID_RAW_TOKEN}` },
@@ -372,7 +432,9 @@ describe("createAdminAuthMiddleware — admin API keys", () => {
     let validateCalled = false;
     const app = buildApp(async (raw) => {
       validateCalled = true;
-      return raw === VALID_RAW_TOKEN ? { agentId: AGENT_ID } : null;
+      return raw === VALID_RAW_TOKEN
+        ? { agentId: AGENT_ID, kind: "runtime" as const }
+        : null;
     });
 
     const res = await app.request("/test", {
@@ -416,7 +478,9 @@ describe("createAdminAuthMiddleware — shared Caller", () => {
 
   it("sets caller = {name: agentId, scope: agentId} for a DB agent token", async () => {
     const app = buildApp(async (raw) =>
-      raw === VALID_RAW_TOKEN ? { agentId: AGENT_ID } : null,
+      raw === VALID_RAW_TOKEN
+        ? { agentId: AGENT_ID, kind: "runtime" as const }
+        : null,
     );
 
     const res = await app.request("/test", {
@@ -893,7 +957,9 @@ describe("createAdminAuthMiddleware — agent cross routes", () => {
         sessionSecret: SESSION_SECRET,
         agentTokenService: {
           validate: async (raw) =>
-            raw === VALID_RAW_TOKEN ? { agentId: AGENT_ID } : null,
+            raw === VALID_RAW_TOKEN
+              ? { agentId: AGENT_ID, kind: "runtime" as const }
+              : null,
         },
         adminApiKeys: new Map([
           [SCOPED_TOKEN, { name: "svc", scope: AGENT_ID }],
@@ -911,9 +977,13 @@ describe("createAdminAuthMiddleware — agent cross routes", () => {
     ]);
   });
 
-  for (const [label, token] of [
-    ["env-scoped key", SCOPED_TOKEN],
-    ["DB token", VALID_RAW_TOKEN],
+  for (const [label, token, expectedScope] of [
+    ["env-scoped key", SCOPED_TOKEN, { kind: "agent", agentId: AGENT_ID }],
+    [
+      "DB token",
+      VALID_RAW_TOKEN,
+      { kind: "agent", agentId: AGENT_ID, tokenKind: "runtime" },
+    ],
   ] as const) {
     it(`${label} may POST another agent's /ask (handler binds from)`, async () => {
       const res = await crossApp().request("/agents/other-agent/ask", {
@@ -922,7 +992,7 @@ describe("createAdminAuthMiddleware — agent cross routes", () => {
       });
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({
-        scope: { kind: "agent", agentId: AGENT_ID },
+        scope: expectedScope,
       });
     });
 

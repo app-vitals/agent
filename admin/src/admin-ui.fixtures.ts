@@ -75,6 +75,7 @@ export const MOCK_TOKEN = {
   agentId: AGENT_ID,
   token: "hashed-token-value",
   label: "CI token",
+  kind: "runtime" as const,
   createdAt: new Date("2024-01-01"),
   revokedAt: null,
 };

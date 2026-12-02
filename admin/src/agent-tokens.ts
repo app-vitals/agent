@@ -13,8 +13,35 @@ import { UnprocessableEntityError } from "./errors.ts";
 
 export type { AgentToken };
 
+/**
+ * What an agent API token is for: `runtime` (the agent process) or `tools`
+ * (the model's own process). Stored as a TEXT column (with a DB CHECK), so the
+ * allowed values live here and are validated in code.
+ */
+export const AGENT_TOKEN_KINDS = ["runtime", "tools"] as const;
+export type AgentTokenKind = (typeof AGENT_TOKEN_KINDS)[number];
+
+export function isAgentTokenKind(value: unknown): value is AgentTokenKind {
+  return (
+    typeof value === "string" &&
+    (AGENT_TOKEN_KINDS as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * Narrow a stored kind for display/API output. The DB CHECK constraint makes
+ * an unknown value unreachable; if one ever appears it is reported as
+ * `runtime` (the column default). Auth never uses this: validate() rejects
+ * unknown kinds instead.
+ */
+export function agentTokenKindOf(value: string): AgentTokenKind {
+  return isAgentTokenKind(value) ? value : "runtime";
+}
+
 export interface AgentTokenValidated {
   agentId: string;
+  /** Optional so exported-type consumers that stub validate() keep compiling. */
+  kind?: AgentTokenKind;
 }
 
 function hashToken(raw: string): string {
@@ -34,12 +61,17 @@ export class AgentTokenService {
   /**
    * Create a new token for an agent.
    * Returns the token record plus the raw token — only opportunity to read it.
-   * Throws UnprocessableEntityError if agentId doesn't reference an existing Agent.
+   * Throws UnprocessableEntityError if agentId doesn't reference an existing
+   * Agent or kind is not a known AgentTokenKind.
    */
   async create(
     agentId: string,
     label?: string,
+    kind: AgentTokenKind = "runtime",
   ): Promise<{ token: AgentToken; rawToken: string }> {
+    if (!isAgentTokenKind(kind)) {
+      throw new UnprocessableEntityError("kind must be runtime or tools");
+    }
     const agent = await this.prisma.agent.findUnique({
       where: { id: agentId },
     });
@@ -51,15 +83,16 @@ export class AgentTokenService {
     const hashed = hashToken(rawToken);
 
     const token = await this.prisma.agentToken.create({
-      data: { agentId, token: hashed, label },
+      data: { agentId, token: hashed, label, kind },
     });
 
     return { token, rawToken };
   }
 
   /**
-   * Validate a raw token. Returns { agentId } if valid and not revoked,
-   * or null if the token is unknown or revoked.
+   * Validate a raw token. Returns { agentId, kind } if valid and not revoked,
+   * or null if the token is unknown, revoked, or carries an unrecognized kind
+   * (fails closed rather than guessing a capability).
    */
   async validate(raw: string): Promise<AgentTokenValidated | null> {
     const hashed = hashToken(raw);
@@ -67,7 +100,8 @@ export class AgentTokenService {
       where: { token: hashed },
     });
     if (!record || record.revokedAt !== null) return null;
-    return { agentId: record.agentId };
+    if (!isAgentTokenKind(record.kind)) return null;
+    return { agentId: record.agentId, kind: record.kind };
   }
 
   /**

@@ -196,6 +196,11 @@ export interface ToolItem {
 export interface TokenItem {
   id: string;
   label: string | null;
+  /**
+   * Stored token kind ("runtime" | "tools"; a TEXT column). Optional so older
+   * callers that omit it still compile; shown as runtime.
+   */
+  kind?: string;
   createdAt: Date;
   revokedAt: Date | null;
 }
@@ -1656,11 +1661,12 @@ export function renderAgentDetailPage(
 
   const tokenRows =
     tokens.length === 0
-      ? `<tr><td colspan="4" class="empty-state">No tokens created.</td></tr>`
+      ? `<tr><td colspan="5" class="empty-state">No tokens created.</td></tr>`
       : tokens
           .map(
             (t) => `<tr>
       <td>${t.label ? escapeHtml(t.label) : '<span style="color:var(--vos-text-faint)">—</span>'}</td>
+      <td>${escapeHtml(t.kind ?? "runtime")}</td>
       <td>${escapeHtml(new Date(t.createdAt).toLocaleDateString("en-US", { timeZone: timezone }))}</td>
       <td>${t.revokedAt ? `<span class="badge badge-gray">Revoked ${escapeHtml(new Date(t.revokedAt).toLocaleDateString("en-US", { timeZone: timezone }))}</span>` : '<span class="badge badge-green">Active</span>'}</td>
       <td>${
@@ -2166,6 +2172,7 @@ export function renderAgentDetailPage(
           <thead>
             <tr>
               <th>Label</th>
+              <th>Kind</th>
               <th>Created</th>
               <th>Status</th>
               <th></th>

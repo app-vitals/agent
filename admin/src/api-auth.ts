@@ -13,7 +13,7 @@ import type { MiddlewareHandler } from "hono";
 import { getCookie } from "hono/cookie";
 import { verify } from "hono/jwt";
 import type { AgentMemberService } from "./agent-members.ts";
-import type { AgentTokenService } from "./agent-tokens.ts";
+import type { AgentTokenKind, AgentTokenService } from "./agent-tokens.ts";
 import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
@@ -39,6 +39,11 @@ export type AdminScopeKind =
 export interface AdminScope {
   kind: AdminScopeKind;
   agentId?: string;
+  /**
+   * Kind of the DB agent token that authenticated the request. Optional and
+   * additive: unset for env-key and session callers, which are never tools-kind.
+   */
+  tokenKind?: AgentTokenKind;
 }
 
 export type AdminAuthEnv = {
@@ -371,7 +376,11 @@ export function createAdminAuthMiddleware(deps: {
       // DB token path — per-agent bearer, not an admin.
       c.set("isAdmin", false);
       c.set("caller", { name: result.agentId, scope: result.agentId });
-      c.set("scope", { kind: "agent", agentId: result.agentId });
+      c.set("scope", {
+        kind: "agent",
+        agentId: result.agentId,
+        tokenKind: result.kind,
+      });
       return next();
     }
 

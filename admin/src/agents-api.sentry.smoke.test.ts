@@ -232,7 +232,9 @@ function makeBaseDeps(
       listForAgent: async () => [],
       revoke: async () => ({}) as never,
       validate: async (raw: string) =>
-        raw === VALID_BEARER_TOKEN ? { agentId: AGENT_ID } : null,
+        raw === VALID_BEARER_TOKEN
+          ? { agentId: AGENT_ID, kind: "runtime" as const }
+          : null,
     },
     agentPluginService: {
       list: async () => [],

@@ -88,6 +88,29 @@ describeOrSkip("AgentTokenService (integration)", () => {
     expect(result?.agentId).toBe(agentId);
   });
 
+  it("validate() returns the kind (runtime by default, tools when set)", async () => {
+    const agentId = await createAgent(prisma);
+    const rt = await service.create(agentId);
+    const tools = await service.create(agentId, "t", "tools");
+    expect(await service.validate(rt.rawToken)).toEqual({
+      agentId,
+      kind: "runtime",
+    });
+    expect(await service.validate(tools.rawToken)).toEqual({
+      agentId,
+      kind: "tools",
+    });
+  });
+
+  it("rows inserted without a kind column value validate as runtime", async () => {
+    const agentId = await createAgent(prisma);
+    const raw = "a".repeat(64);
+    const hashed = new Bun.CryptoHasher("sha256").update(raw).digest("hex");
+    // Raw SQL omitting `kind`, as a pre-migration row would.
+    await prisma.$executeRaw`INSERT INTO "AgentToken" ("id", "agentId", "token") VALUES (${"legacy-token-1"}, ${agentId}, ${hashed})`;
+    expect(await service.validate(raw)).toEqual({ agentId, kind: "runtime" });
+  });
+
   it("validate() returns null for unknown token", async () => {
     const result = await service.validate("0".repeat(64));
     expect(result).toBeNull();
