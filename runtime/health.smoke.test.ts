@@ -95,7 +95,7 @@ describe("startHealthServer", () => {
     const clock = FixedClock(new Date(downAt + SLACK_DOWN_GRACE_MS + 1_000));
     slackState.connected = false;
     slackState.downSince = downAt;
-    servers.push(startHealthServer(19907, undefined, clock));
+    servers.push(startHealthServer(19907, clock));
     const res = await fetch("http://localhost:19907/health");
     expect(res.status).toBe(500);
     expect((await res.json()).claudeCodeVersion).toBe("2.1.236");
@@ -122,7 +122,7 @@ describe("startHealthServer", () => {
     const clock = FixedClock(new Date("2026-06-06T00:00:00.000Z"));
     slackState.connected = true;
     slackState.downSince = null;
-    const s = startHealthServer(19910, undefined, clock);
+    const s = startHealthServer(19910, clock);
     servers.push(s);
     const res = await fetch("http://localhost:19910/health");
     expect(res.status).toBe(200);
@@ -140,7 +140,7 @@ describe("startHealthServer", () => {
     const clock = FixedClock(new Date("2026-06-06T00:00:30.000Z"));
     slackState.connected = false;
     slackState.downSince = downAt;
-    const s = startHealthServer(19911, undefined, clock);
+    const s = startHealthServer(19911, clock);
     servers.push(s);
     const res = await fetch("http://localhost:19911/health");
     expect(res.status).toBe(200);
@@ -158,7 +158,7 @@ describe("startHealthServer", () => {
     const clock = FixedClock(new Date(downAt + SLACK_DOWN_GRACE_MS + 1_000));
     slackState.connected = false;
     slackState.downSince = downAt;
-    const s = startHealthServer(19912, undefined, clock);
+    const s = startHealthServer(19912, clock);
     servers.push(s);
     const res = await fetch("http://localhost:19912/health");
     expect(res.status).toBe(500);
@@ -175,7 +175,7 @@ describe("startHealthServer", () => {
     const clock = FixedClock(new Date(downAt + SLACK_DOWN_GRACE_MS + 1_000));
     slackState.connected = false;
     slackState.downSince = downAt;
-    const s = startHealthServer(19913, undefined, clock);
+    const s = startHealthServer(19913, clock);
     servers.push(s);
 
     const wedged = await fetch("http://localhost:19913/health");
@@ -199,7 +199,7 @@ describe("startHealthServer", () => {
     const clock = FixedClock(new Date("2026-06-06T05:00:00.000Z"));
     slackState.connected = false;
     slackState.downSince = null;
-    const s = startHealthServer(19914, undefined, clock);
+    const s = startHealthServer(19914, clock);
     servers.push(s);
     const res = await fetch("http://localhost:19914/health");
     expect(res.status).toBe(200);
@@ -208,6 +208,20 @@ describe("startHealthServer", () => {
       slack: "disconnected",
       claudeCodeVersion: "unknown",
     });
+  });
+
+  it("serves GET /health only: GET and POST /cron return 404", async () => {
+    const s = serve(19915);
+    const health = await fetch(`http://localhost:${s.port}/health`);
+    expect(health.status).toBe(200);
+    const get = await fetch(`http://localhost:${s.port}/cron`);
+    expect(get.status).toBe(404);
+    const post = await fetch(`http://localhost:${s.port}/cron`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jobId: "j", prompt: "p", channel: "C-X" }),
+    });
+    expect(post.status).toBe(404);
   });
 
   // A6: Repeated markSlackDisconnected does not push downSince forward

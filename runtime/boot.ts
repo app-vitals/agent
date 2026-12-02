@@ -447,13 +447,7 @@ export async function startAgent(
   );
   claudeVersionState.version = await detectClaudeCodeVersion(bunExec);
   console.log(`[agent] claude code version: ${claudeVersionState.version}`);
-  startHealthServer(
-    healthPort,
-    cronDeps,
-    slackClock,
-    undefined,
-    process.env.SENTRY_DSN ? Sentry : undefined,
-  );
+  startHealthServer(healthPort, slackClock);
   console.log(`[agent] health server on port ${healthPort}`);
 
   // ─── Step 3: mise + default plugins ──────────────────────────────────────────
