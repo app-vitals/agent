@@ -1,5 +1,5 @@
 /**
- * Smoke tests for cron-handler.ts and the POST /cron endpoint in health.ts.
+ * Smoke tests for cron-handler.ts.
  *
  * Strategy: inject all deps. No real Slack or Claude calls.
  *
@@ -7,28 +7,18 @@
  * - slack: mock WebClient with chat.postMessage and conversations.open
  * - formatter: identity function (no markdown conversion)
  * - CronRunReporter tests spin up their own local Bun.serve() reporter mock
- * - HTTP tests: real Bun.serve() via startHealthServer, hit with fetch() —
- *   createHealthApp() only owns GET /health today, not /cron or /stats, so
- *   there's no in-process app.request() seam for this route yet. This is a
- *   known boundary violation, tracked as a follow-on task to expand
- *   createHealthApp() to own /cron so these HTTP assertions can move to
- *   app.request().
  */
 
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
 import type { WebClient } from "@slack/web-api";
-import type { Server } from "bun";
 import type { ModelUsage, TokenUsage } from "./claude.ts";
-import { ClaudeTimeoutError } from "./claude.ts";
 import { FixedClock } from "./clock.ts";
 import { reportCronFailure } from "./cron-failure-reporter.ts";
 import { handleCronRequest, ValidationError } from "./cron-handler.ts";
 import { HttpCronRunReporter } from "./cron-run-reporter.ts";
-import { startHealthServer } from "./health.ts";
 
 // ─── Shared mocks ─────────────────────────────────────────────────────────────
 
@@ -1113,259 +1103,5 @@ describe("handleCronRequest — CronRunReporter", () => {
     // reportCronFailure must not have made any additional requests against
     // the reporter stub — the tag caused it to skip createRun/completeRun.
     expect(reporterState.requests).toHaveLength(2);
-  });
-});
-
-// ─── POST /cron HTTP endpoint ─────────────────────────────────────────────────
-
-describe("POST /cron HTTP endpoint", () => {
-  // biome-ignore lint/suspicious/noExplicitAny: Server type param varies by bun version
-  const servers: Server<any>[] = [];
-
-  function serve(
-    sentryClient?: ErrorCapturingClient,
-    // biome-ignore lint/suspicious/noExplicitAny: Server type param varies by bun version
-  ): Server<any> {
-    const s = startHealthServer(0, deps, undefined, undefined, sentryClient);
-    servers.push(s);
-    return s;
-  }
-
-  afterEach(async () => {
-    for (const s of servers) await s.stop(true);
-    servers.length = 0;
-  });
-
-  test("200 on valid channel request", async () => {
-    mockRunner.mockResolvedValueOnce({ result: "ok", sessionId: "s" });
-    const server = serve();
-
-    const res = await fetch(`http://localhost:${server.port}/cron`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jobId: "j1", prompt: "hello", channel: "C-X" }),
-    });
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body).toEqual({ ok: true });
-    expect(mockPostMessage).toHaveBeenCalledTimes(1);
-  });
-
-  test("200 on valid user DM request", async () => {
-    mockRunner.mockResolvedValueOnce({ result: "dm reply", sessionId: "s" });
-    const server = serve();
-
-    const res = await fetch(`http://localhost:${server.port}/cron`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jobId: "j2", prompt: "daily", user: "U-DAN" }),
-    });
-    expect(res.status).toBe(200);
-    expect(mockConversationsOpen).toHaveBeenCalledTimes(1);
-  });
-
-  test("400 for missing prompt", async () => {
-    const server = serve();
-
-    const res = await fetch(`http://localhost:${server.port}/cron`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jobId: "j3" }),
-    });
-    expect(res.status).toBe(400);
-  });
-
-  test("422 when neither channel nor user and not silent", async () => {
-    const server = serve();
-
-    const res = await fetch(`http://localhost:${server.port}/cron`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jobId: "j4", prompt: "hello" }),
-    });
-    expect(res.status).toBe(422);
-    const body = await res.json();
-    expect(body.error).toContain("delivery target");
-  });
-
-  test("400 for invalid JSON body", async () => {
-    const server = serve();
-
-    const res = await fetch(`http://localhost:${server.port}/cron`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: "not json {{",
-    });
-    expect(res.status).toBe(400);
-  });
-
-  test("400 for missing jobId in body", async () => {
-    const server = serve();
-
-    const res = await fetch(`http://localhost:${server.port}/cron`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt: "hello", channel: "C-X" }),
-    });
-    expect(res.status).toBe(400);
-  });
-
-  test("500 when Claude runner throws", async () => {
-    mockRunner.mockRejectedValueOnce(new Error("claude down"));
-    const server = serve();
-
-    const res = await fetch(`http://localhost:${server.port}/cron`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jobId: "j5", prompt: "run", channel: "C-X" }),
-    });
-    expect(res.status).toBe(500);
-    const body = await res.json();
-    expect(body.error).toContain("claude down");
-  });
-
-  test("500 with sentryClient injected — captureException called with the error, response unchanged", async () => {
-    mockRunner.mockRejectedValueOnce(new Error("claude down"));
-    const capturedErrors: unknown[] = [];
-    const fakeSentryClient: ErrorCapturingClient = {
-      captureException: (err: unknown) => {
-        capturedErrors.push(err);
-      },
-    };
-    const server = serve(fakeSentryClient);
-
-    const res = await fetch(`http://localhost:${server.port}/cron`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jobId: "j8", prompt: "run", channel: "C-X" }),
-    });
-
-    expect(res.status).toBe(500);
-    const body = await res.json();
-    expect(body.error).toContain("claude down");
-    expect(capturedErrors.length).toBe(1);
-    expect((capturedErrors[0] as Error).message).toBe("claude down");
-  });
-
-  test("SENTRY-46: a ceiling-reason ClaudeTimeoutError reports via captureMessage, not captureException", async () => {
-    mockRunner.mockRejectedValueOnce(
-      new ClaudeTimeoutError(3_600_000, "ceiling"),
-    );
-    const capturedErrors: unknown[] = [];
-    const capturedMessages: string[] = [];
-    const fakeSentryClient: ErrorCapturingClient = {
-      captureException: (err: unknown) => {
-        capturedErrors.push(err);
-      },
-      captureMessage: (message: string) => {
-        capturedMessages.push(message);
-      },
-    };
-    const server = serve(fakeSentryClient);
-
-    const res = await fetch(`http://localhost:${server.port}/cron`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jobId: "j9", prompt: "run", channel: "C-X" }),
-    });
-
-    expect(res.status).toBe(500);
-    expect(capturedErrors.length).toBe(0);
-    expect(capturedMessages.length).toBe(1);
-    expect(capturedMessages[0]).toContain("3600s");
-  });
-
-  test("an idle-reason ClaudeTimeoutError still reports via captureException", async () => {
-    mockRunner.mockRejectedValueOnce(new ClaudeTimeoutError(1_500_000, "idle"));
-    const capturedErrors: unknown[] = [];
-    const capturedMessages: string[] = [];
-    const fakeSentryClient: ErrorCapturingClient = {
-      captureException: (err: unknown) => {
-        capturedErrors.push(err);
-      },
-      captureMessage: (message: string) => {
-        capturedMessages.push(message);
-      },
-    };
-    const server = serve(fakeSentryClient);
-
-    const res = await fetch(`http://localhost:${server.port}/cron`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jobId: "j10", prompt: "run", channel: "C-X" }),
-    });
-
-    expect(res.status).toBe(500);
-    expect(capturedMessages.length).toBe(0);
-    expect(capturedErrors.length).toBe(1);
-    expect((capturedErrors[0] as ClaudeTimeoutError).reason).toBe("idle");
-  });
-
-  test("422 ValidationError does NOT call sentryClient.captureException", async () => {
-    const capturedErrors: unknown[] = [];
-    const fakeSentryClient: ErrorCapturingClient = {
-      captureException: (err: unknown) => {
-        capturedErrors.push(err);
-      },
-    };
-    const server = serve(fakeSentryClient);
-
-    const res = await fetch(`http://localhost:${server.port}/cron`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jobId: "j9", prompt: "hello" }),
-    });
-
-    expect(res.status).toBe(422);
-    expect(capturedErrors.length).toBe(0);
-  });
-
-  test("500 with no sentryClient wired — behaves exactly as before (no throw, same response)", async () => {
-    mockRunner.mockRejectedValueOnce(new Error("claude down"));
-    const server = serve();
-
-    const res = await fetch(`http://localhost:${server.port}/cron`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jobId: "j10", prompt: "run", channel: "C-X" }),
-    });
-
-    expect(res.status).toBe(500);
-    const body = await res.json();
-    expect(body.error).toContain("claude down");
-  });
-
-  test("200 with silent=true — no Slack post", async () => {
-    mockRunner.mockResolvedValueOnce({ result: "done", sessionId: "s" });
-    const server = serve();
-
-    const res = await fetch(`http://localhost:${server.port}/cron`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jobId: "j6", prompt: "run", silent: true }),
-    });
-    expect(res.status).toBe(200);
-    expect(mockPostMessage).not.toHaveBeenCalled();
-  });
-
-  test("503 when cronDeps not configured", async () => {
-    const s = startHealthServer(0);
-    servers.push(s);
-
-    const res = await fetch(`http://localhost:${s.port}/cron`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jobId: "j7", prompt: "run", channel: "C-X" }),
-    });
-    expect(res.status).toBe(503);
-  });
-
-  test("405 on GET /cron", async () => {
-    const server = serve();
-
-    const res = await fetch(`http://localhost:${server.port}/cron`, {
-      method: "GET",
-    });
-    expect(res.status).toBe(405);
   });
 });

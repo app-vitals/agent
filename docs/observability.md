@@ -34,7 +34,7 @@ Secret redaction compares against the live process values of the names in `SECRE
 
 ### Claude session error classification
 
-Every runtime call site that reports a `claude` CLI runner error (`runtime/cron-failure-reporter.ts`, `runtime/health.ts` and `runtime/slack.ts`) goes through `reportClaudeError(sentryClient, err)` in `runtime/claude.ts` instead of calling `captureException` directly. It classifies the error first:
+Every runtime call site that reports a `claude` CLI runner error (`runtime/cron-failure-reporter.ts` and `runtime/slack.ts`) goes through `reportClaudeError(sentryClient, err)` in `runtime/claude.ts` instead of calling `captureException` directly. It classifies the error first:
 
 - A `ClaudeTimeoutError` with `reason: "ceiling"` is the intentional one-hour hard-ceiling backstop firing on a legitimately long-running session, not a defect. It is downgraded to `sentryClient.captureMessage()`, so it stays visible in Sentry without creating an actionable Issue that would keep reappearing as regressed.
 - Every other error, including a `ClaudeTimeoutError` with `reason: "idle"` (a genuine hang), is reported unchanged through `captureException(err)`.
