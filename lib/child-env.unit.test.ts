@@ -18,6 +18,11 @@ describe("buildChildEnv", () => {
     expect(child.MY_OPERATOR_VAR).toBe("x");
   });
 
+  test("keeps SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN for the task-store skill", () => {
+    const child = buildChildEnv({ SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "admin" });
+    expect(child.SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN).toBe("admin");
+  });
+
   test("extra is applied last and wins, even over a runtime-only key", () => {
     const child = buildChildEnv(
       { A: "1", GH_APP_PRIVATE_KEY: "k" },

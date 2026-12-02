@@ -26,7 +26,6 @@ export const RUNTIME_ONLY_ENV_VARS = [
   "SHIPWRIGHT_ADMIN_VAPID_PRIVATE_KEY",
   "SHIPWRIGHT_ADMIN_PUSH_WEBHOOK_TOKEN",
   "SHIPWRIGHT_CHAT_PUSH_WEBHOOK_TOKEN",
-  "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
   "SHIPWRIGHT_CHAT_SERVICE_ADMIN_TOKEN",
   "GOOGLE_CLIENT_SECRET",
 ] as const satisfies readonly SecretEnvVar[];
@@ -40,6 +39,10 @@ export const CHILD_ALLOWED_SECRET_ENV_VARS = [
   "SHIPWRIGHT_AGENT_API_KEY",
   "SHIPWRIGHT_TASK_STORE_TOKEN",
   "SHIPWRIGHT_CHAT_SERVICE_TOKEN",
+  // The shipped shipwright task-store skill still mints scoped tokens with
+  // this admin token. Move it back to RUNTIME_ONLY_ENV_VARS once that skill
+  // stops using it (follow-up).
+  "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
 ] as const satisfies readonly SecretEnvVar[];
 
 /**
