@@ -32,6 +32,7 @@
     "./github-auth-deps": "./github-auth-deps.ts",
     "./markers": "./markers.ts",
     "./process-tree-kill": "./process-tree-kill.ts",
+    "./process-hardening": "./process-hardening.ts",
     "./run-telemetry": "./run-telemetry.ts",
     "./scripts-bin": "./scripts-bin.ts",
     "./setup": "./setup.ts",
