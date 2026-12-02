@@ -474,19 +474,13 @@ describe("GithubRepoRefresher access backfill and archived repos", () => {
       org: "acme",
     };
     const t = target("acme", { users: [{ username: "octocat" }] });
-    t.access = {
-      ...(t.access as NonNullable<typeof t.access>),
-      installationKeys: [agentKey],
-    };
+    t.access = { ...(t.access as NonNullable<typeof t.access>), installationKeys: [agentKey] };
     await seedCrawl(t.key, ["acme/a", "acme/b", "acme/c"], T0);
     await seedCrawl(agentKey, ["acme/c"], T0);
     store.archived = new Set(["acme/b", "acme/c"]);
     await refresher([t]).tick();
     // Installed archived acme/c is probed; the other archived acme/b is not.
-    expect(events.sort()).toEqual([
-      "probe:acme/a@octocat",
-      "probe:acme/c@octocat",
-    ]);
+    expect(events.sort()).toEqual(["probe:acme/a@octocat", "probe:acme/c@octocat"]);
   });
 });
 
@@ -577,9 +571,9 @@ describe("GithubRepoRefresher.tick", () => {
     clock.advance(MIN);
     const second = await r.tick();
     expect(events[0]).toBe("crawl:capped");
-    expect(second.targets.find((s) => s.key.org === "capped")?.steps).toEqual([
-      "crawl:stale_cap",
-    ]);
+    expect(
+      second.targets.find((s) => s.key.org === "capped")?.steps,
+    ).toEqual(["crawl:stale_cap"]);
   });
 
   it("skips an org whose lease another worker holds", async () => {

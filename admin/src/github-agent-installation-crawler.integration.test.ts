@@ -12,7 +12,9 @@
 import { describe, expect, it } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { crawlAgentInstallation } from "./github-agent-installation-crawler.ts";
+import {
+  crawlAgentInstallation,
+} from "./github-agent-installation-crawler.ts";
 import { lazyInstallerClient } from "./github-installation-wiring.ts";
 import type {
   CachedRepoInput,
@@ -29,10 +31,8 @@ interface CassetteEntry {
 
 const cassette: Record<string, CassetteEntry> = JSON.parse(
   readFileSync(
-    new URL(
-      "./fixtures/github-agent-installation-cassette.json",
-      import.meta.url,
-    ).pathname,
+    new URL("./fixtures/github-agent-installation-cassette.json", import.meta.url)
+      .pathname,
     "utf-8",
   ),
 );
@@ -105,11 +105,7 @@ function repoPage(total: number, page: number): CassetteEntry {
   return {
     status: 200,
     ...(hasNext
-      ? {
-          headers: {
-            link: `<https://ghe.test/x?page=${page + 1}>; rel="next"`,
-          },
-        }
+      ? { headers: { link: `<https://ghe.test/x?page=${page + 1}>; rel="next"` } }
       : {}),
     body: Array.from({ length: n }, (_, i) => ({
       id: start + i + 1,
@@ -131,14 +127,9 @@ function setup(opts: {
     const method = init?.method ?? "GET";
     paths.push(`${method} ${u.pathname}${u.search}`);
     let entry: CassetteEntry | undefined;
-    if (u.pathname === `${ENT}/installation`)
-      entry = cassette.enterprise_installation;
-    else if (u.pathname === "/app/installations/4242/access_tokens")
-      entry = cassette.installer_token;
-    else if (
-      u.pathname === `${ENT}/apps/organizations/acme-eng/installations` ||
-      u.pathname === `${ENT}/apps/organizations/beta-eng/installations`
-    )
+    if (u.pathname === `${ENT}/installation`) entry = cassette.enterprise_installation;
+    else if (u.pathname === "/app/installations/4242/access_tokens") entry = cassette.installer_token;
+    else if (u.pathname === `${ENT}/apps/organizations/acme-eng/installations` || u.pathname === `${ENT}/apps/organizations/beta-eng/installations`)
       entry = cassette[opts.installs];
     else if (u.pathname === REPOS_501) {
       const page = Number(u.searchParams.get("page"));
@@ -228,20 +219,14 @@ describe("crawlAgentInstallation through the installer client (integration)", ()
       store,
       clock,
     });
-    expect(res).toEqual({
-      outcome: "not_installed",
-      pagesFetched: 0,
-      swept: 1,
-    });
+    expect(res).toEqual({ outcome: "not_installed", pagesFetched: 0, swept: 1 });
     expect(store.snap?.lastError).toBeNull();
     expect(store.snap?.completedAt).toEqual(NOW);
     expect(paths.some((p) => p.includes("/repositories"))).toBe(false);
   });
 
   it("never crawls an agent without GH_APP_ID", async () => {
-    const { client, store, paths } = setup({
-      installs: "org_installations_agent",
-    });
+    const { client, store, paths } = setup({ installs: "org_installations_agent" });
     const res = await crawlAgentInstallation({
       agent: { accountId: "acc" },
       org: "acme-eng",
@@ -270,9 +255,7 @@ describe("crawlAgentInstallation through the installer client (integration)", ()
     });
     expect(res.outcome).toBe("rate_limited");
     expect(res.pagesFetched).toBe(1);
-    expect(store.snap?.rateLimitResetAt).toEqual(
-      new Date(NOW.getTime() + 30_000),
-    );
+    expect(store.snap?.rateLimitResetAt).toEqual(new Date(NOW.getTime() + 30_000));
     expect(store.snap?.attempts).toBe(0);
     expect(store.snap?.completedAt).toBeNull();
   });

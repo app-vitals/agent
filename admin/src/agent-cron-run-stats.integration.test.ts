@@ -1506,12 +1506,7 @@ describeOrSkip("AgentCronRunStatsService (integration)", () => {
     const phaseA = await createPhaseCron(cronJobService, agentA, "dev-task");
     const phaseB = await createPhaseCron(cronJobService, agentB, "dev-task");
 
-    const mk = (
-      cronId: string,
-      agentId: string,
-      phaseId: string,
-      skipped: boolean,
-    ) =>
+    const mk = (cronId: string, agentId: string, phaseId: string, skipped: boolean) =>
       prisma.agentCronRun.create({
         data: {
           cronId,
@@ -1532,11 +1527,7 @@ describeOrSkip("AgentCronRunStatsService (integration)", () => {
     await mk(cronB, agentB, phaseB, true);
     await mk(cronB, agentB, phaseB, true);
 
-    const { series } = await statsService.outcomes(
-      undefined,
-      undefined,
-      agentA,
-    );
+    const { series } = await statsService.outcomes(undefined, undefined, agentA);
     expect(series).toHaveLength(1);
     expect(series[0]).toMatchObject({
       runs: 2,
