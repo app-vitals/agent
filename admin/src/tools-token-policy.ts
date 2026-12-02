@@ -413,9 +413,15 @@ export function ruleMatches(
   path: string,
 ): boolean {
   if (rule.method !== method.toUpperCase()) return false;
-  const re = new RegExp(
-    `^${rule.path.replace(/\{[^}]+\}/g, "[^/]+")}${rule.subpaths ? "(?:/.*)?" : ""}$`,
-  );
+  const body = rule.path
+    .split(/(\{[^}]+\})/)
+    .map((part) =>
+      /^\{[^}]+\}$/.test(part)
+        ? "[^/]+"
+        : part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+    )
+    .join("");
+  const re = new RegExp(`^${body}${rule.subpaths ? "(?:/.*)?" : ""}$`);
   return re.test(normalizePolicyPath(path));
 }
 
