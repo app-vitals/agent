@@ -81,6 +81,7 @@ import type {
   SpecialtyOption,
   SpecialtyTypeResolver,
 } from "./specialty-types.ts";
+import type { ToolsTokenPolicyRule } from "./tools-token-policy.ts";
 
 /** The platform services an extension may build on. */
 export interface AdminPlatformServices {
@@ -239,6 +240,14 @@ export interface AdminExtension {
   backgroundPasses?(ctx: AdminExtensionContext): AdminBackgroundPass[];
   settingsNavItems?(ctx: AdminExtensionContext): SettingsNavContribution[];
   openApi?(): AdminOpenApiContribution;
+  /**
+   * Allow/deny decisions for tools-kind agent tokens on routes this extension
+   * adds, keyed by method and `{param}` path template (`subpaths` also covers
+   * deeper paths). Optional and additive. A route with no declaration is
+   * allowed; a platform deny cannot be lifted from here. See
+   * tools-token-policy.ts.
+   */
+  toolsTokenPolicy?(): ReadonlyArray<ToolsTokenPolicyRule>;
 }
 
 /** The order resolveAdminExtensions calls the context hooks in. */
@@ -261,6 +270,8 @@ export interface ResolvedAdminExtensions {
   agentDetailCards: AgentDetailCardSlot[];
   backgroundPasses: AdminBackgroundPass[];
   settingsNavItems: SettingsNavContribution[];
+  /** Every extension's toolsTokenPolicy() rules, concatenated in order. */
+  toolsTokenPolicy?: ToolsTokenPolicyRule[];
 }
 
 /**
@@ -308,6 +319,9 @@ export function resolveAdminExtensions(
     agentDetailCards,
     backgroundPasses,
     settingsNavItems,
+    toolsTokenPolicy: extensions.flatMap((ext) => [
+      ...(ext.toolsTokenPolicy?.() ?? []),
+    ]),
   };
 }
 

@@ -24,7 +24,11 @@ import type { AgentCronJob } from "./agent-cron-jobs.ts";
 import type { AgentEnvBundle } from "./agent-envs.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
 import { anthropicCredentialKeysIn } from "./anthropic-credential-guard.ts";
-import { type AdminApiKey, createAdminAuthMiddleware } from "./api-auth.ts";
+import {
+  type AdminApiKey,
+  type AdminScope,
+  createAdminAuthMiddleware,
+} from "./api-auth.ts";
 import {
   AGENT_PHASES,
   AgentConfigResponseSchema,
@@ -32,6 +36,10 @@ import {
   AgentIdParamSchema,
   RuntimeErrorSchema,
 } from "./openapi-schemas.ts";
+import {
+  blankEnvForToolsToken,
+  type ToolsTokenPolicyRule,
+} from "./tools-token-policy.ts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -200,6 +208,8 @@ export interface AgentRuntimeDeps {
   sessionSecret: string;
   /** Parsed SHIPWRIGHT_ADMIN_API_KEYS — optional; absent means env key auth is disabled. */
   adminApiKeys?: Map<string, AdminApiKey>;
+  /** Extension-declared tools-token rules (tools-token-policy.ts). */
+  toolsTokenPolicy?: readonly ToolsTokenPolicyRule[];
   /** Token service for per-agent bearer token validation. */
   agentTokenService: Pick<AgentTokenService, "validate">;
   /** WIF-2.1: Anthropic federation is enabled; defaults to false. */
@@ -293,6 +303,7 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
     sessionSecret: deps.sessionSecret,
     adminApiKeys: deps.adminApiKeys,
     agentTokenService: deps.agentTokenService,
+    toolsTokenPolicy: deps.toolsTokenPolicy,
   });
 
   // ─── GET /:id/config ─────────────────────────────────────────────────────
@@ -321,7 +332,12 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
     // WIF-2.1: with federation enabled, a non-self-hosted agent must never be
     // handed Anthropic credentials, even ones already stored in its bundle
     // (the agent re-reads this endpoint every 60s). Log names only.
-    let env = bundle?.env ?? {};
+    // Tools-kind tokens never receive the env values (the auth middleware has
+    // set the scope; the app has no typed Env, hence the cast).
+    const scope = (
+      c as unknown as { get(k: "scope"): AdminScope | undefined }
+    ).get("scope");
+    let env = blankEnvForToolsToken(scope, bundle?.env ?? {});
     if (deps.anthropicFederationEnabled && !agent.selfHosted) {
       const blocked = anthropicCredentialKeysIn(Object.keys(env));
       if (blocked.length > 0) {

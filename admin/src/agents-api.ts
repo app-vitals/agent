@@ -182,6 +182,10 @@ import type { SelfServeConfig } from "./self-serve-config.ts";
 import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 import { managedReconcileTargets } from "./startup-policy-reconcile.ts";
+import {
+  assertToolsTokenPreCheck,
+  type ToolsTokenPolicyRule,
+} from "./tools-token-policy.ts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -339,6 +343,8 @@ export interface AdminDeps {
   sessionSecret: string;
   /** Parsed SHIPWRIGHT_ADMIN_API_KEYS — optional; absent means env key auth is disabled. */
   adminApiKeys?: Map<string, AdminApiKey>;
+  /** Extension-declared tools-token rules (tools-token-policy.ts). */
+  toolsTokenPolicy?: readonly ToolsTokenPolicyRule[];
   /**
    * Optional Sentry client for reporting unhandled errors. Undefined means
    * Sentry is not initialized (SENTRY_DSN unset) — onError simply skips the
@@ -2150,6 +2156,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     callerScopeResolver,
     getAgentAccountId: async (id) =>
       (await agentService.getDetail(id))?.accountId,
+    toolsTokenPolicy: deps.toolsTokenPolicy,
   });
 
   // Platform readers/operators (platform.read / platform.ops admin keys): the
@@ -2814,6 +2821,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   app.openapi(createCronRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
+    assertToolsTokenPreCheck(c.get("scope"), body.preCheck);
     const cron = await agentCronJobService.create(agentId, body);
     return c.json({ cron: serializeCron(cron) }, 201);
   });
@@ -2889,6 +2897,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   app.openapi(patchCronRoute, async (c) => {
     const { id: agentId, cronId } = c.req.valid("param");
     const body = c.req.valid("json");
+    assertToolsTokenPreCheck(c.get("scope"), body.preCheck);
 
     const hasSchedule = body.schedule != null;
     const hasPrompt = body.prompt != null;
