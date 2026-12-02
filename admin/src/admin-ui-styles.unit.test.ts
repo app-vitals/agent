@@ -126,9 +126,7 @@ describe("baseStyles — SGL-1.1 settings layout", () => {
     expect(css).toMatch(
       /\.vos-page-wide\s*{\s*max-width:\s*none;\s*width:\s*100%;/,
     );
-    expect(block).toMatch(
-      /\.settings-content \.form-input[^}]*max-width: 640px/,
-    );
+    expect(block).toMatch(/\.settings-content \.form-input[^}]*max-width: 640px/);
     expect(block).toContain('.settings-content input[type="search"]');
   });
 

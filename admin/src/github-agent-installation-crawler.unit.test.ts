@@ -163,11 +163,7 @@ describe("agentInstallationPageSource", () => {
 
   it("resolves the installation once and caches it", async () => {
     const { client, calls } = fakeClient();
-    const src = agentInstallationPageSource({
-      client,
-      org: "acme",
-      appId: 777,
-    });
+    const src = agentInstallationPageSource({ client, org: "acme", appId: 777 });
     await src.fetchPage(1);
     await src.fetchPage(2);
     await src.resolveInstallationId();
@@ -192,11 +188,7 @@ describe("agentInstallationPageSource", () => {
 
   it("throws AppNotInstalledError when no installation matches", async () => {
     const { client } = fakeClient({ installs: [{ id: 1, appId: 5 }] });
-    const src = agentInstallationPageSource({
-      client,
-      org: "acme",
-      appId: 777,
-    });
+    const src = agentInstallationPageSource({ client, org: "acme", appId: 777 });
     await expect(src.fetchPage(1)).rejects.toBeInstanceOf(AppNotInstalledError);
   });
 });
@@ -244,19 +236,10 @@ describe("crawlAgentInstallation", () => {
     const dup: AgentInstallationClient = {
       listOrgInstallations: client.listOrgInstallations,
       async listInstallationRepositoriesPage(org, id, page) {
-        const res = await client.listInstallationRepositoriesPage(
-          org,
-          id,
-          page,
-        );
+        const res = await client.listInstallationRepositoriesPage(org, id, page);
         // page 2 repeats a row from page 1 and loses its own
         return page === 2
-          ? {
-              ...res,
-              repos: [res.repos[0], { id: 1, fullName: "acme/r1" }].filter(
-                (r): r is NonNullable<typeof r> => !!r,
-              ),
-            }
+          ? { ...res, repos: [res.repos[0], { id: 1, fullName: "acme/r1" }].filter((r): r is NonNullable<typeof r> => !!r) }
           : res;
       },
     };
@@ -317,11 +300,7 @@ describe("crawlAgentInstallation", () => {
       store,
       clock,
     });
-    expect(res).toEqual({
-      outcome: "not_installed",
-      pagesFetched: 0,
-      swept: 1,
-    });
+    expect(res).toEqual({ outcome: "not_installed", pagesFetched: 0, swept: 1 });
     expect(calls.pages).toEqual([]);
     expect(store.rows.size).toBe(0);
     expect(store.snap).toMatchObject({

@@ -60,10 +60,7 @@ describeOrSkip("agent installation repository selection (integration)", () => {
     });
   const stored = async () =>
     (
-      await cache.listAgentSnapshots(
-        DEPLOYMENT_WIDE_ACCOUNT_KEY,
-        String(APP_ID),
-      )
+      await cache.listAgentSnapshots(DEPLOYMENT_WIDE_ACCOUNT_KEY, String(APP_ID))
     )[0]?.repositorySelection;
 
   beforeEach(async () => {

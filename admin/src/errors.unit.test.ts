@@ -45,11 +45,8 @@ describe("ApiError.status alias (Sentry defaultShouldHandleError contract)", () 
     ["BadRequestError", new BadRequestError(), 400],
     ["ForbiddenError", new ForbiddenError(), 403],
     ["BadGatewayError", new BadGatewayError(), 502],
-  ] as const)(
-    "exposes status equal to statusCode on %s",
-    (_name, err, expectedStatus) => {
-      expect(err.status).toBe(err.statusCode);
-      expect(err.status).toBe(expectedStatus);
-    },
-  );
+  ] as const)("exposes status equal to statusCode on %s", (_name, err, expectedStatus) => {
+    expect(err.status).toBe(err.statusCode);
+    expect(err.status).toBe(expectedStatus);
+  });
 });

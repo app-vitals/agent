@@ -20,9 +20,7 @@ describe("parseChatMarkers", () => {
   });
 
   it("extracts plan URL from [plan:https://example.com/plan] marker", () => {
-    const result = parseChatMarkers(
-      "See the plan [plan:https://example.com/plan]",
-    );
+    const result = parseChatMarkers("See the plan [plan:https://example.com/plan]");
     expect(result.planUrls).toContain("https://example.com/plan");
     expect(result.cleaned).not.toContain("[plan:");
   });
@@ -109,8 +107,7 @@ describe("parseChatMarkers", () => {
   });
 
   it("does not extract non-http plan URLs (defense-in-depth against javascript: injection)", () => {
-    const text =
-      "See [plan:javascript:alert(1)] and [plan:https://safe.example.com]";
+    const text = "See [plan:javascript:alert(1)] and [plan:https://safe.example.com]";
     const result = parseChatMarkers(text);
     // javascript: URL should not be extracted — left in text as-is
     expect(result.planUrls).toEqual(["https://safe.example.com"]);
