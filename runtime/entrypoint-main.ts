@@ -13,6 +13,7 @@
  */
 
 import { join } from "node:path";
+import { makeProcessNonDumpable } from "@app-vitals/agent-runtime/process-hardening";
 import { applyEnvToProcess } from "@app-vitals/agent-runtime/anthropic-federation-guard";
 import { parseCliArgs } from "@app-vitals/agent-runtime/cli-args";
 import { runEntrypoint } from "@app-vitals/agent-runtime/entrypoint";
@@ -25,6 +26,9 @@ import {
 import { SCRIPTS_BIN } from "@app-vitals/agent-runtime/scripts-bin";
 import { setupGitHubAuth } from "@app-vitals/agent-runtime/setup-github-auth";
 import { HttpShipwrightRuntimeClient } from "@app-vitals/agent-runtime/shipwright-runtime-client";
+
+// First thing, before any config or secret is loaded.
+makeProcessNonDumpable();
 
 const { agentId, apiUrl, apiKey } = parseCliArgs(
   process.argv.slice(2),
