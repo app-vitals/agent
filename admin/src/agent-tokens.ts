@@ -19,7 +19,8 @@ export type { AgentToken, AgentTokenKind };
 
 export interface AgentTokenValidated {
   agentId: string;
-  kind: AgentTokenKind;
+  /** Optional so exported-type consumers that stub validate() keep compiling. */
+  kind?: AgentTokenKind;
 }
 
 function hashToken(raw: string): string {
