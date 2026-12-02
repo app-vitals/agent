@@ -33,15 +33,17 @@ Layer structure (from root `CLAUDE.md`): composition roots (`index.ts`, `admin/s
 | `admin/src/agent-template-*.ts`, `agent-templates*.ts`, `template-seed.ts`, `specialty-*.ts` | Pure merge logic + Prisma | unit (merge) / integration (store, reconcile) | high | n/a |
 | `admin/src/accounts*.ts`, `account-*.ts` (incl. `account-move.ts`, `move-accounts.ts`, `account-repo-lookup*.ts`), `ensure-account-member.ts`, `member-rows.ts`, `deployment-wide-settings.ts`, `self-serve-config.ts`, `setup-resume.ts` | Service boundary (accounts, onboarding, members, account move, repo lookup) | integration | critical | n/a |
 | `admin/src/*trial-expiry*.ts`, `account-trial-*-sweeper.ts` | Scheduled jobs, time-dependent logic | unit (clock-injected) | high | n/a |
-| `admin/src/account-email.ts`, `account-created-notifier.ts`, `push-*.ts`, `user-notification-prefs.ts` | External integrations (email, web push) | integration | high | n/a |
+| `admin/src/account-email.ts`, `account-created-notifier.ts`, `push-*.ts` | External integrations (email, web push) | integration | high | n/a |
+| `admin/src/user-prefs.ts` (per-member display timezone and notification prefs), `timezone-resolver.ts` | Service boundary (Prisma) + pure resolution logic (user -> cookie -> default fallthrough) | integration (store) / unit (resolver) | medium | n/a |
 | `admin/src/slack-*.ts`, `chat-*.ts`, `http-chat-client.ts` | External integrations (Slack/chat provisioning) | integration | high | n/a |
 | `admin/src/cron-run-now*.ts`, `startup-policy-reconcile.ts`, `admin-boot*.ts`, `service-integration.ts` | Service boundary / startup wiring | integration | high | n/a |
 | `admin/src/api.ts`, `agents-api.ts`, `accounts-api.ts`, `principals-api.ts`, `agent-templates-api.ts`, `github-enterprise-api.ts`, `platform-routes.ts`, `platform-doc-route.ts`, `admin-spec.ts`, `openapi-schemas.ts` | HTTP routes / public API | smoke | critical | n/a |
-| `admin/src/admin-ui*.ts`, `pwa.ts`, `admin-ui-styles.ts` | HTTP routes (server-rendered pages) | smoke | high | n/a |
+| `admin/src/admin-ui*.ts` (incl. `admin-ui-preferences*.ts`), `pwa.ts`, `admin-ui-styles.ts` | HTTP routes (server-rendered pages) | smoke | high | n/a |
 | `admin/e2e/*.e2e.ts` journeys: login, agents list, chat, plugins, marketplaces, settings nav | User journeys | E2E | high | n/a |
 | `admin/e2e/real/*.real.e2e.ts` journeys: owner/admin/member access, self-serve, member agents, member chat | User journeys | E2E | critical | n/a |
 | `admin/prisma/schema`, `admin/prisma/migrations/*` | Service boundary (schema) | integration | critical | n/a |
 | `admin/src/main.ts`, `server.ts`, `prisma-client.ts`, `prisma-tx.ts`, `errors.ts`, `clock.ts`, `http-range.ts`, `attachment-validation.ts` | Composition + utilities | smoke (boot) / unit (utilities) | high | n/a |
+| `runtime/process-hardening.ts` (prctl non-dumpable, Linux-only, throws on failure; injectable prctl fn) | Security boundary + error path | unit (injected prctl) | critical | n/a |
 | `runtime/config.ts`, `cli-args.ts`, `spawn-env.ts`, `workspace-paths.ts`, `format.ts`, `markers.ts`, `pricing.ts`, `progress-milestones.ts`, `context-stamp.ts`, `log-prefix.ts`, `single-flight.ts`, `claude-version.ts`, `clock.ts`, `errors.ts` | Pure business logic | unit | high | n/a |
 | `runtime/claude.ts`, `sessions.ts`, `process-tree-kill.ts`, `run-telemetry.ts` (stream-json parsing, session resume, timeouts) | Business logic + error paths + process boundary | unit (stream-json fixtures) / integration (real subprocess) | critical | n/a |
 | `runtime/cron-handler.ts`, `cron-sync.ts`, `cron-run-now.ts`, `cron-run-reporter.ts`, `cron-failure-reporter.ts` | Scheduler logic + admin API boundary | unit (logic) / integration (admin client) | critical | n/a |
@@ -77,14 +79,14 @@ feature. Importance is prioritization-only and never excludes a feature from the
 
 | Feature name | Member units | Required layer | Importance | Covered (y/n) |
 |---|---|---|---|---|
-| Admin authn/authz and credential crypto | api-auth, caller-scope, dev-auth-guard, principal-lookup, secrets-equal, repo-access-rules, user-repo-access-resolver, google/okta auth clients, token-crypto, crypto, push-crypto, anthropic credential/federation modules, lib/redact, lib/secret-env-vars | integration | security-path | y |
+| Admin authn/authz and credential crypto | api-auth, caller-scope, dev-auth-guard, principal-lookup, secrets-equal, repo-access-rules, user-repo-access-resolver, google/okta auth clients, token-crypto, crypto, push-crypto, anthropic credential/federation modules, lib/redact, lib/secret-env-vars, runtime/process-hardening | integration | security-path | y |
 | Chat service auth and tokens | chat auth, token-service, routes/tokens | smoke | security-path | y |
 | GitHub App and Enterprise integration (admin) | github-app-*, github-enterprise-*, github-lookup-*, github-provisioning-service, github-sync*, github-repo-*, installation-*, github-access-*, reconcile/removal open-work | integration | core | y |
 | Runtime GitHub auth and credential helpers | runtime github-app-auth, github-auth-*, setup-github-auth, gh-token-files, gh-helpers, github-installations*, repo-access-probe, scripts/bin wrappers, signed-push | integration | security-path | y |
 | Agent lifecycle and registry | agents, agent-* stores, provisioner, kubernetes-client, deletion, manifest, pod labels, image map | integration | core | y |
 | Agent templates and specialties | agent-template-*, templates-api, template-seed, specialty-*, agent-types/*, runtime/workspace templates | integration | core | y |
 | Accounts, onboarding and billing lifecycle | accounts*, account-*, member-rows, deployment-wide-settings, account-move, move-accounts, account-repo-lookup*, self-serve, setup-resume, trial-expiry sweepers | integration | revenue-path | y |
-| Notifications (email, push, Slack provisioning) | account-email, account-created-notifier, push-*, user-notification-prefs, slack-*, chat provisioning clients | integration | auxiliary | y |
+| Notifications (email, push, Slack provisioning) | account-email, account-created-notifier, push-*, user-prefs, timezone-resolver, admin-ui-preferences*, slack-*, chat provisioning clients | integration | auxiliary | y |
 | Admin HTTP API and OpenAPI | api, *-api, platform-routes, platform-doc-route, admin-spec, openapi-schemas, errors | smoke | core | y |
 | Admin web UI | admin-ui*, pwa, styles, e2e journeys | E2E | core | y |
 | Admin startup and composition | main, server, admin-boot*, startup-policy-reconcile, service-integration, prisma-client, prisma-tx, admin/prisma schema and migrations | integration | core | y |
@@ -96,10 +98,10 @@ feature. Importance is prioritization-only and never excludes a feature from the
 | Runtime startup and config sync | boot, entrypoint*, setup, config, cli-args, spawn-env, workspace-paths, sync-config-clone, plugin-sync-gate, agent-config-client, *-ref modules, Dockerfile, index.ts | smoke | core | y |
 | Shared library utilities | lib clone-plan, org-repo, http, sentry, pool-observability, graceful-shutdown, request-context, specialist-type, defaults | unit | core | y |
 | Repo CI gates and release tooling | scripts/check-*, pack-ranges, stamp-plugin-version, consumer-smoke/compat, verify-*, .github workflows | integration | auxiliary | y |
-| Helm charts | charts/** | integration | core | n |
+| Helm charts | charts/** | integration | core | y |
 | Docs content contracts | docs/*.md content tests | unit | auxiliary | y |
 
-**feature_coverage_pct:** 95 (19 of 20 features covered; Helm charts have no tests) (covered_features / total_features x 100 — no exclusion category of any kind)
+**feature_coverage_pct:** 100 (20 of 20 features covered; Helm charts covered by `chart-checks` in `CI`) (covered_features / total_features x 100 — no exclusion category of any kind)
 
 ## Per-category detail
 
@@ -128,7 +130,7 @@ Items where the classifier was not confident. Reviewer should confirm category a
 - `admin/src/admin-ui-*-pages.ts` — classifier was not confident: server-rendered HTML could be unit (pure render) or smoke (route). Placed at smoke for the route and unit for pure render helpers.
 - `runtime/claude.ts` — classifier was not confident: mixes pure stream parsing (unit) with subprocess spawn (integration); likely should be split.
 - `lib/admin-types.ts` — classifier was not confident: generated file; excluded from testing, drift checked by `generate:admin-types`.
-- `charts/**` — classifier was not confident: no repo precedent for Helm tests; integration (render) proposed.
+- `charts/**` — integration (render) via the `chart-checks` job in `CI`; that job is now the repo precedent for Helm tests.
 - `admin/src/test-support/member-id-test-support.ts`, `runtime/test-support/test-env.ts`, `chat/src/test-support/test-fakes.ts` — classifier was not confident: test support in source roots; excluded from inventory, assigned to their owning feature.
 
 ## Notes
