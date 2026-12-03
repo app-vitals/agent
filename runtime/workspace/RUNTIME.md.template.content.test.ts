@@ -136,3 +136,27 @@ describe("RUNTIME.md.template — sender email in message prefix (ACM-8.2)", () 
     expect(section).toContain("pr text");
   });
 });
+
+describe("RUNTIME.md.template — Signed Commits section", () => {
+  const section = (): string => {
+    const t = readTemplate();
+    const start = t.indexOf("### Signed Commits");
+    expect(start).toBeGreaterThan(-1);
+    const end = t.indexOf("\n### ", start + 1);
+    return t.slice(start, end === -1 ? undefined : end);
+  };
+
+  it("names the flag and says force pushes are refused", () => {
+    expect(section()).toContain("SHIPWRIGHT_SIGNED_COMMITS=1");
+    expect(section()).toContain("--force-with-lease");
+  });
+
+  it("tells agents to merge the base branch instead of rebasing", () => {
+    expect(section()).toContain("git merge origin/main");
+  });
+
+  it("gives the API force-update route and warns against the unsigned bypass", () => {
+    expect(section()).toContain("git/refs/heads/<branch>");
+    expect(section()).toContain("SHIPWRIGHT_SIGNED_COMMITS=off");
+  });
+});
