@@ -74,7 +74,7 @@ const AGENT_KEY = "SHIPWRIGHT_AGENT_API_KEY";
 
 let warnedMissingToolsKey = false;
 
-/** Test hook: re-arm the once-per-process fallback warning. */
+/** Test hook: re-arm the once-per-process missing-key error. */
 export function resetChildEnvWarning(): void {
   warnedMissingToolsKey = false;
 }
@@ -84,9 +84,9 @@ export function resetChildEnvWarning(): void {
  * SHIPWRIGHT_AGENT_API_KEY, then layer `extra` last so a per-run override
  * still wins.
  *
- * Phase A fallback: with no tools token the child keeps the old key and one
- * warning is logged per process, so a runtime deployed before admin's backfill
- * keeps working.
+ * Fails closed: with no tools token the child gets no SHIPWRIGHT_AGENT_API_KEY
+ * at all (the runtime token never reaches the model's process) and one error is
+ * logged per process.
  */
 export function buildChildEnv(
   env: Record<string, string | undefined>,
@@ -98,11 +98,14 @@ export function buildChildEnv(
   delete child[TOOLS_KEY];
   if (toolsKey) {
     child[AGENT_KEY] = toolsKey;
-  } else if (!warnedMissingToolsKey) {
-    warnedMissingToolsKey = true;
-    console.warn(
-      `[child-env] ${TOOLS_KEY} is not set; the child keeps ${AGENT_KEY} (fallback)`,
-    );
+  } else {
+    delete child[AGENT_KEY];
+    if (!warnedMissingToolsKey) {
+      warnedMissingToolsKey = true;
+      console.error(
+        `[child-env] ${TOOLS_KEY} is not set; the child gets no ${AGENT_KEY}`,
+      );
+    }
   }
   return { ...child, ...extra };
 }
