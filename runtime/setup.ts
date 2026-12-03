@@ -1188,7 +1188,7 @@ export async function runMiseStartup(
   // Activate mise in any bash session the agent spawns (e.g. Claude Code's Bash
   // tool). The shims-on-PATH prepend below only reaches direct subprocesses;
   // login/interactive shells re-source profile files that reset PATH, so
-  // workspace-declared tools (e.g. fern's Rust toolchain) would be missing
+  // workspace-declared tools (e.g. a Rust toolchain) would be missing
   // without this. Unconditional (before the mise.toml check) so it's ready for
   // any workspace tools; idempotent so repeated boots don't stack duplicate lines.
   const bashrc = join(process.env.HOME ?? home, ".bashrc");

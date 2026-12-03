@@ -78,8 +78,8 @@ describe("buildAgentDeploymentManifest", () => {
   it("adds configured pod labels without changing immutable selectors or identity labels", () => {
     const base = buildAgentDeploymentManifest(deployOpts);
     const podLabels = {
-      "vgs.io/service": "shipwright",
-      "vgs.io/team": "team-infrastructure",
+      "example.com/service": "shipwright",
+      "example.com/team": "team-infrastructure",
     };
     const labeled = buildAgentDeploymentManifest({
       ...deployOpts,

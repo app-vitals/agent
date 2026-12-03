@@ -2208,8 +2208,8 @@ describe("KubernetesAgentProvisioner.reconcile() — pod ServiceAccount drift (C
 describe("KubernetesAgentProvisioner configured pod labels", () => {
   const agentId = "agent-label-example";
   const podLabels = {
-    "vgs.io/service": "shipwright",
-    "vgs.io/team": "team-infrastructure",
+    "example.com/service": "shipwright",
+    "example.com/team": "team-infrastructure",
   };
   for (const policyOnly of [false, true]) {
     it(`updates existing templates and preserves selectors/unrelated labels (policyOnly=${policyOnly})`, async () => {
@@ -2229,7 +2229,7 @@ describe("KubernetesAgentProvisioner configured pod labels", () => {
             metadata: {
               labels: {
                 "other.io/label": "preserved",
-                "vgs.io/team": "NOT_SET",
+                "example.com/team": "NOT_SET",
               },
             },
           },
@@ -2247,7 +2247,7 @@ describe("KubernetesAgentProvisioner configured pod labels", () => {
       expect(preview.updated).toEqual([agentId]);
       expect(
         (await client.getDeployment(NAMESPACE, name)).spec.template.metadata
-          .labels["vgs.io/team"],
+          .labels["example.com/team"],
       ).toBe("NOT_SET");
       expect(
         (await next.reconcile([{ id: agentId }], { policyOnly })).updated,
