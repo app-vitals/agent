@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { Hono } from "hono";
 import {
   type AdminExtension,
@@ -12,7 +12,11 @@ import {
   blankEnvForToolsToken,
   createToolsTokenGuard,
   isPluginScriptPreCheck,
+  isRuntimePolicyEnforced,
+  RUNTIME_TOKEN_DENYLIST,
   ruleMatches,
+  runtimeTokenDecision,
+  runtimeTokenDenied,
   TOOLS_TOKEN_POLICY,
   type ToolsTokenPolicyRule,
   toolsTokenDecision,
@@ -243,9 +247,6 @@ describe("createAdminAuthMiddleware tools-token policy", () => {
       (await call(app, TOOLS_KEY, "PUT", `/agents/${ID}/gadgets/g`)).status,
     ).toBe(200);
     expect(
-      (await call(app, RUNTIME_KEY, "POST", `/agents/${ID}/tokens`)).status,
-    ).toBe(200);
-    expect(
       (await call(app, RUNTIME_KEY, "PUT", `/agents/${ID}/widgets/w`)).status,
     ).toBe(200);
   });
@@ -276,4 +277,127 @@ describe("createToolsTokenGuard (extension routes)", () => {
       (await call(app, TOOLS_KEY, "PUT", `/agents/${ID}/gadgets/g`)).status,
     ).toBe(200);
   });
+});
+
+describe("runtime-kind denylist", () => {
+  const denied: Array<[string, string]> = [
+    ["POST", `/agents/${ID}/tokens`],
+    ["GET", `/agents/${ID}/tokens`],
+    ["DELETE", `/agents/${ID}/tokens/t1`],
+    ["POST", `/agents/${ID}/envs`],
+    ["PATCH", `/agents/${ID}/envs`],
+    ["DELETE", `/agents/${ID}/envs/FOO`],
+    ["POST", `/agents/${ID}/tools`],
+    ["PATCH", `/agents/${ID}/tools/t1`],
+    ["DELETE", `/agents/${ID}/tools/t1`],
+    ["POST", `/agents/${ID}/plugins`],
+    ["PATCH", `/agents/${ID}/plugins`],
+    ["DELETE", `/agents/${ID}/plugins`],
+    ["POST", `/agents/${ID}/marketplaces`],
+    ["DELETE", `/agents/${ID}/marketplaces/m1`],
+    ["POST", `/agents/${ID}/crons`],
+    ["PATCH", `/agents/${ID}/crons/c1`],
+    ["DELETE", `/agents/${ID}/crons/c1`],
+  ];
+  const allowed: Array<[string, string]> = [
+    ["GET", `/agents/${ID}/config`],
+    ["GET", `/agents/${ID}/crons`],
+    ["POST", `/agents/${ID}/crons/reconcile`],
+    ["POST", `/agents/${ID}/template/reconcile`],
+    ["POST", `/agents/${ID}/crons/c1/runs`],
+    ["PATCH", `/agents/${ID}/crons/c1/runs/r1`],
+    ["GET", `/agents/${ID}/crons/c1/runs`],
+    ["PUT", `/agents/${ID}/github-installations`],
+    ["GET", `/agents/${ID}/github-installations`],
+    ["PUT", `/agents/${ID}/baked-marketplaces`],
+    ["POST", `/agents/${ID}/chat-tokens/daily`],
+    ["GET", `/agents/${ID}/chat-tokens/daily/stats`],
+    ["POST", `/agents/${ID}/work-queue`],
+    ["PUT", `/agents/${ID}/phase-methodology`],
+    ["GET", `/agents/${ID}/envs`],
+  ];
+  for (const [m, p] of denied)
+    it(`denies ${m} ${p}`, () =>
+      expect(runtimeTokenDecision(m, p)).toBe("deny"));
+  for (const [m, p] of allowed)
+    it(`allows ${m} ${p}`, () =>
+      expect(runtimeTokenDecision(m, p)).toBe("allow"));
+
+  it("has unique method+path entries, all deny", () => {
+    const keys = RUNTIME_TOKEN_DENYLIST.map((r) => `${r.method} ${r.path}`);
+    expect(new Set(keys).size).toBe(keys.length);
+    for (const r of RUNTIME_TOKEN_DENYLIST) expect(r.decision).toBe("deny");
+  });
+
+  describe("kill switch and logging", () => {
+    afterEach(() => spyOn(console, "warn").mockRestore());
+    it("defaults to enforce; only `off` disables", () => {
+      expect(isRuntimePolicyEnforced({})).toBe(true);
+      expect(
+        isRuntimePolicyEnforced({ SHIPWRIGHT_RUNTIME_TOKEN_POLICY: "enforce" }),
+      ).toBe(true);
+      expect(
+        isRuntimePolicyEnforced({ SHIPWRIGHT_RUNTIME_TOKEN_POLICY: "garbage" }),
+      ).toBe(true);
+      expect(
+        isRuntimePolicyEnforced({ SHIPWRIGHT_RUNTIME_TOKEN_POLICY: "off" }),
+      ).toBe(false);
+    });
+    it("logs one line per denial and nothing when off or allowed", () => {
+      const warn = spyOn(console, "warn").mockImplementation(() => {});
+      expect(runtimeTokenDenied("post", `/agents/${ID}/envs`, {})).toBe(true);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]?.[0]).toBe(
+        `[token-policy] runtime token denied POST /agents/${ID}/envs`,
+      );
+      expect(
+        runtimeTokenDenied("POST", `/agents/${ID}/envs`, {
+          SHIPWRIGHT_RUNTIME_TOKEN_POLICY: "off",
+        }),
+      ).toBe(false);
+      expect(runtimeTokenDenied("GET", `/agents/${ID}/config`, {})).toBe(false);
+      expect(warn).toHaveBeenCalledTimes(1);
+    });
+  });
+});
+
+describe("runtime-kind enforcement points", () => {
+  const prev = process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY;
+  afterEach(() => {
+    if (prev === undefined) delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY;
+    else process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY = prev;
+    spyOn(console, "warn").mockRestore();
+  });
+  const mk = (guard: boolean) => {
+    const app = new Hono();
+    app.use(
+      "/agents/*",
+      guard
+        ? createToolsTokenGuard({ agentTokenService: tokenService })
+        : createAdminAuthMiddleware({
+            sessionSecret: "s".repeat(32),
+            agentTokenService: tokenService,
+          }),
+    );
+    app.all("/agents/*", (c) => c.json({ ok: true }));
+    return app;
+  };
+  for (const guard of [false, true]) {
+    it(`${guard ? "guard" : "auth middleware"}: 403 on denied, 200 on allowed, switch off restores`, async () => {
+      spyOn(console, "warn").mockImplementation(() => {});
+      const app = mk(guard);
+      delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY;
+      expect(
+        (await call(app, RUNTIME_KEY, "POST", `/agents/${ID}/tokens`)).status,
+      ).toBe(403);
+      expect(
+        (await call(app, RUNTIME_KEY, "POST", `/agents/${ID}/crons/reconcile`))
+          .status,
+      ).toBe(200);
+      process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY = "off";
+      expect(
+        (await call(app, RUNTIME_KEY, "POST", `/agents/${ID}/tokens`)).status,
+      ).toBe(200);
+    });
+  }
 });

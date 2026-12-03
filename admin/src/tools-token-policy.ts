@@ -19,9 +19,11 @@
  * env is blanked (blankEnvForToolsToken) and a cron preCheck must be a
  * `plugin:script` reference (assertToolsTokenPreCheck).
  *
- * Runtime-kind tokens, admin keys, platform keys and session callers are never
- * touched. Routes with no declaration, including extension routes that do not
- * declare a policy, default to allowed.
+ * Runtime-kind tokens are restricted by a smaller denylist
+ * (RUNTIME_TOKEN_DENYLIST, see below) with an admin kill switch. Admin keys,
+ * platform keys and session callers are never touched. Routes with no
+ * declaration, including extension routes that do not declare a policy,
+ * default to allowed.
  *
  * Known limit: an extension route mounted outside /agents/* is not covered
  * (tools tokens are per-agent and every agent route lives under /agents).
@@ -393,6 +395,91 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
   },
 ];
 
+// ─── Runtime-kind denylist ────────────────────────────────────────────────────
+
+const RD = (
+  method: string,
+  path: string,
+  note: string,
+  subpaths = false,
+): ToolsTokenPolicyRule => ({
+  method,
+  path,
+  decision: D,
+  note,
+  ...(subpaths ? { subpaths } : {}),
+});
+
+/**
+ * Routes a runtime-kind token may not call. Deny-only: every other route,
+ * including extension routes, stays allowed (the runtime uses config, crons
+ * list, crons/template reconcile, cron run POST/PATCH/GET, github-installations,
+ * baked-marketplaces, chat-tokens/daily and POST /work-queue). Exact matching
+ * (no `subpaths` on the cron rules) keeps `/crons/reconcile`,
+ * `/crons/{id}/runs` and `/crons/{id}/runs/{runId}` allowed.
+ */
+export const RUNTIME_TOKEN_DENYLIST: readonly ToolsTokenPolicyRule[] = [
+  RD("POST", "/agents/{id}/tokens", "token minting", true),
+  RD("GET", "/agents/{id}/tokens", "token listing", true),
+  RD("DELETE", "/agents/{id}/tokens/{tokenId}", "token revocation", true),
+  RD("POST", "/agents/{id}/envs", "env write", true),
+  RD("PATCH", "/agents/{id}/envs", "env write", true),
+  RD("DELETE", "/agents/{id}/envs/{key}", "env write", true),
+  RD("POST", "/agents/{id}/tools", "allowed-tools write", true),
+  RD("PATCH", "/agents/{id}/tools/{toolId}", "allowed-tools write", true),
+  RD("DELETE", "/agents/{id}/tools/{toolId}", "allowed-tools write", true),
+  RD("POST", "/agents/{id}/plugins", "plugin write", true),
+  RD("PATCH", "/agents/{id}/plugins", "plugin write", true),
+  RD("DELETE", "/agents/{id}/plugins", "plugin write", true),
+  RD("POST", "/agents/{id}/marketplaces", "marketplace write", true),
+  RD(
+    "DELETE",
+    "/agents/{id}/marketplaces/{marketplaceId}",
+    "marketplace write",
+    true,
+  ),
+  RD("POST", "/agents/{id}/crons", "cron create"),
+  RD("PATCH", "/agents/{id}/crons/{cronId}", "cron update"),
+  RD("DELETE", "/agents/{id}/crons/{cronId}", "cron delete"),
+];
+
+/** Env var: `enforce` (default) or `off` (runtime-kind tokens unrestricted). */
+export const RUNTIME_TOKEN_POLICY_ENV = "SHIPWRIGHT_RUNTIME_TOKEN_POLICY";
+
+/** Read on every call, so flipping the var needs no restart of anything else. */
+export function isRuntimePolicyEnforced(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return env[RUNTIME_TOKEN_POLICY_ENV]?.trim().toLowerCase() !== "off";
+}
+
+/** Pure decision for a runtime-kind caller (ignores the kill switch). */
+export function runtimeTokenDecision(
+  method: string,
+  path: string,
+): ToolsTokenDecision {
+  return RUNTIME_TOKEN_DENYLIST.some((r) => ruleMatches(r, method, path))
+    ? D
+    : A;
+}
+
+/**
+ * Enforcement helper: true (and one log line) when a runtime-kind token must
+ * be denied on method+path. The log line is read by the observation gate.
+ */
+export function runtimeTokenDenied(
+  method: string,
+  path: string,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  if (!isRuntimePolicyEnforced(env)) return false;
+  if (runtimeTokenDecision(method, path) !== D) return false;
+  console.warn(
+    `[token-policy] runtime token denied ${method.toUpperCase()} ${path}`,
+  );
+  return true;
+}
+
 // ─── Matching ─────────────────────────────────────────────────────────────────
 
 /** Decode, collapse repeated slashes and drop a trailing slash. */
@@ -485,8 +572,8 @@ export function blankEnvForToolsToken(
 
 /**
  * Guard for routes that authenticate on their own (extension API routes). It
- * resolves a bearer's kind itself and applies the policy to tools-kind tokens;
- * everything else (no bearer, env keys, runtime tokens, invalid tokens) passes
+ * resolves a bearer's kind itself and applies the tools policy to tools-kind tokens and the runtime denylist to runtime-kind tokens;
+ * everything else (no bearer, env keys, invalid tokens) passes
  * through for the route's own auth to decide.
  */
 export function createToolsTokenGuard(deps: {
@@ -503,9 +590,14 @@ export function createToolsTokenGuard(deps: {
       if (!deps.adminApiKeys?.has(raw)) {
         const result = await deps.agentTokenService.validate(raw);
         if (
-          result?.kind === "tools" &&
-          toolsTokenDecision(c.req.method, c.req.path, deps.extensionRules) ===
-            D
+          (result?.kind === "tools" &&
+            toolsTokenDecision(
+              c.req.method,
+              c.req.path,
+              deps.extensionRules,
+            ) === D) ||
+          (result?.kind === "runtime" &&
+            runtimeTokenDenied(c.req.method, c.req.path))
         ) {
           return c.json({ error: "Forbidden" }, 403);
         }

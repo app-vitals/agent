@@ -14,13 +14,13 @@
 
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { Hono, MiddlewareHandler } from "hono";
+import { createAccountRepoLookupApp } from "./account-repo-lookup-api.ts";
 import { createAccountsApp } from "./accounts-api.ts";
 import { createAgentTemplatesApp } from "./agent-templates-api.ts";
 import { type AdminDeps, createAdminApp } from "./agents-api.ts";
 import { createAgentRuntimeApp } from "./api.ts";
 import { createGithubEnterpriseApp } from "./github-enterprise-api.ts";
 import { mountPlatformDoc } from "./platform-doc-route.ts";
-import { createAccountRepoLookupApp } from "./account-repo-lookup-api.ts";
 import { createPrincipalsApp } from "./principals-api.ts";
 
 type AgentRuntimeDeps = Parameters<typeof createAgentRuntimeApp>[0];

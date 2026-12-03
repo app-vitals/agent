@@ -1,24 +1,24 @@
 import { describe, expect, it, test } from "bun:test";
-import type {
-  CachedAccessRow,
-  InstallationSnapshotRow,
-} from "./installation-repos-service.ts";
 import type { GithubAccessPreviewFn } from "./github-access-preview.ts";
 import {
   ARCHIVED_REASON,
-  GITHUB_SYNC_AUDIT_PLAN_HASH,
   type CachedLookupOrg,
+  GITHUB_SYNC_AUDIT_PLAN_HASH,
+  type GithubSyncPlanInput,
   GithubSyncService,
   NOT_ADDABLE_REASON,
   NOT_PRESENT_REASON,
   planGithubSync,
   STILL_PUSHABLE_REASON,
-  type GithubSyncPlanInput,
 } from "./github-sync.ts";
 import type {
   InstallationAgentRecord,
   InstallationAuditEntry,
 } from "./installation-ports.ts";
+import type {
+  CachedAccessRow,
+  InstallationSnapshotRow,
+} from "./installation-repos-service.ts";
 import {
   type InstallationReposPort,
   NO_INSTALLATION_REASON,

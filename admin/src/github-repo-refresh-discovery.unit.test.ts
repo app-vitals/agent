@@ -7,13 +7,13 @@
 
 import { describe, expect, it } from "bun:test";
 import { GithubEnterpriseError } from "./github-enterprise-client.ts";
+import type { PageSource } from "./github-repo-crawler.ts";
 import {
   createRefreshDiscovery,
   type DiscoveryPorts,
   type LookupAppClient,
   notFoundAsEmpty,
 } from "./github-repo-refresh-discovery.ts";
-import type { PageSource } from "./github-repo-crawler.ts";
 import type { InstallationAgentRecord } from "./installation-ports.ts";
 
 const clock = { now: () => new Date("2026-11-20T12:00:00Z") };

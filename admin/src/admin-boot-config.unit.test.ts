@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
+import { buildDeletionClients, buildProvisioner } from "./admin-boot-config.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
-import { buildProvisioner, buildDeletionClients } from "./admin-boot-config.ts";
 import {
   HttpChatServiceProvisioningClient,
   NoopChatServiceProvisioningClient,

@@ -4,8 +4,8 @@ import {
   REVERIFY_FAILED_REASON,
   STILL_PUSHABLE_REASON,
 } from "./github-sync.ts";
-import type { InstallationCachePort } from "./installation-repos-service.ts";
 import { MAX_UNCONFIRMED_REMOVALS } from "./installation-ports.ts";
+import type { InstallationCachePort } from "./installation-repos-service.ts";
 
 const NOW = new Date("2026-11-21T00:00:00.000Z");
 const names = (n: number) => Array.from({ length: n }, (_, i) => `acme/r${i}`);

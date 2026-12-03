@@ -12,9 +12,9 @@
 import { join } from "node:path";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { AgentAnthropicIdentityService } from "./agent-anthropic-identity.ts";
-import { parseAgentPodLabels } from "./agent-pod-labels.ts";
 import { parseAgentImageMap } from "./agent-image-map.ts";
 import type { AgentAnthropicFederation } from "./agent-manifest.ts";
+import { parseAgentPodLabels } from "./agent-pod-labels.ts";
 import type {
   AgentProvisioner,
   PerAgentIdentityConfig,
@@ -32,8 +32,8 @@ import {
   HttpChatServiceProvisioningClient,
   NoopChatServiceProvisioningClient,
 } from "./chat-service-provisioning-client.ts";
-import { parsePodServiceAccountConfig } from "./pod-service-account-config.ts";
 import { HttpKubernetesClient } from "./kubernetes-client.ts";
+import { parsePodServiceAccountConfig } from "./pod-service-account-config.ts";
 import type { ServiceIntegration } from "./service-integration.ts";
 
 // ─── Migration preflight ──────────────────────────────────────────────────────

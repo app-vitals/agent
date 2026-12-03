@@ -16,9 +16,9 @@ import { describe, expect, it } from "bun:test";
 import { FixedClock } from "./clock.ts";
 import {
   DEFAULT_TRIAL_EXPIRY_SWEEP_INTERVAL_MS,
+  resolveTrialExpirySweepIntervalMs,
   type TrialExpiryCronJobServiceLike,
   TrialExpirySweeper,
-  resolveTrialExpirySweepIntervalMs,
 } from "./trial-expiry-sweeper.ts";
 
 const NOW = new Date("2026-06-15T00:00:00.000Z");

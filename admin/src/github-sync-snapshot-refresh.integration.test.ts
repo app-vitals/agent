@@ -15,7 +15,7 @@ import {
   DEPLOYMENT_WIDE_ACCOUNT_KEY,
 } from "./github-agent-installation-crawler.ts";
 import { GitHubRepoCacheService } from "./github-repo-cache.ts";
-import { GithubSyncService, type GithubSyncDeps } from "./github-sync.ts";
+import { type GithubSyncDeps, GithubSyncService } from "./github-sync.ts";
 import type { InstallationReposPort } from "./installation-repos-service.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 

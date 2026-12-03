@@ -9,16 +9,16 @@
  */
 
 import type { Context, Hono, MiddlewareHandler } from "hono";
+import { normalizeEmail } from "./account-email.ts";
 import type { AccountInviteService } from "./account-invites.ts";
 import {
   AccountMemberNotFoundError,
   type AccountMemberService,
   LastOwnerError,
 } from "./account-members.ts";
-import { normalizeEmail } from "./account-email.ts";
 import type { Account, AccountService } from "./accounts.ts";
-import { ACCOUNT_PATH, renderAccountPage } from "./admin-ui-account-pages.ts";
 import type { AdminUIEnv } from "./admin-ui.ts";
+import { ACCOUNT_PATH, renderAccountPage } from "./admin-ui-account-pages.ts";
 import type { SettingsNav } from "./admin-ui-settings-layout.ts";
 
 export interface AccountRouteDeps {

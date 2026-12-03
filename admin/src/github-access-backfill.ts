@@ -25,8 +25,8 @@ import { GithubEnterpriseError } from "./github-enterprise-client.ts";
 import {
   GithubLookupRateLimitError,
   type LookupRateLimit,
-  rateLimitResetAt,
   type RepoRole,
+  rateLimitResetAt,
 } from "./github-lookup-client.ts";
 import type {
   AccessInput,

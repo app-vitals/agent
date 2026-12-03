@@ -14,8 +14,8 @@ import {
   makeSessionCookie,
 } from "./admin-ui.fixtures.ts";
 import { createAdminUIApp } from "./admin-ui.ts";
-import { resolveDefaultSpecialtyName } from "./specialty-types.ts";
 import type { TemplateView } from "./agent-templates.ts";
+import { resolveDefaultSpecialtyName } from "./specialty-types.ts";
 
 const TYPE = resolveDefaultSpecialtyName();
 const d = new Date("2024-01-01");

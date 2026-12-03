@@ -5,13 +5,13 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { toInstallation } from "./github-enterprise-client.ts";
 import enterpriseOrgInstallations from "./fixtures/enterprise-org-installations.json";
-import { createInstallationReposPort } from "./installation-repos-service.ts";
+import { toInstallation } from "./github-enterprise-client.ts";
 import {
   AppNotInstalledError,
   createInstallationPort,
 } from "./installation-ports.ts";
+import { createInstallationReposPort } from "./installation-repos-service.ts";
 
 const ORG = "example-org";
 const CLIENT_ID = "Iv1.0000000000000000";

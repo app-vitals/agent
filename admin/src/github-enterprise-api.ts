@@ -50,12 +50,6 @@ import {
   GithubEnterpriseError,
   type GithubEnterpriseErrorKind,
 } from "./github-enterprise-client.ts";
-import {
-  findAgentInstallation,
-  GITHUB_UNINSTALL_AUDIT_PLAN_HASH,
-  planOrgUninstall,
-  uninstallBlockReason,
-} from "./github-uninstall.ts";
 import { resolveValidation } from "./github-enterprise-warnings.ts";
 import { GithubLookupClient } from "./github-lookup-client.ts";
 import {
@@ -64,6 +58,12 @@ import {
 } from "./github-lookup-repositories.ts";
 import type { GithubRefreshAction } from "./github-refresh-action.ts";
 import type { GitHubRepoCacheService } from "./github-repo-cache.ts";
+import {
+  findAgentInstallation,
+  GITHUB_UNINSTALL_AUDIT_PLAN_HASH,
+  planOrgUninstall,
+  uninstallBlockReason,
+} from "./github-uninstall.ts";
 import {
   CLIENT_ID_RE,
   type InstallationAgentsPort,

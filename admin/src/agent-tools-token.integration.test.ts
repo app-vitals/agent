@@ -8,15 +8,15 @@ import { AgentCronJobService } from "./agent-cron-jobs.ts";
 import { AgentEnvService } from "./agent-envs.ts";
 import { AgentMemberService } from "./agent-members.ts";
 import { AgentPluginService } from "./agent-plugins.ts";
-import { AgentToolService } from "./agent-tools.ts";
-import { AgentService, createAgent } from "./agents.ts";
-import { SpecialtyTypes } from "./specialty-types.ts";
 import { AgentTokenService } from "./agent-tokens.ts";
+import { AgentToolService } from "./agent-tools.ts";
 import {
   AgentToolsTokenService,
   TOOLS_TOKEN_ENV_KEY,
 } from "./agent-tools-token.ts";
+import { AgentService, createAgent } from "./agents.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { SpecialtyTypes } from "./specialty-types.ts";
 import { identityCrypto } from "./token-crypto.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
