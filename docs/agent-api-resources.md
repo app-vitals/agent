@@ -70,7 +70,7 @@ A `tools` token is for code running inside an agent session, so one route policy
 
 #### Runtime-kind token restrictions
 
-A `runtime` token (the agent process) gets a smaller denylist, `RUNTIME_TOKEN_DENYLIST` in `admin/src/tools-token-policy.ts`. It gets `403` on token create/list/revoke, env, tool, plugin and marketplace writes, and on cron create, `PATCH` and `DELETE` by id. Every other route stays allowed. Denials are logged as `[token-policy] runtime token denied METHOD path`. `SHIPWRIGHT_RUNTIME_TOKEN_POLICY=off` lifts this for runtime tokens (see [configuration-agent.md](configuration-agent.md)). Routes without a declaration, including extension routes, default to allowed; an `AdminExtension` can declare rules for its own routes with the optional `toolsTokenPolicy()` hook.
+A `runtime` token (the agent process) gets a smaller denylist, `RUNTIME_TOKEN_DENYLIST` in `admin/src/tools-token-policy.ts`. It gets `403` on token create/list/revoke, env, tool, plugin and marketplace writes, and on cron create, `PATCH` and `DELETE` by id. Every other route stays allowed. Denials are logged as `[token-policy] runtime token denied METHOD path`. Routes without a declaration, including extension routes, default to allowed; an `AdminExtension` can declare rules for its own routes with the optional `toolsTokenPolicy()` hook.
 
 ### Revoke token
 
