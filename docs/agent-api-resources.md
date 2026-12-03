@@ -66,7 +66,11 @@ Returns `{ tokens: AgentToken[] }` (each with its `kind`; metadata only — the 
 
 #### Tools-kind token restrictions
 
-A `tools` token is for code running inside an agent session, so one route policy (`admin/src/tools-token-policy.ts`, a method + path table with an explicit allow/deny per route) limits it on its own agent. It gets `403` on token create/list/revoke, env writes (`POST`/`PATCH`/`DELETE` under `/envs`), tool, plugin and marketplace writes, and any admin-only route. `GET /agents/{id}/config` returns `env: {}`. A cron `preCheck` it sets must be a `plugin:script` reference (letters, digits, `-`, `_`, `.` on each side); path forms are `403`. Reads (masked `GET /envs`, crons, cron runs, tools, plugins, marketplaces) stay allowed. `runtime` tokens, admin and platform keys and session callers are unchanged. Routes without a declaration, including extension routes, default to allowed; an `AdminExtension` can declare rules for its own routes with the optional `toolsTokenPolicy()` hook.
+A `tools` token is for code running inside an agent session, so one route policy (`admin/src/tools-token-policy.ts`, a method + path table with an explicit allow/deny per route) limits it on its own agent. It gets `403` on token create/list/revoke, env writes (`POST`/`PATCH`/`DELETE` under `/envs`), tool, plugin and marketplace writes, and any admin-only route. `GET /agents/{id}/config` returns `env: {}`. A cron `preCheck` it sets must be a `plugin:script` reference (letters, digits, `-`, `_`, `.` on each side); path forms are `403`. Reads (masked `GET /envs`, crons, cron runs, tools, plugins, marketplaces) stay allowed. Admin and platform keys and session callers are unchanged.
+
+#### Runtime-kind token restrictions
+
+A `runtime` token (the agent process) gets a smaller denylist, `RUNTIME_TOKEN_DENYLIST` in `admin/src/tools-token-policy.ts`. It gets `403` on token create/list/revoke, env, tool, plugin and marketplace writes, and on cron create, `PATCH` and `DELETE` by id. Every other route stays allowed. Denials are logged as `[token-policy] runtime token denied METHOD path`. `SHIPWRIGHT_RUNTIME_TOKEN_POLICY=off` lifts this for runtime tokens (see [configuration-agent.md](configuration-agent.md)). Routes without a declaration, including extension routes, default to allowed; an `AdminExtension` can declare rules for its own routes with the optional `toolsTokenPolicy()` hook.
 
 ### Revoke token
 
