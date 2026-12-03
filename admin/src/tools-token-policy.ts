@@ -475,7 +475,7 @@ export function runtimeTokenDenied(
   if (!isRuntimePolicyEnforced(env)) return false;
   if (runtimeTokenDecision(method, path) !== D) return false;
   console.warn(
-    `[token-policy] runtime token denied ${method.toUpperCase()} ${path}`,
+    `[token-policy] runtime token denied ${method.toUpperCase()} ${JSON.stringify(path)}`,
   );
   return true;
 }

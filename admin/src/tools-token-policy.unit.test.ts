@@ -348,7 +348,7 @@ describe("runtime-kind denylist", () => {
       expect(runtimeTokenDenied("post", `/agents/${ID}/envs`, {})).toBe(true);
       expect(warn).toHaveBeenCalledTimes(1);
       expect(warn.mock.calls[0]?.[0]).toBe(
-        `[token-policy] runtime token denied POST /agents/${ID}/envs`,
+        `[token-policy] runtime token denied POST "/agents/${ID}/envs"`,
       );
       expect(
         runtimeTokenDenied("POST", `/agents/${ID}/envs`, {
@@ -357,6 +357,15 @@ describe("runtime-kind denylist", () => {
       ).toBe(false);
       expect(runtimeTokenDenied("GET", `/agents/${ID}/config`, {})).toBe(false);
       expect(warn).toHaveBeenCalledTimes(1);
+    });
+    it("escapes control characters in the logged path (no log forging)", () => {
+      const warn = spyOn(console, "warn").mockImplementation(() => {});
+      const path = `/agents/${ID}/envs/x\n[token-policy] runtime token denied POST /forged`;
+      expect(runtimeTokenDenied("DELETE", path, {})).toBe(true);
+      expect(warn).toHaveBeenCalledTimes(1);
+      const msg = String(warn.mock.calls[0]?.[0]);
+      expect(msg).not.toContain("\n");
+      expect(msg).toContain("\\n[token-policy]");
     });
   });
 });
