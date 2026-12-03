@@ -149,6 +149,26 @@ When `SHIPWRIGHT_GH_OWNER` is not set (for example in a Slack DM), `gh` and
 `SHIPWRIGHT_GH_OWNER=acme gh pr list -R acme/api`. Loop and cron runs already
 have it set.
 
+### Signed Commits
+
+When `SHIPWRIGHT_SIGNED_COMMITS=1`, `git push` re-creates your commits through
+the GitHub API so they show **Verified**. That path cannot rewrite history, so
+it refuses force pushes (`--force`, `--force-with-lease`, `+refspec`), branch
+deletes and tag pushes. Plan around it:
+
+- Never rebase, amend or squash commits that are already pushed. Add new
+  commits instead.
+- To catch up with the base branch, merge it: `git merge origin/main` (or
+  `gh pr update-branch <n>`), then a normal `git push`.
+- If a rewrite is truly required, the only route that stays verified is the
+  API: create the commit with `POST /repos/{owner}/{repo}/git/commits`, then
+  move the ref with `PATCH /repos/{owner}/{repo}/git/refs/heads/<branch>` and
+  `force=true`.
+- Do not use `SHIPWRIGHT_SIGNED_COMMITS=off` to get past a refusal unless a
+  human approves it. That push is unsigned and can break signed-commit rules.
+- Local SHAs change after each push (the API re-creates the commits), so don't
+  record a pre-push SHA.
+
 ### Agent Configuration
 
 Agent env vars and allowed tools are stored in the accounts service and
