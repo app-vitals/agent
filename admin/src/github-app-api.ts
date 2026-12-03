@@ -11,11 +11,11 @@
  * never appears in a result or an error.
  */
 
+import { signGithubAppJwt } from "./github-app-jwt.ts";
 import {
   GithubEnterpriseError,
   mapGithubEnterpriseError,
 } from "./github-enterprise-client.ts";
-import { signGithubAppJwt } from "./github-app-jwt.ts";
 
 interface FetchOpts {
   apiBase?: string;

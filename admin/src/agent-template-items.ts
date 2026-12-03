@@ -11,12 +11,12 @@
  */
 
 import type { Prisma } from "../prisma/client/client.ts";
-import { ANTHROPIC_CREDENTIAL_KEYS } from "./anthropic-credential-guard.ts";
 import {
   validateMarketplaceName,
   validateMarketplaceRef,
   validateMarketplaceSource,
 } from "./agent-marketplaces.ts";
+import { ANTHROPIC_CREDENTIAL_KEYS } from "./anthropic-credential-guard.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 

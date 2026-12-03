@@ -76,7 +76,8 @@ describe("signGithubAppJwt", () => {
   });
 
   it("throws a key-free error for an invalid key", () => {
-    const bad = "-----BEGIN RSA PRIVATE KEY-----\nSECRETGARBAGE\n-----END RSA PRIVATE KEY-----";
+    const bad =
+      "-----BEGIN RSA PRIVATE KEY-----\nSECRETGARBAGE\n-----END RSA PRIVATE KEY-----";
     let msg = "";
     try {
       signGithubAppJwt({ appId: "1", privateKey: bad, now: NOW });

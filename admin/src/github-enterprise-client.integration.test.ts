@@ -9,8 +9,8 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
 import { generateKeyPairSync } from "node:crypto";
+import { readFileSync } from "node:fs";
 import {
   GithubEnterpriseClient,
   type GithubEnterpriseErrorKind,
@@ -24,7 +24,8 @@ interface CassetteEntry {
 
 const cassette: Record<string, CassetteEntry> = JSON.parse(
   readFileSync(
-    new URL("./fixtures/github-enterprise-cassette.json", import.meta.url).pathname,
+    new URL("./fixtures/github-enterprise-cassette.json", import.meta.url)
+      .pathname,
     "utf-8",
   ),
 );
@@ -41,11 +42,14 @@ const ENT = "GET /enterprises/acme/installation";
 const MINT = "POST /app/installations/4242/access_tokens";
 const ORGS = "GET /enterprises/acme/apps/installable_organizations";
 const INSTS = "GET /enterprises/acme/apps/organizations/acme-eng/installations";
-const REPOS = "GET /enterprises/acme/apps/organizations/acme-eng/installations/501/repositories";
-const SELECTION = "PATCH /enterprises/acme/apps/organizations/acme-eng/installations/501/repositories";
+const REPOS =
+  "GET /enterprises/acme/apps/organizations/acme-eng/installations/501/repositories";
+const SELECTION =
+  "PATCH /enterprises/acme/apps/organizations/acme-eng/installations/501/repositories";
 const ADD = `${SELECTION}/add`;
 const REMOVE = `${SELECTION}/remove`;
-const INSTALL = "POST /enterprises/acme/apps/organizations/acme-eng/installations";
+const INSTALL =
+  "POST /enterprises/acme/apps/organizations/acme-eng/installations";
 
 interface Recorded {
   method: string;
@@ -84,7 +88,10 @@ function replay(routes: Record<string, string | string[]>) {
   return { fetchFn, calls };
 }
 
-const OK = { [ENT]: "enterprise_installation_success", [MINT]: "access_token_success" };
+const OK = {
+  [ENT]: "enterprise_installation_success",
+  [MINT]: "access_token_success",
+};
 
 function makeClient(routes: Record<string, string | string[]>) {
   const { fetchFn, calls } = replay({ ...OK, ...routes });
@@ -146,11 +153,16 @@ describe("getInstallationToken", () => {
       token: "ghs_cassetteInstallationToken0000000000",
       expiresAt: "2026-11-09T13:00:00Z",
       installationId: 4242,
-      permissions: { enterprise_organization_installations: "write", metadata: "read" },
+      permissions: {
+        enterprise_organization_installations: "write",
+        metadata: "read",
+      },
     });
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([ENT, MINT]);
     for (const c of calls) {
-      expect(c.headers.get("authorization")).toMatch(/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
+      expect(c.headers.get("authorization")).toMatch(
+        /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/,
+      );
       expect(c.headers.get("accept")).toBe("application/vnd.github+json");
     }
   });
@@ -164,7 +176,9 @@ describe("getInstallationToken", () => {
 
   for (const [suffix, kind, status] of ERRORS) {
     it(`lookup ${suffix} -> ${kind}`, async () => {
-      const { client } = makeClient({ [ENT]: `enterprise_installation_${suffix}` });
+      const { client } = makeClient({
+        [ENT]: `enterprise_installation_${suffix}`,
+      });
       const e = await errOf(client.getInstallationToken());
       expect(e.kind).toBe(kind);
       expect(e.status).toBe(status);
@@ -197,7 +211,9 @@ describe("getInstallationToken", () => {
 
 describe("listInstallableOrganizations", () => {
   it("returns orgs using the installation token", async () => {
-    const { client, calls } = makeClient({ [ORGS]: "installable_orgs_success" });
+    const { client, calls } = makeClient({
+      [ORGS]: "installable_orgs_success",
+    });
     expect(await client.listInstallableOrganizations()).toEqual([
       { id: 1, login: "org-1" },
       { id: 2, login: "org-2" },
@@ -218,7 +234,9 @@ describe("listInstallableOrganizations", () => {
     });
     const orgs = await client.listInstallableOrganizations();
     expect(orgs.map((o) => o.login)).toEqual(["org-1", "org-2", "org-3"]);
-    expect(calls.filter((c) => c.path.includes("installable_organizations"))).toHaveLength(2);
+    expect(
+      calls.filter((c) => c.path.includes("installable_organizations")),
+    ).toHaveLength(2);
   });
 
   it("returns an empty list", async () => {
@@ -299,14 +317,18 @@ describe("installOnOrg", () => {
   });
 
   it("sends repositories for selected", async () => {
-    const { client, calls } = makeClient({ [INSTALL]: "install_selected_created" });
+    const { client, calls } = makeClient({
+      [INSTALL]: "install_selected_created",
+    });
     const r = await client.installOnOrg("acme-eng", {
       clientId: "Iv1.targetapp0001",
       repositorySelection: "selected",
       repositories: ["hello-world"],
     });
     expect(r.installation.repositorySelection).toBe("selected");
-    expect(JSON.parse((calls[calls.length - 1] as Recorded).body ?? "")).toEqual({
+    expect(
+      JSON.parse((calls[calls.length - 1] as Recorded).body ?? ""),
+    ).toEqual({
       client_id: "Iv1.targetapp0001",
       repository_selection: "selected",
       repositories: ["hello-world"],
@@ -320,7 +342,9 @@ describe("installOnOrg", () => {
       repositorySelection: "none",
       repositories: ["ignored"],
     });
-    expect(JSON.parse((calls[calls.length - 1] as Recorded).body ?? "")).toEqual({
+    expect(
+      JSON.parse((calls[calls.length - 1] as Recorded).body ?? ""),
+    ).toEqual({
       client_id: "Iv1.x",
       repository_selection: "none",
     });
@@ -330,7 +354,10 @@ describe("installOnOrg", () => {
     it(`${suffix} -> ${kind}`, async () => {
       const { client } = makeClient({ [INSTALL]: `install_${suffix}` });
       const e = await errOf(
-        client.installOnOrg("acme-eng", { clientId: "Iv1.x", repositorySelection: "all" }),
+        client.installOnOrg("acme-eng", {
+          clientId: "Iv1.x",
+          repositorySelection: "all",
+        }),
       );
       expect(e.kind).toBe(kind);
       expect(e.status).toBe(status);
@@ -369,13 +396,17 @@ describe("listInstallationRepositories", () => {
 
   it("returns an empty list", async () => {
     const { client } = makeClient({ [REPOS]: "install_repos_empty" });
-    expect(await client.listInstallationRepositories("acme-eng", 501)).toEqual([]);
+    expect(await client.listInstallationRepositories("acme-eng", 501)).toEqual(
+      [],
+    );
   });
 
   for (const [suffix, kind, status] of ERRORS) {
     it(`${suffix} -> ${kind}`, async () => {
       const { client } = makeClient({ [REPOS]: `install_repos_${suffix}` });
-      const e = await errOf(client.listInstallationRepositories("acme-eng", 501));
+      const e = await errOf(
+        client.listInstallationRepositories("acme-eng", 501),
+      );
       expect(e.kind).toBe(kind);
       expect(e.status).toBe(status);
       expectNoSecrets(e);
@@ -385,12 +416,22 @@ describe("listInstallationRepositories", () => {
 
 describe("addRepositories", () => {
   it("patches repository names and maps the result", async () => {
-    const { client, calls } = makeClient({ [ADD]: "install_repos_add_success" });
-    const r = await client.addRepositories("acme-eng", 501, ["repo-1", "repo-2"]);
-    expect(r.map((x) => x.fullName)).toEqual(["acme-eng/repo-1", "acme-eng/repo-2"]);
+    const { client, calls } = makeClient({
+      [ADD]: "install_repos_add_success",
+    });
+    const r = await client.addRepositories("acme-eng", 501, [
+      "repo-1",
+      "repo-2",
+    ]);
+    expect(r.map((x) => x.fullName)).toEqual([
+      "acme-eng/repo-1",
+      "acme-eng/repo-2",
+    ]);
     const last = calls[calls.length - 1] as Recorded;
     expect(last.method).toBe("PATCH");
-    expect(JSON.parse(last.body ?? "")).toEqual({ repositories: ["repo-1", "repo-2"] });
+    expect(JSON.parse(last.body ?? "")).toEqual({
+      repositories: ["repo-1", "repo-2"],
+    });
   });
 
   it("splits 51 repositories into batches of 50 and 1", async () => {
@@ -400,8 +441,12 @@ describe("addRepositories", () => {
     const r = await client.addRepositories("acme-eng", 501, names(1, 51));
     expect(r).toHaveLength(51);
     const patches = calls.filter((c) => c.method === "PATCH");
-    expect(patches.map((c) => JSON.parse(c.body ?? "").repositories.length)).toEqual([50, 1]);
-    expect(patches.every((c) => c.path.endsWith("/repositories/add"))).toBe(true);
+    expect(
+      patches.map((c) => JSON.parse(c.body ?? "").repositories.length),
+    ).toEqual([50, 1]);
+    expect(patches.every((c) => c.path.endsWith("/repositories/add"))).toBe(
+      true,
+    );
   });
 
   it("makes no request for an empty list", async () => {
@@ -413,7 +458,9 @@ describe("addRepositories", () => {
   for (const [suffix, kind, status] of ERRORS) {
     it(`${suffix} -> ${kind}`, async () => {
       const { client } = makeClient({ [ADD]: `install_repos_add_${suffix}` });
-      const e = await errOf(client.addRepositories("acme-eng", 501, ["repo-1"]));
+      const e = await errOf(
+        client.addRepositories("acme-eng", 501, ["repo-1"]),
+      );
       expect(e.kind).toBe(kind);
       expect(e.status).toBe(status);
       expectNoSecrets(e);
@@ -423,38 +470,56 @@ describe("addRepositories", () => {
 
 describe("removeRepositories", () => {
   it("patches repository names to /remove", async () => {
-    const { client, calls } = makeClient({ [REMOVE]: "install_repos_remove_success" });
-    const r = await client.removeRepositories("acme-eng", 501, ["repo-1", "repo-2"]);
+    const { client, calls } = makeClient({
+      [REMOVE]: "install_repos_remove_success",
+    });
+    const r = await client.removeRepositories("acme-eng", 501, [
+      "repo-1",
+      "repo-2",
+    ]);
     expect(r).toHaveLength(2);
     const last = calls[calls.length - 1] as Recorded;
     expect(last.method).toBe("PATCH");
     expect(last.path).toEndWith("/installations/501/repositories/remove");
-    expect(JSON.parse(last.body ?? "")).toEqual({ repositories: ["repo-1", "repo-2"] });
+    expect(JSON.parse(last.body ?? "")).toEqual({
+      repositories: ["repo-1", "repo-2"],
+    });
   });
 
   it("splits 51 repositories into batches of 50 and 1", async () => {
     const { client, calls } = makeClient({
-      [REMOVE]: ["install_repos_remove_batch_1", "install_repos_remove_batch_2"],
+      [REMOVE]: [
+        "install_repos_remove_batch_1",
+        "install_repos_remove_batch_2",
+      ],
     });
     const r = await client.removeRepositories("acme-eng", 501, names(1, 51));
     expect(r).toHaveLength(51);
     const patches = calls.filter((c) => c.method === "PATCH");
-    expect(patches.map((c) => JSON.parse(c.body ?? "").repositories.length)).toEqual([50, 1]);
+    expect(
+      patches.map((c) => JSON.parse(c.body ?? "").repositories.length),
+    ).toEqual([50, 1]);
   });
 
   it("stops at the first failing batch", async () => {
     const { client, calls } = makeClient({
       [REMOVE]: ["install_repos_remove_batch_1", "install_repos_remove_422"],
     });
-    const e = await errOf(client.removeRepositories("acme-eng", 501, names(1, 101)));
+    const e = await errOf(
+      client.removeRepositories("acme-eng", 501, names(1, 101)),
+    );
     expect(e.kind).toBe("validation");
     expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(2);
   });
 
   for (const [suffix, kind, status] of ERRORS) {
     it(`${suffix} -> ${kind}`, async () => {
-      const { client } = makeClient({ [REMOVE]: `install_repos_remove_${suffix}` });
-      const e = await errOf(client.removeRepositories("acme-eng", 501, ["repo-1"]));
+      const { client } = makeClient({
+        [REMOVE]: `install_repos_remove_${suffix}`,
+      });
+      const e = await errOf(
+        client.removeRepositories("acme-eng", 501, ["repo-1"]),
+      );
       expect(e.kind).toBe(kind);
       expect(e.status).toBe(status);
       expectNoSecrets(e);

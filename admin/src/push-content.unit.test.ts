@@ -9,11 +9,11 @@
 
 import { describe, expect, it } from "bun:test";
 import {
-  type PushDetailLevel,
-  type SessionNotificationKind,
   buildNotificationPayload,
   buildSessionNotificationPayload,
+  type PushDetailLevel,
   resolveDetailLevel,
+  type SessionNotificationKind,
 } from "./push-content.ts";
 
 describe("resolveDetailLevel", () => {

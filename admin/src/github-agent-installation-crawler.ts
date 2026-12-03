@@ -17,14 +17,14 @@ import {
   type PageSource,
   type RepoPage,
 } from "./github-repo-crawler.ts";
-import { identityOf } from "./installation-repos-service.ts";
 import {
-  AppNotInstalledError,
   type AppIdentity,
+  AppNotInstalledError,
   type InstallationAgentRecord,
   type InstallationRepoClient,
   matchInstallation,
 } from "./installation-ports.ts";
+import { identityOf } from "./installation-repos-service.ts";
 
 /**
  * SnapshotKey.accountId for an agent with no account (the deployment-wide

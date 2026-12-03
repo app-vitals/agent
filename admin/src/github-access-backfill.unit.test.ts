@@ -5,7 +5,6 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { GithubEnterpriseError } from "./github-enterprise-client.ts";
 import {
   type AccessBackfillStore,
   type AccessProbe,
@@ -14,6 +13,7 @@ import {
   buildWorkList,
   defaultAccessBackoffMs,
 } from "./github-access-backfill.ts";
+import { GithubEnterpriseError } from "./github-enterprise-client.ts";
 import {
   GithubLookupRateLimitError,
   type LookupRateLimit,

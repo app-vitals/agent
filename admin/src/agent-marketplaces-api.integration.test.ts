@@ -7,7 +7,15 @@
  * Requires DATABASE_URL_ADMIN_TEST to be set; skips otherwise.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import { AgentTokenService } from "./agent-tokens.ts";
@@ -28,6 +36,19 @@ const SESSION_SECRET = "test-admin-session-secret-32-bytes!";
 const ADMIN_KEY = "admin-key-token";
 
 describeOrSkip("AgentMarketplaceService + routes (integration)", () => {
+  // These routes are exercised with agent-scoped (runtime-kind) tokens; the
+  // runtime denylist would 403 the writes, so it is switched off here. The
+  // denylist itself is covered in tools-token-policy.*.test.ts.
+  const savedPolicy = process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY;
+  beforeAll(() => {
+    process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY = "off";
+  });
+  afterAll(() => {
+    if (savedPolicy === undefined)
+      delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY;
+    else process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY = savedPolicy;
+  });
+
   let prisma: PrismaClient;
   let service: AgentMarketplaceService;
   let tokens: AgentTokenService;

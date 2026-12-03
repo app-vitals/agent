@@ -37,6 +37,7 @@ describeOrSkip("tools-kind token policy (integration)", () => {
   let agentId: string;
   let toolsToken: string;
   let runtimeToken: string;
+  let seedCrypto: ReturnType<typeof makeTokenCrypto>;
   let root: {
     request: (path: string, init?: RequestInit) => Response | Promise<Response>;
   };
@@ -62,6 +63,7 @@ describeOrSkip("tools-kind token policy (integration)", () => {
     const saved = process.env.SHIPWRIGHT_ENCRYPTION_KEY;
     process.env.SHIPWRIGHT_ENCRYPTION_KEY = REAL_KEY;
     const crypto = makeTokenCrypto();
+    seedCrypto = crypto;
     if (saved === undefined) delete process.env.SHIPWRIGHT_ENCRYPTION_KEY;
     else process.env.SHIPWRIGHT_ENCRYPTION_KEY = saved;
 
@@ -189,10 +191,10 @@ describeOrSkip("tools-kind token policy (integration)", () => {
   });
 
   it("config gives a tools token env {} and a runtime token its env", async () => {
-    const write = await call(runtimeToken, "POST", `/agents/${agentId}/envs`, {
+    // Runtime tokens can no longer write env; seed it directly.
+    await new AgentEnvService(prisma, seedCrypto).upsert(agentId, {
       SECRET_KEY: "s3cr3t",
     });
-    expect([200, 201]).toContain(write.status);
 
     const asTools = await call(toolsToken, "GET", `/agents/${agentId}/config`);
     expect(asTools.status).toBe(200);
@@ -211,10 +213,70 @@ describeOrSkip("tools-kind token policy (integration)", () => {
     });
   });
 
-  it("runtime token can still mint a token", async () => {
-    const res = await call(runtimeToken, "POST", `/agents/${agentId}/tokens`, {
-      label: "x",
+  describe("runtime-kind denylist", () => {
+    const saved = process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY;
+    afterEach(() => {
+      if (saved === undefined)
+        delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY;
+      else process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY = saved;
     });
-    expect(res.status).toBe(201);
+
+    it("runtime token is 403 on token mint and env write", async () => {
+      delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY;
+      const mint = await call(
+        runtimeToken,
+        "POST",
+        `/agents/${agentId}/tokens`,
+        { label: "x" },
+      );
+      expect(mint.status).toBe(403);
+      const env = await call(runtimeToken, "POST", `/agents/${agentId}/envs`, {
+        A: "1",
+      });
+      expect(env.status).toBe(403);
+    });
+
+    it("runtime token is 200 on config, crons reconcile and cron run reports", async () => {
+      delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY;
+      expect(
+        (await call(runtimeToken, "GET", `/agents/${agentId}/config`)).status,
+      ).toBe(200);
+      expect(
+        (await call(runtimeToken, "GET", `/agents/${agentId}/crons`)).status,
+      ).toBe(200);
+      const rec = await call(
+        runtimeToken,
+        "POST",
+        `/agents/${agentId}/crons/reconcile`,
+        { crons: [] },
+      );
+      expect(rec.status).not.toBe(403);
+      // A run report must pass the policy (the cron itself need not exist).
+      const run = await call(
+        runtimeToken,
+        "POST",
+        `/agents/${agentId}/crons/some-cron/runs`,
+        {},
+      );
+      expect(run.status).not.toBe(403);
+      const patch = await call(
+        runtimeToken,
+        "PATCH",
+        `/agents/${agentId}/crons/some-cron/runs/some-run`,
+        {},
+      );
+      expect(patch.status).not.toBe(403);
+    });
+
+    it("SHIPWRIGHT_RUNTIME_TOKEN_POLICY=off restores access", async () => {
+      process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY = "off";
+      const mint = await call(
+        runtimeToken,
+        "POST",
+        `/agents/${agentId}/tokens`,
+        { label: "x" },
+      );
+      expect(mint.status).toBe(201);
+    });
   });
 });

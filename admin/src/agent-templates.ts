@@ -21,8 +21,8 @@ import { z } from "zod";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import {
   AGENT_TEMPLATE_ITEM_KINDS,
-  assertMarketplaceTemplateItem,
   type AgentTemplateItemKind,
+  assertMarketplaceTemplateItem,
   assertTemplateEnvKeyAllowed,
   openTemplateItemPayload,
   sealTemplateItemPayload,

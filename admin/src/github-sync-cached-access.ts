@@ -13,6 +13,7 @@
  * over stale data when both apply.
  */
 
+import type { RepoRole } from "./github-lookup-client.ts";
 import type { CachedAccessRow } from "./installation-repos-service.ts";
 import {
   INCOMPLETE_ACCESS_REASON,
@@ -25,7 +26,6 @@ import {
   type ResolvedRepoAccess,
   type UserRepoAccessResult,
 } from "./user-repo-access-resolver.ts";
-import type { RepoRole } from "./github-lookup-client.ts";
 
 export interface CachedOrgInput {
   org: string;

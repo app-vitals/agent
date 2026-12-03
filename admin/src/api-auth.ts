@@ -22,6 +22,7 @@ import {
 } from "./caller-scope.ts";
 import { ForbiddenError } from "./errors.ts";
 import {
+  runtimeTokenDenied,
   type ToolsTokenPolicyRule,
   toolsTokenDecision,
 } from "./tools-token-policy.ts";
@@ -383,11 +384,17 @@ export function createAdminAuthMiddleware(deps: {
         return c.json({ error: "Forbidden" }, 403);
       }
       // Tools-kind tokens are restricted by one route policy (see
-      // tools-token-policy.ts); runtime-kind tokens are unaffected.
+      // tools-token-policy.ts); runtime-kind tokens get the smaller denylist
+      // unless SHIPWRIGHT_RUNTIME_TOKEN_POLICY=off.
       if (
-        result.kind === "tools" &&
-        toolsTokenDecision(c.req.method, c.req.path, deps.toolsTokenPolicy) ===
-          "deny"
+        (result.kind === "tools" &&
+          toolsTokenDecision(
+            c.req.method,
+            c.req.path,
+            deps.toolsTokenPolicy,
+          ) === "deny") ||
+        (result.kind === "runtime" &&
+          runtimeTokenDenied(c.req.method, c.req.path))
       ) {
         return c.json({ error: "Forbidden" }, 403);
       }

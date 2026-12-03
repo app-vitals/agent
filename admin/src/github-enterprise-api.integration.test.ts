@@ -11,16 +11,16 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
+import type { MiddlewareHandler } from "hono";
+import { Hono } from "hono";
 import type { PrismaClient } from "../prisma/client/client.ts";
+import type { AdminUIEnv } from "./admin-ui.ts";
+import { registerAdminGithubEnterpriseRoutes } from "./admin-ui-github-enterprise.ts";
 import { AgentEnvService } from "./agent-envs.ts";
 import { AgentPluginService } from "./agent-plugins.ts";
 import { AgentService } from "./agents.ts";
 import { createAgentRuntimeApp } from "./api.ts";
 import { parseAdminApiKeys } from "./api-auth.ts";
-import type { MiddlewareHandler } from "hono";
-import { Hono } from "hono";
-import { type AdminUIEnv } from "./admin-ui.ts";
-import { registerAdminGithubEnterpriseRoutes } from "./admin-ui-github-enterprise.ts";
 import { createGithubEnterpriseApp } from "./github-enterprise-api.ts";
 import { GitHubEnterpriseAppService } from "./github-enterprise-apps.ts";
 import {

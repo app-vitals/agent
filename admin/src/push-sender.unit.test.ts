@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { PushSender, isPushEnabled } from "./push-sender.ts";
+import { isPushEnabled, PushSender } from "./push-sender.ts";
 
 // A minimal valid-shaped subscription. Keys are the RFC 8291 vector's UA keys
 // so the encryption path exercises real values.

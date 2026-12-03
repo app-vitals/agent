@@ -9,22 +9,24 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
+import { Hono } from "hono";
+import type { AdminUIEnv } from "./admin-ui.ts";
 import {
   PUSH_TEST_PATH,
   PUSH_TEST_PAYLOAD,
   type PushTestRouteDeps,
   registerPushTestRoute,
 } from "./admin-ui-push-test.ts";
-import type { AdminUIEnv } from "./admin-ui.ts";
 import type { PushDetailLevel } from "./push-content.ts";
 
 const DEFAULT_EMAIL = "dave@example.com";
 
-function makeFakeRequireAuth(
-  { isAdmin = true }: { isAdmin?: boolean } = {},
-): MiddlewareHandler<AdminUIEnv> {
+function makeFakeRequireAuth({
+  isAdmin = true,
+}: {
+  isAdmin?: boolean;
+} = {}): MiddlewareHandler<AdminUIEnv> {
   return async (c, next) => {
     c.set("userEmail", c.req.header("x-test-user-email") ?? DEFAULT_EMAIL);
     c.set("isAdmin", isAdmin);

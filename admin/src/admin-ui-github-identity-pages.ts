@@ -6,12 +6,12 @@
  * escaped.
  */
 
+import type { GheOrgs } from "./admin-ui-github-enterprise-pages.ts";
+import { escapeHtml } from "./admin-ui-styles.ts";
 import {
   type GithubAppsState,
   LOOKUP_ONLY_REASON,
 } from "./github-apps-state.ts";
-import type { GheOrgs } from "./admin-ui-github-enterprise-pages.ts";
-import { escapeHtml } from "./admin-ui-styles.ts";
 
 /** The GitHub username `<tr>` for the "Owner & identities" card. */
 export function renderGithubUsernameRow(

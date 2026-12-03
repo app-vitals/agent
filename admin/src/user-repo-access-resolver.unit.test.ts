@@ -8,8 +8,8 @@ import { GithubEnterpriseError } from "./github-enterprise-client.ts";
 import type { RepoRole } from "./github-lookup-client.ts";
 import {
   canPushForRole,
-  UserRepoAccessResolver,
   type LookupPort,
+  UserRepoAccessResolver,
 } from "./user-repo-access-resolver.ts";
 
 const NOW = new Date("2026-11-09T12:00:00Z");

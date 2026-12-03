@@ -21,16 +21,16 @@ import type { PrismaClient } from "../prisma/client/client.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
 import type { Clock } from "./clock.ts";
 import type { GithubAccessPreviewFn } from "./github-access-preview.ts";
+import {
+  DEPLOYMENT_WIDE_ACCOUNT_KEY,
+  lookupAccountKeys,
+} from "./github-agent-installation-crawler.ts";
 import { createGithubLookupService } from "./github-enterprise-api.ts";
 import type { GitHubEnterpriseAppService } from "./github-enterprise-apps.ts";
 import {
   createGithubInstallationRepos,
   createGithubSync,
 } from "./github-installation-wiring.ts";
-import {
-  DEPLOYMENT_WIDE_ACCOUNT_KEY,
-  lookupAccountKeys,
-} from "./github-agent-installation-crawler.ts";
 import { GitHubRepoCacheService } from "./github-repo-cache.ts";
 import {
   createRefreshDiscovery,

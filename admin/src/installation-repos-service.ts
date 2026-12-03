@@ -7,16 +7,16 @@
  * through the installation port.
  */
 
-import {
-  GITHUB_APPS_STATE_REASONS,
-  type GithubAppsState,
-  type GithubAppsStateFn,
-} from "./github-apps-state.ts";
 import type { GithubAccessPreviewFn } from "./github-access-preview.ts";
 import {
   DEPLOYMENT_WIDE_ACCOUNT_KEY,
   getAccessRowsAcrossKeys,
 } from "./github-agent-installation-crawler.ts";
+import {
+  GITHUB_APPS_STATE_REASONS,
+  type GithubAppsState,
+  type GithubAppsStateFn,
+} from "./github-apps-state.ts";
 import {
   type AppIdentity,
   type AppInstallationPort,

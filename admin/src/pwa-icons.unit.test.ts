@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { join } from "node:path";
-import { PWA_ICONS, PWA_ASSETS_DIR } from "./pwa.ts";
+import { PWA_ASSETS_DIR, PWA_ICONS } from "./pwa.ts";
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const MAX_ICON_BYTES = 60 * 1024;

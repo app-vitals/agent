@@ -9,8 +9,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { AgentMemberService, NoAccountMemberError } from "./agent-members.ts";
-import { resetMemberIdFixture } from "./test-support/member-id-test-support.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { resetMemberIdFixture } from "./test-support/member-id-test-support.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;

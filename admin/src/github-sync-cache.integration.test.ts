@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import type { GitHubEnterpriseAppMetadata } from "./github-enterprise-apps.ts";
 import {
   accessFor,
   envWith,
@@ -10,7 +11,6 @@ import {
   createGithubInstallationRepos,
   createGithubSync,
 } from "./github-installation-wiring.ts";
-import type { GitHubEnterpriseAppMetadata } from "./github-enterprise-apps.ts";
 import type { InstallationReposPort } from "./installation-repos-service.ts";
 
 // Sync preview over the real cache service (fake prisma): complete, partial, stale.

@@ -6,8 +6,8 @@
 
 import { describe, expect, it } from "bun:test";
 import {
-  type ManualStep,
   buildManualStepsChecklist,
+  type ManualStep,
 } from "./agent-deletion-checklist.ts";
 
 describe("buildManualStepsChecklist — named keys", () => {

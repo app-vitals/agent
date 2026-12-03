@@ -15,9 +15,9 @@ import {
   buildAgentDeploymentManifest,
   buildAgentPvcManifest,
   buildAgentSecretManifest,
+  PodServiceAccountConflictError,
   resolveAgentContainerResources,
   sanitizeAgentName,
-  PodServiceAccountConflictError,
   TENANT_LABEL,
 } from "./agent-manifest.ts";
 

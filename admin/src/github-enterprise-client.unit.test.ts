@@ -5,10 +5,10 @@
 
 import { describe, expect, it } from "bun:test";
 import {
+  batchRepositoryNames,
   GithubEnterpriseClient,
   GithubEnterpriseError,
   type GithubEnterpriseErrorKind,
-  batchRepositoryNames,
   mapGithubEnterpriseError,
 } from "./github-enterprise-client.ts";
 

@@ -9,16 +9,16 @@
  */
 
 import { renderAdminPage } from "./admin-ui-layout.ts";
-import { escapeHtml } from "./admin-ui-styles.ts";
-import {
-  AGENT_TEMPLATE_ITEM_KINDS,
-  type AgentTemplateItemKind,
-} from "./agent-template-items.ts";
 import {
   buildSettingsNav,
   renderSettingsLayout,
   type SettingsNav,
 } from "./admin-ui-settings-layout.ts";
+import { escapeHtml } from "./admin-ui-styles.ts";
+import {
+  AGENT_TEMPLATE_ITEM_KINDS,
+  type AgentTemplateItemKind,
+} from "./agent-template-items.ts";
 
 export const ADMIN_TEMPLATES_PATH = "/admin/settings/templates";
 
