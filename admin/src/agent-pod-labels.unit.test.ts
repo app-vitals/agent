@@ -13,10 +13,10 @@ describe("agent pod label configuration", () => {
   it("accepts qualified keys, plain keys and Kubernetes label values", () => {
     expect(
       parseAgentPodLabels(
-        '{"vgs.io/team":"team-infrastructure","app":"shipwright","empty":""}',
+        '{"example.com/team":"team-infrastructure","app":"shipwright","empty":""}',
       ),
     ).toEqual({
-      "vgs.io/team": "team-infrastructure",
+      "example.com/team": "team-infrastructure",
       app: "shipwright",
       empty: "",
     });
