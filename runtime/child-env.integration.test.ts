@@ -110,11 +110,12 @@ for (const [name, spawn] of [
     expect(process.env.SHIPWRIGHT_AGENT_TOOLS_API_KEY).toBe("tools-key");
   });
 
-  test(`${name}: without the tools key the child keeps the old agent key`, async () => {
+  test(`${name}: without the tools key the child has no agent key`, async () => {
     delete process.env.SHIPWRIGHT_AGENT_TOOLS_API_KEY;
     const env = parseEnv(await spawn());
-    expect(env.SHIPWRIGHT_AGENT_API_KEY).toBe("pod-key");
+    expect("SHIPWRIGHT_AGENT_API_KEY" in env).toBe(false);
     expect("SHIPWRIGHT_AGENT_TOOLS_API_KEY" in env).toBe(false);
+    expect(process.env.SHIPWRIGHT_AGENT_API_KEY).toBe("pod-key");
   });
 }
 

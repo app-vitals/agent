@@ -7,7 +7,9 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { runWithHeaderLogo } from "./admin-ui-account-nav.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
+import { renderAdminToolbar } from "./admin-ui-styles.ts";
 
 describe("renderAdminPage", () => {
   test("renders a full HTML document with DOCTYPE, head, and body", () => {
@@ -152,5 +154,44 @@ describe("renderAdminPage — theme", () => {
     const html = renderAdminPage({ title: "T", body: "<p>x</p>" });
     expect(html).toContain('<meta name="color-scheme" content="light dark" />');
     expect(html).toContain(':root[data-theme="dark"]');
+  });
+});
+
+describe("renderAdminPage favicon", () => {
+  test("always emits the favicon link in <head>", () => {
+    const html = renderAdminPage({ title: "Page", body: "<div></div>" });
+    const head = html.slice(0, html.indexOf("</head>"));
+    expect(head).toContain(
+      '<link rel="icon" type="image/png" href="/admin/icons/favicon-32.png" />',
+    );
+  });
+});
+
+describe("header logo", () => {
+  test("renders no logo when unset", () => {
+    const html = renderAdminToolbar("Dan");
+    expect(html).not.toContain("vos-logo");
+    expect(html).toContain('class="vos-wordmark">Shipwright</a>');
+  });
+
+  test("renders an escaped logo for a same-origin path", () => {
+    const html = renderAdminToolbar("Dan");
+    expect(html).not.toContain("<img");
+    const out = runWithHeaderLogo('/admin/icons/a"b.png', () =>
+      renderAdminToolbar("Dan"),
+    );
+    expect(out).toContain('src="/admin/icons/a&quot;b.png"');
+  });
+
+  test("ignores external, protocol-relative and scheme URLs", () => {
+    for (const bad of [
+      "https://evil.example/x.png",
+      "//evil.example/x.png",
+      "javascript:alert(1)",
+      "/\\evil.example",
+    ]) {
+      const out = runWithHeaderLogo(bad, () => renderAdminToolbar("Dan"));
+      expect(out).not.toContain("<img");
+    }
   });
 });

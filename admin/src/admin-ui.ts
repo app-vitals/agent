@@ -47,7 +47,10 @@ import {
   type SettingsNavContribution,
 } from "./admin-extension.ts";
 import { registerAccountRoutes } from "./admin-ui-account.ts";
-import { runWithToolbarAudience } from "./admin-ui-account-nav.ts";
+import {
+  runWithHeaderLogo,
+  runWithToolbarAudience,
+} from "./admin-ui-account-nav.ts";
 import { renderZeroQuotaNotice } from "./admin-ui-account-pages.ts";
 import { registerAdminAccountsRoutes } from "./admin-ui-accounts.ts";
 import { registerAdminGithubEnterpriseRoutes } from "./admin-ui-github-enterprise.ts";
@@ -627,6 +630,12 @@ export interface AdminUIDeps {
    */
   pwaAssetsDir?: string;
   /**
+   * Optional same-origin path (e.g. "/admin/icons/icon-192.png") of a logo
+   * rendered beside the toolbar wordmark. Unset = no logo; non-same-origin
+   * values are ignored at render time.
+   */
+  headerLogoUrl?: string;
+  /**
    * App version string interpolated into the service worker's cache name
    * (see admin/src/pwa.ts's buildServiceWorkerBody) so a version bump busts
    * any previously installed cache. Read once from version.txt at startup —
@@ -1141,6 +1150,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     });
   }
   const tzOf = (c: Context<AdminUIEnv>): string => c.var.timezone ?? timezone;
+
+  if (deps.headerLogoUrl) {
+    const logoUrl = deps.headerLogoUrl;
+    app.use("/admin/*", (_c, next) => runWithHeaderLogo(logoUrl, () => next()));
+  }
 
   // GHE-1.4: per-request toolbar audience; TOOLBAR_NAV_ITEMS decides visibility.
   if (

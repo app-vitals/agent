@@ -13,6 +13,8 @@ describe("buildChildEnv", () => {
     const env: Record<string, string> = { PATH: "/bin", MY_OPERATOR_VAR: "x" };
     for (const k of RUNTIME_ONLY_ENV_VARS) env[k] = "secret";
     for (const k of CHILD_ALLOWED_SECRET_ENV_VARS) env[k] = "ok";
+    // The agent key only reaches the child via the tools key (no fallback).
+    env.SHIPWRIGHT_AGENT_TOOLS_API_KEY = "ok";
     const child = buildChildEnv(env);
     for (const k of RUNTIME_ONLY_ENV_VARS) expect(k in child).toBe(false);
     for (const k of CHILD_ALLOWED_SECRET_ENV_VARS) expect(child[k]).toBe("ok");
@@ -89,12 +91,12 @@ describe("secret classification", () => {
 });
 
 describe("buildChildEnv tools-token mapping", () => {
-  let warn: ReturnType<typeof spyOn>;
+  let errorLog: ReturnType<typeof spyOn>;
   beforeEach(() => {
     resetChildEnvWarning();
-    warn = spyOn(console, "warn").mockImplementation(() => {});
+    errorLog = spyOn(console, "error").mockImplementation(() => {});
   });
-  afterEach(() => warn.mockRestore());
+  afterEach(() => errorLog.mockRestore());
 
   test("MAPPED_ENV_VARS is the tools key and is not also pass-through", () => {
     expect([...MAPPED_ENV_VARS]).toEqual(["SHIPWRIGHT_AGENT_TOOLS_API_KEY"]);
@@ -114,14 +116,15 @@ describe("buildChildEnv tools-token mapping", () => {
     expect("SHIPWRIGHT_AGENT_TOOLS_API_KEY" in child).toBe(false);
     expect(env.SHIPWRIGHT_AGENT_API_KEY).toBe("pod-key");
     expect(env.SHIPWRIGHT_AGENT_TOOLS_API_KEY).toBe("tools-key");
-    expect(warn).not.toHaveBeenCalled();
+    expect(errorLog).not.toHaveBeenCalled();
   });
 
-  test("without the tools key, the child keeps the old key and warns once per process", () => {
+  test("without the tools key, the child gets no agent key and one error is logged per process", () => {
     const env = { SHIPWRIGHT_AGENT_API_KEY: "pod-key" };
-    expect(buildChildEnv(env).SHIPWRIGHT_AGENT_API_KEY).toBe("pod-key");
-    expect(buildChildEnv(env).SHIPWRIGHT_AGENT_API_KEY).toBe("pod-key");
-    expect(warn).toHaveBeenCalledTimes(1);
+    expect("SHIPWRIGHT_AGENT_API_KEY" in buildChildEnv(env)).toBe(false);
+    expect("SHIPWRIGHT_AGENT_API_KEY" in buildChildEnv(env)).toBe(false);
+    expect(env.SHIPWRIGHT_AGENT_API_KEY).toBe("pod-key");
+    expect(errorLog).toHaveBeenCalledTimes(1);
   });
 
   test("an empty tools key counts as absent", () => {
@@ -129,7 +132,7 @@ describe("buildChildEnv tools-token mapping", () => {
       SHIPWRIGHT_AGENT_API_KEY: "pod-key",
       SHIPWRIGHT_AGENT_TOOLS_API_KEY: "",
     });
-    expect(child.SHIPWRIGHT_AGENT_API_KEY).toBe("pod-key");
+    expect("SHIPWRIGHT_AGENT_API_KEY" in child).toBe(false);
     expect("SHIPWRIGHT_AGENT_TOOLS_API_KEY" in child).toBe(false);
   });
 });

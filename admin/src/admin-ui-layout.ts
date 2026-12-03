@@ -53,6 +53,7 @@ export function renderAdminPage(opts: RenderAdminPageOptions): string {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>${escapeHtml(opts.title)}</title>
+  <link rel="icon" type="image/png" href="/admin/icons/favicon-32.png" />
   <meta name="color-scheme" content="light dark" />
   ${themeBootScript()}
   ${tzCookieScript()}

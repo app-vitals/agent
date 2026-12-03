@@ -24,6 +24,17 @@ export function runWithToolbarAudience<T>(
   return storage.run({ audience }, fn);
 }
 
+const logoStorage = new AsyncLocalStorage<string>();
+
+/** Wrap a request so the toolbar renders the given logo beside the wordmark. */
+export function runWithHeaderLogo<T>(logoUrl: string, fn: () => T): T {
+  return logoStorage.run(logoUrl, fn);
+}
+
+export function currentHeaderLogoUrl(): string | undefined {
+  return logoStorage.getStore();
+}
+
 export function currentToolbarViewer(): ToolbarViewer | undefined {
   return storage.getStore();
 }
