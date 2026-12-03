@@ -85,7 +85,6 @@ No trim is recommended from this pass. A trim needs line-level evidence of an as
 - `.github/workflows/ci.yml` `admin e2e` job: runs the Playwright projects; confirm it is a `needs` of the single `CI` check and that the real-stack project is a merge gate or consciously post-merge
 - `chart-release.yml` helm lint/unittest already runs as a pull_request dry-run; make it a `needs` of the single `CI` check so it is a merge gate
 - Fakes scattered across test files (`chat/src/test-support/test-fakes.ts`, `admin/src/test-support/member-id-test-support.ts`, `runtime/test-support/test-env.ts`): consolidate into `test-support/` dirs matching the coverage ignore pattern
-- `all-layer coverage minimum` job failed on main run 46813160162 although line coverage is 94.9%: diagnose the minimum stored in `scripts/check-coverage-min.ts` config versus the merged report (see Coverage)
 
 ### Rebuild
 
@@ -111,8 +110,8 @@ No passing test is recommended for rebuild or delete. Risk items:
 
 ### Tier 1 — aggregate (always measured)
 
-- **Aggregate wall-clock:** about 3.3 min (latest `ci.yml` runs on main, e.g. https://github.com/app-vitals/agent/actions/runs/46805996166: 03:54:33Z to 03:57:48Z, about 3 min 15 s; runs 46805263357 and 46742834580 took 3.6 and 3.2 min) vs. <15 min Full PR pipeline budget
-- **Pass / fail / skip counts (from CI):** not extracted. Run 46813160162 on main concluded failure: only the `all-layer coverage minimum` job (step `Check merged line coverage minimum`) and the `CI` aggregate failed; the test layers passed. The three previous runs succeeded.
+- **Aggregate wall-clock:** about 3.6 min (latest `ci.yml` run on main, https://github.com/app-vitals/agent/actions/runs/47018231633: 02:15:26Z to 02:19:05Z) vs. <15 min Full PR pipeline budget
+- **Pass / fail / skip counts (from CI):** not extracted. Run 47018231633 on main concluded success, all jobs green.
 
 ### Tier 2 — per-layer breakdown (conditional)
 
@@ -122,11 +121,10 @@ Tier 2 not triggered — suite is within the Tier 1 aggregate budget.
 
 ### Coverage
 
-- **line coverage:** 94.9% (37677 of 39702 lines), commit `1834f55`, https://github.com/app-vitals/agent/actions/runs/46813160162
-- **function coverage:** 67.9% (4424 of 6515)
+- **line coverage:** 95.0% (38377 of 40411 lines), commit `345f900`, https://github.com/app-vitals/agent/actions/runs/47018231633
 - **branch coverage:** not measured (lcov carries no branch data)
 - **feature_coverage_pct:** 100, carried forward from `docs/test-readiness/test-inventory.md`.
-- The line figure clears the 90% target, yet the rising-minimum check failed on this run: confirm whether `scripts/check-coverage-min.ts` is comparing against a stale or too-high stored minimum, or a layer report was partial.
+- The line figure clears the 90% target.
 
 ## Next step
 

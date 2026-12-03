@@ -11,11 +11,11 @@ The headline machine-checkable verdict — computed by `check-coverage-gate.ts`,
 | Field | Value |
 |---|---|
 | Feature coverage | 100% (target 90%) — source: docs/test-readiness/test-inventory.md |
-| Line coverage | 94.8995% (target 90%; repo `minLinePct` 94.9 not met, see T-024) — source: lcov snapshot 1834f55 (https://github.com/app-vitals/agent/actions/runs/46813160162) |
+| Line coverage | 94.9667% (target 90%; repo `minLinePct` 94.9 met) — source: lcov snapshot 345f900 (https://github.com/app-vitals/agent/actions/runs/47018231633) |
 | Branch coverage | not measured (target 80%) — source: not measured |
 | **Verdict** | **READY** |
 
-The READY verdict is against the 90% line-coverage target only. Merged line coverage (94.8995%) is below the repo's own `minLinePct` 94.9 in `.shipwright/coverage.json`, so the `all-layer coverage minimum` check in `CI` is red on main until T-024 lands.
+The READY verdict is against the 90% line-coverage target; merged line coverage also clears the repo's own `minLinePct` 94.9 in `.shipwright/coverage.json`.
 
 ## 1. Where we are now
 
@@ -45,7 +45,7 @@ The READY verdict is against the 90% line-coverage target only. Merged line cove
 
 | Aggregate wall-clock | Budget | Ratio |
 |---|---|---|
-| about 3.3 min | <15 min (Full PR pipeline) | 0.22 |
+| about 3.6 min | <15 min (Full PR pipeline) | 0.24 |
 
 **Tier 2 triggered:** no (yes/no — per speed-budgets' escalation formula)
 
@@ -69,7 +69,7 @@ Tier 2 not triggered — suite is within the Tier 1 aggregate budget.
 
 ## 3. The gap
 
-The suite matches the blueprint: naming convention, per-layer runner configs, canary entry point, real-Postgres integration jobs, per-layer lcov, chart checks inside `CI` and consolidated test-support all shipped in earlier cycles (T-001 to T-021, T-023 released). Two gaps remain: (1) the `all-layer coverage minimum` job failed on main run 46813160162: `.shipwright/coverage.json` sets `minLinePct` 94.9 and the merged figure was 94.8995% (37677 of 39702 lines), 0.0005 points under the minimum, so `CI` is red on main (T-024); (2) there is no refresh loop for recorded external-API fixtures (T-022, plan-route, needs a human decision).
+The suite matches the blueprint: naming convention, per-layer runner configs, canary entry point, real-Postgres integration jobs, per-layer lcov, chart checks inside `CI` and consolidated test-support all shipped in earlier cycles (T-001 to T-021, T-023 released). One gap remains: there is no refresh loop for recorded external-API fixtures (T-022, plan-route, needs a human decision). Merged line coverage (94.9667%) clears the repo minimum, so `CI` is green on main.
 
 ### Speed delta
 
@@ -77,7 +77,7 @@ The suite matches the blueprint: naming convention, per-layer runner configs, ca
 
 | Aggregate wall-clock | Budget | Ratio / time-to-close |
 |---|---|---|
-| about 3.3 min | <15 min (Full PR pipeline) | 0.22; about 11.7 min of headroom |
+| about 3.6 min | <15 min (Full PR pipeline) | 0.24; about 11.4 min of headroom |
 
 **Tier 2 triggered:** no (yes/no)
 
@@ -88,12 +88,12 @@ Per-layer ratios are omitted: Tier 2 was not triggered and no per-layer numbers 
 ### Milestone 1 — Infrastructure baseline
 **DOD:** Runners, local substitutes, CI pipeline shape in place. No new tests yet — just the rails.
 
-All earlier rails shipped (naming and runner exclusions, local Postgres docs, chart checks in `CI`, canary entry point, consolidated test-support, coverage publication). T-024 restores the red coverage-minimum check on main.
+All earlier rails shipped (naming and runner exclusions, local Postgres docs, chart checks in `CI`, canary entry point, consolidated test-support, coverage publication).
 
 ### Milestone 2 — Critical-path coverage
 **DOD:** 100% of `critical` tier inventory items have passing tests at the prescribed layer.
 
-No tasks. The new process-hardening module already has unit and smoke tests (`runtime/process-hardening.unit.test.ts`, `process-hardening.smoke.test.ts`).
+No tasks. The new process-hardening and tools-token modules already have unit, integration and smoke tests.
 
 ### Milestone 3 — Canary suite live
 **DOD:** canary not applicable -- deploy_model=undeclared
@@ -110,16 +110,14 @@ No tasks. The trim audit (T-023) and the unit-test DB audit (T-020) are released
 
 ## 5. Task list
 
-Flat, ordered, agent-executable. Format: `T-NNN | M# | files | layer | bucket | outcome | verify`. Numbering continues from the highest existing `test-t-*-agent` id (T-023); T-022 was never filed and keeps its number.
-
-T-024 | M1 | .shipwright/coverage.json, admin/src/, runtime/ | infra | promote | Main CI is red because merged line coverage (94.8995%) is below `minLinePct` 94.9 in `.shipwright/coverage.json`. Find the uncovered lines added since the minimum was set (start with `runtime/process-hardening.ts`, `admin/src/timezone-resolver.ts`, `admin/src/admin-ui-preferences*.ts`, `admin/src/user-prefs.ts`) and add tests until merged coverage is at or above the minimum; do not lower the minimum. Measured file and line counts must not drop | `bun run test:unit && bun run test:integration && bun run test:smoke && bun scripts/check-coverage-min.ts coverage .shipwright/coverage.json`
+Flat, ordered, agent-executable. Format: `T-NNN | M# | files | layer | bucket | outcome | verify`. Numbering continues from the highest existing `test-t-*-agent` id; T-022 was never filed and keeps its number.
 
 T-022 | M4 | scripts/, .github/workflows/ | infra | net-new | Design and add a recorded-fixture refresh loop for external-API fixtures (Slack, GitHub, Anthropic) so recorded payloads do not go stale; needs a human decision on tokens and cadence | `ls .github/workflows | grep -i fixture`
 
 ## 6. Open risks
 
-- Merged coverage sits within 0.001 points of the 94.9 minimum, so any PR that adds code without tests turns `CI` red. T-024 should leave some margin; consider a minimum with a small tolerance or round-down policy in `scripts/check-coverage-min.ts`.
-- Branch coverage is not measured (lcov from bun carries no branch data), so the 80% branch target cannot be checked; function coverage is 67.9%.
+- Merged coverage sits within 0.07 points of the 94.9 minimum, so any PR that adds code without tests may turn `CI` red; consider a minimum with a small tolerance or round-down policy in `scripts/check-coverage-min.ts`.
+- Branch coverage is not measured (lcov from bun carries no branch data), so the 80% branch target cannot be checked.
 - Canary: deploy_model is undeclared, so Milestone 3 is skipped. Declare `## Deploy model` in CLAUDE.md to enable.
 - T-022 needs a human decision (token handling, cadence, ownership); expect it to route to plan.
 - Tier promotion signals (feature flag removed, traffic ramp to 10% of users, general availability milestone, explicit engineer flag) should trigger re-tiering; out-of-band `/test-inventory` re-run on a new service boundary or top-level journey.
