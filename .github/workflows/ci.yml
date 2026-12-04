@@ -90,6 +90,7 @@ jobs:
           SHIPWRIGHT_TASK_STORE_URL: ${{ secrets.SHIPWRIGHT_TASK_STORE_URL }}
           SHIPWRIGHT_TASK_STORE_TOKEN: ${{ secrets.SHIPWRIGHT_TASK_STORE_TOKEN }}
           DOWNSTREAM_CONSUMERS_URL: ${{ vars.DOWNSTREAM_CONSUMERS_URL }}
+          DOWNSTREAM_CONSUMERS_KEY: ${{ secrets.DOWNSTREAM_CONSUMERS_KEY }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
