@@ -10,6 +10,7 @@ import {
   type AgentInstallationClient,
   agentInstallationPageSource,
   crawlAgentInstallation,
+  crawlAgentInstallations,
   DEPLOYMENT_WIDE_ACCOUNT_KEY,
   getAccessRowsAcrossKeys,
   lookupAccountKeys,
@@ -540,5 +541,159 @@ describe("getAccessRowsAcrossKeys", () => {
     });
     expect(rows).toHaveLength(1);
     expect(store.queried).toEqual([DEPLOYMENT_WIDE_ACCOUNT_KEY]);
+  });
+});
+
+/** A CrawlStore keyed by SnapshotKey, so several apps' snapshots coexist. */
+class KeyedStore implements CrawlStore {
+  snaps = new Map<string, CrawlSnapshot>();
+  rows = new Map<string, Map<number, Date>>();
+  private k = (key: SnapshotKey) =>
+    `${key.accountId}|${key.appKind}|${key.appRef}|${key.org}`;
+  async getSnapshot(key: SnapshotKey) {
+    const s = this.snaps.get(this.k(key));
+    return s ? { ...s } : null;
+  }
+  async upsertSnapshot(key: SnapshotKey, progress: SnapshotProgress = {}) {
+    const id = this.k(key);
+    const next = {
+      ...(this.snaps.get(id) ?? {
+        id,
+        crawlPage: 0,
+        crawlStartedAt: null,
+        completedAt: null,
+        totalCount: null,
+        lastError: null,
+        attempts: 0,
+        nextAttemptAt: null,
+        rateLimitResetAt: null,
+        lastTickAt: null,
+      }),
+    } as Record<string, unknown>;
+    for (const [f, v] of Object.entries(progress)) {
+      if (v !== undefined) next[f] = v;
+    }
+    this.snaps.set(id, next as unknown as CrawlSnapshot);
+    return { ...(next as unknown as CrawlSnapshot) };
+  }
+  async upsertRepos(id: string, repos: CachedRepoInput[], seenAt: Date) {
+    const m = this.rows.get(id) ?? new Map<number, Date>();
+    for (const r of repos) m.set(Number(r.githubId), seenAt);
+    this.rows.set(id, m);
+    return repos.length;
+  }
+  async countReposSeenSince(id: string, since: Date) {
+    return [...(this.rows.get(id)?.values() ?? [])].filter((d) => d >= since)
+      .length;
+  }
+  async sweepGeneration() {
+    return 0;
+  }
+  selection(id: string) {
+    return (this.snaps.get(id) as unknown as Record<string, unknown>)
+      ?.repositorySelection;
+  }
+}
+
+describe("crawlAgentInstallations (one crawl per app)", () => {
+  /** Two apps installed on the org with different selections; app 3 is not. */
+  function multiClient() {
+    const pagesFor: number[] = [];
+    const client: AgentInstallationClient = {
+      async listOrgInstallations() {
+        return [
+          { id: 501, appId: 777, repositorySelection: "selected" as const },
+          {
+            id: 601,
+            appSlug: "second-app",
+            repositorySelection: "all" as const,
+          },
+        ];
+      },
+      async listInstallationRepositoriesPage(_org, installationId) {
+        pagesFor.push(installationId);
+        const base = installationId * 10;
+        return {
+          repos: [1, 2].map((i) => ({
+            id: base + i,
+            fullName: `acme/r${base + i}`,
+          })),
+          hasNext: false,
+          perPage: 100,
+        };
+      },
+    };
+    return { client, pagesFor };
+  }
+
+  it("crawls every app into its own snapshot and records each app's selection", async () => {
+    const store = new KeyedStore();
+    const { client, pagesFor } = multiClient();
+    const results = await crawlAgentInstallations({
+      agent: {
+        accountId: "acc",
+        appId: 777,
+        apps: [
+          { appId: 777 },
+          { appId: 888, slug: "second-app" },
+          { appId: 999, slug: "missing-app" },
+        ],
+      },
+      org: "acme",
+      client,
+      store,
+      clock,
+    });
+    expect(results.map((r) => [r.appId, r.result.outcome])).toEqual([
+      [777, "complete"],
+      [888, "complete"],
+      [999, "not_installed"],
+    ]);
+    expect(pagesFor).toEqual([501, 601]);
+    expect([...store.snaps.keys()]).toEqual([
+      "acc|agent|777|acme",
+      "acc|agent|888|acme",
+      "acc|agent|999|acme",
+    ]);
+    expect(store.selection("acc|agent|777|acme")).toBe("selected");
+    expect(store.selection("acc|agent|888|acme")).toBe("all");
+    expect(store.selection("acc|agent|999|acme")).toBeNull();
+    expect(store.rows.get("acc|agent|888|acme")?.size).toBe(2);
+  });
+
+  it("a single-app agent crawls exactly as crawlAgentInstallation does", async () => {
+    const viaMany = new KeyedStore();
+    const viaOne = new KeyedStore();
+    const single = { accountId: null, appId: 777 };
+    const many = await crawlAgentInstallations({
+      agent: single,
+      org: "acme",
+      client: multiClient().client,
+      store: viaMany,
+      clock,
+    });
+    const one = await crawlAgentInstallation({
+      agent: single,
+      org: "acme",
+      client: multiClient().client,
+      store: viaOne,
+      clock,
+    });
+    expect(many).toEqual([{ appId: 777, result: one }]);
+    expect([...viaMany.snaps.entries()]).toEqual([...viaOne.snaps.entries()]);
+  });
+
+  it("does nothing for an agent with no app", async () => {
+    const store = new KeyedStore();
+    expect(
+      await crawlAgentInstallations({
+        agent: { accountId: "acc" },
+        org: "acme",
+        client: multiClient().client,
+        store,
+        clock,
+      }),
+    ).toEqual([]);
+    expect(store.snaps.size).toBe(0);
   });
 });

@@ -7553,6 +7553,8 @@ describe("admin API — agent App installation repos and GitHub Sync (IRM-1.2, I
           state.repos = args.data.repos;
         },
       },
+      // No AgentGitHubApp rows: the App comes from the stored GH_APP_ID.
+      agentGitHubApp: { findMany: async () => [] },
       gitHubRepoSnapshot: {
         findMany: async () => opts.snapshots ?? defaultSnapshots,
       },

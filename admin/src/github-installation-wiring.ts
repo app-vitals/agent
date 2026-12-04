@@ -3,8 +3,9 @@
  * Composition of the installation repos list and GitHub Sync services for
  * admin boot, from the stored installer App and an optional host-supplied
  * OpenWorkPort, plus the GitHub cache refresher's target discovery over the
- * stored Apps (GLC-1.4). The agent App id comes from each agent's own stored
- * GH_APP_ID; without an open-work port nothing is listed or blocked.
+ * stored Apps (GLC-1.4). The agent Apps come from each agent's AgentGitHubApp
+ * rows (else its stored GH_APP_ID); without an open-work port nothing is
+ * listed or blocked.
  */
 
 import type { PrismaClient } from "../prisma/client/client.ts";
@@ -12,7 +13,7 @@ import type { AgentEnvService } from "./agent-envs.ts";
 import type { Clock } from "./clock.ts";
 import type { GithubAccessPreviewFn } from "./github-access-preview.ts";
 import {
-  crawlAgentInstallation,
+  crawlAgentInstallations,
   DEPLOYMENT_WIDE_ACCOUNT_KEY,
   lookupKeysForApp,
 } from "./github-agent-installation-crawler.ts";
@@ -256,9 +257,10 @@ export function createGithubSync(
         return undefined;
       }
     },
-    // Re-crawl just the changed org so the UI list is current after apply.
+    // Re-crawl just the changed org (every agent App) so the UI list is
+    // current after apply.
     refreshAgentSnapshot: async (agent, org) => {
-      await crawlAgentInstallation({
+      await crawlAgentInstallations({
         agent,
         org,
         client,

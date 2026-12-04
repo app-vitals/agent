@@ -7,6 +7,7 @@ import { describe, expect, it } from "bun:test";
 import enterpriseOrgInstallations from "./fixtures/enterprise-org-installations.json";
 import {
   AppNotInstalledError,
+  agentApps,
   createInstallationPort,
   matchInstallation,
 } from "./installation-ports.ts";
@@ -99,5 +100,27 @@ describe("createInstallationPort", () => {
     await expect(port.listRepos(99, ["acme"])).rejects.toBeInstanceOf(
       AppNotInstalledError,
     );
+  });
+});
+
+describe("agentApps", () => {
+  it("returns every resolved app in priority order", () => {
+    const apps = [
+      { appId: 1, slug: "first-app" },
+      { appId: 2, clientId: "Iv1.second" },
+    ];
+    expect(agentApps({ appId: 1, slug: "first-app", apps })).toEqual(apps);
+  });
+
+  it("falls back to the single primary app when apps is absent or empty", () => {
+    expect(
+      agentApps({ appId: 42, clientId: "Iv1.aaa", slug: "app-one" }),
+    ).toEqual([{ appId: 42, clientId: "Iv1.aaa", slug: "app-one" }]);
+    expect(agentApps({ appId: 42, apps: [] })).toEqual([{ appId: 42 }]);
+  });
+
+  it("is empty for an agent with no app", () => {
+    expect(agentApps({})).toEqual([]);
+    expect(agentApps({ apps: [] })).toEqual([]);
   });
 });

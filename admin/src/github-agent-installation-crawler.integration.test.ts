@@ -6,20 +6,30 @@
  * nothing recorded live) through an INJECTED fetchFn (no global fetch
  * override, no mock.module()). The repo list pages are generated here; the
  * cassette carries routes, headers and status codes. Persistence is an
- * in-memory CrawlStore (no database needed).
+ * in-memory CrawlStore, except the per-app suite at the end, which crawls an
+ * agent's table-backed Apps into the real repo cache (DATABASE_URL_ADMIN_TEST;
+ * skips without it).
  */
 
-import { describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { crawlAgentInstallation } from "./github-agent-installation-crawler.ts";
+import type { PrismaClient } from "../prisma/client/client.ts";
+import {
+  crawlAgentInstallation,
+  crawlAgentInstallations,
+  DEPLOYMENT_WIDE_ACCOUNT_KEY,
+} from "./github-agent-installation-crawler.ts";
 import { lazyInstallerClient } from "./github-installation-wiring.ts";
-import type {
-  CachedRepoInput,
-  SnapshotKey,
-  SnapshotProgress,
+import {
+  type CachedRepoInput,
+  GitHubRepoCacheService,
+  type SnapshotKey,
+  type SnapshotProgress,
 } from "./github-repo-cache.ts";
 import type { CrawlSnapshot, CrawlStore } from "./github-repo-crawler.ts";
+import { PrismaInstallationAgents } from "./installation-ports.ts";
+import { createAdminPrismaClient } from "./prisma-client.ts";
 
 interface CassetteEntry {
   status: number;
@@ -47,6 +57,8 @@ const NOW = new Date("2026-11-20T12:00:00Z");
 const clock = { now: () => new Date(NOW) };
 const ENT = "/enterprises/acme-ent";
 const REPOS_501 = `${ENT}/apps/organizations/acme-eng/installations/501/repositories`;
+/** The other App's installation on acme-eng (app 111, "other-app"). */
+const REPOS_900 = `${ENT}/apps/organizations/acme-eng/installations/900/repositories`;
 
 class MemoryStore implements CrawlStore {
   snap: CrawlSnapshot | null = null;
@@ -98,10 +110,10 @@ class MemoryStore implements CrawlStore {
 }
 
 /** `total` repos served in full pages of 100 with GitHub-style Link headers. */
-function repoPage(total: number, page: number): CassetteEntry {
-  const start = (page - 1) * 100;
-  const n = Math.max(0, Math.min(100, total - start));
-  const hasNext = start + 100 < total;
+function repoPage(total: number, page: number, idBase = 0): CassetteEntry {
+  const start = (page - 1) * 100 + idBase;
+  const n = Math.max(0, Math.min(100, total - (start - idBase)));
+  const hasNext = start - idBase + 100 < total;
   return {
     status: 200,
     ...(hasNext
@@ -123,6 +135,8 @@ function repoPage(total: number, page: number): CassetteEntry {
 function setup(opts: {
   installs: string;
   total?: number;
+  /** Repos on the other App's installation 900 (ids from 10001). */
+  total900?: number;
   repoOverride?: (page: number) => CassetteEntry | undefined;
 }) {
   const paths: string[] = [];
@@ -143,6 +157,9 @@ function setup(opts: {
     else if (u.pathname === REPOS_501) {
       const page = Number(u.searchParams.get("page"));
       entry = opts.repoOverride?.(page) ?? repoPage(opts.total ?? 0, page);
+    } else if (u.pathname === REPOS_900) {
+      const page = Number(u.searchParams.get("page"));
+      entry = repoPage(opts.total900 ?? 0, page, 10_000);
     }
     if (!entry) throw new Error(`no route for ${method} ${u.pathname}`);
     return new Response(JSON.stringify(entry.body), {
@@ -277,3 +294,157 @@ describe("crawlAgentInstallation through the installer client (integration)", ()
     expect(store.snap?.completedAt).toBeNull();
   });
 });
+
+const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
+const describeOrSkip = TEST_DB ? describe : describe.skip;
+
+describeOrSkip(
+  "crawlAgentInstallations: every agent App into the real repo cache (integration)",
+  () => {
+    let prisma: PrismaClient;
+    let cache: GitHubRepoCacheService;
+    const agentIds: string[] = [];
+    const noEnv = { getConfigBundle: async () => ({ env: {} }) } as never;
+
+    beforeEach(async () => {
+      prisma = createAdminPrismaClient(TEST_DB as string);
+      await prisma.gitHubRepoAccess.deleteMany();
+      await prisma.gitHubCachedRepo.deleteMany();
+      await prisma.gitHubRepoSnapshot.deleteMany();
+      cache = new GitHubRepoCacheService(prisma, clock);
+    });
+
+    afterEach(async () => {
+      await prisma.gitHubCachedRepo.deleteMany();
+      await prisma.gitHubRepoSnapshot.deleteMany();
+      if (agentIds.length > 0) {
+        await prisma.agent.deleteMany({ where: { id: { in: agentIds } } });
+        agentIds.length = 0;
+      }
+      await prisma.$disconnect();
+    });
+
+    /** An agent whose AgentGitHubApp rows are the given apps (priority = index). */
+    async function agentWithApps(
+      apps: { appId: string; slug?: string; clientId?: string }[],
+    ) {
+      const agent = await prisma.agent.create({
+        data: { name: `per-app-${agentIds.length}`, repos: [] },
+      });
+      agentIds.push(agent.id);
+      for (const [priority, app] of apps.entries()) {
+        await prisma.agentGitHubApp.create({
+          data: {
+            agentId: agent.id,
+            appId: app.appId,
+            slug: app.slug ?? null,
+            clientId: app.clientId ?? null,
+            privateKeyEncrypted: "ciphertext",
+            priority,
+          },
+        });
+      }
+      const rec = await new PrismaInstallationAgents(prisma, noEnv).get(
+        agent.id,
+      );
+      if (!rec) throw new Error("agent not found");
+      return rec;
+    }
+
+    const snapshots = (appRef: string) =>
+      cache.listAgentSnapshots(DEPLOYMENT_WIDE_ACCOUNT_KEY, appRef);
+
+    it("records each App's installation, repos and repository selection in its own snapshot", async () => {
+      const agent = await agentWithApps([
+        { appId: "777", clientId: "Iv1.agentapp0001", slug: "doc-agent" },
+        { appId: "111", slug: "other-app" },
+        { appId: "333", slug: "absent-app" },
+      ]);
+      const { client } = setup({
+        installs: "org_installations_agent",
+        total: 3,
+        total900: 2,
+      });
+      const results = await crawlAgentInstallations({
+        agent,
+        org: "acme-eng",
+        client,
+        store: cache,
+        clock,
+      });
+      expect(results.map((r) => [r.appId, r.result.outcome])).toEqual([
+        [777, "complete"],
+        [111, "complete"],
+        [333, "not_installed"],
+      ]);
+
+      const [first] = await snapshots("777");
+      expect(first).toMatchObject({
+        org: "acme-eng",
+        repositorySelection: "selected",
+        totalCount: 3,
+        lastError: null,
+      });
+      expect(first?.repos).toHaveLength(3);
+
+      const [second] = await snapshots("111");
+      expect(second).toMatchObject({
+        org: "acme-eng",
+        repositorySelection: "all",
+        totalCount: 2,
+      });
+      expect(second?.repos.map((r) => r.fullName).sort()).toEqual([
+        "acme-eng/r10001",
+        "acme-eng/r10002",
+      ]);
+
+      const [absent] = await snapshots("333");
+      expect(absent).toMatchObject({
+        repositorySelection: null,
+        totalCount: 0,
+        repos: [],
+      });
+      expect(absent?.completedAt).toEqual(NOW);
+    });
+
+    it("an agent with one App writes the same cache rows as the single-App crawl", async () => {
+      const agent = await agentWithApps([
+        { appId: "777", clientId: "Iv1.agentapp0001", slug: "doc-agent" },
+      ]);
+      const shape = async () =>
+        (await snapshots("777")).map((s) => ({
+          org: s.org,
+          completedAt: s.completedAt,
+          totalCount: s.totalCount,
+          repositorySelection: s.repositorySelection,
+          repos: s.repos.map((r) => r.fullName).sort(),
+        }));
+
+      await crawlAgentInstallations({
+        agent,
+        org: "acme-eng",
+        client: setup({ installs: "org_installations_agent", total: 3 }).client,
+        store: cache,
+        clock,
+      });
+      const viaApps = await shape();
+
+      await prisma.gitHubCachedRepo.deleteMany();
+      await prisma.gitHubRepoSnapshot.deleteMany();
+      await crawlAgentInstallation({
+        agent: {
+          accountId: null,
+          appId: 777,
+          clientId: "Iv1.agentapp0001",
+          slug: "doc-agent",
+        },
+        org: "acme-eng",
+        client: setup({ installs: "org_installations_agent", total: 3 }).client,
+        store: cache,
+        clock,
+      });
+      expect(viaApps).toEqual(await shape());
+      expect(viaApps).toHaveLength(1);
+    });
+  },
+);
