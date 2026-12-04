@@ -155,9 +155,7 @@ describe("tools-kind token through the in-process admin app", () => {
   });
 
   it("runtime-kind token is denied credential writes but receives env", async () => {
-    const saved = process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY;
-    delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY;
-    try {
+    {
       const mint = await send(root, RUNTIME, "POST", `/agents/${ID}/tokens`, {
         label: "x",
       });
@@ -166,15 +164,6 @@ describe("tools-kind token through the in-process admin app", () => {
         (await send(root, RUNTIME, "POST", `/agents/${ID}/envs`, { env: {} }))
           .status,
       ).toBe(403);
-      process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY = "off";
-      const off = await send(root, RUNTIME, "POST", `/agents/${ID}/tokens`, {
-        label: "x",
-      });
-      expect(off.status).toBe(201);
-    } finally {
-      if (saved === undefined)
-        delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY;
-      else process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY = saved;
     }
     const cfg = await send(root, RUNTIME, "GET", `/agents/${ID}/config`);
     expect(((await cfg.json()) as { env: unknown }).env).toEqual({

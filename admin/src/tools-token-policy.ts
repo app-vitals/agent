@@ -443,17 +443,7 @@ export const RUNTIME_TOKEN_DENYLIST: readonly ToolsTokenPolicyRule[] = [
   RD("DELETE", "/agents/{id}/crons/{cronId}", "cron delete"),
 ];
 
-/** Env var: `enforce` (default) or `off` (runtime-kind tokens unrestricted). */
-export const RUNTIME_TOKEN_POLICY_ENV = "SHIPWRIGHT_RUNTIME_TOKEN_POLICY";
-
-/** Read on every call, so flipping the var needs no restart of anything else. */
-export function isRuntimePolicyEnforced(
-  env: Record<string, string | undefined> = process.env,
-): boolean {
-  return env[RUNTIME_TOKEN_POLICY_ENV]?.trim().toLowerCase() !== "off";
-}
-
-/** Pure decision for a runtime-kind caller (ignores the kill switch). */
+/** Pure decision for a runtime-kind caller . */
 export function runtimeTokenDecision(
   method: string,
   path: string,
@@ -467,12 +457,7 @@ export function runtimeTokenDecision(
  * Enforcement helper: true (and one log line) when a runtime-kind token must
  * be denied on method+path. The log line is read by the observation gate.
  */
-export function runtimeTokenDenied(
-  method: string,
-  path: string,
-  env: Record<string, string | undefined> = process.env,
-): boolean {
-  if (!isRuntimePolicyEnforced(env)) return false;
+export function runtimeTokenDenied(method: string, path: string): boolean {
   if (runtimeTokenDecision(method, path) !== D) return false;
   console.warn(
     `[token-policy] runtime token denied ${method.toUpperCase()} ${JSON.stringify(path)}`,

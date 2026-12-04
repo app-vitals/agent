@@ -7,15 +7,7 @@
  * Requires DATABASE_URL_ADMIN_TEST to be set; skips otherwise.
  */
 
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-} from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import { AgentTokenService } from "./agent-tokens.ts";
@@ -36,19 +28,8 @@ const SESSION_SECRET = "test-admin-session-secret-32-bytes!";
 const ADMIN_KEY = "admin-key-token";
 
 describeOrSkip("AgentMarketplaceService + routes (integration)", () => {
-  // These routes are exercised with agent-scoped (runtime-kind) tokens; the
-  // runtime denylist would 403 the writes, so it is switched off here. The
-  // denylist itself is covered in tools-token-policy.*.test.ts.
-  const savedPolicy = process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY;
-  beforeAll(() => {
-    process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY = "off";
-  });
-  afterAll(() => {
-    if (savedPolicy === undefined)
-      delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY;
-    else process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY = savedPolicy;
-  });
-
+  // Marketplace writes are on the runtime-token denylist, so writes through
+  // the admin app use the admin key; per-agent tokens cover scoping and reads.
   let prisma: PrismaClient;
   let service: AgentMarketplaceService;
   let tokens: AgentTokenService;
@@ -173,7 +154,7 @@ describeOrSkip("AgentMarketplaceService + routes (integration)", () => {
     it("POST upserts (201), GET lists, DELETE removes (204)", async () => {
       const created = await adminApp.request(
         `/agents/${agentA}/marketplaces`,
-        json(tokenA, {
+        json(ADMIN_KEY, {
           name: "shipwright",
           source: "app-vitals/shipwright",
           ref: "main",
@@ -197,7 +178,7 @@ describeOrSkip("AgentMarketplaceService + routes (integration)", () => {
 
       const del = await adminApp.request(
         `/agents/${agentA}/marketplaces/${marketplace.id}`,
-        json(tokenA, undefined, "DELETE"),
+        json(ADMIN_KEY, undefined, "DELETE"),
       );
       expect(del.status).toBe(204);
       expect(await service.list(agentA)).toEqual([]);
@@ -220,7 +201,7 @@ describeOrSkip("AgentMarketplaceService + routes (integration)", () => {
       ]) {
         const res = await adminApp.request(
           `/agents/${agentA}/marketplaces`,
-          json(tokenA, { name: "m", source }),
+          json(ADMIN_KEY, { name: "m", source }),
         );
         expect(res.status).toBe(422);
       }
@@ -231,7 +212,7 @@ describeOrSkip("AgentMarketplaceService + routes (integration)", () => {
       const row = await service.upsert(agentB, { name: "m", source: "o/r" });
       const res = await adminApp.request(
         `/agents/${agentA}/marketplaces/${row.id}`,
-        json(tokenA, undefined, "DELETE"),
+        json(ADMIN_KEY, undefined, "DELETE"),
       );
       expect(res.status).toBe(404);
       expect(await service.list(agentB)).toHaveLength(1);
@@ -275,7 +256,7 @@ describeOrSkip("AgentMarketplaceService + routes (integration)", () => {
       const tpl = await seedTemplate(agentA);
       const res = await adminApp.request(
         `/agents/${agentA}/marketplaces`,
-        json(tokenA, { name: "tpl", source: "o/other" }),
+        json(ADMIN_KEY, { name: "tpl", source: "o/other" }),
       );
       expect(res.status).toBe(201);
       const body = (await res.json()).marketplace;
@@ -297,7 +278,7 @@ describeOrSkip("AgentMarketplaceService + routes (integration)", () => {
       for (const id of [tpl.id, custom.id]) {
         const res = await adminApp.request(
           `/agents/${agentA}/marketplaces/${id}`,
-          json(tokenA, undefined, "DELETE"),
+          json(ADMIN_KEY, undefined, "DELETE"),
         );
         expect(res.status).toBe(204);
       }
@@ -353,7 +334,7 @@ describeOrSkip("AgentMarketplaceService + routes (integration)", () => {
       await service.upsert(agentA, { name: "kept", source: "o/k" });
       await adminApp.request(
         `/agents/${agentA}/marketplaces/${tpl.id}`,
-        json(tokenA, undefined, "DELETE"),
+        json(ADMIN_KEY, undefined, "DELETE"),
       );
       const list = await adminApp.request(
         `/agents/${agentA}/marketplaces`,

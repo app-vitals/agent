@@ -214,15 +214,7 @@ describeOrSkip("tools-kind token policy (integration)", () => {
   });
 
   describe("runtime-kind denylist", () => {
-    const saved = process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY;
-    afterEach(() => {
-      if (saved === undefined)
-        delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY;
-      else process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY = saved;
-    });
-
     it("runtime token is 403 on token mint and env write", async () => {
-      delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY;
       const mint = await call(
         runtimeToken,
         "POST",
@@ -237,7 +229,6 @@ describeOrSkip("tools-kind token policy (integration)", () => {
     });
 
     it("runtime token is 200 on config, crons reconcile and cron run reports", async () => {
-      delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY;
       expect(
         (await call(runtimeToken, "GET", `/agents/${agentId}/config`)).status,
       ).toBe(200);
@@ -266,17 +257,6 @@ describeOrSkip("tools-kind token policy (integration)", () => {
         {},
       );
       expect(patch.status).not.toBe(403);
-    });
-
-    it("SHIPWRIGHT_RUNTIME_TOKEN_POLICY=off restores access", async () => {
-      process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY = "off";
-      const mint = await call(
-        runtimeToken,
-        "POST",
-        `/agents/${agentId}/tokens`,
-        { label: "x" },
-      );
-      expect(mint.status).toBe(201);
     });
   });
 });

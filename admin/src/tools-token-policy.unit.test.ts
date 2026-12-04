@@ -12,7 +12,6 @@ import {
   blankEnvForToolsToken,
   createToolsTokenGuard,
   isPluginScriptPreCheck,
-  isRuntimePolicyEnforced,
   RUNTIME_TOKEN_DENYLIST,
   ruleMatches,
   runtimeTokenDecision,
@@ -329,39 +328,22 @@ describe("runtime-kind denylist", () => {
     for (const r of RUNTIME_TOKEN_DENYLIST) expect(r.decision).toBe("deny");
   });
 
-  describe("kill switch and logging", () => {
+  describe("denial logging", () => {
     afterEach(() => spyOn(console, "warn").mockRestore());
-    it("defaults to enforce; only `off` disables", () => {
-      expect(isRuntimePolicyEnforced({})).toBe(true);
-      expect(
-        isRuntimePolicyEnforced({ SHIPWRIGHT_RUNTIME_TOKEN_POLICY: "enforce" }),
-      ).toBe(true);
-      expect(
-        isRuntimePolicyEnforced({ SHIPWRIGHT_RUNTIME_TOKEN_POLICY: "garbage" }),
-      ).toBe(true);
-      expect(
-        isRuntimePolicyEnforced({ SHIPWRIGHT_RUNTIME_TOKEN_POLICY: "off" }),
-      ).toBe(false);
-    });
-    it("logs one line per denial and nothing when off or allowed", () => {
+    it("logs one line per denial and nothing when allowed", () => {
       const warn = spyOn(console, "warn").mockImplementation(() => {});
-      expect(runtimeTokenDenied("post", `/agents/${ID}/envs`, {})).toBe(true);
+      expect(runtimeTokenDenied("post", `/agents/${ID}/envs`)).toBe(true);
       expect(warn).toHaveBeenCalledTimes(1);
       expect(warn.mock.calls[0]?.[0]).toBe(
         `[token-policy] runtime token denied POST "/agents/${ID}/envs"`,
       );
-      expect(
-        runtimeTokenDenied("POST", `/agents/${ID}/envs`, {
-          SHIPWRIGHT_RUNTIME_TOKEN_POLICY: "off",
-        }),
-      ).toBe(false);
-      expect(runtimeTokenDenied("GET", `/agents/${ID}/config`, {})).toBe(false);
+      expect(runtimeTokenDenied("GET", `/agents/${ID}/config`)).toBe(false);
       expect(warn).toHaveBeenCalledTimes(1);
     });
     it("escapes control characters in the logged path (no log forging)", () => {
       const warn = spyOn(console, "warn").mockImplementation(() => {});
       const path = `/agents/${ID}/envs/x\n[token-policy] runtime token denied POST /forged`;
-      expect(runtimeTokenDenied("DELETE", path, {})).toBe(true);
+      expect(runtimeTokenDenied("DELETE", path)).toBe(true);
       expect(warn).toHaveBeenCalledTimes(1);
       const msg = String(warn.mock.calls[0]?.[0]);
       expect(msg).not.toContain("\n");
@@ -371,10 +353,7 @@ describe("runtime-kind denylist", () => {
 });
 
 describe("runtime-kind enforcement points", () => {
-  const prev = process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY;
   afterEach(() => {
-    if (prev === undefined) delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY;
-    else process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY = prev;
     spyOn(console, "warn").mockRestore();
   });
   const mk = (guard: boolean) => {
@@ -392,20 +371,15 @@ describe("runtime-kind enforcement points", () => {
     return app;
   };
   for (const guard of [false, true]) {
-    it(`${guard ? "guard" : "auth middleware"}: 403 on denied, 200 on allowed, switch off restores`, async () => {
+    it(`${guard ? "guard" : "auth middleware"}: 403 on denied, 200 on allowed on allowed`, async () => {
       spyOn(console, "warn").mockImplementation(() => {});
       const app = mk(guard);
-      delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY;
       expect(
         (await call(app, RUNTIME_KEY, "POST", `/agents/${ID}/tokens`)).status,
       ).toBe(403);
       expect(
         (await call(app, RUNTIME_KEY, "POST", `/agents/${ID}/crons/reconcile`))
           .status,
-      ).toBe(200);
-      process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY = "off";
-      expect(
-        (await call(app, RUNTIME_KEY, "POST", `/agents/${ID}/tokens`)).status,
       ).toBe(200);
     });
   }

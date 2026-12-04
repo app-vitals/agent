@@ -384,8 +384,7 @@ export function createAdminAuthMiddleware(deps: {
         return c.json({ error: "Forbidden" }, 403);
       }
       // Tools-kind tokens are restricted by one route policy (see
-      // tools-token-policy.ts); runtime-kind tokens get the smaller denylist
-      // unless SHIPWRIGHT_RUNTIME_TOKEN_POLICY=off.
+      // tools-token-policy.ts); runtime-kind tokens get the smaller denylist.
       if (
         (result.kind === "tools" &&
           toolsTokenDecision(
