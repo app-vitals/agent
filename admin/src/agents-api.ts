@@ -865,12 +865,20 @@ const provisionAgentRoute = createRoute({
   },
 });
 
+/** Optional account narrowing for the fleet-wide list and stats routes. */
+const accountFilterQuerySchema = z
+  .object({
+    accountId: z.string().min(1).optional().openapi({ example: "acct_123" }),
+  })
+  .openapi("AccountFilterQuery");
+
 const listAgentsRoute = createRoute({
   method: "get",
   path: "/agents",
+  request: { query: accountFilterQuerySchema },
   summary: "List all agents",
   description:
-    "Admin-only. Returns every agent's `id`, `name`, `selfHosted`, and `specialty` — used for metrics name resolution.",
+    "Admin-only. Returns every agent's `id`, `name`, `selfHosted`, and `specialty` — used for metrics name resolution. Optional `accountId` restricts the list to that account's agents; a non-admin caller naming an account other than its own gets 403.",
   responses: {
     200: {
       description: "List of agents",
@@ -1916,9 +1924,9 @@ const cronRunTokenStatsRoute = createRoute({
   path: "/agents/all/cron-runs/stats",
   summary: "Get aggregated cron-run token stats",
   description:
-    "Admin-only. Returns token usage and cost aggregated across all agents' cron runs, broken down by agent, cron, model, day, and pipeline phase. Optional `from`/`to` ISO datetime query params bound the range.",
+    "Admin-only. Returns token usage and cost aggregated across all agents' cron runs, broken down by agent, cron, model, day, and pipeline phase. Optional `from`/`to` ISO datetime query params bound the range; optional `accountId` restricts the stats to that account's agents.",
   request: {
-    query: cronRunStatsQuerySchema,
+    query: cronRunStatsQuerySchema.extend(accountFilterQuerySchema.shape),
   },
   responses: {
     200: {
@@ -2003,9 +2011,11 @@ const chatTokenDailyStatsRoute = createRoute({
   path: "/agents/chat-tokens/daily/stats",
   summary: "Get aggregated chat token daily stats",
   description:
-    "Admin-only. Returns Slack chat token usage aggregated across all agents, broken down by agent, model, and day. Optional `from`/`to` YYYY-MM-DD query params bound the range.",
+    "Admin-only. Returns Slack chat token usage aggregated across all agents, broken down by agent, model, and day. Optional `from`/`to` YYYY-MM-DD query params bound the range; optional `accountId` restricts the stats to that account's agents.",
   request: {
-    query: chatTokenDailyStatsQuerySchema,
+    query: chatTokenDailyStatsQuerySchema.extend(
+      accountFilterQuerySchema.shape,
+    ),
   },
   responses: {
     200: {
@@ -2629,6 +2639,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     if (!isAdminOrSessionMember(c)) {
       throw new ForbiddenError("Admin access required to list agents");
     }
+    const { accountId: accountFilter } = c.req.valid("query");
     // list() also selects the owner and identity IDs for reconcile targets;
     // they are not part of this response.
     const agents = (await agentService.list()).map(
@@ -2641,14 +2652,24 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         ...summary
       }) => summary,
     );
+    const inAccount = <T extends { accountId?: string | null }>(rows: T[]) =>
+      accountFilter === undefined
+        ? rows
+        : rows.filter((a) => a.accountId === accountFilter);
     if (c.get("isAdmin") === true || email === undefined) {
-      return c.json(agents, 200);
+      return c.json(inAccount(agents), 200);
     }
     // Non-admin session: only agents the caller has an AgentMember row for.
     const scope = await callerScopeResolver(email, false);
+    if (
+      accountFilter !== undefined &&
+      (scope.kind !== "scoped" || scope.accountId !== accountFilter)
+    ) {
+      throw new ForbiddenError("Cannot filter by another account");
+    }
     const memberAgentIds = new Set(scope.kind === "all" ? [] : scope.agentIds);
     return c.json(
-      agents.filter((a) => memberAgentIds.has(a.id)),
+      inAccount(agents.filter((a) => memberAgentIds.has(a.id))),
       200,
     );
   });
@@ -3342,8 +3363,13 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         "Only admin bearers and session users can access cross-agent stats",
       );
     }
-    const { from, to } = c.req.valid("query");
-    const stats = await agentCronRunStatsService.query(from, to);
+    const { from, to, accountId } = c.req.valid("query");
+    const stats = await agentCronRunStatsService.query(
+      from,
+      to,
+      undefined,
+      accountId,
+    );
     return c.json(stats, 200);
   });
 
@@ -3388,8 +3414,13 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         "Only admin bearers and session users can access cross-agent stats",
       );
     }
-    const { from, to } = c.req.valid("query");
-    const stats = await agentChatTokenService.queryStats(from, to);
+    const { from, to, accountId } = c.req.valid("query");
+    const stats = await agentChatTokenService.queryStats(
+      from,
+      to,
+      undefined,
+      accountId,
+    );
     return c.json(stats, 200);
   });
 

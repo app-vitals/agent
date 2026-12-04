@@ -8193,3 +8193,84 @@ describe("admin API — agent App installation repos and GitHub Sync (IRM-1.2, I
     expect(audits).toEqual([]);
   });
 });
+
+describe("admin API — accountId filter on the agent list and stats", () => {
+  async function cookieFor(isAdmin: boolean): Promise<string> {
+    return sign(
+      {
+        isAdmin,
+        userId: "user-filter",
+        email: "filter@example.com",
+        iat: Math.floor(Date.now() / 1000),
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      },
+      SESSION_SECRET,
+      "HS256",
+    );
+  }
+
+  function makeDeps(ownAccountId: string): AdminDeps {
+    const base = makeMockDeps();
+    const rows = [
+      { id: "agent-a1", accountId: "acct-a" },
+      { id: "agent-b1", accountId: "acct-b" },
+    ].map((r) => ({
+      ...r,
+      name: r.id,
+      selfHosted: false,
+      specialty: "coding",
+    }));
+    return {
+      ...base,
+      callerScopeResolver: async () => ({
+        kind: "scoped",
+        accountId: ownAccountId,
+        agentIds: ["agent-a1", "agent-b1"],
+        role: "owner",
+      }),
+      agentService: { ...base.agentService, list: async () => rows },
+    };
+  }
+
+  const get = async (deps: AdminDeps, path: string, admin: boolean) =>
+    createAdminApp(deps).request(path, {
+      headers: { Cookie: `admin_session=${await cookieFor(admin)}` },
+    });
+
+  it("a non-admin naming an account outside its own gets 403 on GET /agents", async () => {
+    const res = await get(
+      makeDeps("acct-a"),
+      "/agents?accountId=acct-b",
+      false,
+    );
+    expect(res.status).toBe(403);
+  });
+
+  it("a non-admin naming its own account gets only that account's agents", async () => {
+    const res = await get(
+      makeDeps("acct-a"),
+      "/agents?accountId=acct-a",
+      false,
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Array<{ id: string }>;
+    expect(body.map((a) => a.id)).toEqual(["agent-a1"]);
+  });
+
+  it("an admin may filter GET /agents by any account", async () => {
+    const res = await get(makeDeps("acct-a"), "/agents?accountId=acct-b", true);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Array<{ id: string }>;
+    expect(body.map((a) => a.id)).toEqual(["agent-b1"]);
+  });
+
+  it("a non-admin naming an account gets 403 on the fleet-wide stats routes", async () => {
+    for (const path of [
+      "/agents/all/cron-runs/stats?accountId=acct-b",
+      "/agents/chat-tokens/daily/stats?accountId=acct-b",
+    ]) {
+      const res = await get(makeDeps("acct-a"), path, false);
+      expect(res.status).toBe(403);
+    }
+  });
+});
