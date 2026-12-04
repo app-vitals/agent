@@ -22,6 +22,11 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import type { AgentCronJob } from "./agent-cron-jobs.ts";
 import type { AgentEnvBundle } from "./agent-envs.ts";
+import {
+  type AgentConfigBundleApp,
+  type AgentGitHubAppService,
+  toConfigBundleApps,
+} from "./agent-github-apps.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
 import { anthropicCredentialKeysIn } from "./anthropic-credential-guard.ts";
 import {
@@ -37,6 +42,7 @@ import {
   RuntimeErrorSchema,
 } from "./openapi-schemas.ts";
 import {
+  blankAppsForToolsToken,
   blankEnvForToolsToken,
   type ToolsTokenPolicyRule,
 } from "./tools-token-policy.ts";
@@ -119,6 +125,11 @@ export interface AgentConfigResponse {
   features?: {
     repoAccessCheck: boolean;
   };
+  /**
+   * multi-github-apps 1.2: the agent's GitHub Apps with decrypted keys.
+   * Optional (additive); absent when the host did not wire the service.
+   */
+  apps?: AgentConfigBundleApp[];
 }
 
 interface AgentEnvServiceLike {
@@ -190,6 +201,11 @@ export interface AgentPhaseMethodologyServiceLike {
 }
 
 export interface AgentRuntimeDeps {
+  /**
+   * multi-github-apps 1.2: optional (additive). When supplied the config
+   * bundle gains an `apps` array; absent means the member is omitted.
+   */
+  agentGitHubAppService?: Pick<AgentGitHubAppService, "listCredentials">;
   agentEnvService: AgentEnvServiceLike;
   agentCronJobService: AgentCronJobServiceLike;
   agentService: AgentServiceLike;
@@ -321,13 +337,19 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
     }
 
     // Fetch env bundle, plugins, and phase-methodology overrides in parallel
-    const [bundle, plugins, marketplaceRows, phaseMethodologyRows] =
-      await Promise.all([
-        agentEnvService.getConfigBundle(id),
-        agentPluginService.listEnabled(id),
-        deps.agentMarketplaceService?.list(id),
-        agentPhaseMethodologyService?.list(id),
-      ]);
+    const [
+      bundle,
+      plugins,
+      marketplaceRows,
+      phaseMethodologyRows,
+      appCredentials,
+    ] = await Promise.all([
+      agentEnvService.getConfigBundle(id),
+      agentPluginService.listEnabled(id),
+      deps.agentMarketplaceService?.list(id),
+      agentPhaseMethodologyService?.list(id),
+      deps.agentGitHubAppService?.listCredentials(id),
+    ]);
 
     // WIF-2.1: with federation enabled, a non-self-hosted agent must never be
     // handed Anthropic credentials, even ones already stored in its bundle
@@ -415,6 +437,17 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
       features: {
         repoAccessCheck: deps.repoAccessCheckEnabled === true,
       },
+      // Keys travel here only (agent-authenticated route), like
+      // GH_APP_PRIVATE_KEY in env; tools-kind tokens get none. Omitted when
+      // the service is not wired. Legacy GH_APP_* env stays in `env`.
+      ...(appCredentials
+        ? {
+            apps: blankAppsForToolsToken(
+              scope,
+              toConfigBundleApps(appCredentials),
+            ),
+          }
+        : {}),
     };
 
     // The route's Zod schema requires phaseMethodology; a platform-only admin

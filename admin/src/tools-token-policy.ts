@@ -200,6 +200,33 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
     subpaths: true,
     note: "marketplace write",
   },
+  {
+    method: "GET",
+    path: "/agents/{id}/github-apps",
+    decision: A,
+    note: "masked read",
+  },
+  {
+    method: "POST",
+    path: "/agents/{id}/github-apps",
+    decision: D,
+    subpaths: true,
+    note: "github app write",
+  },
+  {
+    method: "PATCH",
+    path: "/agents/{id}/github-apps/{appRowId}",
+    decision: D,
+    subpaths: true,
+    note: "github app write",
+  },
+  {
+    method: "DELETE",
+    path: "/agents/{id}/github-apps/{appRowId}",
+    decision: D,
+    subpaths: true,
+    note: "github app write",
+  },
   // Crons: reads allowed; create/PATCH allowed with the preCheck content rule.
   {
     method: "POST",
@@ -438,6 +465,9 @@ export const RUNTIME_TOKEN_DENYLIST: readonly ToolsTokenPolicyRule[] = [
     "marketplace write",
     true,
   ),
+  RD("POST", "/agents/{id}/github-apps", "github app write", true),
+  RD("PATCH", "/agents/{id}/github-apps/{appRowId}", "github app write", true),
+  RD("DELETE", "/agents/{id}/github-apps/{appRowId}", "github app write", true),
   RD("POST", "/agents/{id}/crons", "cron create"),
   RD("PATCH", "/agents/{id}/crons/{cronId}", "cron update"),
   RD("DELETE", "/agents/{id}/crons/{cronId}", "cron delete"),
@@ -551,6 +581,14 @@ export function blankEnvForToolsToken(
   env: Record<string, string>,
 ): Record<string, string> {
   return isToolsKindScope(scope) ? {} : env;
+}
+
+/** Config bundle GitHub App keys for the caller: `[]` for tools-kind, unchanged otherwise. */
+export function blankAppsForToolsToken<T>(
+  scope: AdminScope | undefined,
+  apps: T[],
+): T[] {
+  return isToolsKindScope(scope) ? [] : apps;
 }
 
 // ─── Enforcement ──────────────────────────────────────────────────────────────

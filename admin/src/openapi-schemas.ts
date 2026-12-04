@@ -935,6 +935,98 @@ export const UpsertAgentMarketplaceBodySchema = z
   })
   .openapi("UpsertAgentMarketplaceBody");
 
+// ─── AgentGitHubApp ───────────────────────────────────────────────────────────
+
+/** Read shape: metadata plus key flags. Keys are write-only and never returned. */
+export const AgentGitHubAppSchema = z
+  .object({
+    id: z.string().openapi({ example: "clx1234567890" }),
+    agentId: z.string().openapi({ example: "clx1234567890" }),
+    appId: z.string().openapi({ example: "12345" }),
+    slug: z.string().nullable().openapi({ example: "my-app" }),
+    clientId: z
+      .string()
+      .nullable()
+      .openapi({ example: "Iv1.abcdef0123456789" }),
+    installationId: z.string().nullable().openapi({ example: "9876543" }),
+    priority: z.number().int().openapi({ example: 0 }),
+    hasPrivateKey: z.boolean().openapi({ example: true }),
+    hasClientSecret: z.boolean().openapi({ example: false }),
+    createdAt: z
+      .string()
+      .datetime()
+      .openapi({ example: "2026-01-01T00:00:00.000Z" }),
+    updatedAt: z
+      .string()
+      .datetime()
+      .openapi({ example: "2026-01-01T00:00:00.000Z" }),
+  })
+  .openapi("AgentGitHubApp");
+
+/** Field formats are validated by AgentGitHubAppService (422), not here. */
+export const CreateAgentGitHubAppBodySchema = z
+  .object({
+    appId: z.string().openapi({ example: "12345" }),
+    slug: z.string().nullable().optional().openapi({ example: "my-app" }),
+    clientId: z
+      .string()
+      .nullable()
+      .optional()
+      .openapi({ example: "Iv1.abcdef0123456789" }),
+    privateKey: z.string().openapi({
+      description: "PEM private key. Write-only: never returned.",
+    }),
+    clientSecret: z.string().nullable().optional().openapi({
+      description: "OAuth client secret. Write-only: never returned.",
+    }),
+    installationId: z
+      .string()
+      .nullable()
+      .optional()
+      .openapi({ example: "9876543" }),
+    priority: z.number().int().optional().openapi({
+      description:
+        "Lowest wins when two apps are installed on the same owner. Defaults to one past the agent's highest.",
+      example: 0,
+    }),
+  })
+  .openapi("CreateAgentGitHubAppBody");
+
+export const UpdateAgentGitHubAppBodySchema = z
+  .object({
+    slug: z.string().nullable().optional(),
+    clientId: z.string().nullable().optional(),
+    privateKey: z
+      .string()
+      .optional()
+      .openapi({ description: "Replaces the stored key. Write-only." }),
+    clientSecret: z.string().nullable().optional().openapi({
+      description: "Replaces the stored secret; null clears it. Write-only.",
+    }),
+    installationId: z.string().nullable().optional(),
+    priority: z.number().int().optional(),
+  })
+  .openapi("UpdateAgentGitHubAppBody");
+
+export const AgentGitHubAppIdParamSchema = z.object({
+  id: z.string().openapi({ example: "clx1234567890" }),
+  appRowId: z.string().openapi({ example: "clx0987654321" }),
+});
+
+/** One app in the config bundle. Carries keys: agent-authenticated route only. */
+export const AgentConfigGitHubAppSchema = z
+  .object({
+    id: z.string(),
+    appId: z.string().openapi({ example: "12345" }),
+    slug: z.string().nullable(),
+    clientId: z.string().nullable(),
+    installationId: z.string().nullable(),
+    priority: z.number().int(),
+    privateKey: z.string(),
+    clientSecret: z.string().nullable(),
+  })
+  .openapi("AgentConfigGitHubApp");
+
 // ─── Pipeline phases ────────────────────────────────────────────────────────────
 //
 // The six pipeline phases a methodology override can target — the keys of the
@@ -1386,6 +1478,13 @@ export const AgentConfigResponseSchema = z
      * always populates it (empty array when the agent has none).
      */
     marketplaces: z.array(AgentConfigMarketplaceSchema).optional(),
+    /**
+     * multi-github-apps 1.2: the agent's GitHub Apps with decrypted keys, in
+     * priority order. Additive and optional; the legacy GH_APP_* env vars stay
+     * in `env` until the runtime reads this (dual-read). Empty for tools-kind
+     * tokens.
+     */
+    apps: z.array(AgentConfigGitHubAppSchema).optional(),
     repos: z.array(z.string()).openapi({ example: ["org/repo1", "org/repo2"] }),
     reviewAuthorAllowlist: z
       .array(z.string())

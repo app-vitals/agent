@@ -80,7 +80,10 @@ import { AgentCronJobService } from "./agent-cron-jobs.ts";
 import { AgentCronRunStatsService } from "./agent-cron-run-stats.ts";
 import { AgentCronRunService } from "./agent-cron-runs.ts";
 import { AgentEnvService } from "./agent-envs.ts";
-import { backfillAgentGitHubAppsFromEnv } from "./agent-github-apps.ts";
+import {
+  AgentGitHubAppService,
+  backfillAgentGitHubAppsFromEnv,
+} from "./agent-github-apps.ts";
 import { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import { AgentMemberService } from "./agent-members.ts";
@@ -220,6 +223,7 @@ export async function startAdmin(
     undefined,
     anthropicFederationEnabled,
   );
+  const agentGitHubAppService = new AgentGitHubAppService(prisma, crypto);
   // Extension-supplied specialty defaults (crons/tools/plugins), consulted by
   // the cron reconcile and create-time seeding before the built-in type.
   const specialtyDefaults = collectSpecialtyDefaults(extensions);
@@ -543,6 +547,7 @@ export async function startAdmin(
   const { adminApiApp, githubEnterpriseApp } = mountPlatformApis(root, {
     runtime: {
       agentEnvService,
+      agentGitHubAppService,
       agentCronJobService,
       agentService,
       agentPluginService,
@@ -568,6 +573,7 @@ export async function startAdmin(
       githubSync,
       agentService,
       agentEnvService,
+      agentGitHubAppService,
       agentCronJobService,
       agentCronRunService,
       agentCronRunStatsService,

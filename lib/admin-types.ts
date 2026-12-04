@@ -2409,6 +2409,245 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agents/{id}/github-apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List GitHub Apps
+         * @description Returns the agent's GitHub Apps in priority order (lowest wins). Private keys and client secrets are write-only: only `hasPrivateKey` / `hasClientSecret` flags are returned.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description List of GitHub Apps */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentGitHubAppsWrapper"];
+                    };
+                };
+                /** @description GitHub Apps not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Add a GitHub App
+         * @description Adds a GitHub App to the agent. The private key and client secret are encrypted and never returned. 409 when the agent already has this `appId`; 422 on an invalid field.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["CreateAgentGitHubAppBody"];
+                };
+            };
+            responses: {
+                /** @description GitHub App added */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentGitHubAppWrapper"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description App already added */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Invalid field */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description GitHub Apps not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{id}/github-apps/{appRowId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a GitHub App
+         * @description Removes the app row by id. 404 when the id does not exist or belongs to a different agent.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    appRowId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description GitHub App removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description GitHub App not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description GitHub Apps not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Update a GitHub App
+         * @description Partial update: omitted fields are unchanged, null clears a nullable field. `privateKey` / `clientSecret` replace the stored secret and are never returned.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    appRowId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["UpdateAgentGitHubAppBody"];
+                };
+            };
+            responses: {
+                /** @description GitHub App updated */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentGitHubAppWrapper"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description GitHub App not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Invalid field */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description GitHub Apps not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
     "/agents/all/cron-runs/stats": {
         parameters: {
             query?: never;
@@ -5694,6 +5933,71 @@ export interface components {
             /** @example main */
             ref?: string | null;
         };
+        AgentGitHubAppsWrapper: {
+            apps: components["schemas"]["AgentGitHubApp"][];
+        };
+        AgentGitHubApp: {
+            /** @example clx1234567890 */
+            id: string;
+            /** @example clx1234567890 */
+            agentId: string;
+            /** @example 12345 */
+            appId: string;
+            /** @example my-app */
+            slug: string | null;
+            /** @example Iv1.abcdef0123456789 */
+            clientId: string | null;
+            /** @example 9876543 */
+            installationId: string | null;
+            /** @example 0 */
+            priority: number;
+            /** @example true */
+            hasPrivateKey: boolean;
+            /** @example false */
+            hasClientSecret: boolean;
+            /**
+             * Format: date-time
+             * @example 2026-01-01T00:00:00.000Z
+             */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @example 2026-01-01T00:00:00.000Z
+             */
+            updatedAt: string;
+        };
+        AgentGitHubAppWrapper: {
+            app: components["schemas"]["AgentGitHubApp"];
+        };
+        CreateAgentGitHubAppBody: {
+            /** @example 12345 */
+            appId: string;
+            /** @example my-app */
+            slug?: string | null;
+            /** @example Iv1.abcdef0123456789 */
+            clientId?: string | null;
+            /** @description PEM private key. Write-only: never returned. */
+            privateKey: string;
+            /** @description OAuth client secret. Write-only: never returned. */
+            clientSecret?: string | null;
+            /** @example 9876543 */
+            installationId?: string | null;
+            /**
+             * @description Lowest wins when two apps are installed on the same owner. Defaults to one past the agent's highest.
+             * @example 0
+             */
+            priority?: number;
+        };
+        UpdateAgentGitHubAppBody: {
+            slug?: string | null;
+            clientId?: string | null;
+            /** @description Replaces the stored key. Write-only. */
+            privateKey?: string;
+            /** @description Replaces the stored secret; null clears it. Write-only. */
+            clientSecret?: string | null;
+            installationId?: string | null;
+            priority?: number;
+        };
         CronRunTokenStats: {
             totals: components["schemas"]["TokenAggregate"];
             byAgent: components["schemas"]["KeyedTokenAggregate"][];
@@ -6119,6 +6423,7 @@ export interface components {
             allowedTools: string[];
             plugins: components["schemas"]["AgentConfigPlugin"][];
             marketplaces?: components["schemas"]["AgentConfigMarketplace"][];
+            apps?: components["schemas"]["AgentConfigGitHubApp"][];
             /**
              * @example [
              *       "org/repo1",
@@ -6200,6 +6505,17 @@ export interface components {
             source: string;
             /** @example main */
             ref: string | null;
+        };
+        AgentConfigGitHubApp: {
+            id: string;
+            /** @example 12345 */
+            appId: string;
+            slug: string | null;
+            clientId: string | null;
+            installationId: string | null;
+            priority: number;
+            privateKey: string;
+            clientSecret: string | null;
         };
         AgentConfigFeatures: {
             /**

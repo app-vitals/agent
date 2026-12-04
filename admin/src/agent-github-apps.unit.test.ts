@@ -2,7 +2,9 @@ import { describe, expect, it } from "bun:test";
 import { join } from "node:path";
 import {
   planGitHubAppBackfill,
+  serializeAgentGitHubApp,
   sortAgentGitHubApps,
+  toConfigBundleApps,
 } from "./agent-github-apps.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 
@@ -262,5 +264,82 @@ describe("20261204000000_add_agent_github_app migration", () => {
         statement.replace(/\bON (DELETE|UPDATE) CASCADE/g, ""),
       ).not.toMatch(/\b(INSERT|UPDATE|DELETE|DROP|TRUNCATE|RENAME)\b/i);
     }
+  });
+});
+
+describe("serializeAgentGitHubApp (masking)", () => {
+  const view = {
+    id: "row1",
+    agentId: "agent1",
+    appId: "12345",
+    slug: "my-app",
+    clientId: "Iv1.abcdef0123456789",
+    installationId: null,
+    priority: 0,
+    hasPrivateKey: true,
+    hasClientSecret: false,
+    createdAt: new Date("2026-01-01T00:00:00.000Z"),
+    updatedAt: new Date("2026-01-02T00:00:00.000Z"),
+  };
+
+  it("emits ISO dates and the key flags", () => {
+    expect(serializeAgentGitHubApp(view)).toEqual({
+      ...view,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+    });
+  });
+
+  it("drops anything that is not a declared read field (no key leakage)", () => {
+    const leaky = {
+      ...view,
+      privateKey: PEM,
+      privateKeyEncrypted: "cipher",
+      clientSecret: "s3cret",
+      clientSecretEncrypted: "cipher2",
+    };
+    const json = JSON.stringify(serializeAgentGitHubApp(leaky));
+    for (const needle of [PEM, "cipher", "s3cret", "privateKey"]) {
+      expect(json).not.toContain(needle);
+    }
+  });
+});
+
+describe("toConfigBundleApps", () => {
+  it("carries the decrypted keys in priority order for the runtime", () => {
+    const apps = toConfigBundleApps([
+      {
+        id: "row1",
+        appId: "12345",
+        slug: "my-app",
+        clientId: null,
+        installationId: "99",
+        priority: 0,
+        privateKey: PEM,
+        clientSecret: "s3cret",
+      },
+      {
+        id: "row2",
+        appId: "67890",
+        slug: null,
+        clientId: null,
+        installationId: null,
+        priority: 1,
+        privateKey: PEM,
+        clientSecret: null,
+      },
+    ]);
+    expect(apps.map((a) => a.appId)).toEqual(["12345", "67890"]);
+    expect(apps[0]).toEqual({
+      id: "row1",
+      appId: "12345",
+      slug: "my-app",
+      clientId: null,
+      installationId: "99",
+      priority: 0,
+      privateKey: PEM,
+      clientSecret: "s3cret",
+    });
+    expect(apps[1]?.clientSecret).toBeNull();
   });
 });
