@@ -272,7 +272,7 @@ if (import.meta.main) {
   const { code, messages } = await run(process.env, {
     contractPaths: parseContractPaths(readFileSync(configPath, "utf8")),
     changedFiles: (base, head) => {
-      const r = spawnSync("git", ["diff", "--name-only", base, head], {
+      const r = spawnSync("git", ["diff", "--name-only", `${base}...${head}`], {
         encoding: "utf8",
       });
       if (r.status !== 0) throw new Error("git diff failed");
