@@ -243,16 +243,12 @@ export class GithubProvisioningService {
     agentId: string,
   ): Promise<{ slug: string | undefined; installationId: string | undefined }> {
     const primary = await this.deps.agentGitHubAppService?.getPrimary(agentId);
-    if (primary) {
-      return {
-        slug: primary.slug ?? undefined,
-        installationId: primary.installationId ?? undefined,
-      };
-    }
     const env = (await this.deps.agentEnvService.getByAgentId(agentId))?.env;
+    // Table first; env fills any field the table lacks (e.g. an installation id
+    // the backfill dropped as malformed) until the env path is removed.
     return {
-      slug: env?.GH_APP_SLUG,
-      installationId: env?.GH_APP_INSTALLATION_ID,
+      slug: primary?.slug ?? env?.GH_APP_SLUG,
+      installationId: primary?.installationId ?? env?.GH_APP_INSTALLATION_ID,
     };
   }
 
