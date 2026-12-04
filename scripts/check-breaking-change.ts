@@ -176,12 +176,26 @@ export function createConsumersClient(
       const body = (await get(
         `${base}/api/consumers?upstream=${encodeURIComponent(upstream)}`,
       )) as unknown;
-      const raw = Array.isArray(body)
+      // Fail closed on contract drift: anything but an array (or an object
+      // whose `consumers` is an array) must not resolve to "no consumers".
+      const raw: unknown = Array.isArray(body)
         ? body
-        : ((body as { consumers?: unknown[] }).consumers ?? []);
-      return raw
-        .map((c) => (typeof c === "string" ? c : (c as { repo?: string }).repo))
-        .filter((r): r is string => typeof r === "string" && r.length > 0);
+        : body && typeof body === "object"
+          ? (body as { consumers?: unknown }).consumers
+          : undefined;
+      if (!Array.isArray(raw)) throw new Error("unexpected consumers shape");
+      return raw.map((c) => {
+        const r =
+          typeof c === "string"
+            ? c
+            : c && typeof c === "object"
+              ? (c as { repo?: unknown }).repo
+              : undefined;
+        if (typeof r !== "string" || r.length === 0) {
+          throw new Error("unexpected consumer entry");
+        }
+        return r;
+      });
     },
   };
 }

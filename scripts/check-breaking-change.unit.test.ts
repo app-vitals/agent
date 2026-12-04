@@ -159,9 +159,43 @@ describe("clients", () => {
   test("consumers client accepts strings or objects", async () => {
     const c = createConsumersClient("https://c/", async (url) => {
       expect(url).toBe("https://c/api/consumers?upstream=o%2Fr");
-      return { consumers: ["a/b", { repo: "c/d" }, {}] };
+      return { consumers: ["a/b", { repo: "c/d" }] };
     });
     expect(await c.downstreamRepos("o/r")).toEqual(["a/b", "c/d"]);
+    const bare = createConsumersClient("https://c", async () => ["e/f"]);
+    expect(await bare.downstreamRepos("o/r")).toEqual(["e/f"]);
+  });
+  test("consumers client throws on an unexpected response shape", async () => {
+    for (const body of [{}, { error: "x" }, { consumers: "a/b" }, null, "x"]) {
+      const c = createConsumersClient("https://c", async () => body);
+      await expect(c.downstreamRepos("o/r")).rejects.toThrow(
+        "unexpected consumers shape",
+      );
+    }
+  });
+  test("consumers client throws on malformed entries", async () => {
+    for (const entry of [{}, { repo: "" }, { repo: 1 }, "", 7, null]) {
+      const c = createConsumersClient("https://c", async () => ({
+        consumers: ["a/b", entry],
+      }));
+      await expect(c.downstreamRepos("o/r")).rejects.toThrow(
+        "unexpected consumer entry",
+      );
+    }
+  });
+  test("a malformed consumers response fails the gate closed", async () => {
+    for (const body of [{}, { error: "x" }]) {
+      const { taskStore } = fakes({ pr: [{ id: "T-1" }] });
+      const r = await evaluate({
+        repo: REPO,
+        prNumber: 1,
+        taskStore,
+        consumers: createConsumersClient("https://c", async () => body),
+      });
+      expect(r.ok).toBe(false);
+      expect(r.messages.join()).toContain("lookup is unavailable");
+      noLeak(r.messages);
+    }
   });
 });
 
