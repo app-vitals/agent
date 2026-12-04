@@ -53,3 +53,31 @@ Every `GH_APP_*` reader moves to the table: runtime (1.3), admin readers (1.5), 
            └─ 1.6 ─┬─ 1.7 ───────┼─ 1.9 ─ 1.10 ─ 1.11
                    └─ 1.8 ───────┘      (1.11 also needs 1.3, 1.5, 1.1@deployed)
 ```
+
+## Pass 2 — 2026-12-04 — no registered spec (downstream consumer pairing)
+
+Task 1.2 (PR #450) changes contract paths (`admin/openapi.platform.json`, `lib/admin-types.ts`), so the breaking-change gate requires one planned task per downstream consumer, each depending on `multi-github-apps-1.2@released`. The release conductor's consumer lookup returns two repos; each task uses the bump branch the lookup names.
+
+### Design
+
+The 1.2 change is additive (new endpoints, optional bundle fields), so it is safe to deploy standalone. The consumer tasks are the "migrate" step: bump the pin to the release containing 1.2 and adapt to it. No removal follows, so no third step.
+
+### Tasks
+
+| Task | Title | Repo | Depends on | Complexity | Model |
+|------|-------|------|------------|-----------|-------|
+| 2.1 | chore: bump agent base tag for GitHub apps API | app-vitals/specialists | 1.2@released | 2 | haiku |
+| 2.2 | chore: bump agent packages for GitHub apps API | app-vitals/shipwright | 1.2@released | 3 | sonnet |
+
+### Dependency Map
+
+```
+1.2 ──@released──┬─ 2.1 (specialists, chore/agent-base-tag)
+                 └─ 2.2 (shipwright, chore/platform-release)
+```
+
+### Decision Log
+
+- `@released` gate kept: tasks in the dependency's repo (app-vitals/agent) reach `released` (148 with `releasedAt`).
+- While 2.1/2.2 are open, the bump workflows in those repos defer behind them (open tasks on the bump branch); agent auto-bumps there pause until both complete.
+- Safe to deploy standalone: yes for 1.2 (additive only).
