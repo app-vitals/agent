@@ -27,6 +27,7 @@ Layer structure (from root `CLAUDE.md`): composition roots (`index.ts`, `admin/s
 | `admin/src/api-auth.ts`, `caller-scope.ts`, `dev-auth-guard.ts`, `principal-lookup.ts`, `user-repo-access-resolver.ts`, `repo-access-rules.ts`, `chat/src/auth.ts`, `chat/src/token-service.ts` | Pure logic + service boundary (authn/authz) | unit | critical | n/a |
 | `admin/src/google-auth-client.ts`, `okta-auth-client.ts`, `anthropic-federated-token-provider.ts`, `anthropic-credential-guard.ts`, `anthropic-identity-client.ts` | External integrations (identity) | integration (recorded fixtures) | critical | n/a |
 | `admin/src/github-app-jwt.ts`, `github-app-api.ts`, `github-enterprise-*.ts`, `github-lookup-*.ts`, `github-provisioning-service.ts`, `github-app-provisioning-client.ts` | External integrations (GitHub Apps) | integration | critical | n/a |
+| `admin/src/agent-github-apps.ts` (per-agent GitHub App store: write-only encrypted keys, priority ordering, env backfill at boot) | Service boundary (Prisma) + pure ordering/validation logic, secret handling | unit (ordering, validation) / integration (store, backfill) | critical | n/a |
 | `admin/src/github-sync*.ts`, `github-repo-*.ts`, `github-agent-installation-crawler.ts`, `github-access-*.ts`, `installation-*.ts`, `reconcile-open-work.ts`, `repo-removal-open-work.ts` | Service boundary (DB + GitHub) | integration | high | n/a |
 | `admin/src/repo-access-config.ts`, `github-username.ts`, `github-apps-state.ts`, `github-refresh-action.ts`, `github-enterprise-warnings.ts` | Pure business logic | unit | high | n/a |
 | `admin/src/agents.ts`, `agent-*.ts` (envs, tokens, members, plugins, marketplaces, tools, manifest, cron-jobs, cron-runs, cron-run-stats, chat-tokens, ask, anthropic-identity, account-assignment) | Service boundary (Prisma) | integration | critical | n/a |
@@ -60,6 +61,7 @@ Layer structure (from root `CLAUDE.md`): composition roots (`index.ts`, `admin/s
 | `lib/clone-plan.ts`, `org-repo.ts`, `github-login.ts`, `cli-flags.ts`, `pg-sslmode.ts`, `pricing.ts`, `progress-phases.ts`, `claude-timeout.ts`, `default-*.ts`, `specialist-type.ts`, `web/toolbar.ts` | Pure business logic | unit | high | n/a |
 | `lib/admin-types.ts` (generated from OpenAPI) | Generated code | excluded (drift covered by generate check) | medium | n/a |
 | `scripts/check-import-boundary.ts`, `check-coding-boundary.ts`, `check-private-terms.ts`, `check-config-docs.ts`, `check-deps.ts`, `check-coverage-min.ts`, `pack-ranges.ts`, `stamp-plugin-version.ts` | CI gates (pure + file I/O) | unit | high | n/a |
+| `scripts/check-breaking-change.ts` (contract-path gate: linked task and downstream released-task check) | CI gate (pure logic + GitHub/task-store reads) | unit | high | n/a |
 | `scripts/consumer-smoke.ts`, `consumer-compat.ts`, `verify-browser-launch.ts`, `verify-cgroup-delegation.ts`, `signed-push.ts` | External integrations (registry, git remote) | integration | high | n/a |
 | `scripts/bin/gh`, `scripts/bin/git`, `git-credential-shipwright.sh` | Shell wrappers (credential handling) | integration | critical | n/a |
 | `plugins/agent-platform/scripts/slack-say.ts` | External integration (Slack) | integration | medium | n/a |
@@ -84,7 +86,7 @@ feature. Importance is prioritization-only and never excludes a feature from the
 | Chat service auth and tokens | chat auth, token-service, routes/tokens | smoke | security-path | y |
 | GitHub App and Enterprise integration (admin) | github-app-*, github-enterprise-*, github-lookup-*, github-provisioning-service, github-sync*, github-repo-*, installation-*, github-access-*, reconcile/removal open-work | integration | core | y |
 | Runtime GitHub auth and credential helpers | runtime github-app-auth, github-auth-*, setup-github-auth, gh-token-files, gh-helpers, github-installations*, repo-access-probe, scripts/bin wrappers, signed-push | integration | security-path | y |
-| Agent lifecycle and registry | agents, agent-* stores, provisioner, kubernetes-client, deletion, manifest, pod labels, image map | integration | core | y |
+| Agent lifecycle and registry | agents, agent-* stores (incl. agent-github-apps), provisioner, kubernetes-client, deletion, manifest, pod labels, image map | integration | core | y |
 | Agent templates and specialties | agent-template-*, templates-api, template-seed, specialty-*, agent-types/*, runtime/workspace templates | integration | core | y |
 | Accounts, onboarding and billing lifecycle | accounts*, account-*, member-rows, deployment-wide-settings, account-move, move-accounts, account-repo-lookup*, self-serve, setup-resume, trial-expiry sweepers | integration | revenue-path | y |
 | Notifications (email, push, Slack provisioning) | account-email, account-created-notifier, push-*, user-prefs, timezone-resolver, admin-ui-preferences*, slack-*, chat provisioning clients | integration | auxiliary | y |
@@ -98,7 +100,7 @@ feature. Importance is prioritization-only and never excludes a feature from the
 | Chat service | chat thread/message services, stall-reaper, reply-notifier, routes, app, migrations | smoke | core | y |
 | Runtime startup and config sync | boot, entrypoint*, setup, config, cli-args, spawn-env, workspace-paths, sync-config-clone, plugin-sync-gate, agent-config-client, *-ref modules, Dockerfile, index.ts | smoke | core | y |
 | Shared library utilities | lib clone-plan, org-repo, http, sentry, pool-observability, graceful-shutdown, request-context, specialist-type, defaults | unit | core | y |
-| Repo CI gates and release tooling | scripts/check-*, pack-ranges, stamp-plugin-version, consumer-smoke/compat, verify-*, .github workflows | integration | auxiliary | y |
+| Repo CI gates and release tooling | scripts/check-* (incl. check-breaking-change), pack-ranges, stamp-plugin-version, consumer-smoke/compat, verify-*, .github workflows | integration | auxiliary | y |
 | Helm charts | charts/** | integration | core | y |
 | Docs content contracts | docs/*.md content tests | unit | auxiliary | y |
 
