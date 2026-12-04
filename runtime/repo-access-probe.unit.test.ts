@@ -208,4 +208,19 @@ describe("createRepoAccessTokenFor", () => {
     ).toBe("pat");
     expect(await createRepoAccessTokenFor(() => null, {})("x")).toBeNull();
   });
+
+  test("skips a shadowed installation for the owner and uses the winning one", async () => {
+    const multi = {
+      getState: () => ({
+        installations: [
+          { id: 3, owner: "acme", health: "unknown", shadowed: true },
+          { id: 9, owner: "Acme", health: "ok" },
+        ],
+      }),
+      getToken: async (id: number) => `inst-${id}`,
+    };
+    expect(await createRepoAccessTokenFor(() => multi, {})("acme")).toBe(
+      "inst-9",
+    );
+  });
 });

@@ -103,9 +103,11 @@ export class HttpGitHubInstallationsReporter
   async report(snapshot: InstallationsSnapshot): Promise<void> {
     try {
       const helperBroken = this.opts.checkCredentialHelper?.().ok === false;
-      const installations = snapshot.installations.map((i) =>
-        toReported(i, helperBroken),
-      );
+      // Shadowed installations are not reported yet: the admin API has no
+      // shadowed state, and one row per owner is what it expects.
+      const installations = snapshot.installations
+        .filter((i) => !i.shadowed)
+        .map((i) => toReported(i, helperBroken));
       const signature = JSON.stringify(installations);
       const probed = await this.opts.repoAccessProbe?.run();
       if (probed) this.lastRepos = probed;

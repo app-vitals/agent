@@ -25,7 +25,7 @@ type DiscoveryResult =
   | { ok: true; installations: DiscoveredInstallation[] }
   | { ok: false; error: string };
 
-interface SelectedInstallation {
+export interface SelectedInstallation {
   id: number;
   /** null only for a pinned id GitHub did not return from discovery. */
   owner: string | null;
@@ -178,6 +178,67 @@ export function selectInstallations(
   return { installations, defaultId };
 }
 
+// ─── Multi-app merge ──────────────────────────────────────────────────────────
+
+/** One app's selection, the input to mergeInstallationsByOwner. */
+export interface AppInstallationSelection {
+  /** null for the single GH_APP_* env app (its snapshot carries no appId). */
+  appId: string | null;
+  /** Lowest wins when two apps are installed on the same owner. */
+  priority: number;
+  pinnedId: number | null;
+  installations: SelectedInstallation[];
+}
+
+export interface MergedInstallation extends SelectedInstallation {
+  appId: string | null;
+  /** True when a higher-priority app owns this installation's owner. */
+  shadowed: boolean;
+}
+
+/**
+ * Pure merge of per-app selections by owner (case-insensitive). Apps are
+ * ranked by priority, lowest first, input order breaking ties; the first app
+ * to claim an owner wins it and every later app's installation for that owner
+ * is shadowed. An installation with no known owner (a pin GitHub did not
+ * return) never collides. Default: the pin, else the lowest winning id, of
+ * the highest-priority app that won anything.
+ */
+export function mergeInstallationsByOwner(
+  apps: readonly AppInstallationSelection[],
+): { installations: MergedInstallation[]; defaultId: number | null } {
+  const ranked = apps
+    .map((app, index) => ({ app, index }))
+    .sort((a, b) => a.app.priority - b.app.priority || a.index - b.index)
+    .map(({ app }) => app);
+
+  const claimed = new Set<string>();
+  const installations: MergedInstallation[] = [];
+  let defaultId: number | null = null;
+
+  for (const app of ranked) {
+    const won: number[] = [];
+    for (const i of app.installations) {
+      const key = i.owner?.toLowerCase() ?? null;
+      const shadowed = key !== null && claimed.has(key);
+      if (!shadowed) {
+        if (key !== null) claimed.add(key);
+        won.push(i.id);
+      }
+      installations.push({ ...i, appId: app.appId, shadowed });
+    }
+    if (defaultId === null && won.length > 0) {
+      defaultId =
+        app.pinnedId !== null && won.includes(app.pinnedId)
+          ? app.pinnedId
+          : Math.min(...won);
+    }
+  }
+
+  installations.sort((a, b) => a.id - b.id);
+  return { installations, defaultId };
+}
+
 // ─── Manager ──────────────────────────────────────────────────────────────────
 
 type ManagerAuthFn = ConstructorParameters<
@@ -209,6 +270,23 @@ export interface InstallationState {
   health: InstallationHealth;
   /** Why the installation is broken; never contains token or key material. */
   reason: "suspended" | "mint_rejected" | null;
+  /** The GitHub App id; set only for apps from the config bundle. */
+  appId?: string;
+  /**
+   * Set (true) when a higher-priority app is installed on the same owner.
+   * A shadowed installation is never minted and has no token file.
+   */
+  shadowed?: boolean;
+}
+
+/** One GitHub App the manager discovers installations for. */
+export interface ManagedGitHubApp {
+  /** null for the single GH_APP_* env app — its state then carries no appId. */
+  appId: string | null;
+  /** Lowest wins when two apps are installed on the same owner. */
+  priority: number;
+  auth: ManagerAuthFn;
+  pinnedId?: number | null;
 }
 
 export interface InstallationsSnapshot {
@@ -217,8 +295,17 @@ export interface InstallationsSnapshot {
 }
 
 interface GitHubInstallationsManagerOptions {
-  /** @octokit/auth-app auth function (App JWT via `type: "app"`). */
-  auth: ManagerAuthFn;
+  /**
+   * @octokit/auth-app auth function (App JWT via `type: "app"`) for the
+   * single-app path. Ignored when `getApps` is set.
+   */
+  auth?: ManagerAuthFn;
+  /**
+   * The apps to discover installations for, read on every reconcile. When
+   * set, replaces `auth`/`pinnedId`; installations are merged by owner,
+   * lowest priority winning.
+   */
+  getApps?: () => ManagedGitHubApp[];
   fetchFn?: FetchFn;
   clock?: Clock;
   setIntervalFn?: typeof setInterval;
@@ -248,6 +335,7 @@ function statusOf(err: unknown): number | null {
 
 interface Tracked {
   state: InstallationState;
+  auth: ManagerAuthFn;
   tokens: GitHubTokenManager;
   lastToken: string | null;
 }
@@ -266,6 +354,9 @@ export class GitHubInstallationsManager {
   private readonly setIntervalFn: typeof setInterval;
   private readonly clearIntervalFn: typeof clearInterval;
   private readonly tracked = new Map<number, Tracked>();
+  private shadowed: InstallationState[] = [];
+  /** Last successful discovery per app, used when that app's discovery fails. */
+  private readonly lastDiscovered = new Map<string, DiscoveredInstallation[]>();
   private defaultId: number | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private refreshing = false;
@@ -281,9 +372,10 @@ export class GitHubInstallationsManager {
 
   getState(): InstallationsSnapshot {
     return {
-      installations: [...this.tracked.values()]
-        .map((t) => ({ ...t.state }))
-        .sort((a, b) => a.id - b.id),
+      installations: [
+        ...[...this.tracked.values()].map((t) => ({ ...t.state })),
+        ...this.shadowed.map((s) => ({ ...s })),
+      ].sort((a, b) => a.id - b.id),
       defaultId: this.defaultId,
     };
   }
@@ -320,19 +412,52 @@ export class GitHubInstallationsManager {
    */
   async reconcile(scopeOwners: string[] | null): Promise<void> {
     try {
-      const jwt = (await this.opts.auth({ type: "app" })).token;
-      const result = await discoverInstallations(jwt, this.fetchFn);
-      if (!result.ok) {
-        this.emit({ type: "discovery_failed" });
-        return;
+      const perApp: AppInstallationSelection[] = [];
+      const authById = new Map<number, ManagerAuthFn>();
+      const suspendedById = new Map<number, boolean>();
+      const apps = this.apps();
+      let anyDiscovered = false;
+      for (const app of apps) {
+        const key = app.appId ?? "";
+        let discovered = await this.discover(app);
+        if (discovered) {
+          this.lastDiscovered.set(key, discovered);
+          anyDiscovered = true;
+        } else {
+          this.emit({ type: "discovery_failed" });
+          discovered = this.lastDiscovered.get(key) ?? null;
+        }
+        if (!discovered) continue;
+        for (const d of discovered) {
+          suspendedById.set(d.id, d.suspendedAt !== null);
+        }
+        const pinnedId = app.pinnedId ?? null;
+        const selection = selectInstallations({
+          discovered,
+          scopedRepos: (scopeOwners ?? []).map((o) => `${o}/-`),
+          scopeSynced: scopeOwners !== null,
+          pinnedId,
+        });
+        for (const i of selection.installations) {
+          if (!authById.has(i.id)) authById.set(i.id, app.auth);
+        }
+        perApp.push({
+          appId: app.appId,
+          priority: app.priority,
+          pinnedId,
+          installations: selection.installations,
+        });
       }
-      const selection = selectInstallations({
-        discovered: result.installations,
-        scopedRepos: (scopeOwners ?? []).map((o) => `${o}/-`),
-        scopeSynced: scopeOwners !== null,
-        pinnedId: this.opts.pinnedId,
-      });
-      const selectedIds = new Set(selection.installations.map((i) => i.id));
+      // Every app failed: keep the previous installation list untouched.
+      if (!anyDiscovered) return;
+      const appKeys = new Set(apps.map((a) => a.appId ?? ""));
+      for (const key of [...this.lastDiscovered.keys()]) {
+        if (!appKeys.has(key)) this.lastDiscovered.delete(key);
+      }
+
+      const merged = mergeInstallationsByOwner(perApp);
+      const winners = merged.installations.filter((i) => !i.shadowed);
+      const selectedIds = new Set(winners.map((i) => i.id));
 
       for (const id of [...this.tracked.keys()]) {
         if (!selectedIds.has(id)) {
@@ -340,10 +465,21 @@ export class GitHubInstallationsManager {
           this.emit({ type: "removed", installationId: id });
         }
       }
-      const suspendedById = new Map(
-        result.installations.map((d) => [d.id, d.suspendedAt !== null]),
-      );
-      for (const sel of selection.installations) {
+      this.shadowed = merged.installations
+        .filter((i) => i.shadowed)
+        .map((sel) => {
+          const suspended = sel.suspended || suspendedById.get(sel.id) === true;
+          return {
+            id: sel.id,
+            owner: sel.owner,
+            pinned: sel.pinned,
+            health: suspended ? "broken" : "unknown",
+            reason: suspended ? "suspended" : null,
+            ...(sel.appId !== null ? { appId: sel.appId } : {}),
+            shadowed: true,
+          };
+        });
+      for (const sel of winners) {
         const suspended = sel.suspended || suspendedById.get(sel.id) === true;
         const existing = this.tracked.get(sel.id);
         const state: InstallationState = {
@@ -353,6 +489,7 @@ export class GitHubInstallationsManager {
           // A mint rejection or lifted suspension is retried after a reconcile.
           health: suspended ? "broken" : (existing?.state.health ?? "unknown"),
           reason: suspended ? "suspended" : (existing?.state.reason ?? null),
+          ...(sel.appId !== null ? { appId: sel.appId } : {}),
         };
         if (
           !suspended &&
@@ -361,26 +498,32 @@ export class GitHubInstallationsManager {
           state.health = "unknown";
           state.reason = null;
         }
-        if (existing) {
+        const auth = authById.get(sel.id) as ManagerAuthFn;
+        if (existing && existing.auth === auth) {
           existing.state = state;
         } else {
+          // New installation, or its app's credentials changed: a fresh
+          // token manager so nothing minted with the old key is reused.
           this.tracked.set(sel.id, {
             state,
+            auth,
             lastToken: null,
             tokens: new GitHubTokenManager({
-              auth: this.opts.auth,
+              auth,
               installationId: sel.id,
               clock: this.clock,
             }),
           });
-          this.emit({
-            type: "discovered",
-            installationId: sel.id,
-            owner: sel.owner,
-          });
+          if (!existing) {
+            this.emit({
+              type: "discovered",
+              installationId: sel.id,
+              owner: sel.owner,
+            });
+          }
         }
       }
-      this.defaultId = selection.defaultId;
+      this.defaultId = merged.defaultId;
       this.notifyIfChanged();
     } catch (err) {
       console.error(
@@ -388,6 +531,37 @@ export class GitHubInstallationsManager {
         err instanceof Error ? err.name : "error",
       );
       this.emit({ type: "discovery_failed" });
+    }
+  }
+
+  /** The configured apps, or the single `auth`/`pinnedId` app. */
+  private apps(): ManagedGitHubApp[] {
+    if (this.opts.getApps) return this.opts.getApps();
+    if (!this.opts.auth) return [];
+    return [
+      {
+        appId: null,
+        priority: 0,
+        auth: this.opts.auth,
+        pinnedId: this.opts.pinnedId,
+      },
+    ];
+  }
+
+  /** One app's installations, or null on any failure (never throws). */
+  private async discover(
+    app: ManagedGitHubApp,
+  ): Promise<DiscoveredInstallation[] | null> {
+    try {
+      const jwt = (await app.auth({ type: "app" })).token;
+      const result = await discoverInstallations(jwt, this.fetchFn);
+      return result.ok ? result.installations : null;
+    } catch (err) {
+      console.error(
+        "[github-installations] reconcile failed:",
+        err instanceof Error ? err.name : "error",
+      );
+      return null;
     }
   }
 

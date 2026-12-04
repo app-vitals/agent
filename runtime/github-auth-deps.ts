@@ -16,6 +16,12 @@
 
 import { join } from "node:path";
 import { createAppAuth } from "@octokit/auth-app";
+import {
+  type AgentGitHubAppsRef,
+  agentGitHubAppsRef,
+  type GitHubAppSource,
+  resolveGitHubAppSources,
+} from "./agent-github-apps-ref.ts";
 import { agentReposRef } from "./agent-repos-ref.ts";
 import { writeFileAtomic, writeTokenFiles } from "./gh-token-files.ts";
 import {
@@ -27,7 +33,10 @@ import {
   githubInstallationsManagerRef,
   scopeOwnersOf,
 } from "./github-auth-startup.ts";
-import { GitHubInstallationsManager } from "./github-installations.ts";
+import {
+  GitHubInstallationsManager,
+  type ManagedGitHubApp,
+} from "./github-installations.ts";
 import {
   type GitHubInstallationsReporter,
   NoopGitHubInstallationsReporter,
@@ -42,24 +51,56 @@ type InstallationAuthFn = ConstructorParameters<
   typeof GitHubTokenManager
 >[0]["auth"];
 
-/** Production installations manager built from live GH_APP_* env vars. */
+function appAuthFn(source: GitHubAppSource): InstallationAuthFn {
+  const appAuth = createAppAuth({
+    appId: source.appId,
+    privateKey: source.privateKey,
+  });
+  return async (params) =>
+    appAuth(
+      params as Parameters<typeof appAuth>[0],
+    ) as ReturnType<InstallationAuthFn>;
+}
+
+/**
+ * Live app list for the manager: the config bundle's apps, else the GH_APP_*
+ * env app. Auth functions are cached per app id + key so an unchanged app
+ * keeps its token managers across reconciles; a rotated key gets new ones.
+ */
+export function createManagedAppsProvider(
+  appsRef: Pick<AgentGitHubAppsRef, "get">,
+  env: Readonly<Record<string, string | undefined>>,
+  makeAuth: (source: GitHubAppSource) => InstallationAuthFn = appAuthFn,
+): () => ManagedGitHubApp[] {
+  let cache = new Map<string, InstallationAuthFn>();
+  return () => {
+    const next = new Map<string, InstallationAuthFn>();
+    const apps = resolveGitHubAppSources(appsRef.get(), env).map((source) => {
+      const key = `${source.appId}\0${source.privateKey}`;
+      const auth = next.get(key) ?? cache.get(key) ?? makeAuth(source);
+      next.set(key, auth);
+      return {
+        appId: source.fromConfig ? source.appId : null,
+        priority: source.priority,
+        auth,
+        pinnedId: source.pinnedId,
+      };
+    });
+    cache = next;
+    return apps;
+  };
+}
+
+/**
+ * Production installations manager. Apps come from the config bundle
+ * (agentGitHubAppsRef), falling back to live GH_APP_* env vars.
+ */
 function createInstallationsManager(
   onTokensChanged: () => void,
   reporter: GitHubInstallationsReporter,
 ): GitHubInstallationsManager {
-  const env = process.env;
-  const appAuth = createAppAuth({
-    appId: env.GH_APP_ID ?? "",
-    privateKey: (env.GH_APP_PRIVATE_KEY ?? "").replace(/\\n/g, "\n"),
-  });
-  const auth: InstallationAuthFn = async (params) =>
-    appAuth(
-      params as Parameters<typeof appAuth>[0],
-    ) as ReturnType<InstallationAuthFn>;
-  const pin = Number(env.GH_APP_INSTALLATION_ID);
   const manager: GitHubInstallationsManager = new GitHubInstallationsManager({
-    auth,
-    pinnedId: Number.isInteger(pin) && pin > 0 ? pin : null,
+    getApps: createManagedAppsProvider(agentGitHubAppsRef, process.env),
     onEvent: (event) => {
       if (event.type === "minted") onTokensChanged();
     },
