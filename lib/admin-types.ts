@@ -6396,6 +6396,16 @@ export interface components {
              * @example o@acme.com
              */
             email: string | null;
+            /**
+             * @description Account the user belongs to; null for users without membership (e.g. platform admins), omitted for agents
+             * @example clx1acc
+             */
+            accountId?: string | null;
+            /**
+             * @description Membership role; null for users without membership (e.g. platform admins), omitted for agents
+             * @enum {string|null}
+             */
+            role?: "owner" | "member" | null;
         };
         PrincipalLookupBody: {
             ids: string[];
