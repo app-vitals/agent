@@ -1627,6 +1627,15 @@ export const PrincipalSchema = z
       .string()
       .nullable()
       .openapi({ description: "null for agents", example: "o@acme.com" }),
+    accountId: z.string().nullable().optional().openapi({
+      description:
+        "Account the user belongs to; null for users without membership (e.g. platform admins), omitted for agents",
+      example: "clx1acc",
+    }),
+    role: z.enum(["owner", "member"]).nullable().optional().openapi({
+      description:
+        "Membership role; null for users without membership (e.g. platform admins), omitted for agents",
+    }),
   })
   .openapi("Principal");
 

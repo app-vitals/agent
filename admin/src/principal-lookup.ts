@@ -15,6 +15,14 @@ export interface Principal {
   id: string;
   type: "user" | "agent";
   email: string | null;
+  /** Owning account of a user principal; null with no membership, omitted for agents. */
+  accountId?: string | null;
+  /** Membership role of a user principal ("owner" | "member"); null with no membership. */
+  role?: "owner" | "member" | null;
+}
+
+function toRole(role: string | null | undefined): "owner" | "member" | null {
+  return role === "owner" || role === "member" ? role : null;
 }
 
 export interface PrincipalLookupResult {
@@ -33,7 +41,7 @@ export class PrincipalLookupService {
     const [members, agents] = await Promise.all([
       this.prisma.accountMember.findMany({
         where: { id: { in: unique } },
-        select: { id: true, email: true },
+        select: { id: true, email: true, accountId: true, role: true },
       }),
       this.prisma.agent.findMany({
         where: { id: { in: unique } },
@@ -45,7 +53,13 @@ export class PrincipalLookupService {
       byId.set(a.id, { id: a.id, type: "agent", email: null });
     // Ids are cuids so collisions are not expected; a member wins if one occurs.
     for (const m of members)
-      byId.set(m.id, { id: m.id, type: "user", email: m.email });
+      byId.set(m.id, {
+        id: m.id,
+        type: "user",
+        email: m.email,
+        accountId: m.accountId ?? null,
+        role: toRole(m.role),
+      });
 
     const principals: Principal[] = [];
     const notFound: string[] = [];
@@ -60,8 +74,16 @@ export class PrincipalLookupService {
   async findIdByEmail(email: string): Promise<Principal | null> {
     const member = await this.prisma.accountMember.findUnique({
       where: { email: normalizeEmail(email) },
-      select: { id: true, email: true },
+      select: { id: true, email: true, accountId: true, role: true },
     });
-    return member ? { id: member.id, type: "user", email: member.email } : null;
+    return member
+      ? {
+          id: member.id,
+          type: "user",
+          email: member.email,
+          accountId: member.accountId ?? null,
+          role: toRole(member.role),
+        }
+      : null;
   }
 }

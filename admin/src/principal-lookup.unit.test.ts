@@ -7,7 +7,7 @@ import { describe, expect, it } from "bun:test";
 import { PrincipalLookupService } from "./principal-lookup.ts";
 
 function fakePrisma(
-  members: { id: string; email: string }[],
+  members: { id: string; email: string; accountId?: string; role?: string }[],
   agents: { id: string }[],
 ) {
   const calls = { member: 0, agent: 0 };
@@ -33,7 +33,7 @@ function fakePrisma(
 describe("PrincipalLookupService.resolveMany", () => {
   it("resolves a mixed list of member and agent ids", async () => {
     const { prisma } = fakePrisma(
-      [{ id: "m1", email: "a@x.com" }],
+      [{ id: "m1", email: "a@x.com", accountId: "acc1", role: "owner" }],
       [{ id: "a1" }],
     );
     const res = await new PrincipalLookupService(prisma).resolveMany([
@@ -41,7 +41,13 @@ describe("PrincipalLookupService.resolveMany", () => {
       "a1",
     ]);
     expect(res.principals).toEqual([
-      { id: "m1", type: "user", email: "a@x.com" },
+      {
+        id: "m1",
+        type: "user",
+        email: "a@x.com",
+        accountId: "acc1",
+        role: "owner",
+      },
       { id: "a1", type: "agent", email: null },
     ]);
     expect(res.notFound).toEqual([]);
@@ -84,14 +90,65 @@ describe("PrincipalLookupService.resolveMany", () => {
   });
 });
 
+describe("PrincipalLookupService account id and role", () => {
+  const members = [
+    { id: "m1", email: "o@x.com", accountId: "acc1", role: "owner" },
+    { id: "m2", email: "m@x.com", accountId: "acc1", role: "member" },
+  ];
+
+  it("resolveMany returns accountId and role for users, none for agents", async () => {
+    const { prisma } = fakePrisma(members, [{ id: "a1" }]);
+    const res = await new PrincipalLookupService(prisma).resolveMany([
+      "m1",
+      "m2",
+      "a1",
+    ]);
+    expect(res.principals).toEqual([
+      {
+        id: "m1",
+        type: "user",
+        email: "o@x.com",
+        accountId: "acc1",
+        role: "owner",
+      },
+      {
+        id: "m2",
+        type: "user",
+        email: "m@x.com",
+        accountId: "acc1",
+        role: "member",
+      },
+      { id: "a1", type: "agent", email: null },
+    ]);
+  });
+
+  it("findIdByEmail returns accountId and role", async () => {
+    const { prisma } = fakePrisma(members, []);
+    expect(
+      await new PrincipalLookupService(prisma).findIdByEmail("m@x.com"),
+    ).toEqual({
+      id: "m2",
+      type: "user",
+      email: "m@x.com",
+      accountId: "acc1",
+      role: "member",
+    });
+  });
+});
+
 describe("PrincipalLookupService.findIdByEmail", () => {
   it("normalizes case and whitespace before matching", async () => {
-    const { prisma } = fakePrisma([{ id: "m1", email: "a@x.com" }], []);
+    const { prisma } = fakePrisma(
+      [{ id: "m1", email: "a@x.com", accountId: "acc1", role: "member" }],
+      [],
+    );
     const svc = new PrincipalLookupService(prisma);
     expect(await svc.findIdByEmail("  A@X.com ")).toEqual({
       id: "m1",
       type: "user",
       email: "a@x.com",
+      accountId: "acc1",
+      role: "member",
     });
   });
 
