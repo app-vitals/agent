@@ -2940,6 +2940,20 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   };
   const isGitHubAppEnvKey = (key: string): boolean =>
     (GH_APP_ENV_KEYS as readonly string[]).includes(key);
+  /** Mirror removing one GH_APP_* env key into the table; same failure policy. */
+  const mirrorGitHubAppEnvRemoval = async (
+    agentId: string,
+    key: string,
+  ): Promise<void> => {
+    try {
+      await deps.agentGitHubAppService?.removeLegacyEnvKey(agentId, key);
+    } catch (err) {
+      console.error(
+        `[agents-api] could not mirror ${key} removal to the GitHub App table:`,
+        err instanceof Error ? err.name : "unknown error",
+      );
+    }
+  };
 
   // POST /agents/:id/envs — replace all env vars (bulk upsert)
   app.openapi(upsertEnvsRoute, async (c) => {
@@ -2947,6 +2961,13 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const body = c.req.valid("json");
     await agentEnvService.upsert(agentId, body);
     await mirrorGitHubAppEnv(agentId, body);
+    // Replace-all drops every key the body omits, so omitted GH_APP_* keys
+    // must leave the table too (readers prefer the table).
+    for (const key of GH_APP_ENV_KEYS) {
+      if (body[key] === undefined) {
+        await mirrorGitHubAppEnvRemoval(agentId, key);
+      }
+    }
     return c.json({ ok: true } as const, 201);
   });
 
@@ -2978,14 +2999,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { id: agentId, key } = c.req.valid("param");
     await agentEnvService.deleteKey(agentId, key);
     if (isGitHubAppEnvKey(key)) {
-      try {
-        await deps.agentGitHubAppService?.removeLegacyEnvKey(agentId, key);
-      } catch (err) {
-        console.error(
-          `[agents-api] could not mirror ${key} removal to the GitHub App table:`,
-          err instanceof Error ? err.name : "unknown error",
-        );
-      }
+      await mirrorGitHubAppEnvRemoval(agentId, key);
     }
     return c.body(null, 204);
   });

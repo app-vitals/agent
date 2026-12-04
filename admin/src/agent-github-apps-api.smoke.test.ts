@@ -328,3 +328,62 @@ describe("config bundle apps", () => {
     expect(text).not.toContain('privateKey"');
   });
 });
+
+describe("env routes mirror GH_APP_* into the table", () => {
+  function makeEnvApp(service: AgentGitHubAppService) {
+    return createAdminApp({
+      agentGitHubAppService: service,
+      agentEnvService: {
+        upsert: async () => {},
+        patch: async () => {},
+        deleteKey: async () => {},
+      },
+      sessionSecret: SESSION_SECRET,
+      adminApiKeys: adminKeys,
+      agentTokenService: { validate: async () => null },
+      agentMemberService: {
+        exists: async () => false,
+        listByEmail: async () => [],
+      },
+      agentService: { exists: async () => true },
+    } as never);
+  }
+  const envs = `/agents/${AGENT_ID}/envs`;
+
+  it("replace-all without the GH_APP_* keys removes the primary app", async () => {
+    const service = makeService();
+    const app = makeEnvApp(service);
+    expect(
+      (
+        await call(app, "POST", envs, {
+          GH_APP_ID: "12345",
+          GH_APP_PRIVATE_KEY: PEM,
+          GH_APP_SLUG: "my-app",
+        })
+      ).status,
+    ).toBe(201);
+    expect((await service.getPrimary(AGENT_ID))?.slug).toBe("my-app");
+
+    expect((await call(app, "POST", envs, { FOO: "bar" })).status).toBe(201);
+    expect(await service.getPrimary(AGENT_ID)).toBeNull();
+  });
+
+  it("replace-all omitting an optional GH_APP_* key clears its column", async () => {
+    const service = makeService();
+    const app = makeEnvApp(service);
+    await call(app, "POST", envs, {
+      GH_APP_ID: "12345",
+      GH_APP_PRIVATE_KEY: PEM,
+      GH_APP_SLUG: "my-app",
+      GH_APP_INSTALLATION_ID: "999",
+    });
+    await call(app, "POST", envs, {
+      GH_APP_ID: "12345",
+      GH_APP_PRIVATE_KEY: PEM,
+    });
+    const primary = await service.getPrimary(AGENT_ID);
+    expect(primary?.appId).toBe("12345");
+    expect(primary?.slug).toBeNull();
+    expect(primary?.installationId).toBeNull();
+  });
+});
