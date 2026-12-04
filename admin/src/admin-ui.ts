@@ -1011,6 +1011,23 @@ function normalizePluginSpec(spec: string): string {
   return spec.includes("@") ? spec : `${spec}@${DEFAULT_PLUGIN_MARKETPLACE}`;
 }
 
+interface AccountFilter {
+  accounts: { id: string; name: string }[];
+  accountId?: string;
+}
+
+/** Admin account filter state; an unknown accountId falls back to all accounts. */
+function adminAccountFilter(
+  accounts: { id: string; name: string }[],
+  requested: string | undefined,
+): AccountFilter {
+  const list = accounts.map((a) => ({ id: a.id, name: a.name }));
+  const accountId = list.some((a) => a.id === requested)
+    ? requested
+    : undefined;
+  return { accounts: list, accountId };
+}
+
 export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   const {
     prisma,
@@ -1708,17 +1725,21 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
     // SSP-5.2: admins get an Account column.
     let accountNames: Map<string, string> | undefined;
+    let accountFilter: AccountFilter | undefined;
+    let visibleAgents = agents;
     if (c.var.isAdmin && accountServices) {
-      accountNames = new Map(
-        (await accountServices.accounts.listWithCounts()).map((a) => [
-          a.id,
-          a.name,
-        ]),
-      );
+      const accountList = await accountServices.accounts.listWithCounts();
+      accountNames = new Map(accountList.map((a) => [a.id, a.name]));
+      accountFilter = adminAccountFilter(accountList, c.req.query("accountId"));
+      const selected = accountFilter.accountId;
+      if (selected) {
+        visibleAgents = agents.filter((a) => a.accountId === selected);
+      }
     }
     return html(
-      renderAgentsPage(agents, c.var.userEmail, c.var.isAdmin, tzOf(c), {
+      renderAgentsPage(visibleAgents, c.var.userEmail, c.var.isAdmin, tzOf(c), {
         accountNames,
+        accountFilter,
         queueActivityLinks: deps.queueActivityLinks,
         successMsg,
         manualSteps,
@@ -4928,12 +4949,28 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   app.get("/admin/chat", requireAuth, async (c) => {
     const selectedAgentId = c.req.query("agentId") || undefined;
     const q = c.req.query("q") || undefined;
-    const agents: AgentOption[] = c.var.isAdmin
-      ? await agentService.listOptions()
-      : (await resolveAccessibleAgents(c.var.userEmail, false)).map((a) => ({
+    // Admin account filter: narrows the agent picker only. Every thread,
+    // message and upload route still goes through canAccessChat.
+    let accountFilter: AccountFilter | undefined;
+    let agents: AgentOption[];
+    if (c.var.isAdmin) {
+      agents = await agentService.listOptions();
+      if (accountServices) {
+        accountFilter = adminAccountFilter(
+          await accountServices.accounts.listWithCounts(),
+          c.req.query("accountId"),
+        );
+        const selected = accountFilter.accountId;
+        if (selected) agents = agents.filter((a) => a.accountId === selected);
+      }
+    } else {
+      agents = (await resolveAccessibleAgents(c.var.userEmail, false)).map(
+        (a) => ({
           id: a.id,
           name: a.name,
-        }));
+        }),
+      );
+    }
     if (
       selectedAgentId &&
       !c.var.isAdmin &&
@@ -4944,7 +4981,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
     if (!chatClient) {
       return html(
-        renderChatPage(agents, selectedAgentId, null, c.var.userEmail, q),
+        renderChatPage(
+          agents,
+          selectedAgentId,
+          null,
+          c.var.userEmail,
+          q,
+          accountFilter,
+        ),
       );
     }
 
@@ -4966,7 +5010,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
 
     return html(
-      renderChatPage(agents, selectedAgentId, threads, c.var.userEmail, q),
+      renderChatPage(
+        agents,
+        selectedAgentId,
+        threads,
+        c.var.userEmail,
+        q,
+        accountFilter,
+      ),
     );
   });
 
