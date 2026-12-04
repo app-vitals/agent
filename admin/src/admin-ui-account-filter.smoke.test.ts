@@ -191,6 +191,16 @@ describe("Chat page account filter", () => {
     expect(html).toContain('name="accountId" value="acct-one"');
   });
 
+  it("admin: an agent outside the selected account is ignored", async () => {
+    const html = await get(
+      "admin",
+      "/admin/chat?accountId=acct-one&agentId=agent-two",
+    );
+    expect(html).toContain("Alpha Agent");
+    expect(html).not.toContain("Bravo Agent");
+    expect(html).not.toContain('name="q"');
+  });
+
   for (const role of ["owner", "member"] as Role[]) {
     it(`${role}: pinned, no selector`, async () => {
       const html = await get(role, "/admin/chat?accountId=acct-two");

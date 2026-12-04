@@ -3214,7 +3214,6 @@ export function renderChatPage(
     ? renderAccountFilter({
         action: "/admin/chat",
         ...accountFilter,
-        // Switching account drops the agent: it may belong to another account.
       })
     : "";
 

@@ -4947,7 +4947,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   }
 
   app.get("/admin/chat", requireAuth, async (c) => {
-    const selectedAgentId = c.req.query("agentId") || undefined;
+    const requestedAgentId = c.req.query("agentId") || undefined;
     const q = c.req.query("q") || undefined;
     // Admin account filter: narrows the agent picker only. Every thread,
     // message and upload route still goes through canAccessChat.
@@ -4971,13 +4971,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         }),
       );
     }
-    if (
-      selectedAgentId &&
-      !c.var.isAdmin &&
-      !agents.some((a) => a.id === selectedAgentId)
-    ) {
+    const inList = agents.some((a) => a.id === requestedAgentId);
+    if (requestedAgentId && !c.var.isAdmin && !inList) {
       return new Response("Forbidden", { status: 403 });
     }
+    // An admin's stale agent from outside the selected account is ignored.
+    const selectedAgentId =
+      accountFilter?.accountId && !inList ? undefined : requestedAgentId;
 
     if (!chatClient) {
       return html(
