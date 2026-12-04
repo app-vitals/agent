@@ -62,7 +62,7 @@ Layer structure (from root `CLAUDE.md`): composition roots (`index.ts`, `admin/s
 | `lib/admin-types.ts` (generated from OpenAPI) | Generated code | excluded (drift covered by generate check) | medium | n/a |
 | `scripts/check-import-boundary.ts`, `check-coding-boundary.ts`, `check-private-terms.ts`, `check-config-docs.ts`, `check-deps.ts`, `check-coverage-min.ts`, `pack-ranges.ts`, `stamp-plugin-version.ts` | CI gates (pure + file I/O) | unit | high | n/a |
 | `scripts/check-breaking-change.ts` (contract-path gate: linked task and downstream released-task check) | CI gate (pure logic + GitHub/task-store reads) | unit | high | n/a |
-| `scripts/consumer-smoke.ts`, `consumer-compat.ts`, `verify-browser-launch.ts`, `verify-cgroup-delegation.ts`, `signed-push.ts` | External integrations (registry, git remote) | integration | high | n/a |
+| `scripts/consumer-smoke.ts`, `verify-browser-launch.ts`, `verify-cgroup-delegation.ts`, `signed-push.ts` | External integrations (registry, git remote) | integration | high | n/a |
 | `scripts/bin/gh`, `scripts/bin/git`, `git-credential-shipwright.sh` | Shell wrappers (credential handling) | integration | critical | n/a |
 | `plugins/agent-platform/scripts/slack-say.ts` | External integration (Slack) | integration | medium | n/a |
 | `index.ts`, `agent-types/specialist/templates/*`, `runtime/workspace/*.template` | Composition root + templates | smoke (boot) / unit (template rendering via content tests) | medium | n/a |
