@@ -20,6 +20,7 @@ import { createPrivateKey } from "node:crypto";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import type { AgentEnvService } from "./agent-envs.ts";
+import type { AgentGitHubAppService } from "./agent-github-apps.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
 import type { AgentService } from "./agents.ts";
 import {
@@ -59,6 +60,7 @@ import {
 import type { GithubRefreshAction } from "./github-refresh-action.ts";
 import type { GitHubRepoCacheService } from "./github-repo-cache.ts";
 import {
+  type AgentAppIdentity,
   findAgentInstallation,
   GITHUB_UNINSTALL_AUDIT_PLAN_HASH,
   planOrgUninstall,
@@ -87,6 +89,12 @@ export interface GithubEnterpriseApiDeps {
   >;
   agentService: Pick<AgentService, "getSummary">;
   agentEnvService: Pick<AgentEnvService, "getByAgentId">;
+  /**
+   * The agent's GitHub Apps (AgentGitHubApp rows). Optional and additive:
+   * install/uninstall resolve the named App from it, and fall back to the
+   * legacy GH_APP_* env rows when it is absent or the agent has no rows.
+   */
+  agentGitHubAppService?: Pick<AgentGitHubAppService, "list">;
   sessionSecret: string;
   adminApiKeys?: Map<string, AdminApiKey>;
   agentTokenService: Pick<AgentTokenService, "validate">;
@@ -250,6 +258,11 @@ const OrgsResultSchema = z
 const InstallBodySchema = z
   .object({
     agentId: z.string().min(1).openapi({ example: "agent-id" }),
+    appId: z.string().min(1).optional().openapi({
+      example: "12345",
+      description:
+        "Which of the agent's GitHub Apps to install: the App's numeric id (or its AgentGitHubApp row id). Required when the agent has more than one App; defaults to the only App otherwise.",
+    }),
     repositorySelection: z.enum(["all", "selected", "none"]).default("all"),
     repositories: z
       .array(z.string().min(1))
@@ -278,6 +291,16 @@ const UninstallQuerySchema = AccountQuerySchema.extend({
     .string()
     .min(1)
     .openapi({ param: { name: "agentId", in: "query" }, example: "agent-id" }),
+  appId: z
+    .string()
+    .min(1)
+    .optional()
+    .openapi({
+      param: { name: "appId", in: "query" },
+      example: "12345",
+      description:
+        "Which of the agent's GitHub Apps to uninstall: the App's numeric id (or its AgentGitHubApp row id). Required when the agent has more than one App; defaults to the only App otherwise.",
+    }),
   preview: z
     .enum(["true", "false"])
     .optional()
@@ -461,7 +484,7 @@ const installRoute = createRoute({
   tags,
   summary: "Install an agent's App on an organization",
   description:
-    "Admin-only. Uses the agent's stored GH_APP_CLIENT_ID when set; otherwise resolves the stored GH_APP_SLUG and looks the App up through the public GET /apps/{slug} to get its client id. Installs it on the org with the installer App. 422 for an agent with neither a stored client id nor a slug, and for a private App (not visible to the public lookup) with no stored client id; 409 when the installer App is not configured.",
+    "Admin-only. The App is chosen with `appId` (required, 422, when the agent has more than one App; 404 when the agent has no such App). Uses the App's stored client id when set; otherwise resolves the stored GH_APP_SLUG and looks the App up through the public GET /apps/{slug} to get its client id. Installs it on the org with the installer App. 422 for an agent with neither a stored client id nor a slug, and for a private App (not visible to the public lookup) with no stored client id; 409 when the installer App is not configured.",
   request: {
     params: OrgParamSchema,
     query: AccountQuerySchema,
@@ -485,7 +508,7 @@ const uninstallRoute = createRoute({
   tags,
   summary: "Uninstall an agent's App from an organization",
   description:
-    "Admin-only. Finds the agent App's installation on the org (client id, slug or app id) and deletes it with the installer App, removes that org's repos from the agent's repos, blocks the agent's open tasks and PRs on them through the open-work port (a port failure is a warning) and writes one audit row (uninstall:org). `preview=true` lists the repos and open work that would be affected and changes nothing. 404 when the App is not installed on the org; 422 when more than 10 repos would be removed without `confirmRemovals=true`; 502 (with a failed audit row) when GitHub refuses.",
+    "Admin-only. Finds the named App's installation on the org (`appId` is required when the agent has several Apps; the agent's other Apps' installations are untouched; matched by client id, slug or app id) and deletes it with the installer App, removes that org's repos from the agent's repos, blocks the agent's open tasks and PRs on them (both skipped when another App of the agent is still installed on the org) through the open-work port (a port failure is a warning) and writes one audit row (uninstall:org). `preview=true` lists the repos and open work that would be affected and changes nothing. 404 when the App is not installed on the org; 422 when more than 10 repos would be removed without `confirmRemovals=true`; 502 (with a failed audit row) when GitHub refuses.",
   request: { params: OrgParamSchema, query: UninstallQuerySchema },
   responses: {
     200: {
@@ -809,6 +832,62 @@ export function createGithubEnterpriseApp(
     }
   };
 
+  /**
+   * The agent's App to install/uninstall. With AgentGitHubApp rows: the named
+   * App (appId or row id), the only App when none is named, 422 when several
+   * exist and none is named, 404 when the name matches none. Without rows it
+   * falls back to the legacy GH_APP_* env App (a named appId must match its
+   * GH_APP_ID). `others` are the agent's remaining Apps (empty on fallback).
+   */
+  const resolveAgentApp = async (
+    agentId: string,
+    appId: string | undefined,
+  ): Promise<
+    Awaited<ReturnType<typeof agentApp>> & { others: AgentAppIdentity[] }
+  > => {
+    const legacy = await agentApp(agentId);
+    const rows = deps.agentGitHubAppService
+      ? await deps.agentGitHubAppService.list(agentId)
+      : [];
+    if (rows.length === 0) {
+      if (appId !== undefined && String(legacy.appId ?? "") !== appId) {
+        throw new NotFoundError(`agent ${agentId} has no App ${appId}`);
+      }
+      return { ...legacy, others: [] };
+    }
+    let chosen: (typeof rows)[number] | undefined;
+    if (appId === undefined) {
+      if (rows.length > 1) {
+        throw new UnprocessableEntityError(
+          `the agent has ${rows.length} GitHub Apps; pass appId to choose one`,
+        );
+      }
+      chosen = rows[0];
+    } else {
+      chosen = rows.find((r) => r.appId === appId || r.id === appId);
+      if (!chosen) {
+        throw new NotFoundError(`agent ${agentId} has no App ${appId}`);
+      }
+    }
+    const row = chosen as (typeof rows)[number];
+    const numeric = Number(row.appId);
+    const slug = row.slug;
+    return {
+      slug: slug && SLUG_RE.test(slug) ? slug : null,
+      invalid: Boolean(slug) && !SLUG_RE.test(slug as string),
+      clientId:
+        row.clientId && CLIENT_ID_RE.test(row.clientId) ? row.clientId : null,
+      appId: Number.isInteger(numeric) && numeric > 0 ? numeric : null,
+      others: rows
+        .filter((r) => r !== row)
+        .map((r) => ({
+          clientId: r.clientId,
+          slug: r.slug,
+          appId: Number(r.appId) || null,
+        })),
+    };
+  };
+
   const privateAppMessage = (slug: string) =>
     `the agent's App '${slug}' is private (not visible to the public lookup) and cannot be installed through the enterprise API; store its GH_APP_CLIENT_ID on the agent`;
 
@@ -1055,7 +1134,7 @@ export function createGithubEnterpriseApp(
     if (!installer) {
       throw new ConflictError("the installer App is not configured");
     }
-    const agent = await agentApp(body.agentId);
+    const agent = await resolveAgentApp(body.agentId, body.appId);
     let clientId = agent.clientId;
     if (!clientId) {
       if (agent.invalid) {
@@ -1116,20 +1195,43 @@ export function createGithubEnterpriseApp(
     if (!installer) {
       throw new ConflictError("the installer App is not configured");
     }
-    const agent = await agentApp(agentId);
+    const agent = await resolveAgentApp(agentId, query.appId);
     const record = await port.agents.get(agentId);
     if (!record) throw new NotFoundError(`agent ${agentId} not found`);
 
     const client = await clientFor(installer, accountId);
-    const installation = findAgentInstallation(
-      await client.listOrgInstallations(org),
-      { clientId: agent.clientId, slug: agent.slug, appId: agent.appId },
-    );
+    const orgInstalls = await client.listOrgInstallations(org);
+    const installation = findAgentInstallation(orgInstalls, {
+      clientId: agent.clientId,
+      slug: agent.slug,
+      appId: agent.appId,
+    });
     if (!installation) {
       throw new NotFoundError(`the agent's App is not installed on org ${org}`);
     }
 
-    const plan = planOrgUninstall({ org, agentRepos: record.repos });
+    // Only the named App's installation is deleted. The agent's repos are
+    // shared across its Apps and the helpers here cannot tell which repos a
+    // sibling App covers, so when another App of the agent is still installed
+    // on this org the repo list and open work are left alone (a warning says
+    // so) rather than dropping repos that sibling still serves. Limitation:
+    // the repos are not narrowed to the ones only the removed App covered.
+    const siblingInstalled = agent.others.some((o) =>
+      orgInstalls.some(
+        (i) =>
+          i.id !== installation.id &&
+          findAgentInstallation([i], o) !== undefined,
+      ),
+    );
+    const plan = planOrgUninstall({
+      org,
+      agentRepos: siblingInstalled ? [] : record.repos,
+    });
+    const siblingWarning = siblingInstalled
+      ? [
+          `another App of the agent is still installed on org ${org}; the agent's repos and open work there were kept`,
+        ]
+      : [];
     const work = await previewRepoRemovalWork(
       port.openWork,
       agentId,
@@ -1143,7 +1245,11 @@ export function createGithubEnterpriseApp(
     };
     if (query.preview === "true") {
       return c.json(
-        { status: "preview" as const, ...base, warnings: work.warnings },
+        {
+          status: "preview" as const,
+          ...base,
+          warnings: [...siblingWarning, ...work.warnings],
+        },
         200,
       );
     }
@@ -1203,6 +1309,7 @@ export function createGithubEnterpriseApp(
       );
     }
     const warnings = [
+      ...siblingWarning,
       ...work.warnings,
       ...(await blockRepoRemovalWork(
         port.openWork,

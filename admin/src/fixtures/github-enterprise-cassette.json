@@ -1603,5 +1603,94 @@
     "body": {
       "message": "Not Found"
     }
+  },
+  "org_installations_two_apps": {
+    "status": 200,
+    "body": [
+      {
+        "id": 501,
+        "client_id": "Iv1.targetapp0001",
+        "account": {
+          "login": "acme-eng",
+          "id": 5511,
+          "type": "Organization"
+        },
+        "repository_selection": "all",
+        "access_tokens_url": "https://api.github.com/app/installations/501/access_tokens",
+        "repositories_url": "https://api.github.com/installation/repositories",
+        "html_url": "https://github.com/organizations/acme-eng/settings/installations/501",
+        "app_id": 777,
+        "app_slug": "target-app",
+        "target_id": 5511,
+        "target_type": "Organization",
+        "permissions": {
+          "contents": "write",
+          "metadata": "read"
+        },
+        "events": [],
+        "created_at": "2026-10-01T00:00:00Z",
+        "updated_at": "2026-10-01T00:00:00Z",
+        "single_file_name": null,
+        "suspended_at": null,
+        "suspended_by": null
+      },
+      {
+        "id": 503,
+        "client_id": "Iv1.secondapp0002",
+        "account": {
+          "login": "acme-eng",
+          "id": 5513,
+          "type": "Organization"
+        },
+        "repository_selection": "all",
+        "access_tokens_url": "https://api.github.com/app/installations/503/access_tokens",
+        "repositories_url": "https://api.github.com/installation/repositories",
+        "html_url": "https://github.com/organizations/acme-eng/settings/installations/503",
+        "app_id": 888,
+        "app_slug": "second-app",
+        "target_id": 5513,
+        "target_type": "Organization",
+        "permissions": {
+          "contents": "write",
+          "metadata": "read"
+        },
+        "events": [],
+        "created_at": "2026-10-01T00:00:00Z",
+        "updated_at": "2026-10-01T00:00:00Z",
+        "single_file_name": null,
+        "suspended_at": null,
+        "suspended_by": null
+      }
+    ]
+  },
+  "install_second_created": {
+    "status": 201,
+    "body": {
+      "id": 602,
+      "client_id": "Iv1.secondapp0002",
+      "account": {
+        "login": "acme-eng",
+        "id": 5612,
+        "type": "Organization"
+      },
+      "repository_selection": "all",
+      "access_tokens_url": "https://api.github.com/app/installations/602/access_tokens",
+      "repositories_url": "https://api.github.com/installation/repositories",
+      "html_url": "https://github.com/organizations/acme-eng/settings/installations/602",
+      "app_id": 888,
+      "app_slug": "second-app",
+      "target_id": 5612,
+      "target_type": "Organization",
+      "permissions": {
+        "contents": "write",
+        "metadata": "read"
+      },
+      "events": [],
+      "created_at": "2026-10-01T00:00:00Z",
+      "updated_at": "2026-10-01T00:00:00Z",
+      "single_file_name": null,
+      "suspended_at": null,
+      "suspended_by": null
+    }
   }
 }

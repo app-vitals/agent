@@ -669,6 +669,7 @@ export async function startAdmin(
       appService: githubEnterpriseAppService,
       agentService,
       agentEnvService,
+      agentGitHubAppService,
       sessionSecret,
       adminApiKeys,
       agentTokenService,
