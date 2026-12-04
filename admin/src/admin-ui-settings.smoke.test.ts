@@ -277,11 +277,11 @@ describe("GET /admin/settings with accounts (SGL-2.3)", () => {
     expect(res.headers.get("location")).toBe("/admin/notifications");
   });
 
-  it("skips Account for an admin without an account", async () => {
+  it("skips Account for an admin without an account, landing on Accounts", async () => {
     const res = await build(null).request("/admin/settings", {
       headers: { cookie: await adminCookie() },
     });
     expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toBe("/admin/settings/templates");
+    expect(res.headers.get("location")).toBe("/admin/accounts");
   });
 });

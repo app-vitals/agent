@@ -225,11 +225,11 @@ describe("filterSettingsNavForRole (ACM-7.2)", () => {
   test("admin sees every item", () => {
     expect(labels("admin")).toEqual([
       "Account",
+      "Accounts",
       "Notifications",
       "GitHub Enterprise",
       "Slack config token",
       "Templates",
-      "Accounts",
       "System crons",
     ]);
   });
@@ -257,5 +257,46 @@ describe("filterSettingsNavForRole (ACM-7.2)", () => {
     expect(renderSettingsLayout({ ...base, isAdmin: true })).toContain(
       "Templates",
     );
+  });
+});
+
+describe("settings nav reorg: Personal / Account sections", () => {
+  const nav = buildSettingsNav({
+    preferences: true,
+    accounts: true,
+    templates: true,
+    extraItems: [{ section: "Personal", label: "Profile", path: "/profile" }],
+  });
+  const section = (n: SettingsNav, label: string) =>
+    n.sections.find((s) => s.label === label)?.items.map((i) => i.label);
+
+  test("Preferences lives under Personal, not Account", () => {
+    expect(section(nav, "Personal")).toContain("Preferences");
+    expect(section(nav, "Account")).not.toContain("Preferences");
+  });
+  test("Accounts lives under Account, not Platform", () => {
+    expect(section(nav, "Account")).toEqual(["Account", "Accounts"]);
+    expect(section(nav, "Platform")).not.toContain("Accounts");
+  });
+  test("admin sees both Account items; owner sees Account only", () => {
+    expect(section(filterSettingsNavForRole(nav, "admin"), "Account")).toEqual([
+      "Account",
+      "Accounts",
+    ]);
+    expect(section(filterSettingsNavForRole(nav, "owner"), "Account")).toEqual([
+      "Account",
+    ]);
+  });
+  test("a member's resolved nav has no Account section or Accounts item", () => {
+    const member = filterSettingsNavForRole(nav, "member");
+    expect(member.sections.map((s) => s.label)).not.toContain("Account");
+    const labels = member.sections.flatMap((s) => s.items.map((i) => i.label));
+    expect(labels).not.toContain("Account");
+    expect(labels).not.toContain("Accounts");
+    expect(section(member, "Personal")).toContain("Preferences");
+  });
+  test("an extension item targeting Personal merges into the Preferences section", () => {
+    expect(nav.sections.filter((s) => s.label === "Personal")).toHaveLength(1);
+    expect(section(nav, "Personal")).toEqual(["Preferences", "Profile"]);
   });
 });
