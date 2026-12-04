@@ -50,6 +50,26 @@ describeOrSkip("AgentGitHubInstallationsService (integration)", () => {
     await prisma.$disconnect();
   });
 
+  it("round-trips appId, slug and shadowed state through the real DB", async () => {
+    const agentId = await createAgent(prisma);
+    const installations = [
+      {
+        owner: "acme",
+        installationId: 1,
+        state: "ok",
+        appId: "100",
+        slug: "a",
+      },
+      { owner: "acme", installationId: 2, state: "shadowed", appId: "200" },
+      { owner: "legacy", installationId: 3, state: "ok" },
+    ];
+    await service.push(agentId, {
+      reportedAt: new Date("2026-01-01T00:00:00.000Z"),
+      installations,
+    });
+    expect((await service.get(agentId))?.installations).toEqual(installations);
+  });
+
   it("push() creates a snapshot and get() reads it back", async () => {
     const agentId = await createAgent(prisma);
     const reportedAt = new Date("2026-01-15T12:00:00.000Z");

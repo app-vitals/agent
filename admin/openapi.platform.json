@@ -3377,7 +3377,22 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 50,
+            "description": "Installation state, e.g. \"ok\", \"broken\", or \"shadowed\" (a higher-priority app owns the same owner).",
             "example": "active"
+          },
+          "appId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "GitHub App id this installation belongs to. Omitted by older agents, which are treated as the single legacy app.",
+            "example": "123456"
+          },
+          "slug": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "GitHub App slug, when the agent knows it.",
+            "example": "my-agent-app"
           },
           "lastError": {
             "type": [

@@ -1268,6 +1268,39 @@ describe("admin API — GitHub installations snapshot", () => {
     expect(body.snapshot.reportedAt).toBe(BODY.reportedAt);
   });
 
+  it("stores appId, slug and shadowed state per app+owner and returns them", async () => {
+    const app = createAdminApp(makeMockDeps());
+    const installations = [
+      {
+        owner: "acme",
+        installationId: 1,
+        state: "ok",
+        appId: "100",
+        slug: "a",
+      },
+      { owner: "acme", installationId: 2, state: "shadowed", appId: "200" },
+    ];
+    const res = await put(app, { ...BODY, installations });
+    expect(res.status).toBe(200);
+    expect((await res.json()).snapshot.installations).toEqual(installations);
+  });
+
+  it("rejects two rows for the same app and owner (400)", async () => {
+    const app = createAdminApp(makeMockDeps());
+    const row = { owner: "Acme", installationId: 1, state: "ok", appId: "100" };
+    const res = await put(app, {
+      ...BODY,
+      installations: [row, { ...row, owner: "acme", installationId: 2 }],
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("accepts rows without appId (older agents, legacy app)", async () => {
+    const app = createAdminApp(makeMockDeps());
+    const res = await put(app, BODY);
+    expect(res.status).toBe(200);
+  });
+
   it("a second PUT replaces the first, dropping a removed installation", async () => {
     const app = createAdminApp(makeMockDeps());
     await put(app, BODY);

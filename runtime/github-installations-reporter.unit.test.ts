@@ -5,14 +5,14 @@
 
 import { describe, expect, test } from "bun:test";
 import type { InstallationsSnapshot } from "./github-installations.ts";
-import type { CredentialHelperCheck } from "./setup-github-auth.ts";
-import type { RepoAccessEntry, RepoAccessProbe } from "./repo-access-probe.ts";
 import {
   HttpGitHubInstallationsReporter,
   INSTALLATIONS_HEARTBEAT_MS,
   NoopGitHubInstallationsReporter,
   startInstallationsHeartbeat,
 } from "./github-installations-reporter.ts";
+import type { RepoAccessEntry, RepoAccessProbe } from "./repo-access-probe.ts";
+import type { CredentialHelperCheck } from "./setup-github-auth.ts";
 
 function snap(
   health: "ok" | "broken" | "unknown" = "ok",
@@ -66,7 +66,7 @@ function harness(
 }
 
 describe("HttpGitHubInstallationsReporter", () => {
-  test("shadowed installations are left out of the PUT", async () => {
+  test("shadowed installations are reported with the shadowed state and appId", async () => {
     const h = harness();
     await h.reporter.report(
       snap("ok", [
@@ -84,6 +84,13 @@ describe("HttpGitHubInstallationsReporter", () => {
     const body = JSON.parse(String(h.calls[0].init?.body));
     expect(body.installations).toEqual([
       { owner: "acme", installationId: 1, state: "ok", lastError: null },
+      {
+        owner: "acme",
+        installationId: 2,
+        state: "shadowed",
+        appId: "200",
+        lastError: null,
+      },
     ]);
   });
 
