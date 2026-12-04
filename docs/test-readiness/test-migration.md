@@ -32,6 +32,7 @@ The suite is large (431 test files: 234 unit, 121 integration, 48 smoke, 16 Play
 | `admin/src/*.smoke.test.ts`, `chat/src/*.smoke.test.ts` | smoke | HTTP routes | wire contract on in-process apps |
 | `chat/src/*-service.integration.test.ts`, `prisma-client.integration.test.ts` | integration | chat Postgres boundary | right layer |
 | `admin/e2e/*.e2e.ts`, `admin/e2e/real/*.real.e2e.ts` | E2E | admin journeys | Playwright, two projects, run in the `admin e2e` CI job; outage-linked history is possible, so no assertion trims |
+| `admin/src/agent-github-apps.{unit,integration}.test.ts`, `agents-api.{integration,smoke}.test.ts`, `principals-api.smoke.test.ts`, `scripts/check-breaking-change.unit.test.ts`, `check-breaking-change-workflow.unit.test.ts` | unit / integration / smoke | per-agent GitHub Apps store and API, breaking-change gate | new with their code; each unit sits at its canonical layer |
 | `scripts/*.unit.test.ts` | unit | CI gates and release tooling | right layer |
 | `docs/*.content.test.ts`, `plugins/**/*.test.ts` | unit | docs contracts, plugin script | cheap and local |
 | `chat/src/threads.smoke.test.ts`, `tokens.smoke.test.ts`, `messages.smoke.test.ts`, `chat/src/routes/utils.unit.test.ts` | smoke / unit | chat routes (`chat/src/routes/*.ts`) | 401/403/404 paths per route plus route-helper branches |
