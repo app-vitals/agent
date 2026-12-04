@@ -56,7 +56,13 @@ describeOrSkip("/principals API (integration)", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       principals: [
-        { id: member.id, type: "user", email: "owner@acme.com" },
+        {
+          id: member.id,
+          type: "user",
+          email: "owner@acme.com",
+          accountId: account.id,
+          role: "owner",
+        },
         { id: agent.id, type: "agent", email: null },
       ],
       notFound: ["missing"],
@@ -76,6 +82,8 @@ describeOrSkip("/principals API (integration)", () => {
       id: member.id,
       type: "user",
       email: "owner@acme.com",
+      accountId: account.id,
+      role: "owner",
     });
     const miss = await app.request(
       "/principals/by-email?email=nobody@acme.com",
