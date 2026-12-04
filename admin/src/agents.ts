@@ -250,6 +250,8 @@ interface AgentIdAndRepos {
 export interface AgentOption {
   id: string;
   name: string;
+  /** Owning account; present when the lister selects it (admin account filter). */
+  accountId?: string | null;
 }
 
 export interface UpdateAgentFieldsInput {
@@ -663,7 +665,7 @@ export class AgentService {
    */
   async listOptions(): Promise<AgentOption[]> {
     return this.prisma.agent.findMany({
-      select: { id: true, name: true },
+      select: { id: true, name: true, accountId: true },
       orderBy: { name: "asc" },
     });
   }
