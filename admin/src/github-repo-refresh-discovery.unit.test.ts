@@ -107,6 +107,92 @@ describe("createRefreshDiscovery", () => {
     expect(targets[2]?.access).toBeUndefined();
   });
 
+  it("emits one agent target per app per org, and every app's installation keys for access", async () => {
+    const d = createRefreshDiscovery(
+      ports({
+        listAgents: async () => [
+          agent({
+            id: "a1",
+            appId: 777,
+            apps: [{ appId: 777 }, { appId: 888, slug: "second-app" }],
+            githubUsername: "octocat",
+          }),
+        ],
+      }),
+    );
+    const targets = await d.listTargets();
+    expect(keys(targets)).toEqual([
+      "deployment|lookup|555|acme",
+      "deployment|lookup|555|beta",
+      "deployment|agent|777|acme",
+      "deployment|agent|888|acme",
+      "deployment|agent|777|beta",
+      "deployment|agent|888|beta",
+    ]);
+    expect(targets[0]?.access?.users).toEqual([
+      { username: "octocat", configuredRepos: [] },
+    ]);
+    expect(
+      targets[0]?.access?.installationKeys?.map((k) => `${k.appRef}|${k.org}`),
+    ).toEqual(["777|acme", "888|acme"]);
+  });
+
+  it("a single-app agent yields the same targets with or without the apps list", async () => {
+    const run = async (a: InstallationAgentRecord) =>
+      (
+        await createRefreshDiscovery(
+          ports({ listAgents: async () => [a] }),
+        ).listTargets()
+      ).map((t) => ({
+        key: t.key,
+        installationKeys: t.access?.installationKeys,
+      }));
+    const legacy = agent({ appId: 777, githubUsername: "octocat" });
+    expect(await run({ ...legacy, apps: [{ appId: 777 }] })).toEqual(
+      await run(legacy),
+    );
+  });
+
+  it("crawls each app's own installation for its target", async () => {
+    const seen: string[] = [];
+    const d = createRefreshDiscovery(
+      ports({
+        installerOrgs: async () => ["acme"],
+        installer: {
+          async listOrgInstallations() {
+            return [{ id: 601, appSlug: "second-app" }];
+          },
+          async listInstallationRepositoriesPage(_org, id) {
+            seen.push(`page:${id}`);
+            throw new Error("stop");
+          },
+        },
+        store: {
+          getSnapshot: async () => null,
+          upsertSnapshot: async (k: { appRef: string }) => {
+            seen.push(`snap:${k.appRef}`);
+            return { id: k.appRef } as never;
+          },
+          upsertRepos: async () => 0,
+          countReposSeenSince: async () => 0,
+          sweepGeneration: async () => 0,
+        } as unknown as DiscoveryPorts["store"],
+        listAgents: async () => [
+          agent({
+            appId: 777,
+            apps: [{ appId: 777 }, { appId: 888, slug: "second-app" }],
+          }),
+        ],
+      }),
+    );
+    const target = (await d.listTargets()).find(
+      (t) => t.key.appKind === "agent" && t.key.appRef === "888",
+    );
+    await target?.crawl({ shouldStop: () => false });
+    expect(seen).toContain("page:601");
+    expect(seen.every((s) => s === "page:601" || s === "snap:888")).toBe(true);
+  });
+
   it("uses the lookup App's own installations when no installer is configured, with no agent targets", async () => {
     const d = createRefreshDiscovery(
       ports({

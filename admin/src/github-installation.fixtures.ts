@@ -91,6 +91,8 @@ export function fakePrisma(repos: string[], cache: FakeCache = {}) {
         state.repos = args.data.repos;
       },
     },
+    // No AgentGitHubApp rows: the agent's App comes from its stored GH_APP_ID.
+    agentGitHubApp: { findMany: async () => [] },
     gitHubRepoSnapshot: {
       findMany: async (args: unknown) => {
         state.snapshotQueries.push(args);

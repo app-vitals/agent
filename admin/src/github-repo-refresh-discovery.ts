@@ -10,12 +10,14 @@
  * per org, keyed by the scope that owns the lookup App (accountId, or
  * DEPLOYMENT_WIDE_ACCOUNT_KEY). Orgs come from the resolved installer App when
  * it has an enterprise slug, else from the lookup App's own installations.
- * Agents with a GH_APP_ID and a GitHub username whose account resolves to that
- * lookup App supply the access-backfill users.
+ * Agents with at least one App and a GitHub username whose account resolves
+ * to that lookup App supply the access-backfill users; every App of theirs
+ * contributes an installation key.
  *
- * Each agent with a GH_APP_ID also gets one agent target per org its account's
- * installer can reach (keyed as GLC-1.5 keys it). No installer, no agent
- * targets.
+ * Each agent App (agentApps: the AgentGitHubApp rows, else the legacy
+ * GH_APP_ID) also gets one agent target per org its account's installer can
+ * reach (keyed as GLC-1.5 keys it, appRef = that App's id). An agent with one
+ * App gets exactly the targets it always did. No installer, no agent targets.
  *
  * Keys are deduplicated, and a scope or agent whose discovery fails is logged
  * and skipped without affecting the rest. The stored-App wiring (key-bearing)
@@ -44,7 +46,10 @@ import {
   type RefreshTarget,
   snapshotKeyString,
 } from "./github-repo-refresher.ts";
-import type { InstallationAgentRecord } from "./installation-ports.ts";
+import {
+  agentApps,
+  type InstallationAgentRecord,
+} from "./installation-ports.ts";
 
 /** The lookup-client surface discovery and its targets use. */
 export type LookupAppClient = AccessProbe &
@@ -145,7 +150,7 @@ export function createRefreshDiscovery(
       // Access users per lookup scope key: agents with an App and a user.
       const usersByScope = new Map<string, InstallationAgentRecord[]>();
       for (const a of agents) {
-        if (a.appId === undefined || !a.githubUsername?.trim()) continue;
+        if (agentApps(a).length === 0 || !a.githubUsername?.trim()) continue;
         try {
           const lookup = await lookupFor(a.accountId ?? null);
           if (!lookup) continue;
@@ -194,13 +199,15 @@ export function createRefreshDiscovery(
                     access: {
                       probe: lookup.client,
                       users,
-                      installationKeys: bound.map(
-                        (a): SnapshotKey => ({
-                          accountId: scopeKeyOf(a.accountId),
-                          appKind: "agent",
-                          appRef: String(a.appId),
-                          org,
-                        }),
+                      installationKeys: bound.flatMap((a) =>
+                        agentApps(a).map(
+                          (app): SnapshotKey => ({
+                            accountId: scopeKeyOf(a.accountId),
+                            appKind: "agent",
+                            appRef: String(app.appId),
+                            org,
+                          }),
+                        ),
                       ),
                     },
                   }
@@ -215,28 +222,31 @@ export function createRefreshDiscovery(
       }
 
       for (const a of agents) {
-        if (a.appId === undefined) continue;
+        const apps = agentApps(a);
+        if (apps.length === 0) continue;
         try {
           const orgs = await installerOrgsFor(a.accountId ?? null);
           if (!orgs) continue;
           for (const org of orgs) {
-            add({
-              key: {
-                accountId: scopeKeyOf(a.accountId),
-                appKind: "agent",
-                appRef: String(a.appId),
-                org,
-              },
-              crawl: (ctx) =>
-                crawlAgentInstallation({
-                  agent: a,
+            for (const app of apps) {
+              add({
+                key: {
+                  accountId: scopeKeyOf(a.accountId),
+                  appKind: "agent",
+                  appRef: String(app.appId),
                   org,
-                  client: installer,
-                  store,
-                  clock,
-                  shouldStop: ctx.shouldStop,
-                }),
-            });
+                },
+                crawl: (ctx) =>
+                  crawlAgentInstallation({
+                    agent: { accountId: a.accountId, ...app },
+                    org,
+                    client: installer,
+                    store,
+                    clock,
+                    shouldStop: ctx.shouldStop,
+                  }),
+              });
+            }
           }
         } catch (err) {
           log(

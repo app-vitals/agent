@@ -1,7 +1,8 @@
 /**
  * admin/src/installation-repos-service.ts
- * Read-only listing of the repos on an agent's own GitHub App installation
- * (IRM-1.2), with the bound user's push hint. list() reads only the repo/access
+ * Read-only listing of the repos on an agent's own GitHub App installations
+ * (IRM-1.2), with the bound user's push hint. An agent with several Apps
+ * lists each org once, from the highest-priority App installed there. list() reads only the repo/access
  * cache (GLC-2.2): no GitHub call, sync detail alongside. Changes go through
  * the Sync flow (github-sync.ts, IRM-3.1), which still uses the installer App
  * through the installation port.
@@ -21,6 +22,7 @@ import {
   type AppIdentity,
   type AppInstallationPort,
   AppNotInstalledError,
+  agentApps,
   type InstallationAgentsPort,
   MISSING_APP_ID_REASON,
 } from "./installation-ports.ts";
@@ -245,6 +247,33 @@ function withAccessDetail(
   });
 }
 
+/** True when the snapshot shows the App installed on its org. */
+const installedOn = (s: InstallationSnapshotRow): boolean =>
+  (s.repositorySelection ?? null) !== null || s.repos.length > 0;
+
+/**
+ * Merges each App's cached snapshots (lists in App priority order) into one
+ * snapshot per org: the highest-priority App installed on the org (a known
+ * repository selection or any cached repo), else the first App's snapshot. An
+ * App not installed on an org still records an empty snapshot for it, which
+ * must not hide a lower-priority App's installation. Orgs keep first-seen
+ * order; a single list is returned as is.
+ */
+export function mergeAppSnapshots(
+  perApp: readonly (readonly InstallationSnapshotRow[])[],
+): InstallationSnapshotRow[] {
+  if (perApp.length === 1) return perApp[0] as InstallationSnapshotRow[];
+  const byOrg = new Map<string, InstallationSnapshotRow>();
+  for (const list of perApp) {
+    for (const s of list) {
+      const k = orgKey(s.org);
+      const held = byOrg.get(k);
+      if (!held || (!installedOn(held) && installedOn(s))) byOrg.set(k, s);
+    }
+  }
+  return [...byOrg.values()];
+}
+
 const iso = (d: Date | null): string | undefined =>
   d ? d.toISOString() : undefined;
 
@@ -308,9 +337,15 @@ export class InstallationReposService {
     }
     const cache = this.deps.cache;
     const accountId = agent.accountId || DEPLOYMENT_WIDE_ACCOUNT_KEY;
-    const snapshots = cache
-      ? await cache.listAgentSnapshots(accountId, String(agent.appId))
-      : [];
+    const perApp: InstallationSnapshotRow[][] = [];
+    if (cache) {
+      for (const app of agentApps(agent)) {
+        perApp.push(
+          await cache.listAgentSnapshots(accountId, String(app.appId)),
+        );
+      }
+    }
+    const snapshots = mergeAppSnapshots(perApp);
     const state = this.deps.appsState
       ? await this.deps.appsState(agent.accountId)
       : "both";

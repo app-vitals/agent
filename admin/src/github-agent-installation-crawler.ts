@@ -4,7 +4,9 @@
  *
  * A PageSource over the installer client's single-page installation listing,
  * fed through the same resumable engine (crawlRepos) and completeness check as
- * the lookup crawl, under appKind "agent" and appRef = the agent's GH_APP_ID.
+ * the lookup crawl, under appKind "agent" and appRef = the App's id. An agent
+ * with several Apps is crawled once per App (crawlAgentInstallations), each
+ * into its own snapshot with its own repository selection.
  * Scheduling lives in github-repo-refresher.ts (GLC-1.4).
  */
 
@@ -20,6 +22,7 @@ import {
 import {
   type AppIdentity,
   AppNotInstalledError,
+  agentApps,
   type InstallationAgentRecord,
   type InstallationRepoClient,
   matchInstallation,
@@ -267,4 +270,41 @@ export async function crawlAgentInstallation(
       ...(opts.shouldStop === undefined ? {} : { shouldStop: opts.shouldStop }),
     };
   }
+}
+
+export interface CrawlAgentInstallationsOptions
+  extends Omit<CrawlAgentInstallationOptions, "agent"> {
+  agent: Pick<
+    InstallationAgentRecord,
+    "accountId" | "appId" | "clientId" | "slug" | "apps"
+  >;
+}
+
+/** One App's crawl result from crawlAgentInstallations. */
+export interface AgentAppCrawlResult {
+  appId: number;
+  result: AgentInstallationCrawlResult;
+}
+
+/**
+ * Crawl every App of the agent (agentApps, priority order) on one org, one
+ * crawlAgentInstallation per App, so each App's installation and repository
+ * selection land in its own snapshot (appRef = that App's id). An agent with
+ * no App crawls nothing.
+ */
+export async function crawlAgentInstallations(
+  opts: CrawlAgentInstallationsOptions,
+): Promise<AgentAppCrawlResult[]> {
+  const { agent, ...rest } = opts;
+  const out: AgentAppCrawlResult[] = [];
+  for (const app of agentApps(agent)) {
+    out.push({
+      appId: app.appId,
+      result: await crawlAgentInstallation({
+        ...rest,
+        agent: { accountId: agent.accountId, ...app },
+      }),
+    });
+  }
+  return out;
 }

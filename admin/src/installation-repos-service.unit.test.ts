@@ -10,6 +10,7 @@ import {
   type InstallationCachePort,
   InstallationReposService,
   type InstallationSnapshotRow,
+  mergeAppSnapshots,
   userPushHints,
 } from "./installation-repos-service.ts";
 import type {
@@ -335,5 +336,104 @@ describe("InstallationReposService.list debug detail", () => {
     if (r2.status !== "ok") throw new Error("expected ok");
     expect(r2.leaseHolder).toBeUndefined();
     expect(r2.attempts).toBeUndefined();
+  });
+});
+
+describe("mergeAppSnapshots", () => {
+  const s = (
+    org: string,
+    over: Partial<InstallationSnapshotRow> = {},
+  ): InstallationSnapshotRow => ({
+    org,
+    completedAt: T0,
+    totalCount: 0,
+    lastError: null,
+    rateLimitResetAt: null,
+    repositorySelection: null,
+    repos: [],
+    ...over,
+  });
+
+  it("returns a single app's snapshots unchanged", () => {
+    const one = [s("acme"), s("beta", { repositorySelection: "all" })];
+    expect(mergeAppSnapshots([one])).toBe(one);
+  });
+
+  it("keeps one snapshot per org: the highest-priority app installed there", () => {
+    const first = [
+      s("acme", { repositorySelection: "selected" }),
+      // Not installed here (empty, no selection): the second app wins beta.
+      s("beta"),
+    ];
+    const second = [
+      s("acme", {
+        repositorySelection: "all",
+        repos: [{ fullName: "acme/x" }],
+      }),
+      s("Beta", {
+        repositorySelection: "all",
+        repos: [{ fullName: "Beta/y" }],
+      }),
+      s("gamma"),
+    ];
+    const merged = mergeAppSnapshots([first, second]);
+    expect(merged.map((m) => [m.org, m.repositorySelection])).toEqual([
+      ["acme", "selected"],
+      ["Beta", "all"],
+      ["gamma", null],
+    ]);
+  });
+
+  it("an org no app is installed on keeps the first app's snapshot", () => {
+    const a = s("acme", { lastError: "first" });
+    const b = s("acme", { lastError: "second" });
+    expect(mergeAppSnapshots([[a], [b]])).toEqual([a]);
+  });
+});
+
+describe("InstallationReposService.list with several apps", () => {
+  it("reads every app's snapshots and merges them per org", async () => {
+    const calls: string[] = [];
+    const byApp: Record<string, InstallationSnapshotRow[]> = {
+      "1": [snap({ org: "acme", repositorySelection: "selected" })],
+      "2": [
+        snap({
+          org: "beta",
+          repositorySelection: "all",
+          repos: [{ fullName: "beta/z" }],
+          totalCount: 1,
+        }),
+      ],
+    };
+    const svc = new InstallationReposService({
+      agents: {
+        get: async () => ({
+          id: "a1",
+          repos: [],
+          githubUsername: null,
+          accountId: "acct-1",
+          appId: 1,
+          apps: [{ appId: 1 }, { appId: 2, slug: "second-app" }],
+        }),
+      },
+      access: async () => ({ status: "unconfigured" }),
+      installation: {} as never,
+      cache: {
+        listAgentSnapshots: async (a, r) => {
+          calls.push(`${a}:${r}`);
+          return byApp[r] ?? [];
+        },
+        getAccessRows: async () => [],
+      },
+    });
+    const r = await svc.list("a1");
+    expect(calls).toEqual(["acct-1:1", "acct-1:2"]);
+    if (r.status !== "ok") throw new Error(r.status);
+    expect(r.appId).toBe(1);
+    expect(r.orgs.map((o) => [o.org, o.repos.length])).toEqual([
+      ["acme", 2],
+      ["beta", 1],
+    ]);
+    expect(r).toMatchObject({ reposSeen: 3, totalCount: 3, complete: true });
   });
 });
