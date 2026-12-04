@@ -32,6 +32,10 @@ import {
   renderAdminToolbar,
 } from "./admin-ui-styles.ts";
 import type { ManualStep } from "./agent-deletion-checklist.ts";
+import {
+  type GitHubAppEnvSource,
+  overlayGitHubAppEnv,
+} from "./agent-github-apps.ts";
 import { isAudioFilename } from "./attachment-validation.ts";
 import { parseChatMarkers } from "./chat-markers.ts";
 import type { GithubAppsState } from "./github-apps-state.ts";
@@ -1098,7 +1102,9 @@ export interface AgentSetupStep {
 export function deriveAgentSetupSteps(
   agentId: string,
   envVars: Record<string, unknown>,
+  githubApp?: GitHubAppEnvSource | null,
 ): AgentSetupStep[] {
+  const hasApp = githubApp != null || "GH_APP_ID" in envVars;
   const href = agentSectionPath(agentId, "access");
   return [
     {
@@ -1110,7 +1116,7 @@ export function deriveAgentSetupSteps(
     {
       id: "github",
       label: "Connect GitHub",
-      connected: "GH_APP_ID" in envVars || "GH_TOKEN" in envVars,
+      connected: hasApp || "GH_TOKEN" in envVars,
       href,
     },
   ];
@@ -1286,6 +1292,12 @@ export function renderAgentDetailPage(
   userName: string,
   isAdmin: boolean,
   opts?: {
+    /**
+     * The agent's primary AgentGitHubApp row (multi-github-apps 1.5). When
+     * present it, not the env keys, decides whether the agent has an App and
+     * which slug it has; omitted/null falls back to the env keys.
+     */
+    githubApp?: GitHubAppEnvSource | null;
     /** Section to render (SGL-1.2). Defaults to "general". */
     section?: AgentSection;
     /**
@@ -1379,6 +1391,8 @@ export function renderAgentDetailPage(
     typeof (envResult as { env: unknown }).env === "object"
       ? (envResult as { env: Record<string, string>; secretKeys: string[] }).env
       : (envResult as Record<string, string>);
+  // The GH_APP_* view readers branch on: table primary first, env fallback.
+  const appEnv = overlayGitHubAppEnv(envVars, opts?.githubApp ?? null);
   const secretKeySet = new Set<string>(
     envResult && "secretKeys" in envResult
       ? (envResult as { secretKeys: string[] }).secretKeys
@@ -1532,15 +1546,15 @@ export function renderAgentDetailPage(
       </div>`;
   const slackConnectActionsHtml = connectActionsDiv(
     slackConnectActionConfigs
-      .map((cfg) => renderConnectAction(envVars, cfg))
+      .map((cfg) => renderConnectAction(appEnv, cfg))
       .filter(Boolean),
   );
   const githubConnectActionsHtml = connectActionsDiv(
     [
       ...githubConnectActionConfigs.map((cfg) =>
-        renderConnectAction(envVars, cfg),
+        renderConnectAction(appEnv, cfg),
       ),
-      renderAddAnotherOrgAction(agent.id, envVars),
+      renderAddAnotherOrgAction(agent.id, appEnv),
     ].filter(Boolean),
   );
 
@@ -2312,7 +2326,7 @@ export function renderAgentDetailPage(
 
   // One GitHub card: connect actions plus (admin + enterprise GitHub) the
   // GitHub sync fragments.
-  const githubCardBody = `${githubConnectActionsHtml}${showGithubCards ? renderGithubSyncCard(agent.id, { hasAppId: "GH_APP_ID" in envVars, githubUsername: agent.githubUsername, ...(appsState === "both" ? {} : { appsState }) }) : ""}${showGithubIdentity ? renderGithubInstallCard(agent.id, appsState) : ""}`;
+  const githubCardBody = `${githubConnectActionsHtml}${showGithubCards ? renderGithubSyncCard(agent.id, { hasAppId: "GH_APP_ID" in appEnv, githubUsername: agent.githubUsername, ...(appsState === "both" ? {} : { appsState }) }) : ""}${showGithubIdentity ? renderGithubInstallCard(agent.id, appsState) : ""}`;
   const githubSection =
     canManage && githubCardBody.trim() !== ""
       ? `<div class="card">
@@ -2325,7 +2339,7 @@ export function renderAgentDetailPage(
   // is the SHIPWRIGHT_SIGNED_COMMITS env row; when the box is hidden the field
   // is absent from the submission, so the settings route leaves it untouched.
   const signedCommitsHtml =
-    "GH_APP_ID" in envVars
+    "GH_APP_ID" in appEnv
       ? `<div class="form-group" style="display:flex;align-items:center;gap:6px">
           <input
             id="signedCommits"

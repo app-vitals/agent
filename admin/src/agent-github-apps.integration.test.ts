@@ -615,4 +615,172 @@ describeOrSkip("AgentGitHubAppService (integration)", () => {
       expect(await prisma.agentGitHubApp.count({ where: { agentId } })).toBe(1);
     });
   });
+
+  // ── Legacy env mirror (multi-github-apps 1.5) ─────────────────────────────
+
+  describe("applyLegacyEnvPatch / removeLegacyEnvKey", () => {
+    it("creates a row from a full patch, ignores an incomplete one", async () => {
+      const agentId = await createAgent();
+      expect(
+        await service.applyLegacyEnvPatch(agentId, { GH_APP_ID: "8001" }),
+      ).toBeNull();
+      expect(await service.list(agentId)).toHaveLength(0);
+      const view = await service.applyLegacyEnvPatch(agentId, {
+        GH_APP_ID: "8001",
+        GH_APP_PRIVATE_KEY: PEM_A,
+        GH_APP_SLUG: "legacy-app",
+      });
+      expect(view).toMatchObject({
+        appId: "8001",
+        slug: "legacy-app",
+        priority: 0,
+      });
+      expect((await service.listCredentials(agentId))[0]?.privateKey).toBe(
+        PEM_A,
+      );
+    });
+
+    it("a partial patch updates the primary; a new GH_APP_ID replaces a lone app", async () => {
+      const agentId = await createAgent();
+      await service.create(agentId, { appId: "8002", privateKey: PEM_A });
+      await service.applyLegacyEnvPatch(agentId, {
+        GH_APP_INSTALLATION_ID: "5",
+      });
+      expect((await service.getPrimary(agentId))?.installationId).toBe("5");
+      await service.applyLegacyEnvPatch(agentId, {
+        GH_APP_ID: "8003",
+        GH_APP_PRIVATE_KEY: PEM_B,
+      });
+      const rows = await service.list(agentId);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.appId).toBe("8003");
+      expect((await service.listCredentials(agentId))[0]?.privateKey).toBe(
+        PEM_B,
+      );
+    });
+
+    it("with several apps a new GH_APP_ID is appended, not replacing", async () => {
+      const agentId = await createAgent();
+      await service.create(agentId, { appId: "8004", privateKey: PEM_A });
+      await service.create(agentId, { appId: "8005", privateKey: PEM_A });
+      await service.applyLegacyEnvPatch(agentId, {
+        GH_APP_ID: "8006",
+        GH_APP_PRIVATE_KEY: PEM_B,
+      });
+      expect((await service.list(agentId)).map((r) => r.appId)).toEqual([
+        "8004",
+        "8005",
+        "8006",
+      ]);
+    });
+
+    it("removeLegacyEnvKey clears optional columns and deletes the primary on GH_APP_ID", async () => {
+      const agentId = await createAgent();
+      await service.create(agentId, {
+        appId: "8007",
+        privateKey: PEM_A,
+        slug: "gone-soon",
+        installationId: "9",
+      });
+      await service.removeLegacyEnvKey(agentId, "GH_APP_SLUG");
+      expect((await service.getPrimary(agentId))?.slug).toBeNull();
+      await service.removeLegacyEnvKey(agentId, "GH_APP_INSTALLATION_ID");
+      expect((await service.getPrimary(agentId))?.installationId).toBeNull();
+      await service.removeLegacyEnvKey(agentId, "GH_APP_ID");
+      expect(await service.getPrimary(agentId)).toBeNull();
+      await service.removeLegacyEnvKey(agentId, "GH_APP_ID"); // no-op
+    });
+
+    it("removeLegacyEnvKeys acts on one primary and leaves the other apps untouched", async () => {
+      const agentId = await createAgent();
+      await service.create(agentId, { appId: "8101", privateKey: PEM_A });
+      await service.create(agentId, {
+        appId: "8102",
+        privateKey: PEM_B,
+        slug: "second-app",
+        installationId: "22",
+      });
+      await service.removeLegacyEnvKeys(agentId, [
+        "GH_APP_ID",
+        "GH_APP_PRIVATE_KEY",
+        "GH_APP_SLUG",
+        "GH_APP_CLIENT_ID",
+        "GH_APP_CLIENT_SECRET",
+        "GH_APP_INSTALLATION_ID",
+      ]);
+      const rows = await service.list(agentId);
+      expect(rows.map((r) => r.appId)).toEqual(["8102"]);
+      expect(rows[0]).toMatchObject({
+        slug: "second-app",
+        installationId: "22",
+      });
+
+      // Optional keys only: one update on the primary, the row stays.
+      await service.removeLegacyEnvKeys(agentId, [
+        "GH_APP_SLUG",
+        "GH_APP_INSTALLATION_ID",
+      ]);
+      expect(await service.getPrimary(agentId)).toMatchObject({
+        appId: "8102",
+        slug: null,
+        installationId: null,
+      });
+    });
+
+    it("removeLegacyEnvKeys with an appId acts on that app, not the primary", async () => {
+      const agentId = await createAgent();
+      await service.create(agentId, {
+        appId: "8201",
+        privateKey: PEM_A,
+        slug: "app-a",
+        clientId: "Iv1.a",
+        clientSecret: "secret-a",
+        installationId: "31",
+      });
+      await service.create(agentId, {
+        appId: "8202",
+        privateKey: PEM_B,
+        slug: "app-b",
+        clientId: "Iv1.b",
+        clientSecret: "secret-b",
+        installationId: "32",
+      });
+      await service.create(agentId, {
+        appId: "8203",
+        privateKey: PEM_A,
+        slug: "app-c",
+        installationId: "33",
+      });
+      await service.removeLegacyEnvKeys(
+        agentId,
+        [
+          "GH_APP_SLUG",
+          "GH_APP_CLIENT_ID",
+          "GH_APP_CLIENT_SECRET",
+          "GH_APP_INSTALLATION_ID",
+        ],
+        "8202",
+      );
+      const rows = await service.list(agentId);
+      expect(rows.map((r) => r.appId)).toEqual(["8201", "8202", "8203"]);
+      expect(rows[0]).toMatchObject({
+        slug: "app-a",
+        clientId: "Iv1.a",
+        installationId: "31",
+      });
+      expect(rows[1]).toMatchObject({
+        slug: null,
+        clientId: null,
+        installationId: null,
+      });
+      expect(rows[2]).toMatchObject({ slug: "app-c", installationId: "33" });
+      const creds = await service.listCredentials(agentId);
+      expect(creds[0]?.clientSecret).toBe("secret-a");
+      expect(creds[1]?.clientSecret).toBeNull();
+
+      // An appId matching no row is a no-op; the primary is untouched.
+      await service.removeLegacyEnvKeys(agentId, ["GH_APP_ID"], "9999");
+      expect(await service.list(agentId)).toHaveLength(3);
+    });
+  });
 });

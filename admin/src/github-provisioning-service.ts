@@ -26,6 +26,10 @@ import { sign, verify } from "hono/jwt";
 import type { AdminUIGithubAppClient } from "./admin-ui.ts";
 import type { AgentCronJobService } from "./agent-cron-jobs.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
+import type {
+  AgentGitHubAppService,
+  LegacyGitHubAppEnvPatch,
+} from "./agent-github-apps.ts";
 import type { AgentService } from "./agents.ts";
 import { buildAgentAppManifest } from "./github-app-provisioning-client.ts";
 
@@ -128,6 +132,16 @@ interface GithubProvisioningServiceDeps {
   githubAppClient: AdminUIGithubAppClient;
   agentService: Pick<AgentService, "getDetail">;
   agentEnvService: Pick<AgentEnvService, "patch" | "getByAgentId">;
+  /**
+   * The AgentGitHubApp table (multi-github-apps 1.5). App credentials are
+   * written here as well as mirrored to env (until 1.11), and the stored
+   * installation id / slug are read from it, falling back to env for an agent
+   * the backfill has not reached. Optional so existing wiring stays valid.
+   */
+  agentGitHubAppService?: Pick<
+    AgentGitHubAppService,
+    "getPrimary" | "applyLegacyEnvPatch"
+  >;
   agentCronJobService: Pick<AgentCronJobService, "reconcileSystemCrons">;
   sessionSecret: string;
   appBaseUrl: string;
@@ -205,6 +219,39 @@ export class GithubProvisioningService {
     return { ok: true, agentId };
   }
 
+  // ── App table access ────────────────────────────────────────────────────
+
+  /**
+   * Writes App credentials to the table (when wired) and mirrors them to env.
+   * The table write comes first so a failure leaves env untouched; env stays
+   * the runtime's source until 1.3/1.11.
+   */
+  private async storeApp(
+    agentId: string,
+    patch: LegacyGitHubAppEnvPatch,
+  ): Promise<void> {
+    await this.deps.agentGitHubAppService?.applyLegacyEnvPatch(agentId, patch);
+    await this.deps.agentEnvService.patch(
+      agentId,
+      patch,
+      this.deps.secretEnvVars,
+    );
+  }
+
+  /** The stored App slug and installation id: table primary, else env. */
+  private async readStoredApp(
+    agentId: string,
+  ): Promise<{ slug: string | undefined; installationId: string | undefined }> {
+    const primary = await this.deps.agentGitHubAppService?.getPrimary(agentId);
+    const env = (await this.deps.agentEnvService.getByAgentId(agentId))?.env;
+    // Table first; env fills any field the table lacks (e.g. an installation id
+    // the backfill dropped as malformed) until the env path is removed.
+    return {
+      slug: primary?.slug ?? env?.GH_APP_SLUG,
+      installationId: primary?.installationId ?? env?.GH_APP_INSTALLATION_ID,
+    };
+  }
+
   // ── App manual-paste mode ───────────────────────────────────────────────
 
   /**
@@ -247,15 +294,11 @@ export class GithubProvisioningService {
       return { ok: false, agentId, error: "Agent not found." };
     }
 
-    await this.deps.agentEnvService.patch(
-      agentId,
-      {
-        GH_APP_ID: fields.ghAppId,
-        GH_APP_INSTALLATION_ID: fields.ghAppInstallationId,
-        GH_APP_PRIVATE_KEY: fields.ghAppPrivateKey,
-      },
-      this.deps.secretEnvVars,
-    );
+    await this.storeApp(agentId, {
+      GH_APP_ID: fields.ghAppId,
+      GH_APP_INSTALLATION_ID: fields.ghAppInstallationId,
+      GH_APP_PRIVATE_KEY: fields.ghAppPrivateKey,
+    });
 
     return { ok: true, agentId };
   }
@@ -435,17 +478,13 @@ export class GithubProvisioningService {
       };
     }
 
-    await this.deps.agentEnvService.patch(
-      state.agentId,
-      {
-        GH_APP_ID: exchangeResult.appId,
-        GH_APP_PRIVATE_KEY: exchangeResult.pem,
-        GH_APP_CLIENT_ID: exchangeResult.clientId,
-        GH_APP_CLIENT_SECRET: exchangeResult.clientSecret,
-        GH_APP_SLUG: exchangeResult.slug,
-      },
-      this.deps.secretEnvVars,
-    );
+    await this.storeApp(state.agentId, {
+      GH_APP_ID: exchangeResult.appId,
+      GH_APP_PRIVATE_KEY: exchangeResult.pem,
+      GH_APP_CLIENT_ID: exchangeResult.clientId,
+      GH_APP_CLIENT_SECRET: exchangeResult.clientSecret,
+      GH_APP_SLUG: exchangeResult.slug,
+    });
 
     return {
       outcome: "success",
@@ -473,9 +512,8 @@ export class GithubProvisioningService {
     // session: validate the ID and acknowledge without consulting the cookie
     // or writing anything. First installs still require the state cookie.
     if (expectedAgentId !== undefined) {
-      const existing = (
-        await this.deps.agentEnvService.getByAgentId(expectedAgentId)
-      )?.env.GH_APP_INSTALLATION_ID;
+      const existing = (await this.readStoredApp(expectedAgentId))
+        .installationId;
       if (existing) {
         if (!isNumericId(installationId)) {
           return {
@@ -516,11 +554,11 @@ export class GithubProvisioningService {
     // A stored installation ID is left alone: additional-org installs of a
     // public App also land here, and overwriting would repoint the agent at
     // the newly added org. Only a first install stores its ID.
-    const stored = (await this.deps.agentEnvService.getByAgentId(state.agentId))
-      ?.env.GH_APP_INSTALLATION_ID;
-    const alreadyStored = Boolean(stored);
+    const alreadyStored = Boolean(
+      (await this.readStoredApp(state.agentId)).installationId,
+    );
     if (!alreadyStored) {
-      await this.deps.agentEnvService.patch(state.agentId, {
+      await this.storeApp(state.agentId, {
         GH_APP_INSTALLATION_ID: installationId,
       });
     }
@@ -549,8 +587,7 @@ export class GithubProvisioningService {
   async getAddOrgUrl(
     agentId: string,
   ): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
-    const slug = (await this.deps.agentEnvService.getByAgentId(agentId))?.env
-      .GH_APP_SLUG;
+    const { slug } = await this.readStoredApp(agentId);
     if (!slug) {
       return {
         ok: false,

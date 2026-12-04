@@ -20,6 +20,10 @@ import { createPrivateKey } from "node:crypto";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import type { AgentEnvService } from "./agent-envs.ts";
+import {
+  type AgentGitHubAppService,
+  overlayGitHubAppEnv,
+} from "./agent-github-apps.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
 import type { AgentService } from "./agents.ts";
 import {
@@ -87,6 +91,12 @@ export interface GithubEnterpriseApiDeps {
   >;
   agentService: Pick<AgentService, "getSummary">;
   agentEnvService: Pick<AgentEnvService, "getByAgentId">;
+  /**
+   * multi-github-apps 1.5: the agent's App is read from the AgentGitHubApp
+   * table (primary app), falling back to its GH_APP_* env when the agent has no
+   * row. Optional so existing wiring stays valid.
+   */
+  agentGitHubAppService?: Pick<AgentGitHubAppService, "getPrimary">;
   sessionSecret: string;
   adminApiKeys?: Map<string, AdminApiKey>;
   agentTokenService: Pick<AgentTokenService, "validate">;
@@ -776,7 +786,10 @@ export function createGithubEnterpriseApp(
     if (!(await deps.agentService.getSummary(agentId))) {
       throw new NotFoundError(`agent ${agentId} not found`);
     }
-    const env = (await deps.agentEnvService.getByAgentId(agentId))?.env;
+    const primary = await deps.agentGitHubAppService?.getPrimary(agentId);
+    const env = primary
+      ? overlayGitHubAppEnv({}, primary)
+      : (await deps.agentEnvService.getByAgentId(agentId))?.env;
     const storedClientId = env?.GH_APP_CLIENT_ID?.trim();
     const clientId =
       storedClientId && CLIENT_ID_RE.test(storedClientId)

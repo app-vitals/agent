@@ -62,6 +62,8 @@ import { deleteAgentFully } from "./agent-deletion.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
 import {
   type AgentGitHubAppService,
+  GH_APP_ENV_KEYS,
+  type LegacyGitHubAppEnvPatch,
   serializeAgentGitHubApp,
 } from "./agent-github-apps.ts";
 import type { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
@@ -263,7 +265,12 @@ export interface AdminDeps {
    */
   agentGitHubAppService?: Pick<
     AgentGitHubAppService,
-    "list" | "create" | "update" | "delete"
+    | "list"
+    | "create"
+    | "update"
+    | "delete"
+    | "applyLegacyEnvPatch"
+    | "removeLegacyEnvKeys"
   >;
   agentMemberService: Pick<
     AgentMemberService,
@@ -2905,11 +2912,75 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
 
   // ─── Env vars ──────────────────────────────────────────────────────────────
 
+  /**
+   * multi-github-apps 1.5: GH_APP_* env writes are mirrored into the
+   * AgentGitHubApp table, which readers prefer. The env write has already
+   * succeeded and stays authoritative for the runtime until 1.11, so a table
+   * failure (e.g. a malformed slug) is logged by name only, never fails the
+   * request, and never echoes a value.
+   */
+  const mirrorGitHubAppEnv = async (
+    agentId: string,
+    env: Record<string, string>,
+  ): Promise<void> => {
+    const patch: LegacyGitHubAppEnvPatch = {};
+    for (const key of GH_APP_ENV_KEYS) {
+      const value = env[key];
+      if (value !== undefined) patch[key] = value;
+    }
+    if (Object.keys(patch).length === 0) return;
+    try {
+      await deps.agentGitHubAppService?.applyLegacyEnvPatch(agentId, patch);
+    } catch (err) {
+      console.error(
+        "[agents-api] could not mirror GH_APP_* env to the GitHub App table:",
+        err instanceof Error ? err.name : "unknown error",
+      );
+    }
+  };
+  const isGitHubAppEnvKey = (key: string): boolean =>
+    (GH_APP_ENV_KEYS as readonly string[]).includes(key);
+  /**
+   * Mirror removing GH_APP_* env keys into the table; same failure policy.
+   * All keys go in one call so they act on the same row: the one matching
+   * `appId` when given, else the primary.
+   */
+  const mirrorGitHubAppEnvRemoval = async (
+    agentId: string,
+    keys: readonly string[],
+    appId?: string,
+  ): Promise<void> => {
+    if (keys.length === 0) return;
+    try {
+      await deps.agentGitHubAppService?.removeLegacyEnvKeys(
+        agentId,
+        keys,
+        appId,
+      );
+    } catch (err) {
+      console.error(
+        `[agents-api] could not mirror ${keys.join(", ")} removal to the GitHub App table:`,
+        err instanceof Error ? err.name : "unknown error",
+      );
+    }
+  };
+
   // POST /agents/:id/envs — replace all env vars (bulk upsert)
   app.openapi(upsertEnvsRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
     await agentEnvService.upsert(agentId, body);
+    await mirrorGitHubAppEnv(agentId, body);
+    // Replace-all drops every key the body omits, so omitted GH_APP_* keys
+    // must leave the table too (readers prefer the table). One call, so the
+    // target is resolved once and other apps are never touched. The target is
+    // the row the body's GH_APP_ID names (the one mirrorGitHubAppEnv just
+    // wrote), else the primary.
+    await mirrorGitHubAppEnvRemoval(
+      agentId,
+      GH_APP_ENV_KEYS.filter((key) => body[key] === undefined),
+      body.GH_APP_ID,
+    );
     return c.json({ ok: true } as const, 201);
   });
 
@@ -2932,6 +3003,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       env,
       secretKeys ? new Set(secretKeys) : undefined,
     );
+    await mirrorGitHubAppEnv(agentId, env);
     return c.json({ ok: true } as const, 200);
   });
 
@@ -2939,6 +3011,9 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   app.openapi(deleteEnvKeyRoute, async (c) => {
     const { id: agentId, key } = c.req.valid("param");
     await agentEnvService.deleteKey(agentId, key);
+    if (isGitHubAppEnvKey(key)) {
+      await mirrorGitHubAppEnvRemoval(agentId, [key]);
+    }
     return c.body(null, 204);
   });
 
