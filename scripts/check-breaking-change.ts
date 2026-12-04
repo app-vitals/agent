@@ -13,7 +13,8 @@
  *
  * Env: GITHUB_EVENT_NAME, GITHUB_REPOSITORY, PR_NUMBER, PR_BASE_SHA,
  * PR_HEAD_SHA, SHIPWRIGHT_TASK_STORE_URL, SHIPWRIGHT_TASK_STORE_TOKEN,
- * DOWNSTREAM_CONSUMERS_URL. Fork PRs receive no secrets: when a contract path
+ * DOWNSTREAM_CONSUMERS_URL, DOWNSTREAM_CONSUMERS_KEY (bearer key for the
+ * conductor's /api/consumers; optional, sent when set). Fork PRs receive no secrets: when a contract path
  * changed they fail closed (a maintainer re-runs from a branch in this repo);
  * with no contract change they pass without needing any secret.
  *
@@ -168,13 +169,15 @@ export function createTaskStoreClient(
 
 export function createConsumersClient(
   baseUrl: string,
-  get: (url: string) => Promise<unknown> = getJson,
+  get: (url: string, token?: string) => Promise<unknown> = getJson,
+  token?: string,
 ): ConsumersClient {
   const base = baseUrl.replace(/\/+$/, "");
   return {
     downstreamRepos: async (upstream) => {
       const body = (await get(
         `${base}/api/consumers?upstream=${encodeURIComponent(upstream)}`,
+        token || undefined,
       )) as unknown;
       // Fail closed on contract drift: anything but an array (or an object
       // whose `consumers` is an array) must not resolve to "no consumers".
@@ -254,6 +257,7 @@ export async function run(
     SHIPWRIGHT_TASK_STORE_URL: tsUrl,
     SHIPWRIGHT_TASK_STORE_TOKEN: tsToken,
     DOWNSTREAM_CONSUMERS_URL: cUrl,
+    DOWNSTREAM_CONSUMERS_KEY: cKey,
     GITHUB_REPOSITORY: repo,
   } = env;
   if (
@@ -268,7 +272,7 @@ export async function run(
   }
   const clients = deps.makeClients?.(env) ?? {
     taskStore: createTaskStoreClient(tsUrl, tsToken),
-    consumers: createConsumersClient(cUrl),
+    consumers: createConsumersClient(cUrl, getJson, cKey),
   };
   const result = await evaluate({ repo, prNumber, ...clients });
   return {

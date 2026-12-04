@@ -165,6 +165,17 @@ describe("clients", () => {
     const bare = createConsumersClient("https://c", async () => ["e/f"]);
     expect(await bare.downstreamRepos("o/r")).toEqual(["e/f"]);
   });
+  test("consumers client sends its key as the bearer token, and none when unset", async () => {
+    const seen: (string | undefined)[] = [];
+    const get = async (_url: string, token?: string) => {
+      seen.push(token);
+      return ["a/b"];
+    };
+    await createConsumersClient("https://c", get, "k-1").downstreamRepos("o/r");
+    await createConsumersClient("https://c", get).downstreamRepos("o/r");
+    await createConsumersClient("https://c", get, "").downstreamRepos("o/r");
+    expect(seen).toEqual(["k-1", undefined, undefined]);
+  });
   test("consumers client throws on an unexpected response shape", async () => {
     for (const body of [{}, { error: "x" }, { consumers: "a/b" }, null, "x"]) {
       const c = createConsumersClient("https://c", async () => body);
