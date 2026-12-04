@@ -29,6 +29,7 @@ import {
   createGithubInstallationRepos,
   createGithubSync,
 } from "./github-installation-wiring.ts";
+import { GithubSyncService } from "./github-sync.ts";
 import type { OpenWorkPort } from "./reconcile-open-work.ts";
 import {
   repoLostAccessBlockReason,
@@ -8274,5 +8275,105 @@ describe("admin API — accountId filter on the agent list and stats", () => {
       const res = await get(makeDeps("acct-a"), path, false);
       expect(res.status).toBe(403);
     }
+  });
+});
+
+describe("GitHub Sync routes with several Apps", () => {
+  const asAdmin = { Authorization: `Bearer ${ADMIN_API_KEY}` };
+  const orgAccess = (org: string, repos: Record<string, boolean>) => ({
+    org,
+    status: "ok" as const,
+    unresolved: 0,
+    repos: Object.entries(repos).map(([n, canPush]) => ({
+      fullName: `${org}/${n}`,
+      level: canPush ? ("write" as const) : ("read" as const),
+      canPush,
+    })),
+  });
+
+  function makeApp() {
+    const calls: unknown[][] = [];
+    const installs: Record<number, { org: string; repos: string[] }[]> = {
+      1: [{ org: "org-a", repos: ["org-a/keep", "org-a/lost"] }],
+      2: [{ org: "org-b", repos: ["org-b/keep", "org-b/lost"] }],
+    };
+    const githubSync = new GithubSyncService({
+      agents: {
+        get: async () => ({
+          id: AGENT_ID,
+          githubUsername: "octo",
+          appId: 1,
+          apps: [{ appId: 1 }, { appId: 2 }],
+          repos: [],
+        }),
+        setRepos: async () => {},
+      },
+      access: async () => ({
+        status: "ok",
+        access: {
+          username: "octo",
+          outcome: "ok",
+          userVerified: true,
+          orgs: [
+            orgAccess("org-a", { keep: true, lost: false, extra: true }),
+            orgAccess("org-b", { keep: true, lost: false, extra: true }),
+          ],
+          unresolved: 0,
+          complete: true,
+          checkedAt: "2026-11-11T00:00:00.000Z",
+        },
+      }),
+      installation: {
+        listInstalled: async (appId) =>
+          installs[appId]
+            ? { status: "found", orgs: installs[appId] }
+            : { status: "none" },
+        addRepos: async (appId, org, repos) => {
+          calls.push(["add", appId, org, [...repos]]);
+        },
+        removeRepos: async (appId, org, repos) => {
+          calls.push(["remove", appId, org, [...repos]]);
+        },
+      },
+      audit: { write: async () => "audit-1" },
+    });
+    const base = makeMockDeps();
+    const app = createAdminApp({
+      ...base,
+      adminApiKeys: parseAdminApiKeys(`root:${ADMIN_API_KEY}:*`),
+      githubSync,
+    });
+    return { app, calls };
+  }
+
+  it("preview lists changes for orgs on different Apps; apply routes each to its App", async () => {
+    const { app, calls } = makeApp();
+    const prev = await app.request(`/agents/${AGENT_ID}/github-sync/preview`, {
+      headers: asAdmin,
+    });
+    expect(prev.status).toBe(200);
+    const body = (await prev.json()) as {
+      appAdds: string[];
+      appRemoves: string[];
+    };
+    expect(body.appAdds).toEqual(["org-a/extra", "org-b/extra"]);
+    expect(body.appRemoves).toEqual(["org-a/lost", "org-b/lost"]);
+
+    const res = await app.request(`/agents/${AGENT_ID}/github-sync/apply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...asAdmin },
+      body: JSON.stringify({
+        appAdds: body.appAdds,
+        appRemoves: body.appRemoves,
+        agentRemoves: [],
+      }),
+    });
+    expect(res.status).toBe(200);
+    expect(calls).toEqual([
+      ["add", 1, "org-a", ["org-a/extra"]],
+      ["add", 2, "org-b", ["org-b/extra"]],
+      ["remove", 1, "org-a", ["org-a/lost"]],
+      ["remove", 2, "org-b", ["org-b/lost"]],
+    ]);
   });
 });

@@ -24,6 +24,11 @@
  * switching it in-app fails on large orgs (GitHub HTTP 400, 100 implicit
  * removals max). Sync skips it with ALL_REPOS_INSTALLATION_REASON.
  *
+ * An agent can have several Apps. Each org is routed to the App already
+ * installed on it (the lowest-priority one when more than one is); adds and
+ * removals on that org go through that App's installation. An org with no
+ * installation of any of the agent's Apps is reported, never auto-routed.
+ *
  * Order: installation adds, installation removals,
  * agent-repo removals, one audit entry, then the agent's open work on the
  * removed repos is blocked through the optional OpenWorkPort (a port failure is
@@ -46,6 +51,9 @@ import {
   type CachedOrgInput,
 } from "./github-sync-cached-access.ts";
 import {
+  type AgentAppRef,
+  type AppIdentity,
+  agentApps,
   type InstallationAgentRecord,
   type InstallationAgentsPort,
   type InstallationAuditPort,
@@ -416,6 +424,8 @@ export type GithubSyncApplyResult =
 interface PlannedSync {
   plan: GithubSyncPlan;
   installationRepos: Record<string, string[]>;
+  /** The App routed to each installed org (key: lower-case org login). */
+  orgApps: Map<string, AgentAppRef>;
   selections?: Record<string, "all" | "selected" | null>;
 }
 
@@ -521,18 +531,26 @@ export class GithubSyncService {
       return { status: "removal_cap", plan, removals };
     }
 
-    const appId = agent.appId as number;
-    const identity = identityOf(agent);
+    const route = (org: string): { appId: number; identity: AppIdentity } => {
+      const app = planned.orgApps.get(lower(org));
+      if (!app) throw new Error(`no agent App is installed on org ${org}`);
+      return {
+        appId: app.appId,
+        identity: identityOf({ ...app, accountId: agent.accountId }),
+      };
+    };
     const added: string[] = [];
     const removed: string[] = [];
     let configDone = false;
     let error: string | undefined;
     try {
       for (const [org, repos] of groupByOrg(plan.appAdds)) {
+        const { appId, identity } = route(org);
         await this.deps.installation.addRepos(appId, org, repos, identity);
         added.push(...repos);
       }
       for (const [org, repos] of groupByOrg(plan.appRemoves)) {
+        const { appId, identity } = route(org);
         await this.deps.installation.removeRepos(appId, org, repos, identity);
         removed.push(...repos);
       }
@@ -647,6 +665,7 @@ export class GithubSyncService {
     agent: InstallationAgentRecord,
     username: string,
     installed: { org: string; repos: string[] }[],
+    orgApps: ReadonlyMap<string, AgentAppRef>,
   ): Promise<{
     access: UserRepoAccessResult;
     archivedRepos: string[];
@@ -656,16 +675,24 @@ export class GithubSyncService {
     const accountId = agent.accountId || DEPLOYMENT_WIDE_ACCOUNT_KEY;
     const now = (this.deps.now ?? (() => new Date()))();
     const maxAgeMs = this.deps.maxAgeMs ?? DEFAULT_SYNC_MAX_AGE_MS;
-    let agentSnaps: Awaited<
+    // Each org's snapshot is the one crawled for the App routed to it.
+    const agentSnaps: Awaited<
       ReturnType<InstallationCachePort["listAgentSnapshots"]>
     > = [];
     let lookup: CachedLookupOrg[] = [];
     let readFailed = false;
     try {
-      agentSnaps = await cache.listAgentSnapshots(
-        accountId,
-        String(agent.appId),
-      );
+      for (const app of agentApps(agent)) {
+        const snaps = await cache.listAgentSnapshots(
+          accountId,
+          String(app.appId),
+        );
+        agentSnaps.push(
+          ...snaps.filter(
+            (s) => orgApps.get(s.org.toLowerCase())?.appId === app.appId,
+          ),
+        );
+      }
       if (this.deps.lookupRepos)
         lookup = await this.deps.lookupRepos(agent.accountId);
     } catch {
@@ -768,6 +795,7 @@ export class GithubSyncService {
     const none = (plan: GithubSyncPlan): PlannedSync => ({
       plan,
       installationRepos: {},
+      orgApps: new Map(),
     });
     const username = agent.githubUsername?.trim();
     if (!username) {
@@ -793,21 +821,37 @@ export class GithubSyncService {
       if (skip) return none(skippedPlan(skip));
       liveAccess = preview.access;
     }
-    if (agent.appId === undefined) {
+    const apps = agentApps(agent);
+    if (apps.length === 0) {
       return none(skippedPlan(MISSING_APP_ID_REASON));
     }
-    const installed = await this.deps.installation.listInstalled(
-      agent.appId,
-      identityOf(agent),
-    );
-    if (installed.status === "none") {
+    // Route each org to the first (lowest-priority) App installed on it.
+    const orgApps = new Map<string, AgentAppRef>();
+    const installedOrgs = new Map<string, { org: string; repos: string[] }>();
+    let anyFound = false;
+    for (const app of apps) {
+      const found = await this.deps.installation.listInstalled(
+        app.appId,
+        identityOf({ ...app, accountId: agent.accountId }),
+      );
+      if (found.status === "none") continue;
+      anyFound = true;
+      for (const o of found.orgs) {
+        const k = lower(o.org);
+        if (orgApps.has(k)) continue;
+        orgApps.set(k, app);
+        installedOrgs.set(k, { org: o.org, repos: o.repos });
+      }
+    }
+    if (!anyFound) {
       return none(skippedPlan(NO_INSTALLATION_REASON));
     }
+    const installed = { orgs: [...installedOrgs.values()] };
     // The live resolver reports no archived flag, so only the cached path
     // leaves archived repos alone.
     const cached = liveAccess
       ? undefined
-      : await this.cachedAccess(agent, username, installed.orgs);
+      : await this.cachedAccess(agent, username, installed.orgs, orgApps);
     // The live path never reads the crawl cache, so every selection is unknown.
     const selections = cached?.selections;
     const installationRepos = Object.fromEntries(
@@ -835,6 +879,7 @@ export class GithubSyncService {
     return {
       plan,
       installationRepos,
+      orgApps,
       ...(selections ? { selections } : {}),
     };
   }
