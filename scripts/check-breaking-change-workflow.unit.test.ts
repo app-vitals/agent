@@ -22,6 +22,9 @@ describe("breaking-change gate wiring", () => {
     expect(step.env.DOWNSTREAM_CONSUMERS_URL).toContain(
       "DOWNSTREAM_CONSUMERS_URL",
     );
+    expect(step.env.DOWNSTREAM_CONSUMERS_KEY).toContain(
+      "secrets.DOWNSTREAM_CONSUMERS_KEY",
+    );
     expect(step.env.PR_NUMBER).toContain("pull_request.number");
     expect(step.env.PR_BASE_SHA).toContain("base.sha");
     expect(step.env.PR_HEAD_SHA).toContain("head.sha");
