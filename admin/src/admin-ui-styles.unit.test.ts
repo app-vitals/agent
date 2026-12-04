@@ -148,3 +148,19 @@ describe("baseStyles — SGL-1.1 settings layout", () => {
     expect(block).toContain("var(--vos-");
   });
 });
+
+describe("baseStyles — info tip", () => {
+  const css = baseStyles();
+  test("contains the info tip rules with hover and focus-within reveal", () => {
+    expect(css).toContain(".info-tip-pop");
+    expect(css).toContain(".info-tip:hover .info-tip-pop");
+    expect(css).toContain(".info-tip:focus-within .info-tip-pop");
+    expect(css).toContain(".info-tip-end .info-tip-pop");
+  });
+  test("uses theme variables, and the old header tooltip is unchanged", () => {
+    expect(css).toContain("background: var(--vos-surface)");
+    expect(css).toContain("color: var(--vos-text)");
+    expect(css).toContain(".header-tooltip[data-tip]:hover::after");
+    expect(css).toContain("content: attr(data-tip)");
+  });
+});

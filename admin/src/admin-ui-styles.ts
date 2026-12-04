@@ -397,6 +397,40 @@ export function baseStyles(): string {
       pointer-events: none;
     }
 
+    /* ─── Info tip (ⓘ button + CSS popover; hover and focus-within) ─── */
+    .info-tip { position: relative; display: inline-block; vertical-align: middle; }
+    .info-tip-btn {
+      border: 0;
+      background: none;
+      padding: 0 4px;
+      cursor: pointer;
+      font-size: 14px;
+      line-height: 1;
+      color: var(--vos-text-muted);
+    }
+    .info-tip-pop {
+      display: none;
+      position: absolute;
+      left: 0;
+      top: 100%;
+      z-index: 10;
+      width: 260px;
+      padding: 10px 12px;
+      border: 1px solid var(--vos-border);
+      border-radius: 6px;
+      background: var(--vos-surface);
+      color: var(--vos-text);
+      font-size: 12px;
+      font-weight: normal;
+      line-height: 1.4;
+      text-align: left;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    }
+    .info-tip-end .info-tip-pop { left: auto; right: 0; }
+    .info-tip:hover .info-tip-pop,
+    .info-tip:focus-within .info-tip-pop { display: block; }
+    .info-tip-pop a { display: block; margin-top: 6px; }
+
     /* ─── Heartbeat status dots (fresh/aging/stale) ─────── */
     .heartbeat-dot {
       display: inline-block;
