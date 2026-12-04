@@ -325,6 +325,49 @@ export function planGitHubAppBackfill(
   };
 }
 
+/** The GH_APP_* keys a reader consumes that are not key material. */
+export type GitHubAppEnvView = Partial<
+  Record<
+    "GH_APP_ID" | "GH_APP_SLUG" | "GH_APP_CLIENT_ID" | "GH_APP_INSTALLATION_ID",
+    string
+  >
+>;
+
+/** The non-secret fields of an app that readers overlay onto env. */
+export type GitHubAppEnvSource = Pick<
+  AgentGitHubAppView,
+  "appId" | "slug" | "clientId" | "installationId"
+>;
+
+/**
+ * Overlay the agent's primary table app (lowest priority) onto its env map,
+ * for readers that still branch on GH_APP_* keys. When the agent has a table
+ * row the table is authoritative for the four non-secret keys (a null column
+ * removes the key); with no row the env map is returned unchanged, so an
+ * agent the backfill has not reached behaves as before. Returns a new object.
+ */
+export function overlayGitHubAppEnv<T extends Record<string, string>>(
+  env: T,
+  primary: GitHubAppEnvSource | null,
+): Record<string, string> {
+  const out: Record<string, string> = { ...env };
+  if (!primary) return out;
+  const set = (key: string, value: string | null) => {
+    if (value === null) delete out[key];
+    else out[key] = value;
+  };
+  set("GH_APP_ID", primary.appId);
+  set("GH_APP_SLUG", primary.slug);
+  set("GH_APP_CLIENT_ID", primary.clientId);
+  set("GH_APP_INSTALLATION_ID", primary.installationId);
+  return out;
+}
+
+/** A legacy GH_APP_* env patch, as the provisioning and env writers carry it. */
+export type LegacyGitHubAppEnvPatch = Partial<
+  Record<(typeof GH_APP_ENV_KEYS)[number], string>
+>;
+
 // ─── Validation ───────────────────────────────────────────────────────────────
 
 function assertPositiveInt(field: string, value: string): void {
@@ -517,6 +560,104 @@ export class AgentGitHubAppService {
       where: { id, agentId },
     });
     return result.count > 0;
+  }
+
+  /** The agent's primary app (lowest priority), or null when it has none. */
+  async getPrimary(agentId: string): Promise<AgentGitHubAppView | null> {
+    const [first] = await this.list(agentId);
+    return first ?? null;
+  }
+
+  /**
+   * Mirror a legacy GH_APP_* env write into the table (writers still write
+   * env until 1.11). The target row is the one matching GH_APP_ID when given,
+   * else the primary. An existing row is updated with the keys present; with
+   * no target, a row is created when both GH_APP_ID and GH_APP_PRIVATE_KEY are
+   * present (otherwise the patch is incomplete and ignored). A new GH_APP_ID on
+   * an agent with exactly one app replaces that app in place, matching the
+   * single-app overwrite semantics the env had. Returns the resulting view, or
+   * null when nothing was written.
+   */
+  async applyLegacyEnvPatch(
+    agentId: string,
+    patch: LegacyGitHubAppEnvPatch,
+  ): Promise<AgentGitHubAppView | null> {
+    const newAppId = patch.GH_APP_ID?.trim();
+    const rows = sortAgentGitHubApps(
+      await this.prisma.agentGitHubApp.findMany({ where: { agentId } }),
+    );
+    let target = newAppId
+      ? rows.find((r) => r.appId === newAppId)
+      : (rows[0] as AgentGitHubAppRow | undefined);
+    if (!target && newAppId && rows.length === 1 && rows[0]) {
+      assertPositiveInt("appId", newAppId);
+      await this.prisma.agentGitHubApp.update({
+        where: { id: rows[0].id },
+        data: { appId: newAppId, updatedAt: this.clock.now() },
+      });
+      target = { ...rows[0], appId: newAppId };
+    }
+    const fields: UpdateAgentGitHubAppInput = {};
+    if (patch.GH_APP_SLUG !== undefined) fields.slug = patch.GH_APP_SLUG;
+    if (patch.GH_APP_CLIENT_ID !== undefined) {
+      fields.clientId = patch.GH_APP_CLIENT_ID;
+    }
+    if (patch.GH_APP_CLIENT_SECRET !== undefined) {
+      fields.clientSecret = patch.GH_APP_CLIENT_SECRET;
+    }
+    if (patch.GH_APP_PRIVATE_KEY !== undefined) {
+      fields.privateKey = patch.GH_APP_PRIVATE_KEY;
+    }
+    if (patch.GH_APP_INSTALLATION_ID !== undefined) {
+      fields.installationId = patch.GH_APP_INSTALLATION_ID;
+    }
+    if (target) {
+      if (Object.keys(fields).length === 0) return toAgentGitHubAppView(target);
+      return this.update(agentId, target.id, fields);
+    }
+    if (!newAppId || !patch.GH_APP_PRIVATE_KEY) return null;
+    return this.create(agentId, {
+      appId: newAppId,
+      privateKey: patch.GH_APP_PRIVATE_KEY,
+      ...(patch.GH_APP_SLUG !== undefined && { slug: patch.GH_APP_SLUG }),
+      ...(patch.GH_APP_CLIENT_ID !== undefined && {
+        clientId: patch.GH_APP_CLIENT_ID,
+      }),
+      ...(patch.GH_APP_CLIENT_SECRET !== undefined && {
+        clientSecret: patch.GH_APP_CLIENT_SECRET,
+      }),
+      ...(patch.GH_APP_INSTALLATION_ID !== undefined && {
+        installationId: patch.GH_APP_INSTALLATION_ID,
+      }),
+    });
+  }
+
+  /**
+   * Mirror deleting one legacy GH_APP_* env key into the table: GH_APP_ID and
+   * GH_APP_PRIVATE_KEY remove the primary app (a row cannot exist without
+   * them); the optional keys clear their column. No primary: no-op.
+   */
+  async removeLegacyEnvKey(agentId: string, key: string): Promise<void> {
+    const primary = await this.getPrimary(agentId);
+    if (!primary) return;
+    switch (key) {
+      case "GH_APP_ID":
+      case "GH_APP_PRIVATE_KEY":
+        await this.delete(agentId, primary.id);
+        return;
+      case "GH_APP_SLUG":
+        await this.update(agentId, primary.id, { slug: null });
+        return;
+      case "GH_APP_CLIENT_ID":
+        await this.update(agentId, primary.id, { clientId: null });
+        return;
+      case "GH_APP_CLIENT_SECRET":
+        await this.update(agentId, primary.id, { clientSecret: null });
+        return;
+      case "GH_APP_INSTALLATION_ID":
+        await this.update(agentId, primary.id, { installationId: null });
+        return;
+    }
   }
 
   /**

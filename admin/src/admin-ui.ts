@@ -120,6 +120,7 @@ import type { DeleteAgentFullyDeps } from "./agent-deletion.ts";
 import { deleteAgentFully } from "./agent-deletion.ts";
 import type { ManualStep } from "./agent-deletion-checklist.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
+import type { AgentGitHubAppService } from "./agent-github-apps.ts";
 import type { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import {
   type AgentMemberService,
@@ -360,6 +361,15 @@ interface PrismaLike {
 
 export interface AdminUIDeps {
   prisma: PrismaLike;
+  /**
+   * multi-github-apps 1.5: the AgentGitHubApp table. Pages and provisioning
+   * read the agent's GitHub App from it (env fallback when absent or empty)
+   * and write it alongside env. Optional so existing wiring stays valid.
+   */
+  agentGitHubAppService?: Pick<
+    AgentGitHubAppService,
+    "getPrimary" | "applyLegacyEnvPatch"
+  >;
   agentEnvService: Pick<
     AgentEnvService,
     "getByAgentId" | "upsert" | "patch" | "deleteKey" | "getConfigBundle"
@@ -1212,6 +1222,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     slackClient,
     agentService,
     agentEnvService,
+    ...(deps.agentGitHubAppService
+      ? { agentGitHubAppService: deps.agentGitHubAppService }
+      : {}),
     agentCronJobService,
     sessionSecret,
     appBaseUrl,
@@ -1235,6 +1248,20 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     appBaseUrl,
     secretEnvVars: new Set(SECRET_ENV_VARS),
   });
+
+  /**
+   * The agent's primary GitHub App from the table, for pages that branch on
+   * "has an App". Null when the table is not wired, empty for the agent, or
+   * unreadable (best effort: callers fall back to the env keys).
+   */
+  const primaryGithubApp = async (agentId: string) => {
+    try {
+      return (await deps.agentGitHubAppService?.getPrimary(agentId)) ?? null;
+    } catch (err) {
+      console.error("[admin-ui] could not read the agent's GitHub App:", err);
+      return null;
+    }
+  };
 
   const html = createHtmlResponder(appBaseUrl);
 
@@ -2885,12 +2912,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     // list's coverage warning. Best effort: unknown means no warning.
     const appsState = await githubAppsState(c);
     const enterpriseConfigured = appsState === "both";
+    const githubApp = await primaryGithubApp(agentId);
     let installationRepos: string[] | undefined;
     let installationSync: InstallationSyncView | undefined;
     if (
       enterpriseConfigured &&
       agentsApi &&
-      "GH_APP_ID" in (envResult.env ?? {})
+      (githubApp !== null || "GH_APP_ID" in (envResult.env ?? {}))
     ) {
       const res = await callApi(
         c,
@@ -2933,6 +2961,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         c.var.userEmail,
         c.var.isAdmin,
         {
+          githubApp,
           section,
           canManage,
           error,
@@ -2987,7 +3016,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       return new Response("Forbidden", { status: 403 });
     }
     const envResult = await agentEnvService.getByAgentId(agentId);
-    const steps = deriveAgentSetupSteps(agentId, envResult?.env ?? {});
+    const steps = deriveAgentSetupSteps(
+      agentId,
+      envResult?.env ?? {},
+      await primaryGithubApp(agentId),
+    );
     // SWI-17.3: read-and-clear the Slack hand-off cookie. Anything invalid,
     // expired or for another agent degrades to the plain checklist.
     const rawResume = getCookie(c, SETUP_RESUME_COOKIE);
@@ -3967,6 +4000,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           c.var.userEmail,
           c.var.isAdmin,
           {
+            githubApp: await primaryGithubApp(agentId),
             section: "access",
             canManage,
             newToken: rawToken,

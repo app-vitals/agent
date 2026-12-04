@@ -669,6 +669,7 @@ export async function startAdmin(
       appService: githubEnterpriseAppService,
       agentService,
       agentEnvService,
+      agentGitHubAppService,
       sessionSecret,
       adminApiKeys,
       agentTokenService,
@@ -707,6 +708,7 @@ export async function startAdmin(
   const adminUIApp = createAdminUIApp({
     prisma: prisma as never,
     agentEnvService,
+    agentGitHubAppService,
     agentCronJobService,
     agentToolService,
     agentTokenService,

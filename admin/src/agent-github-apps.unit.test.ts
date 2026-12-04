@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { join } from "node:path";
 import {
+  overlayGitHubAppEnv,
   planGitHubAppBackfill,
   serializeAgentGitHubApp,
   sortAgentGitHubApps,
@@ -341,5 +342,38 @@ describe("toConfigBundleApps", () => {
       clientSecret: "s3cret",
     });
     expect(apps[1]?.clientSecret).toBeNull();
+  });
+});
+
+describe("overlayGitHubAppEnv", () => {
+  const primary = {
+    appId: "42",
+    slug: null,
+    clientId: "Iv1.abc",
+    installationId: "7",
+  };
+
+  it("returns a copy of env unchanged when there is no table row", () => {
+    const env = { GH_APP_ID: "1", GH_APP_SLUG: "s", OTHER: "x" };
+    const out = overlayGitHubAppEnv(env, null);
+    expect(out).toEqual(env);
+    expect(out).not.toBe(env);
+  });
+
+  it("table wins for the four non-secret keys; a null column drops the key", () => {
+    const out = overlayGitHubAppEnv(
+      { GH_APP_ID: "1", GH_APP_SLUG: "stale", OTHER: "x" },
+      primary,
+    );
+    expect(out).toEqual({
+      GH_APP_ID: "42",
+      GH_APP_CLIENT_ID: "Iv1.abc",
+      GH_APP_INSTALLATION_ID: "7",
+      OTHER: "x",
+    });
+  });
+
+  it("an agent with a table row but no env rows still looks like it has an App", () => {
+    expect("GH_APP_ID" in overlayGitHubAppEnv({}, primary)).toBe(true);
   });
 });

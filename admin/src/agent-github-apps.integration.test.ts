@@ -615,4 +615,80 @@ describeOrSkip("AgentGitHubAppService (integration)", () => {
       expect(await prisma.agentGitHubApp.count({ where: { agentId } })).toBe(1);
     });
   });
+
+  // ── Legacy env mirror (multi-github-apps 1.5) ─────────────────────────────
+
+  describe("applyLegacyEnvPatch / removeLegacyEnvKey", () => {
+    it("creates a row from a full patch, ignores an incomplete one", async () => {
+      const agentId = await createAgent();
+      expect(
+        await service.applyLegacyEnvPatch(agentId, { GH_APP_ID: "8001" }),
+      ).toBeNull();
+      expect(await service.list(agentId)).toHaveLength(0);
+      const view = await service.applyLegacyEnvPatch(agentId, {
+        GH_APP_ID: "8001",
+        GH_APP_PRIVATE_KEY: PEM_A,
+        GH_APP_SLUG: "legacy-app",
+      });
+      expect(view).toMatchObject({
+        appId: "8001",
+        slug: "legacy-app",
+        priority: 0,
+      });
+      expect((await service.listCredentials(agentId))[0]?.privateKey).toBe(
+        PEM_A,
+      );
+    });
+
+    it("a partial patch updates the primary; a new GH_APP_ID replaces a lone app", async () => {
+      const agentId = await createAgent();
+      await service.create(agentId, { appId: "8002", privateKey: PEM_A });
+      await service.applyLegacyEnvPatch(agentId, {
+        GH_APP_INSTALLATION_ID: "5",
+      });
+      expect((await service.getPrimary(agentId))?.installationId).toBe("5");
+      await service.applyLegacyEnvPatch(agentId, {
+        GH_APP_ID: "8003",
+        GH_APP_PRIVATE_KEY: PEM_B,
+      });
+      const rows = await service.list(agentId);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.appId).toBe("8003");
+      expect((await service.listCredentials(agentId))[0]?.privateKey).toBe(
+        PEM_B,
+      );
+    });
+
+    it("with several apps a new GH_APP_ID is appended, not replacing", async () => {
+      const agentId = await createAgent();
+      await service.create(agentId, { appId: "8004", privateKey: PEM_A });
+      await service.create(agentId, { appId: "8005", privateKey: PEM_A });
+      await service.applyLegacyEnvPatch(agentId, {
+        GH_APP_ID: "8006",
+        GH_APP_PRIVATE_KEY: PEM_B,
+      });
+      expect((await service.list(agentId)).map((r) => r.appId)).toEqual([
+        "8004",
+        "8005",
+        "8006",
+      ]);
+    });
+
+    it("removeLegacyEnvKey clears optional columns and deletes the primary on GH_APP_ID", async () => {
+      const agentId = await createAgent();
+      await service.create(agentId, {
+        appId: "8007",
+        privateKey: PEM_A,
+        slug: "gone-soon",
+        installationId: "9",
+      });
+      await service.removeLegacyEnvKey(agentId, "GH_APP_SLUG");
+      expect((await service.getPrimary(agentId))?.slug).toBeNull();
+      await service.removeLegacyEnvKey(agentId, "GH_APP_INSTALLATION_ID");
+      expect((await service.getPrimary(agentId))?.installationId).toBeNull();
+      await service.removeLegacyEnvKey(agentId, "GH_APP_ID");
+      expect(await service.getPrimary(agentId)).toBeNull();
+      await service.removeLegacyEnvKey(agentId, "GH_APP_ID"); // no-op
+    });
+  });
 });
