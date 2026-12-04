@@ -14,6 +14,7 @@ import {
   type AgentListItem,
   agentSectionPath,
   type CronJobItem,
+  deriveAgentSetupSteps,
   ERROR_KIND_LABELS,
   type MemberItem,
   type PluginItem,
@@ -4809,5 +4810,27 @@ describe("GitHub App install pages (SWI-16.1)", () => {
         agentId: "a1",
       }),
     ).not.toContain("/setup");
+  });
+});
+
+describe("deriveAgentSetupSteps with the GitHub App table (multi-github-apps 1.5)", () => {
+  const github = (steps: ReturnType<typeof deriveAgentSetupSteps>) =>
+    steps.find((st) => st.id === "github")?.connected;
+
+  test("a table row counts as connected with no GH_APP_ID env", () => {
+    const row = {
+      appId: "1",
+      slug: null,
+      clientId: null,
+      installationId: null,
+    };
+    expect(github(deriveAgentSetupSteps("a1", {}, row))).toBe(true);
+  });
+
+  test("no row and no env is not connected; env alone still is (fallback)", () => {
+    expect(github(deriveAgentSetupSteps("a1", {}, null))).toBe(false);
+    expect(github(deriveAgentSetupSteps("a1", { GH_APP_ID: "1" }, null))).toBe(
+      true,
+    );
   });
 });
