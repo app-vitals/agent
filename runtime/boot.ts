@@ -31,6 +31,7 @@ import {
   runPeriodicPasses,
 } from "./agent-extension.ts";
 import { agentFeaturesRef } from "./agent-features-ref.ts";
+import { agentGitHubAppsRef } from "./agent-github-apps-ref.ts";
 import { agentReposRef } from "./agent-repos-ref.ts";
 import {
   agentSlackMembershipRef,
@@ -552,6 +553,10 @@ export async function startAgent(
 
         // Sync the agent's scoped repos live ref
         agentReposRef.set(bundle.repos);
+        // The agent's GitHub Apps (multi-github-apps): read by the
+        // installations manager on the reconcile below. Absent or empty
+        // falls back to the GH_APP_* env app.
+        agentGitHubAppsRef.set(bundle.apps);
 
         // MGI-2.4: re-run GitHub App installation discovery against the new
         // scope — a no-op until App auth has activated via the installations

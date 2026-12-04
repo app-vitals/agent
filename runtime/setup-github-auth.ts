@@ -248,7 +248,10 @@ async function prepareInstallations(
   });
 
   await manager.reconcile(inst.getScopeOwners());
-  const { installations } = manager.getState();
+  // Shadowed installations (another app wins their owner) are never minted.
+  const installations = manager
+    .getState()
+    .installations.filter((i) => !i.shadowed);
   if (!installations.some((i) => i.health !== "broken")) return null;
 
   console.log(
@@ -283,7 +286,7 @@ async function writeInstallationTokens(
     const tokenById = new Map<number, string>();
     const failedOwners: string[] = [];
     for (const i of installations) {
-      if (i.health === "broken") continue;
+      if (i.health === "broken" || i.shadowed) continue;
       try {
         const token = await manager.getToken(i.id);
         tokenById.set(i.id, token);

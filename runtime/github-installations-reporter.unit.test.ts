@@ -66,6 +66,27 @@ function harness(
 }
 
 describe("HttpGitHubInstallationsReporter", () => {
+  test("shadowed installations are left out of the PUT", async () => {
+    const h = harness();
+    await h.reporter.report(
+      snap("ok", [
+        {
+          id: 2,
+          owner: "acme",
+          pinned: false,
+          health: "unknown",
+          reason: null,
+          appId: "200",
+          shadowed: true,
+        },
+      ]),
+    );
+    const body = JSON.parse(String(h.calls[0].init?.body));
+    expect(body.installations).toEqual([
+      { owner: "acme", installationId: 1, state: "ok", lastError: null },
+    ]);
+  });
+
   test("first report PUTs a full snapshot", async () => {
     const h = harness();
     await h.reporter.report(snap());

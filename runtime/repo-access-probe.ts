@@ -163,7 +163,12 @@ export function createRepoAccessProbe(
 
 interface InstallationTokenSource {
   getState?(): {
-    installations: { id: number; owner: string | null; health: string }[];
+    installations: {
+      id: number;
+      owner: string | null;
+      health: string;
+      shadowed?: boolean;
+    }[];
   };
   /** Present on the real manager; the ref's narrower type omits it. */
   getToken?(installationId: number): Promise<string>;
@@ -185,7 +190,8 @@ export function createRepoAccessTokenFor(
       .installations.find(
         (i) =>
           i.owner?.toLowerCase() === owner.toLowerCase() &&
-          i.health !== "broken",
+          i.health !== "broken" &&
+          !i.shadowed,
       );
     if (manager?.getToken && match) return manager.getToken(match.id);
     return env.GH_TOKEN || null;
