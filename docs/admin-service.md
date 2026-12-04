@@ -107,7 +107,9 @@ A `tools` token (`AdminScope.tokenKind === "tools"`) is the per-agent token the 
 ### Agent records and configuration services
 
 `agents.ts` (`AgentService`), `agent-envs.ts` (encrypted env bundle; applies the
-Anthropic credential guard), `agent-tools-token.ts` (`AgentToolsTokenService`: mints
+Anthropic credential guard), `agent-github-apps.ts` (`AgentGitHubAppService`: the
+agent's GitHub Apps in priority order, keys write-only, plus the boot-time `GH_APP_*`
+backfill), `agent-tools-token.ts` (`AgentToolsTokenService`: mints
 the tools-kind token `SHIPWRIGHT_AGENT_TOOLS_API_KEY` into the env bundle, via
 `ensureToolsToken` on agent creation and `ensureAll` at startup and reconcile),
 `agent-cron-jobs.ts` (includes `applySystemCronDefaults`, shared with template reconcile), `agent-tools.ts`,
@@ -231,7 +233,13 @@ extension background passes, `Bun.serve`, graceful shutdown, then the template
 seed (`SHIPWRIGHT_TEMPLATE_SEED` applied to the deployment-wide template, see
 [agent-ops.md](agent-ops.md#seeding-the-deployment-wide-template-from-helm-values)),
 the tools-token backfill (`AgentToolsTokenService.ensureAll` over non-self-hosted
-agents), and the startup policy reconcile, all fire and forget and never throwing.
+agents), the GitHub App backfill (`backfillAgentGitHubAppsFromEnv`: one
+`AgentGitHubApp` row per agent with an enabled `GH_APP_ID` env row, secrets copied
+as ciphertext, env rows untouched; idempotent, and an agent with no
+`GH_APP_PRIVATE_KEY`, a non-numeric `GH_APP_ID` or rows for other apps is skipped
+and logged), and the startup policy reconcile, all fire and forget and never
+throwing. The GitHub App backfill runs here rather than in its migration because
+consumers' additive-migration guards reject `INSERT` in migration SQL.
 The order is pinned by `admin-boot.boot-order.unit.test.ts`.
 
 Route mount order matters because both the runtime and admin apps live under
