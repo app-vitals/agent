@@ -726,5 +726,61 @@ describeOrSkip("AgentGitHubAppService (integration)", () => {
         installationId: null,
       });
     });
+
+    it("removeLegacyEnvKeys with an appId acts on that app, not the primary", async () => {
+      const agentId = await createAgent();
+      await service.create(agentId, {
+        appId: "8201",
+        privateKey: PEM_A,
+        slug: "app-a",
+        clientId: "Iv1.a",
+        clientSecret: "secret-a",
+        installationId: "31",
+      });
+      await service.create(agentId, {
+        appId: "8202",
+        privateKey: PEM_B,
+        slug: "app-b",
+        clientId: "Iv1.b",
+        clientSecret: "secret-b",
+        installationId: "32",
+      });
+      await service.create(agentId, {
+        appId: "8203",
+        privateKey: PEM_A,
+        slug: "app-c",
+        installationId: "33",
+      });
+      await service.removeLegacyEnvKeys(
+        agentId,
+        [
+          "GH_APP_SLUG",
+          "GH_APP_CLIENT_ID",
+          "GH_APP_CLIENT_SECRET",
+          "GH_APP_INSTALLATION_ID",
+        ],
+        "8202",
+      );
+      const rows = await service.list(agentId);
+      expect(rows.map((r) => r.appId)).toEqual(["8201", "8202", "8203"]);
+      expect(rows[0]).toMatchObject({
+        slug: "app-a",
+        clientId: "Iv1.a",
+        installationId: "31",
+      });
+      expect(rows[1]).toMatchObject({
+        slug: null,
+        clientId: null,
+        installationId: null,
+      });
+      expect(rows[2]).toMatchObject({ slug: "app-c", installationId: "33" });
+      const creds = await service.listCredentials(agentId);
+      expect(creds[0]?.clientSecret).toBe("secret-a");
+      expect(creds[1]?.clientSecret).toBeNull();
+
+      // An appId matching no row is a no-op; the primary is untouched.
+      await service.removeLegacyEnvKeys(agentId, ["GH_APP_ID"], "9999");
+      expect(await service.list(agentId)).toHaveLength(3);
+    });
   });
 });

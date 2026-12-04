@@ -428,4 +428,58 @@ describe("env routes mirror GH_APP_* into the table", () => {
     expect(primary?.slug).toBeNull();
     expect(primary?.installationId).toBeNull();
   });
+
+  it("replace-all naming a non-primary GH_APP_ID clears that app's omitted columns, not the primary's", async () => {
+    const service = makeService();
+    const app = makeEnvApp(service);
+    await service.create(AGENT_ID, {
+      appId: "11111",
+      privateKey: PEM,
+      slug: "app-a",
+      clientId: "Iv1.a",
+      clientSecret: "secret-a",
+      installationId: "101",
+    });
+    await service.create(AGENT_ID, {
+      appId: "22222",
+      privateKey: "K2",
+      slug: "app-b",
+      clientId: "Iv1.b",
+      clientSecret: "secret-b",
+      installationId: "202",
+    });
+    await service.create(AGENT_ID, {
+      appId: "33333",
+      privateKey: "K3",
+      slug: "app-c",
+      installationId: "303",
+    });
+
+    expect(
+      (
+        await call(app, "POST", envs, {
+          GH_APP_ID: "22222",
+          GH_APP_PRIVATE_KEY: "K2-rotated",
+        })
+      ).status,
+    ).toBe(201);
+
+    const rows = await service.list(AGENT_ID);
+    expect(rows.map((r) => r.appId)).toEqual(["11111", "22222", "33333"]);
+    expect(rows[0]).toMatchObject({
+      slug: "app-a",
+      clientId: "Iv1.a",
+      installationId: "101",
+    });
+    expect(rows[1]).toMatchObject({
+      slug: null,
+      clientId: null,
+      installationId: null,
+    });
+    expect(rows[2]).toMatchObject({ slug: "app-c", installationId: "303" });
+    const creds = await service.listCredentials(AGENT_ID);
+    expect(creds[0]?.clientSecret).toBe("secret-a");
+    expect(creds[1]?.clientSecret).toBeNull();
+    expect(creds[1]?.privateKey).toBe("K2-rotated");
+  });
 });

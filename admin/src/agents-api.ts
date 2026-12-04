@@ -2942,15 +2942,21 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     (GH_APP_ENV_KEYS as readonly string[]).includes(key);
   /**
    * Mirror removing GH_APP_* env keys into the table; same failure policy.
-   * All keys go in one call so they act on the same primary row.
+   * All keys go in one call so they act on the same row: the one matching
+   * `appId` when given, else the primary.
    */
   const mirrorGitHubAppEnvRemoval = async (
     agentId: string,
     keys: readonly string[],
+    appId?: string,
   ): Promise<void> => {
     if (keys.length === 0) return;
     try {
-      await deps.agentGitHubAppService?.removeLegacyEnvKeys(agentId, keys);
+      await deps.agentGitHubAppService?.removeLegacyEnvKeys(
+        agentId,
+        keys,
+        appId,
+      );
     } catch (err) {
       console.error(
         `[agents-api] could not mirror ${keys.join(", ")} removal to the GitHub App table:`,
@@ -2967,10 +2973,13 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     await mirrorGitHubAppEnv(agentId, body);
     // Replace-all drops every key the body omits, so omitted GH_APP_* keys
     // must leave the table too (readers prefer the table). One call, so the
-    // primary is resolved once and other apps are never touched.
+    // target is resolved once and other apps are never touched. The target is
+    // the row the body's GH_APP_ID names (the one mirrorGitHubAppEnv just
+    // wrote), else the primary.
     await mirrorGitHubAppEnvRemoval(
       agentId,
       GH_APP_ENV_KEYS.filter((key) => body[key] === undefined),
+      body.GH_APP_ID,
     );
     return c.json({ ok: true } as const, 201);
   });

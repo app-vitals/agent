@@ -646,16 +646,25 @@ export class AgentGitHubAppService {
    * resolved once and every key acts on that same row: deleting it for
    * GH_APP_ID / GH_APP_PRIVATE_KEY must not promote the next app and let the
    * remaining keys clear or delete it too. Other apps are never touched.
+   *
+   * `appId`, when given, targets the row with that GitHub App id instead of
+   * the primary — the same row `applyLegacyEnvPatch` wrote for a body naming
+   * that GH_APP_ID. No row with that id: no-op (the primary is not touched).
    */
   async removeLegacyEnvKeys(
     agentId: string,
     keys: readonly string[],
+    appId?: string,
   ): Promise<void> {
     if (keys.length === 0) return;
-    const primary = await this.getPrimary(agentId);
-    if (!primary) return;
+    const targetAppId = appId?.trim();
+    const target = targetAppId
+      ? ((await this.list(agentId)).find((r) => r.appId === targetAppId) ??
+        null)
+      : await this.getPrimary(agentId);
+    if (!target) return;
     if (keys.includes("GH_APP_ID") || keys.includes("GH_APP_PRIVATE_KEY")) {
-      await this.delete(agentId, primary.id);
+      await this.delete(agentId, target.id);
       return;
     }
     const fields: UpdateAgentGitHubAppInput = {};
@@ -664,7 +673,7 @@ export class AgentGitHubAppService {
     if (keys.includes("GH_APP_CLIENT_SECRET")) fields.clientSecret = null;
     if (keys.includes("GH_APP_INSTALLATION_ID")) fields.installationId = null;
     if (Object.keys(fields).length === 0) return;
-    await this.update(agentId, primary.id, fields);
+    await this.update(agentId, target.id, fields);
   }
 
   /**
