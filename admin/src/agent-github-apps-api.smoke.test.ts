@@ -368,6 +368,48 @@ describe("env routes mirror GH_APP_* into the table", () => {
     expect(await service.getPrimary(AGENT_ID)).toBeNull();
   });
 
+  it("replace-all without the GH_APP_* keys removes only the primary of several apps", async () => {
+    const service = makeService();
+    const app = makeEnvApp(service);
+    await service.create(AGENT_ID, {
+      appId: "11111",
+      privateKey: PEM,
+      slug: "app-a",
+      installationId: "101",
+    });
+    await service.create(AGENT_ID, {
+      appId: "22222",
+      privateKey: "K2",
+      slug: "app-b",
+      clientId: "Iv1.b",
+      clientSecret: "secret-b",
+      installationId: "202",
+    });
+    await service.create(AGENT_ID, {
+      appId: "33333",
+      privateKey: "K3",
+      slug: "app-c",
+      installationId: "303",
+    });
+
+    expect((await call(app, "POST", envs, { FOO: "bar" })).status).toBe(201);
+
+    const remaining = await service.list(AGENT_ID);
+    expect(remaining.map((r) => r.appId)).toEqual(["22222", "33333"]);
+    expect(remaining[0]).toMatchObject({
+      slug: "app-b",
+      clientId: "Iv1.b",
+      installationId: "202",
+    });
+    expect(remaining[1]).toMatchObject({
+      slug: "app-c",
+      installationId: "303",
+    });
+    const creds = await service.listCredentials(AGENT_ID);
+    expect(creds[0]?.clientSecret).toBe("secret-b");
+    expect(creds[0]?.privateKey).toBe("K2");
+  });
+
   it("replace-all omitting an optional GH_APP_* key clears its column", async () => {
     const service = makeService();
     const app = makeEnvApp(service);

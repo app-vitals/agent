@@ -270,7 +270,7 @@ export interface AdminDeps {
     | "update"
     | "delete"
     | "applyLegacyEnvPatch"
-    | "removeLegacyEnvKey"
+    | "removeLegacyEnvKeys"
   >;
   agentMemberService: Pick<
     AgentMemberService,
@@ -2940,16 +2940,20 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   };
   const isGitHubAppEnvKey = (key: string): boolean =>
     (GH_APP_ENV_KEYS as readonly string[]).includes(key);
-  /** Mirror removing one GH_APP_* env key into the table; same failure policy. */
+  /**
+   * Mirror removing GH_APP_* env keys into the table; same failure policy.
+   * All keys go in one call so they act on the same primary row.
+   */
   const mirrorGitHubAppEnvRemoval = async (
     agentId: string,
-    key: string,
+    keys: readonly string[],
   ): Promise<void> => {
+    if (keys.length === 0) return;
     try {
-      await deps.agentGitHubAppService?.removeLegacyEnvKey(agentId, key);
+      await deps.agentGitHubAppService?.removeLegacyEnvKeys(agentId, keys);
     } catch (err) {
       console.error(
-        `[agents-api] could not mirror ${key} removal to the GitHub App table:`,
+        `[agents-api] could not mirror ${keys.join(", ")} removal to the GitHub App table:`,
         err instanceof Error ? err.name : "unknown error",
       );
     }
@@ -2962,12 +2966,12 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     await agentEnvService.upsert(agentId, body);
     await mirrorGitHubAppEnv(agentId, body);
     // Replace-all drops every key the body omits, so omitted GH_APP_* keys
-    // must leave the table too (readers prefer the table).
-    for (const key of GH_APP_ENV_KEYS) {
-      if (body[key] === undefined) {
-        await mirrorGitHubAppEnvRemoval(agentId, key);
-      }
-    }
+    // must leave the table too (readers prefer the table). One call, so the
+    // primary is resolved once and other apps are never touched.
+    await mirrorGitHubAppEnvRemoval(
+      agentId,
+      GH_APP_ENV_KEYS.filter((key) => body[key] === undefined),
+    );
     return c.json({ ok: true } as const, 201);
   });
 
@@ -2999,7 +3003,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { id: agentId, key } = c.req.valid("param");
     await agentEnvService.deleteKey(agentId, key);
     if (isGitHubAppEnvKey(key)) {
-      await mirrorGitHubAppEnvRemoval(agentId, key);
+      await mirrorGitHubAppEnvRemoval(agentId, [key]);
     }
     return c.body(null, 204);
   });

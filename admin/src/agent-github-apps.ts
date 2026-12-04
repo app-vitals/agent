@@ -638,26 +638,33 @@ export class AgentGitHubAppService {
    * them); the optional keys clear their column. No primary: no-op.
    */
   async removeLegacyEnvKey(agentId: string, key: string): Promise<void> {
+    await this.removeLegacyEnvKeys(agentId, [key]);
+  }
+
+  /**
+   * Mirror deleting several legacy GH_APP_* env keys at once. The primary is
+   * resolved once and every key acts on that same row: deleting it for
+   * GH_APP_ID / GH_APP_PRIVATE_KEY must not promote the next app and let the
+   * remaining keys clear or delete it too. Other apps are never touched.
+   */
+  async removeLegacyEnvKeys(
+    agentId: string,
+    keys: readonly string[],
+  ): Promise<void> {
+    if (keys.length === 0) return;
     const primary = await this.getPrimary(agentId);
     if (!primary) return;
-    switch (key) {
-      case "GH_APP_ID":
-      case "GH_APP_PRIVATE_KEY":
-        await this.delete(agentId, primary.id);
-        return;
-      case "GH_APP_SLUG":
-        await this.update(agentId, primary.id, { slug: null });
-        return;
-      case "GH_APP_CLIENT_ID":
-        await this.update(agentId, primary.id, { clientId: null });
-        return;
-      case "GH_APP_CLIENT_SECRET":
-        await this.update(agentId, primary.id, { clientSecret: null });
-        return;
-      case "GH_APP_INSTALLATION_ID":
-        await this.update(agentId, primary.id, { installationId: null });
-        return;
+    if (keys.includes("GH_APP_ID") || keys.includes("GH_APP_PRIVATE_KEY")) {
+      await this.delete(agentId, primary.id);
+      return;
     }
+    const fields: UpdateAgentGitHubAppInput = {};
+    if (keys.includes("GH_APP_SLUG")) fields.slug = null;
+    if (keys.includes("GH_APP_CLIENT_ID")) fields.clientId = null;
+    if (keys.includes("GH_APP_CLIENT_SECRET")) fields.clientSecret = null;
+    if (keys.includes("GH_APP_INSTALLATION_ID")) fields.installationId = null;
+    if (Object.keys(fields).length === 0) return;
+    await this.update(agentId, primary.id, fields);
   }
 
   /**

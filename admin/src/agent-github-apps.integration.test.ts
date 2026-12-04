@@ -690,5 +690,41 @@ describeOrSkip("AgentGitHubAppService (integration)", () => {
       expect(await service.getPrimary(agentId)).toBeNull();
       await service.removeLegacyEnvKey(agentId, "GH_APP_ID"); // no-op
     });
+
+    it("removeLegacyEnvKeys acts on one primary and leaves the other apps untouched", async () => {
+      const agentId = await createAgent();
+      await service.create(agentId, { appId: "8101", privateKey: PEM_A });
+      await service.create(agentId, {
+        appId: "8102",
+        privateKey: PEM_B,
+        slug: "second-app",
+        installationId: "22",
+      });
+      await service.removeLegacyEnvKeys(agentId, [
+        "GH_APP_ID",
+        "GH_APP_PRIVATE_KEY",
+        "GH_APP_SLUG",
+        "GH_APP_CLIENT_ID",
+        "GH_APP_CLIENT_SECRET",
+        "GH_APP_INSTALLATION_ID",
+      ]);
+      const rows = await service.list(agentId);
+      expect(rows.map((r) => r.appId)).toEqual(["8102"]);
+      expect(rows[0]).toMatchObject({
+        slug: "second-app",
+        installationId: "22",
+      });
+
+      // Optional keys only: one update on the primary, the row stays.
+      await service.removeLegacyEnvKeys(agentId, [
+        "GH_APP_SLUG",
+        "GH_APP_INSTALLATION_ID",
+      ]);
+      expect(await service.getPrimary(agentId)).toMatchObject({
+        appId: "8102",
+        slug: null,
+        installationId: null,
+      });
+    });
   });
 });
