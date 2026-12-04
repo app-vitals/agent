@@ -143,10 +143,12 @@ export class AgentChatTokenService {
     from?: string,
     to?: string,
     agentId?: string,
+    accountId?: string,
   ): Promise<ChatTokenStats> {
     const dateFilter = {
       ...this.buildDateFilter(from, to),
       ...(agentId ? { agentId } : {}),
+      ...(accountId !== undefined ? { agent: { accountId } } : {}),
     };
 
     const [aggregateResult, byAgentRows, byModelRows, dailyRows] =

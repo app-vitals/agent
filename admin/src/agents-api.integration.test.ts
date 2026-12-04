@@ -855,3 +855,134 @@ describeOrSkip("PATCH /agents/:id podServiceAccountName (integration)", () => {
     });
   });
 });
+
+// ─── accountId filter on the agent list and fleet-wide stats ────────────────
+
+describeOrSkip("accountId filter (integration)", () => {
+  let prisma: PrismaClient;
+  let cookie: string;
+  let app: ReturnType<typeof createAdminApp>;
+  let accountA: string;
+  let accountB: string;
+  let agentA: string;
+  let agentB: string;
+
+  const getJson = async (path: string) => {
+    const res = await app.request(path, {
+      headers: { Cookie: `admin_session=${cookie}` },
+    });
+    return { status: res.status, body: await res.json() };
+  };
+
+  beforeEach(async () => {
+    prisma = makePrisma();
+    await prisma.agentChatTokenUsageDailyByModel.deleteMany();
+    await prisma.agentCronRunSkillUsage.deleteMany();
+    await prisma.agentCronRunModelBreakdown.deleteMany();
+    await prisma.agentCronRun.deleteMany();
+    await prisma.agentCronJob.deleteMany();
+    await prisma.agentToken.deleteMany();
+    await prisma.agentTool.deleteMany();
+    await prisma.agentEnv.deleteMany();
+    await prisma.agentMember.deleteMany();
+    await prisma.agent.deleteMany();
+    await prisma.accountMember.deleteMany();
+    await prisma.account.deleteMany();
+
+    accountA = (await prisma.account.create({ data: { name: "Acct A" } })).id;
+    accountB = (await prisma.account.create({ data: { name: "Acct B" } })).id;
+    agentA = (
+      await prisma.agent.create({
+        data: { name: "Agent A", accountId: accountA },
+      })
+    ).id;
+    agentB = (
+      await prisma.agent.create({
+        data: { name: "Agent B", accountId: accountB },
+      })
+    ).id;
+    cookie = await makeSessionCookie();
+    app = createAdminApp(makeDeps(prisma));
+  });
+
+  afterEach(async () => {
+    await prisma.$disconnect();
+  });
+
+  it("GET /agents?accountId= returns only that account's agents; no param returns all", async () => {
+    const filtered = await getJson(`/agents?accountId=${accountA}`);
+    expect(filtered.status).toBe(200);
+    expect(filtered.body.map((a: { id: string }) => a.id)).toEqual([agentA]);
+
+    const all = await getJson("/agents");
+    expect(all.body.map((a: { id: string }) => a.id).sort()).toEqual(
+      [agentA, agentB].sort(),
+    );
+  });
+
+  it("GET /agents/all/cron-runs/stats?accountId= restricts every dimension to that account", async () => {
+    const jobs = new AgentCronJobService(prisma);
+    const runs = new AgentCronRunService(prisma);
+    for (const [agent, n] of [
+      [agentA, 10],
+      [agentB, 500],
+    ] as const) {
+      const job = await jobs.create(agent, {
+        schedule: "0 9 * * *",
+        prompt: "p",
+        silent: true,
+      });
+      const run = await runs.create(job.id, agent, {
+        startedAt: new Date("2026-01-10T09:00:00Z"),
+        skipped: false,
+      });
+      await prisma.agentCronRunModelBreakdown.create({
+        data: {
+          cronRunId: run.id,
+          model: "model-a",
+          inputTokens: n,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheCreationTokens: 0,
+          costUsd: 0,
+        },
+      });
+    }
+
+    const a = await getJson(
+      `/agents/all/cron-runs/stats?accountId=${accountA}`,
+    );
+    expect(a.status).toBe(200);
+    expect(a.body.totals.input).toBe(10);
+    expect(a.body.byAgent.map((r: { key: string }) => r.key)).toEqual([agentA]);
+    expect(a.body.byModel.map((r: { key1: string }) => r.key1)).toEqual([
+      agentA,
+    ]);
+
+    const all = await getJson("/agents/all/cron-runs/stats");
+    expect(all.body.totals.input).toBe(510);
+  });
+
+  it("GET /agents/chat-tokens/daily/stats?accountId= restricts to that account; no param is fleet-wide", async () => {
+    const chatTokens = new AgentChatTokenService(prisma);
+    const usage = (n: number) => ({
+      inputTokens: n,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheCreationTokens: 0,
+      costUsd: 0,
+    });
+    await chatTokens.upsertDailyByModel(agentA, "2026-01-10", "m", usage(10));
+    await chatTokens.upsertDailyByModel(agentB, "2026-01-10", "m", usage(500));
+
+    const b = await getJson(
+      `/agents/chat-tokens/daily/stats?accountId=${accountB}`,
+    );
+    expect(b.status).toBe(200);
+    expect(b.body.totals.input).toBe(500);
+    expect(b.body.byAgent.map((r: { key: string }) => r.key)).toEqual([agentB]);
+
+    const all = await getJson("/agents/chat-tokens/daily/stats");
+    expect(all.body.totals.input).toBe(510);
+  });
+});

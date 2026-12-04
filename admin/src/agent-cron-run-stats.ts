@@ -327,11 +327,13 @@ export class AgentCronRunStatsService {
    * @param to    ISO string — if provided, only runs with startedAt <  to
    * @param agentId if provided, only that agent's runs (every dimension);
    *                omitted preserves the fleet-wide behavior
+   * @param accountId if provided, only runs of agents in that account
    */
   async query(
     from?: string,
     to?: string,
     agentId?: string,
+    accountId?: string,
   ): Promise<CronRunTokenStats> {
     const fromDate = from ? new Date(from) : null;
     const toDate = to ? new Date(to) : null;
@@ -344,6 +346,10 @@ export class AgentCronRunStatsService {
     const filterR = Prisma.sql`${dateFilter(fromDate, toDate, "r")} ${
       agentId !== undefined
         ? Prisma.sql`AND r."agentId" = ${agentId}`
+        : Prisma.empty
+    } ${
+      accountId !== undefined
+        ? Prisma.sql`AND r."agentId" IN (SELECT a.id FROM "Agent" a WHERE a."accountId" = ${accountId})`
         : Prisma.empty
     }`;
 

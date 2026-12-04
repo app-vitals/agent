@@ -565,11 +565,13 @@ export interface paths {
         };
         /**
          * List all agents
-         * @description Admin-only. Returns every agent's `id`, `name`, `selfHosted`, and `specialty` — used for metrics name resolution.
+         * @description Admin-only. Returns every agent's `id`, `name`, `selfHosted`, and `specialty` — used for metrics name resolution. Optional `accountId` restricts the list to that account's agents; a non-admin caller naming an account other than its own gets 403.
          */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    accountId?: string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -2416,13 +2418,14 @@ export interface paths {
         };
         /**
          * Get aggregated cron-run token stats
-         * @description Admin-only. Returns token usage and cost aggregated across all agents' cron runs, broken down by agent, cron, model, day, and pipeline phase. Optional `from`/`to` ISO datetime query params bound the range.
+         * @description Admin-only. Returns token usage and cost aggregated across all agents' cron runs, broken down by agent, cron, model, day, and pipeline phase. Optional `from`/`to` ISO datetime query params bound the range; optional `accountId` restricts the stats to that account's agents.
          */
         get: {
             parameters: {
                 query?: {
                     from?: string;
                     to?: string;
+                    accountId?: string;
                 };
                 header?: never;
                 path?: never;
@@ -2660,13 +2663,14 @@ export interface paths {
         };
         /**
          * Get aggregated chat token daily stats
-         * @description Admin-only. Returns Slack chat token usage aggregated across all agents, broken down by agent, model, and day. Optional `from`/`to` YYYY-MM-DD query params bound the range.
+         * @description Admin-only. Returns Slack chat token usage aggregated across all agents, broken down by agent, model, and day. Optional `from`/`to` YYYY-MM-DD query params bound the range; optional `accountId` restricts the stats to that account's agents.
          */
         get: {
             parameters: {
                 query?: {
                     from?: string;
                     to?: string;
+                    accountId?: string;
                 };
                 header?: never;
                 path?: never;
