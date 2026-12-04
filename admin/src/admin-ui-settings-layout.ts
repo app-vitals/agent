@@ -145,8 +145,8 @@ export interface BuildSettingsNavOptions {
 }
 
 /**
- * Base settings nav: Account section (SGL-2.3), Platform section (GitHub
- * Enterprise, Templates, admin-only Accounts) plus extension items. Empty
+ * Base settings nav: Personal section (Preferences), Account section (Account,
+ * admin-only Accounts; SGL-2.3), Platform section (GitHub Enterprise, Templates) plus extension items. Empty
  * sections are dropped.
  */
 export function buildSettingsNav(
@@ -175,27 +175,21 @@ export function buildSettingsNav(
       ownerOnly: true,
     });
   }
-  if (opts.accounts) {
-    platform.push({
-      label: "Accounts",
-      path: SETTINGS_ACCOUNTS_PATH,
-      adminOnly: true,
+  const sections: SettingsNavSection[] = [];
+  if (opts.preferences) {
+    sections.push({
+      label: "Personal",
+      items: [{ label: "Preferences", path: SETTINGS_PREFERENCES_PATH }],
     });
   }
-  const sections: SettingsNavSection[] = [];
   if (opts.accounts) {
     sections.push({
       label: "Account",
       items: [
         { label: "Account", path: SETTINGS_ACCOUNT_PATH, ownerOnly: true },
+        { label: "Accounts", path: SETTINGS_ACCOUNTS_PATH, adminOnly: true },
       ],
     });
-  }
-  if (opts.preferences) {
-    const section = sections.find((s) => s.label === "Account");
-    const item = { label: "Preferences", path: SETTINGS_PREFERENCES_PATH };
-    if (section) section.items.push(item);
-    else sections.push({ label: "Account", items: [item] });
   }
   if (platform.length > 0)
     sections.push({ label: "Platform", items: platform });

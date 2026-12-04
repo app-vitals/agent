@@ -88,9 +88,9 @@ describe("getSettingsNav in extension adminUiRoutes", () => {
     );
     expect(paths(nav)).toEqual([
       SETTINGS_ACCOUNT_PATH,
+      SETTINGS_ACCOUNTS_PATH,
       SETTINGS_GHE_PATH,
       SETTINGS_TEMPLATES_PATH,
-      SETTINGS_ACCOUNTS_PATH,
       "/admin/ext-page",
     ]);
   });
