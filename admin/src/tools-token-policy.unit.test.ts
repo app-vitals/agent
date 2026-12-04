@@ -384,3 +384,22 @@ describe("runtime-kind enforcement points", () => {
     });
   }
 });
+
+describe("github-apps routes", () => {
+  const ID = "agent-1";
+  for (const [m, p] of [
+    ["POST", `/agents/${ID}/github-apps`],
+    ["PATCH", `/agents/${ID}/github-apps/row1`],
+    ["DELETE", `/agents/${ID}/github-apps/row1`],
+  ] as const) {
+    it(`denies ${m} ${p} for tools and runtime tokens`, () => {
+      expect(toolsTokenDecision(m, p)).toBe("deny");
+      expect(runtimeTokenDecision(m, p)).toBe("deny");
+    });
+  }
+  it("allows the masked list read for tools tokens", () => {
+    expect(toolsTokenDecision("GET", `/agents/${ID}/github-apps`)).toBe(
+      "allow",
+    );
+  });
+});

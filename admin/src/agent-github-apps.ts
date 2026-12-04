@@ -150,6 +150,71 @@ export function toAgentGitHubAppView(
   };
 }
 
+/** Wire shape of a read: the view with ISO dates. Key fields are flags only. */
+export interface AgentGitHubAppWire {
+  id: string;
+  agentId: string;
+  appId: string;
+  slug: string | null;
+  clientId: string | null;
+  installationId: string | null;
+  priority: number;
+  hasPrivateKey: boolean;
+  hasClientSecret: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * Serializer for the admin read routes. Picks the declared fields explicitly,
+ * so nothing else on the input (key material included) can reach a response.
+ */
+export function serializeAgentGitHubApp(
+  view: AgentGitHubAppView,
+): AgentGitHubAppWire {
+  return {
+    id: view.id,
+    agentId: view.agentId,
+    appId: view.appId,
+    slug: view.slug,
+    clientId: view.clientId,
+    installationId: view.installationId,
+    priority: view.priority,
+    hasPrivateKey: view.hasPrivateKey,
+    hasClientSecret: view.hasClientSecret,
+    createdAt: view.createdAt.toISOString(),
+    updatedAt: view.updatedAt.toISOString(),
+  };
+}
+
+/** One app in the agent config bundle (keys included; agent-authenticated route only). */
+export interface AgentConfigBundleApp {
+  id: string;
+  appId: string;
+  slug: string | null;
+  clientId: string | null;
+  installationId: string | null;
+  priority: number;
+  privateKey: string;
+  clientSecret: string | null;
+}
+
+/** Maps decrypted credentials (already in priority order) to the bundle shape. */
+export function toConfigBundleApps(
+  credentials: readonly AgentGitHubAppCredentials[],
+): AgentConfigBundleApp[] {
+  return credentials.map((c) => ({
+    id: c.id,
+    appId: c.appId,
+    slug: c.slug,
+    clientId: c.clientId,
+    installationId: c.installationId,
+    priority: c.priority,
+    privateKey: c.privateKey,
+    clientSecret: c.clientSecret,
+  }));
+}
+
 /** The legacy env keys the backfill reads. */
 export const GH_APP_ENV_KEYS = [
   "GH_APP_ID",

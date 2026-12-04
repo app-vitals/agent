@@ -60,6 +60,10 @@ import type { AgentCronRunService } from "./agent-cron-runs.ts";
 import type { DeleteAgentFullyDeps } from "./agent-deletion.ts";
 import { deleteAgentFully } from "./agent-deletion.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
+import {
+  type AgentGitHubAppService,
+  serializeAgentGitHubApp,
+} from "./agent-github-apps.ts";
 import type { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import type { AgentMemberService } from "./agent-members.ts";
@@ -126,6 +130,8 @@ import {
   AgentEnvBodySchema,
   AgentEnvPatchBodySchema,
   AgentEnvResponseSchema,
+  AgentGitHubAppIdParamSchema,
+  AgentGitHubAppSchema,
   AgentGitHubInstallationsSnapshotSchema,
   AgentIdParamSchema,
   AgentMarketplaceSchema,
@@ -140,6 +146,7 @@ import {
   CreateAgentBodySchema,
   CreateAgentCronJobBodySchema,
   CreateAgentCronRunBodySchema,
+  CreateAgentGitHubAppBodySchema,
   CreateAgentPluginBodySchema,
   CreateAgentTokenBodySchema,
   CreateAgentTokenResponseSchema,
@@ -170,6 +177,7 @@ import {
   PutGitHubInstallationsBodySchema,
   TokenIdParamSchema,
   ToolIdParamSchema,
+  UpdateAgentGitHubAppBodySchema,
   UpsertAgentMarketplaceBodySchema,
   UpsertChatTokenDailyBodySchema,
 } from "./openapi-schemas.ts";
@@ -248,6 +256,14 @@ export interface AdminDeps {
   agentMarketplaceService?: Pick<
     AgentMarketplaceService,
     "list" | "upsert" | "remove"
+  >;
+  /**
+   * multi-github-apps 1.2: admin CRUD for the agent's GitHub Apps. Optional
+   * (additive); absent means the /agents/{id}/github-apps routes answer 503.
+   */
+  agentGitHubAppService?: Pick<
+    AgentGitHubAppService,
+    "list" | "create" | "update" | "delete"
   >;
   agentMemberService: Pick<
     AgentMemberService,
@@ -1117,6 +1133,96 @@ const deleteEnvKeyRoute = createRoute({
   request: { params: EnvKeyParamSchema },
   responses: {
     204: { description: "Key deleted" },
+  },
+});
+
+const GitHubAppWrapperSchema = z
+  .object({ app: AgentGitHubAppSchema })
+  .openapi("AgentGitHubAppWrapper");
+
+const GitHubAppsWrapperSchema = z
+  .object({ apps: z.array(AgentGitHubAppSchema) })
+  .openapi("AgentGitHubAppsWrapper");
+
+const listGitHubAppsRoute = createRoute({
+  method: "get",
+  path: "/agents/{id}/github-apps",
+  summary: "List GitHub Apps",
+  description:
+    "Returns the agent's GitHub Apps in priority order (lowest wins). Private keys and client secrets are write-only: only `hasPrivateKey` / `hasClientSecret` flags are returned.",
+  request: { params: AgentIdParamSchema },
+  responses: {
+    200: {
+      description: "List of GitHub Apps",
+      content: { "application/json": { schema: GitHubAppsWrapperSchema } },
+    },
+    503: { description: "GitHub Apps not configured", ...jsonError },
+  },
+});
+
+const createGitHubAppRoute = createRoute({
+  method: "post",
+  path: "/agents/{id}/github-apps",
+  summary: "Add a GitHub App",
+  description:
+    "Adds a GitHub App to the agent. The private key and client secret are encrypted and never returned. 409 when the agent already has this `appId`; 422 on an invalid field.",
+  request: {
+    params: AgentIdParamSchema,
+    body: {
+      content: {
+        "application/json": { schema: CreateAgentGitHubAppBodySchema },
+      },
+    },
+  },
+  responses: {
+    201: {
+      description: "GitHub App added",
+      content: { "application/json": { schema: GitHubAppWrapperSchema } },
+    },
+    400: { description: "Bad request", ...jsonError },
+    409: { description: "App already added", ...jsonError },
+    422: { description: "Invalid field", ...jsonError },
+    503: { description: "GitHub Apps not configured", ...jsonError },
+  },
+});
+
+const updateGitHubAppRoute = createRoute({
+  method: "patch",
+  path: "/agents/{id}/github-apps/{appRowId}",
+  summary: "Update a GitHub App",
+  description:
+    "Partial update: omitted fields are unchanged, null clears a nullable field. `privateKey` / `clientSecret` replace the stored secret and are never returned.",
+  request: {
+    params: AgentGitHubAppIdParamSchema,
+    body: {
+      content: {
+        "application/json": { schema: UpdateAgentGitHubAppBodySchema },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "GitHub App updated",
+      content: { "application/json": { schema: GitHubAppWrapperSchema } },
+    },
+    400: { description: "Bad request", ...jsonError },
+    404: { description: "GitHub App not found", ...jsonError },
+    422: { description: "Invalid field", ...jsonError },
+    503: { description: "GitHub Apps not configured", ...jsonError },
+  },
+});
+
+const deleteGitHubAppRoute = createRoute({
+  method: "delete",
+  path: "/agents/{id}/github-apps/{appRowId}",
+  summary: "Remove a GitHub App",
+  description:
+    "Removes the app row by id. 404 when the id does not exist or belongs to a different agent.",
+  request: { params: AgentGitHubAppIdParamSchema },
+  responses: {
+    204: { description: "GitHub App removed" },
+    404: { description: "GitHub App not found", ...jsonError },
+    503: { description: "GitHub Apps not configured", ...jsonError },
   },
 });
 
@@ -3349,6 +3455,46 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   app.openapi(deleteMarketplaceRoute, async (c) => {
     const { id: agentId, marketplaceId } = c.req.valid("param");
     await agentMarketplaceService.remove(agentId, marketplaceId);
+    return c.body(null, 204);
+  });
+
+  // ─── GitHub Apps (multi-github-apps 1.2) ───────────────────────────────────
+  // Keys are write-only: every response goes through serializeAgentGitHubApp.
+
+  const gitHubAppService = () => {
+    if (!deps.agentGitHubAppService) {
+      throw new ApiError(503, "GitHub Apps are not configured");
+    }
+    return deps.agentGitHubAppService;
+  };
+
+  app.openapi(listGitHubAppsRoute, async (c) => {
+    const { id: agentId } = c.req.valid("param");
+    const rows = await gitHubAppService().list(agentId);
+    return c.json({ apps: rows.map(serializeAgentGitHubApp) }, 200);
+  });
+
+  app.openapi(createGitHubAppRoute, async (c) => {
+    const { id: agentId } = c.req.valid("param");
+    const row = await gitHubAppService().create(agentId, c.req.valid("json"));
+    return c.json({ app: serializeAgentGitHubApp(row) }, 201);
+  });
+
+  app.openapi(updateGitHubAppRoute, async (c) => {
+    const { id: agentId, appRowId } = c.req.valid("param");
+    const row = await gitHubAppService().update(
+      agentId,
+      appRowId,
+      c.req.valid("json"),
+    );
+    return c.json({ app: serializeAgentGitHubApp(row) }, 200);
+  });
+
+  app.openapi(deleteGitHubAppRoute, async (c) => {
+    const { id: agentId, appRowId } = c.req.valid("param");
+    if (!(await gitHubAppService().delete(agentId, appRowId))) {
+      throw new NotFoundError("GitHub App not found");
+    }
     return c.body(null, 204);
   });
 
