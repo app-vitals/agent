@@ -48,8 +48,20 @@ describe("admin-boot.ts boot sequence", () => {
       "const server = Bun.serve(",
       "const shutdown = registerGracefulShutdown(",
       "void runTemplateSeed(",
+      "void backfillAgentGitHubAppsFromEnv(",
       "void runStartupPolicyReconcile(",
     ]);
+  });
+
+  it("backfills GitHub Apps from GH_APP_* env after migrations, non-fatal and without blocking serving (multi-github-apps 1.1)", () => {
+    assertOrdered([
+      "await runMigrations();",
+      "const crypto = makeTokenCrypto();",
+      "const server = Bun.serve(",
+      "void backfillAgentGitHubAppsFromEnv(",
+      "[admin] github app backfill failed:",
+    ]);
+    expect(source).not.toContain("await backfillAgentGitHubAppsFromEnv(");
   });
 
   it("registers the GitHub repo refresher on its own interval, with env-driven config (GLC-1.4)", () => {

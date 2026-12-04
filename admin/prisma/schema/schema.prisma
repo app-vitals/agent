@@ -1,6 +1,6 @@
 // Shipwright — Admin Service Schema
-// Owns: Agent, AgentEnv, AgentCronJob, AgentTool, AgentToken, AgentPlugin,
-// AgentMarketplace, AgentTemplate, AgentTemplateItem, SlackConfigToken,
+// Owns: Agent, AgentEnv, AgentGitHubApp, AgentCronJob, AgentTool, AgentToken,
+// AgentPlugin, AgentMarketplace, AgentTemplate, AgentTemplateItem, SlackConfigToken,
 // plus the coding-owned models in coding.prisma (AgentWorkQueueSnapshot,
 // AgentPhaseMethodology, SessionFollow, SessionAlertState).
 // Agent is a first-class model (standalone, not embedded in a User model).
@@ -97,6 +97,7 @@ model Agent {
   updatedAt              DateTime @updatedAt
 
   envVars          AgentEnv[]
+  githubApps       AgentGitHubApp[]
   cronJobs         AgentCronJob[]
   tools            AgentTool[]
   tokens           AgentToken[]
@@ -128,6 +129,35 @@ model AgentEnv {
   updatedAt DateTime @updatedAt
 
   @@unique([agentId, key])
+}
+
+// ─── Agent GitHub Apps ────────────────────────────────────────────────────────
+// The agent's own GitHub Apps (multi-github-apps 1.1). An agent may use several
+// apps (a private app can only be installed on its owning account); when two
+// apps are installed on the same owner the lowest priority wins. Rows are
+// backfilled at admin boot from the legacy GH_APP_* AgentEnv rows (see
+// backfillAgentGitHubAppsFromEnv in admin/src/agent-github-apps.ts; the
+// migration itself is additive-only, no INSERT). The private key and client
+// secret are AES-256-GCM encrypted with the same TokenCrypto as AgentEnv and
+// are never returned by a read path. slug/clientId are null for apps entered
+// by manual paste (only id, installation id and key are known).
+
+model AgentGitHubApp {
+  id                    String   @id @default(cuid())
+  agentId               String
+  agent                 Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  appId                 String   // numeric GitHub App id, stored as text like GH_APP_ID
+  slug                  String?
+  clientId              String?
+  privateKeyEncrypted   String   // AES-256-GCM; never returned by a read path
+  clientSecretEncrypted String?  // AES-256-GCM; never returned by a read path
+  installationId        String?  // optional pinned installation (GH_APP_INSTALLATION_ID)
+  priority              Int      @default(0) // lowest wins per owner
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@unique([agentId, appId])
+  @@index([agentId])
 }
 
 // ─── GitHub Enterprise Apps ───────────────────────────────────────────────────

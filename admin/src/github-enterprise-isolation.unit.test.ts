@@ -23,6 +23,13 @@ const ALLOWED = new Set([
   "admin/src/account-move.ts",
 ]);
 
+/**
+ * Files whose own table also has a `privateKeyEncrypted` column (the agent's
+ * GitHub Apps, multi-github-apps 1.1). They are exempt from the column-name
+ * match only; the enterprise service/table matches still apply to them.
+ */
+const OWN_PRIVATE_KEY_COLUMN = new Set(["admin/src/agent-github-apps.ts"]);
+
 function sources(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
     if (name === "node_modules" || name === "client" || name.startsWith(".")) {
@@ -64,7 +71,7 @@ describe("GitHub Enterprise key isolation", () => {
           /github-enterprise-apps/.test(src) ||
           /gitHubEnterpriseApp\b/.test(src) ||
           /GitHubEnterpriseApp\b/.test(src) ||
-          /privateKeyEncrypted/.test(src)
+          (!OWN_PRIVATE_KEY_COLUMN.has(rel) && /privateKeyEncrypted/.test(src))
         );
       });
     expect(offenders).toEqual([]);
