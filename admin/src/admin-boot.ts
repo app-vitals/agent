@@ -10,8 +10,8 @@
  *   Sentry → migrations → Prisma → platform services → resolve extensions →
  *   routes (health, runtime API, admin API, accounts API, extension APIs,
  *   admin UI, extension UI) → platform sweepers → extension background
- *   passes → Bun.serve → graceful shutdown → template seed → startup policy
- *   reconcile.
+ *   passes → Bun.serve → graceful shutdown → template seed → tools-token and
+ *   GitHub App backfills → startup policy reconcile.
  *
  * Route mount order (important — avoids shadowing):
  *   GET  /health                 — liveness check (no auth, DB-independent)
@@ -80,6 +80,7 @@ import { AgentCronJobService } from "./agent-cron-jobs.ts";
 import { AgentCronRunStatsService } from "./agent-cron-run-stats.ts";
 import { AgentCronRunService } from "./agent-cron-runs.ts";
 import { AgentEnvService } from "./agent-envs.ts";
+import { backfillAgentGitHubAppsFromEnv } from "./agent-github-apps.ts";
 import { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import { AgentMemberService } from "./agent-members.ts";
@@ -950,6 +951,21 @@ export async function startAdmin(
         err instanceof Error ? err.message : String(err),
       ),
     );
+
+  // GitHub App backfill (multi-github-apps 1.1): copies each agent's legacy
+  // GH_APP_* env rows into AgentGitHubApp. Runs here, after migrations, not in
+  // the migration SQL (consumers' additive-migration guards reject INSERT).
+  // Idempotent; skips are logged. Fire-and-forget, never fatal to boot.
+  void backfillAgentGitHubAppsFromEnv({
+    prisma,
+    crypto,
+    logger: console,
+  }).catch((err) =>
+    console.error(
+      "[admin] github app backfill failed:",
+      err instanceof Error ? err.message : String(err),
+    ),
+  );
 
   // Policy-only reconcile (ACP-1.3): a Claude policy change restarts admin via
   // the chart's policy-hash env var, so rolling only the agents whose policy
