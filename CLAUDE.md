@@ -20,6 +20,7 @@ bun run typecheck       # tsc --noEmit
 bun run check:boundary  # import-boundary gate + coding-vs-platform gate (scripts/coding-boundary-allowlist.txt may only shrink)
 bun run check:config-docs  # every runtime/admin env var documented
 bun run check:deps      # published packages declare every third-party import
+bun run check:breaking-change  # CI gate: a PR touching a path in .shipwright/contract.json needs a linked task and a downstream @released task per conductor-listed consumer; output is counts only, never repo names
 bun run check:private-terms  # CI check: fails if a term from the PRIVATE_TERMS secret appears in tracked files, commits, branch or PR text; skips (passes) with no list
 bun run test            # unit layer only (bun test); also test:integration and test:smoke
 bun test path/to/file.unit.test.ts   # single file (integration/smoke files need --config=bunfig.<layer>.toml)

@@ -29,6 +29,10 @@ Tests ship in the same PR as the change, at the right layer:
 - **smoke** (`*.smoke.test.ts`): endpoints exercised in-process, or image-level checks in CI
 - **e2e** (`admin/e2e/`): browser flows through Playwright (`*.e2e.ts`, not picked up by `bun test`; CI runs them in the `admin e2e` job)
 
+### Breaking-change gate
+
+Paths that form this repo's contract (Prisma schema and migrations, OpenAPI specs, generated types) are listed in `.shipwright/contract.json`. A PR that changes any of them fails the `gates` CI job until the change was planned: plan it via the shipwright plan-session so a task is linked to the PR, and every downstream consumer has a task depending on `<task id>@released`. The check reports only how many downstream tasks are missing, never which repos. There is no override label. PRs that touch no contract path, and push events, are unaffected. Fork PRs receive no secrets, so if they change a contract path the gate fails closed; a maintainer re-runs it from a branch in this repository.
+
 ### Running integration and smoke locally
 
 The integration and smoke layers need Postgres. CI uses a `postgres:18` service container (user `agent`, password `agent`, database `agent_admin_test`, port 5432); mirror that locally with a Postgres 18 install, driven by `pg_ctl`. The repo has no `mise.toml`, so install Postgres explicitly with `mise use -g postgres@18` (or your system package, e.g. `postgresql-18`, making sure its `bin/` with `initdb` and `pg_ctl` is on `PATH`):
