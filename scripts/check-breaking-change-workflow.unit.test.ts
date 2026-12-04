@@ -1,0 +1,44 @@
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const root = join(import.meta.dir, "..");
+const raw = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
+// biome-ignore lint/suspicious/noExplicitAny: workflow YAML is untyped
+const wf = Bun.YAML.parse(raw) as any;
+// biome-ignore lint/suspicious/noExplicitAny: workflow YAML is untyped
+const gates: any[] = wf.jobs.gates.steps;
+const step = gates.find((s) => s.name === "Breaking-change gate");
+
+describe("breaking-change gate wiring", () => {
+  test("is a step of the required gates job, which ci-gate needs", () => {
+    expect(step).toBeDefined();
+    expect(wf.jobs["ci-gate"].needs).toContain("gates");
+    expect(step.run).toBe("bun run check:breaking-change");
+  });
+  test("receives secrets and SHAs only through env", () => {
+    expect(step.env.SHIPWRIGHT_TASK_STORE_URL).toContain("secrets.");
+    expect(step.env.SHIPWRIGHT_TASK_STORE_TOKEN).toContain("secrets.");
+    expect(step.env.DOWNSTREAM_CONSUMERS_URL).toContain(
+      "DOWNSTREAM_CONSUMERS_URL",
+    );
+    expect(step.env.PR_NUMBER).toContain("pull_request.number");
+    expect(step.env.PR_BASE_SHA).toContain("base.sha");
+    expect(step.env.PR_HEAD_SHA).toContain("head.sha");
+    expect(step.run).not.toContain("${{");
+  });
+  test("has no override label and no `if` that bypasses it", () => {
+    expect(step.if).toBeUndefined();
+    expect(JSON.stringify(step)).not.toMatch(/label/i);
+  });
+  test("npm script and contract config exist", () => {
+    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    expect(pkg.scripts["check:breaking-change"]).toBe(
+      "bun scripts/check-breaking-change.ts",
+    );
+    const cfg = JSON.parse(
+      readFileSync(join(root, ".shipwright/contract.json"), "utf8"),
+    );
+    expect(cfg.paths.length).toBeGreaterThan(0);
+  });
+});

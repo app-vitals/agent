@@ -79,6 +79,22 @@ jobs:
           fi
           bun run check:private-terms
 
+      # Breaking-change gate: a PR touching a contract path declared in
+      # .shipwright/contract.json must be linked to a planned task, and every
+      # downstream repo the conductor lists must have a task depending on it
+      # @released. Passes on push events and when no contract path changed.
+      # Fork PRs receive no secrets, so they fail closed only when a contract
+      # path changed. Output carries counts only, never repo names.
+      - name: Breaking-change gate
+        env:
+          SHIPWRIGHT_TASK_STORE_URL: ${{ secrets.SHIPWRIGHT_TASK_STORE_URL }}
+          SHIPWRIGHT_TASK_STORE_TOKEN: ${{ secrets.SHIPWRIGHT_TASK_STORE_TOKEN }}
+          DOWNSTREAM_CONSUMERS_URL: ${{ vars.DOWNSTREAM_CONSUMERS_URL }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bun run check:breaking-change
+
       # lib/admin-types.ts is generated from admin/openapi.platform.json by a
       # pinned bunx openapi-typescript (needs network; not a dependency). A
       # stale file fails here instead of surfacing at release.
