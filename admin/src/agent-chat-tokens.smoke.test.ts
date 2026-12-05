@@ -9,6 +9,7 @@
 import { beforeAll, describe, expect, it } from "bun:test";
 import { sign } from "hono/jwt";
 import type { AgentProvisioner, ProvisionResult } from "./agent-provisioner.ts";
+import { hashToken } from "./agent-tokens.ts";
 import type { AdminDeps } from "./agents-api.ts";
 import { createAdminApp } from "./agents-api.ts";
 import { NotFoundError } from "./errors.ts";
@@ -454,7 +455,10 @@ describe("admin API — GET /agents/chat-tokens/daily/stats", () => {
     const deps = makeMockDeps(opts);
     // Add a scoped admin API key (not admin scope)
     deps.adminApiKeys = new Map([
-      [SCOPED_API_KEY, { name: "scoped-agent", scope: SCOPED_AGENT_ID }],
+      [
+        hashToken(SCOPED_API_KEY),
+        { name: "scoped-agent", scope: SCOPED_AGENT_ID },
+      ],
     ]);
     return deps;
   }
