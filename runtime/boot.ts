@@ -88,6 +88,7 @@ import { HttpChatServiceClient } from "./http-chat-service-client.ts";
 import { buildLogPrefix } from "./log-prefix.ts";
 import { validatePiperVoice } from "./piper-voice.ts";
 import { createPluginSyncGate, trackExecFailures } from "./plugin-sync-gate.ts";
+import { makeProcessNonDumpable, type PrctlFn } from "./process-hardening.ts";
 import {
   createRepoAccessProbe,
   createRepoAccessTokenFor,
@@ -132,9 +133,20 @@ import {
   reconcileStaleWorktrees,
 } from "./worktree-reaper.ts";
 
+export interface StartAgentOptions {
+  /** Test seam: injected prctl for process hardening. */
+  prctl?: PrctlFn;
+  /** Test seam: platform override for process hardening. */
+  platform?: NodeJS.Platform;
+}
+
 export async function startAgent(
   extensions: AgentExtensionFactory[] = [],
+  options: StartAgentOptions = {},
 ): Promise<void> {
+  // First thing, before any config or secret is read. Throws on Linux if the
+  // prctl fails, aborting startup rather than running exposed.
+  makeProcessNonDumpable(options.prctl, options.platform);
   const agentHome = process.env.AGENT_HOME ?? "/data/agent-home";
   const { config } = createConfig(agentHome);
 
