@@ -4,6 +4,7 @@ import {
   createConsumersClient,
   createTaskStoreClient,
   evaluate,
+  interpretOasdiff,
   matchContractFiles,
   parseContractPaths,
   parseDiffNames,
@@ -14,7 +15,11 @@ import {
 
 const REPO = "acme/upstream";
 const SECRET_REPOS = ["acme/secret-consumer", "acme/other-consumer"];
-const PATHS = ["admin/prisma/schema", "admin/openapi.platform.json"];
+const PATHS = [
+  "admin/prisma/schema",
+  "admin/openapi.platform.json",
+  "chat/openapi.json",
+];
 
 function fakes(opts: {
   pr?: Task[];
@@ -231,7 +236,7 @@ describe("run", () => {
     expect(r.code).toBe(0);
   });
   test("contract change with missing config fails closed generically", async () => {
-    const r = await run(base, deps(["admin/openapi.platform.json"]));
+    const r = await run(base, deps(["admin/prisma/schema/x.prisma"]));
     expect(r.code).toBe(1);
     noLeak(r.messages);
   });
@@ -266,5 +271,232 @@ describe("run", () => {
         }),
     });
     expect(good.code).toBe(0);
+  });
+});
+
+const SPEC = (extra: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    openapi: "3.0.3",
+    info: { title: "t", version: "1" },
+    paths: {
+      "/items": {
+        get: { responses: { "200": { description: "ok" } } },
+        ...extra,
+      },
+    },
+  });
+
+describe("OpenAPI classification", () => {
+  const env = {
+    GITHUB_EVENT_NAME: "pull_request",
+    GITHUB_REPOSITORY: REPO,
+    PR_NUMBER: "7",
+    PR_BASE_SHA: "basesha",
+    PR_HEAD_SHA: "headsha",
+  };
+  const pairingEnv = {
+    ...env,
+    SHIPWRIGHT_TASK_STORE_URL: "https://ts",
+    SHIPWRIGHT_TASK_STORE_TOKEN: "t",
+    DOWNSTREAM_CONSUMERS_URL: "https://c",
+  };
+  const mk = (
+    files: string[],
+    o: {
+      specs?: Record<string, string | null>;
+      oasdiff?: (
+        a: string,
+        b: string,
+      ) => { status: number | null; error?: boolean };
+      mergeBase?: (b: string, h: string) => string;
+      makeClients?: () => ReturnType<typeof fakes>;
+    } = {},
+  ) => {
+    const calls: string[] = [];
+    return {
+      calls,
+      deps: {
+        contractPaths: [...PATHS, "admin/openapi.json"],
+        changedFiles: () => files,
+        mergeBase: o.mergeBase ?? (() => "mb"),
+        readSpec: (rev: string, path: string) => {
+          calls.push(`${rev}:${path}`);
+          const v = o.specs?.[`${rev}:${path}`];
+          return v === undefined ? null : v;
+        },
+        oasdiff: o.oasdiff ?? (() => ({ status: 0 })),
+        makeClients: o.makeClients,
+      },
+    };
+  };
+  const real = (a: string, b: string) => {
+    const A = JSON.parse(a).paths["/items"];
+    const B = JSON.parse(b).paths["/items"];
+    const removed = Object.keys(A).some((k) => !(k in B));
+    return { status: removed ? 1 : 0 };
+  };
+
+  test("interprets exit codes: 0 clean, 1 breaking, other/spawn/signal failed", () => {
+    expect(interpretOasdiff({ status: 0 })).toBe("clean");
+    expect(interpretOasdiff({ status: 1 })).toBe("breaking");
+    expect(interpretOasdiff({ status: 2 })).toBe("failed");
+    expect(interpretOasdiff({ status: 100 })).toBe("failed");
+    expect(interpretOasdiff({ status: null })).toBe("failed");
+    expect(interpretOasdiff({ status: 1, error: true })).toBe("failed");
+  });
+  test("additive change passes with no pairing and no task-store env", async () => {
+    const { deps } = mk(["admin/openapi.platform.json"], {
+      specs: {
+        "mb:admin/openapi.platform.json": SPEC(),
+        "headsha:admin/openapi.platform.json": SPEC({
+          post: { responses: { "201": { description: "c" } } },
+        }),
+      },
+      oasdiff: real,
+    });
+    const r = await run(env, deps);
+    expect(r.code).toBe(0);
+    expect(r.messages.join()).toContain("non-breaking");
+  });
+  test("removed endpoint is breaking and applies pairing", async () => {
+    const { deps } = mk(["chat/openapi.json"], {
+      specs: {
+        "mb:chat/openapi.json": SPEC({
+          delete: { responses: { "204": { description: "d" } } },
+        }),
+        "headsha:chat/openapi.json": SPEC(),
+      },
+      oasdiff: real,
+      makeClients: () => fakes({ pr: [] }),
+    });
+    const r = await run(pairingEnv, deps);
+    expect(r.code).toBe(1);
+    expect(r.messages.join()).toContain("no task is linked");
+    const ok = await run(pairingEnv, {
+      ...deps,
+      makeClients: () => fakes({ pr: [{ id: "T-1" }], consumers: [] }),
+    });
+    expect(ok.code).toBe(0);
+  });
+  test("new required request field is breaking (runner exit 1) and needs pairing config", async () => {
+    const { deps } = mk(["admin/openapi.json"], {
+      specs: {
+        "mb:admin/openapi.json": SPEC(),
+        "headsha:admin/openapi.json": SPEC({ extra: true }),
+      },
+      oasdiff: () => ({ status: 1 }),
+    });
+    const r = await run(env, deps); // no task-store env => fail closed
+    expect(r.code).toBe(1);
+    noLeak(r.messages);
+  });
+  test("a spec new at head (absent at merge base) is non-breaking without running oasdiff", async () => {
+    let ran = false;
+    const { deps } = mk(["chat/openapi.json"], {
+      specs: { "headsha:chat/openapi.json": SPEC() },
+      oasdiff: () => {
+        ran = true;
+        return { status: 1 };
+      },
+    });
+    const r = await run(env, deps);
+    expect(r.code).toBe(0);
+    expect(ran).toBe(false);
+  });
+  test("a spec deleted at head is treated as breaking", async () => {
+    const { deps } = mk(["chat/openapi.json"], {
+      specs: { "mb:chat/openapi.json": SPEC() },
+    });
+    const r = await run(env, deps);
+    expect(r.code).toBe(1); // pairing needed, no env
+  });
+  test("base spec is read from the merge base, not the base sha", async () => {
+    const { deps, calls } = mk(["chat/openapi.json"], {
+      mergeBase: (b, h) => {
+        expect([b, h]).toEqual(["basesha", "headsha"]);
+        return "mergebasesha";
+      },
+      specs: {
+        "mergebasesha:chat/openapi.json": SPEC(),
+        "headsha:chat/openapi.json": SPEC(),
+      },
+    });
+    const r = await run(env, deps);
+    expect(r.code).toBe(0);
+    expect(calls).toContain("mergebasesha:chat/openapi.json");
+    expect(calls.some((c) => c.startsWith("basesha:"))).toBe(false);
+  });
+  test.each([
+    ["missing binary", () => ({ status: null, error: true })],
+    ["unexpected exit code", () => ({ status: 2 })],
+    ["killed by signal", () => ({ status: null })],
+    [
+      "runner throws",
+      () => {
+        throw new Error("https://secret-host body");
+      },
+    ],
+  ])(
+    "classifier failure (%s) fails closed with a generic message",
+    async (_n, oasdiff) => {
+      const { deps } = mk(["chat/openapi.json"], {
+        specs: {
+          "mb:chat/openapi.json": SPEC(),
+          "headsha:chat/openapi.json": SPEC(),
+        },
+        oasdiff,
+      });
+      const r = await run(env, deps);
+      expect(r.code).toBe(1);
+      expect(r.messages.join()).toContain("could not classify");
+      expect(r.messages.join()).not.toContain("secret-host");
+    },
+  );
+  test("merge-base or read failure fails closed; missing classifier deps fail closed", async () => {
+    const a = mk(["chat/openapi.json"], {
+      mergeBase: () => {
+        throw new Error("x");
+      },
+    });
+    expect((await run(env, a.deps)).code).toBe(1);
+    const r = await run(env, {
+      contractPaths: PATHS,
+      changedFiles: () => ["chat/openapi.json"],
+    });
+    expect(r.code).toBe(1);
+  });
+  test("paths with no classifier keep the touch => pairing rule, even with a clean spec", async () => {
+    let ran = false;
+    const { deps } = mk(["chat/openapi.json", "admin/prisma/schema/x.prisma"], {
+      specs: {
+        "mb:chat/openapi.json": SPEC(),
+        "headsha:chat/openapi.json": SPEC(),
+      },
+      oasdiff: () => {
+        ran = true;
+        return { status: 0 };
+      },
+      makeClients: () => fakes({ pr: [] }),
+    });
+    const r = await run(pairingEnv, deps);
+    expect(r.code).toBe(1);
+    expect(r.messages.join()).toContain("no task is linked");
+    expect(ran).toBe(false);
+  });
+  test("output is counts-only: no repo names, URLs or raw oasdiff output", async () => {
+    const { deps } = mk(["chat/openapi.json"], {
+      specs: {
+        "mb:chat/openapi.json": SPEC(),
+        "headsha:chat/openapi.json": SPEC(),
+      },
+      oasdiff: () => ({ status: 1 }),
+      makeClients: () => fakes({ pr: [{ id: "T-1" }] }),
+    });
+    const r = await run(pairingEnv, deps);
+    expect(r.code).toBe(1);
+    const out = r.messages.join("\n");
+    noLeak(r.messages);
+    expect(out).not.toMatch(/https?:/);
+    expect(out).toContain("2 downstream task(s) missing");
   });
 });
