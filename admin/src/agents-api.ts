@@ -40,6 +40,7 @@ import {
   getOwnerAgentSpecialty,
   isAccountCreateErrorCode,
 } from "./account-agent-create.ts";
+import type { IsAdminSession } from "./admin-session.ts";
 import {
   reconcileAgentAfterAccountChange,
   reconcileAgentAfterPodServiceAccountChange,
@@ -383,6 +384,8 @@ export interface AdminDeps {
   sessionSecret: string;
   /** Parsed SHIPWRIGHT_ADMIN_API_KEYS — optional; absent means env key auth is disabled. */
   adminApiKeys?: Map<string, AdminApiKey>;
+  /** Re-derives the session admin flag from the allow-list per request. */
+  isAdminSession?: IsAdminSession;
   /** Extension-declared tools-token rules (tools-token-policy.ts). */
   toolsTokenPolicy?: readonly ToolsTokenPolicyRule[];
   /**
@@ -2393,6 +2396,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     slackConfigTokens,
     sessionSecret,
     adminApiKeys,
+    isAdminSession,
     sentryClient,
     pool,
   } = deps;
@@ -2406,6 +2410,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     sessionSecret,
     agentTokenService,
     adminApiKeys,
+    isAdminSession,
   })({
     agentMemberService,
     callerScopeResolver,

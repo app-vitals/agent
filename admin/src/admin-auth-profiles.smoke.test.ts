@@ -271,7 +271,7 @@ const EXPECTED: Record<string, Record<Cred, number>> = {
     "platform-ops-key": 404,
     "agent-key": 404,
     "runtime-token": 404,
-    "tools-token": 404,
+    "tools-token": 403,
     "bad-token": 401,
   },
   "runtime API (agent-scoped)": {
