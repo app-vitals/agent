@@ -156,12 +156,14 @@ export interface InstallationReposDeps {
   appsState?: GithubAppsStateFn;
 }
 
-/** The agent's App identity keys (client id, slug), when stored. */
-export function identityOf(agent: {
+export interface IdentityOfOptions {
   clientId?: string;
   slug?: string;
   accountId?: string | null;
-}): AppIdentity {
+}
+
+/** The agent's App identity keys (client id, slug), when stored. */
+export function identityOf(agent: IdentityOfOptions): AppIdentity {
   return {
     ...(agent.accountId ? { accountId: agent.accountId } : {}),
     ...(agent.clientId ? { clientId: agent.clientId } : {}),

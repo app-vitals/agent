@@ -77,14 +77,16 @@ const FAILURE_MESSAGES: Record<"no_account" | "ambiguous_account", string> = {
     "This agent has no account and more than one account exists, so it is unclear where to add this person. Assign the agent to an account or add the person to an account first.",
 };
 
+export interface EnsureAccountMemberOptions {
+  email: string;
+  /** The agent's accountId; null when it has none. */
+  agentAccountId: string | null;
+  creator?: MemberCreator;
+}
+
 export async function ensureAccountMember(
   client: PrismaTransactionClient,
-  input: {
-    email: string;
-    /** The agent's accountId; null when it has none. */
-    agentAccountId: string | null;
-    creator?: MemberCreator;
-  },
+  input: EnsureAccountMemberOptions,
 ): Promise<EnsureAccountMemberResult> {
   const email = normalizeEmail(input.email);
   const existing = await client.accountMember.findUnique({ where: { email } });

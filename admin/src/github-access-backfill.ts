@@ -133,19 +133,24 @@ export function defaultAccessBackoffMs(attempts: number): number {
   return Math.min(60_000 * 2 ** Math.max(0, attempts - 1), 3_600_000);
 }
 
-/**
- * Order the pairs still needing a check for one user: missing before expired,
- * configured repos first within each. `rows` are the user's existing rows.
- * Also returns how many pairs have no ok answer and are not terminal.
- */
-export function buildWorkList(args: {
+export interface BuildWorkListOptions {
   username: string;
   repos: string[];
   configuredRepos: string[];
   rows: AccessRow[];
   now: Date;
   maxAgeMs: number;
-}): { work: WorkItem[]; unanswered: number } {
+}
+
+/**
+ * Order the pairs still needing a check for one user: missing before expired,
+ * configured repos first within each. `rows` are the user's existing rows.
+ * Also returns how many pairs have no ok answer and are not terminal.
+ */
+export function buildWorkList(args: BuildWorkListOptions): {
+  work: WorkItem[];
+  unanswered: number;
+} {
   const byRepo = new Map(args.rows.map((r) => [r.repo, r]));
   const configured = new Set(args.configuredRepos);
   const staleBefore = args.now.getTime() - args.maxAgeMs;

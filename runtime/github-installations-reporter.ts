@@ -175,6 +175,11 @@ export class NoopGitHubInstallationsReporter
   }
 }
 
+export interface StartInstallationsHeartbeatOptions {
+  setIntervalFn?: typeof setInterval;
+  tickMs?: number;
+}
+
 /**
  * Drives the heartbeat: the manager only calls onChange on a state change, so
  * a quiet period needs its own tick to re-report the current state.
@@ -182,7 +187,7 @@ export class NoopGitHubInstallationsReporter
 export function startInstallationsHeartbeat(
   reporter: GitHubInstallationsReporter,
   getState: () => InstallationsSnapshot,
-  opts: { setIntervalFn?: typeof setInterval; tickMs?: number } = {},
+  opts: StartInstallationsHeartbeatOptions = {},
 ): () => void {
   const setIntervalFn = opts.setIntervalFn ?? setInterval;
   const timer = setIntervalFn(

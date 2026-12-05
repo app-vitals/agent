@@ -631,19 +631,23 @@ export function blankAppsForToolsToken<T>(
 
 // ─── Enforcement ──────────────────────────────────────────────────────────────
 
+export interface CreateToolsTokenGuardOptions {
+  agentTokenService: {
+    validate(raw: string): Promise<{ agentId: string; kind?: string } | null>;
+  };
+  adminApiKeys?: Map<string, AdminApiKey>;
+  extensionRules?: readonly ToolsTokenPolicyRule[];
+}
+
 /**
  * Guard for routes that authenticate on their own (extension API routes). It
  * resolves a bearer's kind itself and applies the tools policy to tools-kind tokens and the runtime denylist to runtime-kind tokens;
  * everything else (no bearer, env keys, invalid tokens) passes
  * through for the route's own auth to decide.
  */
-export function createToolsTokenGuard(deps: {
-  agentTokenService: {
-    validate(raw: string): Promise<{ agentId: string; kind?: string } | null>;
-  };
-  adminApiKeys?: Map<string, AdminApiKey>;
-  extensionRules?: readonly ToolsTokenPolicyRule[];
-}): MiddlewareHandler {
+export function createToolsTokenGuard(
+  deps: CreateToolsTokenGuardOptions,
+): MiddlewareHandler {
   return async (c, next) => {
     const header = c.req.header("Authorization");
     if (header?.startsWith("Bearer ")) {

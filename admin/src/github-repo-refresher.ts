@@ -176,18 +176,20 @@ export interface AccessSummary {
   staleRepos: string[];
 }
 
-/**
- * The steps for one target, in order. A crawl still backing off
- * (nextAttemptAt in the future) is not runnable, so it neither runs nor holds
- * expired work back; the same holds for access pairs backing off.
- */
-export function planOrgWork(args: {
+export interface PlanOrgWorkOptions {
   snapshot: RefreshSnapshot;
   access?: AccessSummary;
   now: Date;
   ttlMs: number;
   stalenessCapMs: number;
-}): RefreshStep[] {
+}
+
+/**
+ * The steps for one target, in order. A crawl still backing off
+ * (nextAttemptAt in the future) is not runnable, so it neither runs nor holds
+ * expired work back; the same holds for access pairs backing off.
+ */
+export function planOrgWork(args: PlanOrgWorkOptions): RefreshStep[] {
   const { snapshot: s, access, now } = args;
   const t = now.getTime();
   const crawlRunnable = !s.nextAttemptAt || s.nextAttemptAt.getTime() <= t;

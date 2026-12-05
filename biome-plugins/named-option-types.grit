@@ -22,6 +22,6 @@ or {
   })))))
 } where {
   $params <: JsParameters(items=some bubble JsFormalParameter(type_annotation=TsTypeAnnotation(ty=TsObjectType())) as $param where {
-    register_diagnostic(span=$param, message="Exported functions take a named option type; an inline object type hides member changes from the breaking-change classifier. Declare an exported interface.", severity="warn")
+    register_diagnostic(span=$param, message="Exported functions take a named option type; an inline object type hides member changes from the breaking-change classifier. Declare an exported interface.", severity="error")
   })
 }

@@ -320,7 +320,7 @@ export function rateLimitDelay(
   return (BASE_BACKOFF_MS * 2 ** attempt) / 1000;
 }
 
-export function createApiClient(opts: {
+export interface CreateApiClientOptions {
   fetch: typeof fetch;
   token: string;
   url?: string;
@@ -330,7 +330,9 @@ export function createApiClient(opts: {
   maxDelayMs?: number;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
-}): ApiClient {
+}
+
+export function createApiClient(opts: CreateApiClientOptions): ApiClient {
   const limit = Math.max(1, opts.concurrency ?? DEFAULT_CONCURRENCY);
   const maxRetries = opts.maxRetries ?? DEFAULT_MAX_RETRIES;
   const maxDelayMs = opts.maxDelayMs ?? DEFAULT_MAX_DELAY_MS;

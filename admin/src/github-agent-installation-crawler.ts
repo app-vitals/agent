@@ -48,6 +48,10 @@ export function lookupAccountKeys(accountId?: string | null): string[] {
     : [DEPLOYMENT_WIDE_ACCOUNT_KEY];
 }
 
+export interface LookupKeysForAppOptions {
+  accountId?: string | null;
+}
+
 /**
  * lookupAccountKeys for an agent whose lookup App resolved to `app`. The
  * deployment key holds snapshots of the deployment-wide App only, so it is
@@ -56,12 +60,28 @@ export function lookupAccountKeys(accountId?: string | null): string[] {
  * `hasDeploymentApp` is asked only in that case.
  */
 export async function lookupKeysForApp(
-  app: { accountId?: string | null },
+  app: LookupKeysForAppOptions,
   accountId: string | null | undefined,
   hasDeploymentApp: () => Promise<boolean>,
 ): Promise<string[]> {
   if (app.accountId && !(await hasDeploymentApp())) return [app.accountId];
   return lookupAccountKeys(accountId);
+}
+
+export interface GetAccessRowsAcrossKeysQuery {
+  accountId?: string | null;
+  org: string;
+  username: string;
+  repos: string[];
+}
+
+export interface GetAccessRowsAcrossKeysStore<R> {
+  getAccessRows(query: {
+    accountId: string;
+    org: string;
+    username: string;
+    repos: string[];
+  }): Promise<R[]>;
 }
 
 /**
@@ -73,20 +93,8 @@ export async function lookupKeysForApp(
  * over the deployment row. Read-side only; the store keeps its single-key shape.
  */
 export async function getAccessRowsAcrossKeys<R extends { repo: string }>(
-  store: {
-    getAccessRows(query: {
-      accountId: string;
-      org: string;
-      username: string;
-      repos: string[];
-    }): Promise<R[]>;
-  },
-  query: {
-    accountId?: string | null;
-    org: string;
-    username: string;
-    repos: string[];
-  },
+  store: GetAccessRowsAcrossKeysStore<R>,
+  query: GetAccessRowsAcrossKeysQuery,
 ): Promise<R[]> {
   const merged = new Map<string, R>();
   for (const accountId of lookupAccountKeys(query.accountId)) {

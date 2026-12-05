@@ -111,6 +111,11 @@ function createInstallationsManager(
   return manager;
 }
 
+export interface BuildGitHubAuthDepsOptions {
+  withInstallations?: boolean;
+  installationsReporter?: GitHubInstallationsReporter;
+}
+
 /**
  * @param agentHome persistent agent home dir — the token file lives at `${agentHome}/gh-token`.
  * @param scriptsBin directory containing `git-credential-shipwright.sh`.
@@ -119,10 +124,7 @@ function createInstallationsManager(
 export function buildGitHubAuthDeps(
   agentHome: string,
   scriptsBin: string,
-  opts: {
-    withInstallations?: boolean;
-    installationsReporter?: GitHubInstallationsReporter;
-  } = {},
+  opts: BuildGitHubAuthDepsOptions = {},
 ): GitHubAuthDeps {
   const tokenPath = join(agentHome, "gh-token");
 

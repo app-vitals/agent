@@ -57,6 +57,12 @@ export interface GithubAppProvisioningClient {
 
 // ─── Agent manifest ───────────────────────────────────────────────────────────
 
+export interface BuildAgentAppManifestOptions {
+  redirectUri?: string;
+  setupUrl?: string;
+  public?: boolean;
+}
+
 /**
  * Builds the GitHub App manifest for a Shipwright agent.
  *
@@ -71,7 +77,7 @@ export interface GithubAppProvisioningClient {
  */
 export function buildAgentAppManifest(
   appName: string,
-  opts?: { redirectUri?: string; setupUrl?: string; public?: boolean },
+  opts?: BuildAgentAppManifestOptions,
 ): GithubAppManifest {
   return {
     name: appName,

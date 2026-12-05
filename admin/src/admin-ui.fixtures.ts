@@ -103,10 +103,14 @@ export async function makeSessionCookie(
 
 // ─── Mock Google client ───────────────────────────────────────────────────────
 
-export function makeGoogleClient(overrides?: {
+export interface MakeGoogleClientOptions {
   exchangeCode?: (params: unknown) => Promise<GoogleTokenResponse>;
   getUserInfo?: (accessToken: string) => Promise<GoogleUserInfo>;
-}): GoogleAuthClient {
+}
+
+export function makeGoogleClient(
+  overrides?: MakeGoogleClientOptions,
+): GoogleAuthClient {
   return {
     exchangeCode:
       overrides?.exchangeCode ??
@@ -130,11 +134,15 @@ export function makeGoogleClient(overrides?: {
 
 // ─── Mock Okta client ─────────────────────────────────────────────────────────
 
-export function makeOktaClient(overrides?: {
+export interface MakeOktaClientOptions {
   getAuthorizationUrl?: (params: unknown) => string;
   exchangeCode?: (params: unknown) => Promise<OktaTokenResponse>;
   getUserInfo?: (accessToken: string) => Promise<OktaUserInfo>;
-}): OktaAuthClient {
+}
+
+export function makeOktaClient(
+  overrides?: MakeOktaClientOptions,
+): OktaAuthClient {
   return {
     getAuthorizationUrl:
       overrides?.getAuthorizationUrl ??
