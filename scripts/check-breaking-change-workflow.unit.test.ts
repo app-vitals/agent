@@ -44,4 +44,36 @@ describe("breaking-change gate wiring", () => {
     );
     expect(cfg.paths.length).toBeGreaterThan(0);
   });
+  test("installs a pinned, checksum-verified oasdiff before the gate", () => {
+    const i = gates.findIndex((s) => s.name === "Install oasdiff");
+    expect(i).toBeGreaterThanOrEqual(0);
+    expect(i).toBeLessThan(gates.indexOf(step));
+    const inst = gates[i];
+    expect(inst.if).toBeUndefined();
+    expect(inst.env.OASDIFF_VERSION).toBe("1.42.0");
+    expect(inst.run).toContain(
+      "oasdiff_$" + "{OASDIFF_VERSION}_linux_amd64.tar.gz",
+    );
+    expect(inst.run).toContain("checksums.txt");
+    expect(inst.run).toContain("sha256sum --ignore-missing -c");
+    expect(inst.run).not.toContain("${{");
+  });
+  test("checkout has full history for merge-base", () => {
+    expect(gates[0].with["fetch-depth"]).toBe(0);
+  });
+  test("contract config drops generated types but keeps the other paths", () => {
+    const cfg = JSON.parse(
+      readFileSync(join(root, ".shipwright/contract.json"), "utf8"),
+    );
+    expect(cfg.paths).not.toContain("lib/admin-types.ts");
+    expect(cfg.paths).toEqual([
+      "admin/prisma/schema",
+      "admin/prisma/migrations",
+      "admin/openapi.json",
+      "admin/openapi.platform.json",
+      "chat/openapi.json",
+      "chat/prisma/schema.prisma",
+      "chat/prisma/migrations",
+    ]);
+  });
 });
