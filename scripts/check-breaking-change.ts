@@ -8,6 +8,12 @@
  * downstream repo the release conductor lists for this repo has a task that
  * depends on `<task id>@released`.
  *
+ * OpenAPI specs (OPENAPI_SPECS) are classified with `oasdiff breaking
+ * --fail-on ERR` against the merge-base copy: a clean result needs no
+ * pairing, a breaking result applies the pairing rule, and any classifier
+ * failure (missing binary, spawn error, unexpected exit) fails closed. Paths
+ * with no classifier (Prisma, others) keep the touch => pairing rule.
+ *
  * Public repo: output only ever says HOW MANY downstream tasks are missing,
  * never which repos, and no URL or response body is ever printed.
  *
@@ -21,7 +27,9 @@
  * Usage: bun scripts/check-breaking-change.ts [contractConfigPath]
  */
 
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 export type Task = {
   id: string;
@@ -36,6 +44,29 @@ export interface TaskStoreClient {
 }
 export interface ConsumersClient {
   downstreamRepos(upstream: string): Promise<string[]>;
+}
+
+/** Contract paths that have an oasdiff classifier. */
+export const OPENAPI_SPECS = [
+  "admin/openapi.json",
+  "admin/openapi.platform.json",
+  "chat/openapi.json",
+];
+
+export type OasdiffOutcome = {
+  status: number | null;
+  /** True when the binary could not be spawned. */
+  error?: boolean;
+};
+
+export type Classification = "clean" | "breaking" | "failed";
+
+/** With --fail-on ERR: exit 0 = clean, exit 1 = breaking, anything else = failure. */
+export function interpretOasdiff(o: OasdiffOutcome): Classification {
+  if (o.error) return "failed";
+  if (o.status === 0) return "clean";
+  if (o.status === 1) return "breaking";
+  return "failed";
 }
 
 export type Result = { ok: boolean; messages: string[] };
@@ -203,11 +234,50 @@ export function createConsumersClient(
   };
 }
 
+function classifyOpenApi(
+  specs: string[],
+  base: string,
+  head: string,
+  deps: {
+    mergeBase?: (base: string, head: string) => string;
+    readSpec?: (rev: string, path: string) => string | null;
+    oasdiff?: (baseSpec: string, headSpec: string) => OasdiffOutcome;
+  },
+): Classification {
+  const { mergeBase, readSpec, oasdiff } = deps;
+  if (!mergeBase || !readSpec || !oasdiff) return "failed";
+  try {
+    const mb = mergeBase(base, head);
+    let breaking = false;
+    for (const path of specs) {
+      const before = readSpec(mb, path);
+      if (before === null) continue; // new spec: nothing to break
+      const after = readSpec(head, path);
+      if (after === null) {
+        breaking = true; // spec removed
+        continue;
+      }
+      const c = interpretOasdiff(oasdiff(before, after));
+      if (c === "failed") return "failed";
+      if (c === "breaking") breaking = true;
+    }
+    return breaking ? "breaking" : "clean";
+  } catch {
+    return "failed";
+  }
+}
+
 export async function run(
   env: Record<string, string | undefined>,
   deps: {
     changedFiles: (base: string, head: string) => string[];
     contractPaths: string[];
+    /** Merge base of base and head (not the base branch tip). */
+    mergeBase?: (base: string, head: string) => string;
+    /** File content at a revision, or null when absent there. */
+    readSpec?: (rev: string, path: string) => string | null;
+    /** Runs `oasdiff breaking <base> <head> --fail-on ERR` on the two contents. */
+    oasdiff?: (baseSpec: string, headSpec: string) => OasdiffOutcome;
     makeClients?: (e: Record<string, string | undefined>) => {
       taskStore: TaskStoreClient;
       consumers: ConsumersClient;
@@ -252,6 +322,27 @@ export async function run(
       ],
     };
   }
+  const unclassified = touched.filter((f) => !OPENAPI_SPECS.includes(f));
+  if (unclassified.length === 0) {
+    const verdict = classifyOpenApi(touched, base, head, deps);
+    if (verdict === "failed") {
+      return {
+        code: 1,
+        messages: [
+          "breaking-change gate: could not classify the OpenAPI change (classifier unavailable or errored); failing closed.",
+        ],
+      };
+    }
+    if (verdict === "clean") {
+      return {
+        code: 0,
+        messages: [
+          `${touched.length} contract file(s) changed.`,
+          "breaking-change gate: OpenAPI change is non-breaking; no pairing needed.",
+        ],
+      };
+    }
+  }
   const prNumber = Number(env.PR_NUMBER);
   const {
     SHIPWRIGHT_TASK_STORE_URL: tsUrl,
@@ -289,6 +380,38 @@ if (import.meta.main) {
   const configPath = process.argv[2] ?? ".shipwright/contract.json";
   const { code, messages } = await run(process.env, {
     contractPaths: parseContractPaths(readFileSync(configPath, "utf8")),
+    mergeBase: (base, head) => {
+      const r = spawnSync("git", ["merge-base", base, head], {
+        encoding: "utf8",
+      });
+      if (r.status !== 0) throw new Error("git merge-base failed");
+      return r.stdout.trim();
+    },
+    readSpec: (rev, path) => {
+      const r = spawnSync("git", ["show", `${rev}:${path}`], {
+        encoding: "utf8",
+        maxBuffer: 256 * 1024 * 1024,
+      });
+      if (r.status === 0) return r.stdout;
+      const exists = spawnSync("git", ["cat-file", "-e", `${rev}:${path}`]);
+      if (exists.status !== 0) return null; // absent at that revision
+      throw new Error("git show failed");
+    },
+    oasdiff: (baseSpec, headSpec) => {
+      const dir = mkdtempSync(join(tmpdir(), "oasdiff-"));
+      try {
+        const a = join(dir, "base.json");
+        const b = join(dir, "head.json");
+        writeFileSync(a, baseSpec);
+        writeFileSync(b, headSpec);
+        const r = spawnSync("oasdiff", ["breaking", a, b, "--fail-on", "ERR"], {
+          stdio: "ignore",
+        });
+        return { status: r.signal ? null : r.status, error: !!r.error };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
     changedFiles: (base, head) => {
       const r = spawnSync("git", ["diff", "--name-only", `${base}...${head}`], {
         encoding: "utf8",
