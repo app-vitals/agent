@@ -5,6 +5,13 @@ import {
   createTaskStoreClient,
   evaluate,
   interpretOasdiff,
+  hasSquawkSuppression,
+  hasUniqueIndexCreation,
+  interpretSquawk,
+  isMigrationSql,
+  SQUAWK_BREAKING_RULES,
+  type SquawkOutcome,
+  uncoveredSchemaFiles,
   matchContractFiles,
   parseContractPaths,
   parseDiffNames,
@@ -17,6 +24,7 @@ const REPO = "acme/upstream";
 const SECRET_REPOS = ["acme/secret-consumer", "acme/other-consumer"];
 const PATHS = [
   "admin/prisma/schema",
+  "chat/prisma/migrations",
   "admin/openapi.platform.json",
   "chat/openapi.json",
 ];
@@ -236,7 +244,10 @@ describe("run", () => {
     expect(r.code).toBe(0);
   });
   test("contract change with missing config fails closed generically", async () => {
-    const r = await run(base, deps(["admin/prisma/schema/x.prisma"]));
+    const r = await run(
+      base,
+      deps(["chat/prisma/migrations/migration_lock.toml"]),
+    );
     expect(r.code).toBe(1);
     noLeak(r.messages);
   });
@@ -257,13 +268,13 @@ describe("run", () => {
       DOWNSTREAM_CONSUMERS_URL: "https://c",
     };
     const bad = await run(env, {
-      ...deps(["admin/prisma/schema/x.prisma"]),
+      ...deps(["chat/prisma/migrations/migration_lock.toml"]),
       makeClients: () => fakes({ pr: [{ id: "T-1" }] }),
     });
     expect(bad.code).toBe(1);
     noLeak(bad.messages);
     const good = await run(env, {
-      ...deps(["admin/prisma/schema/x.prisma"]),
+      ...deps(["chat/prisma/migrations/migration_lock.toml"]),
       makeClients: () =>
         fakes({
           pr: [{ id: "T-1" }],
@@ -500,17 +511,20 @@ describe("OpenAPI classification", () => {
   });
   test("paths with no classifier keep the touch => pairing rule, even with a clean spec", async () => {
     let ran = false;
-    const { deps } = mk(["chat/openapi.json", "admin/prisma/schema/x.prisma"], {
-      specs: {
-        "mb:chat/openapi.json": SPEC(),
-        "headsha:chat/openapi.json": SPEC(),
+    const { deps } = mk(
+      ["chat/openapi.json", "chat/prisma/migrations/migration_lock.toml"],
+      {
+        specs: {
+          "mb:chat/openapi.json": SPEC(),
+          "headsha:chat/openapi.json": SPEC(),
+        },
+        oasdiff: () => {
+          ran = true;
+          return { status: 0 };
+        },
+        makeClients: () => fakes({ pr: [] }),
       },
-      oasdiff: () => {
-        ran = true;
-        return { status: 0 };
-      },
-      makeClients: () => fakes({ pr: [] }),
-    });
+    );
     const r = await run(pairingEnv, deps);
     expect(r.code).toBe(1);
     expect(r.messages.join()).toContain("no task is linked");
@@ -531,5 +545,518 @@ describe("OpenAPI classification", () => {
     noLeak(r.messages);
     expect(out).not.toMatch(/https?:/);
     expect(out).toContain("2 downstream task(s) missing");
+  });
+});
+
+describe("Prisma migration classification (squawk)", () => {
+  const A = "admin/prisma/migrations";
+  const mig = (name: string) => `${A}/${name}/migration.sql`;
+  const fixture = (name: string) =>
+    require("node:fs").readFileSync(mig(name), "utf8") as string;
+  const env = {
+    GITHUB_EVENT_NAME: "pull_request",
+    GITHUB_REPOSITORY: REPO,
+    PR_NUMBER: "7",
+    PR_BASE_SHA: "basesha",
+    PR_HEAD_SHA: "headsha",
+  };
+  const pairingEnv = {
+    ...env,
+    SHIPWRIGHT_TASK_STORE_URL: "https://ts",
+    SHIPWRIGHT_TASK_STORE_TOKEN: "t",
+    DOWNSTREAM_CONSUMERS_URL: "https://c",
+  };
+  const finding = (rule: string) => ({
+    file: "migration.sql",
+    line: 1,
+    column: 0,
+    level: "Warning",
+    message: "m",
+    note: null,
+    help: null,
+    rule_name: rule,
+    column_end: 1,
+    line_end: 1,
+  });
+  const out = (...rules: string[]): SquawkOutcome => ({
+    status: rules.length ? 1 : 0,
+    stdout: JSON.stringify(rules.map(finding)),
+  });
+  // Style/lock noise squawk adds to every migration.
+  const noise = ["require-lock-timeout", "prefer-robust-stmts"];
+  const mk = (
+    files: string[],
+    contents: Record<string, string | null>,
+    squawk: (sql: string) => SquawkOutcome,
+    makeClients?: () => ReturnType<typeof fakes>,
+  ) => ({
+    contractPaths: [
+      "admin/prisma/schema",
+      "admin/prisma/migrations",
+      "chat/prisma/schema.prisma",
+      "chat/prisma/migrations",
+    ],
+    changedFiles: () => files,
+    readSpec: (rev: string, path: string) => {
+      expect(rev).toBe("headsha");
+      const v = contents[path];
+      return v === undefined ? null : v;
+    },
+    squawk,
+    makeClients,
+  });
+
+  test("allowlist is one config object with the agreed rules", () => {
+    expect([...SQUAWK_BREAKING_RULES].sort()).toEqual(
+      [
+        "ban-drop-column",
+        "ban-drop-table",
+        "ban-drop-type",
+        "ban-drop-constraint",
+        "ban-drop-default",
+        "renaming-column",
+        "renaming-table",
+        "renaming-object",
+        "changing-column-type",
+        "adding-not-nullable-field",
+        "adding-required-field",
+        "disallowed-unique-constraint",
+        "ban-drop-not-null",
+      ].sort(),
+    );
+    for (const r of SQUAWK_BREAKING_RULES) {
+      expect(r).not.toMatch(
+        /lock|timeout|^prefer-|^require-|constraint-missing/,
+      );
+    }
+  });
+  test("selects migration .sql files only", () => {
+    expect(isMigrationSql(mig("x"))).toBe(true);
+    expect(isMigrationSql("chat/prisma/migrations/x/migration.sql")).toBe(true);
+    expect(isMigrationSql("chat/prisma/migrations/migration_lock.toml")).toBe(
+      false,
+    );
+    expect(isMigrationSql("other/prisma/migrations/x/migration.sql")).toBe(
+      false,
+    );
+  });
+  test("interprets squawk output: exit 1 with findings is normal; parse/exit problems fail", () => {
+    expect(interpretSquawk(out())).toEqual({ kind: "clean" });
+    expect(interpretSquawk(out(...noise))).toEqual({ kind: "clean" });
+    expect(interpretSquawk(out(...noise, "ban-drop-column"))).toEqual({
+      kind: "breaking",
+      rules: ["ban-drop-column"],
+    });
+    expect(interpretSquawk({ status: 0, stdout: "not json" }).kind).toBe(
+      "failed",
+    );
+    expect(interpretSquawk({ status: 1, stdout: "{}" }).kind).toBe("failed");
+    expect(interpretSquawk({ status: 2, stdout: "[]" }).kind).toBe("failed");
+    expect(interpretSquawk({ status: null, stdout: "[]" }).kind).toBe("failed");
+    expect(interpretSquawk({ status: 1, stdout: "[]", error: true }).kind).toBe(
+      "failed",
+    );
+    expect(interpretSquawk({ status: 1, stdout: "[]" }).kind).toBe("failed");
+    expect(interpretSquawk(out("syntax-error")).kind).toBe("failed");
+    expect(interpretSquawk({ status: 1, stdout: '[{"x":1}]' }).kind).toBe(
+      "failed",
+    );
+  });
+  test("a wider allowlist is a one-line config change", () => {
+    expect(
+      interpretSquawk(out("require-lock-timeout"), ["require-lock-timeout"]),
+    ).toEqual({ kind: "breaking", rules: ["require-lock-timeout"] });
+  });
+  test("additive migration passes with no pairing and no task-store env", async () => {
+    const name = "20261204000000_add_agent_github_app";
+    const r = await run(
+      env,
+      mk([mig(name)], { [mig(name)]: fixture(name) }, (sql) => {
+        expect(sql).toContain("CREATE TABLE");
+        return out(
+          ...noise,
+          "prefer-bigint-over-int",
+          "adding-foreign-key-constraint",
+        );
+      }),
+    );
+    expect(r.code).toBe(0);
+    expect(r.messages.join()).toContain("non-breaking");
+  });
+  test.each([
+    ["drop column", "20261030000000_drop_agent_type_name", "ban-drop-column"],
+    [
+      "drop table",
+      "20260701010000_drop_chat_threads_messages",
+      "ban-drop-table",
+    ],
+    [
+      "rename",
+      "20261201000000_rename_user_notification_prefs_to_user_prefs",
+      "renaming-table",
+    ],
+    [
+      "type change",
+      "20261009000000_chat_token_usage_bigint",
+      "changing-column-type",
+    ],
+    [
+      "SET NOT NULL",
+      "20260727120000_add_not_null_to_agent_author_allowlist",
+      "adding-not-nullable-field",
+    ],
+  ])("%s migration is breaking and applies pairing", async (_n, name, rule) => {
+    const deps = mk(
+      [mig(name)],
+      { [mig(name)]: fixture(name) },
+      () => out(...noise, rule),
+      () => fakes({ pr: [] }),
+    );
+    const r = await run(pairingEnv, deps);
+    expect(r.code).toBe(1);
+    expect(r.messages.join()).toContain("no task is linked");
+    const ok = await run(pairingEnv, {
+      ...deps,
+      makeClients: () => fakes({ pr: [{ id: "T-1" }], consumers: [] }),
+    });
+    expect(ok.code).toBe(0);
+  });
+  test("lock-only and style-only findings pass", async () => {
+    const name = "20261030000000_drop_agent_type_name";
+    const r = await run(
+      env,
+      mk([mig(name)], { [mig(name)]: "SELECT 1;" }, () =>
+        out(
+          "require-lock-timeout",
+          "require-statement-timeout",
+          "prefer-robust-stmts",
+        ),
+      ),
+    );
+    expect(r.code).toBe(0);
+  });
+  test("only changed migrations are linted; deleted ones are ignored", async () => {
+    const seen: string[] = [];
+    const a = mig("a");
+    const gone = mig("gone");
+    const r = await run(
+      env,
+      mk([a, gone, "README.md"], { [a]: "SELECT 1;", [gone]: null }, (sql) => {
+        seen.push(sql);
+        return out();
+      }),
+    );
+    expect(r.code).toBe(0);
+    expect(seen).toEqual(["SELECT 1;"]);
+  });
+  test.each([
+    ["spawn error", () => ({ status: null, stdout: "", error: true })],
+    ["unexpected exit", () => ({ status: 3, stdout: "[]" })],
+    ["unparseable JSON", () => ({ status: 1, stdout: "oops" })],
+    ["syntax error finding", () => out("syntax-error")],
+    [
+      "runner throws",
+      () => {
+        throw new Error("https://secret-host");
+      },
+    ],
+  ])("squawk failure (%s) fails closed", async (_n, squawk) => {
+    const a = mig("a");
+    const r = await run(env, mk([a], { [a]: "SELECT 1;" }, squawk));
+    expect(r.code).toBe(1);
+    expect(r.messages.join()).toContain("could not classify");
+    expect(r.messages.join()).not.toContain("secret-host");
+  });
+  test.each([
+    [
+      "inline rule ignore",
+      '-- squawk-ignore ban-drop-column\nALTER TABLE "a" DROP COLUMN "b";',
+    ],
+    ["file ignore", '-- squawk-ignore-file\nALTER TABLE "a" DROP COLUMN "b";'],
+    [
+      "file ignore, no space",
+      '--squawk-ignore-file\nALTER TABLE "a" DROP COLUMN "b";',
+    ],
+    [
+      "block comment ignore",
+      '/* squawk-ignore-file */\nALTER TABLE "a" DROP COLUMN "b";',
+    ],
+    [
+      "upper case",
+      '-- SQUAWK-IGNORE ban-drop-column\nALTER TABLE "a" DROP COLUMN "b";',
+    ],
+  ])(
+    "squawk suppression comment (%s) fails closed without trusting squawk",
+    async (_n, sql) => {
+      expect(hasSquawkSuppression(sql)).toBe(true);
+      const a = mig("a");
+      let ran = false;
+      // squawk would honour the comment and report nothing: the gate must not.
+      const r = await run(
+        env,
+        mk([a], { [a]: sql }, () => {
+          ran = true;
+          return out();
+        }),
+      );
+      expect(r.code).toBe(1);
+      expect(r.messages.join()).toContain("squawk-ignore");
+      expect(ran).toBe(false);
+    },
+  );
+  // squawk-cli 2.74.0 output (empty config) for the SQL Prisma emits.
+  const uniqueSql = 'CREATE UNIQUE INDEX "a_y_key" ON "a"("y");';
+  const indexSql = 'CREATE INDEX "a_z_idx" ON "a"("z");';
+  const dropNotNullSql = 'ALTER TABLE "a" ALTER COLUMN "x" DROP NOT NULL;';
+  const indexNoise = [
+    ...noise,
+    "require-concurrent-index-creation",
+    "require-statement-timeout",
+  ];
+  test.each([
+    ["Prisma unique index", uniqueSql, () => out(...indexNoise)],
+    [
+      "Prisma DROP NOT NULL",
+      dropNotNullSql,
+      () => out(...noise, "ban-drop-not-null"),
+    ],
+  ])(
+    "%s migration is breaking and applies pairing",
+    async (_n, sql, squawk) => {
+      const a = mig("a");
+      const noEnv = await run(env, mk([a], { [a]: sql }, squawk));
+      expect(noEnv.code).toBe(1);
+      expect(noEnv.messages.join()).not.toContain("non-breaking");
+      const unpaired = await run(
+        pairingEnv,
+        mk([a], { [a]: sql }, squawk, () => fakes({ pr: [] })),
+      );
+      expect(unpaired.code).toBe(1);
+      expect(unpaired.messages.join()).toContain("no task is linked");
+      const paired = await run(
+        pairingEnv,
+        mk([a], { [a]: sql }, squawk, () =>
+          fakes({ pr: [{ id: "T-1" }], consumers: [] }),
+        ),
+      );
+      expect(paired.code).toBe(0);
+    },
+  );
+  test("a plain non-unique index stays non-breaking", async () => {
+    expect(hasUniqueIndexCreation(indexSql)).toBe(false);
+    const a = mig("a");
+    const r = await run(
+      env,
+      mk([a], { [a]: indexSql }, () => out(...indexNoise)),
+    );
+    expect(r.code).toBe(0);
+    expect(r.messages.join()).toContain("non-breaking");
+  });
+  test.each([
+    ["Prisma form", uniqueSql],
+    [
+      "lower case, concurrently",
+      'create  unique\nindex concurrently "k" on "a"("y");',
+    ],
+    ["after a block comment", `/* note */ ${uniqueSql}`],
+    ["after a line comment", `-- note\n${uniqueSql}`],
+    ["after a quoted --", `SELECT '--'; ${uniqueSql}`],
+  ])("detects a unique index (%s)", (_n, sql) => {
+    expect(hasUniqueIndexCreation(sql)).toBe(true);
+  });
+  test.each([
+    ["line comment", `-- ${uniqueSql}\n${indexSql}`],
+    ["block comment", `/* ${uniqueSql} */\n${indexSql}`],
+    ["nested block comment", `/* a /* b */ ${uniqueSql} */\n${indexSql}`],
+  ])("a unique index in a %s does not count", async (_n, sql) => {
+    expect(hasUniqueIndexCreation(sql)).toBe(false);
+    const a = mig("a");
+    const r = await run(
+      env,
+      mk([a], { [a]: sql }, () => out(...indexNoise)),
+    );
+    expect(r.code).toBe(0);
+  });
+  test.each([
+    [
+      "new table, Prisma form",
+      `CREATE TABLE "a" ("y" TEXT);\n${uniqueSql}`,
+      false,
+    ],
+    [
+      "new unquoted table",
+      "CREATE TABLE a (y TEXT);\nCREATE UNIQUE INDEX k ON A (y);",
+      false,
+    ],
+    ["other table", `CREATE TABLE "b" ("y" TEXT);\n${uniqueSql}`, true],
+    [
+      "case-sensitive quoted name",
+      `CREATE TABLE "A" ("y" TEXT);\n${uniqueSql}`,
+      true,
+    ],
+    [
+      "IF NOT EXISTS table",
+      `CREATE TABLE IF NOT EXISTS "a" ("y" TEXT);\n${uniqueSql}`,
+      true,
+    ],
+    [
+      "one new, one existing",
+      `CREATE TABLE "b" ("y" TEXT);\nCREATE UNIQUE INDEX "b_y_key" ON "b"("y");\n${uniqueSql}`,
+      true,
+    ],
+    ["table only in a comment", `-- CREATE TABLE "a"\n${uniqueSql}`, true],
+    ["unparseable target", "CREATE UNIQUE INDEX;", true],
+  ])(
+    "unique index exemption for tables created in the migration (%s)",
+    (_n, sql, hit) => {
+      expect(hasUniqueIndexCreation(sql)).toBe(hit);
+    },
+  );
+  test("missing squawk dependency fails closed", async () => {
+    const a = mig("a");
+    const deps = mk([a], { [a]: "SELECT 1;" }, () => out());
+    const r = await run(env, { ...deps, squawk: undefined });
+    expect(r.code).toBe(1);
+  });
+  test.each([["admin/prisma/schema/x.prisma"], ["chat/prisma/schema.prisma"]])(
+    "schema-only change (%s) with no migration falls through to pairing",
+    async (file) => {
+      let ran = false;
+      const squawk = () => {
+        ran = true;
+        return out();
+      };
+      // No task-store env: the pairing lookup cannot run, so it fails closed.
+      const noEnv = await run(env, mk([file], {}, squawk));
+      expect(noEnv.code).toBe(1);
+      // Unpaired: no linked task.
+      const unpaired = await run(
+        pairingEnv,
+        mk([file], {}, squawk, () => fakes({ pr: [] })),
+      );
+      expect(unpaired.code).toBe(1);
+      expect(unpaired.messages.join()).toContain("no task is linked");
+      // Paired: linked task, no outstanding downstream consumers.
+      const paired = await run(
+        pairingEnv,
+        mk([file], {}, squawk, () =>
+          fakes({ pr: [{ id: "T-1" }], consumers: [] }),
+        ),
+      );
+      expect(paired.code).toBe(0);
+      expect(ran).toBe(false);
+    },
+  );
+  test("schema + migration in the same package is covered", async () => {
+    const a = mig("a");
+    const r = await run(
+      env,
+      mk(["admin/prisma/schema/x.prisma", a], { [a]: "SELECT 1;" }, () =>
+        out(),
+      ),
+    );
+    expect(r.code).toBe(0);
+  });
+  test("a migration in the other package does not cover a schema", async () => {
+    const c = "chat/prisma/migrations/a/migration.sql";
+    expect(uncoveredSchemaFiles(["admin/prisma/schema/x.prisma"], [c])).toEqual(
+      ["admin/prisma/schema/x.prisma"],
+    );
+    const r = await run(
+      env,
+      mk(["admin/prisma/schema/x.prisma", c], { [c]: "SELECT 1;" }, () =>
+        out(),
+      ),
+    );
+    expect(r.code).toBe(1);
+    const paired = await run(
+      pairingEnv,
+      mk(
+        ["admin/prisma/schema/x.prisma", c],
+        { [c]: "SELECT 1;" },
+        () => out(),
+        () => fakes({ pr: [{ id: "T-1" }], consumers: [] }),
+      ),
+    );
+    expect(paired.code).toBe(0);
+  });
+  test("a deleted migration does not cover a schema change", async () => {
+    const a = mig("a");
+    const r = await run(
+      env,
+      mk(["admin/prisma/schema/x.prisma", a], { [a]: null }, () => out()),
+    );
+    expect(r.code).toBe(1);
+  });
+  test("schema + breaking migration needs pairing", async () => {
+    const a = mig("a");
+    const r = await run(
+      pairingEnv,
+      mk(
+        ["admin/prisma/schema/x.prisma", a],
+        { [a]: "x" },
+        () => out("ban-drop-table"),
+        () => fakes({ pr: [] }),
+      ),
+    );
+    expect(r.code).toBe(1);
+    expect(r.messages.join()).toContain("no task is linked");
+  });
+  test("mixed PR: clean migration plus breaking OpenAPI needs pairing; failed squawk fails closed", async () => {
+    const a = mig("a");
+    const base = mk(
+      [a, "chat/openapi.json"],
+      { [a]: "SELECT 1;" },
+      () => out(),
+      () => fakes({ pr: [] }),
+    );
+    const deps = {
+      ...base,
+      contractPaths: [...base.contractPaths, "chat/openapi.json"],
+      mergeBase: () => "mb",
+      readSpec: (rev: string, p: string) =>
+        p === a ? "SELECT 1;" : rev === "mb" ? "{}" : '{"x":1}',
+      oasdiff: () => ({ status: 1 }),
+    };
+    const r = await run(pairingEnv, deps);
+    expect(r.code).toBe(1);
+    expect(r.messages.join()).toContain("no task is linked");
+    const f = await run(pairingEnv, {
+      ...deps,
+      squawk: () => ({ status: null, stdout: "" }),
+    });
+    expect(f.messages.join()).toContain("could not classify");
+  });
+  test("clean migration plus clean OpenAPI passes", async () => {
+    const a = mig("a");
+    const base = mk([a, "chat/openapi.json"], { [a]: "SELECT 1;" }, () =>
+      out(),
+    );
+    const r = await run(env, {
+      ...base,
+      contractPaths: [...base.contractPaths, "chat/openapi.json"],
+      mergeBase: () => "mb",
+      readSpec: (_rev: string, p: string) => (p === a ? "SELECT 1;" : "{}"),
+      oasdiff: () => ({ status: 0 }),
+    });
+    expect(r.code).toBe(0);
+  });
+  test("a migration plus an unclassified path keeps touch => pairing without running squawk", async () => {
+    const a = mig("a");
+    let ran = false;
+    const r = await run(
+      pairingEnv,
+      mk(
+        [a, "chat/prisma/migrations/migration_lock.toml"],
+        { [a]: "SELECT 1;" },
+        () => {
+          ran = true;
+          return out();
+        },
+        () => fakes({ pr: [] }),
+      ),
+    );
+    expect(r.code).toBe(1);
+    expect(ran).toBe(false);
   });
 });
