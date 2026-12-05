@@ -18,6 +18,7 @@
     "./admin-boot": "./src/admin-boot.ts",
     "./admin-extension": "./src/admin-extension.ts",
     "./admin-spec": "./src/admin-spec.ts",
+    "./admin-ui-help-catalogue": "./src/admin-ui-help-catalogue.ts",
     "./main": "./src/main.ts",
     "./openapi-schemas": "./src/openapi-schemas.ts",
     "./platform-routes": "./src/platform-routes.ts",
