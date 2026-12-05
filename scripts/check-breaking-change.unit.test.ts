@@ -4,20 +4,22 @@ import {
   createConsumersClient,
   createTaskStoreClient,
   evaluate,
-  interpretOasdiff,
+  HELP_CATALOGUE_PATH,
   hasSquawkSuppression,
   hasUniqueIndexCreation,
+  interpretOasdiff,
   interpretSquawk,
   isMigrationSql,
-  SQUAWK_BREAKING_RULES,
-  type SquawkOutcome,
-  uncoveredSchemaFiles,
   matchContractFiles,
   parseContractPaths,
   parseDiffNames,
+  parseHelpAnchors,
   run,
+  SQUAWK_BREAKING_RULES,
+  type SquawkOutcome,
   type Task,
   type TaskStoreClient,
+  uncoveredSchemaFiles,
 } from "./check-breaking-change.ts";
 
 const REPO = "acme/upstream";
@@ -1230,5 +1232,107 @@ describe("Prisma migration classification (squawk)", () => {
     );
     expect(r.code).toBe(1);
     expect(ran).toBe(false);
+  });
+});
+
+describe("help catalogue anchor pairing", () => {
+  const env = {
+    GITHUB_EVENT_NAME: "pull_request",
+    GITHUB_REPOSITORY: REPO,
+    PR_NUMBER: "7",
+    PR_BASE_SHA: "basesha",
+    PR_HEAD_SHA: "headsha",
+  };
+  const pairingEnv = {
+    ...env,
+    SHIPWRIGHT_TASK_STORE_URL: "https://ts",
+    SHIPWRIGHT_TASK_STORE_TOKEN: "t",
+    DOWNSTREAM_CONSUMERS_URL: "https://c",
+  };
+  const cat = (entries: [string, string, string][]) =>
+    `export interface HelpEntry {\n  anchor: string;\n}\n\nexport const HELP_CATALOGUE = {\n${entries
+      .map(
+        ([k, summary, anchor]) =>
+          `  ${k}: {\n    summary: "${summary}",\n    anchor: "${anchor}",\n  },\n`,
+      )
+      .join("")}} as const;\n`;
+  const BASE = cat([
+    ["a", "Alpha", "a"],
+    ["b", "Beta", "b"],
+  ]);
+  const mk = (
+    base: string | null | Error,
+    head: string | null | Error,
+    exportsVerdict: "clean" | "breaking" = "clean",
+  ) => ({
+    contractPaths: ["admin/src"],
+    changedFiles: () => [HELP_CATALOGUE_PATH],
+    mergeBase: () => "mb",
+    readSpec: (rev: string) => {
+      const v = rev === "mb" ? base : head;
+      if (v instanceof Error) throw v;
+      return v;
+    },
+    exportsClassifier: () => exportsVerdict,
+    makeClients: () => fakes({ pr: [] }),
+  });
+
+  test("parses anchors only from the catalogue literal", () => {
+    expect([...(parseHelpAnchors(BASE) ?? [])]).toEqual(["a", "b"]);
+    expect(parseHelpAnchors("export const X = {};")).toBeNull();
+    expect(parseHelpAnchors(cat([]))).toBeNull();
+  });
+  test("an added anchor applies the pairing rule", async () => {
+    const head = cat([
+      ["a", "Alpha", "a"],
+      ["b", "Beta", "b"],
+      ["c", "Gamma", "c"],
+    ]);
+    const r = await run(pairingEnv, mk(BASE, head));
+    expect(r.code).toBe(1);
+    expect(r.messages.join()).toContain("no task is linked");
+  });
+  test("a summary-only change and no change pass with no pairing", async () => {
+    const edited = cat([
+      ["a", "Alpha changed", "a"],
+      ["b", "Beta", "b"],
+    ]);
+    for (const head of [edited, BASE]) {
+      const r = await run(env, mk(BASE, head));
+      expect(r.code).toBe(0);
+      expect(r.messages.join()).toContain("adds no anchors");
+    }
+  });
+  test("a renamed anchor is breaking (new value and exported classifier)", async () => {
+    const head = cat([
+      ["a", "Alpha", "a2"],
+      ["b", "Beta", "b"],
+    ]);
+    expect((await run(pairingEnv, mk(BASE, head))).code).toBe(1);
+    expect((await run(pairingEnv, mk(BASE, head, "breaking"))).code).toBe(1);
+  });
+  test("a removed anchor is breaking via the exported classifier", async () => {
+    const head = cat([["a", "Alpha", "a"]]);
+    expect((await run(pairingEnv, mk(BASE, head, "breaking"))).code).toBe(1);
+  });
+  test("an unreadable or unparseable catalogue fails closed with counts-only output", async () => {
+    for (const [b, h] of [
+      [null, BASE],
+      [BASE, null],
+      [BASE, new Error("secret-path boom")],
+      ["not a catalogue", BASE],
+      [BASE, "export const HELP_CATALOGUE = {\n} as const;\n"],
+    ] as const) {
+      const r = await run(env, mk(b, h));
+      expect(r.code).toBe(1);
+      const out = r.messages.join();
+      expect(out).toContain("could not read or parse the help catalogue");
+      expect(out).not.toContain("secret-path");
+    }
+  });
+  test("a missing readSpec or mergeBase dep fails closed", async () => {
+    const d = mk(BASE, BASE);
+    expect((await run(env, { ...d, readSpec: undefined })).code).toBe(1);
+    expect((await run(env, { ...d, mergeBase: undefined })).code).toBe(1);
   });
 });

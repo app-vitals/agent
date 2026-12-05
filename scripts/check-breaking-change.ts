@@ -32,6 +32,13 @@
  * emit/break-check failure fails closed. Every classifier must be clean to
  * skip pairing. Paths with no classifier at all keep the touch => pairing rule.
  *
+ * Help-catalogue anchors (HELP_CATALOGUE_PATH) are checked in addition: a
+ * docs consumer needs a section per anchor, so an anchor added since the merge
+ * base applies the pairing rule even though the exported type is unchanged
+ * (renames and removals are already breaking for the exported-TS classifier).
+ * Summary-only or no changes pass; a file unreadable or unparseable at either
+ * revision fails closed.
+ *
  * Public repo: output only ever says HOW MANY downstream tasks are missing,
  * never which repos, and no URL or response body is ever printed.
  *
@@ -495,6 +502,52 @@ function classifyOpenApi(
   }
 }
 
+/** Help-tooltip catalogue whose anchors docs consumers link to. */
+export const HELP_CATALOGUE_PATH = "admin/src/admin-ui-help-catalogue.ts";
+
+/**
+ * Anchor values inside the HELP_CATALOGUE object literal, or null when the
+ * declaration or its anchors cannot be found.
+ */
+export function parseHelpAnchors(source: string): Set<string> | null {
+  const start = source.search(/export const HELP_CATALOGUE\b/);
+  if (start === -1) return null;
+  const rest = source.slice(start);
+  // The literal ends at the first closing brace in column 0 (formatted code).
+  const end = rest.search(/\n\}/);
+  const body = end === -1 ? rest : rest.slice(0, end);
+  const anchors = new Set<string>();
+  for (const m of body.matchAll(/^\s*anchor:\s*(["'])([^"'\\\n]*)\1/gm)) {
+    anchors.add(m[2] as string);
+  }
+  return anchors.size > 0 ? anchors : null;
+}
+
+/** "breaking" when an anchor was added, "clean" when none was, else "failed". */
+function classifyHelpAnchors(
+  base: string,
+  head: string,
+  deps: {
+    mergeBase?: (base: string, head: string) => string;
+    readSpec?: (rev: string, path: string) => string | null;
+  },
+): Classification {
+  const { mergeBase, readSpec } = deps;
+  if (!mergeBase || !readSpec) return "failed";
+  try {
+    const before = readSpec(mergeBase(base, head), HELP_CATALOGUE_PATH);
+    const after = readSpec(head, HELP_CATALOGUE_PATH);
+    if (before === null || after === null) return "failed";
+    const was = parseHelpAnchors(before);
+    const now = parseHelpAnchors(after);
+    if (!was || !now) return "failed";
+    for (const a of now) if (!was.has(a)) return "breaking";
+    return "clean";
+  } catch {
+    return "failed";
+  }
+}
+
 function classifyExportsTs(
   base: string,
   head: string,
@@ -715,6 +768,21 @@ export async function run(
       verdicts.push(v);
       clean.push(
         "breaking-change gate: exported TypeScript surface change is non-breaking; no pairing needed.",
+      );
+    }
+    if (touched.includes(HELP_CATALOGUE_PATH)) {
+      const v = classifyHelpAnchors(base, head, deps);
+      if (v === "failed") {
+        return {
+          code: 1,
+          messages: [
+            "breaking-change gate: could not read or parse the help catalogue anchors at the merge base or head; failing closed.",
+          ],
+        };
+      }
+      verdicts.push(v);
+      clean.push(
+        "breaking-change gate: help catalogue adds no anchors; no pairing needed.",
       );
     }
     if (verdicts.every((v) => v === "clean")) {
