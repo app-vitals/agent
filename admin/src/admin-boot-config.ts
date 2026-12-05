@@ -583,3 +583,27 @@ export function resolveTrialExpiryWarningDays(
   if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
   return parsed;
 }
+
+/**
+ * Production startup guard for the secrets-at-rest key. In production
+ * (NODE_ENV=production) a missing SHIPWRIGHT_ENCRYPTION_KEY would silently
+ * store agent env values as plain text, so boot refuses unless
+ * SHIPWRIGHT_ALLOW_PLAINTEXT_ENV=true explicitly opts into that. Outside
+ * production nothing changes. Returns a warning to log when the opt-out is
+ * in effect; throws (with how to generate a key) when boot must be refused.
+ */
+export function checkEncryptionKeyForProduction(
+  env: Record<string, string | undefined>,
+): { warning?: string } {
+  if (env.NODE_ENV !== "production") return {};
+  if (env.SHIPWRIGHT_ENCRYPTION_KEY) return {};
+  if (env.SHIPWRIGHT_ALLOW_PLAINTEXT_ENV === "true") {
+    return {
+      warning:
+        "SHIPWRIGHT_ALLOW_PLAINTEXT_ENV=true — running in production without SHIPWRIGHT_ENCRYPTION_KEY; agent env values are stored in plain text",
+    };
+  }
+  throw new Error(
+    "SHIPWRIGHT_ENCRYPTION_KEY is required when NODE_ENV=production. Generate one with: openssl rand -hex 32. To knowingly store agent env values in plain text instead, set SHIPWRIGHT_ALLOW_PLAINTEXT_ENV=true.",
+  );
+}
