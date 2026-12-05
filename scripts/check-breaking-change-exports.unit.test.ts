@@ -18,6 +18,9 @@ import {
   isExportedSurfaceInput,
   isIgnorableUnderExportDirs,
   planSubpaths,
+  GENERATED_EXCLUSION_REASON,
+  GENERATED_SUBPATHS,
+  NON_TS_EXCLUSION_REASON,
   reportSaysBreaking,
   scrubbedBreakCheckEnv,
   selectAffectedSubpaths,
@@ -71,6 +74,11 @@ describe("which changed files feed the classifier", () => {
     ]) {
       expect(isExportedSurfaceInput(f)).toBe(false);
     }
+  });
+  test("the generated lib/admin-types.ts is not an input and is ignorable", () => {
+    expect(isExportedSurfaceInput("lib/admin-types.ts")).toBe(false);
+    expect(isIgnorableUnderExportDirs("lib/admin-types.ts")).toBe(true);
+    expect(isExportedSurfaceInput("lib/package.json")).toBe(true);
   });
   test("only tests, fixtures, test-support and .d.ts beneath the source dirs are ignorable", () => {
     for (const f of [
@@ -551,6 +559,59 @@ describe("classifyExportedTs with injected tools", () => {
         "breaking",
       );
     }
+  });
+
+  describe("generated ./admin-types subpath", () => {
+    const withAdminTypes = (deps: ExportsDeps, revs: string[]) => {
+      for (const rev of revs) {
+        editLibExports(deps, rev, (e) => {
+          e["./admin-types"] = "./admin-types.ts";
+        });
+      }
+    };
+    // Additive regeneration: head adds components.schemas members.
+    const regenDecl = (side: "base" | "head", file: string) =>
+      file === "lib/admin-types.d.ts"
+        ? `export interface components { schemas: { A: string${side === "head" ? "; B: string" : ""} } }`
+        : "export declare const v: 1;";
+
+    test("is excluded from the snapshot with its own reason", () => {
+      const plan = planSubpaths(
+        { "./x": "./x.ts", "./admin-types": "./admin-types.ts" },
+        () => [],
+        GENERATED_SUBPATHS.lib,
+      );
+      expect(plan.entries).toEqual({ "./x": "./x.ts" });
+      expect(plan.excluded).toEqual({
+        "./admin-types": GENERATED_EXCLUSION_REASON,
+      });
+      expect(GENERATED_EXCLUSION_REASON).not.toBe(NON_TS_EXCLUSION_REASON);
+    });
+
+    test("an additive regeneration of the generated types is clean", () => {
+      const { deps, calls } = fakeDeps({
+        declOf: (side, file) => regenDecl(side, file),
+        bc: () => ({ status: 1, report: { hasBreakingChanges: true } }),
+      });
+      withAdminTypes(deps, ["mb", "head"]);
+      expect(classifyExportedTs("mb", "head", deps)).toBe("clean");
+      expect(calls.bc).toHaveLength(0);
+    });
+
+    test("removing or retargeting the ./admin-types export is breaking", () => {
+      const removed = fakeDeps({ declOf: regenDecl });
+      withAdminTypes(removed.deps, ["mb"]);
+      expect(classifyExportedTs("mb", "head", removed.deps)).toBe("breaking");
+
+      const retargeted = fakeDeps({ declOf: regenDecl });
+      withAdminTypes(retargeted.deps, ["mb"]);
+      editLibExports(retargeted.deps, "head", (e) => {
+        e["./admin-types"] = "./admin-types.moved.ts";
+      });
+      expect(classifyExportedTs("mb", "head", retargeted.deps)).toBe(
+        "breaking",
+      );
+    });
   });
 
   test("an unchanged excluded non-TS export is clean", () => {
