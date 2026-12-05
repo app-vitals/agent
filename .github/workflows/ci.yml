@@ -79,10 +79,29 @@ jobs:
           fi
           bun run check:private-terms
 
+      # oasdiff classifies OpenAPI contract changes in the breaking-change
+      # gate. Pinned release tarball, verified against the release checksums.
+      - name: Install oasdiff
+        env:
+          OASDIFF_VERSION: 1.42.0
+        run: |
+          set -euo pipefail
+          base="https://github.com/oasdiff/oasdiff/releases/download/v${OASDIFF_VERSION}"
+          tarball="oasdiff_${OASDIFF_VERSION}_linux_amd64.tar.gz"
+          dir="$(mktemp -d)"
+          curl -sSfL "$base/$tarball" -o "$dir/$tarball"
+          curl -sSfL "$base/checksums.txt" -o "$dir/checksums.txt"
+          (cd "$dir" && sha256sum --ignore-missing -c checksums.txt)
+          tar -xzf "$dir/$tarball" -C "$dir" oasdiff
+          sudo install -m 0755 "$dir/oasdiff" /usr/local/bin/oasdiff
+          oasdiff --version
+
       # Breaking-change gate: a PR touching a contract path declared in
       # .shipwright/contract.json must be linked to a planned task, and every
       # downstream repo the conductor lists must have a task depending on it
-      # @released. Passes on push events and when no contract path changed.
+      # @released, unless every changed path is an OpenAPI spec that oasdiff
+      # classifies as non-breaking against the merge base. Passes on push
+      # events and when no contract path changed.
       # Fork PRs receive no secrets, so they fail closed only when a contract
       # path changed. Output carries counts only, never repo names.
       - name: Breaking-change gate

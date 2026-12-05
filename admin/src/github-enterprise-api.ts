@@ -19,6 +19,7 @@
 import { createPrivateKey } from "node:crypto";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
+import type { IsAdminSession } from "./admin-session.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
 import {
   type AgentGitHubAppService,
@@ -101,6 +102,8 @@ export interface GithubEnterpriseApiDeps {
   agentGitHubAppService?: Pick<AgentGitHubAppService, "list">;
   sessionSecret: string;
   adminApiKeys?: Map<string, AdminApiKey>;
+  /** Re-derives the session admin flag from the allow-list per request. */
+  isAdminSession?: IsAdminSession;
   agentTokenService: Pick<AgentTokenService, "validate">;
   /**
    * GLC-2.4: marks the GitHub cache stale. Backs POST /github-enterprise/refresh
@@ -233,6 +236,16 @@ const OrgsQuerySchema = AccountQuerySchema.extend({
     .min(1)
     .optional()
     .openapi({ param: { name: "agentId", in: "query" } }),
+  appId: z
+    .string()
+    .min(1)
+    .optional()
+    .openapi({
+      param: { name: "appId", in: "query" },
+      example: "12345",
+      description:
+        "Which of the agent's GitHub Apps to report installed state for (App id or row id). Required with agentId when the agent has more than one App.",
+    }),
 });
 
 const OrgsResultSchema = z
@@ -756,6 +769,7 @@ export function createGithubEnterpriseApp(
       sessionSecret: deps.sessionSecret,
       agentTokenService: deps.agentTokenService,
       adminApiKeys: deps.adminApiKeys,
+      isAdminSession: deps.isAdminSession,
     })(),
   );
 
@@ -1063,14 +1077,14 @@ export function createGithubEnterpriseApp(
 
   app.openapi(orgsRoute, async (c) => {
     requireAdmin(c);
-    const { agentId, accountId } = c.req.valid("query");
+    const { agentId, appId, accountId } = c.req.valid("query");
     const installer = await appService.get("installer", accountId);
     if (!installer) return c.json({ configured: false, orgs: [] }, 200);
 
     let agentAppSlug: string | null = null;
     let agentAppReason: string | null = null;
     if (agentId) {
-      const agent = await agentApp(agentId);
+      const agent = await resolveAgentApp(agentId, appId);
       agentAppSlug = agent.slug;
       if (!agent.clientId) {
         if (!agent.slug) {

@@ -3970,6 +3970,8 @@ export interface paths {
                     /** @description Account whose App pair to read/write. Omit for the deployment-wide pair. */
                     accountId?: string;
                     agentId?: string;
+                    /** @description Which of the agent's GitHub Apps to report installed state for (App id or row id). Required with agentId when the agent has more than one App. */
+                    appId?: string;
                 };
                 header?: never;
                 path?: never;

@@ -20,6 +20,7 @@
  */
 
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
+import type { IsAdminSession } from "./admin-session.ts";
 import type { AgentCronJob } from "./agent-cron-jobs.ts";
 import type { AgentEnvBundle } from "./agent-envs.ts";
 import {
@@ -224,6 +225,8 @@ export interface AgentRuntimeDeps {
   sessionSecret: string;
   /** Parsed SHIPWRIGHT_ADMIN_API_KEYS — optional; absent means env key auth is disabled. */
   adminApiKeys?: Map<string, AdminApiKey>;
+  /** Re-derives the session admin flag from the allow-list per request. */
+  isAdminSession?: IsAdminSession;
   /** Extension-declared tools-token rules (tools-token-policy.ts). */
   toolsTokenPolicy?: readonly ToolsTokenPolicyRule[];
   /** Token service for per-agent bearer token validation. */
@@ -318,6 +321,7 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
   const requireAuth = createAdminAuthFactory({
     sessionSecret: deps.sessionSecret,
     adminApiKeys: deps.adminApiKeys,
+    isAdminSession: deps.isAdminSession,
     agentTokenService: deps.agentTokenService,
   })({ toolsTokenPolicy: deps.toolsTokenPolicy });
 
