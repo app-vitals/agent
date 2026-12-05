@@ -19,7 +19,9 @@ The gate keeps its shape (linked task plus a `@released` consumer task per downs
 - A clean classification passes with no consumer pairing; any breaking result applies today's rule.
 - Fail closed on any tool, lookup or build error, and for any contract path with no classifier.
 - Output stays counts-only (public repo): never repo names, URLs or response bodies.
-- `lib/admin-types.ts` is generated from `admin/openapi.platform.json` and already tied to it by the "Admin types drift gate", so it is covered by the spec classification and stops triggering the gate on its own.
+- `lib/admin-types.ts` stays listed in `contract.json` but is generated from `admin/openapi.platform.json` and already tied to it by the "Admin types drift gate". The gate maps it to the `admin/openapi.platform.json` classification (it is never classified on its own), so it stops triggering pairing by itself.
+- Prisma schema files (`admin/prisma/schema`, `chat/prisma/schema.prisma`) stay in `contract.json` but are treated as derived from the migrations: only the migration diff is classified, and a schema-only change with no migration change classifies as non-breaking (the drift between schema and migrations is not this gate's concern). Under fail-closed, any other contract path with no classifier or mapping still blocks.
+- The TypeScript surface of `lib`, `runtime` and `admin` has no entries in `contract.json`, so 3.1 runs break-check unconditionally in the gate whenever the PR touches those packages' source (a gate-internal path list, not a `contract.json` change), and fails closed on tool errors.
 - `.shipwright/contract.json` keeps listing the contract surfaces (plan-session reads it to pair consumer tasks); only the blunt "touched means pairing" rule in the gate is retired, per surface as each classifier lands. Until 2.1 lands the Prisma paths stay on the old rule.
 
 ### Upfront investigation (so the tasks do not block)
@@ -33,9 +35,9 @@ The gate keeps its shape (linked task plus a `@released` consumer task per downs
 
 | Task | Title | Depends on | Complexity | Model | Cleanup |
 |------|-------|------------|-----------|-------|---------|
-| 1.1 | feat: classify OpenAPI contract changes with oasdiff in the breaking-change gate | none | 4 | sonnet | retires the blunt rule for the OpenAPI specs; `lib/admin-types.ts` leaves the contract list |
-| 2.1 | feat: classify Prisma migration changes with squawk in the breaking-change gate | 1.1 | 4 | sonnet | retires the blunt rule for Prisma schema and migrations |
-| 3.1 | feat: classify exported TypeScript API changes with break-check in the breaking-change gate | 1.1 | 4 | sonnet | none (new coverage); makes the additive-only docs rule enforced |
+| 1.1 | feat: classify OpenAPI contract changes with oasdiff in the breaking-change gate | none | 4 | sonnet | retires the blunt rule for the OpenAPI specs; `lib/admin-types.ts` stays in `contract.json` but is mapped to the `openapi.platform.json` classification |
+| 2.1 | feat: classify Prisma migration changes with squawk in the breaking-change gate | 1.1 | 4 | sonnet | retires the blunt rule for Prisma: classifies the migration diff only; schema files are treated as derived from migrations |
+| 3.1 | feat: classify exported TypeScript API changes with break-check in the breaking-change gate | 1.1 | 4 | sonnet | none (new coverage); runs break-check unconditionally on `lib`/`runtime`/`admin` source changes (not via `contract.json`); makes the additive-only docs rule enforced |
 
 ### Dependency Map
 
@@ -52,7 +54,9 @@ None of the tasks touch a contract path or change an exported contract; they cha
 
 - Phase order: API first (the blocker), Prisma second, exported TypeScript third.
 - No opt-out (label, footer or flag): it sidesteps the goal.
-- `lib/admin-types.ts` is treated as derived from the spec (drift gate), not classified on its own.
+- `lib/admin-types.ts` stays in `contract.json` and is treated as derived from the spec (drift gate): mapped to the `openapi.platform.json` classification, not classified on its own.
+- Prisma schema files stay in `contract.json` as derived from migrations; only migrations are classified (squawk lints migrations only).
+- 3.1 triggers by running break-check unconditionally on package source changes, because those paths are not in `contract.json`.
 - `contract.json` keeps its paths (plan-session pairing reads it); only the gate's blunt rule is retired per surface.
 - A full squawk lint migration (timestamp and index rules and the like) is tracked separately by the owner and is out of scope. The Phase 2 rule list lives in one config object so widening it later is a one-line change.
 - 2.1 and 3.1 both edit `scripts/check-breaking-change.ts` and the CI step; if run in parallel the second needs a rebase.
