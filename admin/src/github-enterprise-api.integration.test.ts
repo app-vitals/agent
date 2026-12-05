@@ -17,6 +17,7 @@ import type { PrismaClient } from "../prisma/client/client.ts";
 import type { AdminUIEnv } from "./admin-ui.ts";
 import { registerAdminGithubEnterpriseRoutes } from "./admin-ui-github-enterprise.ts";
 import { AgentEnvService } from "./agent-envs.ts";
+import { AgentGitHubAppService } from "./agent-github-apps.ts";
 import { AgentPluginService } from "./agent-plugins.ts";
 import { AgentService } from "./agents.ts";
 import { createAgentRuntimeApp } from "./api.ts";
@@ -307,6 +308,51 @@ describeOrSkip("github-enterprise API (integration)", () => {
     expect(((await res.json()) as { error: string }).error).toMatch(/private/i);
   });
 
+  it("install with several stored apps requires appId and installs the named one", async () => {
+    const agent = await prisma.agent.create({ data: { name: "Ghe Agent" } });
+    const apps = new AgentGitHubAppService(prisma, identityCrypto);
+    for (const [id, slug, clientId] of [
+      ["777", "target-app", "Iv1.targetapp0001"],
+      ["888", "second-app", "Iv1.secondapp0002"],
+    ] as const) {
+      await apps.create(agent.id, {
+        appId: id,
+        slug,
+        clientId,
+        privateKey: PEM,
+      });
+    }
+    const app = createGithubEnterpriseApp({
+      appService,
+      agentService: new AgentService(prisma),
+      agentEnvService: new AgentEnvService(prisma, identityCrypto),
+      agentGitHubAppService: apps,
+      sessionSecret: "test-secret-32chars-for-ghe-api!!",
+      adminApiKeys: parseAdminApiKeys("root:tok-admin:*"),
+      agentTokenService: { validate: async () => null },
+      fetchFn: replay({
+        "GET /enterprises/acme/installation": "enterprise_installation_success",
+        "POST /app/installations/4242/access_tokens": "access_token_success",
+        "POST /enterprises/acme/apps/organizations/org-1/installations":
+          "install_second_created",
+      }),
+      apiBase: "https://ghe.test",
+    });
+    await put(app as never);
+    const post = (body: object) =>
+      app.request("/github-enterprise/orgs/org-1/install", {
+        method: "POST",
+        headers: { ...ADMIN, "Content-Type": "application/json" },
+        body: JSON.stringify({ agentId: agent.id, ...body }),
+      });
+    expect((await post({})).status).toBe(422);
+    const res = await post({ appId: "888" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      installation: { appSlug: "second-app" },
+    });
+  });
+
   it("isolation: no agent-facing path returns the stored key", async () => {
     const agent = await prisma.agent.create({ data: { name: "Iso Agent" } });
     const envService = new AgentEnvService(prisma, identityCrypto);
@@ -454,6 +500,79 @@ describeOrSkip("DELETE /orgs/{org}/install (integration)", () => {
     return { agent, del, blocked };
   }
 
+  async function setupTwoApps() {
+    const appService = new GitHubEnterpriseAppService(
+      prisma,
+      makeStrictTokenCrypto(ENC_KEY),
+    );
+    await appService.save({
+      role: "installer",
+      appId: "12345",
+      slug: "example-installer",
+      enterpriseSlug: "acme",
+      privateKey: PEM,
+    });
+    const envService = new AgentEnvService(prisma, identityCrypto);
+    const agent = await prisma.agent.create({
+      data: {
+        name: "Uninstall Agent",
+        repos: ["acme-eng/a", "acme-eng/b", "other/c"],
+      },
+    });
+    const apps = new AgentGitHubAppService(prisma, identityCrypto);
+    for (const [id, slug, clientId] of [
+      ["777", "target-app", "Iv1.targetapp0001"],
+      ["888", "second-app", "Iv1.secondapp0002"],
+    ] as const) {
+      await apps.create(agent.id, {
+        appId: id,
+        slug,
+        clientId,
+        privateKey: PEM,
+      });
+    }
+    const deleted: string[] = [];
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const u = new URL(input.toString());
+      const key = `${init?.method ?? "GET"} ${u.pathname}`;
+      const json = (k: string) =>
+        new Response(JSON.stringify(cassette[k]?.body), {
+          status: cassette[k]?.status,
+        });
+      if (key === "GET /enterprises/acme/installation")
+        return json("enterprise_installation_success");
+      if (key === "POST /app/installations/4242/access_tokens")
+        return json("access_token_success");
+      if (
+        key ===
+        "GET /enterprises/acme/apps/organizations/acme-eng/installations"
+      )
+        return json("org_installations_two_apps");
+      const m = key.match(/^DELETE .*\/installations\/(\d+)$/);
+      if (m) {
+        deleted.push(m[1] as string);
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`no route for ${key}`);
+    }) as typeof fetch;
+    const app = createGithubEnterpriseApp({
+      appService,
+      agentService: new AgentService(prisma),
+      agentEnvService: envService,
+      agentGitHubAppService: apps,
+      sessionSecret: "test-secret-32chars-for-ghe-api!!",
+      adminApiKeys: parseAdminApiKeys("root:tok-admin:*"),
+      agentTokenService: { validate: async () => null },
+      uninstall: {
+        agents: new PrismaInstallationAgents(prisma, envService),
+        audit: new PrismaInstallationAudit(prisma),
+      },
+      fetchFn,
+      apiBase: "https://ghe.test",
+    });
+    return { agent, app, deleted };
+  }
+
   it("updates the agent's repos and writes an applied audit row", async () => {
     const { agent, del, blocked } = await setup(204);
     const res = await del();
@@ -469,6 +588,22 @@ describeOrSkip("DELETE /orgs/{org}/install (integration)", () => {
     expect(audits[0]?.planHash).toBe("uninstall:org");
     expect(audits[0]?.result).toEqual({ status: "applied" });
     expect(blocked.sort()).toEqual(["acme-eng/a", "acme-eng/b"]);
+  });
+
+  it("with two stored apps only the named app's installation is deleted and repos are kept", async () => {
+    const { agent, app, deleted } = await setupTwoApps();
+    const q = (extra: string) =>
+      app.request(
+        `/github-enterprise/orgs/acme-eng/install?agentId=${agent.id}${extra}`,
+        { method: "DELETE", headers: ADMIN },
+      );
+    expect((await q("")).status).toBe(422);
+    expect((await q("&appId=888")).status).toBe(200);
+    expect(deleted).toEqual(["503"]);
+    const row = await prisma.agent.findUniqueOrThrow({
+      where: { id: agent.id },
+    });
+    expect(row.repos).toEqual(["acme-eng/a", "acme-eng/b", "other/c"]);
   });
 
   it("a GitHub refusal writes a failed audit row and keeps the repos", async () => {
