@@ -70,3 +70,32 @@ mcp-proxy-1.1 ─ mcp-proxy-1.2 ─ mcp-proxy-1.3
 
 Breaking Change Safety: additive (new nullable fields and a new permission rule on a resource that has no data yet). Safe to deploy standalone: yes.
 HITL scan: no tasks require human steps.
+
+## Pass 4 — 2026-12-05 — no registered spec (downstream consumer pairing for 1.2)
+
+Task 1.2 (PR #503, MCP servers page in the admin UI) adds one optional member (`mcpServers?`) to the inline options type of an exported render function. The exported-TypeScript classifier cannot diff an inline parameter type per member, so it reports the parameter as changed and the breaking-change gate requires a planned task per downstream consumer that depends on 1.2 `@released`. Reproduced locally; the change itself is additive and safe to deploy standalone.
+
+### Design
+
+The consumer tasks are the manual bump for the gate: bump the pin, regenerate committed contract artefacts, confirm typecheck and lint. No adaptation is expected. Follow-up in `bump-ownership` pass 3 makes exported option bags named interfaces so later additions classify as additions.
+
+### Tasks
+
+| Task | Title | Repo | Depends on | Complexity | Model |
+|------|-------|------|------------|-----------|-------|
+| 5.1 | chore: bump agent base tag for the MCP servers admin page | app-vitals/specialists | 1.2@released | 1 | haiku |
+| 5.2 | chore: bump agent packages for the MCP servers admin page | app-vitals/shipwright | 1.2@released | 2 | haiku |
+
+### Dependency Map
+
+```
+1.2 ──@released──┬─ 5.1 (specialists, chore/agent-base-tag)
+                 └─ 5.2 (shipwright, chore/platform-release)
+```
+
+### Decision Log
+
+- One consumer task per repo, with the bump branches the consumer lookup returned.
+- `@released` gate kept: tasks in app-vitals/agent reach `released`.
+- While 5.1/5.2 are open the bump workflows in those repos defer behind them, which is intended.
+- Safe to deploy standalone: yes for 1.2 (additive); 5.1/5.2 are bump-only.
