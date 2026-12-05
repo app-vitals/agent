@@ -12,6 +12,8 @@
  * exist, so this is a no-op.
  */
 
+import { statSync } from "node:fs";
+
 const PR_SET_DUMPABLE = 4;
 
 export type PrctlFn = (option: number, arg2: number) => number;
@@ -43,5 +45,33 @@ export function makeProcessNonDumpable(
   }
   if (rc !== 0) {
     throw new Error(`prctl(PR_SET_DUMPABLE, 0) returned ${rc}`);
+  }
+}
+
+export interface LockedDownCheckOptions {
+  platform?: NodeJS.Platform;
+  /** Our uid; defaults to process.getuid(). */
+  uid?: number;
+  stat?: (path: string) => { uid: number };
+}
+
+/**
+ * True when `pid` is non-dumpable as seen from outside: its /proc/<pid>/environ
+ * is not owned by our uid, so a same-uid sibling cannot read it. Off Linux
+ * (no prctl) and as root (reads everything anyway) the check does not apply
+ * and this returns true. A pid that cannot be inspected is reported as not
+ * locked down.
+ */
+export function isProcessLockedDown(
+  pid: number,
+  options: LockedDownCheckOptions = {},
+): boolean {
+  if ((options.platform ?? process.platform) !== "linux") return true;
+  const uid = options.uid ?? process.getuid?.();
+  if (uid === undefined || uid === 0) return true;
+  try {
+    return (options.stat ?? statSync)(`/proc/${pid}/environ`).uid !== uid;
+  } catch {
+    return false;
   }
 }

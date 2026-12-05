@@ -45,6 +45,7 @@ import type {
   BackendConfig,
   BackendConnector,
 } from "./mcp-proxy.ts";
+import { isProcessLockedDown } from "./process-hardening.ts";
 
 // ─── Settings ─────────────────────────────────────────────────────────────────
 
@@ -419,18 +420,6 @@ const DEFAULT_PRELOAD = fileURLToPath(
   new URL("./mcp-proxy-lockdown.ts", import.meta.url),
 );
 
-/** True when `pid`'s environ is not owned by us (so a sibling cannot read it). */
-function isLockedDown(pid: number): boolean {
-  if (process.platform !== "linux") return true; // no prctl off Linux
-  const uid = process.getuid?.();
-  if (uid === undefined || uid === 0) return true; // root reads everything
-  try {
-    return statSync(`/proc/${pid}/environ`).uid !== uid;
-  } catch {
-    return false;
-  }
-}
-
 async function connectStdio(
   name: string,
   settings: StdioBackendSettings,
@@ -472,7 +461,7 @@ async function connectStdio(
     );
   }
   const pid = transport.pid;
-  if (pid === null || !isLockedDown(pid)) {
+  if (pid === null || !isProcessLockedDown(pid)) {
     await result.client.close().catch(() => {});
     throw new BackendConnectError(
       `backend "${name}": backend process is not locked down; refusing to run it exposed`,

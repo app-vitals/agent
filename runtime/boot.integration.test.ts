@@ -333,6 +333,46 @@ describe("startAgent — startup sequencing (admin wired)", () => {
   );
 });
 
+describe("startAgent — MCP proxy", () => {
+  it(
+    "starts the proxy child, which reads the resolved registry with the runtime key, and registers it in ~/.claude.json",
+    async () => {
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/mcp-servers/resolved`]: () =>
+          new Response(JSON.stringify({ servers: [] }), {
+            headers: { "Content-Type": "application/json" },
+          }),
+      });
+      const b = bootAgent(adminEnv(admin));
+      try {
+        await b.waitFor("[agent] config sync started");
+        const out = b.output();
+        expect(at(out, "[mcp-proxy] proxy started")).toBeLessThan(
+          at(out, "[agent] config sync started"),
+        );
+
+        const resolved = admin.requests.indexOf(
+          `GET /agents/${AGENT_ID}/mcp-servers/resolved`,
+        );
+        expect(resolved).toBeGreaterThanOrEqual(0);
+        expect(admin.authHeaders[resolved]).toBe(`Bearer ${API_KEY}`);
+
+        const raw = readFileSync(join(tmpRoot, "home", ".claude.json"), "utf8");
+        expect(raw).not.toContain(API_KEY);
+        const servers = JSON.parse(raw).mcpServers;
+        expect(Object.keys(servers)).toEqual(["proxy"]);
+        expect(servers.proxy.type).toBe("http");
+        expect(servers.proxy.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+});
+
 describe("startAgent — process hardening", () => {
   it(
     "a failing prctl aborts startup before any config or home setup",
