@@ -95,7 +95,7 @@ import { AgentToolService } from "./agent-tools.ts";
 import { AgentToolsTokenService } from "./agent-tools-token.ts";
 import { AgentService } from "./agents.ts";
 import { parseAdminApiKeys } from "./agents-api.ts";
-import { createAdminAuthMiddleware } from "./api-auth.ts";
+import { createAdminAuthFactory } from "./api-auth.ts";
 import {
   callerScopeDepsFromServices,
   createCallerScopeResolver,
@@ -622,13 +622,11 @@ export async function startAdmin(
     },
     doc: {
       env: process.env,
-      auth: createAdminAuthMiddleware({
+      auth: createAdminAuthFactory({
         sessionSecret,
         agentTokenService,
         adminApiKeys,
-        agentMemberService,
-        callerScopeResolver,
-      }),
+      })({ agentMemberService, callerScopeResolver }),
     },
     accounts: {
       accountService: new AccountService(prisma),

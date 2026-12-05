@@ -448,3 +448,27 @@ export function createAdminAuthMiddleware(deps: {
     return next();
   };
 }
+
+// ─── Shared factory ───────────────────────────────────────────────────────────
+
+type AdminAuthDeps = Parameters<typeof createAdminAuthMiddleware>[0];
+
+/** Dependencies every admin auth middleware needs, whatever the module. */
+export type AdminAuthCommonDeps = Pick<
+  AdminAuthDeps,
+  "sessionSecret" | "agentTokenService" | "adminApiKeys"
+>;
+
+/**
+ * Builds the common dependencies once and returns the middleware for a module
+ * profile. Call with no argument for the admin-only profile (session secret,
+ * token service, API keys); pass the extra dependencies a module needs
+ * (member service, caller-scope resolver, account lookup, tools policy).
+ * Later shared dependencies are added here once, not at each call site.
+ */
+export function createAdminAuthFactory(common: AdminAuthCommonDeps) {
+  return (
+    extra?: Omit<AdminAuthDeps, keyof AdminAuthCommonDeps>,
+  ): MiddlewareHandler<AdminAuthEnv> =>
+    createAdminAuthMiddleware({ ...common, ...extra });
+}

@@ -32,7 +32,7 @@ import { anthropicCredentialKeysIn } from "./anthropic-credential-guard.ts";
 import {
   type AdminApiKey,
   type AdminScope,
-  createAdminAuthMiddleware,
+  createAdminAuthFactory,
 } from "./api-auth.ts";
 import {
   AGENT_PHASES,
@@ -315,12 +315,11 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
 
   // Auth middleware — applied per-route, NOT as app.use("*").
   // See file-level comment for why global middleware is avoided here.
-  const requireAuth = createAdminAuthMiddleware({
+  const requireAuth = createAdminAuthFactory({
     sessionSecret: deps.sessionSecret,
     adminApiKeys: deps.adminApiKeys,
     agentTokenService: deps.agentTokenService,
-    toolsTokenPolicy: deps.toolsTokenPolicy,
-  });
+  })({ toolsTokenPolicy: deps.toolsTokenPolicy });
 
   // ─── GET /:id/config ─────────────────────────────────────────────────────
   //     Reachable from root as GET /agents/:id/config (Hono v4 strips prefix)

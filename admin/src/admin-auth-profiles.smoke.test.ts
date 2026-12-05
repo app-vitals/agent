@@ -92,7 +92,9 @@ const memberless = {
 
 interface Profile {
   name: string;
-  build: () => { request: (p: string, i?: RequestInit) => Promise<Response> };
+  build: () => {
+    request: (p: string, i?: RequestInit) => Promise<Response> | Response;
+  };
   method: string;
   path: string;
 }

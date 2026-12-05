@@ -12,7 +12,7 @@ import type { AgentTokenService } from "./agent-tokens.ts";
 import {
   type AdminApiKey,
   type AdminAuthEnv,
-  createAdminAuthMiddleware,
+  createAdminAuthFactory,
 } from "./api-auth.ts";
 import { ApiError, ForbiddenError, NotFoundError } from "./errors.ts";
 import {
@@ -111,11 +111,11 @@ export function createPrincipalsApp(
 
   app.use(
     "/principals/*",
-    createAdminAuthMiddleware({
+    createAdminAuthFactory({
       sessionSecret: deps.sessionSecret,
       agentTokenService: deps.agentTokenService,
       adminApiKeys: deps.adminApiKeys,
-    }),
+    })(),
   );
 
   const requireAdmin = (c: { get: (k: "isAdmin") => unknown }) => {

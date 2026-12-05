@@ -29,7 +29,7 @@ import type { AgentService } from "./agents.ts";
 import {
   type AdminApiKey,
   type AdminAuthEnv,
-  createAdminAuthMiddleware,
+  createAdminAuthFactory,
 } from "./api-auth.ts";
 import {
   ApiError,
@@ -752,11 +752,11 @@ export function createGithubEnterpriseApp(
 
   app.use(
     "/github-enterprise/*",
-    createAdminAuthMiddleware({
+    createAdminAuthFactory({
       sessionSecret: deps.sessionSecret,
       agentTokenService: deps.agentTokenService,
       adminApiKeys: deps.adminApiKeys,
-    }),
+    })(),
   );
 
   const requireAdmin = (c: { get: (k: "isAdmin") => unknown }) => {
