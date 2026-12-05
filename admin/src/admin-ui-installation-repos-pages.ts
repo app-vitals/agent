@@ -12,6 +12,7 @@
  */
 
 import type { components } from "@app-vitals/agent-lib/admin-types";
+import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
 import { escapeHtml } from "./admin-ui-styles.ts";
 import {
   type GithubAppsState,
@@ -351,7 +352,7 @@ export function renderInstallationReposBody(
   return (
     sync +
     view.orgs
-      .map((o) => {
+      .map((o, orgIndex) => {
         const rows =
           o.repos.length === 0
             ? `<tr><td colspan="2" class="empty-state">No repos.</td></tr>`
@@ -361,8 +362,8 @@ export function renderInstallationReposBody(
                     r.userCanPush === undefined
                       ? ""
                       : r.userCanPush
-                        ? '<span class="badge badge-green" title="The bound user can push">user can push</span>'
-                        : '<span class="badge badge-warning" title="The bound user cannot push">user cannot push</span>';
+                        ? '<span class="badge badge-green">user can push</span>'
+                        : '<span class="badge badge-warning">user cannot push</span>';
                   const detail = [
                     r.accessCheckedAt
                       ? `checked ${escapeHtml(r.accessCheckedAt)}`
@@ -378,7 +379,7 @@ export function renderInstallationReposBody(
                   return `<tr><td class="mono">${escapeHtml(r.fullName)}</td><td>${hint}${meta}</td></tr>`;
                 })
                 .join("");
-        return `<div class="github-installation-org" data-org="${escapeHtml(o.org)}" style="margin-bottom:16px"><div style="font-weight:600;margin-bottom:6px">${escapeHtml(o.org)}</div>${renderInstallationSyncStatus(o, opts.timezone)}<table class="detail-table"><thead><tr><th>Repo</th><th>Bound user</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+        return `<div class="github-installation-org" data-org="${escapeHtml(o.org)}" style="margin-bottom:16px"><div style="font-weight:600;margin-bottom:6px">${escapeHtml(o.org)}</div>${renderInstallationSyncStatus(o, opts.timezone)}<table class="detail-table"><thead><tr><th>Repo</th><th>Bound user${orgIndex === 0 ? renderHelpTip("repo-user-push", "bound user push access") : ""}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
       })
       .join("")
   );
@@ -454,7 +455,7 @@ export function uncoveredRepos(
 
 /** The badge shown on an uncovered repo row of the agent's repos list. */
 export function renderUncoveredBadge(): string {
-  return ` <span class="badge badge-warning" data-uncovered="1" title="The agent App's installation does not cover this repo. Nothing is changed automatically.">not on installation</span>`;
+  return ` <span class="badge badge-warning" data-uncovered="1">not on installation</span>`;
 }
 
 const repoList = (kind: string, title: string, repos: readonly string[]) =>

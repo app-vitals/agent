@@ -1758,7 +1758,7 @@ describe("renderAgentDetailPage — crons", () => {
     // Both System and Custom crons tables share the same header shape —
     // assert there are two independent wrapper+table+Schedule occurrences.
     const matches = html.match(
-      /<div class="data-table-wrapper">\s*<table class="data-table">\s*<thead>\s*<tr>\s*<th>Schedule<\/th>/g,
+      /<div class="data-table-wrapper">\s*<table class="data-table">\s*<thead>\s*<tr>\s*<th>Schedule(?:<span class="info-tip.*?<\/span><\/span>)?<\/th>/g,
     );
     expect(matches?.length).toBe(2);
   });
@@ -1861,7 +1861,7 @@ describe("renderAgentDetailPage — tools", () => {
   test("Tools table is wrapped in .data-table-wrapper", () => {
     const html = render([TOOL_ENABLED]);
     expect(html).toMatch(
-      /<div class="data-table-wrapper">\s*<table class="data-table">\s*<thead>\s*<tr>\s*<th>Pattern<\/th>/,
+      /<div class="data-table-wrapper">\s*<table class="data-table">\s*<thead>\s*<tr>\s*<th>Pattern<span class="info-tip/,
     );
   });
 
@@ -2402,7 +2402,7 @@ describe("renderAgentDetailPage — sections", () => {
 
   test("Automation renders only the cron jobs card", () => {
     const html = render("automation");
-    expect(html).toContain('<div class="card-title">Cron Jobs</div>');
+    expect(html).toContain('<div class="card-title">Cron Jobs');
     expect(html).toContain('action="/admin/agents/agent-123/crons"');
     expect(html).not.toContain('class="stat-strip"');
     expect(html).not.toContain("Danger Zone");
@@ -2414,9 +2414,9 @@ describe("renderAgentDetailPage — sections", () => {
     const html = render("configuration");
     const idx = [
       'id="env-vars"',
-      '<div class="card-title">Repos</div>',
+      '<div class="card-title">Repos',
       'id="ext-config"',
-      '<div class="card-title">Agent Policy</div>',
+      '<div class="card-title">Agent Policy',
     ].map((m) => html.indexOf(m));
     expect(idx.every((i) => i > -1)).toBe(true);
     expect([...idx].sort((x, y) => x - y)).toEqual(idx);
@@ -2442,7 +2442,7 @@ describe("renderAgentDetailPage — sections", () => {
     expect(html).not.toContain('<div class="card-title">Slack access</div>');
     expect(html).toContain("Task Store Tokens");
     expect(html).toContain('action="/admin/agents/agent-123/tokens"');
-    expect(html).not.toContain('<div class="card-title">Tools</div>');
+    expect(html).not.toContain('<div class="card-title">Tools');
     expect(html).not.toContain("Cron Jobs");
   });
 
@@ -2460,8 +2460,8 @@ describe("renderAgentDetailPage — sections", () => {
     expect(html).toContain('action="/admin/agents/agent-123/tools"');
     expect(html).toContain('action="/admin/agents/agent-123/plugins"');
     expect(html).toContain('action="/admin/agents/agent-123/marketplaces"');
-    expect(html).toContain('<div class="card-title">Tools</div>');
-    expect(html).toContain('<div class="card-title">Plugins</div>');
+    expect(html).toContain('<div class="card-title">Tools');
+    expect(html).toContain('<div class="card-title">Plugins');
     expect(html).toContain('<div class="card-title">Marketplaces</div>');
     expect(html).not.toContain("Task Store Tokens");
   });
@@ -2524,10 +2524,16 @@ describe("renderAgentDetailPage — stat strip", () => {
 
   test("stat tiles appear in order: crons active, missing env vars, members, repos", () => {
     const html = render();
-    const cronsIndex = html.indexOf("crons active");
-    const envIndex = html.indexOf("missing env vars");
-    const membersIndex = html.indexOf("members");
-    const reposIndex = html.indexOf("repos");
+    const cronsIndex = html.indexOf(
+      '<div class="stat-tile-label">crons active</div>',
+    );
+    const envIndex = html.indexOf(
+      '<div class="stat-tile-label">missing env vars</div>',
+    );
+    const membersIndex = html.indexOf(
+      '<div class="stat-tile-label">members</div>',
+    );
+    const reposIndex = html.indexOf('<div class="stat-tile-label">repos</div>');
 
     expect(cronsIndex).toBeGreaterThan(-1);
     expect(envIndex).toBeGreaterThan(-1);
@@ -4528,10 +4534,10 @@ describe("renderAgentDetailPage — configuration card slots", () => {
       '<div class="card">cfg-one</div>',
       '<div class="card">cfg-two</div>',
     ]);
-    const repos = html.indexOf('<div class="card-title">Repos</div>');
+    const repos = html.indexOf('<div class="card-title">Repos');
     const one = html.indexOf("cfg-one");
     const two = html.indexOf("cfg-two");
-    const policy = html.indexOf('<div class="card-title">Agent Policy</div>');
+    const policy = html.indexOf('<div class="card-title">Agent Policy');
     expect(repos).toBeGreaterThan(-1);
     expect(repos).toBeLessThan(one);
     expect(one).toBeLessThan(two);
@@ -4832,5 +4838,66 @@ describe("deriveAgentSetupSteps with the GitHub App table (multi-github-apps 1.5
     expect(github(deriveAgentSetupSteps("a1", { GH_APP_ID: "1" }, null))).toBe(
       true,
     );
+  });
+});
+
+// ─── renderAgentDetailPage — help tooltips (9.3) ─────────────────────────────
+
+describe("renderAgentDetailPage — help tooltips", () => {
+  const renderSection = (section: (typeof AGENT_SECTIONS)[number]) =>
+    renderAgentDetailSection(
+      AGENT,
+      {},
+      [SYSTEM_CRON, CUSTOM_CRON],
+      [TOOL_ENABLED],
+      [TOKEN_ACTIVE],
+      [PLUGIN_ENABLED],
+      [],
+      USER_NAME,
+      true,
+      { timezone: "UTC", template: { detached: false }, section },
+    );
+  const count = (html: string, needle: string) => html.split(needle).length - 1;
+  const EXPECTED: Record<(typeof AGENT_SECTIONS)[number], string[]> = {
+    general: [],
+    automation: [
+      "cron-system-vs-custom",
+      "cron-schedule",
+      "cron-precheck",
+      "cron-target",
+    ],
+    configuration: [
+      "template-following-detached",
+      "template-row-source",
+      "repo-uncovered",
+      "agent-policy",
+    ],
+    access: ["owner-identities", "task-store-tokens"],
+    extensions: [
+      "tools-pattern",
+      "plugins",
+      "marketplace-ref",
+      "marketplace-origin",
+    ],
+  };
+
+  for (const section of AGENT_SECTIONS) {
+    for (const id of EXPECTED[section]) {
+      test(`${section} renders help-${id} once`, () => {
+        expect(count(renderSection(section), `id="help-${id}"`)).toBe(1);
+      });
+    }
+  }
+
+  test("repeated badges carry no per-badge title", () => {
+    const html = AGENT_SECTIONS.map(renderSection).join("");
+    for (const t of [
+      "Inherited from the agent template",
+      "Set on this agent; overrides the template",
+      "Comes from the agent image",
+      "Removed from this agent; the template no longer re-adds it",
+    ]) {
+      expect(html).not.toContain(`title="${t}`);
+    }
   });
 });

@@ -16,6 +16,7 @@ import {
   renderGithubInstallCard,
   renderGithubUsernameRow,
 } from "./admin-ui-github-identity-pages.ts";
+import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
 import {
   type InstallationSyncView,
   installationSnapshotComplete,
@@ -24,7 +25,6 @@ import {
   renderUncoveredBadge,
   uncoveredRepos,
 } from "./admin-ui-installation-repos-pages.ts";
-import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
 import { renderSettingsLayout } from "./admin-ui-settings-layout.ts";
 import {
@@ -1407,8 +1407,8 @@ export function renderAgentDetailPage(
     !tpl || (source !== "template" && source !== "custom")
       ? ""
       : source === "template"
-        ? ` <span class="badge badge-template" data-source="template" title="Inherited from the agent template">template</span>`
-        : ` <span class="badge badge-custom" data-source="custom" title="Set on this agent; overrides the template">custom</span>`;
+        ? ` <span class="badge badge-template" data-source="template">template</span>`
+        : ` <span class="badge badge-custom" data-source="custom">custom</span>`;
   const resetForm = (
     source: string | undefined,
     kind: string,
@@ -1427,7 +1427,7 @@ export function renderAgentDetailPage(
       : {};
   const templateCard = tpl
     ? `<div class="card" id="template">
-      <div class="card-title">Agent template</div>
+      <div class="card-title">Agent template${renderHelpTip("template-following-detached", "template following and detached")}${renderHelpTip("template-row-source", "template row sources")}</div>
       ${
         tpl.detached
           ? `<p style="font-size:13px;margin-bottom:12px"><span class="badge badge-gray">Detached from template</span>
@@ -1772,7 +1772,7 @@ export function renderAgentDetailPage(
       <td class="mono">${m.ref ? escapeHtml(m.ref) : "default"}</td>
       <td>${
         tombstone
-          ? `<span class="badge badge-gray" title="Removed from this agent; the template no longer re-adds it">disabled</span>`
+          ? `<span class="badge badge-gray">disabled</span>`
           : `<span class="badge badge-green">remote</span>`
       }</td>
       <td>${
@@ -1793,7 +1793,7 @@ export function renderAgentDetailPage(
       <td class="mono">${escapeHtml(name)}</td>
       <td class="mono" style="color:var(--vos-text-muted)">—</td>
       <td class="mono" style="color:var(--vos-text-muted)">—</td>
-      <td><span class="badge badge-gray" title="Comes from the agent image; only an image update changes it">from image</span></td>
+      <td><span class="badge badge-gray">from image</span></td>
       <td></td>
     </tr>`,
     )
@@ -1952,7 +1952,7 @@ export function renderAgentDetailPage(
       : [],
   );
   const reposSection = `<div class="card">
-      <div class="card-title">Repos</div>
+      <div class="card-title">Repos${renderHelpTip("repo-uncovered", "repos not on the installation")}</div>
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/repos/add" style="margin-bottom:16px">
         <div class="form-row">
           <div class="form-group" style="flex:1">
@@ -2118,7 +2118,7 @@ export function renderAgentDetailPage(
     : "";
 
   const cronJobsSection = `<div class="card">
-      <div class="card-title">Cron Jobs</div>
+      <div class="card-title">Cron Jobs${renderHelpTip("cron-system-vs-custom", "system and custom crons")}</div>
 
       ${
         agent.selfHosted
@@ -2132,10 +2132,10 @@ export function renderAgentDetailPage(
           <table class="data-table">
             <thead>
               <tr>
-                <th>Schedule</th>
+                <th>Schedule${renderHelpTip("cron-schedule", "cron schedule")}</th>
                 <th>Prompt</th>
-                <th>Pre-check</th>
-                <th>Target</th>
+                <th>Pre-check${renderHelpTip("cron-precheck", "cron pre-check")}</th>
+                <th>Target${renderHelpTip("cron-target", "cron target")}</th>
                 <th>Status</th>
                 <th>Last run</th>
                 <th class="col-created">Created</th>
@@ -2205,7 +2205,7 @@ export function renderAgentDetailPage(
         <table class="data-table">
           <thead>
             <tr>
-              <th>Pattern</th>
+              <th>Pattern${renderHelpTip("tools-pattern", "tool pattern")}</th>
               <th>Status</th>
               <th>Created</th>
               <th></th>
@@ -2219,7 +2219,7 @@ export function renderAgentDetailPage(
     </div>`;
 
   const tokensSection = `<div class="card">
-      <div class="card-title">Task Store Tokens</div>
+      <div class="card-title">Task Store Tokens${renderHelpTip("task-store-tokens", "task store tokens")}</div>
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/tokens" style="margin-bottom:16px">
         <div class="form-row">
           <div class="form-group" style="flex:1">
@@ -2253,7 +2253,7 @@ export function renderAgentDetailPage(
     ]),
   ];
   const pluginsSection = `<div class="card">
-      <div class="card-title">Plugins</div>
+      <div class="card-title">Plugins${renderHelpTip("plugins", "plugins")}</div>
       <div class="data-table-wrapper">
         <table class="data-table" id="plugins-table">
           <thead>
@@ -2285,8 +2285,8 @@ export function renderAgentDetailPage(
             <tr>
               <th>Name</th>
               <th>Source</th>
-              <th>Ref</th>
-              <th>Origin</th>
+              <th>Ref${renderHelpTip("marketplace-ref", "marketplace ref")}</th>
+              <th>Origin${renderHelpTip("marketplace-origin", "marketplace origin")}</th>
               <th></th>
             </tr>
           </thead>
@@ -2315,7 +2315,7 @@ export function renderAgentDetailPage(
   ): string =>
     `<tr><td style="color:var(--vos-text-muted);width:200px">${label}</td><td${mono ? ' class="mono"' : ""}>${value ? escapeHtml(value) : identityPlaceholder}</td></tr>`;
   const identitySection = `<div class="card">
-      <div class="card-title">Owner &amp; identities</div>
+      <div class="card-title">Owner &amp; identities${renderHelpTip("owner-identities", "owner and identities")}</div>
       <table class="detail-table"><tbody>
         ${identityRow("Owner email", agent.ownerEmail, false)}
         ${identityRow("Anthropic identity name", agent.anthropicIdentityName, true)}
@@ -2358,7 +2358,7 @@ export function renderAgentDetailPage(
       : "";
 
   const agentPolicySection = `<div class="card">
-      <div class="card-title">Agent Policy</div>
+      <div class="card-title">Agent Policy${renderHelpTip("agent-policy", "agent policy")}</div>
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/settings">
         <div class="form-group" style="display:flex;align-items:center;gap:6px">
           <input
@@ -2490,7 +2490,7 @@ export function renderAgentDetailPage(
         <details>
           <summary class="btn btn-secondary" style="cursor:pointer;font-size:12px;list-style:none">Sync Manifest</summary>
           <div style="position:absolute;right:24px;margin-top:6px;background:var(--vos-surface);border:1px solid var(--vos-border);border-radius:6px;padding:12px;box-shadow:0 4px 12px rgba(0,0,0,0.08);z-index:10;min-width:320px">
-            <p style="font-size:12px;color:var(--vos-text-muted);margin:0 0 10px">Syncs the current manifest to the provisioned Slack app. ${slackTokenCopy(slackStored, slackMismatch).help}</p>
+            <p style="font-size:12px;color:var(--vos-text-muted);margin:0 0 10px">Syncs the current manifest to the provisioned Slack app. ${slackTokenCopy(slackStored, slackMismatch).help}${renderHelpTip("sync-manifest", "Sync Manifest", "end")}</p>
             <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/sync-manifest" style="display:flex;flex-direction:column;gap:8px">
               <input
                 name="xoxpToken"

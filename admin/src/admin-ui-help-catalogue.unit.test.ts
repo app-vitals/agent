@@ -10,10 +10,27 @@ import { ADMIN_DOCS_BASE_URL } from "./admin-ui-info-tip.ts";
 const ids = Object.keys(HELP_CATALOGUE);
 
 describe("help catalogue", () => {
-  test("has the seven expected ids", () => {
+  test("has the expected ids", () => {
     expect(ids.sort()).toEqual(
       [
         "github-app-id",
+        "cron-system-vs-custom",
+        "cron-schedule",
+        "cron-precheck",
+        "cron-target",
+        "template-following-detached",
+        "template-row-source",
+        "agent-policy",
+        "task-store-tokens",
+        "owner-identities",
+        "tools-pattern",
+        "plugins",
+        "marketplace-ref",
+        "marketplace-origin",
+        "sync-manifest",
+        "repo-user-push",
+        "repo-uncovered",
+        "template-managed-by",
         "github-installation-id",
         "github-pat-vs-app",
         "patch-author-allowlist",

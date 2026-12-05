@@ -123,7 +123,7 @@ describe("renderInstallationReposBody", () => {
   it("lists app repos without any per-repo action", () => {
     const html = renderInstallationReposBody(view);
     expect(html).toContain("acme/&lt;x&gt;");
-    expect(html).not.toContain("<button");
+    expect(html).not.toContain('<button type="submit"');
     expect(html).not.toContain("data-action=");
   });
 
