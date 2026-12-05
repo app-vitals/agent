@@ -1449,6 +1449,19 @@ describe("renderAgentDetailPage — env vars", () => {
     expect(html).toContain("••••••••");
   });
 
+  test("env form shows the visibility notice before the add form", () => {
+    const html = render(ENV_VARS);
+    const notice = html.indexOf('id="env-visibility-notice"');
+    expect(notice).toBeGreaterThan(-1);
+    expect(html).toContain(
+      "available to the agent's Claude session and to any code it runs",
+    );
+    expect(html).toContain("Only add credentials you want the agent to have");
+    expect(notice).toBeLessThan(
+      html.indexOf('action="/admin/agents/agent-123/envs"'),
+    );
+  });
+
   test("Env Vars table is wrapped in .data-table-wrapper", () => {
     const html = render(ENV_VARS);
     expect(html).toMatch(
