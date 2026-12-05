@@ -8,6 +8,7 @@ import type { AccountInvite } from "./account-invites.ts";
 import type { AccountMember } from "./account-members.ts";
 import type { AccountWithCounts } from "./accounts.ts";
 import { REMOVE_MEMBER_CONFIRM } from "./admin-ui-account-pages.ts";
+import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
 import {
   buildSettingsNav,
@@ -77,7 +78,7 @@ export function renderAccountsListPage(opts: AccountsListPageOpts): string {
       isAdmin: true,
       body: `<div class="card">
       <table class="data-table">
-        <thead><tr><th>Name</th><th>Owner</th><th>Members</th><th>Agents</th><th>Status</th><th>Trial expires</th><th>Created</th><th></th></tr></thead>
+        <thead><tr><th>Name</th><th>Owner</th><th>Members</th><th>Agents</th><th>Status${renderHelpTip("account-status", "Status")}</th><th>Trial expires${renderHelpTip("account-trial-expires", "Trial expires")}</th><th>Created</th><th></th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>`,
