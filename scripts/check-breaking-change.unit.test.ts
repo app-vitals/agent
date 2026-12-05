@@ -808,19 +808,35 @@ describe("Prisma migration classification (squawk)", () => {
     const r = await run(env, { ...deps, squawk: undefined });
     expect(r.code).toBe(1);
   });
-  test("schema-only change fails closed with a clear message", async () => {
-    const r = await run(
-      env,
-      mk(["admin/prisma/schema/x.prisma"], {}, () => out()),
-    );
-    expect(r.code).toBe(1);
-    expect(r.messages.join()).toContain("without a migration");
-    const chat = await run(
-      env,
-      mk(["chat/prisma/schema.prisma"], {}, () => out()),
-    );
-    expect(chat.code).toBe(1);
-  });
+  test.each([["admin/prisma/schema/x.prisma"], ["chat/prisma/schema.prisma"]])(
+    "schema-only change (%s) with no migration falls through to pairing",
+    async (file) => {
+      let ran = false;
+      const squawk = () => {
+        ran = true;
+        return out();
+      };
+      // No task-store env: the pairing lookup cannot run, so it fails closed.
+      const noEnv = await run(env, mk([file], {}, squawk));
+      expect(noEnv.code).toBe(1);
+      // Unpaired: no linked task.
+      const unpaired = await run(
+        pairingEnv,
+        mk([file], {}, squawk, () => fakes({ pr: [] })),
+      );
+      expect(unpaired.code).toBe(1);
+      expect(unpaired.messages.join()).toContain("no task is linked");
+      // Paired: linked task, no outstanding downstream consumers.
+      const paired = await run(
+        pairingEnv,
+        mk([file], {}, squawk, () =>
+          fakes({ pr: [{ id: "T-1" }], consumers: [] }),
+        ),
+      );
+      expect(paired.code).toBe(0);
+      expect(ran).toBe(false);
+    },
+  );
   test("schema + migration in the same package is covered", async () => {
     const a = mig("a");
     const r = await run(
@@ -843,6 +859,16 @@ describe("Prisma migration classification (squawk)", () => {
       ),
     );
     expect(r.code).toBe(1);
+    const paired = await run(
+      pairingEnv,
+      mk(
+        ["admin/prisma/schema/x.prisma", c],
+        { [c]: "SELECT 1;" },
+        () => out(),
+        () => fakes({ pr: [{ id: "T-1" }], consumers: [] }),
+      ),
+    );
+    expect(paired.code).toBe(0);
   });
   test("a deleted migration does not cover a schema change", async () => {
     const a = mig("a");

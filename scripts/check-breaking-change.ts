@@ -491,11 +491,9 @@ export async function run(
   const specs = touched.filter((f) => OPENAPI_SPECS.includes(f));
   const migrations = touched.filter(isMigrationSql);
   const schemas = touched.filter(isSchemaFile);
-  const unclassified = touched.filter(
-    (f) => !specs.includes(f) && !migrations.includes(f) && !isSchemaFile(f),
-  );
-  // A schema change must ship with a migration in its package (deleted
-  // migrations do not count: they are not applied).
+  // A schema change is classified by a migration in its package (deleted
+  // migrations do not count: they are not applied). Without one it is
+  // unclassified and needs the normal pairing rule.
   const present = migrations.filter((m) => {
     try {
       return deps.readSpec?.(head, m) != null;
@@ -503,14 +501,13 @@ export async function run(
       return false;
     }
   });
-  if (uncoveredSchemaFiles(schemas, present).length > 0) {
-    return {
-      code: 1,
-      messages: [
-        "breaking-change gate: a Prisma schema changed without a migration in the same package; add the migration so it can be classified. Failing closed.",
-      ],
-    };
-  }
+  const uncovered = uncoveredSchemaFiles(schemas, present);
+  const unclassified = touched.filter(
+    (f) =>
+      !specs.includes(f) &&
+      !migrations.includes(f) &&
+      (!isSchemaFile(f) || uncovered.includes(f)),
+  );
   if (unclassified.length === 0) {
     const oa =
       specs.length > 0 ? classifyOpenApi(specs, base, head, deps) : "clean";
