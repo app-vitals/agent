@@ -28,6 +28,7 @@ const DOCS = [
   "observability.md",
   "chat-service.md",
   "library-chart.md",
+  "mcp-proxy.md",
 ];
 
 /** Remove fenced code blocks so links inside examples are not checked. */
