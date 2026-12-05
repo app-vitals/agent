@@ -30,6 +30,15 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  type Classification,
+  classifyExportedTs,
+  isExportedSurfaceInput,
+  isIgnorableUnderExportDirs,
+  realExportsDeps,
+} from "./check-breaking-change-exports.ts";
+
+export type { Classification };
 
 export type Task = {
   id: string;
@@ -58,8 +67,6 @@ export type OasdiffOutcome = {
   /** True when the binary could not be spawned. */
   error?: boolean;
 };
-
-export type Classification = "clean" | "breaking" | "failed";
 
 /** With --fail-on ERR: exit 0 = clean, exit 1 = breaking, anything else = failure. */
 export function interpretOasdiff(o: OasdiffOutcome): Classification {
@@ -267,6 +274,22 @@ function classifyOpenApi(
   }
 }
 
+function classifyExportsTs(
+  base: string,
+  head: string,
+  deps: {
+    mergeBase?: (base: string, head: string) => string;
+    exportsClassifier?: (mergeBase: string, head: string) => Classification;
+  },
+): Classification {
+  if (!deps.mergeBase || !deps.exportsClassifier) return "failed";
+  try {
+    return deps.exportsClassifier(deps.mergeBase(base, head), head);
+  } catch {
+    return "failed";
+  }
+}
+
 export async function run(
   env: Record<string, string | undefined>,
   deps: {
@@ -278,6 +301,11 @@ export async function run(
     readSpec?: (rev: string, path: string) => string | null;
     /** Runs `oasdiff breaking <base> <head> --fail-on ERR` on the two contents. */
     oasdiff?: (baseSpec: string, headSpec: string) => OasdiffOutcome;
+    /**
+     * Classifies the exported TypeScript surface of lib, runtime and admin
+     * between the merge base and head (declaration emit + break-check).
+     */
+    exportsClassifier?: (mergeBase: string, head: string) => Classification;
     makeClients?: (e: Record<string, string | undefined>) => {
       taskStore: TaskStoreClient;
       consumers: ConsumersClient;
@@ -302,10 +330,12 @@ export async function run(
   }
   let touched: string[];
   try {
+    // Tests, fixtures and assets beneath the exported-source dirs are not part
+    // of the exported surface, so they are not contract changes.
     touched = matchContractFiles(
       deps.changedFiles(base, head),
       deps.contractPaths,
-    );
+    ).filter((f) => !isIgnorableUnderExportDirs(f));
   } catch {
     return {
       code: 1,
@@ -322,24 +352,48 @@ export async function run(
       ],
     };
   }
-  const unclassified = touched.filter((f) => !OPENAPI_SPECS.includes(f));
+  const specs = touched.filter((f) => OPENAPI_SPECS.includes(f));
+  const tsInputs = touched.filter(isExportedSurfaceInput);
+  const unclassified = touched.filter(
+    (f) => !OPENAPI_SPECS.includes(f) && !isExportedSurfaceInput(f),
+  );
   if (unclassified.length === 0) {
-    const verdict = classifyOpenApi(touched, base, head, deps);
-    if (verdict === "failed") {
-      return {
-        code: 1,
-        messages: [
-          "breaking-change gate: could not classify the OpenAPI change (classifier unavailable or errored); failing closed.",
-        ],
-      };
+    const verdicts: Classification[] = [];
+    const clean: string[] = [];
+    if (specs.length > 0) {
+      const v = classifyOpenApi(specs, base, head, deps);
+      if (v === "failed") {
+        return {
+          code: 1,
+          messages: [
+            "breaking-change gate: could not classify the OpenAPI change (classifier unavailable or errored); failing closed.",
+          ],
+        };
+      }
+      verdicts.push(v);
+      clean.push(
+        "breaking-change gate: OpenAPI change is non-breaking; no pairing needed.",
+      );
     }
-    if (verdict === "clean") {
+    if (tsInputs.length > 0) {
+      const v = classifyExportsTs(base, head, deps);
+      if (v === "failed") {
+        return {
+          code: 1,
+          messages: [
+            "breaking-change gate: could not classify the exported TypeScript surface (declaration emit or break-check unavailable or errored); failing closed.",
+          ],
+        };
+      }
+      verdicts.push(v);
+      clean.push(
+        "breaking-change gate: exported TypeScript surface change is non-breaking; no pairing needed.",
+      );
+    }
+    if (verdicts.every((v) => v === "clean")) {
       return {
         code: 0,
-        messages: [
-          `${touched.length} contract file(s) changed.`,
-          "breaking-change gate: OpenAPI change is non-breaking; no pairing needed.",
-        ],
+        messages: [`${touched.length} contract file(s) changed.`, ...clean],
       };
     }
   }
@@ -377,6 +431,7 @@ export async function run(
 
 if (import.meta.main) {
   const { spawnSync } = await import("node:child_process");
+  const exportsDeps = await realExportsDeps(process.cwd(), process.env);
   const configPath = process.argv[2] ?? ".shipwright/contract.json";
   const { code, messages } = await run(process.env, {
     contractPaths: parseContractPaths(readFileSync(configPath, "utf8")),
@@ -397,6 +452,11 @@ if (import.meta.main) {
       if (exists.status !== 0) return null; // absent at that revision
       throw new Error("git show failed");
     },
+    exportsClassifier: (mb, head) =>
+      classifyExportedTs(mb, head, {
+        ...exportsDeps,
+        checkAll: process.env.BREAK_CHECK_ALL === "1",
+      }),
     oasdiff: (baseSpec, headSpec) => {
       const dir = mkdtempSync(join(tmpdir(), "oasdiff-"));
       try {

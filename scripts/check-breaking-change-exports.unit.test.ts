@@ -1,0 +1,510 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative } from "node:path";
+import {
+  BREAK_CHECK_PACKAGE,
+  type ExportsDeps,
+  type SideSurface,
+  classifyExportedTs,
+  declarationClosure,
+  declarationTarget,
+  isExportedSurfaceInput,
+  isIgnorableUnderExportDirs,
+  planSubpaths,
+  reportSaysBreaking,
+  scrubbedBreakCheckEnv,
+  selectAffectedSubpaths,
+} from "./check-breaking-change-exports.ts";
+
+const tmp: string[] = [];
+const scratchRoot = () => {
+  const d = mkdtempSync(join(tmpdir(), "bc-unit-"));
+  tmp.push(d);
+  return d;
+};
+afterEach(() => {
+  for (const d of tmp.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+describe("pin", () => {
+  test("break-check is pinned exactly at 0.6.0", () => {
+    expect(BREAK_CHECK_PACKAGE).toBe("@clerk/break-check@0.6.0");
+    expect(BREAK_CHECK_PACKAGE).not.toMatch(/[\^~*]|latest/);
+  });
+});
+
+describe("which changed files feed the classifier", () => {
+  test("non-test .ts under lib, runtime and admin/src, and the manifests", () => {
+    for (const f of [
+      "lib/http.ts",
+      "runtime/claude.ts",
+      "runtime/sub/dir/x.ts",
+      "admin/src/agents.ts",
+      "lib/package.json",
+      "runtime/package.json",
+      "admin/package.json",
+    ]) {
+      expect(isExportedSurfaceInput(f)).toBe(true);
+    }
+  });
+  test("tests, fixtures, declarations and other files do not", () => {
+    for (const f of [
+      "lib/http.unit.test.ts",
+      "runtime/x.integration.test.ts",
+      "runtime/x.smoke.test.ts",
+      "admin/src/x.test.ts",
+      "runtime/fixtures/a.fixtures.ts",
+      "lib/test-support/a.ts",
+      "lib/types.d.ts",
+      "runtime/Dockerfile",
+      "lib/web/app.js",
+      "chat/src/x.ts",
+      "admin/e2e/a.ts",
+      "scripts/a.ts",
+    ]) {
+      expect(isExportedSurfaceInput(f)).toBe(false);
+    }
+  });
+  test("files beneath the source dirs that are not surface inputs are ignorable", () => {
+    expect(isIgnorableUnderExportDirs("lib/http.unit.test.ts")).toBe(true);
+    expect(isIgnorableUnderExportDirs("runtime/Dockerfile")).toBe(true);
+    expect(isIgnorableUnderExportDirs("lib/http.ts")).toBe(false);
+    expect(isIgnorableUnderExportDirs("admin/openapi.json")).toBe(false);
+    expect(isIgnorableUnderExportDirs("admin/prisma/schema/a.prisma")).toBe(
+      false,
+    );
+  });
+});
+
+describe("planSubpaths", () => {
+  test("keeps .ts entries, expands the wildcard, excludes non-TS with a reason", () => {
+    const plan = planSubpaths(
+      {
+        ".": "./src/server.ts",
+        "./main": "./src/main.ts",
+        "./tokens.json": "./src/tokens.json",
+        "./*": "./src/*.ts",
+        "./prisma/client/*": "./prisma/client/*",
+        "./package.json": "./package.json",
+      },
+      () => [
+        "main.ts",
+        "agents.ts",
+        "agents.unit.test.ts",
+        "x.fixtures.ts",
+        "types.d.ts",
+        "tokens.json",
+      ],
+    );
+    expect(plan.entries).toEqual({
+      ".": "./src/server.ts",
+      "./main": "./src/main.ts",
+      "./agents": "./src/agents.ts",
+    });
+    expect(Object.keys(plan.excluded).sort()).toEqual([
+      "./package.json",
+      "./prisma/client/*",
+      "./tokens.json",
+    ]);
+    for (const reason of Object.values(plan.excluded)) {
+      expect(reason).toContain("non-TypeScript export");
+    }
+  });
+  test("declarationTarget maps .ts to .d.ts", () => {
+    expect(declarationTarget("./src/a.ts")).toBe("./src/a.d.ts");
+  });
+});
+
+describe("scrubbedBreakCheckEnv", () => {
+  test("drops Anthropic, break-check and secret variables, keeps the basics", () => {
+    const out = scrubbedBreakCheckEnv({
+      PATH: "/bin",
+      HOME: "/h",
+      ANTHROPIC_API_KEY: "k",
+      ANTHROPIC_AUTH_TOKEN: "k",
+      BREAK_CHECK_ANTHROPIC_API_KEY: "k",
+      BREAK_CHECK_AI_MODEL: "m",
+      SHIPWRIGHT_TASK_STORE_TOKEN: "t",
+      DOWNSTREAM_CONSUMERS_KEY: "k",
+      npm_config_registry: "https://r",
+      "npm_config_//r/:_authToken": "x",
+      UNRELATED: "1",
+    });
+    expect(out).toEqual({
+      PATH: "/bin",
+      HOME: "/h",
+      npm_config_registry: "https://r",
+    });
+  });
+});
+
+describe("reportSaysBreaking", () => {
+  test("reads hasBreakingChanges; unreadable or absent is not breaking", () => {
+    const dir = scratchRoot();
+    const f = join(dir, "r.json");
+    writeFileSync(f, JSON.stringify({ hasBreakingChanges: true }));
+    expect(reportSaysBreaking(f)).toBe(true);
+    writeFileSync(f, JSON.stringify({ hasBreakingChanges: false }));
+    expect(reportSaysBreaking(f)).toBe(false);
+    writeFileSync(f, "not json");
+    expect(reportSaysBreaking(f)).toBe(false);
+    expect(reportSaysBreaking(join(dir, "missing.json"))).toBe(false);
+  });
+});
+
+describe("declaration graph and affected-subpath selection", () => {
+  const side = (
+    decls: Record<string, string>,
+    entries: SideSurface["entries"] = {
+      lib: { "./a": "./a.ts", "./b": "./b.ts", "./c": "./c.ts" },
+      runtime: { "./r": "./r.ts" },
+      admin: {},
+    },
+  ): SideSurface => ({ entries, decls: new Map(Object.entries(decls)) });
+  // Built at runtime so the import-boundary scanner does not read fixtures as imports.
+  const importB = (spec: string) => `import type { B } from "${spec}";`;
+  const decls = {
+    "lib/a.d.ts": `${importB("./b.ts")}\nexport declare const a: B;`,
+    "lib/b.d.ts": "export type B = string;",
+    "lib/c.d.ts": "export declare const c: number;",
+    "runtime/r.d.ts": `${importB("@app-vitals/agent-lib/b")}\nexport declare const r: B;`,
+  };
+
+  test("closure follows relative and workspace specifiers, ignores third-party", () => {
+    const s = side({
+      ...decls,
+      "lib/c.d.ts": 'import "hono";\nexport declare const c: number;',
+    });
+    expect([...declarationClosure("runtime/r.d.ts", s)].sort()).toEqual([
+      "lib/b.d.ts",
+      "runtime/r.d.ts",
+    ]);
+    expect([...declarationClosure("lib/c.d.ts", s)]).toEqual(["lib/c.d.ts"]);
+  });
+  test("identical declarations select nothing", () => {
+    expect(selectAffectedSubpaths(side(decls), side(decls))).toEqual({
+      lib: [],
+      runtime: [],
+      admin: [],
+    });
+  });
+  test("a changed file selects its subpath and every dependent, across packages", () => {
+    const head = side({ ...decls, "lib/b.d.ts": "export type B = number;" });
+    expect(selectAffectedSubpaths(side(decls), head)).toEqual({
+      lib: ["./a", "./b"],
+      runtime: ["./r"],
+      admin: [],
+    });
+  });
+  test("added, removed and retargeted subpaths are selected", () => {
+    const head = side(decls, {
+      lib: { "./a": "./a.ts", "./b": "./other.ts", "./d": "./d.ts" },
+      runtime: { "./r": "./r.ts" },
+      admin: {},
+    });
+    const picked = selectAffectedSubpaths(side(decls), {
+      ...head,
+      decls: new Map([...head.decls, ["lib/d.d.ts", "export {}"]]),
+    });
+    expect(picked.lib).toEqual(["./b", "./c", "./d"]);
+  });
+  test("all: true selects every subpath", () => {
+    expect(
+      selectAffectedSubpaths(side(decls), side(decls), { all: true }),
+    ).toEqual({
+      lib: ["./a", "./b", "./c"],
+      runtime: ["./r"],
+      admin: [],
+    });
+  });
+});
+
+describe("classifyExportedTs with injected tools", () => {
+  type Calls = {
+    bc: { args: string[]; env: Record<string, string>; cwd: string }[];
+    emits: number;
+  };
+
+  /** Fake sources for one side: each package exports `./x` (plus the given extras). */
+  const fakeDeps = (o: {
+    declOf?: (side: "base" | "head", file: string) => string;
+    emitStatus?: (n: number) => number;
+    emitError?: boolean;
+    bc?: (
+      args: string[],
+      cwd: string,
+    ) => { status: number | null; error?: boolean; report?: unknown };
+    env?: Record<string, string | undefined>;
+    checkout?: (rev: string) => void;
+    extraLibExport?: string;
+  }) => {
+    const calls: Calls = { bc: [], emits: 0 };
+    const deps: ExportsDeps = {
+      tmpRoot: scratchRoot(),
+      env: o.env ?? { PATH: "/bin" },
+      checkout: (rev, dest) => {
+        o.checkout?.(rev);
+        for (const dir of ["lib", "runtime", "admin"]) {
+          const src = dir === "admin" ? "src" : ".";
+          const exp: Record<string, string> = {
+            "./x": `./${src === "." ? "" : "src/"}x.ts`,
+          };
+          if (dir === "lib" && o.extraLibExport)
+            exp[o.extraLibExport] = "./extra.ts";
+          mkdirSync(join(dest, dir, src), { recursive: true });
+          writeFileSync(
+            join(dest, dir, "package.json"),
+            JSON.stringify({
+              name: `p-${dir}`,
+              version: "1.2.3",
+              exports: exp,
+            }),
+          );
+        }
+      },
+      emit: (tsconfigPath) => {
+        calls.emits++;
+        if (o.emitError) return { status: null, error: true };
+        const status = o.emitStatus?.(calls.emits) ?? 0;
+        if (status !== 0) return { status };
+        const cfg = JSON.parse(readFileSync(tsconfigPath, "utf8"));
+        const side = tsconfigPath.includes("base-") ? "base" : "head";
+        for (const f of cfg.files as string[]) {
+          const rel = relative(cfg.compilerOptions.rootDir, f).replace(
+            /\.ts$/,
+            ".d.ts",
+          );
+          const out = join(cfg.compilerOptions.outDir, rel);
+          mkdirSync(dirname(out), { recursive: true });
+          writeFileSync(
+            out,
+            o.declOf?.(side, rel) ??
+              `export declare const v: ${side === "base" ? "1" : "2"};`,
+          );
+        }
+        return { status: 0 };
+      },
+      breakCheck: (args, cwd, env) => {
+        calls.bc.push({ args, env, cwd });
+        const r = o.bc?.(args, cwd) ?? { status: 0 };
+        if (r.report !== undefined) {
+          const out = args[args.indexOf("--output") + 1] as string;
+          if (args[0] === "detect")
+            writeFileSync(out, JSON.stringify(r.report));
+        }
+        return { status: r.status, error: r.error };
+      },
+    };
+    return { deps, calls };
+  };
+
+  test("clean: additions and non-breaking changes pass; snapshot then detect with the strict flags", () => {
+    const { deps, calls } = fakeDeps({ bc: () => ({ status: 0 }) });
+    expect(classifyExportedTs("mb", "head", deps)).toBe("clean");
+    expect(calls.bc.map((c) => c.args[0])).toEqual(["snapshot", "detect"]);
+    const [snap, detect] = calls.bc;
+    expect(snap?.args).toContain("--fail-on-skipped");
+    for (const flag of ["--fail-on-breaking", "--fail-on-skipped", "--no-ai"]) {
+      expect(detect?.args).toContain(flag);
+    }
+    expect(detect?.args).toContain("--baseline");
+    expect(snap?.args.indexOf("--output")).toBeGreaterThan(-1);
+  });
+
+  test("breaking: exit 1 with hasBreakingChanges in the report", () => {
+    const { deps } = fakeDeps({
+      bc: (args) =>
+        args[0] === "detect"
+          ? { status: 1, report: { hasBreakingChanges: true } }
+          : { status: 0 },
+    });
+    expect(classifyExportedTs("mb", "head", deps)).toBe("breaking");
+  });
+
+  test("skipped subpath: exit 1 without a breaking report fails closed", () => {
+    const { deps } = fakeDeps({
+      bc: (args) =>
+        args[0] === "detect"
+          ? {
+              status: 1,
+              report: { hasBreakingChanges: false, skippedEntries: [{}] },
+            }
+          : { status: 0 },
+    });
+    expect(classifyExportedTs("mb", "head", deps)).toBe("failed");
+  });
+
+  test("skipped subpath while snapshotting the baseline fails closed", () => {
+    const { deps, calls } = fakeDeps({
+      bc: (args) => (args[0] === "snapshot" ? { status: 1 } : { status: 0 }),
+    });
+    expect(classifyExportedTs("mb", "head", deps)).toBe("failed");
+    expect(calls.bc).toHaveLength(1);
+  });
+
+  test("declaration emit failure (non-zero or spawn error) fails closed without running break-check", () => {
+    const a = fakeDeps({ emitStatus: () => 2 });
+    expect(classifyExportedTs("mb", "head", a.deps)).toBe("failed");
+    expect(a.calls.bc).toHaveLength(0);
+    const b = fakeDeps({ emitError: true });
+    expect(classifyExportedTs("mb", "head", b.deps)).toBe("failed");
+    const c = fakeDeps({ emitStatus: (n) => (n === 2 ? 1 : 0) }); // head side fails
+    expect(classifyExportedTs("mb", "head", c.deps)).toBe("failed");
+  });
+
+  test("checkout failure fails closed", () => {
+    const { deps } = fakeDeps({
+      checkout: () => {
+        throw new Error("git archive");
+      },
+    });
+    expect(classifyExportedTs("mb", "head", deps)).toBe("failed");
+  });
+
+  test("break-check non-zero (other than a breaking verdict), signal or spawn error fails closed", () => {
+    for (const bad of [
+      { status: 2 },
+      { status: null },
+      { status: 0, error: true },
+    ]) {
+      const { deps } = fakeDeps({ bc: () => bad });
+      expect(classifyExportedTs("mb", "head", deps)).toBe("failed");
+    }
+    const detectOnly = fakeDeps({
+      bc: (args) => (args[0] === "detect" ? { status: 3 } : { status: 0 }),
+    });
+    expect(classifyExportedTs("mb", "head", detectOnly.deps)).toBe("failed");
+    const detectSpawn = fakeDeps({
+      bc: (args) =>
+        args[0] === "detect" ? { status: null, error: true } : { status: 0 },
+    });
+    expect(classifyExportedTs("mb", "head", detectSpawn.deps)).toBe("failed");
+  });
+
+  test("a missing declaration for an exported subpath fails closed", () => {
+    const { deps } = fakeDeps({});
+    const emit = deps.emit;
+    deps.emit = (p) => {
+      emit(p);
+      rmSync(join(dirname(p), "head-decl", "lib", "x.d.ts"), { force: true });
+      return { status: 0 };
+    };
+    expect(classifyExportedTs("mb", "head", deps)).toBe("failed");
+  });
+
+  test("the child env never carries an Anthropic or break-check key, or the gate's secrets", () => {
+    const { deps, calls } = fakeDeps({
+      env: {
+        PATH: "/bin",
+        HOME: "/home/x",
+        ANTHROPIC_API_KEY: "sk-ant-secret",
+        BREAK_CHECK_ANTHROPIC_API_KEY: "sk-ant-secret",
+        BREAK_CHECK_AI_MODEL: "m",
+        SHIPWRIGHT_TASK_STORE_TOKEN: "tok",
+      },
+    });
+    classifyExportedTs("mb", "head", deps);
+    expect(calls.bc.length).toBe(2);
+    for (const c of calls.bc) {
+      expect(Object.keys(c.env).sort()).toEqual(["HOME", "PATH"]);
+      expect(JSON.stringify(c)).not.toContain("sk-ant-secret");
+    }
+  });
+
+  test("config disables version-bump checks and the AI reviewer; manifests point at emitted .d.ts", () => {
+    const { deps, calls } = fakeDeps({});
+    deps.keepScratch = true;
+    classifyExportedTs("mb", "head", deps);
+    const cfgPath = calls.bc[0]?.args[
+      calls.bc[0].args.indexOf("--config") + 1
+    ] as string;
+    const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
+    expect(cfg.checkVersionBump).toBe(false);
+    expect(cfg.ai).toEqual({ enabled: false });
+    expect(cfg.packages).toEqual(["lib", "runtime", "admin"]);
+    const manifest = JSON.parse(
+      readFileSync(join(dirname(cfgPath), "admin", "package.json"), "utf8"),
+    );
+    expect(manifest.exports).toEqual({ "./x": { types: "./src/x.d.ts" } });
+    expect(manifest.name).toBe("@app-vitals/agent-admin");
+  });
+
+  test("identical declarations on both sides need no break-check run", () => {
+    const { deps, calls } = fakeDeps({
+      declOf: () => "export declare const v: 1;",
+    });
+    expect(classifyExportedTs("mb", "head", deps)).toBe("clean");
+    expect(calls.emits).toBe(2);
+    expect(calls.bc).toHaveLength(0);
+  });
+
+  test("only affected subpaths reach break-check; checkAll snapshots everything", () => {
+    const declOf = (side: "base" | "head", file: string) =>
+      file === "lib/x.d.ts" && side === "head"
+        ? "export declare const v: 2;"
+        : "export declare const v: 1;";
+    const one = fakeDeps({ declOf });
+    one.deps.keepScratch = true;
+    classifyExportedTs("mb", "head", one.deps);
+    const cfgPath = one.calls.bc[0]?.args[
+      one.calls.bc[0].args.indexOf("--config") + 1
+    ] as string;
+    expect(JSON.parse(readFileSync(cfgPath, "utf8")).packages).toEqual(["lib"]);
+
+    const all = fakeDeps({ declOf });
+    all.deps.checkAll = true;
+    all.deps.keepScratch = true;
+    classifyExportedTs("mb", "head", all.deps);
+    const allCfg = all.calls.bc[0]?.args[
+      all.calls.bc[0].args.indexOf("--config") + 1
+    ] as string;
+    expect(JSON.parse(readFileSync(allCfg, "utf8")).packages).toEqual([
+      "lib",
+      "runtime",
+      "admin",
+    ]);
+  });
+
+  test("a subpath added at head is selected and reaches break-check", () => {
+    const { deps, calls } = fakeDeps({ extraLibExport: "./extra" });
+    // base has no extra export: give base a different manifest
+    const checkout = deps.checkout;
+    deps.checkout = (rev, dest) => {
+      checkout(rev, dest);
+      if (rev === "mb") {
+        const p = join(dest, "lib", "package.json");
+        const m = JSON.parse(readFileSync(p, "utf8"));
+        delete m.exports["./extra"];
+        writeFileSync(p, JSON.stringify(m));
+      }
+    };
+    const emit = deps.emit;
+    deps.emit = (p) => {
+      const r = emit(p);
+      return r;
+    };
+    expect(classifyExportedTs("mb", "head", deps)).toBe("clean");
+    expect(calls.bc.map((c) => c.args[0])).toEqual(["snapshot", "detect"]);
+  });
+
+  test("declarations referencing Bun or NodeJS globals get the bun-types reference", () => {
+    const { deps, calls } = fakeDeps({
+      declOf: (side) =>
+        `export declare const p: typeof Bun.spawn; export declare const n: ${side === "base" ? 1 : 2};`,
+    });
+    deps.keepScratch = true;
+    classifyExportedTs("mb", "head", deps);
+    const cfgPath = calls.bc[0]?.args[
+      calls.bc[0].args.indexOf("--config") + 1
+    ] as string;
+    const text = readFileSync(join(dirname(cfgPath), "lib", "x.d.ts"), "utf8");
+    expect(text.startsWith('/// <reference types="bun-types" />')).toBe(true);
+  });
+});

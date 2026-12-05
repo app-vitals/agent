@@ -31,7 +31,12 @@ Tests ship in the same PR as the change, at the right layer:
 
 ### Breaking-change gate
 
-Paths that form this repo's contract (Prisma schema and migrations, OpenAPI specs) are listed in `.shipwright/contract.json`. OpenAPI spec changes are classified with `oasdiff breaking --fail-on ERR` against the merge-base copy of the spec: a non-breaking change (including a brand-new spec) passes with no pairing, and a missing or failing oasdiff fails closed. Any other contract path (Prisma schema and migrations) has no classifier yet, and a PR that changes one, or a breaking OpenAPI change, fails the `gates` CI job until the change was planned: plan it via the shipwright plan-session so a task is linked to the PR, and every downstream consumer has a task depending on `<task id>@released`. The check reports only how many downstream tasks are missing, never which repos. There is no override label. PRs that touch no contract path, and push events, are unaffected. Fork PRs receive no secrets, so if they change a contract path the gate fails closed; a maintainer re-runs it from a branch in this repository.
+Paths that form this repo's contract (Prisma schema and migrations, OpenAPI specs, and the exported TypeScript sources of `lib`, `runtime` and `admin/src`) are listed in `.shipwright/contract.json`. Two classifiers decide whether a change needs the pairing below:
+
+- OpenAPI spec changes are classified with `oasdiff breaking --fail-on ERR` against the merge-base copy of the spec: a non-breaking change (including a brand-new spec) passes with no pairing, and a missing or failing oasdiff fails closed.
+- The exported TypeScript surface of `@app-vitals/agent-lib`, `agent-runtime` and `agent-admin` is classified with a pinned `@clerk/break-check` (0.6.0, API Extractor underneath, no AI reviewer). The gate emits declarations for the merge base and the PR head, snapshots the base, and compares the head against it. Additions and non-breaking changes (a new export, a new optional member) pass with no pairing; a breaking change (a new required parameter or member, a removed or renamed export) needs the pairing. Only subpaths whose declarations (or anything they import) differ between the two sides are compared, which keeps the gate fast. Non-TypeScript exports (JSON, OpenAPI, Prisma, assets) have no declaration surface and are covered by the OpenAPI and Prisma rules. A declaration-emit error, a break-check error or a subpath break-check cannot snapshot fails closed.
+
+Any other contract path (Prisma schema and migrations) has no classifier yet. A PR that changes one, or a breaking OpenAPI or TypeScript change, fails the `gates` CI job until the change was planned: plan it via the shipwright plan-session so a task is linked to the PR, and every downstream consumer has a task depending on `<task id>@released`. When a PR changes several kinds of path, every classifier must be clean to skip the pairing. The check reports only how many downstream tasks are missing, never which repos. There is no override label. PRs that touch no contract path (test files under `lib`, `runtime` and `admin/src` do not count), and push events, are unaffected. Fork PRs receive no secrets, so if they change a contract path the gate fails closed; a maintainer re-runs it from a branch in this repository.
 
 ### Running integration and smoke locally
 
@@ -75,7 +80,7 @@ Everything in `runtime/`, `admin/`, `lib/` and `agent-types/` must resolve insid
 
 Types, return shapes and dependency objects that `@app-vitals/agent-lib`, `agent-runtime` and `agent-admin` export to consumers only gain optional members. A new required member, a removed or renamed member, or a new required dependency is a breaking change, and the consumer (shipwright) must be migrated before the change lands here.
 
-The `gates` CI job runs `bun run check:breaking-change`: a PR that makes a breaking OpenAPI change, or changes any other path listed in `.shipwright/contract.json`, needs a linked task and a downstream `@released` task per consumer the conductor lists.
+This rule is enforced, not just documented: the `gates` CI job runs `bun run check:breaking-change`, which compares the exported declarations of the three packages against the merge base. A PR that makes a breaking TypeScript or OpenAPI change, or changes any other path listed in `.shipwright/contract.json`, needs a linked task and a downstream `@released` task per consumer the conductor lists; additive changes pass on their own.
 
 ## Development workflow
 
