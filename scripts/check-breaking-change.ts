@@ -369,7 +369,21 @@ function classifyOpenApi(
   }
 }
 
-/** Lints each changed migration (as of head) with squawk. Deleted files are skipped. */
+/**
+ * squawk drops findings named by in-SQL suppression comments
+ * (`-- squawk-ignore <rule>`, `-- squawk-ignore-file`, also in block comments),
+ * which would let a breaking migration pass as clean. Any such comment in a
+ * changed migration fails the gate closed. Matched case-insensitively, which
+ * is wider than squawk's own (case-sensitive) parser.
+ */
+export function hasSquawkSuppression(sql: string): boolean {
+  return /squawk-ignore/i.test(sql);
+}
+
+/**
+ * Lints each changed migration (as of head) with squawk. Deleted files are
+ * skipped. A migration carrying a squawk suppression comment fails closed.
+ */
 function classifyMigrations(
   files: string[],
   head: string,
@@ -377,7 +391,7 @@ function classifyMigrations(
     readSpec?: (rev: string, path: string) => string | null;
     squawk?: (sql: string) => SquawkOutcome;
   },
-): { verdict: Classification; rules: string[] } {
+): { verdict: Classification; rules: string[]; suppressed?: boolean } {
   const { readSpec, squawk } = deps;
   if (!readSpec || !squawk) return { verdict: "failed", rules: [] };
   const rules = new Set<string>();
@@ -385,6 +399,9 @@ function classifyMigrations(
     for (const path of files) {
       const sql = readSpec(head, path);
       if (sql === null) continue; // deleted: nothing to apply
+      if (hasSquawkSuppression(sql)) {
+        return { verdict: "failed", rules: [], suppressed: true };
+      }
       const v = interpretSquawk(squawk(sql));
       if (v.kind === "failed") return { verdict: "failed", rules: [] };
       if (v.kind === "breaking") for (const r of v.rules) rules.add(r);
@@ -509,6 +526,14 @@ export async function run(
         ],
       };
     }
+    if (mg.verdict === "failed" && mg.suppressed) {
+      return {
+        code: 1,
+        messages: [
+          "breaking-change gate: a changed Prisma migration contains a squawk-ignore comment; suppressions are not allowed in classified migrations. Remove it so the migration can be classified. Failing closed.",
+        ],
+      };
+    }
     if (mg.verdict === "failed") {
       return {
         code: 1,
@@ -586,10 +611,15 @@ if (import.meta.main) {
       try {
         const file = join(dir, "migration.sql");
         writeFileSync(file, sql);
-        const r = spawnSync("squawk", ["--reporter", "json", file], {
-          encoding: "utf8",
-          maxBuffer: 64 * 1024 * 1024,
-        });
+        // Pin an empty config and run outside the repo so a PR-added
+        // .squawk.toml (excluded_rules etc.) cannot mute breaking rules.
+        const config = join(dir, "squawk.toml");
+        writeFileSync(config, "");
+        const r = spawnSync(
+          "squawk",
+          ["--config", config, "--reporter", "json", file],
+          { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, cwd: dir },
+        );
         return {
           status: r.signal ? null : r.status,
           stdout: r.stdout ?? "",

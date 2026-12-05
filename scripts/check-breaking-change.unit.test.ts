@@ -5,6 +5,7 @@ import {
   createTaskStoreClient,
   evaluate,
   interpretOasdiff,
+  hasSquawkSuppression,
   interpretSquawk,
   isMigrationSql,
   SQUAWK_BREAKING_RULES,
@@ -764,6 +765,43 @@ describe("Prisma migration classification (squawk)", () => {
     expect(r.messages.join()).toContain("could not classify");
     expect(r.messages.join()).not.toContain("secret-host");
   });
+  test.each([
+    [
+      "inline rule ignore",
+      '-- squawk-ignore ban-drop-column\nALTER TABLE "a" DROP COLUMN "b";',
+    ],
+    ["file ignore", '-- squawk-ignore-file\nALTER TABLE "a" DROP COLUMN "b";'],
+    [
+      "file ignore, no space",
+      '--squawk-ignore-file\nALTER TABLE "a" DROP COLUMN "b";',
+    ],
+    [
+      "block comment ignore",
+      '/* squawk-ignore-file */\nALTER TABLE "a" DROP COLUMN "b";',
+    ],
+    [
+      "upper case",
+      '-- SQUAWK-IGNORE ban-drop-column\nALTER TABLE "a" DROP COLUMN "b";',
+    ],
+  ])(
+    "squawk suppression comment (%s) fails closed without trusting squawk",
+    async (_n, sql) => {
+      expect(hasSquawkSuppression(sql)).toBe(true);
+      const a = mig("a");
+      let ran = false;
+      // squawk would honour the comment and report nothing: the gate must not.
+      const r = await run(
+        env,
+        mk([a], { [a]: sql }, () => {
+          ran = true;
+          return out();
+        }),
+      );
+      expect(r.code).toBe(1);
+      expect(r.messages.join()).toContain("squawk-ignore");
+      expect(ran).toBe(false);
+    },
+  );
   test("missing squawk dependency fails closed", async () => {
     const a = mig("a");
     const deps = mk([a], { [a]: "SELECT 1;" }, () => out());
