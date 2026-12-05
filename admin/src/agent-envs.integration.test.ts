@@ -210,7 +210,7 @@ describeOrSkip("AgentEnvService (integration)", () => {
 
   it("upsert() with secret=false returns real value in getByAgentId() response", async () => {
     const agentId = await createAgent(prisma);
-    await service.upsert(agentId, { MY_KEY: "realvalue" });
+    await service.upsert(agentId, { MY_KEY: "realvalue" }, new Set());
     const result = await service.getByAgentId(agentId);
     expect(result).not.toBeNull();
     expect(result?.env.MY_KEY).toBe("realvalue");
@@ -339,7 +339,7 @@ describeOrSkip(
           federated.upsert(agentId, { FOO: "bar", [key]: "" }),
         ).rejects.toBeInstanceOf(AnthropicCredentialsBlockedError);
         // Rejected before the delete+insert transaction: old bundle intact.
-        expect((await federated.getByAgentId(agentId))?.env).toEqual({
+        expect((await federated.getConfigBundle(agentId))?.env).toEqual({
           KEEP: "me",
         });
       });
@@ -359,7 +359,7 @@ describeOrSkip(
     it("allows the keys for a self-hosted agent under federation", async () => {
       const agentId = await createAgentWith(true);
       await federated.patch(agentId, { ANTHROPIC_API_KEY: "sk-ant" });
-      expect((await federated.getByAgentId(agentId))?.env).toEqual({
+      expect((await federated.getConfigBundle(agentId))?.env).toEqual({
         ANTHROPIC_API_KEY: "sk-ant",
       });
     });
@@ -368,7 +368,7 @@ describeOrSkip(
       const plain = new AgentEnvService(prisma, identityCrypto);
       const agentId = await createAgentWith(false);
       await plain.upsert(agentId, { CLAUDE_CODE_OAUTH_TOKEN: "tok" });
-      expect((await plain.getByAgentId(agentId))?.env).toEqual({
+      expect((await plain.getConfigBundle(agentId))?.env).toEqual({
         CLAUDE_CODE_OAUTH_TOKEN: "tok",
       });
     });
