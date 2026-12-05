@@ -129,3 +129,38 @@ describe("form parsing", () => {
     });
   });
 });
+
+describe("renderMcpServersCard identity (MCP-1.3)", () => {
+  const server = {
+    id: "s1",
+    name: "docs",
+    transport: "http" as const,
+    command: null,
+    args: [],
+    url: "https://mcp.example.com/mcp",
+    toolAllowlist: [],
+    enabled: true,
+    credentials: {},
+  };
+  test("shows 'connected as' and the authorizing user", async () => {
+    const html = renderMcpServersCard(
+      "a1",
+      [{ ...server, identityLabel: "docs-bot", authorizedBy: "o@example.com" }],
+      false,
+    );
+    expect(html).toContain("connected as docs-bot");
+    expect(html).toContain("authorized by o@example.com");
+  });
+  test("escapes the label and shows unknown when unset", async () => {
+    const html = renderMcpServersCard(
+      "a1",
+      [
+        { ...server, identityLabel: "<b>x</b>" },
+        { ...server, name: "n2" },
+      ],
+      false,
+    );
+    expect(html).not.toContain("<b>x</b>");
+    expect(html).toContain("unknown");
+  });
+});

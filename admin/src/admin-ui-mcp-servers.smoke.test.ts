@@ -49,6 +49,8 @@ function fakeService() {
         toolAllowlist: v.toolAllowlist,
         enabled: v.enabled,
         credentialKeys: Object.keys(v.credentials),
+        authorizedBy: null,
+        identityLabel: v.identityLabel,
         createdAt: new Date(),
         updatedAt: new Date(),
       };

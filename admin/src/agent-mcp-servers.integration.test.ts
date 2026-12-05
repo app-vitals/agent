@@ -94,6 +94,49 @@ describeOrSkip("agent MCP servers", () => {
     credentials: { API_KEY: SECRET },
   };
 
+  describe("authorization and identity (MCP-1.3)", () => {
+    it("persists authorizedBy from the caller and identityLabel; ignores a client authorizedBy", async () => {
+      const res = await create({
+        ...stdioBody,
+        authorizedBy: "spoof@example.com",
+        identityLabel: "docs-bot",
+      });
+      expect(res.status).toBe(201);
+      const { server } = (await res.json()) as {
+        server: { id: string; authorizedBy: string; identityLabel: string };
+      };
+      expect(server.authorizedBy).toBe("admin");
+      expect(server.identityLabel).toBe("docs-bot");
+      const row = await prisma.agentMcpServer.findUniqueOrThrow({
+        where: { id: server.id },
+      });
+      expect(row.authorizedBy).toBe("admin");
+      expect(row.identityLabel).toBe("docs-bot");
+    });
+
+    it("returns 403 and writes nothing for the agent's own runtime and tools tokens", async () => {
+      const created = await create();
+      const { server } = (await created.json()) as { server: { id: string } };
+      for (const key of [runtimeKey, toolsKey]) {
+        expect((await call(key, "POST", base(), stdioBody)).status).toBe(403);
+        expect(
+          (
+            await call(key, "PATCH", `${base()}/${server.id}`, {
+              enabled: false,
+            })
+          ).status,
+        ).toBe(403);
+        expect(
+          (await call(key, "DELETE", `${base()}/${server.id}`)).status,
+        ).toBe(403);
+      }
+      const row = await prisma.agentMcpServer.findUniqueOrThrow({
+        where: { id: server.id },
+      });
+      expect(row.enabled).toBe(true);
+    });
+  });
+
   describe("CRUD", () => {
     it("creates, lists with masked credentials, updates and deletes", async () => {
       const res = await create();

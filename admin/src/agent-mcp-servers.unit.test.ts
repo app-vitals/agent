@@ -49,6 +49,7 @@ describe("validateMcpServerInput", () => {
       toolAllowlist: [],
       enabled: true,
       credentials: {},
+      identityLabel: null,
     });
   });
 
@@ -132,6 +133,8 @@ describe("masking", () => {
     enabled: true,
     credentialsEncrypted: "ciphertext-not-for-reads",
     credentialKeys: ["API_KEY", "TOKEN"],
+    authorizedBy: "owner@example.com",
+    identityLabel: "docs-bot",
     createdAt: new Date("2026-01-01T00:00:00Z"),
     updatedAt: new Date("2026-01-02T00:00:00Z"),
   };

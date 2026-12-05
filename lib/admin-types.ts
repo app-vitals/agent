@@ -2693,7 +2693,7 @@ export interface paths {
         put?: never;
         /**
          * Add an MCP server
-         * @description Adds an MCP server to the agent. Credentials are encrypted and never returned. 409 when the agent already has this `name`; 422 on an invalid field.
+         * @description Adds an MCP server to the agent. Credentials are encrypted and never returned. 409 when the agent already has this `name`; 422 on an invalid field. Only the agent's owner or an admin may call this (403 otherwise); `authorizedBy` is set from the caller.
          */
         post: {
             parameters: {
@@ -2721,6 +2721,15 @@ export interface paths {
                 };
                 /** @description Bad request */
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Only the agent owner or an admin */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -2855,6 +2864,15 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description Only the agent owner or an admin */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 /** @description MCP server not found */
                 404: {
                     headers: {
@@ -2908,6 +2926,15 @@ export interface paths {
                 };
                 /** @description Bad request */
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Only the agent owner or an admin */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -6342,6 +6369,16 @@ export interface components {
                 [key: string]: string;
             };
             /**
+             * @description The user who authorized the connection. Set by the server from the authenticated caller; never accepted from a request body.
+             * @example admin@example.com
+             */
+            authorizedBy: string | null;
+            /**
+             * @description Free text naming the account the server connects as (for example a bot account).
+             * @example docs-bot
+             */
+            identityLabel: string | null;
+            /**
              * Format: date-time
              * @example 2026-01-01T00:00:00.000Z
              */
@@ -6372,6 +6409,8 @@ export interface components {
             credentials?: {
                 [key: string]: string;
             };
+            /** @description Optional free text: the account the server connects as. */
+            identityLabel?: string | null;
         };
         AgentMcpServersResolvedWrapper: {
             servers: components["schemas"]["AgentMcpServerResolved"][];
@@ -6409,6 +6448,8 @@ export interface components {
             credentials?: {
                 [key: string]: string;
             };
+            /** @description Free text; `null` clears it. */
+            identityLabel?: string | null;
         };
         CronRunTokenStats: {
             totals: components["schemas"]["TokenAggregate"];

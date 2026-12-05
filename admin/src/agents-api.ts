@@ -105,6 +105,7 @@ import {
 import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
+  scopeCanManageAgent,
 } from "./caller-scope.ts";
 import type { ChatServiceProvisioningClient } from "./chat-service-provisioning-client.ts";
 import {
@@ -1279,7 +1280,7 @@ const createMcpServerRoute = createRoute({
   path: "/agents/{id}/mcp-servers",
   summary: "Add an MCP server",
   description:
-    "Adds an MCP server to the agent. Credentials are encrypted and never returned. 409 when the agent already has this `name`; 422 on an invalid field.",
+    "Adds an MCP server to the agent. Credentials are encrypted and never returned. 409 when the agent already has this `name`; 422 on an invalid field. Only the agent's owner or an admin may call this (403 otherwise); `authorizedBy` is set from the caller.",
   request: {
     params: AgentIdParamSchema,
     body: {
@@ -1296,6 +1297,7 @@ const createMcpServerRoute = createRoute({
     400: { description: "Bad request", ...jsonError },
     409: { description: "Name already used", ...jsonError },
     422: { description: "Invalid field", ...jsonError },
+    403: { description: "Only the agent owner or an admin", ...jsonError },
     503: { description: "MCP servers not configured", ...jsonError },
   },
 });
@@ -1342,6 +1344,7 @@ const updateMcpServerRoute = createRoute({
     404: { description: "MCP server not found", ...jsonError },
     409: { description: "Name already used", ...jsonError },
     422: { description: "Invalid field", ...jsonError },
+    403: { description: "Only the agent owner or an admin", ...jsonError },
     503: { description: "MCP servers not configured", ...jsonError },
   },
 });
@@ -1356,6 +1359,7 @@ const deleteMcpServerRoute = createRoute({
   responses: {
     204: { description: "MCP server removed" },
     404: { description: "MCP server not found", ...jsonError },
+    403: { description: "Only the agent owner or an admin", ...jsonError },
     503: { description: "MCP servers not configured", ...jsonError },
   },
 });
@@ -3652,9 +3656,45 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     return c.json({ servers: rows.map(serializeAgentMcpServer) }, 200);
   });
 
+  // Writes: the agent's owning-account owner or a platform admin only (the
+  // same predicate as the rest of agent management). Agent tokens, platform
+  // keys and members get 403. Reads follow the generic agent read rules.
+  const assertCanManageMcp = async (
+    c: {
+      get: (k: "isAdmin" | "callerEmail") => unknown;
+    },
+    agentId: string,
+  ) => {
+    if (c.get("isAdmin") === true) return;
+    const email = c.get("callerEmail") as string | undefined;
+    if (email) {
+      const [scope, agent] = await Promise.all([
+        callerScopeResolver(email, false),
+        agentService.getDetail(agentId),
+      ]);
+      if (scopeCanManageAgent(scope, agent?.accountId)) return;
+    }
+    throw new ForbiddenError(
+      "Only the agent's owner or an admin can change MCP servers",
+    );
+  };
+
+  // Server-side identity of the caller authorizing a write; never from a body.
+  const mcpAuthorizer = (c: {
+    get: (k: "callerEmail" | "caller") => unknown;
+  }): string | null =>
+    (c.get("callerEmail") as string | undefined) ??
+    (c.get("caller") as { name: string } | undefined)?.name ??
+    null;
+
   app.openapi(createMcpServerRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
-    const row = await mcpServerService().create(agentId, c.req.valid("json"));
+    await assertCanManageMcp(c, agentId);
+    const row = await mcpServerService().create(
+      agentId,
+      c.req.valid("json"),
+      mcpAuthorizer(c),
+    );
     return c.json({ server: serializeAgentMcpServer(row) }, 201);
   });
 
@@ -3679,16 +3719,19 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
 
   app.openapi(updateMcpServerRoute, async (c) => {
     const { id: agentId, serverId } = c.req.valid("param");
+    await assertCanManageMcp(c, agentId);
     const row = await mcpServerService().update(
       agentId,
       serverId,
       c.req.valid("json"),
+      mcpAuthorizer(c),
     );
     return c.json({ server: serializeAgentMcpServer(row) }, 200);
   });
 
   app.openapi(deleteMcpServerRoute, async (c) => {
     const { id: agentId, serverId } = c.req.valid("param");
+    await assertCanManageMcp(c, agentId);
     if (!(await mcpServerService().delete(agentId, serverId))) {
       throw new NotFoundError("MCP server not found");
     }

@@ -38,6 +38,8 @@ export interface CreateAgentMcpServerInput {
   enabled?: boolean;
   /** Write-only: encrypted before it is stored. */
   credentials?: Record<string, string>;
+  /** Free text: the account the server connects as (e.g. a bot name). */
+  identityLabel?: string | null;
 }
 
 /**
@@ -56,6 +58,7 @@ export interface ValidatedMcpServer {
   toolAllowlist: string[];
   enabled: boolean;
   credentials: Record<string, string>;
+  identityLabel: string | null;
 }
 
 interface AgentMcpServerRow {
@@ -70,6 +73,8 @@ interface AgentMcpServerRow {
   enabled: boolean;
   credentialsEncrypted: string | null;
   credentialKeys: string[];
+  authorizedBy: string | null;
+  identityLabel: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -86,6 +91,8 @@ export interface AgentMcpServerView {
   toolAllowlist: string[];
   enabled: boolean;
   credentialKeys: string[];
+  authorizedBy: string | null;
+  identityLabel: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -102,6 +109,8 @@ export interface AgentMcpServerWire {
   toolAllowlist: string[];
   enabled: boolean;
   credentials: Record<string, string>;
+  authorizedBy: string | null;
+  identityLabel: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -176,6 +185,18 @@ function validateCredentials(value: unknown): Record<string, string> {
   return out;
 }
 
+const IDENTITY_LABEL_MAX = 200;
+
+function validateIdentityLabel(
+  value: string | null | undefined,
+): string | null {
+  const v = nonEmpty(value);
+  if (v && v.length > IDENTITY_LABEL_MAX) {
+    fail(`identityLabel must be at most ${IDENTITY_LABEL_MAX} characters`);
+  }
+  return v;
+}
+
 /** Validates a full (create-shaped) server definition; throws 422. */
 export function validateMcpServerInput(
   input: CreateAgentMcpServerInput,
@@ -217,6 +238,7 @@ export function validateMcpServerInput(
       input.credentials === undefined
         ? {}
         : validateCredentials(input.credentials),
+    identityLabel: validateIdentityLabel(input.identityLabel),
   };
 }
 
@@ -237,6 +259,8 @@ export function toAgentMcpServerView(
     toolAllowlist: row.toolAllowlist,
     enabled: row.enabled,
     credentialKeys: row.credentialKeys,
+    authorizedBy: row.authorizedBy,
+    identityLabel: row.identityLabel,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -259,6 +283,8 @@ export function serializeAgentMcpServer(
     credentials: Object.fromEntries(
       view.credentialKeys.map((k) => [k, MASKED_CREDENTIAL]),
     ),
+    authorizedBy: view.authorizedBy,
+    identityLabel: view.identityLabel,
     createdAt: view.createdAt.toISOString(),
     updatedAt: view.updatedAt.toISOString(),
   };
@@ -299,6 +325,7 @@ export class AgentMcpServerService {
   async create(
     agentId: string,
     input: CreateAgentMcpServerInput,
+    authorizedBy: string | null = null,
   ): Promise<AgentMcpServerView> {
     const v = validateMcpServerInput(input);
     const agent = await this.prisma.agent.findUnique({
@@ -319,6 +346,8 @@ export class AgentMcpServerService {
           toolAllowlist: v.toolAllowlist,
           enabled: v.enabled,
           ...this.encryptCredentials(v.credentials),
+          authorizedBy,
+          identityLabel: v.identityLabel,
           createdAt: now,
           updatedAt: now,
         },
@@ -348,6 +377,7 @@ export class AgentMcpServerService {
     agentId: string,
     id: string,
     input: UpdateAgentMcpServerInput,
+    authorizedBy: string | null = null,
   ): Promise<AgentMcpServerView> {
     const existing = await this.prisma.agentMcpServer.findFirst({
       where: { id, agentId },
@@ -363,6 +393,10 @@ export class AgentMcpServerService {
       toolAllowlist: input.toolAllowlist ?? existing.toolAllowlist,
       enabled: input.enabled ?? existing.enabled,
       credentials: input.credentials ?? {},
+      identityLabel:
+        input.identityLabel !== undefined
+          ? input.identityLabel
+          : existing.identityLabel,
     });
     const data: Prisma.AgentMcpServerUpdateManyMutationInput = {
       name: merged.name,
@@ -372,10 +406,13 @@ export class AgentMcpServerService {
       url: merged.url,
       toolAllowlist: merged.toolAllowlist,
       enabled: merged.enabled,
+      identityLabel: merged.identityLabel,
       updatedAt: this.clock.now(),
     };
     if (input.credentials !== undefined) {
       Object.assign(data, this.encryptCredentials(merged.credentials));
+      // Replacing the credentials re-authorizes the connection.
+      if (authorizedBy) data.authorizedBy = authorizedBy;
     }
     try {
       const result = await this.prisma.agentMcpServer.updateMany({

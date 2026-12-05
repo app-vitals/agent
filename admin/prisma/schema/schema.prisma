@@ -183,6 +183,11 @@ model AgentMcpServer {
   enabled              Boolean  @default(true)
   credentialsEncrypted String?  // AES-256-GCM JSON object; never returned by a read path
   credentialKeys       String[] @default([])
+  // MCP-1.3: who authorized the connection (set server-side from the
+  // authenticated caller, never from a request body) and a free-text label for
+  // the identity it connects as (e.g. a bot account name). Both nullable.
+  authorizedBy         String?
+  identityLabel        String?
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
 
