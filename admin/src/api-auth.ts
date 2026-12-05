@@ -276,7 +276,7 @@ export function createAdminAuthMiddleware(deps: {
   getAgentAccountId?: (agentId: string) => Promise<string | null | undefined>;
   /**
    * Extension-declared allow/deny rules for tools-kind tokens, merged with the
-   * platform table (tools-token-policy.ts). Undeclared routes are allowed.
+   * platform table (tools-token-policy.ts). An undeclared /agents/** route is denied.
    */
   toolsTokenPolicy?: readonly ToolsTokenPolicyRule[];
 }): MiddlewareHandler<AdminAuthEnv> {

@@ -248,8 +248,8 @@ export interface AdminExtension {
   /**
    * Allow/deny decisions for tools-kind agent tokens on routes this extension
    * adds, keyed by method and `{param}` path template (`subpaths` also covers
-   * deeper paths). Optional and additive. A route with no declaration is
-   * allowed; a platform deny cannot be lifted from here. See
+   * deeper paths). Optional and additive. A route under /agents/** with no declaration is
+   * denied for tools tokens; a platform deny cannot be lifted from here. See
    * tools-token-policy.ts.
    */
   toolsTokenPolicy?(): ReadonlyArray<ToolsTokenPolicyRule>;
