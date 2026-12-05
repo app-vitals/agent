@@ -10,6 +10,7 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import type { AccountRepoLookupService } from "./account-repo-lookup.ts";
+import type { IsAdminSession } from "./admin-session.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
 import {
   type AdminApiKey,
@@ -27,6 +28,8 @@ interface AccountRepoLookupApiDeps {
   lookup: Pick<AccountRepoLookupService, "lookupByRepos">;
   sessionSecret: string;
   adminApiKeys?: Map<string, AdminApiKey>;
+  /** Re-derives the session admin flag from the allow-list per request. */
+  isAdminSession?: IsAdminSession;
   agentTokenService: Pick<AgentTokenService, "validate">;
 }
 
@@ -91,6 +94,7 @@ export function createAccountRepoLookupApp(
       sessionSecret: deps.sessionSecret,
       agentTokenService: deps.agentTokenService,
       adminApiKeys: deps.adminApiKeys,
+      isAdminSession: deps.isAdminSession,
     })(),
   );
 
