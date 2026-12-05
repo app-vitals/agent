@@ -265,6 +265,27 @@ describeOrSkip("AgentEnvService (integration)", () => {
     expect(result?.env.FRESH).toBe("f");
   });
 
+  it("new credential-named keys default to secret on upsert and patch", async () => {
+    const agentId = await createAgent(prisma);
+    await service.upsert(agentId, { A_TOKEN: "t", PLAIN: "p" });
+    await service.patch(agentId, { B_TOKEN: "t2", OTHER: "o" });
+    const result = await service.getByAgentId(agentId);
+    expect([...(result?.secretKeys ?? [])].sort()).toEqual([
+      "A_TOKEN",
+      "B_TOKEN",
+    ]);
+    expect(result?.env.PLAIN).toBe("p");
+  });
+
+  it("an explicit set omitting a credential-named key leaves it non-secret", async () => {
+    const agentId = await createAgent(prisma);
+    await service.patch(agentId, { C_TOKEN: "t" }, new Set());
+    expect((await service.getByAgentId(agentId))?.secretKeys).toEqual([]);
+    // existing flag is never changed by the default
+    await service.patch(agentId, { C_TOKEN: "t2" });
+    expect((await service.getByAgentId(agentId))?.secretKeys).toEqual([]);
+  });
+
   it("an explicit set stays authoritative and can clear a flag", async () => {
     const agentId = await createAgent(prisma);
     await service.upsert(agentId, { S: "v1" }, new Set(["S"]));

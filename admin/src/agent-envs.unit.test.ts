@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
-import { AgentEnvService } from "./agent-envs.ts";
+import { AgentEnvService, isCredentialLikeKey } from "./agent-envs.ts";
 import { identityCrypto } from "./token-crypto.ts";
 
 function makeService(existingSecretKeys: string[]) {
@@ -14,7 +14,7 @@ function makeService(existingSecretKeys: string[]) {
       deleteMany: () => ({}),
       findMany: async (args: unknown) => {
         lookups.push(args);
-        return existingSecretKeys.map((key) => ({ key }));
+        return existingSecretKeys.map((key) => ({ key, secret: true }));
       },
       create: ({ data }: { data: { key: string; secret: boolean } }) => {
         created.push({ key: data.key, secret: data.secret });
@@ -73,4 +73,66 @@ describe("AgentEnvService secret flags (unit)", () => {
     expect(without.upserts[0]?.update).not.toHaveProperty("secret");
     expect(without.upserts[0]?.createSecret).toBe(false);
   });
+
+  it("upsert() without a set defaults new credential-named keys to secret", async () => {
+    const { service, created } = makeService([]);
+    await service.upsert("a", { SLACK_BOT_TOKEN: "1", PLAIN: "2" });
+    expect(created).toEqual([
+      { key: "SLACK_BOT_TOKEN", secret: true },
+      { key: "PLAIN", secret: false },
+    ]);
+  });
+
+  it("upsert() without a set never changes an existing key's flag", async () => {
+    const { service, created } = makeService([]);
+    // existing non-secret credential-named key keeps its (absent) flag
+    const prisma = {
+      agent: { findUnique: async () => ({ id: "a", selfHosted: false }) },
+      agentEnv: {
+        updateMany: () => ({}),
+        deleteMany: () => ({}),
+        findMany: async () => [{ key: "OLD_TOKEN", secret: false }],
+        create: ({ data }: { data: { key: string; secret: boolean } }) => {
+          created.push({ key: data.key, secret: data.secret });
+          return {};
+        },
+      },
+      $transaction: async (ops: unknown[]) => ops,
+    } as unknown as PrismaClient;
+    await new AgentEnvService(prisma, identityCrypto).upsert("a", {
+      OLD_TOKEN: "x",
+    });
+    expect(created).toEqual([{ key: "OLD_TOKEN", secret: false }]);
+    expect(service).toBeDefined();
+  });
+
+  it("patch() without a set creates credential-named keys as secret", async () => {
+    const { service, upserts } = makeService([]);
+    await service.patch("a", { API_TOKEN: "1", PLAIN: "2" });
+    expect(upserts.map((u) => u.createSecret)).toEqual([true, false]);
+    expect(upserts[0]?.update).not.toHaveProperty("secret");
+  });
+
+  it("an explicit set overrides the name default", async () => {
+    const { service, upserts } = makeService([]);
+    await service.patch("a", { API_TOKEN: "1" }, new Set());
+    expect(upserts[0]?.createSecret).toBe(false);
+  });
+});
+
+describe("isCredentialLikeKey", () => {
+  it.each([
+    "GH_TOKEN",
+    "api_key",
+    "MY_SECRET",
+    "DB_PASSWORD",
+    "PASSWORD",
+    "APP_PASSWORD_HASH",
+    "X_Token_Y",
+  ])("matches %s", (k) => expect(isCredentialLikeKey(k)).toBe(true));
+
+  it.each(["PLAIN", "LOG_LEVEL", "TOKENIZER", "MONKEY", "SECRETARY"])(
+    "does not match %s",
+    (k) => expect(isCredentialLikeKey(k)).toBe(false),
+  );
 });
