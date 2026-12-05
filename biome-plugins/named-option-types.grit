@@ -3,14 +3,25 @@ language js(typescript)
 // Exported functions take named option types, not inline object types: the
 // breaking-change classifier diffs named members one by one but treats an
 // inline parameter type as a single unit.
+//
+// Matched on AST nodes rather than code snippets so return-type annotations,
+// type parameters, async and function-expression forms all match. Only a
+// parameter whose annotation is itself an object type is flagged; object types
+// nested inside other types (e.g. `Array<{ x: number }>`, callback signatures)
+// are not option bags and are left alone.
 or {
-  `export function $name($params) { $body }`,
-  `export async function $name($params) { $body }`,
-  `export const $name = ($params) => $body`,
-  `export const $name = async ($params) => $body`
+  JsExport(export_clause=JsFunctionDeclaration(parameters=$params)),
+  JsExport(export_clause=JsExportDefaultDeclarationClause(declaration=JsFunctionExportDefaultDeclaration(parameters=$params))),
+  JsExport(export_clause=JsExportDefaultExpressionClause(expression=or {
+    JsArrowFunctionExpression(parameters=$params),
+    JsFunctionExpression(parameters=$params)
+  })),
+  JsExport(export_clause=JsVariableDeclarationClause(declaration=JsVariableDeclaration(declarators=some JsVariableDeclarator(initializer=JsInitializerClause(expression=or {
+    JsArrowFunctionExpression(parameters=$params),
+    JsFunctionExpression(parameters=$params)
+  })))))
 } where {
-  $params <: contains JsFormalParameter() as $param where {
-    $param <: contains TsObjectType()
-  },
-  register_diagnostic(span=$param, message="Exported functions take a named option type; an inline object type hides member changes from the breaking-change classifier. Declare an exported interface.", severity="warn")
+  $params <: JsParameters(items=some bubble JsFormalParameter(type_annotation=TsTypeAnnotation(ty=TsObjectType())) as $param where {
+    register_diagnostic(span=$param, message="Exported functions take a named option type; an inline object type hides member changes from the breaking-change classifier. Declare an exported interface.", severity="warn")
+  })
 }
