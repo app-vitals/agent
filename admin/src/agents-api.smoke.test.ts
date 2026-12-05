@@ -6178,6 +6178,7 @@ describe("admin API — Anthropic credential guards (WIF-2.1)", () => {
       agentEnv: {
         updateMany: async () => ({ count: 0 }),
         deleteMany: async () => ({ count: 0 }),
+        findMany: async () => [],
         create: async ({ data }: { data: { key: string } }) => {
           writes.push(data.key);
         },

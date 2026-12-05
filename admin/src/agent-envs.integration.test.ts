@@ -243,6 +243,38 @@ describeOrSkip("AgentEnvService (integration)", () => {
     expect(result?.secretKeys).toContain("B");
     expect(result?.secretKeys).not.toContain("A");
   });
+
+  it("upsert() without secretKeys keeps the flag of existing keys", async () => {
+    const agentId = await createAgent(prisma);
+    await service.upsert(agentId, { S: "v1", P: "p" }, new Set(["S"]));
+    await service.upsert(agentId, { S: "v2", P: "p2", NEW: "n" });
+    const result = await service.getByAgentId(agentId);
+    expect(result?.env.S).toBe("***");
+    expect(result?.secretKeys).toEqual(["S"]);
+    expect(result?.env.NEW).toBe("n");
+    expect((await service.getConfigBundle(agentId))?.env.S).toBe("v2");
+  });
+
+  it("patch() without secretKeys keeps the flag of updated keys", async () => {
+    const agentId = await createAgent(prisma);
+    await service.upsert(agentId, { S: "v1" }, new Set(["S"]));
+    await service.patch(agentId, { S: "v2", FRESH: "f" });
+    const result = await service.getByAgentId(agentId);
+    expect(result?.env.S).toBe("***");
+    expect(result?.secretKeys).toEqual(["S"]);
+    expect(result?.env.FRESH).toBe("f");
+  });
+
+  it("an explicit set stays authoritative and can clear a flag", async () => {
+    const agentId = await createAgent(prisma);
+    await service.upsert(agentId, { S: "v1" }, new Set(["S"]));
+    await service.upsert(agentId, { S: "v1" }, new Set());
+    expect((await service.getByAgentId(agentId))?.secretKeys).toEqual([]);
+    await service.patch(agentId, { S: "v2" }, new Set(["S"]));
+    expect((await service.getByAgentId(agentId))?.secretKeys).toEqual(["S"]);
+    await service.patch(agentId, { S: "v3" }, new Set());
+    expect((await service.getByAgentId(agentId))?.secretKeys).toEqual([]);
+  });
 });
 
 describeOrSkip(

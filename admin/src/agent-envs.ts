@@ -70,7 +70,8 @@ export class AgentEnvService {
    * Replace all env vars for the given agent (delete existing + insert new).
    * Validates that agentId references an existing Agent.
    *
-   * @param secretKeys - optional set of key names to mark as secret
+   * @param secretKeys - optional set of key names to mark as secret; when
+   *   omitted, existing keys keep their current secret flag
    */
   async upsert(
     agentId: string,
@@ -87,6 +88,19 @@ export class AgentEnvService {
 
     const now = this.clock.now();
     const keys = Object.keys(env);
+
+    // With no explicit set, keep the flag of keys that already exist so a
+    // plain replace can never unmask a secret.
+    const existingSecrets = secretKeys
+      ? new Set<string>()
+      : new Set(
+          (
+            await this.prisma.agentEnv.findMany({
+              where: { agentId, key: { in: keys }, secret: true },
+              select: { key: true },
+            })
+          ).map((r) => r.key),
+        );
 
     // ATP-1.2: a template row the caller omits is a deletion, so it becomes a
     // tombstone; tombstones the caller does not mention are kept.
@@ -109,7 +123,7 @@ export class AgentEnvService {
             agentId,
             key,
             value: this.crypto.encrypt(value),
-            secret: secretKeys?.has(key) ?? false,
+            secret: secretKeys ? secretKeys.has(key) : existingSecrets.has(key),
             source: "custom",
             updatedAt: now,
           },
@@ -122,7 +136,8 @@ export class AgentEnvService {
    * Upsert specific keys for the given agent without touching other keys.
    * Validates that agentId references an existing Agent.
    *
-   * @param secretKeys - optional set of key names to mark as secret
+   * @param secretKeys - optional set of key names to mark as secret; when
+   *   omitted, existing keys keep their current secret flag
    */
   async patch(
     agentId: string,
@@ -152,7 +167,8 @@ export class AgentEnvService {
           },
           update: {
             value: this.crypto.encrypt(value),
-            secret: secretKeys?.has(key) ?? false,
+            // No set: leave the existing flag untouched.
+            ...(secretKeys ? { secret: secretKeys.has(key) } : {}),
             // An admin edit takes ownership and re-enables a tombstone.
             source: "custom",
             enabled: true,
