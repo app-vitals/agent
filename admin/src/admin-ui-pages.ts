@@ -13,9 +13,11 @@
 import { PROGRESS_LABELS } from "@app-vitals/agent-lib/progress-phases";
 import { getOwnerAgentSpecialty } from "./account-agent-create.ts";
 import {
-  renderGithubInstallCard,
-  renderGithubUsernameRow,
-} from "./admin-ui-github-identity-pages.ts";
+  type GithubAppCardApp,
+  type GithubAppCardInstallation,
+  renderGithubAppsCard,
+} from "./admin-ui-github-apps-card.ts";
+import { renderGithubUsernameRow } from "./admin-ui-github-identity-pages.ts";
 import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
 import { renderInfoTip } from "./admin-ui-info-tip.ts";
 import {
@@ -1221,6 +1223,8 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/github-cache/refresh": "access",
   "/github-orgs/:org/install": "access",
   "/github-orgs/:org/uninstall": "access",
+  "/github-apps/:rowId/update": "access",
+  "/github-apps/:rowId/remove": "access",
   "/repos/remove-confirmed": "configuration",
   "/envs": "configuration",
   "/template/detach": "configuration",
@@ -1393,6 +1397,9 @@ export function renderAgentDetailPage(
      * warning is suppressed.
      */
     installationSync?: InstallationSyncView;
+    /** The agent's GitHub Apps and latest installation rows, for the per-app sections. */
+    githubApps?: GithubAppCardApp[];
+    githubInstallations?: GithubAppCardInstallation[];
     /**
      * ATP-2.4: present when agent templates are available. Turns on the
      * inherited/custom badges, the detach/reattach toggle and the per-item
@@ -2384,7 +2391,7 @@ export function renderAgentDetailPage(
 
   // One GitHub card: connect actions plus (admin + enterprise GitHub) the
   // GitHub sync fragments.
-  const githubCardBody = `${githubConnectActionsHtml}${showGithubCards ? renderGithubSyncCard(agent.id, { hasAppId: "GH_APP_ID" in appEnv, githubUsername: agent.githubUsername, ...(appsState === "both" ? {} : { appsState }) }) : ""}${showGithubIdentity ? renderGithubInstallCard(agent.id, appsState) : ""}`;
+  const githubCardBody = `${githubConnectActionsHtml}${showGithubCards ? renderGithubSyncCard(agent.id, { hasAppId: "GH_APP_ID" in appEnv, githubUsername: agent.githubUsername, ...(appsState === "both" ? {} : { appsState }) }) : ""}${showGithubIdentity ? renderGithubAppsCard(agent.id, opts?.githubApps ?? [], opts?.githubInstallations ?? [], appsState) : ""}`;
   const githubSection =
     canManage && githubCardBody.trim() !== ""
       ? `<div class="card">
