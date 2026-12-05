@@ -1095,7 +1095,20 @@ const GitHubInstallationSchema = z
   .object({
     owner: z.string().min(1).max(200).openapi({ example: "app-vitals" }),
     installationId: z.number().int().positive().openapi({ example: 12345678 }),
-    state: z.string().min(1).max(50).openapi({ example: "active" }),
+    state: z.string().min(1).max(50).openapi({
+      description:
+        'Installation state, e.g. "ok", "broken", or "shadowed" (a higher-priority app owns the same owner).',
+      example: "active",
+    }),
+    appId: z.string().min(1).max(100).optional().openapi({
+      description:
+        "GitHub App id this installation belongs to. Omitted by older agents, which are treated as the single legacy app.",
+      example: "123456",
+    }),
+    slug: z.string().min(1).max(200).optional().openapi({
+      description: "GitHub App slug, when the agent knows it.",
+      example: "my-agent-app",
+    }),
     lastError: z.string().max(500).nullable().optional().openapi({
       description:
         "Sanitized last error message (max 500 chars). Must not contain credentials.",
@@ -1142,7 +1155,22 @@ export const PutGitHubInstallationsBodySchema = z
       .string()
       .datetime()
       .openapi({ example: "2026-01-01T00:00:00.000Z" }),
-    installations: z.array(GitHubInstallationSchema),
+    installations: z
+      .array(GitHubInstallationSchema)
+      .superRefine((rows, ctx) => {
+        const seen = new Set<string>();
+        rows.forEach((r, index) => {
+          const key = `${r.appId ?? ""}\u0000${r.owner.toLowerCase()}`;
+          if (seen.has(key)) {
+            ctx.addIssue({
+              code: "custom",
+              path: [index],
+              message: "duplicate installation for the same app and owner",
+            });
+          }
+          seen.add(key);
+        });
+      }),
     repos: z.array(RepoAccessEntrySchema).optional().openapi({
       description:
         "Per-repo access probe result (COS-44.1). Omit to leave the stored result unchanged; send [] to clear it.",

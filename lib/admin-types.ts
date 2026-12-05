@@ -6196,8 +6196,21 @@ export interface components {
             owner: string;
             /** @example 12345678 */
             installationId: number;
-            /** @example active */
+            /**
+             * @description Installation state, e.g. "ok", "broken", or "shadowed" (a higher-priority app owns the same owner).
+             * @example active
+             */
             state: string;
+            /**
+             * @description GitHub App id this installation belongs to. Omitted by older agents, which are treated as the single legacy app.
+             * @example 123456
+             */
+            appId?: string;
+            /**
+             * @description GitHub App slug, when the agent knows it.
+             * @example my-agent-app
+             */
+            slug?: string;
             /**
              * @description Sanitized last error message (max 500 chars). Must not contain credentials.
              * @example installation suspended
