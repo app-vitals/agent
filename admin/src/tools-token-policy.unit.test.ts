@@ -5,7 +5,7 @@ import {
   type AdminExtensionContext,
   resolveAdminExtensions,
 } from "./admin-extension.ts";
-import { createAdminAuthMiddleware } from "./api-auth.ts";
+import { createAdminAuthMiddleware, parseAdminApiKeys } from "./api-auth.ts";
 import { ForbiddenError } from "./errors.ts";
 import {
   assertToolsTokenPreCheck,
@@ -70,11 +70,36 @@ describe("toolsTokenDecision", () => {
     expect(toolsTokenDecision("POST", `/agents/${ID}/%74okens`)).toBe("deny");
   });
 
-  it("is case-insensitive on the method and a route with no rule is allowed", () => {
+  it("is case-insensitive on the method", () => {
     expect(toolsTokenDecision("post", `/agents/${ID}/tokens`)).toBe("deny");
+  });
+
+  it("denies a route under /agents/** that matches no rule, allows outside it", () => {
     expect(toolsTokenDecision("GET", `/agents/${ID}/something-new`)).toBe(
-      "allow",
+      "deny",
     );
+    expect(toolsTokenDecision("GET", `/agents//${ID}//something-new/`)).toBe(
+      "deny",
+    );
+    expect(toolsTokenDecision("GET", "/other/thing")).toBe("allow");
+    expect(toolsTokenDecision("GET", "/agentsx/thing")).toBe("allow");
+  });
+
+  it("an extension allow rule counts as a declaration; deny wins over allow", () => {
+    const allow = {
+      method: "GET",
+      path: "/agents/{id}/something-new",
+      decision: "allow",
+    } as const;
+    expect(
+      toolsTokenDecision("GET", `/agents/${ID}/something-new`, [allow]),
+    ).toBe("allow");
+    expect(
+      toolsTokenDecision("GET", `/agents/${ID}/something-new`, [
+        allow,
+        { ...allow, decision: "deny" },
+      ]),
+    ).toBe("deny");
   });
 
   it("every table entry has a unique method+path key", () => {
@@ -176,12 +201,12 @@ describe("AdminExtension.toolsTokenPolicy hook", () => {
     expect(resolved).toHaveLength(3);
   });
 
-  it("declared deny blocks, undeclared extension routes are allowed", () => {
+  it("declared deny blocks, undeclared extension routes are denied", () => {
     expect(
       toolsTokenDecision("PUT", `/agents/${ID}/widgets/w1`, resolved),
     ).toBe("deny");
     expect(toolsTokenDecision("PUT", `/agents/${ID}/other/w1`, resolved)).toBe(
-      "allow",
+      "deny",
     );
     expect(toolsTokenDecision("GET", `/agents/${ID}/widgets`, resolved)).toBe(
       "allow",
@@ -238,12 +263,15 @@ describe("createAdminAuthMiddleware tools-token policy", () => {
       (await call(app, TOOLS_KEY, "PUT", `/agents/${ID}/widgets/w`)).status,
     ).toBe(403);
   });
-  it("allows reads, undeclared extension routes, and runtime tokens everywhere", async () => {
+  it("allows reads and runtime tokens, denies undeclared routes to tools tokens", async () => {
     expect(
       (await call(app, TOOLS_KEY, "GET", `/agents/${ID}/envs`)).status,
     ).toBe(200);
     expect(
       (await call(app, TOOLS_KEY, "PUT", `/agents/${ID}/gadgets/g`)).status,
+    ).toBe(403);
+    expect(
+      (await call(app, RUNTIME_KEY, "PUT", `/agents/${ID}/gadgets/g`)).status,
     ).toBe(200);
     expect(
       (await call(app, RUNTIME_KEY, "PUT", `/agents/${ID}/widgets/w`)).status,
@@ -257,7 +285,7 @@ describe("createToolsTokenGuard (extension routes)", () => {
     "/agents/*",
     createToolsTokenGuard({
       agentTokenService: tokenService,
-      adminApiKeys: new Map([["admin-key", { name: "a", scope: "*" }]]),
+      adminApiKeys: parseAdminApiKeys("a:admin-key:*"),
       extensionRules,
     }),
   );
@@ -271,10 +299,12 @@ describe("createToolsTokenGuard (extension routes)", () => {
     expect((await call(app, "bogus", "PUT", path)).status).toBe(200);
     expect((await call(app, null, "PUT", path)).status).toBe(200);
   });
-  it("allows undeclared extension routes for tools tokens", async () => {
-    expect(
-      (await call(app, TOOLS_KEY, "PUT", `/agents/${ID}/gadgets/g`)).status,
-    ).toBe(200);
+  it("denies undeclared extension routes for tools tokens only", async () => {
+    const path = `/agents/${ID}/gadgets/g`;
+    expect((await call(app, TOOLS_KEY, "PUT", path)).status).toBe(403);
+    expect((await call(app, RUNTIME_KEY, "PUT", path)).status).toBe(200);
+    expect((await call(app, "admin-key", "PUT", path)).status).toBe(200);
+    expect((await call(app, null, "PUT", path)).status).toBe(200);
   });
 });
 

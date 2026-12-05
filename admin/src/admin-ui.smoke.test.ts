@@ -27,6 +27,7 @@ import {
   TOOL_ID,
 } from "./admin-ui.fixtures.ts";
 import { createAdminUIApp } from "./admin-ui.ts";
+import { makeInMemoryAgentTokenService } from "./agent-tokens.fixtures.ts";
 import { AnthropicCredentialsBlockedError } from "./anthropic-credential-guard.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import type { PushService } from "./push-service.ts";
@@ -376,6 +377,24 @@ describe("admin UI — GET /admin/auth/google", () => {
     const cookie = res.headers.get("Set-Cookie") ?? "";
     expect(cookie).toContain("oauth_state=");
     expect(cookie).toContain("HttpOnly");
+  });
+
+  it("sets Secure on oauth_state for an https base URL", async () => {
+    const app = createAdminUIApp(
+      makeMockDeps({ appBaseUrl: "https://example.com" }),
+    );
+    const res = await app.request("/admin/auth/google");
+    expect(res.headers.get("Set-Cookie") ?? "").toContain("Secure");
+  });
+
+  it("omits Secure on oauth_state for an http base URL", async () => {
+    const app = createAdminUIApp(
+      makeMockDeps({ appBaseUrl: "http://localhost:3001" }),
+    );
+    const res = await app.request("/admin/auth/google");
+    const cookie = res.headers.get("Set-Cookie") ?? "";
+    expect(cookie).toContain("oauth_state=");
+    expect(cookie).not.toContain("Secure");
   });
 
   it("redirects to /admin/login?error=server_error when googleClientId is empty", async () => {
@@ -5837,6 +5856,11 @@ describe("admin UI — create agent with author allowlist", () => {
       "google-sub-owner",
       "Owner.Person@Example.com",
     );
+    // Admin is re-derived from the allow-list, so the owner must be on it.
+    deps.adminAllowedEmails = [
+      ...deps.adminAllowedEmails,
+      "owner.person@example.com",
+    ];
     const app = createAdminUIApp(deps);
     const res = await app.request("/admin/agents", {
       method: "POST",
@@ -7876,6 +7900,58 @@ describe("admin UI — POST /admin/push/notify", () => {
   });
 });
 
+// ─── Token revoke is bound to the agent in the URL ───────────────────────────
+
+describe("admin UI — token revoke cannot reach another agent's token", () => {
+  const CALLER = "caller@example.com";
+  const OTHER_AGENT_ID = "agent-test-other-999";
+
+  it("owner of agent A revoking agent B's token via A's URL leaves B's token live", async () => {
+    const tokenService = makeInMemoryAgentTokenService();
+    const { token: tokenB, rawToken: rawB } =
+      await tokenService.create(OTHER_AGENT_ID);
+    const base = makeMockDeps();
+    const app = createAdminUIApp(
+      makeMockDeps({
+        agentTokenService: tokenService,
+        callerScopeResolver: async () => ({
+          kind: "scoped" as const,
+          accountId: "acct-a",
+          agentIds: [AGENT_ID],
+          role: "owner" as const,
+        }),
+        agentService: {
+          ...base.agentService,
+          getDetail: async (id: string) => {
+            const detail = await base.agentService.getDetail(id);
+            return detail && { ...detail, accountId: "acct-a" };
+          },
+        },
+      }),
+    );
+    const cookie = await makeSessionCookie(
+      SESSION_SECRET,
+      "google-sub-caller",
+      CALLER,
+      false,
+    );
+    const res = await app.request(
+      `/admin/agents/${AGENT_ID}/tokens/${tokenB.id}/revoke`,
+      {
+        method: "POST",
+        body: "",
+        headers: { Cookie: `admin_session=${cookie}` },
+      },
+    );
+    expect(res.status).toBe(302);
+    expect((await tokenService.getById(tokenB.id))?.revokedAt).toBeNull();
+    expect(await tokenService.validate(rawB)).toEqual({
+      agentId: OTHER_AGENT_ID,
+      kind: "runtime",
+    });
+  });
+});
+
 // ─── Agent management: platform admins and the agent's account owner only ───
 
 describe("admin UI — agent management is limited to admins and account owners", () => {
@@ -7920,7 +7996,13 @@ describe("admin UI — agent management is limited to admins and account owners"
     );
   };
   const callerCookie = (isAdmin = false) =>
-    makeSessionCookie(SESSION_SECRET, "google-sub-caller", CALLER, isAdmin);
+    makeSessionCookie(
+      SESSION_SECRET,
+      "google-sub-caller",
+      // An admin session must be on the allow-list (admin is re-derived per request).
+      isAdmin ? "admin@example.com" : CALLER,
+      isAdmin,
+    );
 
   // Every management POST (UI actions) and GET (setup wizard).
   const postRoutes: Array<[string, Record<string, string>]> = [

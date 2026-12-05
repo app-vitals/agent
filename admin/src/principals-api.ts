@@ -8,11 +8,12 @@
 
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
+import type { IsAdminSession } from "./admin-session.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
 import {
   type AdminApiKey,
   type AdminAuthEnv,
-  createAdminAuthMiddleware,
+  createAdminAuthFactory,
 } from "./api-auth.ts";
 import { ApiError, ForbiddenError, NotFoundError } from "./errors.ts";
 import {
@@ -28,6 +29,8 @@ interface PrincipalsApiDeps {
   lookup: Pick<PrincipalLookupService, "resolveMany" | "findIdByEmail">;
   sessionSecret: string;
   adminApiKeys?: Map<string, AdminApiKey>;
+  /** Re-derives the session admin flag from the allow-list per request. */
+  isAdminSession?: IsAdminSession;
   agentTokenService: Pick<AgentTokenService, "validate">;
 }
 
@@ -111,11 +114,12 @@ export function createPrincipalsApp(
 
   app.use(
     "/principals/*",
-    createAdminAuthMiddleware({
+    createAdminAuthFactory({
       sessionSecret: deps.sessionSecret,
       agentTokenService: deps.agentTokenService,
       adminApiKeys: deps.adminApiKeys,
-    }),
+      isAdminSession: deps.isAdminSession,
+    })(),
   );
 
   const requireAdmin = (c: { get: (k: "isAdmin") => unknown }) => {

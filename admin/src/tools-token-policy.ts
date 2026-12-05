@@ -20,16 +20,18 @@
  * `plugin:script` reference (assertToolsTokenPreCheck).
  *
  * Runtime-kind tokens are restricted by a smaller denylist
- * (RUNTIME_TOKEN_DENYLIST, see below) with an admin kill switch. Admin keys,
- * platform keys and session callers are never touched. Routes with no
- * declaration, including extension routes that do not declare a policy,
- * default to allowed.
+ * (RUNTIME_TOKEN_DENYLIST, see below). Admin keys, platform keys and session
+ * callers are never touched. A route under /agents/** that matches no rule at
+ * all (allow or deny), including an extension route that does not declare a
+ * policy, is denied for tools tokens (deny by default); a matching deny
+ * always wins over a matching allow.
  *
  * Known limit: an extension route mounted outside /agents/* is not covered
  * (tools tokens are per-agent and every agent route lives under /agents).
  */
 
 import type { MiddlewareHandler } from "hono";
+import { lookupAdminApiKey } from "./agent-tokens.ts";
 import type { AdminApiKey, AdminScope } from "./api-auth.ts";
 import { ForbiddenError } from "./errors.ts";
 
@@ -528,19 +530,22 @@ export function ruleMatches(
 }
 
 /**
- * The decision for a tools-kind caller on method+path. Any matching deny
- * (platform table or extension rule) wins; otherwise allow, which is also the
- * default for undeclared routes.
+ * The decision for a tools-kind caller on method+path. Any matching rule
+ * (platform table or extension rule) counts as a declaration, and a matching
+ * deny wins over a matching allow. A path under /agents/** matching no rule is
+ * denied. Paths outside /agents/** stay allowed (known limit).
  */
 export function toolsTokenDecision(
   method: string,
   path: string,
   extensionRules: readonly ToolsTokenPolicyRule[] = [],
 ): ToolsTokenDecision {
-  const denied = [...TOOLS_TOKEN_POLICY, ...extensionRules].some(
-    (r) => r.decision === D && ruleMatches(r, method, path),
+  const matched = [...TOOLS_TOKEN_POLICY, ...extensionRules].filter((r) =>
+    ruleMatches(r, method, path),
   );
-  return denied ? D : A;
+  if (matched.some((r) => r.decision === D)) return D;
+  if (matched.length > 0) return A;
+  return normalizePolicyPath(path).startsWith("/agents/") ? D : A;
 }
 
 export function isToolsKindScope(scope: AdminScope | undefined): boolean {
@@ -610,7 +615,7 @@ export function createToolsTokenGuard(deps: {
     const header = c.req.header("Authorization");
     if (header?.startsWith("Bearer ")) {
       const raw = header.slice(7);
-      if (!deps.adminApiKeys?.has(raw)) {
+      if (!lookupAdminApiKey(deps.adminApiKeys, raw)) {
         const result = await deps.agentTokenService.validate(raw);
         if (
           (result?.kind === "tools" &&

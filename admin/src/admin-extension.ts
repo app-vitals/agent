@@ -81,7 +81,12 @@ import type {
   SpecialtyOption,
   SpecialtyTypeResolver,
 } from "./specialty-types.ts";
-import type { ToolsTokenPolicyRule } from "./tools-token-policy.ts";
+import {
+  normalizePolicyPath,
+  ruleMatches,
+  TOOLS_TOKEN_POLICY,
+  type ToolsTokenPolicyRule,
+} from "./tools-token-policy.ts";
 
 /** The platform services an extension may build on. */
 export interface AdminPlatformServices {
@@ -243,8 +248,8 @@ export interface AdminExtension {
   /**
    * Allow/deny decisions for tools-kind agent tokens on routes this extension
    * adds, keyed by method and `{param}` path template (`subpaths` also covers
-   * deeper paths). Optional and additive. A route with no declaration is
-   * allowed; a platform deny cannot be lifted from here. See
+   * deeper paths). Optional and additive. A route under /agents/** with no declaration is
+   * denied for tools tokens; a platform deny cannot be lifted from here. See
    * tools-token-policy.ts.
    */
   toolsTokenPolicy?(): ReadonlyArray<ToolsTokenPolicyRule>;
@@ -503,6 +508,46 @@ export function mountRouteContributions(
   for (const { path, app } of routes) {
     root.route(path, app);
   }
+}
+
+/**
+ * Lists `METHOD /path` for every route in the contributions under /agents/**
+ * that matches no tools-token rule (platform table or extension rules), so the
+ * tools-token guard would deny it. Middleware (method ALL) is skipped.
+ */
+export function listUndeclaredToolsRoutes(
+  routes: readonly AdminRouteContribution[],
+  extensionRules: readonly ToolsTokenPolicyRule[] = [],
+): string[] {
+  const rules = [...TOOLS_TOKEN_POLICY, ...extensionRules];
+  const found = new Set<string>();
+  for (const { path: base, app } of routes) {
+    for (const r of app.routes) {
+      if (r.method === "ALL") continue;
+      const full = normalizePolicyPath(
+        `${base === "/" ? "" : base}${r.path === "/" ? "" : r.path}` || "/",
+      );
+      if (!full.startsWith("/agents/")) continue;
+      if (rules.some((rule) => ruleMatches(rule, r.method, full))) continue;
+      found.add(`${r.method.toUpperCase()} ${full}`);
+    }
+  }
+  return [...found];
+}
+
+/** Boot warning for undeclared extension routes; silent when all declared. */
+export function warnUndeclaredToolsRoutes(
+  routes: readonly AdminRouteContribution[],
+  extensionRules: readonly ToolsTokenPolicyRule[] = [],
+  warn: (message: string) => void = (m) => console.warn(m),
+): string[] {
+  const undeclared = listUndeclaredToolsRoutes(routes, extensionRules);
+  if (undeclared.length > 0) {
+    warn(
+      `[token-policy] extension routes with no tools-token rule (denied for tools tokens; declare them in toolsTokenPolicy()): ${undeclared.join(", ")}`,
+    );
+  }
+  return undeclared;
 }
 
 export interface BackgroundPassRuntime {

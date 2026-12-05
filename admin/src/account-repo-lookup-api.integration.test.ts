@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { AccountRepoLookupService } from "./account-repo-lookup.ts";
 import { createAccountRepoLookupApp } from "./account-repo-lookup-api.ts";
+import { parseAdminApiKeys } from "./api-auth.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
@@ -48,10 +49,7 @@ describeOrSkip("/account-lookup/by-repos API (integration)", () => {
     app = createAccountRepoLookupApp({
       lookup: new AccountRepoLookupService(prisma),
       sessionSecret: "s".repeat(32),
-      adminApiKeys: new Map([
-        ["k", { name: "t", scope: "*" }],
-        ["scoped", { name: "s", scope: "agent-1" }],
-      ]),
+      adminApiKeys: parseAdminApiKeys("t:k:*,s:scoped:agent-1"),
       agentTokenService: { validate: async () => null } as never,
     });
   });

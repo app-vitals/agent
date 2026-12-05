@@ -188,7 +188,8 @@ export function renderTemplatesPage(o: TemplatesPageOpts): string {
       isOwner: true,
       body: `${error}${notice}${blocked}
     <div class="card">
-      <p class="help-text">Default env vars, tools, plugins, crons and plugin marketplaces for new agents in a scope. Secret values are masked after saving; leave <code>***</code> to keep the stored value.${renderHelpTip("template-managed-by", "from Helm values")}</p>
+      <p class="help-text">Default env vars, tools, plugins, crons and plugin marketplaces for new agents in a scope. Secret values are masked after saving; leave <code>***</code> to keep the stored value.</p>
+      <p class="help-text">Items marked "from Helm values"${renderHelpTip("badge-from-helm-values", "from Helm values")} are set by the deployment.</p>
       ${scopePicker(o)}
       ${del}
     </div>

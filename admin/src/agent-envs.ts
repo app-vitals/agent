@@ -41,6 +41,15 @@ interface AgentEnvResult {
   sources?: Record<string, string>;
 }
 
+/**
+ * Whether an env key name looks like a credential (case-insensitive:
+ * contains `_TOKEN`, `_KEY`, `_SECRET` or `PASSWORD`). New keys written with
+ * no explicit secret set default to secret when this matches.
+ */
+export function isCredentialLikeKey(key: string): boolean {
+  return /_TOKEN|_KEY|_SECRET|PASSWORD/i.test(key);
+}
+
 // ─── Service ──────────────────────────────────────────────────────────────────
 
 export class AgentEnvService {
@@ -70,7 +79,9 @@ export class AgentEnvService {
    * Replace all env vars for the given agent (delete existing + insert new).
    * Validates that agentId references an existing Agent.
    *
-   * @param secretKeys - optional set of key names to mark as secret
+   * @param secretKeys - optional set of key names to mark as secret; when
+   *   omitted, existing keys keep their current secret flag and new keys
+   *   default to secret when their name looks like a credential
    */
   async upsert(
     agentId: string,
@@ -87,6 +98,19 @@ export class AgentEnvService {
 
     const now = this.clock.now();
     const keys = Object.keys(env);
+
+    // With no explicit set, keep the flag of keys that already exist so a
+    // plain replace can never unmask a secret; new keys default by name.
+    const existingFlags = secretKeys
+      ? new Map<string, boolean>()
+      : new Map(
+          (
+            await this.prisma.agentEnv.findMany({
+              where: { agentId, key: { in: keys } },
+              select: { key: true, secret: true },
+            })
+          ).map((r) => [r.key, r.secret] as const),
+        );
 
     // ATP-1.2: a template row the caller omits is a deletion, so it becomes a
     // tombstone; tombstones the caller does not mention are kept.
@@ -109,7 +133,9 @@ export class AgentEnvService {
             agentId,
             key,
             value: this.crypto.encrypt(value),
-            secret: secretKeys?.has(key) ?? false,
+            secret: secretKeys
+              ? secretKeys.has(key)
+              : (existingFlags.get(key) ?? isCredentialLikeKey(key)),
             source: "custom",
             updatedAt: now,
           },
@@ -122,7 +148,9 @@ export class AgentEnvService {
    * Upsert specific keys for the given agent without touching other keys.
    * Validates that agentId references an existing Agent.
    *
-   * @param secretKeys - optional set of key names to mark as secret
+   * @param secretKeys - optional set of key names to mark as secret; when
+   *   omitted, existing keys keep their current secret flag and new keys
+   *   default to secret when their name looks like a credential
    */
   async patch(
     agentId: string,
@@ -146,13 +174,14 @@ export class AgentEnvService {
             agentId,
             key,
             value: this.crypto.encrypt(value),
-            secret: secretKeys?.has(key) ?? false,
+            secret: secretKeys ? secretKeys.has(key) : isCredentialLikeKey(key),
             source: "custom",
             updatedAt: now,
           },
           update: {
             value: this.crypto.encrypt(value),
-            secret: secretKeys?.has(key) ?? false,
+            // No set: leave the existing flag untouched.
+            ...(secretKeys ? { secret: secretKeys.has(key) } : {}),
             // An admin edit takes ownership and re-enables a tombstone.
             source: "custom",
             enabled: true,

@@ -210,7 +210,7 @@ describeOrSkip("AgentEnvService (integration)", () => {
 
   it("upsert() with secret=false returns real value in getByAgentId() response", async () => {
     const agentId = await createAgent(prisma);
-    await service.upsert(agentId, { MY_KEY: "realvalue" });
+    await service.upsert(agentId, { MY_KEY: "realvalue" }, new Set());
     const result = await service.getByAgentId(agentId);
     expect(result).not.toBeNull();
     expect(result?.env.MY_KEY).toBe("realvalue");
@@ -242,6 +242,59 @@ describeOrSkip("AgentEnvService (integration)", () => {
     expect(result?.env.B).toBe("***");
     expect(result?.secretKeys).toContain("B");
     expect(result?.secretKeys).not.toContain("A");
+  });
+
+  it("upsert() without secretKeys keeps the flag of existing keys", async () => {
+    const agentId = await createAgent(prisma);
+    await service.upsert(agentId, { S: "v1", P: "p" }, new Set(["S"]));
+    await service.upsert(agentId, { S: "v2", P: "p2", NEW: "n" });
+    const result = await service.getByAgentId(agentId);
+    expect(result?.env.S).toBe("***");
+    expect(result?.secretKeys).toEqual(["S"]);
+    expect(result?.env.NEW).toBe("n");
+    expect((await service.getConfigBundle(agentId))?.env.S).toBe("v2");
+  });
+
+  it("patch() without secretKeys keeps the flag of updated keys", async () => {
+    const agentId = await createAgent(prisma);
+    await service.upsert(agentId, { S: "v1" }, new Set(["S"]));
+    await service.patch(agentId, { S: "v2", FRESH: "f" });
+    const result = await service.getByAgentId(agentId);
+    expect(result?.env.S).toBe("***");
+    expect(result?.secretKeys).toEqual(["S"]);
+    expect(result?.env.FRESH).toBe("f");
+  });
+
+  it("new credential-named keys default to secret on upsert and patch", async () => {
+    const agentId = await createAgent(prisma);
+    await service.upsert(agentId, { A_TOKEN: "t", PLAIN: "p" });
+    await service.patch(agentId, { B_TOKEN: "t2", OTHER: "o" });
+    const result = await service.getByAgentId(agentId);
+    expect([...(result?.secretKeys ?? [])].sort()).toEqual([
+      "A_TOKEN",
+      "B_TOKEN",
+    ]);
+    expect(result?.env.PLAIN).toBe("p");
+  });
+
+  it("an explicit set omitting a credential-named key leaves it non-secret", async () => {
+    const agentId = await createAgent(prisma);
+    await service.patch(agentId, { C_TOKEN: "t" }, new Set());
+    expect((await service.getByAgentId(agentId))?.secretKeys).toEqual([]);
+    // existing flag is never changed by the default
+    await service.patch(agentId, { C_TOKEN: "t2" });
+    expect((await service.getByAgentId(agentId))?.secretKeys).toEqual([]);
+  });
+
+  it("an explicit set stays authoritative and can clear a flag", async () => {
+    const agentId = await createAgent(prisma);
+    await service.upsert(agentId, { S: "v1" }, new Set(["S"]));
+    await service.upsert(agentId, { S: "v1" }, new Set());
+    expect((await service.getByAgentId(agentId))?.secretKeys).toEqual([]);
+    await service.patch(agentId, { S: "v2" }, new Set(["S"]));
+    expect((await service.getByAgentId(agentId))?.secretKeys).toEqual(["S"]);
+    await service.patch(agentId, { S: "v3" }, new Set());
+    expect((await service.getByAgentId(agentId))?.secretKeys).toEqual([]);
   });
 });
 
@@ -286,7 +339,7 @@ describeOrSkip(
           federated.upsert(agentId, { FOO: "bar", [key]: "" }),
         ).rejects.toBeInstanceOf(AnthropicCredentialsBlockedError);
         // Rejected before the delete+insert transaction: old bundle intact.
-        expect((await federated.getByAgentId(agentId))?.env).toEqual({
+        expect((await federated.getConfigBundle(agentId))?.env).toEqual({
           KEEP: "me",
         });
       });
@@ -306,7 +359,7 @@ describeOrSkip(
     it("allows the keys for a self-hosted agent under federation", async () => {
       const agentId = await createAgentWith(true);
       await federated.patch(agentId, { ANTHROPIC_API_KEY: "sk-ant" });
-      expect((await federated.getByAgentId(agentId))?.env).toEqual({
+      expect((await federated.getConfigBundle(agentId))?.env).toEqual({
         ANTHROPIC_API_KEY: "sk-ant",
       });
     });
@@ -315,7 +368,7 @@ describeOrSkip(
       const plain = new AgentEnvService(prisma, identityCrypto);
       const agentId = await createAgentWith(false);
       await plain.upsert(agentId, { CLAUDE_CODE_OAUTH_TOKEN: "tok" });
-      expect((await plain.getByAgentId(agentId))?.env).toEqual({
+      expect((await plain.getConfigBundle(agentId))?.env).toEqual({
         CLAUDE_CODE_OAUTH_TOKEN: "tok",
       });
     });

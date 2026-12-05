@@ -20,6 +20,7 @@
  */
 
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
+import type { IsAdminSession } from "./admin-session.ts";
 import type { AgentCronJob } from "./agent-cron-jobs.ts";
 import type { AgentEnvBundle } from "./agent-envs.ts";
 import {
@@ -32,7 +33,7 @@ import { anthropicCredentialKeysIn } from "./anthropic-credential-guard.ts";
 import {
   type AdminApiKey,
   type AdminScope,
-  createAdminAuthMiddleware,
+  createAdminAuthFactory,
 } from "./api-auth.ts";
 import {
   AGENT_PHASES,
@@ -224,6 +225,8 @@ export interface AgentRuntimeDeps {
   sessionSecret: string;
   /** Parsed SHIPWRIGHT_ADMIN_API_KEYS — optional; absent means env key auth is disabled. */
   adminApiKeys?: Map<string, AdminApiKey>;
+  /** Re-derives the session admin flag from the allow-list per request. */
+  isAdminSession?: IsAdminSession;
   /** Extension-declared tools-token rules (tools-token-policy.ts). */
   toolsTokenPolicy?: readonly ToolsTokenPolicyRule[];
   /** Token service for per-agent bearer token validation. */
@@ -315,12 +318,12 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
 
   // Auth middleware — applied per-route, NOT as app.use("*").
   // See file-level comment for why global middleware is avoided here.
-  const requireAuth = createAdminAuthMiddleware({
+  const requireAuth = createAdminAuthFactory({
     sessionSecret: deps.sessionSecret,
     adminApiKeys: deps.adminApiKeys,
+    isAdminSession: deps.isAdminSession,
     agentTokenService: deps.agentTokenService,
-    toolsTokenPolicy: deps.toolsTokenPolicy,
-  });
+  })({ toolsTokenPolicy: deps.toolsTokenPolicy });
 
   // ─── GET /:id/config ─────────────────────────────────────────────────────
   //     Reachable from root as GET /agents/:id/config (Hono v4 strips prefix)

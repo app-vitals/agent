@@ -14,6 +14,7 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { createAccountIdFromScope } from "./account-agent-create.ts";
+import type { IsAdminSession } from "./admin-session.ts";
 import type {
   AgentTemplateService,
   TemplateActor,
@@ -23,7 +24,7 @@ import type { AgentTokenService } from "./agent-tokens.ts";
 import {
   type AdminApiKey,
   type AdminAuthEnv,
-  createAdminAuthMiddleware,
+  createAdminAuthFactory,
 } from "./api-auth.ts";
 import type { CallerScopeResolver } from "./caller-scope.ts";
 import { ApiError, ForbiddenError } from "./errors.ts";
@@ -46,6 +47,8 @@ export interface AgentTemplatesApiDeps {
   callerScopeResolver: CallerScopeResolver;
   sessionSecret: string;
   adminApiKeys?: Map<string, AdminApiKey>;
+  /** Re-derives the session admin flag from the allow-list per request. */
+  isAdminSession?: IsAdminSession;
   agentTokenService: Pick<AgentTokenService, "validate">;
 }
 
@@ -216,12 +219,12 @@ export function createAgentTemplatesApp(
   // "/templates/*" also matches the bare "/templates" path in Hono.
   app.use(
     "/templates/*",
-    createAdminAuthMiddleware({
+    createAdminAuthFactory({
       sessionSecret: deps.sessionSecret,
       agentTokenService: deps.agentTokenService,
       adminApiKeys: deps.adminApiKeys,
-      callerScopeResolver,
-    }),
+      isAdminSession: deps.isAdminSession,
+    })({ callerScopeResolver }),
   );
 
   async function resolveActor(c: {

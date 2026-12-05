@@ -4,6 +4,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { parseAdminApiKeys } from "./api-auth.ts";
 import { createPrincipalsApp } from "./principals-api.ts";
 
 function build() {
@@ -21,7 +22,7 @@ function build() {
           : null,
     },
     sessionSecret: "s".repeat(32),
-    adminApiKeys: new Map([["k", { name: "t", scope: "*" }]]),
+    adminApiKeys: parseAdminApiKeys("t:k:*"),
     agentTokenService: { validate: async () => null } as never,
   });
 }

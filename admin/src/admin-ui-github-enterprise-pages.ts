@@ -7,6 +7,7 @@
  * never renders a key (the status API only reports `keySet`).
  */
 
+import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
 import {
   buildSettingsNav,
@@ -217,6 +218,7 @@ function scopeNote(
   role: "installer" | "lookup",
   opts: GithubEnterpriseSettingsPageOpts,
   own: GheApp | null,
+  fallbackTip = "",
 ): string {
   if (!opts.accountId) {
     return opts.accounts && opts.accounts.length > 1
@@ -227,7 +229,7 @@ function scopeNote(
     return `<p class="help-text gh-ent-scope" style="font-size:12px;margin:8px 0"><span class="badge badge-green">Account's own App</span> This account uses its own ${role} App.</p>`;
   const fallback = opts.defaultStatus?.[role];
   return fallback
-    ? `<p class="help-text gh-ent-scope" style="font-size:12px;margin:8px 0"><span class="badge badge-gray">Deployment-wide fallback</span> This account has no ${role} App of its own and uses the deployment-wide one (slug <strong>${escapeHtml(fallback.slug)}</strong>). Saving credentials below creates an account-specific App.</p>`
+    ? `<p class="help-text gh-ent-scope" style="font-size:12px;margin:8px 0"><span class="badge badge-gray">Deployment-wide fallback</span>${fallbackTip} This account has no ${role} App of its own and uses the deployment-wide one (slug <strong>${escapeHtml(fallback.slug)}</strong>). Saving credentials below creates an account-specific App.</p>`
     : `<p class="help-text gh-ent-scope" style="font-size:12px;margin:8px 0"><span class="badge badge-gray">None</span> No ${role} App for this account or deployment-wide.</p>`;
 }
 
@@ -236,6 +238,7 @@ function appCard(
   app: GheApp | null,
   opts: GithubEnterpriseSettingsPageOpts,
   lookupOnly: string[] | null,
+  fallbackTip = "",
 ): string {
   const warnings = opts.warnings;
   const copy = ROLE_COPY[role];
@@ -256,7 +259,7 @@ function appCard(
       <div class="card-title">${copy.title}</div>
       <p class="help-text" style="font-size:12px">${copy.descriptor}</p>
       ${accountSelector(opts)}
-      ${scopeNote(role, opts, app)}
+      ${scopeNote(role, opts, app, fallbackTip)}
       ${guidance(role, lookupOnly)}
       ${summary}
       <form method="POST" action="${action}" enctype="multipart/form-data" style="display:grid;gap:8px;max-width:480px">
@@ -323,6 +326,15 @@ export function renderGithubEnterpriseSettingsPage(
   const lookupOnly = effectiveInstaller
     ? null
     : lookupOnlySteps(effectiveLookup?.slug);
+  // The fallback badge can appear on both cards; the tooltip renders once, on the first.
+  const showsFallback = (role: "installer" | "lookup") =>
+    Boolean(opts.accountId && !status[role] && opts.defaultStatus?.[role]);
+  const fallbackTip = renderHelpTip(
+    "deployment-wide-fallback",
+    "deployment-wide fallback",
+  );
+  const installerTip = showsFallback("installer") ? fallbackTip : "";
+  const lookupTip = !installerTip && showsFallback("lookup") ? fallbackTip : "";
   const error = opts.error
     ? `<div class="alert alert-error">${escapeHtml(opts.error)}</div>`
     : "";
@@ -345,8 +357,8 @@ export function renderGithubEnterpriseSettingsPage(
       active: BASE,
       isAdmin: opts.isAdmin ?? false,
       body: `${error}${notice}${intro}
-    ${appCard("installer", status.installer, opts, lookupOnly)}
-    ${appCard("lookup", status.lookup, opts, lookupOnly)}
+    ${appCard("installer", status.installer, opts, lookupOnly, installerTip)}
+    ${appCard("lookup", status.lookup, opts, lookupOnly, lookupTip)}
     ${orgsCard(opts)}`,
     }),
   });

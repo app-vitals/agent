@@ -1,4 +1,4 @@
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it, mock, spyOn } from "bun:test";
 import { Hono } from "hono";
 import {
   ADMIN_EXTENSION_HOOK_ORDER,
@@ -11,12 +11,14 @@ import {
   collectOpenApiContributions,
   collectServiceIntegrations,
   collectSpecialtyDefaults,
+  listUndeclaredToolsRoutes,
   mergeAgentTypes,
   mountRouteContributions,
   renderAgentDetailCardSlots,
   renderAgentDetailCards,
   resolveAdminExtensions,
   startBackgroundPasses,
+  warnUndeclaredToolsRoutes,
   withExtensionAgentTypes,
 } from "./admin-extension.ts";
 import type { OpenWorkPort } from "./reconcile-open-work.ts";
@@ -709,5 +711,45 @@ describe("AdminPlatformServices.githubLookup", () => {
       },
     };
     expect(withLookup.githubLookup).toBeDefined();
+  });
+});
+
+describe("undeclared tools-token route listing", () => {
+  const sub = new Hono();
+  sub.use("*", async (_c, next) => next());
+  sub.get("/:id/declared", (c) => c.json({}));
+  sub.put("/:id/gadgets/:g", (c) => c.json({}));
+  sub.get("/:id/tokens", (c) => c.json({}));
+  const other = new Hono();
+  other.get("/health", (c) => c.json({}));
+  const routes = [
+    { path: "/agents", app: sub },
+    { path: "/", app: other },
+  ];
+  const rules = [
+    { method: "GET", path: "/agents/{id}/declared", decision: "allow" },
+  ] as const;
+
+  it("lists only undeclared /agents/** routes by method and path", () => {
+    expect(listUndeclaredToolsRoutes(routes, rules)).toEqual([
+      "PUT /agents/:id/gadgets/:g",
+    ]);
+  });
+
+  it("warns once naming each, and is silent when all declared", () => {
+    const warn = mock((_m: string) => {});
+    warnUndeclaredToolsRoutes(routes, rules, warn);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toContain("PUT /agents/:id/gadgets/:g");
+    const quiet = mock((_m: string) => {});
+    warnUndeclaredToolsRoutes(
+      routes,
+      [
+        ...rules,
+        { method: "PUT", path: "/agents/{id}/gadgets/{g}", decision: "deny" },
+      ],
+      quiet,
+    );
+    expect(quiet).not.toHaveBeenCalled();
   });
 });

@@ -27,6 +27,7 @@
     "./pricing": "./pricing.ts",
     "./progress-phases": "./progress-phases.ts",
     "./redact": "./redact.ts",
+    "./route-auth-sweep": "./route-auth-sweep.ts",
     "./request-context": "./request-context.ts",
     "./secret-env-vars": "./secret-env-vars.ts",
     "./default-agent-env": "./default-agent-env.ts",

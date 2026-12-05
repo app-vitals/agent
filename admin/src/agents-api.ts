@@ -40,6 +40,7 @@ import {
   getOwnerAgentSpecialty,
   isAccountCreateErrorCode,
 } from "./account-agent-create.ts";
+import type { IsAdminSession } from "./admin-session.ts";
 import {
   reconcileAgentAfterAccountChange,
   reconcileAgentAfterPodServiceAccountChange,
@@ -95,7 +96,7 @@ import {
 } from "./anthropic-credential-guard.ts";
 import type { AdminApiKey, AdminAuthEnv, AdminScope } from "./api-auth.ts";
 import {
-  createAdminAuthMiddleware,
+  createAdminAuthFactory,
   parseAdminApiKeys,
   requireScope,
 } from "./api-auth.ts";
@@ -366,6 +367,8 @@ export interface AdminDeps {
   sessionSecret: string;
   /** Parsed SHIPWRIGHT_ADMIN_API_KEYS — optional; absent means env key auth is disabled. */
   adminApiKeys?: Map<string, AdminApiKey>;
+  /** Re-derives the session admin flag from the allow-list per request. */
+  isAdminSession?: IsAdminSession;
   /** Extension-declared tools-token rules (tools-token-policy.ts). */
   toolsTokenPolicy?: readonly ToolsTokenPolicyRule[];
   /**
@@ -2262,6 +2265,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     slackConfigTokens,
     sessionSecret,
     adminApiKeys,
+    isAdminSession,
     sentryClient,
     pool,
   } = deps;
@@ -2271,10 +2275,12 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
 
   const app = createAdminApiHono(sentryClient, pool);
 
-  const authMiddleware = createAdminAuthMiddleware({
+  const authMiddleware = createAdminAuthFactory({
     sessionSecret,
     agentTokenService,
     adminApiKeys,
+    isAdminSession,
+  })({
     agentMemberService,
     callerScopeResolver,
     getAgentAccountId: async (id) =>
@@ -3362,8 +3368,8 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
 
   // DELETE /agents/:id/tokens/:tokenId — revoke a token
   app.openapi(deleteTokenRoute, async (c) => {
-    const { tokenId } = c.req.valid("param");
-    await agentTokenService.revoke(tokenId);
+    const { id: agentId, tokenId } = c.req.valid("param");
+    await agentTokenService.revoke(tokenId, agentId);
     return c.body(null, 204);
   });
 
