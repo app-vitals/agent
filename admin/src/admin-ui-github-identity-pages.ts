@@ -92,7 +92,11 @@ function installForm(
   base: string,
   repos: readonly string[],
   disabled: string,
+  appId?: string,
 ): string {
+  const appField = appId
+    ? `<input type="hidden" name="appId" value="${escapeHtml(appId)}" />`
+    : "";
   const known = repos.length > 0;
   const initial = repos.slice(0, MAX_INSTALL_REPOSITORIES);
   const items = repos
@@ -105,7 +109,7 @@ function installForm(
     ? `<div style="max-height:160px;overflow:auto;border:1px solid #ddd;padding:4px 8px;margin:4px 0">${items}</div>`
     : `<p style="font-size:12px;margin:4px 0">No cached repositories for this organization yet. Refresh the GitHub cache to choose repositories, or install on All.</p>`;
   const locked = disabled ? " data-locked" : "";
-  return `<form method="POST" action="${base}/install" style="display:inline-block;margin:0;text-align:left" onchange="${escapeHtml(INSTALL_FORM_JS)}"><label style="font-size:12px"><input type="radio" name="repositorySelection" value="all"${known ? "" : " checked"}> All repositories</label> <label style="font-size:12px"><input type="radio" name="repositorySelection" value="selected"${known ? " checked" : ""}> Selected (max ${MAX_INSTALL_REPOSITORIES})</label><div data-selected-panel style="display:${known ? "block" : "none"}">${panel}<span data-count style="font-size:12px">${initial.length} of ${MAX_INSTALL_REPOSITORIES} selected</span></div><button type="submit" class="btn btn-primary" style="font-size:12px;padding:4px 10px"${locked}${disabled}>Install</button></form>`;
+  return `<form method="POST" action="${base}/install" style="display:inline-block;margin:0;text-align:left" onchange="${escapeHtml(INSTALL_FORM_JS)}">${appField}<label style="font-size:12px"><input type="radio" name="repositorySelection" value="all"${known ? "" : " checked"}> All repositories</label> <label style="font-size:12px"><input type="radio" name="repositorySelection" value="selected"${known ? " checked" : ""}> Selected (max ${MAX_INSTALL_REPOSITORIES})</label><div data-selected-panel style="display:${known ? "block" : "none"}">${panel}<span data-count style="font-size:12px">${initial.length} of ${MAX_INSTALL_REPOSITORIES} selected</span></div><button type="submit" class="btn btn-primary" style="font-size:12px;padding:4px 10px"${locked}${disabled}>Install</button></form>`;
 }
 
 /** Fragment for the Install on org block: org list with app status and Install buttons. */
@@ -114,6 +118,8 @@ export function renderGithubOrgsFragment(
   data: GheOrgs,
   /** Cached pushable repo names per org (never a live GitHub read). Absent/empty = no pre-fill. */
   repoChoices: Record<string, readonly string[]> = {},
+  /** The App (app id or row id) the install/uninstall controls act on; set when the agent has several. */
+  appId?: string,
 ): string {
   if (!data.configured) {
     return `<div class="alert alert-warning" data-reason="installer-unconfigured">The installer GitHub App is not configured. Installing the agent App on an organization needs an enterprise installer App (GitHub Enterprise Cloud).</div>`;
@@ -128,11 +134,15 @@ export function renderGithubOrgsFragment(
   const rows = data.orgs
     .map((o) => {
       const base = `/admin/agents/${escapeHtml(agentId)}/github-orgs/${escapeHtml(encodeURIComponent(o.login))}`;
+      const appQuery = appId
+        ? `?appId=${escapeHtml(encodeURIComponent(appId))}`
+        : "";
+      const confirmId = `uninstall-confirm-${appId ? `${escapeHtml(appId)}-` : ""}${escapeHtml(o.login)}`;
       const action = o.agentAppInstalled
-        ? `<button type="button" class="btn btn-danger" style="font-size:12px;padding:4px 10px" data-url="${base}/uninstall-confirm" onclick="var b=this,t=document.getElementById('uninstall-confirm-'+b.getAttribute('data-org'));b.disabled=true;fetch(b.getAttribute('data-url'),{credentials:'same-origin'}).then(function(r){return r.text()}).then(function(h){t.innerHTML=h}).catch(function(){t.textContent='The request failed.'}).then(function(){b.disabled=false})" data-org="${escapeHtml(o.login)}"${disabled}>Uninstall</button>`
-        : installForm(base, repoChoices[o.login] ?? [], disabled);
+        ? `<button type="button" class="btn btn-danger" style="font-size:12px;padding:4px 10px" data-url="${base}/uninstall-confirm${appQuery}" data-target="${confirmId}" onclick="var b=this,t=document.getElementById(b.getAttribute('data-target'));b.disabled=true;fetch(b.getAttribute('data-url'),{credentials:'same-origin'}).then(function(r){return r.text()}).then(function(h){t.innerHTML=h}).catch(function(){t.textContent='The request failed.'}).then(function(){b.disabled=false})" data-org="${escapeHtml(o.login)}"${disabled}>Uninstall</button>`
+        : installForm(base, repoChoices[o.login] ?? [], disabled, appId);
       const confirmRow = o.agentAppInstalled
-        ? `<tr><td colspan="4" id="uninstall-confirm-${escapeHtml(o.login)}" style="padding:0"></td></tr>`
+        ? `<tr><td colspan="4" id="${confirmId}" style="padding:0"></td></tr>`
         : "";
       return `<tr><td>${escapeHtml(o.login)}</td><td>${installedBadge(o.lookupAppInstalled)}</td><td>${installedBadge(o.agentAppInstalled)}</td><td style="text-align:right">${action}</td></tr>${confirmRow}`;
     })
@@ -154,6 +164,7 @@ export interface GithubUninstallPreviewView {
 export function renderGithubUninstallConfirm(
   agentId: string,
   view: GithubUninstallPreviewView,
+  appId?: string,
 ): string {
   const org = escapeHtml(view.org);
   const action = `/admin/agents/${escapeHtml(agentId)}/github-orgs/${escapeHtml(encodeURIComponent(view.org))}/uninstall`;
@@ -169,9 +180,12 @@ export function renderGithubUninstallConfirm(
     .map((w) => `<div class="alert alert-warning">${escapeHtml(w)}</div>`)
     .join("");
   const confirmAll =
-    view.repos.length > 10
+    (appId
+      ? `<input type="hidden" name="appId" value="${escapeHtml(appId)}" />`
+      : "") +
+    (view.repos.length > 10
       ? `<input type="hidden" name="confirmRemovals" value="true" />`
-      : "";
+      : "");
   return `<div class="alert alert-warning" data-reason="uninstall-confirm" style="margin:8px 0">
       <div style="font-weight:600">Uninstall the agent App from ${org}?</div>
       ${warnings}
