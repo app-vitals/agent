@@ -375,7 +375,8 @@ export interface AdminUIDeps {
   agentGitHubAppService?: Pick<
     AgentGitHubAppService,
     "getPrimary" | "applyLegacyEnvPatch"
-  >;
+  > &
+    Partial<Pick<AgentGitHubAppService, "create">>;
   agentEnvService: Pick<
     AgentEnvService,
     "getByAgentId" | "upsert" | "patch" | "deleteKey" | "getConfigBundle"
@@ -1249,6 +1250,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     githubAppClient,
     agentService,
     agentEnvService,
+    ...(deps.agentGitHubAppService
+      ? { agentGitHubAppService: deps.agentGitHubAppService }
+      : {}),
     agentCronJobService,
     sessionSecret,
     appBaseUrl,
@@ -2416,6 +2420,85 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     );
   });
 
+  // multi-github-apps 1.10: add an existing App (paste, validated against
+  // GitHub) or create a new one from a manifest; both append a table row.
+  app.post("/admin/agents/:id/github-apps/add", requireAuth, async (c) => {
+    const agentId = c.req.param("id");
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const form: Record<string, unknown> = await c.req
+      .parseBody()
+      .catch(() => ({}));
+    const str = (k: string) =>
+      typeof form[k] === "string" ? (form[k] as string) : undefined;
+    const result = await githubProvisioningService.addExistingApp(agentId, {
+      appId: str("appId"),
+      slug: str("slug"),
+      privateKey: str("privateKey"),
+      installationId: str("installationId"),
+    });
+    if (!result.ok) {
+      return c.redirect(
+        agentSectionPath(agentId, "access", { error: result.error }),
+        302,
+      );
+    }
+    return c.redirect(
+      `${agentSectionPath(agentId, "access")}?success=github_app_added`,
+      302,
+    );
+  });
+
+  app.post("/admin/agents/:id/github-apps/new", requireAuth, async (c) => {
+    const agentId = c.req.param("id");
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const form: Record<string, unknown> = await c.req
+      .parseBody()
+      .catch(() => ({}));
+    const str = (k: string) =>
+      typeof form[k] === "string" ? (form[k] as string).trim() : undefined;
+    const result = await githubProvisioningService.startAppAutoConnect(
+      agentId,
+      str("githubOrg"),
+      {
+        redirectUri: `${appBaseUrl}/admin/agents/${agentId}/connect-github/callback`,
+        setupUrl: `${appBaseUrl}${agentSectionPath(agentId, "access")}?success=github_app_added`,
+      },
+      {
+        // Private unless the operator opts in.
+        public: str("public") === "true",
+        addApp: true,
+        ...(str("appName") ? { appName: str("appName") as string } : {}),
+      },
+    );
+    if (!result.ok) {
+      return c.redirect(
+        agentSectionPath(agentId, "access", { error: result.error }),
+        302,
+      );
+    }
+    setCookie(c, GITHUB_PROVISION_STATE_COOKIE, result.provisionStateToken, {
+      httpOnly: true,
+      maxAge: GITHUB_PROVISION_STATE_TTL_SECONDS,
+      sameSite: "Lax",
+      path: "/",
+      secure: appBaseUrl.startsWith("https://"),
+    });
+    return c.html(
+      renderGithubAppManifestRedirectPage(c.var.userEmail, {
+        githubOrg: result.githubOrg,
+        manifest: result.manifest,
+      }),
+    );
+  });
+
   // multi-github-apps 1.9: edit/remove one of the agent's GitHub Apps through
   // the app CRUD API, then back to the card.
   app.post(
@@ -2982,7 +3065,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                         ? "GitHub App updated."
                         : successParam === "github_app_removed"
                           ? "GitHub App removed."
-                          : undefined;
+                          : successParam === "github_app_added"
+                            ? "GitHub App added."
+                            : undefined;
     const warningParam = c.req.query("warning");
     const warning =
       warningParam === "restrict_slack_no_members"
@@ -4771,6 +4856,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       // via the enterprise API instead of the manual install page.
       let autoInstallWarning: string | undefined;
       if (
+        !result.addApp &&
         githubEnterpriseApi &&
         (await githubAppsState(c)) === "both" &&
         result.githubOrg

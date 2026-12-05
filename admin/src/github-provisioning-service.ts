@@ -28,9 +28,11 @@ import type { AgentCronJobService } from "./agent-cron-jobs.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
 import type {
   AgentGitHubAppService,
+  AgentGitHubAppView,
   LegacyGitHubAppEnvPatch,
 } from "./agent-github-apps.ts";
 import type { AgentService } from "./agents.ts";
+import { fetchAuthenticatedApp } from "./github-app-api.ts";
 import { buildAgentAppManifest } from "./github-app-provisioning-client.ts";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -53,7 +55,13 @@ export const GITHUB_ORG_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]){0,38}$/;
 interface GithubAppProvisionStatePayload {
   agentId: string;
   githubOrg: string;
+  /** Manifest flow adds a table row (multi-github-apps 1.10) instead of replacing the primary App. */
+  addApp?: boolean;
 }
+
+type AddExistingAppResult =
+  | { ok: true; app: AgentGitHubAppView }
+  | { ok: false; error: string };
 
 type StartPatConnectResult =
   | { ok: true; agentId: string }
@@ -102,6 +110,8 @@ type CompleteConnectResult =
       installUrl: string;
       /** Org from the signed provision-state cookie (for enterprise auto-install). */
       githubOrg: string;
+      /** True when the App was added as a new table row (no env writes). */
+      addApp: boolean;
     };
 
 type CompleteInstalledResult =
@@ -141,12 +151,20 @@ interface GithubProvisioningServiceDeps {
   agentGitHubAppService?: Pick<
     AgentGitHubAppService,
     "getPrimary" | "applyLegacyEnvPatch"
-  >;
+  > &
+    Partial<Pick<AgentGitHubAppService, "create">>;
+  /** Test seams for validating a pasted App against GitHub (default: real API). */
+  fetchFn?: typeof fetch;
+  githubApiBase?: string;
   agentCronJobService: Pick<AgentCronJobService, "reconcileSystemCrons">;
   sessionSecret: string;
   appBaseUrl: string;
   /** Env var keys that must be stored as secrets — mirrors SECRET_ENV_VARS. */
   secretEnvVars: Set<string>;
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : "Unknown error.";
 }
 
 // ─── Validation helpers ─────────────────────────────────────────────────────
@@ -252,6 +270,83 @@ export class GithubProvisioningService {
     };
   }
 
+  // ── Add an existing App (multi-github-apps 1.10) ────────────────────────
+
+  /**
+   * Adds an App the operator already created: validates the fields, proves the
+   * key by minting an app JWT and calling GET /app, then appends a table row
+   * (priority last). Nothing is written when GitHub rejects the credentials.
+   */
+  async addExistingApp(
+    agentId: string,
+    fields: {
+      appId: string | undefined;
+      slug: string | undefined;
+      privateKey: string | undefined;
+      installationId?: string | undefined;
+    },
+  ): Promise<AddExistingAppResult> {
+    const service = this.deps.agentGitHubAppService;
+    const create = service?.create?.bind(service);
+    if (!create) {
+      return { ok: false, error: "GitHub Apps are not configured." };
+    }
+    const appId = fields.appId?.trim();
+    const slug = fields.slug?.trim() || undefined;
+    const installationId = fields.installationId?.trim() || undefined;
+    const privateKey = fields.privateKey?.trim();
+    if (!isValidGithubAppId(appId)) {
+      return { ok: false, error: "GitHub App ID must be a numeric value." };
+    }
+    if (slug !== undefined && !isValidGithubAppSlug(slug)) {
+      return { ok: false, error: "GitHub App slug is malformed." };
+    }
+    if (
+      installationId !== undefined &&
+      !isValidGithubAppInstallationId(installationId)
+    ) {
+      return {
+        ok: false,
+        error: "GitHub App Installation ID must be a numeric value.",
+      };
+    }
+    if (!isValidGithubAppPrivateKey(privateKey)) {
+      return {
+        ok: false,
+        error: "GitHub App Private Key must be a valid PEM-encoded key.",
+      };
+    }
+    if (!(await this.deps.agentService.getDetail(agentId))) {
+      return { ok: false, error: "Agent not found." };
+    }
+    try {
+      await fetchAuthenticatedApp({
+        appId,
+        privateKey,
+        ...(this.deps.fetchFn ? { fetchFn: this.deps.fetchFn } : {}),
+        ...(this.deps.githubApiBase
+          ? { apiBase: this.deps.githubApiBase }
+          : {}),
+      });
+    } catch (err) {
+      return {
+        ok: false,
+        error: `GitHub rejected this App ID and key: ${errorMessage(err)}`,
+      };
+    }
+    try {
+      const app = await create(agentId, {
+        appId,
+        privateKey,
+        ...(slug !== undefined && { slug }),
+        ...(installationId !== undefined && { installationId }),
+      });
+      return { ok: true, app };
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
+    }
+  }
+
   // ── App manual-paste mode ───────────────────────────────────────────────
 
   /**
@@ -316,12 +411,14 @@ export class GithubProvisioningService {
   async signProvisionState(
     agentId: string,
     githubOrg: string,
+    opts?: { addApp?: boolean },
   ): Promise<string> {
     const now = Math.floor(Date.now() / 1000);
     return sign(
       {
         agentId,
         githubOrg,
+        ...(opts?.addApp ? { addApp: true } : {}),
         iat: now,
         exp: now + GITHUB_PROVISION_STATE_TTL_SECONDS,
       },
@@ -346,7 +443,7 @@ export class GithubProvisioningService {
     agentId: string,
     githubOrg: string | undefined,
     urls: { redirectUri: string; setupUrl: string },
-    opts?: { public?: boolean },
+    opts?: { public?: boolean; addApp?: boolean; appName?: string },
   ): Promise<StartAppAutoConnectResult> {
     if (!githubOrg || !GITHUB_ORG_PATTERN.test(githubOrg)) {
       return {
@@ -360,11 +457,19 @@ export class GithubProvisioningService {
       return { ok: false, error: "Agent not found." };
     }
 
+    const appName = opts?.appName?.trim() || agent.name;
+    if (appName.length > 34) {
+      return { ok: false, error: "App name must be 34 characters or fewer." };
+    }
+    if (opts?.addApp && !this.deps.agentGitHubAppService?.create) {
+      return { ok: false, error: "GitHub Apps are not configured." };
+    }
     const provisionStateToken = await this.signProvisionState(
       agentId,
       githubOrg,
+      { addApp: opts?.addApp === true },
     );
-    const manifest = buildAgentAppManifest(agent.name, {
+    const manifest = buildAgentAppManifest(appName, {
       redirectUri: urls.redirectUri,
       setupUrl: urls.setupUrl,
       public: opts?.public,
@@ -407,7 +512,11 @@ export class GithubProvisioningService {
       }
       return {
         ok: true,
-        state: { agentId: payload.agentId, githubOrg: payload.githubOrg },
+        state: {
+          agentId: payload.agentId,
+          githubOrg: payload.githubOrg,
+          ...(payload.addApp === true ? { addApp: true } : {}),
+        },
       };
     } catch {
       return {
@@ -478,19 +587,38 @@ export class GithubProvisioningService {
       };
     }
 
-    await this.storeApp(state.agentId, {
-      GH_APP_ID: exchangeResult.appId,
-      GH_APP_PRIVATE_KEY: exchangeResult.pem,
-      GH_APP_CLIENT_ID: exchangeResult.clientId,
-      GH_APP_CLIENT_SECRET: exchangeResult.clientSecret,
-      GH_APP_SLUG: exchangeResult.slug,
-    });
+    if (state.addApp) {
+      // Add flow: a new table row appended last, never env vars.
+      try {
+        await this.deps.agentGitHubAppService?.create?.(state.agentId, {
+          appId: exchangeResult.appId,
+          slug: exchangeResult.slug,
+          clientId: exchangeResult.clientId,
+          clientSecret: exchangeResult.clientSecret,
+          privateKey: exchangeResult.pem,
+        });
+      } catch (err) {
+        return {
+          outcome: "exchange_failed",
+          error: `GitHub App was created but could not be saved: ${errorMessage(err)}`,
+        };
+      }
+    } else {
+      await this.storeApp(state.agentId, {
+        GH_APP_ID: exchangeResult.appId,
+        GH_APP_PRIVATE_KEY: exchangeResult.pem,
+        GH_APP_CLIENT_ID: exchangeResult.clientId,
+        GH_APP_CLIENT_SECRET: exchangeResult.clientSecret,
+        GH_APP_SLUG: exchangeResult.slug,
+      });
+    }
 
     return {
       outcome: "success",
       agentId: state.agentId,
       installUrl: `https://github.com/apps/${exchangeResult.slug}/installations/new`,
       githubOrg: state.githubOrg,
+      addApp: state.addApp === true,
     };
   }
 

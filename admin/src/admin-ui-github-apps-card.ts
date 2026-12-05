@@ -108,6 +108,36 @@ function appControls(agentId: string, app: GithubAppCardApp): string {
 }
 
 /**
+ * Add-an-App controls (multi-github-apps 1.10): create a new App from a
+ * manifest (private by default) or paste an existing one. Both append the App
+ * last in priority; the pasted key is validated against GitHub before saving.
+ */
+export function renderAddGithubAppForms(agentId: string): string {
+  const base = `/admin/agents/${escapeHtml(agentId)}/github-apps`;
+  return `<div id="github-apps-add" style="margin-top:16px">
+      <details>
+        <summary class="btn btn-secondary" style="cursor:pointer">Create new App</summary>
+        <form method="POST" action="${base}/new" style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+          <input name="githubOrg" type="text" class="form-input mono" maxlength="39" placeholder="GitHub org that will own the App" required />
+          <input name="appName" type="text" class="form-input" maxlength="34" placeholder="App name (optional; must be unique on GitHub)" />
+          <label style="font-size:12px"><input type="checkbox" name="public" value="true" /> Public (installable on other orgs; private by default)</label>
+          <button type="submit" class="btn btn-primary">Create on GitHub</button>
+        </form>
+      </details>
+      <details style="margin-top:8px">
+        <summary class="btn btn-secondary" style="cursor:pointer">Add existing App</summary>
+        <form method="POST" action="${base}/add" style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+          <input name="appId" type="text" class="form-input mono" inputmode="numeric" placeholder="App ID" required />
+          <input name="slug" type="text" class="form-input mono" maxlength="39" placeholder="App slug" />
+          <input name="installationId" type="text" class="form-input mono" inputmode="numeric" placeholder="Installation ID (optional)" />
+          <textarea name="privateKey" class="form-input mono" rows="4" placeholder="-----BEGIN RSA PRIVATE KEY-----" required autocomplete="off"></textarea>
+          <button type="submit" class="btn btn-primary">Validate and add</button>
+        </form>
+      </details>
+    </div>`;
+}
+
+/**
  * The GitHub Apps block. One App or none: today's "Install on org" block (plus
  * the add-org link when the slug is known). Several Apps: one section each.
  * Controls (install/uninstall, edit, remove) only render for appsState "both";
@@ -121,7 +151,7 @@ export function renderGithubAppsCard(
 ): string {
   if (apps.length <= 1) {
     const link = addOrgLink(apps[0]?.slug ?? null);
-    return `${renderGithubInstallCard(agentId, appsState)}${link ? `<div style="margin-top:8px">${link}</div>` : ""}`;
+    return `${renderGithubInstallCard(agentId, appsState)}${link ? `<div style="margin-top:8px">${link}</div>` : ""}${renderAddGithubAppForms(agentId)}`;
   }
   const controls = appsState === "both";
   const sections = apps
@@ -140,6 +170,7 @@ export function renderGithubAppsCard(
       <div class="form-label" style="font-weight:600">GitHub Apps</div>
       ${controls ? "" : `<p style="color:var(--vos-text-muted);font-size:12px;margin:4px 0 0">Installing, editing and removing Apps needs the enterprise installer App.</p>`}
       ${sections}
+      ${renderAddGithubAppForms(agentId)}
       ${controls ? ORGS_LOADER_JS : ""}
     </div>`;
 }

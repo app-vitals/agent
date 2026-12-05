@@ -1223,6 +1223,8 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/github-cache/refresh": "access",
   "/github-orgs/:org/install": "access",
   "/github-orgs/:org/uninstall": "access",
+  "/github-apps/add": "access",
+  "/github-apps/new": "access",
   "/github-apps/:rowId/update": "access",
   "/github-apps/:rowId/remove": "access",
   "/repos/remove-confirmed": "configuration",
