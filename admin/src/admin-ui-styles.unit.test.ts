@@ -156,6 +156,10 @@ describe("baseStyles — info tip", () => {
     expect(css).toContain(".info-tip:hover .info-tip-pop");
     expect(css).toContain(".info-tip:focus-within .info-tip-pop");
     expect(css).toContain(".info-tip-end .info-tip-pop");
+    // A tip opened inside a scrolling table wrapper must not be clipped by it.
+    expect(css).toContain(
+      ".data-table-wrapper:has(.info-tip:hover),\n    .data-table-wrapper:has(.info-tip:focus-within) { overflow: visible; }",
+    );
   });
   test("uses theme variables, and the old header tooltip is unchanged", () => {
     expect(css).toContain("background: var(--vos-surface)");
