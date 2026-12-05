@@ -46,6 +46,7 @@ import {
   renderAgentDetailCardSlots,
   type SettingsNavContribution,
 } from "./admin-extension.ts";
+import { isAdminSession } from "./admin-session.ts";
 import { registerAccountRoutes } from "./admin-ui-account.ts";
 import {
   runWithHeaderLogo,
@@ -801,7 +802,10 @@ export function createUIAuthMiddleware(
         302,
       );
     }
-    let isAdmin = user.isAdmin;
+    // Re-derived from the allow-list on every request when it was supplied.
+    const isAdmin = adminAllowedEmails
+      ? isAdminSession({ adminAllowedEmails, devAuthEnabled }, user)
+      : user.isAdmin;
     const nowSec = Math.floor(now() / 1000);
     // Sliding renewal: only when the caller supplied the allowlist (so the
     // admin claim can be re-derived rather than copied from the old token).
@@ -810,11 +814,6 @@ export function createUIAuthMiddleware(
       user.iat !== undefined &&
       nowSec - user.iat > SESSION_RENEW_AFTER_SECONDS
     ) {
-      isAdmin =
-        (devAuthEnabled && user.userId === "dev" && user.isAdmin) ||
-        adminAllowedEmails
-          .map((e) => e.toLowerCase())
-          .includes(user.email.toLowerCase());
       const renewed = await createSessionToken(
         sessionSecret,
         user.userId,
@@ -1326,9 +1325,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
 
     // Check admin allowlist first, then fall back to member access
-    const isAdmin = adminAllowedEmails
-      .map((e) => e.toLowerCase())
-      .includes(userInfo.email.toLowerCase());
+    const isAdmin = isAdminSession(
+      { adminAllowedEmails },
+      { userId: "", email: userInfo.email },
+    );
 
     if (isAdmin) {
       await ensureAdminMemberRecord(userInfo.email);

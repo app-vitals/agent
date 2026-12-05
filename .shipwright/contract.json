@@ -6,7 +6,6 @@
     "admin/openapi.platform.json",
     "chat/openapi.json",
     "chat/prisma/schema.prisma",
-    "chat/prisma/migrations",
-    "lib/admin-types.ts"
+    "chat/prisma/migrations"
   ]
 }
