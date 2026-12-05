@@ -1104,9 +1104,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   const app = new Hono<AdminUIEnv>();
 
+  const secureCookie = appBaseUrl.startsWith("https://");
+
   const requireAuth = createUIAuthMiddleware(sessionSecret, {
     adminAllowedEmails,
-    secureCookie: appBaseUrl.startsWith("https://"),
+    secureCookie,
     devAuthEnabled,
   });
 
@@ -1410,6 +1412,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     const oauthState = JSON.stringify({ nonce, returnTo });
     setCookie(c, OAUTH_STATE_COOKIE, oauthState, {
       httpOnly: true,
+      secure: secureCookie,
       sameSite: "Lax",
       maxAge: OAUTH_STATE_TTL_SECONDS,
       path: "/admin/auth",
@@ -1430,7 +1433,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     state: string | undefined,
   ): { returnTo: string | undefined } | null {
     const storedStateCookie = getCookie(c, OAUTH_STATE_COOKIE);
-    deleteCookie(c, OAUTH_STATE_COOKIE, { path: "/admin/auth" });
+    deleteCookie(c, OAUTH_STATE_COOKIE, {
+      path: "/admin/auth",
+      secure: secureCookie,
+    });
 
     let storedNonce: string | undefined;
     let returnTo: string | undefined;

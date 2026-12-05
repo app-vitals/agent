@@ -378,6 +378,24 @@ describe("admin UI — GET /admin/auth/google", () => {
     expect(cookie).toContain("HttpOnly");
   });
 
+  it("sets Secure on oauth_state for an https base URL", async () => {
+    const app = createAdminUIApp(
+      makeMockDeps({ appBaseUrl: "https://example.com" }),
+    );
+    const res = await app.request("/admin/auth/google");
+    expect(res.headers.get("Set-Cookie") ?? "").toContain("Secure");
+  });
+
+  it("omits Secure on oauth_state for an http base URL", async () => {
+    const app = createAdminUIApp(
+      makeMockDeps({ appBaseUrl: "http://localhost:3001" }),
+    );
+    const res = await app.request("/admin/auth/google");
+    const cookie = res.headers.get("Set-Cookie") ?? "";
+    expect(cookie).toContain("oauth_state=");
+    expect(cookie).not.toContain("Secure");
+  });
+
   it("redirects to /admin/login?error=server_error when googleClientId is empty", async () => {
     const app = createAdminUIApp(makeMockDeps({ googleClientId: "" }));
     const res = await app.request("/admin/auth/google");
