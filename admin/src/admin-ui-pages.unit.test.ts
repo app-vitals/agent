@@ -1147,7 +1147,13 @@ describe("renderNewLocalAgentPage", () => {
 // ─── renderAgentDetailPage — connect-later actions (UAP-2.3 / UAP-5.4) ───────
 
 describe("renderAgentDetailPage — connect-later actions", () => {
-  function render(envVars: Record<string, string>): string {
+  const GITHUB_APP = {
+    appId: "12345",
+    slug: null,
+    clientId: null,
+    installationId: null,
+  };
+  function render(envVars: Record<string, string>, hasApp = false): string {
     return renderAgentDetailPage(
       AGENT,
       envVars,
@@ -1158,7 +1164,7 @@ describe("renderAgentDetailPage — connect-later actions", () => {
       [],
       USER_NAME,
       true,
-      { timezone: "UTC" },
+      { timezone: "UTC", ...(hasApp ? { githubApp: GITHUB_APP } : {}) },
     );
   }
 
@@ -1328,19 +1334,18 @@ describe("renderAgentDetailPage — connect-later actions", () => {
     expect(patForm).toMatch(/name="ghPat"[^>]*type="password"/);
   });
 
-  test("Set up GitHub App and Add GitHub PAT are both hidden once GH_APP_ID/GH_TOKEN are set", () => {
-    const html = render({ GH_APP_ID: "12345", GH_TOKEN: "ghp_abc" });
-    expect(html).not.toContain("Set up GitHub App<");
-    expect(html).not.toContain("Add GitHub PAT<");
+  test("Set up GitHub App and Add GitHub PAT are both hidden once an App row/GH_TOKEN exist", () => {
+    expect(render({}, true)).not.toContain("Set up GitHub App<");
+    expect(render({ GH_TOKEN: "ghp_abc" })).not.toContain("Add GitHub PAT<");
   });
 
-  test("'Use existing GitHub App' action appears when GH_APP_ID is not set", () => {
+  test("'Use existing GitHub App' action appears when the agent has no App", () => {
     const html = render({});
     expect(html).toContain("Use existing GitHub App");
   });
 
-  test("'Use existing GitHub App' action is hidden once GH_APP_ID is set (same gate as auto flow)", () => {
-    const html = render({ GH_APP_ID: "12345" });
+  test("'Use existing GitHub App' action is hidden once an App row exists (same gate as auto flow)", () => {
+    const html = render({}, true);
     expect(html).not.toContain("Use existing GitHub App");
   });
 
@@ -4190,23 +4195,27 @@ describe("all page renderers — single DOCTYPE and viewport meta (CFB-1.2)", ()
 });
 
 describe("renderAddAnotherOrgAction", () => {
-  test("links to the add-org route when GH_APP_SLUG is set", () => {
-    const out = renderAddAnotherOrgAction("a1", {
-      GH_APP_ID: "1",
-      GH_APP_SLUG: "my-app",
-    });
+  const app = {
+    appId: "1",
+    slug: null as string | null,
+    clientId: null,
+    installationId: null,
+  };
+
+  test("links to the add-org route when the App slug is set", () => {
+    const out = renderAddAnotherOrgAction("a1", { ...app, slug: "my-app" });
     expect(out).toContain("/admin/agents/a1/connect-github/add-org");
     expect(out).toContain("Add another org");
   });
 
-  test("points at the docs when GH_APP_SLUG is absent", () => {
-    const out = renderAddAnotherOrgAction("a1", { GH_APP_ID: "1" });
+  test("points at the docs when the App slug is absent", () => {
+    const out = renderAddAnotherOrgAction("a1", app);
     expect(out).not.toContain("connect-github/add-org");
     expect(out).toContain("configuration-agent.md");
   });
 
   test("renders nothing without a GitHub App", () => {
-    expect(renderAddAnotherOrgAction("a1", {})).toBe("");
+    expect(renderAddAnotherOrgAction("a1", null)).toBe("");
   });
 });
 
@@ -4632,19 +4641,29 @@ describe("queue-activity links (AEP-3.6)", () => {
 });
 
 describe("renderAgentDetailPage — signed commits toggle", () => {
-  const render = (envVars: Record<string, string>) =>
+  const render = (envVars: Record<string, string>, hasApp = false) =>
     renderAgentDetailPage(AGENT, envVars, [], [], [], [], [], USER_NAME, true, {
       timezone: "UTC",
+      ...(hasApp
+        ? {
+            githubApp: {
+              appId: "123",
+              slug: null,
+              clientId: null,
+              installationId: null,
+            },
+          }
+        : {}),
     });
 
-  test("hidden when the agent has no GH_APP_ID", () => {
+  test("hidden when the agent has no GitHub App", () => {
     expect(render({ SHIPWRIGHT_SIGNED_COMMITS: "1" })).not.toContain(
       'name="signedCommits"',
     );
   });
 
-  test("shown unchecked when GH_APP_ID is set without the env row", () => {
-    const html = render({ GH_APP_ID: "123" });
+  test("shown unchecked when the agent has an App and no env row", () => {
+    const html = render({}, true);
     expect(html).toContain('id="signedCommits"');
     expect(html).toContain("Signed commits");
     const checkbox = html.match(/<input\s[^>]*id="signedCommits"[^>]*>/s)?.[0];
@@ -4652,7 +4671,7 @@ describe("renderAgentDetailPage — signed commits toggle", () => {
   });
 
   test("shown checked when SHIPWRIGHT_SIGNED_COMMITS=1", () => {
-    const html = render({ GH_APP_ID: "123", SHIPWRIGHT_SIGNED_COMMITS: "1" });
+    const html = render({ SHIPWRIGHT_SIGNED_COMMITS: "1" }, true);
     const checkbox = html.match(/<input\s[^>]*id="signedCommits"[^>]*>/s)?.[0];
     expect(checkbox).toContain("checked");
   });
@@ -4836,7 +4855,7 @@ describe("deriveAgentSetupSteps with the GitHub App table (multi-github-apps 1.5
   const github = (steps: ReturnType<typeof deriveAgentSetupSteps>) =>
     steps.find((st) => st.id === "github")?.connected;
 
-  test("a table row counts as connected with no GH_APP_ID env", () => {
+  test("a table row counts as connected", () => {
     const row = {
       appId: "1",
       slug: null,
@@ -4846,11 +4865,11 @@ describe("deriveAgentSetupSteps with the GitHub App table (multi-github-apps 1.5
     expect(github(deriveAgentSetupSteps("a1", {}, row))).toBe(true);
   });
 
-  test("no row and no env is not connected; env alone still is (fallback)", () => {
+  test("no row is not connected, and a legacy env key no longer counts", () => {
     expect(github(deriveAgentSetupSteps("a1", {}, null))).toBe(false);
-    expect(github(deriveAgentSetupSteps("a1", { GH_APP_ID: "1" }, null))).toBe(
-      true,
-    );
+    expect(
+      github(deriveAgentSetupSteps("a1", { LEGACY_APP_KEY: "1" }, null)),
+    ).toBe(false);
   });
 });
 

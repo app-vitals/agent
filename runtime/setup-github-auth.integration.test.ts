@@ -23,6 +23,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type {
+  AgentConfigGitHubApp,
+  GitHubAppSource,
+} from "./agent-github-apps-ref.ts";
 import { createAgentReposRef } from "./agent-repos-ref.ts";
 import { writeTokenFiles } from "./gh-token-files.ts";
 import type { BotIdentity } from "./github-app-auth.ts";
@@ -41,6 +45,16 @@ import {
 } from "./setup-github-auth.ts";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
+
+/** A synced GitHub App as resolveGitHubAppSources() returns it. */
+function appSource(pinnedId: number | null = null): GitHubAppSource {
+  return {
+    appId: "123",
+    priority: 1,
+    privateKey: "fake-private-key",
+    pinnedId,
+  };
+}
 
 function makeTokenManager(token = "ghs_test_token") {
   const getToken = mock(async () => token);
@@ -107,11 +121,8 @@ describe("setupGitHubAuth — App path", () => {
     });
 
     const deps: GitHubAuthDeps = {
-      env: {
-        GH_APP_ID: "123",
-        GH_APP_INSTALLATION_ID: "456",
-        GH_APP_PRIVATE_KEY: "fake-private-key",
-      },
+      env: {},
+      getApps: () => [appSource(456)],
       createTokenManager: mock(() => ({ getToken, startBackgroundRefresh })),
       getBotIdentity,
       spawnSync,
@@ -196,11 +207,8 @@ describe("setupGitHubAuth — App path", () => {
     const errorSpy = mock((..._args: unknown[]) => {});
 
     await setupGitHubAuth({
-      env: {
-        GH_APP_ID: "123",
-        GH_APP_INSTALLATION_ID: "456",
-        GH_APP_PRIVATE_KEY: "fake-private-key",
-      },
+      env: {},
+      getApps: () => [appSource(456)],
       createTokenManager: mock(() => ({ getToken, startBackgroundRefresh })),
       getBotIdentity: makeBotIdentity(),
       spawnSync,
@@ -227,11 +235,8 @@ describe("setupGitHubAuth — App path", () => {
     const errorSpy = mock((..._args: unknown[]) => {});
 
     const result = await setupGitHubAuth({
-      env: {
-        GH_APP_ID: "123",
-        GH_APP_INSTALLATION_ID: "456",
-        GH_APP_PRIVATE_KEY: "fake-private-key",
-      },
+      env: {},
+      getApps: () => [appSource(456)],
       createTokenManager: mock(() => ({ getToken, startBackgroundRefresh })),
       getBotIdentity: makeBotIdentity(),
       spawnSync,
@@ -259,11 +264,8 @@ describe("setupGitHubAuth — App path", () => {
     const writeToken = makeWriteToken();
 
     const deps: GitHubAuthDeps = {
-      env: {
-        GH_APP_ID: "123",
-        GH_APP_INSTALLATION_ID: "456",
-        GH_APP_PRIVATE_KEY: "fake-private-key",
-      },
+      env: {},
+      getApps: () => [appSource(456)],
       createTokenManager: mock(() => ({ getToken, startBackgroundRefresh })),
       getBotIdentity: makeBotIdentity(),
       spawnSync,
@@ -302,6 +304,7 @@ describe("setupGitHubAuth — PAT path", () => {
 
     const deps: GitHubAuthDeps = {
       env: { GH_TOKEN: "ghp_test_pat" },
+      getApps: () => [],
       createTokenManager,
       getBotIdentity,
       spawnSync,
@@ -333,7 +336,7 @@ describe("setupGitHubAuth — PAT path", () => {
 // ─── Tests: Skip path ────────────────────────────────────────────────────────
 
 describe("setupGitHubAuth — no auth configured", () => {
-  test("skips all GitHub setup when neither GH_TOKEN nor GH_APP_* vars are set", async () => {
+  test("skips all GitHub setup when neither GH_TOKEN nor a GitHub App is configured", async () => {
     const spawnSync = makeSpawnSync();
     const createTokenManager = mock(() => {
       throw new Error("should not be called");
@@ -343,6 +346,7 @@ describe("setupGitHubAuth — no auth configured", () => {
 
     const deps: GitHubAuthDeps = {
       env: {},
+      getApps: () => [],
       createTokenManager,
       getBotIdentity,
       spawnSync,
@@ -365,7 +369,7 @@ describe("setupGitHubAuth — no auth configured", () => {
     expect(writeToken).not.toHaveBeenCalled();
   });
 
-  test("skips when only some GH_APP_* vars are present (incomplete)", async () => {
+  test("skips when the app has no private key (incomplete)", async () => {
     const spawnSync = makeSpawnSync();
     const createTokenManager = mock(() => {
       throw new Error("should not be called");
@@ -374,7 +378,8 @@ describe("setupGitHubAuth — no auth configured", () => {
     const writeToken = neverCalledWriteToken();
 
     const deps: GitHubAuthDeps = {
-      env: { GH_APP_ID: "123" },
+      env: {},
+      getApps: () => [],
       createTokenManager,
       getBotIdentity,
       spawnSync,
@@ -385,7 +390,7 @@ describe("setupGitHubAuth — no auth configured", () => {
 
     await setupGitHubAuth(deps);
 
-    // safe.directory is set even with incomplete GH_APP_* vars
+    // safe.directory is set even with an incomplete app
     expect(spawnSync).toHaveBeenCalledTimes(1);
     expect(spawnSync).toHaveBeenCalledWith(
       "git",
@@ -478,15 +483,26 @@ function makeInstallationsHarness(
     onActivated: (m) => activated.push(m),
   };
 
-  const env: Record<string, string | undefined> = {
-    GH_APP_ID: "123",
-    GH_APP_PRIVATE_KEY: "fake-private-key",
-  };
-  if (opts.pin !== undefined) env.GH_APP_INSTALLATION_ID = String(opts.pin);
+  const env: Record<string, string | undefined> = {};
+  const apps = [appSource(opts.pin ?? null)];
+  const bundleApps: AgentConfigGitHubApp[] = [
+    {
+      id: "row-1",
+      appId: "123",
+      slug: null,
+      clientId: null,
+      installationId: opts.pin === undefined ? null : String(opts.pin),
+      priority: 1,
+      privateKey: "fake-private-key",
+      clientSecret: null,
+    },
+  ];
 
   return {
     home,
     env,
+    apps,
+    bundleApps,
     installations,
     intervals,
     created,
@@ -539,6 +555,7 @@ describe("setupGitHubAuth — installations manager", () => {
     const legacyTm = makeTokenManager("ghs_inst_456");
     const legacyActivated = await setupGitHubAuth({
       env: { ...legacy.env },
+      getApps: () => legacy.apps,
       createTokenManager: mock(() => legacyTm),
       getBotIdentity: makeBotIdentity(),
       spawnSync: legacySpawn,
@@ -559,6 +576,7 @@ describe("setupGitHubAuth — installations manager", () => {
     const createTokenManager = mock(() => makeTokenManager());
     const activated = await setupGitHubAuth({
       env: h.env,
+      getApps: () => h.apps,
       createTokenManager,
       getBotIdentity: makeBotIdentity(),
       spawnSync,
@@ -592,6 +610,7 @@ describe("setupGitHubAuth — installations manager", () => {
     });
     await setupGitHubAuth({
       env: h.env,
+      getApps: () => h.apps,
       createTokenManager: mock(() => makeTokenManager()),
       getBotIdentity: makeBotIdentity(),
       spawnSync: makeSpawnSync(),
@@ -619,6 +638,7 @@ describe("setupGitHubAuth — installations manager", () => {
     const spawnSync = makeSpawnSync();
     const activated = await setupGitHubAuth({
       env: h.env,
+      getApps: () => h.apps,
       createTokenManager: mock(() => {
         throw new Error("should not be called");
       }),
@@ -666,6 +686,7 @@ describe("setupGitHubAuth — installations manager", () => {
     });
     await setupGitHubAuth({
       env: h.env,
+      getApps: () => h.apps,
       createTokenManager: mock(() => makeTokenManager()),
       getBotIdentity: makeBotIdentity(),
       spawnSync: makeSpawnSync(),
@@ -703,6 +724,7 @@ describe("setupGitHubAuth — installations manager", () => {
     });
     await setupGitHubAuth({
       env: h.env,
+      getApps: () => h.apps,
       createTokenManager: mock(() => makeTokenManager()),
       getBotIdentity: makeBotIdentity(),
       spawnSync: makeSpawnSync(),
@@ -735,6 +757,7 @@ describe("setupGitHubAuth — installations manager", () => {
     h.expireTokens([22]);
     await setupGitHubAuth({
       env: h.env,
+      getApps: () => h.apps,
       createTokenManager: mock(() => makeTokenManager()),
       getBotIdentity: makeBotIdentity(),
       spawnSync: makeSpawnSync(),
@@ -753,6 +776,7 @@ describe("setupGitHubAuth — installations manager", () => {
     const spawnSync = makeSpawnSync();
     const activated = await setupGitHubAuth({
       env: h.env,
+      getApps: () => h.apps,
       createTokenManager: mock(() => {
         throw new Error("should not be called");
       }),
@@ -785,6 +809,7 @@ describe("setupGitHubAuth — installations manager", () => {
     const spawnSync = makeSpawnSync();
     const activated = await setupGitHubAuth({
       env: h.env,
+      getApps: () => h.apps,
       createTokenManager: mock(() => {
         throw new Error("should not be called");
       }),
@@ -807,6 +832,7 @@ describe("setupGitHubAuth — installations manager", () => {
     const writeToken = makeWriteToken();
     const activated = await setupGitHubAuth({
       env: h.env,
+      getApps: () => h.apps,
       createTokenManager: mock(() => tm),
       getBotIdentity: makeBotIdentity(),
       spawnSync: makeSpawnSync(),
@@ -836,13 +862,14 @@ describe("setupGitHubAuth — installations manager", () => {
       reposRef.set(["acme/api", "other/web"]);
       await reconcileGitHubInstallations(managerRef, reposRef);
       return startGitHubAuthIfPossible({
-        env: h.env,
+        getApps: () => h.bundleApps,
         isActive: activeRef.isActive,
         markActive: () => activeRef.setActive(true),
         guard,
         setupGitHubAuth: () =>
           setupGitHubAuth({
             env: h.env,
+            getApps: () => h.apps,
             createTokenManager: mock(() => {
               throw new Error("should not be called");
             }),

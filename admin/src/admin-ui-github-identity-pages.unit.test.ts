@@ -280,7 +280,7 @@ describe("GitHub identity surfaces by App state (GFU-2.2)", () => {
   const pageState = (appsState?: "both" | "lookup_only" | "lookup_missing") =>
     renderAgentDetailPage(
       { ...AGENT, githubUsername: "octo" },
-      { GH_APP_ID: "1" },
+      {},
       [],
       [],
       [],
@@ -288,7 +288,16 @@ describe("GitHub identity surfaces by App state (GFU-2.2)", () => {
       [],
       "u@x.com",
       true,
-      { timezone: "UTC", ...(appsState ? { githubAppsState: appsState } : {}) },
+      {
+        timezone: "UTC",
+        githubApp: {
+          appId: "1",
+          slug: null,
+          clientId: null,
+          installationId: null,
+        },
+        ...(appsState ? { githubAppsState: appsState } : {}),
+      },
     );
 
   test("both: sync button and the install org list", () => {

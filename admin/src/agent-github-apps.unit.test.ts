@@ -1,8 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import { join } from "node:path";
 import {
-  overlayGitHubAppEnv,
+  dropCoveredLegacyGitHubAppEnv,
   planGitHubAppBackfill,
+  planLegacyGitHubAppEnvDrop,
   serializeAgentGitHubApp,
   sortAgentGitHubApps,
   toConfigBundleApps,
@@ -345,35 +346,149 @@ describe("toConfigBundleApps", () => {
   });
 });
 
-describe("overlayGitHubAppEnv", () => {
-  const primary = {
-    appId: "42",
-    slug: null,
-    clientId: "Iv1.abc",
-    installationId: "7",
-  };
-
-  it("returns a copy of env unchanged when there is no table row", () => {
-    const env = { GH_APP_ID: "1", GH_APP_SLUG: "s", OTHER: "x" };
-    const out = overlayGitHubAppEnv(env, null);
-    expect(out).toEqual(env);
-    expect(out).not.toBe(env);
+describe("planLegacyGitHubAppEnvDrop (safe-drop guard)", () => {
+  const row = (agentId: string, key: string, value: string) => ({
+    agentId,
+    key,
+    value: fakeCrypto.encrypt(value),
   });
+  const plan = (
+    env: ReturnType<typeof row>[],
+    apps: Array<{ agentId: string; appId: string }>,
+  ) => planLegacyGitHubAppEnvDrop(env, apps, fakeCrypto);
 
-  it("table wins for the four non-secret keys; a null column drops the key", () => {
-    const out = overlayGitHubAppEnv(
-      { GH_APP_ID: "1", GH_APP_SLUG: "stale", OTHER: "x" },
-      primary,
+  it("covers an agent whose GH_APP_ID matches a table row", () => {
+    const r = plan(
+      [row("a1", "GH_APP_ID", " 42 "), row("a1", "GH_APP_PRIVATE_KEY", PEM)],
+      [{ agentId: "a1", appId: "42" }],
     );
-    expect(out).toEqual({
-      GH_APP_ID: "42",
-      GH_APP_CLIENT_ID: "Iv1.abc",
-      GH_APP_INSTALLATION_ID: "7",
-      OTHER: "x",
-    });
+    expect(r).toEqual({ covered: ["a1"], skipped: [] });
   });
 
-  it("an agent with a table row but no env rows still looks like it has an App", () => {
-    expect("GH_APP_ID" in overlayGitHubAppEnv({}, primary)).toBe(true);
+  it("skips an agent with no table row at all", () => {
+    const r = plan([row("a1", "GH_APP_ID", "42")], []);
+    expect(r.covered).toEqual([]);
+    expect(r.skipped[0]?.agentId).toBe("a1");
+  });
+
+  it("skips when the table row is for a different app or another agent", () => {
+    const r = plan(
+      [row("a1", "GH_APP_ID", "42"), row("a2", "GH_APP_ID", "43")],
+      [
+        { agentId: "a1", appId: "99" },
+        { agentId: "a3", appId: "43" },
+      ],
+    );
+    expect(r.covered).toEqual([]);
+    expect(r.skipped.map((s) => s.agentId)).toEqual(["a1", "a2"]);
+  });
+
+  it("skips leftovers with no GH_APP_ID, a non-numeric id or an unreadable id", () => {
+    const apps = [
+      { agentId: "a1", appId: "42" },
+      { agentId: "a2", appId: "42" },
+      { agentId: "a3", appId: "42" },
+    ];
+    const r = plan(
+      [
+        row("a1", "GH_APP_SLUG", "orphan"),
+        row("a2", "GH_APP_ID", "abc"),
+        { agentId: "a3", key: "GH_APP_ID", value: "not-ciphertext" },
+      ],
+      apps,
+    );
+    expect(r.covered).toEqual([]);
+    expect(r.skipped.map((s) => s.agentId)).toEqual(["a1", "a2", "a3"]);
+  });
+
+  it("mixes covered and uncovered agents, covering only the matching one", () => {
+    const r = plan(
+      [row("a1", "GH_APP_ID", "1"), row("a2", "GH_APP_ID", "2")],
+      [{ agentId: "a2", appId: "2" }],
+    );
+    expect(r.covered).toEqual(["a2"]);
+    expect(r.skipped.map((s) => s.agentId)).toEqual(["a1"]);
+  });
+});
+
+describe("dropCoveredLegacyGitHubAppEnv", () => {
+  function fakePrisma(
+    env: Array<{ agentId: string; key: string; value: string }>,
+    apps: Array<{ agentId: string; appId: string }>,
+    failDeleteFor?: string,
+  ) {
+    const deleted: Array<{ agentId: string; keys: string[] }> = [];
+    const prisma = {
+      agentEnv: {
+        findMany: async () => env,
+        deleteMany: async (args: {
+          where: { agentId: string; key: { in: string[] } };
+        }) => {
+          if (args.where.agentId === failDeleteFor) {
+            throw Object.assign(new Error("boom"), { code: "P1001" });
+          }
+          deleted.push({
+            agentId: args.where.agentId,
+            keys: args.where.key.in,
+          });
+          return { count: 2 };
+        },
+      },
+      agentGitHubApp: { findMany: async () => apps },
+    };
+    return { prisma: prisma as never, deleted };
+  }
+  const quiet = { log: () => {}, warn: () => {} };
+  const enc = (agentId: string, key: string, value: string) => ({
+    agentId,
+    key,
+    value: fakeCrypto.encrypt(value),
+  });
+
+  it("deletes only covered agents' legacy keys and reports the rest", async () => {
+    const { prisma, deleted } = fakePrisma(
+      [enc("a1", "GH_APP_ID", "1"), enc("a2", "GH_APP_ID", "2")],
+      [{ agentId: "a1", appId: "1" }],
+    );
+    const r = await dropCoveredLegacyGitHubAppEnv({
+      prisma,
+      crypto: fakeCrypto,
+      logger: quiet,
+    });
+    expect(r.dropped).toEqual([{ agentId: "a1", rows: 2 }]);
+    expect(r.skipped.map((s) => s.agentId)).toEqual(["a2"]);
+    expect(deleted.map((d) => d.agentId)).toEqual(["a1"]);
+    expect(deleted[0]?.keys).toContain("GH_APP_PRIVATE_KEY");
+  });
+
+  it("does nothing when there are no legacy rows", async () => {
+    const { prisma, deleted } = fakePrisma([], []);
+    const r = await dropCoveredLegacyGitHubAppEnv({
+      prisma,
+      crypto: fakeCrypto,
+      logger: quiet,
+    });
+    expect(r).toEqual({ dropped: [], skipped: [] });
+    expect(deleted).toEqual([]);
+  });
+
+  it("a delete failure keeps that agent and continues with the next", async () => {
+    const { prisma, deleted } = fakePrisma(
+      [enc("a1", "GH_APP_ID", "1"), enc("a2", "GH_APP_ID", "2")],
+      [
+        { agentId: "a1", appId: "1" },
+        { agentId: "a2", appId: "2" },
+      ],
+      "a1",
+    );
+    const r = await dropCoveredLegacyGitHubAppEnv({
+      prisma,
+      crypto: fakeCrypto,
+      logger: quiet,
+    });
+    expect(r.skipped).toEqual([
+      { agentId: "a1", reason: "delete failed: P1001" },
+    ]);
+    expect(deleted.map((d) => d.agentId)).toEqual(["a2"]);
   });
 });

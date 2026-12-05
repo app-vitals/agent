@@ -8,8 +8,8 @@
  * to an admin that does not send `apps`.
  *
  * resolveGitHubAppSources() is the pure "which apps does discovery run for"
- * decision: the bundle apps when present and non-empty, else the single
- * GH_APP_* env app (the pre-multi-app path).
+ * decision: the bundle apps that carry an id and a private key, lowest
+ * priority first. The bundle is the only source; there is no env fallback.
  */
 
 import type { AgentConfigResponse } from "@app-vitals/agent-admin";
@@ -39,8 +39,6 @@ export const agentGitHubAppsRef: AgentGitHubAppsRef =
 
 export interface GitHubAppSource {
   appId: string;
-  /** False for the GH_APP_* env fallback, whose snapshot carries no appId. */
-  fromConfig: boolean;
   /** Lowest wins when two apps are installed on the same owner. */
   priority: number;
   privateKey: string;
@@ -58,33 +56,18 @@ function normalizeKey(key: string): string {
 
 /**
  * The apps installation discovery runs for, lowest priority number first
- * (stable for ties). Bundle apps win when non-empty; otherwise the GH_APP_*
- * env app, or nothing when the env is incomplete.
+ * (stable for ties). Apps without an id or private key are skipped.
  */
 export function resolveGitHubAppSources(
   apps: readonly AgentConfigGitHubApp[] | undefined,
-  env: Readonly<Record<string, string | undefined>>,
 ): GitHubAppSource[] {
-  if (apps && apps.length > 0) {
-    return apps
-      .filter((a) => Boolean(a.appId && a.privateKey))
-      .map((a) => ({
-        appId: a.appId,
-        fromConfig: true,
-        priority: a.priority,
-        privateKey: normalizeKey(a.privateKey),
-        pinnedId: parsePin(a.installationId),
-      }))
-      .sort((a, b) => a.priority - b.priority);
-  }
-  if (!env.GH_APP_ID || !env.GH_APP_PRIVATE_KEY) return [];
-  return [
-    {
-      appId: env.GH_APP_ID,
-      fromConfig: false,
-      priority: 0,
-      privateKey: normalizeKey(env.GH_APP_PRIVATE_KEY),
-      pinnedId: parsePin(env.GH_APP_INSTALLATION_ID),
-    },
-  ];
+  return (apps ?? [])
+    .filter((a) => Boolean(a.appId && a.privateKey))
+    .map((a) => ({
+      appId: a.appId,
+      priority: a.priority,
+      privateKey: normalizeKey(a.privateKey),
+      pinnedId: parsePin(a.installationId),
+    }))
+    .sort((a, b) => a.priority - b.priority);
 }

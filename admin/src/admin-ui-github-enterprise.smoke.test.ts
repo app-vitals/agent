@@ -117,7 +117,7 @@ function setup(
   const api = createGithubEnterpriseApp({
     appService,
     agentService: { getSummary: async () => null } as never,
-    agentEnvService: { getByAgentId: async () => null } as never,
+    agentGitHubAppService: { list: async () => [] } as never,
     sessionSecret: "test-secret-32chars-for-ghe-api!!",
     adminApiKeys: parseAdminApiKeys("root:tok-admin:*"),
     agentTokenService: { validate: async () => null } as never,

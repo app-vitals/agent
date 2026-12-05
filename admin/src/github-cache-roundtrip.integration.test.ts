@@ -18,7 +18,6 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
-import type { AgentEnvService } from "./agent-envs.ts";
 import type { Clock } from "./clock.ts";
 import type { GithubAccessPreviewFn } from "./github-access-preview.ts";
 import {
@@ -144,10 +143,6 @@ describeOrSkip("GitHub repo cache round trip (integration)", () => {
 
   const clock: Clock = { now: () => new Date(now) };
 
-  const agentEnv = {
-    getConfigBundle: async () => ({ env: { GH_APP_ID: String(AGENT_APP_ID) } }),
-  } as unknown as Pick<AgentEnvService, "getConfigBundle">;
-
   /** Resolves a lookup App per scope, as the stored-App wiring would. */
   interface Apps {
     /** scope (null = deployment-wide) -> the App row that scope resolves to. */
@@ -180,7 +175,7 @@ describeOrSkip("GitHub repo cache round trip (integration)", () => {
   /** Run the real refresher until every target is crawled and backfilled. */
   async function refresh(apps: Apps, agentScope: string | null) {
     const installer = fakeInstaller();
-    const agentsPort = new PrismaInstallationAgents(prisma, agentEnv);
+    const agentsPort = new PrismaInstallationAgents(prisma);
     const discovery = createRefreshDiscovery({
       listAppScopes: async () =>
         [...apps.byScope.keys()].filter((s): s is string => s !== null),
@@ -240,6 +235,13 @@ describeOrSkip("GitHub repo cache round trip (integration)", () => {
         ...(accountId ? { accountId } : {}),
       },
     });
+    await prisma.agentGitHubApp.create({
+      data: {
+        agentId: agent.id,
+        appId: String(AGENT_APP_ID),
+        privateKeyEncrypted: "ciphertext",
+      },
+    });
     agentIds.push(agent.id);
     return agent.id;
   }
@@ -270,7 +272,6 @@ describeOrSkip("GitHub repo cache round trip (integration)", () => {
       prisma,
       appService: appService(apps),
       access: noLiveAccess,
-      agentEnv,
       installationRepos,
       now: () => clock.now(),
     };

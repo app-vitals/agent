@@ -2,7 +2,6 @@ import { describe, expect, it } from "bun:test";
 import type { GitHubEnterpriseAppMetadata } from "./github-enterprise-apps.ts";
 import {
   accessFor,
-  envWith,
   fakePrisma,
   freshCache,
   withLookupSnapshots,
@@ -42,7 +41,6 @@ function preview(cache: ReturnType<typeof freshCache>, now = new Date()) {
     prisma,
     appService: deploymentLookupApp,
     access: accessFor([]), // the live resolver must not be consulted
-    agentEnv: envWith({ GH_APP_ID: "42" }),
     installationRepos: port,
     now: () => now,
     syncOverrides: {
@@ -127,7 +125,6 @@ describe("installation list access detail", () => {
       prisma,
       appService: deploymentLookupApp,
       access: accessFor([]),
-      agentEnv: envWith({ GH_APP_ID: "42" }),
       installationRepos: port,
     });
     const r = await svc.list("a1");
@@ -170,7 +167,6 @@ describe("sync preview for a null-account agent over the real lookup read", () =
         getPrivateKey: async () => "test-key",
       },
       access: accessFor([]), // the live resolver must not be consulted
-      agentEnv: envWith({ GH_APP_ID: "42" }),
       // The agent App has only acme/a installed; acme/b is pushable but not added yet.
       installationRepos: {
         listRepos: async () => ({ acme: ["acme/a"] }),
@@ -237,7 +233,6 @@ describe("sync preview with archived repos over the real lookup read", () => {
         getPrivateKey: async () => "test-key",
       },
       access: accessFor([]), // the live resolver must not be consulted
-      agentEnv: envWith({ GH_APP_ID: "42" }),
       // acme/old is archived and already on the installation.
       installationRepos: {
         listRepos: async () => ({ acme: ["acme/a", "acme/old"] }),

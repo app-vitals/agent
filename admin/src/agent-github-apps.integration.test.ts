@@ -12,6 +12,7 @@ import { AgentEnvService } from "./agent-envs.ts";
 import {
   AgentGitHubAppService,
   backfillAgentGitHubAppsFromEnv,
+  dropCoveredLegacyGitHubAppEnv,
 } from "./agent-github-apps.ts";
 import {
   ConflictError,
@@ -616,19 +617,19 @@ describeOrSkip("AgentGitHubAppService (integration)", () => {
     });
   });
 
-  // ── Legacy env mirror (multi-github-apps 1.5) ─────────────────────────────
+  // ── Provisioning patches ──────────────────────────────────────────────────
 
-  describe("applyLegacyEnvPatch / removeLegacyEnvKey", () => {
+  describe("applyAppPatch", () => {
     it("creates a row from a full patch, ignores an incomplete one", async () => {
       const agentId = await createAgent();
       expect(
-        await service.applyLegacyEnvPatch(agentId, { GH_APP_ID: "8001" }),
+        await service.applyAppPatch(agentId, { appId: "8001" }),
       ).toBeNull();
       expect(await service.list(agentId)).toHaveLength(0);
-      const view = await service.applyLegacyEnvPatch(agentId, {
-        GH_APP_ID: "8001",
-        GH_APP_PRIVATE_KEY: PEM_A,
-        GH_APP_SLUG: "legacy-app",
+      const view = await service.applyAppPatch(agentId, {
+        appId: "8001",
+        privateKey: PEM_A,
+        slug: "legacy-app",
       });
       expect(view).toMatchObject({
         appId: "8001",
@@ -640,16 +641,14 @@ describeOrSkip("AgentGitHubAppService (integration)", () => {
       );
     });
 
-    it("a partial patch updates the primary; a new GH_APP_ID replaces a lone app", async () => {
+    it("a partial patch updates the primary; a new appId replaces a lone app", async () => {
       const agentId = await createAgent();
       await service.create(agentId, { appId: "8002", privateKey: PEM_A });
-      await service.applyLegacyEnvPatch(agentId, {
-        GH_APP_INSTALLATION_ID: "5",
-      });
+      await service.applyAppPatch(agentId, { installationId: "5" });
       expect((await service.getPrimary(agentId))?.installationId).toBe("5");
-      await service.applyLegacyEnvPatch(agentId, {
-        GH_APP_ID: "8003",
-        GH_APP_PRIVATE_KEY: PEM_B,
+      await service.applyAppPatch(agentId, {
+        appId: "8003",
+        privateKey: PEM_B,
       });
       const rows = await service.list(agentId);
       expect(rows).toHaveLength(1);
@@ -659,13 +658,13 @@ describeOrSkip("AgentGitHubAppService (integration)", () => {
       );
     });
 
-    it("with several apps a new GH_APP_ID is appended, not replacing", async () => {
+    it("with several apps a new appId is appended, not replacing", async () => {
       const agentId = await createAgent();
       await service.create(agentId, { appId: "8004", privateKey: PEM_A });
       await service.create(agentId, { appId: "8005", privateKey: PEM_A });
-      await service.applyLegacyEnvPatch(agentId, {
-        GH_APP_ID: "8006",
-        GH_APP_PRIVATE_KEY: PEM_B,
+      await service.applyAppPatch(agentId, {
+        appId: "8006",
+        privateKey: PEM_B,
       });
       expect((await service.list(agentId)).map((r) => r.appId)).toEqual([
         "8004",
@@ -673,114 +672,76 @@ describeOrSkip("AgentGitHubAppService (integration)", () => {
         "8006",
       ]);
     });
+  });
 
-    it("removeLegacyEnvKey clears optional columns and deletes the primary on GH_APP_ID", async () => {
-      const agentId = await createAgent();
-      await service.create(agentId, {
-        appId: "8007",
-        privateKey: PEM_A,
-        slug: "gone-soon",
-        installationId: "9",
+  // ── Safe drop of the legacy env rows (multi-github-apps 1.11) ─────────────
+
+  describe("dropCoveredLegacyGitHubAppEnv", () => {
+    const silent = { log: () => {}, warn: () => {} };
+    const seedEnv = (agentId: string, env: Record<string, string>) =>
+      prisma.agentEnv.createMany({
+        data: Object.entries(env).map(([key, value]) => ({
+          agentId,
+          key,
+          value,
+        })),
       });
-      await service.removeLegacyEnvKey(agentId, "GH_APP_SLUG");
-      expect((await service.getPrimary(agentId))?.slug).toBeNull();
-      await service.removeLegacyEnvKey(agentId, "GH_APP_INSTALLATION_ID");
-      expect((await service.getPrimary(agentId))?.installationId).toBeNull();
-      await service.removeLegacyEnvKey(agentId, "GH_APP_ID");
-      expect(await service.getPrimary(agentId)).toBeNull();
-      await service.removeLegacyEnvKey(agentId, "GH_APP_ID"); // no-op
+    const legacyCount = (agentId: string) =>
+      prisma.agentEnv.count({
+        where: { agentId, key: { startsWith: "GH_APP_" } },
+      });
+
+    it("drops only covered agents' rows after the backfill and keeps the rest", async () => {
+      const covered = await createAgent();
+      const uncovered = await createAgent();
+      await seedEnv(covered, {
+        GH_APP_ID: "8301",
+        GH_APP_PRIVATE_KEY: PEM_A,
+        OTHER: "keep",
+      });
+      // No private key: the backfill skips it, so no table row covers it.
+      await seedEnv(uncovered, { GH_APP_ID: "8302" });
+
+      await backfillAgentGitHubAppsFromEnv({ prisma, crypto, logger: silent });
+      const result = await dropCoveredLegacyGitHubAppEnv({
+        prisma,
+        crypto,
+        logger: silent,
+      });
+
+      expect(result.dropped).toEqual([{ agentId: covered, rows: 2 }]);
+      expect(result.skipped.map((s) => s.agentId)).toEqual([uncovered]);
+      expect(await legacyCount(covered)).toBe(0);
+      expect(
+        await prisma.agentEnv.count({
+          where: { agentId: covered, key: "OTHER" },
+        }),
+      ).toBe(1);
+      expect(await legacyCount(uncovered)).toBe(1);
     });
 
-    it("removeLegacyEnvKeys acts on one primary and leaves the other apps untouched", async () => {
+    it("never drops when the table row has a different appId, and is idempotent", async () => {
       const agentId = await createAgent();
-      await service.create(agentId, { appId: "8101", privateKey: PEM_A });
-      await service.create(agentId, {
-        appId: "8102",
-        privateKey: PEM_B,
-        slug: "second-app",
-        installationId: "22",
-      });
-      await service.removeLegacyEnvKeys(agentId, [
-        "GH_APP_ID",
-        "GH_APP_PRIVATE_KEY",
-        "GH_APP_SLUG",
-        "GH_APP_CLIENT_ID",
-        "GH_APP_CLIENT_SECRET",
-        "GH_APP_INSTALLATION_ID",
-      ]);
-      const rows = await service.list(agentId);
-      expect(rows.map((r) => r.appId)).toEqual(["8102"]);
-      expect(rows[0]).toMatchObject({
-        slug: "second-app",
-        installationId: "22",
-      });
+      await seedEnv(agentId, { GH_APP_ID: "8401", GH_APP_PRIVATE_KEY: PEM_A });
+      await service.create(agentId, { appId: "8402", privateKey: PEM_B });
 
-      // Optional keys only: one update on the primary, the row stays.
-      await service.removeLegacyEnvKeys(agentId, [
-        "GH_APP_SLUG",
-        "GH_APP_INSTALLATION_ID",
-      ]);
-      expect(await service.getPrimary(agentId)).toMatchObject({
-        appId: "8102",
-        slug: null,
-        installationId: null,
+      const first = await dropCoveredLegacyGitHubAppEnv({
+        prisma,
+        crypto,
+        logger: silent,
       });
-    });
+      expect(first.dropped).toEqual([]);
+      expect(await legacyCount(agentId)).toBe(2);
 
-    it("removeLegacyEnvKeys with an appId acts on that app, not the primary", async () => {
-      const agentId = await createAgent();
-      await service.create(agentId, {
-        appId: "8201",
-        privateKey: PEM_A,
-        slug: "app-a",
-        clientId: "Iv1.a",
-        clientSecret: "secret-a",
-        installationId: "31",
+      await service.create(agentId, { appId: "8401", privateKey: PEM_A });
+      await dropCoveredLegacyGitHubAppEnv({ prisma, crypto, logger: silent });
+      expect(await legacyCount(agentId)).toBe(0);
+      const again = await dropCoveredLegacyGitHubAppEnv({
+        prisma,
+        crypto,
+        logger: silent,
       });
-      await service.create(agentId, {
-        appId: "8202",
-        privateKey: PEM_B,
-        slug: "app-b",
-        clientId: "Iv1.b",
-        clientSecret: "secret-b",
-        installationId: "32",
-      });
-      await service.create(agentId, {
-        appId: "8203",
-        privateKey: PEM_A,
-        slug: "app-c",
-        installationId: "33",
-      });
-      await service.removeLegacyEnvKeys(
-        agentId,
-        [
-          "GH_APP_SLUG",
-          "GH_APP_CLIENT_ID",
-          "GH_APP_CLIENT_SECRET",
-          "GH_APP_INSTALLATION_ID",
-        ],
-        "8202",
-      );
-      const rows = await service.list(agentId);
-      expect(rows.map((r) => r.appId)).toEqual(["8201", "8202", "8203"]);
-      expect(rows[0]).toMatchObject({
-        slug: "app-a",
-        clientId: "Iv1.a",
-        installationId: "31",
-      });
-      expect(rows[1]).toMatchObject({
-        slug: null,
-        clientId: null,
-        installationId: null,
-      });
-      expect(rows[2]).toMatchObject({ slug: "app-c", installationId: "33" });
-      const creds = await service.listCredentials(agentId);
-      expect(creds[0]?.clientSecret).toBe("secret-a");
-      expect(creds[1]?.clientSecret).toBeNull();
-
-      // An appId matching no row is a no-op; the primary is untouched.
-      await service.removeLegacyEnvKeys(agentId, ["GH_APP_ID"], "9999");
-      expect(await service.list(agentId)).toHaveLength(3);
+      expect(again.dropped).toEqual([]);
     });
   });
 });

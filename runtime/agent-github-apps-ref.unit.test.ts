@@ -31,31 +31,20 @@ describe("createAgentGitHubAppsRef", () => {
 });
 
 describe("resolveGitHubAppSources", () => {
-  const env = {
-    GH_APP_ID: "555",
-    GH_APP_PRIVATE_KEY: "line1\\nline2",
-    GH_APP_INSTALLATION_ID: "77",
-  };
-
   it("uses the bundle apps in priority order, with their pins", () => {
-    const r = resolveGitHubAppSources(
-      [
-        app({ id: "b", appId: "200", priority: 2, privateKey: "key-two" }),
-        app({ id: "a", appId: "100", priority: 1, installationId: "42" }),
-      ],
-      env,
-    );
+    const r = resolveGitHubAppSources([
+      app({ id: "b", appId: "200", priority: 2, privateKey: "key-two" }),
+      app({ id: "a", appId: "100", priority: 1, installationId: "42" }),
+    ]);
     expect(r).toEqual([
       {
         appId: "100",
-        fromConfig: true,
         priority: 1,
         privateKey: "key-one",
         pinnedId: 42,
       },
       {
         appId: "200",
-        fromConfig: true,
         priority: 2,
         privateKey: "key-two",
         pinnedId: null,
@@ -63,43 +52,29 @@ describe("resolveGitHubAppSources", () => {
     ]);
   });
 
-  it("falls back to GH_APP_* env when apps are absent", () => {
-    expect(resolveGitHubAppSources(undefined, env)).toEqual([
-      {
-        appId: "555",
-        fromConfig: false,
-        priority: 0,
-        privateKey: "line1\nline2",
-        pinnedId: 77,
-      },
-    ]);
+  it("normalizes escaped newlines in the private key", () => {
+    const r = resolveGitHubAppSources([app({ privateKey: "line1\\nline2" })]);
+    expect(r[0]?.privateKey).toBe("line1\nline2");
   });
 
-  it("falls back to GH_APP_* env when apps are empty", () => {
-    expect(resolveGitHubAppSources([], env)).toHaveLength(1);
-    expect(resolveGitHubAppSources([], env)[0].fromConfig).toBe(false);
-  });
-
-  it("returns nothing with no apps and incomplete env", () => {
-    expect(resolveGitHubAppSources([], { GH_APP_ID: "555" })).toEqual([]);
+  it("returns nothing when apps are absent or empty", () => {
+    expect(resolveGitHubAppSources(undefined)).toEqual([]);
+    expect(resolveGitHubAppSources([])).toEqual([]);
   });
 
   it("ignores a non-numeric or non-positive pin", () => {
-    const r = resolveGitHubAppSources(
-      [
-        app({ installationId: "abc" }),
-        app({ appId: "2", installationId: "0" }),
-      ],
-      {},
-    );
+    const r = resolveGitHubAppSources([
+      app({ installationId: "abc" }),
+      app({ appId: "2", installationId: "0" }),
+    ]);
     expect(r.map((s) => s.pinnedId)).toEqual([null, null]);
   });
 
   it("skips an app with no private key", () => {
-    const r = resolveGitHubAppSources(
-      [app({ privateKey: "" }), app({ appId: "200" })],
-      {},
-    );
+    const r = resolveGitHubAppSources([
+      app({ privateKey: "" }),
+      app({ appId: "200" }),
+    ]);
     expect(r.map((s) => s.appId)).toEqual(["200"]);
   });
 });

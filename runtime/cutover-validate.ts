@@ -6,8 +6,9 @@
  * Checks:
  *  - SLACK_BOT_TOKEN reported (informational — absence means a chat-only agent,
  *    which is a supported configuration, so this check never fails)
- *  - GitHub auth credentials present (App: GH_APP_ID + GH_APP_PRIVATE_KEY,
- *    with GH_APP_INSTALLATION_ID as an optional pin; or PAT: GH_TOKEN)
+ *  - GitHub auth credentials present (App: a configured GitHub App with
+ *    an id and private key, the installation pin being optional; or PAT:
+ *    GH_TOKEN)
  *  - At least one cron job configured
  */
 
@@ -31,9 +32,12 @@ export interface CheckResult {
 
 // ─── Validation ───────────────────────────────────────────────────────────────
 
-function hasGitHubAuth(env: Record<string, string>): boolean {
-  // GH_APP_INSTALLATION_ID is an optional pin — installations are discovered.
-  const hasAppCreds = Boolean(env.GH_APP_ID) && Boolean(env.GH_APP_PRIVATE_KEY);
+function hasGitHubAuth(
+  env: Record<string, string>,
+  apps: AgentConfigResponse["apps"],
+): boolean {
+  // The installation pin is optional — installations are discovered.
+  const hasAppCreds = (apps ?? []).some((a) => a.appId && a.privateKey);
   const hasPat = Boolean(env.GH_TOKEN);
   return hasAppCreds || hasPat;
 }
@@ -50,7 +54,7 @@ export async function validateCutover(
   const { env } = config;
 
   const hasSlack = Boolean(env.SLACK_BOT_TOKEN);
-  const hasGithub = hasGitHubAuth(env);
+  const hasGithub = hasGitHubAuth(env, config.apps);
   const enabledCrons = crons.filter((c) => c.enabled);
   const hasCrons = enabledCrons.length > 0;
 
@@ -71,7 +75,7 @@ export async function validateCutover(
       passed: hasGithub,
       message: hasGithub
         ? "GitHub auth credentials are present"
-        : "GitHub auth credentials missing — need GH_TOKEN or GH_APP_ID + GH_APP_PRIVATE_KEY (GH_APP_INSTALLATION_ID optional pin)",
+        : "GitHub auth credentials missing — need GH_TOKEN or a configured GitHub App (id + private key)",
     },
     {
       name: "crons",

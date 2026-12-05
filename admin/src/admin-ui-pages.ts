@@ -36,10 +36,7 @@ import {
   renderAdminToolbar,
 } from "./admin-ui-styles.ts";
 import type { ManualStep } from "./agent-deletion-checklist.ts";
-import {
-  type GitHubAppEnvSource,
-  overlayGitHubAppEnv,
-} from "./agent-github-apps.ts";
+import type { GitHubAppPrimary } from "./agent-github-apps.ts";
 import { isAudioFilename } from "./attachment-validation.ts";
 import { parseChatMarkers } from "./chat-markers.ts";
 import type { CronHelpLookup } from "./cron-help.ts";
@@ -1024,14 +1021,16 @@ export function renderNewLocalAgentPage(
  * Set up GitHub App / Add GitHub PAT / Use existing GitHub App) — a
  * `<details>/<summary>` popover mirroring the "Sync Manifest" pattern.
  * `envKey` is the per-agent AgentEnv key whose presence in `envVars` means
- * this integration is already configured, hiding the action.
+ * this integration is already configured, hiding the action; `appBacked`
+ * actions hide instead once the agent has a GitHub App (AgentGitHubApp row).
  *
  * `inputs` is an array so an action can collect more than one field (e.g.
  * the manual GitHub App connect needs App ID + Installation ID + a Private
  * Key file upload) — every existing action still supplies exactly one entry.
  */
 interface ConnectActionConfig {
-  envKey: string;
+  envKey?: string;
+  appBacked?: true;
   label: string;
   description: string;
   action: string;
@@ -1052,8 +1051,9 @@ interface ConnectActionConfig {
 function renderConnectAction(
   envVars: Record<string, string>,
   cfg: ConnectActionConfig,
+  hasGithubApp: boolean,
 ): string {
-  if (cfg.envKey in envVars) return "";
+  if (cfg.appBacked ? hasGithubApp : (cfg.envKey ?? "") in envVars) return "";
   const hiddenInputs = Object.entries(cfg.hiddenFields ?? {})
     .map(
       ([k, v]) =>
@@ -1100,16 +1100,16 @@ export interface AgentSetupStep {
 }
 
 /**
- * Setup steps derived from the agent's env keys, the same keys the agent
- * page connect cards hide on: SLACK_APP_TOKEN for Slack, GH_APP_ID or
- * GH_TOKEN for GitHub. Pure and stateless.
+ * Setup steps derived from the agent's env keys and GitHub App, the same
+ * signals the agent page connect cards hide on: SLACK_APP_TOKEN for Slack, a
+ * GitHub App row or GH_TOKEN for GitHub. Pure and stateless.
  */
 export function deriveAgentSetupSteps(
   agentId: string,
   envVars: Record<string, unknown>,
-  githubApp?: GitHubAppEnvSource | null,
+  githubApp?: GitHubAppPrimary | null,
 ): AgentSetupStep[] {
-  const hasApp = githubApp != null || "GH_APP_ID" in envVars;
+  const hasApp = githubApp != null;
   const href = agentSectionPath(agentId, "access");
   return [
     {
@@ -1320,7 +1320,7 @@ export function renderAgentDetailPage(
      * present it, not the env keys, decides whether the agent has an App and
      * which slug it has; omitted/null falls back to the env keys.
      */
-    githubApp?: GitHubAppEnvSource | null;
+    githubApp?: GitHubAppPrimary | null;
     /** Section to render (SGL-1.2). Defaults to "general". */
     section?: AgentSection;
     /**
@@ -1423,8 +1423,8 @@ export function renderAgentDetailPage(
     typeof (envResult as { env: unknown }).env === "object"
       ? (envResult as { env: Record<string, string>; secretKeys: string[] }).env
       : (envResult as Record<string, string>);
-  // The GH_APP_* view readers branch on: table primary first, env fallback.
-  const appEnv = overlayGitHubAppEnv(envVars, opts?.githubApp ?? null);
+  // Whether the agent has a GitHub App (its primary AgentGitHubApp row).
+  const hasGithubApp = opts?.githubApp != null;
   const secretKeySet = new Set<string>(
     envResult && "secretKeys" in envResult
       ? (envResult as { secretKeys: string[] }).secretKeys
@@ -1520,7 +1520,7 @@ export function renderAgentDetailPage(
   ];
   const githubConnectActionConfigs: ConnectActionConfig[] = [
     {
-      envKey: "GH_APP_ID",
+      appBacked: true,
       label: "Set up GitHub App",
       description:
         "Creates a GitHub App for this agent from a manifest. You'll be redirected to GitHub to finish creating it under the chosen org.",
@@ -1537,7 +1537,7 @@ export function renderAgentDetailPage(
       ],
     },
     {
-      envKey: "GH_APP_ID",
+      appBacked: true,
       label: "Use existing GitHub App",
       description:
         "Connects an existing GitHub App you've already created — paste its App ID and Installation ID, and upload its private key (PEM file).",
@@ -1578,15 +1578,15 @@ export function renderAgentDetailPage(
       </div>`;
   const slackConnectActionsHtml = connectActionsDiv(
     slackConnectActionConfigs
-      .map((cfg) => renderConnectAction(appEnv, cfg))
+      .map((cfg) => renderConnectAction(envVars, cfg, hasGithubApp))
       .filter(Boolean),
   );
   const githubConnectActionsHtml = connectActionsDiv(
     [
       ...githubConnectActionConfigs.map((cfg) =>
-        renderConnectAction(appEnv, cfg),
+        renderConnectAction(envVars, cfg, hasGithubApp),
       ),
-      renderAddAnotherOrgAction(agent.id, appEnv),
+      renderAddAnotherOrgAction(agent.id, opts?.githubApp ?? null),
     ].filter(Boolean),
   );
 
@@ -2397,7 +2397,7 @@ export function renderAgentDetailPage(
 
   // One GitHub card: connect actions plus (admin + enterprise GitHub) the
   // GitHub sync fragments.
-  const githubCardBody = `${githubConnectActionsHtml}${showGithubCards ? renderGithubSyncCard(agent.id, { hasAppId: "GH_APP_ID" in appEnv, githubUsername: agent.githubUsername, ...(appsState === "both" ? {} : { appsState }) }) : ""}${showGithubIdentity ? renderGithubAppsCard(agent.id, opts?.githubApps ?? [], opts?.githubInstallations ?? [], appsState) : ""}`;
+  const githubCardBody = `${githubConnectActionsHtml}${showGithubCards ? renderGithubSyncCard(agent.id, { hasAppId: hasGithubApp, githubUsername: agent.githubUsername, ...(appsState === "both" ? {} : { appsState }) }) : ""}${showGithubIdentity ? renderGithubAppsCard(agent.id, opts?.githubApps ?? [], opts?.githubInstallations ?? [], appsState) : ""}`;
   const githubSection =
     canManage && githubCardBody.trim() !== ""
       ? `<div class="card">
@@ -2409,9 +2409,8 @@ export function renderAgentDetailPage(
   // Only agents with a GitHub App can make API-signed commits. Checked state
   // is the SHIPWRIGHT_SIGNED_COMMITS env row; when the box is hidden the field
   // is absent from the submission, so the settings route leaves it untouched.
-  const signedCommitsHtml =
-    "GH_APP_ID" in appEnv
-      ? `<div class="form-group" style="display:flex;align-items:center;gap:6px">
+  const signedCommitsHtml = hasGithubApp
+    ? `<div class="form-group" style="display:flex;align-items:center;gap:6px">
           <input
             id="signedCommits"
             name="signedCommits"
@@ -2425,7 +2424,7 @@ export function renderAgentDetailPage(
         <p style="font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px">
           Commits are made through the GitHub API so they show Verified. Executable bits and symlinks need the per-call bypass.
         </p>`
-      : "";
+    : "";
 
   const agentPolicySection = `<div class="card">
       <div class="card-title">Agent Policy${renderHelpTip("agent-policy", "agent policy")}</div>
@@ -2714,18 +2713,18 @@ export function renderGithubAppInstallPage(
 
 /**
  * "Add another org" action for the agent detail page. Hidden until the agent
- * has a GitHub App (GH_APP_ID); links to the add-org redirect when GH_APP_SLUG
- * is stored, otherwise points at the docs.
+ * has a GitHub App; links to the add-org redirect when the App's slug is
+ * stored, otherwise points at the docs.
  */
 export function renderAddAnotherOrgAction(
   agentId: string,
-  envVars: Record<string, string>,
+  app: GitHubAppPrimary | null,
 ): string {
-  if (!("GH_APP_ID" in envVars)) return "";
-  if (envVars.GH_APP_SLUG) {
+  if (!app) return "";
+  if (app.slug) {
     return `<a href="/admin/agents/${escapeHtml(agentId)}/connect-github/add-org" class="btn btn-secondary" style="font-size:12px" rel="noopener noreferrer">Add another org</a>`;
   }
-  return `<span style="font-size:12px;color:var(--vos-text-muted)">To install this App on another org, see <a href="https://github.com/app-vitals/shipwright/blob/main/docs/configuration-agent.md" rel="noopener noreferrer">the docs</a> (GH_APP_SLUG).</span>`;
+  return `<span style="font-size:12px;color:var(--vos-text-muted)">To install this App on another org, see <a href="https://github.com/app-vitals/shipwright/blob/main/docs/configuration-agent.md" rel="noopener noreferrer">the docs</a> (the App slug).</span>`;
 }
 
 /**

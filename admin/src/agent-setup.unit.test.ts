@@ -4,22 +4,26 @@ import {
   renderAgentSetupPage,
 } from "./admin-ui-pages.ts";
 
-const state = (env: Record<string, unknown>) =>
+const APP = { appId: "1", slug: null, clientId: null, installationId: null };
+const state = (env: Record<string, unknown>, hasApp = false) =>
   Object.fromEntries(
-    deriveAgentSetupSteps("a1", env).map((s) => [s.id, s.connected]),
+    deriveAgentSetupSteps("a1", env, hasApp ? APP : null).map((s) => [
+      s.id,
+      s.connected,
+    ]),
   );
 
 describe("deriveAgentSetupSteps", () => {
   it.each([
-    [{}, false, false],
-    [{ SLACK_APP_TOKEN: "x" }, true, false],
-    [{ GH_APP_ID: "1" }, false, true],
-    [{ GH_TOKEN: "t" }, false, true],
-    [{ GH_APP_ID: "1", GH_TOKEN: "t" }, false, true],
-    [{ SLACK_APP_TOKEN: "x", GH_APP_ID: "1" }, true, true],
-    [{ SLACK_APP_TOKEN: "x", GH_TOKEN: "t" }, true, true],
-  ])("env %j -> slack=%p github=%p", (env, slack, github) => {
-    expect(state(env)).toEqual({ slack, github });
+    [{}, false, false, false],
+    [{ SLACK_APP_TOKEN: "x" }, false, true, false],
+    [{}, true, false, true],
+    [{ GH_TOKEN: "t" }, false, false, true],
+    [{ GH_TOKEN: "t" }, true, false, true],
+    [{ SLACK_APP_TOKEN: "x" }, true, true, true],
+    [{ SLACK_APP_TOKEN: "x", GH_TOKEN: "t" }, false, true, true],
+  ])("env %j app=%p -> slack=%p github=%p", (env, hasApp, slack, github) => {
+    expect(state(env, hasApp)).toEqual({ slack, github });
   });
 
   it("links each step to the agent's access section", () => {

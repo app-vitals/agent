@@ -4,12 +4,11 @@
  * admin boot, from the stored installer App and an optional host-supplied
  * OpenWorkPort, plus the GitHub cache refresher's target discovery over the
  * stored Apps (GLC-1.4). The agent Apps come from each agent's AgentGitHubApp
- * rows (else its stored GH_APP_ID); without an open-work port nothing is
+ * rows; without an open-work port nothing is
  * listed or blocked.
  */
 
 import type { PrismaClient } from "../prisma/client/client.ts";
-import type { AgentEnvService } from "./agent-envs.ts";
 import type { Clock } from "./clock.ts";
 import type { GithubAccessPreviewFn } from "./github-access-preview.ts";
 import {
@@ -49,8 +48,6 @@ export interface GithubInstallationWiringDeps {
   prisma: PrismaClient;
   appService: Pick<GitHubEnterpriseAppService, "get" | "getPrivateKey">;
   access: GithubAccessPreviewFn;
-  /** Reads each agent's stored GH_APP_ID (its own GitHub App). */
-  agentEnv: Pick<AgentEnvService, "getConfigBundle">;
   openWork?: OpenWorkPort;
   /** Test seams; default to the real GitHub API. */
   fetchFn?: typeof fetch;
@@ -166,7 +163,7 @@ export function createGithubInstallationRepos(
 ): InstallationReposService {
   const client = lazyInstallerClient(deps);
   return new InstallationReposService({
-    agents: new PrismaInstallationAgents(deps.prisma, deps.agentEnv),
+    agents: new PrismaInstallationAgents(deps.prisma),
     access: deps.access,
     installation:
       deps.installationRepos ??
@@ -217,7 +214,7 @@ export function createGithubSync(
     };
   };
   return new GithubSyncService({
-    agents: new PrismaInstallationAgents(deps.prisma, deps.agentEnv),
+    agents: new PrismaInstallationAgents(deps.prisma),
     access: deps.access,
     cache,
     ...(deps.now ? { now: deps.now } : {}),
@@ -284,8 +281,6 @@ export interface StoredAppDiscoveryDeps {
     GitHubEnterpriseAppService,
     "get" | "getPrivateKey" | "listAccountIds"
   >;
-  /** Reads each agent's stored GH_APP_ID (its own GitHub App). */
-  agentEnv: Pick<AgentEnvService, "getConfigBundle">;
   store: CrawlStore;
   clock: Clock;
   /** Test seams; default to the real GitHub API. */
@@ -305,7 +300,7 @@ export function createStoredAppRefreshDiscovery(
   const { prisma, appService, fetchFn, apiBase, clock } = deps;
   const now = () => clock.now();
   const installer = lazyInstallerClient({ appService, fetchFn, apiBase, now });
-  const agentsPort = new PrismaInstallationAgents(prisma, deps.agentEnv);
+  const agentsPort = new PrismaInstallationAgents(prisma);
   // Reuse a client (and its cached installation tokens) until the App changes.
   const lookupClients = new Map<string, GithubLookupClient>();
   return createRefreshDiscovery({

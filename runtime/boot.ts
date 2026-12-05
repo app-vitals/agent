@@ -433,7 +433,7 @@ export async function startAgent(
   // process, and this process's first syncConfig() tick (awaited below,
   // before Step 5) is this process's own "boot" for GitHub App auth.
   const githubAuthStartDeps = {
-    env: process.env as Record<string, string | undefined>,
+    getApps: agentGitHubAppsRef.get,
     isActive: githubAuthActiveRef.isActive,
     markActive: () => githubAuthActiveRef.setActive(true),
     setupGitHubAuth: () =>
@@ -566,8 +566,7 @@ export async function startAgent(
         // Sync the agent's scoped repos live ref
         agentReposRef.set(bundle.repos);
         // The agent's GitHub Apps (multi-github-apps): read by the
-        // installations manager on the reconcile below. Absent or empty
-        // falls back to the GH_APP_* env app.
+        // installations manager on the reconcile below.
         agentGitHubAppsRef.set(bundle.apps);
 
         // MGI-2.4: re-run GitHub App installation discovery against the new
@@ -672,10 +671,10 @@ export async function startAgent(
       }
 
       // ABF-2.1: retry GitHub App auth setup on every successful tick — a
-      // no-op unless GH_APP_ID/GH_APP_PRIVATE_KEY are present in live
-      // process.env AND setup hasn't already activated in this process (it
+      // no-op unless a synced GitHub App with an id and private key exists
+      // AND setup hasn't already activated in this process (it
       // stays inactive — and is retried — while there is no
-      // GH_APP_INSTALLATION_ID pin and no usable in-scope installation) (see startGitHubAuthIfPossible's own
+      // installation pin and no usable in-scope installation) (see startGitHubAuthIfPossible's own
       // guards). Kept in its own try/catch, separate from both the
       // fetch/env-sync try above and the Slack-retry try above, so a GitHub
       // auth start failure is logged distinctly rather than being

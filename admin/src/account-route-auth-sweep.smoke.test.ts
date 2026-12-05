@@ -74,7 +74,7 @@ const apps: Array<[string, () => SweepApp]> = [
         ...base,
         appService: unreachable(),
         agentService: unreachable(),
-        agentEnvService: unreachable(),
+        agentGitHubAppService: unreachable(),
       }),
   ],
 ];

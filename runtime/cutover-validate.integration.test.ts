@@ -41,10 +41,14 @@ function makeCron(id: string): AgentCronJob {
   };
 }
 
-function makeConfig(env: Record<string, string>): AgentConfigResponse {
+function makeConfig(
+  env: Record<string, string>,
+  apps: AgentConfigResponse["apps"] = [],
+): AgentConfigResponse {
   return {
     specialty: "coding",
     env,
+    apps,
     allowedTools: [],
     plugins: [],
     repos: [],
@@ -80,14 +84,25 @@ class RecordedAgentConfigClient implements CutoverConfigClient {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function makeAppAuthEnv(): Record<string, string> {
+function makeApp(
+  over: Partial<NonNullable<AgentConfigResponse["apps"]>[number]> = {},
+): NonNullable<AgentConfigResponse["apps"]>[number] {
   return {
-    SLACK_BOT_TOKEN: "xoxb-test-token",
-    GH_APP_ID: "12345",
-    GH_APP_PRIVATE_KEY:
+    id: "row-1",
+    appId: "12345",
+    slug: null,
+    clientId: null,
+    installationId: "67890",
+    priority: 1,
+    privateKey:
       "-----BEGIN RSA PRIVATE KEY-----\nfake\n-----END RSA PRIVATE KEY-----",
-    GH_APP_INSTALLATION_ID: "67890",
+    clientSecret: null,
+    ...over,
   };
+}
+
+function makeAppAuthEnv(): Record<string, string> {
+  return { SLACK_BOT_TOKEN: "xoxb-test-token" };
 }
 
 function makePatEnv(): Record<string, string> {
@@ -102,7 +117,7 @@ function makePatEnv(): Record<string, string> {
 describe("validateCutover", () => {
   it("returns all passing when SLACK_BOT_TOKEN + GitHub App creds + crons present", async () => {
     const client = new RecordedAgentConfigClient(
-      makeConfig(makeAppAuthEnv()),
+      makeConfig(makeAppAuthEnv(), [makeApp()]),
       [makeCron("cron-1")],
     );
     const results = await validateCutover(client, AGENT_ID);
@@ -110,17 +125,16 @@ describe("validateCutover", () => {
   });
 
   it("returns all passing when SLACK_BOT_TOKEN + GH_TOKEN (PAT) + crons present", async () => {
-    const client = new RecordedAgentConfigClient(
-      makeConfig(makePatEnv()),
-      [makeCron("cron-1")],
-    );
+    const client = new RecordedAgentConfigClient(makeConfig(makePatEnv()), [
+      makeCron("cron-1"),
+    ]);
     const results = await validateCutover(client, AGENT_ID);
     expect(results.every((r) => r.passed)).toBe(true);
   });
 
   it("does NOT fail when SLACK_BOT_TOKEN is missing — a chat-only agent is a supported configuration", async () => {
     const { SLACK_BOT_TOKEN: _s, ...env } = makeAppAuthEnv();
-    const client = new RecordedAgentConfigClient(makeConfig(env), [
+    const client = new RecordedAgentConfigClient(makeConfig(env, [makeApp()]), [
       makeCron("cron-1"),
     ]);
     const results = await validateCutover(client, AGENT_ID);
@@ -134,7 +148,7 @@ describe("validateCutover", () => {
 
   it("reports SLACK_BOT_TOKEN as present when it is set", async () => {
     const client = new RecordedAgentConfigClient(
-      makeConfig(makeAppAuthEnv()),
+      makeConfig(makeAppAuthEnv(), [makeApp()]),
       [makeCron("cron-1")],
     );
     const results = await validateCutover(client, AGENT_ID);
@@ -145,7 +159,7 @@ describe("validateCutover", () => {
 
   it("names no failing check when only SLACK_BOT_TOKEN is missing", async () => {
     const { SLACK_BOT_TOKEN: _s, ...env } = makeAppAuthEnv();
-    const client = new RecordedAgentConfigClient(makeConfig(env), [
+    const client = new RecordedAgentConfigClient(makeConfig(env, [makeApp()]), [
       makeCron("cron-1"),
     ]);
     const results = await validateCutover(client, AGENT_ID);
@@ -165,7 +179,7 @@ describe("validateCutover", () => {
 
   it("fails when no crons are present", async () => {
     const client = new RecordedAgentConfigClient(
-      makeConfig(makeAppAuthEnv()),
+      makeConfig(makeAppAuthEnv(), [makeApp()]),
       [],
     );
     const results = await validateCutover(client, AGENT_ID);
@@ -186,36 +200,25 @@ describe("validateCutover", () => {
     expect(names).not.toContain("SLACK_BOT_TOKEN");
   });
 
-  it("passes with App id + key and no GH_APP_INSTALLATION_ID (the installation id is an optional pin)", async () => {
-    const env: Record<string, string> = {
-      SLACK_BOT_TOKEN: "xoxb-test-token",
-      GH_APP_ID: "12345",
-      GH_APP_PRIVATE_KEY: "some-key",
-      // GH_APP_INSTALLATION_ID intentionally omitted — discovered at runtime
-    };
-    const client = new RecordedAgentConfigClient(makeConfig(env), [
-      makeCron("cron-1"),
-    ]);
+  it("passes with an App id + key and no installation pin (the pin is optional)", async () => {
+    const client = new RecordedAgentConfigClient(
+      makeConfig(makeAppAuthEnv(), [makeApp({ installationId: null })]),
+      [makeCron("cron-1")],
+    );
     const results = await validateCutover(client, AGENT_ID);
     const githubCheck = results.find((r) => r.name === "github_auth");
-    expect(githubCheck).toBeDefined();
     expect(githubCheck?.passed).toBe(true);
   });
 
-  it("fails when GH_APP_PRIVATE_KEY is missing (partial App creds)", async () => {
-    const env: Record<string, string> = {
-      SLACK_BOT_TOKEN: "xoxb-test-token",
-      GH_APP_ID: "12345",
-      GH_APP_INSTALLATION_ID: "67890",
-    };
-    const client = new RecordedAgentConfigClient(makeConfig(env), [
-      makeCron("cron-1"),
-    ]);
+  it("fails when the App private key is missing (partial App creds)", async () => {
+    const client = new RecordedAgentConfigClient(
+      makeConfig(makeAppAuthEnv(), [makeApp({ privateKey: "" })]),
+      [makeCron("cron-1")],
+    );
     const results = await validateCutover(client, AGENT_ID);
     const githubCheck = results.find((r) => r.name === "github_auth");
     expect(githubCheck?.passed).toBe(false);
-    expect(githubCheck?.message).toContain("GH_APP_ID + GH_APP_PRIVATE_KEY");
-    expect(githubCheck?.message).not.toContain("+ GH_APP_INSTALLATION_ID");
+    expect(githubCheck?.message).toContain("GitHub App (id + private key)");
   });
 
   it("fails when only disabled crons are present", async () => {
@@ -224,26 +227,12 @@ describe("validateCutover", () => {
       enabled: false,
     };
     const client = new RecordedAgentConfigClient(
-      makeConfig(makeAppAuthEnv()),
+      makeConfig(makeAppAuthEnv(), [makeApp()]),
       [disabledCron],
     );
     const results = await validateCutover(client, AGENT_ID);
     const cronCheck = results.find((r) => r.name === "crons");
     expect(cronCheck).toBeDefined();
     expect(cronCheck?.passed).toBe(false);
-  });
-
-  it("accepts GitHub App creds with only the three required fields", async () => {
-    const env: Record<string, string> = {
-      SLACK_BOT_TOKEN: "xoxb-test-token",
-      GH_APP_ID: "99999",
-      GH_APP_PRIVATE_KEY: "some-key",
-      GH_APP_INSTALLATION_ID: "11111",
-    };
-    const client = new RecordedAgentConfigClient(makeConfig(env), [
-      makeCron("cron-1"),
-    ]);
-    const results = await validateCutover(client, AGENT_ID);
-    expect(results.every((r) => r.passed)).toBe(true);
   });
 });

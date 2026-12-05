@@ -166,6 +166,11 @@ function buildComposedApp() {
 
   const adminUIApp = createAdminUIApp({
     prisma: stubPrisma,
+    agentGitHubAppService: {
+      getPrimary: async () => null,
+      applyAppPatch: async () => null,
+      create: async () => ({}) as never,
+    },
     agentEnvService: {
       getByAgentId: notImplemented,
       upsert: notImplemented,

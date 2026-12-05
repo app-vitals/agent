@@ -168,7 +168,7 @@ describe("renderInstallationReposBody", () => {
     expect(html).toContain("error: boom &lt;e&gt;");
   });
 
-  it("shows a distinct GH_APP_ID mismatch message", () => {
+  it("shows a distinct app id mismatch message", () => {
     const html = renderInstallationReposBody(
       { orgs: [] },
       { appIdMismatch: true },

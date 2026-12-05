@@ -63,8 +63,6 @@ import { deleteAgentFully } from "./agent-deletion.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
 import {
   type AgentGitHubAppService,
-  GH_APP_ENV_KEYS,
-  type LegacyGitHubAppEnvPatch,
   serializeAgentGitHubApp,
 } from "./agent-github-apps.ts";
 import type { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
@@ -275,12 +273,7 @@ export interface AdminDeps {
    */
   agentGitHubAppService?: Pick<
     AgentGitHubAppService,
-    | "list"
-    | "create"
-    | "update"
-    | "delete"
-    | "applyLegacyEnvPatch"
-    | "removeLegacyEnvKeys"
+    "list" | "create" | "update" | "delete"
   >;
   /**
    * Per-agent MCP servers. Optional (additive); absent means the
@@ -777,7 +770,7 @@ const GithubSyncPreviewSchema = z
   .object({
     status: z.enum(["previewed", "skipped"]).openapi({
       description:
-        "`skipped` (not an error) when no GitHub username is bound, the user is not found or unverified, the agent has no GH_APP_ID, or the Apps are not configured; `reason` says why.",
+        "`skipped` (not an error) when no GitHub username is bound, the user is not found or unverified, the agent has no GitHub App, or the Apps are not configured; `reason` says why.",
     }),
     reason: z.string().optional(),
     appsState: AppsStateSchema.optional(),
@@ -2078,7 +2071,7 @@ const installationReposErrors = {
   403: { description: "Platform admin required", ...jsonError },
   404: { description: "Agent not found", ...jsonError },
   422: {
-    description: "Agent has no GH_APP_ID (its own GitHub App is not set up)",
+    description: "Agent has no GitHub App (its own GitHub App is not set up)",
     ...jsonError,
   },
   503: { description: "GitHub Apps are not configured", ...jsonError },
@@ -2089,7 +2082,7 @@ const listInstallationReposRoute = createRoute({
   path: "/agents/{id}/github-installation/repos",
   summary: "List the repos on the agent App's installation",
   description:
-    "Platform-admin only (session members, ops keys and agent keys get 403). Per org the agent's own GitHub App (its GH_APP_ID) is installed on, lists the installation's repos from the background-synced cache; it makes no GitHub call. Sync detail (`complete`, `syncedAt`, `reposSeen`, `totalCount`, `lastError`, `rateLimitResetAt`) is reported per org and overall. When the agent has a bound githubUsername, each repo carries `userCanPush` from cached access rows only when that org's snapshot is complete and every repo has an answer; otherwise the field is omitted (never false). 404 for an unknown agent; 422 when the agent has no GH_APP_ID.",
+    "Platform-admin only (session members, ops keys and agent keys get 403). Per org the agent's own GitHub App is installed on, lists the installation's repos from the background-synced cache; it makes no GitHub call. Sync detail (`complete`, `syncedAt`, `reposSeen`, `totalCount`, `lastError`, `rateLimitResetAt`) is reported per org and overall. When the agent has a bound githubUsername, each repo carries `userCanPush` from cached access rows only when that org's snapshot is complete and every repo has an answer; otherwise the field is omitted (never false). 404 for an unknown agent; 422 when the agent has no GitHub App.",
   request: { params: AgentIdParamSchema },
   responses: {
     200: {
@@ -2116,7 +2109,7 @@ const githubSyncPreviewRoute = createRoute({
   path: "/agents/{id}/github-sync/preview",
   summary: "Preview syncing the agent's GitHub access with its bound user",
   description:
-    "Platform-admin only (session members, ops keys and agent keys get 403). Read-only: nothing is changed or audited. Lists (1) repos to add to the agent App's installation, (2) installation repos to remove and (3) agent repos to remove, based on what the bound githubUsername can push to, plus the agent's open tasks and PRs the removals would block (via the optional open-work port; a port failure is a warning). The agent's repos are never added to. Orgs whose access listing is missing, partial or failed, or whose lookup App is not installed or installed on selected repositories only, are skipped (adds included) and reported. 200 with `status: skipped` when the user is unbound, not found or unverified, the agent has no GH_APP_ID, or the Apps are not configured.",
+    "Platform-admin only (session members, ops keys and agent keys get 403). Read-only: nothing is changed or audited. Lists (1) repos to add to the agent App's installation, (2) installation repos to remove and (3) agent repos to remove, based on what the bound githubUsername can push to, plus the agent's open tasks and PRs the removals would block (via the optional open-work port; a port failure is a warning). The agent's repos are never added to. Orgs whose access listing is missing, partial or failed, or whose lookup App is not installed or installed on selected repositories only, are skipped (adds included) and reported. 200 with `status: skipped` when the user is unbound, not found or unverified, the agent has no GitHub App, or the Apps are not configured.",
   request: { params: AgentIdParamSchema },
   responses: {
     200: {
@@ -3049,75 +3042,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
 
   // ─── Env vars ──────────────────────────────────────────────────────────────
 
-  /**
-   * multi-github-apps 1.5: GH_APP_* env writes are mirrored into the
-   * AgentGitHubApp table, which readers prefer. The env write has already
-   * succeeded and stays authoritative for the runtime until 1.11, so a table
-   * failure (e.g. a malformed slug) is logged by name only, never fails the
-   * request, and never echoes a value.
-   */
-  const mirrorGitHubAppEnv = async (
-    agentId: string,
-    env: Record<string, string>,
-  ): Promise<void> => {
-    const patch: LegacyGitHubAppEnvPatch = {};
-    for (const key of GH_APP_ENV_KEYS) {
-      const value = env[key];
-      if (value !== undefined) patch[key] = value;
-    }
-    if (Object.keys(patch).length === 0) return;
-    try {
-      await deps.agentGitHubAppService?.applyLegacyEnvPatch(agentId, patch);
-    } catch (err) {
-      console.error(
-        "[agents-api] could not mirror GH_APP_* env to the GitHub App table:",
-        err instanceof Error ? err.name : "unknown error",
-      );
-    }
-  };
-  const isGitHubAppEnvKey = (key: string): boolean =>
-    (GH_APP_ENV_KEYS as readonly string[]).includes(key);
-  /**
-   * Mirror removing GH_APP_* env keys into the table; same failure policy.
-   * All keys go in one call so they act on the same row: the one matching
-   * `appId` when given, else the primary.
-   */
-  const mirrorGitHubAppEnvRemoval = async (
-    agentId: string,
-    keys: readonly string[],
-    appId?: string,
-  ): Promise<void> => {
-    if (keys.length === 0) return;
-    try {
-      await deps.agentGitHubAppService?.removeLegacyEnvKeys(
-        agentId,
-        keys,
-        appId,
-      );
-    } catch (err) {
-      console.error(
-        `[agents-api] could not mirror ${keys.join(", ")} removal to the GitHub App table:`,
-        err instanceof Error ? err.name : "unknown error",
-      );
-    }
-  };
-
   // POST /agents/:id/envs — replace all env vars (bulk upsert)
   app.openapi(upsertEnvsRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
     await agentEnvService.upsert(agentId, body);
-    await mirrorGitHubAppEnv(agentId, body);
-    // Replace-all drops every key the body omits, so omitted GH_APP_* keys
-    // must leave the table too (readers prefer the table). One call, so the
-    // target is resolved once and other apps are never touched. The target is
-    // the row the body's GH_APP_ID names (the one mirrorGitHubAppEnv just
-    // wrote), else the primary.
-    await mirrorGitHubAppEnvRemoval(
-      agentId,
-      GH_APP_ENV_KEYS.filter((key) => body[key] === undefined),
-      body.GH_APP_ID,
-    );
     return c.json({ ok: true } as const, 201);
   });
 
@@ -3140,7 +3069,6 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       env,
       secretKeys ? new Set(secretKeys) : undefined,
     );
-    await mirrorGitHubAppEnv(agentId, env);
     return c.json({ ok: true } as const, 200);
   });
 
@@ -3148,9 +3076,6 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   app.openapi(deleteEnvKeyRoute, async (c) => {
     const { id: agentId, key } = c.req.valid("param");
     await agentEnvService.deleteKey(agentId, key);
-    if (isGitHubAppEnvKey(key)) {
-      await mirrorGitHubAppEnvRemoval(agentId, [key]);
-    }
     return c.body(null, 204);
   });
 

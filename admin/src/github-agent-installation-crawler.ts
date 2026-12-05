@@ -191,7 +191,7 @@ export type AgentInstallationCrawlResult =
   | CrawlResult
   /** The agent App has no installation on the org; recorded as an empty, complete snapshot. */
   | { outcome: "not_installed"; pagesFetched: 0; swept: number }
-  /** The agent has no GH_APP_ID; nothing was read or written. */
+  /** The agent has no GitHub App; nothing was read or written. */
   | { outcome: "skipped_no_app_id"; pagesFetched: 0 };
 
 export interface CrawlAgentInstallationOptions {
