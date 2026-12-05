@@ -95,7 +95,7 @@ import {
 } from "./anthropic-credential-guard.ts";
 import type { AdminApiKey, AdminAuthEnv, AdminScope } from "./api-auth.ts";
 import {
-  createAdminAuthMiddleware,
+  createAdminAuthFactory,
   parseAdminApiKeys,
   requireScope,
 } from "./api-auth.ts";
@@ -2271,10 +2271,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
 
   const app = createAdminApiHono(sentryClient, pool);
 
-  const authMiddleware = createAdminAuthMiddleware({
+  const authMiddleware = createAdminAuthFactory({
     sessionSecret,
     agentTokenService,
     adminApiKeys,
+  })({
     agentMemberService,
     callerScopeResolver,
     getAgentAccountId: async (id) =>

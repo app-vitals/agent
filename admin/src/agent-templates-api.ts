@@ -23,7 +23,7 @@ import type { AgentTokenService } from "./agent-tokens.ts";
 import {
   type AdminApiKey,
   type AdminAuthEnv,
-  createAdminAuthMiddleware,
+  createAdminAuthFactory,
 } from "./api-auth.ts";
 import type { CallerScopeResolver } from "./caller-scope.ts";
 import { ApiError, ForbiddenError } from "./errors.ts";
@@ -216,12 +216,11 @@ export function createAgentTemplatesApp(
   // "/templates/*" also matches the bare "/templates" path in Hono.
   app.use(
     "/templates/*",
-    createAdminAuthMiddleware({
+    createAdminAuthFactory({
       sessionSecret: deps.sessionSecret,
       agentTokenService: deps.agentTokenService,
       adminApiKeys: deps.adminApiKeys,
-      callerScopeResolver,
-    }),
+    })({ callerScopeResolver }),
   );
 
   async function resolveActor(c: {

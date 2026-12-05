@@ -14,7 +14,7 @@ import type { AgentTokenService } from "./agent-tokens.ts";
 import {
   type AdminApiKey,
   type AdminAuthEnv,
-  createAdminAuthMiddleware,
+  createAdminAuthFactory,
 } from "./api-auth.ts";
 import { ApiError, ForbiddenError } from "./errors.ts";
 import {
@@ -87,11 +87,11 @@ export function createAccountRepoLookupApp(
 
   app.use(
     "/account-lookup/*",
-    createAdminAuthMiddleware({
+    createAdminAuthFactory({
       sessionSecret: deps.sessionSecret,
       agentTokenService: deps.agentTokenService,
       adminApiKeys: deps.adminApiKeys,
-    }),
+    })(),
   );
 
   app.openapi(lookupRoute, async (c) => {

@@ -21,7 +21,7 @@ import type { AgentTokenService } from "./agent-tokens.ts";
 import {
   type AdminApiKey,
   type AdminAuthEnv,
-  createAdminAuthMiddleware,
+  createAdminAuthFactory,
 } from "./api-auth.ts";
 import {
   ApiError,
@@ -205,11 +205,11 @@ export function createAccountsApp(
     return c.json({ error: "Internal server error" }, 500);
   });
 
-  const authMiddleware = createAdminAuthMiddleware({
+  const authMiddleware = createAdminAuthFactory({
     sessionSecret: deps.sessionSecret,
     agentTokenService: deps.agentTokenService,
     adminApiKeys: deps.adminApiKeys,
-  });
+  })();
 
   // "/accounts/*" also matches the bare "/accounts" path in Hono.
   app.use("/accounts/*", authMiddleware);
