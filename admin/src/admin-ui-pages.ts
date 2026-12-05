@@ -29,6 +29,10 @@ import {
   uncoveredRepos,
 } from "./admin-ui-installation-repos-pages.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
+import {
+  type McpServerItem,
+  renderMcpServersCard,
+} from "./admin-ui-mcp-servers.ts";
 import { renderSettingsLayout } from "./admin-ui-settings-layout.ts";
 import {
   BREAKPOINT_MOBILE_MAX,
@@ -1251,6 +1255,10 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/tools/:toolId/delete": "extensions",
   "/marketplaces": "extensions",
   "/marketplaces/delete": "extensions",
+  "/mcp-servers": "extensions",
+  "/mcp-servers/:serverId/update": "extensions",
+  "/mcp-servers/:serverId/toggle": "extensions",
+  "/mcp-servers/:serverId/delete": "extensions",
   "/plugins": "extensions",
   "/plugins/delete": "extensions",
   "/tokens": "access",
@@ -1365,6 +1373,8 @@ export function renderAgentDetailPage(
     cronHelp?: CronHelpLookup;
     /** PMK-1.5: remote AgentMarketplace rows for the Marketplaces card. */
     marketplaces?: MarketplaceItem[];
+    /** The agent's MCP servers (masked); absent hides the MCP Servers card. */
+    mcpServers?: McpServerItem[];
     /**
      * GHE-2.5: the enterprise GitHub apps are configured. With isAdmin this
      * adds the GitHub username row; absent or
@@ -2589,7 +2599,11 @@ export function renderAgentDetailPage(
     automation: cronJobsSection,
     configuration: `${templateCard}${envVarsSection}${reposSection}${(opts?.configurationCardsHtml ?? []).join("")}${agentPolicySection}`,
     access: `${identitySection}${canManage ? membersSection : ""}${authorAllowlistReviewSection}${authorAllowlistPatchSection}${slackSection}${githubSection}${tokensSection}`,
-    extensions: `${toolsSection}${pluginsSection}${marketplacesSection}`,
+    extensions: `${toolsSection}${pluginsSection}${marketplacesSection}${
+      opts?.mcpServers
+        ? renderMcpServersCard(agent.id, opts.mcpServers, canManage)
+        : ""
+    }`,
   };
 
   // Members use the agent but do not manage it: no POST form (add/remove/

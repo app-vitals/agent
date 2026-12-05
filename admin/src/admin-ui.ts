@@ -83,6 +83,10 @@ import {
   renderSyncResult,
 } from "./admin-ui-installation-repos-pages.ts";
 import {
+  parseCredentialLines,
+  readMcpServerForm,
+} from "./admin-ui-mcp-servers.ts";
+import {
   AGENT_SECTIONS,
   type AgentDetail,
   type AgentOption,
@@ -128,6 +132,10 @@ import type { AgentEnvService } from "./agent-envs.ts";
 import type { AgentGitHubAppService } from "./agent-github-apps.ts";
 import type { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import {
+  type AgentMcpServerService,
+  serializeAgentMcpServer,
+} from "./agent-mcp-servers.ts";
+import {
   type AgentMemberService,
   NoAccountMemberError,
 } from "./agent-members.ts";
@@ -162,7 +170,12 @@ import {
   type EnsureAccountMemberResult,
   type MemberCreator,
 } from "./ensure-account-member.ts";
-import { ForbiddenError, UnprocessableEntityError } from "./errors.ts";
+import {
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  UnprocessableEntityError,
+} from "./errors.ts";
 import type { GithubAppsState } from "./github-apps-state.ts";
 import {
   GITHUB_PROVISION_STATE_COOKIE,
@@ -428,6 +441,14 @@ export interface AdminUIDeps {
   agentMarketplaceService?: Pick<
     AgentMarketplaceService,
     "list" | "upsert" | "remove"
+  >;
+  /**
+   * MCP servers card on the Extensions section. Optional (additive to the
+   * exported AdminUIDeps); absent hides the card and 404s its routes.
+   */
+  agentMcpServerService?: Pick<
+    AgentMcpServerService,
+    "list" | "create" | "update" | "delete"
   >;
   agentMemberService: Pick<
     AgentMemberService,
@@ -1052,6 +1073,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     agentTokenService,
     agentPluginService,
     agentMarketplaceService,
+    agentMcpServerService,
     agentMemberService,
     agentService,
     provisioner,
@@ -3210,6 +3232,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             specialtyDefaults?.(agentDetail.specialty),
           ),
           marketplaces,
+          ...(agentMcpServerService
+            ? {
+                mcpServers: (await agentMcpServerService.list(agentId)).map(
+                  serializeAgentMcpServer,
+                ),
+              }
+            : {}),
           ...(appsState ? { githubAppsState: appsState } : {}),
           slackConfigTokenStored: await hasStoredSlackConfigToken(
             deps.slackConfigTokens,
@@ -4086,6 +4115,113 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
     return c.redirect(agentSectionPath(agentId, "extensions"), 302);
   });
+
+  // ─── MCP server mutations (mcp-proxy 1.2) ─────────────────────────────────
+  // Same access rule as the marketplace routes. Credential values are never
+  // logged, echoed or put in a redirect: errors carry only service messages,
+  // which name fields and never values.
+
+  const mcpBack = (
+    agentId: string,
+    query?: Record<string, string | undefined>,
+  ) => agentSectionPath(agentId, "extensions", query);
+
+  async function mcpServerRoute(
+    c: Context<AdminUIEnv>,
+    run: (
+      agentId: string,
+      service: NonNullable<typeof agentMcpServerService>,
+      form: FormData,
+    ) => Promise<void>,
+  ): Promise<Response> {
+    const agentId = c.req.param("id") ?? "";
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    if (!agentMcpServerService)
+      return new Response("Not found", { status: 404 });
+    let form: FormData;
+    try {
+      form = await c.req.formData();
+    } catch {
+      return c.redirect(mcpBack(agentId), 302);
+    }
+    try {
+      await run(agentId, agentMcpServerService, form);
+    } catch (err) {
+      if (
+        err instanceof UnprocessableEntityError ||
+        err instanceof ConflictError ||
+        err instanceof NotFoundError
+      ) {
+        return c.redirect(mcpBack(agentId, { error: err.message }), 302);
+      }
+      throw err;
+    }
+    return c.redirect(mcpBack(agentId), 302);
+  }
+
+  app.post("/admin/agents/:id/mcp-servers", requireAuth, (c) =>
+    mcpServerRoute(c, async (agentId, service, form) => {
+      const transport = form.get("transport")?.toString();
+      if (transport !== "stdio" && transport !== "http") {
+        throw new UnprocessableEntityError("transport must be stdio or http");
+      }
+      const fields = readMcpServerForm(form, transport);
+      const creds = parseCredentialLines(
+        form.get("credentials")?.toString() ?? "",
+      );
+      if (!creds.ok) throw new UnprocessableEntityError(creds.error);
+      await service.create(agentId, {
+        name: fields.name ?? "",
+        transport,
+        command: fields.command ?? null,
+        args: fields.args ?? [],
+        url: fields.url ?? null,
+        toolAllowlist: fields.toolAllowlist,
+        credentials: creds.credentials,
+      });
+    }),
+  );
+
+  app.post("/admin/agents/:id/mcp-servers/:serverId/update", requireAuth, (c) =>
+    mcpServerRoute(c, async (agentId, service, form) => {
+      const serverId = c.req.param("serverId") ?? "";
+      const existing = (await service.list(agentId)).find(
+        (s) => s.id === serverId,
+      );
+      if (!existing) throw new NotFoundError("MCP server not found");
+      const fields = readMcpServerForm(form, existing.transport);
+      const rawCreds = form.get("credentials")?.toString() ?? "";
+      // Blank = keep the stored set; any text replaces the whole set.
+      let credentials: Record<string, string> | undefined;
+      if (rawCreds.trim() !== "") {
+        const creds = parseCredentialLines(rawCreds);
+        if (!creds.ok) throw new UnprocessableEntityError(creds.error);
+        credentials = creds.credentials;
+      }
+      await service.update(agentId, serverId, {
+        ...fields,
+        ...(credentials ? { credentials } : {}),
+      });
+    }),
+  );
+
+  app.post("/admin/agents/:id/mcp-servers/:serverId/toggle", requireAuth, (c) =>
+    mcpServerRoute(c, async (agentId, service, form) => {
+      await service.update(agentId, c.req.param("serverId") ?? "", {
+        enabled: form.get("enabled")?.toString() === "true",
+      });
+    }),
+  );
+
+  app.post("/admin/agents/:id/mcp-servers/:serverId/delete", requireAuth, (c) =>
+    mcpServerRoute(c, async (agentId, service) => {
+      await service.delete(agentId, c.req.param("serverId") ?? "");
+    }),
+  );
 
   // ─── Plugin mutations (PUI-1.2) ───────────────────────────────────────────
   // Same access rule as the marketplace routes. The spec is the canonical
