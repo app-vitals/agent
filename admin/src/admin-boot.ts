@@ -74,6 +74,7 @@ import {
   warnUndeclaredToolsRoutes,
   withExtensionAgentTypes,
 } from "./admin-extension.ts";
+import { createIsAdminSession } from "./admin-session.ts";
 import { createAdminUIApp } from "./admin-ui.ts";
 import { AgentAskService } from "./agent-ask.ts";
 import { parseAgentAskConfig } from "./agent-ask-config.ts";
@@ -303,6 +304,10 @@ export async function startAdmin(
     .split(",")
     .map((e) => e.trim())
     .filter(Boolean);
+  const isAdminSessionFn = createIsAdminSession({
+    adminAllowedEmails,
+    devAuthEnabled: isDevAuthAllowed(process.env),
+  });
   const appBaseUrl =
     process.env.SHIPWRIGHT_ADMIN_APP_BASE_URL ?? `http://localhost:${port}`;
   // Read once at startup (not per-request) and interpolated into the
@@ -567,6 +572,7 @@ export async function startAdmin(
         : {}),
       sessionSecret,
       adminApiKeys,
+      isAdminSession: isAdminSessionFn,
       toolsTokenPolicy: resolvedExtensions.toolsTokenPolicy,
       agentTokenService,
       anthropicFederationEnabled,
@@ -605,6 +611,7 @@ export async function startAdmin(
       toolsTokenService,
       sessionSecret,
       adminApiKeys,
+      isAdminSession: isAdminSessionFn,
       toolsTokenPolicy: resolvedExtensions.toolsTokenPolicy,
       sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
       pool: adminPool,
@@ -633,6 +640,7 @@ export async function startAdmin(
         sessionSecret,
         agentTokenService,
         adminApiKeys,
+        isAdminSession: isAdminSessionFn,
       })({ agentMemberService, callerScopeResolver }),
     },
     accounts: {
@@ -641,18 +649,21 @@ export async function startAdmin(
       selfServe,
       sessionSecret,
       adminApiKeys,
+      isAdminSession: isAdminSessionFn,
       agentTokenService,
     },
     principals: {
       lookup: new PrincipalLookupService(prisma),
       sessionSecret,
       adminApiKeys,
+      isAdminSession: isAdminSessionFn,
       agentTokenService,
     },
     accountRepoLookup: {
       lookup: new AccountRepoLookupService(prisma),
       sessionSecret,
       adminApiKeys,
+      isAdminSession: isAdminSessionFn,
       agentTokenService,
     },
     templates: {
@@ -660,6 +671,7 @@ export async function startAdmin(
       callerScopeResolver,
       sessionSecret,
       adminApiKeys,
+      isAdminSession: isAdminSessionFn,
       agentTokenService,
     },
     githubEnterprise: {
@@ -677,6 +689,7 @@ export async function startAdmin(
       agentGitHubAppService,
       sessionSecret,
       adminApiKeys,
+      isAdminSession: isAdminSessionFn,
       agentTokenService,
     },
   });

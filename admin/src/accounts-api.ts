@@ -17,6 +17,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import type { AccountLifecycle } from "./account-lifecycle.ts";
 import type { AccountService, UpdateAccountInput } from "./accounts.ts";
+import type { IsAdminSession } from "./admin-session.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
 import {
   type AdminApiKey,
@@ -56,6 +57,8 @@ interface AccountsApiDeps {
   selfServe?: SelfServeConfig;
   sessionSecret: string;
   adminApiKeys?: Map<string, AdminApiKey>;
+  /** Re-derives the session admin flag from the allow-list per request. */
+  isAdminSession?: IsAdminSession;
   agentTokenService: Pick<AgentTokenService, "validate">;
 }
 
@@ -209,6 +212,7 @@ export function createAccountsApp(
     sessionSecret: deps.sessionSecret,
     agentTokenService: deps.agentTokenService,
     adminApiKeys: deps.adminApiKeys,
+    isAdminSession: deps.isAdminSession,
   })();
 
   // "/accounts/*" also matches the bare "/accounts" path in Hono.
