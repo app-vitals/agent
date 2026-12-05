@@ -30,6 +30,7 @@
  */
 
 import type { MiddlewareHandler } from "hono";
+import { lookupAdminApiKey } from "./agent-tokens.ts";
 import type { AdminApiKey, AdminScope } from "./api-auth.ts";
 import { ForbiddenError } from "./errors.ts";
 
@@ -610,7 +611,7 @@ export function createToolsTokenGuard(deps: {
     const header = c.req.header("Authorization");
     if (header?.startsWith("Bearer ")) {
       const raw = header.slice(7);
-      if (!deps.adminApiKeys?.has(raw)) {
+      if (!lookupAdminApiKey(deps.adminApiKeys, raw)) {
         const result = await deps.agentTokenService.validate(raw);
         if (
           (result?.kind === "tools" &&

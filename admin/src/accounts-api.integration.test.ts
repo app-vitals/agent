@@ -19,6 +19,7 @@ import { AccountMemberService } from "./account-members.ts";
 import { AccountService } from "./accounts.ts";
 import { createAccountsApp } from "./accounts-api.ts";
 import { AgentCronJobService } from "./agent-cron-jobs.ts";
+import { parseAdminApiKeys } from "./api-auth.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
@@ -51,7 +52,7 @@ describeOrSkip.each(SELF_SERVE)("/accounts API, self-serve=%p", (enabled) => {
         contactEmail: "c@x.com",
       },
       sessionSecret: "s".repeat(32),
-      adminApiKeys: new Map([["k", { name: "t", scope: "*" }]]),
+      adminApiKeys: parseAdminApiKeys("t:k:*"),
       agentTokenService: { validate: async () => null } as never,
       accountService: accounts,
       accountLifecycle: new AccountLifecycle({

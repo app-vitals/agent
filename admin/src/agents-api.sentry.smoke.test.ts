@@ -24,7 +24,7 @@ import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
 import type { AgentEnvService } from "./agent-envs.ts";
 import type { AgentProvisioner, ProvisionResult } from "./agent-provisioner.ts";
 import type { AdminDeps } from "./agents-api.ts";
-import { createAdminApp } from "./agents-api.ts";
+import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
 import { BadGatewayError, NotFoundError } from "./errors.ts";
 
 /** Sentry double that records scope tags/contexts set inside withScope. */
@@ -457,9 +457,7 @@ describe("onError — caller label logging (AOB-3.4)", () => {
       () => {},
     );
     try {
-      const adminApiKeys = new Map([
-        ["admin-env-key-token", { name: "admin", scope: "*" }],
-      ]);
+      const adminApiKeys = parseAdminApiKeys("admin:admin-env-key-token:*");
       const app = createAdminApp({
         ...makeBaseDeps(throwingAgentEnvService()),
         adminApiKeys,
