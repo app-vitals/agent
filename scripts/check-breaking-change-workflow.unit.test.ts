@@ -58,6 +58,17 @@ describe("breaking-change gate wiring", () => {
     expect(inst.run).toContain("sha256sum --ignore-missing -c");
     expect(inst.run).not.toContain("${{");
   });
+  test("installs squawk-cli at the pinned version before the gate", () => {
+    const i = gates.findIndex((s) => s.name === "Install squawk");
+    expect(i).toBeGreaterThanOrEqual(0);
+    expect(i).toBeLessThan(gates.indexOf(step));
+    const inst = gates[i];
+    expect(inst.if).toBeUndefined();
+    expect(inst.env.SQUAWK_VERSION).toBe("2.74.0");
+    expect(inst.run).toContain("npm install -g");
+    expect(inst.run).toContain("squawk-cli@$SQUAWK_VERSION");
+    expect(inst.run).not.toContain("${{");
+  });
   test("checkout has full history for merge-base", () => {
     expect(gates[0].with["fetch-depth"]).toBe(0);
   });

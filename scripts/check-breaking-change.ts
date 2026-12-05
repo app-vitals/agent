@@ -11,8 +11,17 @@
  * OpenAPI specs (OPENAPI_SPECS) are classified with `oasdiff breaking
  * --fail-on ERR` against the merge-base copy: a clean result needs no
  * pairing, a breaking result applies the pairing rule, and any classifier
- * failure (missing binary, spawn error, unexpected exit) fails closed. Paths
- * with no classifier (Prisma, others) keep the touch => pairing rule.
+ * failure (missing binary, spawn error, unexpected exit) fails closed.
+ *
+ * Prisma migrations (PRISMA_MIGRATION_DIRS) are classified with squawk: only
+ * the migration .sql files added or changed since the merge base are linted
+ * (`squawk --reporter json`), and only findings whose rule is in
+ * SQUAWK_BREAKING_RULES count as breaking. Lock, downtime and style rules are
+ * never consulted: they flag purely additive migrations. A Prisma schema
+ * change (PRISMA_SCHEMA_PATHS) is covered when the same PR changes a migration
+ * in the same package, and fails the gate when it does not. Any squawk failure
+ * (spawn error, unexpected exit, unparseable JSON, syntax error) fails closed.
+ * Paths with no classifier at all keep the touch => pairing rule.
  *
  * Public repo: output only ever says HOW MANY downstream tasks are missing,
  * never which repos, and no URL or response body is ever printed.
@@ -67,6 +76,99 @@ export function interpretOasdiff(o: OasdiffOutcome): Classification {
   if (o.status === 0) return "clean";
   if (o.status === 1) return "breaking";
   return "failed";
+}
+
+/**
+ * The ONE place that decides which squawk rules count as breaking. Widening
+ * the lint later (for example adding lock rules) is a change to this list.
+ * Verified against squawk-cli 2.74.0 `--reporter json` rule_name values.
+ */
+export const SQUAWK_BREAKING_RULES: readonly string[] = [
+  "ban-drop-column",
+  "ban-drop-table",
+  "ban-drop-type",
+  "ban-drop-constraint",
+  "ban-drop-default",
+  "renaming-column",
+  "renaming-table",
+  "renaming-object",
+  "changing-column-type",
+  "adding-not-nullable-field",
+  "adding-required-field",
+  "disallowed-unique-constraint",
+];
+
+/** Prisma packages: migrations are classified by squawk, schema by coverage. */
+export const PRISMA_PACKAGES: readonly {
+  name: string;
+  migrationsDir: string;
+  /** A schema path is a file, or a directory when it has no extension match. */
+  schemaPaths: readonly string[];
+}[] = [
+  {
+    name: "admin",
+    migrationsDir: "admin/prisma/migrations",
+    schemaPaths: ["admin/prisma/schema"],
+  },
+  {
+    name: "chat",
+    migrationsDir: "chat/prisma/migrations",
+    schemaPaths: ["chat/prisma/schema.prisma"],
+  },
+];
+
+const underPath = (f: string, p: string) => f === p || f.startsWith(`${p}/`);
+
+/** True for a migration .sql file under a Prisma migrations directory. */
+export function isMigrationSql(file: string): boolean {
+  return PRISMA_PACKAGES.some(
+    (p) => file.startsWith(`${p.migrationsDir}/`) && file.endsWith(".sql"),
+  );
+}
+
+export type SquawkOutcome = {
+  status: number | null;
+  stdout: string;
+  /** True when the binary could not be spawned. */
+  error?: boolean;
+};
+
+export type SquawkVerdict =
+  | { kind: "failed" }
+  | { kind: "clean" }
+  | { kind: "breaking"; rules: string[] };
+
+/**
+ * squawk exits 1 whenever it reports any finding (even warnings), so the
+ * parsed JSON decides, and the exit status is only checked for consistency:
+ * 0 with no findings, 1 with findings, anything else fails closed. A
+ * `syntax-error` finding means the file was not analysed: fail closed.
+ */
+export function interpretSquawk(
+  o: SquawkOutcome,
+  rules: readonly string[] = SQUAWK_BREAKING_RULES,
+): SquawkVerdict {
+  if (o.error || (o.status !== 0 && o.status !== 1)) return { kind: "failed" };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(o.stdout);
+  } catch {
+    return { kind: "failed" };
+  }
+  if (!Array.isArray(parsed)) return { kind: "failed" };
+  const names: string[] = [];
+  for (const f of parsed) {
+    const n = (f as { rule_name?: unknown } | null)?.rule_name;
+    if (typeof n !== "string" || n === "syntax-error") {
+      return { kind: "failed" };
+    }
+    names.push(n);
+  }
+  if ((o.status === 0) !== (names.length === 0)) return { kind: "failed" };
+  const hits = [...new Set(names.filter((n) => rules.includes(n)))];
+  return hits.length > 0
+    ? { kind: "breaking", rules: hits }
+    : { kind: "clean" };
 }
 
 export type Result = { ok: boolean; messages: string[] };
@@ -267,6 +369,51 @@ function classifyOpenApi(
   }
 }
 
+/** Lints each changed migration (as of head) with squawk. Deleted files are skipped. */
+function classifyMigrations(
+  files: string[],
+  head: string,
+  deps: {
+    readSpec?: (rev: string, path: string) => string | null;
+    squawk?: (sql: string) => SquawkOutcome;
+  },
+): { verdict: Classification; rules: string[] } {
+  const { readSpec, squawk } = deps;
+  if (!readSpec || !squawk) return { verdict: "failed", rules: [] };
+  const rules = new Set<string>();
+  try {
+    for (const path of files) {
+      const sql = readSpec(head, path);
+      if (sql === null) continue; // deleted: nothing to apply
+      const v = interpretSquawk(squawk(sql));
+      if (v.kind === "failed") return { verdict: "failed", rules: [] };
+      if (v.kind === "breaking") for (const r of v.rules) rules.add(r);
+    }
+  } catch {
+    return { verdict: "failed", rules: [] };
+  }
+  return { verdict: rules.size > 0 ? "breaking" : "clean", rules: [...rules] };
+}
+
+/** Prisma schema files in `files` whose package has no changed migration. */
+export function uncoveredSchemaFiles(
+  files: string[],
+  changedMigrations: string[],
+): string[] {
+  return files.filter((f) => {
+    const pkg = PRISMA_PACKAGES.find((p) =>
+      p.schemaPaths.some((sp) => underPath(f, sp)),
+    );
+    if (!pkg) return false;
+    return !changedMigrations.some((m) =>
+      m.startsWith(`${pkg.migrationsDir}/`),
+    );
+  });
+}
+
+const isSchemaFile = (f: string) =>
+  PRISMA_PACKAGES.some((p) => p.schemaPaths.some((sp) => underPath(f, sp)));
+
 export async function run(
   env: Record<string, string | undefined>,
   deps: {
@@ -278,6 +425,8 @@ export async function run(
     readSpec?: (rev: string, path: string) => string | null;
     /** Runs `oasdiff breaking <base> <head> --fail-on ERR` on the two contents. */
     oasdiff?: (baseSpec: string, headSpec: string) => OasdiffOutcome;
+    /** Runs `squawk --reporter json` on one migration's SQL. */
+    squawk?: (sql: string) => SquawkOutcome;
     makeClients?: (e: Record<string, string | undefined>) => {
       taskStore: TaskStoreClient;
       consumers: ConsumersClient;
@@ -322,10 +471,37 @@ export async function run(
       ],
     };
   }
-  const unclassified = touched.filter((f) => !OPENAPI_SPECS.includes(f));
+  const specs = touched.filter((f) => OPENAPI_SPECS.includes(f));
+  const migrations = touched.filter(isMigrationSql);
+  const schemas = touched.filter(isSchemaFile);
+  const unclassified = touched.filter(
+    (f) => !specs.includes(f) && !migrations.includes(f) && !isSchemaFile(f),
+  );
+  // A schema change must ship with a migration in its package (deleted
+  // migrations do not count: they are not applied).
+  const present = migrations.filter((m) => {
+    try {
+      return deps.readSpec?.(head, m) != null;
+    } catch {
+      return false;
+    }
+  });
+  if (uncoveredSchemaFiles(schemas, present).length > 0) {
+    return {
+      code: 1,
+      messages: [
+        "breaking-change gate: a Prisma schema changed without a migration in the same package; add the migration so it can be classified. Failing closed.",
+      ],
+    };
+  }
   if (unclassified.length === 0) {
-    const verdict = classifyOpenApi(touched, base, head, deps);
-    if (verdict === "failed") {
+    const oa =
+      specs.length > 0 ? classifyOpenApi(specs, base, head, deps) : "clean";
+    const mg =
+      migrations.length > 0
+        ? classifyMigrations(migrations, head, deps)
+        : { verdict: "clean" as Classification, rules: [] };
+    if (oa === "failed") {
       return {
         code: 1,
         messages: [
@@ -333,12 +509,20 @@ export async function run(
         ],
       };
     }
-    if (verdict === "clean") {
+    if (mg.verdict === "failed") {
+      return {
+        code: 1,
+        messages: [
+          "breaking-change gate: could not classify the Prisma migration change (squawk unavailable or errored); failing closed.",
+        ],
+      };
+    }
+    if (oa === "clean" && mg.verdict === "clean") {
       return {
         code: 0,
         messages: [
           `${touched.length} contract file(s) changed.`,
-          "breaking-change gate: OpenAPI change is non-breaking; no pairing needed.",
+          "breaking-change gate: change is non-breaking (OpenAPI / Prisma migrations); no pairing needed.",
         ],
       };
     }
@@ -396,6 +580,24 @@ if (import.meta.main) {
       const exists = spawnSync("git", ["cat-file", "-e", `${rev}:${path}`]);
       if (exists.status !== 0) return null; // absent at that revision
       throw new Error("git show failed");
+    },
+    squawk: (sql) => {
+      const dir = mkdtempSync(join(tmpdir(), "squawk-"));
+      try {
+        const file = join(dir, "migration.sql");
+        writeFileSync(file, sql);
+        const r = spawnSync("squawk", ["--reporter", "json", file], {
+          encoding: "utf8",
+          maxBuffer: 64 * 1024 * 1024,
+        });
+        return {
+          status: r.signal ? null : r.status,
+          stdout: r.stdout ?? "",
+          error: !!r.error,
+        };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     },
     oasdiff: (baseSpec, headSpec) => {
       const dir = mkdtempSync(join(tmpdir(), "oasdiff-"));
