@@ -53,3 +53,20 @@ Added to the acceptance criteria of `mcp-proxy-2.2`:
 Recommended Sentry setup (operator, in the admin app): two registrations, a read-only token for scan and fix and a separate write-scoped token for resolve, with the resolve backend disabled unless enabled; scope the URL (`/mcp/{org}/{project}`, `?skills=inspect,triage`, `?disable-skills=seer`) and keep the proxy allowlist authoritative.
 
 Follow-ups outside this session: OAuth-based backends are planned separately as session `mcp-proxy-oauth` (admin runs the OAuth flow and token store; the refresh token never leaves admin). The leak patrol should later also scan for proxy-held credentials.
+
+## Pass 3 — 2026-12-05 — specs: none (follow-up)
+
+Decision: MCP server connections stay per agent, so each agent holds its own tokens and one agent's access cannot be used by another. Who the agent acts as is whoever completes the provider sign-in: the owner as themselves, or a dedicated bot or service account made for that agent. Admin records who authorized the connection and an identity label. Only the agent's owner or an account admin may add or change servers. No provider-specific integrations: everything uses the generic MCP flow (probe, then OAuth with CIMD and DCR fallback, or a pasted token), with a generic advanced field for a pre-registered client ID where a server needs one.
+
+`mcp-proxy-1.1` was already blocked with PR #489 open and `mcp-proxy-1.2` needs no change, so the model change is a follow-up task rather than an amendment.
+
+| ID | Title | Deps | Complexity / Model |
+|----|-------|------|-----|
+| mcp-proxy-1.3 | feat(admin): record who authorized each MCP server and enforce owner-or-admin access | 1.1, 1.2 | 3 / sonnet |
+
+```
+mcp-proxy-1.1 ─ mcp-proxy-1.2 ─ mcp-proxy-1.3
+```
+
+Breaking Change Safety: additive (new nullable fields and a new permission rule on a resource that has no data yet). Safe to deploy standalone: yes.
+HITL scan: no tasks require human steps.
