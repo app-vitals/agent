@@ -6,6 +6,7 @@ import {
   evaluate,
   interpretOasdiff,
   hasSquawkSuppression,
+  hasUniqueIndexCreation,
   interpretSquawk,
   isMigrationSql,
   SQUAWK_BREAKING_RULES,
@@ -620,6 +621,7 @@ describe("Prisma migration classification (squawk)", () => {
         "adding-not-nullable-field",
         "adding-required-field",
         "disallowed-unique-constraint",
+        "ban-drop-not-null",
       ].sort(),
     );
     for (const r of SQUAWK_BREAKING_RULES) {
@@ -800,6 +802,114 @@ describe("Prisma migration classification (squawk)", () => {
       expect(r.code).toBe(1);
       expect(r.messages.join()).toContain("squawk-ignore");
       expect(ran).toBe(false);
+    },
+  );
+  // squawk-cli 2.74.0 output (empty config) for the SQL Prisma emits.
+  const uniqueSql = 'CREATE UNIQUE INDEX "a_y_key" ON "a"("y");';
+  const indexSql = 'CREATE INDEX "a_z_idx" ON "a"("z");';
+  const dropNotNullSql = 'ALTER TABLE "a" ALTER COLUMN "x" DROP NOT NULL;';
+  const indexNoise = [
+    ...noise,
+    "require-concurrent-index-creation",
+    "require-statement-timeout",
+  ];
+  test.each([
+    ["Prisma unique index", uniqueSql, () => out(...indexNoise)],
+    [
+      "Prisma DROP NOT NULL",
+      dropNotNullSql,
+      () => out(...noise, "ban-drop-not-null"),
+    ],
+  ])(
+    "%s migration is breaking and applies pairing",
+    async (_n, sql, squawk) => {
+      const a = mig("a");
+      const noEnv = await run(env, mk([a], { [a]: sql }, squawk));
+      expect(noEnv.code).toBe(1);
+      expect(noEnv.messages.join()).not.toContain("non-breaking");
+      const unpaired = await run(
+        pairingEnv,
+        mk([a], { [a]: sql }, squawk, () => fakes({ pr: [] })),
+      );
+      expect(unpaired.code).toBe(1);
+      expect(unpaired.messages.join()).toContain("no task is linked");
+      const paired = await run(
+        pairingEnv,
+        mk([a], { [a]: sql }, squawk, () =>
+          fakes({ pr: [{ id: "T-1" }], consumers: [] }),
+        ),
+      );
+      expect(paired.code).toBe(0);
+    },
+  );
+  test("a plain non-unique index stays non-breaking", async () => {
+    expect(hasUniqueIndexCreation(indexSql)).toBe(false);
+    const a = mig("a");
+    const r = await run(
+      env,
+      mk([a], { [a]: indexSql }, () => out(...indexNoise)),
+    );
+    expect(r.code).toBe(0);
+    expect(r.messages.join()).toContain("non-breaking");
+  });
+  test.each([
+    ["Prisma form", uniqueSql],
+    [
+      "lower case, concurrently",
+      'create  unique\nindex concurrently "k" on "a"("y");',
+    ],
+    ["after a block comment", `/* note */ ${uniqueSql}`],
+    ["after a line comment", `-- note\n${uniqueSql}`],
+    ["after a quoted --", `SELECT '--'; ${uniqueSql}`],
+  ])("detects a unique index (%s)", (_n, sql) => {
+    expect(hasUniqueIndexCreation(sql)).toBe(true);
+  });
+  test.each([
+    ["line comment", `-- ${uniqueSql}\n${indexSql}`],
+    ["block comment", `/* ${uniqueSql} */\n${indexSql}`],
+    ["nested block comment", `/* a /* b */ ${uniqueSql} */\n${indexSql}`],
+  ])("a unique index in a %s does not count", async (_n, sql) => {
+    expect(hasUniqueIndexCreation(sql)).toBe(false);
+    const a = mig("a");
+    const r = await run(
+      env,
+      mk([a], { [a]: sql }, () => out(...indexNoise)),
+    );
+    expect(r.code).toBe(0);
+  });
+  test.each([
+    [
+      "new table, Prisma form",
+      `CREATE TABLE "a" ("y" TEXT);\n${uniqueSql}`,
+      false,
+    ],
+    [
+      "new unquoted table",
+      "CREATE TABLE a (y TEXT);\nCREATE UNIQUE INDEX k ON A (y);",
+      false,
+    ],
+    ["other table", `CREATE TABLE "b" ("y" TEXT);\n${uniqueSql}`, true],
+    [
+      "case-sensitive quoted name",
+      `CREATE TABLE "A" ("y" TEXT);\n${uniqueSql}`,
+      true,
+    ],
+    [
+      "IF NOT EXISTS table",
+      `CREATE TABLE IF NOT EXISTS "a" ("y" TEXT);\n${uniqueSql}`,
+      true,
+    ],
+    [
+      "one new, one existing",
+      `CREATE TABLE "b" ("y" TEXT);\nCREATE UNIQUE INDEX "b_y_key" ON "b"("y");\n${uniqueSql}`,
+      true,
+    ],
+    ["table only in a comment", `-- CREATE TABLE "a"\n${uniqueSql}`, true],
+    ["unparseable target", "CREATE UNIQUE INDEX;", true],
+  ])(
+    "unique index exemption for tables created in the migration (%s)",
+    (_n, sql, hit) => {
+      expect(hasUniqueIndexCreation(sql)).toBe(hit);
     },
   );
   test("missing squawk dependency fails closed", async () => {

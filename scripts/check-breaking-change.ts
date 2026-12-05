@@ -16,7 +16,10 @@
  * Prisma migrations (PRISMA_MIGRATION_DIRS) are classified with squawk: only
  * the migration .sql files added or changed since the merge base are linted
  * (`squawk --reporter json`), and only findings whose rule is in
- * SQUAWK_BREAKING_RULES count as breaking. Lock, downtime and style rules are
+ * SQUAWK_BREAKING_RULES count as breaking, plus any `CREATE UNIQUE INDEX`
+ * on a table the migration does not itself create (checked directly; squawk
+ * does not flag it as a unique constraint). Lock,
+ * downtime and style rules are
  * never consulted: they flag purely additive migrations. A Prisma schema
  * change (PRISMA_SCHEMA_PATHS) is covered when the same PR changes a migration
  * in the same package, and fails the gate when it does not. Any squawk failure
@@ -96,7 +99,117 @@ export const SQUAWK_BREAKING_RULES: readonly string[] = [
   "adding-not-nullable-field",
   "adding-required-field",
   "disallowed-unique-constraint",
+  "ban-drop-not-null",
 ];
+
+/**
+ * Pseudo-rule reported for `CREATE UNIQUE INDEX`, the SQL Prisma emits for
+ * `@unique` / `@@unique`. squawk 2.74.0 reports that statement only as
+ * `require-concurrent-index-creation` (which also flags non-unique indexes),
+ * never as `disallowed-unique-constraint`, so the gate checks it directly.
+ */
+export const UNIQUE_INDEX_RULE = "create-unique-index";
+
+/**
+ * Removes `--` line comments and (nested) block comments, leaving quoted
+ * strings, quoted identifiers and dollar-quoted bodies intact. An unterminated
+ * comment swallows the rest of the input; Postgres rejects that SQL anyway and
+ * squawk reports it as a syntax error, which fails closed.
+ */
+export function stripSqlComments(sql: string): string {
+  let out = "";
+  let i = 0;
+  while (i < sql.length) {
+    const c = sql[i];
+    const two = sql.slice(i, i + 2);
+    if (two === "--") {
+      const nl = sql.indexOf("\n", i);
+      i = nl === -1 ? sql.length : nl;
+      out += " ";
+    } else if (two === "/*") {
+      let depth = 1;
+      i += 2;
+      while (i < sql.length && depth > 0) {
+        const t = sql.slice(i, i + 2);
+        if (t === "/*") {
+          depth++;
+          i += 2;
+        } else if (t === "*/") {
+          depth--;
+          i += 2;
+        } else i++;
+      }
+      out += " ";
+    } else if (c === "'" || c === '"') {
+      const end = sql.indexOf(c, i + 1);
+      const stop = end === -1 ? sql.length : end + 1;
+      out += sql.slice(i, stop);
+      i = stop;
+    } else if (c === "$") {
+      const tag = /^\$[A-Za-z_]*\$/.exec(sql.slice(i))?.[0];
+      if (tag) {
+        const end = sql.indexOf(tag, i + tag.length);
+        const stop = end === -1 ? sql.length : end + tag.length;
+        out += sql.slice(i, stop);
+        i = stop;
+      } else {
+        out += c;
+        i++;
+      }
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
+const IDENT = String.raw`(?:"(?:[^"]|"")+"|[A-Za-z_][\w$]*)`;
+const QIDENT = String.raw`${IDENT}(?:\s*\.\s*${IDENT})?`;
+
+/** Postgres identifier folding: unquoted parts lowercase, quoted kept as is. */
+function normalizeIdent(q: string): string {
+  return [...q.matchAll(new RegExp(IDENT, "g"))]
+    .map(([p]) =>
+      p.startsWith('"')
+        ? p.slice(1, -1).replaceAll('""', '"')
+        : p.toLowerCase(),
+    )
+    .join(".");
+}
+
+/**
+ * True when the migration (outside comments) creates a unique index on a
+ * table that it does not itself create. A unique index on a table created in
+ * the same migration (Prisma's `@unique` on a new model) is additive. Any
+ * unique index whose target table cannot be parsed counts, as does one on a
+ * table created with `IF NOT EXISTS` (it may already exist).
+ */
+export function hasUniqueIndexCreation(sql: string): boolean {
+  const s = stripSqlComments(sql);
+  const total = s.match(/\bCREATE\s+UNIQUE\s+INDEX\b/gi)?.length ?? 0;
+  if (total === 0) return false;
+  const created = new Set(
+    [
+      ...s.matchAll(
+        new RegExp(
+          String.raw`\bCREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+)?TABLE\s+(?!IF\s+NOT\s+EXISTS\b)(${QIDENT})`,
+          "gi",
+        ),
+      ),
+    ].map((m) => normalizeIdent(m[1])),
+  );
+  const targets = [
+    ...s.matchAll(
+      new RegExp(
+        String.raw`\bCREATE\s+UNIQUE\s+INDEX\b[^;]*?\sON\s+(?:ONLY\s+)?(${QIDENT})`,
+        "gi",
+      ),
+    ),
+  ].map((m) => normalizeIdent(m[1]));
+  if (targets.length !== total) return true; // unparseable: fail closed
+  return targets.some((t) => !created.has(t));
+}
 
 /** Prisma packages: migrations are classified by squawk, schema by coverage. */
 export const PRISMA_PACKAGES: readonly {
@@ -405,6 +518,7 @@ function classifyMigrations(
       const v = interpretSquawk(squawk(sql));
       if (v.kind === "failed") return { verdict: "failed", rules: [] };
       if (v.kind === "breaking") for (const r of v.rules) rules.add(r);
+      if (hasUniqueIndexCreation(sql)) rules.add(UNIQUE_INDEX_RULE);
     }
   } catch {
     return { verdict: "failed", rules: [] };
