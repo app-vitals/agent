@@ -36,6 +36,7 @@ import {
   REFRESH_COMMAND,
   readLines,
 } from "./mcp-proxy-protocol.ts";
+import { stripNonProxyMcpEntries } from "./mcp-proxy-namespace.ts";
 import { isProcessLockedDown } from "./process-hardening.ts";
 
 /** The single MCP entry name Claude sees; tools are `mcp__proxy__{backend}__{tool}`. */
@@ -318,6 +319,7 @@ export class McpProxySupervisor {
     if (writeProxyMcpEntry(this.options.claudeJsonPath, url)) {
       this.log(`[mcp-proxy] registered in Claude config: ${url}`);
     }
+    stripNonProxyMcpEntries(this.options.claudeJsonPath, this.log);
   }
 
   private async spawnChild(): Promise<void> {
