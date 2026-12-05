@@ -16,9 +16,7 @@ describe("image scan workflow", () => {
   });
 
   test("scans every image the release workflow publishes", () => {
-    const release = Bun.YAML.parse(
-      read(".github/workflows/release.yml"),
-    ) as any;
+    const release = Bun.YAML.parse(read(".github/workflows/release.yml")) as any;
     const published = release.jobs["publish-image"].strategy.matrix.include
       .map((m: { image: string }) => `ghcr.io/app-vitals/${m.image}`)
       .sort();
@@ -33,9 +31,7 @@ describe("image scan workflow", () => {
   test("uses least-privilege permissions and no new secrets or vars", () => {
     expect(wf.permissions).toEqual({ contents: "read", packages: "read" });
     const raw = read(".github/workflows/image-scan.yml");
-    const refs = [...raw.matchAll(/\b(?:secrets|vars)\.(\w+)/g)].map(
-      (m) => m[1],
-    );
+    const refs = [...raw.matchAll(/\b(?:secrets|vars)\.(\w+)/g)].map((m) => m[1]);
     expect(new Set(refs)).toEqual(new Set(["GITHUB_TOKEN"]));
   });
 
