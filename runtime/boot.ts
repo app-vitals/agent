@@ -88,6 +88,7 @@ import {
 } from "./health.ts";
 import { HttpChatServiceClient } from "./http-chat-service-client.ts";
 import { buildLogPrefix } from "./log-prefix.ts";
+import { rewriteAllowedToolsToProxy } from "./mcp-proxy-namespace.ts";
 import { McpProxySupervisor } from "./mcp-proxy-supervisor.ts";
 import { validatePiperVoice } from "./piper-voice.ts";
 import { createPluginSyncGate, trackExecFailures } from "./plugin-sync-gate.ts";
@@ -525,7 +526,9 @@ export async function startAgent(
         }
 
         // Sync allowed tools
-        const allowedTools = bundle.allowedTools ?? [];
+        const allowedTools = rewriteAllowedToolsToProxy(
+          bundle.allowedTools ?? [],
+        );
         if (allowedTools.length > 0) {
           process.env.AGENT_ALLOWED_TOOLS = JSON.stringify(allowedTools);
         }
