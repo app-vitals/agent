@@ -58,6 +58,7 @@ function makeRoot() {
   const sessionSecret = "s".repeat(32);
   const extensionRules = [
     { method: "PUT", path: "/agents/{id}/widgets/{w}", decision: "deny" },
+    { method: "GET", path: "/agents/{id}/sprockets", decision: "allow" },
   ] as const;
   const runtime = createAgentRuntimeApp({
     agentEnvService: {
@@ -102,6 +103,7 @@ function makeRoot() {
   );
   root.put("/agents/:id/widgets/:w", (c) => c.json({ ok: true }));
   root.put("/agents/:id/gadgets/:g", (c) => c.json({ ok: true }));
+  root.get("/agents/:id/sprockets", (c) => c.json({ ok: true }));
   return root;
 }
 
@@ -171,12 +173,18 @@ describe("tools-kind token through the in-process admin app", () => {
     });
   });
 
-  it("extension routes: declared deny is 403, undeclared is allowed", async () => {
+  it("extension routes: declared deny and undeclared are 403, declared allow passes", async () => {
     expect(
       (await send(root, TOOLS, "PUT", `/agents/${ID}/widgets/w`)).status,
     ).toBe(403);
     expect(
       (await send(root, TOOLS, "PUT", `/agents/${ID}/gadgets/g`)).status,
+    ).toBe(403);
+    expect(
+      (await send(root, TOOLS, "GET", `/agents/${ID}/sprockets`)).status,
+    ).toBe(200);
+    expect(
+      (await send(root, RUNTIME, "PUT", `/agents/${ID}/gadgets/g`)).status,
     ).toBe(200);
     expect(
       (await send(root, RUNTIME, "PUT", `/agents/${ID}/widgets/w`)).status,

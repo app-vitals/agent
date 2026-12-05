@@ -70,7 +70,7 @@ A `tools` token is for code running inside an agent session, so one route policy
 
 #### Runtime-kind token restrictions
 
-A `runtime` token (the agent process) gets a smaller denylist, `RUNTIME_TOKEN_DENYLIST` in `admin/src/tools-token-policy.ts`. It gets `403` on token create/list/revoke, env, GitHub App, tool, plugin and marketplace writes, and on cron create, `PATCH` and `DELETE` by id. Every other route stays allowed. Denials are logged as `[token-policy] runtime token denied METHOD path`. Routes without a declaration, including extension routes, default to allowed; an `AdminExtension` can declare rules for its own routes with the optional `toolsTokenPolicy()` hook.
+A `runtime` token (the agent process) gets a smaller denylist, `RUNTIME_TOKEN_DENYLIST` in `admin/src/tools-token-policy.ts`. It gets `403` on token create/list/revoke, env, GitHub App, tool, plugin and marketplace writes, and on cron create, `PATCH` and `DELETE` by id. Every other route stays allowed. Denials are logged as `[token-policy] runtime token denied METHOD path`. For `tools` tokens, a route under `/agents/**` without any declaration, including an extension route, is denied by default; an `AdminExtension` declares allow or deny rules for its own routes with the optional `toolsTokenPolicy()` hook, and boot logs a warning naming undeclared extension routes. `runtime` tokens are unaffected by this default.
 
 ### Revoke token
 

@@ -71,6 +71,7 @@ import {
   mountRouteContributions,
   resolveAdminExtensions,
   startBackgroundPasses,
+  warnUndeclaredToolsRoutes,
   withExtensionAgentTypes,
 } from "./admin-extension.ts";
 import { createAdminUIApp } from "./admin-ui.ts";
@@ -696,6 +697,10 @@ export async function startAdmin(
     }),
   );
   mountRouteContributions(root, resolvedExtensions.apiRoutes);
+  warnUndeclaredToolsRoutes(
+    resolvedExtensions.apiRoutes,
+    resolvedExtensions.toolsTokenPolicy,
+  );
 
   // 4. Admin UI — /admin/* — session JWT
   // Validate SHIPWRIGHT_ADMIN_TZ at startup — toLocaleDateString/toLocaleString
