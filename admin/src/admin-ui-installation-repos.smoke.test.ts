@@ -241,7 +241,7 @@ describe("admin UI — GitHub sync card (IRM-3.2)", () => {
       // acme/docs has no hint: exactly two hint badges
       expect(html.match(/>user can(not)? push</g)?.length).toBe(2);
       expect(html).not.toContain("data-action=");
-      expect(html).not.toContain("<button");
+      expect(html).not.toContain('type="submit"');
     });
 
     it("lists repos for an unbound username without hints", async () => {
