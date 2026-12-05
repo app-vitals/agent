@@ -186,4 +186,22 @@ describeOrSkip("GithubProvisioningService (integration)", () => {
       "55",
     );
   });
+
+  it("manifest add flow appends a second table row last and writes no env vars", async () => {
+    await apps.create(agentId, { appId: "4001", privateKey: PEM });
+    const now = Math.floor(Date.now() / 1000);
+    const addState = await sign(
+      { agentId, githubOrg: "my-org", addApp: true, iat: now, exp: now + 300 },
+      SESSION_SECRET,
+      "HS256",
+    );
+    const res = await service.completeConnect(addState, "code", agentId);
+    expect(res).toMatchObject({ outcome: "success", addApp: true });
+    const list = await apps.list(agentId);
+    expect(list.map((a) => a.appId)).toEqual(["4001", "5001"]);
+    expect(list[1]?.priority).toBe(1);
+    expect((await envs.getByAgentId(agentId))?.env ?? {}).not.toHaveProperty(
+      "GH_APP_ID",
+    );
+  });
 });

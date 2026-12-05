@@ -6,6 +6,10 @@
     "admin/openapi.platform.json",
     "chat/openapi.json",
     "chat/prisma/schema.prisma",
-    "chat/prisma/migrations"
+    "chat/prisma/migrations",
+    "lib",
+    "runtime",
+    "admin/src",
+    "admin/package.json"
   ]
 }
