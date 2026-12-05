@@ -13,6 +13,12 @@ describe("help catalogue", () => {
   test("has the expected ids", () => {
     expect(ids.sort()).toEqual(
       [
+        "account-status",
+        "account-trial-expires",
+        "badge-from-helm-values",
+        "badge-user-can-push",
+        "badge-user-cannot-push",
+        "deployment-wide-fallback",
         "github-app-id",
         "cron-system-vs-custom",
         "cron-schedule",
@@ -52,6 +58,32 @@ describe("help catalogue", () => {
         `${ADMIN_DOCS_BASE_URL}admin-console-glossary#${id}`,
       );
     }
+  });
+
+  test("account copy matches the Account.status values and sweeper behaviour", () => {
+    const status = getHelpEntry("account-status")?.summary ?? "";
+    expect(status).toContain("active");
+    expect(status).toContain("suspended");
+    expect(status).toContain("trial has expired");
+    expect(status).toContain("crons disabled");
+    expect(status).not.toContain("in a trial");
+    const expires = getHelpEntry("account-trial-expires")?.summary ?? "";
+    expect(expires).toContain("trial_expired");
+    expect(expires).toContain("extended or cleared");
+    expect(expires).not.toContain("suspended");
+    expect(expires).not.toContain("upgraded");
+  });
+
+  test("push badge copy describes the agent's bound GitHub user, not the viewer", () => {
+    for (const id of ["badge-user-can-push", "badge-user-cannot-push"]) {
+      const summary = getHelpEntry(id)?.summary ?? "";
+      expect(summary).toContain("GitHub user bound to this agent");
+      expect(summary).not.toContain("Your");
+    }
+    expect(getHelpEntry("badge-user-can-push")?.summary).toContain("can push");
+    expect(getHelpEntry("badge-user-cannot-push")?.summary).toContain(
+      "cannot push",
+    );
   });
 
   test("unknown and prototype ids return undefined", () => {

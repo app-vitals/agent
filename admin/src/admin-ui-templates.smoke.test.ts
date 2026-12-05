@@ -325,7 +325,8 @@ describe("/admin/settings/templates smoke", () => {
     const res = await app.request(BASE);
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html.match(/>from Helm values</g)).toHaveLength(1);
+    // The header help text and its tooltip also name the badge; count only badge spans.
+    expect(html.match(/badge-template">from Helm values</g)).toHaveLength(1);
     const seeded = html.slice(
       html.indexOf('data-key="seeded@example-plugins"'),
       html.indexOf('data-key="manual@example-plugins"'),

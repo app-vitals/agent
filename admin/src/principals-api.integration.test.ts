@@ -8,6 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
+import { parseAdminApiKeys } from "./api-auth.ts";
 import { PrincipalLookupService } from "./principal-lookup.ts";
 import { createPrincipalsApp } from "./principals-api.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
@@ -32,7 +33,7 @@ describeOrSkip("/principals API (integration)", () => {
     app = createPrincipalsApp({
       lookup: new PrincipalLookupService(prisma),
       sessionSecret: "s".repeat(32),
-      adminApiKeys: new Map([["k", { name: "t", scope: "*" }]]),
+      adminApiKeys: parseAdminApiKeys("t:k:*"),
       agentTokenService: { validate: async () => null } as never,
     });
   });

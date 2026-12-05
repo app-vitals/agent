@@ -379,7 +379,7 @@ export function renderInstallationReposBody(
                   return `<tr><td class="mono">${escapeHtml(r.fullName)}</td><td>${hint}${meta}</td></tr>`;
                 })
                 .join("");
-        return `<div class="github-installation-org" data-org="${escapeHtml(o.org)}" style="margin-bottom:16px"><div style="font-weight:600;margin-bottom:6px">${escapeHtml(o.org)}</div>${renderInstallationSyncStatus(o, opts.timezone)}<table class="detail-table"><thead><tr><th>Repo</th><th>Bound user${orgIndex === 0 ? renderHelpTip("repo-user-push", "bound user push access") : ""}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+        return `<div class="github-installation-org" data-org="${escapeHtml(o.org)}" style="margin-bottom:16px"><div style="font-weight:600;margin-bottom:6px">${escapeHtml(o.org)}</div>${renderInstallationSyncStatus(o, opts.timezone)}<table class="detail-table"><thead><tr><th>Repo</th><th>Bound user${orgIndex === 0 ? renderHelpTip("badge-user-can-push", "user can push") + renderHelpTip("badge-user-cannot-push", "user cannot push") : ""}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
       })
       .join("")
   );

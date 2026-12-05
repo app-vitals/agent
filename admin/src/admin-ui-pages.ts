@@ -1924,6 +1924,10 @@ export function renderAgentDetailPage(
       </div>`
           : ""
       }
+      <div class="alert alert-warning" id="env-visibility-notice">
+        Values set here are available to the agent's Claude session and to any code it runs.
+        Only add credentials you want the agent to have.
+      </div>
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/envs" style="margin-bottom:16px">
         <div class="form-row" style="flex-wrap:wrap;gap:8px">
           <div class="form-group">

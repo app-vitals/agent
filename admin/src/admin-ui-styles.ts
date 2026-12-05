@@ -430,6 +430,12 @@ export function baseStyles(): string {
     .info-tip:hover .info-tip-pop,
     .info-tip:focus-within .info-tip-pop { display: block; }
     .info-tip-pop a { display: block; margin-top: 6px; }
+    /* A scrolling table wrapper (overflow-x: auto) also clips vertically, which
+       cuts off a popover opened from a row near its bottom edge. While a tip in
+       the wrapper is open, let it overflow so the whole popover and its link
+       show. */
+    .data-table-wrapper:has(.info-tip:hover),
+    .data-table-wrapper:has(.info-tip:focus-within) { overflow: visible; }
 
     /* ─── Heartbeat status dots (fresh/aging/stale) ─────── */
     .heartbeat-dot {

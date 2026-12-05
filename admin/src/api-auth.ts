@@ -12,8 +12,14 @@ import type { Caller } from "@app-vitals/agent-lib/request-context";
 import type { MiddlewareHandler } from "hono";
 import { getCookie } from "hono/cookie";
 import { verify } from "hono/jwt";
+import type { IsAdminSession } from "./admin-session.ts";
 import type { AgentMemberService } from "./agent-members.ts";
-import type { AgentTokenKind, AgentTokenService } from "./agent-tokens.ts";
+import {
+  type AgentTokenKind,
+  type AgentTokenService,
+  hashToken,
+  lookupAdminApiKey,
+} from "./agent-tokens.ts";
 import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
@@ -193,7 +199,9 @@ export interface AdminApiKey {
 }
 
 /**
- * Parse the SHIPWRIGHT_ADMIN_API_KEYS env var into a Map<token, AdminApiKey>.
+ * Parse the SHIPWRIGHT_ADMIN_API_KEYS env var into a Map<sha256(token), AdminApiKey>.
+ * The map is keyed by the SHA-256 hash of the token (like DB tokens), so the
+ * raw secret is never held as a map key. Look up via `lookupAdminApiKey`.
  * Format: comma-separated "name:token:scope" tuples.
  * Example: "bodhi:sk_bodhi_abc:*,svc:sk_svc_xyz:agent-id-123,ro:tok:platform.read"
  *
@@ -222,12 +230,14 @@ export function parseAdminApiKeys(
     const scope = parts[parts.length - 1];
     const token = parts.slice(1, parts.length - 1).join(":");
     if (name && token && scope) {
-      map.set(token, { name, scope });
+      map.set(hashToken(token), { name, scope });
     }
   }
 
   return map;
 }
+
+export { lookupAdminApiKey };
 
 // ─── Middleware factory ───────────────────────────────────────────────────────
 
@@ -252,6 +262,12 @@ export function createAdminAuthMiddleware(deps: {
   sessionSecret: string;
   agentTokenService: Pick<AgentTokenService, "validate">;
   adminApiKeys?: Map<string, AdminApiKey>;
+  /**
+   * Re-derives the admin flag from the allow-list on every session request
+   * instead of trusting the cookie's claim. Optional: absent, the cookie's
+   * claim is used as before.
+   */
+  isAdminSession?: IsAdminSession;
   /** Required to authorize non-admin cookie sessions; absent → they are denied on agent routes. */
   agentMemberService?: Pick<AgentMemberService, "listByEmail">;
   /**
@@ -267,7 +283,7 @@ export function createAdminAuthMiddleware(deps: {
   getAgentAccountId?: (agentId: string) => Promise<string | null | undefined>;
   /**
    * Extension-declared allow/deny rules for tools-kind tokens, merged with the
-   * platform table (tools-token-policy.ts). Undeclared routes are allowed.
+   * platform table (tools-token-policy.ts). An undeclared /agents/** route is denied.
    */
   toolsTokenPolicy?: readonly ToolsTokenPolicyRule[];
 }): MiddlewareHandler<AdminAuthEnv> {
@@ -318,7 +334,7 @@ export function createAdminAuthMiddleware(deps: {
 
       // (1) Check admin API keys first (env-based, no DB round-trip).
       if (adminApiKeys?.size) {
-        const envKey = adminApiKeys.get(raw);
+        const envKey = lookupAdminApiKey(adminApiKeys, raw);
         if (envKey) {
           if (envKey.scope === "*") {
             // Admin key — bypass all scope checks.
@@ -431,7 +447,13 @@ export function createAdminAuthMiddleware(deps: {
       }
       email = payload.email.toLowerCase();
       // Strict: a missing/non-true claim (e.g. a pre-claim cookie) is non-admin.
-      sessionIsAdmin = payload.isAdmin === true;
+      sessionIsAdmin = deps.isAdminSession
+        ? deps.isAdminSession({
+            userId: payload.userId,
+            email,
+            isAdmin: payload.isAdmin === true,
+          })
+        : payload.isAdmin === true;
     } catch {
       return c.json({ error: "Unauthorized" }, 401);
     }
@@ -447,4 +469,28 @@ export function createAdminAuthMiddleware(deps: {
     }
     return next();
   };
+}
+
+// ─── Shared factory ───────────────────────────────────────────────────────────
+
+type AdminAuthDeps = Parameters<typeof createAdminAuthMiddleware>[0];
+
+/** Dependencies every admin auth middleware needs, whatever the module. */
+export type AdminAuthCommonDeps = Pick<
+  AdminAuthDeps,
+  "sessionSecret" | "agentTokenService" | "adminApiKeys" | "isAdminSession"
+>;
+
+/**
+ * Builds the common dependencies once and returns the middleware for a module
+ * profile. Call with no argument for the admin-only profile (session secret,
+ * token service, API keys); pass the extra dependencies a module needs
+ * (member service, caller-scope resolver, account lookup, tools policy).
+ * Later shared dependencies are added here once, not at each call site.
+ */
+export function createAdminAuthFactory(common: AdminAuthCommonDeps) {
+  return (
+    extra?: Omit<AdminAuthDeps, keyof AdminAuthCommonDeps>,
+  ): MiddlewareHandler<AdminAuthEnv> =>
+    createAdminAuthMiddleware({ ...common, ...extra });
 }

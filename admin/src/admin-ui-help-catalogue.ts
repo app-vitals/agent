@@ -51,6 +51,35 @@ export const HELP_CATALOGUE = {
       "The numeric ID of one installation of the App on an organization or account. It appears in the installation settings URL.",
     anchor: "github-installation-id",
   },
+  "account-status": {
+    summary:
+      "Whether the account is active, suspended, or its trial has expired. Suspended and trial-expired accounts have their agents' crons disabled.",
+    anchor: "account-status",
+  },
+  "account-trial-expires": {
+    summary:
+      "The date when an account's trial ends. After this date the status becomes trial_expired and the account's agent crons are disabled until the trial is extended or cleared and the account is reactivated.",
+    anchor: "account-trial-expires",
+  },
+  "deployment-wide-fallback": {
+    summary:
+      "This value is not set for the account, so the deployment's default is used instead. Set a value on the account to override the default.",
+    anchor: "deployment-wide-fallback",
+  },
+  "badge-from-helm-values": {
+    summary:
+      "The value comes from the deployment's Helm chart values, not from the console. Edits made here are overwritten on the next admin restart.",
+    anchor: "badge-from-helm-values",
+  },
+  "badge-user-can-push": {
+    summary: "The GitHub user bound to this agent can push to this repository.",
+    anchor: "badge-user-can-push",
+  },
+  "badge-user-cannot-push": {
+    summary:
+      "The GitHub user bound to this agent cannot push to this repository.",
+    anchor: "badge-user-cannot-push",
+  },
   "cron-system-vs-custom": {
     summary:
       "System crons are created and kept in sync by the platform; they cannot be edited or deleted here. Custom crons are yours to add, edit and remove.",

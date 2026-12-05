@@ -19,6 +19,7 @@
 import { createPrivateKey } from "node:crypto";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
+import type { IsAdminSession } from "./admin-session.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
 import {
   type AgentGitHubAppService,
@@ -29,7 +30,7 @@ import type { AgentService } from "./agents.ts";
 import {
   type AdminApiKey,
   type AdminAuthEnv,
-  createAdminAuthMiddleware,
+  createAdminAuthFactory,
 } from "./api-auth.ts";
 import {
   ApiError,
@@ -101,6 +102,8 @@ export interface GithubEnterpriseApiDeps {
   agentGitHubAppService?: Pick<AgentGitHubAppService, "list">;
   sessionSecret: string;
   adminApiKeys?: Map<string, AdminApiKey>;
+  /** Re-derives the session admin flag from the allow-list per request. */
+  isAdminSession?: IsAdminSession;
   agentTokenService: Pick<AgentTokenService, "validate">;
   /**
    * GLC-2.4: marks the GitHub cache stale. Backs POST /github-enterprise/refresh
@@ -762,11 +765,12 @@ export function createGithubEnterpriseApp(
 
   app.use(
     "/github-enterprise/*",
-    createAdminAuthMiddleware({
+    createAdminAuthFactory({
       sessionSecret: deps.sessionSecret,
       agentTokenService: deps.agentTokenService,
       adminApiKeys: deps.adminApiKeys,
-    }),
+      isAdminSession: deps.isAdminSession,
+    })(),
   );
 
   const requireAdmin = (c: { get: (k: "isAdmin") => unknown }) => {

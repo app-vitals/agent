@@ -56,6 +56,7 @@ import {
   buildDeletionClients,
   buildProvisioner,
   checkDbReady,
+  checkEncryptionKeyForProduction,
   DEFAULT_PORT,
   DEFAULT_TRIAL_EXPIRY_WARNING_SWEEP_INTERVAL_MS,
   isAnthropicFederationEnabled,
@@ -70,8 +71,10 @@ import {
   mountRouteContributions,
   resolveAdminExtensions,
   startBackgroundPasses,
+  warnUndeclaredToolsRoutes,
   withExtensionAgentTypes,
 } from "./admin-extension.ts";
+import { createIsAdminSession } from "./admin-session.ts";
 import { createAdminUIApp } from "./admin-ui.ts";
 import { AgentAskService } from "./agent-ask.ts";
 import { parseAgentAskConfig } from "./agent-ask-config.ts";
@@ -95,7 +98,7 @@ import { AgentToolService } from "./agent-tools.ts";
 import { AgentToolsTokenService } from "./agent-tools-token.ts";
 import { AgentService } from "./agents.ts";
 import { parseAdminApiKeys } from "./agents-api.ts";
-import { createAdminAuthMiddleware } from "./api-auth.ts";
+import { createAdminAuthFactory } from "./api-auth.ts";
 import {
   callerScopeDepsFromServices,
   createCallerScopeResolver,
@@ -172,6 +175,11 @@ export async function startAdmin(
   // failures below (e.g. a failed migration) are captured too. See
   // task-store's main.ts for the rationale on why re-initializing is safe.
   initSentry({ service: "admin" });
+
+  const encryptionKeyCheck = checkEncryptionKeyForProduction(process.env);
+  if (encryptionKeyCheck.warning) {
+    console.warn(`[admin] ${encryptionKeyCheck.warning}`);
+  }
 
   const port = Number(process.env.PORT ?? DEFAULT_PORT);
 
@@ -296,6 +304,10 @@ export async function startAdmin(
     .split(",")
     .map((e) => e.trim())
     .filter(Boolean);
+  const isAdminSessionFn = createIsAdminSession({
+    adminAllowedEmails,
+    devAuthEnabled: isDevAuthAllowed(process.env),
+  });
   const appBaseUrl =
     process.env.SHIPWRIGHT_ADMIN_APP_BASE_URL ?? `http://localhost:${port}`;
   // Read once at startup (not per-request) and interpolated into the
@@ -560,6 +572,7 @@ export async function startAdmin(
         : {}),
       sessionSecret,
       adminApiKeys,
+      isAdminSession: isAdminSessionFn,
       toolsTokenPolicy: resolvedExtensions.toolsTokenPolicy,
       agentTokenService,
       anthropicFederationEnabled,
@@ -598,6 +611,7 @@ export async function startAdmin(
       toolsTokenService,
       sessionSecret,
       adminApiKeys,
+      isAdminSession: isAdminSessionFn,
       toolsTokenPolicy: resolvedExtensions.toolsTokenPolicy,
       sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
       pool: adminPool,
@@ -622,13 +636,12 @@ export async function startAdmin(
     },
     doc: {
       env: process.env,
-      auth: createAdminAuthMiddleware({
+      auth: createAdminAuthFactory({
         sessionSecret,
         agentTokenService,
         adminApiKeys,
-        agentMemberService,
-        callerScopeResolver,
-      }),
+        isAdminSession: isAdminSessionFn,
+      })({ agentMemberService, callerScopeResolver }),
     },
     accounts: {
       accountService: new AccountService(prisma),
@@ -636,18 +649,21 @@ export async function startAdmin(
       selfServe,
       sessionSecret,
       adminApiKeys,
+      isAdminSession: isAdminSessionFn,
       agentTokenService,
     },
     principals: {
       lookup: new PrincipalLookupService(prisma),
       sessionSecret,
       adminApiKeys,
+      isAdminSession: isAdminSessionFn,
       agentTokenService,
     },
     accountRepoLookup: {
       lookup: new AccountRepoLookupService(prisma),
       sessionSecret,
       adminApiKeys,
+      isAdminSession: isAdminSessionFn,
       agentTokenService,
     },
     templates: {
@@ -655,6 +671,7 @@ export async function startAdmin(
       callerScopeResolver,
       sessionSecret,
       adminApiKeys,
+      isAdminSession: isAdminSessionFn,
       agentTokenService,
     },
     githubEnterprise: {
@@ -672,6 +689,7 @@ export async function startAdmin(
       agentGitHubAppService,
       sessionSecret,
       adminApiKeys,
+      isAdminSession: isAdminSessionFn,
       agentTokenService,
     },
   });
@@ -690,6 +708,10 @@ export async function startAdmin(
     }),
   );
   mountRouteContributions(root, resolvedExtensions.apiRoutes);
+  warnUndeclaredToolsRoutes(
+    resolvedExtensions.apiRoutes,
+    resolvedExtensions.toolsTokenPolicy,
+  );
 
   // 4. Admin UI — /admin/* — session JWT
   // Validate SHIPWRIGHT_ADMIN_TZ at startup — toLocaleDateString/toLocaleString
