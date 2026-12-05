@@ -1,0 +1,16 @@
+language js(typescript)
+
+// Exported functions take named option types, not inline object types: the
+// breaking-change classifier diffs named members one by one but treats an
+// inline parameter type as a single unit.
+or {
+  `export function $name($params) { $body }`,
+  `export async function $name($params) { $body }`,
+  `export const $name = ($params) => $body`,
+  `export const $name = async ($params) => $body`
+} where {
+  $params <: contains JsFormalParameter() as $param where {
+    $param <: contains TsObjectType()
+  },
+  register_diagnostic(span=$param, message="Exported functions take a named option type; an inline object type hides member changes from the breaking-change classifier. Declare an exported interface.", severity="warn")
+}
