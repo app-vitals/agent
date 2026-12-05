@@ -51,6 +51,36 @@ export const HELP_CATALOGUE = {
       "The numeric ID of one installation of the App on an organization or account. It appears in the installation settings URL.",
     anchor: "github-installation-id",
   },
+  "account-status": {
+    summary:
+      "Whether an account is active, in a trial, or suspended. It controls whether the account's agents and users can keep working.",
+    anchor: "account-status",
+  },
+  "account-trial-expires": {
+    summary:
+      "The date when an account's trial ends. After it, the account needs to be upgraded or it will be suspended.",
+    anchor: "account-trial-expires",
+  },
+  "deployment-wide-fallback": {
+    summary:
+      "This value is not set for the account, so the deployment's default is used instead. Set a value on the account to override the default.",
+    anchor: "deployment-wide-fallback",
+  },
+  "badge-from-helm-values": {
+    summary:
+      "The value comes from the deployment's Helm chart values, not from the console. Edits made here are overwritten on the next admin restart.",
+    anchor: "badge-from-helm-values",
+  },
+  "badge-user-can-push": {
+    summary:
+      "Your GitHub account has write access to this repository, so changes you push will be accepted.",
+    anchor: "badge-user-can-push",
+  },
+  "badge-user-cannot-push": {
+    summary:
+      "Your GitHub account lacks write access to this repository, so you cannot push changes to it.",
+    anchor: "badge-user-cannot-push",
+  },
 } as const satisfies Record<string, HelpEntry>;
 
 export type HelpId = keyof typeof HELP_CATALOGUE;

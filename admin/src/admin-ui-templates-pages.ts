@@ -8,6 +8,7 @@
  * the stored secret.
  */
 
+import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
 import {
   buildSettingsNav,
@@ -45,7 +46,7 @@ export function managedByBadge(
   item: Pick<TemplateItemRow, "managedBy">,
 ): string {
   return item.managedBy === "helm"
-    ? ` <span class="badge badge-template" title="Set by admin.templateSeed in Helm values; edits are overwritten on the next admin restart">from Helm values</span>`
+    ? ` <span class="badge badge-template">from Helm values</span>`
     : "";
 }
 
@@ -188,6 +189,7 @@ export function renderTemplatesPage(o: TemplatesPageOpts): string {
       body: `${error}${notice}${blocked}
     <div class="card">
       <p class="help-text">Default env vars, tools, plugins, crons and plugin marketplaces for new agents in a scope. Secret values are masked after saving; leave <code>***</code> to keep the stored value.</p>
+      <p class="help-text">Items marked "from Helm values"${renderHelpTip("badge-from-helm-values", "from Helm values")} are set by the deployment.</p>
       ${scopePicker(o)}
       ${del}
     </div>

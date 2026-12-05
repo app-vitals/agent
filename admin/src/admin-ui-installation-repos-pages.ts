@@ -12,6 +12,7 @@
  */
 
 import type { components } from "@app-vitals/agent-lib/admin-types";
+import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
 import { escapeHtml } from "./admin-ui-styles.ts";
 import {
   type GithubAppsState,
@@ -351,7 +352,7 @@ export function renderInstallationReposBody(
   return (
     sync +
     view.orgs
-      .map((o) => {
+      .map((o, orgIndex) => {
         const rows =
           o.repos.length === 0
             ? `<tr><td colspan="2" class="empty-state">No repos.</td></tr>`
@@ -361,8 +362,8 @@ export function renderInstallationReposBody(
                     r.userCanPush === undefined
                       ? ""
                       : r.userCanPush
-                        ? '<span class="badge badge-green" title="The bound user can push">user can push</span>'
-                        : '<span class="badge badge-warning" title="The bound user cannot push">user cannot push</span>';
+                        ? '<span class="badge badge-green">user can push</span>'
+                        : '<span class="badge badge-warning">user cannot push</span>';
                   const detail = [
                     r.accessCheckedAt
                       ? `checked ${escapeHtml(r.accessCheckedAt)}`
@@ -378,7 +379,7 @@ export function renderInstallationReposBody(
                   return `<tr><td class="mono">${escapeHtml(r.fullName)}</td><td>${hint}${meta}</td></tr>`;
                 })
                 .join("");
-        return `<div class="github-installation-org" data-org="${escapeHtml(o.org)}" style="margin-bottom:16px"><div style="font-weight:600;margin-bottom:6px">${escapeHtml(o.org)}</div>${renderInstallationSyncStatus(o, opts.timezone)}<table class="detail-table"><thead><tr><th>Repo</th><th>Bound user</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+        return `<div class="github-installation-org" data-org="${escapeHtml(o.org)}" style="margin-bottom:16px"><div style="font-weight:600;margin-bottom:6px">${escapeHtml(o.org)}</div>${renderInstallationSyncStatus(o, opts.timezone)}<table class="detail-table"><thead><tr><th>Repo</th><th>Bound user${orgIndex === 0 ? renderHelpTip("badge-user-can-push", "user can push") + renderHelpTip("badge-user-cannot-push", "user cannot push") : ""}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
       })
       .join("")
   );

@@ -10,9 +10,15 @@ import { ADMIN_DOCS_BASE_URL } from "./admin-ui-info-tip.ts";
 const ids = Object.keys(HELP_CATALOGUE);
 
 describe("help catalogue", () => {
-  test("has the seven expected ids", () => {
+  test("has the expected ids", () => {
     expect(ids.sort()).toEqual(
       [
+        "account-status",
+        "account-trial-expires",
+        "badge-from-helm-values",
+        "badge-user-can-push",
+        "badge-user-cannot-push",
+        "deployment-wide-fallback",
         "github-app-id",
         "github-installation-id",
         "github-pat-vs-app",
