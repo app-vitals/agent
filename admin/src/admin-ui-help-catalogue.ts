@@ -53,12 +53,12 @@ export const HELP_CATALOGUE = {
   },
   "account-status": {
     summary:
-      "Whether an account is active, in a trial, or suspended. It controls whether the account's agents and users can keep working.",
+      "Whether the account is active, suspended, or its trial has expired. Suspended and trial-expired accounts have their agents' crons disabled.",
     anchor: "account-status",
   },
   "account-trial-expires": {
     summary:
-      "The date when an account's trial ends. After it, the account needs to be upgraded or it will be suspended.",
+      "The date when an account's trial ends. After this date the status becomes trial_expired and the account's agent crons are disabled until the trial is extended or cleared and the account is reactivated.",
     anchor: "account-trial-expires",
   },
   "deployment-wide-fallback": {
