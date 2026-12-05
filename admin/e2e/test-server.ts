@@ -20,8 +20,12 @@
 
 import { resolve } from "node:path";
 import { Hono } from "hono";
-import { createAdminUIApp } from "../src/admin-ui.ts";
 import type { AdminUIDeps } from "../src/admin-ui.ts";
+import { createAdminUIApp } from "../src/admin-ui.ts";
+import {
+  type AgentMcpServerView,
+  validateMcpServerInput,
+} from "../src/agent-mcp-servers.ts";
 import type {
   ChatClient,
   ChatMessage,
@@ -84,6 +88,10 @@ const MOCK_TOKEN = {
   createdAt: new Date("2024-01-01"),
   revokedAt: null,
 };
+
+// In-memory AgentMcpServer rows (mcp-proxy 1.2), validated by the real rules.
+// Only credential names are kept: the page never needs the values.
+const mcpServerRows: AgentMcpServerView[] = [];
 
 // In-memory AgentMarketplace rows (PMK-1.5): one seeded remote row, mutated by
 // the add/remove routes so marketplaces-section.e2e.ts sees real round trips.
@@ -441,6 +449,39 @@ function buildMockDeps(chatClient: ChatClient | undefined): AdminUIDeps {
       remove: async (_agentId: string, pluginId: string) => {
         const i = pluginRows.findIndex((p) => p.id === pluginId);
         if (i >= 0) pluginRows.splice(i, 1);
+      },
+    },
+    agentMcpServerService: {
+      list: async () => [...mcpServerRows],
+      create: async (agentId, input) => {
+        const v = validateMcpServerInput(input);
+        const row: AgentMcpServerView = {
+          id: `mcp-e2e-${mcpServerRows.length + 1}-${v.name}`,
+          agentId,
+          name: v.name,
+          transport: v.transport,
+          command: v.command,
+          args: v.args,
+          url: v.url,
+          toolAllowlist: v.toolAllowlist,
+          enabled: v.enabled,
+          credentialKeys: Object.keys(v.credentials),
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+        mcpServerRows.push(row);
+        return row;
+      },
+      update: async (_agentId, id, input) => {
+        const row = mcpServerRows.find((m) => m.id === id);
+        if (!row) throw new Error("MCP server not found");
+        if (input.enabled !== undefined) row.enabled = input.enabled;
+        return row;
+      },
+      delete: async (_agentId, id) => {
+        const i = mcpServerRows.findIndex((m) => m.id === id);
+        if (i >= 0) mcpServerRows.splice(i, 1);
+        return i >= 0;
       },
     },
     agentMarketplaceService: {

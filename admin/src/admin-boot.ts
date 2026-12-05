@@ -737,6 +737,7 @@ export async function startAdmin(
     agentTokenService,
     agentPluginService,
     agentMarketplaceService,
+    agentMcpServerService,
     agentMemberService,
     callerScopeResolver,
     agentService,
