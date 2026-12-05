@@ -111,6 +111,20 @@ function registry(responses: Array<() => Response>) {
 }
 
 describe("AdminBackendRegistry", () => {
+  it("keeps notifying and logs when a change listener throws", async () => {
+    const { reg, logs } = registry([ok([STDIO])]);
+    let second = 0;
+    reg.onChange(() => {
+      throw new Error("listener boom");
+    });
+    reg.onChange(() => {
+      second++;
+    });
+    expect(await reg.refresh()).toBe(true);
+    expect(second).toBe(1);
+    expect(logs).toEqual(["mcp-proxy: registry change listener threw"]);
+  });
+
   it("is empty until the first refresh", async () => {
     const { reg } = registry([ok([STDIO])]);
     expect(await reg.list()).toEqual([]);

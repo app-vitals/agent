@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import {
+  encodeChildEvent,
   encodeHandoff,
   parseChildEvent,
   parseHandoff,
@@ -85,5 +86,19 @@ describe("parseChildEvent", () => {
     expect(parseChildEvent('{"type":"ready","port":"x"}')).toBeNull();
     expect(parseChildEvent('{"type":"other"}')).toBeNull();
     expect(parseChildEvent("garbage")).toBeNull();
+  });
+});
+
+describe("encodeChildEvent", () => {
+  it("emits one JSON line that parseChildEvent reads back", () => {
+    for (const event of [
+      { type: "locked" },
+      { type: "ready", port: 4321 },
+      { type: "refreshed" },
+    ] as const) {
+      const line = encodeChildEvent(event);
+      expect(line.endsWith("\n")).toBe(true);
+      expect(parseChildEvent(line.trim())).toEqual(event);
+    }
   });
 });
