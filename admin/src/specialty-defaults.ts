@@ -20,6 +20,11 @@ export interface SpecialtyDefaultCron {
   enabled?: boolean;
   /** Name of another cron in this same list. */
   parentCron?: string;
+  /**
+   * Shown in the info tooltip beside this cron on the agent detail page
+   * (cron-help.ts). Display only: never stored on the cron row.
+   */
+  help?: { summary: string; docsHref: string };
 }
 
 /** Any field left undefined falls back to the built-in type for that field. */
