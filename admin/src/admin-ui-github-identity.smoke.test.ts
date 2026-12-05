@@ -446,3 +446,121 @@ describe("admin UI — GitHub identity (GHE-2.5)", () => {
     });
   });
 });
+
+describe("admin UI — GitHub Apps card (multi-github-apps 1.9)", () => {
+  let admin: string;
+  beforeAll(async () => {
+    admin = await makeSessionCookie();
+  });
+  const h = () => ({ Cookie: `admin_session=${admin}` });
+  const APPS = [
+    { id: "row-a", appId: "111", slug: "app-a", priority: 0 },
+    { id: "row-b", appId: "222", slug: "app-b", priority: 1 },
+  ];
+  const agentsApi = (path: string) => {
+    if (path.endsWith("/github-apps")) return json({ apps: APPS });
+    if (path.endsWith("/github-installations")) {
+      return json({
+        snapshot: {
+          installations: [
+            { owner: "acme", state: "ok", appId: "111" },
+            { owner: "acme", state: "shadowed", appId: "222" },
+          ],
+        },
+      });
+    }
+    return json({});
+  };
+
+  it("renders a section per app with installs, shadowed badge and controls", async () => {
+    const { app } = setup({ agentsApi });
+    const html = await (
+      await app.request(`/admin/agents/${AGENT_ID}/access`, { headers: h() })
+    ).text();
+    expect(html).toContain('id="github-apps-card"');
+    expect(html.match(/class="github-app-section"/g)?.length).toBe(2);
+    expect(html).toContain('data-badge="shadowed"');
+    expect(html).toContain("app-b/installations/new");
+    expect(html).toContain(`/admin/agents/${AGENT_ID}/github-orgs?appId=row-b`);
+  });
+
+  it("forwards appId to the orgs list, install and uninstall calls", async () => {
+    const { app, calls } = setup({
+      enterpriseApi: () =>
+        json({
+          configured: true,
+          agentAppReason: null,
+          orgs: [
+            {
+              id: 1,
+              login: "acme",
+              lookupAppInstalled: true,
+              agentAppInstalled: true,
+            },
+            {
+              id: 2,
+              login: "beta",
+              lookupAppInstalled: true,
+              agentAppInstalled: false,
+            },
+          ],
+        }),
+    });
+    const orgs = `/admin/agents/${AGENT_ID}/github-orgs`;
+    const frag = await (
+      await app.request(`${orgs}?appId=row-b`, { headers: h() })
+    ).text();
+    expect(calls.at(-1)?.path).toContain("&appId=row-b");
+    expect(frag).toContain('name="appId" value="row-b"');
+    expect(frag).toContain("uninstall-confirm?appId=row-b");
+
+    await app.request(`${orgs}/beta/install`, {
+      method: "POST",
+      headers: { ...h(), "content-type": "application/x-www-form-urlencoded" },
+      body: "appId=row-b&repositorySelection=all",
+    });
+    expect(JSON.parse(String(calls.at(-1)?.init?.body))).toEqual({
+      agentId: AGENT_ID,
+      appId: "row-b",
+    });
+
+    await app.request(`${orgs}/acme/uninstall-confirm?appId=row-b`, {
+      headers: h(),
+    });
+    expect(calls.at(-1)?.path).toBe(
+      `/github-enterprise/orgs/acme/install?agentId=${AGENT_ID}&appId=row-b&preview=true`,
+    );
+
+    await app.request(`${orgs}/acme/uninstall`, {
+      method: "POST",
+      headers: { ...h(), "content-type": "application/x-www-form-urlencoded" },
+      body: "appId=row-b",
+    });
+    expect(calls.at(-1)?.path).toBe(
+      `/github-enterprise/orgs/acme/install?agentId=${AGENT_ID}&appId=row-b`,
+    );
+  });
+
+  it("edit PATCHes and remove DELETEs the app row through the CRUD API", async () => {
+    const { app, calls } = setup({});
+    const base = `/admin/agents/${AGENT_ID}/github-apps/row-b`;
+    const upd = await app.request(`${base}/update`, {
+      method: "POST",
+      headers: { ...h(), "content-type": "application/x-www-form-urlencoded" },
+      body: "slug=new-slug&priority=3",
+    });
+    expect(upd.headers.get("location")).toContain("success=github_app_updated");
+    expect(calls.at(-1)?.path).toBe(`/agents/${AGENT_ID}/github-apps/row-b`);
+    expect(calls.at(-1)?.init?.method).toBe("PATCH");
+    expect(JSON.parse(String(calls.at(-1)?.init?.body))).toEqual({
+      slug: "new-slug",
+      priority: 3,
+    });
+    const del = await app.request(`${base}/remove`, {
+      method: "POST",
+      headers: h(),
+    });
+    expect(del.headers.get("location")).toContain("success=github_app_removed");
+    expect(calls.at(-1)?.init?.method).toBe("DELETE");
+  });
+});

@@ -572,7 +572,12 @@ describe("admin UI — GitHub sync card (IRM-3.2)", () => {
         expect(html).toContain('id="repos-uncovered-warning"');
         // The page reads the cached view only: no GitHub-backed route.
         expect(
-          calls.every((c) => c.path.endsWith("/github-installation/repos")),
+          calls.every(
+            (c) =>
+              c.path.endsWith("/github-installation/repos") ||
+              c.path.endsWith("/github-apps") ||
+              c.path.endsWith("/github-installations"),
+          ),
         ).toBe(true);
       });
 
