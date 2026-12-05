@@ -27,6 +27,7 @@
  */
 
 import { statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import {
@@ -414,8 +415,9 @@ async function connectRemote(
 /** Printed to stderr by the lockdown preload when it cannot lock down. */
 export const LOCKDOWN_FAILED_MARKER = "MCP_PROXY_LOCKDOWN_FAILED";
 
-const DEFAULT_PRELOAD = new URL("./mcp-proxy-lockdown.ts", import.meta.url)
-  .pathname;
+const DEFAULT_PRELOAD = fileURLToPath(
+  new URL("./mcp-proxy-lockdown.ts", import.meta.url),
+);
 
 /** True when `pid`'s environ is not owned by us (so a sibling cannot read it). */
 function isLockedDown(pid: number): boolean {
