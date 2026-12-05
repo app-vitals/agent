@@ -1,5 +1,5 @@
 // Shipwright — Admin Service Schema
-// Owns: Agent, AgentEnv, AgentGitHubApp, AgentCronJob, AgentTool, AgentToken,
+// Owns: Agent, AgentEnv, AgentGitHubApp, AgentMcpServer, AgentCronJob, AgentTool, AgentToken,
 // AgentPlugin, AgentMarketplace, AgentTemplate, AgentTemplateItem, SlackConfigToken,
 // plus the coding-owned models in coding.prisma (AgentWorkQueueSnapshot,
 // AgentPhaseMethodology, SessionFollow, SessionAlertState).
@@ -98,6 +98,7 @@ model Agent {
 
   envVars          AgentEnv[]
   githubApps       AgentGitHubApp[]
+  mcpServers       AgentMcpServer[]
   cronJobs         AgentCronJob[]
   tools            AgentTool[]
   tokens           AgentToken[]
@@ -157,6 +158,35 @@ model AgentGitHubApp {
   updatedAt             DateTime @updatedAt
 
   @@unique([agentId, appId])
+  @@index([agentId])
+}
+
+// ─── Agent MCP servers ────────────────────────────────────────────────────────
+// Per-agent MCP server definitions the runtime proxy connects to. transport is
+// 'stdio' (command + args) or 'http' (url). toolAllowlist is the set of tool
+// names this backend may expose (empty = none). Credentials (env for stdio,
+// headers for http) are one AES-256-GCM encrypted JSON object, encrypted with
+// the same TokenCrypto as AgentEnv; credentialKeys keeps the names in the clear
+// so reads can mask the values without decrypting. Values are returned only by
+// the runtime-only resolved endpoint.
+
+model AgentMcpServer {
+  id                   String   @id @default(cuid())
+  agentId              String
+  agent                Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  name                 String
+  transport            String   // 'stdio' | 'http'
+  command              String?
+  args                 String[] @default([])
+  url                  String?
+  toolAllowlist        String[] @default([])
+  enabled              Boolean  @default(true)
+  credentialsEncrypted String?  // AES-256-GCM JSON object; never returned by a read path
+  credentialKeys       String[] @default([])
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@unique([agentId, name])
   @@index([agentId])
 }
 
