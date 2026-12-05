@@ -151,6 +151,7 @@ import {
   scopeIncludesAgent,
   type ViewerRole,
 } from "./caller-scope.ts";
+import { buildCronHelpLookup } from "./cron-help.ts";
 import {
   creatorFromScope,
   type EnsureAccountMemberResult,
@@ -210,7 +211,6 @@ import {
   SlackProvisioningService,
 } from "./slack-provisioning-service.ts";
 import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
-import { buildCronHelpLookup } from "./cron-help.ts";
 import {
   type SpecialtyTypeResolver,
   SpecialtyTypes,
