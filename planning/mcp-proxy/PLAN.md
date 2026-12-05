@@ -40,3 +40,16 @@ New resource, new endpoint and a new startup path. The only behavior change is t
 ```
 
 HITL scan: no tasks require human steps.
+
+## Pass 2 — 2026-12-05 — amendment (no new specs)
+
+Amends `mcp-proxy-2.2` before it was claimed. Sentry's remote endpoint documents a static-token header (`Authorization: Sentry-Bearer <token>`) in the getsentry/sentry-mcp README, so Sentry can run as a remote-HTTP backend with no stdio process and no secret in any spawned environment. This is not in Sentry's official docs and one third-party source says it is unsupported, so it has not been confirmed live. The stdio lockdown stays for other stdio servers.
+
+Added to the acceptance criteria of `mcp-proxy-2.2`:
+- remote-HTTP backends are https-only with a fixed registered host and never follow a redirect with the auth header attached
+- the proxy redacts every registered credential value from backend tool results
+- legacy SSE is supported as a fallback transport
+
+Recommended Sentry setup (operator, in the admin app): two registrations, a read-only token for scan and fix and a separate write-scoped token for resolve, with the resolve backend disabled unless enabled; scope the URL (`/mcp/{org}/{project}`, `?skills=inspect,triage`, `?disable-skills=seer`) and keep the proxy allowlist authoritative.
+
+Follow-ups outside this session: OAuth-based backends are planned separately as session `mcp-proxy-oauth` (admin runs the OAuth flow and token store; the refresh token never leaves admin). The leak patrol should later also scan for proxy-held credentials.
