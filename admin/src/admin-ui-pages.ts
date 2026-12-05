@@ -25,6 +25,7 @@ import {
   uncoveredRepos,
 } from "./admin-ui-installation-repos-pages.ts";
 import { renderInfoTip } from "./admin-ui-info-tip.ts";
+import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
 import { renderSettingsLayout } from "./admin-ui-settings-layout.ts";
 import {
@@ -770,7 +771,7 @@ export function renderNewLocalAgentPage(
   const typeFieldHtml = selfServe
     ? `<input type="hidden" name="type" value="${escapeHtml(getOwnerAgentSpecialty())}" />`
     : `<div class="form-group">
-          <label class="form-label" for="type">Specialty <span style="color:#ef4444">*</span></label>
+          <label class="form-label" for="type">Specialty <span style="color:#ef4444">*</span>${renderHelpTip("specialty", "Specialty")}</label>
           <select id="type" name="type" class="form-input" required>
             ${typeOptions}
           </select>
@@ -810,7 +811,7 @@ export function renderNewLocalAgentPage(
         ${typeFieldHtml}
         ${accountFieldHtml}
         <fieldset style="border:1px solid var(--vos-border);border-radius:8px;padding:16px">
-          <legend style="font-size:13px;font-weight:600;padding:0 8px">Runtime</legend>
+          <legend style="font-size:13px;font-weight:600;padding:0 8px">Runtime${renderHelpTip("runtime", "Runtime")}</legend>
           <div class="form-group" style="margin-bottom:0">
             <label style="display:block;font-size:13px;font-weight:500;margin-bottom:8px">
               <input type="radio" name="runtime" value="in-cluster" ${canProvision ? "checked" : "disabled"}
@@ -852,7 +853,7 @@ export function renderNewLocalAgentPage(
           <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Format: <span class="mono">org/repo</span></p>
         </div>
         <div class="form-group">
-          <label class="form-label" for="authorAllowlist">Author allowlist (review) (optional, one GitHub login per line)</label>
+          <label class="form-label" for="authorAllowlist">Author allowlist (review) (optional, one GitHub login per line)</label>${renderHelpTip("review-author-allowlist", "review author allowlist")}
           <textarea
             id="authorAllowlist"
             name="authorAllowlist"
@@ -863,7 +864,7 @@ export function renderNewLocalAgentPage(
           <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">GitHub login, one per line</p>
         </div>
         <div class="form-group">
-          <label class="form-label" for="patchAuthorAllowlist">Patch author allowlist (optional, one GitHub login per line)</label>
+          <label class="form-label" for="patchAuthorAllowlist">Patch author allowlist (optional, one GitHub login per line)</label>${renderHelpTip("patch-author-allowlist", "patch author allowlist")}
           <textarea
             id="patchAuthorAllowlist"
             name="patchAuthorAllowlist"
@@ -932,7 +933,7 @@ export function renderNewLocalAgentPage(
           </div>
         </fieldset>
         <fieldset id="github-section" style="display:${runtimeSectionsDisplay};border:1px solid var(--vos-border);border-radius:8px;padding:16px">
-          <legend style="font-size:13px;font-weight:600;padding:0 8px">GitHub Authentication (optional)</legend>
+          <legend style="font-size:13px;font-weight:600;padding:0 8px">GitHub Authentication (optional)${renderHelpTip("github-pat-vs-app", "personal access token versus GitHub App")}</legend>
           <!--
             ghAppMode disambiguates the two ghAuthMode="app" radios below
             (Create GitHub App = auto, Use existing GitHub App = manual).
@@ -987,11 +988,11 @@ export function renderNewLocalAgentPage(
           </div>
           <div id="gh-app-manual-fields" style="display:none">
             <div class="form-group">
-              <label class="form-label" for="ghAppId">GitHub App ID</label>
+              <label class="form-label" for="ghAppId">GitHub App ID${renderHelpTip("github-app-id", "GitHub App ID")}</label>
               <input id="ghAppId" name="ghAppId" type="text" class="form-input" placeholder="App ID" />
             </div>
             <div class="form-group">
-              <label class="form-label" for="ghAppInstallationId">Installation ID</label>
+              <label class="form-label" for="ghAppInstallationId">Installation ID${renderHelpTip("github-installation-id", "Installation ID")}</label>
               <input id="ghAppInstallationId" name="ghAppInstallationId" type="text" class="form-input" placeholder="Installation ID" />
             </div>
             <div class="form-group">
