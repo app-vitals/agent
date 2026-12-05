@@ -77,3 +77,53 @@ Three independent changes at the three places the model can reach runtime secret
 - No in-memory secret map in this pass: large refactor of boot-critical config readers for protection against a future bug class; non-dumpable plus the shared spawn filter cover today's paths. Confirmed in chat.
 - `POST /cron` is removed, not authenticated: no caller found in any repo. Confirmed in chat.
 - 1.2 depends on 1.1 purely to avoid merge conflicts in `runtime/cron-handler.ts`.
+
+## Pass 2 — 2026-12-02 — specs (none new; follow-up to task 1.2)
+
+Task 1.2 already has an open PR that implements the Pass 1 deny list (15 names). A tracing pass over who actually uses each variable showed the list is wrong in both directions, so this pass adds one task that depends on 1.2 and corrects it.
+
+### Design
+
+**What the trace found (agent repo):**
+
+- Admin's provisioners write these into an agent's env: the GitHub flow writes `GH_APP_ID`, `GH_APP_PRIVATE_KEY`, `GH_APP_CLIENT_ID`, `GH_APP_CLIENT_SECRET`, `GH_APP_SLUG`, `GH_APP_INSTALLATION_ID` (PAT agents get `GH_TOKEN`); the Slack flow stores `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `SLACK_APP_ID`, `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET`. `ANTHROPIC_MODEL` is the only seeded default (`lib/default-agent-env.ts`).
+- The pod manifest (`admin/src/agent-manifest.ts`) adds `SHIPWRIGHT_AGENT_API_KEY`, `SHIPWRIGHT_TASK_STORE_TOKEN`, `SHIPWRIGHT_CHAT_SERVICE_TOKEN`, ids, URLs and paths, the Anthropic federation vars, and, when voice is configured, `GROQ_API_KEY` and `ELEVENLABS_API_KEY`.
+- Of the 15 names Pass 1 denies, only five are consumed by the runtime or written onto agents by the platform and not needed by the model: `GH_APP_PRIVATE_KEY`, `GH_APP_CLIENT_SECRET`, `SLACK_SIGNING_SECRET`, `SLACK_APP_TOKEN`, `SLACK_CLIENT_SECRET`. The other ten (`SLACK_ADMIN_TOKEN`, `SHIPWRIGHT_ADMIN_API_KEYS`, `SHIPWRIGHT_ENCRYPTION_KEY`, `SHIPWRIGHT_SESSION_SECRET`, `SHIPWRIGHT_ADMIN_VAPID_PRIVATE_KEY`, `SHIPWRIGHT_ADMIN_PUSH_WEBHOOK_TOKEN`, `SHIPWRIGHT_CHAT_PUSH_WEBHOOK_TOKEN`, `SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN`, `SHIPWRIGHT_CHAT_SERVICE_ADMIN_TOKEN`, `GOOGLE_CLIENT_SECRET`) belong to the admin, chat or task-store services and are never written onto an agent; if one is present an operator added it on purpose. `SHIPWRIGHT_ENCRYPTION_KEY` is only mentioned in a comment in `runtime/crypto.ts`.
+- Missing from Pass 1: `SENTRY_DSN` (stripped separately in `claude.ts`, and not at all in the preCheck spawn), `GROQ_API_KEY` and `ELEVENLABS_API_KEY` (read only by `runtime/voice.ts` and `config.ts`; also not in `SECRET_ENV_VARS`, so not scrubbed from Sentry or masked in admin).
+
+**Change (task 2.1):** the corrected deny list is eight names: `GH_APP_PRIVATE_KEY`, `GH_APP_CLIENT_SECRET`, `SLACK_APP_TOKEN`, `SLACK_SIGNING_SECRET`, `SLACK_CLIENT_SECRET`, `SENTRY_DSN`, `GROQ_API_KEY`, `ELEVENLABS_API_KEY`. The other ten move to the pass-through list. Identifiers (`GH_APP_ID`, `GH_APP_CLIENT_ID`, `GH_APP_SLUG`, `GH_APP_INSTALLATION_ID`, `SLACK_APP_ID`, `SLACK_CLIENT_ID`) and the tool tokens skills use (`SLACK_BOT_TOKEN`, `GH_TOKEN`, the task-store, agent API and chat tokens) pass through. The classification test is extended so a new system-provisioned var (written by the provisioners or the pod manifest) must also be classified, not just names already in `SECRET_ENV_VARS`.
+
+### Test reasoning
+
+- **unit**: updated `buildChildEnv` and classification tests; a new test in `admin` that the env names written by the provisioners and emitted by the manifest are all classified.
+- **integration**: the existing child-env integration test also asserts `SENTRY_DSN`, `GROQ_API_KEY` and `ELEVENLABS_API_KEY` are absent while `SLACK_BOT_TOKEN`, `GH_TOKEN` and a custom operator var are present, for both the claude spawn and the preCheck spawn.
+
+### Breaking Change Scan
+
+Strips three more names from the child and stops stripping ten that Pass 1 would have stripped. Safe to deploy standalone: yes. The ten are not set on agents by the platform, so existing agents see no change from that half.
+
+### Tasks
+
+| Task | Title | Layer | Hours | Complexity | Model | Depends on |
+|------|-------|-------|-------|------------|-------|------------|
+| agent-env-secret-hardening-2.1 | fix: correct the child-env deny list and classify system-provisioned vars | Shared | 2 | 3 | sonnet | 1.2 |
+
+### Dependency Map
+
+```
+agent-env-secret-hardening-1.2 (PR open)
+  └─ agent-env-secret-hardening-2.1: correct deny list (needs 1.2 merged; edits lib/child-env.ts it adds)
+```
+
+### Follow-ups (not queued)
+
+- Kubernetes ServiceAccount token: mounted in the agent pod at `/var/run/secrets/kubernetes.io/serviceaccount/token` and readable by the model; no `automountServiceAccountToken` setting in the chart or admin code. RBAC of the agent account not checked. Candidate: disable the automount unless the agent needs the API.
+- Sentry scrub and admin masking only cover names on `SECRET_ENV_VARS`; operator-defined secrets under other names are not covered. Candidate: scrub by admin's per-row `secret` flag or name patterns.
+- `GH_APP_INSTALLATION_ID` may be removable: still used to bootstrap the entrypoint process (single pinned-installation path), to pick the default org for cron and DM runs, and as an unconditional trust exception; discovery already makes it optional elsewhere.
+- Carried from Pass 1: AgentToken capability split, in-memory secret store, MCP spike, agent self-edit review.
+
+### Decision Log
+
+- Deny list is derived from who consumes each variable (runtime, admin or service, skills), not from membership of `SECRET_ENV_VARS`, which exists for Sentry scrubbing and admin masking. Confirmed in chat.
+- `SENTRY_DSN` joins the deny list so the preCheck spawn is covered too. Confirmed in chat.
+- A separate task depending on 1.2, because 1.2 already has an open PR. Confirmed in chat.
