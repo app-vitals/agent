@@ -487,6 +487,13 @@ export function buildDeletionClients(env: NodeJS.ProcessEnv): {
 
 // ─── Readiness check ──────────────────────────────────────────────────────────
 
+export interface CheckDbReadyOptions {
+  $queryRaw: (
+    query: TemplateStringsArray,
+    ...values: unknown[]
+  ) => Promise<unknown>;
+}
+
 /**
  * DB-aware readiness check backing GET /health/ready. Runs a lightweight
  * `SELECT 1` and reports whether Postgres is actually reachable — unlike
@@ -495,12 +502,9 @@ export function buildDeletionClients(env: NodeJS.ProcessEnv): {
  * slice of PrismaClient so it's unit-testable with a mocked/injected client,
  * no real I/O.
  */
-export async function checkDbReady(prisma: {
-  $queryRaw: (
-    query: TemplateStringsArray,
-    ...values: unknown[]
-  ) => Promise<unknown>;
-}): Promise<boolean> {
+export async function checkDbReady(
+  prisma: CheckDbReadyOptions,
+): Promise<boolean> {
   try {
     await prisma.$queryRaw`SELECT 1`;
     return true;

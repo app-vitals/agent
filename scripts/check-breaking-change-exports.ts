@@ -263,13 +263,15 @@ function listDirIn(srcRoot: string, pkgDir: string) {
   };
 }
 
-/** tsconfig for the declaration-only emit of one side. */
-export function emitTsconfig(opts: {
+export interface EmitTsconfigOptions {
   srcRoot: string;
   outDir: string;
   files: string[];
   paths: Record<string, string[]>;
-}): string {
+}
+
+/** tsconfig for the declaration-only emit of one side. */
+export function emitTsconfig(opts: EmitTsconfigOptions): string {
   return JSON.stringify(
     {
       compilerOptions: {
@@ -433,6 +435,10 @@ export function declarationClosure(
   return seen;
 }
 
+export interface SelectAffectedSubpathsOptions {
+  all?: boolean;
+}
+
 /**
  * Subpaths whose surface could differ between base and head: the export is
  * new, removed or retargeted, or a declaration file in its (conservative)
@@ -444,7 +450,7 @@ export function declarationClosure(
 export function selectAffectedSubpaths(
   base: SideSurface,
   head: SideSurface,
-  opts: { all?: boolean } = {},
+  opts: SelectAffectedSubpathsOptions = {},
 ): Record<string, string[]> {
   const changed = new Set<string>();
   for (const f of new Set([...base.decls.keys(), ...head.decls.keys()])) {

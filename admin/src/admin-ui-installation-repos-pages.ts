@@ -332,10 +332,15 @@ export function renderGithubSyncCard(
     </div>`;
 }
 
+export interface RenderInstallationReposBodyOptions {
+  appIdMismatch?: boolean;
+  timezone?: string;
+}
+
 /** The card body: read-only repos per org with the user-can-push hint (only when known). */
 export function renderInstallationReposBody(
   view: InstallationReposView,
-  opts: { appIdMismatch?: boolean; timezone?: string } = {},
+  opts: RenderInstallationReposBodyOptions = {},
 ): string {
   const sync = renderInstallationSyncStatus(view, opts.timezone);
   if (view.orgs.length === 0 || view.orgs.every((o) => o.repos.length === 0)) {

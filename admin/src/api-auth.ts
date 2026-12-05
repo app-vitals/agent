@@ -169,16 +169,17 @@ function isMemberUseRoute(method: string, path: string): boolean {
 const isPlatformOpsRoute = routeMatchers(PLATFORM_OPS_ROUTES);
 const isAgentCrossRoute = routeMatchers(AGENT_CROSS_ROUTES);
 
+export interface RequireScopeOptions {
+  get: (k: "scope") => unknown;
+}
+
 /**
  * Handler-side guard for routes on PLATFORM_OPS_ROUTES. The middleware already
  * 403s other callers' methods; this keeps a `platform.read` caller out even if
  * a handler is mounted behind a different method. Admin, agent and session
  * callers are unaffected.
  */
-export function requireScope(
-  c: { get: (k: "scope") => unknown },
-  need: "ops",
-): void {
+export function requireScope(c: RequireScopeOptions, need: "ops"): void {
   const kind = (c.get("scope") as AdminScope | undefined)?.kind;
   if (need === "ops" && kind === "platform-read") {
     throw new ForbiddenError("Platform ops scope required");
@@ -241,24 +242,7 @@ export { lookupAdminApiKey };
 
 // ─── Middleware factory ───────────────────────────────────────────────────────
 
-/**
- * Returns a Hono middleware that accepts either:
- * (a) a valid session cookie (JWT in admin_session cookie), OR
- * (b) a valid bearer token — checked in this order:
- *     1. Matches a SHIPWRIGHT_ADMIN_API_KEYS env key with scope=* → isAdmin, bypass
- *     2. Matches a SHIPWRIGHT_ADMIN_API_KEYS env key with scope=<agentId> → enforce agentId
- *     3. Validates via agentTokenService.validate() (DB token path)
- *
- * Decision tree:
- *   1. Authorization header present?
- *      - Yes, starts with "Bearer " → check env keys, then DB token → pass or 401
- *      - Yes, malformed → 401 (no cookie fallback)
- *      - No → try session cookie
- *   2. Cookie present?
- *      - Yes → verify JWT → pass or 401
- *      - No → 401
- */
-export function createAdminAuthMiddleware(deps: {
+export interface CreateAdminAuthMiddlewareOptions {
   sessionSecret: string;
   agentTokenService: Pick<AgentTokenService, "validate">;
   adminApiKeys?: Map<string, AdminApiKey>;
@@ -286,7 +270,28 @@ export function createAdminAuthMiddleware(deps: {
    * platform table (tools-token-policy.ts). An undeclared /agents/** route is denied.
    */
   toolsTokenPolicy?: readonly ToolsTokenPolicyRule[];
-}): MiddlewareHandler<AdminAuthEnv> {
+}
+
+/**
+ * Returns a Hono middleware that accepts either:
+ * (a) a valid session cookie (JWT in admin_session cookie), OR
+ * (b) a valid bearer token — checked in this order:
+ *     1. Matches a SHIPWRIGHT_ADMIN_API_KEYS env key with scope=* → isAdmin, bypass
+ *     2. Matches a SHIPWRIGHT_ADMIN_API_KEYS env key with scope=<agentId> → enforce agentId
+ *     3. Validates via agentTokenService.validate() (DB token path)
+ *
+ * Decision tree:
+ *   1. Authorization header present?
+ *      - Yes, starts with "Bearer " → check env keys, then DB token → pass or 401
+ *      - Yes, malformed → 401 (no cookie fallback)
+ *      - No → try session cookie
+ *   2. Cookie present?
+ *      - Yes → verify JWT → pass or 401
+ *      - No → 401
+ */
+export function createAdminAuthMiddleware(
+  deps: CreateAdminAuthMiddlewareOptions,
+): MiddlewareHandler<AdminAuthEnv> {
   const { sessionSecret, agentTokenService, adminApiKeys, agentMemberService } =
     deps;
   const callerScopeResolver =

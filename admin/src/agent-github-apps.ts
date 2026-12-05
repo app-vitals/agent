@@ -635,6 +635,12 @@ export interface GitHubAppBackfillResult {
   skipped: Array<{ agentId: string; appId: string | null; reason: string }>;
 }
 
+export interface BackfillAgentGitHubAppsFromEnvOptions {
+  prisma: PrismaClient;
+  crypto: TokenCrypto;
+  logger?: Pick<Console, "log" | "warn">;
+}
+
 /**
  * Copy each agent's enabled GH_APP_* AgentEnv rows into one AgentGitHubApp row
  * (priority 0). Idempotent: an agent that already has a row for that appId is
@@ -644,11 +650,9 @@ export interface GitHubAppBackfillResult {
  * are never modified. Skips are logged; per-agent errors are reported as
  * skips and never abort the run.
  */
-export async function backfillAgentGitHubAppsFromEnv(deps: {
-  prisma: PrismaClient;
-  crypto: TokenCrypto;
-  logger?: Pick<Console, "log" | "warn">;
-}): Promise<GitHubAppBackfillResult> {
+export async function backfillAgentGitHubAppsFromEnv(
+  deps: BackfillAgentGitHubAppsFromEnvOptions,
+): Promise<GitHubAppBackfillResult> {
   const { prisma, crypto, logger = console } = deps;
   const result: GitHubAppBackfillResult = {
     created: [],
@@ -823,6 +827,12 @@ export interface LegacyEnvDropResult {
   skipped: Array<{ agentId: string; reason: string }>;
 }
 
+export interface DropCoveredLegacyGitHubAppEnvOptions {
+  prisma: PrismaClient;
+  crypto: TokenCrypto;
+  logger?: Pick<Console, "log" | "warn">;
+}
+
 /**
  * Delete the legacy GH_APP_* AgentEnv rows of every agent that already has a
  * matching AgentGitHubApp row, so the env path can never resurface a stale
@@ -831,11 +841,9 @@ export interface LegacyEnvDropResult {
  * run finds nothing. A per-agent delete failure is logged and skipped, never
  * aborting the run.
  */
-export async function dropCoveredLegacyGitHubAppEnv(deps: {
-  prisma: PrismaClient;
-  crypto: TokenCrypto;
-  logger?: Pick<Console, "log" | "warn">;
-}): Promise<LegacyEnvDropResult> {
+export async function dropCoveredLegacyGitHubAppEnv(
+  deps: DropCoveredLegacyGitHubAppEnvOptions,
+): Promise<LegacyEnvDropResult> {
   const { prisma, crypto, logger = console } = deps;
   const result: LegacyEnvDropResult = { dropped: [], skipped: [] };
 

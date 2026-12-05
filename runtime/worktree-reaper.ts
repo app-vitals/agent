@@ -201,15 +201,19 @@ export async function reconcileStaleWorktrees(
 
 // ─── Production deps ──────────────────────────────────────────────────────────
 
+export interface BuildProductionDepsOptions {
+  clock?: Clock;
+  getScopedRepos?: () => string[];
+}
+
 /**
  * Production deps for `reconcileStaleWorktrees()`. Reads the policy refs and
  * worktrees/ from the resolved workspace path, and shells out to `git
  * worktree remove --force` for the actual removal.
  */
-export function buildProductionDeps(opts?: {
-  clock?: Clock;
-  getScopedRepos?: () => string[];
-}): WorktreeReaperDeps {
+export function buildProductionDeps(
+  opts?: BuildProductionDepsOptions,
+): WorktreeReaperDeps {
   const workspacePath = resolveWorkspacePath();
 
   return {

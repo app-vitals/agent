@@ -196,15 +196,19 @@ function outcomeClause(value: string): Prisma.AgentCronRunWhereInput {
   return { skipped: false, outcome: value };
 }
 
+export interface BuildOutcomeWhereOptions {
+  outcome?: string;
+  outcomes?: string[];
+}
+
 /**
  * Translate the `outcome` / `outcomes` list options into a where fragment.
  * `outcomes` (OR'd) wins over the legacy single `outcome`; an empty `outcomes`
  * array is no filter (it does not fall back to `outcome`).
  */
-export function buildOutcomeWhere(opts?: {
-  outcome?: string;
-  outcomes?: string[];
-}): Prisma.AgentCronRunWhereInput {
+export function buildOutcomeWhere(
+  opts?: BuildOutcomeWhereOptions,
+): Prisma.AgentCronRunWhereInput {
   if (opts?.outcomes !== undefined) {
     return opts.outcomes.length > 0
       ? { OR: opts.outcomes.map(outcomeClause) }

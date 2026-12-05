@@ -57,13 +57,18 @@ export interface CallerScopeDeps {
 /** How the caller relates to the platform/account: see resolveViewerRole. */
 export type ViewerRole = "admin" | "owner" | "member";
 
+export interface ResolveViewerRoleOptions {
+  email: string;
+  isAdmin: boolean;
+}
+
 /**
  * The caller's role: `admin` for allowlisted callers, otherwise the
  * AccountMember.role (`owner` | `member`), or null when the caller has no
  * account. Independent of the self-serve setting.
  */
 export async function resolveViewerRole(
-  input: { email: string; isAdmin: boolean },
+  input: ResolveViewerRoleOptions,
   deps: Pick<CallerScopeDeps, "getAccountMembershipByEmail">,
 ): Promise<ViewerRole | null> {
   if (input.isAdmin) return "admin";
@@ -155,6 +160,10 @@ export function taskStoreViewScope(scope: CallerScope): TaskStoreViewScope {
   };
 }
 
+export interface ResolveMemberRepoScopeOptions {
+  listAgentRepos(agentIds: string[]): Promise<string[][]>;
+}
+
 /**
  * Repos a caller's views may show (ACM-7.5): the deduplicated union of
  * Agent.repos over the agents in their scope. `null` means unrestricted
@@ -163,7 +172,7 @@ export function taskStoreViewScope(scope: CallerScope): TaskStoreViewScope {
  */
 export async function resolveMemberRepoScope(
   scope: CallerScope,
-  deps: { listAgentRepos(agentIds: string[]): Promise<string[][]> },
+  deps: ResolveMemberRepoScopeOptions,
 ): Promise<string[] | null> {
   if (scope.kind === "all") return null;
   if (scope.agentIds.length === 0) return [];
@@ -193,12 +202,16 @@ export function createCallerScopeResolver(
   return (email, isAdmin) => resolveCallerScope({ email, isAdmin }, deps);
 }
 
-/** Wire the resolver's I/O to the real services. */
-export function callerScopeDepsFromServices(services: {
+export interface CallerScopeDepsFromServicesOptions {
   accountService: Pick<AccountService, "getByMemberEmail" | "listAgentIds"> &
     Partial<Pick<AccountService, "getMembershipByEmail">>;
   agentMemberService: Pick<AgentMemberService, "listByEmail">;
-}): CallerScopeDeps {
+}
+
+/** Wire the resolver's I/O to the real services. */
+export function callerScopeDepsFromServices(
+  services: CallerScopeDepsFromServicesOptions,
+): CallerScopeDeps {
   const getMembership = services.accountService.getMembershipByEmail?.bind(
     services.accountService,
   );
@@ -231,15 +244,19 @@ export function memberOnlyCallerScopeResolver(
   });
 }
 
-/** Wire the repo-scope resolver's I/O to Prisma. */
-export function agentRepoDepsFromPrisma(prisma: {
+export interface AgentRepoDepsFromPrismaOptions {
   agent: {
     findMany(args: {
       where: { id: { in: string[] } };
       select: { repos: true };
     }): Promise<{ repos: string[] }[]>;
   };
-}): Parameters<typeof resolveMemberRepoScope>[1] {
+}
+
+/** Wire the repo-scope resolver's I/O to Prisma. */
+export function agentRepoDepsFromPrisma(
+  prisma: AgentRepoDepsFromPrismaOptions,
+): Parameters<typeof resolveMemberRepoScope>[1] {
   return {
     listAgentRepos: async (agentIds) =>
       (

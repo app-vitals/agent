@@ -39,10 +39,15 @@ export function permissionWarnings(
     : [GHE_WARNINGS.lookup_members_read];
 }
 
+export interface ResolveValidationOptions {
+  name: string;
+  levels: readonly string[];
+}
+
 /** Status comes from the required permission only; warnings ride alongside. */
 export function resolveValidation(
   role: GheRole,
-  required: { name: string; levels: readonly string[] },
+  required: ResolveValidationOptions,
   granted: Record<string, string>,
 ): {
   status: "valid" | "missing_permission";

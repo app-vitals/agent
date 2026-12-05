@@ -142,13 +142,17 @@ const runNowRoute = createRoute({
   },
 });
 
+export interface RegisterCronRunNowRoutesOptions {
+  cronRunNow?: CronRunNowDeps;
+}
+
 /**
  * Register the run-now route on the admin app. Must run after the /agents/*
  * auth middleware is mounted.
  */
 export function registerCronRunNowRoutes(
   app: OpenAPIHono<AdminAuthEnv>,
-  deps: { cronRunNow?: CronRunNowDeps },
+  deps: RegisterCronRunNowRoutesOptions,
 ): void {
   const { cronRunNow } = deps;
   const enabled = cronRunNow?.config.enabled === true;

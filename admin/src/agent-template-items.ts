@@ -61,6 +61,11 @@ export function openTemplateItemPayload(
   return { ...payload, value: crypto.decrypt(payload.value) };
 }
 
+export interface AssertMarketplaceTemplateItemOptions {
+  source: string;
+  ref?: string | null;
+}
+
 /**
  * Throws UnprocessableEntityError (422) unless a marketplace item's key (the
  * marketplace name) and payload ({source, ref?}) pass the same validators as
@@ -68,7 +73,7 @@ export function openTemplateItemPayload(
  */
 export function assertMarketplaceTemplateItem(
   key: string,
-  payload: { source: string; ref?: string | null },
+  payload: AssertMarketplaceTemplateItemOptions,
 ): void {
   validateMarketplaceName(key);
   validateMarketplaceSource(payload.source);
