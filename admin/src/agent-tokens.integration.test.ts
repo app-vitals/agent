@@ -119,7 +119,7 @@ describeOrSkip("AgentTokenService (integration)", () => {
   it("validate() returns null for a revoked token", async () => {
     const agentId = await createAgent(prisma);
     const { token, rawToken } = await service.create(agentId);
-    await service.revoke(token.id);
+    await service.revoke(token.id, agentId);
     const result = await service.validate(rawToken);
     expect(result).toBeNull();
   });
@@ -129,13 +129,27 @@ describeOrSkip("AgentTokenService (integration)", () => {
   it("revoke() sets revokedAt on the token", async () => {
     const agentId = await createAgent(prisma);
     const { token } = await service.create(agentId);
-    const revoked = await service.revoke(token.id);
+    const revoked = await service.revoke(token.id, agentId);
     expect(revoked).not.toBeNull();
     expect(revoked?.revokedAt).not.toBeNull();
   });
 
+  it("revoke() returns null and leaves the token live when agentId does not own it", async () => {
+    const ownerId = await createAgent(prisma);
+    const otherId = await createAgent(prisma);
+    const { token, rawToken } = await service.create(ownerId);
+    const result = await service.revoke(token.id, otherId);
+    expect(result).toBeNull();
+    expect((await service.getById(token.id))?.revokedAt).toBeNull();
+    expect(await service.validate(rawToken)).toEqual({
+      agentId: ownerId,
+      kind: "runtime",
+    });
+  });
+
   it("revoke() returns null for unknown tokenId (P2025)", async () => {
-    const result = await service.revoke("nonexistent-id");
+    const agentId = await createAgent(prisma);
+    const result = await service.revoke("nonexistent-id", agentId);
     expect(result).toBeNull();
   });
 

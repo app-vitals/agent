@@ -20,6 +20,7 @@ import type {
   ReconcileResult,
   ReconcileTarget,
 } from "./agent-provisioner.ts";
+import { makeInMemoryAgentTokenService } from "./agent-tokens.fixtures.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
 import type { AdminDeps } from "./agents-api.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
@@ -1615,6 +1616,50 @@ describe("admin API — tokens", () => {
       headers: { Cookie: `admin_session=${cookie}` },
     });
     expect(res.status).toBe(204);
+  });
+});
+
+// ─── Token revoke is bound to the owning agent ───────────────────────────────
+
+describe("admin API — token revoke is bound to the owning agent", () => {
+  const OTHER_AGENT_ID = "agent-test-other-999";
+
+  it("DELETE /agents/A/tokens/<B's token> leaves B's token live", async () => {
+    const tokenService = makeInMemoryAgentTokenService();
+    const { token: tokenB, rawToken: rawB } =
+      await tokenService.create(OTHER_AGENT_ID);
+    const app = createAdminApp({
+      ...makeMockDeps(),
+      agentTokenService: tokenService,
+    });
+    const cookie = await makeSessionCookie();
+    const res = await app.request(`/agents/${AGENT_ID}/tokens/${tokenB.id}`, {
+      method: "DELETE",
+      headers: { Cookie: `admin_session=${cookie}` },
+    });
+    expect(res.status).toBe(204);
+    expect((await tokenService.getById(tokenB.id))?.revokedAt).toBeNull();
+    expect(await tokenService.validate(rawB)).toEqual({
+      agentId: OTHER_AGENT_ID,
+      kind: "runtime",
+    });
+  });
+
+  it("DELETE /agents/B/tokens/<B's token> revokes it (owner path still works)", async () => {
+    const tokenService = makeInMemoryAgentTokenService();
+    const { token: tokenB, rawToken: rawB } =
+      await tokenService.create(OTHER_AGENT_ID);
+    const app = createAdminApp({
+      ...makeMockDeps(),
+      agentTokenService: tokenService,
+    });
+    const cookie = await makeSessionCookie();
+    const res = await app.request(
+      `/agents/${OTHER_AGENT_ID}/tokens/${tokenB.id}`,
+      { method: "DELETE", headers: { Cookie: `admin_session=${cookie}` } },
+    );
+    expect(res.status).toBe(204);
+    expect(await tokenService.validate(rawB)).toBeNull();
   });
 });
 

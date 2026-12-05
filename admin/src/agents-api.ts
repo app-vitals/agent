@@ -3362,8 +3362,8 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
 
   // DELETE /agents/:id/tokens/:tokenId — revoke a token
   app.openapi(deleteTokenRoute, async (c) => {
-    const { tokenId } = c.req.valid("param");
-    await agentTokenService.revoke(tokenId);
+    const { id: agentId, tokenId } = c.req.valid("param");
+    await agentTokenService.revoke(tokenId, agentId);
     return c.body(null, 204);
   });
 
