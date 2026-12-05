@@ -10,13 +10,15 @@
  *  1. ensureAgentHome
  *  2. Health server — binds immediately so kubelet probes stay green during setup
  *  3. runMiseStartup + installPlugins (defaults)
- *  4. Config sync — fetch AgentConfigBundle, apply env, install agent plugins (await first)
+ *  4. Config sync — fetch AgentConfigBundle, apply env, install agent plugins (await first);
+ *     each tick also (re)starts and refreshes the MCP proxy child
  *  5. reconcileTemplate + reconcileSystemCrons — best-effort, non-fatal
  *  6. Cron sync loop (60s)
  *  7. Slack Bolt Socket Mode app
  *  8. Graceful SIGTERM/SIGINT shutdown
  */
 
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { initSentry } from "@app-vitals/agent-lib/sentry";
 import * as Sentry from "@sentry/bun";
@@ -86,6 +88,7 @@ import {
 } from "./health.ts";
 import { HttpChatServiceClient } from "./http-chat-service-client.ts";
 import { buildLogPrefix } from "./log-prefix.ts";
+import { McpProxySupervisor } from "./mcp-proxy-supervisor.ts";
 import { validatePiperVoice } from "./piper-voice.ts";
 import { createPluginSyncGate, trackExecFailures } from "./plugin-sync-gate.ts";
 import { makeProcessNonDumpable, type PrctlFn } from "./process-hardening.ts";
@@ -483,6 +486,12 @@ export async function startAgent(
 
   // ─── Step 4: Config sync ──────────────────────────────────────────────────────
 
+  // MCP proxy (mcp-proxy-supervisor.ts): a non-dumpable child that fetches its
+  // backend registry and credentials from the admin API with the runtime key
+  // (handed over stdin, never env or argv) and is the one MCP server written
+  // into ~/.claude.json. Started and refreshed by every config-sync tick.
+  let mcpProxy: McpProxySupervisor | undefined;
+
   if (runtimeClient && agentId) {
     let configNotFoundLogged = false;
     const voiceEnvBaseline: Record<string, string | undefined> = {
@@ -692,12 +701,39 @@ export async function startAgent(
       }
     }
 
-    // Await first sync so ANTHROPIC_API_KEY is set before Slack starts
-    await syncConfig();
+    mcpProxy = new McpProxySupervisor({
+      apiUrl: config.shipwright.apiUrl ?? "",
+      agentId,
+      apiKey: config.shipwright.apiKey ?? "",
+      claudeJsonPath: join(process.env.HOME ?? homedir(), ".claude.json"),
+    });
+    const proxy = mcpProxy;
+
+    // Independent of the bundle fetch: a failed or 404 config tick still
+    // starts/refreshes the proxy. Never throws.
+    async function syncMcpProxy() {
+      try {
+        await proxy.refresh();
+      } catch (err) {
+        console.error(
+          "[mcp-proxy] start/refresh failed (non-fatal, retried next sync):",
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+    }
+
+    async function syncConfigAndProxy() {
+      await syncConfig();
+      await syncMcpProxy();
+    }
+
+    // Await first sync so ANTHROPIC_API_KEY is set before Slack starts (and
+    // the proxy is registered before the first Claude run).
+    await syncConfigAndProxy();
     // A tick installs plugins by spawning `claude plugin …` subprocesses, so
     // one that outlasts the 60s interval must not overlap the next: the
     // overlapping ticks starve each other until the health probe times out.
-    const syncConfigTick = singleFlight(syncConfig, {
+    const syncConfigTick = singleFlight(syncConfigAndProxy, {
       onSkip: (inFlightMs) =>
         console.warn(
           `[config-sync] tick skipped: the previous sync has been running for ${inFlightMs}ms`,
@@ -992,6 +1028,10 @@ export async function startAgent(
       console.log(`[agent] cron unscheduled on shutdown: ${id}`);
     }
     cronTasks.clear();
+
+    // Stop the MCP proxy child (it would also exit on its own once our end of
+    // its stdin closes).
+    await mcpProxy?.stop().catch(() => {});
 
     // Close the Slack socket (bounded — don't let Bolt hang indefinitely).
     // Skipped entirely when Slack never started (offline mode).
