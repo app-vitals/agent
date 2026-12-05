@@ -333,7 +333,10 @@ describe("OpenAPI classification", () => {
     const A = JSON.parse(a).paths["/items"];
     const B = JSON.parse(b).paths["/items"];
     const removed = Object.keys(A).some((k) => !(k in B));
-    return { status: removed ? 1 : 0 };
+    const requiredAdded = Object.keys(B).some(
+      (k) => B[k]?.requestBody?.required === true && !A[k]?.requestBody,
+    );
+    return { status: removed || requiredAdded ? 1 : 0 };
   };
 
   test("interprets exit codes: 0 clean, 1 breaking, other/spawn/signal failed", () => {
@@ -378,17 +381,47 @@ describe("OpenAPI classification", () => {
     });
     expect(ok.code).toBe(0);
   });
-  test("new required request field is breaking (runner exit 1) and needs pairing config", async () => {
+  test("new required request field is breaking and keeps the downstream pairing rule", async () => {
+    const withBody = (required: boolean) =>
+      SPEC({
+        post: {
+          requestBody: {
+            required,
+            content: { "application/json": { schema: { type: "object" } } },
+          },
+          responses: { "201": { description: "c" } },
+        },
+      });
     const { deps } = mk(["admin/openapi.json"], {
       specs: {
-        "mb:admin/openapi.json": SPEC(),
-        "headsha:admin/openapi.json": SPEC({ extra: true }),
+        "mb:admin/openapi.json": SPEC({
+          post: { responses: { "201": { description: "c" } } },
+        }),
+        "headsha:admin/openapi.json": withBody(true),
       },
-      oasdiff: () => ({ status: 1 }),
+      oasdiff: real,
     });
-    const r = await run(env, deps); // no task-store env => fail closed
-    expect(r.code).toBe(1);
-    noLeak(r.messages);
+    const missing = await run(pairingEnv, {
+      ...deps,
+      makeClients: () => fakes({ pr: [{ id: "T-1" }] }),
+    });
+    expect(missing.code).toBe(1);
+    expect(missing.messages.join()).toContain("2 downstream task(s) missing");
+    noLeak(missing.messages);
+    const covered = await run(pairingEnv, {
+      ...deps,
+      makeClients: () =>
+        fakes({
+          pr: [{ id: "T-1" }],
+          byRepo: Object.fromEntries(
+            SECRET_REPOS.map((r) => [
+              r,
+              [{ id: "D", dependencies: ["T-1@released"] }],
+            ]),
+          ),
+        }),
+    });
+    expect(covered.code).toBe(0);
   });
   test("a spec new at head (absent at merge base) is non-breaking without running oasdiff", async () => {
     let ran = false;
