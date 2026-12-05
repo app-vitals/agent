@@ -57,6 +57,18 @@ describe("help catalogue", () => {
     expect(expires).not.toContain("upgraded");
   });
 
+  test("push badge copy describes the agent's bound GitHub user, not the viewer", () => {
+    for (const id of ["badge-user-can-push", "badge-user-cannot-push"]) {
+      const summary = getHelpEntry(id)?.summary ?? "";
+      expect(summary).toContain("GitHub user bound to this agent");
+      expect(summary).not.toContain("Your");
+    }
+    expect(getHelpEntry("badge-user-can-push")?.summary).toContain("can push");
+    expect(getHelpEntry("badge-user-cannot-push")?.summary).toContain(
+      "cannot push",
+    );
+  });
+
   test("unknown and prototype ids return undefined", () => {
     for (const id of ["nope", "__proto__", "constructor", "toString", ""]) {
       expect(getHelpEntry(id)).toBeUndefined();

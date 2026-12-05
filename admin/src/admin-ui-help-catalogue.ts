@@ -72,13 +72,12 @@ export const HELP_CATALOGUE = {
     anchor: "badge-from-helm-values",
   },
   "badge-user-can-push": {
-    summary:
-      "Your GitHub account has write access to this repository, so changes you push will be accepted.",
+    summary: "The GitHub user bound to this agent can push to this repository.",
     anchor: "badge-user-can-push",
   },
   "badge-user-cannot-push": {
     summary:
-      "Your GitHub account lacks write access to this repository, so you cannot push changes to it.",
+      "The GitHub user bound to this agent cannot push to this repository.",
     anchor: "badge-user-cannot-push",
   },
 } as const satisfies Record<string, HelpEntry>;
