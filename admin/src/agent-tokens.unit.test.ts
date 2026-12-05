@@ -53,6 +53,22 @@ function makeService() {
       },
       findUnique: async ({ where }: { where: { token: string } }) =>
         rows.find((r) => r.token === where.token) ?? null,
+      // Mirrors Prisma: throws P2025 when no row matches the full where.
+      update: async ({
+        where,
+        data,
+      }: {
+        where: { id: string; agentId: string };
+        data: { revokedAt: Date };
+      }) => {
+        const row = rows.find(
+          (r) => r.id === where.id && r.agentId === where.agentId,
+        );
+        if (!row)
+          throw Object.assign(new Error("not found"), { code: "P2025" });
+        row.revokedAt = data.revokedAt;
+        return row;
+      },
     },
   } as unknown as PrismaClient;
   return { service: new AgentTokenService(prisma), rows };
@@ -107,6 +123,35 @@ describe("AgentTokenService kind", () => {
     const { rawToken } = await service.create("agent-1");
     (rows[0] as Row).kind = "admin";
     expect(await service.validate(rawToken)).toBeNull();
+  });
+});
+
+describe("AgentTokenService revoke", () => {
+  it("revoke() sets revokedAt when tokenId and agentId match", async () => {
+    const { service, rows } = makeService();
+    await service.create("agent-1");
+    const revoked = await service.revoke(rows[0]?.id as string, "agent-1");
+    expect(revoked?.revokedAt).toBeInstanceOf(Date);
+    expect(rows[0]?.revokedAt).toBeInstanceOf(Date);
+  });
+
+  it("revoke() returns null and changes nothing when agentId does not own the token", async () => {
+    const { service, rows } = makeService();
+    const { rawToken } = await service.create("agent-1");
+    const result = await service.revoke(rows[0]?.id as string, "agent-2");
+    expect(result).toBeNull();
+    expect(rows[0]?.revokedAt).toBeNull();
+    expect(await service.validate(rawToken)).toEqual({
+      agentId: "agent-1",
+      kind: "runtime",
+    });
+  });
+
+  it("revoke() returns null for an unknown tokenId", async () => {
+    const { service, rows } = makeService();
+    await service.create("agent-1");
+    expect(await service.revoke("no-such-token", "agent-1")).toBeNull();
+    expect(rows[0]?.revokedAt).toBeNull();
   });
 });
 

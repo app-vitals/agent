@@ -27,6 +27,7 @@ import {
   TOOL_ID,
 } from "./admin-ui.fixtures.ts";
 import { createAdminUIApp } from "./admin-ui.ts";
+import { makeInMemoryAgentTokenService } from "./agent-tokens.fixtures.ts";
 import { AnthropicCredentialsBlockedError } from "./anthropic-credential-guard.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import type { PushService } from "./push-service.ts";
@@ -7872,6 +7873,58 @@ describe("admin UI — POST /admin/push/notify", () => {
       ok: true,
       delivered: 2,
       pruned: 1,
+    });
+  });
+});
+
+// ─── Token revoke is bound to the agent in the URL ───────────────────────────
+
+describe("admin UI — token revoke cannot reach another agent's token", () => {
+  const CALLER = "caller@example.com";
+  const OTHER_AGENT_ID = "agent-test-other-999";
+
+  it("owner of agent A revoking agent B's token via A's URL leaves B's token live", async () => {
+    const tokenService = makeInMemoryAgentTokenService();
+    const { token: tokenB, rawToken: rawB } =
+      await tokenService.create(OTHER_AGENT_ID);
+    const base = makeMockDeps();
+    const app = createAdminUIApp(
+      makeMockDeps({
+        agentTokenService: tokenService,
+        callerScopeResolver: async () => ({
+          kind: "scoped" as const,
+          accountId: "acct-a",
+          agentIds: [AGENT_ID],
+          role: "owner" as const,
+        }),
+        agentService: {
+          ...base.agentService,
+          getDetail: async (id: string) => {
+            const detail = await base.agentService.getDetail(id);
+            return detail && { ...detail, accountId: "acct-a" };
+          },
+        },
+      }),
+    );
+    const cookie = await makeSessionCookie(
+      SESSION_SECRET,
+      "google-sub-caller",
+      CALLER,
+      false,
+    );
+    const res = await app.request(
+      `/admin/agents/${AGENT_ID}/tokens/${tokenB.id}/revoke`,
+      {
+        method: "POST",
+        body: "",
+        headers: { Cookie: `admin_session=${cookie}` },
+      },
+    );
+    expect(res.status).toBe(302);
+    expect((await tokenService.getById(tokenB.id))?.revokedAt).toBeNull();
+    expect(await tokenService.validate(rawB)).toEqual({
+      agentId: OTHER_AGENT_ID,
+      kind: "runtime",
     });
   });
 });

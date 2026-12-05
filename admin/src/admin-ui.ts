@@ -4055,7 +4055,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         return new Response("Forbidden", { status: 403 });
       }
       try {
-        await agentTokenService.revoke(tokenId);
+        await agentTokenService.revoke(tokenId, agentId);
       } catch {
         // ignore errors — redirect back regardless
       }

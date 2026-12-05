@@ -105,13 +105,16 @@ export class AgentTokenService {
   }
 
   /**
-   * Revoke a token by ID. Returns the updated record, or null if not found (P2025).
-   * Re-throws all other errors so real failures aren't silently swallowed.
+   * Revoke a token by ID, scoped to the agent that owns it. Returns the updated
+   * record, or null if no token matches both `tokenId` and `agentId` (P2025).
+   * The agentId filter stops a caller managing one agent from revoking another
+   * agent's token. Re-throws all other errors so real failures aren't silently
+   * swallowed.
    */
-  async revoke(tokenId: string): Promise<AgentToken | null> {
+  async revoke(tokenId: string, agentId: string): Promise<AgentToken | null> {
     try {
       return await this.prisma.agentToken.update({
-        where: { id: tokenId },
+        where: { id: tokenId, agentId },
         data: { revokedAt: this.clock.now() },
       });
     } catch (err: unknown) {

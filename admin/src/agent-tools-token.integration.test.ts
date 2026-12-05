@@ -72,7 +72,7 @@ describeOrSkip("AgentToolsTokenService (integration)", () => {
     const id = await newAgent("agent-a");
     await svc.ensureToolsToken(id);
     const [tok] = await tokens.listForAgent(id);
-    await tokens.revoke((tok as { id: string }).id);
+    await tokens.revoke((tok as { id: string }).id, id);
     expect(await svc.ensureToolsToken(id)).toBe("created");
     const raw = await envs.getValue(id, TOOLS_TOKEN_ENV_KEY);
     expect((await tokens.validate(raw as string))?.kind).toBe("tools");
