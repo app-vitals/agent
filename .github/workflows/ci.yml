@@ -111,14 +111,25 @@ jobs:
           sudo install -m 0755 "$dir/oasdiff" /usr/local/bin/oasdiff
           oasdiff --version
 
+      # squawk classifies Prisma migration changes in the breaking-change gate
+      # (only its breaking-change rules are consulted, see SQUAWK_BREAKING_RULES).
+      # Pinned npm release; the linux binary ships as a platform package.
+      - name: Install squawk
+        env:
+          SQUAWK_VERSION: 2.74.0
+        run: |
+          set -euo pipefail
+          npm install -g "squawk-cli@$SQUAWK_VERSION"
+          squawk --version
+
       # Breaking-change gate: a PR touching a contract path declared in
       # .shipwright/contract.json must be linked to a planned task, and every
       # downstream repo the conductor lists must have a task depending on it
-      # @released, unless every changed path is an OpenAPI spec that oasdiff
-      # classifies as non-breaking against the merge base, or every changed
-      # path is exported TypeScript that break-check classifies as additive or
-      # non-breaking (declarations are emitted for the merge base and head).
-      # Passes on push
+      # @released, unless every changed path is classified non-breaking: an OpenAPI spec
+      # by oasdiff against the merge base, a Prisma migration by squawk (a schema
+      # change is covered by a migration in the same package), exported
+      # TypeScript by break-check (declarations are emitted for the merge base
+      # and head; additive changes pass). Passes on push
       # events and when no contract path changed.
       # Fork PRs receive no secrets, so they fail closed only when a contract
       # path changed. Output carries counts only, never repo names.

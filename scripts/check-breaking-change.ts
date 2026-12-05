@@ -11,8 +11,26 @@
  * OpenAPI specs (OPENAPI_SPECS) are classified with `oasdiff breaking
  * --fail-on ERR` against the merge-base copy: a clean result needs no
  * pairing, a breaking result applies the pairing rule, and any classifier
- * failure (missing binary, spawn error, unexpected exit) fails closed. Paths
- * with no classifier (Prisma, others) keep the touch => pairing rule.
+ * failure (missing binary, spawn error, unexpected exit) fails closed.
+ *
+ * Prisma migrations (PRISMA_MIGRATION_DIRS) are classified with squawk: only
+ * the migration .sql files added or changed since the merge base are linted
+ * (`squawk --reporter json`), and only findings whose rule is in
+ * SQUAWK_BREAKING_RULES count as breaking, plus any `CREATE UNIQUE INDEX`
+ * on a table the migration does not itself create (checked directly; squawk
+ * does not flag it as a unique constraint). Lock,
+ * downtime and style rules are
+ * never consulted: they flag purely additive migrations. A Prisma schema
+ * change (PRISMA_SCHEMA_PATHS) is covered when the same PR changes a migration
+ * in the same package, and fails the gate when it does not. Any squawk failure
+ * (spawn error, unexpected exit, unparseable JSON, syntax error) fails closed.
+ *
+ * The exported TypeScript surface of lib, runtime and admin/src is classified
+ * by scripts/check-breaking-change-exports.ts (declaration emit for the merge
+ * base and head, then a pinned break-check): additive and non-breaking
+ * changes need no pairing, breaking ones apply the pairing rule, and any
+ * emit/break-check failure fails closed. Every classifier must be clean to
+ * skip pairing. Paths with no classifier at all keep the touch => pairing rule.
  *
  * Public repo: output only ever says HOW MANY downstream tasks are missing,
  * never which repos, and no URL or response body is ever printed.
@@ -74,6 +92,209 @@ export function interpretOasdiff(o: OasdiffOutcome): Classification {
   if (o.status === 0) return "clean";
   if (o.status === 1) return "breaking";
   return "failed";
+}
+
+/**
+ * The ONE place that decides which squawk rules count as breaking. Widening
+ * the lint later (for example adding lock rules) is a change to this list.
+ * Verified against squawk-cli 2.74.0 `--reporter json` rule_name values.
+ */
+export const SQUAWK_BREAKING_RULES: readonly string[] = [
+  "ban-drop-column",
+  "ban-drop-table",
+  "ban-drop-type",
+  "ban-drop-constraint",
+  "ban-drop-default",
+  "renaming-column",
+  "renaming-table",
+  "renaming-object",
+  "changing-column-type",
+  "adding-not-nullable-field",
+  "adding-required-field",
+  "disallowed-unique-constraint",
+  "ban-drop-not-null",
+];
+
+/**
+ * Pseudo-rule reported for `CREATE UNIQUE INDEX`, the SQL Prisma emits for
+ * `@unique` / `@@unique`. squawk 2.74.0 reports that statement only as
+ * `require-concurrent-index-creation` (which also flags non-unique indexes),
+ * never as `disallowed-unique-constraint`, so the gate checks it directly.
+ */
+export const UNIQUE_INDEX_RULE = "create-unique-index";
+
+/**
+ * Removes `--` line comments and (nested) block comments, leaving quoted
+ * strings, quoted identifiers and dollar-quoted bodies intact. An unterminated
+ * comment swallows the rest of the input; Postgres rejects that SQL anyway and
+ * squawk reports it as a syntax error, which fails closed.
+ */
+export function stripSqlComments(sql: string): string {
+  let out = "";
+  let i = 0;
+  while (i < sql.length) {
+    const c = sql[i];
+    const two = sql.slice(i, i + 2);
+    if (two === "--") {
+      const nl = sql.indexOf("\n", i);
+      i = nl === -1 ? sql.length : nl;
+      out += " ";
+    } else if (two === "/*") {
+      let depth = 1;
+      i += 2;
+      while (i < sql.length && depth > 0) {
+        const t = sql.slice(i, i + 2);
+        if (t === "/*") {
+          depth++;
+          i += 2;
+        } else if (t === "*/") {
+          depth--;
+          i += 2;
+        } else i++;
+      }
+      out += " ";
+    } else if (c === "'" || c === '"') {
+      const end = sql.indexOf(c, i + 1);
+      const stop = end === -1 ? sql.length : end + 1;
+      out += sql.slice(i, stop);
+      i = stop;
+    } else if (c === "$") {
+      const tag = /^\$[A-Za-z_]*\$/.exec(sql.slice(i))?.[0];
+      if (tag) {
+        const end = sql.indexOf(tag, i + tag.length);
+        const stop = end === -1 ? sql.length : end + tag.length;
+        out += sql.slice(i, stop);
+        i = stop;
+      } else {
+        out += c;
+        i++;
+      }
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
+const IDENT = String.raw`(?:"(?:[^"]|"")+"|[A-Za-z_][\w$]*)`;
+const QIDENT = String.raw`${IDENT}(?:\s*\.\s*${IDENT})?`;
+
+/** Postgres identifier folding: unquoted parts lowercase, quoted kept as is. */
+function normalizeIdent(q: string): string {
+  return [...q.matchAll(new RegExp(IDENT, "g"))]
+    .map(([p]) =>
+      p.startsWith('"')
+        ? p.slice(1, -1).replaceAll('""', '"')
+        : p.toLowerCase(),
+    )
+    .join(".");
+}
+
+/**
+ * True when the migration (outside comments) creates a unique index on a
+ * table that it does not itself create. A unique index on a table created in
+ * the same migration (Prisma's `@unique` on a new model) is additive. Any
+ * unique index whose target table cannot be parsed counts, as does one on a
+ * table created with `IF NOT EXISTS` (it may already exist).
+ */
+export function hasUniqueIndexCreation(sql: string): boolean {
+  const s = stripSqlComments(sql);
+  const total = s.match(/\bCREATE\s+UNIQUE\s+INDEX\b/gi)?.length ?? 0;
+  if (total === 0) return false;
+  const created = new Set(
+    [
+      ...s.matchAll(
+        new RegExp(
+          String.raw`\bCREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+)?TABLE\s+(?!IF\s+NOT\s+EXISTS\b)(${QIDENT})`,
+          "gi",
+        ),
+      ),
+    ].map((m) => normalizeIdent(m[1])),
+  );
+  const targets = [
+    ...s.matchAll(
+      new RegExp(
+        String.raw`\bCREATE\s+UNIQUE\s+INDEX\b[^;]*?\sON\s+(?:ONLY\s+)?(${QIDENT})`,
+        "gi",
+      ),
+    ),
+  ].map((m) => normalizeIdent(m[1]));
+  if (targets.length !== total) return true; // unparseable: fail closed
+  return targets.some((t) => !created.has(t));
+}
+
+/** Prisma packages: migrations are classified by squawk, schema by coverage. */
+export const PRISMA_PACKAGES: readonly {
+  name: string;
+  migrationsDir: string;
+  /** A schema path is a file, or a directory when it has no extension match. */
+  schemaPaths: readonly string[];
+}[] = [
+  {
+    name: "admin",
+    migrationsDir: "admin/prisma/migrations",
+    schemaPaths: ["admin/prisma/schema"],
+  },
+  {
+    name: "chat",
+    migrationsDir: "chat/prisma/migrations",
+    schemaPaths: ["chat/prisma/schema.prisma"],
+  },
+];
+
+const underPath = (f: string, p: string) => f === p || f.startsWith(`${p}/`);
+
+/** True for a migration .sql file under a Prisma migrations directory. */
+export function isMigrationSql(file: string): boolean {
+  return PRISMA_PACKAGES.some(
+    (p) => file.startsWith(`${p.migrationsDir}/`) && file.endsWith(".sql"),
+  );
+}
+
+export type SquawkOutcome = {
+  status: number | null;
+  stdout: string;
+  /** True when the binary could not be spawned. */
+  error?: boolean;
+};
+
+export type SquawkVerdict =
+  | { kind: "failed" }
+  | { kind: "clean" }
+  | { kind: "breaking"; rules: string[] };
+
+/**
+ * squawk exits 1 whenever it reports any finding (even warnings), so the
+ * parsed JSON decides, and the exit status is only checked for consistency:
+ * 0 with no findings, 1 with findings, anything else fails closed. A
+ * `syntax-error` finding means the file was not analysed: fail closed.
+ */
+export function interpretSquawk(
+  o: SquawkOutcome,
+  rules: readonly string[] = SQUAWK_BREAKING_RULES,
+): SquawkVerdict {
+  if (o.error || (o.status !== 0 && o.status !== 1)) return { kind: "failed" };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(o.stdout);
+  } catch {
+    return { kind: "failed" };
+  }
+  if (!Array.isArray(parsed)) return { kind: "failed" };
+  const names: string[] = [];
+  for (const f of parsed) {
+    const n = (f as { rule_name?: unknown } | null)?.rule_name;
+    if (typeof n !== "string" || n === "syntax-error") {
+      return { kind: "failed" };
+    }
+    names.push(n);
+  }
+  if ((o.status === 0) !== (names.length === 0)) return { kind: "failed" };
+  const hits = [...new Set(names.filter((n) => rules.includes(n)))];
+  return hits.length > 0
+    ? { kind: "breaking", rules: hits }
+    : { kind: "clean" };
 }
 
 export type Result = { ok: boolean; messages: string[] };
@@ -290,6 +511,69 @@ function classifyExportsTs(
   }
 }
 
+/**
+ * squawk drops findings named by in-SQL suppression comments
+ * (`-- squawk-ignore <rule>`, `-- squawk-ignore-file`, also in block comments),
+ * which would let a breaking migration pass as clean. Any such comment in a
+ * changed migration fails the gate closed. Matched case-insensitively, which
+ * is wider than squawk's own (case-sensitive) parser.
+ */
+export function hasSquawkSuppression(sql: string): boolean {
+  return /squawk-ignore/i.test(sql);
+}
+
+/**
+ * Lints each changed migration (as of head) with squawk. Deleted files are
+ * skipped. A migration carrying a squawk suppression comment fails closed.
+ */
+function classifyMigrations(
+  files: string[],
+  head: string,
+  deps: {
+    readSpec?: (rev: string, path: string) => string | null;
+    squawk?: (sql: string) => SquawkOutcome;
+  },
+): { verdict: Classification; rules: string[]; suppressed?: boolean } {
+  const { readSpec, squawk } = deps;
+  if (!readSpec || !squawk) return { verdict: "failed", rules: [] };
+  const rules = new Set<string>();
+  try {
+    for (const path of files) {
+      const sql = readSpec(head, path);
+      if (sql === null) continue; // deleted: nothing to apply
+      if (hasSquawkSuppression(sql)) {
+        return { verdict: "failed", rules: [], suppressed: true };
+      }
+      const v = interpretSquawk(squawk(sql));
+      if (v.kind === "failed") return { verdict: "failed", rules: [] };
+      if (v.kind === "breaking") for (const r of v.rules) rules.add(r);
+      if (hasUniqueIndexCreation(sql)) rules.add(UNIQUE_INDEX_RULE);
+    }
+  } catch {
+    return { verdict: "failed", rules: [] };
+  }
+  return { verdict: rules.size > 0 ? "breaking" : "clean", rules: [...rules] };
+}
+
+/** Prisma schema files in `files` whose package has no changed migration. */
+export function uncoveredSchemaFiles(
+  files: string[],
+  changedMigrations: string[],
+): string[] {
+  return files.filter((f) => {
+    const pkg = PRISMA_PACKAGES.find((p) =>
+      p.schemaPaths.some((sp) => underPath(f, sp)),
+    );
+    if (!pkg) return false;
+    return !changedMigrations.some((m) =>
+      m.startsWith(`${pkg.migrationsDir}/`),
+    );
+  });
+}
+
+const isSchemaFile = (f: string) =>
+  PRISMA_PACKAGES.some((p) => p.schemaPaths.some((sp) => underPath(f, sp)));
+
 export async function run(
   env: Record<string, string | undefined>,
   deps: {
@@ -306,6 +590,8 @@ export async function run(
      * between the merge base and head (declaration emit + break-check).
      */
     exportsClassifier?: (mergeBase: string, head: string) => Classification;
+    /** Runs `squawk --reporter json` on one migration's SQL. */
+    squawk?: (sql: string) => SquawkOutcome;
     makeClients?: (e: Record<string, string | undefined>) => {
       taskStore: TaskStoreClient;
       consumers: ConsumersClient;
@@ -353,9 +639,26 @@ export async function run(
     };
   }
   const specs = touched.filter((f) => OPENAPI_SPECS.includes(f));
+  const migrations = touched.filter(isMigrationSql);
+  const schemas = touched.filter(isSchemaFile);
   const tsInputs = touched.filter(isExportedSurfaceInput);
+  // A schema change is classified by a migration in its package (deleted
+  // migrations do not count: they are not applied). Without one it is
+  // unclassified and needs the normal pairing rule.
+  const present = migrations.filter((m) => {
+    try {
+      return deps.readSpec?.(head, m) != null;
+    } catch {
+      return false;
+    }
+  });
+  const uncovered = uncoveredSchemaFiles(schemas, present);
   const unclassified = touched.filter(
-    (f) => !OPENAPI_SPECS.includes(f) && !isExportedSurfaceInput(f),
+    (f) =>
+      !specs.includes(f) &&
+      !migrations.includes(f) &&
+      !isExportedSurfaceInput(f) &&
+      (!isSchemaFile(f) || uncovered.includes(f)),
   );
   if (unclassified.length === 0) {
     const verdicts: Classification[] = [];
@@ -373,6 +676,29 @@ export async function run(
       verdicts.push(v);
       clean.push(
         "breaking-change gate: OpenAPI change is non-breaking; no pairing needed.",
+      );
+    }
+    if (migrations.length > 0) {
+      const mg = classifyMigrations(migrations, head, deps);
+      if (mg.verdict === "failed" && mg.suppressed) {
+        return {
+          code: 1,
+          messages: [
+            "breaking-change gate: a changed Prisma migration contains a squawk-ignore comment; suppressions are not allowed in classified migrations. Remove it so the migration can be classified. Failing closed.",
+          ],
+        };
+      }
+      if (mg.verdict === "failed") {
+        return {
+          code: 1,
+          messages: [
+            "breaking-change gate: could not classify the Prisma migration change (squawk unavailable or errored); failing closed.",
+          ],
+        };
+      }
+      verdicts.push(mg.verdict);
+      clean.push(
+        "breaking-change gate: Prisma migration change is non-breaking; no pairing needed.",
       );
     }
     if (tsInputs.length > 0) {
@@ -457,6 +783,29 @@ if (import.meta.main) {
         ...exportsDeps,
         checkAll: process.env.BREAK_CHECK_ALL === "1",
       }),
+    squawk: (sql) => {
+      const dir = mkdtempSync(join(tmpdir(), "squawk-"));
+      try {
+        const file = join(dir, "migration.sql");
+        writeFileSync(file, sql);
+        // Pin an empty config and run outside the repo so a PR-added
+        // .squawk.toml (excluded_rules etc.) cannot mute breaking rules.
+        const config = join(dir, "squawk.toml");
+        writeFileSync(config, "");
+        const r = spawnSync(
+          "squawk",
+          ["--config", config, "--reporter", "json", file],
+          { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, cwd: dir },
+        );
+        return {
+          status: r.signal ? null : r.status,
+          stdout: r.stdout ?? "",
+          error: !!r.error,
+        };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
     oasdiff: (baseSpec, headSpec) => {
       const dir = mkdtempSync(join(tmpdir(), "oasdiff-"));
       try {
