@@ -40,6 +40,7 @@ The suite is large (431 test files: 234 unit, 121 integration, 48 smoke, 16 Play
 | `runtime/agent-config-client.integration.test.ts` | integration | runtime config client | fake admin server: success, 401/404/500, timeout, malformed body |
 | `admin/src/timezone-resolver.unit.test.ts`, `user-prefs.integration.test.ts`, `user-prefs-rename-migration.integration.test.ts`, `admin-ui-preferences.smoke.test.ts`, `runtime/process-hardening.unit.test.ts`, `process-hardening.smoke.test.ts` | unit / integration / smoke | per-member timezone preferences and non-dumpable process hardening | each unit owns its layer: resolver fallthrough (unit), store and rename migration (integration), route wire contract (smoke), injected-prctl logic (unit) |
 | `admin/src/reconcile-open-work.integration.test.ts`, `repo-removal-open-work.unit.test.ts` | integration / unit | open-work reconcile on repo removal | preview, per-repo blocking, port failure, failed apply, no-port path |
+| `lib/route-auth-sweep.unit.test.ts` | unit | unauthenticated route sweep | new with its code; fake structural app, no hono or network |
 
 ### Promote / deepen
 

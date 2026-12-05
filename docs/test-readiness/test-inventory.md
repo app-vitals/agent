@@ -22,6 +22,7 @@ Layer structure (from root `CLAUDE.md`): composition roots (`index.ts`, `admin/s
 
 | Code area | Category | Canonical layer | Criticality | Canary-eligible |
 |---|---|---|---|---|
+| `lib/route-auth-sweep.ts` (unauthenticated-request sweep over an app's routes; structural app type, public-route allowlist with reasons) | Pure business logic (authn gate verification) | unit (fake app) | critical | n/a |
 | `lib/redact.ts`, `lib/secret-env-vars.ts`, `admin/src/secrets-equal.ts`, `admin/src/token-crypto.ts`, `admin/src/crypto.ts`, `runtime/crypto.ts`, `admin/src/push-crypto.ts` | Pure business logic (secret handling) | unit | critical | n/a |
 | `admin/src/tools-token-policy.ts` (runtime-token route denylist), `agent-tools-token.ts` (per-agent tools-token mint/store), `lib/child-env.ts` | Pure logic + service boundary (token capability split, fail-closed) | unit (policy) / integration (mint and env bundle) | critical | n/a |
 | `admin/src/api-auth.ts`, `caller-scope.ts`, `dev-auth-guard.ts`, `principal-lookup.ts`, `user-repo-access-resolver.ts`, `repo-access-rules.ts`, `chat/src/auth.ts`, `chat/src/token-service.ts` | Pure logic + service boundary (authn/authz) | unit | critical | n/a |
@@ -82,7 +83,7 @@ feature. Importance is prioritization-only and never excludes a feature from the
 
 | Feature name | Member units | Required layer | Importance | Covered (y/n) |
 |---|---|---|---|---|
-| Admin authn/authz and credential crypto | api-auth, tools-token-policy, agent-tools-token, lib/child-env, caller-scope, dev-auth-guard, principal-lookup, secrets-equal, repo-access-rules, user-repo-access-resolver, google/okta auth clients, token-crypto, crypto, push-crypto, anthropic credential/federation modules, lib/redact, lib/secret-env-vars, runtime/process-hardening | integration | security-path | y |
+| Admin authn/authz and credential crypto | api-auth, tools-token-policy, agent-tools-token, lib/child-env, caller-scope, dev-auth-guard, principal-lookup, secrets-equal, repo-access-rules, user-repo-access-resolver, google/okta auth clients, token-crypto, crypto, push-crypto, anthropic credential/federation modules, lib/redact, lib/secret-env-vars, runtime/process-hardening, lib/route-auth-sweep | integration | security-path | y |
 | Chat service auth and tokens | chat auth, token-service, routes/tokens | smoke | security-path | y |
 | GitHub App and Enterprise integration (admin) | github-app-*, github-enterprise-*, github-lookup-*, github-provisioning-service, github-sync*, github-repo-*, installation-*, github-access-*, reconcile/removal open-work | integration | core | y |
 | Runtime GitHub auth and credential helpers | runtime github-app-auth, github-auth-*, setup-github-auth, gh-token-files, gh-helpers, github-installations*, repo-access-probe, scripts/bin wrappers, signed-push | integration | security-path | y |
