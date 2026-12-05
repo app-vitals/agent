@@ -60,7 +60,7 @@ All paths are under `admin/src/`. Most modules have sibling `*.unit.test.ts`,
 | File | Role |
 |---|---|
 | `api.ts` | `createAgentRuntimeApp`: `GET /agents/:id/config` and `GET /agents/:id/crons`, used by deployed agents. |
-| `agents-api.ts` | `createAdminApp` and `parseAdminApiKeys`: admin CRUD under `/agents` (agents, envs, crons and runs, tools, tokens, plugins, remote plugin marketplaces, repos, provision, reconcile, federation strip-credentials, chat-token and cron-run stats, GitHub installations). Also wires the delete flow. |
+| `agents-api.ts` | `createAdminApp` and `parseAdminApiKeys`: admin CRUD under `/agents` (agents, envs, crons and runs, tools, tokens, plugins, remote plugin marketplaces, repos, provision, reconcile, federation strip-credentials, chat-token and cron-run stats, GitHub installations, MCP servers). Also wires the delete flow. |
 | `cron-run-now-config.ts` | Parses `SHIPWRIGHT_CRON_RUN_NOW_ENABLED` into `{enabled}`. |
 | `cron-run-now.ts` | `registerCronRunNowRoutes` (`POST /agents/{id}/crons/{cronId}/run-now`, flag gated) and `CronRunNowService`, which stamps the job and writes the `AgentCronRunRequest` audit row. |
 | `agent-ask.ts` | `registerAgentAskRoutes` (`POST /agents/{id}/ask`, `GET /agents/{id}/asks`, flag gated) and `AgentAskService`, the AgentAsk audit store. |

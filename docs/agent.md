@@ -11,8 +11,8 @@
 
 The admin service owns the platform's Postgres database
 (`DATABASE_URL_SHIPWRIGHT_ADMIN`, schema in `admin/prisma/schema/`). The platform
-schema (`schema.prisma`) defines 30 models, among them: `Agent` and its `AgentEnv`,
-`AgentCronJob`, `AgentTool`, `AgentToken`, `AgentPlugin`, `AgentMarketplace` and `AgentMember` children;
+schema (`schema.prisma`) defines 31 models, among them: `Agent` and its `AgentEnv`,
+`AgentCronJob`, `AgentTool`, `AgentToken`, `AgentPlugin`, `AgentMarketplace`, `AgentMcpServer` and `AgentMember` children;
 `AgentCronRun` with its `AgentCronRunModelBreakdown` and `AgentCronRunSkillUsage`
 children; `AgentChatTokenUsageDailyByModel` (daily chat-token rollups);
 `AgentGitHubInstallationsSnapshot` (latest GitHub App installations per agent);

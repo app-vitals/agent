@@ -2648,6 +2648,313 @@ export interface paths {
         };
         trace?: never;
     };
+    "/agents/{id}/mcp-servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List MCP servers
+         * @description Returns the agent's MCP servers by name. Credential values are masked as `***`; only the credential names are returned.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description List of MCP servers */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentMcpServersWrapper"];
+                    };
+                };
+                /** @description MCP servers not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Add an MCP server
+         * @description Adds an MCP server to the agent. Credentials are encrypted and never returned. 409 when the agent already has this `name`; 422 on an invalid field.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["CreateAgentMcpServerBody"];
+                };
+            };
+            responses: {
+                /** @description MCP server added */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentMcpServerWrapper"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Name already used */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Invalid field */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description MCP servers not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{id}/mcp-servers/resolved": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Resolve MCP servers (runtime only)
+         * @description Returns the agent's enabled MCP servers with decrypted credentials. Accepted only for the agent's own runtime-kind token: tools-kind tokens, other agents' tokens, admin keys and sessions get 403.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Enabled MCP servers with decrypted credentials */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentMcpServersResolvedWrapper"];
+                    };
+                };
+                /** @description Not a runtime-kind token */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description MCP servers not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{id}/mcp-servers/{serverId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove an MCP server
+         * @description Removes the server by id. 404 when the id does not exist or belongs to a different agent.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    serverId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description MCP server removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description MCP server not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description MCP servers not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Update an MCP server
+         * @description Partial update: omitted fields are unchanged. `credentials` replaces the whole stored set and is never returned.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    serverId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["UpdateAgentMcpServerBody"];
+                };
+            };
+            responses: {
+                /** @description MCP server updated */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentMcpServerWrapper"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description MCP server not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Name already used */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Invalid field */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description MCP servers not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
     "/agents/all/cron-runs/stats": {
         parameters: {
             query?: never;
@@ -6001,6 +6308,107 @@ export interface components {
             clientSecret?: string | null;
             installationId?: string | null;
             priority?: number;
+        };
+        AgentMcpServersWrapper: {
+            servers: components["schemas"]["AgentMcpServer"][];
+        };
+        AgentMcpServer: {
+            /** @example clx1234567890 */
+            id: string;
+            /** @example clx1234567890 */
+            agentId: string;
+            /** @example files */
+            name: string;
+            /**
+             * @description `stdio` runs `command` with `args`; `http` connects to `url`. Which fields apply is validated by the service (422).
+             * @enum {string}
+             */
+            transport: "stdio" | "http";
+            /** @example mcp-files */
+            command: string | null;
+            args: string[];
+            /** @example https://mcp.example.com */
+            url: string | null;
+            /** @description Tool names this backend may expose. Empty exposes none. */
+            toolAllowlist: string[];
+            enabled: boolean;
+            /**
+             * @description Credential names mapped to the masked value `***`.
+             * @example {
+             *       "API_KEY": "***"
+             *     }
+             */
+            credentials: {
+                [key: string]: string;
+            };
+            /**
+             * Format: date-time
+             * @example 2026-01-01T00:00:00.000Z
+             */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @example 2026-01-01T00:00:00.000Z
+             */
+            updatedAt: string;
+        };
+        AgentMcpServerWrapper: {
+            server: components["schemas"]["AgentMcpServer"];
+        };
+        CreateAgentMcpServerBody: {
+            /** @example files */
+            name: string;
+            /**
+             * @description `stdio` runs `command` with `args`; `http` connects to `url`. Which fields apply is validated by the service (422).
+             * @enum {string}
+             */
+            transport: "stdio" | "http";
+            command?: string | null;
+            args?: string[];
+            url?: string | null;
+            toolAllowlist?: string[];
+            enabled?: boolean;
+            /** @description Credential name to value (env for stdio, headers for http). Write-only: encrypted at rest, never returned. */
+            credentials?: {
+                [key: string]: string;
+            };
+        };
+        AgentMcpServersResolvedWrapper: {
+            servers: components["schemas"]["AgentMcpServerResolved"][];
+        };
+        AgentMcpServerResolved: {
+            id: string;
+            name: string;
+            /**
+             * @description `stdio` runs `command` with `args`; `http` connects to `url`. Which fields apply is validated by the service (422).
+             * @enum {string}
+             */
+            transport: "stdio" | "http";
+            command: string | null;
+            args: string[];
+            url: string | null;
+            toolAllowlist: string[];
+            /** @description Decrypted credential values. Never log. */
+            credentials: {
+                [key: string]: string;
+            };
+        };
+        UpdateAgentMcpServerBody: {
+            name?: string;
+            /**
+             * @description `stdio` runs `command` with `args`; `http` connects to `url`. Which fields apply is validated by the service (422).
+             * @enum {string}
+             */
+            transport?: "stdio" | "http";
+            command?: string | null;
+            args?: string[];
+            url?: string | null;
+            toolAllowlist?: string[];
+            enabled?: boolean;
+            /** @description Replaces the whole stored credential set; `{}` clears it. Write-only. */
+            credentials?: {
+                [key: string]: string;
+            };
         };
         CronRunTokenStats: {
             totals: components["schemas"]["TokenAggregate"];

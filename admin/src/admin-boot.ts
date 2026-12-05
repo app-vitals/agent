@@ -89,6 +89,7 @@ import {
 } from "./agent-github-apps.ts";
 import { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
+import { AgentMcpServerService } from "./agent-mcp-servers.ts";
 import { AgentMemberService } from "./agent-members.ts";
 import { AgentPluginService } from "./agent-plugins.ts";
 import { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
@@ -232,6 +233,7 @@ export async function startAdmin(
     anthropicFederationEnabled,
   );
   const agentGitHubAppService = new AgentGitHubAppService(prisma, crypto);
+  const agentMcpServerService = new AgentMcpServerService(prisma, crypto);
   // Extension-supplied specialty defaults (crons/tools/plugins), consulted by
   // the cron reconcile and create-time seeding before the built-in type.
   const specialtyDefaults = collectSpecialtyDefaults(extensions);
@@ -587,6 +589,7 @@ export async function startAdmin(
       agentService,
       agentEnvService,
       agentGitHubAppService,
+      agentMcpServerService,
       agentCronJobService,
       agentCronRunService,
       agentCronRunStatsService,

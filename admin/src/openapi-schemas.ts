@@ -1027,6 +1027,96 @@ export const AgentConfigGitHubAppSchema = z
   })
   .openapi("AgentConfigGitHubApp");
 
+// ─── AgentMcpServer ───────────────────────────────────────────────────────────
+
+const McpTransportSchema = z.enum(["stdio", "http"]).openapi({
+  description:
+    "`stdio` runs `command` with `args`; `http` connects to `url`. Which fields apply is validated by the service (422).",
+});
+
+/** Read shape: credential values are masked as `***`, never returned. */
+export const AgentMcpServerSchema = z
+  .object({
+    id: z.string().openapi({ example: "clx1234567890" }),
+    agentId: z.string().openapi({ example: "clx1234567890" }),
+    name: z.string().openapi({ example: "files" }),
+    transport: McpTransportSchema,
+    command: z.string().nullable().openapi({ example: "mcp-files" }),
+    args: z.array(z.string()),
+    url: z.string().nullable().openapi({ example: "https://mcp.example.com" }),
+    toolAllowlist: z.array(z.string()).openapi({
+      description: "Tool names this backend may expose. Empty exposes none.",
+    }),
+    enabled: z.boolean(),
+    credentials: z.record(z.string(), z.string()).openapi({
+      description: "Credential names mapped to the masked value `***`.",
+      example: { API_KEY: "***" },
+    }),
+    createdAt: z
+      .string()
+      .datetime()
+      .openapi({ example: "2026-01-01T00:00:00.000Z" }),
+    updatedAt: z
+      .string()
+      .datetime()
+      .openapi({ example: "2026-01-01T00:00:00.000Z" }),
+  })
+  .openapi("AgentMcpServer");
+
+/** Field rules are validated by AgentMcpServerService (422), not here. */
+export const CreateAgentMcpServerBodySchema = z
+  .object({
+    name: z.string().openapi({ example: "files" }),
+    transport: McpTransportSchema,
+    command: z.string().nullable().optional(),
+    args: z.array(z.string()).optional(),
+    url: z.string().nullable().optional(),
+    toolAllowlist: z.array(z.string()).optional(),
+    enabled: z.boolean().optional(),
+    credentials: z.record(z.string(), z.string()).optional().openapi({
+      description:
+        "Credential name to value (env for stdio, headers for http). Write-only: encrypted at rest, never returned.",
+    }),
+  })
+  .openapi("CreateAgentMcpServerBody");
+
+export const UpdateAgentMcpServerBodySchema = z
+  .object({
+    name: z.string().optional(),
+    transport: McpTransportSchema.optional(),
+    command: z.string().nullable().optional(),
+    args: z.array(z.string()).optional(),
+    url: z.string().nullable().optional(),
+    toolAllowlist: z.array(z.string()).optional(),
+    enabled: z.boolean().optional(),
+    credentials: z.record(z.string(), z.string()).optional().openapi({
+      description:
+        "Replaces the whole stored credential set; `{}` clears it. Write-only.",
+    }),
+  })
+  .openapi("UpdateAgentMcpServerBody");
+
+export const AgentMcpServerIdParamSchema = z.object({
+  id: z.string().openapi({ example: "clx1234567890" }),
+  serverId: z.string().openapi({ example: "clx0987654321" }),
+});
+
+/** One server with decrypted credentials: runtime-kind agent token only. */
+export const AgentMcpServerResolvedSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    transport: McpTransportSchema,
+    command: z.string().nullable(),
+    args: z.array(z.string()),
+    url: z.string().nullable(),
+    toolAllowlist: z.array(z.string()),
+    credentials: z.record(z.string(), z.string()).openapi({
+      description: "Decrypted credential values. Never log.",
+    }),
+  })
+  .openapi("AgentMcpServerResolved");
+
 // ─── Pipeline phases ────────────────────────────────────────────────────────────
 //
 // The six pipeline phases a methodology override can target — the keys of the
