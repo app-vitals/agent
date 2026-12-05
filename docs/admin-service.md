@@ -185,6 +185,7 @@ route modules `admin-ui-account.ts` (`/admin/account`) and `admin-ui-accounts.ts
 (`/admin/accounts`, platform admin). Rendering is pure string functions in
 `admin-ui-pages.ts`, `admin-ui-account-pages.ts`, `admin-ui-accounts-pages.ts`,
 `admin-ui-github-identity-pages.ts` (GHE-2.5 GitHub username row and Install on org blocks),
+`admin-ui-mcp-servers.ts` (the agent's MCP Servers card on the Extensions section, with the form parsing behind its `/admin/agents/:id/mcp-servers` routes; credentials are write-only and shown masked, and a blank edit field keeps the stored set),
 `admin-ui-templates.ts` (`/admin/settings/templates`, the ATP-2.3 Settings > Templates editor, registered by `registerAdminTemplatesRoutes`) with its renderer `admin-ui-templates-pages.ts`,
 `admin-ui-layout.ts`, `admin-ui-styles.ts`, `admin-ui-settings-layout.ts` (SGL-1.1+: settings pages with shared layout, nav sidebar and mobile details menu; exports `renderSettingsLayout`, `buildSettingsNav` [SGL-2.2], `mergeSettingsNavItems`, `firstVisibleSettingsItem` [SGL-2.2], and nav item/section types); `admin-ui-account-nav.ts` carries the per-request toolbar audience: `runWithToolbarAudience(audience, fn)` wraps each `/admin/*` request, and `currentToolbarViewer()` reads back `{ audience }` (account members get the `admin` audience so Settings stays visible to them). The toolbar's nav visibility derives from `TOOLBAR_NAV_ITEMS` in `lib/web/toolbar.ts`. As of SGL-2.3 the top-nav "Account" link is gone: `/admin/account` (members, invites, rename; under the sidebar "Account" section, visible to members) and `/admin/accounts[/:id]` (platform admins only, under "Platform"; Suspend sits in the shared `settings-danger-zone` box) render inside `renderSettingsLayout`, with URLs and POST routes unchanged. `buildSettingsNav({ accounts })` adds both items, and `/admin/settings` lands on the first item visible to the viewer (Account is skipped for admins with no account). `pwa.ts` builds the manifest and service worker (austere caching: nothing authenticated is cached); icons come from `admin/pwa-assets/`. `theme-tokens.json` holds the design tokens. `chat-markers.ts` and `attachment-validation.ts` support the chat pages.
 
@@ -203,7 +204,7 @@ layout (sidebar nav): `GET /admin/agents/:id` (General, the bare path) and
 | Automation | Cron Jobs |
 | Configuration | Env vars, Repos, configuration extension cards, Agent Policy |
 | Access | Owner and identities (GitHub username, GitHub Sync), Members, review/patch author allowlists, Slack access, Task Store Tokens |
-| Extensions | Tools, Plugins, Marketplaces |
+| Extensions | Tools, Plugins, Marketplaces, MCP Servers |
 
 Every POST mutation redirects back to the section that owns its card, keeping
 `?error=`, `?success=` and `?warning=` banners (they render on every section).
