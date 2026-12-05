@@ -5856,6 +5856,11 @@ describe("admin UI — create agent with author allowlist", () => {
       "google-sub-owner",
       "Owner.Person@Example.com",
     );
+    // Admin is re-derived from the allow-list, so the owner must be on it.
+    deps.adminAllowedEmails = [
+      ...deps.adminAllowedEmails,
+      "owner.person@example.com",
+    ];
     const app = createAdminUIApp(deps);
     const res = await app.request("/admin/agents", {
       method: "POST",
@@ -7991,7 +7996,13 @@ describe("admin UI — agent management is limited to admins and account owners"
     );
   };
   const callerCookie = (isAdmin = false) =>
-    makeSessionCookie(SESSION_SECRET, "google-sub-caller", CALLER, isAdmin);
+    makeSessionCookie(
+      SESSION_SECRET,
+      "google-sub-caller",
+      // An admin session must be on the allow-list (admin is re-derived per request).
+      isAdmin ? "admin@example.com" : CALLER,
+      isAdmin,
+    );
 
   // Every management POST (UI actions) and GET (setup wizard).
   const postRoutes: Array<[string, Record<string, string>]> = [

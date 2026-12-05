@@ -31,7 +31,7 @@ Tests ship in the same PR as the change, at the right layer:
 
 ### Breaking-change gate
 
-Paths that form this repo's contract (Prisma schema and migrations, OpenAPI specs, generated types) are listed in `.shipwright/contract.json`. A PR that changes any of them fails the `gates` CI job until the change was planned: plan it via the shipwright plan-session so a task is linked to the PR, and every downstream consumer has a task depending on `<task id>@released`. The check reports only how many downstream tasks are missing, never which repos. There is no override label. PRs that touch no contract path, and push events, are unaffected. Fork PRs receive no secrets, so if they change a contract path the gate fails closed; a maintainer re-runs it from a branch in this repository.
+Paths that form this repo's contract (Prisma schema and migrations, OpenAPI specs) are listed in `.shipwright/contract.json`. OpenAPI spec changes are classified with `oasdiff breaking --fail-on ERR` against the merge-base copy of the spec: a non-breaking change (including a brand-new spec) passes with no pairing, and a missing or failing oasdiff fails closed. Prisma migration .sql files changed since the merge base are linted with squawk (`squawk-cli` 2.74.0); only its breaking-change findings (dropped or renamed columns, tables and types, changed column types, new NOT NULL or required columns, dropped constraints or defaults, dropped NOT NULL, unique constraints; the list is `SQUAWK_BREAKING_RULES`), plus any `CREATE UNIQUE INDEX` outside a comment on a table the migration does not itself create (the SQL Prisma emits for `@unique`, which squawk does not flag), count, lock and style findings do not, and a missing or failing squawk fails closed. A Prisma schema change is covered when the same PR includes a migration in the same package (admin or chat); when it does not, the schema change has no classifier and needs the pairing like any other unclassified path. Any other contract path has no classifier, and a PR that changes one, or a breaking OpenAPI or migration change, fails the `gates` CI job until the change was planned: plan it via the shipwright plan-session so a task is linked to the PR, and every downstream consumer has a task depending on `<task id>@released`. The check reports only how many downstream tasks are missing, never which repos. There is no override label. PRs that touch no contract path, and push events, are unaffected. Fork PRs receive no secrets, so if they change a contract path the gate fails closed; a maintainer re-runs it from a branch in this repository.
 
 ### Running integration and smoke locally
 
@@ -75,7 +75,7 @@ Everything in `runtime/`, `admin/`, `lib/` and `agent-types/` must resolve insid
 
 Types, return shapes and dependency objects that `@app-vitals/agent-lib`, `agent-runtime` and `agent-admin` export to consumers only gain optional members. A new required member, a removed or renamed member, or a new required dependency is a breaking change, and the consumer (shipwright) must be migrated before the change lands here.
 
-The `gates` CI job runs `bun run check:breaking-change`: a PR that changes a path listed in `.shipwright/contract.json` needs a linked task and a downstream `@released` task per consumer the conductor lists.
+The `gates` CI job runs `bun run check:breaking-change`: a PR that makes a breaking OpenAPI change, or changes any other path listed in `.shipwright/contract.json`, needs a linked task and a downstream `@released` task per consumer the conductor lists.
 
 ## Development workflow
 

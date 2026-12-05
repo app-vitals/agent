@@ -65,6 +65,12 @@ path into another package.
 | `pool-observability` | Diagnostics for `pg` pool starvation; no behavior change. `snapshotPool`, `isPoolTimeoutError` (Prisma P2028 and pg connect timeouts), `startPoolMonitor` (logs only while clients wait), `trackConnectionHold` (wraps `pool.connect`, logs releases past a threshold, default 2s; returns an unwrap fn), `routeContextMiddleware` / `runWithRouteContext` (AsyncLocalStorage of the current route, used in hold logs), `poolErrorContext`. |
 | `pg-sslmode` | `pinPgSslMode(url)` rewrites `sslmode=prefer|require|verify-ca` to `verify-full` so `pg` 9's libpq semantics don't silently drop certificate verification. Apply it only to the string handed to `pg.Pool`, not the env var, because the Prisma CLI reads the same URL and treats `verify-full` as `prefer`. URLs with `uselibpqcompat=true` and unparseable strings pass through. When `sslmode` repeats, the last occurrence wins, matching `pg`. |
 
+### Security
+
+| Module | What it provides |
+|---|---|
+| `route-auth-sweep` | `sweepRouteAuth(app, {publicRoutes, loginPath})` sends each route of an app (a structural `SweepApp`, so hono apps fit as-is) an unauthenticated request and reports routes that answer with anything other than 401, 403 or a redirect to the login path, plus public-list entries that match no route. `assertRoutesAuthenticated` throws with the list of open or stale routes. Routes are probed with `:param` and `*` placeholders filled in (`fillPathParams`). Use it in a test to catch a route that was mounted without auth. |
+
 ### Web
 
 - `web/toolbar.ts`: `renderShipwrightToolbar`, `baseStyles` and `escapeHtml`, the

@@ -12,6 +12,7 @@ import type { Caller } from "@app-vitals/agent-lib/request-context";
 import type { MiddlewareHandler } from "hono";
 import { getCookie } from "hono/cookie";
 import { verify } from "hono/jwt";
+import type { IsAdminSession } from "./admin-session.ts";
 import type { AgentMemberService } from "./agent-members.ts";
 import {
   type AgentTokenKind,
@@ -261,6 +262,12 @@ export function createAdminAuthMiddleware(deps: {
   sessionSecret: string;
   agentTokenService: Pick<AgentTokenService, "validate">;
   adminApiKeys?: Map<string, AdminApiKey>;
+  /**
+   * Re-derives the admin flag from the allow-list on every session request
+   * instead of trusting the cookie's claim. Optional: absent, the cookie's
+   * claim is used as before.
+   */
+  isAdminSession?: IsAdminSession;
   /** Required to authorize non-admin cookie sessions; absent → they are denied on agent routes. */
   agentMemberService?: Pick<AgentMemberService, "listByEmail">;
   /**
@@ -440,7 +447,13 @@ export function createAdminAuthMiddleware(deps: {
       }
       email = payload.email.toLowerCase();
       // Strict: a missing/non-true claim (e.g. a pre-claim cookie) is non-admin.
-      sessionIsAdmin = payload.isAdmin === true;
+      sessionIsAdmin = deps.isAdminSession
+        ? deps.isAdminSession({
+            userId: payload.userId,
+            email,
+            isAdmin: payload.isAdmin === true,
+          })
+        : payload.isAdmin === true;
     } catch {
       return c.json({ error: "Unauthorized" }, 401);
     }
@@ -465,7 +478,7 @@ type AdminAuthDeps = Parameters<typeof createAdminAuthMiddleware>[0];
 /** Dependencies every admin auth middleware needs, whatever the module. */
 export type AdminAuthCommonDeps = Pick<
   AdminAuthDeps,
-  "sessionSecret" | "agentTokenService" | "adminApiKeys"
+  "sessionSecret" | "agentTokenService" | "adminApiKeys" | "isAdminSession"
 >;
 
 /**

@@ -211,6 +211,7 @@ describe("GithubProvisioningService.completeConnect (SWI-16.1)", () => {
       agentId: AGENT_ID,
       installUrl: "https://github.com/apps/my-app/installations/new",
       githubOrg: "my-org",
+      addApp: false,
     });
     expect(tableWrites).toEqual([
       {

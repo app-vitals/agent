@@ -46,6 +46,7 @@ import {
   renderAgentDetailCardSlots,
   type SettingsNavContribution,
 } from "./admin-extension.ts";
+import { isAdminSession } from "./admin-session.ts";
 import { registerAccountRoutes } from "./admin-ui-account.ts";
 import {
   runWithHeaderLogo,
@@ -53,6 +54,10 @@ import {
 } from "./admin-ui-account-nav.ts";
 import { renderZeroQuotaNotice } from "./admin-ui-account-pages.ts";
 import { registerAdminAccountsRoutes } from "./admin-ui-accounts.ts";
+import type {
+  GithubAppCardApp,
+  GithubAppCardInstallation,
+} from "./admin-ui-github-apps-card.ts";
 import { registerAdminGithubEnterpriseRoutes } from "./admin-ui-github-enterprise.ts";
 import type { GheOrgs } from "./admin-ui-github-enterprise-pages.ts";
 import {
@@ -370,7 +375,8 @@ export interface AdminUIDeps {
   agentGitHubAppService?: Pick<
     AgentGitHubAppService,
     "getPrimary" | "applyLegacyEnvPatch"
-  >;
+  > &
+    Partial<Pick<AgentGitHubAppService, "create">>;
   agentEnvService: Pick<
     AgentEnvService,
     "getByAgentId" | "upsert" | "patch" | "deleteKey" | "getConfigBundle"
@@ -801,7 +807,10 @@ export function createUIAuthMiddleware(
         302,
       );
     }
-    let isAdmin = user.isAdmin;
+    // Re-derived from the allow-list on every request when it was supplied.
+    const isAdmin = adminAllowedEmails
+      ? isAdminSession({ adminAllowedEmails, devAuthEnabled }, user)
+      : user.isAdmin;
     const nowSec = Math.floor(now() / 1000);
     // Sliding renewal: only when the caller supplied the allowlist (so the
     // admin claim can be re-derived rather than copied from the old token).
@@ -810,11 +819,6 @@ export function createUIAuthMiddleware(
       user.iat !== undefined &&
       nowSec - user.iat > SESSION_RENEW_AFTER_SECONDS
     ) {
-      isAdmin =
-        (devAuthEnabled && user.userId === "dev" && user.isAdmin) ||
-        adminAllowedEmails
-          .map((e) => e.toLowerCase())
-          .includes(user.email.toLowerCase());
       const renewed = await createSessionToken(
         sessionSecret,
         user.userId,
@@ -1246,6 +1250,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     githubAppClient,
     agentService,
     agentEnvService,
+    ...(deps.agentGitHubAppService
+      ? { agentGitHubAppService: deps.agentGitHubAppService }
+      : {}),
     agentCronJobService,
     sessionSecret,
     appBaseUrl,
@@ -1326,9 +1333,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
 
     // Check admin allowlist first, then fall back to member access
-    const isAdmin = adminAllowedEmails
-      .map((e) => e.toLowerCase())
-      .includes(userInfo.email.toLowerCase());
+    const isAdmin = isAdminSession(
+      { adminAllowedEmails },
+      { userId: "", email: userInfo.email },
+    );
 
     if (isAdmin) {
       await ensureAdminMemberRecord(userInfo.email);
@@ -2364,6 +2372,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   // GHC-1.2: Install on org block on the agent's GitHub card. Both routes
   // call the GHE-1.3 API with the agent implicit (the route's :id).
+  const appQuery = (appId: string | undefined) =>
+    appId?.trim() ? `&appId=${encodeURIComponent(appId.trim())}` : "";
   const gheError = async (res: Response | null, fallback: string) => {
     try {
       const j = (await res?.json()) as { error?: unknown };
@@ -2379,10 +2389,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     if (!c.var.isAdmin || !githubEnterpriseApi) {
       return new Response("Forbidden", { status: 403 });
     }
+    const orgsAppId = c.req.query("appId")?.trim() || undefined;
     const res = await callApi(
       c,
       githubEnterpriseApi,
-      `/github-enterprise/orgs?agentId=${encodeURIComponent(agentId)}`,
+      `/github-enterprise/orgs?agentId=${encodeURIComponent(agentId)}${orgsAppId ? `&appId=${encodeURIComponent(orgsAppId)}` : ""}`,
     );
     if (!res?.ok) {
       return html(
@@ -2404,8 +2415,170 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         // The pre-fill is advisory: fall back to no cached choices.
       }
     }
-    return html(renderGithubOrgsFragment(agentId, orgsData, choices));
+    return html(
+      renderGithubOrgsFragment(agentId, orgsData, choices, orgsAppId),
+    );
   });
+
+  // multi-github-apps 1.10: add an existing App (paste, validated against
+  // GitHub) or create a new one from a manifest; both append a table row.
+  app.post("/admin/agents/:id/github-apps/add", requireAuth, async (c) => {
+    const agentId = c.req.param("id");
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const form: Record<string, unknown> = await c.req
+      .parseBody()
+      .catch(() => ({}));
+    const str = (k: string) =>
+      typeof form[k] === "string" ? (form[k] as string) : undefined;
+    const result = await githubProvisioningService.addExistingApp(agentId, {
+      appId: str("appId"),
+      slug: str("slug"),
+      privateKey: str("privateKey"),
+      installationId: str("installationId"),
+    });
+    if (!result.ok) {
+      return c.redirect(
+        agentSectionPath(agentId, "access", { error: result.error }),
+        302,
+      );
+    }
+    return c.redirect(
+      `${agentSectionPath(agentId, "access")}?success=github_app_added`,
+      302,
+    );
+  });
+
+  app.post("/admin/agents/:id/github-apps/new", requireAuth, async (c) => {
+    const agentId = c.req.param("id");
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const form: Record<string, unknown> = await c.req
+      .parseBody()
+      .catch(() => ({}));
+    const str = (k: string) =>
+      typeof form[k] === "string" ? (form[k] as string).trim() : undefined;
+    const result = await githubProvisioningService.startAppAutoConnect(
+      agentId,
+      str("githubOrg"),
+      {
+        redirectUri: `${appBaseUrl}/admin/agents/${agentId}/connect-github/callback`,
+        setupUrl: `${appBaseUrl}${agentSectionPath(agentId, "access")}?success=github_app_added`,
+      },
+      {
+        // Private unless the operator opts in.
+        public: str("public") === "true",
+        addApp: true,
+        ...(str("appName") ? { appName: str("appName") as string } : {}),
+      },
+    );
+    if (!result.ok) {
+      return c.redirect(
+        agentSectionPath(agentId, "access", { error: result.error }),
+        302,
+      );
+    }
+    setCookie(c, GITHUB_PROVISION_STATE_COOKIE, result.provisionStateToken, {
+      httpOnly: true,
+      maxAge: GITHUB_PROVISION_STATE_TTL_SECONDS,
+      sameSite: "Lax",
+      path: "/",
+      secure: appBaseUrl.startsWith("https://"),
+    });
+    return c.html(
+      renderGithubAppManifestRedirectPage(c.var.userEmail, {
+        githubOrg: result.githubOrg,
+        manifest: result.manifest,
+      }),
+    );
+  });
+
+  // multi-github-apps 1.9: edit/remove one of the agent's GitHub Apps through
+  // the app CRUD API, then back to the card.
+  app.post(
+    "/admin/agents/:id/github-apps/:rowId/update",
+    requireAuth,
+    async (c) => {
+      const agentId = c.req.param("id");
+      if (!c.var.isAdmin || !agentsApi) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const form: Record<string, unknown> = await c.req
+        .parseBody()
+        .catch(() => ({}));
+      const body: { slug?: string | null; priority?: number } = {};
+      if (typeof form.slug === "string") body.slug = form.slug.trim() || null;
+      if (typeof form.priority === "string" && form.priority.trim() !== "") {
+        const n = Number(form.priority);
+        if (!Number.isInteger(n)) {
+          return c.redirect(
+            agentSectionPath(agentId, "access", {
+              error: "Priority must be a whole number.",
+            }),
+            302,
+          );
+        }
+        body.priority = n;
+      }
+      const res = await callApi(
+        c,
+        agentsApi,
+        `/agents/${encodeURIComponent(agentId)}/github-apps/${encodeURIComponent(c.req.param("rowId"))}`,
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      );
+      if (!res?.ok) {
+        return c.redirect(
+          agentSectionPath(agentId, "access", {
+            error: await gheError(res, "Could not update the GitHub App."),
+          }),
+          302,
+        );
+      }
+      return c.redirect(
+        `${agentSectionPath(agentId, "access")}?success=github_app_updated`,
+        302,
+      );
+    },
+  );
+
+  app.post(
+    "/admin/agents/:id/github-apps/:rowId/remove",
+    requireAuth,
+    async (c) => {
+      const agentId = c.req.param("id");
+      if (!c.var.isAdmin || !agentsApi) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const res = await callApi(
+        c,
+        agentsApi,
+        `/agents/${encodeURIComponent(agentId)}/github-apps/${encodeURIComponent(c.req.param("rowId"))}`,
+        { method: "DELETE" },
+      );
+      if (!res?.ok) {
+        return c.redirect(
+          agentSectionPath(agentId, "access", {
+            error: await gheError(res, "Could not remove the GitHub App."),
+          }),
+          302,
+        );
+      }
+      return c.redirect(
+        `${agentSectionPath(agentId, "access")}?success=github_app_removed`,
+        302,
+      );
+    },
+  );
 
   // GLC-2.4: fire-and-forget Refresh. Proxies the 202 API route and redirects
   // at once; a reload of the page shows progress.
@@ -2447,6 +2620,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const form: Record<string, unknown> = await c.req
         .parseBody({ all: true })
         .catch(() => ({}));
+      const installAppId =
+        typeof form.appId === "string" && form.appId.trim()
+          ? form.appId.trim()
+          : undefined;
       const selected = form.repositorySelection === "selected";
       const repositories = [form.repositories ?? []]
         .flat()
@@ -2474,8 +2651,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           headers: { "content-type": "application/json" },
           body: JSON.stringify(
             selected
-              ? { agentId, repositorySelection: "selected", repositories }
-              : { agentId },
+              ? {
+                  agentId,
+                  ...(installAppId ? { appId: installAppId } : {}),
+                  repositorySelection: "selected",
+                  repositories,
+                }
+              : { agentId, ...(installAppId ? { appId: installAppId } : {}) },
           ),
         },
       );
@@ -2513,7 +2695,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const res = await callApi(
         c,
         githubEnterpriseApi,
-        `/github-enterprise/orgs/${encodeURIComponent(c.req.param("org"))}/install?agentId=${encodeURIComponent(agentId)}&preview=true`,
+        `/github-enterprise/orgs/${encodeURIComponent(c.req.param("org"))}/install?agentId=${encodeURIComponent(agentId)}${appQuery(c.req.query("appId"))}&preview=true`,
         { method: "DELETE" },
       );
       if (!res?.ok) {
@@ -2528,6 +2710,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         renderGithubUninstallConfirm(
           agentId,
           (await res.json()) as GithubUninstallPreviewView,
+          c.req.query("appId")?.trim() || undefined,
         ),
       );
     },
@@ -2545,6 +2728,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       try {
         const form = await c.req.parseBody();
         if (form.confirmRemovals === "true") confirm = "&confirmRemovals=true";
+        if (typeof form.appId === "string") confirm += appQuery(form.appId);
       } catch {
         // no body: no confirmRemovals
       }
@@ -2877,7 +3061,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                     ? "The agent app was already installed on that organization."
                     : successParam === "github_app_uninstalled"
                       ? "Agent app uninstalled."
-                      : undefined;
+                      : successParam === "github_app_updated"
+                        ? "GitHub App updated."
+                        : successParam === "github_app_removed"
+                          ? "GitHub App removed."
+                          : successParam === "github_app_added"
+                            ? "GitHub App added."
+                            : undefined;
     const warningParam = c.req.query("warning");
     const warning =
       warningParam === "restrict_slack_no_members"
@@ -2956,6 +3146,41 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       }
     }
 
+    // multi-github-apps 1.9: the per-app sections. Best effort: an unreadable
+    // list falls back to today's single-app block.
+    let githubApps: GithubAppCardApp[] | undefined;
+    let githubInstallations: GithubAppCardInstallation[] | undefined;
+    if (appsState && agentsApi) {
+      const base = `/agents/${encodeURIComponent(agentId)}`;
+      const [appsRes, instRes] = await Promise.all([
+        callApi(c, agentsApi, `${base}/github-apps`),
+        callApi(c, agentsApi, `${base}/github-installations`),
+      ]);
+      try {
+        const list = appsRes?.ok
+          ? ((await appsRes.json()) as { apps?: unknown }).apps
+          : undefined;
+        if (Array.isArray(list)) githubApps = list as GithubAppCardApp[];
+      } catch {
+        // keep the single-app block
+      }
+      try {
+        const snap = instRes?.ok
+          ? (
+              (await instRes.json()) as {
+                snapshot?: { installations?: unknown };
+              }
+            ).snapshot
+          : undefined;
+        if (Array.isArray(snap?.installations)) {
+          githubInstallations =
+            snap.installations as GithubAppCardInstallation[];
+        }
+      } catch {
+        // no installation rows
+      }
+    }
+
     return html(
       renderAgentDetailPage(
         agentDetail,
@@ -2969,6 +3194,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         c.var.isAdmin,
         {
           githubApp,
+          ...(githubApps ? { githubApps } : {}),
+          ...(githubInstallations ? { githubInstallations } : {}),
           section,
           canManage,
           error,
@@ -4629,6 +4856,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       // via the enterprise API instead of the manual install page.
       let autoInstallWarning: string | undefined;
       if (
+        !result.addApp &&
         githubEnterpriseApi &&
         (await githubAppsState(c)) === "both" &&
         result.githubOrg
