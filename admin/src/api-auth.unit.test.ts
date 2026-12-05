@@ -10,7 +10,12 @@ import { describe, expect, it } from "bun:test";
 import type { Caller } from "@app-vitals/agent-lib/request-context";
 import { Hono } from "hono";
 import { sign } from "hono/jwt";
-import type { AgentTokenService, AgentTokenValidated } from "./agent-tokens.ts";
+import {
+  type AgentTokenService,
+  type AgentTokenValidated,
+  hashToken,
+  lookupAdminApiKey,
+} from "./agent-tokens.ts";
 import type { AdminAuthEnv, AdminScope } from "./api-auth.ts";
 import {
   AGENT_CROSS_ROUTES,
@@ -183,7 +188,7 @@ describe("createAdminAuthMiddleware — bearer token", () => {
       createAdminAuthMiddleware({
         sessionSecret: SESSION_SECRET,
         agentTokenService: { validate: async () => null },
-        adminApiKeys: new Map([["env-key", { name: "env", scope: AGENT_ID }]]),
+        adminApiKeys: parseAdminApiKeys(`env:env-key:${AGENT_ID}`),
       }),
     );
     app.get("/test", (c) => {
@@ -322,14 +327,17 @@ describe("parseAdminApiKeys", () => {
   it("parses a single admin key with scope=*", () => {
     const map = parseAdminApiKeys("admin:admin-key-scope-star:*");
     expect(map.size).toBe(1);
-    const entry = map.get("admin-key-scope-star");
+    const entry = lookupAdminApiKey(map, "admin-key-scope-star");
     expect(entry).toEqual({ name: "admin", scope: "*" });
   });
 
   it("parses a scoped key with agentId scope", () => {
     const map = parseAdminApiKeys(`svc:${SCOPED_TOKEN}:${AGENT_ID}`);
     expect(map.size).toBe(1);
-    expect(map.get(SCOPED_TOKEN)).toEqual({ name: "svc", scope: AGENT_ID });
+    expect(lookupAdminApiKey(map, SCOPED_TOKEN)).toEqual({
+      name: "svc",
+      scope: AGENT_ID,
+    });
   });
 
   it("parses multiple keys from comma-separated string", () => {
@@ -337,28 +345,55 @@ describe("parseAdminApiKeys", () => {
       `admin:${ADMIN_TOKEN}:*,svc:${SCOPED_TOKEN}:${AGENT_ID}`,
     );
     expect(map.size).toBe(2);
-    expect(map.get(ADMIN_TOKEN)).toEqual({ name: "admin", scope: "*" });
-    expect(map.get(SCOPED_TOKEN)).toEqual({ name: "svc", scope: AGENT_ID });
+    expect(lookupAdminApiKey(map, ADMIN_TOKEN)).toEqual({
+      name: "admin",
+      scope: "*",
+    });
+    expect(lookupAdminApiKey(map, SCOPED_TOKEN)).toEqual({
+      name: "svc",
+      scope: AGENT_ID,
+    });
   });
 
   it("handles tokens with embedded colons", () => {
     const map = parseAdminApiKeys("admin:sk:abc:def:*");
     expect(map.size).toBe(1);
-    expect(map.get("sk:abc:def")).toEqual({ name: "admin", scope: "*" });
+    expect(lookupAdminApiKey(map, "sk:abc:def")).toEqual({
+      name: "admin",
+      scope: "*",
+    });
+  });
+
+  it("keys the map by SHA-256 hash, never the raw token", () => {
+    const map = parseAdminApiKeys("admin:raw-secret:*");
+    expect(map.has("raw-secret")).toBe(false);
+    expect(map.has(hashToken("raw-secret"))).toBe(true);
+  });
+
+  it("lookupAdminApiKey finds by raw token and rejects wrong/undefined", () => {
+    const map = parseAdminApiKeys("admin:raw-secret:*");
+    expect(lookupAdminApiKey(map, "raw-secret")).toEqual({
+      name: "admin",
+      scope: "*",
+    });
+    expect(lookupAdminApiKey(map, "wrong")).toBeUndefined();
+    expect(lookupAdminApiKey(map, hashToken("raw-secret"))).toBeUndefined();
+    expect(lookupAdminApiKey(undefined, "raw-secret")).toBeUndefined();
   });
 
   it("skips malformed entries with fewer than 3 parts", () => {
     const map = parseAdminApiKeys("bad-entry,admin:token:*");
     expect(map.size).toBe(1);
-    expect(map.get("token")).toEqual({ name: "admin", scope: "*" });
+    expect(lookupAdminApiKey(map, "token")).toEqual({
+      name: "admin",
+      scope: "*",
+    });
   });
 });
 
 describe("createAdminAuthMiddleware — admin API keys", () => {
   it("admin key with scope=* bypasses all scope enforcement", async () => {
-    const adminApiKeys = new Map([
-      [ADMIN_TOKEN, { name: "admin", scope: "*" }],
-    ]);
+    const adminApiKeys = parseAdminApiKeys(`admin:${ADMIN_TOKEN}:*`);
     // validateFn always returns null — should NOT be called
     let validateCalled = false;
     const app = buildApp(async () => {
@@ -374,9 +409,7 @@ describe("createAdminAuthMiddleware — admin API keys", () => {
   });
 
   it("admin key accepted for any route (no agent ID in path)", async () => {
-    const adminApiKeys = new Map([
-      [ADMIN_TOKEN, { name: "admin", scope: "*" }],
-    ]);
+    const adminApiKeys = parseAdminApiKeys(`admin:${ADMIN_TOKEN}:*`);
     const app = buildApp(async () => null, adminApiKeys);
 
     const res = await app.request("/test", {
@@ -386,9 +419,7 @@ describe("createAdminAuthMiddleware — admin API keys", () => {
   });
 
   it("scoped admin key enforces agentId match on agent routes", async () => {
-    const adminApiKeys = new Map([
-      [SCOPED_TOKEN, { name: "svc", scope: AGENT_ID }],
-    ]);
+    const adminApiKeys = parseAdminApiKeys(`svc:${SCOPED_TOKEN}:${AGENT_ID}`);
     const app = buildApp(async () => null, adminApiKeys);
 
     const res = await app.request("/agents/different-agent/envs", {
@@ -400,9 +431,7 @@ describe("createAdminAuthMiddleware — admin API keys", () => {
   });
 
   it("scoped admin key allows access when agentId matches scope", async () => {
-    const adminApiKeys = new Map([
-      [SCOPED_TOKEN, { name: "svc", scope: AGENT_ID }],
-    ]);
+    const adminApiKeys = parseAdminApiKeys(`svc:${SCOPED_TOKEN}:${AGENT_ID}`);
     const app = buildApp(async () => null, adminApiKeys);
 
     const res = await app.request(`/agents/${AGENT_ID}/envs`, {
@@ -414,9 +443,7 @@ describe("createAdminAuthMiddleware — admin API keys", () => {
   });
 
   it("invalid bearer 401 when neither env key nor DB token matches", async () => {
-    const adminApiKeys = new Map([
-      [ADMIN_TOKEN, { name: "admin", scope: "*" }],
-    ]);
+    const adminApiKeys = parseAdminApiKeys(`admin:${ADMIN_TOKEN}:*`);
     const app = buildApp(async () => null, adminApiKeys);
 
     const res = await app.request("/test", {
@@ -449,9 +476,7 @@ describe("createAdminAuthMiddleware — admin API keys", () => {
 
 describe("createAdminAuthMiddleware — shared Caller", () => {
   it("sets caller = {name, scope: '*'} for an admin env key", async () => {
-    const adminApiKeys = new Map([
-      [ADMIN_TOKEN, { name: "admin", scope: "*" }],
-    ]);
+    const adminApiKeys = parseAdminApiKeys(`admin:${ADMIN_TOKEN}:*`);
     const app = buildApp(async () => null, adminApiKeys);
 
     const res = await app.request("/test", {
@@ -463,9 +488,7 @@ describe("createAdminAuthMiddleware — shared Caller", () => {
   });
 
   it("sets caller = {name, scope: agentId} for a scoped env key", async () => {
-    const adminApiKeys = new Map([
-      [SCOPED_TOKEN, { name: "svc", scope: AGENT_ID }],
-    ]);
+    const adminApiKeys = parseAdminApiKeys(`svc:${SCOPED_TOKEN}:${AGENT_ID}`);
     const app = buildApp(async () => null, adminApiKeys);
 
     const res = await app.request(`/agents/${AGENT_ID}/envs`, {
@@ -817,13 +840,17 @@ describe("extractAgentId", () => {
 describe("parseAdminApiKeys — platform scopes", () => {
   it("parses svc:tok:platform.read with scope platform.read and token tok", () => {
     const keys = parseAdminApiKeys("svc:tok:platform.read");
-    expect(keys.get("tok")).toEqual({ name: "svc", scope: "platform.read" });
+    expect(lookupAdminApiKey(keys, "tok")).toEqual({
+      name: "svc",
+      scope: "platform.read",
+    });
   });
 
   it("parses platform.ops", () => {
-    expect(parseAdminApiKeys("ops:tok2:platform.ops").get("tok2")?.scope).toBe(
-      "platform.ops",
-    );
+    expect(
+      lookupAdminApiKey(parseAdminApiKeys("ops:tok2:platform.ops"), "tok2")
+        ?.scope,
+    ).toBe("platform.ops");
   });
 });
 
@@ -961,9 +988,7 @@ describe("createAdminAuthMiddleware — agent cross routes", () => {
               ? { agentId: AGENT_ID, kind: "runtime" as const }
               : null,
         },
-        adminApiKeys: new Map([
-          [SCOPED_TOKEN, { name: "svc", scope: AGENT_ID }],
-        ]),
+        adminApiKeys: parseAdminApiKeys(`svc:${SCOPED_TOKEN}:${AGENT_ID}`),
       }),
     );
     app.post("/agents/:id/ask", (c) => c.json({ scope: c.get("scope") }));

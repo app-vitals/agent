@@ -13,7 +13,12 @@ import type { MiddlewareHandler } from "hono";
 import { getCookie } from "hono/cookie";
 import { verify } from "hono/jwt";
 import type { AgentMemberService } from "./agent-members.ts";
-import type { AgentTokenKind, AgentTokenService } from "./agent-tokens.ts";
+import {
+  type AgentTokenKind,
+  type AgentTokenService,
+  hashToken,
+  lookupAdminApiKey,
+} from "./agent-tokens.ts";
 import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
@@ -193,7 +198,9 @@ export interface AdminApiKey {
 }
 
 /**
- * Parse the SHIPWRIGHT_ADMIN_API_KEYS env var into a Map<token, AdminApiKey>.
+ * Parse the SHIPWRIGHT_ADMIN_API_KEYS env var into a Map<sha256(token), AdminApiKey>.
+ * The map is keyed by the SHA-256 hash of the token (like DB tokens), so the
+ * raw secret is never held as a map key. Look up via `lookupAdminApiKey`.
  * Format: comma-separated "name:token:scope" tuples.
  * Example: "bodhi:sk_bodhi_abc:*,svc:sk_svc_xyz:agent-id-123,ro:tok:platform.read"
  *
@@ -222,12 +229,14 @@ export function parseAdminApiKeys(
     const scope = parts[parts.length - 1];
     const token = parts.slice(1, parts.length - 1).join(":");
     if (name && token && scope) {
-      map.set(token, { name, scope });
+      map.set(hashToken(token), { name, scope });
     }
   }
 
   return map;
 }
+
+export { lookupAdminApiKey };
 
 // ─── Middleware factory ───────────────────────────────────────────────────────
 
@@ -318,7 +327,7 @@ export function createAdminAuthMiddleware(deps: {
 
       // (1) Check admin API keys first (env-based, no DB round-trip).
       if (adminApiKeys?.size) {
-        const envKey = adminApiKeys.get(raw);
+        const envKey = lookupAdminApiKey(adminApiKeys, raw);
         if (envKey) {
           if (envKey.scope === "*") {
             // Admin key — bypass all scope checks.

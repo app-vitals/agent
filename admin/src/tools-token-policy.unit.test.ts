@@ -5,7 +5,7 @@ import {
   type AdminExtensionContext,
   resolveAdminExtensions,
 } from "./admin-extension.ts";
-import { createAdminAuthMiddleware } from "./api-auth.ts";
+import { createAdminAuthMiddleware, parseAdminApiKeys } from "./api-auth.ts";
 import { ForbiddenError } from "./errors.ts";
 import {
   assertToolsTokenPreCheck,
@@ -257,7 +257,7 @@ describe("createToolsTokenGuard (extension routes)", () => {
     "/agents/*",
     createToolsTokenGuard({
       agentTokenService: tokenService,
-      adminApiKeys: new Map([["admin-key", { name: "a", scope: "*" }]]),
+      adminApiKeys: parseAdminApiKeys("a:admin-key:*"),
       extensionRules,
     }),
   );

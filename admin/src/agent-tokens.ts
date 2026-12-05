@@ -8,6 +8,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import type { AgentToken, PrismaClient } from "../prisma/client/client.ts";
+import type { AdminApiKey } from "./api-auth.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 
@@ -44,8 +45,16 @@ export interface AgentTokenValidated {
   kind?: AgentTokenKind;
 }
 
-function hashToken(raw: string): string {
+export function hashToken(raw: string): string {
   return createHash("sha256").update(raw).digest("hex");
+}
+
+/** Look up an admin API key by the raw bearer token (hashes before reading the map). */
+export function lookupAdminApiKey(
+  map: Map<string, AdminApiKey> | undefined,
+  raw: string,
+): AdminApiKey | undefined {
+  return map?.get(hashToken(raw));
 }
 
 function generateRawToken(): string {
