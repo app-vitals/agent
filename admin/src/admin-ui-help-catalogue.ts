@@ -133,7 +133,7 @@ export const HELP_CATALOGUE = {
   },
   "template-managed-by": {
     summary:
-      "from Helm values: the item is set by admin.templateSeed in the Helm values, and edits are overwritten on the next admin restart.",
+      "from Helm values: an item with this badge is set by admin.templateSeed in the Helm values, and edits to it are overwritten on the next admin restart. Items without the badge are not affected.",
     anchor: "template-managed-by",
   },
 } as const satisfies Record<string, HelpEntry>;

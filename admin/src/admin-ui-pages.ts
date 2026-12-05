@@ -1266,6 +1266,20 @@ export function settingsRedirectSection(formData: FormData): AgentSection {
   return formData.has("restrictSlackToMembers") ? "access" : "configuration";
 }
 
+/**
+ * Column help shown above a table. Tips are kept out of `<th>` because
+ * `.data-table-wrapper` scrolls (overflow-x:auto), which would clip the
+ * absolutely positioned popover.
+ */
+function renderColumnHelp(
+  cols: ReadonlyArray<{ label: string; id: string; tipLabel: string }>,
+): string {
+  const items = cols
+    .map((c) => `${escapeHtml(c.label)}${renderHelpTip(c.id, c.tipLabel)}`)
+    .join(" · ");
+  return `<div class="table-col-help" style="font-size:12px;color:var(--vos-text-muted);margin:0 0 6px">Columns: ${items}</div>`;
+}
+
 /** Remove every state-changing control (POST forms, repo-removal buttons). */
 function stripManagementControls(html: string): string {
   return html
@@ -2153,14 +2167,23 @@ export function renderAgentDetailPage(
 
       <div style="margin-bottom:20px">
         <div style="font-size:12px;font-weight:600;color:var(--vos-text-muted);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:8px">System</div>
+        ${renderColumnHelp([
+          { label: "Schedule", id: "cron-schedule", tipLabel: "cron schedule" },
+          {
+            label: "Pre-check",
+            id: "cron-precheck",
+            tipLabel: "cron pre-check",
+          },
+          { label: "Target", id: "cron-target", tipLabel: "cron target" },
+        ])}
         <div class="data-table-wrapper">
           <table class="data-table">
             <thead>
               <tr>
-                <th>Schedule${renderHelpTip("cron-schedule", "cron schedule")}</th>
+                <th>Schedule</th>
                 <th>Prompt</th>
-                <th>Pre-check${renderHelpTip("cron-precheck", "cron pre-check")}</th>
-                <th>Target${renderHelpTip("cron-target", "cron target")}</th>
+                <th>Pre-check</th>
+                <th>Target</th>
                 <th>Status</th>
                 <th>Last run</th>
                 <th class="col-created">Created</th>
@@ -2226,11 +2249,12 @@ export function renderAgentDetailPage(
           <button type="submit" class="btn btn-primary">Add</button>
         </div>
       </form>
+      ${renderColumnHelp([{ label: "Pattern", id: "tools-pattern", tipLabel: "tool pattern" }])}
       <div class="data-table-wrapper">
         <table class="data-table">
           <thead>
             <tr>
-              <th>Pattern${renderHelpTip("tools-pattern", "tool pattern")}</th>
+              <th>Pattern</th>
               <th>Status</th>
               <th>Created</th>
               <th></th>
@@ -2304,14 +2328,22 @@ export function renderAgentDetailPage(
 
   const marketplacesSection = `<div class="card">
       <div class="card-title">Marketplaces</div>
+      ${renderColumnHelp([
+        { label: "Ref", id: "marketplace-ref", tipLabel: "marketplace ref" },
+        {
+          label: "Origin",
+          id: "marketplace-origin",
+          tipLabel: "marketplace origin",
+        },
+      ])}
       <div class="data-table-wrapper">
         <table class="data-table" id="marketplaces-table">
           <thead>
             <tr>
               <th>Name</th>
               <th>Source</th>
-              <th>Ref${renderHelpTip("marketplace-ref", "marketplace ref")}</th>
-              <th>Origin${renderHelpTip("marketplace-origin", "marketplace origin")}</th>
+              <th>Ref</th>
+              <th>Origin</th>
               <th></th>
             </tr>
           </thead>

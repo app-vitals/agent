@@ -1758,7 +1758,7 @@ describe("renderAgentDetailPage — crons", () => {
     // Both System and Custom crons tables share the same header shape —
     // assert there are two independent wrapper+table+Schedule occurrences.
     const matches = html.match(
-      /<div class="data-table-wrapper">\s*<table class="data-table">\s*<thead>\s*<tr>\s*<th>Schedule(?:<span class="info-tip.*?<\/span><\/span>)?<\/th>/g,
+      /<div class="data-table-wrapper">\s*<table class="data-table">\s*<thead>\s*<tr>\s*<th>Schedule<\/th>/g,
     );
     expect(matches?.length).toBe(2);
   });
@@ -1861,7 +1861,7 @@ describe("renderAgentDetailPage — tools", () => {
   test("Tools table is wrapped in .data-table-wrapper", () => {
     const html = render([TOOL_ENABLED]);
     expect(html).toMatch(
-      /<div class="data-table-wrapper">\s*<table class="data-table">\s*<thead>\s*<tr>\s*<th>Pattern<span class="info-tip/,
+      /<div class="data-table-wrapper">\s*<table class="data-table">\s*<thead>\s*<tr>\s*<th>Pattern<\/th>/,
     );
   });
 
@@ -4960,6 +4960,14 @@ describe("renderAgentDetailPage — help tooltips", () => {
       });
     }
   }
+
+  test("no help tip renders inside a scrolling table wrapper", () => {
+    const html = AGENT_SECTIONS.map(renderSection).join("");
+    const wrappers =
+      html.match(/<div class="data-table-wrapper">[\s\S]*?<\/table>/g) ?? [];
+    expect(wrappers.length).toBeGreaterThan(0);
+    for (const w of wrappers) expect(w).not.toContain('id="help-');
+  });
 
   test("repeated badges carry no per-badge title", () => {
     const html = AGENT_SECTIONS.map(renderSection).join("");

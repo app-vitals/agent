@@ -70,4 +70,10 @@ describe("help catalogue", () => {
       `href="${ADMIN_DOCS_BASE_URL}admin-console-glossary#runtime"`,
     );
   });
+
+  test("template-managed-by warns only about badged items", () => {
+    const summary = HELP_CATALOGUE["template-managed-by"].summary;
+    expect(summary).toContain("an item with this badge");
+    expect(summary).toContain("Items without the badge are not affected.");
+  });
 });
