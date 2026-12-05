@@ -432,6 +432,35 @@ describe("McpProxy backend changes", () => {
     expect(t.registry.listenerCount).toBe(0);
     expect(t.connector.closed.sort()).toEqual(["alpha", "beta"]);
   });
+
+  it("keeps syncing when onToolListChanged throws", async () => {
+    const registry = new FakeRegistry([cfg("alpha", ["read"])]);
+    const connector = new FakeConnector(twoBackends);
+    const logs: string[] = [];
+    let calls = 0;
+    const proxy = new McpProxy({
+      registry,
+      connector,
+      audit: () => {},
+      log: (m) => logs.push(m),
+      onToolListChanged: () => {
+        calls++;
+        throw new Error("listener broke");
+      },
+    });
+    await proxy.start();
+    registry.set([cfg("alpha", ["read"]), cfg("beta", ["search"])]);
+    await expect(proxy.sync()).resolves.toBeUndefined();
+    expect(calls).toBe(1);
+    expect(logs).toContain("mcp-proxy: onToolListChanged threw");
+
+    // A later sync still runs and applies the next change.
+    registry.set([cfg("beta", ["search"])]);
+    await expect(proxy.sync()).resolves.toBeUndefined();
+    expect(proxy.listTools().map((x) => x.name)).toEqual(["beta__search"]);
+    expect(calls).toBe(2);
+    await proxy.close();
+  });
 });
 
 // ─── Audit ────────────────────────────────────────────────────────────────────

@@ -277,7 +277,12 @@ export class McpProxy {
   }
 
   private notifyToolListChanged(): void {
-    this.onToolListChanged?.();
+    try {
+      this.onToolListChanged?.();
+    } catch {
+      // A bad listener must not reject syncChain and stall later syncs.
+      this.log("mcp-proxy: onToolListChanged threw");
+    }
     for (const server of this.servers) {
       server.sendToolListChanged().catch(() => {
         // Not connected yet or already gone; nothing to tell.
