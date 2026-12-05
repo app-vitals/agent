@@ -24,7 +24,13 @@
  * change (PRISMA_SCHEMA_PATHS) is covered when the same PR changes a migration
  * in the same package, and fails the gate when it does not. Any squawk failure
  * (spawn error, unexpected exit, unparseable JSON, syntax error) fails closed.
- * Paths with no classifier at all keep the touch => pairing rule.
+ *
+ * The exported TypeScript surface of lib, runtime and admin/src is classified
+ * by scripts/check-breaking-change-exports.ts (declaration emit for the merge
+ * base and head, then a pinned break-check): additive and non-breaking
+ * changes need no pairing, breaking ones apply the pairing rule, and any
+ * emit/break-check failure fails closed. Every classifier must be clean to
+ * skip pairing. Paths with no classifier at all keep the touch => pairing rule.
  *
  * Public repo: output only ever says HOW MANY downstream tasks are missing,
  * never which repos, and no URL or response body is ever printed.
@@ -42,6 +48,15 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  type Classification,
+  classifyExportedTs,
+  isExportedSurfaceInput,
+  isIgnorableUnderExportDirs,
+  realExportsDeps,
+} from "./check-breaking-change-exports.ts";
+
+export type { Classification };
 
 export type Task = {
   id: string;
@@ -70,8 +85,6 @@ export type OasdiffOutcome = {
   /** True when the binary could not be spawned. */
   error?: boolean;
 };
-
-export type Classification = "clean" | "breaking" | "failed";
 
 /** With --fail-on ERR: exit 0 = clean, exit 1 = breaking, anything else = failure. */
 export function interpretOasdiff(o: OasdiffOutcome): Classification {
@@ -482,6 +495,22 @@ function classifyOpenApi(
   }
 }
 
+function classifyExportsTs(
+  base: string,
+  head: string,
+  deps: {
+    mergeBase?: (base: string, head: string) => string;
+    exportsClassifier?: (mergeBase: string, head: string) => Classification;
+  },
+): Classification {
+  if (!deps.mergeBase || !deps.exportsClassifier) return "failed";
+  try {
+    return deps.exportsClassifier(deps.mergeBase(base, head), head);
+  } catch {
+    return "failed";
+  }
+}
+
 /**
  * squawk drops findings named by in-SQL suppression comments
  * (`-- squawk-ignore <rule>`, `-- squawk-ignore-file`, also in block comments),
@@ -556,6 +585,11 @@ export async function run(
     readSpec?: (rev: string, path: string) => string | null;
     /** Runs `oasdiff breaking <base> <head> --fail-on ERR` on the two contents. */
     oasdiff?: (baseSpec: string, headSpec: string) => OasdiffOutcome;
+    /**
+     * Classifies the exported TypeScript surface of lib, runtime and admin
+     * between the merge base and head (declaration emit + break-check).
+     */
+    exportsClassifier?: (mergeBase: string, head: string) => Classification;
     /** Runs `squawk --reporter json` on one migration's SQL. */
     squawk?: (sql: string) => SquawkOutcome;
     makeClients?: (e: Record<string, string | undefined>) => {
@@ -582,10 +616,13 @@ export async function run(
   }
   let touched: string[];
   try {
+    // Tests, fixtures, test-support and .d.ts files beneath the exported-source
+    // dirs are not contract changes. Other non-TS files there (JSON tokens,
+    // assets, runtime/Dockerfile) stay touched and, unclassified, need pairing.
     touched = matchContractFiles(
       deps.changedFiles(base, head),
       deps.contractPaths,
-    );
+    ).filter((f) => !isIgnorableUnderExportDirs(f));
   } catch {
     return {
       code: 1,
@@ -605,6 +642,7 @@ export async function run(
   const specs = touched.filter((f) => OPENAPI_SPECS.includes(f));
   const migrations = touched.filter(isMigrationSql);
   const schemas = touched.filter(isSchemaFile);
+  const tsInputs = touched.filter(isExportedSurfaceInput);
   // A schema change is classified by a migration in its package (deleted
   // migrations do not count: they are not applied). Without one it is
   // unclassified and needs the normal pairing rule.
@@ -620,46 +658,69 @@ export async function run(
     (f) =>
       !specs.includes(f) &&
       !migrations.includes(f) &&
+      !isExportedSurfaceInput(f) &&
       (!isSchemaFile(f) || uncovered.includes(f)),
   );
   if (unclassified.length === 0) {
-    const oa =
-      specs.length > 0 ? classifyOpenApi(specs, base, head, deps) : "clean";
-    const mg =
-      migrations.length > 0
-        ? classifyMigrations(migrations, head, deps)
-        : { verdict: "clean" as Classification, rules: [] };
-    if (oa === "failed") {
-      return {
-        code: 1,
-        messages: [
-          "breaking-change gate: could not classify the OpenAPI change (classifier unavailable or errored); failing closed.",
-        ],
-      };
+    const verdicts: Classification[] = [];
+    const clean: string[] = [];
+    if (specs.length > 0) {
+      const v = classifyOpenApi(specs, base, head, deps);
+      if (v === "failed") {
+        return {
+          code: 1,
+          messages: [
+            "breaking-change gate: could not classify the OpenAPI change (classifier unavailable or errored); failing closed.",
+          ],
+        };
+      }
+      verdicts.push(v);
+      clean.push(
+        "breaking-change gate: OpenAPI change is non-breaking; no pairing needed.",
+      );
     }
-    if (mg.verdict === "failed" && mg.suppressed) {
-      return {
-        code: 1,
-        messages: [
-          "breaking-change gate: a changed Prisma migration contains a squawk-ignore comment; suppressions are not allowed in classified migrations. Remove it so the migration can be classified. Failing closed.",
-        ],
-      };
+    if (migrations.length > 0) {
+      const mg = classifyMigrations(migrations, head, deps);
+      if (mg.verdict === "failed" && mg.suppressed) {
+        return {
+          code: 1,
+          messages: [
+            "breaking-change gate: a changed Prisma migration contains a squawk-ignore comment; suppressions are not allowed in classified migrations. Remove it so the migration can be classified. Failing closed.",
+          ],
+        };
+      }
+      if (mg.verdict === "failed") {
+        return {
+          code: 1,
+          messages: [
+            "breaking-change gate: could not classify the Prisma migration change (squawk unavailable or errored); failing closed.",
+          ],
+        };
+      }
+      verdicts.push(mg.verdict);
+      clean.push(
+        "breaking-change gate: Prisma migration change is non-breaking; no pairing needed.",
+      );
     }
-    if (mg.verdict === "failed") {
-      return {
-        code: 1,
-        messages: [
-          "breaking-change gate: could not classify the Prisma migration change (squawk unavailable or errored); failing closed.",
-        ],
-      };
+    if (tsInputs.length > 0) {
+      const v = classifyExportsTs(base, head, deps);
+      if (v === "failed") {
+        return {
+          code: 1,
+          messages: [
+            "breaking-change gate: could not classify the exported TypeScript surface (declaration emit or break-check unavailable or errored); failing closed.",
+          ],
+        };
+      }
+      verdicts.push(v);
+      clean.push(
+        "breaking-change gate: exported TypeScript surface change is non-breaking; no pairing needed.",
+      );
     }
-    if (oa === "clean" && mg.verdict === "clean") {
+    if (verdicts.every((v) => v === "clean")) {
       return {
         code: 0,
-        messages: [
-          `${touched.length} contract file(s) changed.`,
-          "breaking-change gate: change is non-breaking (OpenAPI / Prisma migrations); no pairing needed.",
-        ],
+        messages: [`${touched.length} contract file(s) changed.`, ...clean],
       };
     }
   }
@@ -697,6 +758,7 @@ export async function run(
 
 if (import.meta.main) {
   const { spawnSync } = await import("node:child_process");
+  const exportsDeps = await realExportsDeps(process.cwd(), process.env);
   const configPath = process.argv[2] ?? ".shipwright/contract.json";
   const { code, messages } = await run(process.env, {
     contractPaths: parseContractPaths(readFileSync(configPath, "utf8")),
@@ -717,6 +779,11 @@ if (import.meta.main) {
       if (exists.status !== 0) return null; // absent at that revision
       throw new Error("git show failed");
     },
+    exportsClassifier: (mb, head) =>
+      classifyExportedTs(mb, head, {
+        ...exportsDeps,
+        checkAll: process.env.BREAK_CHECK_ALL === "1",
+      }),
     squawk: (sql) => {
       const dir = mkdtempSync(join(tmpdir(), "squawk-"));
       try {

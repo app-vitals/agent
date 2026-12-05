@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { BREAK_CHECK_PACKAGE } from "./check-breaking-change-exports.ts";
 
 const root = join(import.meta.dir, "..");
 const raw = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
@@ -85,6 +86,30 @@ describe("breaking-change gate wiring", () => {
       "chat/openapi.json",
       "chat/prisma/schema.prisma",
       "chat/prisma/migrations",
+      "lib",
+      "runtime",
+      "admin/src",
+      "admin/package.json",
     ]);
+  });
+  test("installs an exactly pinned break-check, with Node >= 22.13, before the gate", () => {
+    const i = gates.findIndex((s) => s.name === "Install break-check");
+    expect(i).toBeGreaterThanOrEqual(0);
+    expect(i).toBeLessThan(gates.indexOf(step));
+    const inst = gates[i];
+    expect(inst.if).toBeUndefined();
+    expect(inst.run).toContain(BREAK_CHECK_PACKAGE);
+    expect(BREAK_CHECK_PACKAGE).toBe("@clerk/break-check@0.6.0");
+    expect(inst.run).not.toContain("${{");
+    const n = gates.findIndex((s) => s.name === "Set up Node for break-check");
+    expect(n).toBeGreaterThanOrEqual(0);
+    expect(n).toBeLessThan(i);
+    expect(gates[n].uses).toMatch(/^actions\/setup-node@[0-9a-f]{40}$/);
+    expect(
+      Number(String(gates[n].with["node-version"]).split(".")[0]),
+    ).toBeGreaterThanOrEqual(22);
+  });
+  test("no Anthropic key reaches the gate step", () => {
+    expect(JSON.stringify(step.env)).not.toMatch(/ANTHROPIC|BREAK_CHECK/i);
   });
 });

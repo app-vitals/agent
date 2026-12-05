@@ -17,7 +17,7 @@ jobs:
   # boundary failure skips every test layer.
   gates:
     name: gates (lint / typecheck / boundary)
-    timeout-minutes: 15
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -79,6 +79,21 @@ jobs:
           fi
           bun run check:private-terms
 
+      # break-check classifies the exported TypeScript surface of lib, runtime
+      # and admin in the breaking-change gate. It needs Node >= 22.13 and is
+      # fetched by a pinned `npx` (exact version, not a repo dependency); the
+      # warm-up step surfaces a registry problem here instead of mid-gate.
+      - name: Set up Node for break-check
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "22"
+
+      - name: Install break-check
+        # Run outside the checkout: npx would otherwise read the repo's
+        # package.json overrides and fail with EOVERRIDE.
+        working-directory: ${{ runner.temp }}
+        run: npx --yes @clerk/break-check@0.6.0 --version
+
       # oasdiff classifies OpenAPI contract changes in the breaking-change
       # gate. Pinned release tarball, verified against the release checksums.
       - name: Install oasdiff
@@ -112,7 +127,9 @@ jobs:
       # downstream repo the conductor lists must have a task depending on it
       # @released, unless every changed path is classified non-breaking: an OpenAPI spec
       # by oasdiff against the merge base, a Prisma migration by squawk (a schema
-      # change is covered by a migration in the same package). Passes on push
+      # change is covered by a migration in the same package), exported
+      # TypeScript by break-check (declarations are emitted for the merge base
+      # and head; additive changes pass). Passes on push
       # events and when no contract path changed.
       # Fork PRs receive no secrets, so they fail closed only when a contract
       # path changed. Output carries counts only, never repo names.
