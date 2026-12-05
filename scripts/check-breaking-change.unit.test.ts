@@ -632,11 +632,32 @@ describe("exported TypeScript classification", () => {
     ).toBe(1);
     expect((await run(env, { ...deps, mergeBase: undefined })).code).toBe(1);
   });
-  test("tests, fixtures and non-TS files under the exported dirs are unaffected and never classified", async () => {
+  test("non-test, non-TS files under the exported dirs are unclassified and need pairing", async () => {
+    for (const f of [
+      "runtime/Dockerfile",
+      "admin/src/theme-tokens.json",
+      "lib/web/app.js",
+    ]) {
+      const { deps, calls } = mk([f]);
+      const r = await run(pairingEnv, deps);
+      expect(r.code).toBe(1);
+      expect(r.messages.join()).toContain("no task is linked");
+      expect(calls).toEqual([]);
+    }
+    // Alongside a clean TS change it still needs pairing.
+    const mixed = await run(
+      pairingEnv,
+      mk(["lib/http.ts", "runtime/Dockerfile"]).deps,
+    );
+    expect(mixed.code).toBe(1);
+  });
+  test("tests, fixtures, test-support and .d.ts under the exported dirs are unaffected and never classified", async () => {
     const { deps, calls } = mk([
       "lib/http.unit.test.ts",
-      "runtime/Dockerfile",
       "runtime/fixtures/a.fixtures.ts",
+      "admin/src/fixtures/k8s-cassette.json",
+      "lib/test-support/a.ts",
+      "lib/types.d.ts",
       "admin/src/x.integration.test.ts",
       "README.md",
     ]);

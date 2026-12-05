@@ -65,20 +65,31 @@ export function isExportedSurfaceInput(file: string): boolean {
   return EXPORT_SOURCE_DIRS.some((d) => file.startsWith(`${d}/`));
 }
 
-/** Files under a source dir that are not part of the surface (tests, assets): ignored, not a contract change. */
+const IGNORABLE_DIR_SEGMENTS = ["test-support", "fixtures", "__tests__"];
+
+/**
+ * Test-only files under a source dir (tests, fixtures, test-support,
+ * declaration files): ignored, not a contract change. An explicit denylist:
+ * every other file there (JSON tokens, assets, templates, runtime/Dockerfile)
+ * stays a contract change and, having no classifier, needs the pairing.
+ */
 export function isIgnorableUnderExportDirs(file: string): boolean {
-  if (isExportedSurfaceInput(file)) return false;
-  return EXPORT_SOURCE_DIRS.some((d) => file.startsWith(`${d}/`));
+  if (!EXPORT_SOURCE_DIRS.some((d) => file.startsWith(`${d}/`))) return false;
+  if (TEST_FILE.test(file)) return true;
+  const dirs = file.split("/").slice(0, -1);
+  return dirs.some((seg) => IGNORABLE_DIR_SEGMENTS.includes(seg));
 }
 
 /**
  * Subpath exports that cannot be snapshotted (no TypeScript surface):
- * JSON, OpenAPI specs, Prisma files and asset trees. They are covered by the
- * OpenAPI classifier and the Prisma path rule, so they are excluded from the
- * generated package.json rather than skipped by break-check.
+ * JSON, OpenAPI specs, Prisma files and asset trees. They are excluded from
+ * the generated package.json rather than skipped by break-check; removing or
+ * retargeting one is classified as breaking by classifyExportedTs, and a
+ * change to the exported file itself is classified by its own contract path
+ * (OpenAPI classifier, Prisma rule) or, with no classifier, needs pairing.
  */
 export const NON_TS_EXCLUSION_REASON =
-  "non-TypeScript export (JSON, OpenAPI, Prisma or asset): no declaration surface; covered by the OpenAPI classifier and the Prisma contract paths";
+  "non-TypeScript export (JSON, OpenAPI, Prisma or asset): no declaration surface; removing or retargeting it is breaking, and its file changes are classified by their own contract path or need pairing";
 
 export type SubpathPlan = {
   /** subpath -> raw .ts target relative to the package dir. */
@@ -275,13 +286,15 @@ export function workspacePaths(
   return paths;
 }
 
-type Side = {
+export type Side = {
   declRoot: string;
   plans: {
     name: string;
     dir: string;
     version: string;
     plan: SubpathPlan;
+    /** The package's raw `exports` map. */
+    exportsMap: Record<string, unknown>;
   }[];
 };
 
@@ -304,7 +317,8 @@ function emitSide(
     return {
       ...p,
       version: m.version ?? "0.0.0",
-      plan: planSubpaths(m.exports, listDirIn(srcRoot, p.dir)),
+      exportsMap: m.exports ?? {},
+      plan: planSubpaths(m.exports ?? {}, listDirIn(srcRoot, p.dir)),
     };
   });
   const files = plans.flatMap((p) =>
@@ -466,6 +480,35 @@ function addGlobalTypeReferences(declRoot: string, decls: Map<string, string>) {
   }
 }
 
+/**
+ * True when head removes or retargets a subpath that base exports: a TS
+ * subpath missing from head's snapshot-able entries (deleted, or now a
+ * non-TS target), or an excluded non-TS subpath that is gone or points
+ * elsewhere. Decided from the manifests, so break-check never has to compare
+ * a subpath that exists on one side only.
+ */
+export function removesOrRetargetsExport(
+  base: Side["plans"],
+  head: Side["plans"],
+): boolean {
+  for (const b of base) {
+    const h = head.find((p) => p.dir === b.dir);
+    if (!h) return true;
+    for (const sub of Object.keys(b.plan.entries)) {
+      if (!(sub in h.plan.entries)) return true;
+    }
+    for (const sub of Object.keys(b.plan.excluded)) {
+      if (!(sub in h.exportsMap)) return true;
+      if (
+        JSON.stringify(h.exportsMap[sub]) !== JSON.stringify(b.exportsMap[sub])
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** Writes manifests (selected subpaths only) and the break-check config for one side. */
 function writeSide(
   side: Side,
@@ -515,9 +558,19 @@ export function classifyExportedTs(
     });
     const baseSurface = surface(base);
     const headSurface = surface(cur);
-    const selected = selectAffectedSubpaths(baseSurface, headSurface, {
+    if (removesOrRetargetsExport(base.plans, cur.plans)) return "breaking";
+    const affected = selectAffectedSubpaths(baseSurface, headSurface, {
       all: deps.checkAll,
     });
+    // A subpath new at head is an addition (clean); removals were handled
+    // above. Compare only subpaths present on both sides, so neither side's
+    // generated manifest can be empty (break-check errors on `exports: {}`).
+    const selected: Record<string, string[]> = {};
+    for (const [dir, subs] of Object.entries(affected)) {
+      const b = baseSurface.entries[dir] ?? {};
+      const h = headSurface.entries[dir] ?? {};
+      selected[dir] = subs.filter((s) => s in b && s in h);
+    }
     if (Object.values(selected).every((s) => s.length === 0)) return "clean";
     const baseConfig = writeSide(base, selected, deps, baseSurface.decls);
     const headConfig = writeSide(cur, selected, deps, headSurface.decls);

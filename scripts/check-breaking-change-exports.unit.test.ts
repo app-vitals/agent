@@ -72,9 +72,29 @@ describe("which changed files feed the classifier", () => {
       expect(isExportedSurfaceInput(f)).toBe(false);
     }
   });
-  test("files beneath the source dirs that are not surface inputs are ignorable", () => {
-    expect(isIgnorableUnderExportDirs("lib/http.unit.test.ts")).toBe(true);
-    expect(isIgnorableUnderExportDirs("runtime/Dockerfile")).toBe(true);
+  test("only tests, fixtures, test-support and .d.ts beneath the source dirs are ignorable", () => {
+    for (const f of [
+      "lib/http.unit.test.ts",
+      "runtime/x.integration.test.ts",
+      "admin/src/x.test.ts",
+      "runtime/fixtures/a.fixtures.ts",
+      "runtime/fixtures/chat-service/threads.json",
+      "admin/src/fixtures/k8s-cassette.json",
+      "lib/test-support/a.ts",
+      "lib/types.d.ts",
+    ]) {
+      expect(isIgnorableUnderExportDirs(f)).toBe(true);
+    }
+    // Non-test files there stay contract changes (unclassified: need pairing).
+    for (const f of [
+      "runtime/Dockerfile",
+      "admin/src/theme-tokens.json",
+      "admin/src/brand-tokens.json",
+      "lib/web/app.js",
+      "runtime/workspace/SOUL.md.template",
+    ]) {
+      expect(isIgnorableUnderExportDirs(f)).toBe(false);
+    }
     expect(isIgnorableUnderExportDirs("lib/http.ts")).toBe(false);
     expect(isIgnorableUnderExportDirs("admin/openapi.json")).toBe(false);
     expect(isIgnorableUnderExportDirs("admin/prisma/schema/a.prisma")).toBe(
@@ -472,7 +492,93 @@ describe("classifyExportedTs with injected tools", () => {
     ]);
   });
 
-  test("a subpath added at head is selected and reaches break-check", () => {
+  /** Rewrites one side's lib manifest exports after the fake checkout. */
+  const editLibExports = (
+    deps: ExportsDeps,
+    rev: "mb" | "head",
+    edit: (exp: Record<string, unknown>) => void,
+  ) => {
+    const checkout = deps.checkout;
+    deps.checkout = (r, dest) => {
+      checkout(r, dest);
+      if (r !== rev) return;
+      const p = join(dest, "lib", "package.json");
+      const m = JSON.parse(readFileSync(p, "utf8"));
+      edit(m.exports);
+      writeFileSync(p, JSON.stringify(m));
+    };
+  };
+
+  test("a TS subpath removed at head is breaking without running break-check", () => {
+    const { deps, calls } = fakeDeps({ extraLibExport: "./extra" });
+    editLibExports(deps, "head", (e) => {
+      delete e["./extra"];
+    });
+    expect(classifyExportedTs("mb", "head", deps)).toBe("breaking");
+    expect(calls.bc).toHaveLength(0);
+  });
+
+  test("a TS subpath retargeted to a non-TS file is breaking", () => {
+    const { deps } = fakeDeps({ extraLibExport: "./extra" });
+    editLibExports(deps, "head", (e) => {
+      e["./extra"] = "./extra.json";
+    });
+    expect(classifyExportedTs("mb", "head", deps)).toBe("breaking");
+  });
+
+  test("an excluded non-TS export removed or retargeted at head is breaking", () => {
+    for (const [key, target] of [
+      ["./theme-tokens.json", "./src/theme-tokens.json"],
+      ["./web/*", "./web/*"],
+    ] as const) {
+      const removed = fakeDeps({ declOf: () => "export declare const v: 1;" });
+      editLibExports(removed.deps, "mb", (e) => {
+        e[key] = target;
+      });
+      expect(classifyExportedTs("mb", "head", removed.deps)).toBe("breaking");
+      expect(removed.calls.bc).toHaveLength(0);
+
+      const retargeted = fakeDeps({
+        declOf: () => "export declare const v: 1;",
+      });
+      editLibExports(retargeted.deps, "mb", (e) => {
+        e[key] = target;
+      });
+      editLibExports(retargeted.deps, "head", (e) => {
+        e[key] = `${target}.moved`;
+      });
+      expect(classifyExportedTs("mb", "head", retargeted.deps)).toBe(
+        "breaking",
+      );
+    }
+  });
+
+  test("an unchanged excluded non-TS export is clean", () => {
+    const { deps, calls } = fakeDeps({
+      declOf: () => "export declare const v: 1;",
+    });
+    for (const rev of ["mb", "head"] as const) {
+      editLibExports(deps, rev, (e) => {
+        e["./theme-tokens.json"] = "./src/theme-tokens.json";
+      });
+    }
+    expect(classifyExportedTs("mb", "head", deps)).toBe("clean");
+    expect(calls.bc).toHaveLength(0);
+  });
+
+  test("a PR that only adds a subpath is clean without running break-check (no empty base manifest)", () => {
+    const { deps, calls } = fakeDeps({
+      extraLibExport: "./extra",
+      declOf: () => "export declare const v: 1;",
+    });
+    editLibExports(deps, "mb", (e) => {
+      delete e["./extra"];
+    });
+    expect(classifyExportedTs("mb", "head", deps)).toBe("clean");
+    expect(calls.bc).toHaveLength(0);
+  });
+
+  test("a subpath added at head is never compared; changed shared subpaths still are", () => {
     const { deps, calls } = fakeDeps({ extraLibExport: "./extra" });
     // base has no extra export: give base a different manifest
     const checkout = deps.checkout;
@@ -485,13 +591,16 @@ describe("classifyExportedTs with injected tools", () => {
         writeFileSync(p, JSON.stringify(m));
       }
     };
-    const emit = deps.emit;
-    deps.emit = (p) => {
-      const r = emit(p);
-      return r;
-    };
+    deps.keepScratch = true;
     expect(classifyExportedTs("mb", "head", deps)).toBe("clean");
     expect(calls.bc.map((c) => c.args[0])).toEqual(["snapshot", "detect"]);
+    for (const c of calls.bc) {
+      const cfg = c.args[c.args.indexOf("--config") + 1] as string;
+      const m = JSON.parse(
+        readFileSync(join(dirname(cfg), "lib", "package.json"), "utf8"),
+      );
+      expect(Object.keys(m.exports)).toEqual(["./x"]);
+    }
   });
 
   test("declarations referencing Bun or NodeJS globals get the bun-types reference", () => {

@@ -61,6 +61,8 @@ const commit = (msg: string) => {
 let base = "";
 let breaking = "";
 let additive = "";
+let newFile = "";
+let removed = "";
 
 beforeAll(() => {
   repo = mkdtempSync(join(tmpdir(), "bc-int-"));
@@ -103,6 +105,33 @@ beforeAll(() => {
     'export interface Opts {\n  name: string;\n  title?: string;\n}\nexport function greet(o: Opts): string {\n  return o.name;\n}\nexport function farewell(): string {\n  return "bye";\n}\n',
   );
   additive = commit("additive");
+
+  // Only a new subpath (new file) in a package with no other change: the base
+  // side has nothing to snapshot for that package.
+  git("checkout", "-q", base);
+  write("runtime/n.ts", "export const newValue = 1;\n");
+  write(
+    "runtime/package.json",
+    JSON.stringify({
+      name: "@app-vitals/agent-runtime",
+      version: "0.1.0",
+      type: "module",
+      exports: { "./r": "./r.ts", "./n": "./n.ts" },
+    }),
+  );
+  newFile = commit("new file");
+
+  git("checkout", "-q", base);
+  write(
+    "runtime/package.json",
+    JSON.stringify({
+      name: "@app-vitals/agent-runtime",
+      version: "0.1.0",
+      type: "module",
+      exports: {},
+    }),
+  );
+  removed = commit("removed subpath");
 });
 
 afterAll(() => {
@@ -127,6 +156,14 @@ describe.skipIf(!nodeOk)(
 
     test("a new export and a new optional member are clean", async () => {
       expect(await classify(additive)).toBe("clean");
+    }, 240_000);
+
+    test("a PR that only adds a new file and subpath is clean", async () => {
+      expect(await classify(newFile)).toBe("clean");
+    }, 240_000);
+
+    test("a removed subpath is breaking", async () => {
+      expect(await classify(removed)).toBe("breaking");
     }, 240_000);
 
     test("no change is clean", async () => {
