@@ -562,7 +562,7 @@ describe("classifyExportedTs with injected tools", () => {
   });
 
   describe("generated ./admin-types subpath", () => {
-    const withAdminTypes = (deps: ExportsDeps, revs: string[]) => {
+    const withAdminTypes = (deps: ExportsDeps, revs: ("mb" | "head")[]) => {
       for (const rev of revs) {
         editLibExports(deps, rev, (e) => {
           e["./admin-types"] = "./admin-types.ts";
