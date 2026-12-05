@@ -299,3 +299,97 @@ describe("admin auth profiles — characterization", () => {
     });
   }
 });
+
+// Per-module extras: each probe's status flips if the module stops passing
+// that dependency to the middleware (the matrix above never exercises them).
+describe("admin auth profiles — per-module extras", () => {
+  const ownerScope = async () =>
+    ({
+      kind: "scoped",
+      accountId: "acct-1",
+      agentIds: ["agent-1"],
+      role: "owner",
+    }) as never;
+  const agentServiceWithAccount = new Proxy(
+    {},
+    {
+      get: (_, k) =>
+        k === "getDetail"
+          ? async () => ({ accountId: "acct-1" })
+          : async () => null,
+    },
+  ) as never;
+  const buildAgentsAdmin = () =>
+    createAdminApp({
+      ...common,
+      agentService: agentServiceWithAccount,
+      agentMemberService: memberless,
+      callerScopeResolver: ownerScope,
+      toolsTokenPolicy: [
+        { method: "GET", path: "/agents/{id}/x", decision: "deny" },
+      ],
+    } as never);
+  const probe = async (
+    app: {
+      request: (p: string, i?: RequestInit) => Promise<Response> | Response;
+    },
+    method: string,
+    path: string,
+    cred: Cred,
+  ) =>
+    (await app.request(path, { method, headers: await headersFor(cred) }))
+      .status;
+
+  it("agents admin API: toolsTokenPolicy denies the tools token", async () => {
+    expect(
+      await probe(
+        buildAgentsAdmin(),
+        "GET",
+        "/agents/agent-1/x",
+        "tools-token",
+      ),
+    ).toBe(403);
+  });
+
+  it("agents admin API: callerScopeResolver admits a scoped member", async () => {
+    // Without it the middleware falls back to the member-only resolver
+    // (no memberships) and denies the cookie.
+    expect(
+      await probe(
+        buildAgentsAdmin(),
+        "GET",
+        "/agents/agent-1/x",
+        "member-cookie",
+      ),
+    ).toBe(404);
+  });
+
+  it("agents admin API: getAgentAccountId lets the account owner manage", async () => {
+    // Management (non-GET) route: without the account lookup, fail closed.
+    expect(
+      await probe(
+        buildAgentsAdmin(),
+        "PATCH",
+        "/agents/agent-1/x",
+        "member-cookie",
+      ),
+    ).toBe(404);
+  });
+
+  it("runtime API: toolsTokenPolicy denies the tools token", async () => {
+    const app = createAgentRuntimeApp({
+      ...common,
+      agentService: { getById: async () => null },
+      agentEnvService: stub,
+      agentCronJobService: stub,
+      agentPluginService: stub,
+      toolsTokenPolicy: [
+        { method: "GET", path: "/{id}/config", decision: "deny" },
+      ],
+    } as never);
+    expect(await probe(app, "GET", "/agent-1/config", "tools-token")).toBe(403);
+    expect(await probe(app, "GET", "/agent-1/config", "runtime-token")).toBe(
+      404,
+    );
+  });
+});
