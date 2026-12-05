@@ -4834,3 +4834,76 @@ describe("deriveAgentSetupSteps with the GitHub App table (multi-github-apps 1.5
     );
   });
 });
+
+// ─── renderAgentDetailPage — per-cron help tooltips ──────────────────────────
+
+describe("renderAgentDetailPage — cron help tooltips", () => {
+  const HELP = {
+    summary: "Checks health <once> an hour.",
+    docsHref: "https://shipwrightharness.com/docs/widgets#health-check",
+  };
+  const PHASE_HELP = {
+    summary: "Runs the build phase.",
+    docsHref: "https://shipwrightharness.com/docs/widgets#build-phase",
+  };
+  const PHASE: CronJobItem = {
+    ...SYSTEM_CRON,
+    id: "cron-phase-1",
+    name: "build-phase",
+    prompt: "/run build",
+    parentCronId: SYSTEM_CRON.id,
+  };
+  const lookup = (name: string) =>
+    ({ "health-check": HELP, "build-phase": PHASE_HELP })[name];
+
+  function render(
+    crons: CronJobItem[],
+    cronHelp?: (name: string) => typeof HELP | undefined,
+  ): string {
+    return renderAgentDetailSection(
+      AGENT,
+      {},
+      crons,
+      [],
+      [],
+      [],
+      [],
+      USER_NAME,
+      true,
+      { timezone: "UTC", section: "automation", cronHelp },
+    );
+  }
+  const tipCount = (html: string) =>
+    html.split('class="info-tip-btn"').length - 1;
+
+  test("a system row and a phase row each get exactly one tooltip", () => {
+    const html = render([SYSTEM_CRON, PHASE], lookup);
+    expect(tipCount(html)).toBe(2);
+    expect(html).toContain('aria-label="About health-check"');
+    expect(html).toContain('id="cron-help-cron-sys-1"');
+    expect(html).toContain("Checks health &lt;once&gt; an hour.");
+    expect(html).toContain(
+      `<a href="${HELP.docsHref}" target="_blank" rel="noopener">Learn more →</a>`,
+    );
+    expect(html).toContain('aria-label="About build-phase"');
+    expect(html).toContain('id="cron-help-cron-phase-1"');
+    expect(html).toContain(PHASE_HELP.docsHref);
+  });
+
+  test("no lookup leaves the rows without tooltips", () => {
+    expect(tipCount(render([SYSTEM_CRON, PHASE]))).toBe(0);
+  });
+
+  test("a cron with no entry gets no tooltip", () => {
+    const html = render([{ ...SYSTEM_CRON, name: "other-cron" }], lookup);
+    expect(tipCount(html)).toBe(0);
+  });
+
+  test("a custom cron never borrows a system cron's help", () => {
+    const html = render(
+      [{ ...CUSTOM_CRON, name: "health-check", source: "custom" }],
+      lookup,
+    );
+    expect(tipCount(html)).toBe(0);
+  });
+});

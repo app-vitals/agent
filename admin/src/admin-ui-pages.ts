@@ -24,6 +24,7 @@ import {
   renderUncoveredBadge,
   uncoveredRepos,
 } from "./admin-ui-installation-repos-pages.ts";
+import { renderInfoTip } from "./admin-ui-info-tip.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
 import { renderSettingsLayout } from "./admin-ui-settings-layout.ts";
 import {
@@ -38,6 +39,7 @@ import {
 } from "./agent-github-apps.ts";
 import { isAudioFilename } from "./attachment-validation.ts";
 import { parseChatMarkers } from "./chat-markers.ts";
+import type { CronHelpLookup } from "./cron-help.ts";
 import type { GithubAppsState } from "./github-apps-state.ts";
 import type {
   ChatMessage,
@@ -1334,6 +1336,12 @@ export function renderAgentDetailPage(
      * /admin/agents/:id/queue-activity; absent/false omits the link.
      */
     queueActivityLinks?: boolean;
+    /**
+     * Per-cron help for the Cron Jobs card (cron-help.ts): a cron whose name
+     * resolves gets an info tooltip beside its label. Absent, or no entry for
+     * a name, renders that row without one.
+     */
+    cronHelp?: CronHelpLookup;
     /** PMK-1.5: remote AgentMarketplace rows for the Marketplaces card. */
     marketplaces?: MarketplaceItem[];
     /**
@@ -1589,6 +1597,23 @@ export function renderAgentDetailPage(
   }
 
   /**
+   * The info tooltip for a cron that has help (opts.cronHelp), or "". Only
+   * named system crons are looked up: a custom cron that happens to share a
+   * system cron's name must not borrow its explanation.
+   */
+  function renderCronHelpTip(c: CronJobItem): string {
+    if (!c.system || !c.name) return "";
+    const help = opts?.cronHelp?.(c.name);
+    if (!help) return "";
+    return ` ${renderInfoTip({
+      id: `cron-help-${c.id}`,
+      label: c.name,
+      summary: help.summary,
+      docsHref: help.docsHref,
+    })}`;
+  }
+
+  /**
    * Renders the nested "Phases of <parent>" block for a top-level cron's
    * children (e.g. shipwright-loop's dev-task/review/patch/deploy phases).
    * Returns "" when there are no children, so parents without phases (all
@@ -1607,7 +1632,7 @@ export function renderAgentDetailPage(
           ? cronRunOutcomeLabel(child.lastRun)
           : null;
         return `<tr>
-          <td style="padding-left:20px">${escapeHtml(child.name ? `${child.name}: ${child.prompt}` : child.prompt)}</td>
+          <td style="padding-left:20px">${escapeHtml(child.name ? `${child.name}: ${child.prompt}` : child.prompt)}${renderCronHelpTip(child)}</td>
           <td class="mono">${escapeHtml(child.schedule)}</td>
           <td><span class="badge ${child.enabled ? "badge-green" : "badge-gray"}">${child.enabled ? "enabled" : "disabled"}</span></td>
           <td style="font-size:11px">${
@@ -1676,7 +1701,7 @@ export function renderAgentDetailPage(
 
     return `<tr>
       <td class="mono">${escapeHtml(c.schedule)}</td>
-      <td style="max-width:280px;overflow:hidden;text-overflow:ellipsis">${escapeHtml(c.name ? `${c.name}: ${c.prompt}` : c.prompt)}${sourceBadge(c.system ? undefined : c.source)}</td>
+      <td style="max-width:280px;overflow-wrap:anywhere">${escapeHtml(c.name ? `${c.name}: ${c.prompt}` : c.prompt)}${renderCronHelpTip(c)}${sourceBadge(c.system ? undefined : c.source)}</td>
       <td class="mono" style="font-size:11px;color:var(--vos-text-muted);max-width:170px;overflow:hidden;text-overflow:ellipsis">${c.preCheck ? escapeHtml(c.preCheck) : "—"}</td>
       <td>${c.channel ? escapeHtml(c.channel) : c.user ? escapeHtml(c.user) : "—"}</td>
       <td><span class="badge ${c.enabled ? "badge-green" : "badge-gray"}">${c.enabled ? "enabled" : "disabled"}</span></td>
