@@ -60,6 +60,7 @@ const TEST_FILE =
 /** A changed file that can alter the exported TS surface. */
 export function isExportedSurfaceInput(file: string): boolean {
   if (EXPORT_MANIFESTS.includes(file)) return true;
+  if (GENERATED_FILES.includes(file)) return false;
   if (!file.endsWith(".ts") || TEST_FILE.test(file)) return false;
   if (file.split("/").includes("test-support")) return false;
   return EXPORT_SOURCE_DIRS.some((d) => file.startsWith(`${d}/`));
@@ -75,7 +76,7 @@ const IGNORABLE_DIR_SEGMENTS = ["test-support", "fixtures", "__tests__"];
  */
 export function isIgnorableUnderExportDirs(file: string): boolean {
   if (!EXPORT_SOURCE_DIRS.some((d) => file.startsWith(`${d}/`))) return false;
-  if (TEST_FILE.test(file)) return true;
+  if (TEST_FILE.test(file) || GENERATED_FILES.includes(file)) return true;
   const dirs = file.split("/").slice(0, -1);
   return dirs.some((seg) => IGNORABLE_DIR_SEGMENTS.includes(seg));
 }
@@ -90,6 +91,23 @@ export function isIgnorableUnderExportDirs(file: string): boolean {
  */
 export const NON_TS_EXCLUSION_REASON =
   "non-TypeScript export (JSON, OpenAPI, Prisma or asset): no declaration surface; removing or retargeting it is breaking, and its file changes are classified by their own contract path or need pairing";
+
+/**
+ * Subpaths whose target is TypeScript generated from an OpenAPI spec, per
+ * package dir. Their surface is a function of the spec, which the oasdiff
+ * classifier already judges; snapshotting them here flags every additive
+ * regeneration as a changed `components.schemas` type. Excluded like a non-TS
+ * export, so removing or retargeting one stays breaking.
+ */
+export const GENERATED_SUBPATHS: Record<string, readonly string[]> = {
+  lib: ["./admin-types"],
+};
+
+export const GENERATED_EXCLUSION_REASON =
+  "generated from an OpenAPI spec (admin/openapi.platform.json): its changes are classified by the OpenAPI classifier; removing or retargeting the export is breaking";
+
+/** Generated source files that never feed the exported-surface check. */
+const GENERATED_FILES = ["lib/admin-types.ts"];
 
 export type SubpathPlan = {
   /** subpath -> raw .ts target relative to the package dir. */
@@ -107,10 +125,15 @@ export type SubpathPlan = {
 export function planSubpaths(
   exportsMap: Record<string, unknown>,
   listDir: (relDir: string) => string[],
+  generated: readonly string[] = [],
 ): SubpathPlan {
   const entries: Record<string, string> = {};
   const excluded: Record<string, string> = {};
   for (const [key, target] of Object.entries(exportsMap)) {
+    if (generated.includes(key)) {
+      excluded[key] = GENERATED_EXCLUSION_REASON;
+      continue;
+    }
     if (key.includes("*")) {
       if (
         typeof target === "string" &&
@@ -121,7 +144,7 @@ export function planSubpaths(
         for (const f of listDir(relDir).sort()) {
           if (!f.endsWith(".ts") || TEST_FILE.test(f)) continue;
           const sub = key.replace("*", f.slice(0, -".ts".length));
-          if (sub in exportsMap) continue;
+          if (sub in exportsMap || generated.includes(sub)) continue;
           entries[sub] = `${relDir}${f}`;
         }
       } else {
@@ -318,7 +341,11 @@ function emitSide(
       ...p,
       version: m.version ?? "0.0.0",
       exportsMap: m.exports ?? {},
-      plan: planSubpaths(m.exports ?? {}, listDirIn(srcRoot, p.dir)),
+      plan: planSubpaths(
+        m.exports ?? {},
+        listDirIn(srcRoot, p.dir),
+        GENERATED_SUBPATHS[p.dir],
+      ),
     };
   });
   const files = plans.flatMap((p) =>
