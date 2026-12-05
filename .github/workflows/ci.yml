@@ -89,6 +89,9 @@ jobs:
           node-version: "22"
 
       - name: Install break-check
+        # Run outside the checkout: npx would otherwise read the repo's
+        # package.json overrides and fail with EOVERRIDE.
+        working-directory: ${{ runner.temp }}
         run: npx --yes @clerk/break-check@0.6.0 --version
 
       # oasdiff classifies OpenAPI contract changes in the breaking-change
