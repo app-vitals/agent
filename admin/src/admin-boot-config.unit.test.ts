@@ -1,5 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { buildDeletionClients, buildProvisioner } from "./admin-boot-config.ts";
+import {
+  buildDeletionClients,
+  buildProvisioner,
+  checkEncryptionKeyForProduction,
+} from "./admin-boot-config.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
 import {
   HttpChatServiceProvisioningClient,
@@ -67,4 +71,47 @@ describe("buildProvisioner tenant pod restrictions", () => {
       expect(config({}).tenantPodRestrictions).toBe(false);
     },
   );
+});
+
+describe("checkEncryptionKeyForProduction", () => {
+  const KEY = "a".repeat(64);
+
+  it("throws in production without a key or opt-out, telling how to generate one", () => {
+    expect(() =>
+      checkEncryptionKeyForProduction({ NODE_ENV: "production" }),
+    ).toThrow(/openssl rand -hex 32/);
+  });
+
+  it("does not accept anything but 'true' as the opt-out", () => {
+    expect(() =>
+      checkEncryptionKeyForProduction({
+        NODE_ENV: "production",
+        SHIPWRIGHT_ALLOW_PLAINTEXT_ENV: "1",
+      }),
+    ).toThrow();
+  });
+
+  it("starts with a warning in production when the opt-out is set", () => {
+    const r = checkEncryptionKeyForProduction({
+      NODE_ENV: "production",
+      SHIPWRIGHT_ALLOW_PLAINTEXT_ENV: "true",
+    });
+    expect(r.warning).toContain("SHIPWRIGHT_ALLOW_PLAINTEXT_ENV");
+  });
+
+  it("is unchanged outside production without a key", () => {
+    expect(
+      checkEncryptionKeyForProduction({ NODE_ENV: "development" }),
+    ).toEqual({});
+    expect(checkEncryptionKeyForProduction({})).toEqual({});
+  });
+
+  it("is unchanged in production with a key", () => {
+    expect(
+      checkEncryptionKeyForProduction({
+        NODE_ENV: "production",
+        SHIPWRIGHT_ENCRYPTION_KEY: KEY,
+      }),
+    ).toEqual({});
+  });
 });

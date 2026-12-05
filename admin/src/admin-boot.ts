@@ -56,6 +56,7 @@ import {
   buildDeletionClients,
   buildProvisioner,
   checkDbReady,
+  checkEncryptionKeyForProduction,
   DEFAULT_PORT,
   DEFAULT_TRIAL_EXPIRY_WARNING_SWEEP_INTERVAL_MS,
   isAnthropicFederationEnabled,
@@ -172,6 +173,11 @@ export async function startAdmin(
   // failures below (e.g. a failed migration) are captured too. See
   // task-store's main.ts for the rationale on why re-initializing is safe.
   initSentry({ service: "admin" });
+
+  const encryptionKeyCheck = checkEncryptionKeyForProduction(process.env);
+  if (encryptionKeyCheck.warning) {
+    console.warn(`[admin] ${encryptionKeyCheck.warning}`);
+  }
 
   const port = Number(process.env.PORT ?? DEFAULT_PORT);
 
