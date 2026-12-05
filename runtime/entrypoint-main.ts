@@ -14,6 +14,7 @@
 
 import { join } from "node:path";
 import { makeProcessNonDumpable } from "@app-vitals/agent-runtime/process-hardening";
+import { agentGitHubAppsRef } from "@app-vitals/agent-runtime/agent-github-apps-ref";
 import { applyEnvToProcess } from "@app-vitals/agent-runtime/anthropic-federation-guard";
 import { parseCliArgs } from "@app-vitals/agent-runtime/cli-args";
 import { runEntrypoint } from "@app-vitals/agent-runtime/entrypoint";
@@ -45,7 +46,12 @@ const runtimeClient = new HttpShipwrightRuntimeClient({
   apiKey: apiKey ?? "",
 });
 const configClient = {
-  getConfig: (id: string) => runtimeClient.getAgentConfigBundle(id),
+  getConfig: async (id: string) => {
+    const bundle = await runtimeClient.getAgentConfigBundle(id);
+    // Step 5's GitHub auth reads the synced Apps from this process-local ref.
+    agentGitHubAppsRef.set(bundle.apps);
+    return bundle;
+  },
 };
 
 await runEntrypoint({

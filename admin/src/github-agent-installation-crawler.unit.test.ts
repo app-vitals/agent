@@ -334,7 +334,7 @@ describe("crawlAgentInstallation", () => {
     expect(store.snap?.completedAt).toEqual(T0);
   });
 
-  it("skips agents without GH_APP_ID and never touches the store or client", async () => {
+  it("skips agents without a GitHub App and never touches the store or client", async () => {
     const { client, calls } = fakeClient();
     const res = await crawlAgentInstallation({
       agent: agent({ appId: undefined }),

@@ -14,8 +14,8 @@
  * HTTP-specific mechanics (reading/writing the GITHUB_PROVISION_STATE_COOKIE,
  * issuing redirects, rendering HTML) stay in the route handlers; this service
  * owns the GitHub App manifest-flow API calls, the signed provision-state
- * token payload, and the env-var side effects (GH_TOKEN / GH_APP_ID /
- * GH_APP_INSTALLATION_ID / GH_APP_PRIVATE_KEY).
+ * token payload, and the credential side effects (the GH_TOKEN env var for
+ * PAT mode; GitHub App credentials go to the AgentGitHubApp table).
  *
  * Mirrors SlackProvisioningService's DI/result-union shape exactly
  * (slack-provisioning-service.ts) — see that file's header for the same
@@ -27,9 +27,9 @@ import type { AdminUIGithubAppClient } from "./admin-ui.ts";
 import type { AgentCronJobService } from "./agent-cron-jobs.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
 import type {
+  AgentGitHubAppPatch,
   AgentGitHubAppService,
   AgentGitHubAppView,
-  LegacyGitHubAppEnvPatch,
 } from "./agent-github-apps.ts";
 import type { AgentService } from "./agents.ts";
 import { fetchAuthenticatedApp } from "./github-app-api.ts";
@@ -141,18 +141,15 @@ type CompleteInstalledResult =
 interface GithubProvisioningServiceDeps {
   githubAppClient: AdminUIGithubAppClient;
   agentService: Pick<AgentService, "getDetail">;
-  agentEnvService: Pick<AgentEnvService, "patch" | "getByAgentId">;
+  agentEnvService: Pick<AgentEnvService, "patch">;
   /**
-   * The AgentGitHubApp table (multi-github-apps 1.5). App credentials are
-   * written here as well as mirrored to env (until 1.11), and the stored
-   * installation id / slug are read from it, falling back to env for an agent
-   * the backfill has not reached. Optional so existing wiring stays valid.
+   * The AgentGitHubApp table: App credentials are written here, and the
+   * stored installation id / slug are read from it.
    */
-  agentGitHubAppService?: Pick<
+  agentGitHubAppService: Pick<
     AgentGitHubAppService,
-    "getPrimary" | "applyLegacyEnvPatch"
-  > &
-    Partial<Pick<AgentGitHubAppService, "create">>;
+    "getPrimary" | "applyAppPatch" | "create"
+  >;
   /** Test seams for validating a pasted App against GitHub (default: real API). */
   fetchFn?: typeof fetch;
   githubApiBase?: string;
@@ -239,34 +236,22 @@ export class GithubProvisioningService {
 
   // ── App table access ────────────────────────────────────────────────────
 
-  /**
-   * Writes App credentials to the table (when wired) and mirrors them to env.
-   * The table write comes first so a failure leaves env untouched; env stays
-   * the runtime's source until 1.3/1.11.
-   */
+  /** Writes App credentials to the AgentGitHubApp table. */
   private async storeApp(
     agentId: string,
-    patch: LegacyGitHubAppEnvPatch,
+    patch: AgentGitHubAppPatch,
   ): Promise<void> {
-    await this.deps.agentGitHubAppService?.applyLegacyEnvPatch(agentId, patch);
-    await this.deps.agentEnvService.patch(
-      agentId,
-      patch,
-      this.deps.secretEnvVars,
-    );
+    await this.deps.agentGitHubAppService.applyAppPatch(agentId, patch);
   }
 
-  /** The stored App slug and installation id: table primary, else env. */
+  /** The stored App slug and installation id of the agent's primary App. */
   private async readStoredApp(
     agentId: string,
   ): Promise<{ slug: string | undefined; installationId: string | undefined }> {
-    const primary = await this.deps.agentGitHubAppService?.getPrimary(agentId);
-    const env = (await this.deps.agentEnvService.getByAgentId(agentId))?.env;
-    // Table first; env fills any field the table lacks (e.g. an installation id
-    // the backfill dropped as malformed) until the env path is removed.
+    const primary = await this.deps.agentGitHubAppService.getPrimary(agentId);
     return {
-      slug: primary?.slug ?? env?.GH_APP_SLUG,
-      installationId: primary?.installationId ?? env?.GH_APP_INSTALLATION_ID,
+      slug: primary?.slug ?? undefined,
+      installationId: primary?.installationId ?? undefined,
     };
   }
 
@@ -286,11 +271,9 @@ export class GithubProvisioningService {
       installationId?: string | undefined;
     },
   ): Promise<AddExistingAppResult> {
-    const service = this.deps.agentGitHubAppService;
-    const create = service?.create?.bind(service);
-    if (!create) {
-      return { ok: false, error: "GitHub Apps are not configured." };
-    }
+    const create = this.deps.agentGitHubAppService.create.bind(
+      this.deps.agentGitHubAppService,
+    );
     const appId = fields.appId?.trim();
     const slug = fields.slug?.trim() || undefined;
     const installationId = fields.installationId?.trim() || undefined;
@@ -350,8 +333,8 @@ export class GithubProvisioningService {
   // ── App manual-paste mode ───────────────────────────────────────────────
 
   /**
-   * Stores GH_APP_ID / GH_APP_INSTALLATION_ID / GH_APP_PRIVATE_KEY directly —
-   * no GitHub API call. Mirrors the ghAuthMode=app + ghAppMode=manual branch
+   * Stores the App id / installation id / private key directly in the
+   * AgentGitHubApp table — no GitHub API call. Mirrors the ghAuthMode=app + ghAppMode=manual branch
    * of the legacy POST /admin/provision/start handler.
    */
   async startAppManualConnect(
@@ -390,9 +373,9 @@ export class GithubProvisioningService {
     }
 
     await this.storeApp(agentId, {
-      GH_APP_ID: fields.ghAppId,
-      GH_APP_INSTALLATION_ID: fields.ghAppInstallationId,
-      GH_APP_PRIVATE_KEY: fields.ghAppPrivateKey,
+      appId: fields.ghAppId,
+      installationId: fields.ghAppInstallationId,
+      privateKey: fields.ghAppPrivateKey,
     });
 
     return { ok: true, agentId };
@@ -461,9 +444,6 @@ export class GithubProvisioningService {
     if (appName.length > 34) {
       return { ok: false, error: "App name must be 34 characters or fewer." };
     }
-    if (opts?.addApp && !this.deps.agentGitHubAppService?.create) {
-      return { ok: false, error: "GitHub Apps are not configured." };
-    }
     const provisionStateToken = await this.signProvisionState(
       agentId,
       githubOrg,
@@ -529,7 +509,7 @@ export class GithubProvisioningService {
 
   /**
    * Verifies the provision-state token, exchanges the manifest `code` for App
-   * credentials, and stores GH_APP_ID + GH_APP_PRIVATE_KEY. Mirrors the
+   * credentials, and stores the App id + private key. Mirrors the
    * legacy GET /admin/provision/github-app/complete handler exactly.
    *
    * `expectedAgentId`, when provided, is checked against the state's agentId
@@ -588,9 +568,9 @@ export class GithubProvisioningService {
     }
 
     if (state.addApp) {
-      // Add flow: a new table row appended last, never env vars.
+      // Add flow: a new table row appended last.
       try {
-        await this.deps.agentGitHubAppService?.create?.(state.agentId, {
+        await this.deps.agentGitHubAppService.create(state.agentId, {
           appId: exchangeResult.appId,
           slug: exchangeResult.slug,
           clientId: exchangeResult.clientId,
@@ -605,11 +585,11 @@ export class GithubProvisioningService {
       }
     } else {
       await this.storeApp(state.agentId, {
-        GH_APP_ID: exchangeResult.appId,
-        GH_APP_PRIVATE_KEY: exchangeResult.pem,
-        GH_APP_CLIENT_ID: exchangeResult.clientId,
-        GH_APP_CLIENT_SECRET: exchangeResult.clientSecret,
-        GH_APP_SLUG: exchangeResult.slug,
+        appId: exchangeResult.appId,
+        privateKey: exchangeResult.pem,
+        clientId: exchangeResult.clientId,
+        clientSecret: exchangeResult.clientSecret,
+        slug: exchangeResult.slug,
       });
     }
 
@@ -623,7 +603,7 @@ export class GithubProvisioningService {
   }
 
   /**
-   * Verifies the provision-state token, stores GH_APP_INSTALLATION_ID, and
+   * Verifies the provision-state token, stores the installation id, and
    * reconciles system crons (best-effort, non-fatal — mirrors
    * SlackProvisioningService.saveAppToken()'s parity call). Mirrors the
    * legacy GET /admin/provision/github-app/installed handler's env write
@@ -687,7 +667,7 @@ export class GithubProvisioningService {
     );
     if (!alreadyStored) {
       await this.storeApp(state.agentId, {
-        GH_APP_INSTALLATION_ID: installationId,
+        installationId,
       });
     }
 
@@ -710,7 +690,7 @@ export class GithubProvisioningService {
 
   /**
    * Builds the GitHub install URL for adding another org to the agent's App.
-   * The slug comes from stored env and is validated before interpolation.
+   * The slug comes from the stored App and is validated before interpolation.
    */
   async getAddOrgUrl(
     agentId: string,
@@ -720,13 +700,13 @@ export class GithubProvisioningService {
       return {
         ok: false,
         error:
-          "GH_APP_SLUG is not set — add another org from the App's GitHub install page (see docs/configuration-agent.md).",
+          "The App has no slug — add another org from the App's GitHub install page (see docs/configuration-agent.md).",
       };
     }
     if (!isValidGithubAppSlug(slug)) {
       return {
         ok: false,
-        error: "Stored GH_APP_SLUG is not a valid GitHub App slug.",
+        error: "The stored App slug is not a valid GitHub App slug.",
       };
     }
     return {

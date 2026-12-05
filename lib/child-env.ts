@@ -20,6 +20,8 @@ type SecretEnvVar = (typeof SECRET_ENV_VARS)[number];
  * session (or any `bun test` it runs) build a real Sentry client.
  */
 export const RUNTIME_ONLY_ENV_VARS = [
+  // Legacy GitHub App env keys: no longer read (Apps come from the config
+  // bundle), kept only to strip any leftover value from a child's env.
   "GH_APP_PRIVATE_KEY",
   "GH_APP_CLIENT_SECRET",
   "SLACK_APP_TOKEN",

@@ -15,9 +15,21 @@ import { signSetupResume } from "./setup-resume.ts";
 
 const PROVISION_STATE_COOKIE = "slack_provision_state";
 
-function makeApp(env: Record<string, string> = {}, bundle = false) {
+function makeApp(
+  env: Record<string, string> = {},
+  bundle = false,
+  hasApp = false,
+) {
   return createAdminUIApp(
     makeMockDeps({
+      agentGitHubAppService: {
+        getPrimary: async () =>
+          hasApp
+            ? { appId: "1", slug: null, clientId: null, installationId: null }
+            : null,
+        applyAppPatch: async () => null,
+        create: async () => ({}) as never,
+      } as never,
       agentEnvService: {
         getByAgentId: async () => ({ env, secretKeys: [] }),
         upsert: async () => {},
@@ -175,7 +187,7 @@ describe("Slack -> setup hand-off (SWI-17.3)", () => {
       { agentId: AGENT_ID, githubOrg: "o", resumeGithub: true },
       SESSION_SECRET,
     );
-    const res = await makeApp({ GH_APP_ID: "1" }).request(
+    const res = await makeApp({}, false, true).request(
       `/admin/agents/${AGENT_ID}/setup`,
       { headers: headers(`; setup_resume=${resume}`) },
     );

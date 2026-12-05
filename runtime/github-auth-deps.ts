@@ -63,24 +63,22 @@ function appAuthFn(source: GitHubAppSource): InstallationAuthFn {
 }
 
 /**
- * Live app list for the manager: the config bundle's apps, else the GH_APP_*
- * env app. Auth functions are cached per app id + key so an unchanged app
+ * Live app list for the manager: the config bundle's apps. Auth functions are cached per app id + key so an unchanged app
  * keeps its token managers across reconciles; a rotated key gets new ones.
  */
 export function createManagedAppsProvider(
   appsRef: Pick<AgentGitHubAppsRef, "get">,
-  env: Readonly<Record<string, string | undefined>>,
   makeAuth: (source: GitHubAppSource) => InstallationAuthFn = appAuthFn,
 ): () => ManagedGitHubApp[] {
   let cache = new Map<string, InstallationAuthFn>();
   return () => {
     const next = new Map<string, InstallationAuthFn>();
-    const apps = resolveGitHubAppSources(appsRef.get(), env).map((source) => {
+    const apps = resolveGitHubAppSources(appsRef.get()).map((source) => {
       const key = `${source.appId}\0${source.privateKey}`;
       const auth = next.get(key) ?? cache.get(key) ?? makeAuth(source);
       next.set(key, auth);
       return {
-        appId: source.fromConfig ? source.appId : null,
+        appId: source.appId,
         priority: source.priority,
         auth,
         pinnedId: source.pinnedId,
@@ -93,14 +91,14 @@ export function createManagedAppsProvider(
 
 /**
  * Production installations manager. Apps come from the config bundle
- * (agentGitHubAppsRef), falling back to live GH_APP_* env vars.
+ * (agentGitHubAppsRef).
  */
 function createInstallationsManager(
   onTokensChanged: () => void,
   reporter: GitHubInstallationsReporter,
 ): GitHubInstallationsManager {
   const manager: GitHubInstallationsManager = new GitHubInstallationsManager({
-    getApps: createManagedAppsProvider(agentGitHubAppsRef, process.env),
+    getApps: createManagedAppsProvider(agentGitHubAppsRef),
     onEvent: (event) => {
       if (event.type === "minted") onTokensChanged();
     },
@@ -145,6 +143,7 @@ export function buildGitHubAuthDeps(
 
   return {
     env: process.env as Record<string, string | undefined>,
+    getApps: () => resolveGitHubAppSources(agentGitHubAppsRef.get()),
     createTokenManager: createGitHubTokenManager,
     getBotIdentity,
     spawnSync: (cmd, args, opts) => {

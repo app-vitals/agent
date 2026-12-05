@@ -53,7 +53,7 @@ function make(opts: { githubStatus?: number } = {}) {
     } as never,
     agentGitHubAppService: {
       getPrimary: async () => null,
-      applyLegacyEnvPatch: async () => null,
+      applyAppPatch: async () => null,
       create: async (_id: string, input: Record<string, unknown>) => {
         created.push(input);
         return { id: "row", ...input };

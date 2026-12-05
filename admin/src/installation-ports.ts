@@ -2,27 +2,26 @@
  * admin/src/installation-ports.ts
  * Ports and Prisma/GitHub-backed adapters shared by the installation repos
  * service (IRM-1.2) and GitHub Sync (IRM-3.1): the agent record with all of
- * its own GitHub Apps (the AgentGitHubApp table, else its legacy GH_APP_ID),
+ * its own GitHub Apps (the AgentGitHubApp table),
  * installation list/add/remove scoped to one named App, and the audit table
  * (GitHubReconcileAudit) every change is recorded in.
  */
 
 import type { PrismaClient } from "../prisma/client/client.ts";
-import type { AgentEnvService } from "./agent-envs.ts";
 import { sortAgentGitHubApps } from "./agent-github-apps.ts";
 
-/** Parses a stored GH_APP_ID; unset or non-numeric -> undefined. */
+/** Parses a stored app id; unset or non-numeric -> undefined. */
 function parseAppId(raw: string | undefined): number | undefined {
   const n = Number(raw?.trim());
   return Number.isInteger(n) && n > 0 ? n : undefined;
 }
 
-/** GitHub App slug shape (also validates a stored GH_APP_SLUG). */
+/** GitHub App slug shape (also validates a stored app slug). */
 export const SLUG_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 /** GitHub App client ids look like Iv1.<hex> / Iv23li<alnum>; no path or query chars. */
 export const CLIENT_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
 
-/** A stored env value that passes `re` (trimmed), else undefined. */
+/** A stored value that passes `re` (trimmed), else undefined. */
 function validEnv(raw: string | undefined, re: RegExp): string | undefined {
   const v = raw?.trim();
   return v && re.test(v) ? v : undefined;
@@ -46,11 +45,11 @@ export interface InstallationAgentRecord {
   accountId?: string | null;
   repos: string[];
   githubUsername: string | null;
-  /** The agent's own GitHub App id (its stored GH_APP_ID); undefined when unset or not numeric. */
+  /** The agent's own GitHub App id (its stored app id); undefined when unset or not numeric. */
   appId?: number;
-  /** The agent App's client id (stored GH_APP_CLIENT_ID); undefined when unset or malformed. */
+  /** The agent App's client id (stored client id); undefined when unset or malformed. */
   clientId?: string;
-  /** The agent App's slug (stored GH_APP_SLUG); undefined when unset or malformed. */
+  /** The agent App's slug (stored slug); undefined when unset or malformed. */
   slug?: string;
   /**
    * Every App of the agent in priority order (lowest priority first). The
@@ -149,9 +148,9 @@ export interface InstallationAuditPort {
   write(entry: InstallationAuditEntry): Promise<string>;
 }
 
-/** Skip reason when the agent has no usable GH_APP_ID in its stored env. */
+/** Skip reason when the agent has no usable GitHub App. */
 export const MISSING_APP_ID_REASON =
-  "agent has no GH_APP_ID in its stored env (its own GitHub App is not set up)";
+  "agent has no GitHub App (its own GitHub App is not set up)";
 
 /** Prisma-backed audit store (GitHubReconcileAudit). */
 export class PrismaInstallationAudit implements InstallationAuditPort {
@@ -190,14 +189,10 @@ function appRef(
 
 /**
  * Prisma-backed agent reads/writes. The agent's Apps come from the
- * AgentGitHubApp table, which is authoritative once it has rows; an agent
- * without rows falls back to its legacy GH_APP_* env as one App.
+ * AgentGitHubApp table.
  */
 export class PrismaInstallationAgents implements InstallationAgentsPort {
-  constructor(
-    private readonly prisma: PrismaClient,
-    private readonly env: Pick<AgentEnvService, "getConfigBundle">,
-  ) {}
+  constructor(private readonly prisma: PrismaClient) {}
 
   async get(agentId: string): Promise<InstallationAgentRecord | null> {
     const agent = await this.prisma.agent.findUnique({
@@ -226,14 +221,9 @@ export class PrismaInstallationAgents implements InstallationAgentsPort {
         createdAt: true,
       },
     });
-    if (rows.length > 0) {
-      return sortAgentGitHubApps(rows)
-        .map((r) => appRef(r.appId, r.clientId, r.slug))
-        .filter((a): a is AgentAppRef => a !== null);
-    }
-    const env = (await this.env.getConfigBundle(agentId))?.env;
-    const app = appRef(env?.GH_APP_ID, env?.GH_APP_CLIENT_ID, env?.GH_APP_SLUG);
-    return app ? [app] : [];
+    return sortAgentGitHubApps(rows)
+      .map((r) => appRef(r.appId, r.clientId, r.slug))
+      .filter((a): a is AgentAppRef => a !== null);
   }
 
   async setRepos(agentId: string, repos: string[]): Promise<void> {
@@ -300,7 +290,7 @@ export class AppNotInstalledError extends Error {
     readonly org: string,
   ) {
     super(
-      `agent App ${appId} (the agent's GH_APP_ID) is not installed on org ${org}`,
+      `agent App ${appId} (one of the agent's GitHub Apps) is not installed on org ${org}`,
     );
     this.name = "AppNotInstalledError";
   }

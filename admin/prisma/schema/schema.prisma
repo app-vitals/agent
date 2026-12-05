@@ -136,8 +136,8 @@ model AgentEnv {
 // apps (a private app can only be installed on its owning account); when two
 // apps are installed on the same owner the lowest priority wins. Rows are
 // backfilled at admin boot from the legacy GH_APP_* AgentEnv rows (see
-// backfillAgentGitHubAppsFromEnv in admin/src/agent-github-apps.ts; the
-// migration itself is additive-only, no INSERT). The private key and client
+// backfillAgentGitHubAppsFromEnv and dropCoveredLegacyGitHubAppEnv in
+// admin/src/agent-github-apps.ts; the migration itself is additive-only). The private key and client
 // secret are AES-256-GCM encrypted with the same TokenCrypto as AgentEnv and
 // are never returned by a read path. slug/clientId are null for apps entered
 // by manual paste (only id, installation id and key are known).
@@ -146,12 +146,12 @@ model AgentGitHubApp {
   id                    String   @id @default(cuid())
   agentId               String
   agent                 Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
-  appId                 String   // numeric GitHub App id, stored as text like GH_APP_ID
+  appId                 String   // numeric GitHub App id, stored as text
   slug                  String?
   clientId              String?
   privateKeyEncrypted   String   // AES-256-GCM; never returned by a read path
   clientSecretEncrypted String?  // AES-256-GCM; never returned by a read path
-  installationId        String?  // optional pinned installation (GH_APP_INSTALLATION_ID)
+  installationId        String?  // optional pinned installation
   priority              Int      @default(0) // lowest wins per owner
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt

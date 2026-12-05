@@ -116,14 +116,21 @@ export class GitHubTokenManager {
   }
 }
 
-export function createGitHubTokenManager(): GitHubTokenManager {
-  const appId = process.env.GH_APP_ID;
-  const privateKey = process.env.GH_APP_PRIVATE_KEY?.replace(/\\n/g, "\n");
-  const installationId = Number(process.env.GH_APP_INSTALLATION_ID);
+/** The slice of a synced GitHub App the token manager and bot identity need. */
+export interface GitHubAppCredentials {
+  appId: string;
+  privateKey: string;
+  pinnedId: number | null;
+}
+
+export function createGitHubTokenManager(
+  source: GitHubAppCredentials,
+): GitHubTokenManager {
+  const { appId, privateKey, pinnedId: installationId } = source;
 
   if (!appId || !privateKey || !installationId) {
     throw new Error(
-      "Missing required env vars: GH_APP_ID, GH_APP_PRIVATE_KEY, GH_APP_INSTALLATION_ID",
+      "GitHub App is missing its id, private key or pinned installation id",
     );
   }
 
@@ -181,12 +188,13 @@ export async function fetchBotIdentity(
   return { slug, name, userId };
 }
 
-export function getBotIdentity(): Promise<BotIdentity> {
-  const appId = process.env.GH_APP_ID;
-  const privateKey = process.env.GH_APP_PRIVATE_KEY?.replace(/\\n/g, "\n");
+export function getBotIdentity(
+  source: GitHubAppCredentials,
+): Promise<BotIdentity> {
+  const { appId, privateKey } = source;
 
   if (!appId || !privateKey) {
-    throw new Error("Missing required env vars: GH_APP_ID, GH_APP_PRIVATE_KEY");
+    throw new Error("GitHub App is missing its id or private key");
   }
 
   return fetchBotIdentity(appId, privateKey);

@@ -82,10 +82,7 @@ The table lists the variables an operator sets for the admin service and the age
 | `SHIPWRIGHT_ADMIN_ALLOWED_EMAILS` | admin UI | Comma-separated emails allowed to log in with Google or Okta. |
 | `SHIPWRIGHT_ADMIN_APP_BASE_URL` | admin UI | Public base URL of the admin service, used to build the OAuth/OIDC redirect URIs and to decide whether the PWA tags are emitted (see [agent-web-ui.md](./agent-web-ui.md#pwa-shell)). Defaults to `http://localhost:{PORT}`. |
 | `SHIPWRIGHT_ENCRYPTION_KEY` | secrets at rest | 64-character hex key (32 bytes) for AES-256-GCM. **If unset, secrets are stored in plain text**; set it in any real deployment. |
-| `GH_APP_ID`, `GH_APP_PRIVATE_KEY` | GitHub App auth | GitHub App id and PEM private key (newlines may be `\n`-escaped). Required for the App auth path. |
-| `GH_APP_INSTALLATION_ID` | GitHub App auth | Optional pin of an installation that is always used. Without it the agent discovers the App's installations; see [github-multi-org.md](./github-multi-org.md). |
-| `GH_APP_SLUG`, `GH_APP_CLIENT_ID`, `GH_APP_CLIENT_SECRET` | GitHub App auth | Persisted by the admin UI's App manifest flow (`github-provisioning-service.ts`) so the install link and OAuth settings can be rebuilt later. |
-| `GH_TOKEN` | GitHub PAT auth | Personal access token for the `gh auth setup-git` path, used only when the App variables are absent. |
+| `GH_TOKEN` | GitHub PAT auth | Personal access token for the `gh auth setup-git` path, used only when the agent has no GitHub App (apps are stored per agent in admin, not in env vars; see [github-multi-org.md](./github-multi-org.md)). |
 | `ADMIN_DEV_AUTH` | dev only | `"true"` enables `GET /admin/dev-login`. Always off when `NODE_ENV=production` (`dev-auth-guard.ts`). |
 
 ## Baked marketplaces (derived images)

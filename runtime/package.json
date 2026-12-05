@@ -13,6 +13,7 @@
   "type": "module",
   "exports": {
     "./agent-extension": "./agent-extension.ts",
+    "./agent-github-apps-ref": "./agent-github-apps-ref.ts",
     "./agent-repos-ref": "./agent-repos-ref.ts",
     "./anthropic-federation-guard": "./anthropic-federation-guard.ts",
     "./boot": "./boot.ts",

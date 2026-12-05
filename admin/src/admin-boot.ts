@@ -86,6 +86,7 @@ import { AgentEnvService } from "./agent-envs.ts";
 import {
   AgentGitHubAppService,
   backfillAgentGitHubAppsFromEnv,
+  dropCoveredLegacyGitHubAppEnv,
 } from "./agent-github-apps.ts";
 import { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
@@ -531,13 +532,11 @@ export async function startAdmin(
     prisma,
     appService: githubEnterpriseAppService,
     access: githubAccess,
-    agentEnv: agentEnvService,
   });
   const githubSync = createGithubSync({
     prisma,
     appService: githubEnterpriseAppService,
     access: githubAccess,
-    agentEnv: agentEnvService,
     openWork: resolvedExtensions.openWork,
   });
   const templateService = new AgentTemplateService(
@@ -677,7 +676,7 @@ export async function startAdmin(
     githubEnterprise: {
       refreshAction: githubRefreshAction,
       uninstall: {
-        agents: new PrismaInstallationAgents(prisma, agentEnvService),
+        agents: new PrismaInstallationAgents(prisma),
         audit: new PrismaInstallationAudit(prisma),
         ...(resolvedExtensions.openWork
           ? { openWork: resolvedExtensions.openWork }
@@ -685,7 +684,6 @@ export async function startAdmin(
       },
       appService: githubEnterpriseAppService,
       agentService,
-      agentEnvService,
       agentGitHubAppService,
       sessionSecret,
       adminApiKeys,
@@ -922,7 +920,6 @@ export async function startAdmin(
       discovery: createStoredAppRefreshDiscovery({
         prisma,
         appService: githubEnterpriseAppService,
-        agentEnv: agentEnvService,
         store: githubRepoCache,
         clock: SystemClock(),
       }),
@@ -982,20 +979,27 @@ export async function startAdmin(
       ),
     );
 
-  // GitHub App backfill (multi-github-apps 1.1): copies each agent's legacy
-  // GH_APP_* env rows into AgentGitHubApp. Runs here, after migrations, not in
-  // the migration SQL (consumers' additive-migration guards reject INSERT).
-  // Idempotent; skips are logged. Fire-and-forget, never fatal to boot.
+  // GitHub App backfill (multi-github-apps 1.1) then safe drop (1.11): copies
+  // each agent's legacy GH_APP_* env rows into AgentGitHubApp, and only then
+  // deletes the legacy rows of agents the table now covers (uncovered agents
+  // are skipped and logged, their rows kept). Runs here, after migrations, not
+  // in the migration SQL (consumers' additive-migration guards reject
+  // INSERT/DELETE). Idempotent. Fire-and-forget, never fatal to boot; a failed
+  // backfill skips the drop.
   void backfillAgentGitHubAppsFromEnv({
     prisma,
     crypto,
     logger: console,
-  }).catch((err) =>
-    console.error(
-      "[admin] github app backfill failed:",
-      err instanceof Error ? err.message : String(err),
-    ),
-  );
+  })
+    .then(() =>
+      dropCoveredLegacyGitHubAppEnv({ prisma, crypto, logger: console }),
+    )
+    .catch((err) =>
+      console.error(
+        "[admin] github app backfill failed:",
+        err instanceof Error ? err.message : String(err),
+      ),
+    );
 
   // Policy-only reconcile (ACP-1.3): a Claude policy change restarts admin via
   // the chart's policy-hash env var, so rolling only the agents whose policy

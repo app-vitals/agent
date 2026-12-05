@@ -1508,9 +1508,8 @@ export const AgentConfigResponseSchema = z
     marketplaces: z.array(AgentConfigMarketplaceSchema).optional(),
     /**
      * multi-github-apps 1.2: the agent's GitHub Apps with decrypted keys, in
-     * priority order. Additive and optional; the legacy GH_APP_* env vars stay
-     * in `env` until the runtime reads this (dual-read). Empty for tools-kind
-     * tokens.
+     * priority order. The only source of the agent's GitHub App credentials;
+     * optional in the type for older fixtures. Empty for tools-kind tokens.
      */
     apps: z.array(AgentConfigGitHubAppSchema).optional(),
     repos: z.array(z.string()).openapi({ example: ["org/repo1", "org/repo2"] }),

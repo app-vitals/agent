@@ -10,6 +10,8 @@
 export const SECRET_ENV_VARS = [
   "ANTHROPIC_API_KEY",
   "CLAUDE_CODE_OAUTH_TOKEN",
+  // Legacy GitHub App env keys: no longer read or written (Apps live in the
+  // AgentGitHubApp table), kept so any leftover row is still masked/scrubbed.
   "GH_APP_PRIVATE_KEY",
   "GH_APP_CLIENT_SECRET",
   "GH_TOKEN",

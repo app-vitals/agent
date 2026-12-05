@@ -440,9 +440,8 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
       features: {
         repoAccessCheck: deps.repoAccessCheckEnabled === true,
       },
-      // Keys travel here only (agent-authenticated route), like
-      // GH_APP_PRIVATE_KEY in env; tools-kind tokens get none. Omitted when
-      // the service is not wired. Legacy GH_APP_* env stays in `env`.
+      // Keys travel here only (agent-authenticated route); tools-kind tokens
+      // get none. Omitted when the service is not wired.
       ...(appCredentials
         ? {
             apps: blankAppsForToolsToken(

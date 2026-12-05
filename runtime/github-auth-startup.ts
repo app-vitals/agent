@@ -4,9 +4,9 @@
  * Decision logic + live "already active" flag for (re)starting GitHub App
  * auth once credentials are available — whether that happens at boot
  * (entrypoint-main.ts's one-shot setupGitHubAuth() call, Step 5) or later,
- * when index.ts's syncConfig() picks up GH_APP_ID / GH_APP_PRIVATE_KEY
- * (plus the optional GH_APP_INSTALLATION_ID pin) saved to the admin DB after
- * this agent-server process already started, or when an App installation
+ * when index.ts's syncConfig() picks up a GitHub App (id, private key and
+ * the optional installation pin) saved to the admin DB after this
+ * agent-server process already started, or when an App installation
  * appears later.
  *
  * Why this exists: entrypoint-main.ts spawns index.ts as a SEPARATE child
@@ -42,19 +42,23 @@
  * createGitHubAuthStartGuard()).
  */
 
+import {
+  type AgentConfigGitHubApp,
+  resolveGitHubAppSources,
+} from "./agent-github-apps-ref.ts";
 import type { AgentReposRef } from "./agent-repos-ref.ts";
 import type { InstallationsSnapshot } from "./github-installations.ts";
 
 /**
- * True iff the GitHub App id and private key are present. The installation
- * id (GH_APP_INSTALLATION_ID) is an optional pin — without it, installations
- * are discovered at setup time, so credentials alone don't guarantee setup
+ * True iff at least one synced GitHub App carries an id and a private key.
+ * The installation id is an optional pin — without it, installations are
+ * discovered at setup time, so credentials alone don't guarantee setup
  * activates (see setupGitHubAuth's boolean result).
  */
 export function hasGitHubAppCredentials(
-  env: Record<string, string | undefined>,
+  apps: readonly AgentConfigGitHubApp[] | undefined,
 ): boolean {
-  return Boolean(env.GH_APP_ID && env.GH_APP_PRIVATE_KEY);
+  return resolveGitHubAppSources(apps).length > 0;
 }
 
 /** The slice of GitHubInstallationsManager the config-sync tick needs. */
@@ -172,8 +176,8 @@ export function createGitHubAuthStartGuard(): GitHubAuthStartGuard {
 const githubAuthStartGuard: GitHubAuthStartGuard = createGitHubAuthStartGuard();
 
 export interface StartGitHubAuthDeps {
-  /** Live process env, read at call time (not a static snapshot). */
-  env: Record<string, string | undefined>;
+  /** The live synced GitHub Apps, read at call time (not a static snapshot). */
+  getApps: () => readonly AgentConfigGitHubApp[] | undefined;
   /** True once GitHub App auth has already been set up successfully (by any prior call in this process). */
   isActive: () => boolean;
   /** Records that setup succeeded so isActive() reflects it on the next call. */
@@ -211,7 +215,7 @@ export async function startGitHubAuthIfPossible(
 
   if (guard.isInFlight()) return false;
   if (deps.isActive()) return false;
-  if (!hasGitHubAppCredentials(deps.env)) return false;
+  if (!hasGitHubAppCredentials(deps.getApps())) return false;
 
   guard.set(true);
   try {

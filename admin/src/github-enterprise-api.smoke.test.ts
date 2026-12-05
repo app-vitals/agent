@@ -133,7 +133,7 @@ interface FakeAppRow {
 function build(
   opts: {
     routes?: Record<string, string>;
-    agents?: Record<string, Record<string, string> | null>;
+    agents?: Record<string, { slug?: string; clientId?: string }>;
     refreshAction?: GithubRefreshAction;
     uninstall?: GithubEnterpriseApiDeps["uninstall"];
     apps?: Record<string, FakeAppRow[]>;
@@ -146,9 +146,23 @@ function build(
     ...opts.routes,
   });
   const agents = opts.agents ?? {
-    "agent-1": { GH_APP_SLUG: "example-agent-app" },
-    "agent-noslug": { OTHER: "x" },
+    "agent-1": { slug: "example-agent-app" },
+    "agent-noslug": {},
   };
+  // One AgentGitHubApp row per listed agent unless `apps` names them.
+  const rowsFor = (id: string): FakeAppRow[] =>
+    opts.apps
+      ? (opts.apps[id] ?? [])
+      : agents[id]
+        ? [
+            {
+              id: `row-${id}`,
+              appId: "1",
+              slug: agents[id].slug ?? null,
+              clientId: agents[id].clientId ?? null,
+            },
+          ]
+        : [];
   const app = createGithubEnterpriseApp({
     appService,
     agentService: {
@@ -162,18 +176,9 @@ function build(
             } as never)
           : null,
     },
-    agentEnvService: {
-      getByAgentId: async (id: string) =>
-        agents[id] ? ({ env: agents[id] } as never) : null,
+    agentGitHubAppService: {
+      list: async (agentId: string) => rowsFor(agentId) as never,
     },
-    ...(opts.apps
-      ? {
-          agentGitHubAppService: {
-            list: async (agentId: string) =>
-              (opts.apps?.[agentId] ?? []) as never,
-          },
-        }
-      : {}),
     sessionSecret: "test-secret-32chars-for-ghe-api!!",
     adminApiKeys: parseAdminApiKeys(
       "root:tok-admin:*,ro:tok-read:platform.read,bot:tok-agent:agent-1",
@@ -658,8 +663,8 @@ describe("GET orgs", () => {
     const h = build({
       agents: {
         "agent-1": {
-          GH_APP_SLUG: "example-agent-app",
-          GH_APP_CLIENT_ID: "Iv1.targetapp0001",
+          slug: "example-agent-app",
+          clientId: "Iv1.targetapp0001",
         },
       },
       routes: {
@@ -775,12 +780,12 @@ describe("POST install", () => {
     expect(h.calls).not.toContain(INSTALL);
   });
 
-  it("uses the agent's stored GH_APP_CLIENT_ID and skips the public lookup", async () => {
+  it("uses the agent's stored client id and skips the public lookup", async () => {
     const h = build({
       agents: {
         "agent-1": {
-          GH_APP_SLUG: "example-agent-app",
-          GH_APP_CLIENT_ID: "Iv1.targetapp0001",
+          slug: "example-agent-app",
+          clientId: "Iv1.targetapp0001",
         },
       },
       routes: { [INSTALL]: "install_created" },
@@ -796,7 +801,7 @@ describe("POST install", () => {
 
   it("installs a slug-less agent that has a stored client id", async () => {
     const h = build({
-      agents: { "agent-1": { GH_APP_CLIENT_ID: "Iv1.targetapp0001" } },
+      agents: { "agent-1": { clientId: "Iv1.targetapp0001" } },
       routes: { [INSTALL]: "install_created" },
     });
     await seed(h);
@@ -811,20 +816,20 @@ describe("POST install", () => {
     expect((await post(h, { agentId: "agent-1" })).status).toBe(422);
   });
 
-  it("refuses an agent with no GH_APP_SLUG, and an unknown agent", async () => {
+  it("refuses an agent with no slug, and an unknown agent", async () => {
     const h = build();
     await seed(h);
     const res = await post(h, { agentId: "agent-noslug" });
     expect(res.status).toBe(422);
     expect(((await res.json()) as { error: string }).error).toMatch(
-      /GH_APP_SLUG/,
+      /slug or client id/,
     );
     expect((await post(h, { agentId: "ghost" })).status).toBe(404);
     expect(h.calls).toEqual([]);
   });
 
   it("rejects an invalid stored slug before any outbound call", async () => {
-    const h = build({ agents: { a: { GH_APP_SLUG: "../evil" } } });
+    const h = build({ agents: { a: { slug: "../evil" } } });
     await seed(h);
     expect((await post(h, { agentId: "a" })).status).toBe(422);
     expect(h.calls).toEqual([]);
@@ -944,19 +949,14 @@ describe("POST install with several apps", () => {
     expect(h.calls).toContain(INSTALL);
   });
 
-  it("an agent with no app rows keeps the legacy env path (and a mismatched appId is 404)", async () => {
-    const h = build({
-      apps: {},
-      routes: {
-        "GET /apps/example-agent-app": "public_app_success",
-        [INSTALL]: "install_created",
-      },
-    });
+  it("an agent with no app rows has no App to install (422, or 404 for a named appId)", async () => {
+    const h = build({ apps: {} });
     await seed(h);
-    expect((await post(h, { agentId: "agent-1" })).status).toBe(200);
+    expect((await post(h, { agentId: "agent-1" })).status).toBe(422);
     expect((await post(h, { agentId: "agent-1", appId: "5" })).status).toBe(
       404,
     );
+    expect(h.calls).not.toContain(INSTALL);
   });
 });
 
@@ -1254,8 +1254,8 @@ describe("DELETE install (uninstall)", () => {
     const h = build({
       agents: {
         "agent-1": {
-          GH_APP_SLUG: "target-app",
-          GH_APP_CLIENT_ID: "Iv1.targetapp0001",
+          slug: "target-app",
+          clientId: "Iv1.targetapp0001",
         },
       },
       routes: {

@@ -368,15 +368,13 @@ interface PrismaLike {
 export interface AdminUIDeps {
   prisma: PrismaLike;
   /**
-   * multi-github-apps 1.5: the AgentGitHubApp table. Pages and provisioning
-   * read the agent's GitHub App from it (env fallback when absent or empty)
-   * and write it alongside env. Optional so existing wiring stays valid.
+   * The AgentGitHubApp table. Pages and provisioning read the agent's GitHub
+   * App from it and write it.
    */
-  agentGitHubAppService?: Pick<
+  agentGitHubAppService: Pick<
     AgentGitHubAppService,
-    "getPrimary" | "applyLegacyEnvPatch"
-  > &
-    Partial<Pick<AgentGitHubAppService, "create">>;
+    "getPrimary" | "applyAppPatch" | "create"
+  >;
   agentEnvService: Pick<
     AgentEnvService,
     "getByAgentId" | "upsert" | "patch" | "deleteKey" | "getConfigBundle"
@@ -1229,9 +1227,6 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     slackClient,
     agentService,
     agentEnvService,
-    ...(deps.agentGitHubAppService
-      ? { agentGitHubAppService: deps.agentGitHubAppService }
-      : {}),
     agentCronJobService,
     sessionSecret,
     appBaseUrl,
@@ -1250,9 +1245,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     githubAppClient,
     agentService,
     agentEnvService,
-    ...(deps.agentGitHubAppService
-      ? { agentGitHubAppService: deps.agentGitHubAppService }
-      : {}),
+    agentGitHubAppService: deps.agentGitHubAppService,
     agentCronJobService,
     sessionSecret,
     appBaseUrl,
@@ -1261,12 +1254,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   /**
    * The agent's primary GitHub App from the table, for pages that branch on
-   * "has an App". Null when the table is not wired, empty for the agent, or
-   * unreadable (best effort: callers fall back to the env keys).
+   * "has an App". Null when the agent has none or the read fails (best effort).
    */
   const primaryGithubApp = async (agentId: string) => {
     try {
-      return (await deps.agentGitHubAppService?.getPrimary(agentId)) ?? null;
+      return (await deps.agentGitHubAppService.getPrimary(agentId)) ?? null;
     } catch (err) {
       console.error("[admin-ui] could not read the agent's GitHub App:", err);
       return null;
@@ -2122,7 +2114,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     // either, so with Slack its non-secret inputs are carried in the signed
     // provision-state cookie (SWI-17.2) and resumed after the callback). The
     // manual-App branch is synchronous and runs inline before Slack's redirect
-    // like PAT, so GH_APP_* is in place by the time the user lands back — then
+    // like PAT, so the App is stored by the time the user lands back — then
     // Slack's redirect is returned last.
     //
     // UAP-5.1: this whole block only applies to in-cluster agents. Self-hosted
@@ -2155,7 +2147,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       }
 
       // UAP-5.3 / SWI-17.2: "Use existing GitHub App" — validates and persists
-      // GH_APP_ID/GH_APP_INSTALLATION_ID/GH_APP_PRIVATE_KEY directly, no GitHub
+      // the app id / installation id / private key directly, no GitHub
       // API call. Runs inline BEFORE Slack's redirect so it is never skipped
       // when Slack is selected. Without Slack a failure redirects as before;
       // with Slack it is carried as a non-blocking warning like the PAT failure.
@@ -2795,7 +2787,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       return apiErrorFragment(res, "Could not load the installation repos.");
     }
     const view = (await res.json()) as InstallationReposView;
-    // No installation matched the numeric GH_APP_ID. If the agent still has an
+    // No installation matched the numeric app id. If the agent still has an
     // installation by slug (the Installations card), the id is probably wrong.
     let appIdMismatch = false;
     if (view.orgs.every((o) => o.repos.length === 0)) {
@@ -3112,11 +3104,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     const githubApp = await primaryGithubApp(agentId);
     let installationRepos: string[] | undefined;
     let installationSync: InstallationSyncView | undefined;
-    if (
-      enterpriseConfigured &&
-      agentsApi &&
-      (githubApp !== null || "GH_APP_ID" in (envResult.env ?? {}))
-    ) {
+    if (enterpriseConfigured && agentsApi && githubApp !== null) {
       const res = await callApi(
         c,
         agentsApi,
@@ -3731,7 +3719,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     const cleanupAfterDays = readInt("cleanupAfterDays");
 
     // Signed commits live in the AgentEnv table, not on the Agent row. Absent
-    // (box hidden for agents without GH_APP_ID, or another form posted) leaves
+    // (box hidden for agents without a GitHub App, or another form posted) leaves
     // the row untouched.
     const signedCommits = readBool("signedCommits");
     if (signedCommits === true) {

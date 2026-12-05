@@ -8,21 +8,17 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
-import { AgentEnvService } from "./agent-envs.ts";
 import {
   PrismaInstallationAgents,
   PrismaInstallationAudit,
 } from "./installation-ports.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
-import { identityCrypto } from "./token-crypto.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
 
 describeOrSkip("installation ports (integration)", () => {
   let prisma: PrismaClient;
-
-  const env = () => new AgentEnvService(prisma, identityCrypto);
 
   beforeEach(async () => {
     prisma = createAdminPrismaClient(TEST_DB as string);
@@ -66,22 +62,22 @@ describeOrSkip("installation ports (integration)", () => {
       },
     });
 
-  it("falls back to the stored GH_APP_ID as a single app and writes repos", async () => {
+  it("reads the agent's app from its table row and writes repos", async () => {
     const a = await prisma.agent.create({
       data: { name: "A", repos: ["acme/a"], githubUsername: "dev" },
     });
-    const agents = new PrismaInstallationAgents(prisma, env());
+    const agents = new PrismaInstallationAgents(prisma);
     const none = await agents.get(a.id);
     expect(none?.appId).toBeUndefined();
     expect(none?.apps).toBeUndefined();
-    await env().patch(a.id, { GH_APP_ID: "42", GH_APP_SLUG: "env-app" });
+    await addApp(a.id, "42", { slug: "table-app" });
     expect(await agents.get(a.id)).toMatchObject({
       id: a.id,
       repos: ["acme/a"],
       githubUsername: "dev",
       appId: 42,
-      slug: "env-app",
-      apps: [{ appId: 42, slug: "env-app" }],
+      slug: "table-app",
+      apps: [{ appId: 42, slug: "table-app" }],
     });
     await agents.setRepos(a.id, ["acme/b"]);
     expect((await agents.get(a.id))?.repos).toEqual(["acme/b"]);
@@ -90,8 +86,6 @@ describeOrSkip("installation ports (integration)", () => {
 
   it("resolves every app from the agent's GitHub apps table in priority order", async () => {
     const a = await prisma.agent.create({ data: { name: "A", repos: [] } });
-    // The table is authoritative once it has rows: the env app is ignored.
-    await env().patch(a.id, { GH_APP_ID: "999" });
     await addApp(a.id, "300", { priority: 2, slug: "third-app" });
     await addApp(a.id, "100", {
       priority: 0,
@@ -99,7 +93,7 @@ describeOrSkip("installation ports (integration)", () => {
       slug: "first-app",
     });
     await addApp(a.id, "200", { priority: 1, clientId: "bad client/id" });
-    const rec = await new PrismaInstallationAgents(prisma, env()).get(a.id);
+    const rec = await new PrismaInstallationAgents(prisma).get(a.id);
     expect(rec?.apps).toEqual([
       { appId: 100, clientId: "Iv1.first", slug: "first-app" },
       // A malformed client id is dropped, like a malformed env value.
@@ -112,29 +106,6 @@ describeOrSkip("installation ports (integration)", () => {
       clientId: "Iv1.first",
       slug: "first-app",
     });
-  });
-
-  it("an agent with one table app resolves exactly as its GH_APP_ID did", async () => {
-    const viaEnv = await prisma.agent.create({
-      data: { name: "E", repos: [] },
-    });
-    await env().patch(viaEnv.id, {
-      GH_APP_ID: "42",
-      GH_APP_CLIENT_ID: "Iv1.one",
-      GH_APP_SLUG: "one-app",
-    });
-    const viaTable = await prisma.agent.create({
-      data: { name: "T", repos: [] },
-    });
-    await addApp(viaTable.id, "42", { clientId: "Iv1.one", slug: "one-app" });
-    const agents = new PrismaInstallationAgents(prisma, env());
-    const withoutId = async (id: string) => {
-      const rec = await agents.get(id);
-      return { ...rec, id: "" };
-    };
-    const fromEnv = await withoutId(viaEnv.id);
-    const fromTable = await withoutId(viaTable.id);
-    expect(fromTable).toEqual(fromEnv);
   });
 
   it("writes one audit row per entry and returns its id", async () => {

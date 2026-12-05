@@ -231,7 +231,7 @@ describe("agent GitHub Apps admin API", () => {
 });
 
 describe("config bundle apps", () => {
-  const bundleEnv = { GH_APP_ID: "12345", GH_APP_PRIVATE_KEY: PEM };
+  const bundleEnv = { FOO: "bar" };
 
   function makeRuntimeApp(opts: {
     withApps: boolean;
@@ -269,7 +269,7 @@ describe("config bundle apps", () => {
     } as never);
   }
 
-  it("carries apps with keys and still emits the legacy GH_APP_* env vars", async () => {
+  it("carries apps with keys and does not synthesize GitHub App env vars", async () => {
     const service = makeService();
     await service.create(AGENT_ID, {
       appId: "12345",
@@ -288,8 +288,7 @@ describe("config bundle apps", () => {
       env: Record<string, string>;
       apps: Array<Record<string, unknown>>;
     };
-    expect(body.env.GH_APP_ID).toBe("12345");
-    expect(body.env.GH_APP_PRIVATE_KEY).toBe(PEM);
+    expect(body.env).toEqual(bundleEnv);
     expect(body.apps.map((a) => a.appId)).toEqual(["12345", "67890"]);
     expect(body.apps[0]).toMatchObject({
       privateKey: PEM,
@@ -308,7 +307,7 @@ describe("config bundle apps", () => {
     const body = (await res.json()) as Record<string, unknown>;
     expect(res.status).toBe(200);
     expect("apps" in body).toBe(false);
-    expect((body.env as Record<string, string>).GH_APP_ID).toBe("12345");
+    expect(body.env).toEqual(bundleEnv);
   });
 
   it("returns apps: [] for an agent without apps", async () => {
@@ -329,7 +328,7 @@ describe("config bundle apps", () => {
   });
 });
 
-describe("env routes mirror GH_APP_* into the table", () => {
+describe("env routes no longer touch the GitHub App table", () => {
   function makeEnvApp(service: AgentGitHubAppService) {
     return createAdminApp({
       agentGitHubAppService: service,
@@ -350,25 +349,7 @@ describe("env routes mirror GH_APP_* into the table", () => {
   }
   const envs = `/agents/${AGENT_ID}/envs`;
 
-  it("replace-all without the GH_APP_* keys removes the primary app", async () => {
-    const service = makeService();
-    const app = makeEnvApp(service);
-    expect(
-      (
-        await call(app, "POST", envs, {
-          GH_APP_ID: "12345",
-          GH_APP_PRIVATE_KEY: PEM,
-          GH_APP_SLUG: "my-app",
-        })
-      ).status,
-    ).toBe(201);
-    expect((await service.getPrimary(AGENT_ID))?.slug).toBe("my-app");
-
-    expect((await call(app, "POST", envs, { FOO: "bar" })).status).toBe(201);
-    expect(await service.getPrimary(AGENT_ID)).toBeNull();
-  });
-
-  it("replace-all without the GH_APP_* keys removes only the primary of several apps", async () => {
+  it("replace-all, patch and delete leave the agent's apps untouched", async () => {
     const service = makeService();
     const app = makeEnvApp(service);
     await service.create(AGENT_ID, {
@@ -377,109 +358,19 @@ describe("env routes mirror GH_APP_* into the table", () => {
       slug: "app-a",
       installationId: "101",
     });
-    await service.create(AGENT_ID, {
-      appId: "22222",
-      privateKey: "K2",
-      slug: "app-b",
-      clientId: "Iv1.b",
-      clientSecret: "secret-b",
-      installationId: "202",
-    });
-    await service.create(AGENT_ID, {
-      appId: "33333",
-      privateKey: "K3",
-      slug: "app-c",
-      installationId: "303",
-    });
 
     expect((await call(app, "POST", envs, { FOO: "bar" })).status).toBe(201);
-
-    const remaining = await service.list(AGENT_ID);
-    expect(remaining.map((r) => r.appId)).toEqual(["22222", "33333"]);
-    expect(remaining[0]).toMatchObject({
-      slug: "app-b",
-      clientId: "Iv1.b",
-      installationId: "202",
-    });
-    expect(remaining[1]).toMatchObject({
-      slug: "app-c",
-      installationId: "303",
-    });
-    const creds = await service.listCredentials(AGENT_ID);
-    expect(creds[0]?.clientSecret).toBe("secret-b");
-    expect(creds[0]?.privateKey).toBe("K2");
-  });
-
-  it("replace-all omitting an optional GH_APP_* key clears its column", async () => {
-    const service = makeService();
-    const app = makeEnvApp(service);
-    await call(app, "POST", envs, {
-      GH_APP_ID: "12345",
-      GH_APP_PRIVATE_KEY: PEM,
-      GH_APP_SLUG: "my-app",
-      GH_APP_INSTALLATION_ID: "999",
-    });
-    await call(app, "POST", envs, {
-      GH_APP_ID: "12345",
-      GH_APP_PRIVATE_KEY: PEM,
-    });
-    const primary = await service.getPrimary(AGENT_ID);
-    expect(primary?.appId).toBe("12345");
-    expect(primary?.slug).toBeNull();
-    expect(primary?.installationId).toBeNull();
-  });
-
-  it("replace-all naming a non-primary GH_APP_ID clears that app's omitted columns, not the primary's", async () => {
-    const service = makeService();
-    const app = makeEnvApp(service);
-    await service.create(AGENT_ID, {
-      appId: "11111",
-      privateKey: PEM,
-      slug: "app-a",
-      clientId: "Iv1.a",
-      clientSecret: "secret-a",
-      installationId: "101",
-    });
-    await service.create(AGENT_ID, {
-      appId: "22222",
-      privateKey: "K2",
-      slug: "app-b",
-      clientId: "Iv1.b",
-      clientSecret: "secret-b",
-      installationId: "202",
-    });
-    await service.create(AGENT_ID, {
-      appId: "33333",
-      privateKey: "K3",
-      slug: "app-c",
-      installationId: "303",
-    });
-
     expect(
-      (
-        await call(app, "POST", envs, {
-          GH_APP_ID: "22222",
-          GH_APP_PRIVATE_KEY: "K2-rotated",
-        })
-      ).status,
-    ).toBe(201);
+      (await call(app, "PATCH", envs, { env: { LEGACY_KEY: "x" } })).status,
+    ).toBe(200);
+    expect((await call(app, "DELETE", `${envs}/LEGACY_KEY`)).status).toBe(204);
 
     const rows = await service.list(AGENT_ID);
-    expect(rows.map((r) => r.appId)).toEqual(["11111", "22222", "33333"]);
+    expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
+      appId: "11111",
       slug: "app-a",
-      clientId: "Iv1.a",
       installationId: "101",
     });
-    expect(rows[1]).toMatchObject({
-      slug: null,
-      clientId: null,
-      installationId: null,
-    });
-    expect(rows[2]).toMatchObject({ slug: "app-c", installationId: "303" });
-    const creds = await service.listCredentials(AGENT_ID);
-    expect(creds[0]?.clientSecret).toBe("secret-a");
-    expect(creds[1]?.clientSecret).toBeNull();
-    expect(creds[1]?.privateKey).toBe("K2-rotated");
   });
 });

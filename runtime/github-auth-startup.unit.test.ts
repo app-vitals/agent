@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { createAgentReposRef } from "./agent-repos-ref.ts";
+import type { AgentConfigGitHubApp } from "./agent-github-apps-ref.ts";
 import {
   createGitHubAuthActiveRef,
   createGitHubAuthStartGuard,
@@ -20,12 +21,18 @@ import {
   startGitHubAuthIfPossible,
 } from "./github-auth-startup.ts";
 
-const COMPLETE_ENV: Record<string, string | undefined> = {
-  GH_APP_ID: "12345",
-  GH_APP_INSTALLATION_ID: "67890",
-  GH_APP_PRIVATE_KEY:
-    "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----",
-};
+const COMPLETE_APPS: AgentConfigGitHubApp[] = [
+  {
+    id: "row-1",
+    appId: "12345",
+    slug: "sample-app",
+    clientId: null,
+    installationId: "67890",
+    priority: 1,
+    privateKey: "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----",
+    clientSecret: null,
+  },
+];
 
 /**
  * Builds a fresh, fully-independent set of fakes for one test case —
@@ -33,13 +40,15 @@ const COMPLETE_ENV: Record<string, string | undefined> = {
  * but with no real GitHub App I/O, and returns spy call counters for
  * assertions.
  */
-function buildFakeDeps(envOverrides?: Record<string, string | undefined>) {
+function buildFakeDeps(
+  apps: AgentConfigGitHubApp[] | undefined = COMPLETE_APPS,
+) {
   const activeRef = createGitHubAuthActiveRef();
   const guard = createGitHubAuthStartGuard();
   const calls = { setupGitHubAuth: 0 };
 
   const deps: StartGitHubAuthDeps = {
-    env: { ...COMPLETE_ENV, ...envOverrides },
+    getApps: () => apps,
     isActive: activeRef.isActive,
     markActive: () => activeRef.setActive(true),
     setupGitHubAuth: async () => {
@@ -53,42 +62,25 @@ function buildFakeDeps(envOverrides?: Record<string, string | undefined>) {
 }
 
 describe("hasGitHubAppCredentials", () => {
-  it("is true when all three GitHub App env vars are present", () => {
-    expect(hasGitHubAppCredentials(COMPLETE_ENV)).toBe(true);
+  it("is true when an app carries an id and a private key", () => {
+    expect(hasGitHubAppCredentials(COMPLETE_APPS)).toBe(true);
   });
 
-  it("is false when GH_APP_ID is missing", () => {
+  it("is true without an installation pin (it is optional)", () => {
     expect(
-      hasGitHubAppCredentials({ ...COMPLETE_ENV, GH_APP_ID: undefined }),
-    ).toBe(false);
-  });
-
-  it("is true when GH_APP_INSTALLATION_ID is missing (the installation id is an optional pin)", () => {
-    expect(
-      hasGitHubAppCredentials({
-        ...COMPLETE_ENV,
-        GH_APP_INSTALLATION_ID: undefined,
-      }),
+      hasGitHubAppCredentials([{ ...COMPLETE_APPS[0]!, installationId: null }]),
     ).toBe(true);
   });
 
-  it("is false when GH_APP_PRIVATE_KEY is missing", () => {
+  it("is false when the private key is missing", () => {
     expect(
-      hasGitHubAppCredentials({
-        ...COMPLETE_ENV,
-        GH_APP_PRIVATE_KEY: undefined,
-      }),
+      hasGitHubAppCredentials([{ ...COMPLETE_APPS[0]!, privateKey: "" }]),
     ).toBe(false);
   });
 
-  it("is false when all three are missing", () => {
-    expect(
-      hasGitHubAppCredentials({
-        GH_APP_ID: undefined,
-        GH_APP_INSTALLATION_ID: undefined,
-        GH_APP_PRIVATE_KEY: undefined,
-      }),
-    ).toBe(false);
+  it("is false when there are no apps", () => {
+    expect(hasGitHubAppCredentials(undefined)).toBe(false);
+    expect(hasGitHubAppCredentials([])).toBe(false);
   });
 });
 
@@ -118,8 +110,8 @@ describe("startGitHubAuthIfPossible", () => {
     expect(calls.setupGitHubAuth).toBe(1);
   });
 
-  it("a tick with incomplete credentials (missing GH_APP_ID) does not attempt setup", async () => {
-    const { deps, calls } = buildFakeDeps({ GH_APP_ID: undefined });
+  it("a tick with incomplete credentials (no apps) does not attempt setup", async () => {
+    const { deps, calls } = buildFakeDeps([]);
 
     const started = await startGitHubAuthIfPossible(deps);
 
@@ -127,10 +119,10 @@ describe("startGitHubAuthIfPossible", () => {
     expect(calls.setupGitHubAuth).toBe(0);
   });
 
-  it("a tick with App id + key but no GH_APP_INSTALLATION_ID pin attempts setup (discovery may find installations)", async () => {
-    const { deps, calls } = buildFakeDeps({
-      GH_APP_INSTALLATION_ID: undefined,
-    });
+  it("a tick with App id + key but no installation pin attempts setup (discovery may find installations)", async () => {
+    const { deps, calls } = buildFakeDeps([
+      { ...COMPLETE_APPS[0]!, installationId: null },
+    ]);
 
     const started = await startGitHubAuthIfPossible(deps);
 
@@ -139,9 +131,9 @@ describe("startGitHubAuthIfPossible", () => {
   });
 
   it("setup that does not activate App auth (e.g. zero installations) is not marked active and is retried next tick", async () => {
-    const { deps, calls, activeRef, guard } = buildFakeDeps({
-      GH_APP_INSTALLATION_ID: undefined,
-    });
+    const { deps, calls, activeRef, guard } = buildFakeDeps([
+      { ...COMPLETE_APPS[0]!, installationId: null },
+    ]);
     deps.setupGitHubAuth = async () => {
       calls.setupGitHubAuth++;
       return false;
@@ -165,21 +157,10 @@ describe("startGitHubAuthIfPossible", () => {
     expect(activeRef.isActive()).toBe(true);
   });
 
-  it("a tick with incomplete credentials (missing GH_APP_PRIVATE_KEY) does not attempt setup", async () => {
-    const { deps, calls } = buildFakeDeps({ GH_APP_PRIVATE_KEY: undefined });
-
-    const started = await startGitHubAuthIfPossible(deps);
-
-    expect(started).toBe(false);
-    expect(calls.setupGitHubAuth).toBe(0);
-  });
-
-  it("a tick with all credentials missing does not attempt setup", async () => {
-    const { deps, calls } = buildFakeDeps({
-      GH_APP_ID: undefined,
-      GH_APP_INSTALLATION_ID: undefined,
-      GH_APP_PRIVATE_KEY: undefined,
-    });
+  it("a tick with an app lacking a private key does not attempt setup", async () => {
+    const { deps, calls } = buildFakeDeps([
+      { ...COMPLETE_APPS[0]!, privateKey: "" },
+    ]);
 
     const started = await startGitHubAuthIfPossible(deps);
 

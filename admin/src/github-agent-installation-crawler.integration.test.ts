@@ -255,7 +255,7 @@ describe("crawlAgentInstallation through the installer client (integration)", ()
     expect(paths.some((p) => p.includes("/repositories"))).toBe(false);
   });
 
-  it("never crawls an agent without GH_APP_ID", async () => {
+  it("never crawls an agent without a GitHub App", async () => {
     const { client, store, paths } = setup({
       installs: "org_installations_agent",
     });
@@ -344,9 +344,7 @@ describeOrSkip(
           },
         });
       }
-      const rec = await new PrismaInstallationAgents(prisma, noEnv).get(
-        agent.id,
-      );
+      const rec = await new PrismaInstallationAgents(prisma).get(agent.id);
       if (!rec) throw new Error("agent not found");
       return rec;
     }

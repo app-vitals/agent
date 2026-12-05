@@ -25,7 +25,7 @@ import type { AgentTokenService } from "./agent-tokens.ts";
 import type { AdminDeps } from "./agents-api.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
 import { PLATFORM_OPS_ROUTES } from "./api-auth.ts";
-import { accessFor, envWith } from "./github-installation.fixtures.ts";
+import { accessFor, appRow } from "./github-installation.fixtures.ts";
 import {
   createGithubInstallationRepos,
   createGithubSync,
@@ -7500,7 +7500,8 @@ describe("admin API — agent App installation repos and GitHub Sync (IRM-1.2, I
 
   function setup(
     opts: {
-      env?: Record<string, string>;
+      /** The agent has no GitHub App row. */
+      noApp?: boolean;
       username?: string | null;
       known?: boolean;
       override?: Record<string, string>;
@@ -7633,8 +7634,9 @@ describe("admin API — agent App installation repos and GitHub Sync (IRM-1.2, I
           state.repos = args.data.repos;
         },
       },
-      // No AgentGitHubApp rows: the App comes from the stored GH_APP_ID.
-      agentGitHubApp: { findMany: async () => [] },
+      agentGitHubApp: {
+        findMany: async () => (opts.noApp ? [] : [appRow("777")]),
+      },
       gitHubRepoSnapshot: {
         findMany: async () => opts.snapshots ?? defaultSnapshots,
       },
@@ -7692,7 +7694,6 @@ describe("admin API — agent App installation repos and GitHub Sync (IRM-1.2, I
           },
         };
       },
-      agentEnv: envWith(opts.env ?? { GH_APP_ID: "777" }),
       fetchFn,
     };
     const githubInstallationRepos = createGithubInstallationRepos(wiring);
@@ -7915,11 +7916,11 @@ describe("admin API — agent App installation repos and GitHub Sync (IRM-1.2, I
     expect(audits).toEqual([]);
   });
 
-  it("422 naming GH_APP_ID when the agent has none on the list route; sync is skipped", async () => {
-    const { app, audits } = setup({ env: {} });
+  it("422 naming the missing GitHub App when the agent has none on the list route; sync is skipped", async () => {
+    const { app, audits } = setup({ noApp: true });
     const res = await app.request(url(), { headers: asAdmin });
     expect(res.status).toBe(422);
-    expect(JSON.stringify(await res.json())).toContain("GH_APP_ID");
+    expect(JSON.stringify(await res.json())).toContain("no GitHub App");
     const pre = await app.request(previewUrl, { headers: asAdmin });
     expect(await pre.json()).toMatchObject({ status: "skipped" });
     expect(audits).toEqual([]);
@@ -8011,12 +8012,12 @@ describe("admin API — agent App installation repos and GitHub Sync (IRM-1.2, I
       expect(pre.reason).not.toContain(LOOKUP_ONLY);
     });
 
-    it("the 422 for a missing GH_APP_ID keeps its text in every state", async () => {
+    it("the 422 for a missing GitHub App keeps its text in every state", async () => {
       for (const apps of ["both", "lookup_only", "lookup_missing"] as const) {
-        const { app } = setup({ env: {}, apps });
+        const { app } = setup({ noApp: true, apps });
         const res = await app.request(url(), { headers: asAdmin });
         expect(res.status).toBe(422);
-        expect(JSON.stringify(await res.json())).toContain("GH_APP_ID");
+        expect(JSON.stringify(await res.json())).toContain("no GitHub App");
       }
     });
   });

@@ -36,32 +36,18 @@ describe("createManagedAppsProvider", () => {
       app({ appId: "100", priority: 1, installationId: "9" }),
     ]);
     const { makeAuth } = fakeAuthFactory();
-    const apps = createManagedAppsProvider(ref, {}, makeAuth)();
+    const apps = createManagedAppsProvider(ref, makeAuth)();
     expect(apps.map((a) => [a.appId, a.priority, a.pinnedId])).toEqual([
       ["100", 1, 9],
       ["200", 2, null],
     ]);
   });
 
-  it("falls back to the GH_APP_* env app with a null appId", () => {
-    const { makeAuth } = fakeAuthFactory();
-    const apps = createManagedAppsProvider(
-      createAgentGitHubAppsRef(),
-      {
-        GH_APP_ID: "555",
-        GH_APP_PRIVATE_KEY: "k",
-        GH_APP_INSTALLATION_ID: "7",
-      },
-      makeAuth,
-    )();
-    expect(apps.map((a) => [a.appId, a.pinnedId])).toEqual([[null, 7]]);
-  });
-
   it("reuses an unchanged app's auth across calls and rebuilds it on key rotation", () => {
     const ref = createAgentGitHubAppsRef();
     ref.set([app()]);
     const { made, makeAuth } = fakeAuthFactory();
-    const provide = createManagedAppsProvider(ref, {}, makeAuth);
+    const provide = createManagedAppsProvider(ref, makeAuth);
     const first = provide()[0].auth;
     expect(provide()[0].auth).toBe(first);
     ref.set([app({ privateKey: "key-two" })]);

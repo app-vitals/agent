@@ -75,7 +75,7 @@ describeOrSkip("github-enterprise API (integration)", () => {
     createGithubEnterpriseApp({
       appService,
       agentService: new AgentService(prisma),
-      agentEnvService: new AgentEnvService(prisma, identityCrypto),
+      agentGitHubAppService: new AgentGitHubAppService(prisma, identityCrypto),
       sessionSecret: "test-secret-32chars-for-ghe-api!!",
       adminApiKeys: parseAdminApiKeys("root:tok-admin:*"),
       agentTokenService: { validate: async () => null },
@@ -249,10 +249,12 @@ describeOrSkip("github-enterprise API (integration)", () => {
     expect(await prisma.gitHubEnterpriseApp.count()).toBe(0);
   });
 
-  it("install resolves the agent's slug from its stored env against the cassettes", async () => {
+  it("install resolves the agent's slug from its stored app against the cassettes", async () => {
     const agent = await prisma.agent.create({ data: { name: "Ghe Agent" } });
-    await new AgentEnvService(prisma, identityCrypto).upsert(agent.id, {
-      GH_APP_SLUG: "example-agent-app",
+    await new AgentGitHubAppService(prisma, identityCrypto).create(agent.id, {
+      appId: "1001",
+      privateKey: PEM,
+      slug: "example-agent-app",
     });
     const app = build({
       "GET /apps/example-agent-app": "public_app_success",
@@ -269,11 +271,13 @@ describeOrSkip("github-enterprise API (integration)", () => {
     expect(await res.json()).toMatchObject({ created: true, org: "org-1" });
   });
 
-  it("install prefers the stored GH_APP_CLIENT_ID and skips the public lookup", async () => {
+  it("install prefers the stored client id and skips the public lookup", async () => {
     const agent = await prisma.agent.create({ data: { name: "Ghe Agent" } });
-    await new AgentEnvService(prisma, identityCrypto).upsert(agent.id, {
-      GH_APP_SLUG: "example-agent-app",
-      GH_APP_CLIENT_ID: "Iv1.targetapp0001",
+    await new AgentGitHubAppService(prisma, identityCrypto).create(agent.id, {
+      appId: "1001",
+      privateKey: PEM,
+      slug: "example-agent-app",
+      clientId: "Iv1.targetapp0001",
     });
     // No "GET /apps/..." route: a public lookup would throw.
     const app = build({
@@ -292,8 +296,10 @@ describeOrSkip("github-enterprise API (integration)", () => {
 
   it("install refuses a private App when no client id is stored", async () => {
     const agent = await prisma.agent.create({ data: { name: "Ghe Agent" } });
-    await new AgentEnvService(prisma, identityCrypto).upsert(agent.id, {
-      GH_APP_SLUG: "example-agent-app",
+    await new AgentGitHubAppService(prisma, identityCrypto).create(agent.id, {
+      appId: "1001",
+      privateKey: PEM,
+      slug: "example-agent-app",
     });
     const app = build({
       "GET /apps/example-agent-app": "public_app_private_404",
@@ -325,7 +331,6 @@ describeOrSkip("github-enterprise API (integration)", () => {
     const app = createGithubEnterpriseApp({
       appService,
       agentService: new AgentService(prisma),
-      agentEnvService: new AgentEnvService(prisma, identityCrypto),
       agentGitHubAppService: apps,
       sessionSecret: "test-secret-32chars-for-ghe-api!!",
       adminApiKeys: parseAdminApiKeys("root:tok-admin:*"),
@@ -356,7 +361,11 @@ describeOrSkip("github-enterprise API (integration)", () => {
   it("isolation: no agent-facing path returns the stored key", async () => {
     const agent = await prisma.agent.create({ data: { name: "Iso Agent" } });
     const envService = new AgentEnvService(prisma, identityCrypto);
-    await envService.upsert(agent.id, { GH_APP_SLUG: "example-agent-app" });
+    await new AgentGitHubAppService(prisma, identityCrypto).create(agent.id, {
+      appId: "1001",
+      privateKey: PEM,
+      slug: "example-agent-app",
+    });
     await put(build());
     const row = await prisma.gitHubEnterpriseApp.findFirst({
       where: { role: "installer" },
@@ -397,7 +406,7 @@ describeOrSkip("github-enterprise API (integration)", () => {
     const app = createGithubEnterpriseApp({
       appService,
       agentService: new AgentService(prisma),
-      agentEnvService: envService,
+      agentGitHubAppService: new AgentGitHubAppService(prisma, identityCrypto),
       sessionSecret: "test-secret-32chars-for-ghe-api!!",
       adminApiKeys: parseAdminApiKeys(`agent-key:agent-tok:${agent.id}`),
       agentTokenService: { validate: async () => null },
@@ -442,14 +451,17 @@ describeOrSkip("DELETE /orgs/{org}/install (integration)", () => {
       enterpriseSlug: "acme",
       privateKey: PEM,
     });
-    const envService = new AgentEnvService(prisma, identityCrypto);
     const agent = await prisma.agent.create({
       data: {
         name: "Uninstall Agent",
         repos: ["acme-eng/a", "acme-eng/b", "other/c"],
       },
     });
-    await envService.upsert(agent.id, { GH_APP_SLUG: "target-app" });
+    await new AgentGitHubAppService(prisma, identityCrypto).create(agent.id, {
+      appId: "1001",
+      privateKey: PEM,
+      slug: "target-app",
+    });
     const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const u = new URL(input.toString());
       const key = `${init?.method ?? "GET"} ${u.pathname}`;
@@ -475,12 +487,12 @@ describeOrSkip("DELETE /orgs/{org}/install (integration)", () => {
     const app = createGithubEnterpriseApp({
       appService,
       agentService: new AgentService(prisma),
-      agentEnvService: envService,
+      agentGitHubAppService: new AgentGitHubAppService(prisma, identityCrypto),
       sessionSecret: "test-secret-32chars-for-ghe-api!!",
       adminApiKeys: parseAdminApiKeys("root:tok-admin:*"),
       agentTokenService: { validate: async () => null },
       uninstall: {
-        agents: new PrismaInstallationAgents(prisma, envService),
+        agents: new PrismaInstallationAgents(prisma),
         audit: new PrismaInstallationAudit(prisma),
         openWork: {
           listOpenWork: async () => [],
@@ -512,7 +524,6 @@ describeOrSkip("DELETE /orgs/{org}/install (integration)", () => {
       enterpriseSlug: "acme",
       privateKey: PEM,
     });
-    const envService = new AgentEnvService(prisma, identityCrypto);
     const agent = await prisma.agent.create({
       data: {
         name: "Uninstall Agent",
@@ -558,13 +569,12 @@ describeOrSkip("DELETE /orgs/{org}/install (integration)", () => {
     const app = createGithubEnterpriseApp({
       appService,
       agentService: new AgentService(prisma),
-      agentEnvService: envService,
       agentGitHubAppService: apps,
       sessionSecret: "test-secret-32chars-for-ghe-api!!",
       adminApiKeys: parseAdminApiKeys("root:tok-admin:*"),
       agentTokenService: { validate: async () => null },
       uninstall: {
-        agents: new PrismaInstallationAgents(prisma, envService),
+        agents: new PrismaInstallationAgents(prisma),
         audit: new PrismaInstallationAudit(prisma),
       },
       fetchFn,
