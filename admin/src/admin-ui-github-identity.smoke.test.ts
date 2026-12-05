@@ -28,6 +28,7 @@ function setup(opts: {
     agentId: string,
     orgs: string[],
   ) => Promise<Record<string, string[]>>;
+  agentGitHubAppService?: unknown;
 }) {
   const calls: { path: string; init?: RequestInit }[] = [];
   const base = makeMockDeps();
@@ -52,6 +53,9 @@ function setup(opts: {
     },
     ...(opts.installRepoChoices
       ? { installRepoChoices: opts.installRepoChoices }
+      : {}),
+    ...(opts.agentGitHubAppService
+      ? { agentGitHubAppService: opts.agentGitHubAppService }
       : {}),
     githubEnterpriseApi: (path: string, init?: RequestInit) => {
       if (path !== "/github-enterprise/apps" && opts.enterpriseApi) {
@@ -562,5 +566,74 @@ describe("admin UI — GitHub Apps card (multi-github-apps 1.9)", () => {
     });
     expect(del.headers.get("location")).toContain("success=github_app_removed");
     expect(calls.at(-1)?.init?.method).toBe("DELETE");
+  });
+});
+
+describe("admin UI — add a GitHub App (multi-github-apps 1.10)", () => {
+  let admin: string;
+  beforeAll(async () => {
+    admin = await makeSessionCookie();
+  });
+  const form = () => ({
+    Cookie: `admin_session=${admin}`,
+    "content-type": "application/x-www-form-urlencoded",
+  });
+
+  it("the card offers Create new App and Add existing App", async () => {
+    const { app } = setup({});
+    const html = await (
+      await app.request(`/admin/agents/${AGENT_ID}/access`, {
+        headers: { Cookie: `admin_session=${admin}` },
+      })
+    ).text();
+    expect(html).toContain(`/admin/agents/${AGENT_ID}/github-apps/new`);
+    expect(html).toContain(`/admin/agents/${AGENT_ID}/github-apps/add`);
+  });
+
+  it("add rejects a non-numeric App id before touching GitHub", async () => {
+    const created: unknown[] = [];
+    const { app } = setup({
+      agentGitHubAppService: {
+        create: async (...a: unknown[]) => created.push(a),
+      },
+    });
+    const res = await app.request(`/admin/agents/${AGENT_ID}/github-apps/add`, {
+      method: "POST",
+      headers: form(),
+      body: "appId=abc&privateKey=x",
+    });
+    expect(res.status).toBe(302);
+    expect(decodeURIComponent(res.headers.get("location") ?? "")).toContain(
+      "App ID must be a numeric value",
+    );
+    expect(created).toEqual([]);
+  });
+
+  it("new starts the manifest flow: private by default, state cookie set", async () => {
+    const { app } = setup({
+      agentGitHubAppService: { create: async () => ({}) },
+    });
+    const res = await app.request(`/admin/agents/${AGENT_ID}/github-apps/new`, {
+      method: "POST",
+      headers: form(),
+      body: "githubOrg=my-org",
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("set-cookie")).toContain("github_provision_state=");
+    const html = await res.text();
+    expect(html).toContain("github-app-manifest-form");
+    expect(html).toContain("&quot;public&quot;:false");
+  });
+
+  it("new rejects an invalid org", async () => {
+    const { app } = setup({
+      agentGitHubAppService: { create: async () => ({}) },
+    });
+    const res = await app.request(`/admin/agents/${AGENT_ID}/github-apps/new`, {
+      method: "POST",
+      headers: form(),
+      body: "githubOrg=bad%20org",
+    });
+    expect(res.status).toBe(302);
   });
 });

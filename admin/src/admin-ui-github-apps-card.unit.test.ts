@@ -38,9 +38,11 @@ describe("renderGithubAppsCard", () => {
   });
 
   test("no apps renders today's block with no link", () => {
-    expect(renderGithubAppsCard("agent-1", [], [])).toBe(
-      renderGithubInstallCard("agent-1", "both"),
+    const html = renderGithubAppsCard("agent-1", [], []);
+    expect(html.startsWith(renderGithubInstallCard("agent-1", "both"))).toBe(
+      true,
     );
+    expect(html).not.toContain("github-app-add-org");
   });
 
   test("several apps render one section each with installs and shadowed badge", () => {
@@ -85,7 +87,7 @@ describe("renderGithubAppsCard", () => {
     );
     expect(linkOnly).not.toContain("/github-orgs");
     expect(linkOnly).not.toContain("/remove");
-    expect(linkOnly).not.toContain("<form");
+    expect(linkOnly).not.toContain("/update");
     expect(linkOnly).toContain("app-a/installations/new");
   });
 
@@ -124,5 +126,24 @@ describe("installationsForApp", () => {
     expect(githubAppInstallUrl("my-app")).toBe(
       "https://github.com/apps/my-app/installations/new",
     );
+  });
+});
+
+describe("add-App forms (multi-github-apps 1.10)", () => {
+  test("every card variant offers create-new and add-existing, escaping the agent id", () => {
+    for (const apps of [[], [appA], [appA, appB]]) {
+      const html = renderGithubAppsCard("agent-1", apps, []);
+      expect(html).toContain('action="/admin/agents/agent-1/github-apps/new"');
+      expect(html).toContain('action="/admin/agents/agent-1/github-apps/add"');
+    }
+    expect(renderGithubAppsCard('a"b', [], [])).not.toContain(
+      'a"b/github-apps',
+    );
+  });
+
+  test("create-new is private unless the box is ticked", () => {
+    const html = renderGithubAppsCard("agent-1", [], []);
+    expect(html).toContain('name="public" value="true"');
+    expect(html).not.toContain('name="public" value="true" checked');
   });
 });
