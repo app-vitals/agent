@@ -68,6 +68,10 @@ import {
 } from "./agent-github-apps.ts";
 import type { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
+import {
+  type AgentMcpServerService,
+  serializeAgentMcpServer,
+} from "./agent-mcp-servers.ts";
 import type { AgentMemberService } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
 import {
@@ -137,6 +141,9 @@ import {
   AgentGitHubInstallationsSnapshotSchema,
   AgentIdParamSchema,
   AgentMarketplaceSchema,
+  AgentMcpServerIdParamSchema,
+  AgentMcpServerResolvedSchema,
+  AgentMcpServerSchema,
   AgentPluginSchema,
   AgentRepoParamSchema,
   AgentSummarySchema,
@@ -149,6 +156,7 @@ import {
   CreateAgentCronJobBodySchema,
   CreateAgentCronRunBodySchema,
   CreateAgentGitHubAppBodySchema,
+  CreateAgentMcpServerBodySchema,
   CreateAgentPluginBodySchema,
   CreateAgentTokenBodySchema,
   CreateAgentTokenResponseSchema,
@@ -180,6 +188,7 @@ import {
   TokenIdParamSchema,
   ToolIdParamSchema,
   UpdateAgentGitHubAppBodySchema,
+  UpdateAgentMcpServerBodySchema,
   UpsertAgentMarketplaceBodySchema,
   UpsertChatTokenDailyBodySchema,
 } from "./openapi-schemas.ts";
@@ -271,6 +280,14 @@ export interface AdminDeps {
     | "delete"
     | "applyLegacyEnvPatch"
     | "removeLegacyEnvKeys"
+  >;
+  /**
+   * Per-agent MCP servers. Optional (additive); absent means the
+   * /agents/{id}/mcp-servers routes answer 503.
+   */
+  agentMcpServerService?: Pick<
+    AgentMcpServerService,
+    "list" | "create" | "update" | "delete" | "listResolved"
   >;
   agentMemberService: Pick<
     AgentMemberService,
@@ -1230,6 +1247,120 @@ const deleteGitHubAppRoute = createRoute({
     204: { description: "GitHub App removed" },
     404: { description: "GitHub App not found", ...jsonError },
     503: { description: "GitHub Apps not configured", ...jsonError },
+  },
+});
+
+const McpServerWrapperSchema = z
+  .object({ server: AgentMcpServerSchema })
+  .openapi("AgentMcpServerWrapper");
+
+const McpServersWrapperSchema = z
+  .object({ servers: z.array(AgentMcpServerSchema) })
+  .openapi("AgentMcpServersWrapper");
+
+const McpServersResolvedWrapperSchema = z
+  .object({ servers: z.array(AgentMcpServerResolvedSchema) })
+  .openapi("AgentMcpServersResolvedWrapper");
+
+const listMcpServersRoute = createRoute({
+  method: "get",
+  path: "/agents/{id}/mcp-servers",
+  summary: "List MCP servers",
+  description:
+    "Returns the agent's MCP servers by name. Credential values are masked as `***`; only the credential names are returned.",
+  request: { params: AgentIdParamSchema },
+  responses: {
+    200: {
+      description: "List of MCP servers",
+      content: { "application/json": { schema: McpServersWrapperSchema } },
+    },
+    503: { description: "MCP servers not configured", ...jsonError },
+  },
+});
+
+const createMcpServerRoute = createRoute({
+  method: "post",
+  path: "/agents/{id}/mcp-servers",
+  summary: "Add an MCP server",
+  description:
+    "Adds an MCP server to the agent. Credentials are encrypted and never returned. 409 when the agent already has this `name`; 422 on an invalid field.",
+  request: {
+    params: AgentIdParamSchema,
+    body: {
+      content: {
+        "application/json": { schema: CreateAgentMcpServerBodySchema },
+      },
+    },
+  },
+  responses: {
+    201: {
+      description: "MCP server added",
+      content: { "application/json": { schema: McpServerWrapperSchema } },
+    },
+    400: { description: "Bad request", ...jsonError },
+    409: { description: "Name already used", ...jsonError },
+    422: { description: "Invalid field", ...jsonError },
+    503: { description: "MCP servers not configured", ...jsonError },
+  },
+});
+
+const resolvedMcpServersRoute = createRoute({
+  method: "get",
+  path: "/agents/{id}/mcp-servers/resolved",
+  summary: "Resolve MCP servers (runtime only)",
+  description:
+    "Returns the agent's enabled MCP servers with decrypted credentials. Accepted only for the agent's own runtime-kind token: tools-kind tokens, other agents' tokens, admin keys and sessions get 403.",
+  request: { params: AgentIdParamSchema },
+  responses: {
+    200: {
+      description: "Enabled MCP servers with decrypted credentials",
+      content: {
+        "application/json": { schema: McpServersResolvedWrapperSchema },
+      },
+    },
+    403: { description: "Not a runtime-kind token", ...jsonError },
+    503: { description: "MCP servers not configured", ...jsonError },
+  },
+});
+
+const updateMcpServerRoute = createRoute({
+  method: "patch",
+  path: "/agents/{id}/mcp-servers/{serverId}",
+  summary: "Update an MCP server",
+  description:
+    "Partial update: omitted fields are unchanged. `credentials` replaces the whole stored set and is never returned.",
+  request: {
+    params: AgentMcpServerIdParamSchema,
+    body: {
+      content: {
+        "application/json": { schema: UpdateAgentMcpServerBodySchema },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "MCP server updated",
+      content: { "application/json": { schema: McpServerWrapperSchema } },
+    },
+    400: { description: "Bad request", ...jsonError },
+    404: { description: "MCP server not found", ...jsonError },
+    409: { description: "Name already used", ...jsonError },
+    422: { description: "Invalid field", ...jsonError },
+    503: { description: "MCP servers not configured", ...jsonError },
+  },
+});
+
+const deleteMcpServerRoute = createRoute({
+  method: "delete",
+  path: "/agents/{id}/mcp-servers/{serverId}",
+  summary: "Remove an MCP server",
+  description:
+    "Removes the server by id. 404 when the id does not exist or belongs to a different agent.",
+  request: { params: AgentMcpServerIdParamSchema },
+  responses: {
+    204: { description: "MCP server removed" },
+    404: { description: "MCP server not found", ...jsonError },
+    503: { description: "MCP servers not configured", ...jsonError },
   },
 });
 
@@ -3570,6 +3701,66 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { id: agentId, appRowId } = c.req.valid("param");
     if (!(await gitHubAppService().delete(agentId, appRowId))) {
       throw new NotFoundError("GitHub App not found");
+    }
+    return c.body(null, 204);
+  });
+
+  // ─── MCP servers ───────────────────────────────────────────────────────────
+  // Credentials are write-only: every admin response goes through
+  // serializeAgentMcpServer; only /resolved returns values, to runtime tokens.
+
+  const mcpServerService = () => {
+    if (!deps.agentMcpServerService) {
+      throw new ApiError(503, "MCP servers are not configured");
+    }
+    return deps.agentMcpServerService;
+  };
+
+  app.openapi(listMcpServersRoute, async (c) => {
+    const { id: agentId } = c.req.valid("param");
+    const rows = await mcpServerService().list(agentId);
+    return c.json({ servers: rows.map(serializeAgentMcpServer) }, 200);
+  });
+
+  app.openapi(createMcpServerRoute, async (c) => {
+    const { id: agentId } = c.req.valid("param");
+    const row = await mcpServerService().create(agentId, c.req.valid("json"));
+    return c.json({ server: serializeAgentMcpServer(row) }, 201);
+  });
+
+  // Runtime-only: the middleware already rejects other agents' tokens and the
+  // tools policy rejects tools-kind; this check also refuses admin keys and
+  // sessions, which carry no runtime-kind token.
+  app.openapi(resolvedMcpServersRoute, async (c) => {
+    const { id: agentId } = c.req.valid("param");
+    const scope = c.get("scope");
+    if (
+      scope?.kind !== "agent" ||
+      scope.agentId !== agentId ||
+      scope.tokenKind !== "runtime"
+    ) {
+      throw new ForbiddenError(
+        "Only the agent's runtime token can resolve MCP servers",
+      );
+    }
+    const servers = await mcpServerService().listResolved(agentId);
+    return c.json({ servers }, 200);
+  });
+
+  app.openapi(updateMcpServerRoute, async (c) => {
+    const { id: agentId, serverId } = c.req.valid("param");
+    const row = await mcpServerService().update(
+      agentId,
+      serverId,
+      c.req.valid("json"),
+    );
+    return c.json({ server: serializeAgentMcpServer(row) }, 200);
+  });
+
+  app.openapi(deleteMcpServerRoute, async (c) => {
+    const { id: agentId, serverId } = c.req.valid("param");
+    if (!(await mcpServerService().delete(agentId, serverId))) {
+      throw new NotFoundError("MCP server not found");
     }
     return c.body(null, 204);
   });
