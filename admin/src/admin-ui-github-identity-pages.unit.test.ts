@@ -81,9 +81,7 @@ function page(
 describe("agent detail — identity card (GHE-2.5)", () => {
   test("card is retitled Owner & identities", () => {
     const html = page(true, false);
-    expect(html).toContain(
-      '<div class="card-title">Owner &amp; identities</div>',
-    );
+    expect(html).toContain('<div class="card-title">Owner &amp; identities');
     expect(html).not.toContain("Owner &amp; Anthropic identity");
   });
 

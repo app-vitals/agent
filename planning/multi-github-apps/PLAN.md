@@ -81,3 +81,34 @@ The 1.2 change is additive (new endpoints, optional bundle fields), so it is saf
 - `@released` gate kept: tasks in the dependency's repo (app-vitals/agent) reach `released` (148 with `releasedAt`).
 - While 2.1/2.2 are open, the bump workflows in those repos defer behind them (open tasks on the bump branch); agent auto-bumps there pause until both complete.
 - Safe to deploy standalone: yes for 1.2 (additive only).
+
+## Pass 3 — 2026-12-05 — no registered spec (downstream consumer pairing for 1.4 and 1.8)
+
+Tasks 1.4 (PR #460, installations snapshot) and 1.8 (PR #462, per-app install/uninstall) change contract paths, so the breaking-change gate requires a planned task per downstream consumer that depends on each task `@released`. The consumer lookup returns the same two repos and bump branches as Pass 2.
+
+### Design
+
+Both changes are additive, so each is safe to deploy standalone. As in Pass 2 the consumer tasks are the "migrate" step (bump the pin, adapt); no removal follows. One task per consumer repo depends on both 1.4 and 1.8: the gate checks, per PR, that some task in each consumer repo depends on that PR's task `@released`, and a single task with both edges satisfies both. This avoids two bumps competing for one bump branch.
+
+### Tasks
+
+| Task | Title | Repo | Depends on | Complexity | Model |
+|------|-------|------|------------|-----------|-------|
+| 3.1 | chore: bump agent base tag for GitHub installations snapshot and installer | app-vitals/specialists | 1.4@released, 1.8@released | 2 | haiku |
+| 3.2 | chore: bump agent packages for GitHub installations snapshot and installer | app-vitals/shipwright | 1.4@released, 1.8@released | 3 | sonnet |
+
+### Dependency Map
+
+```
+1.4 ──@released──┬─ 3.1 (specialists, chore/agent-base-tag)
+1.8 ──@released──┤
+                 └─ 3.2 (shipwright, chore/platform-release)
+```
+
+### Decision Log
+
+- One consumer task per repo depending on both 1.4@released and 1.8@released, instead of four tasks: satisfies the gate for each PR and avoids bump-branch contention.
+- `@released` gate kept: tasks in app-vitals/agent reach `released` (1.2 and 1.3 are released).
+- While 3.1/3.2 are open, the bump workflows in those repos defer behind them.
+- Safe to deploy standalone: yes for 1.4 and 1.8 (additive only).
+- The breaking-change gate itself is too coarse (flags additive changes); follow-up planned separately, not part of this pass.

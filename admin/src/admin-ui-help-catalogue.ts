@@ -80,6 +80,91 @@ export const HELP_CATALOGUE = {
       "The GitHub user bound to this agent cannot push to this repository.",
     anchor: "badge-user-cannot-push",
   },
+  "cron-system-vs-custom": {
+    summary:
+      "System crons are created and kept in sync by the platform; they cannot be edited or deleted here. Custom crons are yours to add, edit and remove.",
+    anchor: "cron-system-vs-custom",
+  },
+  "cron-schedule": {
+    summary:
+      "When the cron fires, as a five-field cron expression: minute, hour, day of month, month, day of week. Example: 0 * * * * runs every hour.",
+    anchor: "cron-schedule",
+  },
+  "cron-precheck": {
+    summary:
+      "An optional script that runs before the prompt. Its output becomes the prompt; if it has nothing to report, the run is skipped.",
+    anchor: "cron-precheck",
+  },
+  "cron-target": {
+    summary:
+      "The Slack channel the cron posts its result to. Empty means the cron does not post to a channel.",
+    anchor: "cron-target",
+  },
+  "template-following-detached": {
+    summary:
+      "Following: template changes reach this agent. Detached: they no longer do, and your own rows are kept. Reattaching reconciles the agent against the template.",
+    anchor: "template-following-detached",
+  },
+  "template-row-source": {
+    summary:
+      "template: inherited from the agent template. custom: set on this agent and overrides the template. disabled: removed from this agent and not re-added by the template. from image: baked into the agent image; only an image update changes it.",
+    anchor: "template-row-source",
+  },
+  "agent-policy": {
+    summary:
+      "Per-agent rules for how reviews are posted, whether the agent may review its own pull requests, and how long finished work is kept.",
+    anchor: "agent-policy",
+  },
+  "task-store-tokens": {
+    summary:
+      "Bearer tokens the agent uses to call the task store. The kind sets what the token may do. A token is shown once when created.",
+    anchor: "task-store-tokens",
+  },
+  "owner-identities": {
+    summary:
+      "Read-only trace from this agent to its owner and to the identities it uses with Anthropic and GitHub. Blank means not set up.",
+    anchor: "owner-identities",
+  },
+  "tools-pattern": {
+    summary:
+      "A permission rule for a tool the agent may run without asking, such as Bash(git:*). The part in brackets narrows what is allowed.",
+    anchor: "tools-pattern",
+  },
+  plugins: {
+    summary:
+      "Plugins add commands, skills and agents. Write plugin@marketplace; a bare name is read from the shipwright marketplace.",
+    anchor: "plugins",
+  },
+  "marketplace-ref": {
+    summary:
+      "The branch, tag or commit of the marketplace to install from. Blank uses the repository's default branch.",
+    anchor: "marketplace-ref",
+  },
+  "marketplace-origin": {
+    summary:
+      "remote: added to this agent and editable here. from image: baked into the agent image; only an image update changes it. disabled: removed from this agent and not re-added by the template.",
+    anchor: "marketplace-origin",
+  },
+  "sync-manifest": {
+    summary:
+      "A manifest describing which GitHub installations and repositories to sync for this agent. Paste a token to run the sync.",
+    anchor: "sync-manifest",
+  },
+  "repo-user-push": {
+    summary:
+      "user can push / user cannot push: whether the GitHub user bound to this agent can push to the repo.",
+    anchor: "repo-user-push",
+  },
+  "repo-uncovered": {
+    summary:
+      "not on installation: the agent's GitHub App installation does not cover this repo. Nothing is changed automatically.",
+    anchor: "repo-uncovered",
+  },
+  "template-managed-by": {
+    summary:
+      "from Helm values: an item with this badge is set by admin.templateSeed in the Helm values, and edits to it are overwritten on the next admin restart. Items without the badge are not affected.",
+    anchor: "template-managed-by",
+  },
 } as const satisfies Record<string, HelpEntry>;
 
 export type HelpId = keyof typeof HELP_CATALOGUE;

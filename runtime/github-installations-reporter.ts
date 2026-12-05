@@ -19,8 +19,8 @@ import type {
   InstallationState,
   InstallationsSnapshot,
 } from "./github-installations.ts";
-import type { CredentialHelperCheck } from "./setup-github-auth.ts";
 import type { RepoAccessEntry, RepoAccessProbe } from "./repo-access-probe.ts";
+import type { CredentialHelperCheck } from "./setup-github-auth.ts";
 
 export const INSTALLATIONS_HEARTBEAT_MS = 30 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -33,7 +33,9 @@ export interface GitHubInstallationsReporter {
 interface ReportedInstallation {
   owner: string;
   installationId: number;
-  state: InstallationState["health"];
+  state: InstallationState["health"] | "shadowed";
+  /** Omitted for the single legacy app (older admin APIs ignore the field). */
+  appId?: string;
   lastError: string | null;
 }
 
@@ -49,18 +51,20 @@ function toReported(
   i: InstallationState,
   helperBroken: boolean,
 ): ReportedInstallation {
-  if (helperBroken) {
+  if (helperBroken && !i.shadowed) {
     return {
       owner: i.owner ?? "unknown",
       installationId: i.id,
       state: "broken",
+      ...(i.appId ? { appId: i.appId } : {}),
       lastError: CREDENTIAL_HELPER_BROKEN_TEXT,
     };
   }
   return {
     owner: i.owner ?? "unknown",
     installationId: i.id,
-    state: i.health,
+    state: i.shadowed ? "shadowed" : i.health,
+    ...(i.appId ? { appId: i.appId } : {}),
     lastError: i.reason ? REASON_TEXT[i.reason] : null,
   };
 }
@@ -103,11 +107,9 @@ export class HttpGitHubInstallationsReporter
   async report(snapshot: InstallationsSnapshot): Promise<void> {
     try {
       const helperBroken = this.opts.checkCredentialHelper?.().ok === false;
-      // Shadowed installations are not reported yet: the admin API has no
-      // shadowed state, and one row per owner is what it expects.
-      const installations = snapshot.installations
-        .filter((i) => !i.shadowed)
-        .map((i) => toReported(i, helperBroken));
+      const installations = snapshot.installations.map((i) =>
+        toReported(i, helperBroken),
+      );
       const signature = JSON.stringify(installations);
       const probed = await this.opts.repoAccessProbe?.run();
       if (probed) this.lastRepos = probed;

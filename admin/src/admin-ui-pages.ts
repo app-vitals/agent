@@ -16,6 +16,8 @@ import {
   renderGithubInstallCard,
   renderGithubUsernameRow,
 } from "./admin-ui-github-identity-pages.ts";
+import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
+import { renderInfoTip } from "./admin-ui-info-tip.ts";
 import {
   type InstallationSyncView,
   installationSnapshotComplete,
@@ -24,7 +26,6 @@ import {
   renderUncoveredBadge,
   uncoveredRepos,
 } from "./admin-ui-installation-repos-pages.ts";
-import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
 import { renderSettingsLayout } from "./admin-ui-settings-layout.ts";
 import {
@@ -39,6 +40,7 @@ import {
 } from "./agent-github-apps.ts";
 import { isAudioFilename } from "./attachment-validation.ts";
 import { parseChatMarkers } from "./chat-markers.ts";
+import type { CronHelpLookup } from "./cron-help.ts";
 import type { GithubAppsState } from "./github-apps-state.ts";
 import type {
   ChatMessage,
@@ -1264,6 +1266,20 @@ export function settingsRedirectSection(formData: FormData): AgentSection {
   return formData.has("restrictSlackToMembers") ? "access" : "configuration";
 }
 
+/**
+ * Column help shown above a table. Tips are kept out of `<th>` because
+ * `.data-table-wrapper` scrolls (overflow-x:auto), which would clip the
+ * absolutely positioned popover.
+ */
+function renderColumnHelp(
+  cols: ReadonlyArray<{ label: string; id: string; tipLabel: string }>,
+): string {
+  const items = cols
+    .map((c) => `${escapeHtml(c.label)}${renderHelpTip(c.id, c.tipLabel)}`)
+    .join(" · ");
+  return `<div class="table-col-help" style="font-size:12px;color:var(--vos-text-muted);margin:0 0 6px">Columns: ${items}</div>`;
+}
+
 /** Remove every state-changing control (POST forms, repo-removal buttons). */
 function stripManagementControls(html: string): string {
   return html
@@ -1335,6 +1351,12 @@ export function renderAgentDetailPage(
      * /admin/agents/:id/queue-activity; absent/false omits the link.
      */
     queueActivityLinks?: boolean;
+    /**
+     * Per-cron help for the Cron Jobs card (cron-help.ts): a cron whose name
+     * resolves gets an info tooltip beside its label. Absent, or no entry for
+     * a name, renders that row without one.
+     */
+    cronHelp?: CronHelpLookup;
     /** PMK-1.5: remote AgentMarketplace rows for the Marketplaces card. */
     marketplaces?: MarketplaceItem[];
     /**
@@ -1407,8 +1429,8 @@ export function renderAgentDetailPage(
     !tpl || (source !== "template" && source !== "custom")
       ? ""
       : source === "template"
-        ? ` <span class="badge badge-template" data-source="template" title="Inherited from the agent template">template</span>`
-        : ` <span class="badge badge-custom" data-source="custom" title="Set on this agent; overrides the template">custom</span>`;
+        ? ` <span class="badge badge-template" data-source="template">template</span>`
+        : ` <span class="badge badge-custom" data-source="custom">custom</span>`;
   const resetForm = (
     source: string | undefined,
     kind: string,
@@ -1427,7 +1449,7 @@ export function renderAgentDetailPage(
       : {};
   const templateCard = tpl
     ? `<div class="card" id="template">
-      <div class="card-title">Agent template</div>
+      <div class="card-title">Agent template${renderHelpTip("template-following-detached", "template following and detached")}${renderHelpTip("template-row-source", "template row sources")}</div>
       ${
         tpl.detached
           ? `<p style="font-size:13px;margin-bottom:12px"><span class="badge badge-gray">Detached from template</span>
@@ -1590,6 +1612,23 @@ export function renderAgentDetailPage(
   }
 
   /**
+   * The info tooltip for a cron that has help (opts.cronHelp), or "". Only
+   * named system crons are looked up: a custom cron that happens to share a
+   * system cron's name must not borrow its explanation.
+   */
+  function renderCronHelpTip(c: CronJobItem): string {
+    if (!c.system || !c.name) return "";
+    const help = opts?.cronHelp?.(c.name);
+    if (!help) return "";
+    return ` ${renderInfoTip({
+      id: `cron-help-${c.id}`,
+      label: c.name,
+      summary: help.summary,
+      docsHref: help.docsHref,
+    })}`;
+  }
+
+  /**
    * Renders the nested "Phases of <parent>" block for a top-level cron's
    * children (e.g. shipwright-loop's dev-task/review/patch/deploy phases).
    * Returns "" when there are no children, so parents without phases (all
@@ -1608,7 +1647,7 @@ export function renderAgentDetailPage(
           ? cronRunOutcomeLabel(child.lastRun)
           : null;
         return `<tr>
-          <td style="padding-left:20px">${escapeHtml(child.name ? `${child.name}: ${child.prompt}` : child.prompt)}</td>
+          <td style="padding-left:20px">${escapeHtml(child.name ? `${child.name}: ${child.prompt}` : child.prompt)}${renderCronHelpTip(child)}</td>
           <td class="mono">${escapeHtml(child.schedule)}</td>
           <td><span class="badge ${child.enabled ? "badge-green" : "badge-gray"}">${child.enabled ? "enabled" : "disabled"}</span></td>
           <td style="font-size:11px">${
@@ -1677,7 +1716,7 @@ export function renderAgentDetailPage(
 
     return `<tr>
       <td class="mono">${escapeHtml(c.schedule)}</td>
-      <td style="max-width:280px;overflow:hidden;text-overflow:ellipsis">${escapeHtml(c.name ? `${c.name}: ${c.prompt}` : c.prompt)}${sourceBadge(c.system ? undefined : c.source)}</td>
+      <td style="max-width:280px;overflow-wrap:anywhere">${escapeHtml(c.name ? `${c.name}: ${c.prompt}` : c.prompt)}${renderCronHelpTip(c)}${sourceBadge(c.system ? undefined : c.source)}</td>
       <td class="mono" style="font-size:11px;color:var(--vos-text-muted);max-width:170px;overflow:hidden;text-overflow:ellipsis">${c.preCheck ? escapeHtml(c.preCheck) : "—"}</td>
       <td>${c.channel ? escapeHtml(c.channel) : c.user ? escapeHtml(c.user) : "—"}</td>
       <td><span class="badge ${c.enabled ? "badge-green" : "badge-gray"}">${c.enabled ? "enabled" : "disabled"}</span></td>
@@ -1772,7 +1811,7 @@ export function renderAgentDetailPage(
       <td class="mono">${m.ref ? escapeHtml(m.ref) : "default"}</td>
       <td>${
         tombstone
-          ? `<span class="badge badge-gray" title="Removed from this agent; the template no longer re-adds it">disabled</span>`
+          ? `<span class="badge badge-gray">disabled</span>`
           : `<span class="badge badge-green">remote</span>`
       }</td>
       <td>${
@@ -1793,7 +1832,7 @@ export function renderAgentDetailPage(
       <td class="mono">${escapeHtml(name)}</td>
       <td class="mono" style="color:var(--vos-text-muted)">—</td>
       <td class="mono" style="color:var(--vos-text-muted)">—</td>
-      <td><span class="badge badge-gray" title="Comes from the agent image; only an image update changes it">from image</span></td>
+      <td><span class="badge badge-gray">from image</span></td>
       <td></td>
     </tr>`,
     )
@@ -1952,7 +1991,7 @@ export function renderAgentDetailPage(
       : [],
   );
   const reposSection = `<div class="card">
-      <div class="card-title">Repos</div>
+      <div class="card-title">Repos${renderHelpTip("repo-uncovered", "repos not on the installation")}</div>
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/repos/add" style="margin-bottom:16px">
         <div class="form-row">
           <div class="form-group" style="flex:1">
@@ -2118,7 +2157,7 @@ export function renderAgentDetailPage(
     : "";
 
   const cronJobsSection = `<div class="card">
-      <div class="card-title">Cron Jobs</div>
+      <div class="card-title">Cron Jobs${renderHelpTip("cron-system-vs-custom", "system and custom crons")}</div>
 
       ${
         agent.selfHosted
@@ -2128,6 +2167,15 @@ export function renderAgentDetailPage(
 
       <div style="margin-bottom:20px">
         <div style="font-size:12px;font-weight:600;color:var(--vos-text-muted);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:8px">System</div>
+        ${renderColumnHelp([
+          { label: "Schedule", id: "cron-schedule", tipLabel: "cron schedule" },
+          {
+            label: "Pre-check",
+            id: "cron-precheck",
+            tipLabel: "cron pre-check",
+          },
+          { label: "Target", id: "cron-target", tipLabel: "cron target" },
+        ])}
         <div class="data-table-wrapper">
           <table class="data-table">
             <thead>
@@ -2201,6 +2249,7 @@ export function renderAgentDetailPage(
           <button type="submit" class="btn btn-primary">Add</button>
         </div>
       </form>
+      ${renderColumnHelp([{ label: "Pattern", id: "tools-pattern", tipLabel: "tool pattern" }])}
       <div class="data-table-wrapper">
         <table class="data-table">
           <thead>
@@ -2219,7 +2268,7 @@ export function renderAgentDetailPage(
     </div>`;
 
   const tokensSection = `<div class="card">
-      <div class="card-title">Task Store Tokens</div>
+      <div class="card-title">Task Store Tokens${renderHelpTip("task-store-tokens", "task store tokens")}</div>
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/tokens" style="margin-bottom:16px">
         <div class="form-row">
           <div class="form-group" style="flex:1">
@@ -2253,7 +2302,7 @@ export function renderAgentDetailPage(
     ]),
   ];
   const pluginsSection = `<div class="card">
-      <div class="card-title">Plugins</div>
+      <div class="card-title">Plugins${renderHelpTip("plugins", "plugins")}</div>
       <div class="data-table-wrapper">
         <table class="data-table" id="plugins-table">
           <thead>
@@ -2279,6 +2328,14 @@ export function renderAgentDetailPage(
 
   const marketplacesSection = `<div class="card">
       <div class="card-title">Marketplaces</div>
+      ${renderColumnHelp([
+        { label: "Ref", id: "marketplace-ref", tipLabel: "marketplace ref" },
+        {
+          label: "Origin",
+          id: "marketplace-origin",
+          tipLabel: "marketplace origin",
+        },
+      ])}
       <div class="data-table-wrapper">
         <table class="data-table" id="marketplaces-table">
           <thead>
@@ -2315,7 +2372,7 @@ export function renderAgentDetailPage(
   ): string =>
     `<tr><td style="color:var(--vos-text-muted);width:200px">${label}</td><td${mono ? ' class="mono"' : ""}>${value ? escapeHtml(value) : identityPlaceholder}</td></tr>`;
   const identitySection = `<div class="card">
-      <div class="card-title">Owner &amp; identities</div>
+      <div class="card-title">Owner &amp; identities${renderHelpTip("owner-identities", "owner and identities")}</div>
       <table class="detail-table"><tbody>
         ${identityRow("Owner email", agent.ownerEmail, false)}
         ${identityRow("Anthropic identity name", agent.anthropicIdentityName, true)}
@@ -2358,7 +2415,7 @@ export function renderAgentDetailPage(
       : "";
 
   const agentPolicySection = `<div class="card">
-      <div class="card-title">Agent Policy</div>
+      <div class="card-title">Agent Policy${renderHelpTip("agent-policy", "agent policy")}</div>
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/settings">
         <div class="form-group" style="display:flex;align-items:center;gap:6px">
           <input
@@ -2490,7 +2547,7 @@ export function renderAgentDetailPage(
         <details>
           <summary class="btn btn-secondary" style="cursor:pointer;font-size:12px;list-style:none">Sync Manifest</summary>
           <div style="position:absolute;right:24px;margin-top:6px;background:var(--vos-surface);border:1px solid var(--vos-border);border-radius:6px;padding:12px;box-shadow:0 4px 12px rgba(0,0,0,0.08);z-index:10;min-width:320px">
-            <p style="font-size:12px;color:var(--vos-text-muted);margin:0 0 10px">Syncs the current manifest to the provisioned Slack app. ${slackTokenCopy(slackStored, slackMismatch).help}</p>
+            <p style="font-size:12px;color:var(--vos-text-muted);margin:0 0 10px">Syncs the current manifest to the provisioned Slack app. ${slackTokenCopy(slackStored, slackMismatch).help}${renderHelpTip("sync-manifest", "Sync Manifest", "end")}</p>
             <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/sync-manifest" style="display:flex;flex-direction:column;gap:8px">
               <input
                 name="xoxpToken"

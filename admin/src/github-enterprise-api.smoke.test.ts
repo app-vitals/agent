@@ -123,12 +123,20 @@ const ORGS = "GET /enterprises/acme/apps/installable_organizations";
 const INSTS = "GET /enterprises/acme/apps/organizations/org-1/installations";
 const INSTALL = "POST /enterprises/acme/apps/organizations/org-1/installations";
 
+interface FakeAppRow {
+  id: string;
+  appId: string;
+  slug: string | null;
+  clientId: string | null;
+}
+
 function build(
   opts: {
     routes?: Record<string, string>;
     agents?: Record<string, Record<string, string> | null>;
     refreshAction?: GithubRefreshAction;
     uninstall?: GithubEnterpriseApiDeps["uninstall"];
+    apps?: Record<string, FakeAppRow[]>;
   } = {},
 ) {
   const appService = fakeAppService();
@@ -158,6 +166,14 @@ function build(
       getByAgentId: async (id: string) =>
         agents[id] ? ({ env: agents[id] } as never) : null,
     },
+    ...(opts.apps
+      ? {
+          agentGitHubAppService: {
+            list: async (agentId: string) =>
+              (opts.apps?.[agentId] ?? []) as never,
+          },
+        }
+      : {}),
     sessionSecret: "test-secret-32chars-for-ghe-api!!",
     adminApiKeys: parseAdminApiKeys(
       "root:tok-admin:*,ro:tok-read:platform.read,bot:tok-agent:agent-1",
@@ -859,6 +875,190 @@ describe("POST install", () => {
     });
     await seed(h);
     expect((await post(h, { agentId: "agent-1" })).status).toBe(429);
+  });
+});
+
+const APP_ONE: FakeAppRow = {
+  id: "row-1",
+  appId: "777",
+  slug: "target-app",
+  clientId: "Iv1.targetapp0001",
+};
+const APP_TWO: FakeAppRow = {
+  id: "row-2",
+  appId: "888",
+  slug: "second-app",
+  clientId: "Iv1.secondapp0002",
+};
+
+describe("POST install with several apps", () => {
+  const post = (h: ReturnType<typeof build>, body: unknown) =>
+    h.app.request("/github-enterprise/orgs/org-1/install", {
+      method: "POST",
+      headers: JSON_ADMIN,
+      body: JSON.stringify(body),
+    });
+
+  it("requires appId when the agent has more than one app and calls nothing", async () => {
+    const h = build({ apps: { "agent-1": [APP_ONE, APP_TWO] } });
+    await seed(h);
+    const res = await post(h, { agentId: "agent-1" });
+    expect(res.status).toBe(422);
+    expect(((await res.json()) as { error: string }).error).toContain("appId");
+    expect(h.calls).not.toContain(INSTALL);
+  });
+
+  it("installs the named app (by app id or row id)", async () => {
+    for (const appId of ["888", "row-2"]) {
+      const h = build({
+        apps: { "agent-1": [APP_ONE, APP_TWO] },
+        routes: { [INSTALL]: "install_second_created" },
+      });
+      await seed(h);
+      const res = await post(h, { agentId: "agent-1", appId });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({
+        created: true,
+        installation: { id: 602, appSlug: "second-app" },
+      });
+    }
+  });
+
+  it("an app the agent does not have is 404", async () => {
+    const h = build({ apps: { "agent-1": [APP_ONE, APP_TWO] } });
+    await seed(h);
+    const res = await post(h, { agentId: "agent-1", appId: "999" });
+    expect(res.status).toBe(404);
+    expect(h.calls).not.toContain(INSTALL);
+  });
+
+  it("defaults to the only app, using its stored client id", async () => {
+    const h = build({
+      apps: { "agent-1": [APP_ONE] },
+      routes: { [INSTALL]: "install_created" },
+    });
+    await seed(h);
+    const res = await post(h, { agentId: "agent-1" });
+    expect(res.status).toBe(200);
+    expect(h.calls).not.toContain("GET /apps/target-app");
+    expect(h.calls).toContain(INSTALL);
+  });
+
+  it("an agent with no app rows keeps the legacy env path (and a mismatched appId is 404)", async () => {
+    const h = build({
+      apps: {},
+      routes: {
+        "GET /apps/example-agent-app": "public_app_success",
+        [INSTALL]: "install_created",
+      },
+    });
+    await seed(h);
+    expect((await post(h, { agentId: "agent-1" })).status).toBe(200);
+    expect((await post(h, { agentId: "agent-1", appId: "5" })).status).toBe(
+      404,
+    );
+  });
+});
+
+describe("DELETE install with several apps", () => {
+  const INSTS_ROUTE =
+    "GET /enterprises/acme/apps/organizations/org-1/installations";
+  const DEL_ONE =
+    "DELETE /enterprises/acme/apps/organizations/org-1/installations/501";
+  const DEL_TWO =
+    "DELETE /enterprises/acme/apps/organizations/org-1/installations/503";
+
+  function harness(apps: FakeAppRow[]) {
+    const state = { repos: ["org-1/a", "other/c"], blocked: [] as string[] };
+    const h = build({
+      apps: { "agent-1": apps },
+      routes: {
+        [INSTS_ROUTE]: "org_installations_two_apps",
+        [DEL_ONE]: "uninstall_success",
+        [DEL_TWO]: "uninstall_success",
+      },
+      uninstall: {
+        agents: {
+          get: async (id: string) => ({
+            id,
+            repos: [...state.repos],
+            githubUsername: null,
+          }),
+          setRepos: async (_id: string, repos: string[]) => {
+            state.repos = repos;
+          },
+        },
+        audit: { write: async () => "audit-1" },
+        openWork: {
+          listOpenWork: async () => [],
+          blockOpenWork: async (_a: string, repos: readonly string[]) => {
+            state.blocked.push(...repos);
+          },
+        },
+      },
+    });
+    return { h, state };
+  }
+
+  const del = (h: ReturnType<typeof build>, query: string) =>
+    h.app.request(
+      `/github-enterprise/orgs/org-1/install?agentId=agent-1${query}`,
+      { method: "DELETE", headers: ADMIN },
+    );
+
+  it("requires appId when the agent has more than one app", async () => {
+    const { h } = harness([APP_ONE, APP_TWO]);
+    await seed(h);
+    const res = await del(h, "");
+    expect(res.status).toBe(422);
+    expect(h.calls.some((c) => c.startsWith("DELETE"))).toBe(false);
+  });
+
+  it("deletes only the named app's installation and keeps repos a sibling app still serves", async () => {
+    const { h, state } = harness([APP_ONE, APP_TWO]);
+    await seed(h);
+    const res = await del(h, "&appId=888");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      status: "uninstalled",
+      installationId: 503,
+      repos: [],
+    });
+    expect(h.calls).toContain(DEL_TWO);
+    expect(h.calls).not.toContain(DEL_ONE);
+    expect(state.repos).toEqual(["org-1/a", "other/c"]);
+    expect(state.blocked).toEqual([]);
+  });
+
+  it("an unknown appId is 404 and deletes nothing", async () => {
+    const { h } = harness([APP_ONE, APP_TWO]);
+    await seed(h);
+    const res = await del(h, "&appId=999");
+    expect(res.status).toBe(404);
+    expect(h.calls.some((c) => c.startsWith("DELETE"))).toBe(false);
+  });
+
+  it("cleans up the org's repos and open work when no other app remains installed", async () => {
+    // Only the sibling is absent from the org: the named app is the last one.
+    const { h, state } = harness([
+      APP_ONE,
+      { ...APP_TWO, appId: "999", slug: "absent-app", clientId: null },
+    ]);
+    await seed(h);
+    const res = await del(h, "&appId=777");
+    expect(res.status).toBe(200);
+    expect(h.calls).toContain(DEL_ONE);
+    expect(state.repos).toEqual(["other/c"]);
+    expect(state.blocked).toEqual(["org-1/a"]);
+  });
+
+  it("a single app uninstalls as before", async () => {
+    const { h, state } = harness([APP_ONE]);
+    await seed(h);
+    const res = await del(h, "");
+    expect(res.status).toBe(200);
+    expect(h.calls).toContain(DEL_ONE);
+    expect(state.repos).toEqual(["other/c"]);
   });
 });
 

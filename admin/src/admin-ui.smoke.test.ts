@@ -1894,7 +1894,7 @@ describe("admin UI — authenticated pages", () => {
       expect(res.status).toBe(200);
       const html = await res.text();
       // Tools card should appear for self-hosted agents
-      expect(html).toContain('<div class="card-title">Tools</div>');
+      expect(html).toContain('<div class="card-title">Tools');
       // Tools should be rendered
       expect(html).toContain("Bash(git:*)");
     });
@@ -2323,9 +2323,7 @@ describe("admin UI — owner and Anthropic identity section (PAI-2.5)", () => {
     });
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).toContain(
-      '<div class="card-title">Owner &amp; identities</div>',
-    );
+    expect(html).toContain('<div class="card-title">Owner &amp; identities');
     expect(html).toContain("Owner email");
     expect(html).toContain("jane.doe@example.com");
     expect(html).toContain("Anthropic identity name");
@@ -2362,7 +2360,7 @@ describe("admin UI — owner and Anthropic identity section (PAI-2.5)", () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     const start = html.indexOf(
-      '<div class="card-title">Owner &amp; identities</div>',
+      '<div class="card-title">Owner &amp; identities',
     );
     expect(start).toBeGreaterThan(-1);
     const sectionHtml = html.slice(start, html.indexOf("</table>", start));
@@ -2384,7 +2382,7 @@ describe("admin UI — agent policy fields", () => {
     });
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).toContain('<div class="card-title">Agent Policy</div>');
+    expect(html).toContain('<div class="card-title">Agent Policy');
 
     // Booleans default true/false/true — checkboxes reflect DB column defaults.
     const autoPostReviewsInput = html.match(

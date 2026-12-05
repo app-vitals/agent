@@ -151,6 +151,7 @@ import {
   scopeIncludesAgent,
   type ViewerRole,
 } from "./caller-scope.ts";
+import { buildCronHelpLookup } from "./cron-help.ts";
 import {
   creatorFromScope,
   type EnsureAccountMemberResult,
@@ -2972,6 +2973,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           extensionCardsHtml: cards.header,
           configurationCardsHtml: cards.configuration,
           queueActivityLinks: deps.queueActivityLinks,
+          cronHelp: buildCronHelpLookup(
+            specialtyDefaults?.(agentDetail.specialty),
+          ),
           marketplaces,
           ...(appsState ? { githubAppsState: appsState } : {}),
           slackConfigTokenStored: await hasStoredSlackConfigToken(
@@ -4008,6 +4012,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             extensionCardsHtml: cards.header,
             configurationCardsHtml: cards.configuration,
             queueActivityLinks: deps.queueActivityLinks,
+            cronHelp: buildCronHelpLookup(
+              specialtyDefaults?.(agentDetail.specialty),
+            ),
             marketplaces,
             ...(await githubAppsState(c).then((st) =>
               st ? { githubAppsState: st } : {},

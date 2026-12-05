@@ -4079,7 +4079,7 @@ export interface paths {
         put?: never;
         /**
          * Install an agent's App on an organization
-         * @description Admin-only. Uses the agent's stored GH_APP_CLIENT_ID when set; otherwise resolves the stored GH_APP_SLUG and looks the App up through the public GET /apps/{slug} to get its client id. Installs it on the org with the installer App. 422 for an agent with neither a stored client id nor a slug, and for a private App (not visible to the public lookup) with no stored client id; 409 when the installer App is not configured.
+         * @description Admin-only. The App is chosen with `appId` (required, 422, when the agent has more than one App; 404 when the agent has no such App). Uses the App's stored client id when set; otherwise resolves the stored GH_APP_SLUG and looks the App up through the public GET /apps/{slug} to get its client id. Installs it on the org with the installer App. 422 for an agent with neither a stored client id nor a slug, and for a private App (not visible to the public lookup) with no stored client id; 409 when the installer App is not configured.
          */
         post: {
             parameters: {
@@ -4202,7 +4202,7 @@ export interface paths {
         };
         /**
          * Uninstall an agent's App from an organization
-         * @description Admin-only. Finds the agent App's installation on the org (client id, slug or app id) and deletes it with the installer App, removes that org's repos from the agent's repos, blocks the agent's open tasks and PRs on them through the open-work port (a port failure is a warning) and writes one audit row (uninstall:org). `preview=true` lists the repos and open work that would be affected and changes nothing. 404 when the App is not installed on the org; 422 when more than 10 repos would be removed without `confirmRemovals=true`; 502 (with a failed audit row) when GitHub refuses.
+         * @description Admin-only. Finds the named App's installation on the org (`appId` is required when the agent has several Apps; the agent's other Apps' installations are untouched; matched by client id, slug or app id) and deletes it with the installer App, removes that org's repos from the agent's repos, blocks the agent's open tasks and PRs on them (both skipped when another App of the agent is still installed on the org) through the open-work port (a port failure is a warning) and writes one audit row (uninstall:org). `preview=true` lists the repos and open work that would be affected and changes nothing. 404 when the App is not installed on the org; 422 when more than 10 repos would be removed without `confirmRemovals=true`; 502 (with a failed audit row) when GitHub refuses.
          */
         delete: {
             parameters: {
@@ -4210,6 +4210,8 @@ export interface paths {
                     /** @description Account whose App pair to read/write. Omit for the deployment-wide pair. */
                     accountId?: string;
                     agentId: string;
+                    /** @description Which of the agent's GitHub Apps to uninstall: the App's numeric id (or its AgentGitHubApp row id). Required when the agent has more than one App; defaults to the only App otherwise. */
+                    appId?: string;
                     /** @description true: list the repos and open work an uninstall would affect and change nothing. */
                     preview?: "true" | "false";
                     /** @description Required when more than 10 agent repos would be removed. */
@@ -6194,8 +6196,21 @@ export interface components {
             owner: string;
             /** @example 12345678 */
             installationId: number;
-            /** @example active */
+            /**
+             * @description Installation state, e.g. "ok", "broken", or "shadowed" (a higher-priority app owns the same owner).
+             * @example active
+             */
             state: string;
+            /**
+             * @description GitHub App id this installation belongs to. Omitted by older agents, which are treated as the single legacy app.
+             * @example 123456
+             */
+            appId?: string;
+            /**
+             * @description GitHub App slug, when the agent knows it.
+             * @example my-agent-app
+             */
+            slug?: string;
             /**
              * @description Sanitized last error message (max 500 chars). Must not contain credentials.
              * @example installation suspended
@@ -6609,6 +6624,11 @@ export interface components {
         GithubEnterpriseInstallBody: {
             /** @example agent-id */
             agentId: string;
+            /**
+             * @description Which of the agent's GitHub Apps to install: the App's numeric id (or its AgentGitHubApp row id). Required when the agent has more than one App; defaults to the only App otherwise.
+             * @example 12345
+             */
+            appId?: string;
             /**
              * @default all
              * @enum {string}

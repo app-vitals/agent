@@ -20,6 +20,23 @@ describe("help catalogue", () => {
         "badge-user-cannot-push",
         "deployment-wide-fallback",
         "github-app-id",
+        "cron-system-vs-custom",
+        "cron-schedule",
+        "cron-precheck",
+        "cron-target",
+        "template-following-detached",
+        "template-row-source",
+        "agent-policy",
+        "task-store-tokens",
+        "owner-identities",
+        "tools-pattern",
+        "plugins",
+        "marketplace-ref",
+        "marketplace-origin",
+        "sync-manifest",
+        "repo-user-push",
+        "repo-uncovered",
+        "template-managed-by",
         "github-installation-id",
         "github-pat-vs-app",
         "patch-author-allowlist",
@@ -84,5 +101,11 @@ describe("help catalogue", () => {
     expect(html).toContain(
       `href="${ADMIN_DOCS_BASE_URL}admin-console-glossary#runtime"`,
     );
+  });
+
+  test("template-managed-by warns only about badged items", () => {
+    const summary = HELP_CATALOGUE["template-managed-by"].summary;
+    expect(summary).toContain("an item with this badge");
+    expect(summary).toContain("Items without the badge are not affected.");
   });
 });

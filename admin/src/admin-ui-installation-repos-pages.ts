@@ -455,7 +455,7 @@ export function uncoveredRepos(
 
 /** The badge shown on an uncovered repo row of the agent's repos list. */
 export function renderUncoveredBadge(): string {
-  return ` <span class="badge badge-warning" data-uncovered="1" title="The agent App's installation does not cover this repo. Nothing is changed automatically.">not on installation</span>`;
+  return ` <span class="badge badge-warning" data-uncovered="1">not on installation</span>`;
 }
 
 const repoList = (kind: string, title: string, repos: readonly string[]) =>
