@@ -108,6 +108,11 @@ interface SlackConfig {
   signingSecret: string;
 }
 
+export interface HasSlackCredentialsOptions {
+  botToken: string;
+  appToken: string;
+}
+
 /**
  * Whether the agent has the credentials required to start its Slack Bolt App.
  *
@@ -116,10 +121,7 @@ interface SlackConfig {
  * unless BOTH the bot token and the app-level token are present. Whitespace-only
  * values are treated as absent.
  */
-export function hasSlackCredentials(cfg: {
-  botToken: string;
-  appToken: string;
-}): boolean {
+export function hasSlackCredentials(cfg: HasSlackCredentialsOptions): boolean {
   return cfg.botToken.trim() !== "" && cfg.appToken.trim() !== "";
 }
 
@@ -330,6 +332,21 @@ function normalizeForComparison(text: string | undefined): string {
     .trim();
 }
 
+export interface DispatchMarkersOptions {
+  // biome-ignore lint/suspicious/noExplicitAny: Bolt client type is complex
+  client: any;
+  channel: string;
+  postedTs?: string;
+  threadTs?: string;
+  workspace?: string;
+  synthesizeSpeechFn?: SynthesizeSpeechFn;
+  voiceConfig?: VoiceConfig;
+  // The already-posted visible reply text (e.g. `cleaned`/`formatted`), if
+  // any. Used so the speak-marker text fallback can skip posting when it
+  // would just duplicate content the user already sees.
+  postedText?: string;
+}
+
 export async function dispatchMarkers(
   markers: Marker[],
   {
@@ -341,20 +358,7 @@ export async function dispatchMarkers(
     synthesizeSpeechFn,
     voiceConfig = {},
     postedText,
-  }: {
-    // biome-ignore lint/suspicious/noExplicitAny: Bolt client type is complex
-    client: any;
-    channel: string;
-    postedTs?: string;
-    threadTs?: string;
-    workspace?: string;
-    synthesizeSpeechFn?: SynthesizeSpeechFn;
-    voiceConfig?: VoiceConfig;
-    // The already-posted visible reply text (e.g. `cleaned`/`formatted`), if
-    // any. Used so the speak-marker text fallback can skip posting when it
-    // would just duplicate content the user already sees.
-    postedText?: string;
-  },
+  }: DispatchMarkersOptions,
 ): Promise<void> {
   for (const marker of markers) {
     if (marker.type === "silent") continue;

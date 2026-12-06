@@ -162,6 +162,11 @@ export async function pruneSessionsOnce(
   }
 }
 
+export interface StartSessionPrunerOptions {
+  intervalMs?: number;
+  setIntervalFn?: (fn: () => void, ms: number) => unknown;
+}
+
 /**
  * Start the periodic TTL sweep for a file-backed session store.
  *
@@ -177,10 +182,7 @@ export async function pruneSessionsOnce(
 export function startSessionPruner(
   store: PrunableSessionStore,
   label: string,
-  opts?: {
-    intervalMs?: number;
-    setIntervalFn?: (fn: () => void, ms: number) => unknown;
-  },
+  opts?: StartSessionPrunerOptions,
 ): void {
   const intervalMs = opts?.intervalMs ?? SESSION_PRUNE_INTERVAL_MS;
   const schedule =

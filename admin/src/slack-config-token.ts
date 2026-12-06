@@ -498,6 +498,11 @@ export async function resolveSlackConfigTokenRequirement(
   return slackConfigTokenRequirement(agentTeamId, row?.slackTeamId);
 }
 
+export interface WithSlackConfigTokenOptions {
+  pasted?: string | undefined;
+  accountId?: string | null | undefined;
+}
+
 /**
  * Run `fn` with a Slack config token: a pasted token wins (used as-is, no
  * retry); otherwise mint an access token from the account's stored row, else
@@ -508,7 +513,7 @@ export async function resolveSlackConfigTokenRequirement(
  */
 export async function withSlackConfigToken<T>(
   resolver: SlackConfigTokenResolver | undefined,
-  opts: { pasted?: string | undefined; accountId?: string | null | undefined },
+  opts: WithSlackConfigTokenOptions,
   fn: (token: string) => Promise<T>,
 ): Promise<T> {
   const pasted = opts.pasted?.trim();

@@ -340,12 +340,14 @@ export function dependsOnReleased(task: Task, ids: string[]): boolean {
   return ids.some((id) => deps.includes(`${id}@released`));
 }
 
-export async function evaluate(opts: {
+export interface EvaluateOptions {
   repo: string;
   prNumber: number;
   taskStore: TaskStoreClient;
   consumers: ConsumersClient;
-}): Promise<Result> {
+}
+
+export async function evaluate(opts: EvaluateOptions): Promise<Result> {
   try {
     const linked = (
       await opts.taskStore.tasksForPr(opts.repo, opts.prNumber)
@@ -627,29 +629,31 @@ export function uncoveredSchemaFiles(
 const isSchemaFile = (f: string) =>
   PRISMA_PACKAGES.some((p) => p.schemaPaths.some((sp) => underPath(f, sp)));
 
+export interface RunOptions {
+  changedFiles: (base: string, head: string) => string[];
+  contractPaths: string[];
+  /** Merge base of base and head (not the base branch tip). */
+  mergeBase?: (base: string, head: string) => string;
+  /** File content at a revision, or null when absent there. */
+  readSpec?: (rev: string, path: string) => string | null;
+  /** Runs `oasdiff breaking <base> <head> --fail-on ERR` on the two contents. */
+  oasdiff?: (baseSpec: string, headSpec: string) => OasdiffOutcome;
+  /**
+   * Classifies the exported TypeScript surface of lib, runtime and admin
+   * between the merge base and head (declaration emit + break-check).
+   */
+  exportsClassifier?: (mergeBase: string, head: string) => Classification;
+  /** Runs `squawk --reporter json` on one migration's SQL. */
+  squawk?: (sql: string) => SquawkOutcome;
+  makeClients?: (e: Record<string, string | undefined>) => {
+    taskStore: TaskStoreClient;
+    consumers: ConsumersClient;
+  };
+}
+
 export async function run(
   env: Record<string, string | undefined>,
-  deps: {
-    changedFiles: (base: string, head: string) => string[];
-    contractPaths: string[];
-    /** Merge base of base and head (not the base branch tip). */
-    mergeBase?: (base: string, head: string) => string;
-    /** File content at a revision, or null when absent there. */
-    readSpec?: (rev: string, path: string) => string | null;
-    /** Runs `oasdiff breaking <base> <head> --fail-on ERR` on the two contents. */
-    oasdiff?: (baseSpec: string, headSpec: string) => OasdiffOutcome;
-    /**
-     * Classifies the exported TypeScript surface of lib, runtime and admin
-     * between the merge base and head (declaration emit + break-check).
-     */
-    exportsClassifier?: (mergeBase: string, head: string) => Classification;
-    /** Runs `squawk --reporter json` on one migration's SQL. */
-    squawk?: (sql: string) => SquawkOutcome;
-    makeClients?: (e: Record<string, string | undefined>) => {
-      taskStore: TaskStoreClient;
-      consumers: ConsumersClient;
-    };
-  },
+  deps: RunOptions,
 ): Promise<{ code: number; messages: string[] }> {
   if (env.GITHUB_EVENT_NAME !== "pull_request") {
     return {

@@ -196,6 +196,11 @@ export function makeCloneRepo(
   };
 }
 
+export interface BuildProductionDepsOptions {
+  getScopedRepos: () => string[];
+  reposDir: string;
+}
+
 /**
  * Production deps for syncClonedRepos(): real existsSync, real async `gh repo
  * clone` shell-out, real recursive delete for partial clones. `reposDir` is
@@ -205,10 +210,9 @@ export function makeCloneRepo(
  * re-resolved here, so this module stays free of any direct
  * process.env/AGENT_HOME dependency of its own.
  */
-export function buildProductionDeps(opts: {
-  getScopedRepos: () => string[];
-  reposDir: string;
-}): SyncConfigCloneDeps {
+export function buildProductionDeps(
+  opts: BuildProductionDepsOptions,
+): SyncConfigCloneDeps {
   return {
     getScopedRepos: opts.getScopedRepos,
     reposDir: opts.reposDir,

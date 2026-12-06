@@ -17,11 +17,13 @@ function b64url(input: string | Buffer): string {
   return Buffer.from(input).toString("base64url");
 }
 
-export function signGithubAppJwt(opts: {
+export interface SignGithubAppJwtOptions {
   appId: string;
   privateKey: string;
   now?: Date;
-}): string {
+}
+
+export function signGithubAppJwt(opts: SignGithubAppJwtOptions): string {
   if (!opts.appId) throw new Error("GitHub App JWT: appId is required");
   const nowS = Math.floor((opts.now ?? new Date()).getTime() / 1000);
   const header = b64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));

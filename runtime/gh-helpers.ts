@@ -122,6 +122,10 @@ const GH_GRAPHQL_MAX_ATTEMPTS = 3;
 const GH_GRAPHQL_BASE_DELAY_MS = 500;
 const GH_TRANSIENT_STDERR = /HTTP 50[234]\b|timed? ?out/i;
 
+export interface GhGraphqlOptions {
+  baseDelayMs?: number;
+}
+
 /**
  * Run a gh API graphql command and return the raw response.
  *
@@ -136,7 +140,7 @@ const GH_TRANSIENT_STDERR = /HTTP 50[234]\b|timed? ?out/i;
 export async function ghGraphql<T>(
   query: string,
   owner: string,
-  opts: { baseDelayMs?: number } = {},
+  opts: GhGraphqlOptions = {},
 ): Promise<T> {
   const baseDelayMs = opts.baseDelayMs ?? GH_GRAPHQL_BASE_DELAY_MS;
   const env = ghEnv(owner);

@@ -970,16 +970,18 @@ function sortAgentsByName<T extends { id: string; name: string }>(
   );
 }
 
+export interface CreateAgentAccessChecksOptions {
+  agentService: Pick<AgentService, "listAll" | "listByIds">;
+  callerScopeResolver: CallerScopeResolver;
+}
+
 /**
  * Agent access checks shared by the platform UI and extension UIs (AEP-3.2).
  * resolveAccessibleAgents: admins see the full fleet, non-admins only the
  * agents in their caller scope; both are sorted case-insensitively by name
  * (id tiebreak). assertAgentAccess: admins always, others when the agent is in scope.
  */
-export function createAgentAccessChecks(deps: {
-  agentService: Pick<AgentService, "listAll" | "listByIds">;
-  callerScopeResolver: CallerScopeResolver;
-}) {
+export function createAgentAccessChecks(deps: CreateAgentAccessChecksOptions) {
   const { agentService, callerScopeResolver } = deps;
   return {
     async resolveAccessibleAgents(

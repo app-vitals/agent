@@ -22,5 +22,20 @@
       "!**/admin/prisma/client",
       "!**/chat/prisma/client"
     ]
-  }
+  },
+  "overrides": [
+    {
+      "includes": [
+        "**/*.ts",
+        "**/*.tsx",
+        "!**/*.test.ts",
+        "!**/*.test.tsx",
+        "!**/fixtures/**",
+        "!**/__fixtures__/**",
+        "!**/test-support/**",
+        "!**/e2e/**"
+      ],
+      "plugins": ["./biome-plugins/named-option-types.grit"]
+    }
+  ]
 }

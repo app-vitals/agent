@@ -352,14 +352,16 @@ const DEFAULT_EXEC_TIMEOUT_MS = 5 * 60 * 1000;
  */
 export const MISE_INSTALL_TIMEOUT_MS = 30 * 60 * 1000;
 
+export interface DefaultExecOptions {
+  cwd: string;
+  env?: Record<string, string | undefined>;
+  timeoutMs?: number;
+}
+
 export async function defaultExec(
   cmd: string,
   args: string[],
-  opts: {
-    cwd: string;
-    env?: Record<string, string | undefined>;
-    timeoutMs?: number;
-  },
+  opts: DefaultExecOptions,
 ): Promise<{ stdout: string; exitCode: number }> {
   // env: process.env is required — Bun.spawn otherwise snapshots env at Bun
   // startup and misses runtime mutations (MISE_CACHE_DIR, etc.).

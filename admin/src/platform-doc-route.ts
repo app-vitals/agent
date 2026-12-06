@@ -19,14 +19,16 @@ export function isPlatformDocEnabled(
   return env[DOC_ENABLED_ENV] === "enabled";
 }
 
+export interface MountPlatformDocOptions {
+  env: Record<string, string | undefined>;
+  auth: MiddlewareHandler;
+}
+
 /** Mounts GET /doc behind `auth` when the flag is on; a no-op otherwise. */
 export function mountPlatformDoc(
   // biome-ignore lint/suspicious/noExplicitAny: the root app carries arbitrary Env generics
   root: Hono<any>,
-  deps: {
-    env: Record<string, string | undefined>;
-    auth: MiddlewareHandler;
-  },
+  deps: MountPlatformDocOptions,
 ): void {
   if (!isPlatformDocEnabled(deps.env)) return;
   // Same serialization as the committed spec file (2-space JSON + newline).

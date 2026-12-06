@@ -34,11 +34,15 @@ export type ChatAuthEnv = {
   };
 };
 
-export function createBearerAuthMiddleware(deps: {
+export interface CreateBearerAuthMiddlewareOptions {
   tokenService: Pick<ChatTokenServiceLike, "validate">;
   /** Optional resolver that returns the repos for a given agent ID. */
   scopeResolver?: (agentId: string) => Promise<string[]>;
-}): MiddlewareHandler<ChatAuthEnv> {
+}
+
+export function createBearerAuthMiddleware(
+  deps: CreateBearerAuthMiddlewareOptions,
+): MiddlewareHandler<ChatAuthEnv> {
   const { tokenService, scopeResolver } = deps;
 
   return async (c, next) => {

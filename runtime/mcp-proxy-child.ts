@@ -108,6 +108,12 @@ function jsonRpcError(status: number, message: string): Response {
   );
 }
 
+export interface ServeProxyHttpOptions {
+  host?: string;
+  port?: number;
+  now?: () => number;
+}
+
 /**
  * Serves `proxy` over MCP streamable HTTP at `http://{host}:{port}/mcp`, one
  * SDK server per session. The host must be loopback; requests whose Host
@@ -115,7 +121,7 @@ function jsonRpcError(status: number, message: string): Response {
  */
 export function serveProxyHttp(
   proxy: McpProxy,
-  options: { host?: string; port?: number; now?: () => number } = {},
+  options: ServeProxyHttpOptions = {},
 ): ProxyHttpServer {
   const host = assertLoopbackHost(options.host ?? MCP_PROXY_DEFAULT_HOST);
   const now = options.now ?? Date.now;
