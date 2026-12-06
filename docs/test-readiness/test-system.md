@@ -24,7 +24,7 @@ Every external dependency from the inventory, with its local substitute. No test
 | Dependency | Local substitute | Setup file |
 |---|---|---|
 | Postgres (admin DB, chat DB) | Real Postgres via a CI service container; locally a mise-provisioned `pg_ctl` instance (testcontainers where Docker is available); one database per service, migrations applied once per run | `scripts/test-env-preload.ts`, CONTRIBUTING.md local setup section |
-| Slack API | Recorded fixtures plus a hand-written fake Web API client interface | `runtime/test-support/slack-fake.ts` |
+| Slack API (runtime channel and Slack MCP backend) | Recorded fixtures plus a hand-written fake Web API client interface (shared by `slack-mcp-client`) | `runtime/test-support/slack-fake.ts` |
 | GitHub API (App, Enterprise, lookups) | Mock the client interfaces (`github-*-client`) for unit; recorded JSON fixtures for integration | `admin/src/fixtures/github/` |
 | Google / Okta OIDC | Local fake OIDC token issuer (signed JWTs from a test key) | `admin/test-support/fake-oidc.ts` |
 | Anthropic identity/federation API | Recorded fixtures (OpenAPI-derived) | `admin/src/fixtures/anthropic-openapi/` |
@@ -34,7 +34,11 @@ Every external dependency from the inventory, with its local substitute. No test
 | Claude CLI subprocess | Stream-json fixture scripts (clean, truncated, multi-turn) executed as a fake `claude` binary | `runtime/fixtures/stream-json/` |
 | npm registry / GHCR (consumer smoke) | Locally packed tarballs (`--pack`) | `scripts/consumer-smoke.ts` |
 | Filesystem / git / gh | Temp dirs and the `scripts/bin` wrappers pointed at a local bare repo | `runtime/test-support/tmp-workspace.ts` |
-| libc `prctl` (process hardening, Linux-only) | Injected `PrctlFn` fake that records `(option, arg2)` and can return failure; real syscall exercised by the Linux-gated smoke test `runtime/process-hardening.smoke.test.ts` | `runtime/process-hardening.ts` (injection seam) |
+| libc `prctl` (process hardening and MCP proxy lockdown, Linux-only) | Injected `PrctlFn` fake that records `(option, arg2)` and can return failure; real syscall exercised by the Linux-gated smoke test `runtime/process-hardening.smoke.test.ts` | `runtime/process-hardening.ts` (injection seam) |
+| MCP OAuth authorization/resource servers (metadata discovery, CIMD/DCR registration, token and refresh endpoints) | In-process fake OAuth server on an ephemeral port serving protected-resource and authorization-server metadata, `invalid_grant` and slow-refresh modes; recorded metadata fixtures for edge shapes | `admin/test-support/fake-mcp-oauth-server.ts` |
+| DNS resolution and outbound fetch (SSRF guard in `mcp-oauth-ssrf.ts`) | Injected resolver and fetch returning scripted addresses (IPv4/IPv6 private, mapped, NAT64, 6to4, redirect chains); no real DNS in any layer | `admin/src/mcp-oauth-ssrf.ts` (injection seam) |
+| Stdio MCP backends (proxy children, Slack MCP server) | Fixture stdio servers (`stdio-server.ts`, `failing-preload.ts`) spawned by the real supervisor; Slack MCP exercised over a stdio harness against the fake Slack client | `runtime/fixtures/mcp-proxy/` |
+| Per-connection advisory lock (token refresh across replicas) | Real Postgres; two concurrent resolvers on separate pool connections | `admin/src/mcp-oauth-token-resolver.ts` integration test |
 | Helm | `helm lint` and `helm template` rendered output checks, no cluster | `charts/tests/render.test.sh` |
 
 **Blockers (no clean local substitute):**
@@ -138,6 +142,7 @@ Single floor, measured across all layers: >=90% line, >=80% branch, enforced as 
 - DB reset helper (truncate per file) and migrations-applied-once guard
 - Injected clock / time freezer (`clock.ts` exists in admin, runtime and chat; share one test clock)
 - Recorded-fixture loader (Slack, GitHub, Anthropic, OIDC)
+- Fake MCP OAuth server, scripted DNS resolver and stdio MCP fixture backends
 - Fake interfaces: Kubernetes client, Slack client, push/email senders, fake OIDC issuer, fake `claude` binary, injected `prctl` function
 - Temp workspace + local bare git repo helper
 - Helm render helper

@@ -22,6 +22,7 @@ Layer structure (from root `CLAUDE.md`): composition roots (`index.ts`, `admin/s
 
 | Code area | Category | Canonical layer | Criticality | Canary-eligible |
 |---|---|---|---|---|
+| `lib/route-auth-sweep.ts` (unauthenticated-request sweep over an app's routes; structural app type, public-route allowlist with reasons) | Pure business logic (authn gate verification) | unit (fake app) | critical | n/a |
 | `lib/redact.ts`, `lib/secret-env-vars.ts`, `admin/src/secrets-equal.ts`, `admin/src/token-crypto.ts`, `admin/src/crypto.ts`, `runtime/crypto.ts`, `admin/src/push-crypto.ts` | Pure business logic (secret handling) | unit | critical | n/a |
 | `admin/src/tools-token-policy.ts` (runtime-token route denylist), `agent-tools-token.ts` (per-agent tools-token mint/store), `lib/child-env.ts` | Pure logic + service boundary (token capability split, fail-closed) | unit (policy) / integration (mint and env bundle) | critical | n/a |
 | `admin/src/api-auth.ts`, `caller-scope.ts`, `dev-auth-guard.ts`, `principal-lookup.ts`, `user-repo-access-resolver.ts`, `repo-access-rules.ts`, `chat/src/auth.ts`, `chat/src/token-service.ts` | Pure logic + service boundary (authn/authz) | unit | critical | n/a |
@@ -39,9 +40,20 @@ Layer structure (from root `CLAUDE.md`): composition roots (`index.ts`, `admin/s
 | `admin/src/user-prefs.ts` (per-member display timezone and notification prefs), `timezone-resolver.ts` | Service boundary (Prisma) + pure resolution logic (user -> cookie -> default fallthrough) | integration (store) / unit (resolver) | medium | n/a |
 | `admin/src/slack-*.ts`, `chat-*.ts`, `http-chat-client.ts` | External integrations (Slack/chat provisioning) | integration | high | n/a |
 | `admin/src/cron-run-now*.ts`, `startup-policy-reconcile.ts`, `admin-boot*.ts`, `service-integration.ts` | Service boundary / startup wiring | integration | high | n/a |
+| `admin/src/admin-session.ts` (single derivation of "is this session an admin" from the allow-list; dev-login keeps admin claim) | Pure business logic (authz) | unit | critical | n/a |
+| `admin/src/mcp-oauth-ssrf.ts` (https-only, no userinfo, public-address-only guard with per-hop redirect re-check), `mcp-oauth-cimd.ts`, `mcp-oauth-dcr.ts`, `mcp-oauth-registration.ts` | Pure security logic + external integration (OAuth metadata/registration) | unit (SSRF ranges, metadata parsing) / integration (recorded fixtures) | critical | n/a |
+| `admin/src/mcp-oauth-flow.ts`, `mcp-oauth-connect.ts`, `mcp-oauth-store.ts`, `mcp-oauth-token-resolver.ts` (per-connection advisory-lock refresh, single-flight, `invalid_grant` -> reconnect_needed) | Service boundary (Prisma, OAuth token endpoint) + error paths | unit (state machine, injected clock) / integration (store, advisory lock) | critical | n/a |
+| `admin/src/agent-mcp-servers.ts`, `admin-ui-mcp-servers.ts`, `admin-ui-github-apps-card.ts` | Service boundary (Prisma) / server-rendered UI | integration (store) / smoke (UI route) | high | n/a |
+| `runtime/mcp-proxy.ts`, `mcp-proxy-connectors.ts`, `mcp-proxy-namespace.ts`, `mcp-proxy-protocol.ts`, `mcp-proxy-admin-registry.ts` | Business logic (tool namespacing, protocol) + admin API boundary | unit (namespace, protocol) / integration (registry client, fake backend) | high | n/a |
+| `runtime/mcp-proxy-supervisor.ts`, `mcp-proxy-main.ts`, `mcp-proxy-child.ts`, `mcp-proxy-lockdown.ts` (non-dumpable child, key handoff only after external lock check, fixed exit code on lockdown failure) | Security boundary + process boundary + error paths | unit (injected spawn/proc fs) / integration (real child via `runtime/fixtures/mcp-proxy`) | critical | n/a |
+| `runtime/slack-mcp-policy.ts` (broadcast-mention block, channel allow/deny, rate limit, length cap, audit), `slack-mcp-tools.ts` | Pure business logic (policy, injected clock/audit sink) | unit | critical | n/a |
+| `runtime/slack-mcp-client.ts`, `slack-mcp-server.ts` (stdio MCP server over the Slack Web API; token from credential env) | External integration (Slack) | integration (recorded fixtures, stdio harness) | high | n/a |
+| `runtime/safe-filename.ts` (attachment name sanitizer) | Pure business logic (untrusted input) | unit | high | n/a |
+| `scripts/check-breaking-change-exports.ts` (exported TS surface break-check against merge base) | CI gate (pure diff logic + git reads) | unit / integration (git fixture) | high | n/a |
+| `biome-plugins/named-option-types.grit` | Lint rule | unit (lint fixtures) | medium | n/a |
 | `admin/src/api.ts`, `agents-api.ts`, `accounts-api.ts`, `principals-api.ts`, `agent-templates-api.ts`, `github-enterprise-api.ts`, `platform-routes.ts`, `platform-doc-route.ts`, `admin-spec.ts`, `openapi-schemas.ts` | HTTP routes / public API | smoke | critical | n/a |
 | `admin/src/admin-ui*.ts` (incl. `admin-ui-preferences*.ts`), `pwa.ts`, `admin-ui-styles.ts` | HTTP routes (server-rendered pages) | smoke | high | n/a |
-| `admin/e2e/*.e2e.ts` journeys: login, agents list, chat, plugins, marketplaces, settings nav | User journeys | E2E | high | n/a |
+| `admin/e2e/*.e2e.ts` journeys: login, agents list, chat, plugins, marketplaces, MCP servers and MCP OAuth connect, settings nav | User journeys | E2E | high | n/a |
 | `admin/e2e/real/*.real.e2e.ts` journeys: owner/admin/member access, self-serve, member agents, member chat | User journeys | E2E | critical | n/a |
 | `admin/prisma/schema`, `admin/prisma/migrations/*` | Service boundary (schema) | integration | critical | n/a |
 | `admin/src/main.ts`, `server.ts`, `prisma-client.ts`, `prisma-tx.ts`, `errors.ts`, `clock.ts`, `http-range.ts`, `attachment-validation.ts` | Composition + utilities | smoke (boot) / unit (utilities) | high | n/a |
@@ -82,7 +94,7 @@ feature. Importance is prioritization-only and never excludes a feature from the
 
 | Feature name | Member units | Required layer | Importance | Covered (y/n) |
 |---|---|---|---|---|
-| Admin authn/authz and credential crypto | api-auth, tools-token-policy, agent-tools-token, lib/child-env, caller-scope, dev-auth-guard, principal-lookup, secrets-equal, repo-access-rules, user-repo-access-resolver, google/okta auth clients, token-crypto, crypto, push-crypto, anthropic credential/federation modules, lib/redact, lib/secret-env-vars, runtime/process-hardening | integration | security-path | y |
+| Admin authn/authz and credential crypto | api-auth, tools-token-policy, agent-tools-token, lib/child-env, caller-scope, dev-auth-guard, principal-lookup, secrets-equal, repo-access-rules, user-repo-access-resolver, google/okta auth clients, token-crypto, crypto, push-crypto, anthropic credential/federation modules, lib/redact, lib/secret-env-vars, runtime/process-hardening, lib/route-auth-sweep, admin-session, runtime/safe-filename | integration | security-path | y |
 | Chat service auth and tokens | chat auth, token-service, routes/tokens | smoke | security-path | y |
 | GitHub App and Enterprise integration (admin) | github-app-*, github-enterprise-*, github-lookup-*, github-provisioning-service, github-sync*, github-repo-*, installation-*, github-access-*, reconcile/removal open-work | integration | core | y |
 | Runtime GitHub auth and credential helpers | runtime github-app-auth, github-auth-*, setup-github-auth, gh-token-files, gh-helpers, github-installations*, repo-access-probe, scripts/bin wrappers, signed-push | integration | security-path | y |
@@ -97,14 +109,15 @@ feature. Importance is prioritization-only and never excludes a feature from the
 | Claude session execution | runtime claude, sessions, process-tree-kill, run-telemetry, progress-milestones, claude-version, pricing, lib progress/claude-timeout/pricing | integration | core | y |
 | Slack and voice channel | runtime slack*, startup-dm, voice, piper-voice, markers, plugins slack-say | integration | core | y |
 | Runtime chat channel | chat-poller, http-chat-service-client, chat-token-reporter, lib/chat-notify | integration | core | y |
+| MCP servers, OAuth and proxy | admin mcp-oauth-*, agent-mcp-servers, admin-ui-mcp-servers, runtime mcp-proxy*, mcp-proxy-lockdown, slack-mcp-*, fixtures/mcp-proxy | integration | security-path | y |
 | Chat service | chat thread/message services, stall-reaper, reply-notifier, routes, app, migrations | smoke | core | y |
 | Runtime startup and config sync | boot, entrypoint*, setup, config, cli-args, spawn-env, workspace-paths, sync-config-clone, plugin-sync-gate, agent-config-client, *-ref modules, Dockerfile, index.ts | smoke | core | y |
 | Shared library utilities | lib clone-plan, org-repo, http, sentry, pool-observability, graceful-shutdown, request-context, specialist-type, defaults | unit | core | y |
-| Repo CI gates and release tooling | scripts/check-* (incl. check-breaking-change), pack-ranges, stamp-plugin-version, consumer-smoke/compat, verify-*, .github workflows | integration | auxiliary | y |
+| Repo CI gates and release tooling | scripts/check-* (incl. check-breaking-change, check-breaking-change-exports), biome-plugins, pack-ranges, stamp-plugin-version, consumer-smoke/compat, verify-*, .github workflows | integration | auxiliary | y |
 | Helm charts | charts/** | integration | core | y |
 | Docs content contracts | docs/*.md content tests | unit | auxiliary | y |
 
-**feature_coverage_pct:** 100 (20 of 20 features covered; Helm charts covered by `chart-checks` in `CI`) (covered_features / total_features x 100 — no exclusion category of any kind)
+**feature_coverage_pct:** 100 (21 of 21 features covered; Helm charts covered by `chart-checks` in `CI`) (covered_features / total_features x 100 — no exclusion category of any kind)
 
 ## Per-category detail
 
@@ -131,6 +144,7 @@ E2E: mocked-backend journeys in `admin/e2e/*.e2e.ts` and real-stack journeys in 
 Items where the classifier was not confident. Reviewer should confirm category and layer.
 
 - `admin/src/admin-ui-*-pages.ts` — classifier was not confident: server-rendered HTML could be unit (pure render) or smoke (route). Placed at smoke for the route and unit for pure render helpers.
+- `runtime/mcp-proxy-supervisor.ts` — classifier was not confident: security-critical process orchestration could be unit (injected spawn) or integration (real child); placed at both, unit for the lock-check decision and integration for the real handoff.
 - `runtime/claude.ts` — classifier was not confident: mixes pure stream parsing (unit) with subprocess spawn (integration); likely should be split.
 - `lib/admin-types.ts` — classifier was not confident: generated file; excluded from testing, drift checked by `generate:admin-types`.
 - `charts/**` — integration (render) via the `chart-checks` job in `CI`; that job is now the repo precedent for Helm tests.
