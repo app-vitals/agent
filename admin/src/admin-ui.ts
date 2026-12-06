@@ -4389,7 +4389,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     "/admin/agents/:id/mcp-servers/:serverId/oauth/callback",
     requireAuth,
     (c) =>
-      mcpOAuthRoute(c, false, async (agentId, oauth, servers) => {
+      mcpOAuthRoute(c, false, async (agentId, oauth) => {
         const serverId = c.req.param("serverId") ?? "";
         await oauth.callback(
           agentId,
