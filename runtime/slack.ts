@@ -11,6 +11,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
+import { wrapUntrusted } from "@app-vitals/agent-lib/untrusted-text";
 import type { App } from "@slack/bolt";
 import type { WebAPIPlatformError } from "@slack/web-api";
 import {
@@ -1131,7 +1132,7 @@ export function createSlackApp(
           );
         }
         if (historyLines.length > 0) {
-          prompt = `[Thread context]\n${historyLines.join("\n")}\n[end thread context]\n\n${prompt}`;
+          prompt = `${wrapUntrusted("slack-thread", historyLines.join("\n"))}\n\n${prompt}`;
         }
       } catch (err) {
         console.warn("[slack] failed to fetch thread history:", err);
