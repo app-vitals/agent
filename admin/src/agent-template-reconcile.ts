@@ -94,6 +94,12 @@ export interface TemplateReconcileConflict {
     | "marketplace_conflict";
 }
 
+export interface TemplateReconcileResultSystemCrons {
+  created: number;
+  updated: number;
+  deleted: number;
+}
+
 export interface TemplateReconcileResult {
   agentId: string;
   /** "detached" / "unknown_specialty": nothing was written. */
@@ -106,7 +112,7 @@ export interface TemplateReconcileResult {
     /** TMK-2.3: optional so the exported shape stays additive for consumers. */
     marketplace?: TemplateReconcileCounts;
   };
-  systemCrons: { created: number; updated: number; deleted: number };
+  systemCrons: TemplateReconcileResultSystemCrons;
   /** Template items deliberately not applied. */
   conflicts: TemplateReconcileConflict[];
   /** True when tool removals/disables were skipped to keep one enabled tool. */

@@ -238,6 +238,11 @@ export interface AgentProvisioner {
 
 // ─── Configuration ──────────────────────────────────────────────────────────
 
+export interface KubernetesAgentProvisionerConfigClaudePolicy {
+  configMapName: string;
+  hash?: string;
+}
+
 export interface KubernetesAgentProvisionerConfig {
   /** Additional labels managed on new and existing agent pod templates. */
   podLabels?: Record<string, string>;
@@ -327,7 +332,7 @@ export interface KubernetesAgentProvisionerConfig {
    * SHIPWRIGHT_K8S_AGENT_CLAUDE_POLICY_CONFIGMAP / _HASH in main.ts. Omit to
    * leave the manifest unchanged.
    */
-  claudePolicy?: { configMapName: string; hash?: string };
+  claudePolicy?: KubernetesAgentProvisionerConfigClaudePolicy;
   /**
    * Anthropic Workload Identity Federation wiring for provisioned agent pods
    * (see AgentDeploymentOpts.anthropicFederation). Sourced from

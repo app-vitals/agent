@@ -115,6 +115,11 @@ export interface AuditEntry {
   outcome: AuditOutcome;
 }
 
+export interface McpProxyOptionsServerInfo {
+  name: string;
+  version: string;
+}
+
 export interface McpProxyOptions {
   registry: BackendRegistry;
   connector: BackendConnector;
@@ -127,7 +132,7 @@ export interface McpProxyOptions {
   /** Called after each sync that changed the exposed backends. */
   onToolListChanged?: () => void;
   /** Server identity reported to clients. */
-  serverInfo?: { name: string; version: string };
+  serverInfo?: McpProxyOptionsServerInfo;
 }
 
 // ─── Proxy ────────────────────────────────────────────────────────────────────

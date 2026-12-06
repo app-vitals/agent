@@ -22,12 +22,23 @@ import { NoopAgentProvisioner } from "./agent-provisioner.ts";
 import { type AdminDeps, parseAdminApiKeys } from "./agents-api.ts";
 import { mountPlatformApis } from "./platform-routes.ts";
 
+export interface AdminOpenApiDocumentComponents {
+  schemas?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface AdminOpenApiDocumentInfo {
+  title: string;
+  version: string;
+  description?: string;
+}
+
 /** The admin OpenAPI document shape the spec builders and generators share. */
 export interface AdminOpenApiDocument {
   openapi: string;
-  info: { title: string; version: string; description?: string };
+  info: AdminOpenApiDocumentInfo;
   paths: Record<string, Record<string, unknown>>;
-  components?: { schemas?: Record<string, unknown>; [key: string]: unknown };
+  components?: AdminOpenApiDocumentComponents;
   [key: string]: unknown;
 }
 

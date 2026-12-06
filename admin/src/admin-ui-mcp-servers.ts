@@ -52,12 +52,14 @@ export interface McpProbeStep {
   supportsAutoRegistration?: boolean;
 }
 
+export interface McpCardOptionsOauth {
+  /** The exact redirect URI to register at the provider for a server. */
+  callbackUrl: (serverId: string) => string;
+}
+
 export interface McpCardOptions {
   /** Present when OAuth is configured: enables probe, Connect and Advanced. */
-  oauth?: {
-    /** The exact redirect URI to register at the provider for a server. */
-    callbackUrl: (serverId: string) => string;
-  };
+  oauth?: McpCardOptionsOauth;
   /** The step shown after a probe. */
   probe?: McpProbeStep;
 }
@@ -172,15 +174,17 @@ export function readMcpServerForm(
       };
 }
 
+export interface BuiltinSlackFormFieldsSettings {
+  allowChannels: string[];
+  denyChannels: string[];
+  allowBroadcast: boolean;
+  rateLimitPerMin: number | null;
+}
+
 export interface BuiltinSlackFormFields {
   toolAllowlist: string[];
   identityLabel: string | null;
-  settings: {
-    allowChannels: string[];
-    denyChannels: string[];
-    allowBroadcast: boolean;
-    rateLimitPerMin: number | null;
-  };
+  settings: BuiltinSlackFormFieldsSettings;
 }
 
 /**

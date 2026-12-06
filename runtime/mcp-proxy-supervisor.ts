@@ -165,10 +165,15 @@ export function buildProxyChildEnv(
 
 // ─── Supervisor ───────────────────────────────────────────────────────────────
 
+export interface ProxyChildProcessStdin {
+  write(data: string): void;
+  end(): void;
+}
+
 /** The parts of a spawned child the supervisor uses. */
 export interface ProxyChildProcess {
   readonly pid: number;
-  readonly stdin: { write(data: string): void; end(): void };
+  readonly stdin: ProxyChildProcessStdin;
   readonly stdout: ReadableStream<Uint8Array>;
   readonly exited: Promise<number>;
   kill(): void;

@@ -76,6 +76,12 @@ export interface AddServiceAccountToWorkspaceInput {
   workspaceRole?: AnthropicWorkspaceRole;
 }
 
+export interface CreateFederationRuleInputMatch {
+  subjectPrefix?: string;
+  audience?: string;
+  condition?: string;
+}
+
 export interface CreateFederationRuleInput {
   name: string;
   description?: string;
@@ -86,11 +92,7 @@ export interface CreateFederationRuleInput {
   workspaceId?: string;
   /** Defaults to workspace:developer. */
   oauthScope?: string;
-  match: {
-    subjectPrefix?: string;
-    audience?: string;
-    condition?: string;
-  };
+  match: CreateFederationRuleInputMatch;
   tokenLifetimeSeconds?: number;
 }
 

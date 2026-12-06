@@ -29,6 +29,10 @@ interface TokenManagerLike {
   startBackgroundRefresh(onRefresh: (token: string) => Promise<void>): void;
 }
 
+export interface GitHubAuthDepsLogger {
+  error: (...args: unknown[]) => void;
+}
+
 export interface GitHubAuthDeps {
   env: Record<string, string | undefined>;
   /** The synced GitHub Apps (config bundle), lowest priority first. */
@@ -47,7 +51,7 @@ export interface GitHubAuthDeps {
   writeToken: (token: string) => void;
   tokenPath: string;
   credentialHelperPath: string;
-  logger?: { error: (...args: unknown[]) => void };
+  logger?: GitHubAuthDepsLogger;
   /**
    * Installation discovery. When absent, App auth requires the
    * installation pin on the first app that has one and uses the

@@ -140,14 +140,16 @@ export interface ToolResult {
   isError?: boolean;
 }
 
+export interface SlackToolDefinitionInputSchema {
+  type: "object";
+  properties: Record<string, unknown>;
+  required?: string[];
+}
+
 export interface SlackToolDefinition {
   name: string;
   description: string;
-  inputSchema: {
-    type: "object";
-    properties: Record<string, unknown>;
-    required?: string[];
-  };
+  inputSchema: SlackToolDefinitionInputSchema;
 }
 
 export interface SlackToolsOptions {

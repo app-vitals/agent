@@ -72,6 +72,12 @@ export interface TrialExpiryAgentRow {
   trialExpiryWarnedAt: Date | null;
 }
 
+export interface TrialExpiryPrismaLikeAgent {
+  findMany(args: {
+    where: { trialExpiresAt: { not: null }; trialExpiryWarnedAt: null };
+  }): Promise<TrialExpiryAgentRow[]>;
+}
+
 /**
  * The narrow slice of PrismaClient this sweeper touches directly — same
  * *PrismaLike pattern as session-alert-sweeper.ts's SessionAlertPrismaLike,
@@ -80,11 +86,7 @@ export interface TrialExpiryAgentRow {
  * instead, so this interface only needs the one read.
  */
 export interface TrialExpiryPrismaLike {
-  agent: {
-    findMany(args: {
-      where: { trialExpiresAt: { not: null }; trialExpiryWarnedAt: null };
-    }): Promise<TrialExpiryAgentRow[]>;
-  };
+  agent: TrialExpiryPrismaLikeAgent;
 }
 
 /** Params passed to the injected Slack-sending function. */

@@ -58,6 +58,10 @@ export interface AgentPlugin {
   plugin: string;
 }
 
+export interface AgentConfigResponseFeatures {
+  repoAccessCheck: boolean;
+}
+
 export interface AgentConfigResponse {
   env: Record<string, string>;
   allowedTools: string[];
@@ -126,9 +130,7 @@ export interface AgentConfigResponse {
    * COS-43.1: feature flags the runtime acts on. Optional so fixtures built
    * before it keep compiling; the live handler always populates it.
    */
-  features?: {
-    repoAccessCheck: boolean;
-  };
+  features?: AgentConfigResponseFeatures;
   /**
    * multi-github-apps 1.2: the agent's GitHub Apps with decrypted keys.
    * Optional (additive); absent when the host did not wire the service.

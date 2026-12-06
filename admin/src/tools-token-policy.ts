@@ -720,10 +720,12 @@ export function blankAppsForToolsToken<T>(
 
 // ─── Enforcement ──────────────────────────────────────────────────────────────
 
+export interface CreateToolsTokenGuardOptionsAgentTokenService {
+  validate(raw: string): Promise<{ agentId: string; kind?: string } | null>;
+}
+
 export interface CreateToolsTokenGuardOptions {
-  agentTokenService: {
-    validate(raw: string): Promise<{ agentId: string; kind?: string } | null>;
-  };
+  agentTokenService: CreateToolsTokenGuardOptionsAgentTokenService;
   adminApiKeys?: Map<string, AdminApiKey>;
   extensionRules?: readonly ToolsTokenPolicyRule[];
 }
