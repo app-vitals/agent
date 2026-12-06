@@ -21,6 +21,11 @@ export const HELP_CATALOGUE = {
       "What the agent is meant to be good at. The specialty is added to the agent's instructions.",
     anchor: "specialty",
   },
+  "restrict-slack-to-members": {
+    summary:
+      "Off by default: anyone in the connected Slack workspace who can message or mention the bot can drive this agent. Turn on to limit it to the agent's members.",
+    anchor: "restrict-slack-to-members",
+  },
   runtime: {
     summary:
       "Where the agent's code runs: on the platform cluster or on a machine you manage. This decides how the agent is started, updated and stopped.",

@@ -34,6 +34,11 @@ import type {
   SnapshotProgress,
 } from "./github-repo-cache.ts";
 
+export interface RepoPageRateLimit {
+  remaining: number | null;
+  resetAt: Date | null;
+}
+
 /** One page of the listing being crawled. */
 export interface RepoPage {
   repos: CachedRepoInput[];
@@ -42,7 +47,7 @@ export interface RepoPage {
   /** Whether a further page exists. An empty page is always the last. */
   hasNext: boolean;
   /** Quota state reported with this page; remaining 0 ends the run. */
-  rateLimit?: { remaining: number | null; resetAt: Date | null };
+  rateLimit?: RepoPageRateLimit;
 }
 
 /**

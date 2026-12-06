@@ -10,6 +10,7 @@
 
 import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
+import { TEMPLATE_SETTING_LABELS } from "./admin-ui-pages.ts";
 import {
   buildSettingsNav,
   renderSettingsLayout,
@@ -19,6 +20,7 @@ import { escapeHtml } from "./admin-ui-styles.ts";
 import {
   AGENT_TEMPLATE_ITEM_KINDS,
   type AgentTemplateItemKind,
+  isTemplateSettingKey,
 } from "./agent-template-items.ts";
 
 export const ADMIN_TEMPLATES_PATH = "/admin/settings/templates";
@@ -101,6 +103,7 @@ const checked = (b: unknown, dflt = true) =>
 function itemFields(
   kind: TemplateItemRow["kind"],
   p: Record<string, unknown>,
+  key = "",
 ): string {
   switch (kind) {
     case "env":
@@ -114,6 +117,15 @@ function itemFields(
     case "marketplace":
       return `<label>Source <input name="source" class="form-input" value="${escapeHtml(str(p.source))}" placeholder="owner/repo" /></label>
         <label>Ref <input name="ref" class="form-input" value="${escapeHtml(str(p.ref))}" placeholder="default branch" /></label>`;
+    case "setting":
+      // Same checkbox and label as the agent page's Slack card; the hidden
+      // "false" (after the checkbox, so FormData.get sees "true" first when
+      // checked) lets an unchecked box submit "off".
+      return `<div style="display:flex;align-items:center;gap:6px">
+        <input type="checkbox" id="${escapeHtml(`setting-${key || "new"}`)}" name="value" value="true"${p.value === true ? " checked" : ""} />
+        <input type="hidden" name="value" value="false" />
+        <label class="form-label" for="${escapeHtml(`setting-${key || "new"}`)}" style="margin-bottom:0">${escapeHtml(isTemplateSettingKey(key) ? TEMPLATE_SETTING_LABELS[key] : "On")}</label>
+      </div>`;
     case "cron":
       return `<label>Schedule <input name="schedule" class="form-input" value="${escapeHtml(str(p.schedule))}" placeholder="0 9 * * 1-5" /></label>
         <label>Prompt <textarea name="prompt" class="form-input" rows="2">${escapeHtml(str(p.prompt))}</textarea></label>
@@ -131,6 +143,12 @@ const KIND_COPY = {
   plugin: { title: "Plugins", key: "Plugin", ph: "shipwright@shipwright" },
   cron: { title: "Crons", key: "Name", ph: "daily-digest" },
   marketplace: { title: "Marketplaces", key: "Name", ph: "example-plugins" },
+  setting: {
+    title:
+      "Agent settings (applied at creation; agents can apply them manually)",
+    key: "Setting",
+    ph: "restrictSlackToMembers",
+  },
 } as const;
 
 function kindCard(o: TemplatesPageOpts, kind: TemplateItemRow["kind"]): string {
@@ -143,7 +161,7 @@ function kindCard(o: TemplatesPageOpts, kind: TemplateItemRow["kind"]): string {
       ) => `<form method="POST" action="${BASE}/items" class="template-item" data-kind="${kind}" data-key="${escapeHtml(i.key)}" style="display:grid;gap:6px;padding:8px 0;border-bottom:1px solid var(--vos-border)">
         ${scopeFields(o)}<input type="hidden" name="kind" value="${kind}" /><input type="hidden" name="key" value="${escapeHtml(i.key)}" />
         <strong>${escapeHtml(i.key)}${managedByBadge(i)}</strong>
-        ${itemFields(kind, i.payload)}
+        ${itemFields(kind, i.payload, i.key)}
         <div style="display:flex;gap:8px"><button type="submit" class="btn btn-primary" style="font-size:12px;padding:4px 10px">Save</button>
         <button type="submit" formaction="${BASE}/items/delete" class="btn btn-danger" style="font-size:12px;padding:4px 10px">Remove</button></div>
       </form>`,
@@ -188,7 +206,7 @@ export function renderTemplatesPage(o: TemplatesPageOpts): string {
       isOwner: true,
       body: `${error}${notice}${blocked}
     <div class="card">
-      <p class="help-text">Default env vars, tools, plugins, crons and plugin marketplaces for new agents in a scope. Secret values are masked after saving; leave <code>***</code> to keep the stored value.</p>
+      <p class="help-text">Default env vars, tools, plugins, crons, plugin marketplaces and agent settings for new agents in a scope. Secret values are masked after saving; leave <code>***</code> to keep the stored value.</p>
       <p class="help-text">Items marked "from Helm values"${renderHelpTip("badge-from-helm-values", "from Helm values")} are set by the deployment.</p>
       ${scopePicker(o)}
       ${del}

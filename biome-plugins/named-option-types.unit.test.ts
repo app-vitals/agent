@@ -123,4 +123,76 @@ describe("named-option-types plugin", () => {
     );
     expect(hits).toHaveLength(0);
   });
+
+  test("flags inline object types on exported interface properties", () => {
+    const hits = lint(
+      "iface-props.ts",
+      [
+        "export interface A { a: { x: number }; b?: { y: string }; c: number }",
+        "export interface B extends A { readonly d: { z: boolean } }",
+      ].join("\n"),
+    );
+    expect(hits).toHaveLength(3);
+  });
+
+  test("flags inline object types on exported type alias properties", () => {
+    const hits = lint(
+      "alias-props.ts",
+      [
+        "export type A = { a: { x: number }; b: string };",
+        "export type B = { c?: { y: number } };",
+      ].join("\n"),
+    );
+    expect(hits).toHaveLength(2);
+  });
+
+  test("ignores named property types", () => {
+    const hits = lint(
+      "named-props.ts",
+      [
+        "export interface Inner { x: number }",
+        "export interface A { a: Inner; b: Inner[]; c: Inner | null }",
+        "export type B = { a: Inner };",
+      ].join("\n"),
+    );
+    expect(hits).toHaveLength(0);
+  });
+
+  test("ignores non-exported types with inline property types", () => {
+    const hits = lint(
+      "internal-props.ts",
+      [
+        "interface A { a: { x: number } }",
+        "type B = { a: { x: number } };",
+        "export type { A, B };",
+      ].join("\n"),
+    );
+    expect(hits).toHaveLength(0);
+  });
+
+  test("ignores object types nested in other property types", () => {
+    const hits = lint(
+      "nested-props.ts",
+      [
+        "export interface A {",
+        "  a: Array<{ x: number }>;",
+        "  b: { x: number }[];",
+        "  c: (o: { x: number }) => void;",
+        "  d: { x: number } | null;",
+        "  e: Promise<{ x: number }>;",
+        "  f: Record<string, { x: number }>;",
+        "}",
+        "export type B = { a: Array<{ x: number }>; b: ({ x: number } | undefined) };",
+      ].join("\n"),
+    );
+    expect(hits).toHaveLength(0);
+  });
+
+  test("ignores top-level exported object type aliases without inline properties", () => {
+    const hits = lint(
+      "alias-plain.ts",
+      "export type A = { a: number; b: string };",
+    );
+    expect(hits).toHaveLength(0);
+  });
 });

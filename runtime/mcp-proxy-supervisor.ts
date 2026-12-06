@@ -29,6 +29,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stripNonProxyMcpEntries } from "./mcp-proxy-namespace.ts";
 import {
   type ChildEvent,
   encodeHandoff,
@@ -36,7 +37,6 @@ import {
   REFRESH_COMMAND,
   readLines,
 } from "./mcp-proxy-protocol.ts";
-import { stripNonProxyMcpEntries } from "./mcp-proxy-namespace.ts";
 import { isProcessLockedDown } from "./process-hardening.ts";
 
 /** The single MCP entry name Claude sees; tools are `mcp__proxy__{backend}__{tool}`. */
@@ -165,10 +165,15 @@ export function buildProxyChildEnv(
 
 // ─── Supervisor ───────────────────────────────────────────────────────────────
 
+export interface ProxyChildProcessStdin {
+  write(data: string): void;
+  end(): void;
+}
+
 /** The parts of a spawned child the supervisor uses. */
 export interface ProxyChildProcess {
   readonly pid: number;
-  readonly stdin: { write(data: string): void; end(): void };
+  readonly stdin: ProxyChildProcessStdin;
   readonly stdout: ReadableStream<Uint8Array>;
   readonly exited: Promise<number>;
   kill(): void;
@@ -215,6 +220,11 @@ export interface McpProxySupervisorOptions {
   agentId: string;
   /** The runtime-kind key; handed to the child over stdin only. */
   apiKey: string;
+  /**
+   * The Slack bot token, read when the child starts and handed over stdin
+   * with the key (never env or argv). Absent or empty: no Slack backend.
+   */
+  slackBotToken?: () => string | undefined;
   /** Claude's user config, normally `$HOME/.claude.json`. */
   claudeJsonPath: string;
   /** Source of the allowlisted child env; defaults to process.env. */
@@ -363,6 +373,7 @@ export class McpProxySupervisor {
             apiUrl: this.options.apiUrl,
             agentId: this.options.agentId,
             apiKey: this.options.apiKey,
+            slackBotToken: this.options.slackBotToken?.() || undefined,
           }),
         );
       } else if (event.type === "ready") {

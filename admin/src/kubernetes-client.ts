@@ -57,15 +57,65 @@ export interface SecretSpec {
 
 // ─── Resource bodies (k8s wire shapes) ──────────────────────────────────────
 
+export interface KubernetesEnvVarValueFromSecretKeyRef {
+  name: string;
+  key: string;
+}
+
+export interface KubernetesEnvVarValueFromConfigMapKeyRef {
+  name: string;
+  key: string;
+}
+
+export interface KubernetesEnvVarValueFrom {
+  secretKeyRef?: KubernetesEnvVarValueFromSecretKeyRef;
+  configMapKeyRef?: KubernetesEnvVarValueFromConfigMapKeyRef;
+  [key: string]: unknown;
+}
+
 /** A single container env var: either a literal value or a `valueFrom` source. */
 export interface KubernetesEnvVar {
   name: string;
   value?: string;
-  valueFrom?: {
-    secretKeyRef?: { name: string; key: string };
-    configMapKeyRef?: { name: string; key: string };
-    [key: string]: unknown;
-  };
+  valueFrom?: KubernetesEnvVarValueFrom;
+  [key: string]: unknown;
+}
+
+export interface KubernetesContainerResources {
+  requests?: Record<string, string>;
+  limits?: Record<string, string>;
+}
+
+export interface KubernetesContainerStartupProbeHttpGet {
+  path?: string;
+  port: number | string;
+  [key: string]: unknown;
+}
+
+export interface KubernetesContainerStartupProbe {
+  httpGet?: KubernetesContainerStartupProbeHttpGet;
+  [key: string]: unknown;
+}
+
+export interface KubernetesContainerLivenessProbeHttpGet {
+  path?: string;
+  port: number | string;
+  [key: string]: unknown;
+}
+
+export interface KubernetesContainerLivenessProbe {
+  httpGet?: KubernetesContainerLivenessProbeHttpGet;
+  [key: string]: unknown;
+}
+
+export interface KubernetesContainerReadinessProbeHttpGet {
+  path?: string;
+  port: number | string;
+  [key: string]: unknown;
+}
+
+export interface KubernetesContainerReadinessProbe {
+  httpGet?: KubernetesContainerReadinessProbeHttpGet;
   [key: string]: unknown;
 }
 
@@ -73,67 +123,81 @@ export interface KubernetesContainer {
   name: string;
   image: string;
   env?: KubernetesEnvVar[];
-  resources?: {
-    requests?: Record<string, string>;
-    limits?: Record<string, string>;
-  };
+  resources?: KubernetesContainerResources;
   volumeMounts?: Array<{
     name: string;
     mountPath: string;
     [key: string]: unknown;
   }>;
-  startupProbe?: {
-    httpGet?: { path?: string; port: number | string; [key: string]: unknown };
-    [key: string]: unknown;
-  };
-  livenessProbe?: {
-    httpGet?: { path?: string; port: number | string; [key: string]: unknown };
-    [key: string]: unknown;
-  };
-  readinessProbe?: {
-    httpGet?: { path?: string; port: number | string; [key: string]: unknown };
-    [key: string]: unknown;
-  };
+  startupProbe?: KubernetesContainerStartupProbe;
+  livenessProbe?: KubernetesContainerLivenessProbe;
+  readinessProbe?: KubernetesContainerReadinessProbe;
   securityContext?: Record<string, unknown>;
   [key: string]: unknown;
+}
+
+export interface KubernetesDeploymentMetadata {
+  name: string;
+  namespace: string;
+  labels?: Record<string, string>;
+  ownerReferences?: Array<Record<string, unknown>>;
+  [key: string]: unknown;
+}
+
+export interface KubernetesDeploymentSpecStrategy {
+  type: string;
+  [key: string]: unknown;
+}
+
+export interface KubernetesDeploymentSpecSelector {
+  matchLabels: Record<string, string>;
+}
+
+export interface KubernetesDeploymentSpecTemplateMetadata {
+  labels: Record<string, string>;
+  annotations?: Record<string, string>;
+}
+
+export interface KubernetesDeploymentSpecTemplateSpec {
+  containers: KubernetesContainer[];
+  volumes?: Array<{
+    name: string;
+    persistentVolumeClaim?: { claimName: string };
+    configMap?: {
+      name: string;
+      items?: Array<{ key: string; path: string }>;
+      defaultMode?: number;
+    };
+    [key: string]: unknown;
+  }>;
+  securityContext?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface KubernetesDeploymentSpecTemplate {
+  metadata: KubernetesDeploymentSpecTemplateMetadata;
+  spec: KubernetesDeploymentSpecTemplateSpec;
+}
+
+export interface KubernetesDeploymentSpec {
+  replicas: number;
+  strategy?: KubernetesDeploymentSpecStrategy;
+  selector: KubernetesDeploymentSpecSelector;
+  template: KubernetesDeploymentSpecTemplate;
 }
 
 export interface KubernetesDeployment {
   apiVersion: string;
   kind: string;
-  metadata: {
-    name: string;
-    namespace: string;
-    labels?: Record<string, string>;
-    ownerReferences?: Array<Record<string, unknown>>;
-    [key: string]: unknown;
-  };
-  spec: {
-    replicas: number;
-    strategy?: { type: string; [key: string]: unknown };
-    selector: { matchLabels: Record<string, string> };
-    template: {
-      metadata: {
-        labels: Record<string, string>;
-        annotations?: Record<string, string>;
-      };
-      spec: {
-        containers: KubernetesContainer[];
-        volumes?: Array<{
-          name: string;
-          persistentVolumeClaim?: { claimName: string };
-          configMap?: {
-            name: string;
-            items?: Array<{ key: string; path: string }>;
-            defaultMode?: number;
-          };
-          [key: string]: unknown;
-        }>;
-        securityContext?: Record<string, unknown>;
-        [key: string]: unknown;
-      };
-    };
-  };
+  metadata: KubernetesDeploymentMetadata;
+  spec: KubernetesDeploymentSpec;
+  [key: string]: unknown;
+}
+
+export interface KubernetesSecretMetadata {
+  name: string;
+  namespace: string;
+  ownerReferences?: Array<Record<string, unknown>>;
   [key: string]: unknown;
 }
 
@@ -141,12 +205,7 @@ export interface KubernetesSecret {
   apiVersion: string;
   kind: string;
   type: string;
-  metadata: {
-    name: string;
-    namespace: string;
-    ownerReferences?: Array<Record<string, unknown>>;
-    [key: string]: unknown;
-  };
+  metadata: KubernetesSecretMetadata;
   data: Record<string, string>;
   [key: string]: unknown;
 }
@@ -162,33 +221,47 @@ export interface PvcSpec {
   storageClassName?: string;
 }
 
+export interface KubernetesPvcMetadata {
+  name: string;
+  namespace: string;
+  ownerReferences?: Array<Record<string, unknown>>;
+  [key: string]: unknown;
+}
+
+export interface KubernetesPvcSpecResourcesRequests {
+  storage: string;
+}
+
+export interface KubernetesPvcSpecResources {
+  requests: KubernetesPvcSpecResourcesRequests;
+}
+
+export interface KubernetesPvcSpec {
+  accessModes: string[];
+  resources: KubernetesPvcSpecResources;
+  storageClassName?: string;
+  [key: string]: unknown;
+}
+
 export interface KubernetesPvc {
   apiVersion: string;
   kind: string;
-  metadata: {
-    name: string;
-    namespace: string;
-    ownerReferences?: Array<Record<string, unknown>>;
-    [key: string]: unknown;
-  };
-  spec: {
-    accessModes: string[];
-    resources: { requests: { storage: string } };
-    storageClassName?: string;
-    [key: string]: unknown;
-  };
+  metadata: KubernetesPvcMetadata;
+  spec: KubernetesPvcSpec;
+  [key: string]: unknown;
+}
+
+export interface KubernetesServiceAccountMetadata {
+  name: string;
+  namespace: string;
+  ownerReferences?: Array<Record<string, unknown>>;
   [key: string]: unknown;
 }
 
 export interface KubernetesServiceAccount {
   apiVersion: string;
   kind: string;
-  metadata: {
-    name: string;
-    namespace: string;
-    ownerReferences?: Array<Record<string, unknown>>;
-    [key: string]: unknown;
-  };
+  metadata: KubernetesServiceAccountMetadata;
   [key: string]: unknown;
 }
 

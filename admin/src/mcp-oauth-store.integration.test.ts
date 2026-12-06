@@ -154,6 +154,21 @@ describeOrSkip("MCP OAuth store", () => {
       });
     });
 
+    it("records the redirect URI a DCR client was registered with", async () => {
+      const v = await store.saveConnection(serverId, {
+        issuer: "https://auth.example.test",
+        registration: "dcr",
+        clientId: "dyn-1",
+        redirectUri: "https://admin.example.test/cb",
+      });
+      expect(v.redirectUri).toBe("https://admin.example.test/cb");
+      const manual = await store.saveConnection(serverId, {
+        issuer: "https://auth.example.test",
+        clientId: "manual-1",
+      });
+      expect(manual.redirectUri).toBeNull();
+    });
+
     it("stores a public client without a secret", async () => {
       const v = await store.saveConnection(serverId, {
         issuer: "https://auth.example.test",
@@ -273,6 +288,40 @@ describeOrSkip("MCP OAuth store", () => {
         ok: false,
         reason: "unknown",
       });
+    });
+
+    it("stores the pending connection encrypted and returns it on consume", async () => {
+      await store.createRequest({
+        ...base(),
+        state: "state-conn",
+        connection: {
+          issuer: "https://auth.example.test",
+          clientId: "pending-client",
+          clientSecret: "pending-secret",
+          resource: "https://mcp.example.test/mcp",
+          scopes: ["files:read"],
+        },
+      });
+      const raw = await prisma.mcpOAuthRequest.findFirstOrThrow({
+        where: { serverId },
+      });
+      expect(JSON.stringify(raw)).not.toContain("pending-secret");
+      const r = await store.consumeRequest("state-conn");
+      expect(r.ok && r.request.connection).toMatchObject({
+        clientId: "pending-client",
+        clientSecret: "pending-secret",
+        scopes: ["files:read"],
+      });
+    });
+
+    it("leaves a request for another server unconsumed", async () => {
+      await store.createRequest({ ...base(), state: "state-scoped" });
+      expect(
+        await store.consumeRequest("state-scoped", "other-server"),
+      ).toEqual({ ok: false, reason: "unknown" });
+      const r = await store.consumeRequest("state-scoped", serverId);
+      expect(r.ok).toBe(true);
+      if (r.ok) expect(r.request.connection).toBeNull();
     });
 
     it("only one of two concurrent consumers wins", async () => {

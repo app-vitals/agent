@@ -15,11 +15,15 @@ export interface Clock {
   now(): Date;
 }
 
+export interface PoolLikeOptions {
+  max?: number;
+}
+
 export interface PoolLike {
   totalCount: number;
   idleCount: number;
   waitingCount: number;
-  options?: { max?: number };
+  options?: PoolLikeOptions;
 }
 
 export interface PoolSnapshot {

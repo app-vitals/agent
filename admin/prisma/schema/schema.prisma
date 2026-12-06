@@ -176,7 +176,7 @@ model AgentMcpServer {
   agentId              String
   agent                Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
   name                 String
-  transport            String   // 'stdio' | 'http'
+  transport            String   // 'stdio' | 'http' | 'builtin'
   command              String?
   args                 String[] @default([])
   url                  String?
@@ -194,6 +194,11 @@ model AgentMcpServer {
   // credential map above, possibly empty; 'none' = no credentials; 'oauth' =
   // a bearer token from the McpOAuthConnection below. CHECK-constrained in SQL.
   authType             String   @default("header")
+  // SLACK-PROXY-1.2: the built-in kind (transport 'builtin'; only 'slack') and
+  // its non-secret settings (channel lists, mention policy, rate limit). Both
+  // nullable; a built-in entry stores no credential.
+  builtin              String?
+  settings             Json?
   oauthConnection      McpOAuthConnection?
   oauthRequests        McpOAuthRequest[]
   createdAt            DateTime @default(now())
@@ -219,6 +224,7 @@ model McpOAuthConnection {
   tokenEndpoint            String?
   tokenEndpointAuthMethods String[]       @default([])
   resource                 String?
+  redirectUri              String? // the redirect URI a DCR client was registered with
   accessTokenEncrypted     String?
   refreshTokenEncrypted    String?
   expiresAt                DateTime?
@@ -231,12 +237,16 @@ model McpOAuthConnection {
 // In-flight sign-ins. `stateHash` is the SHA-256 of the state value (the raw
 // state is never stored); a row is consumed (deleted) by its first callback
 // and is invalid after `expiresAt`.
+// `connectionEncrypted` is the encrypted JSON of the client and endpoints the
+// sign-in was started with; the callback saves it as the connection only after
+// the token exchange succeeds, so an abandoned sign-in changes nothing.
 model McpOAuthRequest {
   id                    String         @id @default(cuid())
   serverId              String
   server                AgentMcpServer @relation(fields: [serverId], references: [id], onDelete: Cascade)
   stateHash             String         @unique
   codeVerifierEncrypted String
+  connectionEncrypted   String?
   expectedIssuer        String
   issRequired           Boolean        @default(false)
   redirectUri           String

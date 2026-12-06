@@ -60,20 +60,26 @@ interface AppManifestSettings {
   socket_mode_enabled?: boolean;
 }
 
+export interface AppManifestFeaturesAppHome {
+  home_tab_enabled?: boolean;
+  messages_tab_enabled?: boolean;
+  messages_tab_read_only_enabled?: boolean;
+}
+
+export interface AppManifestFeaturesAgentView {
+  agent_description?: string;
+  suggested_prompts?: { title: string; message: string }[];
+}
+
+export interface AppManifestFeatures {
+  app_home?: AppManifestFeaturesAppHome;
+  bot_user?: AppManifestBotUser;
+  agent_view?: AppManifestFeaturesAgentView;
+}
+
 export interface AppManifest {
   display_information: AppManifestDisplayInfo;
-  features?: {
-    app_home?: {
-      home_tab_enabled?: boolean;
-      messages_tab_enabled?: boolean;
-      messages_tab_read_only_enabled?: boolean;
-    };
-    bot_user?: AppManifestBotUser;
-    agent_view?: {
-      agent_description?: string;
-      suggested_prompts?: { title: string; message: string }[];
-    };
-  };
+  features?: AppManifestFeatures;
   oauth_config?: AppManifestOAuthConfig;
   settings?: AppManifestSettings;
 }

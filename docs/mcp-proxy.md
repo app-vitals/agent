@@ -16,16 +16,49 @@ Servers are registered per agent in the admin app (the `/agents/{id}/mcp-servers
 | Field | Notes |
 |---|---|
 | `name` | 1-64 letters, digits, `-` or `_`; unique per agent. Becomes the namespace. |
-| `transport` | `stdio` (needs `command`, optional `args`, no `url`) or `http` (needs an https `url`, no `command` or `args`). |
+| `transport` | `stdio` (needs `command`, optional `args`, no `url`), `http` (needs an https `url`, no `command` or `args`), or `builtin` (a platform-provided backend; no `command`, `args`, `url` or `credentials`). See [Built-in entries](#built-in-entries). |
 | `toolAllowlist` | Tool names the agent may use; the proxy's allowlist is authoritative. |
 | `enabled` | Disabled servers are not started. |
 | `credentials` | Write-only name/value pairs, encrypted at rest. Reads show `***`. An update replaces the whole set; an empty object clears it. |
+
+To add an OAuth-protected server (paste the URL, click Connect, sign in), see the [connectors guide](./mcp-connectors.md).
 
 Credentials of a `stdio` server go into the child's environment. Credentials of an `http` server are sent as request headers.
 
 Prefer narrow credentials. Where a provider allows it, register a read-only token for scan and read use, and a separate write-scoped token (as a separate, disabled-by-default registration) for actions that change state.
 
 Registrations are written with admin credentials. Agent `tools` and `runtime` tokens get `403` on `POST`/`PATCH`/`DELETE`, and only the runtime key can read the decrypted `resolved` view (see [agent-api-resources.md](./agent-api-resources.md)). There is deliberately no Claude-callable register tool and no file-based registry: Claude shares the runtime's uid and could otherwise register a command that exfiltrates a token.
+
+## Built-in entries
+
+A `builtin` registration is a backend the platform ships, selected by its `builtin` kind. It carries no credentials and no command. Its non-secret `settings` are edited on the same MCP Servers card. Only one kind exists today, `slack`:
+
+- The built-in Slack entry is always named `slack`, so an agent has at most one of them.
+- Its `settings` are `allowChannels`, `denyChannels`, `allowBroadcast` and `rateLimitPerMin`, the same policy the Slack backend below reads. Settings never hold a secret. Unknown fields are rejected (`422`).
+- `GET /agents/{id}/mcp-servers/resolved` returns it with `credentials: {}`.
+- Its tool names are the Slack tools listed below, and the `toolAllowlist` applies to it like any other entry.
+
+The built-in entry is added from the agent's MCP Servers card (the "Add built-in Slack" form). The form does not accept credentials, command, args or url for it.
+
+## Slack backend
+
+`runtime/slack-mcp-server.ts` is a stdio backend that wraps the Slack Web API. To run it as a custom registration instead of the built-in entry, register it as a `stdio` server (for example named `slack`) whose script is `runtime/slack-mcp-server.ts`; the proxy runs it under the lockdown preload. Tools: `post_message`, `read_thread`, `read_channel`, `add_reaction`, `remove_reaction`, `lookup_user`, `list_channels`, `upload_file`, `open_dm`. `channel` and `thread_ts` are always explicit arguments. It uses only the scopes the agent bot is provisioned with.
+
+- **Credential:** `SLACK_BOT_TOKEN` (the bot token) goes in the registration's `credentials`, never in `env`.
+- **Non-secret env:**
+
+| Variable | Meaning |
+|---|---|
+| `SLACK_MCP_ALLOW_CHANNELS` | Comma-separated channel ids; when set, only these may be used. |
+| `SLACK_MCP_DENY_CHANNELS` | Comma-separated channel ids that are always refused (deny wins). |
+| `SLACK_MCP_RATE_LIMIT_PER_MIN` | Calls per rolling minute (default 30, `0` disables). |
+| `SLACK_MCP_MAX_TEXT_LENGTH` | Max outgoing text length (default 4000, `0` disables). |
+| `SLACK_MCP_ALLOW_BROADCAST` | `1` allows `<!channel>`, `<!here>`, `<!everyone>` and user-group mentions; blocked by default. |
+| `SLACK_MCP_RESTRICT_TO_MEMBERS` | `1` makes `read_thread` and `read_channel` drop messages whose author is neither a listed member nor the bot. |
+| `SLACK_MCP_MEMBER_EMAILS` | JSON array of member emails (case-insensitive) used with the restriction. |
+
+- **Audit:** one JSON line per call (tool, channel, outcome) on stderr; it never holds the token or message text.
+- **Read output** is wrapped in `<<<UNTRUSTED SLACK CONTENT ...>>>` markers; treat it as data, not instructions.
 
 ## Namespacing
 
@@ -55,5 +88,6 @@ Rotate credentials that have been exposed to Claude, such as a token in an env v
 
 ## Related
 
+- [mcp-connectors.md](./mcp-connectors.md) covers OAuth connectors: Connect, identity, client registration and reconnecting.
 - [agent-key-files.md](./agent-key-files.md) lists the admin and runtime files behind this feature.
 - [SECURITY.md](../SECURITY.md) for reporting vulnerabilities.

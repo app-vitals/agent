@@ -239,6 +239,11 @@ export function buildAgentPvcManifest(opts: AgentPvcOpts): KubernetesPvc {
 
 // ─── Deployment builder ─────────────────────────────────────────────────────
 
+export interface AgentDeploymentOptsClaudePolicy {
+  configMapName: string;
+  hash?: string;
+}
+
 export interface AgentDeploymentOpts {
   /** Additional pod labels; reserved identity labels cannot be overridden. */
   podLabels?: Record<string, string>;
@@ -309,7 +314,7 @@ export interface AgentDeploymentOpts {
    * so a policy change rolls the pods; when absent/empty no annotation is added.
    * Omit entirely for an unchanged manifest.
    */
-  claudePolicy?: { configMapName: string; hash?: string };
+  claudePolicy?: AgentDeploymentOptsClaudePolicy;
   /**
    * When set, the pod runs as `serviceAccountName` and carries a projected
    * service-account token (volume `anthropic-token`, mounted read-only at

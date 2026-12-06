@@ -169,6 +169,20 @@ function fakePrisma() {
         return row;
       },
       findMany: async () => rows,
+      findFirst: async ({ where }: { where: { id: string } }) =>
+        rows.find((r) => r.id === where.id) ?? null,
+      updateMany: async ({
+        where,
+        data,
+      }: {
+        where: { id: string };
+        data: Record<string, unknown>;
+      }) => {
+        const row = rows.find((r) => r.id === where.id);
+        if (!row) return { count: 0 };
+        Object.assign(row, data);
+        return { count: 1 };
+      },
     },
   };
 }
@@ -201,5 +215,105 @@ describe("AgentMcpServerService", () => {
     await expect(svc.create("nope", stdio)).rejects.toThrow(
       UnprocessableEntityError,
     );
+  });
+});
+
+describe("built-in Slack entry in the service", () => {
+  const slack = {
+    name: "slack",
+    transport: "builtin" as const,
+    builtin: "slack" as const,
+  };
+
+  it("stores no credential and serializes the settings", async () => {
+    const prisma = fakePrisma();
+    const svc = new AgentMcpServerService(
+      prisma as never,
+      makeTokenCrypto(KEY),
+    );
+    const view = await svc.create("a1", {
+      ...slack,
+      settings: { denyChannels: ["c01x"], allowBroadcast: true },
+    });
+    expect(prisma.rows[0]).toMatchObject({
+      credentialsEncrypted: null,
+      credentialKeys: [],
+      builtin: "slack",
+    });
+    const wire = serializeAgentMcpServer(view);
+    expect(wire.builtin).toBe("slack");
+    expect(wire.settings).toEqual({
+      allowChannels: [],
+      denyChannels: ["C01X"],
+      allowBroadcast: true,
+      rateLimitPerMin: null,
+    });
+    expect(wire.credentials).toEqual({});
+  });
+
+  it("non-builtin reads carry null builtin and settings", () => {
+    const wire = serializeAgentMcpServer(
+      toAgentMcpServerView({
+        id: "m1",
+        agentId: "a1",
+        name: "files",
+        transport: "stdio",
+        command: "x",
+        args: [],
+        url: null,
+        toolAllowlist: [],
+        enabled: true,
+        credentialsEncrypted: null,
+        credentialKeys: [],
+        authorizedBy: null,
+        identityLabel: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      }),
+    );
+    expect(wire.builtin).toBeNull();
+    expect(wire.settings).toBeNull();
+  });
+
+  it("switching a credentialed entry to builtin clears its credentials", async () => {
+    const prisma = fakePrisma();
+    const svc = new AgentMcpServerService(
+      prisma as never,
+      makeTokenCrypto(KEY),
+    );
+    const created = await svc.create("a1", {
+      ...stdio,
+      name: "slack",
+      credentials: { API_KEY: SECRET },
+    });
+    expect(prisma.rows[0]?.credentialsEncrypted).not.toBeNull();
+    const view = await svc.update("a1", created.id, {
+      transport: "builtin",
+      builtin: "slack",
+      command: null,
+      args: [],
+    });
+    expect(prisma.rows[0]).toMatchObject({
+      transport: "builtin",
+      credentialsEncrypted: null,
+      credentialKeys: [],
+    });
+    expect(view.credentialKeys).toEqual([]);
+  });
+
+  it("listResolved returns only the non-secret settings, empty credentials", async () => {
+    const prisma = fakePrisma();
+    const svc = new AgentMcpServerService(
+      prisma as never,
+      makeTokenCrypto(KEY),
+    );
+    await svc.create("a1", { ...slack, settings: { rateLimitPerMin: 7 } });
+    const [resolved] = await svc.listResolved("a1");
+    expect(resolved).toMatchObject({
+      transport: "builtin",
+      builtin: "slack",
+      credentials: {},
+      settings: { rateLimitPerMin: 7 },
+    });
   });
 });

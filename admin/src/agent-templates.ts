@@ -24,8 +24,10 @@ import {
   type AgentTemplateItemKind,
   assertMarketplaceTemplateItem,
   assertTemplateEnvKeyAllowed,
+  isTemplateSettingKey,
   openTemplateItemPayload,
   sealTemplateItemPayload,
+  TEMPLATE_SETTING_KEYS,
   type TemplateItemPayload,
 } from "./agent-template-items.ts";
 import { assertDeploymentWideAllowed } from "./deployment-wide-settings.ts";
@@ -139,6 +141,7 @@ const PAYLOAD_SCHEMAS = {
     source: z.string(),
     ref: z.string().nullable().optional(),
   }),
+  setting: z.object({ value: z.boolean() }).strict(),
 } satisfies Record<AgentTemplateItemKind, z.ZodType>;
 
 /** Validates one item and returns its normalized (still plaintext) payload. */
@@ -163,6 +166,11 @@ export function normalizeTemplateItem(
       );
     }
     assertTemplateEnvKeyAllowed(key);
+  }
+  if (item.kind === "setting" && !isTemplateSettingKey(key)) {
+    throw new UnprocessableEntityError(
+      `unknown setting ${key}; allowed: ${TEMPLATE_SETTING_KEYS.join(", ")}`,
+    );
   }
   const defaults = item.kind === "tool" ? {} : undefined;
   const parsed = PAYLOAD_SCHEMAS[item.kind].safeParse(

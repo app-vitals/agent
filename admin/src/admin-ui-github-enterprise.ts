@@ -19,12 +19,16 @@ import type { SettingsNav } from "./admin-ui-settings-layout.ts";
 import { readPrivateKeyField } from "./github-enterprise-pem-upload.ts";
 import { warningCodeFor } from "./github-enterprise-warnings.ts";
 
+export interface AdminGithubEnterpriseRouteDepsAccounts {
+  listWithCounts: () => Promise<{ id: string; name: string }[]>;
+}
+
 export interface AdminGithubEnterpriseRouteDeps {
   requireAuth: MiddlewareHandler<AdminUIEnv>;
   /** Calls the GHE-1.3 API app (its `.request`), e.g. `/github-enterprise/apps`. */
   api: (path: string, init?: RequestInit) => Response | Promise<Response>;
   /** Accounts for the per-account App selector; omitted hides it. */
-  accounts?: { listWithCounts: () => Promise<{ id: string; name: string }[]> };
+  accounts?: AdminGithubEnterpriseRouteDepsAccounts;
   /** Settings sidebar nav (SGL-2.2). */
   settingsNav?: SettingsNav;
   html: (content: string, opts?: { status?: number }) => Response;

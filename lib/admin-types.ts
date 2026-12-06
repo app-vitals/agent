@@ -2982,6 +2982,402 @@ export interface paths {
         };
         trace?: never;
     };
+    "/agents/{id}/mcp-oauth/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Probe an MCP server URL for its sign-in needs
+         * @description Reports whether the server needs OAuth, a pasted token or nothing, with the discovered issuer. The fetch is SSRF-guarded: blocked or unreachable URLs get 422 or 502. Only the agent's owner or an admin may call this.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["McpOAuthProbeBody"];
+                };
+            };
+            responses: {
+                /** @description Probe result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["McpOAuthProbeResult"];
+                    };
+                };
+                /** @description Invalid state, issuer or response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Only the agent owner or an admin */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description MCP server not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Invalid or blocked request */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Provider or server unreachable */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description MCP OAuth not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{id}/mcp-servers/{serverId}/oauth/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start an MCP OAuth sign-in
+         * @description Records the sign-in request and returns the provider's authorization URL. Only the agent's owner or an admin may call this.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    serverId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["McpOAuthStartBody"];
+                };
+            };
+            responses: {
+                /** @description Authorization URL */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["McpOAuthStartResult"];
+                    };
+                };
+                /** @description Invalid state, issuer or response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Only the agent owner or an admin */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description MCP server not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Invalid or blocked request */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Provider or server unreachable */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description MCP OAuth not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{id}/mcp-servers/{serverId}/oauth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Finish an MCP OAuth sign-in
+         * @description The provider redirects here. Validates state and iss, exchanges the code with the stored PKCE verifier and stores the tokens. The response never contains a code or token. Only the agent's owner or an admin may call this.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    state?: string;
+                    code?: string;
+                    iss?: string;
+                    error?: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                    serverId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Connected */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["McpOAuthCallbackResult"];
+                    };
+                };
+                /** @description Invalid state, issuer or response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Only the agent owner or an admin */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description MCP server not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Invalid or blocked request */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Provider or server unreachable */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description MCP OAuth not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{id}/mcp-servers/{serverId}/oauth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Disconnect an MCP OAuth sign-in
+         * @description Revokes the tokens at the provider (RFC 7009, best effort) and deletes the stored tokens either way; `revokeError` reports a failed revoke. Only the agent's owner or an admin may call this.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    serverId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Disconnected */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["McpOAuthDisconnectResult"];
+                    };
+                };
+                /** @description Invalid state, issuer or response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Only the agent owner or an admin */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description MCP server not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Invalid or blocked request */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Provider or server unreachable */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description MCP OAuth not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agents/all/cron-runs/stats": {
         parameters: {
             query?: never;
@@ -5671,7 +6067,7 @@ export interface components {
             };
             conflicts: {
                 /** @enum {string} */
-                kind: "env" | "tool" | "plugin" | "cron" | "marketplace";
+                kind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting";
                 key: string;
                 /** @enum {string} */
                 reason: "cron_name_conflict" | "invalid_cron_schedule" | "denylisted_env_key" | "marketplace_conflict";
@@ -5683,7 +6079,7 @@ export interface components {
         };
         ResetTemplateBody: {
             /** @enum {string} */
-            kind?: "env" | "tool" | "plugin" | "cron" | "marketplace";
+            kind?: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting";
             key?: string;
         };
         ReconcileCronResult: {
@@ -6347,10 +6743,10 @@ export interface components {
             /** @example files */
             name: string;
             /**
-             * @description `stdio` runs `command` with `args`; `http` connects to `url`. Which fields apply is validated by the service (422).
+             * @description `stdio` runs `command` with `args`; `http` connects to `url`; `builtin` is a platform-provided backend (see `builtin`) with no credentials. Which fields apply is validated by the service (422).
              * @enum {string}
              */
-            transport: "stdio" | "http";
+            transport: "stdio" | "http" | "builtin";
             /** @example mcp-files */
             command: string | null;
             args: string[];
@@ -6379,6 +6775,27 @@ export interface components {
              */
             identityLabel: string | null;
             /**
+             * @description Built-in kind of a `builtin` entry. Only `slack`, whose name is always `slack`.
+             * @enum {string|null}
+             */
+            builtin?: "slack" | null;
+            /** @description Non-secret settings of a built-in entry; null otherwise. */
+            settings?: {
+                /**
+                 * @description When non-empty, only these Slack channel ids may be used. Ids are uppercased and de-duplicated.
+                 * @example [
+                 *       "C0123456"
+                 *     ]
+                 */
+                allowChannels: string[];
+                /** @description Slack channel ids that are always refused (deny wins). */
+                denyChannels: string[];
+                /** @description Allow channel, here, everyone and user-group mentions in outgoing text. */
+                allowBroadcast: boolean;
+                /** @description Max calls per minute (positive integer); null keeps the runtime default. */
+                rateLimitPerMin: number | null;
+            } | null;
+            /**
              * Format: date-time
              * @example 2026-01-01T00:00:00.000Z
              */
@@ -6396,10 +6813,10 @@ export interface components {
             /** @example files */
             name: string;
             /**
-             * @description `stdio` runs `command` with `args`; `http` connects to `url`. Which fields apply is validated by the service (422).
+             * @description `stdio` runs `command` with `args`; `http` connects to `url`; `builtin` is a platform-provided backend (see `builtin`) with no credentials. Which fields apply is validated by the service (422).
              * @enum {string}
              */
-            transport: "stdio" | "http";
+            transport: "stdio" | "http" | "builtin";
             command?: string | null;
             args?: string[];
             url?: string | null;
@@ -6411,6 +6828,19 @@ export interface components {
             };
             /** @description Optional free text: the account the server connects as. */
             identityLabel?: string | null;
+            /**
+             * @description Built-in kind of a `builtin` entry. Only `slack`, whose name is always `slack`.
+             * @enum {string}
+             */
+            builtin?: "slack";
+            settings?: components["schemas"]["McpBuiltinSlackSettingsInput"];
+        };
+        /** @description Built-in entries only. Replaces the whole settings object; omitted fields take defaults. Credentials, command, args and url are rejected (422). */
+        McpBuiltinSlackSettingsInput: {
+            allowChannels?: string[];
+            denyChannels?: string[];
+            allowBroadcast?: boolean;
+            rateLimitPerMin?: number | null;
         };
         AgentMcpServersResolvedWrapper: {
             servers: components["schemas"]["AgentMcpServerResolved"][];
@@ -6419,26 +6849,48 @@ export interface components {
             id: string;
             name: string;
             /**
-             * @description `stdio` runs `command` with `args`; `http` connects to `url`. Which fields apply is validated by the service (422).
+             * @description `stdio` runs `command` with `args`; `http` connects to `url`; `builtin` is a platform-provided backend (see `builtin`) with no credentials. Which fields apply is validated by the service (422).
              * @enum {string}
              */
-            transport: "stdio" | "http";
+            transport: "stdio" | "http" | "builtin";
             command: string | null;
             args: string[];
             url: string | null;
             toolAllowlist: string[];
-            /** @description Decrypted credential values. Never log. */
+            /** @description Decrypted credential values. Never log. Always `{}` for a built-in entry. */
             credentials: {
                 [key: string]: string;
             };
+            /**
+             * @description Built-in kind of a `builtin` entry. Only `slack`, whose name is always `slack`.
+             * @enum {string}
+             */
+            builtin?: "slack";
+            settings?: components["schemas"]["McpBuiltinSlackSettings"];
+        };
+        /** @description Built-in entries only: the non-secret settings. */
+        McpBuiltinSlackSettings: {
+            /**
+             * @description When non-empty, only these Slack channel ids may be used. Ids are uppercased and de-duplicated.
+             * @example [
+             *       "C0123456"
+             *     ]
+             */
+            allowChannels: string[];
+            /** @description Slack channel ids that are always refused (deny wins). */
+            denyChannels: string[];
+            /** @description Allow channel, here, everyone and user-group mentions in outgoing text. */
+            allowBroadcast: boolean;
+            /** @description Max calls per minute (positive integer); null keeps the runtime default. */
+            rateLimitPerMin: number | null;
         };
         UpdateAgentMcpServerBody: {
             name?: string;
             /**
-             * @description `stdio` runs `command` with `args`; `http` connects to `url`. Which fields apply is validated by the service (422).
+             * @description `stdio` runs `command` with `args`; `http` connects to `url`; `builtin` is a platform-provided backend (see `builtin`) with no credentials. Which fields apply is validated by the service (422).
              * @enum {string}
              */
-            transport?: "stdio" | "http";
+            transport?: "stdio" | "http" | "builtin";
             command?: string | null;
             args?: string[];
             url?: string | null;
@@ -6450,6 +6902,49 @@ export interface components {
             };
             /** @description Free text; `null` clears it. */
             identityLabel?: string | null;
+            /**
+             * @description Built-in kind of a `builtin` entry. Only `slack`, whose name is always `slack`.
+             * @enum {string}
+             */
+            builtin?: "slack";
+            settings?: components["schemas"]["McpBuiltinSlackSettingsInput"];
+        };
+        McpOAuthProbeResult: {
+            /**
+             * @description `none`: no sign-in needed. `oauth`: the server supports OAuth. `header`: a pasted token or header is needed.
+             * @enum {string}
+             */
+            authType: "none" | "oauth" | "header";
+            issuer: string | null;
+            scopes: string[];
+            supportsAutoRegistration: boolean;
+        };
+        McpOAuthProbeBody: {
+            /** @example https://mcp.example.com/mcp */
+            url: string;
+        };
+        McpOAuthStartResult: {
+            authorizationUrl: string;
+            expiresAt: string;
+        };
+        McpOAuthStartBody: {
+            /** @description OAuth client ID registered with the provider. Omit to reuse the one stored from an earlier connect. */
+            clientId?: string | null;
+            /** @description Optional client secret. Write-only; never returned. */
+            clientSecret?: string | null;
+        };
+        McpOAuthCallbackResult: {
+            serverId: string;
+            /** @enum {string} */
+            status: "connected";
+            scopes: string[];
+            expiresAt: string | null;
+        };
+        McpOAuthDisconnectResult: {
+            /** @enum {boolean} */
+            disconnected: true;
+            revoked: boolean;
+            revokeError: string | null;
         };
         CronRunTokenStats: {
             totals: components["schemas"]["TokenAggregate"];
@@ -7127,7 +7622,7 @@ export interface components {
         TemplateItem: {
             kind: components["schemas"]["TemplateItemKind"];
             /**
-             * @description Env var name, tool pattern, plugin name or cron name (cron items need a stable, non-empty name).
+             * @description Env var name, tool pattern, plugin name, cron name or agent setting name (cron items need a stable, non-empty name).
              * @example LINEAR_API_KEY
              */
             key: string;
@@ -7147,7 +7642,7 @@ export interface components {
             managedBy?: string;
         };
         /** @enum {string} */
-        TemplateItemKind: "env" | "tool" | "plugin" | "cron" | "marketplace";
+        TemplateItemKind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting";
         PutTemplateBody: {
             /** @description Owning account; null or omitted = deployment-wide (platform admins only). Account callers may omit it or send their own account. */
             accountId?: string | null;
@@ -7158,12 +7653,12 @@ export interface components {
         TemplateItemInput: {
             kind: components["schemas"]["TemplateItemKind"];
             /**
-             * @description Env var name, tool pattern, plugin name or cron name (cron items need a stable, non-empty name).
+             * @description Env var name, tool pattern, plugin name, cron name or agent setting name (cron items need a stable, non-empty name).
              * @example LINEAR_API_KEY
              */
             key: string;
             /**
-             * @description Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name).
+             * @description Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents).
              * @example {
              *       "value": "lin_abc",
              *       "secret": true
