@@ -16,14 +16,14 @@ Requested by Dan McAulay (Slack). Goal: make the Slack bot work without handing 
 - **Related:** the official Slack MCP (user tokens, OAuth, internal or directory apps only) can be added later as an OAuth connector through `mcp-proxy-oauth` when Claude needs to read or search Slack.
 
 ### Breaking Change Safety
-Tasks 1.1-2.1 are additive. Task 2.2 removes a secret from the child env and is the only breaking step: it depends on `slack-proxy-backend-2.1@deployed`, and its acceptance criteria require a grep for remaining direct uses. Safe to deploy standalone: yes for 1.1-2.1; 2.2 only after 2.1 is deployed.
+Superseded in part by Pass 2: task 1.2 is also breaking (the `transport` response enum gains `builtin`), and is paired with 4.1/4.2, which depend on `slack-proxy-backend-1.2@released`. Task 1.2 must not ship until the runtime tolerates resolved `builtin` entries (acceptance criterion in 1.1), so it depends on `1.1@deployed`. Task 2.2 removes a secret from the child env: it depends on `slack-proxy-backend-2.1@deployed`, and its acceptance criteria require a grep for remaining direct uses. Safe to deploy standalone: yes for 1.1 and 1.3-2.1; 1.2 only after 1.1 is deployed; 2.2 only after 2.1 is deployed.
 
 ### Tasks
 
 | ID | Title | Deps | Complexity / Model |
 |----|-------|------|-----|
-| slack-proxy-backend-1.1 | feat(runtime): Slack backend core with tools and policy | — | 4 / sonnet |
-| slack-proxy-backend-1.2 | feat(admin): built-in Slack entry and policy settings | 1.1 | 4 / sonnet |
+| slack-proxy-backend-1.1 | feat(runtime): Slack backend core with tools and policy (also: tolerate a resolved `builtin` registry entry, see Pass 2) | — | 4 / sonnet |
+| slack-proxy-backend-1.2 | feat(admin): built-in Slack entry and policy settings (breaking, see Pass 2) | 1.1@deployed | 4 / sonnet |
 | slack-proxy-backend-1.3 | feat(runtime): register the Slack backend with the runtime's token | 1.1, 1.2 | 4 / sonnet |
 | slack-proxy-backend-2.1 | feat(plugin): move slack-say to the proxy's post tool | 1.3 | 3 / sonnet |
 | slack-proxy-backend-2.2 | chore: make SLACK_BOT_TOKEN runtime-only | 2.1@deployed | 2 / haiku |
@@ -34,6 +34,37 @@ Tasks 1.1-2.1 are additive. Task 2.2 removes a secret from the child env and is 
 ```
 [START] 1.1 core ─┬─ 1.2 admin settings ─┐
                   └──────────────────────┴─ 1.3 wiring ─ 2.1 slack-say ─ 2.2 token runtime-only ─ 3.1 docs
+                  (1.2 depends on 1.1@deployed)
+
+1.2@released ─┬─ 4.1 specialists bump
+              └─ 4.2 shipwright bump
 ```
 
 HITL scan: no tasks require human steps.
+
+## Pass 2 — 2026-12-06 — specs: none (verbal: breaking-change gate pairing)
+
+### Why
+
+The `check:breaking-change` gate fails PR #536 (task 1.2): the `transport` response enum gains `builtin` (oasdiff `response-property-enum-value-added`, 4 operations). `x-extensible-enum` cannot clear it: the merge-base spec has a closed enum, so replacing it is itself a break. The gate's pairing rule applies instead: each downstream consumer repo needs a task depending on `slack-proxy-backend-1.2@released`.
+
+### Design
+
+- Consumers come from the release conductor (`/api/consumers?upstream=app-vitals/agent`). Neither consumer reads `transport` in its own code; their tasks are dependency bumps on the conductor-named bump branches.
+- Runtime tolerance of a resolved `builtin` entry (`runtime/mcp-proxy-admin-registry.ts`: `isResolvedServer`, `toBackendConfigs`) is folded into task 1.1 as an acceptance criterion rather than a separate task, since 1.1 builds the runtime side of the proxy registry. It belongs in 1.1, not 1.3, because task 1.2 introduces `builtin` entries: under rolling deploys the admin could emit them before the runtime tolerates them. So 1.2 depends on `1.1@deployed`.
+
+### Tasks
+
+| Task | Repo | Title | Depends on | Complexity / model |
+|---|---|---|---|---|
+| slack-proxy-backend-4.1 | app-vitals/specialists | chore: bump agent for the builtin MCP transport | 1.2@released | 1 / haiku |
+| slack-proxy-backend-4.2 | app-vitals/shipwright | chore: bump agent-admin for the builtin MCP transport | 1.2@released | 1 / haiku |
+
+Task 1.1 gains an acceptance criterion: the runtime accepts a resolved `builtin` entry without invalidating the registry response. Task 1.2 now depends on `1.1@deployed`.
+
+Safe to deploy standalone: yes (dependency bumps only). HITL scan: no tasks require human steps.
+
+### Decision Log
+
+- Extensible enum: rejected, the base spec's closed enum makes the swap a break.
+- Runtime tolerance: folded into 1.1, not a separate task, and not 1.3 (1.3 depends on 1.2, which introduces `builtin` entries). 1.2 gates on `1.1@deployed`.
