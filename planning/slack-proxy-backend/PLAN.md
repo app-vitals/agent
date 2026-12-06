@@ -68,3 +68,35 @@ Safe to deploy standalone: yes (dependency bumps only). HITL scan: no tasks requ
 
 - Extensible enum: rejected, the base spec's closed enum makes the swap a break.
 - Runtime tolerance: folded into 1.1, not a separate task, and not 1.3 (1.3 depends on 1.2, which introduces `builtin` entries). 1.2 gates on `1.1@deployed`.
+
+## Pass 3 — 2026-12-06 — specs: none (verbal: slack-say as a skill, not a script)
+
+### Why
+
+Task 2.1 blocked in dev-task (`requirements_not_met`): a script cannot call an MCP tool, so "move the script to the proxy's post tool" is not achievable as written. The proxy is already registered with Claude (`mcp-proxy-3.2`, released), so the Slack tools are reachable as `mcp__proxy__slack__*`. The fix is to delete the script and have the skill tell Claude to call the tool.
+
+### Design
+
+- Delete `plugins/agent-platform/scripts/slack-say.ts` and its unit test. The skill instructs Claude to call `mcp__proxy__slack__post_message` with `SLACK_CHANNEL_ID` and `SLACK_THREAD_TS` from its env as explicit `channel` and `thread_ts` arguments. With no channel configured it skips the post and carries on.
+- Update everything that asserts the script exists: `plugins/plugin-manifests.content.test.ts`, `runtime/base-image-contract.smoke.test.ts`, `docs/agent-types.md`, `docs/test-readiness/test-inventory.md` (lines 67 and 98 list the script and the plugins slack-say entry); comment in `runtime/cron-handler.ts` reviewed. Rewrite `runtime/workspace/RUNTIME.md.template` (lines 80-86 tell agents to `bun run .../scripts/slack-say.ts`) to point at the `slack-say` skill instead, so deleting the script leaves no dead instruction.
+- The tool only works if the agent's `allowedTools` admit it; the task documents this in the skill and checks how the built-in Slack entry's tool allowlist (1.2) feeds `allowedTools`.
+
+### Breaking Change Safety
+
+Removing the script is a removal: consumers found by grep are the manifest content test, the base-image smoke test, the docs page, the test-readiness inventory doc, the runtime workspace template (`runtime/workspace/RUNTIME.md.template`) and the skill itself, all updated atomically in 5.1. Skills in other repos that invoke `slack-say` keep working because they invoke the skill, not the script path. Safe to deploy standalone: yes once those references move in the same PR.
+
+### Tasks
+
+| ID | Repo | Title | Depends on | Complexity / model |
+|----|------|-------|-----|-----|
+| slack-proxy-backend-5.1 | app-vitals/agent | feat(plugin): replace the slack-say script with the proxy post tool | — | 3 / sonnet |
+
+2.1 is cancelled (block reason kept as history). 2.2 now depends on `5.1@deployed` instead of `2.1@deployed`.
+
+HITL scan: no tasks require human steps.
+
+### Decision Log
+
+- Script vs skill: delete the script, the skill calls the MCP tool directly; a script cannot call an MCP tool.
+- 2.1 cancelled rather than edited: it is blocked, and a replacement task keeps the history. 2.2 is pending so its dependency is re-pointed in place.
+- No dependency on 1.3 for 5.1: it is released, and `@released`/`@deployed` gating on it adds nothing.
