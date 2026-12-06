@@ -135,6 +135,11 @@ python = "3.12"
 If mise reports an untrusted config, run `mise trust workspace/mise.toml` — no need
 to ask, this is safe and expected.
 
+`mise ERROR No version is set for shim: <tool>` means the tool is installed but no
+active mise config declares it. Do not skip the test. Add it to `workspace/mise.toml`
+(e.g. `yq = "4.54.2"`, `bats = "1.14.0"`). For a one-off run, use
+`mise x <tool>@<version> -- <cmd>`.
+
 ### Cron Jobs
 
 Cron jobs are managed via the accounts API and scheduled locally on startup.
