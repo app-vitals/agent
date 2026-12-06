@@ -189,6 +189,42 @@ export function generatedManifest(
   );
 }
 
+/**
+ * break-check `acknowledgedChanges` entries, one per package: a change to an
+ * exported `*Schema` constant is downgraded. Every such constant in these
+ * packages is a Zod schema whose inferred type text changes whenever a field is
+ * added, which API Extractor reports as breaking. Removing or renaming one is
+ * caught instead by the name guard (`removedSchemaExports`).
+ *
+ * Accepted gap: a field removal or kind change on a schema that is not wired
+ * into the OpenAPI spec is not flagged by this classifier (the OpenAPI
+ * classifier only sees schemas that reach the spec).
+ */
+export const SCHEMA_ACKNOWLEDGED_CHANGES = EXPORT_PACKAGES.map(
+  (p) => `${p.name}#*Schema`,
+);
+
+const SCHEMA_EXPORT = /\bexport\s+declare\s+const\s+([A-Za-z0-9_$]*Schema)\b/g;
+
+/** `<declaration file>#<name>` of every exported `*Schema` constant in the emitted declarations. */
+export function schemaExportNames(decls: Map<string, string>): Set<string> {
+  const out = new Set<string>();
+  for (const [file, content] of decls) {
+    for (const m of content.matchAll(SCHEMA_EXPORT)) {
+      out.add(`${file}#${m[1]}`);
+    }
+  }
+  return out;
+}
+
+/** Schema exports present at the base but absent at head (removed, renamed or moved). */
+export function removedSchemaExports(
+  base: ReadonlySet<string>,
+  head: ReadonlySet<string>,
+): string[] {
+  return [...base].filter((n) => !head.has(n)).sort();
+}
+
 /** Deterministic break-check config; version bumps are enforced elsewhere (never here). */
 export function breakCheckConfig(packageDirs: string[]): string {
   return JSON.stringify(
@@ -198,6 +234,7 @@ export function breakCheckConfig(packageDirs: string[]): string {
       checkVersionBump: false,
       outputFormat: "json",
       ai: { enabled: false },
+      acknowledgedChanges: SCHEMA_ACKNOWLEDGED_CHANGES,
     },
     null,
     2,
@@ -244,6 +281,8 @@ export type ExportsDeps = {
   linkIntoCheckout?: (dest: string) => void;
   /** Existing directories to symlink into each declaration root so ambient types (bun-types) resolve. */
   linkIntoDecl?: (declRoot: string) => void;
+  /** Lists `file#name` of exported `*Schema` constants in emitted declarations; defaults to `schemaExportNames`. */
+  listSchemaNames?: (decls: Map<string, string>) => Set<string>;
   /** Snapshot every subpath instead of only the affected ones (slow). */
   checkAll?: boolean;
   /** Where to put scratch files; defaults to the OS temp dir. */
@@ -592,6 +631,15 @@ export function classifyExportedTs(
     const baseSurface = surface(base);
     const headSurface = surface(cur);
     if (removesOrRetargetsExport(base.plans, cur.plans)) return "breaking";
+    const listNames = deps.listSchemaNames ?? schemaExportNames;
+    if (
+      removedSchemaExports(
+        listNames(baseSurface.decls),
+        listNames(headSurface.decls),
+      ).length > 0
+    ) {
+      return "breaking";
+    }
     const affected = selectAffectedSubpaths(baseSurface, headSurface, {
       all: deps.checkAll,
     });
