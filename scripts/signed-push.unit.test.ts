@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  assertReplayable,
   ApiError,
   RateLimitError,
   rateLimitDelay,
@@ -223,6 +224,45 @@ describe("refusalMessage", () => {
         .trimEnd()
         .endsWith("SHIPWRIGHT_SIGNED_COMMITS=off git push -u origin feat/x"),
     ).toBe(true);
+  });
+});
+
+describe("force-push refusal guidance", () => {
+  const msgOf = (args: string[]): string => {
+    try {
+      assertReplayable(parseArgs(args));
+    } catch (e) {
+      return (e as Error).message;
+    }
+    return "";
+  };
+
+  test("force push explains the verified alternatives before the bypass", () => {
+    const msg = msgOf(["--force-with-lease", "origin", "feat/x"]);
+    expect(msg).toContain("git merge origin/main");
+    expect(msg).toContain("git/refs/heads/<branch>");
+    expect(msg).toContain("force=true");
+    expect(msg.indexOf("git merge")).toBeLessThan(
+      msg.indexOf("SHIPWRIGHT_SIGNED_COMMITS=off"),
+    );
+    expect(
+      msg.trimEnd().endsWith("SHIPWRIGHT_SIGNED_COMMITS=off git push --force-with-lease origin feat/x"),
+    ).toBe(true);
+  });
+
+  test("'+' refspec gets the same guidance", () => {
+    let msg = "";
+    try {
+      resolveBranch(parseArgs(["origin", "+feat/x"]), "feat/x");
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    expect(msg).toContain("git merge origin/main");
+  });
+
+  test("delete points at the refs API", () => {
+    const msg = msgOf(["--delete", "origin", "feat/x"]);
+    expect(msg).toContain("-X DELETE");
   });
 });
 
