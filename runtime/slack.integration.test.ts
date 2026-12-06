@@ -11,7 +11,7 @@
  * - slackConfig: plain object with test credentials
  */
 
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1839,6 +1839,119 @@ describe("downloadFile", () => {
     };
     const result = await downloadFile(file, "xoxb-token");
     expect(result).toBeNull();
+  });
+
+  describe("host allowlist", () => {
+    const mk = (url: string): SlackFile => ({
+      name: "f.txt",
+      mimetype: "text/plain",
+      size: 3,
+      url_private: url,
+    });
+    const okResp = () => new Response("abc", { status: 200 });
+    const redirect = (to: string) =>
+      new Response(null, { status: 302, headers: { location: to } });
+    function fake(responses: Response[]) {
+      const calls: { url: string; auth: string | null }[] = [];
+      const fn = (async (u: string, init?: RequestInit) => {
+        calls.push({
+          url: u,
+          auth: new Headers(init?.headers).get("authorization"),
+        });
+        return responses.shift() as Response;
+      }) as unknown as typeof fetch;
+      return { fn, calls };
+    }
+
+    test("allowed host sends the token", async () => {
+      const { fn, calls } = fake([okResp()]);
+      const r = await downloadFile(
+        mk("https://files.slack.com/a"),
+        "xoxb-token",
+        fn,
+      );
+      expect(r).not.toBeNull();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.auth).toBe("Bearer xoxb-token");
+    });
+
+    for (const [label, url] of [
+      ["another host", "https://evil.example.com/a"],
+      ["lookalike host", "https://files.slack.com.evil.example/a"],
+      ["http", "http://files.slack.com/a"],
+      ["custom port", "https://files.slack.com:8443/a"],
+      ["credentials in URL", "https://user:pw@files.slack.com/a"],
+    ] as const) {
+      test(`rejects ${label} with no request`, async () => {
+        const { fn, calls } = fake([okResp()]);
+        const r = await downloadFile(mk(url), "xoxb-secret", fn);
+        expect(r).toBeNull();
+        expect(calls).toHaveLength(0);
+      });
+    }
+
+    test("warning names the host only, never the token", async () => {
+      const warn = spyOn(console, "warn").mockImplementation(() => {});
+      const { fn } = fake([]);
+      await downloadFile(
+        mk("https://evil.example.com/path?x=1"),
+        "xoxb-secret",
+        fn,
+      );
+      const msg = warn.mock.calls.flat().join(" ");
+      warn.mockRestore();
+      expect(msg).toContain("evil.example.com");
+      expect(msg).not.toContain("xoxb-secret");
+      expect(msg).not.toContain("/path");
+    });
+
+    test("follows a redirect to an allowed host", async () => {
+      const { fn, calls } = fake([
+        redirect("https://files.slack.com/b"),
+        okResp(),
+      ]);
+      const r = await downloadFile(
+        mk("https://files.slack.com/a"),
+        "xoxb-token",
+        fn,
+      );
+      expect(r).not.toBeNull();
+      expect(calls.map((c) => c.url)).toEqual([
+        "https://files.slack.com/a",
+        "https://files.slack.com/b",
+      ]);
+    });
+
+    test("does not send the token to a redirect on a disallowed host", async () => {
+      const { fn, calls } = fake([
+        redirect("https://evil.example.com/b"),
+        okResp(),
+      ]);
+      const r = await downloadFile(
+        mk("https://files.slack.com/a"),
+        "xoxb-token",
+        fn,
+      );
+      expect(r).toBeNull();
+      expect(calls).toHaveLength(1);
+    });
+
+    test("stops after three redirect hops", async () => {
+      const { fn, calls } = fake([
+        redirect("https://files.slack.com/1"),
+        redirect("https://files.slack.com/2"),
+        redirect("https://files.slack.com/3"),
+        redirect("https://files.slack.com/4"),
+        okResp(),
+      ]);
+      const r = await downloadFile(
+        mk("https://files.slack.com/a"),
+        "xoxb-token",
+        fn,
+      );
+      expect(r).toBeNull();
+      expect(calls).toHaveLength(4);
+    });
   });
 });
 

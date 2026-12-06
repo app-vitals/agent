@@ -66,9 +66,43 @@ export interface SlackFile {
   url_private?: string;
 }
 
+/** Hosts allowed to receive the bot token (exact match, https only). */
+export const SLACK_FILE_HOSTS: readonly string[] = ["files.slack.com"];
+
+const MAX_FILE_REDIRECTS = 3;
+
+/** Returns the parsed URL when it may carry the bot token, else null. */
+function parseAllowedFileUrl(raw: string): URL | null {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (
+    u.protocol !== "https:" ||
+    u.port !== "" ||
+    u.username !== "" ||
+    u.password !== "" ||
+    !SLACK_FILE_HOSTS.includes(u.hostname)
+  ) {
+    return null;
+  }
+  return u;
+}
+
+function hostOf(raw: string): string {
+  try {
+    return new URL(raw).hostname;
+  } catch {
+    return "<invalid-url>";
+  }
+}
+
 export async function downloadFile(
   file: SlackFile,
   botToken: string,
+  fetchFn: typeof fetch = fetch,
 ): Promise<string | null> {
   if (file.size > MAX_FILE_SIZE_BYTES) {
     console.warn(
@@ -76,16 +110,39 @@ export async function downloadFile(
     );
     return null;
   }
-  const url = file.url_private;
-  if (!url) return null;
+  const rawUrl = file.url_private;
+  if (!rawUrl) return null;
 
-  let resp: Response;
+  let current = rawUrl;
+  let resp: Response | undefined;
   try {
-    resp = await fetch(url, {
-      headers: { Authorization: `Bearer ${botToken}` },
-    });
+    for (let hop = 0; hop <= MAX_FILE_REDIRECTS; hop++) {
+      const allowed = parseAllowedFileUrl(current);
+      if (!allowed) {
+        console.warn(
+          `[slack] refusing file download for ${file.name}: host ${hostOf(current)} not allowed`,
+        );
+        return null;
+      }
+      const r = await fetchFn(allowed.href, {
+        headers: { Authorization: `Bearer ${botToken}` },
+        redirect: "manual",
+      });
+      const location = r.headers.get("location");
+      if (r.status >= 300 && r.status < 400 && location) {
+        current = new URL(location, allowed).href;
+        continue;
+      }
+      resp = r;
+      break;
+    }
   } catch (err) {
     console.warn(`[slack] file fetch error for ${file.name}:`, err);
+    return null;
+  }
+
+  if (!resp) {
+    console.warn(`[slack] file download for ${file.name}: too many redirects`);
     return null;
   }
 
