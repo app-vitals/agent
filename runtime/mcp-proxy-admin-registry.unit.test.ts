@@ -80,6 +80,127 @@ describe("toBackendConfigs skips unsupported transports", () => {
   });
 });
 
+const SLACK_TOKEN = "xoxb-unit-fake-slack-token";
+const SLACK_ENTRY = {
+  ...BUILTIN,
+  toolAllowlist: ["post_message", "read_thread"],
+  settings: {
+    allowChannels: ["C0123456"],
+    denyChannels: ["C0999999"],
+    allowBroadcast: false,
+    rateLimitPerMin: 10,
+  },
+} as unknown as ResolvedMcpServer;
+
+describe("built-in Slack entry", () => {
+  it("maps onto the Slack stdio backend with the token as credential env", () => {
+    const [cfg, ...rest] = toBackendConfigs([SLACK_ENTRY, HTTP], {
+      slackBotToken: SLACK_TOKEN,
+    });
+    expect(rest.map((c) => c.name)).toEqual(["tracker"]);
+    expect(cfg?.name).toBe("slack");
+    expect(cfg?.allowedTools).toEqual(["post_message", "read_thread"]);
+    const settings = cfg?.settings as Record<string, unknown>;
+    expect(settings.transport).toBe("stdio");
+    expect(String(settings.script)).toMatch(/slack-mcp-server\.ts$/);
+    expect(settings.credentialEnv).toEqual({ SLACK_BOT_TOKEN: SLACK_TOKEN });
+    expect(settings.env).toEqual({
+      SLACK_MCP_ALLOW_CHANNELS: "C0123456",
+      SLACK_MCP_DENY_CHANNELS: "C0999999",
+      SLACK_MCP_ALLOW_BROADCAST: "false",
+      SLACK_MCP_RATE_LIMIT_PER_MIN: "10",
+    });
+    // The token is only in credentialEnv (redacted by the connector).
+    expect(JSON.stringify(settings.env)).not.toContain(SLACK_TOKEN);
+  });
+
+  it("registers nothing without a bot token", () => {
+    expect(toBackendConfigs([SLACK_ENTRY])).toEqual([]);
+    expect(toBackendConfigs([SLACK_ENTRY], { slackBotToken: "" })).toEqual([]);
+  });
+
+  it("keeps the runtime default rate limit when the setting is null", () => {
+    const entry = {
+      ...SLACK_ENTRY,
+      settings: { ...SLACK_ENTRY.settings, rateLimitPerMin: null },
+    } as unknown as ResolvedMcpServer;
+    const [cfg] = toBackendConfigs([entry], { slackBotToken: SLACK_TOKEN });
+    const env = (
+      cfg as unknown as { settings: { env: Record<string, string> } }
+    ).settings.env;
+    expect(env).not.toHaveProperty("SLACK_MCP_RATE_LIMIT_PER_MIN");
+  });
+
+  it("is accepted by the registry, registered only with a token, and rebuilt on a settings change", async () => {
+    const changed = {
+      ...SLACK_ENTRY,
+      settings: { ...SLACK_ENTRY.settings, allowBroadcast: true },
+    } as unknown as ResolvedMcpServer;
+    const f = fakeFetch([ok([SLACK_ENTRY]), ok([changed]), ok([])]);
+    const logs: string[] = [];
+    const withToken = new AdminBackendRegistry({
+      apiUrl: "http://admin.test",
+      agentId: "a1",
+      apiKey: KEY,
+      slackBotToken: SLACK_TOKEN,
+      fetch: f.fn,
+      log: (m) => logs.push(m),
+    });
+    let changes = 0;
+    withToken.onChange(() => changes++);
+    expect(await withToken.refresh()).toBe(true);
+    expect((await withToken.list()).map((c) => c.name)).toEqual(["slack"]);
+    expect(withToken.allowedHosts()).toEqual([]);
+
+    // A policy change in the admin app changes the config the proxy syncs.
+    expect(await withToken.refresh()).toBe(true);
+    expect(changes).toBe(2);
+    const [first] = await withToken.list();
+    const env = (
+      first as unknown as { settings: { env: Record<string, string> } }
+    ).settings.env;
+    expect(env.SLACK_MCP_ALLOW_BROADCAST).toBe("true");
+
+    // Entry disabled (no longer in the resolved response): no Slack backend.
+    expect(await withToken.refresh()).toBe(true);
+    expect(await withToken.list()).toEqual([]);
+
+    const f2 = fakeFetch([ok([SLACK_ENTRY])]);
+    const reg2 = new AdminBackendRegistry({
+      apiUrl: "http://admin.test",
+      agentId: "a1",
+      apiKey: KEY,
+      fetch: f2.fn,
+      log: (m) => logs.push(m),
+    });
+    expect(await reg2.refresh()).toBe(true);
+    expect(await reg2.list()).toEqual([]);
+    expect(logs).toEqual([]);
+  });
+
+  it("rejects a builtin entry whose settings are not an object", async () => {
+    const bad = {
+      ...SLACK_ENTRY,
+      settings: "nope",
+    } as unknown as ResolvedMcpServer;
+    const { reg, logs } = registry([ok([bad])]);
+    expect(await reg.refresh()).toBe(false);
+    expect(logs).toEqual([
+      "mcp-proxy: registry response is malformed; keeping current",
+    ]);
+  });
+
+  it("accepts a builtin entry with null or absent settings without building an http backend", async () => {
+    const nullSettings = {
+      ...BUILTIN,
+      settings: null,
+    } as unknown as ResolvedMcpServer;
+    const { reg } = registry([ok([nullSettings])]);
+    expect(await reg.refresh()).toBe(true);
+    expect(await reg.list()).toEqual([]);
+  });
+});
+
 describe("registeredHosts", () => {
   it("returns the host[:port] of every http server URL", () => {
     expect(
@@ -211,7 +332,7 @@ describe("AdminBackendRegistry", () => {
     }
   });
 
-  it("skips builtin entries instead of rejecting the whole payload", async () => {
+  it("does not build a backend for a builtin entry without a token, nor reject the payload", async () => {
     const { reg, logs } = registry([ok([STDIO, BUILTIN, HTTP])]);
     expect(await reg.refresh()).toBe(true);
     expect((await reg.list()).map((c) => c.name)).toEqual(["files", "tracker"]);
