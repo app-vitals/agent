@@ -15,6 +15,8 @@ export interface Thread {
   agentId: string;
   memberId: string | null;
   title: string | null;
+  /** Thread kind ("ask" for agent-to-agent asks). Absent on older chat services. */
+  kind?: string | null;
   createdAt: Date | string;
   updatedAt: Date | string;
 }
