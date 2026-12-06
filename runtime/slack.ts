@@ -1006,7 +1006,12 @@ export function createSlackApp(
           event.thread_ts as string,
         );
         const messages = repliesResult.messages ?? [];
-        const historyLines = await Promise.all(
+        // Resolve the email before the display name so messages excluded
+        // by the membership gate cost no name lookup. While the ref has
+        // never synced or the agent is unrestricted, isAllowedSlackSender
+        // allows everything (full history, as before).
+        let excluded = 0;
+        const resolvedLines = await Promise.all(
           messages
             .filter(
               (m) =>
@@ -1018,7 +1023,6 @@ export function createSlackApp(
             )
             .map(async (m) => {
               const userId = m.user as string;
-              const name = await resolveUserFn(userId, client);
               // The current sender's email was already resolved above —
               // reuse it rather than a second lookup.
               const email =
@@ -1029,9 +1033,22 @@ export function createSlackApp(
                       client,
                       resolveUserEmailFn,
                     );
+              if (!isAllowedSlackSender(email, membershipRef)) {
+                excluded++;
+                return undefined;
+              }
+              const name = await resolveUserFn(userId, client);
               return `${formatSenderPrefix(name, email)}${m.text}`;
             }),
         );
+        const historyLines = resolvedLines.filter(
+          (l): l is string => l !== undefined,
+        );
+        if (excluded > 0) {
+          console.log(
+            `[slack] thread history: excluded ${excluded} non-member message(s)`,
+          );
+        }
         if (historyLines.length > 0) {
           prompt = `[Thread context]\n${historyLines.join("\n")}\n[end thread context]\n\n${prompt}`;
         }
