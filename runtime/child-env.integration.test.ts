@@ -8,6 +8,7 @@ import { handleCronRequest } from "./cron-handler.ts";
 
 const STRIPPED = [
   "GH_APP_PRIVATE_KEY",
+  "SLACK_BOT_TOKEN",
   "SLACK_SIGNING_SECRET",
   "SENTRY_DSN",
   "GROQ_API_KEY",
@@ -15,7 +16,6 @@ const STRIPPED = [
 ] as const;
 const KEPT = {
   SHIPWRIGHT_TASK_STORE_TOKEN: "ts-token",
-  SLACK_BOT_TOKEN: "xoxb-bot",
   GH_TOKEN: "gh-pat",
   OPERATOR_CUSTOM_VAR: "custom",
 } as const;
