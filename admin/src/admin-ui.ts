@@ -87,6 +87,7 @@ import {
   type McpCardOptions,
   parseCredentialLines,
   parseProbeStep,
+  readBuiltinSlackForm,
   readMcpServerForm,
 } from "./admin-ui-mcp-servers.ts";
 import {
@@ -198,6 +199,7 @@ import {
   toPolledMessage,
 } from "./http-chat-client.ts";
 import { parseByteRange } from "./http-range.ts";
+import { SLACK_BUILTIN_NAME } from "./mcp-builtin-slack.ts";
 import type { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
 import type { McpOAuthStore } from "./mcp-oauth-store.ts";
 import type { OktaAuthClient } from "./okta-auth-client.ts";
@@ -4279,8 +4281,27 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   app.post("/admin/agents/:id/mcp-servers", requireAuth, (c) =>
     mcpServerRoute(c, async (agentId, service, form) => {
       const transport = form.get("transport")?.toString();
+      if (transport === "builtin") {
+        // Built-in Slack: non-secret settings only, no credentials.
+        const b = readBuiltinSlackForm(form);
+        await service.create(
+          agentId,
+          {
+            name: SLACK_BUILTIN_NAME,
+            transport: "builtin",
+            builtin: "slack",
+            toolAllowlist: b.toolAllowlist,
+            identityLabel: b.identityLabel,
+            settings: b.settings,
+          },
+          c.var.userEmail,
+        );
+        return;
+      }
       if (transport !== "stdio" && transport !== "http") {
-        throw new UnprocessableEntityError("transport must be stdio or http");
+        throw new UnprocessableEntityError(
+          "transport must be stdio, http or builtin",
+        );
       }
       const fields = readMcpServerForm(form, transport);
       // A pasted header token (probe "header" branch) is one credential;
@@ -4318,6 +4339,20 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         (s) => s.id === serverId,
       );
       if (!existing) throw new NotFoundError("MCP server not found");
+      if (existing.transport === "builtin") {
+        const b = readBuiltinSlackForm(form);
+        await service.update(
+          agentId,
+          serverId,
+          {
+            toolAllowlist: b.toolAllowlist,
+            identityLabel: b.identityLabel,
+            settings: b.settings,
+          },
+          c.var.userEmail,
+        );
+        return;
+      }
       const fields = readMcpServerForm(form, existing.transport);
       const rawCreds = form.get("credentials")?.toString() ?? "";
       // Blank = keep the stored set; any text replaces the whole set.

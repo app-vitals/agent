@@ -6743,10 +6743,10 @@ export interface components {
             /** @example files */
             name: string;
             /**
-             * @description `stdio` runs `command` with `args`; `http` connects to `url`. Which fields apply is validated by the service (422).
+             * @description `stdio` runs `command` with `args`; `http` connects to `url`; `builtin` is a platform-provided backend (see `builtin`) with no credentials. Which fields apply is validated by the service (422).
              * @enum {string}
              */
-            transport: "stdio" | "http";
+            transport: "stdio" | "http" | "builtin";
             /** @example mcp-files */
             command: string | null;
             args: string[];
@@ -6775,6 +6775,27 @@ export interface components {
              */
             identityLabel: string | null;
             /**
+             * @description Built-in kind of a `builtin` entry. Only `slack`, whose name is always `slack`.
+             * @enum {string|null}
+             */
+            builtin?: "slack" | null;
+            /** @description Non-secret settings of a built-in entry; null otherwise. */
+            settings?: {
+                /**
+                 * @description When non-empty, only these Slack channel ids may be used. Ids are uppercased and de-duplicated.
+                 * @example [
+                 *       "C0123456"
+                 *     ]
+                 */
+                allowChannels: string[];
+                /** @description Slack channel ids that are always refused (deny wins). */
+                denyChannels: string[];
+                /** @description Allow channel, here, everyone and user-group mentions in outgoing text. */
+                allowBroadcast: boolean;
+                /** @description Max calls per minute (positive integer); null keeps the runtime default. */
+                rateLimitPerMin: number | null;
+            } | null;
+            /**
              * Format: date-time
              * @example 2026-01-01T00:00:00.000Z
              */
@@ -6792,10 +6813,10 @@ export interface components {
             /** @example files */
             name: string;
             /**
-             * @description `stdio` runs `command` with `args`; `http` connects to `url`. Which fields apply is validated by the service (422).
+             * @description `stdio` runs `command` with `args`; `http` connects to `url`; `builtin` is a platform-provided backend (see `builtin`) with no credentials. Which fields apply is validated by the service (422).
              * @enum {string}
              */
-            transport: "stdio" | "http";
+            transport: "stdio" | "http" | "builtin";
             command?: string | null;
             args?: string[];
             url?: string | null;
@@ -6807,6 +6828,19 @@ export interface components {
             };
             /** @description Optional free text: the account the server connects as. */
             identityLabel?: string | null;
+            /**
+             * @description Built-in kind of a `builtin` entry. Only `slack`, whose name is always `slack`.
+             * @enum {string}
+             */
+            builtin?: "slack";
+            settings?: components["schemas"]["McpBuiltinSlackSettingsInput"];
+        };
+        /** @description Built-in entries only. Replaces the whole settings object; omitted fields take defaults. Credentials, command, args and url are rejected (422). */
+        McpBuiltinSlackSettingsInput: {
+            allowChannels?: string[];
+            denyChannels?: string[];
+            allowBroadcast?: boolean;
+            rateLimitPerMin?: number | null;
         };
         AgentMcpServersResolvedWrapper: {
             servers: components["schemas"]["AgentMcpServerResolved"][];
@@ -6815,26 +6849,48 @@ export interface components {
             id: string;
             name: string;
             /**
-             * @description `stdio` runs `command` with `args`; `http` connects to `url`. Which fields apply is validated by the service (422).
+             * @description `stdio` runs `command` with `args`; `http` connects to `url`; `builtin` is a platform-provided backend (see `builtin`) with no credentials. Which fields apply is validated by the service (422).
              * @enum {string}
              */
-            transport: "stdio" | "http";
+            transport: "stdio" | "http" | "builtin";
             command: string | null;
             args: string[];
             url: string | null;
             toolAllowlist: string[];
-            /** @description Decrypted credential values. Never log. */
+            /** @description Decrypted credential values. Never log. Always `{}` for a built-in entry. */
             credentials: {
                 [key: string]: string;
             };
+            /**
+             * @description Built-in kind of a `builtin` entry. Only `slack`, whose name is always `slack`.
+             * @enum {string}
+             */
+            builtin?: "slack";
+            settings?: components["schemas"]["McpBuiltinSlackSettings"];
+        };
+        /** @description Built-in entries only: the non-secret settings. */
+        McpBuiltinSlackSettings: {
+            /**
+             * @description When non-empty, only these Slack channel ids may be used. Ids are uppercased and de-duplicated.
+             * @example [
+             *       "C0123456"
+             *     ]
+             */
+            allowChannels: string[];
+            /** @description Slack channel ids that are always refused (deny wins). */
+            denyChannels: string[];
+            /** @description Allow channel, here, everyone and user-group mentions in outgoing text. */
+            allowBroadcast: boolean;
+            /** @description Max calls per minute (positive integer); null keeps the runtime default. */
+            rateLimitPerMin: number | null;
         };
         UpdateAgentMcpServerBody: {
             name?: string;
             /**
-             * @description `stdio` runs `command` with `args`; `http` connects to `url`. Which fields apply is validated by the service (422).
+             * @description `stdio` runs `command` with `args`; `http` connects to `url`; `builtin` is a platform-provided backend (see `builtin`) with no credentials. Which fields apply is validated by the service (422).
              * @enum {string}
              */
-            transport?: "stdio" | "http";
+            transport?: "stdio" | "http" | "builtin";
             command?: string | null;
             args?: string[];
             url?: string | null;
@@ -6846,6 +6902,12 @@ export interface components {
             };
             /** @description Free text; `null` clears it. */
             identityLabel?: string | null;
+            /**
+             * @description Built-in kind of a `builtin` entry. Only `slack`, whose name is always `slack`.
+             * @enum {string}
+             */
+            builtin?: "slack";
+            settings?: components["schemas"]["McpBuiltinSlackSettingsInput"];
         };
         McpOAuthProbeResult: {
             /**
