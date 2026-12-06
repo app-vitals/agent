@@ -37,3 +37,30 @@ Tasks 1.1-2.1 are additive. Task 2.2 removes a secret from the child env and is 
 ```
 
 HITL scan: no tasks require human steps.
+
+## Pass 2 — 2026-12-06 — specs: none (verbal: breaking-change gate pairing)
+
+### Why
+
+The `check:breaking-change` gate fails PR #536 (task 1.2): the `transport` response enum gains `builtin` (oasdiff `response-property-enum-value-added`, 4 operations). `x-extensible-enum` cannot clear it: the merge-base spec has a closed enum, so replacing it is itself a break. The gate's pairing rule applies instead: each downstream consumer repo needs a task depending on `slack-proxy-backend-1.2@released`.
+
+### Design
+
+- Consumers come from the release conductor (`/api/consumers?upstream=app-vitals/agent`). Neither consumer reads `transport` in its own code; their tasks are dependency bumps on the conductor-named bump branches.
+- Runtime tolerance of a resolved `builtin` entry (`runtime/mcp-proxy-admin-registry.ts`: `isResolvedServer`, `toBackendConfigs`) is folded into task 1.3 as an acceptance criterion rather than a separate task, since 1.3 touches the same code.
+
+### Tasks
+
+| Task | Repo | Title | Depends on | Complexity / model |
+|---|---|---|---|---|
+| slack-proxy-backend-4.1 | app-vitals/specialists | chore: bump agent for the builtin MCP transport | 1.2@released | 1 / haiku |
+| slack-proxy-backend-4.2 | app-vitals/shipwright | chore: bump agent-admin for the builtin MCP transport | 1.2@released | 1 / haiku |
+
+Task 1.3 gains an acceptance criterion: the runtime accepts a resolved `builtin` entry without invalidating the registry response.
+
+Safe to deploy standalone: yes (dependency bumps only). HITL scan: no tasks require human steps.
+
+### Decision Log
+
+- Extensible enum: rejected, the base spec's closed enum makes the swap a break.
+- Runtime tolerance: folded into 1.3, not a separate task.
