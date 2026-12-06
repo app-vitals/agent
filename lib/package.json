@@ -35,6 +35,7 @@
     "./default-specialty": "./default-specialty.ts",
     "./specialist-type": "./specialist-type.ts",
     "./sentry": "./sentry.ts",
+    "./untrusted-text": "./untrusted-text.ts",
     "./web/*": "./web/*"
   },
   "dependencies": {
