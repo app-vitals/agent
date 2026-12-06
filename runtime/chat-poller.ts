@@ -19,6 +19,7 @@ import { join } from "node:path";
 import type { ClaudeRunResult, ProgressCallback } from "./claude.ts";
 import type { ChatServiceClient } from "./http-chat-service-client.ts";
 import { parseMarkers } from "./markers.ts";
+import { safeFilename } from "./safe-filename.ts";
 import {
   synthesizeSpeech,
   transcribeAudio,
@@ -123,13 +124,10 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
       try {
         const bytes = await client.getAttachment(threadId, message.id);
         if (bytes) {
-          const safeFilename = message.attachmentFilename.replace(
-            /[^\w.-]+/g,
-            "_",
-          );
+          const safeName = safeFilename(message.attachmentFilename);
           const uploadsDir = join(workspaceDir, "uploads");
           await mkdir(uploadsDir, { recursive: true });
-          const filePath = join(uploadsDir, `${message.id}-${safeFilename}`);
+          const filePath = join(uploadsDir, `${message.id}-${safeName}`);
           await writeFile(filePath, bytes);
 
           // Voice note: transcribe and replace the runner message entirely
@@ -139,7 +137,7 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
           // transcribeAudioFn, or a null/blank transcript) falls through to
           // the generic attached-file note below.
           let transcript: string | null = null;
-          if (transcribeAudioFn && AUDIO_EXTENSION_REGEX.test(safeFilename)) {
+          if (transcribeAudioFn && AUDIO_EXTENSION_REGEX.test(safeName)) {
             try {
               transcript = await transcribeAudioFn(filePath, voiceConfig);
             } catch (err) {
@@ -154,7 +152,7 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
           runnerMessage =
             transcript && transcript.trim().length > 0
               ? `[voice transcript: ${transcript.trim()}]`
-              : `${message.body}\n\n[Attached file: ${safeFilename} saved at ${filePath}]`;
+              : `${message.body}\n\n[Attached file: ${safeName} saved at ${filePath}]`;
         }
       } catch (err) {
         console.error(
