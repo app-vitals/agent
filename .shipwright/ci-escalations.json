@@ -1,0 +1,7 @@
+[
+  {
+    "check": "gates (lint / typecheck / boundary)",
+    "logPattern": "breaking-change gate: \\d+ downstream task\\(s\\) missing",
+    "reason": "The breaking-change gate found a contract change with no paired downstream task. A code fix cannot resolve this: plan a task for each downstream consumer that depends on this PR's task @released (via the shipwright plan-session), then unblock."
+  }
+]

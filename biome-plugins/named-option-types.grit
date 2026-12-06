@@ -9,19 +9,36 @@ language js(typescript)
 // parameter whose annotation is itself an object type is flagged; object types
 // nested inside other types (e.g. `Array<{ x: number }>`, callback signatures)
 // are not option bags and are left alone.
+//
+// The same applies to properties: a property of an exported interface or an
+// exported object type alias is not annotated directly with an inline object
+// type (`export interface A { b: { x: number } }`); declare a named exported
+// interface for it. Only a property annotated directly with an object type is
+// flagged; object types nested in arrays, unions, generics or callback
+// signatures, and non-exported types, are left alone.
 or {
-  JsExport(export_clause=JsFunctionDeclaration(parameters=$params)),
-  JsExport(export_clause=JsExportDefaultDeclarationClause(declaration=JsFunctionExportDefaultDeclaration(parameters=$params))),
-  JsExport(export_clause=JsExportDefaultExpressionClause(expression=or {
-    JsArrowFunctionExpression(parameters=$params),
-    JsFunctionExpression(parameters=$params)
-  })),
-  JsExport(export_clause=JsVariableDeclarationClause(declaration=JsVariableDeclaration(declarators=some JsVariableDeclarator(initializer=JsInitializerClause(expression=or {
-    JsArrowFunctionExpression(parameters=$params),
-    JsFunctionExpression(parameters=$params)
-  })))))
-} where {
-  $params <: JsParameters(items=some bubble JsFormalParameter(type_annotation=TsTypeAnnotation(ty=TsObjectType())) as $param where {
-    register_diagnostic(span=$param, message="Exported functions take a named option type; an inline object type hides member changes from the breaking-change classifier. Declare an exported interface.", severity="error")
-  })
+  or {
+    JsExport(export_clause=JsFunctionDeclaration(parameters=$params)),
+    JsExport(export_clause=JsExportDefaultDeclarationClause(declaration=JsFunctionExportDefaultDeclaration(parameters=$params))),
+    JsExport(export_clause=JsExportDefaultExpressionClause(expression=or {
+      JsArrowFunctionExpression(parameters=$params),
+      JsFunctionExpression(parameters=$params)
+    })),
+    JsExport(export_clause=JsVariableDeclarationClause(declaration=JsVariableDeclaration(declarators=some JsVariableDeclarator(initializer=JsInitializerClause(expression=or {
+      JsArrowFunctionExpression(parameters=$params),
+      JsFunctionExpression(parameters=$params)
+    })))))
+  } where {
+    $params <: JsParameters(items=some bubble JsFormalParameter(type_annotation=TsTypeAnnotation(ty=TsObjectType())) as $param where {
+      register_diagnostic(span=$param, message="Exported functions take a named option type; an inline object type hides member changes from the breaking-change classifier. Declare an exported interface.", severity="error")
+    })
+  },
+  or {
+    JsExport(export_clause=TsInterfaceDeclaration(members=$members)),
+    JsExport(export_clause=TsTypeAliasDeclaration(ty=TsObjectType(members=$members)))
+  } where {
+    $members <: some bubble TsPropertySignatureTypeMember(type_annotation=TsTypeAnnotation(ty=TsObjectType())) as $prop where {
+      register_diagnostic(span=$prop, message="Exported types name their object-typed properties; an inline object type hides member changes from the breaking-change classifier. Declare an exported interface.", severity="error")
+    }
+  }
 }

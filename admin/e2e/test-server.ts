@@ -18,6 +18,7 @@
  *   GET /admin/agents/:id     → agent detail (requires admin_session cookie)
  */
 
+import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { Hono } from "hono";
 import type { AdminUIDeps } from "../src/admin-ui.ts";
@@ -31,6 +32,15 @@ import type {
   ChatMessage,
   ChatThread,
 } from "../src/http-chat-client.ts";
+import {
+  defaultMcpOAuthFlowCore,
+  McpOAuthConnectService,
+  type McpOAuthFlowCore,
+} from "../src/mcp-oauth-connect.ts";
+import {
+  type AuthorizationServerMetadata,
+  McpOAuthError,
+} from "../src/mcp-oauth-flow.ts";
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 
@@ -466,6 +476,8 @@ function buildMockDeps(chatClient: ChatClient | undefined): AdminUIDeps {
           toolAllowlist: v.toolAllowlist,
           enabled: v.enabled,
           credentialKeys: Object.keys(v.credentials),
+          authorizedBy: null,
+          identityLabel: v.identityLabel,
           createdAt: new Date(),
           updatedAt: new Date(),
         };
@@ -476,6 +488,9 @@ function buildMockDeps(chatClient: ChatClient | undefined): AdminUIDeps {
         const row = mcpServerRows.find((m) => m.id === id);
         if (!row) throw new Error("MCP server not found");
         if (input.enabled !== undefined) row.enabled = input.enabled;
+        if (input.identityLabel !== undefined) {
+          row.identityLabel = input.identityLabel;
+        }
         return row;
       },
       delete: async (_agentId, id) => {
@@ -612,6 +627,191 @@ function buildMockDeps(chatClient: ChatClient | undefined): AdminUIDeps {
   };
 }
 
+// ─── Fake MCP OAuth (mcp-oauth 1.3) ───────────────────────────────────────────
+// An in-process authorization server plus in-memory connection storage, wired
+// into the real McpOAuthConnectService through its injectable flow core, so the
+// browser walks probe -> Connect -> provider -> callback with no network.
+
+const FAKE_AS_ISSUER_PATH = "/fake-as";
+const FAKE_CODE = "fake-auth-code";
+
+function listenPort(): number {
+  return Number.parseInt(
+    process.env.ADMIN_E2E_PORT ?? String(ADMIN_E2E_PORT),
+    10,
+  );
+}
+
+function fakeMetadata(): AuthorizationServerMetadata {
+  const issuer = `http://localhost:${listenPort()}${FAKE_AS_ISSUER_PATH}`;
+  return {
+    issuer,
+    authorization_endpoint: `${issuer}/authorize`,
+    token_endpoint: `${issuer}/token`,
+    authorization_response_iss_parameter_supported: true,
+  };
+}
+
+/** PKCE challenges the fake server saw, by state, to check the verifier. */
+const fakeChallenges = new Map<string, string>();
+
+function buildFakeFlow(): McpOAuthFlowCore {
+  return {
+    ...defaultMcpOAuthFlowCore,
+    discoverOAuth: async (url: string) => {
+      if (url.includes("/open-mcp")) {
+        throw new McpOAuthError("not_protected", "server is not protected");
+      }
+      if (url.includes("/header-mcp")) {
+        throw new McpOAuthError("discovery_failed", "no OAuth metadata");
+      }
+      const metadata = fakeMetadata();
+      return {
+        resource: url,
+        issuer: metadata.issuer,
+        metadata,
+        scopes: ["files:read"],
+        resourceMetadataUrl: null,
+      };
+    },
+    fetchAuthorizationServerMetadata: async () => fakeMetadata(),
+    exchangeAuthorizationCode: async (input) => {
+      const challenge = [...fakeChallenges.values()].find(
+        (c) =>
+          c ===
+          createHash("sha256").update(input.codeVerifier).digest("base64url"),
+      );
+      if (input.code !== FAKE_CODE || !challenge) {
+        throw new McpOAuthError("token_request_failed", "token request failed");
+      }
+      return {
+        accessToken: "e2e-access-token",
+        refreshToken: "e2e-refresh-token",
+        expiresAt: new Date(Date.now() + 3600_000),
+        scopes: input.requestedScopes ?? [],
+      };
+    },
+    revokeToken: async () => {},
+  };
+}
+
+type FakeOAuthStore = ConstructorParameters<
+  typeof McpOAuthConnectService
+>[0]["store"] & {
+  getConnection: (serverId: string) => Promise<{ status: string } | null>;
+};
+
+function buildFakeOAuthStore(): FakeOAuthStore {
+  const connections = new Map<string, Record<string, unknown>>();
+  const requests = new Map<string, Record<string, unknown>>();
+  return {
+    saveConnection: async (serverId, input) => {
+      connections.set(serverId, {
+        ...input,
+        serverId,
+        clientSecret: input.clientSecret ?? null,
+        accessToken: null,
+        refreshToken: null,
+        status: "pending",
+      });
+      return {} as never;
+    },
+    saveTokens: async (serverId, tokens) => {
+      const cur = connections.get(serverId) ?? {};
+      connections.set(serverId, {
+        ...cur,
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        status: "connected",
+      });
+      return { scopes: tokens.scopes, expiresAt: tokens.expiresAt } as never;
+    },
+    getConnectionSecrets: async (serverId) =>
+      (connections.get(serverId) as never) ?? null,
+    getConnection: async (serverId) =>
+      (connections.get(serverId) as { status: string } | undefined) ?? null,
+    deleteConnection: async (serverId) => connections.delete(serverId),
+    createRequest: async (input) => {
+      requests.set(input.state, { ...input });
+      return {
+        id: `req-${requests.size}`,
+        expiresAt: new Date(Date.now() + 600_000),
+      };
+    },
+    consumeRequest: async (state, serverId) => {
+      const r = requests.get(state);
+      requests.delete(state);
+      if (!r || r.serverId !== serverId)
+        return { ok: false, reason: "unknown" };
+      return {
+        ok: true,
+        request: {
+          id: "req",
+          serverId,
+          codeVerifier: r.codeVerifier,
+          expectedIssuer: r.expectedIssuer,
+          issRequired: r.issRequired,
+          redirectUri: r.redirectUri,
+          createdBy: (r.createdBy as string | null) ?? null,
+          expiresAt: new Date(Date.now() + 600_000),
+          connection: r.connection,
+        },
+      } as never;
+    },
+    setAuthType: async () => {},
+  };
+}
+
+function buildMcpOAuthDeps(): Pick<
+  AdminUIDeps,
+  "mcpOAuthConnectService" | "mcpOAuthStore" | "mcpServerAuthorizer"
+> {
+  const store = buildFakeOAuthStore();
+  const service = new McpOAuthConnectService({
+    store,
+    servers: { list: async () => [...mcpServerRows] },
+    flowDeps: {
+      fetch: (() =>
+        Promise.reject(
+          new Error("no network in e2e"),
+        )) as unknown as typeof fetch,
+      resolve: async () => [],
+      clock: { now: () => new Date() } as never,
+      random: (n) => globalThis.crypto.getRandomValues(new Uint8Array(n)),
+    },
+    appBaseUrl: `http://localhost:${listenPort()}`,
+    callbackBasePath: "/admin/agents",
+    flow: buildFakeFlow(),
+  });
+  return {
+    mcpOAuthConnectService: service,
+    mcpOAuthStore: store as unknown as AdminUIDeps["mcpOAuthStore"],
+    mcpServerAuthorizer: {
+      markAuthorized: async (_agentId: string, id: string, by: string) => {
+        const row = mcpServerRows.find((m) => m.id === id);
+        if (row) row.authorizedBy = by;
+      },
+    },
+  };
+}
+
+/** The fake provider: approves immediately and redirects back with a code. */
+function mountFakeAuthorizationServer(app: Hono): void {
+  app.get(`${FAKE_AS_ISSUER_PATH}/authorize`, (c) => {
+    const q = c.req.query();
+    const redirect = q.redirect_uri;
+    if (!redirect || !q.state || !q.code_challenge) {
+      return c.text("bad authorize request", 400);
+    }
+    fakeChallenges.set(q.state, q.code_challenge);
+    const back = new URL(redirect);
+    back.searchParams.set("code", FAKE_CODE);
+    back.searchParams.set("state", q.state);
+    back.searchParams.set("iss", fakeMetadata().issuer);
+    return c.redirect(back.href, 302);
+  });
+}
+
 // ─── Build app ────────────────────────────────────────────────────────────────
 
 function buildTestApp(): Hono {
@@ -622,7 +822,11 @@ function buildTestApp(): Hono {
 
   // Mount the admin UI
   const chatClient = CHAT_CLIENT_ABSENT ? undefined : buildMockChatClient();
-  const adminApp = createAdminUIApp(buildMockDeps(chatClient));
+  mountFakeAuthorizationServer(app);
+  const adminApp = createAdminUIApp({
+    ...buildMockDeps(chatClient),
+    ...buildMcpOAuthDeps(),
+  });
   app.route("/", adminApp);
 
   return app;

@@ -244,13 +244,15 @@ export function memberOnlyCallerScopeResolver(
   });
 }
 
+export interface AgentRepoDepsFromPrismaOptionsAgent {
+  findMany(args: {
+    where: { id: { in: string[] } };
+    select: { repos: true };
+  }): Promise<{ repos: string[] }[]>;
+}
+
 export interface AgentRepoDepsFromPrismaOptions {
-  agent: {
-    findMany(args: {
-      where: { id: { in: string[] } };
-      select: { repos: true };
-    }): Promise<{ repos: string[] }[]>;
-  };
+  agent: AgentRepoDepsFromPrismaOptionsAgent;
 }
 
 /** Wire the repo-scope resolver's I/O to Prisma. */

@@ -113,3 +113,31 @@ describe("renderTemplatesPage marketplace kind (TMK-3.1)", () => {
     );
   });
 });
+
+describe("renderTemplatesPage setting items", () => {
+  const withSetting = (value: boolean) =>
+    renderTemplatesPage({
+      ...base,
+      templateExists: true,
+      items: [
+        { kind: "setting", key: "restrictSlackToMembers", payload: { value } },
+      ],
+    });
+
+  it("renders the agent page's checkbox and label, checked when on", () => {
+    const html = withSetting(true);
+    expect(html).toContain("Restrict Slack to members");
+    expect(html).toMatch(
+      /<input[^>]*type="checkbox"[^>]*name="value"[^>]*value="true"[^>]* checked/,
+    );
+    // Unchecked fallback so the form can submit "off".
+    expect(html).toContain(
+      '<input type="hidden" name="value" value="false" />',
+    );
+  });
+
+  it("is unchecked when the setting is off", () => {
+    const html = withSetting(false);
+    expect(html).not.toMatch(/name="value"[^>]*value="true"[^>]* checked/);
+  });
+});

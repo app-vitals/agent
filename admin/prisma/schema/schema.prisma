@@ -1,5 +1,6 @@
 // Shipwright — Admin Service Schema
-// Owns: Agent, AgentEnv, AgentGitHubApp, AgentMcpServer, AgentCronJob, AgentTool, AgentToken,
+// Owns: Agent, AgentEnv, AgentGitHubApp, AgentMcpServer, McpOAuthConnection,
+// McpOAuthRequest, AgentCronJob, AgentTool, AgentToken,
 // AgentPlugin, AgentMarketplace, AgentTemplate, AgentTemplateItem, SlackConfigToken,
 // plus the coding-owned models in coding.prisma (AgentWorkQueueSnapshot,
 // AgentPhaseMethodology, SessionFollow, SessionAlertState).
@@ -175,7 +176,7 @@ model AgentMcpServer {
   agentId              String
   agent                Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
   name                 String
-  transport            String   // 'stdio' | 'http'
+  transport            String   // 'stdio' | 'http' | 'builtin'
   command              String?
   args                 String[] @default([])
   url                  String?
@@ -188,11 +189,73 @@ model AgentMcpServer {
   // the identity it connects as (e.g. a bot account name). Both nullable.
   authorizedBy         String?
   identityLabel        String?
+  // MCP-OAUTH-1.1: how the proxy authenticates to the server. 'header' (the
+  // default, so every existing row keeps today's behaviour) = the static
+  // credential map above, possibly empty; 'none' = no credentials; 'oauth' =
+  // a bearer token from the McpOAuthConnection below. CHECK-constrained in SQL.
+  authType             String   @default("header")
+  // SLACK-PROXY-1.2: the built-in kind (transport 'builtin'; only 'slack') and
+  // its non-secret settings (channel lists, mention policy, rate limit). Both
+  // nullable; a built-in entry stores no credential.
+  builtin              String?
+  settings             Json?
+  oauthConnection      McpOAuthConnection?
+  oauthRequests        McpOAuthRequest[]
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
 
   @@unique([agentId, name])
   @@index([agentId])
+}
+
+// ─── MCP OAuth ────────────────────────────────────────────────────────────────
+// MCP-OAUTH-1.1: the OAuth connection for an AgentMcpServer with
+// authType = 'oauth', one per server. The client secret and tokens are
+// AES-256-GCM encrypted (TokenCrypto) and never returned by a read path.
+
+model McpOAuthConnection {
+  id                       String         @id @default(cuid())
+  serverId                 String         @unique
+  server                   AgentMcpServer @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  issuer                   String
+  registration             String         @default("manual") // 'manual' | 'cimd' | 'dcr'
+  clientId                 String
+  clientSecretEncrypted    String?
+  tokenEndpoint            String?
+  tokenEndpointAuthMethods String[]       @default([])
+  resource                 String?
+  redirectUri              String? // the redirect URI a DCR client was registered with
+  accessTokenEncrypted     String?
+  refreshTokenEncrypted    String?
+  expiresAt                DateTime?
+  scopes                   String[]       @default([])
+  status                   String         @default("pending") // 'pending' | 'connected' | 'reconnect_needed'
+  createdAt                DateTime       @default(now())
+  updatedAt                DateTime       @updatedAt
+}
+
+// In-flight sign-ins. `stateHash` is the SHA-256 of the state value (the raw
+// state is never stored); a row is consumed (deleted) by its first callback
+// and is invalid after `expiresAt`.
+// `connectionEncrypted` is the encrypted JSON of the client and endpoints the
+// sign-in was started with; the callback saves it as the connection only after
+// the token exchange succeeds, so an abandoned sign-in changes nothing.
+model McpOAuthRequest {
+  id                    String         @id @default(cuid())
+  serverId              String
+  server                AgentMcpServer @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  stateHash             String         @unique
+  codeVerifierEncrypted String
+  connectionEncrypted   String?
+  expectedIssuer        String
+  issRequired           Boolean        @default(false)
+  redirectUri           String
+  createdBy             String?
+  expiresAt             DateTime
+  createdAt             DateTime       @default(now())
+
+  @@index([serverId])
+  @@index([expiresAt])
 }
 
 // ─── GitHub Enterprise Apps ───────────────────────────────────────────────────

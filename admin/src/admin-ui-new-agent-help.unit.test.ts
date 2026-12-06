@@ -9,6 +9,7 @@ const NEW_AGENT_HELP_IDS = [
   "github-pat-vs-app",
   "github-app-id",
   "github-installation-id",
+  "restrict-slack-to-members",
 ];
 const TYPES = [{ name: "coding", displayName: "Coding Agent" }];
 const count = (html: string, needle: string) => html.split(needle).length - 1;
