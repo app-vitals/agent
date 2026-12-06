@@ -15,6 +15,7 @@ import {
 import {
   type AuthorizationServerMetadata,
   McpOAuthError,
+  selectTokenEndpointAuthMethod,
 } from "./mcp-oauth-flow.ts";
 import {
   type McpOAuthClientRegistration,
@@ -30,6 +31,7 @@ const SECRET = "cs-made-up-registered-secret";
 function ctx(
   extra: Partial<AuthorizationServerMetadata> = {},
   scopes: string[] = [],
+  redirectUri: string = REDIRECT,
 ): McpOAuthRegistrationContext {
   return {
     metadata: {
@@ -39,7 +41,7 @@ function ctx(
       registration_endpoint: "https://auth.example.test/register",
       ...extra,
     },
-    redirectUri: REDIRECT,
+    redirectUri,
     scopes,
   };
 }
@@ -158,6 +160,56 @@ describe("dcrClientStrategy", () => {
     err.mockRestore();
   });
 
+  it("refuses an oversized declared Content-Length before reading", async () => {
+    // A small, valid body: only the declared length can trip the cap.
+    const { strategy } = harness(
+      () =>
+        new Response(JSON.stringify({ client_id: "ok" }), {
+          status: 201,
+          headers: { "content-length": String(64 * 1024 + 1) },
+        }),
+    );
+    const e = await strategy.register(ctx()).catch((x) => x);
+    expect((e as McpOAuthError).code).toBe("invalid_client");
+    expect((e as Error).message).toContain("too large");
+  });
+
+  it("stops reading a streamed body once it passes 64 KiB", async () => {
+    let sent = 0;
+    const chunk = new Uint8Array(16 * 1024).fill(0x20);
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += chunk.byteLength;
+        controller.enqueue(chunk);
+      },
+    });
+    const { strategy } = harness(() => new Response(body, { status: 201 }));
+    const e = await strategy.register(ctx()).catch((x) => x);
+    expect((e as McpOAuthError).code).toBe("invalid_client");
+    expect((e as Error).message).toContain("too large");
+    expect(sent).toBeLessThanOrEqual(6 * chunk.byteLength);
+  });
+
+  it("caps by bytes, not UTF-16 code units", async () => {
+    // 30,000 three-byte characters: ~90 KB of UTF-8 but only 30,000 units.
+    const json = JSON.stringify({
+      client_id: "ok",
+      pad: "\u20ac".repeat(30_000),
+    });
+    expect(json.length).toBeLessThan(64 * 1024);
+    const { strategy } = harness(() => new Response(json, { status: 201 }));
+    const e = await strategy.register(ctx()).catch((x) => x);
+    expect((e as Error).message).toContain("too large");
+  });
+
+  it("accepts a multi-byte body under the cap", async () => {
+    const { strategy } = harness(() =>
+      created({ client_id: "dyn-\u20ac", client_name: "\u20ac".repeat(100) }),
+    );
+    const reg = await strategy.register(ctx());
+    expect(reg.clientId).toBe("dyn-\u20ac");
+  });
+
   it("fails cleanly when the endpoint is unsafe or unreachable", async () => {
     const strategy = dcrClientStrategy({
       cache: memoryCache(),
@@ -183,13 +235,42 @@ describe("dcrClientStrategy", () => {
 });
 
 describe("dcrAuthMethod", () => {
-  it("prefers none, then post, defaulting to basic", () => {
+  it("prefers none, then basic, then post, defaulting to basic", () => {
     expect(dcrAuthMethod(["client_secret_basic", "none"])).toBe("none");
-    expect(dcrAuthMethod(["client_secret_basic", "client_secret_post"])).toBe(
-      "client_secret_post",
+    expect(dcrAuthMethod(["client_secret_post", "client_secret_basic"])).toBe(
+      "client_secret_basic",
     );
+    expect(dcrAuthMethod(["client_secret_post"])).toBe("client_secret_post");
     expect(dcrAuthMethod(["client_secret_basic"])).toBe("client_secret_basic");
     expect(dcrAuthMethod(undefined)).toBe("client_secret_basic");
+  });
+
+  it("registers the secret method the token request will use", () => {
+    const lists: (string[] | undefined)[] = [
+      undefined,
+      ["client_secret_basic"],
+      ["client_secret_post"],
+      ["client_secret_post", "client_secret_basic"],
+      ["client_secret_basic", "client_secret_post"],
+      ["private_key_jwt", "client_secret_post"],
+    ];
+    for (const list of lists) {
+      expect(dcrAuthMethod(list)).toBe(
+        selectTokenEndpointAuthMethod(list, true),
+      );
+    }
+  });
+
+  it("refuses a server with no method this client can use", () => {
+    const e = (() => {
+      try {
+        return dcrAuthMethod(["private_key_jwt"]);
+      } catch (x) {
+        return x;
+      }
+    })();
+    expect(e).toBeInstanceOf(McpOAuthError);
+    expect((e as McpOAuthError).code).toBe("unsupported_auth_method");
   });
 });
 
@@ -202,7 +283,13 @@ describe("storeDcrClientCache", () => {
       },
       getConnection: async (id: string) => {
         const r = rows.get(id);
-        return r ? { registration: r.registration, issuer: r.issuer } : null;
+        return r
+          ? {
+              registration: r.registration,
+              issuer: r.issuer,
+              redirectUri: r.redirectUri ?? null,
+            }
+          : null;
       },
       getConnectionSecrets: async (id: string) => {
         const r = rows.get(id);
@@ -229,6 +316,7 @@ describe("storeDcrClientCache", () => {
       clientId: "dyn-4",
       clientSecret: SECRET,
       tokenEndpoint: "https://auth.example.test/token",
+      redirectUri: REDIRECT,
       scopes: ["read"],
     });
     expect(await cache.get(ctx())).toEqual({
@@ -236,6 +324,52 @@ describe("storeDcrClientCache", () => {
       clientId: "dyn-4",
       clientSecret: SECRET,
     });
+  });
+
+  it("ignores a client registered with a different redirect URI", async () => {
+    const { store } = fakeStore();
+    const cache = storeDcrClientCache(store, "srv-1");
+    await cache.put(ctx(), {
+      kind: "dcr",
+      clientId: "dyn-5",
+      clientSecret: SECRET,
+    });
+    expect(await cache.get(ctx())).not.toBeNull();
+    expect(
+      await cache.get(
+        ctx({}, [], "https://new-admin.example.com/oauth/callback"),
+      ),
+    ).toBeNull();
+  });
+
+  it("ignores a dcr row with no recorded redirect URI", async () => {
+    const { store, rows } = fakeStore();
+    const cache = storeDcrClientCache(store, "srv-1");
+    rows.set("srv-1", {
+      registration: "dcr",
+      issuer: "https://auth.example.test",
+      clientId: "legacy",
+    });
+    expect(await cache.get(ctx())).toBeNull();
+  });
+
+  it("re-registers through the strategy when the callback URL changed", async () => {
+    const { store } = fakeStore();
+    const cache = storeDcrClientCache(store, "srv-1");
+    let n = 0;
+    const { strategy, calls } = harness(
+      () => created({ client_id: `dyn-${++n}` }),
+      cache,
+    );
+    const first = await strategy.register(ctx());
+    expect((await strategy.register(ctx())).clientId).toBe(first.clientId);
+    const moved = "https://new-admin.example.com/oauth/callback";
+    const second = await strategy.register(ctx({}, [], moved));
+    expect(second.clientId).not.toBe(first.clientId);
+    expect(calls).toHaveLength(2);
+    expect(JSON.parse(String(calls[1]?.init.body)).redirect_uris).toEqual([
+      moved,
+    ]);
   });
 
   it("ignores a manual or other-issuer connection", async () => {

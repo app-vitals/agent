@@ -219,6 +219,7 @@ model McpOAuthConnection {
   tokenEndpoint            String?
   tokenEndpointAuthMethods String[]       @default([])
   resource                 String?
+  redirectUri              String? // the redirect URI a DCR client was registered with
   accessTokenEncrypted     String?
   refreshTokenEncrypted    String?
   expiresAt                DateTime?

@@ -154,6 +154,21 @@ describeOrSkip("MCP OAuth store", () => {
       });
     });
 
+    it("records the redirect URI a DCR client was registered with", async () => {
+      const v = await store.saveConnection(serverId, {
+        issuer: "https://auth.example.test",
+        registration: "dcr",
+        clientId: "dyn-1",
+        redirectUri: "https://admin.example.test/cb",
+      });
+      expect(v.redirectUri).toBe("https://admin.example.test/cb");
+      const manual = await store.saveConnection(serverId, {
+        issuer: "https://auth.example.test",
+        clientId: "manual-1",
+      });
+      expect(manual.redirectUri).toBeNull();
+    });
+
     it("stores a public client without a secret", async () => {
       const v = await store.saveConnection(serverId, {
         issuer: "https://auth.example.test",

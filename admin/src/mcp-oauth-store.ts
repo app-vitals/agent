@@ -49,6 +49,8 @@ export interface SaveMcpOAuthConnectionInput {
   tokenEndpoint?: string | null;
   tokenEndpointAuthMethods?: string[];
   resource?: string | null;
+  /** The redirect URI a DCR client was registered with; null otherwise. */
+  redirectUri?: string | null;
   scopes?: string[];
 }
 
@@ -65,6 +67,7 @@ export interface McpOAuthConnectionView {
   tokenEndpoint: string | null;
   tokenEndpointAuthMethods: string[];
   resource: string | null;
+  redirectUri: string | null;
   expiresAt: Date | null;
   scopes: string[];
   status: McpOAuthStatus;
@@ -142,6 +145,7 @@ interface ConnectionRow {
   tokenEndpoint: string | null;
   tokenEndpointAuthMethods: string[];
   resource: string | null;
+  redirectUri: string | null;
   accessTokenEncrypted: string | null;
   refreshTokenEncrypted: string | null;
   expiresAt: Date | null;
@@ -171,6 +175,7 @@ function toView(row: ConnectionRow): McpOAuthConnectionView {
     tokenEndpoint: row.tokenEndpoint,
     tokenEndpointAuthMethods: row.tokenEndpointAuthMethods ?? [],
     resource: row.resource,
+    redirectUri: row.redirectUri ?? null,
     expiresAt: row.expiresAt,
     scopes: row.scopes ?? [],
     status: row.status as McpOAuthStatus,
@@ -212,6 +217,7 @@ export class McpOAuthStore {
       tokenEndpoint: input.tokenEndpoint ?? null,
       tokenEndpointAuthMethods: input.tokenEndpointAuthMethods ?? [],
       resource: input.resource ?? null,
+      redirectUri: input.redirectUri ?? null,
       scopes: input.scopes ?? [],
       accessTokenEncrypted: null,
       refreshTokenEncrypted: null,
