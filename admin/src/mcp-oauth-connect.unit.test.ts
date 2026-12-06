@@ -570,3 +570,25 @@ describe("disconnect", () => {
     );
   });
 });
+
+describe("redirectUri", () => {
+  it("defaults to the API callback route", () => {
+    const { service } = build();
+    expect(service.redirectUri("a1", "s 1")).toBe(
+      "https://admin.example.test/agents/a1/mcp-servers/s%201/oauth/callback",
+    );
+  });
+
+  it("uses callbackBasePath for the UI callback route", () => {
+    const svc = new McpOAuthConnectService({
+      store: makeStore(),
+      servers: { list: async () => [SERVER] },
+      flowDeps: {} as never,
+      appBaseUrl: "https://admin.example.test/",
+      callbackBasePath: "/admin/agents/",
+    });
+    expect(svc.redirectUri("a1", "s1")).toBe(
+      "https://admin.example.test/admin/agents/a1/mcp-servers/s1/oauth/callback",
+    );
+  });
+});

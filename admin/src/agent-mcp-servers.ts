@@ -365,6 +365,19 @@ export class AgentMcpServerService {
     }
   }
 
+  /** Records who completed an OAuth sign-in for the server. */
+  async markAuthorized(
+    agentId: string,
+    id: string,
+    authorizedBy: string,
+  ): Promise<void> {
+    const result = await this.prisma.agentMcpServer.updateMany({
+      where: { id, agentId },
+      data: { authorizedBy, updatedAt: this.clock.now() },
+    });
+    if (result.count === 0) throw new NotFoundError("MCP server not found");
+  }
+
   /** All of the agent's servers, by name. Masked. */
   async list(agentId: string): Promise<AgentMcpServerView[]> {
     const rows = await this.prisma.agentMcpServer.findMany({

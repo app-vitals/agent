@@ -331,9 +331,12 @@ export async function startAdmin(
   // MCP OAuth connect flow: tokens need the strict crypto (no plain text), so
   // without SHIPWRIGHT_ENCRYPTION_KEY the routes answer 503.
   const mcpOAuthCrypto = makeStrictTokenCrypto();
-  const mcpOAuthConnectService = mcpOAuthCrypto
+  const mcpOAuthStore = mcpOAuthCrypto
+    ? new McpOAuthStore(prisma, mcpOAuthCrypto)
+    : undefined;
+  const mcpOAuthConnectService = mcpOAuthStore
     ? new McpOAuthConnectService({
-        store: new McpOAuthStore(prisma, mcpOAuthCrypto),
+        store: mcpOAuthStore,
         servers: agentMcpServerService,
         flowDeps: {
           fetch,
@@ -342,6 +345,8 @@ export async function startAdmin(
           random: (n) => globalThis.crypto.getRandomValues(new Uint8Array(n)),
         },
         appBaseUrl,
+        // The provider redirects the browser to the session-authenticated UI route.
+        callbackBasePath: "/admin/agents",
       })
     : undefined;
   // Read once at startup (not per-request) and interpolated into the
@@ -770,6 +775,9 @@ export async function startAdmin(
     agentPluginService,
     agentMarketplaceService,
     agentMcpServerService,
+    ...(mcpOAuthConnectService && mcpOAuthStore
+      ? { mcpOAuthConnectService, mcpOAuthStore }
+      : {}),
     agentMemberService,
     callerScopeResolver,
     agentService,
