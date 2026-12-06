@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { makeProcessNonDumpable } from "@app-vitals/agent-runtime/process-hardening";
+import {
+  isProcessLockedDown,
+  makeProcessNonDumpable,
+} from "@app-vitals/agent-runtime/process-hardening";
 
 describe("makeProcessNonDumpable", () => {
   test("calls prctl(PR_SET_DUMPABLE=4, 0)", () => {
@@ -42,4 +45,49 @@ describe("makeProcessNonDumpable", () => {
       expect(() => makeProcessNonDumpable()).not.toThrow();
     },
   );
+});
+
+describe("isProcessLockedDown", () => {
+  const stat = (uid: number) => () => ({ uid });
+
+  test("true when the pid's environ is not owned by us", () => {
+    expect(
+      isProcessLockedDown(42, { platform: "linux", uid: 1000, stat: stat(0) }),
+    ).toBe(true);
+  });
+
+  test("false when we own the pid's environ (still dumpable)", () => {
+    expect(
+      isProcessLockedDown(42, {
+        platform: "linux",
+        uid: 1000,
+        stat: stat(1000),
+      }),
+    ).toBe(false);
+  });
+
+  test("false when the pid cannot be inspected", () => {
+    expect(
+      isProcessLockedDown(42, {
+        platform: "linux",
+        uid: 1000,
+        stat: () => {
+          throw new Error("ENOENT");
+        },
+      }),
+    ).toBe(false);
+  });
+
+  test("true for root and off Linux, where the check does not apply", () => {
+    expect(
+      isProcessLockedDown(42, { platform: "linux", uid: 0, stat: stat(0) }),
+    ).toBe(true);
+    expect(
+      isProcessLockedDown(42, {
+        platform: "darwin",
+        uid: 1000,
+        stat: stat(1000),
+      }),
+    ).toBe(true);
+  });
 });

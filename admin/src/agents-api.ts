@@ -40,6 +40,7 @@ import {
   getOwnerAgentSpecialty,
   isAccountCreateErrorCode,
 } from "./account-agent-create.ts";
+import type { IsAdminSession } from "./admin-session.ts";
 import {
   reconcileAgentAfterAccountChange,
   reconcileAgentAfterPodServiceAccountChange,
@@ -62,12 +63,14 @@ import { deleteAgentFully } from "./agent-deletion.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
 import {
   type AgentGitHubAppService,
-  GH_APP_ENV_KEYS,
-  type LegacyGitHubAppEnvPatch,
   serializeAgentGitHubApp,
 } from "./agent-github-apps.ts";
 import type { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
+import {
+  type AgentMcpServerService,
+  serializeAgentMcpServer,
+} from "./agent-mcp-servers.ts";
 import type { AgentMemberService } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
 import {
@@ -102,6 +105,7 @@ import {
 import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
+  scopeCanManageAgent,
 } from "./caller-scope.ts";
 import type { ChatServiceProvisioningClient } from "./chat-service-provisioning-client.ts";
 import {
@@ -124,6 +128,7 @@ import {
 import type { GithubSyncService } from "./github-sync.ts";
 import { normalizeGithubUsername } from "./github-username.ts";
 import type { InstallationReposService } from "./installation-repos-service.ts";
+import type { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
 import {
   AddAgentReposBodySchema,
   AgentChatTokenUsageDailySchema,
@@ -137,6 +142,9 @@ import {
   AgentGitHubInstallationsSnapshotSchema,
   AgentIdParamSchema,
   AgentMarketplaceSchema,
+  AgentMcpServerIdParamSchema,
+  AgentMcpServerResolvedSchema,
+  AgentMcpServerSchema,
   AgentPluginSchema,
   AgentRepoParamSchema,
   AgentSummarySchema,
@@ -149,6 +157,7 @@ import {
   CreateAgentCronJobBodySchema,
   CreateAgentCronRunBodySchema,
   CreateAgentGitHubAppBodySchema,
+  CreateAgentMcpServerBodySchema,
   CreateAgentPluginBodySchema,
   CreateAgentTokenBodySchema,
   CreateAgentTokenResponseSchema,
@@ -167,6 +176,13 @@ import {
   ErrorSchema,
   ListCronRunsQuerySchema,
   MarketplaceIdParamSchema,
+  McpOAuthCallbackQuerySchema,
+  McpOAuthCallbackResultSchema,
+  McpOAuthDisconnectResultSchema,
+  McpOAuthProbeBodySchema,
+  McpOAuthProbeResultSchema,
+  McpOAuthStartBodySchema,
+  McpOAuthStartResultSchema,
   type ModelBreakdownEntry,
   OkSchema,
   PatchAgentBodySchema,
@@ -180,6 +196,7 @@ import {
   TokenIdParamSchema,
   ToolIdParamSchema,
   UpdateAgentGitHubAppBodySchema,
+  UpdateAgentMcpServerBodySchema,
   UpsertAgentMarketplaceBodySchema,
   UpsertChatTokenDailyBodySchema,
 } from "./openapi-schemas.ts";
@@ -194,6 +211,7 @@ import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 import { managedReconcileTargets } from "./startup-policy-reconcile.ts";
 import {
   assertToolsTokenPreCheck,
+  resolveMintKind,
   type ToolsTokenPolicyRule,
 } from "./tools-token-policy.ts";
 
@@ -265,12 +283,23 @@ export interface AdminDeps {
    */
   agentGitHubAppService?: Pick<
     AgentGitHubAppService,
-    | "list"
-    | "create"
-    | "update"
-    | "delete"
-    | "applyLegacyEnvPatch"
-    | "removeLegacyEnvKeys"
+    "list" | "create" | "update" | "delete"
+  >;
+  /**
+   * Per-agent MCP servers. Optional (additive); absent means the
+   * /agents/{id}/mcp-servers routes answer 503.
+   */
+  agentMcpServerService?: Pick<
+    AgentMcpServerService,
+    "list" | "create" | "update" | "delete" | "listResolved"
+  >;
+  /**
+   * MCP OAuth connect flow. Optional (additive); absent means the
+   * /agents/{id}/mcp-oauth and .../mcp-servers/{serverId}/oauth routes answer 503.
+   */
+  mcpOAuthConnectService?: Pick<
+    McpOAuthConnectService,
+    "probe" | "start" | "callback" | "disconnect"
   >;
   agentMemberService: Pick<
     AgentMemberService,
@@ -366,6 +395,8 @@ export interface AdminDeps {
   sessionSecret: string;
   /** Parsed SHIPWRIGHT_ADMIN_API_KEYS — optional; absent means env key auth is disabled. */
   adminApiKeys?: Map<string, AdminApiKey>;
+  /** Re-derives the session admin flag from the allow-list per request. */
+  isAdminSession?: IsAdminSession;
   /** Extension-declared tools-token rules (tools-token-policy.ts). */
   toolsTokenPolicy?: readonly ToolsTokenPolicyRule[];
   /**
@@ -757,7 +788,7 @@ const GithubSyncPreviewSchema = z
   .object({
     status: z.enum(["previewed", "skipped"]).openapi({
       description:
-        "`skipped` (not an error) when no GitHub username is bound, the user is not found or unverified, the agent has no GH_APP_ID, or the Apps are not configured; `reason` says why.",
+        "`skipped` (not an error) when no GitHub username is bound, the user is not found or unverified, the agent has no GitHub App, or the Apps are not configured; `reason` says why.",
     }),
     reason: z.string().optional(),
     appsState: AppsStateSchema.optional(),
@@ -954,7 +985,7 @@ const patchAgentRoute = createRoute({
   path: "/agents/{id}",
   summary: "Update an agent",
   description:
-    "Admin-only. Updates `selfHosted`, `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `slackId`, `trialExpiresAt`, `githubUsername` (platform admin only — 403 otherwise; `null` clears it; lower-cased on save; 422 for invalid GitHub login syntax; no GitHub call), `accountId` (platform admin only — 403 for session members; `null` clears it; reconciles the workload of in-cluster agents; does not move historical task-store rows), and/or `podServiceAccountName` (platform admin only — 403 otherwise; `null` clears it; 409 unless SHIPWRIGHT_K8S_AGENT_POD_SERVICE_ACCOUNT_ENABLED is on; 422 for agents with a per-agent federated identity; reconciles the workload so the pod is recreated under the new ServiceAccount). `specialty` (platform admin only — 403 otherwise; 422 when the type is unknown; a no-op when unchanged; otherwise persists the new type, reconciles the agent's system crons against it — system crons the new type does not declare are deleted, user crons survive — and reconciles the workload of in-cluster agents so the pod runs the image mapped to the new specialty). `trialExpiryWarnedAt` is not updatable via this route. `repos` here REPLACES the whole list; for incremental changes use `POST /agents/{id}/repos` (add) and `DELETE /agents/{id}/repos/{owner}/{name}` (remove). Returns the updated agent, including a `warning` field when `restrictSlackToMembers` is set true on an agent with zero members.",
+    "Admin-only. Updates `selfHosted` (platform admin only to change — 403 otherwise; sending the current value is a no-op), `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `slackId`, `trialExpiresAt`, `githubUsername` (platform admin only — 403 otherwise; `null` clears it; lower-cased on save; 422 for invalid GitHub login syntax; no GitHub call), `accountId` (platform admin only — 403 for session members; `null` clears it; reconciles the workload of in-cluster agents; does not move historical task-store rows), and/or `podServiceAccountName` (platform admin only — 403 otherwise; `null` clears it; 409 unless SHIPWRIGHT_K8S_AGENT_POD_SERVICE_ACCOUNT_ENABLED is on; 422 for agents with a per-agent federated identity; reconciles the workload so the pod is recreated under the new ServiceAccount). `specialty` (platform admin only — 403 otherwise; 422 when the type is unknown; a no-op when unchanged; otherwise persists the new type, reconciles the agent's system crons against it — system crons the new type does not declare are deleted, user crons survive — and reconciles the workload of in-cluster agents so the pod runs the image mapped to the new specialty). `trialExpiryWarnedAt` is not updatable via this route. `repos` here REPLACES the whole list; for incremental changes use `POST /agents/{id}/repos` (add) and `DELETE /agents/{id}/repos/{owner}/{name}` (remove). Returns the updated agent, including a `warning` field when `restrictSlackToMembers` is set true on an agent with zero members.",
   request: {
     params: AgentIdParamSchema,
     body: {
@@ -1230,6 +1261,211 @@ const deleteGitHubAppRoute = createRoute({
     204: { description: "GitHub App removed" },
     404: { description: "GitHub App not found", ...jsonError },
     503: { description: "GitHub Apps not configured", ...jsonError },
+  },
+});
+
+const McpServerWrapperSchema = z
+  .object({ server: AgentMcpServerSchema })
+  .openapi("AgentMcpServerWrapper");
+
+const McpServersWrapperSchema = z
+  .object({ servers: z.array(AgentMcpServerSchema) })
+  .openapi("AgentMcpServersWrapper");
+
+const McpServersResolvedWrapperSchema = z
+  .object({ servers: z.array(AgentMcpServerResolvedSchema) })
+  .openapi("AgentMcpServersResolvedWrapper");
+
+const listMcpServersRoute = createRoute({
+  method: "get",
+  path: "/agents/{id}/mcp-servers",
+  summary: "List MCP servers",
+  description:
+    "Returns the agent's MCP servers by name. Credential values are masked as `***`; only the credential names are returned.",
+  request: { params: AgentIdParamSchema },
+  responses: {
+    200: {
+      description: "List of MCP servers",
+      content: { "application/json": { schema: McpServersWrapperSchema } },
+    },
+    503: { description: "MCP servers not configured", ...jsonError },
+  },
+});
+
+const createMcpServerRoute = createRoute({
+  method: "post",
+  path: "/agents/{id}/mcp-servers",
+  summary: "Add an MCP server",
+  description:
+    "Adds an MCP server to the agent. Credentials are encrypted and never returned. 409 when the agent already has this `name`; 422 on an invalid field. Only the agent's owner or an admin may call this (403 otherwise); `authorizedBy` is set from the caller.",
+  request: {
+    params: AgentIdParamSchema,
+    body: {
+      content: {
+        "application/json": { schema: CreateAgentMcpServerBodySchema },
+      },
+    },
+  },
+  responses: {
+    201: {
+      description: "MCP server added",
+      content: { "application/json": { schema: McpServerWrapperSchema } },
+    },
+    400: { description: "Bad request", ...jsonError },
+    409: { description: "Name already used", ...jsonError },
+    422: { description: "Invalid field", ...jsonError },
+    403: { description: "Only the agent owner or an admin", ...jsonError },
+    503: { description: "MCP servers not configured", ...jsonError },
+  },
+});
+
+const resolvedMcpServersRoute = createRoute({
+  method: "get",
+  path: "/agents/{id}/mcp-servers/resolved",
+  summary: "Resolve MCP servers (runtime only)",
+  description:
+    "Returns the agent's enabled MCP servers with decrypted credentials. Accepted only for the agent's own runtime-kind token: tools-kind tokens, other agents' tokens, admin keys and sessions get 403.",
+  request: { params: AgentIdParamSchema },
+  responses: {
+    200: {
+      description: "Enabled MCP servers with decrypted credentials",
+      content: {
+        "application/json": { schema: McpServersResolvedWrapperSchema },
+      },
+    },
+    403: { description: "Not a runtime-kind token", ...jsonError },
+    503: { description: "MCP servers not configured", ...jsonError },
+  },
+});
+
+const updateMcpServerRoute = createRoute({
+  method: "patch",
+  path: "/agents/{id}/mcp-servers/{serverId}",
+  summary: "Update an MCP server",
+  description:
+    "Partial update: omitted fields are unchanged. `credentials` replaces the whole stored set and is never returned.",
+  request: {
+    params: AgentMcpServerIdParamSchema,
+    body: {
+      content: {
+        "application/json": { schema: UpdateAgentMcpServerBodySchema },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "MCP server updated",
+      content: { "application/json": { schema: McpServerWrapperSchema } },
+    },
+    400: { description: "Bad request", ...jsonError },
+    404: { description: "MCP server not found", ...jsonError },
+    409: { description: "Name already used", ...jsonError },
+    422: { description: "Invalid field", ...jsonError },
+    403: { description: "Only the agent owner or an admin", ...jsonError },
+    503: { description: "MCP servers not configured", ...jsonError },
+  },
+});
+
+const deleteMcpServerRoute = createRoute({
+  method: "delete",
+  path: "/agents/{id}/mcp-servers/{serverId}",
+  summary: "Remove an MCP server",
+  description:
+    "Removes the server by id. 404 when the id does not exist or belongs to a different agent.",
+  request: { params: AgentMcpServerIdParamSchema },
+  responses: {
+    204: { description: "MCP server removed" },
+    404: { description: "MCP server not found", ...jsonError },
+    403: { description: "Only the agent owner or an admin", ...jsonError },
+    503: { description: "MCP servers not configured", ...jsonError },
+  },
+});
+
+const mcpOAuthResponses = {
+  400: { description: "Invalid state, issuer or response", ...jsonError },
+  403: { description: "Only the agent owner or an admin", ...jsonError },
+  404: { description: "MCP server not found", ...jsonError },
+  422: { description: "Invalid or blocked request", ...jsonError },
+  502: { description: "Provider or server unreachable", ...jsonError },
+  503: { description: "MCP OAuth not configured", ...jsonError },
+};
+
+const probeMcpOAuthRoute = createRoute({
+  method: "post",
+  path: "/agents/{id}/mcp-oauth/probe",
+  summary: "Probe an MCP server URL for its sign-in needs",
+  description:
+    "Reports whether the server needs OAuth, a pasted token or nothing, with the discovered issuer. The fetch is SSRF-guarded: blocked or unreachable URLs get 422 or 502. Only the agent's owner or an admin may call this.",
+  request: {
+    params: AgentIdParamSchema,
+    body: {
+      content: { "application/json": { schema: McpOAuthProbeBodySchema } },
+    },
+  },
+  responses: {
+    200: {
+      description: "Probe result",
+      content: { "application/json": { schema: McpOAuthProbeResultSchema } },
+    },
+    ...mcpOAuthResponses,
+  },
+});
+
+const startMcpOAuthRoute = createRoute({
+  method: "post",
+  path: "/agents/{id}/mcp-servers/{serverId}/oauth/start",
+  summary: "Start an MCP OAuth sign-in",
+  description:
+    "Records the sign-in request and returns the provider's authorization URL. Only the agent's owner or an admin may call this.",
+  request: {
+    params: AgentMcpServerIdParamSchema,
+    body: {
+      content: { "application/json": { schema: McpOAuthStartBodySchema } },
+    },
+  },
+  responses: {
+    200: {
+      description: "Authorization URL",
+      content: { "application/json": { schema: McpOAuthStartResultSchema } },
+    },
+    ...mcpOAuthResponses,
+  },
+});
+
+const callbackMcpOAuthRoute = createRoute({
+  method: "get",
+  path: "/agents/{id}/mcp-servers/{serverId}/oauth/callback",
+  summary: "Finish an MCP OAuth sign-in",
+  description:
+    "The provider redirects here. Validates state and iss, exchanges the code with the stored PKCE verifier and stores the tokens. The response never contains a code or token. Only the agent's owner or an admin may call this.",
+  request: {
+    params: AgentMcpServerIdParamSchema,
+    query: McpOAuthCallbackQuerySchema,
+  },
+  responses: {
+    200: {
+      description: "Connected",
+      content: { "application/json": { schema: McpOAuthCallbackResultSchema } },
+    },
+    ...mcpOAuthResponses,
+  },
+});
+
+const disconnectMcpOAuthRoute = createRoute({
+  method: "delete",
+  path: "/agents/{id}/mcp-servers/{serverId}/oauth",
+  summary: "Disconnect an MCP OAuth sign-in",
+  description:
+    "Revokes the tokens at the provider (RFC 7009, best effort) and deletes the stored tokens either way; `revokeError` reports a failed revoke. Only the agent's owner or an admin may call this.",
+  request: { params: AgentMcpServerIdParamSchema },
+  responses: {
+    200: {
+      description: "Disconnected",
+      content: {
+        "application/json": { schema: McpOAuthDisconnectResultSchema },
+      },
+    },
+    ...mcpOAuthResponses,
   },
 });
 
@@ -1944,7 +2180,7 @@ const installationReposErrors = {
   403: { description: "Platform admin required", ...jsonError },
   404: { description: "Agent not found", ...jsonError },
   422: {
-    description: "Agent has no GH_APP_ID (its own GitHub App is not set up)",
+    description: "Agent has no GitHub App (its own GitHub App is not set up)",
     ...jsonError,
   },
   503: { description: "GitHub Apps are not configured", ...jsonError },
@@ -1955,7 +2191,7 @@ const listInstallationReposRoute = createRoute({
   path: "/agents/{id}/github-installation/repos",
   summary: "List the repos on the agent App's installation",
   description:
-    "Platform-admin only (session members, ops keys and agent keys get 403). Per org the agent's own GitHub App (its GH_APP_ID) is installed on, lists the installation's repos from the background-synced cache; it makes no GitHub call. Sync detail (`complete`, `syncedAt`, `reposSeen`, `totalCount`, `lastError`, `rateLimitResetAt`) is reported per org and overall. When the agent has a bound githubUsername, each repo carries `userCanPush` from cached access rows only when that org's snapshot is complete and every repo has an answer; otherwise the field is omitted (never false). 404 for an unknown agent; 422 when the agent has no GH_APP_ID.",
+    "Platform-admin only (session members, ops keys and agent keys get 403). Per org the agent's own GitHub App is installed on, lists the installation's repos from the background-synced cache; it makes no GitHub call. Sync detail (`complete`, `syncedAt`, `reposSeen`, `totalCount`, `lastError`, `rateLimitResetAt`) is reported per org and overall. When the agent has a bound githubUsername, each repo carries `userCanPush` from cached access rows only when that org's snapshot is complete and every repo has an answer; otherwise the field is omitted (never false). 404 for an unknown agent; 422 when the agent has no GitHub App.",
   request: { params: AgentIdParamSchema },
   responses: {
     200: {
@@ -1982,7 +2218,7 @@ const githubSyncPreviewRoute = createRoute({
   path: "/agents/{id}/github-sync/preview",
   summary: "Preview syncing the agent's GitHub access with its bound user",
   description:
-    "Platform-admin only (session members, ops keys and agent keys get 403). Read-only: nothing is changed or audited. Lists (1) repos to add to the agent App's installation, (2) installation repos to remove and (3) agent repos to remove, based on what the bound githubUsername can push to, plus the agent's open tasks and PRs the removals would block (via the optional open-work port; a port failure is a warning). The agent's repos are never added to. Orgs whose access listing is missing, partial or failed, or whose lookup App is not installed or installed on selected repositories only, are skipped (adds included) and reported. 200 with `status: skipped` when the user is unbound, not found or unverified, the agent has no GH_APP_ID, or the Apps are not configured.",
+    "Platform-admin only (session members, ops keys and agent keys get 403). Read-only: nothing is changed or audited. Lists (1) repos to add to the agent App's installation, (2) installation repos to remove and (3) agent repos to remove, based on what the bound githubUsername can push to, plus the agent's open tasks and PRs the removals would block (via the optional open-work port; a port failure is a warning). The agent's repos are never added to. Orgs whose access listing is missing, partial or failed, or whose lookup App is not installed or installed on selected repositories only, are skipped (adds included) and reported. 200 with `status: skipped` when the user is unbound, not found or unverified, the agent has no GitHub App, or the Apps are not configured.",
   request: { params: AgentIdParamSchema },
   responses: {
     200: {
@@ -2262,6 +2498,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     slackConfigTokens,
     sessionSecret,
     adminApiKeys,
+    isAdminSession,
     sentryClient,
     pool,
   } = deps;
@@ -2275,6 +2512,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     sessionSecret,
     agentTokenService,
     adminApiKeys,
+    isAdminSession,
   })({
     agentMemberService,
     callerScopeResolver,
@@ -2424,6 +2662,18 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     if (body.accountId !== undefined) {
       if (c.get("isAdmin") !== true) {
         throw new ForbiddenError("Admin access required to change accountId");
+      }
+    }
+    // selfHosted — platform-admin only to change: a self-hosted agent may mint
+    // runtime tokens (resolveMintKind), which read env and GitHub App
+    // credentials from /config. Echoing the current value stays allowed.
+    if (body.selfHosted !== undefined && c.get("isAdmin") !== true) {
+      const current = await agentService.getDetail(agentId);
+      if (!current) {
+        throw new NotFoundError(`agent ${agentId} not found`);
+      }
+      if (current.selfHosted !== body.selfHosted) {
+        throw new ForbiddenError("Admin access required to change selfHosted");
       }
     }
     // GHE-2.1: githubUsername — platform-admin only; syntax check only (no
@@ -2913,75 +3163,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
 
   // ─── Env vars ──────────────────────────────────────────────────────────────
 
-  /**
-   * multi-github-apps 1.5: GH_APP_* env writes are mirrored into the
-   * AgentGitHubApp table, which readers prefer. The env write has already
-   * succeeded and stays authoritative for the runtime until 1.11, so a table
-   * failure (e.g. a malformed slug) is logged by name only, never fails the
-   * request, and never echoes a value.
-   */
-  const mirrorGitHubAppEnv = async (
-    agentId: string,
-    env: Record<string, string>,
-  ): Promise<void> => {
-    const patch: LegacyGitHubAppEnvPatch = {};
-    for (const key of GH_APP_ENV_KEYS) {
-      const value = env[key];
-      if (value !== undefined) patch[key] = value;
-    }
-    if (Object.keys(patch).length === 0) return;
-    try {
-      await deps.agentGitHubAppService?.applyLegacyEnvPatch(agentId, patch);
-    } catch (err) {
-      console.error(
-        "[agents-api] could not mirror GH_APP_* env to the GitHub App table:",
-        err instanceof Error ? err.name : "unknown error",
-      );
-    }
-  };
-  const isGitHubAppEnvKey = (key: string): boolean =>
-    (GH_APP_ENV_KEYS as readonly string[]).includes(key);
-  /**
-   * Mirror removing GH_APP_* env keys into the table; same failure policy.
-   * All keys go in one call so they act on the same row: the one matching
-   * `appId` when given, else the primary.
-   */
-  const mirrorGitHubAppEnvRemoval = async (
-    agentId: string,
-    keys: readonly string[],
-    appId?: string,
-  ): Promise<void> => {
-    if (keys.length === 0) return;
-    try {
-      await deps.agentGitHubAppService?.removeLegacyEnvKeys(
-        agentId,
-        keys,
-        appId,
-      );
-    } catch (err) {
-      console.error(
-        `[agents-api] could not mirror ${keys.join(", ")} removal to the GitHub App table:`,
-        err instanceof Error ? err.name : "unknown error",
-      );
-    }
-  };
-
   // POST /agents/:id/envs — replace all env vars (bulk upsert)
   app.openapi(upsertEnvsRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
     await agentEnvService.upsert(agentId, body);
-    await mirrorGitHubAppEnv(agentId, body);
-    // Replace-all drops every key the body omits, so omitted GH_APP_* keys
-    // must leave the table too (readers prefer the table). One call, so the
-    // target is resolved once and other apps are never touched. The target is
-    // the row the body's GH_APP_ID names (the one mirrorGitHubAppEnv just
-    // wrote), else the primary.
-    await mirrorGitHubAppEnvRemoval(
-      agentId,
-      GH_APP_ENV_KEYS.filter((key) => body[key] === undefined),
-      body.GH_APP_ID,
-    );
     return c.json({ ok: true } as const, 201);
   });
 
@@ -3004,7 +3190,6 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       env,
       secretKeys ? new Set(secretKeys) : undefined,
     );
-    await mirrorGitHubAppEnv(agentId, env);
     return c.json({ ok: true } as const, 200);
   });
 
@@ -3012,9 +3197,6 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   app.openapi(deleteEnvKeyRoute, async (c) => {
     const { id: agentId, key } = c.req.valid("param");
     await agentEnvService.deleteKey(agentId, key);
-    if (isGitHubAppEnvKey(key)) {
-      await mirrorGitHubAppEnvRemoval(agentId, [key]);
-    }
     return c.body(null, 204);
   });
 
@@ -3324,10 +3506,16 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   app.openapi(createTokenRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
+    const agent = await agentService.getDetail(agentId);
+    const kind = resolveMintKind({
+      isAdmin: c.get("isAdmin") === true,
+      selfHosted: agent?.selfHosted === true,
+      requested: body?.kind,
+    });
     const { token, rawToken } = await agentTokenService.create(
       agentId,
       body?.label,
-      body?.kind,
+      kind,
     );
     // Return the token record (without the hashed token value) + rawToken
     const { token: _hash, ...tokenMeta } = token;
@@ -3572,6 +3760,163 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       throw new NotFoundError("GitHub App not found");
     }
     return c.body(null, 204);
+  });
+
+  // ─── MCP servers ───────────────────────────────────────────────────────────
+  // Credentials are write-only: every admin response goes through
+  // serializeAgentMcpServer; only /resolved returns values, to runtime tokens.
+
+  const mcpServerService = () => {
+    if (!deps.agentMcpServerService) {
+      throw new ApiError(503, "MCP servers are not configured");
+    }
+    return deps.agentMcpServerService;
+  };
+
+  app.openapi(listMcpServersRoute, async (c) => {
+    const { id: agentId } = c.req.valid("param");
+    const rows = await mcpServerService().list(agentId);
+    return c.json({ servers: rows.map(serializeAgentMcpServer) }, 200);
+  });
+
+  // Writes: the agent's owning-account owner or a platform admin only (the
+  // same predicate as the rest of agent management). Agent tokens, platform
+  // keys and members get 403. Reads follow the generic agent read rules.
+  const assertCanManageMcp = async (
+    c: {
+      get: (k: "isAdmin" | "callerEmail") => unknown;
+    },
+    agentId: string,
+  ) => {
+    if (c.get("isAdmin") === true) return;
+    const email = c.get("callerEmail") as string | undefined;
+    if (email) {
+      const [scope, agent] = await Promise.all([
+        callerScopeResolver(email, false),
+        agentService.getDetail(agentId),
+      ]);
+      if (scopeCanManageAgent(scope, agent?.accountId)) return;
+    }
+    throw new ForbiddenError(
+      "Only the agent's owner or an admin can change MCP servers",
+    );
+  };
+
+  // Server-side identity of the caller authorizing a write; never from a body.
+  const mcpAuthorizer = (c: {
+    get: (k: "callerEmail" | "caller") => unknown;
+  }): string | null =>
+    (c.get("callerEmail") as string | undefined) ??
+    (c.get("caller") as { name: string } | undefined)?.name ??
+    null;
+
+  app.openapi(createMcpServerRoute, async (c) => {
+    const { id: agentId } = c.req.valid("param");
+    await assertCanManageMcp(c, agentId);
+    const row = await mcpServerService().create(
+      agentId,
+      c.req.valid("json"),
+      mcpAuthorizer(c),
+    );
+    return c.json({ server: serializeAgentMcpServer(row) }, 201);
+  });
+
+  // Runtime-only: the middleware already rejects other agents' tokens and the
+  // tools policy rejects tools-kind; this check also refuses admin keys and
+  // sessions, which carry no runtime-kind token.
+  app.openapi(resolvedMcpServersRoute, async (c) => {
+    const { id: agentId } = c.req.valid("param");
+    const scope = c.get("scope");
+    if (
+      scope?.kind !== "agent" ||
+      scope.agentId !== agentId ||
+      scope.tokenKind !== "runtime"
+    ) {
+      throw new ForbiddenError(
+        "Only the agent's runtime token can resolve MCP servers",
+      );
+    }
+    const servers = await mcpServerService().listResolved(agentId);
+    return c.json({ servers }, 200);
+  });
+
+  app.openapi(updateMcpServerRoute, async (c) => {
+    const { id: agentId, serverId } = c.req.valid("param");
+    await assertCanManageMcp(c, agentId);
+    const row = await mcpServerService().update(
+      agentId,
+      serverId,
+      c.req.valid("json"),
+      mcpAuthorizer(c),
+    );
+    return c.json({ server: serializeAgentMcpServer(row) }, 200);
+  });
+
+  app.openapi(deleteMcpServerRoute, async (c) => {
+    const { id: agentId, serverId } = c.req.valid("param");
+    await assertCanManageMcp(c, agentId);
+    if (!(await mcpServerService().delete(agentId, serverId))) {
+      throw new NotFoundError("MCP server not found");
+    }
+    return c.body(null, 204);
+  });
+
+  // ─── MCP OAuth connect ────────────────────────────────────────────────────
+  // Same owner-or-admin rule as the MCP server writes. Nothing returned here
+  // carries a code, token or secret.
+
+  const mcpOAuthService = () => {
+    if (!deps.mcpOAuthConnectService) {
+      throw new ApiError(503, "MCP OAuth is not configured");
+    }
+    return deps.mcpOAuthConnectService;
+  };
+
+  app.openapi(probeMcpOAuthRoute, async (c) => {
+    const { id: agentId } = c.req.valid("param");
+    await assertCanManageMcp(c, agentId);
+    const { url } = c.req.valid("json");
+    return c.json(await mcpOAuthService().probe(url), 200);
+  });
+
+  app.openapi(startMcpOAuthRoute, async (c) => {
+    const { id: agentId, serverId } = c.req.valid("param");
+    await assertCanManageMcp(c, agentId);
+    const body = c.req.valid("json");
+    const out = await mcpOAuthService().start(agentId, serverId, {
+      clientId: body.clientId,
+      clientSecret: body.clientSecret,
+      createdBy: mcpAuthorizer(c),
+    });
+    return c.json(
+      {
+        authorizationUrl: out.authorizationUrl,
+        expiresAt: out.expiresAt.toISOString(),
+      },
+      200,
+    );
+  });
+
+  app.openapi(callbackMcpOAuthRoute, async (c) => {
+    const { id: agentId, serverId } = c.req.valid("param");
+    await assertCanManageMcp(c, agentId);
+    const params = new URL(c.req.url).searchParams;
+    const out = await mcpOAuthService().callback(agentId, serverId, params);
+    return c.json(
+      {
+        serverId: out.serverId,
+        status: out.status,
+        scopes: out.scopes,
+        expiresAt: out.expiresAt ? out.expiresAt.toISOString() : null,
+      },
+      200,
+    );
+  });
+
+  app.openapi(disconnectMcpOAuthRoute, async (c) => {
+    const { id: agentId, serverId } = c.req.valid("param");
+    await assertCanManageMcp(c, agentId);
+    return c.json(await mcpOAuthService().disconnect(agentId, serverId), 200);
   });
 
   // ─── Cron-run token stats ──────────────────────────────────────────────────

@@ -118,7 +118,7 @@ interface SelectInstallationsInput {
   scopedRepos: string[];
   /** agentReposRef.hasSynced() — false means scope is unknown. */
   scopeSynced: boolean;
-  /** GH_APP_INSTALLATION_ID, if set. */
+  /** The app's pinned installation id, if set. */
   pinnedId?: number | null;
 }
 
@@ -182,7 +182,7 @@ export function selectInstallations(
 
 /** One app's selection, the input to mergeInstallationsByOwner. */
 export interface AppInstallationSelection {
-  /** null for the single GH_APP_* env app (its snapshot carries no appId). */
+  /** null for a single unnamed app (its snapshot carries no appId). */
   appId: string | null;
   /** Lowest wins when two apps are installed on the same owner. */
   priority: number;
@@ -281,7 +281,7 @@ export interface InstallationState {
 
 /** One GitHub App the manager discovers installations for. */
 export interface ManagedGitHubApp {
-  /** null for the single GH_APP_* env app — its state then carries no appId. */
+  /** null for a single unnamed app (the manager's `auth` option) — its state then carries no appId. */
   appId: string | null;
   /** Lowest wins when two apps are installed on the same owner. */
   priority: number;

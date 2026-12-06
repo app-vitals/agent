@@ -57,6 +57,11 @@ function makeMinimalDeps(overrides: Partial<AdminUIDeps>): AdminUIDeps {
         deleteMany: async () => ({ count: 0 }),
       },
     },
+    agentGitHubAppService: {
+      getPrimary: async () => null,
+      applyAppPatch: async () => null,
+      create: async () => ({}) as never,
+    },
     agentEnvService: {
       getByAgentId: async () => null,
       upsert: async () => {},

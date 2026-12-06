@@ -19,11 +19,8 @@
 import { createPrivateKey } from "node:crypto";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
-import type { AgentEnvService } from "./agent-envs.ts";
-import {
-  type AgentGitHubAppService,
-  overlayGitHubAppEnv,
-} from "./agent-github-apps.ts";
+import type { IsAdminSession } from "./admin-session.ts";
+import type { AgentGitHubAppService } from "./agent-github-apps.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
 import type { AgentService } from "./agents.ts";
 import {
@@ -91,16 +88,16 @@ export interface GithubEnterpriseApiDeps {
     "list" | "get" | "save" | "delete" | "getPrivateKey" | "recordValidation"
   >;
   agentService: Pick<AgentService, "getSummary">;
-  agentEnvService: Pick<AgentEnvService, "getByAgentId">;
   /**
-   * The agent's GitHub Apps (AgentGitHubApp rows). Optional and additive:
-   * install/uninstall resolve the named App from it, and fall back to the
-   * legacy GH_APP_* env rows when it is absent or the agent has no rows. The
-   * agent's primary App (the first row) backs the org-list App lookup.
+   * The agent's GitHub Apps (AgentGitHubApp rows): install/uninstall resolve
+   * the named App from it. The agent's primary App (the first row) backs the
+   * org-list App lookup.
    */
-  agentGitHubAppService?: Pick<AgentGitHubAppService, "list">;
+  agentGitHubAppService: Pick<AgentGitHubAppService, "list">;
   sessionSecret: string;
   adminApiKeys?: Map<string, AdminApiKey>;
+  /** Re-derives the session admin flag from the allow-list per request. */
+  isAdminSession?: IsAdminSession;
   agentTokenService: Pick<AgentTokenService, "validate">;
   /**
    * GLC-2.4: marks the GitHub cache stale. Backs POST /github-enterprise/refresh
@@ -233,6 +230,16 @@ const OrgsQuerySchema = AccountQuerySchema.extend({
     .min(1)
     .optional()
     .openapi({ param: { name: "agentId", in: "query" } }),
+  appId: z
+    .string()
+    .min(1)
+    .optional()
+    .openapi({
+      param: { name: "appId", in: "query" },
+      example: "12345",
+      description:
+        "Which of the agent's GitHub Apps to report installed state for (App id or row id). Required with agentId when the agent has more than one App.",
+    }),
 });
 
 const OrgsResultSchema = z
@@ -241,7 +248,7 @@ const OrgsResultSchema = z
     agentAppSlug: z.string().nullable().optional(),
     agentAppReason: z.string().nullable().optional().openapi({
       description:
-        "Why the agent's App cannot be installed through the enterprise API (private App with no stored GH_APP_CLIENT_ID, or no App at all). Null when it can; present only with agentId.",
+        "Why the agent's App cannot be installed through the enterprise API (private App with no stored client id, or no App at all). Null when it can; present only with agentId.",
     }),
     orgs: z.array(
       z.object({
@@ -488,7 +495,7 @@ const installRoute = createRoute({
   tags,
   summary: "Install an agent's App on an organization",
   description:
-    "Admin-only. The App is chosen with `appId` (required, 422, when the agent has more than one App; 404 when the agent has no such App). Uses the App's stored client id when set; otherwise resolves the stored GH_APP_SLUG and looks the App up through the public GET /apps/{slug} to get its client id. Installs it on the org with the installer App. 422 for an agent with neither a stored client id nor a slug, and for a private App (not visible to the public lookup) with no stored client id; 409 when the installer App is not configured.",
+    "Admin-only. The App is chosen with `appId` (required, 422, when the agent has more than one App; 404 when the agent has no such App). Uses the App's stored client id when set; otherwise resolves the stored slug and looks the App up through the public GET /apps/{slug} to get its client id. Installs it on the org with the installer App. 422 for an agent with neither a stored client id nor a slug, and for a private App (not visible to the public lookup) with no stored client id; 409 when the installer App is not configured.",
   request: {
     params: OrgParamSchema,
     query: AccountQuerySchema,
@@ -756,6 +763,7 @@ export function createGithubEnterpriseApp(
       sessionSecret: deps.sessionSecret,
       agentTokenService: deps.agentTokenService,
       adminApiKeys: deps.adminApiKeys,
+      isAdminSession: deps.isAdminSession,
     })(),
   );
 
@@ -788,41 +796,6 @@ export function createGithubEnterpriseApp(
     });
   };
 
-  /**
-   * Agent's stored App slug (null when absent/invalid) and stored client id
-   * (null when absent/malformed). 404 when the agent is unknown.
-   */
-  const agentApp = async (
-    agentId: string,
-  ): Promise<{
-    slug: string | null;
-    invalid: boolean;
-    clientId: string | null;
-    appId: number | null;
-  }> => {
-    if (!(await deps.agentService.getSummary(agentId))) {
-      throw new NotFoundError(`agent ${agentId} not found`);
-    }
-    const [primary] = deps.agentGitHubAppService
-      ? await deps.agentGitHubAppService.list(agentId)
-      : [];
-    const env = primary
-      ? overlayGitHubAppEnv({}, primary)
-      : (await deps.agentEnvService.getByAgentId(agentId))?.env;
-    const storedClientId = env?.GH_APP_CLIENT_ID?.trim();
-    const clientId =
-      storedClientId && CLIENT_ID_RE.test(storedClientId)
-        ? storedClientId
-        : null;
-    const rawAppId = Number(env?.GH_APP_ID?.trim());
-    const appId = Number.isInteger(rawAppId) && rawAppId > 0 ? rawAppId : null;
-    const slug = env?.GH_APP_SLUG;
-    if (!slug) return { slug: null, invalid: false, clientId, appId };
-    return SLUG_RE.test(slug)
-      ? { slug, invalid: false, clientId, appId }
-      : { slug: null, invalid: true, clientId, appId };
-  };
-
   /** Public-lookup client id; reason is set when the App is private (404). */
   const publicClientId = async (
     slug: string,
@@ -842,27 +815,36 @@ export function createGithubEnterpriseApp(
   };
 
   /**
-   * The agent's App to install/uninstall. With AgentGitHubApp rows: the named
-   * App (appId or row id), the only App when none is named, 422 when several
-   * exist and none is named, 404 when the name matches none. Without rows it
-   * falls back to the legacy GH_APP_* env App (a named appId must match its
-   * GH_APP_ID). `others` are the agent's remaining Apps (empty on fallback).
+   * The agent's App to install/uninstall: the named App (appId or row id), the
+   * only App when none is named, 422 when several exist and none is named,
+   * 404 when the name matches none. An agent without Apps resolves to an
+   * empty App (no slug or client id). `others` are the agent's remaining Apps.
    */
   const resolveAgentApp = async (
     agentId: string,
     appId: string | undefined,
-  ): Promise<
-    Awaited<ReturnType<typeof agentApp>> & { others: AgentAppIdentity[] }
-  > => {
-    const legacy = await agentApp(agentId);
-    const rows = deps.agentGitHubAppService
-      ? await deps.agentGitHubAppService.list(agentId)
-      : [];
+  ): Promise<{
+    slug: string | null;
+    invalid: boolean;
+    clientId: string | null;
+    appId: number | null;
+    others: AgentAppIdentity[];
+  }> => {
+    if (!(await deps.agentService.getSummary(agentId))) {
+      throw new NotFoundError(`agent ${agentId} not found`);
+    }
+    const rows = await deps.agentGitHubAppService.list(agentId);
     if (rows.length === 0) {
-      if (appId !== undefined && String(legacy.appId ?? "") !== appId) {
+      if (appId !== undefined) {
         throw new NotFoundError(`agent ${agentId} has no App ${appId}`);
       }
-      return { ...legacy, others: [] };
+      return {
+        slug: null,
+        invalid: false,
+        clientId: null,
+        appId: null,
+        others: [],
+      };
     }
     let chosen: (typeof rows)[number] | undefined;
     if (appId === undefined) {
@@ -898,7 +880,7 @@ export function createGithubEnterpriseApp(
   };
 
   const privateAppMessage = (slug: string) =>
-    `the agent's App '${slug}' is private (not visible to the public lookup) and cannot be installed through the enterprise API; store its GH_APP_CLIENT_ID on the agent`;
+    `the agent's App '${slug}' is private (not visible to the public lookup) and cannot be installed through the enterprise API; store its client id on the agent app`;
 
   app.openapi(statusRoute, async (c) => {
     requireAdmin(c);
@@ -1063,19 +1045,19 @@ export function createGithubEnterpriseApp(
 
   app.openapi(orgsRoute, async (c) => {
     requireAdmin(c);
-    const { agentId, accountId } = c.req.valid("query");
+    const { agentId, appId, accountId } = c.req.valid("query");
     const installer = await appService.get("installer", accountId);
     if (!installer) return c.json({ configured: false, orgs: [] }, 200);
 
     let agentAppSlug: string | null = null;
     let agentAppReason: string | null = null;
     if (agentId) {
-      const agent = await agentApp(agentId);
+      const agent = await resolveAgentApp(agentId, appId);
       agentAppSlug = agent.slug;
       if (!agent.clientId) {
         if (!agent.slug) {
           agentAppReason =
-            "the agent has no GH_APP_SLUG or GH_APP_CLIENT_ID; it has no GitHub App to install";
+            "the agent has no GitHub App slug or client id; it has no GitHub App to install";
         } else {
           try {
             if ((await publicClientId(agent.slug)).privateApp) {
@@ -1148,12 +1130,12 @@ export function createGithubEnterpriseApp(
     if (!clientId) {
       if (agent.invalid) {
         throw new UnprocessableEntityError(
-          "the agent's stored GH_APP_SLUG is not a valid GitHub App slug",
+          "the agent's stored GitHub App slug is not a valid GitHub App slug",
         );
       }
       if (!agent.slug) {
         throw new UnprocessableEntityError(
-          "the agent has no GH_APP_SLUG or GH_APP_CLIENT_ID; it has no GitHub App to install",
+          "the agent has no GitHub App slug or client id; it has no GitHub App to install",
         );
       }
       const lookedUp = await publicClientId(agent.slug);

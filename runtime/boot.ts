@@ -10,13 +10,15 @@
  *  1. ensureAgentHome
  *  2. Health server — binds immediately so kubelet probes stay green during setup
  *  3. runMiseStartup + installPlugins (defaults)
- *  4. Config sync — fetch AgentConfigBundle, apply env, install agent plugins (await first)
+ *  4. Config sync — fetch AgentConfigBundle, apply env, install agent plugins (await first);
+ *     each tick also (re)starts and refreshes the MCP proxy child
  *  5. reconcileTemplate + reconcileSystemCrons — best-effort, non-fatal
  *  6. Cron sync loop (60s)
  *  7. Slack Bolt Socket Mode app
  *  8. Graceful SIGTERM/SIGINT shutdown
  */
 
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { initSentry } from "@app-vitals/agent-lib/sentry";
 import * as Sentry from "@sentry/bun";
@@ -86,8 +88,11 @@ import {
 } from "./health.ts";
 import { HttpChatServiceClient } from "./http-chat-service-client.ts";
 import { buildLogPrefix } from "./log-prefix.ts";
+import { rewriteAllowedToolsToProxy } from "./mcp-proxy-namespace.ts";
+import { McpProxySupervisor } from "./mcp-proxy-supervisor.ts";
 import { validatePiperVoice } from "./piper-voice.ts";
 import { createPluginSyncGate, trackExecFailures } from "./plugin-sync-gate.ts";
+import { makeProcessNonDumpable, type PrctlFn } from "./process-hardening.ts";
 import {
   createRepoAccessProbe,
   createRepoAccessTokenFor,
@@ -132,9 +137,20 @@ import {
   reconcileStaleWorktrees,
 } from "./worktree-reaper.ts";
 
+export interface StartAgentOptions {
+  /** Test seam: injected prctl for process hardening. */
+  prctl?: PrctlFn;
+  /** Test seam: platform override for process hardening. */
+  platform?: NodeJS.Platform;
+}
+
 export async function startAgent(
   extensions: AgentExtensionFactory[] = [],
+  options: StartAgentOptions = {},
 ): Promise<void> {
+  // First thing, before any config or secret is read. Throws on Linux if the
+  // prctl fails, aborting startup rather than running exposed.
+  makeProcessNonDumpable(options.prctl, options.platform);
   const agentHome = process.env.AGENT_HOME ?? "/data/agent-home";
   const { config } = createConfig(agentHome);
 
@@ -421,7 +437,7 @@ export async function startAgent(
   // process, and this process's first syncConfig() tick (awaited below,
   // before Step 5) is this process's own "boot" for GitHub App auth.
   const githubAuthStartDeps = {
-    env: process.env as Record<string, string | undefined>,
+    getApps: agentGitHubAppsRef.get,
     isActive: githubAuthActiveRef.isActive,
     markActive: () => githubAuthActiveRef.setActive(true),
     setupGitHubAuth: () =>
@@ -471,6 +487,12 @@ export async function startAgent(
 
   // ─── Step 4: Config sync ──────────────────────────────────────────────────────
 
+  // MCP proxy (mcp-proxy-supervisor.ts): a non-dumpable child that fetches its
+  // backend registry and credentials from the admin API with the runtime key
+  // (handed over stdin, never env or argv) and is the one MCP server written
+  // into ~/.claude.json. Started and refreshed by every config-sync tick.
+  let mcpProxy: McpProxySupervisor | undefined;
+
   if (runtimeClient && agentId) {
     let configNotFoundLogged = false;
     const voiceEnvBaseline: Record<string, string | undefined> = {
@@ -504,7 +526,9 @@ export async function startAgent(
         }
 
         // Sync allowed tools
-        const allowedTools = bundle.allowedTools ?? [];
+        const allowedTools = rewriteAllowedToolsToProxy(
+          bundle.allowedTools ?? [],
+        );
         if (allowedTools.length > 0) {
           process.env.AGENT_ALLOWED_TOOLS = JSON.stringify(allowedTools);
         }
@@ -554,8 +578,7 @@ export async function startAgent(
         // Sync the agent's scoped repos live ref
         agentReposRef.set(bundle.repos);
         // The agent's GitHub Apps (multi-github-apps): read by the
-        // installations manager on the reconcile below. Absent or empty
-        // falls back to the GH_APP_* env app.
+        // installations manager on the reconcile below.
         agentGitHubAppsRef.set(bundle.apps);
 
         // MGI-2.4: re-run GitHub App installation discovery against the new
@@ -660,10 +683,10 @@ export async function startAgent(
       }
 
       // ABF-2.1: retry GitHub App auth setup on every successful tick — a
-      // no-op unless GH_APP_ID/GH_APP_PRIVATE_KEY are present in live
-      // process.env AND setup hasn't already activated in this process (it
+      // no-op unless a synced GitHub App with an id and private key exists
+      // AND setup hasn't already activated in this process (it
       // stays inactive — and is retried — while there is no
-      // GH_APP_INSTALLATION_ID pin and no usable in-scope installation) (see startGitHubAuthIfPossible's own
+      // installation pin and no usable in-scope installation) (see startGitHubAuthIfPossible's own
       // guards). Kept in its own try/catch, separate from both the
       // fetch/env-sync try above and the Slack-retry try above, so a GitHub
       // auth start failure is logged distinctly rather than being
@@ -681,12 +704,39 @@ export async function startAgent(
       }
     }
 
-    // Await first sync so ANTHROPIC_API_KEY is set before Slack starts
-    await syncConfig();
+    mcpProxy = new McpProxySupervisor({
+      apiUrl: config.shipwright.apiUrl ?? "",
+      agentId,
+      apiKey: config.shipwright.apiKey ?? "",
+      claudeJsonPath: join(process.env.HOME ?? homedir(), ".claude.json"),
+    });
+    const proxy = mcpProxy;
+
+    // Independent of the bundle fetch: a failed or 404 config tick still
+    // starts/refreshes the proxy. Never throws.
+    async function syncMcpProxy() {
+      try {
+        await proxy.refresh();
+      } catch (err) {
+        console.error(
+          "[mcp-proxy] start/refresh failed (non-fatal, retried next sync):",
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+    }
+
+    async function syncConfigAndProxy() {
+      await syncConfig();
+      await syncMcpProxy();
+    }
+
+    // Await first sync so ANTHROPIC_API_KEY is set before Slack starts (and
+    // the proxy is registered before the first Claude run).
+    await syncConfigAndProxy();
     // A tick installs plugins by spawning `claude plugin …` subprocesses, so
     // one that outlasts the 60s interval must not overlap the next: the
     // overlapping ticks starve each other until the health probe times out.
-    const syncConfigTick = singleFlight(syncConfig, {
+    const syncConfigTick = singleFlight(syncConfigAndProxy, {
       onSkip: (inFlightMs) =>
         console.warn(
           `[config-sync] tick skipped: the previous sync has been running for ${inFlightMs}ms`,
@@ -981,6 +1031,10 @@ export async function startAgent(
       console.log(`[agent] cron unscheduled on shutdown: ${id}`);
     }
     cronTasks.clear();
+
+    // Stop the MCP proxy child (it would also exit on its own once our end of
+    // its stdin closes).
+    await mcpProxy?.stop().catch(() => {});
 
     // Close the Slack socket (bounded — don't let Bolt hang indefinitely).
     // Skipped entirely when Slack never started (offline mode).

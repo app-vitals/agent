@@ -232,68 +232,35 @@ describe("GitHubTokenManager — background refresh (integration)", () => {
   });
 });
 
-// ─── createGitHubTokenManager() — env var wiring & missing-config errors ─────
+// ─── createGitHubTokenManager() — missing-config errors ──────────────────────
 
-describe("createGitHubTokenManager() — env var wiring", () => {
-  const ORIGINAL_ENV = {
-    GH_APP_ID: process.env.GH_APP_ID,
-    GH_APP_PRIVATE_KEY: process.env.GH_APP_PRIVATE_KEY,
-    GH_APP_INSTALLATION_ID: process.env.GH_APP_INSTALLATION_ID,
+describe("createGitHubTokenManager() — app wiring", () => {
+  const source = {
+    appId: "12345",
+    privateKey: TEST_PRIVATE_KEY,
+    pinnedId: 999,
   };
 
-  afterEach(() => {
-    process.env.GH_APP_ID = ORIGINAL_ENV.GH_APP_ID;
-    process.env.GH_APP_PRIVATE_KEY = ORIGINAL_ENV.GH_APP_PRIVATE_KEY;
-    process.env.GH_APP_INSTALLATION_ID = ORIGINAL_ENV.GH_APP_INSTALLATION_ID;
-  });
-
-  it("throws when GH_APP_ID is missing", () => {
-    delete process.env.GH_APP_ID;
-    process.env.GH_APP_PRIVATE_KEY = TEST_PRIVATE_KEY;
-    process.env.GH_APP_INSTALLATION_ID = "123";
-
-    expect(() => createGitHubTokenManager()).toThrow(
-      /Missing required env vars/,
+  it("throws when the app id is missing", () => {
+    expect(() => createGitHubTokenManager({ ...source, appId: "" })).toThrow(
+      /missing its id/,
     );
   });
 
-  it("throws when GH_APP_PRIVATE_KEY is missing", () => {
-    process.env.GH_APP_ID = "12345";
-    delete process.env.GH_APP_PRIVATE_KEY;
-    process.env.GH_APP_INSTALLATION_ID = "123";
-
-    expect(() => createGitHubTokenManager()).toThrow(
-      /Missing required env vars/,
-    );
+  it("throws when the private key is missing", () => {
+    expect(() =>
+      createGitHubTokenManager({ ...source, privateKey: "" }),
+    ).toThrow(/missing its id/);
   });
 
-  it("throws when GH_APP_INSTALLATION_ID is missing", () => {
-    process.env.GH_APP_ID = "12345";
-    process.env.GH_APP_PRIVATE_KEY = TEST_PRIVATE_KEY;
-    delete process.env.GH_APP_INSTALLATION_ID;
-
-    expect(() => createGitHubTokenManager()).toThrow(
-      /Missing required env vars/,
-    );
+  it("throws when the pinned installation id is missing", () => {
+    expect(() =>
+      createGitHubTokenManager({ ...source, pinnedId: null }),
+    ).toThrow(/missing its id/);
   });
 
-  it("throws when GH_APP_INSTALLATION_ID is not a valid number (0/NaN is falsy)", () => {
-    process.env.GH_APP_ID = "12345";
-    process.env.GH_APP_PRIVATE_KEY = TEST_PRIVATE_KEY;
-    process.env.GH_APP_INSTALLATION_ID = "not-a-number";
-
-    expect(() => createGitHubTokenManager()).toThrow(
-      /Missing required env vars/,
-    );
-  });
-
-  it("builds a GitHubTokenManager and unescapes literal \\n sequences in the private key", () => {
-    process.env.GH_APP_ID = "12345";
-    process.env.GH_APP_PRIVATE_KEY = TEST_PRIVATE_KEY.replace(/\n/g, "\\n");
-    process.env.GH_APP_INSTALLATION_ID = "999";
-
-    const manager = createGitHubTokenManager();
-    expect(manager).toBeInstanceOf(GitHubTokenManager);
+  it("builds a GitHubTokenManager from a complete app", () => {
+    expect(createGitHubTokenManager(source)).toBeInstanceOf(GitHubTokenManager);
   });
 });
 
@@ -390,30 +357,22 @@ describe("fetchBotIdentity() (integration)", () => {
   });
 });
 
-// ─── getBotIdentity() — missing env var errors ───────────────────────────────
+// ─── getBotIdentity() — missing credential errors ────────────────────────────
 
-describe("getBotIdentity() — missing env var errors", () => {
-  const ORIGINAL_ENV = {
-    GH_APP_ID: process.env.GH_APP_ID,
-    GH_APP_PRIVATE_KEY: process.env.GH_APP_PRIVATE_KEY,
-  };
-
-  afterEach(() => {
-    process.env.GH_APP_ID = ORIGINAL_ENV.GH_APP_ID;
-    process.env.GH_APP_PRIVATE_KEY = ORIGINAL_ENV.GH_APP_PRIVATE_KEY;
+describe("getBotIdentity() — missing credential errors", () => {
+  it("throws when the app id is missing", () => {
+    expect(() =>
+      getBotIdentity({
+        appId: "",
+        privateKey: TEST_PRIVATE_KEY,
+        pinnedId: null,
+      }),
+    ).toThrow(/missing its id/);
   });
 
-  it("throws when GH_APP_ID is missing", () => {
-    delete process.env.GH_APP_ID;
-    process.env.GH_APP_PRIVATE_KEY = TEST_PRIVATE_KEY;
-
-    expect(() => getBotIdentity()).toThrow(/Missing required env vars/);
-  });
-
-  it("throws when GH_APP_PRIVATE_KEY is missing", () => {
-    process.env.GH_APP_ID = "12345";
-    delete process.env.GH_APP_PRIVATE_KEY;
-
-    expect(() => getBotIdentity()).toThrow(/Missing required env vars/);
+  it("throws when the private key is missing", () => {
+    expect(() =>
+      getBotIdentity({ appId: "12345", privateKey: "", pinnedId: null }),
+    ).toThrow(/missing its id/);
   });
 });

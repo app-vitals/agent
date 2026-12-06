@@ -74,6 +74,7 @@ import {
   warnUndeclaredToolsRoutes,
   withExtensionAgentTypes,
 } from "./admin-extension.ts";
+import { createIsAdminSession } from "./admin-session.ts";
 import { createAdminUIApp } from "./admin-ui.ts";
 import { AgentAskService } from "./agent-ask.ts";
 import { parseAgentAskConfig } from "./agent-ask-config.ts";
@@ -85,9 +86,11 @@ import { AgentEnvService } from "./agent-envs.ts";
 import {
   AgentGitHubAppService,
   backfillAgentGitHubAppsFromEnv,
+  dropCoveredLegacyGitHubAppEnv,
 } from "./agent-github-apps.ts";
 import { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
+import { AgentMcpServerService } from "./agent-mcp-servers.ts";
 import { AgentMemberService } from "./agent-members.ts";
 import { AgentPluginService } from "./agent-plugins.ts";
 import { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
@@ -132,6 +135,10 @@ import {
   PrismaInstallationAgents,
   PrismaInstallationAudit,
 } from "./installation-ports.ts";
+import { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
+import { systemDnsResolver } from "./mcp-oauth-ssrf.ts";
+import { McpOAuthStore } from "./mcp-oauth-store.ts";
+import { McpOAuthTokenResolver } from "./mcp-oauth-token-resolver.ts";
 import { HttpOktaAuthClient } from "./okta-auth-client.ts";
 import { mountPlatformApis } from "./platform-routes.ts";
 import { parsePodServiceAccountConfig } from "./pod-service-account-config.ts";
@@ -231,6 +238,18 @@ export async function startAdmin(
     anthropicFederationEnabled,
   );
   const agentGitHubAppService = new AgentGitHubAppService(prisma, crypto);
+  const mcpOAuthTokenResolver = new McpOAuthTokenResolver({
+    prisma,
+    store: new McpOAuthStore(prisma, crypto),
+    flow: { fetch, resolve: systemDnsResolver },
+    clock: SystemClock(),
+  });
+  const agentMcpServerService = new AgentMcpServerService(
+    prisma,
+    crypto,
+    SystemClock(),
+    mcpOAuthTokenResolver,
+  );
   // Extension-supplied specialty defaults (crons/tools/plugins), consulted by
   // the cron reconcile and create-time seeding before the built-in type.
   const specialtyDefaults = collectSpecialtyDefaults(extensions);
@@ -303,8 +322,33 @@ export async function startAdmin(
     .split(",")
     .map((e) => e.trim())
     .filter(Boolean);
+  const isAdminSessionFn = createIsAdminSession({
+    adminAllowedEmails,
+    devAuthEnabled: isDevAuthAllowed(process.env),
+  });
   const appBaseUrl =
     process.env.SHIPWRIGHT_ADMIN_APP_BASE_URL ?? `http://localhost:${port}`;
+  // MCP OAuth connect flow: tokens need the strict crypto (no plain text), so
+  // without SHIPWRIGHT_ENCRYPTION_KEY the routes answer 503.
+  const mcpOAuthCrypto = makeStrictTokenCrypto();
+  const mcpOAuthStore = mcpOAuthCrypto
+    ? new McpOAuthStore(prisma, mcpOAuthCrypto)
+    : undefined;
+  const mcpOAuthConnectService = mcpOAuthStore
+    ? new McpOAuthConnectService({
+        store: mcpOAuthStore,
+        servers: agentMcpServerService,
+        flowDeps: {
+          fetch,
+          resolve: systemDnsResolver,
+          clock: SystemClock(),
+          random: (n) => globalThis.crypto.getRandomValues(new Uint8Array(n)),
+        },
+        appBaseUrl,
+        // The provider redirects the browser to the session-authenticated UI route.
+        callbackBasePath: "/admin/agents",
+      })
+    : undefined;
   // Read once at startup (not per-request) and interpolated into the
   // service worker's cache name — see admin/src/pwa.ts's
   // buildServiceWorkerBody. Falls back to "0.0.0" if version.txt is
@@ -526,13 +570,11 @@ export async function startAdmin(
     prisma,
     appService: githubEnterpriseAppService,
     access: githubAccess,
-    agentEnv: agentEnvService,
   });
   const githubSync = createGithubSync({
     prisma,
     appService: githubEnterpriseAppService,
     access: githubAccess,
-    agentEnv: agentEnvService,
     openWork: resolvedExtensions.openWork,
   });
   const templateService = new AgentTemplateService(
@@ -567,6 +609,7 @@ export async function startAdmin(
         : {}),
       sessionSecret,
       adminApiKeys,
+      isAdminSession: isAdminSessionFn,
       toolsTokenPolicy: resolvedExtensions.toolsTokenPolicy,
       agentTokenService,
       anthropicFederationEnabled,
@@ -581,6 +624,8 @@ export async function startAdmin(
       agentService,
       agentEnvService,
       agentGitHubAppService,
+      agentMcpServerService,
+      ...(mcpOAuthConnectService ? { mcpOAuthConnectService } : {}),
       agentCronJobService,
       agentCronRunService,
       agentCronRunStatsService,
@@ -605,6 +650,7 @@ export async function startAdmin(
       toolsTokenService,
       sessionSecret,
       adminApiKeys,
+      isAdminSession: isAdminSessionFn,
       toolsTokenPolicy: resolvedExtensions.toolsTokenPolicy,
       sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
       pool: adminPool,
@@ -633,6 +679,7 @@ export async function startAdmin(
         sessionSecret,
         agentTokenService,
         adminApiKeys,
+        isAdminSession: isAdminSessionFn,
       })({ agentMemberService, callerScopeResolver }),
     },
     accounts: {
@@ -641,18 +688,21 @@ export async function startAdmin(
       selfServe,
       sessionSecret,
       adminApiKeys,
+      isAdminSession: isAdminSessionFn,
       agentTokenService,
     },
     principals: {
       lookup: new PrincipalLookupService(prisma),
       sessionSecret,
       adminApiKeys,
+      isAdminSession: isAdminSessionFn,
       agentTokenService,
     },
     accountRepoLookup: {
       lookup: new AccountRepoLookupService(prisma),
       sessionSecret,
       adminApiKeys,
+      isAdminSession: isAdminSessionFn,
       agentTokenService,
     },
     templates: {
@@ -660,12 +710,13 @@ export async function startAdmin(
       callerScopeResolver,
       sessionSecret,
       adminApiKeys,
+      isAdminSession: isAdminSessionFn,
       agentTokenService,
     },
     githubEnterprise: {
       refreshAction: githubRefreshAction,
       uninstall: {
-        agents: new PrismaInstallationAgents(prisma, agentEnvService),
+        agents: new PrismaInstallationAgents(prisma),
         audit: new PrismaInstallationAudit(prisma),
         ...(resolvedExtensions.openWork
           ? { openWork: resolvedExtensions.openWork }
@@ -673,10 +724,10 @@ export async function startAdmin(
       },
       appService: githubEnterpriseAppService,
       agentService,
-      agentEnvService,
       agentGitHubAppService,
       sessionSecret,
       adminApiKeys,
+      isAdminSession: isAdminSessionFn,
       agentTokenService,
     },
   });
@@ -723,6 +774,14 @@ export async function startAdmin(
     agentTokenService,
     agentPluginService,
     agentMarketplaceService,
+    agentMcpServerService,
+    ...(mcpOAuthConnectService && mcpOAuthStore
+      ? {
+          mcpOAuthConnectService,
+          mcpOAuthStore,
+          mcpServerAuthorizer: agentMcpServerService,
+        }
+      : {}),
     agentMemberService,
     callerScopeResolver,
     agentService,
@@ -909,7 +968,6 @@ export async function startAdmin(
       discovery: createStoredAppRefreshDiscovery({
         prisma,
         appService: githubEnterpriseAppService,
-        agentEnv: agentEnvService,
         store: githubRepoCache,
         clock: SystemClock(),
       }),
@@ -969,20 +1027,27 @@ export async function startAdmin(
       ),
     );
 
-  // GitHub App backfill (multi-github-apps 1.1): copies each agent's legacy
-  // GH_APP_* env rows into AgentGitHubApp. Runs here, after migrations, not in
-  // the migration SQL (consumers' additive-migration guards reject INSERT).
-  // Idempotent; skips are logged. Fire-and-forget, never fatal to boot.
+  // GitHub App backfill (multi-github-apps 1.1) then safe drop (1.11): copies
+  // each agent's legacy GH_APP_* env rows into AgentGitHubApp, and only then
+  // deletes the legacy rows of agents the table now covers (uncovered agents
+  // are skipped and logged, their rows kept). Runs here, after migrations, not
+  // in the migration SQL (consumers' additive-migration guards reject
+  // INSERT/DELETE). Idempotent. Fire-and-forget, never fatal to boot; a failed
+  // backfill skips the drop.
   void backfillAgentGitHubAppsFromEnv({
     prisma,
     crypto,
     logger: console,
-  }).catch((err) =>
-    console.error(
-      "[admin] github app backfill failed:",
-      err instanceof Error ? err.message : String(err),
-    ),
-  );
+  })
+    .then(() =>
+      dropCoveredLegacyGitHubAppEnv({ prisma, crypto, logger: console }),
+    )
+    .catch((err) =>
+      console.error(
+        "[admin] github app backfill failed:",
+        err instanceof Error ? err.message : String(err),
+      ),
+    );
 
   // Policy-only reconcile (ACP-1.3): a Claude policy change restarts admin via
   // the chart's policy-hash env var, so rolling only the agents whose policy

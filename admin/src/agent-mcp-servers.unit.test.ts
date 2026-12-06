@@ -1,0 +1,205 @@
+/**
+ * admin/src/agent-mcp-servers.unit.test.ts
+ * Validation, masking and at-rest encryption of the per-agent MCP servers
+ * resource. No DB: the service runs over an in-memory Prisma double.
+ */
+
+import { describe, expect, it } from "bun:test";
+import {
+  AgentMcpServerService,
+  serializeAgentMcpServer,
+  toAgentMcpServerView,
+  validateMcpServerInput,
+} from "./agent-mcp-servers.ts";
+import { UnprocessableEntityError } from "./errors.ts";
+import { makeTokenCrypto } from "./token-crypto.ts";
+
+const KEY = "0000000000000000000000000000000000000000000000000000000000000001";
+const SECRET = "sk-test-super-secret-value";
+
+const stdio = {
+  name: "files",
+  transport: "stdio" as const,
+  command: "mcp-files",
+  args: ["--root", "/work"],
+};
+const http = {
+  name: "search",
+  transport: "http" as const,
+  url: "https://mcp.example.com/rpc",
+};
+
+function messageOf(fn: () => unknown): string {
+  try {
+    fn();
+  } catch (err) {
+    return (err as Error).message;
+  }
+  throw new Error("expected a throw");
+}
+
+describe("validateMcpServerInput", () => {
+  it("accepts a stdio server and applies defaults", () => {
+    expect(validateMcpServerInput(stdio)).toEqual({
+      name: "files",
+      transport: "stdio",
+      command: "mcp-files",
+      args: ["--root", "/work"],
+      url: null,
+      toolAllowlist: [],
+      enabled: true,
+      credentials: {},
+      identityLabel: null,
+    });
+  });
+
+  it("accepts an http server", () => {
+    const v = validateMcpServerInput({
+      ...http,
+      toolAllowlist: ["a", "b", "a"],
+      enabled: false,
+    });
+    expect(v.transport).toBe("http");
+    expect(v.url).toBe("https://mcp.example.com/rpc");
+    expect(v.command).toBeNull();
+    expect(v.args).toEqual([]);
+    expect(v.toolAllowlist).toEqual(["a", "b"]);
+    expect(v.enabled).toBe(false);
+  });
+
+  it.each([
+    ["empty name", { ...stdio, name: " " }],
+    ["name with spaces", { ...stdio, name: "my server" }],
+    ["name with a slash", { ...stdio, name: "a/b" }],
+    ["unknown transport", { ...stdio, transport: "sse" }],
+    ["stdio without command", { ...stdio, command: undefined }],
+    ["stdio with a url", { ...stdio, url: "https://x.example.com" }],
+    ["http without url", { ...http, url: undefined }],
+    ["http with a command", { ...http, command: "x" }],
+    ["http with args", { ...http, args: ["x"] }],
+    ["non-http url", { ...http, url: "file:///etc/passwd" }],
+    ["malformed url", { ...http, url: "not a url" }],
+    ["empty allowlist entry", { ...stdio, toolAllowlist: [""] }],
+    ["empty credential name", { ...stdio, credentials: { "": "v" } }],
+    ["credential name with =", { ...stdio, credentials: { "A=B": "v" } }],
+  ])("rejects %s with 422", (_label, input) => {
+    expect(() => validateMcpServerInput(input as never)).toThrow(
+      UnprocessableEntityError,
+    );
+  });
+
+  it("rejects url credentials embedded in the url without echoing them", () => {
+    const msg = messageOf(() =>
+      validateMcpServerInput({
+        ...http,
+        url: `https://user:${SECRET}@mcp.example.com`,
+      }),
+    );
+    expect(msg).not.toContain(SECRET);
+  });
+
+  it("never puts a credential value in a validation message", () => {
+    const msg = messageOf(() =>
+      validateMcpServerInput({
+        ...stdio,
+        command: undefined,
+        credentials: { API_KEY: SECRET },
+      }),
+    );
+    expect(msg).not.toContain(SECRET);
+  });
+
+  it("rejects non-string credential values without echoing them", () => {
+    const msg = messageOf(() =>
+      validateMcpServerInput({
+        ...stdio,
+        credentials: { API_KEY: { nested: SECRET } as never },
+      }),
+    );
+    expect(msg).not.toContain(SECRET);
+  });
+});
+
+describe("masking", () => {
+  const row = {
+    id: "m1",
+    agentId: "a1",
+    name: "files",
+    transport: "stdio",
+    command: "mcp-files",
+    args: ["--root"],
+    url: null,
+    toolAllowlist: ["read"],
+    enabled: true,
+    credentialsEncrypted: "ciphertext-not-for-reads",
+    credentialKeys: ["API_KEY", "TOKEN"],
+    authorizedBy: "owner@example.com",
+    identityLabel: "docs-bot",
+    createdAt: new Date("2026-01-01T00:00:00Z"),
+    updatedAt: new Date("2026-01-02T00:00:00Z"),
+  };
+
+  it("masks every credential value and never exposes ciphertext", () => {
+    const wire = serializeAgentMcpServer(toAgentMcpServerView(row));
+    expect(wire.credentials).toEqual({ API_KEY: "***", TOKEN: "***" });
+    expect(JSON.stringify(wire)).not.toContain("ciphertext");
+    expect(wire.createdAt).toBe("2026-01-01T00:00:00.000Z");
+  });
+});
+
+/** In-memory double for the slice of PrismaClient the service uses. */
+function fakePrisma() {
+  const rows: Record<string, unknown>[] = [];
+  let seq = 0;
+  return {
+    rows,
+    agent: {
+      findUnique: async ({ where }: { where: { id: string } }) =>
+        where.id === "a1" ? { id: "a1" } : null,
+    },
+    agentMcpServer: {
+      create: async ({ data }: { data: Record<string, unknown> }) => {
+        const row = {
+          id: `m${++seq}`,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          ...data,
+        };
+        rows.push(row);
+        return row;
+      },
+      findMany: async () => rows,
+    },
+  };
+}
+
+describe("AgentMcpServerService", () => {
+  it("encrypts credentials at rest and returns only masked views", async () => {
+    const prisma = fakePrisma();
+    const svc = new AgentMcpServerService(
+      prisma as never,
+      makeTokenCrypto(KEY),
+    );
+    const view = await svc.create("a1", {
+      ...stdio,
+      credentials: { API_KEY: SECRET },
+    });
+    expect(view.credentialKeys).toEqual(["API_KEY"]);
+    const stored = JSON.stringify(prisma.rows);
+    expect(stored).not.toContain(SECRET);
+    expect(JSON.stringify(view)).not.toContain(SECRET);
+
+    const [resolved] = await svc.listResolved("a1");
+    expect(resolved?.credentials).toEqual({ API_KEY: SECRET });
+  });
+
+  it("answers 422 for an unknown agent", async () => {
+    const svc = new AgentMcpServerService(
+      fakePrisma() as never,
+      makeTokenCrypto(KEY),
+    );
+    await expect(svc.create("nope", stdio)).rejects.toThrow(
+      UnprocessableEntityError,
+    );
+  });
+});

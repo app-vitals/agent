@@ -28,6 +28,8 @@ const DOCS = [
   "observability.md",
   "chat-service.md",
   "library-chart.md",
+  "mcp-proxy.md",
+  "admin-console-glossary.md",
 ];
 
 /** Remove fenced code blocks so links inside examples are not checked. */
@@ -47,6 +49,8 @@ function slugify(heading: string): string {
 function headingSlugs(markdown: string): Set<string> {
   const counts = new Map<string, number>();
   const slugs = new Set<string>();
+  for (const m of stripFences(markdown).matchAll(/<h[1-6]\s+id="([^"]+)"/g))
+    if (m[1]) slugs.add(m[1]); // explicit HTML anchors
   for (const line of stripFences(markdown).split("\n")) {
     const match = /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
     if (!match?.[1]) continue;

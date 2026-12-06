@@ -209,9 +209,14 @@ const BOOT_MARKERS = {
   admin: "[admin] starting admin service",
 } as const;
 
+export interface EvaluateBootOptions {
+  logs: string;
+  exitCode: number | null;
+}
+
 export function evaluateBoot(
   kind: keyof typeof BOOT_MARKERS,
-  r: { logs: string; exitCode: number | null },
+  r: EvaluateBootOptions,
 ): { ok: boolean; reason: string } {
   if (RESOLUTION_ERROR.test(r.logs))
     return { ok: false, reason: "module resolution error in container logs" };
@@ -250,11 +255,16 @@ export function buildChatDockerRunArgs(
   ];
 }
 
-/** Verdict for a chat boot: no resolution error, migrations applied, healthy. */
-export function evaluateChatBoot(r: {
+export interface EvaluateChatBootOptions {
   logs: string;
   healthBody: string | null;
-}): { ok: boolean; reason: string } {
+}
+
+/** Verdict for a chat boot: no resolution error, migrations applied, healthy. */
+export function evaluateChatBoot(r: EvaluateChatBootOptions): {
+  ok: boolean;
+  reason: string;
+} {
   if (RESOLUTION_ERROR.test(r.logs))
     return { ok: false, reason: "module resolution error in container logs" };
   if (!r.logs.includes(CHAT_MIGRATIONS_MARKER))
@@ -441,6 +451,14 @@ function npmViewVisible(name: string, version: string): boolean {
   return r.exitCode === 0 && r.stdout.trim() === version;
 }
 
+export interface WaitForPackagesOptions {
+  isVisible: (name: string, version: string) => boolean | Promise<boolean>;
+  sleep: Sleep;
+  log?: (msg: string) => void;
+  timeoutMs?: number;
+  intervalMs?: number;
+}
+
 /**
  * Poll until every package is visible at `version`, up to `timeoutMs` total
  * (counted in sleep time). Throws naming each package@version still missing.
@@ -448,13 +466,7 @@ function npmViewVisible(name: string, version: string): boolean {
 export async function waitForPackages(
   names: readonly string[],
   version: string,
-  opts: {
-    isVisible: (name: string, version: string) => boolean | Promise<boolean>;
-    sleep: Sleep;
-    log?: (msg: string) => void;
-    timeoutMs?: number;
-    intervalMs?: number;
-  },
+  opts: WaitForPackagesOptions,
 ): Promise<void> {
   const timeoutMs = opts.timeoutMs ?? REGISTRY_WAIT_MS;
   const intervalMs = opts.intervalMs ?? REGISTRY_POLL_INTERVAL_MS;
@@ -477,15 +489,17 @@ export async function waitForPackages(
   }
 }
 
+export interface RetryBunAddOptions {
+  sleep: Sleep;
+  log?: (msg: string) => void;
+  attempts?: number;
+  delayMs?: number;
+}
+
 /** Run `bun add` until it succeeds or the attempt budget is spent. */
 export async function retryBunAdd(
   attempt: () => { exitCode: number | null; stderr: string },
-  opts: {
-    sleep: Sleep;
-    log?: (msg: string) => void;
-    attempts?: number;
-    delayMs?: number;
-  },
+  opts: RetryBunAddOptions,
 ): Promise<void> {
   const attempts = opts.attempts ?? BUN_ADD_ATTEMPTS;
   for (let i = 1; i <= attempts; i++) {

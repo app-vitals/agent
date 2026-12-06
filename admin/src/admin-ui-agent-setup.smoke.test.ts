@@ -8,9 +8,17 @@ import {
 } from "./admin-ui.fixtures.ts";
 import { createAdminUIApp } from "./admin-ui.ts";
 
-function setup(env: Record<string, string>) {
+function setup(env: Record<string, string>, hasApp = false) {
   return createAdminUIApp(
     makeMockDeps({
+      agentGitHubAppService: {
+        getPrimary: async () =>
+          hasApp
+            ? { appId: "1", slug: null, clientId: null, installationId: null }
+            : null,
+        applyAppPatch: async () => null,
+        create: async () => ({}) as never,
+      } as never,
       agentEnvService: {
         getByAgentId: async () => ({ env, secretKeys: [] }),
         upsert: async () => {},
@@ -39,7 +47,7 @@ describe("GET /admin/agents/:id/setup", () => {
 
   it("shows the all-done state when fully connected", async () => {
     const res = await get(
-      setup({ SLACK_APP_TOKEN: "x", GH_APP_ID: "1" }),
+      setup({ SLACK_APP_TOKEN: "x" }, true),
       await makeSessionCookie(SESSION_SECRET),
     );
     const body = await res.text();

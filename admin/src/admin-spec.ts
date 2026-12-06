@@ -146,7 +146,7 @@ export function buildPlatformAdminSpec(): AdminOpenApiDocument {
     githubEnterprise: {
       appService: {} as never,
       agentService: {} as never,
-      agentEnvService: {} as never,
+      agentGitHubAppService: {} as never,
       sessionSecret: SESSION_SECRET,
       adminApiKeys,
       agentTokenService: { validate: async () => null },

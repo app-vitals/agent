@@ -14,8 +14,7 @@
  * to that lookup App supply the access-backfill users; every App of theirs
  * contributes an installation key.
  *
- * Each agent App (agentApps: the AgentGitHubApp rows, else the legacy
- * GH_APP_ID) also gets one agent target per org its account's installer can
+ * Each agent App (agentApps: the AgentGitHubApp rows) also gets one agent target per org its account's installer can
  * reach (keyed as GLC-1.5 keys it, appRef = that App's id). An agent with one
  * App gets exactly the targets it always did. No installer, no agent targets.
  *

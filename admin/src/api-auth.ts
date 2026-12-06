@@ -12,6 +12,7 @@ import type { Caller } from "@app-vitals/agent-lib/request-context";
 import type { MiddlewareHandler } from "hono";
 import { getCookie } from "hono/cookie";
 import { verify } from "hono/jwt";
+import type { IsAdminSession } from "./admin-session.ts";
 import type { AgentMemberService } from "./agent-members.ts";
 import {
   type AgentTokenKind,
@@ -168,16 +169,17 @@ function isMemberUseRoute(method: string, path: string): boolean {
 const isPlatformOpsRoute = routeMatchers(PLATFORM_OPS_ROUTES);
 const isAgentCrossRoute = routeMatchers(AGENT_CROSS_ROUTES);
 
+export interface RequireScopeOptions {
+  get: (k: "scope") => unknown;
+}
+
 /**
  * Handler-side guard for routes on PLATFORM_OPS_ROUTES. The middleware already
  * 403s other callers' methods; this keeps a `platform.read` caller out even if
  * a handler is mounted behind a different method. Admin, agent and session
  * callers are unaffected.
  */
-export function requireScope(
-  c: { get: (k: "scope") => unknown },
-  need: "ops",
-): void {
+export function requireScope(c: RequireScopeOptions, need: "ops"): void {
   const kind = (c.get("scope") as AdminScope | undefined)?.kind;
   if (need === "ops" && kind === "platform-read") {
     throw new ForbiddenError("Platform ops scope required");
@@ -240,27 +242,16 @@ export { lookupAdminApiKey };
 
 // ─── Middleware factory ───────────────────────────────────────────────────────
 
-/**
- * Returns a Hono middleware that accepts either:
- * (a) a valid session cookie (JWT in admin_session cookie), OR
- * (b) a valid bearer token — checked in this order:
- *     1. Matches a SHIPWRIGHT_ADMIN_API_KEYS env key with scope=* → isAdmin, bypass
- *     2. Matches a SHIPWRIGHT_ADMIN_API_KEYS env key with scope=<agentId> → enforce agentId
- *     3. Validates via agentTokenService.validate() (DB token path)
- *
- * Decision tree:
- *   1. Authorization header present?
- *      - Yes, starts with "Bearer " → check env keys, then DB token → pass or 401
- *      - Yes, malformed → 401 (no cookie fallback)
- *      - No → try session cookie
- *   2. Cookie present?
- *      - Yes → verify JWT → pass or 401
- *      - No → 401
- */
-export function createAdminAuthMiddleware(deps: {
+export interface CreateAdminAuthMiddlewareOptions {
   sessionSecret: string;
   agentTokenService: Pick<AgentTokenService, "validate">;
   adminApiKeys?: Map<string, AdminApiKey>;
+  /**
+   * Re-derives the admin flag from the allow-list on every session request
+   * instead of trusting the cookie's claim. Optional: absent, the cookie's
+   * claim is used as before.
+   */
+  isAdminSession?: IsAdminSession;
   /** Required to authorize non-admin cookie sessions; absent → they are denied on agent routes. */
   agentMemberService?: Pick<AgentMemberService, "listByEmail">;
   /**
@@ -279,7 +270,28 @@ export function createAdminAuthMiddleware(deps: {
    * platform table (tools-token-policy.ts). An undeclared /agents/** route is denied.
    */
   toolsTokenPolicy?: readonly ToolsTokenPolicyRule[];
-}): MiddlewareHandler<AdminAuthEnv> {
+}
+
+/**
+ * Returns a Hono middleware that accepts either:
+ * (a) a valid session cookie (JWT in admin_session cookie), OR
+ * (b) a valid bearer token — checked in this order:
+ *     1. Matches a SHIPWRIGHT_ADMIN_API_KEYS env key with scope=* → isAdmin, bypass
+ *     2. Matches a SHIPWRIGHT_ADMIN_API_KEYS env key with scope=<agentId> → enforce agentId
+ *     3. Validates via agentTokenService.validate() (DB token path)
+ *
+ * Decision tree:
+ *   1. Authorization header present?
+ *      - Yes, starts with "Bearer " → check env keys, then DB token → pass or 401
+ *      - Yes, malformed → 401 (no cookie fallback)
+ *      - No → try session cookie
+ *   2. Cookie present?
+ *      - Yes → verify JWT → pass or 401
+ *      - No → 401
+ */
+export function createAdminAuthMiddleware(
+  deps: CreateAdminAuthMiddlewareOptions,
+): MiddlewareHandler<AdminAuthEnv> {
   const { sessionSecret, agentTokenService, adminApiKeys, agentMemberService } =
     deps;
   const callerScopeResolver =
@@ -440,7 +452,13 @@ export function createAdminAuthMiddleware(deps: {
       }
       email = payload.email.toLowerCase();
       // Strict: a missing/non-true claim (e.g. a pre-claim cookie) is non-admin.
-      sessionIsAdmin = payload.isAdmin === true;
+      sessionIsAdmin = deps.isAdminSession
+        ? deps.isAdminSession({
+            userId: payload.userId,
+            email,
+            isAdmin: payload.isAdmin === true,
+          })
+        : payload.isAdmin === true;
     } catch {
       return c.json({ error: "Unauthorized" }, 401);
     }
@@ -465,7 +483,7 @@ type AdminAuthDeps = Parameters<typeof createAdminAuthMiddleware>[0];
 /** Dependencies every admin auth middleware needs, whatever the module. */
 export type AdminAuthCommonDeps = Pick<
   AdminAuthDeps,
-  "sessionSecret" | "agentTokenService" | "adminApiKeys"
+  "sessionSecret" | "agentTokenService" | "adminApiKeys" | "isAdminSession"
 >;
 
 /**

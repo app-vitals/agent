@@ -52,10 +52,14 @@ export interface OrgUninstallPlan {
   needsConfirm: boolean;
 }
 
-export function planOrgUninstall(input: {
+export interface PlanOrgUninstallOptions {
   org: string;
   agentRepos: readonly string[];
-}): OrgUninstallPlan {
+}
+
+export function planOrgUninstall(
+  input: PlanOrgUninstallOptions,
+): OrgUninstallPlan {
   const org = input.org.toLowerCase();
   const repos = [
     ...new Set(

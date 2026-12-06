@@ -25,11 +25,6 @@ import {
 
 /** Non-secret vars the platform provisions: ids, slugs, URLs, paths, flags. */
 const NON_SECRET_SYSTEM_ENV_VARS: readonly string[] = [
-  // GitHub provisioner
-  "GH_APP_ID",
-  "GH_APP_CLIENT_ID",
-  "GH_APP_SLUG",
-  "GH_APP_INSTALLATION_ID",
   // Slack provisioner
   "SLACK_APP_ID",
   "SLACK_CLIENT_ID",
@@ -116,7 +111,7 @@ describe("system-provisioned agent env classification", () => {
   it("collects a non-trivial set from each source", () => {
     expect(manifestEnvNames()).toContain("SHIPWRIGHT_AGENT_API_KEY");
     expect(manifestEnvNames()).toContain("GROQ_API_KEY");
-    expect(provisionerEnvNames()).toContain("GH_APP_PRIVATE_KEY");
+    expect(provisionerEnvNames()).toContain("GH_TOKEN");
     expect(provisionerEnvNames()).toContain("SLACK_APP_TOKEN");
   });
 

@@ -151,6 +151,11 @@ function makeMockDeps(overrides?: Partial<AdminUIDeps>): AdminUIDeps {
         deleteMany: async () => ({ count: 0 }),
       },
     },
+    agentGitHubAppService: {
+      getPrimary: async () => null,
+      applyAppPatch: async () => null,
+      create: async () => ({}) as never,
+    },
     agentEnvService: {
       getByAgentId: async () => ({ env: {}, secretKeys: [] }),
       upsert: async () => {},
@@ -850,9 +855,24 @@ describe("admin UI — new local agent create flow", () => {
         env: Record<string, string>;
         secretKeys: Set<string> | undefined;
       }>,
+      appPatches: [] as Array<{
+        agentId: string;
+        patch: Record<string, string>;
+      }>,
     };
     const base = makeMockDeps();
     const deps = makeMockDeps({
+      agentGitHubAppService: {
+        getPrimary: async () => null,
+        applyAppPatch: async (
+          agentId: string,
+          patch: Record<string, string>,
+        ) => {
+          calls.appPatches.push({ agentId, patch });
+          return null;
+        },
+        create: async () => ({}) as never,
+      } as never,
       agentService: {
         ...base.agentService,
         create: async (input: { name: string; selfHosted?: boolean }) => {
@@ -1219,7 +1239,7 @@ describe("admin UI — new local agent create flow", () => {
 
   // ── UAP-5.3: ghAuthMode=app + ghAppMode=manual ("Use existing GitHub App") ──
 
-  it("ghAuthMode=app&ghAppMode=manual with a valid App ID/Installation ID/uploaded PEM file persists GH_APP_ID/GH_APP_INSTALLATION_ID/GH_APP_PRIVATE_KEY and redirects to the agent detail page", async () => {
+  it("ghAuthMode=app&ghAppMode=manual with a valid App ID/Installation ID/uploaded PEM file persists the App table row and redirects to the agent detail page", async () => {
     const { deps, calls } = makeProvisioningDeps();
     const pemContents =
       "-----BEGIN RSA PRIVATE KEY-----\nfaketestkeydata\n-----END RSA PRIVATE KEY-----";
@@ -1246,16 +1266,16 @@ describe("admin UI — new local agent create flow", () => {
 
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(`/admin/agents/${NEW_AGENT_ID}`);
-    const ghAppIdPatch = calls.envPatches.find((p) => p.env.GH_APP_ID);
-    expect(ghAppIdPatch?.env.GH_APP_ID).toBe("12345");
-    const ghAppInstallationIdPatch = calls.envPatches.find(
-      (p) => p.env.GH_APP_INSTALLATION_ID,
-    );
-    expect(ghAppInstallationIdPatch?.env.GH_APP_INSTALLATION_ID).toBe("67890");
-    const ghAppPrivateKeyPatch = calls.envPatches.find(
-      (p) => p.env.GH_APP_PRIVATE_KEY,
-    );
-    expect(ghAppPrivateKeyPatch?.env.GH_APP_PRIVATE_KEY).toBe(pemContents);
+    expect(calls.appPatches).toEqual([
+      {
+        agentId: NEW_AGENT_ID,
+        patch: {
+          appId: "12345",
+          installationId: "67890",
+          privateKey: pemContents,
+        },
+      },
+    ]);
   });
 
   it("ghAuthMode=app&ghAppMode=manual with a missing/invalid App ID redirects to the detail page with an error — agent is NOT rolled back", async () => {
@@ -1285,7 +1305,7 @@ describe("admin UI — new local agent create flow", () => {
     const location = res.headers.get("Location") ?? "";
     expect(location).toStartWith(`/admin/agents/${NEW_AGENT_ID}?error=`);
     expect(calls.deleted).toEqual([]);
-    expect(calls.envPatches.find((p) => p.env.GH_APP_ID)).toBeUndefined();
+    expect(calls.appPatches).toEqual([]);
   });
 
   it("ghAuthMode=app with ghAppMode omitted still runs the auto/manifest flow — no regression to the default", async () => {
@@ -1416,7 +1436,7 @@ describe("admin UI — new local agent create flow", () => {
     return form;
   };
 
-  it("Slack + manual GitHub App stores the App env before redirecting to Slack", async () => {
+  it("Slack + manual GitHub App stores the App row before redirecting to Slack", async () => {
     const { deps, calls } = makeProvisioningDeps();
     const res = await createAdminUIApp(deps).request("/admin/agents", {
       method: "POST",
@@ -1427,15 +1447,11 @@ describe("admin UI — new local agent create flow", () => {
     expect(res.headers.get("Location") ?? "").toContain(
       "slack.com/oauth/authorize",
     );
-    expect(calls.envPatches.find((p) => p.env.GH_APP_ID)?.env.GH_APP_ID).toBe(
-      "12345",
-    );
-    expect(
-      calls.envPatches.find((p) => p.env.GH_APP_INSTALLATION_ID),
-    ).toBeDefined();
-    expect(
-      calls.envPatches.find((p) => p.env.GH_APP_PRIVATE_KEY),
-    ).toBeDefined();
+    expect(calls.appPatches[0]?.patch).toMatchObject({
+      appId: "12345",
+      installationId: expect.any(String),
+      privateKey: expect.any(String),
+    });
     expect(slackCookiePayload(res).ghConnectError).toBeUndefined();
   });
 
@@ -1450,7 +1466,7 @@ describe("admin UI — new local agent create flow", () => {
     expect(res.headers.get("Location") ?? "").toContain(
       "slack.com/oauth/authorize",
     );
-    expect(calls.envPatches.find((p) => p.env.GH_APP_ID)).toBeUndefined();
+    expect(calls.appPatches).toEqual([]);
     expect(typeof slackCookiePayload(res).ghConnectError).toBe("string");
     expect(slackCookiePayload(res).ghConnectSource).toBe("app");
   });

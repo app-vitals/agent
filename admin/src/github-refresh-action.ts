@@ -19,14 +19,18 @@ export interface GithubRefreshAction {
   requestRefresh(): Promise<RefreshRequestResult>;
 }
 
-export function createGithubRefreshAction(deps: {
+export interface CreateGithubRefreshActionOptions {
   cache: Pick<GitHubRepoCacheService, "markStale">;
   /** Snapshots are aged past this so the planner treats them as capped work. */
   stalenessCapMs: number;
   /** Runs after the mark (e.g. refresher.invalidateDiscovery). Failures are ignored. */
   onMarked?: () => void;
   clock?: Clock;
-}): GithubRefreshAction {
+}
+
+export function createGithubRefreshAction(
+  deps: CreateGithubRefreshActionOptions,
+): GithubRefreshAction {
   const clock = deps.clock ?? SystemClock();
   return {
     async requestRefresh() {

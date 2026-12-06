@@ -100,12 +100,16 @@ function skipDetail(
   };
 }
 
-export function buildCachedAccess(opts: {
+export interface BuildCachedAccessOptions {
   username: string;
   now: Date;
   maxAgeMs: number;
   orgs: readonly CachedOrgInput[];
-}): UserRepoAccessResult {
+}
+
+export function buildCachedAccess(
+  opts: BuildCachedAccessOptions,
+): UserRepoAccessResult {
   const staleBefore = opts.now.getTime() - opts.maxAgeMs;
   const orgs: OrgAccessResult[] = [];
   for (const o of opts.orgs) {

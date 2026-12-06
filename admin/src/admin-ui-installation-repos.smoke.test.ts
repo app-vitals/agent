@@ -23,7 +23,8 @@ const json = (b: unknown, status = 200) =>
 type Api = (path: string, init?: RequestInit) => Response;
 
 function setup(opts: {
-  env?: Record<string, string>;
+  /** False: the agent has no GitHub App row. */
+  hasApp?: boolean;
   username?: string | null;
   repos?: string[];
   agentsApi?: Api;
@@ -51,12 +52,13 @@ function setup(opts: {
         githubUsername: opts.username === undefined ? "octo" : opts.username,
       }),
     },
-    agentEnvService: {
-      ...base.agentEnvService,
-      getByAgentId: async () => ({
-        env: opts.env ?? { GH_APP_ID: "123" },
-        secretKeys: [],
-      }),
+    agentGitHubAppService: {
+      getPrimary: async () =>
+        opts.hasApp === false
+          ? null
+          : { appId: "123", slug: null, clientId: null, installationId: null },
+      applyAppPatch: async () => null,
+      create: async () => ({}) as never,
     },
     githubEnterpriseApi: () =>
       json(
@@ -195,8 +197,8 @@ describe("admin UI — GitHub sync card (IRM-3.2)", () => {
       expect(html).not.toContain("github-installation-card");
     });
 
-    it("shows the missing-App-id reason, not the button, with no GH_APP_ID", async () => {
-      const { app } = setup({ env: { FOO: "bar" } });
+    it("shows the missing-App-id reason, not the button, with no GitHub App", async () => {
+      const { app } = setup({ hasApp: false });
       const html = await (await get(app, "/access")).text();
       expect(html).toContain('data-reason="missing-app-id"');
       expect(html).not.toContain('id="github-sync-btn"');
@@ -303,7 +305,7 @@ describe("admin UI — GitHub sync card (IRM-3.2)", () => {
     });
   });
 
-  describe("GH_APP_ID mismatch", () => {
+  describe("app id mismatch", () => {
     it("is explicit when no installation matches but the Installations card has one", async () => {
       const { app, calls } = setup({
         agentsApi: (path) =>
@@ -572,7 +574,12 @@ describe("admin UI — GitHub sync card (IRM-3.2)", () => {
         expect(html).toContain('id="repos-uncovered-warning"');
         // The page reads the cached view only: no GitHub-backed route.
         expect(
-          calls.every((c) => c.path.endsWith("/github-installation/repos")),
+          calls.every(
+            (c) =>
+              c.path.endsWith("/github-installation/repos") ||
+              c.path.endsWith("/github-apps") ||
+              c.path.endsWith("/github-installations"),
+          ),
         ).toBe(true);
       });
 

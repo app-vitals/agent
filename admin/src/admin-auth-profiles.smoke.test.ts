@@ -130,7 +130,7 @@ const profiles: Profile[] = [
         ...common,
         appService: stub,
         agentService: stub,
-        agentEnvService: stub,
+        agentGitHubAppService: stub,
       }),
     method: "GET",
     path: "/github-enterprise/x",
@@ -164,7 +164,6 @@ const profiles: Profile[] = [
       createAgentRuntimeApp({
         ...common,
         agentService: { getById: async () => null },
-        agentEnvService: stub,
         agentCronJobService: stub,
         agentPluginService: stub,
       } as never),
@@ -271,7 +270,7 @@ const EXPECTED: Record<string, Record<Cred, number>> = {
     "platform-ops-key": 404,
     "agent-key": 404,
     "runtime-token": 404,
-    "tools-token": 404,
+    "tools-token": 403,
     "bad-token": 401,
   },
   "runtime API (agent-scoped)": {
@@ -380,7 +379,6 @@ describe("admin auth profiles — per-module extras", () => {
     const app = createAgentRuntimeApp({
       ...common,
       agentService: { getById: async () => null },
-      agentEnvService: stub,
       agentCronJobService: stub,
       agentPluginService: stub,
       toolsTokenPolicy: [

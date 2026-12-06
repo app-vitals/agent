@@ -59,6 +59,7 @@ describe("admin-boot.ts boot sequence", () => {
       "const crypto = makeTokenCrypto();",
       "const server = Bun.serve(",
       "void backfillAgentGitHubAppsFromEnv(",
+      "dropCoveredLegacyGitHubAppEnv(",
       "[admin] github app backfill failed:",
     ]);
     expect(source).not.toContain("await backfillAgentGitHubAppsFromEnv(");

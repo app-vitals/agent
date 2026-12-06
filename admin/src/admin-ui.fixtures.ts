@@ -31,7 +31,7 @@ export const GOOGLE_CLIENT_SECRET = "test-google-client-secret";
 export const OKTA_CLIENT_ID = "test-okta-client-id";
 export const OKTA_CLIENT_SECRET = "test-okta-client-secret";
 export const OKTA_ISSUER = "https://example.okta.com/oauth2/default";
-export const ADMIN_ALLOWED_EMAILS = ["admin@example.com", "other@example.com"];
+export const ADMIN_ALLOWED_EMAILS = ["admin@example.com"];
 export const AGENT_ID = "agent-test-123";
 export const CRON_ID = "cron-test-456";
 export const TOOL_ID = "tool-test-789";
@@ -103,10 +103,14 @@ export async function makeSessionCookie(
 
 // ─── Mock Google client ───────────────────────────────────────────────────────
 
-export function makeGoogleClient(overrides?: {
+export interface MakeGoogleClientOptions {
   exchangeCode?: (params: unknown) => Promise<GoogleTokenResponse>;
   getUserInfo?: (accessToken: string) => Promise<GoogleUserInfo>;
-}): GoogleAuthClient {
+}
+
+export function makeGoogleClient(
+  overrides?: MakeGoogleClientOptions,
+): GoogleAuthClient {
   return {
     exchangeCode:
       overrides?.exchangeCode ??
@@ -130,11 +134,15 @@ export function makeGoogleClient(overrides?: {
 
 // ─── Mock Okta client ─────────────────────────────────────────────────────────
 
-export function makeOktaClient(overrides?: {
+export interface MakeOktaClientOptions {
   getAuthorizationUrl?: (params: unknown) => string;
   exchangeCode?: (params: unknown) => Promise<OktaTokenResponse>;
   getUserInfo?: (accessToken: string) => Promise<OktaUserInfo>;
-}): OktaAuthClient {
+}
+
+export function makeOktaClient(
+  overrides?: MakeOktaClientOptions,
+): OktaAuthClient {
   return {
     getAuthorizationUrl:
       overrides?.getAuthorizationUrl ??
@@ -273,6 +281,11 @@ export function makeMockDeps(
         }),
         deleteMany: async () => ({ count: 0 }),
       },
+    },
+    agentGitHubAppService: {
+      getPrimary: async () => null,
+      applyAppPatch: async () => null,
+      create: async () => ({}) as never,
     },
     agentEnvService: {
       getByAgentId: async () => ({ env: { FOO: "bar" }, secretKeys: [] }),

@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import type { GitHubEnterpriseAppMetadata } from "./github-enterprise-apps.ts";
 import {
   accessFor,
-  envWith,
+  appRow,
   fakeOpenWork,
   fakePrisma,
   freshCache,
@@ -42,14 +42,13 @@ const portWith = (
 });
 
 describe("createGithubInstallationRepos", () => {
-  it("lists from the cache under the agent's own stored GH_APP_ID, without GitHub", async () => {
+  it("lists from the cache under the agent's own stored app id, without GitHub", async () => {
     const seen: number[] = [];
-    const { prisma, state } = fakePrisma(["acme/old"]);
+    const { prisma, state } = fakePrisma(["acme/old"], {}, [appRow("77")]);
     const svc = createGithubInstallationRepos({
       prisma,
       appService: noApp,
       access: accessFor(["acme/api"]),
-      agentEnv: envWith({ GH_APP_ID: " 77 " }),
       installationRepos: portWith(seen),
     });
     const res = await svc.list("a1");
@@ -61,24 +60,19 @@ describe("createGithubInstallationRepos", () => {
     expect(res).toMatchObject({ status: "ok", appId: 77, complete: false });
   });
 
-  it("reports an agent with no GH_APP_ID, naming the missing var", async () => {
-    const { prisma } = fakePrisma(["acme/old"]);
-    const envs: (Record<string, string> | undefined)[] = [
-      undefined,
-      { OTHER: "x" },
-      { GH_APP_ID: "abc" },
-    ];
-    for (const env of envs) {
+  it("reports an agent with no usable GitHub App", async () => {
+    for (const rows of [[], [appRow("abc")]]) {
+      const { prisma } = fakePrisma(["acme/old"], {}, rows);
       const svc = createGithubInstallationRepos({
         prisma,
         appService: noApp,
         access: accessFor([]),
-        agentEnv: envWith(env),
         installationRepos: portWith([]),
       });
       const res = await svc.list("a1");
       expect(res.status).toBe("no_app_id");
-      if (res.status === "no_app_id") expect(res.reason).toContain("GH_APP_ID");
+      if (res.status === "no_app_id")
+        expect(res.reason).toContain("GitHub App");
     }
   });
 });
@@ -99,7 +93,6 @@ describe("createGithubSync", () => {
       prisma,
       appService: withDeploymentLookup,
       access: accessFor(["acme/api"]),
-      agentEnv: envWith({ GH_APP_ID: "42" }),
       installationRepos: portWith([]),
       syncOverrides: {
         lookupRepos: async () => [
@@ -218,7 +211,6 @@ describe("createGithubSync lookup snapshot read", () => {
         getPrivateKey: async () => "test-key",
       },
       access: accessFor(["acme/api"]),
-      agentEnv: envWith({ GH_APP_ID: "42" }),
       installationRepos: portWith([], ALL),
       now: () => now,
     });

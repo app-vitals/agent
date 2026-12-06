@@ -86,6 +86,10 @@ async function readBody(input: RequestInfo | URL, init?: RequestInit) {
   return JSON.parse(raw) as unknown;
 }
 
+export interface RecordedFixtureFetchOptions {
+  tokenExchange?: FakeAnthropicTokenExchange;
+}
+
 /**
  * Build an injected `fetch` that replays the interactions of one recorded fixture
  * scenario in order, throwing if a request deviates from the recording (method,
@@ -94,7 +98,7 @@ async function readBody(input: RequestInfo | URL, init?: RequestInit) {
  */
 export function recordedFixtureFetch(
   scenario: string,
-  opts: { tokenExchange?: FakeAnthropicTokenExchange } = {},
+  opts: RecordedFixtureFetchOptions = {},
 ): RecordedFixtureFetch {
   const interactions = loadRecordedFixtures().scenarios[scenario];
   if (!interactions)

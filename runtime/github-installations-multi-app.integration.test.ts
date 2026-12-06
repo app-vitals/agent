@@ -247,7 +247,15 @@ describe("setupGitHubAuth — multiple apps", () => {
     ]);
 
     const activated = await setupGitHubAuth({
-      env: { GH_APP_ID: "100", GH_APP_PRIVATE_KEY: "fake-private-key" },
+      env: {},
+      getApps: () => [
+        {
+          appId: "100",
+          priority: 1,
+          privateKey: "fake-private-key",
+          pinnedId: null,
+        },
+      ],
       createTokenManager: () => {
         throw new Error("should not be called");
       },

@@ -29,11 +29,15 @@ interface AccountCreatedPushLike {
 
 const TITLE = "New account created";
 
-/** Returns undefined when push or the operator allowlist isn't configured. */
-export function createAccountCreatedNotifier(deps: {
+export interface CreateAccountCreatedNotifierOptions {
   pushService?: AccountCreatedPushLike;
   adminEmails: string[];
-}): AccountCreatedNotifier | undefined {
+}
+
+/** Returns undefined when push or the operator allowlist isn't configured. */
+export function createAccountCreatedNotifier(
+  deps: CreateAccountCreatedNotifierOptions,
+): AccountCreatedNotifier | undefined {
   const { pushService, adminEmails } = deps;
   if (!pushService || adminEmails.length === 0) return undefined;
   return async (info) => {

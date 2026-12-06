@@ -48,7 +48,7 @@ export interface InstallationReposPort extends AppInstallationPort {
 }
 
 export const NO_INSTALLATION_REASON =
-  "No installation of the agent GitHub App was found on any org the installer can reach (matched by client id or slug). Check the App installation and the agent GH_APP_CLIENT_ID / GH_APP_SLUG.";
+  "No installation of the agent GitHub App was found on any org the installer can reach (matched by client id or slug). Check the App installation and the client id and slug stored on the agent App.";
 
 export interface InstallationRepoView {
   fullName: string;
@@ -156,12 +156,14 @@ export interface InstallationReposDeps {
   appsState?: GithubAppsStateFn;
 }
 
-/** The agent's App identity keys (client id, slug), when stored. */
-export function identityOf(agent: {
+export interface IdentityOfOptions {
   clientId?: string;
   slug?: string;
   accountId?: string | null;
-}): AppIdentity {
+}
+
+/** The agent's App identity keys (client id, slug), when stored. */
+export function identityOf(agent: IdentityOfOptions): AppIdentity {
   return {
     ...(agent.accountId ? { accountId: agent.accountId } : {}),
     ...(agent.clientId ? { clientId: agent.clientId } : {}),

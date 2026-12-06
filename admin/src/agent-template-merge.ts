@@ -54,11 +54,15 @@ export type MergedTemplate = Record<
   Map<string, MergedTemplateItem>
 >;
 
-/** The layer an AgentTemplate row's scope sits in. */
-export function templateLayerForScope(scope: {
+export interface TemplateLayerForScopeOptions {
   accountId: string | null;
   specialty: string | null;
-}): Exclude<TemplateLayer, "specialty-default"> {
+}
+
+/** The layer an AgentTemplate row's scope sits in. */
+export function templateLayerForScope(
+  scope: TemplateLayerForScopeOptions,
+): Exclude<TemplateLayer, "specialty-default"> {
   if (scope.accountId === null) {
     return scope.specialty === null ? "deployment" : "deployment-specialty";
   }

@@ -333,6 +333,95 @@ describe("startAgent — startup sequencing (admin wired)", () => {
   );
 });
 
+describe("startAgent — MCP proxy", () => {
+  it(
+    "starts the proxy child, which reads the resolved registry with the runtime key, and registers it in ~/.claude.json",
+    async () => {
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/mcp-servers/resolved`]: () =>
+          new Response(JSON.stringify({ servers: [] }), {
+            headers: { "Content-Type": "application/json" },
+          }),
+      });
+      const b = bootAgent(adminEnv(admin));
+      try {
+        await b.waitFor("[agent] config sync started");
+        const out = b.output();
+        expect(at(out, "[mcp-proxy] proxy started")).toBeLessThan(
+          at(out, "[agent] config sync started"),
+        );
+
+        const resolved = admin.requests.indexOf(
+          `GET /agents/${AGENT_ID}/mcp-servers/resolved`,
+        );
+        expect(resolved).toBeGreaterThanOrEqual(0);
+        expect(admin.authHeaders[resolved]).toBe(`Bearer ${API_KEY}`);
+
+        const raw = readFileSync(join(tmpRoot, "home", ".claude.json"), "utf8");
+        expect(raw).not.toContain(API_KEY);
+        const servers = JSON.parse(raw).mcpServers;
+        expect(Object.keys(servers)).toEqual(["proxy"]);
+        expect(servers.proxy.type).toBe("http");
+        expect(servers.proxy.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+});
+
+describe("startAgent — process hardening", () => {
+  it(
+    "a failing prctl aborts startup before any config or home setup",
+    async () => {
+      // Run in a child like every other boot test, so this process never
+      // imports boot.ts. The driver injects a failing prctl via the seam.
+      const driver = join(tmpRoot, "harden-driver.ts");
+      const bootPath = join(import.meta.dir, "boot.ts");
+      writeFileSync(
+        driver,
+        `import { startAgent } from ${JSON.stringify(bootPath)};
+const calls: Array<[number, number]> = [];
+try {
+  await startAgent([], {
+    platform: "linux",
+    prctl: (opt: number, arg: number) => {
+      calls.push([opt, arg]);
+      return -1;
+    },
+  });
+  console.log("RESULT:resolved");
+} catch (err) {
+  console.log("RESULT:" + JSON.stringify({ calls, message: (err as Error).message }));
+}
+process.exit(0);
+`,
+      );
+      const r = Bun.spawnSync(["bun", driver], {
+        cwd: join(import.meta.dir, ".."),
+        env: {
+          PATH: process.env.PATH ?? "",
+          HOME: join(tmpRoot, "home"),
+          AGENT_HOME: join(tmpRoot, "agent-home"),
+        },
+      });
+      const out = r.stdout.toString() + r.stderr.toString();
+      const line = out.split("\n").find((l) => l.startsWith("RESULT:"));
+      expect(line, out).toBeDefined();
+      const result = JSON.parse((line ?? "").slice("RESULT:".length));
+      expect(result.calls).toEqual([[4, 0]]);
+      expect(result.message).toContain("prctl(PR_SET_DUMPABLE, 0) returned -1");
+      // Config/home setup never ran: AGENT_HOME was not created.
+      expect(existsSync(join(tmpRoot, "agent-home"))).toBe(false);
+      expect(out).not.toContain("[agent] piper voice resolved");
+    },
+    BOOT_TIMEOUT_MS,
+  );
+});
+
 describe("startAgent — failure paths are non-fatal", () => {
   it(
     "keeps booting when the config bundle fetch returns 404, and still reconciles",

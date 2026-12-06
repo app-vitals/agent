@@ -1,5 +1,6 @@
 // Shipwright — Admin Service Schema
-// Owns: Agent, AgentEnv, AgentGitHubApp, AgentCronJob, AgentTool, AgentToken,
+// Owns: Agent, AgentEnv, AgentGitHubApp, AgentMcpServer, McpOAuthConnection,
+// McpOAuthRequest, AgentCronJob, AgentTool, AgentToken,
 // AgentPlugin, AgentMarketplace, AgentTemplate, AgentTemplateItem, SlackConfigToken,
 // plus the coding-owned models in coding.prisma (AgentWorkQueueSnapshot,
 // AgentPhaseMethodology, SessionFollow, SessionAlertState).
@@ -98,6 +99,7 @@ model Agent {
 
   envVars          AgentEnv[]
   githubApps       AgentGitHubApp[]
+  mcpServers       AgentMcpServer[]
   cronJobs         AgentCronJob[]
   tools            AgentTool[]
   tokens           AgentToken[]
@@ -136,8 +138,8 @@ model AgentEnv {
 // apps (a private app can only be installed on its owning account); when two
 // apps are installed on the same owner the lowest priority wins. Rows are
 // backfilled at admin boot from the legacy GH_APP_* AgentEnv rows (see
-// backfillAgentGitHubAppsFromEnv in admin/src/agent-github-apps.ts; the
-// migration itself is additive-only, no INSERT). The private key and client
+// backfillAgentGitHubAppsFromEnv and dropCoveredLegacyGitHubAppEnv in
+// admin/src/agent-github-apps.ts; the migration itself is additive-only). The private key and client
 // secret are AES-256-GCM encrypted with the same TokenCrypto as AgentEnv and
 // are never returned by a read path. slug/clientId are null for apps entered
 // by manual paste (only id, installation id and key are known).
@@ -146,18 +148,109 @@ model AgentGitHubApp {
   id                    String   @id @default(cuid())
   agentId               String
   agent                 Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
-  appId                 String   // numeric GitHub App id, stored as text like GH_APP_ID
+  appId                 String   // numeric GitHub App id, stored as text
   slug                  String?
   clientId              String?
   privateKeyEncrypted   String   // AES-256-GCM; never returned by a read path
   clientSecretEncrypted String?  // AES-256-GCM; never returned by a read path
-  installationId        String?  // optional pinned installation (GH_APP_INSTALLATION_ID)
+  installationId        String?  // optional pinned installation
   priority              Int      @default(0) // lowest wins per owner
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
 
   @@unique([agentId, appId])
   @@index([agentId])
+}
+
+// ─── Agent MCP servers ────────────────────────────────────────────────────────
+// Per-agent MCP server definitions the runtime proxy connects to. transport is
+// 'stdio' (command + args) or 'http' (url). toolAllowlist is the set of tool
+// names this backend may expose (empty = none). Credentials (env for stdio,
+// headers for http) are one AES-256-GCM encrypted JSON object, encrypted with
+// the same TokenCrypto as AgentEnv; credentialKeys keeps the names in the clear
+// so reads can mask the values without decrypting. Values are returned only by
+// the runtime-only resolved endpoint.
+
+model AgentMcpServer {
+  id                   String   @id @default(cuid())
+  agentId              String
+  agent                Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  name                 String
+  transport            String   // 'stdio' | 'http'
+  command              String?
+  args                 String[] @default([])
+  url                  String?
+  toolAllowlist        String[] @default([])
+  enabled              Boolean  @default(true)
+  credentialsEncrypted String?  // AES-256-GCM JSON object; never returned by a read path
+  credentialKeys       String[] @default([])
+  // MCP-1.3: who authorized the connection (set server-side from the
+  // authenticated caller, never from a request body) and a free-text label for
+  // the identity it connects as (e.g. a bot account name). Both nullable.
+  authorizedBy         String?
+  identityLabel        String?
+  // MCP-OAUTH-1.1: how the proxy authenticates to the server. 'header' (the
+  // default, so every existing row keeps today's behaviour) = the static
+  // credential map above, possibly empty; 'none' = no credentials; 'oauth' =
+  // a bearer token from the McpOAuthConnection below. CHECK-constrained in SQL.
+  authType             String   @default("header")
+  oauthConnection      McpOAuthConnection?
+  oauthRequests        McpOAuthRequest[]
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@unique([agentId, name])
+  @@index([agentId])
+}
+
+// ─── MCP OAuth ────────────────────────────────────────────────────────────────
+// MCP-OAUTH-1.1: the OAuth connection for an AgentMcpServer with
+// authType = 'oauth', one per server. The client secret and tokens are
+// AES-256-GCM encrypted (TokenCrypto) and never returned by a read path.
+
+model McpOAuthConnection {
+  id                       String         @id @default(cuid())
+  serverId                 String         @unique
+  server                   AgentMcpServer @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  issuer                   String
+  registration             String         @default("manual") // 'manual' | 'cimd' | 'dcr'
+  clientId                 String
+  clientSecretEncrypted    String?
+  tokenEndpoint            String?
+  tokenEndpointAuthMethods String[]       @default([])
+  resource                 String?
+  redirectUri              String? // the redirect URI a DCR client was registered with
+  accessTokenEncrypted     String?
+  refreshTokenEncrypted    String?
+  expiresAt                DateTime?
+  scopes                   String[]       @default([])
+  status                   String         @default("pending") // 'pending' | 'connected' | 'reconnect_needed'
+  createdAt                DateTime       @default(now())
+  updatedAt                DateTime       @updatedAt
+}
+
+// In-flight sign-ins. `stateHash` is the SHA-256 of the state value (the raw
+// state is never stored); a row is consumed (deleted) by its first callback
+// and is invalid after `expiresAt`.
+// `connectionEncrypted` is the encrypted JSON of the client and endpoints the
+// sign-in was started with; the callback saves it as the connection only after
+// the token exchange succeeds, so an abandoned sign-in changes nothing.
+model McpOAuthRequest {
+  id                    String         @id @default(cuid())
+  serverId              String
+  server                AgentMcpServer @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  stateHash             String         @unique
+  codeVerifierEncrypted String
+  connectionEncrypted   String?
+  expectedIssuer        String
+  issRequired           Boolean        @default(false)
+  redirectUri           String
+  createdBy             String?
+  expiresAt             DateTime
+  createdAt             DateTime       @default(now())
+
+  @@index([serverId])
+  @@index([expiresAt])
 }
 
 // ─── GitHub Enterprise Apps ───────────────────────────────────────────────────

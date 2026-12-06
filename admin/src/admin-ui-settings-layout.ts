@@ -234,6 +234,10 @@ export function filterSettingsNavForRole(
 /** Request-context key under which the viewer-resolved nav is stored. */
 export const SETTINGS_NAV_CONTEXT_KEY = "settingsNav";
 
+export interface GetSettingsNavOptions {
+  get(key: string): unknown;
+}
+
 /**
  * The viewer-resolved settings nav for the current /admin/* request: every
  * platform item whose route is registered plus all extension-contributed
@@ -241,9 +245,9 @@ export const SETTINGS_NAV_CONTEXT_KEY = "settingsNav";
  * Lets extension adminUiRoutes handlers render renderSettingsLayout without
  * rebuilding a partial copy of the nav. Undefined outside the admin UI.
  */
-export function getSettingsNav(c: {
-  get(key: string): unknown;
-}): SettingsNav | undefined {
+export function getSettingsNav(
+  c: GetSettingsNavOptions,
+): SettingsNav | undefined {
   return c.get(SETTINGS_NAV_CONTEXT_KEY) as SettingsNav | undefined;
 }
 

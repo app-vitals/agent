@@ -43,6 +43,7 @@ import {
   richTextToMarkdown,
 } from "./format.ts";
 import { type Marker, parseMarkers } from "./markers.ts";
+import { safeFilename } from "./safe-filename.ts";
 import { threadKey as defaultThreadKey } from "./sessions.ts";
 import { SlackProgress } from "./slack-progress.ts";
 import { ThreadStatusTracker } from "./slack-thread-status-tracker.ts";
@@ -66,9 +67,43 @@ export interface SlackFile {
   url_private?: string;
 }
 
+/** Hosts allowed to receive the bot token (exact match, https only). */
+export const SLACK_FILE_HOSTS: readonly string[] = ["files.slack.com"];
+
+const MAX_FILE_REDIRECTS = 3;
+
+/** Returns the parsed URL when it may carry the bot token, else null. */
+function parseAllowedFileUrl(raw: string): URL | null {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (
+    u.protocol !== "https:" ||
+    u.port !== "" ||
+    u.username !== "" ||
+    u.password !== "" ||
+    !SLACK_FILE_HOSTS.includes(u.hostname)
+  ) {
+    return null;
+  }
+  return u;
+}
+
+function hostOf(raw: string): string {
+  try {
+    return new URL(raw).hostname;
+  } catch {
+    return "<invalid-url>";
+  }
+}
+
 export async function downloadFile(
   file: SlackFile,
   botToken: string,
+  fetchFn: typeof fetch = fetch,
 ): Promise<string | null> {
   if (file.size > MAX_FILE_SIZE_BYTES) {
     console.warn(
@@ -76,16 +111,39 @@ export async function downloadFile(
     );
     return null;
   }
-  const url = file.url_private;
-  if (!url) return null;
+  const rawUrl = file.url_private;
+  if (!rawUrl) return null;
 
-  let resp: Response;
+  let current = rawUrl;
+  let resp: Response | undefined;
   try {
-    resp = await fetch(url, {
-      headers: { Authorization: `Bearer ${botToken}` },
-    });
+    for (let hop = 0; hop <= MAX_FILE_REDIRECTS; hop++) {
+      const allowed = parseAllowedFileUrl(current);
+      if (!allowed) {
+        console.warn(
+          `[slack] refusing file download for ${file.name}: host ${hostOf(current)} not allowed`,
+        );
+        return null;
+      }
+      const r = await fetchFn(allowed.href, {
+        headers: { Authorization: `Bearer ${botToken}` },
+        redirect: "manual",
+      });
+      const location = r.headers.get("location");
+      if (r.status >= 300 && r.status < 400 && location) {
+        current = new URL(location, allowed).href;
+        continue;
+      }
+      resp = r;
+      break;
+    }
   } catch (err) {
     console.warn(`[slack] file fetch error for ${file.name}:`, err);
+    return null;
+  }
+
+  if (!resp) {
+    console.warn(`[slack] file download for ${file.name}: too many redirects`);
     return null;
   }
 
@@ -97,7 +155,10 @@ export async function downloadFile(
   }
 
   const buffer = Buffer.from(await resp.arrayBuffer());
-  const tmpPath = join(tmpdir(), `shipwright-agent-${Date.now()}-${file.name}`);
+  const tmpPath = join(
+    tmpdir(),
+    `shipwright-agent-${Date.now()}-${safeFilename(file.name)}`,
+  );
   await writeFile(tmpPath, buffer);
   return tmpPath;
 }
@@ -108,6 +169,11 @@ interface SlackConfig {
   signingSecret: string;
 }
 
+export interface HasSlackCredentialsOptions {
+  botToken: string;
+  appToken: string;
+}
+
 /**
  * Whether the agent has the credentials required to start its Slack Bolt App.
  *
@@ -116,10 +182,7 @@ interface SlackConfig {
  * unless BOTH the bot token and the app-level token are present. Whitespace-only
  * values are treated as absent.
  */
-export function hasSlackCredentials(cfg: {
-  botToken: string;
-  appToken: string;
-}): boolean {
+export function hasSlackCredentials(cfg: HasSlackCredentialsOptions): boolean {
   return cfg.botToken.trim() !== "" && cfg.appToken.trim() !== "";
 }
 
@@ -184,6 +247,14 @@ type ResolveUserEmailFn = (
  * the ref has synced, only a case-insensitive match against the synced
  * member email list is allowed — an undefined email (resolution failed or
  * absent) is rejected, never treated as a wildcard.
+ *
+ * The fail-open window before the first sync is deliberate, as for the
+ * trial-expiry and account-pause gates. The first config sync is awaited
+ * before Slack starts and the ref is set in the same tick that starts Slack,
+ * so the window only exists when Slack credentials come from the local
+ * environment and the admin is unreachable at boot. A later failed sync keeps
+ * the last synced values. Events with no sender id are handled separately by
+ * shouldDropUserlessEvent().
  */
 export function isAllowedSlackSender(
   email: string | undefined,
@@ -195,6 +266,18 @@ export function isAllowedSlackSender(
   if (!email) return false;
   const lowered = email.toLowerCase();
   return emails.some((e) => e.toLowerCase() === lowered);
+}
+
+/**
+ * True when an event that carries no user id must be dropped: the membership
+ * ref has synced and the restriction is on. A user-less event can never match
+ * the member list, so it is dropped silently. Unrestricted agents and refs
+ * that have not synced behave as before (fail open, see isAllowedSlackSender).
+ */
+export function shouldDropUserlessEvent(
+  membershipRef: AgentSlackMembershipRef,
+): boolean {
+  return membershipRef.hasSynced() && membershipRef.get().restrict;
 }
 
 /**
@@ -299,6 +382,30 @@ export async function resolveSenderEmail(
 const SENDER_EMAIL_PATTERN = /^[^\s@<>[\]]+@[^\s@<>[\]]+$/;
 
 /**
+ * Strips the characters an untrusted display name could use to break out of a
+ * bracketed sender prefix: square/angle brackets and `@` are removed and
+ * whitespace (including line breaks) collapses to single spaces.
+ */
+export function sanitizeSenderLabel(name: string): string {
+  return name
+    .replace(/[[\]<>@]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const MAX_REACTION_NAME_LENGTH = 64;
+
+/**
+ * Restricts a reaction string to emoji-name characters (letters, digits,
+ * underscore, plus, minus, colon, apostrophe) and caps its length.
+ */
+export function sanitizeReactionName(reaction: string): string {
+  return String(reaction)
+    .replace(/[^A-Za-z0-9_+\-:']/g, "")
+    .slice(0, MAX_REACTION_NAME_LENGTH);
+}
+
+/**
  * Builds the prefix that marks who sent a prompt: `[Name]: ` or, when a
  * plain email is known, `[Name <email>]: ` (ACM-8.2). The display name is
  * untrusted, so square brackets, angle brackets, `@` and line breaks are
@@ -306,10 +413,7 @@ const SENDER_EMAIL_PATTERN = /^[^\s@<>[\]]+@[^\s@<>[\]]+$/;
  * early, pose as an email, or forge a second sender.
  */
 export function formatSenderPrefix(name: string, email?: string): string {
-  const safeName = name
-    .replace(/[[\]<>@]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+  const safeName = sanitizeSenderLabel(name);
   return email && SENDER_EMAIL_PATTERN.test(email)
     ? `[${safeName} <${email}>]: `
     : `[${safeName}]: `;
@@ -330,6 +434,21 @@ function normalizeForComparison(text: string | undefined): string {
     .trim();
 }
 
+export interface DispatchMarkersOptions {
+  // biome-ignore lint/suspicious/noExplicitAny: Bolt client type is complex
+  client: any;
+  channel: string;
+  postedTs?: string;
+  threadTs?: string;
+  workspace?: string;
+  synthesizeSpeechFn?: SynthesizeSpeechFn;
+  voiceConfig?: VoiceConfig;
+  // The already-posted visible reply text (e.g. `cleaned`/`formatted`), if
+  // any. Used so the speak-marker text fallback can skip posting when it
+  // would just duplicate content the user already sees.
+  postedText?: string;
+}
+
 export async function dispatchMarkers(
   markers: Marker[],
   {
@@ -341,20 +460,7 @@ export async function dispatchMarkers(
     synthesizeSpeechFn,
     voiceConfig = {},
     postedText,
-  }: {
-    // biome-ignore lint/suspicious/noExplicitAny: Bolt client type is complex
-    client: any;
-    channel: string;
-    postedTs?: string;
-    threadTs?: string;
-    workspace?: string;
-    synthesizeSpeechFn?: SynthesizeSpeechFn;
-    voiceConfig?: VoiceConfig;
-    // The already-posted visible reply text (e.g. `cleaned`/`formatted`), if
-    // any. Used so the speak-marker text fallback can skip posting when it
-    // would just duplicate content the user already sees.
-    postedText?: string;
-  },
+  }: DispatchMarkersOptions,
 ): Promise<void> {
   for (const marker of markers) {
     if (marker.type === "silent") continue;
@@ -705,6 +811,8 @@ export function createSlackApp(
         return;
     }
 
+    if (!msg.user && shouldDropUserlessEvent(membershipRef)) return;
+
     const gateMsg = gateNotice(trialExpiryRef, accountStatusRef);
     if (gateMsg) {
       await say({
@@ -919,6 +1027,8 @@ export function createSlackApp(
     if (ev.thread_ts && (await getSessionFn(sessionKey))) {
       return;
     }
+
+    if (!ev.user && shouldDropUserlessEvent(membershipRef)) return;
 
     const gateMsg = gateNotice(trialExpiryRef, accountStatusRef);
     if (gateMsg) {
@@ -1162,7 +1272,7 @@ export function createSlackApp(
 
     const sessionKey = getThreadKey(ev.item.channel, ev.item.ts);
     const name = await resolveUserFn(ev.user, client).catch(() => ev.user);
-    const prompt = `[${name} reacted with :${ev.reaction}: to your message]`;
+    const prompt = `[${sanitizeSenderLabel(String(name))} reacted with :${sanitizeReactionName(ev.reaction)}: to your message]`;
 
     // Gated above (`ev.item.channel.startsWith("D")`) — this handler only
     // ever fires for DMs, so recipient_team_id/recipient_user_id are never

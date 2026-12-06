@@ -13,14 +13,12 @@ const SESSION_SECRET = "test-admin-session-secret-32-bytes!";
 const AGENT_ID = "agent-test-123";
 
 /**
- * Table-based fixture (multi-github-apps 1.5): the stored installation id
- * lives on the agent's primary AgentGitHubApp row, and App writes go to the
- * table as well as the env mirror. `envOnly` keeps one env-fallback fixture
- * for an agent the backfill has not reached.
+ * Table-based fixture: the stored installation id lives on the agent's
+ * primary AgentGitHubApp row, and App writes go only to the table.
  */
 function makeService(
   storedInstallationId?: string,
-  opts: { envOnly?: boolean; slug?: string } = {},
+  opts: { slug?: string } = {},
 ) {
   const patchCalls: Array<Record<string, string>> = [];
   const tableCalls: Array<Record<string, string>> = [];
@@ -41,23 +39,13 @@ function makeService(
     githubAppClient: {} as never,
     agentService: {} as never,
     agentEnvService: {
-      getByAgentId: async () => ({
-        env:
-          opts.envOnly && storedInstallationId
-            ? { GH_APP_INSTALLATION_ID: storedInstallationId }
-            : {},
-        secretKeys: [],
-      }),
       patch: async (_id: string, env: Record<string, string>) => {
         patchCalls.push(env);
       },
     } as never,
     agentGitHubAppService: {
-      getPrimary: async () => (opts.envOnly ? null : primary),
-      applyLegacyEnvPatch: async (
-        _id: string,
-        patch: Record<string, string>,
-      ) => {
+      getPrimary: async () => primary,
+      applyAppPatch: async (_id: string, patch: Record<string, string>) => {
         tableCalls.push(patch);
         return null;
       },
@@ -140,27 +128,9 @@ describe("GithubProvisioningService.completeInstalled", () => {
       agentId: AGENT_ID,
       alreadyStored: false,
     });
-    expect(patchCalls).toEqual([{ GH_APP_INSTALLATION_ID: "778899" }]);
-    expect(tableCalls).toEqual([{ GH_APP_INSTALLATION_ID: "778899" }]);
+    expect(patchCalls).toEqual([]);
+    expect(tableCalls).toEqual([{ installationId: "778899" }]);
     expect(reconcileCalls).toEqual([AGENT_ID]);
-  });
-
-  it("env-only agent (no table row): the stored env installation ID is still honoured", async () => {
-    const { service, patchCalls, tableCalls } = makeService("111", {
-      envOnly: true,
-    });
-    const result = await service.completeInstalled(
-      undefined,
-      "778899",
-      AGENT_ID,
-    );
-    expect(result).toEqual({
-      outcome: "success",
-      agentId: AGENT_ID,
-      alreadyStored: true,
-    });
-    expect(patchCalls).toHaveLength(0);
-    expect(tableCalls).toHaveLength(0);
   });
 
   it("no stored ID + cookie for a different agent → agent_mismatch", async () => {
@@ -191,7 +161,7 @@ describe("GithubProvisioningService.completeConnect (SWI-16.1)", () => {
       agentEnvService: { patch: async () => {} } as never,
       agentGitHubAppService: {
         getPrimary: async () => null,
-        applyLegacyEnvPatch: async (_id: string, patch: unknown) => {
+        applyAppPatch: async (_id: string, patch: unknown) => {
           tableWrites.push(patch);
           return null;
         },
@@ -211,21 +181,22 @@ describe("GithubProvisioningService.completeConnect (SWI-16.1)", () => {
       agentId: AGENT_ID,
       installUrl: "https://github.com/apps/my-app/installations/new",
       githubOrg: "my-org",
+      addApp: false,
     });
     expect(tableWrites).toEqual([
       {
-        GH_APP_ID: "1",
-        GH_APP_PRIVATE_KEY: "pem",
-        GH_APP_CLIENT_ID: "cid",
-        GH_APP_CLIENT_SECRET: "secret",
-        GH_APP_SLUG: "my-app",
+        appId: "1",
+        privateKey: "pem",
+        clientId: "cid",
+        clientSecret: "secret",
+        slug: "my-app",
       },
     ]);
   });
 });
 
-describe("GithubProvisioningService App writes (multi-github-apps 1.5)", () => {
-  it("manual paste writes the table and mirrors env with the same fields", async () => {
+describe("GithubProvisioningService App writes", () => {
+  it("manual paste writes only the table, never env", async () => {
     const { service, patchCalls, tableCalls } = makeService();
     const svc = service as unknown as {
       deps: { agentService: { getDetail: () => Promise<unknown> } };
@@ -240,12 +211,12 @@ describe("GithubProvisioningService App writes (multi-github-apps 1.5)", () => {
     });
     expect(result.ok).toBe(true);
     const expected = {
-      GH_APP_ID: "42",
-      GH_APP_INSTALLATION_ID: "7",
-      GH_APP_PRIVATE_KEY: pem,
+      appId: "42",
+      installationId: "7",
+      privateKey: pem,
     };
     expect(tableCalls).toEqual([expected]);
-    expect(patchCalls).toEqual([expected]);
+    expect(patchCalls).toEqual([]);
   });
 
   it("getAddOrgUrl reads the slug from the table primary", async () => {

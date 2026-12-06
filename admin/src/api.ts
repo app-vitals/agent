@@ -20,6 +20,7 @@
  */
 
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
+import type { IsAdminSession } from "./admin-session.ts";
 import type { AgentCronJob } from "./agent-cron-jobs.ts";
 import type { AgentEnvBundle } from "./agent-envs.ts";
 import {
@@ -44,6 +45,9 @@ import {
 import {
   blankAppsForToolsToken,
   blankEnvForToolsToken,
+  canReadConfigSecrets,
+  configCallerKind,
+  isToolsKindScope,
   type ToolsTokenPolicyRule,
 } from "./tools-token-policy.ts";
 
@@ -224,6 +228,8 @@ export interface AgentRuntimeDeps {
   sessionSecret: string;
   /** Parsed SHIPWRIGHT_ADMIN_API_KEYS — optional; absent means env key auth is disabled. */
   adminApiKeys?: Map<string, AdminApiKey>;
+  /** Re-derives the session admin flag from the allow-list per request. */
+  isAdminSession?: IsAdminSession;
   /** Extension-declared tools-token rules (tools-token-policy.ts). */
   toolsTokenPolicy?: readonly ToolsTokenPolicyRule[];
   /** Token service for per-agent bearer token validation. */
@@ -318,6 +324,7 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
   const requireAuth = createAdminAuthFactory({
     sessionSecret: deps.sessionSecret,
     adminApiKeys: deps.adminApiKeys,
+    isAdminSession: deps.isAdminSession,
     agentTokenService: deps.agentTokenService,
   })({ toolsTokenPolicy: deps.toolsTokenPolicy });
 
@@ -358,7 +365,19 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
     const scope = (
       c as unknown as { get(k: "scope"): AdminScope | undefined }
     ).get("scope");
-    let env = blankEnvForToolsToken(scope, bundle?.env ?? {});
+    const isAdminCaller =
+      (c as unknown as { get(k: "isAdmin"): boolean | undefined }).get(
+        "isAdmin",
+      ) === true;
+    const secretsAllowed = canReadConfigSecrets(scope, isAdminCaller, id);
+    if (!secretsAllowed && !isToolsKindScope(scope)) {
+      console.warn(
+        `[api] withheld config env and GitHub App credentials from ${configCallerKind(scope, isAdminCaller)} caller for agent ${id}`,
+      );
+    }
+    let env = secretsAllowed
+      ? blankEnvForToolsToken(scope, bundle?.env ?? {})
+      : {};
     if (deps.anthropicFederationEnabled && !agent.selfHosted) {
       const blocked = anthropicCredentialKeysIn(Object.keys(env));
       if (blocked.length > 0) {
@@ -436,15 +455,16 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
       features: {
         repoAccessCheck: deps.repoAccessCheckEnabled === true,
       },
-      // Keys travel here only (agent-authenticated route), like
-      // GH_APP_PRIVATE_KEY in env; tools-kind tokens get none. Omitted when
-      // the service is not wired. Legacy GH_APP_* env stays in `env`.
+      // Keys travel here only (agent-authenticated route); tools-kind tokens
+      // get none. Omitted when the service is not wired.
       ...(appCredentials
         ? {
-            apps: blankAppsForToolsToken(
-              scope,
-              toConfigBundleApps(appCredentials),
-            ),
+            apps: secretsAllowed
+              ? blankAppsForToolsToken(
+                  scope,
+                  toConfigBundleApps(appCredentials),
+                )
+              : [],
           }
         : {}),
     };

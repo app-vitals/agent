@@ -13,6 +13,7 @@
   "type": "module",
   "exports": {
     "./agent-extension": "./agent-extension.ts",
+    "./agent-github-apps-ref": "./agent-github-apps-ref.ts",
     "./agent-repos-ref": "./agent-repos-ref.ts",
     "./anthropic-federation-guard": "./anthropic-federation-guard.ts",
     "./boot": "./boot.ts",
@@ -44,6 +45,7 @@
   "dependencies": {
     "@app-vitals/agent-admin": "workspace:*",
     "@app-vitals/agent-lib": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@octokit/auth-app": "^8.2.0",
     "@sentry/bun": "^10.63.0",
     "@slack/bolt": "^5.0.0",

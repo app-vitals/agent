@@ -1,0 +1,28 @@
+/**
+ * runtime/mcp-proxy-main.ts
+ *
+ * Entry point of the MCP proxy child, spawned by the runtime's
+ * McpProxySupervisor (mcp-proxy-supervisor.ts) as `bun mcp-proxy-main.ts`
+ * with a minimal env. The runtime key arrives on stdin after this process has
+ * made itself non-dumpable; see mcp-proxy-child.ts for the sequence.
+ */
+
+import { runProxyChild, startProxy } from "./mcp-proxy-child.ts";
+import { encodeChildEvent } from "./mcp-proxy-protocol.ts";
+import { makeProcessNonDumpable } from "./process-hardening.ts";
+
+try {
+  await runProxyChild({
+    harden: () => makeProcessNonDumpable(),
+    stdin: Bun.stdin.stream(),
+    emit: (event) => process.stdout.write(encodeChildEvent(event)),
+    start: (handoff) => startProxy(handoff),
+  });
+  process.exit(0);
+} catch (err) {
+  // Messages from this path never carry the handoff or a credential.
+  console.error(
+    `[mcp-proxy] exiting: ${err instanceof Error ? err.message : String(err)}`,
+  );
+  process.exit(1);
+}

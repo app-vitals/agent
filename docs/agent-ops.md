@@ -26,7 +26,7 @@ These are **non-revocable**: they do not come from the `AgentTool` table and are
 
 Tools beyond the floor set live in the `AgentTool` table (`admin/prisma/schema/schema.prisma`): one row per `pattern` per agent, unique on `(agentId, pattern)`, with an `enabled` flag. Creating an agent, through either the admin UI form (`POST /admin/agents`) or the JSON API (`POST /agents`), seeds `AgentTool` rows from the extension's `specialtyDefaults()` tools when it supplies them, otherwise the `tools` of the agent's resolved specialty type. The bundled `specialist` type seeds `Bash`, `WebSearch`, `WebFetch` and `Agent` (see [agent-types.md](./agent-types.md#the-specialist-type)). Operators and integrations can then add, toggle and remove rows from the agent detail page or through `/agents/:id/tools` (see [agent-api-resources.md](./agent-api-resources.md#tools-allowed-tools-list)).
 
-`GET /agents/:id/config` returns the patterns of the agent's **enabled** rows as `allowedTools`. The runtime fetches the bundle again every 60 seconds, stores the list in `AGENT_ALLOWED_TOOLS` and updates the live Claude config, and `claude.ts` merges it with `FLOOR_TOOLS` when it builds `--allowedTools`. Duplicates are dropped with floor tools first, so the floor always wins.
+`GET /agents/:id/config` returns the patterns of the agent's **enabled** rows as `allowedTools`. The runtime fetches the bundle again every 60 seconds, rewrites each `mcp__{x}__...` entry to the MCP proxy namespace `mcp__proxy__{x}__...` (`rewriteAllowedToolsToProxy()` in `runtime/mcp-proxy-namespace.ts`, called from `runtime/boot.ts`), stores the result in `AGENT_ALLOWED_TOOLS` and updates the live Claude config, and `claude.ts` merges it with `FLOOR_TOOLS` when it builds `--allowedTools`. Duplicates are dropped with floor tools first, so the floor always wins.
 
 Tool changes flow like this:
 
@@ -71,7 +71,7 @@ The table lists the variables an operator sets for the admin service and the age
 | `DATABASE_URL_SHIPWRIGHT_ADMIN` | admin | Dedicated Postgres datasource for the admin service (for example `postgresql://user:pass@host:5432/db`). If unset, boot skips migrations with a log line. |
 | `SHIPWRIGHT_AGENT_ID` | entrypoint | The agent's id on the platform. Also settable with `--agent-id`. |
 | `SHIPWRIGHT_API_URL` | entrypoint | Base URL of the admin API the entrypoint uses to fetch the agent's config at startup. Also settable with `--api-url`. |
-| `SHIPWRIGHT_AGENT_API_KEY` | entrypoint | Bearer token for the config fetch (`/agents/:id/config` and `/agents/:id/crons`). Also settable with `--api-key`. It must be a token the admin accepts for this agent (a per-agent DB token, or an entry in `SHIPWRIGHT_ADMIN_API_KEYS` with scope `<agentId>` or `*`); anything else gets a 401 at startup. |
+| `SHIPWRIGHT_AGENT_API_KEY` | entrypoint | Bearer token for the config fetch (`/agents/:id/config` and `/agents/:id/crons`). Also settable with `--api-key`. It must be a token the admin accepts for this agent (the agent's own runtime-kind DB token, or an entry in `SHIPWRIGHT_ADMIN_API_KEYS` with scope `<agentId>` or `*`); anything else gets a 401 at startup. Only the `*` key, the agent's own runtime token and a key scoped to `<agentId>` receive `env` and GitHub App credentials in the bundle; other callers get `env: {}` and no apps. |
 | `AGENT_HOME` | entrypoint | Persistent storage root. The server (`boot.ts`) defaults to `/data/agent-home`, which is also where the admin-generated Deployment mounts the agent's volume (`AGENT_HOME_MOUNT_PATH` in `admin/src/agent-manifest.ts`). Without it the entrypoint falls back to `~/.shipwright-agent`. Keep a volume here so mise caches, workspace files and `~/.claude` survive pod restarts. |
 | `PORT` | admin | Port for the admin service (`admin/src/main.ts`). Default `3000`. |
 | `SHIPWRIGHT_HEALTH_PORT` | agent | Port of the agent's single health server, used by Kubernetes probes. Default `3459`. |
@@ -82,10 +82,7 @@ The table lists the variables an operator sets for the admin service and the age
 | `SHIPWRIGHT_ADMIN_ALLOWED_EMAILS` | admin UI | Comma-separated emails allowed to log in with Google or Okta. |
 | `SHIPWRIGHT_ADMIN_APP_BASE_URL` | admin UI | Public base URL of the admin service, used to build the OAuth/OIDC redirect URIs and to decide whether the PWA tags are emitted (see [agent-web-ui.md](./agent-web-ui.md#pwa-shell)). Defaults to `http://localhost:{PORT}`. |
 | `SHIPWRIGHT_ENCRYPTION_KEY` | secrets at rest | 64-character hex key (32 bytes) for AES-256-GCM. **If unset, secrets are stored in plain text**; set it in any real deployment. |
-| `GH_APP_ID`, `GH_APP_PRIVATE_KEY` | GitHub App auth | GitHub App id and PEM private key (newlines may be `\n`-escaped). Required for the App auth path. |
-| `GH_APP_INSTALLATION_ID` | GitHub App auth | Optional pin of an installation that is always used. Without it the agent discovers the App's installations; see [github-multi-org.md](./github-multi-org.md). |
-| `GH_APP_SLUG`, `GH_APP_CLIENT_ID`, `GH_APP_CLIENT_SECRET` | GitHub App auth | Persisted by the admin UI's App manifest flow (`github-provisioning-service.ts`) so the install link and OAuth settings can be rebuilt later. |
-| `GH_TOKEN` | GitHub PAT auth | Personal access token for the `gh auth setup-git` path, used only when the App variables are absent. |
+| `GH_TOKEN` | GitHub PAT auth | Personal access token for the `gh auth setup-git` path, used only when the agent has no GitHub App (apps are stored per agent in admin, not in env vars; see [github-multi-org.md](./github-multi-org.md)). |
 | `ADMIN_DEV_AUTH` | dev only | `"true"` enables `GET /admin/dev-login`. Always off when `NODE_ENV=production` (`dev-auth-guard.ts`). |
 
 ## Baked marketplaces (derived images)

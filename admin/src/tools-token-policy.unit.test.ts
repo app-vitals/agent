@@ -10,8 +10,10 @@ import { ForbiddenError } from "./errors.ts";
 import {
   assertToolsTokenPreCheck,
   blankEnvForToolsToken,
+  canReadConfigSecrets,
   createToolsTokenGuard,
   isPluginScriptPreCheck,
+  resolveMintKind,
   RUNTIME_TOKEN_DENYLIST,
   ruleMatches,
   runtimeTokenDecision,
@@ -432,4 +434,89 @@ describe("github-apps routes", () => {
       "allow",
     );
   });
+});
+
+describe("canReadConfigSecrets", () => {
+  const ID = "agent-1";
+  it("allows admin key, admin session, own runtime token, own env key", () => {
+    expect(canReadConfigSecrets({ kind: "admin" }, true, ID)).toBe(true);
+    expect(canReadConfigSecrets(undefined, true, ID)).toBe(true);
+    expect(
+      canReadConfigSecrets(
+        { kind: "agent", agentId: ID, tokenKind: "runtime" },
+        false,
+        ID,
+      ),
+    ).toBe(true);
+    expect(
+      canReadConfigSecrets({ kind: "agent", agentId: ID }, false, ID),
+    ).toBe(true);
+  });
+  it("denies platform keys, member sessions, tools tokens and other agents", () => {
+    expect(canReadConfigSecrets({ kind: "platform-read" }, false, ID)).toBe(
+      false,
+    );
+    expect(canReadConfigSecrets({ kind: "platform-ops" }, false, ID)).toBe(
+      false,
+    );
+    expect(canReadConfigSecrets(undefined, false, ID)).toBe(false);
+    expect(
+      canReadConfigSecrets(
+        { kind: "agent", agentId: ID, tokenKind: "tools" },
+        false,
+        ID,
+      ),
+    ).toBe(false);
+    expect(
+      canReadConfigSecrets(
+        { kind: "agent", agentId: "other", tokenKind: "runtime" },
+        false,
+        ID,
+      ),
+    ).toBe(false);
+    expect(
+      canReadConfigSecrets({ kind: "agent", agentId: "other" }, false, ID),
+    ).toBe(false);
+  });
+});
+
+describe("resolveMintKind", () => {
+  const callers = [
+    { name: "admin", isAdmin: true, selfHosted: false, free: true },
+    { name: "self-hosted owner", isAdmin: false, selfHosted: true, free: true },
+    {
+      name: "owner on a normal agent",
+      isAdmin: false,
+      selfHosted: false,
+      free: false,
+    },
+  ];
+  for (const c of callers) {
+    describe(c.name, () => {
+      it("keeps runtime as the default or tools-only for restricted callers", () => {
+        expect(
+          resolveMintKind({ isAdmin: c.isAdmin, selfHosted: c.selfHosted }),
+        ).toBe(c.free ? "runtime" : "tools");
+      });
+      it("tools request yields tools", () => {
+        expect(
+          resolveMintKind({
+            isAdmin: c.isAdmin,
+            selfHosted: c.selfHosted,
+            requested: "tools",
+          }),
+        ).toBe("tools");
+      });
+      it("runtime request", () => {
+        const run = () =>
+          resolveMintKind({
+            isAdmin: c.isAdmin,
+            selfHosted: c.selfHosted,
+            requested: "runtime",
+          });
+        if (c.free) expect(run()).toBe("runtime");
+        else expect(run).toThrow(ForbiddenError);
+      });
+    });
+  }
 });

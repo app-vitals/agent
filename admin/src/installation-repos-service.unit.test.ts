@@ -296,7 +296,7 @@ describe("InstallationReposService.list (cache read)", () => {
     expect(calls).toEqual(["acct-1:7"]);
   });
 
-  it("reports unknown agent and a missing GH_APP_ID distinctly", async () => {
+  it("reports unknown agent and a missing GitHub App distinctly", async () => {
     expect(await build({ agent: null }).svc.list("x")).toEqual({
       status: "agent_not_found",
     });

@@ -480,14 +480,14 @@ describe("GithubSyncService.preview", () => {
     expect(calls).toEqual([]);
   });
 
-  it("is skipped for unconfigured Apps and for a missing GH_APP_ID", async () => {
+  it("is skipped for unconfigured Apps and for a missing GitHub App", async () => {
     expect(
       await harness({ access: { status: "unconfigured" } }).svc.preview("ag"),
     ).toEqual({ status: "skipped", reason: "GitHub Apps are not configured" });
     const noApp = await harness({ agent: { appId: undefined } }).svc.preview(
       "ag",
     );
-    expect(JSON.stringify(noApp)).toContain("GH_APP_ID");
+    expect(JSON.stringify(noApp)).toContain("GitHub App");
   });
 
   it("agent_not_found for an unknown agent", async () => {

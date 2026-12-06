@@ -31,7 +31,7 @@
  */
 
 import type { MiddlewareHandler } from "hono";
-import { lookupAdminApiKey } from "./agent-tokens.ts";
+import { type AgentTokenKind, lookupAdminApiKey } from "./agent-tokens.ts";
 import type { AdminApiKey, AdminScope } from "./api-auth.ts";
 import { ForbiddenError } from "./errors.ts";
 
@@ -201,6 +201,60 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
     decision: D,
     subpaths: true,
     note: "marketplace write",
+  },
+  {
+    method: "GET",
+    path: "/agents/{id}/mcp-servers",
+    decision: A,
+    note: "masked read",
+  },
+  {
+    method: "GET",
+    path: "/agents/{id}/mcp-servers/resolved",
+    decision: D,
+    note: "decrypted credentials; runtime-kind token only",
+  },
+  {
+    method: "POST",
+    path: "/agents/{id}/mcp-servers",
+    decision: D,
+    note: "mcp server write",
+  },
+  {
+    method: "PATCH",
+    path: "/agents/{id}/mcp-servers/{serverId}",
+    decision: D,
+    note: "mcp server write",
+  },
+  {
+    method: "DELETE",
+    path: "/agents/{id}/mcp-servers/{serverId}",
+    decision: D,
+    note: "mcp server write",
+  },
+  {
+    method: "POST",
+    path: "/agents/{id}/mcp-oauth/probe",
+    decision: D,
+    note: "mcp oauth connect",
+  },
+  {
+    method: "POST",
+    path: "/agents/{id}/mcp-servers/{serverId}/oauth/start",
+    decision: D,
+    note: "mcp oauth connect",
+  },
+  {
+    method: "GET",
+    path: "/agents/{id}/mcp-servers/{serverId}/oauth/callback",
+    decision: D,
+    note: "mcp oauth connect",
+  },
+  {
+    method: "DELETE",
+    path: "/agents/{id}/mcp-servers/{serverId}/oauth",
+    decision: D,
+    note: "mcp oauth connect",
   },
   {
     method: "GET",
@@ -470,6 +524,25 @@ export const RUNTIME_TOKEN_DENYLIST: readonly ToolsTokenPolicyRule[] = [
   RD("POST", "/agents/{id}/github-apps", "github app write", true),
   RD("PATCH", "/agents/{id}/github-apps/{appRowId}", "github app write", true),
   RD("DELETE", "/agents/{id}/github-apps/{appRowId}", "github app write", true),
+  RD("POST", "/agents/{id}/mcp-servers", "mcp server write"),
+  RD("PATCH", "/agents/{id}/mcp-servers/{serverId}", "mcp server write"),
+  RD("DELETE", "/agents/{id}/mcp-servers/{serverId}", "mcp server write"),
+  RD("POST", "/agents/{id}/mcp-oauth/probe", "mcp oauth connect"),
+  RD(
+    "POST",
+    "/agents/{id}/mcp-servers/{serverId}/oauth/start",
+    "mcp oauth connect",
+  ),
+  RD(
+    "GET",
+    "/agents/{id}/mcp-servers/{serverId}/oauth/callback",
+    "mcp oauth connect",
+  ),
+  RD(
+    "DELETE",
+    "/agents/{id}/mcp-servers/{serverId}/oauth",
+    "mcp oauth connect",
+  ),
   RD("POST", "/agents/{id}/crons", "cron create"),
   RD("PATCH", "/agents/{id}/crons/{cronId}", "cron update"),
   RD("DELETE", "/agents/{id}/crons/{cronId}", "cron delete"),
@@ -580,6 +653,55 @@ export function assertToolsTokenPreCheck(
   }
 }
 
+/**
+ * Who may read the config bundle's env values and GitHub App credentials:
+ * an admin (`*` key or admin session), the agent's own runtime-kind DB token,
+ * or an env key scoped to this agent id. Everyone else (platform keys, member
+ * and owner sessions, tools tokens, other agents' tokens) gets neither.
+ */
+export function canReadConfigSecrets(
+  scope: AdminScope | undefined,
+  isAdmin: boolean,
+  agentId: string,
+): boolean {
+  if (scope?.kind === "admin") return true;
+  if (scope === undefined) return isAdmin; // session caller: admin sessions only
+  if (scope.kind !== "agent" || scope.agentId !== agentId) return false;
+  // Env key (no tokenKind) or the agent's own runtime-kind token.
+  return scope.tokenKind === undefined || scope.tokenKind === "runtime";
+}
+
+export interface ResolveMintKindOptions {
+  isAdmin: boolean;
+  selfHosted: boolean;
+  requested?: AgentTokenKind;
+}
+
+/**
+ * The kind a token mint produces. An admin, or any caller on a self-hosted
+ * agent (which often manages env outside the admin config), gets the requested
+ * kind, `runtime` when omitted. Any other caller gets a `tools` token when
+ * `tools` is requested or the kind is omitted, and a 403 for `runtime`.
+ */
+export function resolveMintKind(opts: ResolveMintKindOptions): AgentTokenKind {
+  if (opts.isAdmin || opts.selfHosted) return opts.requested ?? "runtime";
+  if (opts.requested === "runtime") {
+    throw new ForbiddenError(
+      "Only admins can mint runtime tokens for this agent; request a tools token instead",
+    );
+  }
+  return "tools";
+}
+
+/** Short caller label for the withheld-secrets warning (never a value). */
+export function configCallerKind(
+  scope: AdminScope | undefined,
+  isAdmin: boolean,
+): string {
+  if (scope === undefined) return isAdmin ? "admin-session" : "session";
+  return scope.tokenKind ? `${scope.kind}-${scope.tokenKind}` : scope.kind;
+}
+
 /** Config bundle env for the caller: `{}` for tools-kind, unchanged otherwise. */
 export function blankEnvForToolsToken(
   scope: AdminScope | undefined,
@@ -598,19 +720,23 @@ export function blankAppsForToolsToken<T>(
 
 // ─── Enforcement ──────────────────────────────────────────────────────────────
 
+export interface CreateToolsTokenGuardOptions {
+  agentTokenService: {
+    validate(raw: string): Promise<{ agentId: string; kind?: string } | null>;
+  };
+  adminApiKeys?: Map<string, AdminApiKey>;
+  extensionRules?: readonly ToolsTokenPolicyRule[];
+}
+
 /**
  * Guard for routes that authenticate on their own (extension API routes). It
  * resolves a bearer's kind itself and applies the tools policy to tools-kind tokens and the runtime denylist to runtime-kind tokens;
  * everything else (no bearer, env keys, invalid tokens) passes
  * through for the route's own auth to decide.
  */
-export function createToolsTokenGuard(deps: {
-  agentTokenService: {
-    validate(raw: string): Promise<{ agentId: string; kind?: string } | null>;
-  };
-  adminApiKeys?: Map<string, AdminApiKey>;
-  extensionRules?: readonly ToolsTokenPolicyRule[];
-}): MiddlewareHandler {
+export function createToolsTokenGuard(
+  deps: CreateToolsTokenGuardOptions,
+): MiddlewareHandler {
   return async (c, next) => {
     const header = c.req.header("Authorization");
     if (header?.startsWith("Bearer ")) {

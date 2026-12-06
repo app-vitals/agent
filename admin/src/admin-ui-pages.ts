@@ -13,9 +13,11 @@
 import { PROGRESS_LABELS } from "@app-vitals/agent-lib/progress-phases";
 import { getOwnerAgentSpecialty } from "./account-agent-create.ts";
 import {
-  renderGithubInstallCard,
-  renderGithubUsernameRow,
-} from "./admin-ui-github-identity-pages.ts";
+  type GithubAppCardApp,
+  type GithubAppCardInstallation,
+  renderGithubAppsCard,
+} from "./admin-ui-github-apps-card.ts";
+import { renderGithubUsernameRow } from "./admin-ui-github-identity-pages.ts";
 import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
 import { renderInfoTip } from "./admin-ui-info-tip.ts";
 import {
@@ -27,6 +29,11 @@ import {
   uncoveredRepos,
 } from "./admin-ui-installation-repos-pages.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
+import {
+  type McpCardOptions,
+  type McpServerItem,
+  renderMcpServersCard,
+} from "./admin-ui-mcp-servers.ts";
 import { renderSettingsLayout } from "./admin-ui-settings-layout.ts";
 import {
   BREAKPOINT_MOBILE_MAX,
@@ -34,10 +41,7 @@ import {
   renderAdminToolbar,
 } from "./admin-ui-styles.ts";
 import type { ManualStep } from "./agent-deletion-checklist.ts";
-import {
-  type GitHubAppEnvSource,
-  overlayGitHubAppEnv,
-} from "./agent-github-apps.ts";
+import type { GitHubAppPrimary } from "./agent-github-apps.ts";
 import { isAudioFilename } from "./attachment-validation.ts";
 import { parseChatMarkers } from "./chat-markers.ts";
 import type { CronHelpLookup } from "./cron-help.ts";
@@ -183,11 +187,13 @@ export function cronOutcomeStyle(outcome: string | null | undefined): string {
   return CRON_OUTCOME_STYLE[outcome ?? ""] ?? CRON_OUTCOME_STYLE_DEFAULT;
 }
 
-/** Label for a cron run's outcome badge — "skipped" takes priority over outcome. */
-export function cronRunOutcomeLabel(run: {
+export interface CronRunOutcomeLabelOptions {
   skipped: boolean;
   outcome: string | null;
-}): string {
+}
+
+/** Label for a cron run's outcome badge — "skipped" takes priority over outcome. */
+export function cronRunOutcomeLabel(run: CronRunOutcomeLabelOptions): string {
   return run.skipped ? "skipped" : (run.outcome ?? "unknown");
 }
 
@@ -364,12 +370,14 @@ function applyInline(s: string): string {
 
 // ─── Login page ───────────────────────────────────────────────────────────────
 
-export function renderLoginPage(opts?: {
+export interface RenderLoginPageOptions {
   error?: string;
   returnTo?: string;
   googleEnabled?: boolean;
   oktaEnabled?: boolean;
-}): string {
+}
+
+export function renderLoginPage(opts?: RenderLoginPageOptions): string {
   const googleEnabled = opts?.googleEnabled ?? true;
   const errorHtml = opts?.error
     ? `<div class="alert alert-error">${escapeHtml(opts.error)}</div>`
@@ -413,17 +421,19 @@ export function renderLoginPage(opts?: {
 
 // ─── Admin account filter ─────────────────────────────────────────────────────
 
+export interface RenderAccountFilterOptions {
+  action: string;
+  accounts: { id: string; name: string }[];
+  accountId?: string;
+  hidden?: Record<string, string | undefined>;
+}
+
 /**
  * Account selector shown to platform admins on the Agents and Chat pages.
  * A GET form: "All accounts" (empty value) is the default. `hidden` carries
  * other query params (e.g. the selected chat agent) across the switch.
  */
-export function renderAccountFilter(opts: {
-  action: string;
-  accounts: { id: string; name: string }[];
-  accountId?: string;
-  hidden?: Record<string, string | undefined>;
-}): string {
+export function renderAccountFilter(opts: RenderAccountFilterOptions): string {
   const options = [
     `<option value=""${opts.accountId ? "" : " selected"}>All accounts</option>`,
     ...opts.accounts.map(
@@ -446,32 +456,34 @@ export function renderAccountFilter(opts: {
 
 // ─── Agents list page ─────────────────────────────────────────────────────────
 
+export interface RenderAgentsPageOptions {
+  successMsg?: string;
+  manualSteps?: ManualStep[];
+  /** Pre-rendered zero-quota notice + disabled button (replaces the CTA). */
+  zeroQuotaNotice?: string;
+  /**
+   * accountId -> name. Admin-only (SSP-5.2): when set AND isAdmin, an
+   * Account column is rendered. Ignored for non-admins.
+   */
+  accountNames?: Map<string, string>;
+  /**
+   * Render the Queue & Activity button (AEP-3.6). Only the coding extension
+   * mounts /admin/agents/:id/queue-activity; absent/false omits the link.
+   */
+  queueActivityLinks?: boolean;
+  /** Admin-only account filter (Account selector above the table). */
+  accountFilter?: {
+    accounts: { id: string; name: string }[];
+    accountId?: string;
+  };
+}
+
 export function renderAgentsPage(
   agents: AgentListItem[],
   userName: string,
   isAdmin: boolean,
   timezone: string,
-  opts?: {
-    successMsg?: string;
-    manualSteps?: ManualStep[];
-    /** Pre-rendered zero-quota notice + disabled button (replaces the CTA). */
-    zeroQuotaNotice?: string;
-    /**
-     * accountId -> name. Admin-only (SSP-5.2): when set AND isAdmin, an
-     * Account column is rendered. Ignored for non-admins.
-     */
-    accountNames?: Map<string, string>;
-    /**
-     * Render the Queue & Activity button (AEP-3.6). Only the coding extension
-     * mounts /admin/agents/:id/queue-activity; absent/false omits the link.
-     */
-    queueActivityLinks?: boolean;
-    /** Admin-only account filter (Account selector above the table). */
-    accountFilter?: {
-      accounts: { id: string; name: string }[];
-      accountId?: string;
-    };
-  },
+  opts?: RenderAgentsPageOptions,
 ): string {
   const accountFilterHtml =
     isAdmin && opts?.accountFilter
@@ -621,31 +633,33 @@ function slackTokenCopy(
       };
 }
 
+export interface RenderNewLocalAgentPageOptions {
+  error?: string;
+  canProvision?: boolean;
+  /** WIF-2.1: hide the Claude credential fields (federation supplies auth). */
+  anthropicFederationEnabled?: boolean;
+  /** SCT-4.1: a stored Slack config token resolves; the xoxpToken field is optional. */
+  slackConfigTokenStored?: boolean;
+  /**
+   * Set for self-serve account users (SSP-4.2): shows the account's
+   * remaining agent quota and the prerequisites, and pins the type to
+   * the self-serve specialty (the server forces it regardless).
+   */
+  selfServe?: { remaining: number; max: number };
+  /** Platform admins: accounts to pick from when more than one exists. */
+  accountChoices?: { id: string; name: string }[];
+  /**
+   * ATP-2.4: present when agent templates are available. Lists the
+   * template-provided defaults and adds the opt-out checkbox; `allowEnv`
+   * (platform admins) adds the explicit env override box.
+   */
+  template?: { items: NewAgentTemplateItem[]; allowEnv: boolean };
+}
+
 export function renderNewLocalAgentPage(
   userName: string,
   types: SpecialtyOption[],
-  opts?: {
-    error?: string;
-    canProvision?: boolean;
-    /** WIF-2.1: hide the Claude credential fields (federation supplies auth). */
-    anthropicFederationEnabled?: boolean;
-    /** SCT-4.1: a stored Slack config token resolves; the xoxpToken field is optional. */
-    slackConfigTokenStored?: boolean;
-    /**
-     * Set for self-serve account users (SSP-4.2): shows the account's
-     * remaining agent quota and the prerequisites, and pins the type to
-     * the self-serve specialty (the server forces it regardless).
-     */
-    selfServe?: { remaining: number; max: number };
-    /** Platform admins: accounts to pick from when more than one exists. */
-    accountChoices?: { id: string; name: string }[];
-    /**
-     * ATP-2.4: present when agent templates are available. Lists the
-     * template-provided defaults and adds the opt-out checkbox; `allowEnv`
-     * (platform admins) adds the explicit env override box.
-     */
-    template?: { items: NewAgentTemplateItem[]; allowEnv: boolean };
-  },
+  opts?: RenderNewLocalAgentPageOptions,
 ): string {
   const error = opts?.error;
   const selfServe = opts?.selfServe;
@@ -1022,14 +1036,16 @@ export function renderNewLocalAgentPage(
  * Set up GitHub App / Add GitHub PAT / Use existing GitHub App) — a
  * `<details>/<summary>` popover mirroring the "Sync Manifest" pattern.
  * `envKey` is the per-agent AgentEnv key whose presence in `envVars` means
- * this integration is already configured, hiding the action.
+ * this integration is already configured, hiding the action; `appBacked`
+ * actions hide instead once the agent has a GitHub App (AgentGitHubApp row).
  *
  * `inputs` is an array so an action can collect more than one field (e.g.
  * the manual GitHub App connect needs App ID + Installation ID + a Private
  * Key file upload) — every existing action still supplies exactly one entry.
  */
 interface ConnectActionConfig {
-  envKey: string;
+  envKey?: string;
+  appBacked?: true;
   label: string;
   description: string;
   action: string;
@@ -1050,8 +1066,9 @@ interface ConnectActionConfig {
 function renderConnectAction(
   envVars: Record<string, string>,
   cfg: ConnectActionConfig,
+  hasGithubApp: boolean,
 ): string {
-  if (cfg.envKey in envVars) return "";
+  if (cfg.appBacked ? hasGithubApp : (cfg.envKey ?? "") in envVars) return "";
   const hiddenInputs = Object.entries(cfg.hiddenFields ?? {})
     .map(
       ([k, v]) =>
@@ -1098,16 +1115,16 @@ export interface AgentSetupStep {
 }
 
 /**
- * Setup steps derived from the agent's env keys, the same keys the agent
- * page connect cards hide on: SLACK_APP_TOKEN for Slack, GH_APP_ID or
- * GH_TOKEN for GitHub. Pure and stateless.
+ * Setup steps derived from the agent's env keys and GitHub App, the same
+ * signals the agent page connect cards hide on: SLACK_APP_TOKEN for Slack, a
+ * GitHub App row or GH_TOKEN for GitHub. Pure and stateless.
  */
 export function deriveAgentSetupSteps(
   agentId: string,
   envVars: Record<string, unknown>,
-  githubApp?: GitHubAppEnvSource | null,
+  githubApp?: GitHubAppPrimary | null,
 ): AgentSetupStep[] {
-  const hasApp = githubApp != null || "GH_APP_ID" in envVars;
+  const hasApp = githubApp != null;
   const href = agentSectionPath(agentId, "access");
   return [
     {
@@ -1125,10 +1142,15 @@ export function deriveAgentSetupSteps(
   ];
 }
 
+export interface RenderAgentSetupPageOptions {
+  id: string;
+  name: string;
+}
+
 /** GET /admin/agents/:id/setup — checklist of outstanding Slack/GitHub steps. */
 export function renderAgentSetupPage(
   userName: string,
-  agent: { id: string; name: string },
+  agent: RenderAgentSetupPageOptions,
   steps: AgentSetupStep[],
   warning?: string,
 ): string {
@@ -1221,6 +1243,10 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/github-cache/refresh": "access",
   "/github-orgs/:org/install": "access",
   "/github-orgs/:org/uninstall": "access",
+  "/github-apps/add": "access",
+  "/github-apps/new": "access",
+  "/github-apps/:rowId/update": "access",
+  "/github-apps/:rowId/remove": "access",
   "/repos/remove-confirmed": "configuration",
   "/envs": "configuration",
   "/template/detach": "configuration",
@@ -1245,6 +1271,13 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/tools/:toolId/delete": "extensions",
   "/marketplaces": "extensions",
   "/marketplaces/delete": "extensions",
+  "/mcp-servers": "extensions",
+  "/mcp-servers/probe": "extensions",
+  "/mcp-servers/:serverId/oauth/start": "extensions",
+  "/mcp-servers/:serverId/oauth/disconnect": "extensions",
+  "/mcp-servers/:serverId/update": "extensions",
+  "/mcp-servers/:serverId/toggle": "extensions",
+  "/mcp-servers/:serverId/delete": "extensions",
   "/plugins": "extensions",
   "/plugins/delete": "extensions",
   "/tokens": "access",
@@ -1291,6 +1324,106 @@ function stripManagementControls(html: string): string {
     .replace(/<button\b[^>]*repo-removal-preview-btn[\s\S]*?<\/button>/gi, "");
 }
 
+export interface RenderAgentDetailPageOptions {
+  /**
+   * The agent's primary AgentGitHubApp row (multi-github-apps 1.5). When
+   * present it, not the env keys, decides whether the agent has an App and
+   * which slug it has; omitted/null falls back to the env keys.
+   */
+  githubApp?: GitHubAppPrimary | null;
+  /** Section to render (SGL-1.2). Defaults to "general". */
+  section?: AgentSection;
+  /**
+   * SSP-4.3: render the Members / Slack / GitHub / Danger Zone cards. Defaults
+   * to isAdmin; the caller passes true for agent-access holders when
+   * self-serve is enabled.
+   */
+  canManage?: boolean;
+  error?: string;
+  newToken?: string;
+  successMsg?: string;
+  /**
+   * Non-blocking warning surfaced when restrictSlackToMembers was just set
+   * to true on an agent with zero AgentMember rows — the save already
+   * succeeded, this is purely informational.
+   */
+  warning?: string;
+  now?: Date;
+  timezone?: string;
+  /**
+   * Pre-rendered extension card HTML for the "header" placement (AEP-2.1,
+   * admin-extension.ts), rendered in order above the stat strip. Absent or
+   * empty adds no card.
+   */
+  extensionCardsHtml?: readonly string[];
+  /**
+   * Pre-rendered extension card HTML for the "configuration" placement
+   * (AEP-3.2), rendered in order inside the Configuration group between
+   * Repos and Agent Policy. Absent or empty adds no card.
+   */
+  configurationCardsHtml?: readonly string[];
+  /**
+   * Render each cron's Logs link (AEP-3.6). Only the coding extension mounts
+   * /admin/agents/:id/queue-activity; absent/false omits the link.
+   */
+  queueActivityLinks?: boolean;
+  /**
+   * Per-cron help for the Cron Jobs card (cron-help.ts): a cron whose name
+   * resolves gets an info tooltip beside its label. Absent, or no entry for
+   * a name, renders that row without one.
+   */
+  cronHelp?: CronHelpLookup;
+  /** PMK-1.5: remote AgentMarketplace rows for the Marketplaces card. */
+  marketplaces?: MarketplaceItem[];
+  /** The agent's MCP servers (masked); absent hides the MCP Servers card. */
+  mcpServers?: McpServerItem[];
+  /** OAuth probe/connect options for the MCP Servers card. */
+  mcpCard?: McpCardOptions;
+  /**
+   * GHE-2.5: the enterprise GitHub apps are configured. With isAdmin this
+   * adds the GitHub username row; absent or
+   * false renders the card without them.
+   */
+  githubEnterpriseConfigured?: boolean;
+  /**
+   * Which enterprise GitHub Apps are configured (GFU-2.2). Supersedes
+   * githubEnterpriseConfigured (true = "both") when set; absent = neither
+   * App configured, so no GitHub identity cards.
+   */
+  githubAppsState?: GithubAppsState;
+  /**
+   * SCT-4.1: a stored Slack config token resolves for this agent's account
+   * (its own row, else the deployment default). The xoxpToken fields become
+   * optional and say so.
+   */
+  slackConfigTokenStored?: boolean;
+  /**
+   * SWI-18.3: the stored token's workspace differs from this agent's app
+   * workspace, so Sync Manifest requires a pasted token.
+   */
+  slackConfigTokenWorkspaceMismatch?: boolean;
+  /**
+   * IRM-1.4: every repo (owner/repo) on the agent App's installation, when it
+   * could be listed. Absent means unknown: no coverage warning is shown.
+   */
+  installationRepos?: readonly string[];
+  /**
+   * GLC-2.2: sync detail of the cached installation view (synced-at, N of M,
+   * last error, rate-limit reset). When `complete` is false the coverage
+   * warning is suppressed.
+   */
+  installationSync?: InstallationSyncView;
+  /** The agent's GitHub Apps and latest installation rows, for the per-app sections. */
+  githubApps?: GithubAppCardApp[];
+  githubInstallations?: GithubAppCardInstallation[];
+  /**
+   * ATP-2.4: present when agent templates are available. Turns on the
+   * inherited/custom badges, the detach/reattach toggle and the per-item
+   * reset controls.
+   */
+  template?: { detached: boolean };
+}
+
 export function renderAgentDetailPage(
   agent: AgentDetail,
   envResult:
@@ -1308,98 +1441,7 @@ export function renderAgentDetailPage(
   members: MemberItem[],
   userName: string,
   isAdmin: boolean,
-  opts?: {
-    /**
-     * The agent's primary AgentGitHubApp row (multi-github-apps 1.5). When
-     * present it, not the env keys, decides whether the agent has an App and
-     * which slug it has; omitted/null falls back to the env keys.
-     */
-    githubApp?: GitHubAppEnvSource | null;
-    /** Section to render (SGL-1.2). Defaults to "general". */
-    section?: AgentSection;
-    /**
-     * SSP-4.3: render the Members / Slack / GitHub / Danger Zone cards. Defaults
-     * to isAdmin; the caller passes true for agent-access holders when
-     * self-serve is enabled.
-     */
-    canManage?: boolean;
-    error?: string;
-    newToken?: string;
-    successMsg?: string;
-    /**
-     * Non-blocking warning surfaced when restrictSlackToMembers was just set
-     * to true on an agent with zero AgentMember rows — the save already
-     * succeeded, this is purely informational.
-     */
-    warning?: string;
-    now?: Date;
-    timezone?: string;
-    /**
-     * Pre-rendered extension card HTML for the "header" placement (AEP-2.1,
-     * admin-extension.ts), rendered in order above the stat strip. Absent or
-     * empty adds no card.
-     */
-    extensionCardsHtml?: readonly string[];
-    /**
-     * Pre-rendered extension card HTML for the "configuration" placement
-     * (AEP-3.2), rendered in order inside the Configuration group between
-     * Repos and Agent Policy. Absent or empty adds no card.
-     */
-    configurationCardsHtml?: readonly string[];
-    /**
-     * Render each cron's Logs link (AEP-3.6). Only the coding extension mounts
-     * /admin/agents/:id/queue-activity; absent/false omits the link.
-     */
-    queueActivityLinks?: boolean;
-    /**
-     * Per-cron help for the Cron Jobs card (cron-help.ts): a cron whose name
-     * resolves gets an info tooltip beside its label. Absent, or no entry for
-     * a name, renders that row without one.
-     */
-    cronHelp?: CronHelpLookup;
-    /** PMK-1.5: remote AgentMarketplace rows for the Marketplaces card. */
-    marketplaces?: MarketplaceItem[];
-    /**
-     * GHE-2.5: the enterprise GitHub apps are configured. With isAdmin this
-     * adds the GitHub username row; absent or
-     * false renders the card without them.
-     */
-    githubEnterpriseConfigured?: boolean;
-    /**
-     * Which enterprise GitHub Apps are configured (GFU-2.2). Supersedes
-     * githubEnterpriseConfigured (true = "both") when set; absent = neither
-     * App configured, so no GitHub identity cards.
-     */
-    githubAppsState?: GithubAppsState;
-    /**
-     * SCT-4.1: a stored Slack config token resolves for this agent's account
-     * (its own row, else the deployment default). The xoxpToken fields become
-     * optional and say so.
-     */
-    slackConfigTokenStored?: boolean;
-    /**
-     * SWI-18.3: the stored token's workspace differs from this agent's app
-     * workspace, so Sync Manifest requires a pasted token.
-     */
-    slackConfigTokenWorkspaceMismatch?: boolean;
-    /**
-     * IRM-1.4: every repo (owner/repo) on the agent App's installation, when it
-     * could be listed. Absent means unknown: no coverage warning is shown.
-     */
-    installationRepos?: readonly string[];
-    /**
-     * GLC-2.2: sync detail of the cached installation view (synced-at, N of M,
-     * last error, rate-limit reset). When `complete` is false the coverage
-     * warning is suppressed.
-     */
-    installationSync?: InstallationSyncView;
-    /**
-     * ATP-2.4: present when agent templates are available. Turns on the
-     * inherited/custom badges, the detach/reattach toggle and the per-item
-     * reset controls.
-     */
-    template?: { detached: boolean };
-  },
+  opts?: RenderAgentDetailPageOptions,
 ): string {
   // Reference time for relative timestamps — injected by tests for determinism,
   // defaults to wall clock in production.
@@ -1414,8 +1456,8 @@ export function renderAgentDetailPage(
     typeof (envResult as { env: unknown }).env === "object"
       ? (envResult as { env: Record<string, string>; secretKeys: string[] }).env
       : (envResult as Record<string, string>);
-  // The GH_APP_* view readers branch on: table primary first, env fallback.
-  const appEnv = overlayGitHubAppEnv(envVars, opts?.githubApp ?? null);
+  // Whether the agent has a GitHub App (its primary AgentGitHubApp row).
+  const hasGithubApp = opts?.githubApp != null;
   const secretKeySet = new Set<string>(
     envResult && "secretKeys" in envResult
       ? (envResult as { secretKeys: string[] }).secretKeys
@@ -1511,7 +1553,7 @@ export function renderAgentDetailPage(
   ];
   const githubConnectActionConfigs: ConnectActionConfig[] = [
     {
-      envKey: "GH_APP_ID",
+      appBacked: true,
       label: "Set up GitHub App",
       description:
         "Creates a GitHub App for this agent from a manifest. You'll be redirected to GitHub to finish creating it under the chosen org.",
@@ -1528,7 +1570,7 @@ export function renderAgentDetailPage(
       ],
     },
     {
-      envKey: "GH_APP_ID",
+      appBacked: true,
       label: "Use existing GitHub App",
       description:
         "Connects an existing GitHub App you've already created — paste its App ID and Installation ID, and upload its private key (PEM file).",
@@ -1569,15 +1611,15 @@ export function renderAgentDetailPage(
       </div>`;
   const slackConnectActionsHtml = connectActionsDiv(
     slackConnectActionConfigs
-      .map((cfg) => renderConnectAction(appEnv, cfg))
+      .map((cfg) => renderConnectAction(envVars, cfg, hasGithubApp))
       .filter(Boolean),
   );
   const githubConnectActionsHtml = connectActionsDiv(
     [
       ...githubConnectActionConfigs.map((cfg) =>
-        renderConnectAction(appEnv, cfg),
+        renderConnectAction(envVars, cfg, hasGithubApp),
       ),
-      renderAddAnotherOrgAction(agent.id, appEnv),
+      renderAddAnotherOrgAction(agent.id, opts?.githubApp ?? null),
     ].filter(Boolean),
   );
 
@@ -2388,7 +2430,7 @@ export function renderAgentDetailPage(
 
   // One GitHub card: connect actions plus (admin + enterprise GitHub) the
   // GitHub sync fragments.
-  const githubCardBody = `${githubConnectActionsHtml}${showGithubCards ? renderGithubSyncCard(agent.id, { hasAppId: "GH_APP_ID" in appEnv, githubUsername: agent.githubUsername, ...(appsState === "both" ? {} : { appsState }) }) : ""}${showGithubIdentity ? renderGithubInstallCard(agent.id, appsState) : ""}`;
+  const githubCardBody = `${githubConnectActionsHtml}${showGithubCards ? renderGithubSyncCard(agent.id, { hasAppId: hasGithubApp, githubUsername: agent.githubUsername, ...(appsState === "both" ? {} : { appsState }) }) : ""}${showGithubIdentity ? renderGithubAppsCard(agent.id, opts?.githubApps ?? [], opts?.githubInstallations ?? [], appsState) : ""}`;
   const githubSection =
     canManage && githubCardBody.trim() !== ""
       ? `<div class="card">
@@ -2400,9 +2442,8 @@ export function renderAgentDetailPage(
   // Only agents with a GitHub App can make API-signed commits. Checked state
   // is the SHIPWRIGHT_SIGNED_COMMITS env row; when the box is hidden the field
   // is absent from the submission, so the settings route leaves it untouched.
-  const signedCommitsHtml =
-    "GH_APP_ID" in appEnv
-      ? `<div class="form-group" style="display:flex;align-items:center;gap:6px">
+  const signedCommitsHtml = hasGithubApp
+    ? `<div class="form-group" style="display:flex;align-items:center;gap:6px">
           <input
             id="signedCommits"
             name="signedCommits"
@@ -2416,7 +2457,7 @@ export function renderAgentDetailPage(
         <p style="font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px">
           Commits are made through the GitHub API so they show Verified. Executable bits and symlinks need the per-call bypass.
         </p>`
-      : "";
+    : "";
 
   const agentPolicySection = `<div class="card">
       <div class="card-title">Agent Policy${renderHelpTip("agent-policy", "agent policy")}</div>
@@ -2580,7 +2621,16 @@ export function renderAgentDetailPage(
     automation: cronJobsSection,
     configuration: `${templateCard}${envVarsSection}${reposSection}${(opts?.configurationCardsHtml ?? []).join("")}${agentPolicySection}`,
     access: `${identitySection}${canManage ? membersSection : ""}${authorAllowlistReviewSection}${authorAllowlistPatchSection}${slackSection}${githubSection}${tokensSection}`,
-    extensions: `${toolsSection}${pluginsSection}${marketplacesSection}`,
+    extensions: `${toolsSection}${pluginsSection}${marketplacesSection}${
+      opts?.mcpServers
+        ? renderMcpServersCard(
+            agent.id,
+            opts.mcpServers,
+            canManage,
+            opts.mcpCard,
+          )
+        : ""
+    }`,
   };
 
   // Members use the agent but do not manage it: no POST form (add/remove/
@@ -2623,6 +2673,12 @@ export function renderAgentDetailPage(
 
 // ─── Provision pages ──────────────────────────────────────────────────────────
 
+export interface RenderGithubAppManifestRedirectPageOptions {
+  githubOrg: string;
+  manifest: unknown;
+  warning?: string;
+}
+
 /**
  * Auto-submitting POST-redirect page for the GitHub "create a GitHub App
  * from a manifest" flow: https://docs.github.com/apps/creating-github-apps/setting-up-a-github-app/creating-a-github-app-from-a-manifest
@@ -2633,7 +2689,7 @@ export function renderAgentDetailPage(
  */
 export function renderGithubAppManifestRedirectPage(
   userName: string,
-  opts: { githubOrg: string; manifest: unknown; warning?: string },
+  opts: RenderGithubAppManifestRedirectPageOptions,
 ): string {
   const actionUrl = `https://github.com/organizations/${encodeURIComponent(opts.githubOrg)}/settings/apps/new`;
   const manifestJson = JSON.stringify(opts.manifest);
@@ -2667,13 +2723,18 @@ export function renderGithubAppManifestRedirectPage(
   });
 }
 
+export interface RenderGithubAppInstallPageOptions {
+  installUrl: string;
+  autoInstallWarning?: string;
+}
+
 /**
  * Shown after GET /admin/provision/github-app/complete succeeds — links the
  * operator to GitHub's installations/new page for the newly created app.
  */
 export function renderGithubAppInstallPage(
   userName: string,
-  opts: { installUrl: string; autoInstallWarning?: string },
+  opts: RenderGithubAppInstallPageOptions,
 ): string {
   const warning = opts.autoInstallWarning
     ? `<div class="alert alert-error">${escapeHtml(opts.autoInstallWarning)}</div>
@@ -2705,18 +2766,29 @@ export function renderGithubAppInstallPage(
 
 /**
  * "Add another org" action for the agent detail page. Hidden until the agent
- * has a GitHub App (GH_APP_ID); links to the add-org redirect when GH_APP_SLUG
- * is stored, otherwise points at the docs.
+ * has a GitHub App; links to the add-org redirect when the App's slug is
+ * stored, otherwise points at the docs.
  */
 export function renderAddAnotherOrgAction(
   agentId: string,
-  envVars: Record<string, string>,
+  app: GitHubAppPrimary | null,
 ): string {
-  if (!("GH_APP_ID" in envVars)) return "";
-  if (envVars.GH_APP_SLUG) {
+  if (!app) return "";
+  if (app.slug) {
     return `<a href="/admin/agents/${escapeHtml(agentId)}/connect-github/add-org" class="btn btn-secondary" style="font-size:12px" rel="noopener noreferrer">Add another org</a>`;
   }
-  return `<span style="font-size:12px;color:var(--vos-text-muted)">To install this App on another org, see <a href="https://github.com/app-vitals/shipwright/blob/main/docs/configuration-agent.md" rel="noopener noreferrer">the docs</a> (GH_APP_SLUG).</span>`;
+  return `<span style="font-size:12px;color:var(--vos-text-muted)">To install this App on another org, see <a href="https://github.com/app-vitals/shipwright/blob/main/docs/configuration-agent.md" rel="noopener noreferrer">the docs</a> (the App slug).</span>`;
+}
+
+export interface RenderGithubAppInstalledPageOptions {
+  success: boolean;
+  error?: string;
+  /** Stored installation ID was kept; this was an additional-org install. */
+  alreadyStored?: boolean;
+  /** Enterprise auto-install: App was already installed on the org (created:false). */
+  orgAlreadyInstalled?: boolean;
+  /** When set, the success path links back to the agent's setup page. */
+  agentId?: string;
 }
 
 /**
@@ -2725,16 +2797,7 @@ export function renderAddAnotherOrgAction(
  */
 export function renderGithubAppInstalledPage(
   userName: string,
-  opts: {
-    success: boolean;
-    error?: string;
-    /** Stored installation ID was kept; this was an additional-org install. */
-    alreadyStored?: boolean;
-    /** Enterprise auto-install: App was already installed on the org (created:false). */
-    orgAlreadyInstalled?: boolean;
-    /** When set, the success path links back to the agent's setup page. */
-    agentId?: string;
-  },
+  opts: RenderGithubAppInstalledPageOptions,
 ): string {
   const successLink = opts.agentId
     ? `<a href="/admin/agents/${escapeHtml(opts.agentId)}/setup" class="btn btn-primary">Continue to setup →</a>`
@@ -2772,10 +2835,16 @@ export function renderGithubAppInstalledPage(
   });
 }
 
+export interface RenderProvisionXappTokenPageOptions {
+  agentId: string;
+  error?: string;
+  warning?: string;
+}
+
 // xapp-token page shown after OAuth callback completes — user pastes the Socket Mode app token.
 export function renderProvisionXappTokenPage(
   userName: string,
-  opts: { agentId: string; error?: string; warning?: string },
+  opts: RenderProvisionXappTokenPageOptions,
 ): string {
   const errorHtml = opts.error
     ? `<div class="alert alert-error">${escapeHtml(opts.error)}</div>`
@@ -2834,13 +2903,15 @@ export interface AgentOption {
   accountId?: string | null;
 }
 
+export interface RenderProvisionCompletePageOptions {
+  success: boolean;
+  agentId?: string;
+  error?: string;
+}
+
 export function renderProvisionCompletePage(
   userName: string,
-  opts: {
-    success: boolean;
-    agentId?: string;
-    error?: string;
-  },
+  opts: RenderProvisionCompletePageOptions,
 ): string {
   const bodyHtml = opts.success
     ? `<div class="alert alert-success">
@@ -3273,16 +3344,18 @@ const chatThreadStyles = `
     .chat-drawer-hamburger:hover { color:var(--vos-brand) }
     .chat-drawer-scrim { display:none }`;
 
+export interface RenderChatPageOptions {
+  accounts: { id: string; name: string }[];
+  accountId?: string;
+}
+
 export function renderChatPage(
   agents: AgentOption[],
   selectedAgentId: string | undefined,
   threads: ChatThread[] | null,
   userName: string,
   q?: string,
-  accountFilter?: {
-    accounts: { id: string; name: string }[];
-    accountId?: string;
-  },
+  accountFilter?: RenderChatPageOptions,
 ): string {
   const activePath = "/admin/chat";
   const accountId = accountFilter?.accountId;
@@ -3400,6 +3473,16 @@ function formatTokenCount(n: number): string {
   return String(n);
 }
 
+export interface RenderChatThreadPageOptions {
+  stallWarnAfterMs?: number;
+  // Push-notification toggle (CFB-4.2). When push is disabled server-side
+  // (VAPID not fully configured), pushEnabled is false / vapidPublicKey is
+  // absent, renderPushToggle returns "", and the page degrades to exactly the
+  // CFB-3.2 page (acceptance criterion 6).
+  pushEnabled?: boolean;
+  vapidPublicKey?: string;
+}
+
 /**
  * Renders a thread detail page at /admin/chat/:agentId/threads/:threadId.
  *
@@ -3416,15 +3499,7 @@ export function renderChatThreadPage(
   threadsOrUserName: ChatThread[] | null | string,
   userNameArg?: string,
   stats?: ThreadStats | null,
-  opts?: {
-    stallWarnAfterMs?: number;
-    // Push-notification toggle (CFB-4.2). When push is disabled server-side
-    // (VAPID not fully configured), pushEnabled is false / vapidPublicKey is
-    // absent, renderPushToggle returns "", and the page degrades to exactly the
-    // CFB-3.2 page (acceptance criterion 6).
-    pushEnabled?: boolean;
-    vapidPublicKey?: string;
-  },
+  opts?: RenderChatThreadPageOptions,
 ): string {
   // The stall-warning threshold is normally the 120s production default, but
   // the e2e suite overrides it to a tiny value (via a query param the route

@@ -46,6 +46,7 @@ import {
   renderAgentDetailCardSlots,
   type SettingsNavContribution,
 } from "./admin-extension.ts";
+import { isAdminSession } from "./admin-session.ts";
 import { registerAccountRoutes } from "./admin-ui-account.ts";
 import {
   runWithHeaderLogo,
@@ -53,6 +54,10 @@ import {
 } from "./admin-ui-account-nav.ts";
 import { renderZeroQuotaNotice } from "./admin-ui-account-pages.ts";
 import { registerAdminAccountsRoutes } from "./admin-ui-accounts.ts";
+import type {
+  GithubAppCardApp,
+  GithubAppCardInstallation,
+} from "./admin-ui-github-apps-card.ts";
 import { registerAdminGithubEnterpriseRoutes } from "./admin-ui-github-enterprise.ts";
 import type { GheOrgs } from "./admin-ui-github-enterprise-pages.ts";
 import {
@@ -77,6 +82,13 @@ import {
   renderSyncConfirm,
   renderSyncResult,
 } from "./admin-ui-installation-repos-pages.ts";
+import {
+  buildHeaderCredentials,
+  type McpCardOptions,
+  parseCredentialLines,
+  parseProbeStep,
+  readMcpServerForm,
+} from "./admin-ui-mcp-servers.ts";
 import {
   AGENT_SECTIONS,
   type AgentDetail,
@@ -123,6 +135,10 @@ import type { AgentEnvService } from "./agent-envs.ts";
 import type { AgentGitHubAppService } from "./agent-github-apps.ts";
 import type { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import {
+  type AgentMcpServerService,
+  serializeAgentMcpServer,
+} from "./agent-mcp-servers.ts";
+import {
   type AgentMemberService,
   NoAccountMemberError,
 } from "./agent-members.ts";
@@ -157,7 +173,13 @@ import {
   type EnsureAccountMemberResult,
   type MemberCreator,
 } from "./ensure-account-member.ts";
-import { ForbiddenError, UnprocessableEntityError } from "./errors.ts";
+import {
+  ApiError,
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  UnprocessableEntityError,
+} from "./errors.ts";
 import type { GithubAppsState } from "./github-apps-state.ts";
 import {
   GITHUB_PROVISION_STATE_COOKIE,
@@ -172,6 +194,8 @@ import {
   toPolledMessage,
 } from "./http-chat-client.ts";
 import { parseByteRange } from "./http-range.ts";
+import type { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
+import type { McpOAuthStore } from "./mcp-oauth-store.ts";
 import type { OktaAuthClient } from "./okta-auth-client.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 import type { PushService } from "./push-service.ts";
@@ -220,6 +244,7 @@ import {
   DEFAULT_TIMEZONE,
   TIMEZONE_COOKIE,
 } from "./timezone-resolver.ts";
+import { resolveMintKind } from "./tools-token-policy.ts";
 import type { UserPrefsService } from "./user-prefs.ts";
 
 export type AdminUIEnv = {
@@ -363,13 +388,12 @@ interface PrismaLike {
 export interface AdminUIDeps {
   prisma: PrismaLike;
   /**
-   * multi-github-apps 1.5: the AgentGitHubApp table. Pages and provisioning
-   * read the agent's GitHub App from it (env fallback when absent or empty)
-   * and write it alongside env. Optional so existing wiring stays valid.
+   * The AgentGitHubApp table. Pages and provisioning read the agent's GitHub
+   * App from it and write it.
    */
-  agentGitHubAppService?: Pick<
+  agentGitHubAppService: Pick<
     AgentGitHubAppService,
-    "getPrimary" | "applyLegacyEnvPatch"
+    "getPrimary" | "applyAppPatch" | "create"
   >;
   agentEnvService: Pick<
     AgentEnvService,
@@ -423,6 +447,26 @@ export interface AdminUIDeps {
     AgentMarketplaceService,
     "list" | "upsert" | "remove"
   >;
+  /**
+   * MCP servers card on the Extensions section. Optional (additive to the
+   * exported AdminUIDeps); absent hides the card and 404s its routes.
+   */
+  agentMcpServerService?: Pick<
+    AgentMcpServerService,
+    "list" | "create" | "update" | "delete"
+  >;
+  /** Records who completed an OAuth sign-in. Optional (additive). */
+  mcpServerAuthorizer?: Pick<AgentMcpServerService, "markAuthorized">;
+  /**
+   * MCP OAuth connect (MCP-1.3). Optional (additive); absent hides the
+   * probe/Connect UI and 404s its routes.
+   */
+  mcpOAuthConnectService?: Pick<
+    McpOAuthConnectService,
+    "probe" | "start" | "callback" | "disconnect" | "redirectUri"
+  >;
+  /** Connection status per server, for the list badge. */
+  mcpOAuthStore?: Pick<McpOAuthStore, "getConnection">;
   agentMemberService: Pick<
     AgentMemberService,
     "listByEmail" | "exists" | "add" | "remove" | "listByAgentId"
@@ -801,7 +845,10 @@ export function createUIAuthMiddleware(
         302,
       );
     }
-    let isAdmin = user.isAdmin;
+    // Re-derived from the allow-list on every request when it was supplied.
+    const isAdmin = adminAllowedEmails
+      ? isAdminSession({ adminAllowedEmails, devAuthEnabled }, user)
+      : user.isAdmin;
     const nowSec = Math.floor(now() / 1000);
     // Sliding renewal: only when the caller supplied the allowlist (so the
     // admin claim can be re-derived rather than copied from the old token).
@@ -810,11 +857,6 @@ export function createUIAuthMiddleware(
       user.iat !== undefined &&
       nowSec - user.iat > SESSION_RENEW_AFTER_SECONDS
     ) {
-      isAdmin =
-        (devAuthEnabled && user.userId === "dev" && user.isAdmin) ||
-        adminAllowedEmails
-          .map((e) => e.toLowerCase())
-          .includes(user.email.toLowerCase());
       const renewed = await createSessionToken(
         sessionSecret,
         user.userId,
@@ -947,16 +989,18 @@ function sortAgentsByName<T extends { id: string; name: string }>(
   );
 }
 
+export interface CreateAgentAccessChecksOptions {
+  agentService: Pick<AgentService, "listAll" | "listByIds">;
+  callerScopeResolver: CallerScopeResolver;
+}
+
 /**
  * Agent access checks shared by the platform UI and extension UIs (AEP-3.2).
  * resolveAccessibleAgents: admins see the full fleet, non-admins only the
  * agents in their caller scope; both are sorted case-insensitively by name
  * (id tiebreak). assertAgentAccess: admins always, others when the agent is in scope.
  */
-export function createAgentAccessChecks(deps: {
-  agentService: Pick<AgentService, "listAll" | "listByIds">;
-  callerScopeResolver: CallerScopeResolver;
-}) {
+export function createAgentAccessChecks(deps: CreateAgentAccessChecksOptions) {
   const { agentService, callerScopeResolver } = deps;
   return {
     async resolveAccessibleAgents(
@@ -1048,6 +1092,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     agentTokenService,
     agentPluginService,
     agentMarketplaceService,
+    agentMcpServerService,
+    mcpServerAuthorizer,
+    mcpOAuthConnectService,
+    mcpOAuthStore,
     agentMemberService,
     agentService,
     provisioner,
@@ -1225,9 +1273,6 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     slackClient,
     agentService,
     agentEnvService,
-    ...(deps.agentGitHubAppService
-      ? { agentGitHubAppService: deps.agentGitHubAppService }
-      : {}),
     agentCronJobService,
     sessionSecret,
     appBaseUrl,
@@ -1246,6 +1291,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     githubAppClient,
     agentService,
     agentEnvService,
+    agentGitHubAppService: deps.agentGitHubAppService,
     agentCronJobService,
     sessionSecret,
     appBaseUrl,
@@ -1254,12 +1300,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   /**
    * The agent's primary GitHub App from the table, for pages that branch on
-   * "has an App". Null when the table is not wired, empty for the agent, or
-   * unreadable (best effort: callers fall back to the env keys).
+   * "has an App". Null when the agent has none or the read fails (best effort).
    */
   const primaryGithubApp = async (agentId: string) => {
     try {
-      return (await deps.agentGitHubAppService?.getPrimary(agentId)) ?? null;
+      return (await deps.agentGitHubAppService.getPrimary(agentId)) ?? null;
     } catch (err) {
       console.error("[admin-ui] could not read the agent's GitHub App:", err);
       return null;
@@ -1326,9 +1371,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
 
     // Check admin allowlist first, then fall back to member access
-    const isAdmin = adminAllowedEmails
-      .map((e) => e.toLowerCase())
-      .includes(userInfo.email.toLowerCase());
+    const isAdmin = isAdminSession(
+      { adminAllowedEmails },
+      { userId: "", email: userInfo.email },
+    );
 
     if (isAdmin) {
       await ensureAdminMemberRecord(userInfo.email);
@@ -2114,7 +2160,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     // either, so with Slack its non-secret inputs are carried in the signed
     // provision-state cookie (SWI-17.2) and resumed after the callback). The
     // manual-App branch is synchronous and runs inline before Slack's redirect
-    // like PAT, so GH_APP_* is in place by the time the user lands back — then
+    // like PAT, so the App is stored by the time the user lands back — then
     // Slack's redirect is returned last.
     //
     // UAP-5.1: this whole block only applies to in-cluster agents. Self-hosted
@@ -2147,7 +2193,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       }
 
       // UAP-5.3 / SWI-17.2: "Use existing GitHub App" — validates and persists
-      // GH_APP_ID/GH_APP_INSTALLATION_ID/GH_APP_PRIVATE_KEY directly, no GitHub
+      // the app id / installation id / private key directly, no GitHub
       // API call. Runs inline BEFORE Slack's redirect so it is never skipped
       // when Slack is selected. Without Slack a failure redirects as before;
       // with Slack it is carried as a non-blocking warning like the PAT failure.
@@ -2364,6 +2410,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   // GHC-1.2: Install on org block on the agent's GitHub card. Both routes
   // call the GHE-1.3 API with the agent implicit (the route's :id).
+  const appQuery = (appId: string | undefined) =>
+    appId?.trim() ? `&appId=${encodeURIComponent(appId.trim())}` : "";
   const gheError = async (res: Response | null, fallback: string) => {
     try {
       const j = (await res?.json()) as { error?: unknown };
@@ -2379,10 +2427,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     if (!c.var.isAdmin || !githubEnterpriseApi) {
       return new Response("Forbidden", { status: 403 });
     }
+    const orgsAppId = c.req.query("appId")?.trim() || undefined;
     const res = await callApi(
       c,
       githubEnterpriseApi,
-      `/github-enterprise/orgs?agentId=${encodeURIComponent(agentId)}`,
+      `/github-enterprise/orgs?agentId=${encodeURIComponent(agentId)}${orgsAppId ? `&appId=${encodeURIComponent(orgsAppId)}` : ""}`,
     );
     if (!res?.ok) {
       return html(
@@ -2404,8 +2453,170 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         // The pre-fill is advisory: fall back to no cached choices.
       }
     }
-    return html(renderGithubOrgsFragment(agentId, orgsData, choices));
+    return html(
+      renderGithubOrgsFragment(agentId, orgsData, choices, orgsAppId),
+    );
   });
+
+  // multi-github-apps 1.10: add an existing App (paste, validated against
+  // GitHub) or create a new one from a manifest; both append a table row.
+  app.post("/admin/agents/:id/github-apps/add", requireAuth, async (c) => {
+    const agentId = c.req.param("id");
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const form: Record<string, unknown> = await c.req
+      .parseBody()
+      .catch(() => ({}));
+    const str = (k: string) =>
+      typeof form[k] === "string" ? (form[k] as string) : undefined;
+    const result = await githubProvisioningService.addExistingApp(agentId, {
+      appId: str("appId"),
+      slug: str("slug"),
+      privateKey: str("privateKey"),
+      installationId: str("installationId"),
+    });
+    if (!result.ok) {
+      return c.redirect(
+        agentSectionPath(agentId, "access", { error: result.error }),
+        302,
+      );
+    }
+    return c.redirect(
+      `${agentSectionPath(agentId, "access")}?success=github_app_added`,
+      302,
+    );
+  });
+
+  app.post("/admin/agents/:id/github-apps/new", requireAuth, async (c) => {
+    const agentId = c.req.param("id");
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const form: Record<string, unknown> = await c.req
+      .parseBody()
+      .catch(() => ({}));
+    const str = (k: string) =>
+      typeof form[k] === "string" ? (form[k] as string).trim() : undefined;
+    const result = await githubProvisioningService.startAppAutoConnect(
+      agentId,
+      str("githubOrg"),
+      {
+        redirectUri: `${appBaseUrl}/admin/agents/${agentId}/connect-github/callback`,
+        setupUrl: `${appBaseUrl}${agentSectionPath(agentId, "access")}?success=github_app_added`,
+      },
+      {
+        // Private unless the operator opts in.
+        public: str("public") === "true",
+        addApp: true,
+        ...(str("appName") ? { appName: str("appName") as string } : {}),
+      },
+    );
+    if (!result.ok) {
+      return c.redirect(
+        agentSectionPath(agentId, "access", { error: result.error }),
+        302,
+      );
+    }
+    setCookie(c, GITHUB_PROVISION_STATE_COOKIE, result.provisionStateToken, {
+      httpOnly: true,
+      maxAge: GITHUB_PROVISION_STATE_TTL_SECONDS,
+      sameSite: "Lax",
+      path: "/",
+      secure: appBaseUrl.startsWith("https://"),
+    });
+    return c.html(
+      renderGithubAppManifestRedirectPage(c.var.userEmail, {
+        githubOrg: result.githubOrg,
+        manifest: result.manifest,
+      }),
+    );
+  });
+
+  // multi-github-apps 1.9: edit/remove one of the agent's GitHub Apps through
+  // the app CRUD API, then back to the card.
+  app.post(
+    "/admin/agents/:id/github-apps/:rowId/update",
+    requireAuth,
+    async (c) => {
+      const agentId = c.req.param("id");
+      if (!c.var.isAdmin || !agentsApi) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const form: Record<string, unknown> = await c.req
+        .parseBody()
+        .catch(() => ({}));
+      const body: { slug?: string | null; priority?: number } = {};
+      if (typeof form.slug === "string") body.slug = form.slug.trim() || null;
+      if (typeof form.priority === "string" && form.priority.trim() !== "") {
+        const n = Number(form.priority);
+        if (!Number.isInteger(n)) {
+          return c.redirect(
+            agentSectionPath(agentId, "access", {
+              error: "Priority must be a whole number.",
+            }),
+            302,
+          );
+        }
+        body.priority = n;
+      }
+      const res = await callApi(
+        c,
+        agentsApi,
+        `/agents/${encodeURIComponent(agentId)}/github-apps/${encodeURIComponent(c.req.param("rowId"))}`,
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      );
+      if (!res?.ok) {
+        return c.redirect(
+          agentSectionPath(agentId, "access", {
+            error: await gheError(res, "Could not update the GitHub App."),
+          }),
+          302,
+        );
+      }
+      return c.redirect(
+        `${agentSectionPath(agentId, "access")}?success=github_app_updated`,
+        302,
+      );
+    },
+  );
+
+  app.post(
+    "/admin/agents/:id/github-apps/:rowId/remove",
+    requireAuth,
+    async (c) => {
+      const agentId = c.req.param("id");
+      if (!c.var.isAdmin || !agentsApi) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const res = await callApi(
+        c,
+        agentsApi,
+        `/agents/${encodeURIComponent(agentId)}/github-apps/${encodeURIComponent(c.req.param("rowId"))}`,
+        { method: "DELETE" },
+      );
+      if (!res?.ok) {
+        return c.redirect(
+          agentSectionPath(agentId, "access", {
+            error: await gheError(res, "Could not remove the GitHub App."),
+          }),
+          302,
+        );
+      }
+      return c.redirect(
+        `${agentSectionPath(agentId, "access")}?success=github_app_removed`,
+        302,
+      );
+    },
+  );
 
   // GLC-2.4: fire-and-forget Refresh. Proxies the 202 API route and redirects
   // at once; a reload of the page shows progress.
@@ -2447,6 +2658,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const form: Record<string, unknown> = await c.req
         .parseBody({ all: true })
         .catch(() => ({}));
+      const installAppId =
+        typeof form.appId === "string" && form.appId.trim()
+          ? form.appId.trim()
+          : undefined;
       const selected = form.repositorySelection === "selected";
       const repositories = [form.repositories ?? []]
         .flat()
@@ -2474,8 +2689,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           headers: { "content-type": "application/json" },
           body: JSON.stringify(
             selected
-              ? { agentId, repositorySelection: "selected", repositories }
-              : { agentId },
+              ? {
+                  agentId,
+                  ...(installAppId ? { appId: installAppId } : {}),
+                  repositorySelection: "selected",
+                  repositories,
+                }
+              : { agentId, ...(installAppId ? { appId: installAppId } : {}) },
           ),
         },
       );
@@ -2513,7 +2733,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const res = await callApi(
         c,
         githubEnterpriseApi,
-        `/github-enterprise/orgs/${encodeURIComponent(c.req.param("org"))}/install?agentId=${encodeURIComponent(agentId)}&preview=true`,
+        `/github-enterprise/orgs/${encodeURIComponent(c.req.param("org"))}/install?agentId=${encodeURIComponent(agentId)}${appQuery(c.req.query("appId"))}&preview=true`,
         { method: "DELETE" },
       );
       if (!res?.ok) {
@@ -2528,6 +2748,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         renderGithubUninstallConfirm(
           agentId,
           (await res.json()) as GithubUninstallPreviewView,
+          c.req.query("appId")?.trim() || undefined,
         ),
       );
     },
@@ -2545,6 +2766,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       try {
         const form = await c.req.parseBody();
         if (form.confirmRemovals === "true") confirm = "&confirmRemovals=true";
+        if (typeof form.appId === "string") confirm += appQuery(form.appId);
       } catch {
         // no body: no confirmRemovals
       }
@@ -2611,7 +2833,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       return apiErrorFragment(res, "Could not load the installation repos.");
     }
     const view = (await res.json()) as InstallationReposView;
-    // No installation matched the numeric GH_APP_ID. If the agent still has an
+    // No installation matched the numeric app id. If the agent still has an
     // installation by slug (the Installations card), the id is probably wrong.
     let appIdMismatch = false;
     if (view.orgs.every((o) => o.repos.length === 0)) {
@@ -2877,7 +3099,17 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                     ? "The agent app was already installed on that organization."
                     : successParam === "github_app_uninstalled"
                       ? "Agent app uninstalled."
-                      : undefined;
+                      : successParam === "github_app_updated"
+                        ? "GitHub App updated."
+                        : successParam === "github_app_removed"
+                          ? "GitHub App removed."
+                          : successParam === "github_app_added"
+                            ? "GitHub App added."
+                            : successParam === "mcp_connected"
+                              ? "MCP server connected."
+                              : successParam === "mcp_disconnected"
+                                ? "MCP server disconnected."
+                                : undefined;
     const warningParam = c.req.query("warning");
     const warning =
       warningParam === "restrict_slack_no_members"
@@ -2922,11 +3154,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     const githubApp = await primaryGithubApp(agentId);
     let installationRepos: string[] | undefined;
     let installationSync: InstallationSyncView | undefined;
-    if (
-      enterpriseConfigured &&
-      agentsApi &&
-      (githubApp !== null || "GH_APP_ID" in (envResult.env ?? {}))
-    ) {
+    if (enterpriseConfigured && agentsApi && githubApp !== null) {
       const res = await callApi(
         c,
         agentsApi,
@@ -2956,6 +3184,41 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       }
     }
 
+    // multi-github-apps 1.9: the per-app sections. Best effort: an unreadable
+    // list falls back to today's single-app block.
+    let githubApps: GithubAppCardApp[] | undefined;
+    let githubInstallations: GithubAppCardInstallation[] | undefined;
+    if (appsState && agentsApi) {
+      const base = `/agents/${encodeURIComponent(agentId)}`;
+      const [appsRes, instRes] = await Promise.all([
+        callApi(c, agentsApi, `${base}/github-apps`),
+        callApi(c, agentsApi, `${base}/github-installations`),
+      ]);
+      try {
+        const list = appsRes?.ok
+          ? ((await appsRes.json()) as { apps?: unknown }).apps
+          : undefined;
+        if (Array.isArray(list)) githubApps = list as GithubAppCardApp[];
+      } catch {
+        // keep the single-app block
+      }
+      try {
+        const snap = instRes?.ok
+          ? (
+              (await instRes.json()) as {
+                snapshot?: { installations?: unknown };
+              }
+            ).snapshot
+          : undefined;
+        if (Array.isArray(snap?.installations)) {
+          githubInstallations =
+            snap.installations as GithubAppCardInstallation[];
+        }
+      } catch {
+        // no installation rows
+      }
+    }
+
     return html(
       renderAgentDetailPage(
         agentDetail,
@@ -2969,6 +3232,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         c.var.isAdmin,
         {
           githubApp,
+          ...(githubApps ? { githubApps } : {}),
+          ...(githubInstallations ? { githubInstallations } : {}),
           section,
           canManage,
           error,
@@ -2983,6 +3248,34 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             specialtyDefaults?.(agentDetail.specialty),
           ),
           marketplaces,
+          ...(agentMcpServerService
+            ? {
+                mcpServers: await Promise.all(
+                  (await agentMcpServerService.list(agentId)).map(
+                    async (view) => ({
+                      ...serializeAgentMcpServer(view),
+                      oauthStatus:
+                        (await mcpOAuthStore?.getConnection(view.id))?.status ??
+                        null,
+                    }),
+                  ),
+                ),
+                ...(mcpOAuthConnectService
+                  ? {
+                      mcpCard: {
+                        oauth: {
+                          callbackUrl: (serverId: string) =>
+                            mcpOAuthConnectService.redirectUri(
+                              agentId,
+                              serverId,
+                            ),
+                        },
+                        probe: parseProbeStep((k) => c.req.query(k)),
+                      } satisfies McpCardOptions,
+                    }
+                  : {}),
+              }
+            : {}),
           ...(appsState ? { githubAppsState: appsState } : {}),
           slackConfigTokenStored: await hasStoredSlackConfigToken(
             deps.slackConfigTokens,
@@ -3504,7 +3797,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     const cleanupAfterDays = readInt("cleanupAfterDays");
 
     // Signed commits live in the AgentEnv table, not on the Agent row. Absent
-    // (box hidden for agents without GH_APP_ID, or another form posted) leaves
+    // (box hidden for agents without a GitHub App, or another form posted) leaves
     // the row untouched.
     const signedCommits = readBool("signedCommits");
     if (signedCommits === true) {
@@ -3860,6 +4153,273 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     return c.redirect(agentSectionPath(agentId, "extensions"), 302);
   });
 
+  // ─── MCP server mutations (mcp-proxy 1.2) ─────────────────────────────────
+  // Same access rule as the marketplace routes. Credential values are never
+  // logged, echoed or put in a redirect: errors carry only service messages,
+  // which name fields and never values.
+
+  const mcpBack = (
+    agentId: string,
+    query?: Record<string, string | undefined>,
+  ) => agentSectionPath(agentId, "extensions", query);
+
+  async function mcpServerRoute(
+    c: Context<AdminUIEnv>,
+    run: (
+      agentId: string,
+      service: NonNullable<typeof agentMcpServerService>,
+      form: FormData,
+    ) => Promise<void>,
+  ): Promise<Response> {
+    const agentId = c.req.param("id") ?? "";
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    if (!agentMcpServerService)
+      return new Response("Not found", { status: 404 });
+    let form: FormData;
+    try {
+      form = await c.req.formData();
+    } catch {
+      return c.redirect(mcpBack(agentId), 302);
+    }
+    try {
+      await run(agentId, agentMcpServerService, form);
+    } catch (err) {
+      if (
+        err instanceof UnprocessableEntityError ||
+        err instanceof ConflictError ||
+        err instanceof NotFoundError
+      ) {
+        return c.redirect(mcpBack(agentId, { error: err.message }), 302);
+      }
+      throw err;
+    }
+    return c.redirect(mcpBack(agentId), 302);
+  }
+
+  app.post("/admin/agents/:id/mcp-servers", requireAuth, (c) =>
+    mcpServerRoute(c, async (agentId, service, form) => {
+      const transport = form.get("transport")?.toString();
+      if (transport !== "stdio" && transport !== "http") {
+        throw new UnprocessableEntityError("transport must be stdio or http");
+      }
+      const fields = readMcpServerForm(form, transport);
+      // A pasted header token (probe "header" branch) is one credential;
+      // otherwise the free-form NAME=value lines.
+      const headerToken = form.get("headerToken")?.toString() ?? "";
+      const creds =
+        headerToken !== ""
+          ? buildHeaderCredentials(
+              form.get("headerName")?.toString() ?? "",
+              headerToken,
+            )
+          : parseCredentialLines(form.get("credentials")?.toString() ?? "");
+      if (!creds.ok) throw new UnprocessableEntityError(creds.error);
+      await service.create(
+        agentId,
+        {
+          name: fields.name ?? "",
+          transport,
+          command: fields.command ?? null,
+          args: fields.args ?? [],
+          url: fields.url ?? null,
+          toolAllowlist: fields.toolAllowlist,
+          credentials: creds.credentials,
+          identityLabel: fields.identityLabel,
+        },
+        c.var.userEmail,
+      );
+    }),
+  );
+
+  app.post("/admin/agents/:id/mcp-servers/:serverId/update", requireAuth, (c) =>
+    mcpServerRoute(c, async (agentId, service, form) => {
+      const serverId = c.req.param("serverId") ?? "";
+      const existing = (await service.list(agentId)).find(
+        (s) => s.id === serverId,
+      );
+      if (!existing) throw new NotFoundError("MCP server not found");
+      const fields = readMcpServerForm(form, existing.transport);
+      const rawCreds = form.get("credentials")?.toString() ?? "";
+      // Blank = keep the stored set; any text replaces the whole set.
+      let credentials: Record<string, string> | undefined;
+      if (rawCreds.trim() !== "") {
+        const creds = parseCredentialLines(rawCreds);
+        if (!creds.ok) throw new UnprocessableEntityError(creds.error);
+        credentials = creds.credentials;
+      }
+      await service.update(
+        agentId,
+        serverId,
+        {
+          ...fields,
+          ...(credentials ? { credentials } : {}),
+        },
+        c.var.userEmail,
+      );
+    }),
+  );
+
+  app.post("/admin/agents/:id/mcp-servers/:serverId/toggle", requireAuth, (c) =>
+    mcpServerRoute(c, async (agentId, service, form) => {
+      await service.update(agentId, c.req.param("serverId") ?? "", {
+        enabled: form.get("enabled")?.toString() === "true",
+      });
+    }),
+  );
+
+  app.post("/admin/agents/:id/mcp-servers/:serverId/delete", requireAuth, (c) =>
+    mcpServerRoute(c, async (agentId, service) => {
+      await service.delete(agentId, c.req.param("serverId") ?? "");
+    }),
+  );
+
+  // ─── MCP OAuth connect (mcp-oauth 1.3) ────────────────────────────────────
+  // Probe a URL, then branch: oauth -> Connect, header -> masked token form
+  // (the create route above), none -> plain save. Client secrets, codes and
+  // tokens are never logged, rendered or put in a redirect.
+
+  async function mcpOAuthRoute(
+    c: Context<AdminUIEnv>,
+    needsForm: boolean,
+    run: (
+      agentId: string,
+      oauth: NonNullable<typeof mcpOAuthConnectService>,
+      servers: NonNullable<typeof agentMcpServerService>,
+      form: FormData,
+    ) => Promise<Response>,
+  ): Promise<Response> {
+    const agentId = c.req.param("id") ?? "";
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    if (!agentMcpServerService || !mcpOAuthConnectService) {
+      return new Response("Not found", { status: 404 });
+    }
+    let form = new FormData();
+    if (needsForm) {
+      try {
+        form = await c.req.formData();
+      } catch {
+        return c.redirect(mcpBack(agentId), 302);
+      }
+    }
+    try {
+      return await run(
+        agentId,
+        mcpOAuthConnectService,
+        agentMcpServerService,
+        form,
+      );
+    } catch (err) {
+      // Service errors carry safe messages (field names, never values).
+      if (err instanceof ApiError) {
+        return c.redirect(mcpBack(agentId, { error: err.message }), 302);
+      }
+      throw err;
+    }
+  }
+
+  app.post("/admin/agents/:id/mcp-servers/probe", requireAuth, (c) =>
+    mcpOAuthRoute(c, true, async (agentId, oauth, servers, form) => {
+      const name = form.get("name")?.toString().trim() ?? "";
+      const url = form.get("url")?.toString().trim() ?? "";
+      if (!name || !url) {
+        throw new UnprocessableEntityError("name and url are required");
+      }
+      const result = await oauth.probe(url);
+      const step: Record<string, string> = {
+        mcpProbe: result.authType,
+        mcpName: name,
+        mcpUrl: url,
+      };
+      if (result.authType === "oauth") {
+        // The callback URL embeds the server id, so the server is created now
+        // (no credentials) and Advanced can show the exact URL to register.
+        const created = await servers.create(
+          agentId,
+          {
+            name,
+            transport: "http",
+            command: null,
+            args: [],
+            url,
+            toolAllowlist: [],
+            credentials: {},
+          },
+          c.var.userEmail,
+        );
+        step.mcpServer = created.id;
+        if (result.issuer) step.mcpIssuer = result.issuer;
+        if (result.supportsAutoRegistration) step.mcpAuto = "1";
+      }
+      return c.redirect(mcpBack(agentId, step), 302);
+    }),
+  );
+
+  app.post(
+    "/admin/agents/:id/mcp-servers/:serverId/oauth/start",
+    requireAuth,
+    (c) =>
+      mcpOAuthRoute(c, true, async (agentId, oauth, servers, form) => {
+        const serverId = c.req.param("serverId") ?? "";
+        const identityLabel = form.get("identityLabel")?.toString().trim();
+        if (identityLabel) {
+          await servers.update(agentId, serverId, { identityLabel });
+        }
+        const clientId = form.get("clientId")?.toString().trim() || null;
+        const clientSecret = form.get("clientSecret")?.toString() || null;
+        const out = await oauth.start(agentId, serverId, {
+          clientId,
+          clientSecret: clientId ? clientSecret : null,
+          createdBy: c.var.userEmail,
+        });
+        return c.redirect(out.authorizationUrl, 302);
+      }),
+  );
+
+  // The provider redirects the browser here. It completes the sign-in as the
+  // signed-in user and returns to the Extensions section with a flash.
+  app.get(
+    "/admin/agents/:id/mcp-servers/:serverId/oauth/callback",
+    requireAuth,
+    (c) =>
+      mcpOAuthRoute(c, false, async (agentId, oauth) => {
+        const serverId = c.req.param("serverId") ?? "";
+        await oauth.callback(
+          agentId,
+          serverId,
+          new URL(c.req.url).searchParams,
+        );
+        if (c.var.userEmail) {
+          await mcpServerAuthorizer?.markAuthorized(
+            agentId,
+            serverId,
+            c.var.userEmail,
+          );
+        }
+        return c.redirect(mcpBack(agentId, { success: "mcp_connected" }), 302);
+      }),
+  );
+
+  app.post(
+    "/admin/agents/:id/mcp-servers/:serverId/oauth/disconnect",
+    requireAuth,
+    (c) =>
+      mcpOAuthRoute(c, false, async (agentId, oauth) => {
+        await oauth.disconnect(agentId, c.req.param("serverId") ?? "");
+        return c.redirect(
+          mcpBack(agentId, { success: "mcp_disconnected" }),
+          302,
+        );
+      }),
+  );
+
   // ─── Plugin mutations (PUI-1.2) ───────────────────────────────────────────
   // Same access rule as the marketplace routes. The spec is the canonical
   // Claude install spec: "<plugin>@<marketplace>", or a bare "<plugin>" which
@@ -3968,7 +4528,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       bakedMarketplaces: agent.bakedMarketplaces ?? [],
     };
     try {
-      const { rawToken } = await agentTokenService.create(agentId, label);
+      const { rawToken } = await agentTokenService.create(
+        agentId,
+        label,
+        resolveMintKind({
+          isAdmin: c.var.isAdmin,
+          selfHosted: agent.selfHosted,
+        }),
+      );
       // Render the page directly (200) rather than redirecting with the token in the URL.
       // A redirect would expose the raw token in server access logs and browser history.
       const [envResult, crons, tools, tokens, plugins, members, marketplaces] =
@@ -4629,6 +5196,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       // via the enterprise API instead of the manual install page.
       let autoInstallWarning: string | undefined;
       if (
+        !result.addApp &&
         githubEnterpriseApi &&
         (await githubAppsState(c)) === "both" &&
         result.githubOrg

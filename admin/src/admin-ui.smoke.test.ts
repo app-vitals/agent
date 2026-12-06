@@ -47,6 +47,40 @@ const TYPE_RECORD = new SpecialtyTypes()
 
 // ─── Auth redirect tests ──────────────────────────────────────────────────────
 
+/** AgentGitHubApp service double: optional primary row, records patches. */
+type AppPatchCall = { agentId: string; patch: Record<string, string> };
+function withGithubApp(
+  over: {
+    slug?: string | null;
+    installationId?: string | null;
+    calls?: AppPatchCall[];
+  } = {},
+) {
+  return {
+    getPrimary: async () => ({
+      appId: "12345",
+      slug: over.slug ?? null,
+      clientId: null,
+      installationId: over.installationId ?? null,
+    }),
+    applyAppPatch: async (agentId: string, patch: Record<string, string>) => {
+      over.calls?.push({ agentId, patch });
+      return null;
+    },
+    create: async () => ({}) as never,
+  } as never;
+}
+function recordingNoApp(calls: AppPatchCall[]) {
+  return {
+    getPrimary: async () => null,
+    applyAppPatch: async (agentId: string, patch: Record<string, string>) => {
+      calls.push({ agentId, patch });
+      return null;
+    },
+    create: async () => ({}) as never,
+  } as never;
+}
+
 describe("admin UI — unauthenticated redirects", () => {
   const NAV = { "Sec-Fetch-Mode": "navigate" };
 
@@ -1195,12 +1229,12 @@ describe("admin UI — authenticated pages", () => {
       expect(html).toContain("Add GitHub PAT");
     });
 
-    it("GH_APP_ID present: hides Set up GitHub App but still shows Connect Slack and Add GitHub PAT", async () => {
+    it("GitHub App row present: hides Set up GitHub App but still shows Connect Slack and Add GitHub PAT", async () => {
       const app = createAdminUIApp(
         makeMockDeps({
           agentEnvService: {
             getByAgentId: async () => ({
-              env: { GH_APP_ID: "12345" },
+              env: {},
               secretKeys: [],
             }),
             upsert: async () => {},
@@ -1208,6 +1242,7 @@ describe("admin UI — authenticated pages", () => {
             deleteKey: async () => {},
             getConfigBundle: async () => null,
           },
+          agentGitHubAppService: withGithubApp(),
         }),
       );
       const res = await app.request(`/admin/agents/${AGENT_ID}/access`, {
@@ -1247,12 +1282,12 @@ describe("admin UI — authenticated pages", () => {
       expect(html).not.toContain("Add GitHub PAT");
     });
 
-    it("GH_APP_ID and GH_TOKEN both present (independent signals): hides both GitHub actions but still shows Connect Slack", async () => {
+    it("GitHub App row and GH_TOKEN both present (independent signals): hides both GitHub actions but still shows Connect Slack", async () => {
       const app = createAdminUIApp(
         makeMockDeps({
           agentEnvService: {
             getByAgentId: async () => ({
-              env: { GH_APP_ID: "12345", GH_TOKEN: "ghp_abc" },
+              env: { GH_TOKEN: "ghp_abc" },
               secretKeys: ["GH_TOKEN"],
             }),
             upsert: async () => {},
@@ -1260,6 +1295,7 @@ describe("admin UI — authenticated pages", () => {
             deleteKey: async () => {},
             getConfigBundle: async () => null,
           },
+          agentGitHubAppService: withGithubApp(),
         }),
       );
       const res = await app.request(`/admin/agents/${AGENT_ID}/access`, {
@@ -1280,7 +1316,6 @@ describe("admin UI — authenticated pages", () => {
             getByAgentId: async () => ({
               env: {
                 SLACK_APP_TOKEN: "xapp-1-abc",
-                GH_APP_ID: "12345",
                 GH_TOKEN: "ghp_abc",
               },
               secretKeys: ["SLACK_APP_TOKEN", "GH_TOKEN"],
@@ -1290,6 +1325,7 @@ describe("admin UI — authenticated pages", () => {
             deleteKey: async () => {},
             getConfigBundle: async () => null,
           },
+          agentGitHubAppService: withGithubApp(),
         }),
       );
       const res = await app.request(`/admin/agents/${AGENT_ID}`, {
@@ -5018,10 +5054,12 @@ describe("admin UI — POST /admin/agents/:id/connect-github (mode=app, app-manu
     adminCookie = await makeSessionCookie();
   });
 
-  it("valid App ID/Installation ID/PEM key → 200 completion page, all three env vars stored", async () => {
+  it("valid App ID/Installation ID/PEM key → 200 completion page, all three fields stored in the App table", async () => {
+    const appCalls: AppPatchCall[] = [];
     const patchCalls: Array<{ env: Record<string, string> }> = [];
     const app = createAdminUIApp(
       makeMockDeps({
+        agentGitHubAppService: recordingNoApp(appCalls),
         agentEnvService: {
           getByAgentId: async () => ({ env: {}, secretKeys: [] }),
           upsert: async () => {},
@@ -5052,21 +5090,19 @@ describe("admin UI — POST /admin/agents/:id/connect-github (mode=app, app-manu
     });
 
     expect(res.status).toBe(200);
-    expect(patchCalls.some((c) => c.env.GH_APP_ID === "12345")).toBe(true);
-    expect(
-      patchCalls.some((c) => c.env.GH_APP_INSTALLATION_ID === "67890"),
-    ).toBe(true);
-    expect(
-      patchCalls.some((c) =>
-        c.env.GH_APP_PRIVATE_KEY?.includes("BEGIN RSA PRIVATE KEY"),
-      ),
-    ).toBe(true);
+    expect(appCalls).toHaveLength(1);
+    expect(appCalls[0]?.patch.appId).toBe("12345");
+    expect(appCalls[0]?.patch.installationId).toBe("67890");
+    expect(appCalls[0]?.patch.privateKey).toContain("BEGIN RSA PRIVATE KEY");
+    expect(patchCalls).toHaveLength(0);
   });
 
-  it("UAP-5.4: valid App ID/Installation ID/PEM uploaded as a file → 200 completion page, GH_APP_PRIVATE_KEY stored with the file's text content", async () => {
+  it("UAP-5.4: valid App ID/Installation ID/PEM uploaded as a file → 200 completion page, private key stored with the file's text content", async () => {
+    const appCalls: AppPatchCall[] = [];
     const patchCalls: Array<{ env: Record<string, string> }> = [];
     const app = createAdminUIApp(
       makeMockDeps({
+        agentGitHubAppService: recordingNoApp(appCalls),
         agentEnvService: {
           getByAgentId: async () => ({ env: {}, secretKeys: [] }),
           upsert: async () => {},
@@ -5102,13 +5138,12 @@ describe("admin UI — POST /admin/agents/:id/connect-github (mode=app, app-manu
     });
 
     expect(res.status).toBe(200);
-    expect(patchCalls.some((c) => c.env.GH_APP_ID === "12345")).toBe(true);
-    expect(
-      patchCalls.some((c) => c.env.GH_APP_INSTALLATION_ID === "67890"),
-    ).toBe(true);
-    expect(
-      patchCalls.some((c) => c.env.GH_APP_PRIVATE_KEY === pemContents),
-    ).toBe(true);
+    expect(appCalls[0]?.patch).toEqual({
+      appId: "12345",
+      installationId: "67890",
+      privateKey: pemContents,
+    });
+    expect(patchCalls).toHaveLength(0);
   });
 
   it("non-numeric App ID → error, no env write", async () => {
@@ -5306,14 +5341,16 @@ describe("admin UI — GET /admin/agents/:id/connect-github/callback", () => {
     );
   }
 
-  it("valid state cookie + code param → exchanges code, writes GH_APP_ID + GH_APP_PRIVATE_KEY, renders installations/new link (same outcome as /admin/provision/github-app/complete)", async () => {
+  it("valid state cookie + code param → exchanges code, writes the App table row, renders installations/new link (same outcome as /admin/provision/github-app/complete)", async () => {
     const patchCalls: Array<{
       agentId: string;
       env: Record<string, string>;
       secretKeys?: Set<string>;
     }> = [];
+    const appCalls: AppPatchCall[] = [];
     const app = createAdminUIApp(
       makeMockDeps({
+        agentGitHubAppService: recordingNoApp(appCalls),
         githubAppClient: {
           exchangeManifestCode: async (code: string) => {
             expect(code).toBe("valid-code-123");
@@ -5357,31 +5394,19 @@ describe("admin UI — GET /admin/agents/:id/connect-github/callback", () => {
     expect(html).toContain(
       "https://github.com/apps/my-shipwright-agent/installations/new",
     );
-    expect(
-      patchCalls.some(
-        (c) => c.agentId === AGENT_ID && c.env.GH_APP_ID === "999111",
-      ),
-    ).toBe(true);
-    expect(
-      patchCalls.some((c) =>
-        c.env.GH_APP_PRIVATE_KEY?.includes("BEGIN RSA PRIVATE KEY"),
-      ),
-    ).toBe(true);
-    expect(
-      patchCalls.some((c) => c.env.GH_APP_CLIENT_ID === "gh-client-id"),
-    ).toBe(true);
-    expect(
-      patchCalls.some((c) => c.env.GH_APP_CLIENT_SECRET === "gh-client-secret"),
-    ).toBe(true);
-    expect(
-      patchCalls.some((c) => c.env.GH_APP_SLUG === "my-shipwright-agent"),
-    ).toBe(true);
-    const clientIdCall = patchCalls.find(
-      (c) => c.env.GH_APP_CLIENT_ID === "gh-client-id",
-    );
-    expect(clientIdCall?.secretKeys?.has("GH_APP_SLUG")).toBe(false);
-    expect(clientIdCall?.secretKeys?.has("GH_APP_CLIENT_SECRET")).toBe(true);
-    expect(clientIdCall?.secretKeys?.has("GH_APP_CLIENT_ID")).toBe(false);
+    expect(appCalls).toEqual([
+      {
+        agentId: AGENT_ID,
+        patch: {
+          appId: "999111",
+          privateKey: expect.stringContaining("BEGIN RSA PRIVATE KEY"),
+          clientId: "gh-client-id",
+          clientSecret: "gh-client-secret",
+          slug: "my-shipwright-agent",
+        },
+      },
+    ]);
+    expect(patchCalls).toHaveLength(0);
   });
 
   it("missing state cookie → renders an error page", async () => {
@@ -5484,12 +5509,14 @@ describe("admin UI — GET /admin/agents/:id/connect-github/installed", () => {
     );
   }
 
-  it("valid state cookie + installation_id → writes GH_APP_INSTALLATION_ID, renders success, reconciles crons (same outcome as /admin/provision/github-app/installed)", async () => {
+  it("valid state cookie + installation_id → writes the installation id, renders success, reconciles crons (same outcome as /admin/provision/github-app/installed)", async () => {
     const patchCalls: Array<{ agentId: string; env: Record<string, string> }> =
       [];
+    const appCalls: AppPatchCall[] = [];
     const reconcileCalls: string[] = [];
     const app = createAdminUIApp(
       makeMockDeps({
+        agentGitHubAppService: recordingNoApp(appCalls),
         agentEnvService: {
           getByAgentId: async () => ({ env: {}, secretKeys: [] }),
           upsert: async () => {},
@@ -5531,22 +5558,25 @@ describe("admin UI — GET /admin/agents/:id/connect-github/installed", () => {
     const html = await res.text();
     expect(html).toContain("alert-success");
     expect(html).toContain(`href="/admin/agents/${AGENT_ID}/setup"`);
-    expect(
-      patchCalls.some(
-        (c) =>
-          c.agentId === AGENT_ID && c.env.GH_APP_INSTALLATION_ID === "778899",
-      ),
-    ).toBe(true);
+    expect(appCalls).toEqual([
+      { agentId: AGENT_ID, patch: { installationId: "778899" } },
+    ]);
+    expect(patchCalls).toHaveLength(0);
     expect(reconcileCalls).toContain(AGENT_ID);
   });
 
-  it("stored GH_APP_INSTALLATION_ID → left unchanged, renders install-received page", async () => {
+  it("stored installation id → left unchanged, renders install-received page", async () => {
     const patchCalls: Array<Record<string, string>> = [];
+    const appCalls: AppPatchCall[] = [];
     const app = createAdminUIApp(
       makeMockDeps({
+        agentGitHubAppService: withGithubApp({
+          installationId: "111",
+          calls: appCalls,
+        }),
         agentEnvService: {
           getByAgentId: async () => ({
-            env: { GH_APP_INSTALLATION_ID: "111" },
+            env: {},
             secretKeys: [],
           }),
           upsert: async () => {},
@@ -5571,7 +5601,8 @@ describe("admin UI — GET /admin/agents/:id/connect-github/installed", () => {
     const html = await res.text();
     expect(html).toContain("alert-success");
     expect(html).toContain("Install received");
-    expect(patchCalls.some((e) => "GH_APP_INSTALLATION_ID" in e)).toBe(false);
+    expect(appCalls).toHaveLength(0);
+    expect(patchCalls).toHaveLength(0);
   });
 
   it("reconcileSystemCrons rejecting → still renders success (best-effort, non-fatal)", async () => {
@@ -5646,7 +5677,7 @@ describe("admin UI — GET /admin/agents/:id/connect-github/installed", () => {
     expect(patched).toBe(false);
   });
 
-  it("no stored GH_APP_INSTALLATION_ID + missing state cookie → renders an error page", async () => {
+  it("no stored installation id + missing state cookie → renders an error page", async () => {
     const app = createAdminUIApp(
       makeMockDeps({
         agentEnvService: {
@@ -5669,12 +5700,13 @@ describe("admin UI — GET /admin/agents/:id/connect-github/installed", () => {
     expect(html.toLowerCase()).toContain("error");
   });
 
-  describe("additional-org install (stored GH_APP_INSTALLATION_ID, no state cookie)", () => {
+  describe("additional-org install (stored installation id, no state cookie)", () => {
     function storedIdDeps(patchCalls: Array<Record<string, string>>) {
       return makeMockDeps({
+        agentGitHubAppService: withGithubApp({ installationId: "111" }),
         agentEnvService: {
           getByAgentId: async () => ({
-            env: { GH_APP_INSTALLATION_ID: "111" },
+            env: {},
             secretKeys: [],
           }),
           upsert: async () => {},
@@ -5739,11 +5771,12 @@ describe("admin UI — GET /admin/agents/:id/connect-github/add-org", () => {
     adminCookie = await makeSessionCookie();
   });
 
-  function appWithEnv(env: Record<string, string>) {
+  function appWithEnv(app: { slug?: string } | null) {
     return createAdminUIApp(
       makeMockDeps({
+        ...(app ? { agentGitHubAppService: withGithubApp(app) } : {}),
         agentEnvService: {
-          getByAgentId: async () => ({ env, secretKeys: [] }),
+          getByAgentId: async () => ({ env: {}, secretKeys: [] }),
           upsert: async () => {},
           patch: async () => {},
           deleteKey: async () => {},
@@ -5754,7 +5787,7 @@ describe("admin UI — GET /admin/agents/:id/connect-github/add-org", () => {
   }
 
   it("redirects to the App install URL for the stored slug", async () => {
-    const res = await appWithEnv({ GH_APP_SLUG: "my-app" }).request(
+    const res = await appWithEnv({ slug: "my-app" }).request(
       `/admin/agents/${AGENT_ID}/connect-github/add-org`,
       { headers: { Cookie: `admin_session=${adminCookie}` } },
     );
@@ -5765,7 +5798,7 @@ describe("admin UI — GET /admin/agents/:id/connect-github/add-org", () => {
   });
 
   it("rejects an invalid slug without redirecting to GitHub", async () => {
-    const res = await appWithEnv({ GH_APP_SLUG: "evil/../x?y" }).request(
+    const res = await appWithEnv({ slug: "evil/../x?y" }).request(
       `/admin/agents/${AGENT_ID}/connect-github/add-org`,
       { headers: { Cookie: `admin_session=${adminCookie}` } },
     );
@@ -5776,7 +5809,7 @@ describe("admin UI — GET /admin/agents/:id/connect-github/add-org", () => {
   });
 
   it("missing slug redirects back with an error", async () => {
-    const res = await appWithEnv({}).request(
+    const res = await appWithEnv(null).request(
       `/admin/agents/${AGENT_ID}/connect-github/add-org`,
       { headers: { Cookie: `admin_session=${adminCookie}` } },
     );
@@ -5856,6 +5889,11 @@ describe("admin UI — create agent with author allowlist", () => {
       "google-sub-owner",
       "Owner.Person@Example.com",
     );
+    // Admin is re-derived from the allow-list, so the owner must be on it.
+    deps.adminAllowedEmails = [
+      ...deps.adminAllowedEmails,
+      "owner.person@example.com",
+    ];
     const app = createAdminUIApp(deps);
     const res = await app.request("/admin/agents", {
       method: "POST",
@@ -7991,7 +8029,13 @@ describe("admin UI — agent management is limited to admins and account owners"
     );
   };
   const callerCookie = (isAdmin = false) =>
-    makeSessionCookie(SESSION_SECRET, "google-sub-caller", CALLER, isAdmin);
+    makeSessionCookie(
+      SESSION_SECRET,
+      "google-sub-caller",
+      // An admin session must be on the allow-list (admin is re-derived per request).
+      isAdmin ? "admin@example.com" : CALLER,
+      isAdmin,
+    );
 
   // Every management POST (UI actions) and GET (setup wizard).
   const postRoutes: Array<[string, Record<string, string>]> = [
@@ -8016,6 +8060,10 @@ describe("admin UI — agent management is limited to admins and account owners"
     ["tools/t1/delete", {}],
     ["marketplaces", { name: "x", source: "a/b" }],
     ["marketplaces/delete", { marketplaceId: "mk1" }],
+    ["mcp-servers", { name: "x", transport: "http", url: "https://x.test" }],
+    ["mcp-servers/s1/update", { name: "x" }],
+    ["mcp-servers/s1/toggle", { enabled: "false" }],
+    ["mcp-servers/s1/delete", {}],
     ["plugins", { spec: "x" }],
     ["plugins/delete", { spec: "x" }],
     ["tokens", { label: "l" }],
@@ -8450,4 +8498,89 @@ describe("admin UI — agents list account features, self-serve off and on", () 
       expect(body).not.toContain("quota@example.com");
     });
   }
+});
+
+// ─── Console token form: runtime tokens only for admins and self-hosted agents
+
+describe("admin UI — token form mint kind", () => {
+  const CALLER = "caller@example.com";
+
+  async function mintKind(opts: {
+    isAdmin: boolean;
+    selfHosted: boolean;
+  }): Promise<{ status: number; kinds: string[] }> {
+    const tokenService = makeInMemoryAgentTokenService();
+    const kinds: string[] = [];
+    const base = makeMockDeps();
+    const app = createAdminUIApp(
+      makeMockDeps({
+        agentTokenService: {
+          ...base.agentTokenService,
+          create: async (agentId, label, kind) => {
+            const created = await tokenService.create(agentId, label, kind);
+            kinds.push(created.token.kind);
+            return {
+              token: created.token,
+              rawToken: "sw_raw123456",
+            };
+          },
+        },
+        callerScopeResolver: async () => ({
+          kind: "scoped" as const,
+          accountId: "acct-a",
+          agentIds: [AGENT_ID],
+          role: "owner" as const,
+        }),
+        agentService: {
+          ...base.agentService,
+          getDetail: async (id: string) => {
+            const detail = await base.agentService.getDetail(id);
+            return (
+              detail && {
+                ...detail,
+                accountId: "acct-a",
+                selfHosted: opts.selfHosted,
+              }
+            );
+          },
+        },
+      }),
+    );
+    const cookie = await makeSessionCookie(
+      SESSION_SECRET,
+      "google-sub-caller",
+      opts.isAdmin ? "admin@example.com" : CALLER,
+      opts.isAdmin,
+    );
+    const res = await app.request(`/admin/agents/${AGENT_ID}/tokens`, {
+      method: "POST",
+      body: new URLSearchParams({ label: "t" }).toString(),
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Cookie: `admin_session=${cookie}`,
+      },
+    });
+    return { status: res.status, kinds };
+  }
+
+  it("an owner on a normal agent gets a tools token", async () => {
+    expect(await mintKind({ isAdmin: false, selfHosted: false })).toEqual({
+      status: 200,
+      kinds: ["tools"],
+    });
+  });
+
+  it("an owner on a self-hosted agent gets a runtime token", async () => {
+    expect(await mintKind({ isAdmin: false, selfHosted: true })).toEqual({
+      status: 200,
+      kinds: ["runtime"],
+    });
+  });
+
+  it("an admin gets a runtime token", async () => {
+    expect(await mintKind({ isAdmin: true, selfHosted: false })).toEqual({
+      status: 200,
+      kinds: ["runtime"],
+    });
+  });
 });

@@ -199,7 +199,7 @@ export const NO_USERNAME_REASON =
   "No GitHub username is bound to this agent, so there is nothing to sync against. Bind one under Owner and identities.";
 
 export const APP_ID_MISMATCH_MESSAGE =
-  "No installation of the agent GitHub App was found on any org the installer can reach, although the Installations card lists one. The App is matched by client id or slug: check the App installation and the agent GH_APP_CLIENT_ID / GH_APP_SLUG.";
+  "No installation of the agent GitHub App was found on any org the installer can reach, although the Installations card lists one. The App is matched by client id or slug: check the App installation and the client id and slug stored on the agent App.";
 
 /** JSON body of GET /agents/:id/github-sync/preview. */
 export interface GithubSyncPreviewView {
@@ -228,7 +228,7 @@ export interface GithubSyncApplyView {
 }
 
 export interface GithubSyncCardState {
-  /** The agent has a GH_APP_ID in its env. */
+  /** The agent has a GitHub App. */
   hasAppId: boolean;
   githubUsername?: string | null;
   /**
@@ -241,7 +241,7 @@ export interface GithubSyncCardState {
 
 /**
  * The GitHub sync fragment (rendered inside the GitHub card); it loads its repos body from the UI route on page load.
- * Without a GH_APP_ID or a bound username the button is replaced by the
+ * Without a GitHub App or a bound username the button is replaced by the
  * reason (missing App id first).
  */
 export function renderGithubSyncCard(
@@ -332,10 +332,15 @@ export function renderGithubSyncCard(
     </div>`;
 }
 
+export interface RenderInstallationReposBodyOptions {
+  appIdMismatch?: boolean;
+  timezone?: string;
+}
+
 /** The card body: read-only repos per org with the user-can-push hint (only when known). */
 export function renderInstallationReposBody(
   view: InstallationReposView,
-  opts: { appIdMismatch?: boolean; timezone?: string } = {},
+  opts: RenderInstallationReposBodyOptions = {},
 ): string {
   const sync = renderInstallationSyncStatus(view, opts.timezone);
   if (view.orgs.length === 0 || view.orgs.every((o) => o.repos.length === 0)) {

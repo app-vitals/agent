@@ -3,9 +3,9 @@
  *
  * Wires GitHub authentication on agent startup.
  *
- * - GitHub App path (GH_APP_ID + GH_APP_PRIVATE_KEY): engages only if the
- *   GH_APP_INSTALLATION_ID pin is set or installation discovery finds at
- *   least one usable in-scope installation. Mints the default installation's
+ * - GitHub App path (an app with an id + private key from the config bundle):
+ *   engages only if the app's installation pin is set or installation
+ *   discovery finds at least one usable in-scope installation. Mints the default installation's
  *   token into the token file (plus a per-owner file for every
  *   usable installation, even a single one), configures the git credential helper + author identity, and
  *   starts exactly one background refresh.
@@ -20,6 +20,7 @@
 
 import { accessSync, constants, statSync } from "node:fs";
 import type { TokenFilesInput } from "./gh-token-files.ts";
+import type { GitHubAppSource } from "./agent-github-apps-ref.ts";
 import type { BotIdentity } from "./github-app-auth.ts";
 import type { InstallationsSnapshot } from "./github-installations.ts";
 
@@ -30,8 +31,11 @@ interface TokenManagerLike {
 
 export interface GitHubAuthDeps {
   env: Record<string, string | undefined>;
-  createTokenManager: () => TokenManagerLike;
-  getBotIdentity: () => Promise<BotIdentity>;
+  /** The synced GitHub Apps (config bundle), lowest priority first. */
+  getApps: () => GitHubAppSource[];
+  /** Token manager for one app's pinned installation. */
+  createTokenManager: (source: GitHubAppSource) => TokenManagerLike;
+  getBotIdentity: (source: GitHubAppSource) => Promise<BotIdentity>;
   spawnSync: (
     cmd: string,
     args: string[],
@@ -46,8 +50,8 @@ export interface GitHubAuthDeps {
   logger?: { error: (...args: unknown[]) => void };
   /**
    * Installation discovery. When absent, App auth requires the
-   * GH_APP_INSTALLATION_ID pin and uses the single-installation token
-   * manager (the pre-discovery behavior).
+   * installation pin on the first app that has one and uses the
+   * single-installation token manager (the pre-discovery behavior).
    */
   installations?: GitHubInstallationsDeps;
 }
@@ -120,15 +124,16 @@ export async function setupGitHubAuth(deps: GitHubAuthDeps): Promise<boolean> {
     logger,
   );
 
-  const appId = env.GH_APP_ID;
-  const installationId = env.GH_APP_INSTALLATION_ID;
-  const privateKey = env.GH_APP_PRIVATE_KEY;
+  const apps = deps.getApps();
 
-  if (appId && privateKey) {
+  if (apps.length > 0) {
     if (deps.installations) {
       const pending = await prepareInstallations(deps, deps.installations);
       if (pending) {
-        const identity = await configureAppGit(deps);
+        const identity = await configureAppGit(
+          deps,
+          apps[0] as GitHubAppSource,
+        );
         // Started only after git config succeeded, so a failed setup (retried
         // next tick) never leaves a refresh interval behind.
         pending.start();
@@ -136,8 +141,9 @@ export async function setupGitHubAuth(deps: GitHubAuthDeps): Promise<boolean> {
         return true;
       }
     }
-    if (installationId) {
-      await setupPinnedTokenManager(deps);
+    const pinned = apps.find((app) => app.pinnedId !== null);
+    if (pinned) {
+      await setupPinnedTokenManager(deps, pinned);
       return true;
     }
   }
@@ -157,7 +163,10 @@ export async function setupGitHubAuth(deps: GitHubAuthDeps): Promise<boolean> {
 }
 
 /** Points git at the token file and sets the App bot as commit author. */
-async function configureAppGit(deps: GitHubAuthDeps): Promise<AppIdentity> {
+async function configureAppGit(
+  deps: GitHubAuthDeps,
+  source: GitHubAppSource,
+): Promise<AppIdentity> {
   const { env, spawnSync, tokenPath, credentialHelperPath, logger } = deps;
   env.GH_TOKEN_FILE = tokenPath;
   runOrWarn(
@@ -189,7 +198,7 @@ async function configureAppGit(deps: GitHubAuthDeps): Promise<AppIdentity> {
     logger,
   );
 
-  const { slug, userId } = await deps.getBotIdentity();
+  const { slug, userId } = await deps.getBotIdentity(source);
   const botEmail = `${userId}+${slug}[bot]@users.noreply.github.com`;
   runOrWarn(
     spawnSync,
@@ -217,13 +226,16 @@ function logAppConfigured({ slug, userId }: AppIdentity): void {
 }
 
 /** Single pinned installation via its own token manager (pre-discovery path). */
-async function setupPinnedTokenManager(deps: GitHubAuthDeps): Promise<void> {
+async function setupPinnedTokenManager(
+  deps: GitHubAuthDeps,
+  source: GitHubAppSource,
+): Promise<void> {
   console.log(
     "[entrypoint] GitHub App credentials detected — initializing token manager",
   );
-  const manager = deps.createTokenManager();
+  const manager = deps.createTokenManager(source);
   deps.writeToken(await manager.getToken());
-  const identity = await configureAppGit(deps);
+  const identity = await configureAppGit(deps, source);
   manager.startBackgroundRefresh(async (refreshedToken) => {
     deps.writeToken(refreshedToken);
   });

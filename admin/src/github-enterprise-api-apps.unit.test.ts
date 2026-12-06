@@ -27,7 +27,6 @@ function build(apps: ReturnType<typeof row>[]) {
       getPrivateKey: async () => null,
     },
     agentService: { getSummary: async (id: string) => ({ id }) },
-    agentEnvService: { getByAgentId: async () => null },
     agentGitHubAppService: { list: async () => apps },
     uninstall: {
       agents: { get: async () => null, setRepos: async () => {} },

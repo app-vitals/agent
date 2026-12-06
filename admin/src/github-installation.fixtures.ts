@@ -74,7 +74,25 @@ export function freshCache(
   };
 }
 
-export function fakePrisma(repos: string[], cache: FakeCache = {}) {
+/** An AgentGitHubApp row as the installation port reads it. */
+export function appRow(appId: string, over: Record<string, unknown> = {}) {
+  return {
+    id: `row-${appId}`,
+    appId,
+    slug: null,
+    clientId: null,
+    priority: 0,
+    createdAt: new Date("2026-01-01T00:00:00.000Z"),
+    ...over,
+  };
+}
+
+/** `appRows` are the agent's AgentGitHubApp rows (default: one app, id 42). */
+export function fakePrisma(
+  repos: string[],
+  cache: FakeCache = {},
+  appRows: unknown[] = [appRow("42")],
+) {
   const state = {
     repos: [...repos],
     audits: 0,
@@ -91,8 +109,7 @@ export function fakePrisma(repos: string[], cache: FakeCache = {}) {
         state.repos = args.data.repos;
       },
     },
-    // No AgentGitHubApp rows: the agent's App comes from its stored GH_APP_ID.
-    agentGitHubApp: { findMany: async () => [] },
+    agentGitHubApp: { findMany: async () => appRows },
     gitHubRepoSnapshot: {
       findMany: async (args: unknown) => {
         state.snapshotQueries.push(args);
@@ -123,11 +140,6 @@ export function fakeOpenWork() {
   };
   return { port, calls };
 }
-
-export const envWith = (env?: Record<string, string>) => ({
-  getConfigBundle: async (agentId: string) =>
-    env ? { env, agentId, allowedTools: [] } : null,
-});
 
 /** A lookup-App snapshot row as the crawler files it, keyed by its SnapshotKey accountId. */
 export interface FakeLookupSnapshot {

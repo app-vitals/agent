@@ -25,7 +25,7 @@ import type { AgentTokenService } from "./agent-tokens.ts";
 import type { AdminDeps } from "./agents-api.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
 import { PLATFORM_OPS_ROUTES } from "./api-auth.ts";
-import { accessFor, envWith } from "./github-installation.fixtures.ts";
+import { accessFor, appRow } from "./github-installation.fixtures.ts";
 import {
   createGithubInstallationRepos,
   createGithubSync,
@@ -5985,6 +5985,109 @@ describe("admin API — PATCH /agents/:id accountId (SSP-5.3)", () => {
   });
 });
 
+// ─── PATCH /agents/:id selfHosted — platform admin only to change ────────────
+// A self-hosted agent may mint runtime tokens, which read env and GitHub App
+// credentials from /config, so a non-admin must not flip the flag.
+
+describe("admin API — PATCH /agents/:id selfHosted is admin-only to change", () => {
+  // The account owner of the agent's account: passes the management check in
+  // the auth middleware, so any 403 comes from the handler's selfHosted gate.
+  function ownerApp(): {
+    app: ReturnType<typeof createAdminApp>;
+    updates: Array<{ selfHosted?: boolean }>;
+  } {
+    const base = makeMockDeps();
+    const updates: Array<{ selfHosted?: boolean }> = [];
+    const app = createAdminApp({
+      ...base,
+      callerScopeResolver: async () => ({
+        kind: "scoped",
+        accountId: "acct-a",
+        agentIds: [AGENT_ID],
+        role: "owner",
+      }),
+      agentService: {
+        ...base.agentService,
+        getDetail: async (id: string) => {
+          const detail = await base.agentService.getDetail(id);
+          return detail && { ...detail, accountId: "acct-a" };
+        },
+        updateSelfHosted: async (...args) => {
+          updates.push(args[1]);
+          return base.agentService.updateSelfHosted(...args);
+        },
+      },
+    });
+    return { app, updates };
+  }
+  const ownerCookie = () =>
+    sign(
+      {
+        isAdmin: false,
+        userId: "user-owner",
+        email: "owner@acct-a.example.com",
+        iat: Math.floor(Date.now() / 1000),
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      },
+      SESSION_SECRET,
+      "HS256",
+    );
+  const patch = (
+    app: ReturnType<typeof createAdminApp>,
+    body: unknown,
+    cookie: string,
+  ) =>
+    app.request(`/agents/${AGENT_ID}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `admin_session=${cookie}`,
+      },
+    });
+
+  it("non-admin account owner setting selfHosted: true gets 403 and nothing changes", async () => {
+    const { app, updates } = ownerApp();
+    const res = await patch(app, { selfHosted: true }, await ownerCookie());
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: string }).error).toContain(
+      "selfHosted",
+    );
+    expect(updates).toEqual([]);
+  });
+
+  it("non-admin account owner echoing the current selfHosted value is allowed", async () => {
+    const { app, updates } = ownerApp();
+    const res = await patch(
+      app,
+      { selfHosted: false, repos: ["org/repo"] },
+      await ownerCookie(),
+    );
+    expect(res.status).toBe(200);
+    expect(updates.length).toBe(1);
+  });
+
+  it("non-admin account owner PATCH without selfHosted is unaffected", async () => {
+    const { app } = ownerApp();
+    const res = await patch(app, { repos: ["org/repo"] }, await ownerCookie());
+    expect(res.status).toBe(200);
+  });
+
+  it("admin may still change selfHosted", async () => {
+    const { app, updates } = ownerApp();
+    const res = await patch(
+      app,
+      { selfHosted: true },
+      await makeSessionCookie(),
+    );
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { selfHosted: boolean }).selfHosted).toBe(
+      true,
+    );
+    expect(updates[0]?.selfHosted).toBe(true);
+  });
+});
+
 // ─── COS-49.1: PATCH /agents/:id podServiceAccountName ───────────────────────
 
 describe("admin API — PATCH /agents/:id podServiceAccountName (COS-49.1)", () => {
@@ -7500,7 +7603,8 @@ describe("admin API — agent App installation repos and GitHub Sync (IRM-1.2, I
 
   function setup(
     opts: {
-      env?: Record<string, string>;
+      /** The agent has no GitHub App row. */
+      noApp?: boolean;
       username?: string | null;
       known?: boolean;
       override?: Record<string, string>;
@@ -7633,8 +7737,9 @@ describe("admin API — agent App installation repos and GitHub Sync (IRM-1.2, I
           state.repos = args.data.repos;
         },
       },
-      // No AgentGitHubApp rows: the App comes from the stored GH_APP_ID.
-      agentGitHubApp: { findMany: async () => [] },
+      agentGitHubApp: {
+        findMany: async () => (opts.noApp ? [] : [appRow("777")]),
+      },
       gitHubRepoSnapshot: {
         findMany: async () => opts.snapshots ?? defaultSnapshots,
       },
@@ -7692,7 +7797,6 @@ describe("admin API — agent App installation repos and GitHub Sync (IRM-1.2, I
           },
         };
       },
-      agentEnv: envWith(opts.env ?? { GH_APP_ID: "777" }),
       fetchFn,
     };
     const githubInstallationRepos = createGithubInstallationRepos(wiring);
@@ -7915,11 +8019,11 @@ describe("admin API — agent App installation repos and GitHub Sync (IRM-1.2, I
     expect(audits).toEqual([]);
   });
 
-  it("422 naming GH_APP_ID when the agent has none on the list route; sync is skipped", async () => {
-    const { app, audits } = setup({ env: {} });
+  it("422 naming the missing GitHub App when the agent has none on the list route; sync is skipped", async () => {
+    const { app, audits } = setup({ noApp: true });
     const res = await app.request(url(), { headers: asAdmin });
     expect(res.status).toBe(422);
-    expect(JSON.stringify(await res.json())).toContain("GH_APP_ID");
+    expect(JSON.stringify(await res.json())).toContain("no GitHub App");
     const pre = await app.request(previewUrl, { headers: asAdmin });
     expect(await pre.json()).toMatchObject({ status: "skipped" });
     expect(audits).toEqual([]);
@@ -8011,12 +8115,12 @@ describe("admin API — agent App installation repos and GitHub Sync (IRM-1.2, I
       expect(pre.reason).not.toContain(LOOKUP_ONLY);
     });
 
-    it("the 422 for a missing GH_APP_ID keeps its text in every state", async () => {
+    it("the 422 for a missing GitHub App keeps its text in every state", async () => {
       for (const apps of ["both", "lookup_only", "lookup_missing"] as const) {
-        const { app } = setup({ env: {}, apps });
+        const { app } = setup({ noApp: true, apps });
         const res = await app.request(url(), { headers: asAdmin });
         expect(res.status).toBe(422);
-        expect(JSON.stringify(await res.json())).toContain("GH_APP_ID");
+        expect(JSON.stringify(await res.json())).toContain("no GitHub App");
       }
     });
   });
@@ -8454,5 +8558,105 @@ describe("GitHub Sync routes with several Apps", () => {
       ["remove", 1, "org-a", ["org-a/lost"]],
       ["remove", 2, "org-b", ["org-b/lost"]],
     ]);
+  });
+});
+
+// ─── Token mint kind: runtime tokens only for admins and self-hosted agents ──
+
+describe("admin API — POST /agents/:id/tokens mint kind", () => {
+  const OWNER = "owner@acct-a.example.com";
+  const cookieFor = (isAdmin: boolean) =>
+    sign(
+      {
+        isAdmin,
+        userId: "user-mint",
+        email: isAdmin ? "admin@example.com" : OWNER,
+        iat: Math.floor(Date.now() / 1000),
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      },
+      SESSION_SECRET,
+      "HS256",
+    );
+
+  function makeApp(selfHosted: boolean) {
+    const base = makeMockDeps();
+    return createAdminApp({
+      ...base,
+      callerScopeResolver: async () => ({
+        kind: "scoped",
+        accountId: "acct-a",
+        agentIds: [AGENT_ID],
+        role: "owner",
+      }),
+      // Echo the requested kind so the response shows what the route minted.
+      agentTokenService: {
+        ...base.agentTokenService,
+        create: async (agentId, label, kind = "runtime") => ({
+          token: {
+            id: TOKEN_ID,
+            agentId,
+            token: "hash",
+            label: label ?? null,
+            kind,
+            createdAt: new Date("2024-01-01"),
+            revokedAt: null,
+          },
+          rawToken: "raw",
+        }),
+      },
+      agentService: {
+        ...base.agentService,
+        getDetail: async (id: string) => {
+          const detail = await base.agentService.getDetail(id);
+          return detail && { ...detail, accountId: "acct-a", selfHosted };
+        },
+      },
+    });
+  }
+
+  const mint = async (
+    app: ReturnType<typeof createAdminApp>,
+    isAdmin: boolean,
+    body?: unknown,
+  ) =>
+    app.request(`/agents/${AGENT_ID}/tokens`, {
+      method: "POST",
+      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: {
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        Cookie: `admin_session=${await cookieFor(isAdmin)}`,
+      },
+    });
+
+  it("an owner on a normal agent gets a tools token when kind is omitted or tools", async () => {
+    const app = makeApp(false);
+    for (const body of [undefined, {}, { kind: "tools" }]) {
+      const res = await mint(app, false, body);
+      expect(res.status).toBe(201);
+      expect((await res.json()).token.kind).toBe("tools");
+    }
+  });
+
+  it("an owner on a normal agent gets 403 for an explicit runtime kind", async () => {
+    const res = await mint(makeApp(false), false, { kind: "runtime" });
+    expect(res.status).toBe(403);
+  });
+
+  it("an owner on a self-hosted agent mints runtime by default and on request", async () => {
+    const app = makeApp(true);
+    for (const body of [undefined, { kind: "runtime" }]) {
+      const res = await mint(app, false, body);
+      expect(res.status).toBe(201);
+      expect((await res.json()).token.kind).toBe("runtime");
+    }
+  });
+
+  it("an admin mints runtime by default and on request", async () => {
+    const app = makeApp(false);
+    for (const body of [undefined, { kind: "runtime" }]) {
+      const res = await mint(app, true, body);
+      expect(res.status).toBe(201);
+      expect((await res.json()).token.kind).toBe("runtime");
+    }
   });
 });
