@@ -12,6 +12,8 @@ import {
   BREAK_CHECK_PACKAGE,
   type ExportsDeps,
   type SideSurface,
+  SCHEMA_ACKNOWLEDGED_CHANGES,
+  breakCheckConfig,
   classifyExportedTs,
   declarationClosure,
   declarationTarget,
@@ -21,7 +23,9 @@ import {
   GENERATED_EXCLUSION_REASON,
   GENERATED_SUBPATHS,
   NON_TS_EXCLUSION_REASON,
+  removedSchemaExports,
   reportSaysBreaking,
+  schemaExportNames,
   scrubbedBreakCheckEnv,
   selectAffectedSubpaths,
 } from "./check-breaking-change-exports.ts";
@@ -676,5 +680,195 @@ describe("classifyExportedTs with injected tools", () => {
     ] as string;
     const text = readFileSync(join(dirname(cfgPath), "lib", "x.d.ts"), "utf8");
     expect(text.startsWith('/// <reference types="bun-types" />')).toBe(true);
+  });
+});
+
+describe("Zod schema constants", () => {
+  test("the break-check config acknowledges *Schema changes once per package", () => {
+    expect(SCHEMA_ACKNOWLEDGED_CHANGES).toEqual([
+      "@app-vitals/agent-lib#*Schema",
+      "@app-vitals/agent-runtime#*Schema",
+      "@app-vitals/agent-admin#*Schema",
+    ]);
+    const cfg = JSON.parse(breakCheckConfig(["lib"]));
+    expect(cfg.acknowledgedChanges).toEqual(SCHEMA_ACKNOWLEDGED_CHANGES);
+  });
+
+  test("schemaExportNames lists exported *Schema constants only, keyed by file", () => {
+    const decls = new Map([
+      [
+        "admin/src/a.d.ts",
+        "export declare const FooSchema: z.ZodObject<{}>;\nexport declare const bar: 1;\ndeclare const HiddenSchema: 1;\nexport declare function makeSchema(): void;",
+      ],
+      ["lib/b.d.ts", "export declare const BazSchema: 2;"],
+    ]);
+    expect([...schemaExportNames(decls)].sort()).toEqual([
+      "admin/src/a.d.ts#FooSchema",
+      "lib/b.d.ts#BazSchema",
+    ]);
+  });
+
+  test("removedSchemaExports: removal, rename and move are reported; additions are not", () => {
+    const base = new Set(["a.d.ts#FooSchema", "a.d.ts#BarSchema"]);
+    expect(removedSchemaExports(base, base)).toEqual([]);
+    expect(
+      removedSchemaExports(base, new Set([...base, "a.d.ts#NewSchema"])),
+    ).toEqual([]);
+    expect(
+      removedSchemaExports(base, new Set(["a.d.ts#BarSchema"])),
+    ).toEqual(["a.d.ts#FooSchema"]);
+    expect(
+      removedSchemaExports(
+        base,
+        new Set(["a.d.ts#FooRenamedSchema", "a.d.ts#BarSchema"]),
+      ),
+    ).toEqual(["a.d.ts#FooSchema"]);
+    expect(
+      removedSchemaExports(base, new Set(["b.d.ts#FooSchema", "a.d.ts#BarSchema"])),
+    ).toEqual(["a.d.ts#FooSchema"]);
+  });
+
+  /**
+   * Fake break-check that reports a change as breaking unless the head config
+   * acknowledges its name, the way the real tool applies acknowledgedChanges.
+   */
+  const run = (o: {
+    base: string;
+    head: string;
+    change: string;
+    listSchemaNames?: ExportsDeps["listSchemaNames"];
+  }) => {
+    let detects = 0;
+    const deps: ExportsDeps = {
+      tmpRoot: scratchRoot(),
+      env: { PATH: "/bin" },
+      listSchemaNames: o.listSchemaNames,
+      checkout: (_rev, dest) => {
+        for (const dir of ["lib", "runtime", "admin"]) {
+          const src = dir === "admin" ? "src/" : "";
+          mkdirSync(join(dest, dir, ...(src ? ["src"] : [])), {
+            recursive: true,
+          });
+          writeFileSync(
+            join(dest, dir, "package.json"),
+            JSON.stringify({
+              name: `@app-vitals/agent-${dir}`,
+              version: "1.0.0",
+              exports: { "./x": `./${src}x.ts` },
+            }),
+          );
+        }
+      },
+      emit: (tsconfigPath) => {
+        const cfg = JSON.parse(readFileSync(tsconfigPath, "utf8"));
+        const side = tsconfigPath.includes("base-") ? "base" : "head";
+        for (const f of cfg.files as string[]) {
+          const out = join(
+            cfg.compilerOptions.outDir,
+            relative(cfg.compilerOptions.rootDir, f).replace(/\.ts$/, ".d.ts"),
+          );
+          mkdirSync(dirname(out), { recursive: true });
+          writeFileSync(out, side === "base" ? o.base : o.head);
+        }
+        return { status: 0 };
+      },
+      breakCheck: (args) => {
+        if (args[0] !== "detect") return { status: 0 };
+        detects++;
+        const cfg = JSON.parse(
+          readFileSync(args[args.indexOf("--config") + 1] as string, "utf8"),
+        ) as { acknowledgedChanges: string[] };
+        const acked = cfg.acknowledgedChanges.some(
+          (a) => a.endsWith("#*Schema") && o.change.endsWith("Schema"),
+        );
+        if (acked) return { status: 0 };
+        writeFileSync(
+          args[args.indexOf("--output") + 1] as string,
+          JSON.stringify({ hasBreakingChanges: true }),
+        );
+        return { status: 1 };
+      },
+    };
+    return { result: classifyExportedTs("mb", "head", deps), detects: () => detects };
+  };
+
+  const schema = (fields: string, name = "FooSchema") =>
+    `export declare const ${name}: z.ZodObject<{ ${fields} }>;`;
+
+  test("adding an optional or a required field to a schema is clean", () => {
+    for (const added of ["b?: string", "b: string"]) {
+      const r = run({
+        base: schema("a: string"),
+        head: schema(`a: string; ${added}`),
+        change: "FooSchema",
+      });
+      expect(r.result).toBe("clean");
+      expect(r.detects()).toBe(1);
+    }
+  });
+
+  test("removing a field or changing its kind on an existing schema is accepted (documented gap)", () => {
+    expect(
+      run({ base: schema("a: string; b: string"), head: schema("a: string"), change: "FooSchema" })
+        .result,
+    ).toBe("clean");
+    expect(
+      run({ base: schema("a: string"), head: schema("a: number"), change: "FooSchema" })
+        .result,
+    ).toBe("clean");
+  });
+
+  test("removing a schema export is breaking via the name guard", () => {
+    const r = run({
+      base: schema("a: string"),
+      head: "export declare const other: 1;",
+      change: "FooSchema",
+    });
+    expect(r.result).toBe("breaking");
+    expect(r.detects()).toBe(0);
+  });
+
+  test("renaming a schema export is breaking via the name guard", () => {
+    expect(
+      run({
+        base: schema("a: string"),
+        head: schema("a: string", "FooRenamedSchema"),
+        change: "FooSchema",
+      }).result,
+    ).toBe("breaking");
+  });
+
+  test("controls: a removed non-schema export and a changed function signature stay breaking", () => {
+    expect(
+      run({
+        base: "export declare const keep: 1;\nexport declare const gone: 1;",
+        head: "export declare const keep: 1;",
+        change: "gone",
+      }).result,
+    ).toBe("breaking");
+    expect(
+      run({
+        base: "export declare function f(a: string): void;",
+        head: "export declare function f(a: string, b: number): void;",
+        change: "f",
+      }).result,
+    ).toBe("breaking");
+  });
+
+  test("the name listing is injectable", () => {
+    const names = (d: Map<string, string>) =>
+      new Set(
+        [...d.values()].some((c) => c.includes("OLD"))
+          ? ["x.d.ts#OldSchema"]
+          : [],
+      );
+    expect(
+      run({ base: "// OLD", head: "// NEW", change: "x", listSchemaNames: names })
+        .result,
+    ).toBe("breaking");
+    expect(
+      run({ base: "// NEW", head: "// OLD", change: "xSchema", listSchemaNames: names })
+        .result,
+    ).toBe("clean");
   });
 });
