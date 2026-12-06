@@ -241,6 +241,12 @@ export function registerAdminTemplatesRoutes(
             ref: orNull(field(form, "ref")),
           },
         };
+      case "setting":
+        return {
+          kind,
+          key,
+          payload: { value: form.get("value")?.toString() === "true" },
+        };
       case "cron":
         return {
           kind,

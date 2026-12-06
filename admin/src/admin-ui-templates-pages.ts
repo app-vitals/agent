@@ -114,6 +114,8 @@ function itemFields(
     case "marketplace":
       return `<label>Source <input name="source" class="form-input" value="${escapeHtml(str(p.source))}" placeholder="owner/repo" /></label>
         <label>Ref <input name="ref" class="form-input" value="${escapeHtml(str(p.ref))}" placeholder="default branch" /></label>`;
+    case "setting":
+      return `<label>Value <select name="value" class="form-input"><option value="true"${p.value === true ? " selected" : ""}>On</option><option value="false"${p.value === true ? "" : " selected"}>Off</option></select></label>`;
     case "cron":
       return `<label>Schedule <input name="schedule" class="form-input" value="${escapeHtml(str(p.schedule))}" placeholder="0 9 * * 1-5" /></label>
         <label>Prompt <textarea name="prompt" class="form-input" rows="2">${escapeHtml(str(p.prompt))}</textarea></label>
@@ -131,6 +133,11 @@ const KIND_COPY = {
   plugin: { title: "Plugins", key: "Plugin", ph: "shipwright@shipwright" },
   cron: { title: "Crons", key: "Name", ph: "daily-digest" },
   marketplace: { title: "Marketplaces", key: "Name", ph: "example-plugins" },
+  setting: {
+    title: "Agent settings (applied at creation only)",
+    key: "Setting",
+    ph: "restrictSlackToMembers",
+  },
 } as const;
 
 function kindCard(o: TemplatesPageOpts, kind: TemplateItemRow["kind"]): string {
@@ -188,7 +195,7 @@ export function renderTemplatesPage(o: TemplatesPageOpts): string {
       isOwner: true,
       body: `${error}${notice}${blocked}
     <div class="card">
-      <p class="help-text">Default env vars, tools, plugins, crons and plugin marketplaces for new agents in a scope. Secret values are masked after saving; leave <code>***</code> to keep the stored value.</p>
+      <p class="help-text">Default env vars, tools, plugins, crons, plugin marketplaces and agent settings for new agents in a scope. Secret values are masked after saving; leave <code>***</code> to keep the stored value.</p>
       <p class="help-text">Items marked "from Helm values"${renderHelpTip("badge-from-helm-values", "from Helm values")} are set by the deployment.</p>
       ${scopePicker(o)}
       ${del}

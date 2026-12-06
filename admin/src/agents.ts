@@ -857,6 +857,13 @@ export function describeRepoNameCollision(repos: string[]): string | null {
  * admin-ui.ts already constructs/receives via AdminUIDeps, narrowed to just
  * the methods this function calls.
  */
+/** The template engine createAgent() uses; resolveSettings is optional (additive). */
+export type TemplateReconcileDep = Pick<
+  AgentTemplateReconcileService,
+  "reconcile"
+> &
+  Partial<Pick<AgentTemplateReconcileService, "resolveSettings">>;
+
 export interface CreateAgentDeps {
   agentService: Pick<
     AgentService,
@@ -882,7 +889,7 @@ export interface CreateAgentDeps {
    * (additive); absent, or for a detached agent, the built-in specialty
    * defaults are copied directly.
    */
-  templateReconcile?: Pick<AgentTemplateReconcileService, "reconcile">;
+  templateReconcile?: TemplateReconcileDep;
   /**
    * Mints the agent's tools-kind token and stores it in the env bundle.
    * Optional (additive); a failure is logged and never fails creation
@@ -1035,7 +1042,14 @@ export async function createAgent(
     };
   }
 
-  const restrictSlackToMembers = input.restrictSlackToMembersRaw === "true";
+  // An explicit value on the request wins; otherwise the template's `setting`
+  // supplies it (resolved in the create transaction, never for a detached
+  // agent), else false.
+  const explicitRestrictSlack =
+    input.restrictSlackToMembersRaw === undefined
+      ? undefined
+      : input.restrictSlackToMembersRaw === "true";
+  let restrictSlackToMembers = explicitRestrictSlack ?? false;
   const ownerEmail = input.ownerEmail?.trim().toLowerCase() || undefined;
 
   let txResult: CreateAgentTxOutcome;
@@ -1073,6 +1087,19 @@ export async function createAgent(
             enforceQuota: input.memberCreator?.platformAdmin !== true,
           });
           if (denied) return { ok: false, errorCode: denied };
+        }
+
+        if (
+          explicitRestrictSlack === undefined &&
+          !input.templateDetached &&
+          deps.templateReconcile?.resolveSettings
+        ) {
+          const settings = await deps.templateReconcile.resolveSettings(
+            { accountId: accountId ?? null, specialty },
+            tx,
+          );
+          restrictSlackToMembers =
+            settings.restrictSlackToMembers ?? restrictSlackToMembers;
         }
 
         const agent = await deps.agentService.create(

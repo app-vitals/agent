@@ -79,6 +79,7 @@ export function mergeTemplateLayers(
     plugin: new Map(),
     cron: new Map(),
     marketplace: new Map(),
+    setting: new Map(),
   };
   const ordered = [...layers].sort(
     (a, b) =>

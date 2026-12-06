@@ -1831,7 +1831,7 @@ const TemplateItemBaseSchema = z.object({
   kind: TemplateItemKindSchema,
   key: z.string().openapi({
     description:
-      "Env var name, tool pattern, plugin name or cron name (cron items need a stable, non-empty name).",
+      "Env var name, tool pattern, plugin name, cron name or agent setting name (cron items need a stable, non-empty name).",
     example: "LINEAR_API_KEY",
   }),
   payload: z
@@ -1839,7 +1839,7 @@ const TemplateItemBaseSchema = z.object({
     .optional()
     .openapi({
       description:
-        "Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name).",
+        "Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents).",
       example: { value: "lin_abc", secret: true },
     }),
 });
