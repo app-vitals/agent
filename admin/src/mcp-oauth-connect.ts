@@ -30,7 +30,10 @@ import {
   selectRegistrationStrategy,
 } from "./mcp-oauth-registration.ts";
 import { McpOAuthSsrfError } from "./mcp-oauth-ssrf.ts";
-import type { McpOAuthStore } from "./mcp-oauth-store.ts";
+import type {
+  McpOAuthStore,
+  SaveMcpOAuthConnectionInput,
+} from "./mcp-oauth-store.ts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -266,7 +269,10 @@ export class McpOAuthConnectService {
         scopes: discovery.scopes,
       });
 
-      await this.opts.store.saveConnection(serverId, {
+      // Recorded on the request, not the server: the live connection, its
+      // tokens and the server's authType change only when callback() succeeds,
+      // and each pending request keeps the client it was started with.
+      const connection: SaveMcpOAuthConnectionInput = {
         issuer: discovery.issuer,
         registration: client.kind,
         clientId: client.clientId,
@@ -276,8 +282,7 @@ export class McpOAuthConnectService {
           discovery.metadata.token_endpoint_auth_methods_supported ?? [],
         resource: discovery.resource,
         scopes: discovery.scopes,
-      });
-      await this.opts.store.setAuthType(serverId, "oauth");
+      };
 
       const state = this.flow.createState(flowDeps.random);
       const pkce = this.flow.createPkcePair(flowDeps.random);
@@ -291,6 +296,7 @@ export class McpOAuthConnectService {
           true,
         redirectUri,
         createdBy: input.createdBy,
+        connection,
       });
       const authorizationUrl = this.flow.buildAuthorizationUrl({
         metadata: discovery.metadata,
@@ -308,9 +314,11 @@ export class McpOAuthConnectService {
   }
 
   /**
-   * Finishes a sign-in. The request is consumed by state first (single use),
+   * Finishes a sign-in. The request is consumed by state first (single use;
+   * a state started for another server is rejected without consuming it),
    * then iss and error are checked, then the code is exchanged with the stored
-   * PKCE verifier. Tokens are stored only after all of that passes.
+   * PKCE verifier and the request's client. Only after all of that passes are
+   * the connection and tokens saved and the server switched to oauth.
    */
   async callback(
     agentId: string,
@@ -319,7 +327,7 @@ export class McpOAuthConnectService {
   ): Promise<McpOAuthCallbackResult> {
     await this.findServer(agentId, serverId);
     const state = params.get("state") ?? "";
-    const consumed = await this.opts.store.consumeRequest(state);
+    const consumed = await this.opts.store.consumeRequest(state, serverId);
     if (!consumed.ok) {
       throw toConnectError(
         consumed.reason === "expired"
@@ -340,7 +348,7 @@ export class McpOAuthConnectService {
         expectedIssuer: request.expectedIssuer,
         issRequired: request.issRequired,
       });
-      const conn = await this.opts.store.getConnectionSecrets(serverId);
+      const conn = request.connection;
       if (!conn?.resource) {
         throw new McpOAuthError(
           "invalid_state",
@@ -354,16 +362,21 @@ export class McpOAuthConnectService {
       const tokens = await this.flow.exchangeAuthorizationCode(
         {
           metadata,
-          client: { clientId: conn.clientId, clientSecret: conn.clientSecret },
+          client: {
+            clientId: conn.clientId,
+            clientSecret: conn.clientSecret ?? null,
+          },
           code: verified.code,
           codeVerifier: request.codeVerifier,
           redirectUri: request.redirectUri,
           resource: conn.resource,
-          requestedScopes: conn.scopes,
+          requestedScopes: conn.scopes ?? [],
         },
         this.opts.flowDeps,
       );
+      await this.opts.store.saveConnection(serverId, conn);
       const saved = await this.opts.store.saveTokens(serverId, tokens);
+      await this.opts.store.setAuthType(serverId, "oauth");
       return {
         serverId,
         status: "connected",

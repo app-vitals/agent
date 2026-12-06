@@ -75,25 +75,29 @@ function makeFlow(over: Partial<McpOAuthFlowCore> = {}) {
   return { flow, calls };
 }
 
+interface FakeRequest {
+  serverId: string;
+  codeVerifier: string;
+  expectedIssuer: string;
+  issRequired: boolean;
+  redirectUri: string;
+  expiresAt: Date;
+  connection: SaveMcpOAuthConnectionInput | null;
+}
+
 function makeStore() {
   const log: string[] = [];
-  let request:
-    | {
-        serverId: string;
-        codeVerifier: string;
-        expectedIssuer: string;
-        issRequired: boolean;
-        redirectUri: string;
-        expiresAt: Date;
-        state: string;
-      }
-    | undefined;
+  const requests = new Map<string, FakeRequest>();
   let conn: Record<string, unknown> | null = null;
   const store = {
     log,
+    requests,
     saved: [] as unknown[],
     get conn() {
       return conn;
+    },
+    set conn(v: Record<string, unknown> | null) {
+      conn = v;
     },
     saveConnection: async (
       serverId: string,
@@ -129,23 +133,24 @@ function makeStore() {
     },
     createRequest: async (input: CreateMcpOAuthRequestInput) => {
       log.push("createRequest");
-      request = {
+      const r: FakeRequest = {
         serverId: input.serverId,
         codeVerifier: input.codeVerifier,
         expectedIssuer: input.expectedIssuer,
         issRequired: input.issRequired,
         redirectUri: input.redirectUri,
         expiresAt: new Date("2026-06-01T00:10:00Z"),
-        state: input.state,
+        connection: input.connection ?? null,
       };
-      return { id: "r1", expiresAt: request.expiresAt };
+      requests.set(input.state, r);
+      return { id: "r1", expiresAt: r.expiresAt };
     },
-    consumeRequest: async (state: string) => {
-      if (!request || request.state !== state) {
+    consumeRequest: async (state: string, serverId?: string) => {
+      const r = requests.get(state);
+      if (!r || (serverId !== undefined && r.serverId !== serverId)) {
         return { ok: false, reason: "unknown" } as const;
       }
-      const r = request;
-      request = undefined;
+      requests.delete(state);
       return {
         ok: true,
         request: { id: "r1", createdBy: null, ...r },
@@ -255,11 +260,52 @@ describe("start", () => {
     expect(url.searchParams.get("redirect_uri")).toBe(
       "https://admin.example.test/agents/a1/mcp-servers/s1/oauth/callback",
     );
-    expect(store.log).toEqual([
-      "saveConnection",
-      "authType:oauth",
-      "createRequest",
-    ]);
+    // Nothing about the server changes until the callback succeeds.
+    expect(store.log).toEqual(["createRequest"]);
+    expect(store.conn).toBeNull();
+    expect(store.requests.get("state-1")?.connection).toMatchObject({
+      issuer: ISSUER,
+      clientId: "cid",
+      resource: SERVER.url,
+      scopes: ["files:read"],
+    });
+  });
+
+  it("leaves a working connection and authType alone until the callback", async () => {
+    const { service, store } = build();
+    const live = {
+      serverId: "s1",
+      issuer: ISSUER,
+      clientId: "old-cid",
+      clientSecret: "old-secret",
+      resource: SERVER.url,
+      scopes: ["files:read"],
+      accessToken: "live-at",
+      refreshToken: "live-rt",
+    };
+    store.conn = { ...live };
+    await service.start("a1", "s1", { clientId: "new-cid", createdBy: null });
+    // Abandoned or denied: the live tokens and client are untouched.
+    expect(store.conn).toEqual(live);
+    expect(store.log).not.toContain("saveConnection");
+    expect(store.log.some((l) => l.startsWith("authType:"))).toBe(false);
+  });
+
+  it("reuses the stored client when none is supplied", async () => {
+    const { service, store } = build();
+    store.conn = {
+      serverId: "s1",
+      issuer: ISSUER,
+      clientId: "old-cid",
+      clientSecret: "old-secret",
+      accessToken: "live-at",
+    };
+    await service.start("a1", "s1", { createdBy: null });
+    expect(store.requests.get("state-1")?.connection).toMatchObject({
+      clientId: "old-cid",
+      clientSecret: "old-secret",
+    });
+    expect(store.conn?.accessToken).toBe("live-at");
   });
 
   it("is 404 for an unknown server and 422 without a client", async () => {
@@ -313,7 +359,18 @@ describe("callback", () => {
       expiresAt: TOKENS.expiresAt,
     });
     expect(calls).toEqual(["verify", "exchange"]);
-    expect(store.log.at(-1)).toBe("saveTokens");
+    // The connection, tokens and authType are written only after the exchange.
+    expect(store.log).toEqual([
+      "createRequest",
+      "saveConnection",
+      "saveTokens",
+      "authType:oauth",
+    ]);
+    expect(store.conn).toMatchObject({
+      clientId: "cid",
+      accessToken: "at-1",
+      refreshToken: "rt-1",
+    });
     expect(JSON.stringify(out)).not.toContain("code-1");
     expect(JSON.stringify(out)).not.toContain("at-1");
   });
@@ -378,11 +435,11 @@ describe("callback", () => {
     expect(replay.statusCode).toBe(400);
   });
 
-  it("rejects state started for another server", async () => {
-    const { service, calls } = await started();
+  it("rejects state started for another server without consuming it", async () => {
+    const { service, store, calls } = await started();
     const other = { ...SERVER, id: "s2" };
     const svc = new McpOAuthConnectService({
-      store: (service as never as { opts: { store: never } }).opts.store,
+      store,
       servers: { list: async () => [SERVER, other] },
       flowDeps: {} as never,
       appBaseUrl: "https://admin.example.test",
@@ -391,6 +448,47 @@ describe("callback", () => {
     const e = await rejects(svc.callback("a1", "s2", cb(good)));
     expect(e.statusCode).toBe(400);
     expect(calls).toEqual([]);
+    // The right server's callback still completes the sign-in.
+    const out = await svc.callback("a1", "s1", cb(good));
+    expect(out.status).toBe("connected");
+  });
+
+  it("a second start keeps the first request's client", async () => {
+    const seen: string[] = [];
+    let n = 0;
+    const { service, store } = build({
+      createState: () => `state-${++n}`,
+      exchangeAuthorizationCode: async (input) => {
+        seen.push(input.client.clientId);
+        return TOKENS;
+      },
+    });
+    await service.start("a1", "s1", { clientId: "cid-a", createdBy: null });
+    await service.start("a1", "s1", { clientId: "cid-b", createdBy: null });
+    await service.callback(
+      "a1",
+      "s1",
+      cb({ state: "state-1", code: "c", iss: ISSUER }),
+    );
+    expect(seen).toEqual(["cid-a"]);
+    expect(store.conn?.clientId).toBe("cid-a");
+  });
+
+  it("a denied reconnect leaves the working connection and authType alone", async () => {
+    const { service, store } = await started();
+    await service.callback("a1", "s1", cb(good));
+    const before = { ...store.conn };
+    const logLen = store.log.length;
+    await service.start("a1", "s1", { clientId: "cid-2", createdBy: null });
+    await rejects(
+      service.callback(
+        "a1",
+        "s1",
+        cb({ state: "state-1", iss: ISSUER, error: "access_denied" }),
+      ),
+    );
+    expect(store.conn).toEqual(before);
+    expect(store.log.slice(logLen)).toEqual(["createRequest"]);
   });
 
   it("a failed exchange stores nothing and leaks no code", async () => {
@@ -407,6 +505,9 @@ describe("callback", () => {
     expect(e.statusCode).toBe(502);
     expect(e.message).not.toContain("code-1");
     expect(store.log).not.toContain("saveTokens");
+    expect(store.log).not.toContain("saveConnection");
+    expect(store.log).not.toContain("authType:oauth");
+    expect(store.conn).toBeNull();
   });
 });
 

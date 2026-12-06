@@ -254,11 +254,34 @@ describeOrSkip("MCP OAuth connect routes", () => {
     expect(bad.status).toBe(400);
     expect(as.tokenBodies).toHaveLength(0);
     expect((await callback({ state: "unknown", code: CODE })).status).toBe(400);
-    const conn = await prisma.mcpOAuthConnection.findUniqueOrThrow({
+    // A failed sign-in changes nothing about the server.
+    expect(
+      await prisma.mcpOAuthConnection.findUnique({ where: { serverId } }),
+    ).toBeNull();
+    expect(
+      (
+        await prisma.agentMcpServer.findUniqueOrThrow({
+          where: { id: serverId },
+        })
+      ).authType,
+    ).toBe("header");
+  });
+
+  it("an abandoned reconnect keeps the working connection", async () => {
+    const first = (await start()).searchParams.get("state") as string;
+    expect(
+      (await callback({ state: first, code: CODE, iss: ISSUER })).status,
+    ).toBe(200);
+    const before = await prisma.mcpOAuthConnection.findUniqueOrThrow({
       where: { serverId },
     });
-    expect(conn.accessTokenEncrypted).toBeNull();
-    expect(conn.status).toBe("pending");
+    await start();
+    const after = await prisma.mcpOAuthConnection.findUniqueOrThrow({
+      where: { serverId },
+    });
+    expect(after.status).toBe("connected");
+    expect(after.accessTokenEncrypted).toBe(before.accessTokenEncrypted);
+    expect(after.refreshTokenEncrypted).toBe(before.refreshTokenEncrypted);
   });
 
   it("disconnect deletes the tokens when the provider revoke fails and reports it", async () => {
