@@ -20,6 +20,7 @@ import {
 } from "./slack-mcp-tools.ts";
 
 const TOKEN = "xoxb-secret-token-abc";
+const CH = "C0123ABCD";
 type Handler = (params: URLSearchParams, url: string) => unknown;
 
 function setup(
@@ -117,20 +118,20 @@ describe("tools", () => {
       "chat.postMessage": () => ({ ok: true, ts: "9.9" }),
     });
     const r = await tools.call("post_message", {
-      channel: "C1",
+      channel: CH,
       thread_ts: "1.1",
       text: "hello",
     });
     expect(text(r)).toContain("9.9");
     expect(calls[0]?.params.get("thread_ts")).toBe("1.1");
     expect(audit).toEqual([
-      { tool: "post_message", channel: "C1", outcome: "ok" },
+      { tool: "post_message", channel: CH, outcome: "ok" },
     ]);
   });
   test("post_message blocked by policy never calls Slack", async () => {
     const { tools, calls, audit } = setup({});
     const r = await tools.call("post_message", {
-      channel: "C1",
+      channel: CH,
       text: "<!channel> x",
     });
     expect(r.isError).toBe(true);
@@ -141,17 +142,70 @@ describe("tools", () => {
     const { tools, audit } = setup({
       "chat.postMessage": () => ({ ok: false, error: "channel_not_found" }),
     });
-    const r = await tools.call("post_message", { channel: "C1", text: "x" });
+    const r = await tools.call("post_message", { channel: CH, text: "x" });
     expect(r.isError).toBe(true);
     expect(text(r)).toContain("channel not found");
     expect(audit[0]?.outcome).toBe("error:channel_not_found");
   });
   test("missing args", async () => {
     const { tools } = setup({});
-    expect((await tools.call("post_message", { channel: "C1" })).isError).toBe(
+    expect((await tools.call("post_message", { channel: CH })).isError).toBe(
       true,
     );
     expect((await tools.call("nope", {})).isError).toBe(true);
+  });
+  test("channel must be a conversation id, not a name or user id", async () => {
+    const { tools, calls, audit } = setup(
+      {
+        "chat.postMessage": () => ({ ok: true, ts: "9.9" }),
+        "conversations.history": () => ({ ok: true, messages: [] }),
+        "reactions.add": () => ({ ok: true }),
+      },
+      { config: { denyChannels: [CH] } },
+    );
+    for (const channel of [
+      "#general",
+      "general",
+      "U0123ABCD",
+      "C1",
+      "c0123abcd",
+    ]) {
+      for (const [tool, extra] of [
+        ["post_message", { text: "x" }],
+        ["read_channel", {}],
+        ["read_thread", { thread_ts: "1" }],
+        ["add_reaction", { timestamp: "1", name: "eyes" }],
+        ["remove_reaction", { timestamp: "1", name: "eyes" }],
+        ["upload_file", { filename: "a.txt", content: "x" }],
+      ] as const) {
+        const r = await tools.call(tool, { channel, ...extra });
+        expect(r.isError, `${tool}:${channel}`).toBe(true);
+        expect(text(r)).toContain("channel id");
+      }
+    }
+    expect(calls).toHaveLength(0);
+    expect(audit.every((a) => a.outcome === "error:bad_args")).toBe(true);
+
+    // A padded deny-listed id is trimmed and still blocked.
+    const denied = await tools.call("post_message", {
+      channel: `  ${CH} `,
+      text: "x",
+    });
+    expect(denied.isError).toBe(true);
+    expect(audit.at(-1)).toEqual({
+      tool: "post_message",
+      channel: CH,
+      outcome: "denied:channel_denied",
+    });
+    expect(calls).toHaveLength(0);
+
+    // A padded permitted id is trimmed before the Slack call.
+    const ok = await tools.call("post_message", {
+      channel: " G0123ABCD\n",
+      text: "x",
+    });
+    expect(ok.isError).toBeUndefined();
+    expect(calls[0]?.params.get("channel")).toBe("G0123ABCD");
   });
   test("read_thread and read_channel wrap output", async () => {
     const msgs = [
@@ -162,14 +216,12 @@ describe("tools", () => {
       "conversations.history": () => ({ ok: true, messages: msgs }),
     });
     const t = text(
-      await tools.call("read_thread", { channel: "C1", thread_ts: "1" }),
+      await tools.call("read_thread", { channel: CH, thread_ts: "1" }),
     );
     expect(t.startsWith(UNTRUSTED_START)).toBe(true);
     expect(t.split(UNTRUSTED_END)).toHaveLength(2);
     expect(calls[0]?.params.get("ts")).toBe("1");
-    const c = text(
-      await tools.call("read_channel", { channel: "C1", limit: 5 }),
-    );
+    const c = text(await tools.call("read_channel", { channel: CH, limit: 5 }));
     expect(c).toContain("<@U1>");
     expect(calls[1]?.params.get("limit")).toBe("5");
   });
@@ -179,12 +231,12 @@ describe("tools", () => {
       "reactions.remove": () => ({ ok: true }),
     });
     await tools.call("add_reaction", {
-      channel: "C1",
+      channel: CH,
       timestamp: "1",
       name: ":eyes:",
     });
     await tools.call("remove_reaction", {
-      channel: "C1",
+      channel: CH,
       timestamp: "1",
       name: "eyes",
     });
@@ -288,7 +340,7 @@ describe("tools", () => {
       "files.completeUploadExternal": () => ({ ok: true }),
     });
     const r = await tools.call("upload_file", {
-      channel: "C1",
+      channel: CH,
       thread_ts: "1.1",
       filename: "a.txt",
       content: "héllo",
@@ -300,7 +352,7 @@ describe("tools", () => {
       "files.completeUploadExternal",
     ]);
     expect(calls[0]?.params.get("length")).toBe("6");
-    expect(calls[2]?.params.get("channel_id")).toBe("C1");
+    expect(calls[2]?.params.get("channel_id")).toBe(CH);
     expect(JSON.parse(calls[2]?.params.get("files") ?? "[]")[0].id).toBe("F1");
   });
   test("open_dm", async () => {
@@ -314,9 +366,9 @@ describe("tools", () => {
     const { tools, audit } = setup({
       "chat.postMessage": () => ({ ok: true, ts: "1" }),
     });
-    await tools.call("post_message", { channel: "C1", text: "private-body" });
+    await tools.call("post_message", { channel: CH, text: "private-body" });
     await tools.call("post_message", {
-      channel: "C1",
+      channel: CH,
       text: "<!here> private-body",
     });
     const s = JSON.stringify(audit);
@@ -352,18 +404,18 @@ describe("member filter", () => {
     const { tools, calls } = setup(handlers, {
       restrict: { emails: ["member@example.com"] },
     });
-    const t = text(await tools.call("read_channel", { channel: "C1" }));
+    const t = text(await tools.call("read_channel", { channel: CH }));
     expect(t).toContain("from member");
     expect(t).toContain("from our bot");
     expect(t).not.toContain("outsider");
     expect(t).not.toContain("other bot");
     expect(t).not.toContain("no author");
-    await tools.call("read_channel", { channel: "C1" });
+    await tools.call("read_channel", { channel: CH });
     expect(calls.filter((c) => c.method === "users.info")).toHaveLength(2); // cached
   });
   test("unrestricted or unsynced returns everything with no lookups", async () => {
     const { tools, calls } = setup(handlers);
-    const t = text(await tools.call("read_channel", { channel: "C1" }));
+    const t = text(await tools.call("read_channel", { channel: CH }));
     expect(t).toContain("outsider");
     expect(calls.map((c) => c.method)).toEqual(["conversations.history"]);
     const ref = createAgentSlackMembershipRef();

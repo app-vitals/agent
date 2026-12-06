@@ -295,6 +295,25 @@ function reqStr(args: Record<string, unknown>, key: string): string {
   return v;
 }
 
+/**
+ * Slack conversation ids (public C…, private G…, DM D…). Slack methods also
+ * resolve `#name`, `name` and user ids, which would bypass the id-based
+ * allow/deny lists, so only ids are accepted.
+ */
+const CHANNEL_ID = /^[CGD][A-Z0-9]{8,}$/;
+
+/** Required, trimmed channel id; anything other than a conversation id is refused. */
+function channelArg(args: Record<string, unknown>): string {
+  const channel = reqStr(args, "channel").trim();
+  if (!CHANNEL_ID.test(channel)) {
+    throw new SlackPolicyError(
+      "bad_args",
+      "channel must be a Slack channel id (C..., G... or D...), not a name or user id.",
+    );
+  }
+  return channel;
+}
+
 function optStr(
   args: Record<string, unknown>,
   key: string,
@@ -394,7 +413,7 @@ export function createSlackTools(opts: SlackToolsOptions): SlackTools {
     ) => Promise<{ channel?: string; result: ToolResult }>
   > = {
     async post_message(args) {
-      const channel = reqStr(args, "channel");
+      const channel = channelArg(args);
       const text = reqStr(args, "text");
       policy.check({ tool: "post_message", channel, text });
       const r = await client.call<{ ts?: string }>("chat.postMessage", {
@@ -408,7 +427,7 @@ export function createSlackTools(opts: SlackToolsOptions): SlackTools {
       };
     },
     async read_thread(args) {
-      const channel = reqStr(args, "channel");
+      const channel = channelArg(args);
       const ts = reqStr(args, "thread_ts");
       policy.check({ tool: "read_thread", channel });
       const r = await client.call<{ messages?: SlackMessage[] }>(
@@ -419,7 +438,7 @@ export function createSlackTools(opts: SlackToolsOptions): SlackTools {
       return { channel, result: textResult(renderMessages(kept)) };
     },
     async read_channel(args) {
-      const channel = reqStr(args, "channel");
+      const channel = channelArg(args);
       policy.check({ tool: "read_channel", channel });
       const r = await client.call<{ messages?: SlackMessage[] }>(
         "conversations.history",
@@ -434,7 +453,7 @@ export function createSlackTools(opts: SlackToolsOptions): SlackTools {
       return { channel, result: textResult(renderMessages(kept)) };
     },
     async add_reaction(args) {
-      const channel = reqStr(args, "channel");
+      const channel = channelArg(args);
       policy.check({ tool: "add_reaction", channel });
       await client.call("reactions.add", {
         channel,
@@ -444,7 +463,7 @@ export function createSlackTools(opts: SlackToolsOptions): SlackTools {
       return { channel, result: textResult("Reaction added") };
     },
     async remove_reaction(args) {
-      const channel = reqStr(args, "channel");
+      const channel = channelArg(args);
       policy.check({ tool: "remove_reaction", channel });
       await client.call("reactions.remove", {
         channel,
@@ -548,7 +567,7 @@ export function createSlackTools(opts: SlackToolsOptions): SlackTools {
       return { result: textResult(text) };
     },
     async upload_file(args) {
-      const channel = reqStr(args, "channel");
+      const channel = channelArg(args);
       const filename = reqStr(args, "filename");
       const content = typeof args.content === "string" ? args.content : "";
       if (content === "") {
