@@ -15,6 +15,7 @@ import {
 } from "./admin-ui.fixtures.ts";
 import { createAdminUIApp } from "./admin-ui.ts";
 import type { TemplateView } from "./agent-templates.ts";
+import type { CallerScope } from "./caller-scope.ts";
 import { resolveDefaultSpecialtyName } from "./specialty-types.ts";
 
 const TYPE = resolveDefaultSpecialtyName();
@@ -510,5 +511,160 @@ describe("agent Marketplaces card (TMK-3.1)", () => {
     expect(datalist).toContain('value="own-mp"');
     expect(datalist).toContain('value="baked-mp"');
     expect(datalist).not.toContain("dead-mp");
+  });
+});
+
+describe("apply template settings (manual sync)", () => {
+  const APPLY = `/admin/agents/${AGENT_ID}/template/apply-settings`;
+
+  function setup(
+    over: {
+      detached?: boolean;
+      agentValue?: boolean;
+      templateValue?: boolean | null;
+      scope?: CallerScope;
+    } = {},
+  ) {
+    const updates: Record<string, unknown>[] = [];
+    const resolveCalls: unknown[] = [];
+    const base = detailDeps({
+      agentsApi: fakeAgentsApi().api,
+      detached: over.detached,
+    });
+    const tv = over.templateValue === undefined ? true : over.templateValue;
+    const deps = makeMockDeps({
+      ...base,
+      agentsApi: fakeAgentsApi().api,
+      ...(over.scope
+        ? { callerScopeResolver: async () => over.scope as CallerScope }
+        : {}),
+      agentService: {
+        ...base.agentService,
+        getDetail: async (id: string) => {
+          const detail = await base.agentService.getDetail(id);
+          return (
+            detail && {
+              ...detail,
+              accountId: "acct-1",
+              restrictSlackToMembers: over.agentValue ?? false,
+            }
+          );
+        },
+        updateFields: async (_id: string, fields: Record<string, unknown>) => {
+          updates.push(fields);
+          return (await base.agentService.getDetail(AGENT_ID)) as never;
+        },
+      },
+      templateReconcile: {
+        resolveSettings: async (scope: unknown) => {
+          resolveCalls.push(scope);
+          return tv === null
+            ? {}
+            : { restrictSlackToMembers: tv, selfHosted: true };
+        },
+      } as never,
+    } as never);
+    return { app: createAdminUIApp(deps), updates, resolveCalls };
+  }
+
+  it("page shows note and button when values differ", async () => {
+    const { app } = setup();
+    const html = await (
+      await get(app, `/admin/agents/${AGENT_ID}/configuration`)
+    ).text();
+    expect(html).toContain("template-setting-drift");
+    expect(html).toContain(APPLY);
+  });
+
+  it("page hides them when values match", async () => {
+    const { app } = setup({ agentValue: true });
+    const html = await (
+      await get(app, `/admin/agents/${AGENT_ID}/configuration`)
+    ).text();
+    expect(html).not.toContain(APPLY);
+  });
+
+  it("page hides them when detached", async () => {
+    const { app } = setup({ detached: true });
+    const html = await (
+      await get(app, `/admin/agents/${AGENT_ID}/configuration`)
+    ).text();
+    expect(html).not.toContain(APPLY);
+  });
+
+  it("admin applies only allowlisted settings and is redirected with a confirmation", async () => {
+    const { app, updates } = setup();
+    const res = await post(app, APPLY);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Location")).toContain(
+      "success=template_settings_applied",
+    );
+    expect(updates).toEqual([{ restrictSlackToMembers: true }]);
+  });
+
+  it("owner of the agent's account can apply", async () => {
+    const { app, updates } = setup({
+      scope: {
+        kind: "scoped",
+        accountId: "acct-1",
+        agentIds: [AGENT_ID],
+        role: "owner",
+      },
+    });
+    const ownerCookie = await makeSessionCookie(
+      undefined,
+      "sub",
+      "owner@example.com",
+      false,
+    );
+    const res = await app.request(APPLY, {
+      method: "POST",
+      headers: { Cookie: `admin_session=${ownerCookie}` },
+    });
+    expect(res.status).toBe(302);
+    expect(updates).toEqual([{ restrictSlackToMembers: true }]);
+  });
+
+  it("member gets 403 and nothing is written", async () => {
+    const { app, updates } = setup({
+      scope: {
+        kind: "scoped",
+        accountId: "acct-1",
+        agentIds: [AGENT_ID],
+        role: "member",
+      },
+    });
+    const c = await makeSessionCookie(
+      undefined,
+      "sub",
+      "member@example.com",
+      false,
+    );
+    const res = await app.request(APPLY, {
+      method: "POST",
+      headers: { Cookie: `admin_session=${c}` },
+    });
+    expect(res.status).toBe(403);
+    expect(updates).toEqual([]);
+  });
+
+  it("unauthenticated is not allowed and nothing is written", async () => {
+    const { app, updates } = setup();
+    const res = await app.request(APPLY, { method: "POST" });
+    expect([301, 302, 401, 403]).toContain(res.status);
+    expect(res.status === 302 ? res.headers.get("Location") : "").not.toContain(
+      "success=",
+    );
+    expect(updates).toEqual([]);
+  });
+
+  it("a detached agent is not written", async () => {
+    const { app, updates } = setup({ detached: true });
+    const res = await post(app, APPLY);
+    expect(res.status).toBe(302);
+    expect(decodeURIComponent(res.headers.get("Location") ?? "")).toContain(
+      "detached",
+    );
+    expect(updates).toEqual([]);
   });
 });
