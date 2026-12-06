@@ -13,6 +13,7 @@ import {
   canReadConfigSecrets,
   createToolsTokenGuard,
   isPluginScriptPreCheck,
+  resolveMintKind,
   RUNTIME_TOKEN_DENYLIST,
   ruleMatches,
   runtimeTokenDecision,
@@ -477,4 +478,45 @@ describe("canReadConfigSecrets", () => {
       canReadConfigSecrets({ kind: "agent", agentId: "other" }, false, ID),
     ).toBe(false);
   });
+});
+
+describe("resolveMintKind", () => {
+  const callers = [
+    { name: "admin", isAdmin: true, selfHosted: false, free: true },
+    { name: "self-hosted owner", isAdmin: false, selfHosted: true, free: true },
+    {
+      name: "owner on a normal agent",
+      isAdmin: false,
+      selfHosted: false,
+      free: false,
+    },
+  ];
+  for (const c of callers) {
+    describe(c.name, () => {
+      it("keeps runtime as the default or tools-only for restricted callers", () => {
+        expect(
+          resolveMintKind({ isAdmin: c.isAdmin, selfHosted: c.selfHosted }),
+        ).toBe(c.free ? "runtime" : "tools");
+      });
+      it("tools request yields tools", () => {
+        expect(
+          resolveMintKind({
+            isAdmin: c.isAdmin,
+            selfHosted: c.selfHosted,
+            requested: "tools",
+          }),
+        ).toBe("tools");
+      });
+      it("runtime request", () => {
+        const run = () =>
+          resolveMintKind({
+            isAdmin: c.isAdmin,
+            selfHosted: c.selfHosted,
+            requested: "runtime",
+          });
+        if (c.free) expect(run()).toBe("runtime");
+        else expect(run).toThrow(ForbiddenError);
+      });
+    });
+  }
 });

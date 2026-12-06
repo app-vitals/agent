@@ -31,7 +31,7 @@
  */
 
 import type { MiddlewareHandler } from "hono";
-import { lookupAdminApiKey } from "./agent-tokens.ts";
+import { type AgentTokenKind, lookupAdminApiKey } from "./agent-tokens.ts";
 import type { AdminApiKey, AdminScope } from "./api-auth.ts";
 import { ForbiddenError } from "./errors.ts";
 
@@ -629,6 +629,28 @@ export function canReadConfigSecrets(
   if (scope.kind !== "agent" || scope.agentId !== agentId) return false;
   // Env key (no tokenKind) or the agent's own runtime-kind token.
   return scope.tokenKind === undefined || scope.tokenKind === "runtime";
+}
+
+export interface ResolveMintKindOptions {
+  isAdmin: boolean;
+  selfHosted: boolean;
+  requested?: AgentTokenKind;
+}
+
+/**
+ * The kind a token mint produces. An admin, or any caller on a self-hosted
+ * agent (which often manages env outside the admin config), gets the requested
+ * kind, `runtime` when omitted. Any other caller gets a `tools` token when
+ * `tools` is requested or the kind is omitted, and a 403 for `runtime`.
+ */
+export function resolveMintKind(opts: ResolveMintKindOptions): AgentTokenKind {
+  if (opts.isAdmin || opts.selfHosted) return opts.requested ?? "runtime";
+  if (opts.requested === "runtime") {
+    throw new ForbiddenError(
+      "Only admins can mint runtime tokens for this agent; request a tools token instead",
+    );
+  }
+  return "tools";
 }
 
 /** Short caller label for the withheld-secrets warning (never a value). */

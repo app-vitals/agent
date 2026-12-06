@@ -22,6 +22,8 @@ If an `Authorization` header is present but the token is invalid in both token p
 
 Routes marked **admin-only** in the OpenAPI spec require `isAdmin=true`. Per-agent bearer tokens cannot call these routes.
 
+Minting a `runtime`-kind token (the kind that reads the full config bundle) is limited to admins and callers on self-hosted agents; other callers get a `tools` token, or `403` when they ask for `runtime` (see [API tokens](./agent-api-resources.md#api-tokens)).
+
 Every `/agents/*` (and `/accounts/*`) route sits behind one auth middleware
 (`admin/src/api-auth.ts`). It accepts a bearer token or, when no `Authorization`
 header is sent, a session cookie. A present-but-invalid bearer is a 401 and

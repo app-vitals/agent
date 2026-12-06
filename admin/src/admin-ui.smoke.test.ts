@@ -8499,3 +8499,88 @@ describe("admin UI — agents list account features, self-serve off and on", () 
     });
   }
 });
+
+// ─── Console token form: runtime tokens only for admins and self-hosted agents
+
+describe("admin UI — token form mint kind", () => {
+  const CALLER = "caller@example.com";
+
+  async function mintKind(opts: {
+    isAdmin: boolean;
+    selfHosted: boolean;
+  }): Promise<{ status: number; kinds: string[] }> {
+    const tokenService = makeInMemoryAgentTokenService();
+    const kinds: string[] = [];
+    const base = makeMockDeps();
+    const app = createAdminUIApp(
+      makeMockDeps({
+        agentTokenService: {
+          ...base.agentTokenService,
+          create: async (agentId, label, kind) => {
+            const created = await tokenService.create(agentId, label, kind);
+            kinds.push(created.token.kind);
+            return {
+              token: created.token,
+              rawToken: "sw_raw123456",
+            };
+          },
+        },
+        callerScopeResolver: async () => ({
+          kind: "scoped" as const,
+          accountId: "acct-a",
+          agentIds: [AGENT_ID],
+          role: "owner" as const,
+        }),
+        agentService: {
+          ...base.agentService,
+          getDetail: async (id: string) => {
+            const detail = await base.agentService.getDetail(id);
+            return (
+              detail && {
+                ...detail,
+                accountId: "acct-a",
+                selfHosted: opts.selfHosted,
+              }
+            );
+          },
+        },
+      }),
+    );
+    const cookie = await makeSessionCookie(
+      SESSION_SECRET,
+      "google-sub-caller",
+      opts.isAdmin ? "admin@example.com" : CALLER,
+      opts.isAdmin,
+    );
+    const res = await app.request(`/admin/agents/${AGENT_ID}/tokens`, {
+      method: "POST",
+      body: new URLSearchParams({ label: "t" }).toString(),
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Cookie: `admin_session=${cookie}`,
+      },
+    });
+    return { status: res.status, kinds };
+  }
+
+  it("an owner on a normal agent gets a tools token", async () => {
+    expect(await mintKind({ isAdmin: false, selfHosted: false })).toEqual({
+      status: 200,
+      kinds: ["tools"],
+    });
+  });
+
+  it("an owner on a self-hosted agent gets a runtime token", async () => {
+    expect(await mintKind({ isAdmin: false, selfHosted: true })).toEqual({
+      status: 200,
+      kinds: ["runtime"],
+    });
+  });
+
+  it("an admin gets a runtime token", async () => {
+    expect(await mintKind({ isAdmin: true, selfHosted: false })).toEqual({
+      status: 200,
+      kinds: ["runtime"],
+    });
+  });
+});

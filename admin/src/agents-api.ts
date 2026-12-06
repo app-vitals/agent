@@ -203,6 +203,7 @@ import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 import { managedReconcileTargets } from "./startup-policy-reconcile.ts";
 import {
   assertToolsTokenPreCheck,
+  resolveMintKind,
   type ToolsTokenPolicyRule,
 } from "./tools-token-policy.ts";
 
@@ -3389,10 +3390,16 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   app.openapi(createTokenRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
+    const agent = await agentService.getDetail(agentId);
+    const kind = resolveMintKind({
+      isAdmin: c.get("isAdmin") === true,
+      selfHosted: agent?.selfHosted === true,
+      requested: body?.kind,
+    });
     const { token, rawToken } = await agentTokenService.create(
       agentId,
       body?.label,
-      body?.kind,
+      kind,
     );
     // Return the token record (without the hashed token value) + rawToken
     const { token: _hash, ...tokenMeta } = token;
