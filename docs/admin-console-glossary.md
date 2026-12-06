@@ -49,6 +49,12 @@ The numeric ID of one installation of a GitHub App on an organization or account
 
 It appears in the URL of the installation's settings page. The same App installed on two organizations has two installation IDs.
 
+<h4 id="restrict-slack-to-members">Restrict Slack to members</h4>
+
+Off by default. While off, anyone in the connected Slack workspace who can message or mention the bot can drive this agent.
+
+Turn it on to limit Slack access to the agent's members. An agent with no members blocks every Slack sender.
+
 ### Agent detail
 
 <h4 id="cron-system-vs-custom">System vs Custom crons</h4>
