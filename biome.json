@@ -33,7 +33,8 @@
         "!**/fixtures/**",
         "!**/__fixtures__/**",
         "!**/test-support/**",
-        "!**/e2e/**"
+        "!**/e2e/**",
+        "!lib/admin-types.ts"
       ],
       "plugins": ["./biome-plugins/named-option-types.grit"]
     }

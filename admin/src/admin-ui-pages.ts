@@ -457,6 +457,11 @@ export function renderAccountFilter(opts: RenderAccountFilterOptions): string {
 
 // ─── Agents list page ─────────────────────────────────────────────────────────
 
+export interface RenderAgentsPageOptionsAccountFilter {
+  accounts: { id: string; name: string }[];
+  accountId?: string;
+}
+
 export interface RenderAgentsPageOptions {
   successMsg?: string;
   manualSteps?: ManualStep[];
@@ -473,10 +478,7 @@ export interface RenderAgentsPageOptions {
    */
   queueActivityLinks?: boolean;
   /** Admin-only account filter (Account selector above the table). */
-  accountFilter?: {
-    accounts: { id: string; name: string }[];
-    accountId?: string;
-  };
+  accountFilter?: RenderAgentsPageOptionsAccountFilter;
 }
 
 export function renderAgentsPage(
@@ -634,6 +636,16 @@ function slackTokenCopy(
       };
 }
 
+export interface RenderNewLocalAgentPageOptionsTemplate {
+  items: NewAgentTemplateItem[];
+  allowEnv: boolean;
+}
+
+export interface RenderNewLocalAgentPageOptionsSelfServe {
+  remaining: number;
+  max: number;
+}
+
 export interface RenderNewLocalAgentPageOptions {
   error?: string;
   canProvision?: boolean;
@@ -646,7 +658,7 @@ export interface RenderNewLocalAgentPageOptions {
    * remaining agent quota and the prerequisites, and pins the type to
    * the self-serve specialty (the server forces it regardless).
    */
-  selfServe?: { remaining: number; max: number };
+  selfServe?: RenderNewLocalAgentPageOptionsSelfServe;
   /** Platform admins: accounts to pick from when more than one exists. */
   accountChoices?: { id: string; name: string }[];
   /**
@@ -654,7 +666,7 @@ export interface RenderNewLocalAgentPageOptions {
    * template-provided defaults and adds the opt-out checkbox; `allowEnv`
    * (platform admins) adds the explicit env override box.
    */
-  template?: { items: NewAgentTemplateItem[]; allowEnv: boolean };
+  template?: RenderNewLocalAgentPageOptionsTemplate;
 }
 
 export function renderNewLocalAgentPage(
@@ -1326,6 +1338,10 @@ function stripManagementControls(html: string): string {
     .replace(/<button\b[^>]*repo-removal-preview-btn[\s\S]*?<\/button>/gi, "");
 }
 
+export interface RenderAgentDetailPageOptionsTemplate {
+  detached: boolean;
+}
+
 export interface RenderAgentDetailPageOptions {
   /**
    * The agent's primary AgentGitHubApp row (multi-github-apps 1.5). When
@@ -1423,7 +1439,7 @@ export interface RenderAgentDetailPageOptions {
    * inherited/custom badges, the detach/reattach toggle and the per-item
    * reset controls.
    */
-  template?: { detached: boolean };
+  template?: RenderAgentDetailPageOptionsTemplate;
   /** Allowlisted settings whose agent value differs from the template's. */
   templateSettingDrift?: TemplateSettingDrift[];
 }

@@ -140,18 +140,20 @@ export interface StepOutcome {
   error?: string;
 }
 
+export interface RefreshTargetAccess {
+  probe: AccessProbe;
+  users: BackfillUser[];
+  /** Agent-installation snapshots of this org; their archived repos are probed too. */
+  installationKeys?: SnapshotKey[];
+}
+
 /** One snapshot to keep current. */
 export interface RefreshTarget {
   key: SnapshotKey;
   /** One resumable crawl run of this snapshot's repo list. */
   crawl(ctx: { shouldStop: () => boolean }): Promise<StepOutcome>;
   /** Present on lookup targets with GitHub-user-bound agents. */
-  access?: {
-    probe: AccessProbe;
-    users: BackfillUser[];
-    /** Agent-installation snapshots of this org; their archived repos are probed too. */
-    installationKeys?: SnapshotKey[];
-  };
+  access?: RefreshTargetAccess;
 }
 
 export interface RefreshDiscovery {

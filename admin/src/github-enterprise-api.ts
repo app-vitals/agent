@@ -82,6 +82,12 @@ import { UserRepoAccessResolver } from "./user-repo-access-resolver.ts";
 
 // ─── Deps ─────────────────────────────────────────────────────────────────────
 
+export interface GithubEnterpriseApiDepsUninstall {
+  agents: InstallationAgentsPort;
+  audit: InstallationAuditPort;
+  openWork?: OpenWorkPort;
+}
+
 export interface GithubEnterpriseApiDeps {
   appService: Pick<
     GitHubEnterpriseAppService,
@@ -109,11 +115,7 @@ export interface GithubEnterpriseApiDeps {
    * uninstalled (the agent's repos, one audit row, open work). Without it the
    * route answers 503 and never uninstalls.
    */
-  uninstall?: {
-    agents: InstallationAgentsPort;
-    audit: InstallationAuditPort;
-    openWork?: OpenWorkPort;
-  };
+  uninstall?: GithubEnterpriseApiDepsUninstall;
   /** Test seams; default to the real GitHub API. */
   fetchFn?: typeof fetch;
   apiBase?: string;

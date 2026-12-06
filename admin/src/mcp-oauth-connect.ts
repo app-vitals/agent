@@ -60,6 +60,10 @@ export const defaultMcpOAuthFlowCore: McpOAuthFlowCore = {
   revokeToken,
 };
 
+export interface McpOAuthConnectOptionsServers {
+  list: (agentId: string) => Promise<AgentMcpServerView[]>;
+}
+
 export interface McpOAuthConnectOptions {
   store: Pick<
     McpOAuthStore,
@@ -71,7 +75,7 @@ export interface McpOAuthConnectOptions {
     | "consumeRequest"
     | "setAuthType"
   >;
-  servers: { list: (agentId: string) => Promise<AgentMcpServerView[]> };
+  servers: McpOAuthConnectOptionsServers;
   flowDeps: McpOAuthFlowDeps;
   /** Public base URL of the admin API; the redirect URI is built from it. */
   appBaseUrl: string;

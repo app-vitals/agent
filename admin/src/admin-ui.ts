@@ -253,14 +253,16 @@ import {
 import { resolveMintKind } from "./tools-token-policy.ts";
 import type { UserPrefsService } from "./user-prefs.ts";
 
+export interface AdminUIEnvVariables {
+  userEmail: string;
+  isAdmin: boolean;
+  settingsNav?: SettingsNav;
+  /** Display timezone resolved for this request (user, cookie, default). */
+  timezone?: string;
+}
+
 export type AdminUIEnv = {
-  Variables: {
-    userEmail: string;
-    isAdmin: boolean;
-    settingsNav?: SettingsNav;
-    /** Display timezone resolved for this request (user, cookie, default). */
-    timezone?: string;
-  };
+  Variables: AdminUIEnvVariables;
 };
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -389,6 +391,25 @@ interface PrismaLike {
       count: number;
     }>;
   };
+}
+
+export interface AdminUIDepsAccountServices {
+  accounts: Pick<
+    AccountService,
+    | "getByMemberEmail"
+    | "update"
+    | "countAgents"
+    | "listWithCounts"
+    | "getWithCounts"
+    | "listAgents"
+  >;
+  members: Pick<
+    AccountMemberService,
+    "listByAccount" | "getByEmail" | "add" | "remove" | "promote" | "demote"
+  >;
+  invites: Pick<AccountInviteService, "create" | "listPending" | "revoke">;
+  /** SSP-8.2: admin account edits + suspend/reactivate side effects. */
+  lifecycle: Pick<AccountLifecycle, "update">;
 }
 
 export interface AdminUIDeps {
@@ -643,24 +664,7 @@ export interface AdminUIDeps {
    * setting; absent → no /admin/account(s) routes, no nav entry, no quota
    * notice and no Account column.
    */
-  accountServices?: {
-    accounts: Pick<
-      AccountService,
-      | "getByMemberEmail"
-      | "update"
-      | "countAgents"
-      | "listWithCounts"
-      | "getWithCounts"
-      | "listAgents"
-    >;
-    members: Pick<
-      AccountMemberService,
-      "listByAccount" | "getByEmail" | "add" | "remove" | "promote" | "demote"
-    >;
-    invites: Pick<AccountInviteService, "create" | "listPending" | "revoke">;
-    /** SSP-8.2: admin account edits + suspend/reactivate side effects. */
-    lifecycle: Pick<AccountLifecycle, "update">;
-  };
+  accountServices?: AdminUIDepsAccountServices;
   /**
    * IANA timezone name for date/time display in the admin UI.
    * Defaults to "America/Los_Angeles" when absent.

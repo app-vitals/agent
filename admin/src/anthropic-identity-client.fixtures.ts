@@ -166,12 +166,17 @@ export function recordedFixtureFetch(
 
 // ─── Fake token exchange ────────────────────────────────────────────────────
 
+export interface FakeTokenExchangeOptionsFailWith {
+  status: number;
+  body: unknown;
+}
+
 export interface FakeTokenExchangeOptions {
   /** Access token handed out; `{n}` is replaced by the 1-based call number. */
   accessTokenTemplate?: string;
   expiresIn?: number;
   /** When set, every exchange answers with this status and body instead. */
-  failWith?: { status: number; body: unknown };
+  failWith?: FakeTokenExchangeOptionsFailWith;
   /** Override the success body (e.g. to test malformed responses). */
   successBody?: (callNumber: number) => unknown;
 }

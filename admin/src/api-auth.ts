@@ -57,18 +57,20 @@ export interface AdminScope {
   tokenKind?: AgentTokenKind;
 }
 
+export interface AdminAuthEnvVariables {
+  isAdmin: boolean;
+  caller: Caller;
+  scope?: AdminScope;
+  /**
+   * Lowercased session email. Set only for session-cookie callers (admin or
+   * member) — never for bearer callers. For a non-admin cookie, the
+   * middleware has already verified AgentMember access to the route's agent.
+   */
+  callerEmail?: string;
+}
+
 export type AdminAuthEnv = {
-  Variables: {
-    isAdmin: boolean;
-    caller: Caller;
-    scope?: AdminScope;
-    /**
-     * Lowercased session email. Set only for session-cookie callers (admin or
-     * member) — never for bearer callers. For a non-admin cookie, the
-     * middleware has already verified AgentMember access to the route's agent.
-     */
-    callerEmail?: string;
-  };
+  Variables: AdminAuthEnvVariables;
 };
 
 /**
