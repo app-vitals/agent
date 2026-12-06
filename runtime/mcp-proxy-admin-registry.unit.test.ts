@@ -125,6 +125,13 @@ describe("AdminBackendRegistry", () => {
     expect(logs).toEqual(["mcp-proxy: registry change listener threw"]);
   });
 
+  it("reresolve re-fetches immediately and never throws", async () => {
+    const { reg, calls } = registry([ok([STDIO])]);
+    await reg.reresolve();
+    expect(calls).toHaveLength(1);
+    expect((await reg.list()).length).toBe(1);
+  });
+
   it("is empty until the first refresh", async () => {
     const { reg } = registry([ok([STDIO])]);
     expect(await reg.list()).toEqual([]);

@@ -29,21 +29,26 @@
 import { statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import {
   getDefaultEnvironment,
   StdioClientTransport,
 } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type {
   FetchLike,
   Transport,
 } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import type {
-  BackendClient,
-  BackendConfig,
-  BackendConnector,
+import {
+  type BackendClient,
+  type BackendConfig,
+  type BackendConnector,
+  BackendUnauthorizedError,
 } from "./mcp-proxy.ts";
 import { isProcessLockedDown } from "./process-hardening.ts";
 
@@ -252,6 +257,8 @@ export function redactBackendClient(
 }
 
 function redactedError(err: unknown, credentials: readonly string[]): Error {
+  // Fixed message, no details: safe to keep so the proxy can recover from it.
+  if (err instanceof BackendUnauthorizedError) return err;
   const message = err instanceof Error ? err.message : String(err);
   return new Error(redactValue(message, credentials));
 }
@@ -284,6 +291,9 @@ interface GuardedFetch {
   fetch: FetchLike;
   /** Set once a policy refusal happened; it must not trigger a fallback. */
   refused(): boolean;
+  /** True when any response since the last `clearUnauthorized` was a 401. */
+  unauthorized(): boolean;
+  clearUnauthorized(): void;
 }
 
 /**
@@ -298,6 +308,7 @@ function guardedFetch(
   baseFetch: typeof fetch,
 ): GuardedFetch {
   let refused = false;
+  let unauthorized = false;
   const refuse = <T>(fn: () => T): T => {
     try {
       return fn();
@@ -332,9 +343,17 @@ function guardedFetch(
         );
       });
     }
+    if (response.status === 401) unauthorized = true;
     return response;
   }) as FetchLike;
-  return { fetch: guarded, refused: () => refused };
+  return {
+    fetch: guarded,
+    refused: () => refused,
+    unauthorized: () => unauthorized,
+    clearUnauthorized: () => {
+      unauthorized = false;
+    },
+  };
 }
 
 const CLIENT_INFO = { name: "agent-mcp-proxy", version: "0.0.0" };
@@ -352,14 +371,34 @@ async function connectSdkClient(
   }
 }
 
+/** True for the SDK's own 401 errors (no auth provider, or a failed post). */
+function isSdkUnauthorized(err: unknown): boolean {
+  if (err instanceof UnauthorizedError) return true;
+  return err instanceof StreamableHTTPError && err.code === 401;
+}
+
 function sdkBackendClient(
   client: Client,
+  guard?: GuardedFetch,
   afterClose?: () => void,
 ): BackendClient {
   return {
     listTools: async () => (await client.listTools()).tools,
-    callTool: async (name, args) =>
-      (await client.callTool({ name, arguments: args })) as CallToolResult,
+    callTool: async (name, args) => {
+      guard?.clearUnauthorized();
+      try {
+        return (await client.callTool({
+          name,
+          arguments: args,
+        })) as CallToolResult;
+      } catch (err) {
+        // Remote only (`guard` is set): the error text is dropped on purpose.
+        if (guard && (guard.unauthorized() || isSdkUnauthorized(err))) {
+          throw new BackendUnauthorizedError();
+        }
+        throw err;
+      }
+    },
     close: async () => {
       try {
         await client.close();
@@ -392,7 +431,8 @@ async function connectRemote(
         redirectPolicy: "follow", // the guard refuses redirects itself
       }),
     );
-    if ("client" in streamable) return sdkBackendClient(streamable.client);
+    if ("client" in streamable)
+      return sdkBackendClient(streamable.client, guard);
     if (guard.refused()) throw streamable.error;
     // Anything else (404/405/400 on initialize, ...): try legacy SSE.
   }
@@ -404,7 +444,7 @@ async function connectRemote(
       redirectPolicy: "follow",
     }),
   );
-  if ("client" in sse) return sdkBackendClient(sse.client);
+  if ("client" in sse) return sdkBackendClient(sse.client, guard);
   if (guard.refused() && sse.error instanceof BackendConnectError) {
     throw sse.error;
   }
