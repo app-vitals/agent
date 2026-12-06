@@ -16,6 +16,7 @@
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { wrapUntrusted } from "../lib/untrusted-text.ts";
 import type { ClaudeRunResult, ProgressCallback } from "./claude.ts";
 import type { ChatServiceClient } from "./http-chat-service-client.ts";
 import { parseMarkers } from "./markers.ts";
@@ -112,14 +113,24 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
   /** Guards against a slow poll overlapping the next interval tick. */
   let pollInFlight = false;
 
-  async function processThread(threadId: string): Promise<void> {
+  async function processThread(
+    threadId: string,
+    kind?: string | null,
+  ): Promise<void> {
     const message = await client.claimMessage(threadId);
     if (!message) return; // no unclaimed messages — no-op
 
     const sessionKey = `chat:${threadId}`;
 
     // Pull an attachment into the workspace so Claude can Read it.
-    let runnerMessage = message.body;
+    // A message in an agent-to-agent "ask" thread comes from a peer agent, not
+    // a person: label it as untrusted information. Threads without a kind
+    // (older chat service) are treated as before.
+    const isAsk = kind === "ask";
+    const label = (text: string) =>
+      isAsk ? wrapUntrusted("peer-agent-ask", text) : text;
+    const labelledBody = label(message.body);
+    let runnerMessage = labelledBody;
     if (message.attachmentFilename && workspaceDir) {
       try {
         const bytes = await client.getAttachment(threadId, message.id);
@@ -151,8 +162,8 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
 
           runnerMessage =
             transcript && transcript.trim().length > 0
-              ? `[voice transcript: ${transcript.trim()}]`
-              : `${message.body}\n\n[Attached file: ${safeName} saved at ${filePath}]`;
+              ? `[voice transcript: ${label(transcript.trim())}]`
+              : `${labelledBody}\n\n[Attached file: ${safeName} saved at ${filePath}]`;
         }
       } catch (err) {
         console.error(
@@ -312,7 +323,7 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
     // Process each thread independently — errors on one must not block others
     await Promise.all(
       listResult.threads.map((thread) =>
-        processThread(thread.id).catch((err) => {
+        processThread(thread.id, thread.kind).catch((err) => {
           console.error(
             `[chat-poller] error processing thread ${thread.id}:`,
             err instanceof Error ? err.message : String(err),
