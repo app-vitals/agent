@@ -3330,10 +3330,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           ...(installationSync ? { installationSync } : {}),
           ...(agentsApi
             ? {
-                template: {
-                  detached: agent.templateDetached === true,
-                  settingDrift: await templateSettingDrift(agent),
-                },
+                template: { detached: agent.templateDetached === true },
+                templateSettingDrift: await templateSettingDrift(agent),
               }
             : {}),
         },
@@ -4682,10 +4680,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
               )) === "required",
             ...(agentsApi
               ? {
-                  template: {
-                    detached: agent.templateDetached === true,
-                    settingDrift: await templateSettingDrift(agent),
-                  },
+                  template: { detached: agent.templateDetached === true },
+                  templateSettingDrift: await templateSettingDrift(agent),
                 }
               : {}),
           },

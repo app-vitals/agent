@@ -5027,7 +5027,8 @@ describe("renderAgentDetailSection: template setting drift", () => {
   }) =>
     renderAgentDetailSection(AGENT, {}, [], [], [], [], [], USER_NAME, true, {
       timezone: "UTC",
-      template,
+      template: { detached: template.detached },
+      templateSettingDrift: template.settingDrift,
       section: "configuration",
     });
   const DRIFT = [

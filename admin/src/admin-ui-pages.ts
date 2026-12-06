@@ -1423,11 +1423,9 @@ export interface RenderAgentDetailPageOptions {
    * inherited/custom badges, the detach/reattach toggle and the per-item
    * reset controls.
    */
-  template?: {
-    detached: boolean;
-    /** Allowlisted settings whose agent value differs from the template's. */
-    settingDrift?: TemplateSettingDrift[];
-  };
+  template?: { detached: boolean };
+  /** Allowlisted settings whose agent value differs from the template's. */
+  templateSettingDrift?: TemplateSettingDrift[];
 }
 
 /** One agent setting whose value differs from its resolved template's. */
@@ -1507,7 +1505,7 @@ export function renderAgentDetailPage(
     envResult && "sources" in envResult
       ? ((envResult as { sources?: Record<string, string> }).sources ?? {})
       : {};
-  const drift = tpl && !tpl.detached ? (tpl.settingDrift ?? []) : [];
+  const drift = tpl && !tpl.detached ? (opts?.templateSettingDrift ?? []) : [];
   const onOff = (b: boolean) => (b ? "on" : "off");
   const settingDriftHtml =
     drift.length === 0
