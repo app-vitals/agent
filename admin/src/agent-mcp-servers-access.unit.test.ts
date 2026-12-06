@@ -154,6 +154,43 @@ describe("MCP server write access", () => {
     });
   }
 
+  it("builtin Slack writes follow the same owner-or-admin rule", async () => {
+    const builtin = {
+      name: "slack",
+      transport: "builtin",
+      builtin: "slack",
+      settings: { allowBroadcast: true },
+    };
+    for (const auth of [
+      { bearer: "tok-admin" },
+      { email: "owner@example.com" },
+    ]) {
+      const { req, calls } = build();
+      expect((await req(auth, "POST", base, builtin)).status).toBe(201);
+      expect(
+        (
+          await req(auth, "PATCH", `${base}/s1`, {
+            settings: { allowBroadcast: false },
+          })
+        ).status,
+      ).toBe(200);
+      expect(calls.map((c) => c.op)).toEqual(["create", "update"]);
+      expect(calls[0]?.body).toMatchObject({ builtin: "slack" });
+    }
+    for (const auth of [
+      { email: "member@example.com" },
+      { email: "other-owner@example.com" },
+      { bearer: "tok-agent" },
+    ]) {
+      const { req, calls } = build();
+      expect((await req(auth, "POST", base, builtin)).status).toBe(403);
+      expect(
+        (await req(auth, "PATCH", `${base}/s1`, { settings: {} })).status,
+      ).toBe(403);
+      expect(calls).toEqual([]);
+    }
+  });
+
   it("an account member can still read", async () => {
     const { req } = build();
     const res = await req({ email: "member@example.com" }, "GET", base);

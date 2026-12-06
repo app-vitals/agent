@@ -203,3 +203,77 @@ describe("AgentMcpServerService", () => {
     );
   });
 });
+
+describe("built-in Slack entry in the service", () => {
+  const slack = {
+    name: "slack",
+    transport: "builtin" as const,
+    builtin: "slack" as const,
+  };
+
+  it("stores no credential and serializes the settings", async () => {
+    const prisma = fakePrisma();
+    const svc = new AgentMcpServerService(
+      prisma as never,
+      makeTokenCrypto(KEY),
+    );
+    const view = await svc.create("a1", {
+      ...slack,
+      settings: { denyChannels: ["c01x"], allowBroadcast: true },
+    });
+    expect(prisma.rows[0]).toMatchObject({
+      credentialsEncrypted: null,
+      credentialKeys: [],
+      builtin: "slack",
+    });
+    const wire = serializeAgentMcpServer(view);
+    expect(wire.builtin).toBe("slack");
+    expect(wire.settings).toEqual({
+      allowChannels: [],
+      denyChannels: ["C01X"],
+      allowBroadcast: true,
+      rateLimitPerMin: null,
+    });
+    expect(wire.credentials).toEqual({});
+  });
+
+  it("non-builtin reads carry null builtin and settings", () => {
+    const wire = serializeAgentMcpServer(
+      toAgentMcpServerView({
+        id: "m1",
+        agentId: "a1",
+        name: "files",
+        transport: "stdio",
+        command: "x",
+        args: [],
+        url: null,
+        toolAllowlist: [],
+        enabled: true,
+        credentialsEncrypted: null,
+        credentialKeys: [],
+        authorizedBy: null,
+        identityLabel: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      }),
+    );
+    expect(wire.builtin).toBeNull();
+    expect(wire.settings).toBeNull();
+  });
+
+  it("listResolved returns only the non-secret settings, empty credentials", async () => {
+    const prisma = fakePrisma();
+    const svc = new AgentMcpServerService(
+      prisma as never,
+      makeTokenCrypto(KEY),
+    );
+    await svc.create("a1", { ...slack, settings: { rateLimitPerMin: 7 } });
+    const [resolved] = await svc.listResolved("a1");
+    expect(resolved).toMatchObject({
+      transport: "builtin",
+      builtin: "slack",
+      credentials: {},
+      settings: { rateLimitPerMin: 7 },
+    });
+  });
+});

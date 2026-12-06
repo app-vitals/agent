@@ -8,6 +8,7 @@ import {
   type McpServerItem,
   parseCredentialLines,
   parseLines,
+  readBuiltinSlackForm,
   readMcpServerForm,
   renderMcpServersCard,
 } from "./admin-ui-mcp-servers.ts";
@@ -162,5 +163,84 @@ describe("renderMcpServersCard identity (MCP-1.3)", () => {
     );
     expect(html).not.toContain("<b>x</b>");
     expect(html).toContain("unknown");
+  });
+});
+
+describe("built-in Slack settings panel", () => {
+  const slack: McpServerItem = {
+    id: "b1",
+    name: "slack",
+    transport: "builtin",
+    builtin: "slack",
+    command: null,
+    args: [],
+    url: null,
+    toolAllowlist: ["post_message"],
+    enabled: true,
+    credentials: {},
+    settings: {
+      allowChannels: ["C012ABC"],
+      denyChannels: ["G099"],
+      allowBroadcast: true,
+      rateLimitPerMin: 9,
+    },
+  };
+
+  test("shows the add form only when no Slack entry exists and the viewer can manage", () => {
+    expect(renderMcpServersCard("a1", [], true)).toContain(
+      'id="add-mcp-builtin-slack-form"',
+    );
+    expect(renderMcpServersCard("a1", [slack], true)).not.toContain(
+      'id="add-mcp-builtin-slack-form"',
+    );
+    expect(renderMcpServersCard("a1", [], false)).not.toContain("<form");
+  });
+
+  test("the edit panel pre-fills lists, toggle, rate limit and tools, with no credential field", () => {
+    const html = renderMcpServersCard("a1", [slack], true);
+    expect(html).toContain("built-in slack");
+    expect(html).toContain("C012ABC");
+    expect(html).toContain("G099");
+    expect(html).toContain('name="allowBroadcast" checked');
+    expect(html).toContain('value="9"');
+    expect(html).toContain('value="post_message" checked');
+    expect(html).not.toContain('value="open_dm" checked');
+    const edit = html.slice(
+      html.indexOf("edit-mcp-server-form"),
+      html.indexOf("</form>", html.indexOf("edit-mcp-server-form")),
+    );
+    expect(edit).not.toContain('name="credentials"');
+    expect(edit).not.toContain('name="command"');
+  });
+
+  test("hides the edit panel without manage rights", () => {
+    const html = renderMcpServersCard("a1", [slack], false);
+    expect(html).not.toContain("data-builtin-settings");
+    expect(html).toContain('data-mcp-server="slack"');
+  });
+
+  test("readBuiltinSlackForm parses lists, toggle, rate limit and tools", () => {
+    const f = new FormData();
+    f.set("allowChannels", "c01a, c01b\nc01c");
+    f.set("denyChannels", "");
+    f.set("allowBroadcast", "on");
+    f.set("rateLimitPerMin", " 20 ");
+    f.append("toolAllowlist", "post_message");
+    f.append("toolAllowlist", "open_dm");
+    expect(readBuiltinSlackForm(f)).toEqual({
+      toolAllowlist: ["post_message", "open_dm"],
+      identityLabel: null,
+      settings: {
+        allowChannels: ["c01a", "c01b", "c01c"],
+        denyChannels: [],
+        allowBroadcast: true,
+        rateLimitPerMin: 20,
+      },
+    });
+    const blank = readBuiltinSlackForm(new FormData());
+    expect(blank.settings).toMatchObject({
+      allowBroadcast: false,
+      rateLimitPerMin: null,
+    });
   });
 });

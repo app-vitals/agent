@@ -12,12 +12,16 @@
 
 import { escapeHtml } from "./admin-ui-styles.ts";
 import { MASKED_CREDENTIAL } from "./agent-mcp-servers.ts";
+import {
+  SLACK_BUILTIN_TOOLS,
+  type SlackBuiltinSettings,
+} from "./mcp-builtin-slack.ts";
 
 /** One server as the card renders it (the masked admin wire shape). */
 export interface McpServerItem {
   id: string;
   name: string;
-  transport: "stdio" | "http";
+  transport: "stdio" | "http" | "builtin";
   command: string | null;
   args: string[];
   url: string | null;
@@ -29,6 +33,10 @@ export interface McpServerItem {
   authorizedBy?: string | null;
   /** Free text: the account the server connects as. */
   identityLabel?: string | null;
+  /** Built-in kind (transport "builtin"). */
+  builtin?: "slack" | null;
+  /** Non-secret settings of a built-in entry. */
+  settings?: SlackBuiltinSettings | null;
 }
 
 export type ParsedCredentials =
@@ -100,6 +108,37 @@ export function readMcpServerForm(
       };
 }
 
+export interface BuiltinSlackFormFields {
+  toolAllowlist: string[];
+  identityLabel: string | null;
+  settings: {
+    allowChannels: string[];
+    denyChannels: string[];
+    allowBroadcast: boolean;
+    rateLimitPerMin: number | null;
+  };
+}
+
+/**
+ * Settings of the built-in Slack form. Channel ids split on lines or commas;
+ * a blank rate limit means the runtime default, anything else is passed on for
+ * the service to validate (positive integer).
+ */
+export function readBuiltinSlackForm(form: FormData): BuiltinSlackFormFields {
+  const text = (k: string) => form.get(k)?.toString() ?? "";
+  const rate = text("rateLimitPerMin").trim();
+  return {
+    toolAllowlist: form.getAll("toolAllowlist").map((v) => v.toString()),
+    identityLabel: text("identityLabel").trim() || null,
+    settings: {
+      allowChannels: parseLines(text("allowChannels"), true),
+      denyChannels: parseLines(text("denyChannels"), true),
+      allowBroadcast: form.get("allowBroadcast") !== null,
+      rateLimitPerMin: rate === "" ? null : Number(rate),
+    },
+  };
+}
+
 function badge(text: string, kind: string): string {
   return `<span class="badge badge-${kind}">${escapeHtml(text)}</span>`;
 }
@@ -146,17 +185,37 @@ function identityCell(s: McpServerItem): string {
     : `<span style="color:var(--vos-text-muted)">unknown</span>`;
 }
 
+/** Settings panel of the built-in Slack entry (add and edit share it). */
+function builtinSlackFields(s?: McpServerItem): string {
+  const settings = s?.settings;
+  const allowed = new Set(s?.toolAllowlist ?? []);
+  const tools = SLACK_BUILTIN_TOOLS.map(
+    (t) =>
+      `<label style="font-size:12px;display:block"><input type="checkbox" name="toolAllowlist" value="${t}"${allowed.has(t) ? " checked" : ""} /> <span class="mono">${t}</span></label>`,
+  ).join("");
+  return `<div data-builtin-settings="slack" style="display:flex;flex-direction:column;gap:6px">
+            <textarea name="allowChannels" class="form-input mono" rows="2" placeholder="allowed channel ids, one per line (blank = any channel)">${escapeHtml((settings?.allowChannels ?? []).join("\n"))}</textarea>
+            <textarea name="denyChannels" class="form-input mono" rows="2" placeholder="denied channel ids, one per line">${escapeHtml((settings?.denyChannels ?? []).join("\n"))}</textarea>
+            <label style="font-size:12px"><input type="checkbox" name="allowBroadcast"${settings?.allowBroadcast ? " checked" : ""} /> allow broadcast mentions (channel, here, everyone, user groups)</label>
+            <input name="rateLimitPerMin" type="number" min="1" step="1" class="form-input" placeholder="rate limit per minute (blank = default)" value="${settings?.rateLimitPerMin ?? ""}" />
+            <fieldset style="border:0;padding:0;margin:0"><legend style="font-size:12px;color:var(--vos-text-muted)">Tools (none checked = all tools)</legend>${tools}</fieldset>
+            <input name="identityLabel" type="text" class="form-input" placeholder="connected as (optional)" value="${escapeHtml(s?.identityLabel ?? "")}" />
+            <p style="font-size:12px;color:var(--vos-text-muted);margin:0">Non-secret settings only. The built-in Slack entry stores no credential.</p>
+          </div>`;
+}
+
 function renderRow(
   agentId: string,
   s: McpServerItem,
   canManage: boolean,
 ): string {
   const base = `/admin/agents/${escapeHtml(agentId)}/mcp-servers/${escapeHtml(s.id)}`;
-  const target = s.transport === "http" ? s.url : s.command;
+  const builtin = s.transport === "builtin";
+  const target = builtin ? "" : s.transport === "http" ? s.url : s.command;
   const nameField = `<input name="name" type="text" class="form-input mono" value="${escapeHtml(s.name)}" required />`;
   return `<tr data-mcp-server="${escapeHtml(s.name)}"${s.enabled ? "" : ' style="opacity:.6"'}>
       <td class="mono">${escapeHtml(s.name)}</td>
-      <td>${badge(s.transport, "gray")}</td>
+      <td>${badge(builtin ? `built-in ${s.builtin ?? ""}`.trim() : s.transport, "gray")}</td>
       <td class="mono">${escapeHtml(target ?? "")}</td>
       <td class="mono">${s.args.map((a) => escapeHtml(a)).join(" ")}</td>
       <td class="mono">${s.toolAllowlist.length === 0 ? `<span style="color:var(--vos-text-muted)">all tools</span>` : s.toolAllowlist.map((t) => escapeHtml(t)).join(", ")}</td>
@@ -176,12 +235,16 @@ function renderRow(
         <details style="margin-top:6px">
           <summary class="btn btn-secondary" style="cursor:pointer;font-size:11px;padding:3px 8px;list-style:none;display:inline-block">Edit</summary>
           <form method="POST" action="${base}/update" class="edit-mcp-server-form" style="display:flex;flex-direction:column;gap:6px;margin-top:6px;min-width:280px">
-            ${nameField}
-            ${transportFields(s.transport, s)}
+            ${
+              builtin
+                ? builtinSlackFields(s)
+                : `${nameField}
+            ${transportFields(s.transport as "stdio" | "http", s)}
             <textarea name="toolAllowlist" class="form-input mono" rows="2" placeholder="tool allowlist, one per line (blank = all tools)">${escapeHtml(s.toolAllowlist.join("\n"))}</textarea>
             <input name="identityLabel" type="text" class="form-input" placeholder="connected as (e.g. bot account name)" value="${escapeHtml(s.identityLabel ?? "")}" />
             <textarea name="credentials" class="form-input mono" rows="3" placeholder="NAME=value (blank keeps stored credentials)" autocomplete="off"></textarea>
-            <p style="font-size:12px;color:var(--vos-text-muted);margin:0">${escapeHtml(CREDENTIAL_HELP_EDIT)}</p>
+            <p style="font-size:12px;color:var(--vos-text-muted);margin:0">${escapeHtml(CREDENTIAL_HELP_EDIT)}</p>`
+            }
             <button type="submit" class="btn btn-primary" style="align-self:flex-start;font-size:12px">Save</button>
           </form>
         </details>`
@@ -189,6 +252,17 @@ function renderRow(
       }
       </td>
     </tr>`;
+}
+
+function renderAddBuiltinForm(agentId: string): string {
+  const action = `/admin/agents/${escapeHtml(agentId)}/mcp-servers`;
+  return `
+      <form method="POST" action="${action}" id="add-mcp-builtin-slack-form" style="display:flex;flex-direction:column;gap:8px;margin-top:12px;max-width:420px">
+        <input type="hidden" name="transport" value="builtin" />
+        <input type="hidden" name="builtin" value="slack" />
+        ${builtinSlackFields()}
+        <button type="submit" class="btn btn-primary" style="align-self:flex-start">Add built-in Slack</button>
+      </form>`;
 }
 
 function renderAddForm(agentId: string): string {
@@ -213,6 +287,9 @@ export function renderMcpServersCard(
   servers: readonly McpServerItem[],
   canManage: boolean,
 ): string {
+  const hasSlack = servers.some(
+    (s) => s.transport === "builtin" && s.builtin === "slack",
+  );
   const rows =
     servers.map((s) => renderRow(agentId, s, canManage)).join("\n") ||
     `<tr><td colspan="9" class="empty-state">No MCP servers.</td></tr>`;
@@ -239,5 +316,6 @@ export function renderMcpServersCard(
         </table>
       </div>
       ${canManage ? renderAddForm(agentId) : ""}
+      ${canManage && !hasSlack ? renderAddBuiltinForm(agentId) : ""}
     </div>`;
 }
