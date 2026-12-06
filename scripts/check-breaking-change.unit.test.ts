@@ -638,6 +638,7 @@ describe("exported TypeScript classification", () => {
     for (const f of [
       "runtime/Dockerfile",
       "admin/src/theme-tokens.json",
+      "admin/src/brand-tokens.json",
       "lib/web/app.js",
     ]) {
       const { deps, calls } = mk([f]);
@@ -652,6 +653,15 @@ describe("exported TypeScript classification", () => {
       mk(["lib/http.ts", "runtime/Dockerfile"]).deps,
     );
     expect(mixed.code).toBe(1);
+  });
+  test("a PR changing only a runtime workspace template is unaffected and never classified", async () => {
+    const { deps, calls } = mk(["runtime/workspace/RUNTIME.md.template"]);
+    const r = await run(env, deps);
+    expect(r.code).toBe(0);
+    expect(r.messages.join()).toContain(
+      "no contract paths changed; unaffected",
+    );
+    expect(calls).toEqual([]);
   });
   test("tests, fixtures, test-support and .d.ts under the exported dirs are unaffected and never classified", async () => {
     const { deps, calls } = mk([
