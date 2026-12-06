@@ -218,6 +218,94 @@ describe("remote HTTP connector", () => {
     await client.close();
   });
 
+  describe("concurrent tool calls keep their own 401 signal", () => {
+    // Legacy SSE surfaces a POST failure as a plain Error (no status code), so
+    // only the per-call 401 signal can tell a 401 from another failure.
+    /** SSE backend whose `tools/call` for a held `who` waits for `respond`. */
+    function gatedSse() {
+      const server = fakeServer({ mode: "sse" });
+      const held = new Map<
+        string,
+        { reached: () => void; response: Promise<Response> }
+      >();
+      const wrapped = (async (
+        input: string | URL | Request,
+        init?: RequestInit,
+      ) => {
+        const body = String(init?.body ?? "");
+        for (const [who, h] of held) {
+          if (
+            body.includes('"tools/call"') &&
+            body.includes(`"who":"${who}"`)
+          ) {
+            h.reached();
+            return h.response;
+          }
+        }
+        return server.fetch(input, init);
+      }) as typeof fetch;
+      const hold = (who: string) => {
+        const reached = Promise.withResolvers<void>();
+        const response = Promise.withResolvers<Response>();
+        held.set(who, {
+          reached: reached.resolve,
+          response: response.promise,
+        });
+        return { reached: reached.promise, respond: response.resolve };
+      };
+      return { wrapped, hold };
+    }
+
+    /** A 401 whose body stays open until `finish` is called. */
+    function held401() {
+      let close!: () => void;
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          close = () => c.close();
+        },
+      });
+      return { response: new Response(body, { status: 401 }), finish: close };
+    }
+
+    it("a 401 on call A is not erased by concurrent call B", async () => {
+      const s = gatedSse();
+      const client = await connector({ fetch: s.wrapped }).connect(
+        config({ ...goodSettings, transport: "sse" }),
+      );
+      const a = s.hold("a");
+      const errA = client.callTool("ping", { who: "a" }).catch((e) => e);
+      await a.reached;
+      const r401 = held401();
+      a.respond(r401.response); // A's 401 is seen; its body is still open
+      await Bun.sleep(5);
+      // B starts (and succeeds) while A is still handling its 401.
+      await client.callTool("ping", { who: "b" });
+      r401.finish();
+      expect(await errA).toBeInstanceOf(BackendUnauthorizedError);
+      await client.close();
+    });
+
+    it("an unrelated failure on call B is not misread as a 401", async () => {
+      const s = gatedSse();
+      const client = await connector({ fetch: s.wrapped }).connect(
+        config({ ...goodSettings, transport: "sse" }),
+      );
+      const b = s.hold("b");
+      const errB = client.callTool("ping", { who: "b" }).catch((e) => e);
+      await b.reached;
+      const a = s.hold("a");
+      const errA = client.callTool("ping", { who: "a" }).catch((e) => e);
+      await a.reached;
+      a.respond(new Response(null, { status: 401 }));
+      expect(await errA).toBeInstanceOf(BackendUnauthorizedError);
+      b.respond(new Response("boom", { status: 500 }));
+      const err = await errB;
+      expect(err).toBeInstanceOf(Error);
+      expect(err).not.toBeInstanceOf(BackendUnauthorizedError);
+      await client.close();
+    });
+  });
+
   it("passes BackendUnauthorizedError through redactBackendClient", async () => {
     const inner: BackendClient = {
       listTools: async () => [],

@@ -26,6 +26,7 @@
  * (including nested content and structuredContent) and thrown errors.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
@@ -291,9 +292,16 @@ interface GuardedFetch {
   fetch: FetchLike;
   /** Set once a policy refusal happened; it must not trigger a fallback. */
   refused(): boolean;
-  /** True when any response since the last `clearUnauthorized` was a 401. */
-  unauthorized(): boolean;
-  clearUnauthorized(): void;
+  /**
+   * Runs `fn` in its own call scope: a 401 on any request `fn` makes (in its
+   * async context) sets `scope.unauthorized`. Scoped per call so concurrent
+   * calls on one client never see or clear each other's 401.
+   */
+  inCall<T>(scope: CallScope, fn: () => Promise<T>): Promise<T>;
+}
+
+interface CallScope {
+  unauthorized: boolean;
 }
 
 /**
@@ -308,7 +316,7 @@ function guardedFetch(
   baseFetch: typeof fetch,
 ): GuardedFetch {
   let refused = false;
-  let unauthorized = false;
+  const callScope = new AsyncLocalStorage<CallScope>();
   const refuse = <T>(fn: () => T): T => {
     try {
       return fn();
@@ -343,16 +351,16 @@ function guardedFetch(
         );
       });
     }
-    if (response.status === 401) unauthorized = true;
+    if (response.status === 401) {
+      const scope = callScope.getStore();
+      if (scope) scope.unauthorized = true;
+    }
     return response;
   }) as FetchLike;
   return {
     fetch: guarded,
     refused: () => refused,
-    unauthorized: () => unauthorized,
-    clearUnauthorized: () => {
-      unauthorized = false;
-    },
+    inCall: (scope, fn) => callScope.run(scope, fn),
   };
 }
 
@@ -385,15 +393,15 @@ function sdkBackendClient(
   return {
     listTools: async () => (await client.listTools()).tools,
     callTool: async (name, args) => {
-      guard?.clearUnauthorized();
+      const scope: CallScope = { unauthorized: false };
+      const call = () => client.callTool({ name, arguments: args });
       try {
-        return (await client.callTool({
-          name,
-          arguments: args,
-        })) as CallToolResult;
+        return (await (guard
+          ? guard.inCall(scope, call)
+          : call())) as CallToolResult;
       } catch (err) {
         // Remote only (`guard` is set): the error text is dropped on purpose.
-        if (guard && (guard.unauthorized() || isSdkUnauthorized(err))) {
+        if (guard && (scope.unauthorized || isSdkUnauthorized(err))) {
           throw new BackendUnauthorizedError();
         }
         throw err;
