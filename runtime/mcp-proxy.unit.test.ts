@@ -9,11 +9,11 @@ import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
   type AuditEntry,
   assertLoopbackHost,
-  BackendUnauthorizedError,
   type BackendClient,
   type BackendConfig,
   type BackendConnector,
   type BackendRegistry,
+  BackendUnauthorizedError,
   isValidBackendName,
   McpProxy,
   namespacedToolName,
