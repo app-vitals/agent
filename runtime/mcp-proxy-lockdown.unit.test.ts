@@ -5,7 +5,15 @@
  * stderr stubbed. A real-process case uses the fixture stand-in preload.
  */
 
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  mock,
+} from "bun:test";
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 
@@ -17,6 +25,13 @@ class ExitCalled extends Error {
     super(`exit ${code}`);
   }
 }
+
+// mock.module is process-wide and mock.restore() does not undo it, so keep the
+// real exports and put them back once this file is done.
+const realHardening = { ...(await import("./process-hardening.ts")) };
+afterAll(() => {
+  mock.module("./process-hardening.ts", () => realHardening);
+});
 
 let stderr: string[];
 let exits: number[];
