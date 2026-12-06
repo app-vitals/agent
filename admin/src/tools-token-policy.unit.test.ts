@@ -10,6 +10,7 @@ import { ForbiddenError } from "./errors.ts";
 import {
   assertToolsTokenPreCheck,
   blankEnvForToolsToken,
+  canReadConfigSecrets,
   createToolsTokenGuard,
   isPluginScriptPreCheck,
   RUNTIME_TOKEN_DENYLIST,
@@ -431,5 +432,49 @@ describe("github-apps routes", () => {
     expect(toolsTokenDecision("GET", `/agents/${ID}/github-apps`)).toBe(
       "allow",
     );
+  });
+});
+
+describe("canReadConfigSecrets", () => {
+  const ID = "agent-1";
+  it("allows admin key, admin session, own runtime token, own env key", () => {
+    expect(canReadConfigSecrets({ kind: "admin" }, true, ID)).toBe(true);
+    expect(canReadConfigSecrets(undefined, true, ID)).toBe(true);
+    expect(
+      canReadConfigSecrets(
+        { kind: "agent", agentId: ID, tokenKind: "runtime" },
+        false,
+        ID,
+      ),
+    ).toBe(true);
+    expect(
+      canReadConfigSecrets({ kind: "agent", agentId: ID }, false, ID),
+    ).toBe(true);
+  });
+  it("denies platform keys, member sessions, tools tokens and other agents", () => {
+    expect(canReadConfigSecrets({ kind: "platform-read" }, false, ID)).toBe(
+      false,
+    );
+    expect(canReadConfigSecrets({ kind: "platform-ops" }, false, ID)).toBe(
+      false,
+    );
+    expect(canReadConfigSecrets(undefined, false, ID)).toBe(false);
+    expect(
+      canReadConfigSecrets(
+        { kind: "agent", agentId: ID, tokenKind: "tools" },
+        false,
+        ID,
+      ),
+    ).toBe(false);
+    expect(
+      canReadConfigSecrets(
+        { kind: "agent", agentId: "other", tokenKind: "runtime" },
+        false,
+        ID,
+      ),
+    ).toBe(false);
+    expect(
+      canReadConfigSecrets({ kind: "agent", agentId: "other" }, false, ID),
+    ).toBe(false);
   });
 });

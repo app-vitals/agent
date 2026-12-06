@@ -45,6 +45,9 @@ import {
 import {
   blankAppsForToolsToken,
   blankEnvForToolsToken,
+  canReadConfigSecrets,
+  configCallerKind,
+  isToolsKindScope,
   type ToolsTokenPolicyRule,
 } from "./tools-token-policy.ts";
 
@@ -362,7 +365,19 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
     const scope = (
       c as unknown as { get(k: "scope"): AdminScope | undefined }
     ).get("scope");
-    let env = blankEnvForToolsToken(scope, bundle?.env ?? {});
+    const isAdminCaller =
+      (c as unknown as { get(k: "isAdmin"): boolean | undefined }).get(
+        "isAdmin",
+      ) === true;
+    const secretsAllowed = canReadConfigSecrets(scope, isAdminCaller, id);
+    if (!secretsAllowed && !isToolsKindScope(scope)) {
+      console.warn(
+        `[api] withheld config env and GitHub App credentials from ${configCallerKind(scope, isAdminCaller)} caller for agent ${id}`,
+      );
+    }
+    let env = secretsAllowed
+      ? blankEnvForToolsToken(scope, bundle?.env ?? {})
+      : {};
     if (deps.anthropicFederationEnabled && !agent.selfHosted) {
       const blocked = anthropicCredentialKeysIn(Object.keys(env));
       if (blocked.length > 0) {
@@ -444,10 +459,12 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
       // get none. Omitted when the service is not wired.
       ...(appCredentials
         ? {
-            apps: blankAppsForToolsToken(
-              scope,
-              toConfigBundleApps(appCredentials),
-            ),
+            apps: secretsAllowed
+              ? blankAppsForToolsToken(
+                  scope,
+                  toConfigBundleApps(appCredentials),
+                )
+              : [],
           }
         : {}),
     };

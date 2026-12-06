@@ -613,6 +613,33 @@ export function assertToolsTokenPreCheck(
   }
 }
 
+/**
+ * Who may read the config bundle's env values and GitHub App credentials:
+ * an admin (`*` key or admin session), the agent's own runtime-kind DB token,
+ * or an env key scoped to this agent id. Everyone else (platform keys, member
+ * and owner sessions, tools tokens, other agents' tokens) gets neither.
+ */
+export function canReadConfigSecrets(
+  scope: AdminScope | undefined,
+  isAdmin: boolean,
+  agentId: string,
+): boolean {
+  if (scope?.kind === "admin") return true;
+  if (scope === undefined) return isAdmin; // session caller: admin sessions only
+  if (scope.kind !== "agent" || scope.agentId !== agentId) return false;
+  // Env key (no tokenKind) or the agent's own runtime-kind token.
+  return scope.tokenKind === undefined || scope.tokenKind === "runtime";
+}
+
+/** Short caller label for the withheld-secrets warning (never a value). */
+export function configCallerKind(
+  scope: AdminScope | undefined,
+  isAdmin: boolean,
+): string {
+  if (scope === undefined) return isAdmin ? "admin-session" : "session";
+  return scope.tokenKind ? `${scope.kind}-${scope.tokenKind}` : scope.kind;
+}
+
 /** Config bundle env for the caller: `{}` for tools-kind, unchanged otherwise. */
 export function blankEnvForToolsToken(
   scope: AdminScope | undefined,
