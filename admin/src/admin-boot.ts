@@ -135,6 +135,9 @@ import {
   PrismaInstallationAgents,
   PrismaInstallationAudit,
 } from "./installation-ports.ts";
+import { systemDnsResolver } from "./mcp-oauth-ssrf.ts";
+import { McpOAuthStore } from "./mcp-oauth-store.ts";
+import { McpOAuthTokenResolver } from "./mcp-oauth-token-resolver.ts";
 import { HttpOktaAuthClient } from "./okta-auth-client.ts";
 import { mountPlatformApis } from "./platform-routes.ts";
 import { parsePodServiceAccountConfig } from "./pod-service-account-config.ts";
@@ -234,7 +237,18 @@ export async function startAdmin(
     anthropicFederationEnabled,
   );
   const agentGitHubAppService = new AgentGitHubAppService(prisma, crypto);
-  const agentMcpServerService = new AgentMcpServerService(prisma, crypto);
+  const mcpOAuthTokenResolver = new McpOAuthTokenResolver({
+    prisma,
+    store: new McpOAuthStore(prisma, crypto),
+    flow: { fetch, resolve: systemDnsResolver },
+    clock: SystemClock(),
+  });
+  const agentMcpServerService = new AgentMcpServerService(
+    prisma,
+    crypto,
+    SystemClock(),
+    mcpOAuthTokenResolver,
+  );
   // Extension-supplied specialty defaults (crons/tools/plugins), consulted by
   // the cron reconcile and create-time seeding before the built-in type.
   const specialtyDefaults = collectSpecialtyDefaults(extensions);
