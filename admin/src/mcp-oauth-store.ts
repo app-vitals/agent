@@ -279,6 +279,14 @@ export class McpOAuthStore {
     };
   }
 
+  /** Sets how the server authenticates ("none", "header" or "oauth"). */
+  async setAuthType(serverId: string, authType: McpAuthType): Promise<void> {
+    await this.prisma.agentMcpServer.updateMany({
+      where: { id: serverId },
+      data: { authType },
+    });
+  }
+
   /** Deletes the connection; false when there was none. */
   async deleteConnection(serverId: string): Promise<boolean> {
     const { count } = await this.prisma.mcpOAuthConnection.deleteMany({

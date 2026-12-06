@@ -20,6 +20,7 @@ import {
   parseWwwAuthenticate,
   protectedResourceMetadataUrls,
   refreshAccessToken,
+  revokeToken,
   selectTokenEndpointAuthMethod,
   verifyAuthorizationResponse,
 } from "./mcp-oauth-flow.ts";
@@ -872,5 +873,77 @@ describe("verifyAuthorizationResponse", () => {
         params: new URLSearchParams({ state: "state-1", iss: ISSUER }),
       }),
     ).toThrow(expect.objectContaining({ code: "missing_code" }));
+  });
+});
+
+describe("revokeToken", () => {
+  const REVOKE_URL = `${ISSUER}/revoke`;
+  const meta = { ...AS_META, revocation_endpoint: REVOKE_URL };
+
+  it("posts the token with a hint and client auth, no redirects", async () => {
+    const calls: Call[] = [];
+    const deps = makeDeps(
+      { [`POST ${REVOKE_URL}`]: new Response("", { status: 200 }) },
+      calls,
+    );
+    await revokeToken(
+      {
+        metadata: meta,
+        client: { clientId: "id-1", clientSecret: "sec-1" },
+        token: "rt-1",
+        tokenTypeHint: "refresh_token",
+      },
+      deps,
+    );
+    const call = calls[0] as Call;
+    const body = new URLSearchParams(call.body ?? "");
+    expect(body.get("token")).toBe("rt-1");
+    expect(body.get("token_type_hint")).toBe("refresh_token");
+    expect(call.headers.get("authorization")).toStartWith("Basic ");
+  });
+
+  it("sends client_id in the body for a public client", async () => {
+    const calls: Call[] = [];
+    const deps = makeDeps(
+      { [`POST ${REVOKE_URL}`]: new Response("", { status: 200 }) },
+      calls,
+    );
+    await revokeToken(
+      {
+        metadata: meta,
+        client: { clientId: "id-1", clientSecret: null },
+        token: "at-1",
+      },
+      deps,
+    );
+    const body = new URLSearchParams((calls[0] as Call).body ?? "");
+    expect(body.get("client_id")).toBe("id-1");
+  });
+
+  it("fails without a revocation endpoint", async () => {
+    await rejectsWith(
+      revokeToken(
+        {
+          metadata: AS_META,
+          client: { clientId: "id-1", clientSecret: null },
+          token: "at-1",
+        },
+        makeDeps({}),
+      ),
+      "token_request_failed",
+    );
+  });
+
+  it("fails on a non-2xx answer without echoing the token", async () => {
+    const p = revokeToken(
+      {
+        metadata: meta,
+        client: { clientId: "id-1", clientSecret: null },
+        token: "at-secret",
+      },
+      makeDeps({ [`POST ${REVOKE_URL}`]: new Response("", { status: 500 }) }),
+    );
+    await rejectsWith(p, "token_request_failed");
+    await p.catch((e: Error) => expect(e.message).not.toContain("at-secret"));
   });
 });
