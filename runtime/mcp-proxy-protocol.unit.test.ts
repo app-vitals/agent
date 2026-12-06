@@ -53,6 +53,22 @@ describe("handoff", () => {
     });
   });
 
+  it("carries the Slack bot token only when present", () => {
+    const base = { apiUrl: "http://admin.test", agentId: "a1", apiKey: KEY };
+    expect(encodeHandoff(base)).not.toContain("slackBotToken");
+    const line = encodeHandoff({ ...base, slackBotToken: "xoxb-unit-fake" });
+    expect(parseHandoff(line.trim())).toEqual({
+      ...base,
+      slackBotToken: "xoxb-unit-fake",
+    });
+    expect(() =>
+      parseHandoff(JSON.stringify({ ...base, slackBotToken: "" })),
+    ).toThrow(/slackBotToken/);
+    expect(() =>
+      parseHandoff(JSON.stringify({ ...base, slackBotToken: 5 })),
+    ).toThrow(/slackBotToken/);
+  });
+
   it("rejects malformed or incomplete input without echoing it", () => {
     for (const bad of [
       "not json",

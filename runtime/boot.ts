@@ -708,6 +708,7 @@ export async function startAgent(
       apiUrl: config.shipwright.apiUrl ?? "",
       agentId,
       apiKey: config.shipwright.apiKey ?? "",
+      slackBotToken: () => process.env.SLACK_BOT_TOKEN,
       claudeJsonPath: join(process.env.HOME ?? homedir(), ".claude.json"),
     });
     const proxy = mcpProxy;
