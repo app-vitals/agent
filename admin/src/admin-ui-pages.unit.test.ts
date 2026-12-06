@@ -719,6 +719,16 @@ describe("renderAgentDetailPage — overview", () => {
     expect(html).not.toContain("delete-agent-form");
   });
 
+  test("renders the Restrict Slack help tip next to the access checkbox, default unchanged", () => {
+    const html = render();
+    expect(html.split('id="help-restrict-slack-to-members"').length - 1).toBe(
+      1,
+    );
+    expect(html).toContain("anyone in the connected Slack workspace");
+    const match = html.match(/<input[^>]*name="restrictSlackToMembers"[^>]*>/);
+    expect(match?.[0]).not.toContain("checked");
+  });
+
   test("renders a restrictSlackToMembers checkbox, unchecked when false", () => {
     const html = render();
     expect(html).toMatch(

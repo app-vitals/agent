@@ -41,6 +41,7 @@ describe("help catalogue", () => {
         "github-pat-vs-app",
         "patch-author-allowlist",
         "review-author-allowlist",
+        "restrict-slack-to-members",
         "runtime",
         "specialty",
       ].sort(),
