@@ -190,6 +190,14 @@ type ResolveUserEmailFn = (
  * the ref has synced, only a case-insensitive match against the synced
  * member email list is allowed — an undefined email (resolution failed or
  * absent) is rejected, never treated as a wildcard.
+ *
+ * The fail-open window before the first sync is deliberate, as for the
+ * trial-expiry and account-pause gates. The first config sync is awaited
+ * before Slack starts and the ref is set in the same tick that starts Slack,
+ * so the window only exists when Slack credentials come from the local
+ * environment and the admin is unreachable at boot. A later failed sync keeps
+ * the last synced values. Events with no sender id are handled separately by
+ * shouldDropUserlessEvent().
  */
 export function isAllowedSlackSender(
   email: string | undefined,
@@ -201,6 +209,18 @@ export function isAllowedSlackSender(
   if (!email) return false;
   const lowered = email.toLowerCase();
   return emails.some((e) => e.toLowerCase() === lowered);
+}
+
+/**
+ * True when an event that carries no user id must be dropped: the membership
+ * ref has synced and the restriction is on. A user-less event can never match
+ * the member list, so it is dropped silently. Unrestricted agents and refs
+ * that have not synced behave as before (fail open, see isAllowedSlackSender).
+ */
+export function shouldDropUserlessEvent(
+  membershipRef: AgentSlackMembershipRef,
+): boolean {
+  return membershipRef.hasSynced() && membershipRef.get().restrict;
 }
 
 /**
@@ -734,6 +754,8 @@ export function createSlackApp(
         return;
     }
 
+    if (!msg.user && shouldDropUserlessEvent(membershipRef)) return;
+
     const gateMsg = gateNotice(trialExpiryRef, accountStatusRef);
     if (gateMsg) {
       await say({
@@ -948,6 +970,8 @@ export function createSlackApp(
     if (ev.thread_ts && (await getSessionFn(sessionKey))) {
       return;
     }
+
+    if (!ev.user && shouldDropUserlessEvent(membershipRef)) return;
 
     const gateMsg = gateNotice(trialExpiryRef, accountStatusRef);
     if (gateMsg) {
