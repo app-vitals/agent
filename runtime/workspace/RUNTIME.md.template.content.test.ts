@@ -62,8 +62,12 @@ describe("RUNTIME.md.template — leading sleep warning", () => {
   it("warns against starting a Bash command with sleep N; <check>", () => {
     const template = readTemplate();
     const section = template.slice(template.indexOf("### Waiting and Polling"));
-    expect(section).toContain("Never start a Bash command with `sleep N; <check>`");
-    expect(section).toContain("--watch");
+    expect(section).toContain(
+      "Never start a Bash command with `sleep N; <check>`",
+    );
+    expect(section).toContain("actions/runs");
+    expect(section).toContain("head_sha");
+    expect(section).not.toContain("--watch");
   });
 });
 
