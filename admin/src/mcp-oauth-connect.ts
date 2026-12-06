@@ -75,6 +75,13 @@ export interface McpOAuthConnectOptions {
   flowDeps: McpOAuthFlowDeps;
   /** Public base URL of the admin API; the redirect URI is built from it. */
   appBaseUrl: string;
+  /**
+   * Path under appBaseUrl that precedes `/<agentId>/mcp-servers/...` in the
+   * redirect URI. Defaults to "/agents" (the API callback route); the admin
+   * UI passes "/admin/agents" so the browser lands on a session-authenticated
+   * route.
+   */
+  callbackBasePath?: string;
   flow?: McpOAuthFlowCore;
 }
 
@@ -182,7 +189,11 @@ export class McpOAuthConnectService {
   /** The redirect URI the provider sends the user back to for this server. */
   redirectUri(agentId: string, serverId: string): string {
     const base = this.opts.appBaseUrl.replace(/\/+$/, "");
-    return `${base}/agents/${encodeURIComponent(agentId)}/mcp-servers/${encodeURIComponent(serverId)}/oauth/callback`;
+    const prefix = (this.opts.callbackBasePath ?? "/agents").replace(
+      /\/+$/,
+      "",
+    );
+    return `${base}${prefix}/${encodeURIComponent(agentId)}/mcp-servers/${encodeURIComponent(serverId)}/oauth/callback`;
   }
 
   private async findServer(
