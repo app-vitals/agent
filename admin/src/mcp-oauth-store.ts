@@ -12,7 +12,9 @@
  *
  * Sign-in requests are keyed by the SHA-256 of `state` (the raw state is never
  * stored). consumeRequest() deletes the row it finds, so a state works once;
- * an expired row is consumed and rejected.
+ * an expired row is consumed and rejected. A request can carry the connection
+ * (client and endpoints) it was started with, encrypted, so a sign-in in
+ * progress never overwrites the server's live connection.
  */
 
 import { createHash } from "node:crypto";
@@ -47,6 +49,8 @@ export interface SaveMcpOAuthConnectionInput {
   tokenEndpoint?: string | null;
   tokenEndpointAuthMethods?: string[];
   resource?: string | null;
+  /** The redirect URI a DCR client was registered with; null otherwise. */
+  redirectUri?: string | null;
   scopes?: string[];
 }
 
@@ -63,6 +67,7 @@ export interface McpOAuthConnectionView {
   tokenEndpoint: string | null;
   tokenEndpointAuthMethods: string[];
   resource: string | null;
+  redirectUri: string | null;
   expiresAt: Date | null;
   scopes: string[];
   status: McpOAuthStatus;
@@ -98,6 +103,11 @@ export interface CreateMcpOAuthRequestInput {
   redirectUri: string;
   /** Who started the sign-in (set server-side from the caller). */
   createdBy?: string | null;
+  /**
+   * The connection to save once the sign-in succeeds. Encrypted (it may hold
+   * a client secret) before it is stored.
+   */
+  connection?: SaveMcpOAuthConnectionInput | null;
   /** Lifetime; default MCP_OAUTH_REQUEST_TTL_MS, capped at the max. */
   ttlMs?: number;
 }
@@ -117,6 +127,8 @@ export interface McpOAuthPendingRequest {
   redirectUri: string;
   createdBy: string | null;
   expiresAt: Date;
+  /** The connection recorded by createRequest(); null when none was. */
+  connection?: SaveMcpOAuthConnectionInput | null;
 }
 
 export type ConsumeMcpOAuthRequestResult =
@@ -133,6 +145,7 @@ interface ConnectionRow {
   tokenEndpoint: string | null;
   tokenEndpointAuthMethods: string[];
   resource: string | null;
+  redirectUri: string | null;
   accessTokenEncrypted: string | null;
   refreshTokenEncrypted: string | null;
   expiresAt: Date | null;
@@ -162,6 +175,7 @@ function toView(row: ConnectionRow): McpOAuthConnectionView {
     tokenEndpoint: row.tokenEndpoint,
     tokenEndpointAuthMethods: row.tokenEndpointAuthMethods ?? [],
     resource: row.resource,
+    redirectUri: row.redirectUri ?? null,
     expiresAt: row.expiresAt,
     scopes: row.scopes ?? [],
     status: row.status as McpOAuthStatus,
@@ -203,6 +217,7 @@ export class McpOAuthStore {
       tokenEndpoint: input.tokenEndpoint ?? null,
       tokenEndpointAuthMethods: input.tokenEndpointAuthMethods ?? [],
       resource: input.resource ?? null,
+      redirectUri: input.redirectUri ?? null,
       scopes: input.scopes ?? [],
       accessTokenEncrypted: null,
       refreshTokenEncrypted: null,
@@ -279,6 +294,14 @@ export class McpOAuthStore {
     };
   }
 
+  /** Sets how the server authenticates ("none", "header" or "oauth"). */
+  async setAuthType(serverId: string, authType: McpAuthType): Promise<void> {
+    await this.prisma.agentMcpServer.updateMany({
+      where: { id: serverId },
+      data: { authType },
+    });
+  }
+
   /** Deletes the connection; false when there was none. */
   async deleteConnection(serverId: string): Promise<boolean> {
     const { count } = await this.prisma.mcpOAuthConnection.deleteMany({
@@ -301,6 +324,9 @@ export class McpOAuthStore {
         serverId: input.serverId,
         stateHash: hashMcpOAuthState(input.state),
         codeVerifierEncrypted: this.crypto.encrypt(input.codeVerifier),
+        connectionEncrypted: input.connection
+          ? this.crypto.encrypt(JSON.stringify(input.connection))
+          : null,
         expectedIssuer: input.expectedIssuer,
         issRequired: input.issRequired,
         redirectUri: input.redirectUri,
@@ -315,14 +341,22 @@ export class McpOAuthStore {
   /**
    * Looks up and deletes the request for `state`. Only one caller can win the
    * delete, so a state is single-use even under concurrent callbacks. An
-   * expired request is deleted and reported as expired.
+   * expired request is deleted and reported as expired. With `serverId`, a
+   * request started for another server is reported unknown and left in place,
+   * so presenting it to the wrong callback does not burn the sign-in.
    */
-  async consumeRequest(state: string): Promise<ConsumeMcpOAuthRequestResult> {
+  async consumeRequest(
+    state: string,
+    serverId?: string,
+  ): Promise<ConsumeMcpOAuthRequestResult> {
     if (!state) return { ok: false, reason: "unknown" };
     const row = await this.prisma.mcpOAuthRequest.findUnique({
       where: { stateHash: hashMcpOAuthState(state) },
     });
     if (!row) return { ok: false, reason: "unknown" };
+    if (serverId !== undefined && row.serverId !== serverId) {
+      return { ok: false, reason: "unknown" };
+    }
     const { count } = await this.prisma.mcpOAuthRequest.deleteMany({
       where: { id: row.id },
     });
@@ -341,6 +375,11 @@ export class McpOAuthStore {
         redirectUri: row.redirectUri,
         createdBy: row.createdBy,
         expiresAt: row.expiresAt,
+        connection: row.connectionEncrypted
+          ? (JSON.parse(
+              this.crypto.decrypt(row.connectionEncrypted),
+            ) as SaveMcpOAuthConnectionInput)
+          : null,
       },
     };
   }

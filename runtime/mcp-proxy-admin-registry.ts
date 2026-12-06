@@ -114,6 +114,11 @@ export class AdminBackendRegistry implements BackendRegistry {
     };
   }
 
+  /** Immediate re-fetch after a backend answered 401 (admin refreshes tokens). */
+  async reresolve(): Promise<void> {
+    await this.refresh();
+  }
+
   /** Fetches the registry; true when it changed. Never throws. */
   async refresh(): Promise<boolean> {
     const next = await this.fetchServers();

@@ -224,6 +224,7 @@ model McpOAuthConnection {
   tokenEndpoint            String?
   tokenEndpointAuthMethods String[]       @default([])
   resource                 String?
+  redirectUri              String? // the redirect URI a DCR client was registered with
   accessTokenEncrypted     String?
   refreshTokenEncrypted    String?
   expiresAt                DateTime?
@@ -236,12 +237,16 @@ model McpOAuthConnection {
 // In-flight sign-ins. `stateHash` is the SHA-256 of the state value (the raw
 // state is never stored); a row is consumed (deleted) by its first callback
 // and is invalid after `expiresAt`.
+// `connectionEncrypted` is the encrypted JSON of the client and endpoints the
+// sign-in was started with; the callback saves it as the connection only after
+// the token exchange succeeds, so an abandoned sign-in changes nothing.
 model McpOAuthRequest {
   id                    String         @id @default(cuid())
   serverId              String
   server                AgentMcpServer @relation(fields: [serverId], references: [id], onDelete: Cascade)
   stateHash             String         @unique
   codeVerifierEncrypted String
+  connectionEncrypted   String?
   expectedIssuer        String
   issRequired           Boolean        @default(false)
   redirectUri           String

@@ -1167,6 +1167,67 @@ export const AgentMcpServerIdParamSchema = z.object({
   serverId: z.string().openapi({ example: "clx0987654321" }),
 });
 
+export const McpOAuthProbeBodySchema = z
+  .object({
+    url: z.string().openapi({ example: "https://mcp.example.com/mcp" }),
+  })
+  .openapi("McpOAuthProbeBody");
+
+export const McpOAuthProbeResultSchema = z
+  .object({
+    authType: z.enum(["none", "oauth", "header"]).openapi({
+      description:
+        "`none`: no sign-in needed. `oauth`: the server supports OAuth. `header`: a pasted token or header is needed.",
+    }),
+    issuer: z.string().nullable(),
+    scopes: z.array(z.string()),
+    supportsAutoRegistration: z.boolean(),
+  })
+  .openapi("McpOAuthProbeResult");
+
+export const McpOAuthStartBodySchema = z
+  .object({
+    clientId: z.string().nullable().optional().openapi({
+      description:
+        "OAuth client ID registered with the provider. Omit to reuse the one stored from an earlier connect.",
+    }),
+    clientSecret: z.string().nullable().optional().openapi({
+      description: "Optional client secret. Write-only; never returned.",
+    }),
+  })
+  .openapi("McpOAuthStartBody");
+
+export const McpOAuthStartResultSchema = z
+  .object({
+    authorizationUrl: z.string(),
+    expiresAt: z.string(),
+  })
+  .openapi("McpOAuthStartResult");
+
+export const McpOAuthCallbackQuerySchema = z.object({
+  state: z.string().optional(),
+  code: z.string().optional(),
+  iss: z.string().optional(),
+  error: z.string().optional(),
+});
+
+export const McpOAuthCallbackResultSchema = z
+  .object({
+    serverId: z.string(),
+    status: z.literal("connected"),
+    scopes: z.array(z.string()),
+    expiresAt: z.string().nullable(),
+  })
+  .openapi("McpOAuthCallbackResult");
+
+export const McpOAuthDisconnectResultSchema = z
+  .object({
+    disconnected: z.literal(true),
+    revoked: z.boolean(),
+    revokeError: z.string().nullable(),
+  })
+  .openapi("McpOAuthDisconnectResult");
+
 /** One server with decrypted credentials: runtime-kind agent token only. */
 export const AgentMcpServerResolvedSchema = z
   .object({
@@ -1825,7 +1886,7 @@ const TemplateItemBaseSchema = z.object({
   kind: TemplateItemKindSchema,
   key: z.string().openapi({
     description:
-      "Env var name, tool pattern, plugin name or cron name (cron items need a stable, non-empty name).",
+      "Env var name, tool pattern, plugin name, cron name or agent setting name (cron items need a stable, non-empty name).",
     example: "LINEAR_API_KEY",
   }),
   payload: z
@@ -1833,7 +1894,7 @@ const TemplateItemBaseSchema = z.object({
     .optional()
     .openapi({
       description:
-        "Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name).",
+        "Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents).",
       example: { value: "lin_abc", secret: true },
     }),
 });

@@ -21,6 +21,8 @@ Servers are registered per agent in the admin app (the `/agents/{id}/mcp-servers
 | `enabled` | Disabled servers are not started. |
 | `credentials` | Write-only name/value pairs, encrypted at rest. Reads show `***`. An update replaces the whole set; an empty object clears it. |
 
+To add an OAuth-protected server (paste the URL, click Connect, sign in), see the [connectors guide](./mcp-connectors.md).
+
 Credentials of a `stdio` server go into the child's environment. Credentials of an `http` server are sent as request headers.
 
 Prefer narrow credentials. Where a provider allows it, register a read-only token for scan and read use, and a separate write-scoped token (as a separate, disabled-by-default registration) for actions that change state.
@@ -86,5 +88,6 @@ Rotate credentials that have been exposed to Claude, such as a token in an env v
 
 ## Related
 
+- [mcp-connectors.md](./mcp-connectors.md) covers OAuth connectors: Connect, identity, client registration and reconnecting.
 - [agent-key-files.md](./agent-key-files.md) lists the admin and runtime files behind this feature.
 - [SECURITY.md](../SECURITY.md) for reporting vulnerabilities.

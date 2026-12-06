@@ -30,6 +30,7 @@ import {
 } from "./admin-ui-installation-repos-pages.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
 import {
+  type McpCardOptions,
   type McpServerItem,
   renderMcpServersCard,
 } from "./admin-ui-mcp-servers.ts";
@@ -1271,6 +1272,9 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/marketplaces": "extensions",
   "/marketplaces/delete": "extensions",
   "/mcp-servers": "extensions",
+  "/mcp-servers/probe": "extensions",
+  "/mcp-servers/:serverId/oauth/start": "extensions",
+  "/mcp-servers/:serverId/oauth/disconnect": "extensions",
   "/mcp-servers/:serverId/update": "extensions",
   "/mcp-servers/:serverId/toggle": "extensions",
   "/mcp-servers/:serverId/delete": "extensions",
@@ -1373,6 +1377,8 @@ export interface RenderAgentDetailPageOptions {
   marketplaces?: MarketplaceItem[];
   /** The agent's MCP servers (masked); absent hides the MCP Servers card. */
   mcpServers?: McpServerItem[];
+  /** OAuth probe/connect options for the MCP Servers card. */
+  mcpCard?: McpCardOptions;
   /**
    * GHE-2.5: the enterprise GitHub apps are configured. With isAdmin this
    * adds the GitHub username row; absent or
@@ -2617,7 +2623,12 @@ export function renderAgentDetailPage(
     access: `${identitySection}${canManage ? membersSection : ""}${authorAllowlistReviewSection}${authorAllowlistPatchSection}${slackSection}${githubSection}${tokensSection}`,
     extensions: `${toolsSection}${pluginsSection}${marketplacesSection}${
       opts?.mcpServers
-        ? renderMcpServersCard(agent.id, opts.mcpServers, canManage)
+        ? renderMcpServersCard(
+            agent.id,
+            opts.mcpServers,
+            canManage,
+            opts.mcpCard,
+          )
         : ""
     }`,
   };

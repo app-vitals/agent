@@ -5,7 +5,8 @@
  * the first applicable strategy in the order given (manual if configured,
  * then Client ID Metadata Documents, then Dynamic Client Registration).
  *
- * Only the manual strategy lives here: the operator registers the callback
+ * The manual strategy lives here (CIMD in mcp-oauth-cimd.ts, DCR in
+ * mcp-oauth-dcr.ts): the operator registers the callback
  * URL in the provider console and supplies the client ID (and optional
  * secret). No per-provider code. Errors never include the client ID or secret.
  */
@@ -86,7 +87,7 @@ export function selectRegistrationStrategy(
   if (!hit) {
     throw new McpOAuthError(
       "no_registration",
-      "no client registration method is available for this server",
+      "this server supports neither client ID metadata documents nor dynamic client registration; enter a client ID (and secret) in the Advanced client ID fields",
     );
   }
   return hit;

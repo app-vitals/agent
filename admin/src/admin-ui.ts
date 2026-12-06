@@ -83,7 +83,10 @@ import {
   renderSyncResult,
 } from "./admin-ui-installation-repos-pages.ts";
 import {
+  buildHeaderCredentials,
+  type McpCardOptions,
   parseCredentialLines,
+  parseProbeStep,
   readBuiltinSlackForm,
   readMcpServerForm,
 } from "./admin-ui-mcp-servers.ts";
@@ -142,12 +145,11 @@ import {
 } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
-import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import type { AgentTemplateService } from "./agent-templates.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
 import type { AgentToolService } from "./agent-tools.ts";
 import type { ToolsTokenEnsurer } from "./agent-tools-token.ts";
-import type { AgentService } from "./agents.ts";
+import type { AgentService, TemplateReconcileDep } from "./agents.ts";
 import {
   ACCOUNT_REQUIRED_MESSAGE,
   createAgent,
@@ -172,6 +174,7 @@ import {
   type MemberCreator,
 } from "./ensure-account-member.ts";
 import {
+  ApiError,
   ConflictError,
   ForbiddenError,
   NotFoundError,
@@ -192,6 +195,8 @@ import {
 } from "./http-chat-client.ts";
 import { parseByteRange } from "./http-range.ts";
 import { SLACK_BUILTIN_NAME } from "./mcp-builtin-slack.ts";
+import type { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
+import type { McpOAuthStore } from "./mcp-oauth-store.ts";
 import type { OktaAuthClient } from "./okta-auth-client.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 import type { PushService } from "./push-service.ts";
@@ -451,6 +456,18 @@ export interface AdminUIDeps {
     AgentMcpServerService,
     "list" | "create" | "update" | "delete"
   >;
+  /** Records who completed an OAuth sign-in. Optional (additive). */
+  mcpServerAuthorizer?: Pick<AgentMcpServerService, "markAuthorized">;
+  /**
+   * MCP OAuth connect (MCP-1.3). Optional (additive); absent hides the
+   * probe/Connect UI and 404s its routes.
+   */
+  mcpOAuthConnectService?: Pick<
+    McpOAuthConnectService,
+    "probe" | "start" | "callback" | "disconnect" | "redirectUri"
+  >;
+  /** Connection status per server, for the list badge. */
+  mcpOAuthStore?: Pick<McpOAuthStore, "getConnection">;
   agentMemberService: Pick<
     AgentMemberService,
     "listByEmail" | "exists" | "add" | "remove" | "listByAgentId"
@@ -503,7 +520,7 @@ export interface AdminUIDeps {
   /** Extension-supplied specialty defaults, consulted before the built-in type. */
   specialtyDefaults?: SpecialtyDefaultsResolver;
   /** ATP-2.2: seeds the resolved agent template inside the create transaction. */
-  templateReconcile?: Pick<AgentTemplateReconcileService, "reconcile">;
+  templateReconcile?: TemplateReconcileDep;
   /** Mints the tools-kind token for a newly created agent. */
   toolsTokenService?: ToolsTokenEnsurer;
   /**
@@ -1077,6 +1094,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     agentPluginService,
     agentMarketplaceService,
     agentMcpServerService,
+    mcpServerAuthorizer,
+    mcpOAuthConnectService,
+    mcpOAuthStore,
     agentMemberService,
     agentService,
     provisioner,
@@ -3086,7 +3106,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                           ? "GitHub App removed."
                           : successParam === "github_app_added"
                             ? "GitHub App added."
-                            : undefined;
+                            : successParam === "mcp_connected"
+                              ? "MCP server connected."
+                              : successParam === "mcp_disconnected"
+                                ? "MCP server disconnected."
+                                : undefined;
     const warningParam = c.req.query("warning");
     const warning =
       warningParam === "restrict_slack_no_members"
@@ -3227,9 +3251,30 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           marketplaces,
           ...(agentMcpServerService
             ? {
-                mcpServers: (await agentMcpServerService.list(agentId)).map(
-                  serializeAgentMcpServer,
+                mcpServers: await Promise.all(
+                  (await agentMcpServerService.list(agentId)).map(
+                    async (view) => ({
+                      ...serializeAgentMcpServer(view),
+                      oauthStatus:
+                        (await mcpOAuthStore?.getConnection(view.id))?.status ??
+                        null,
+                    }),
+                  ),
                 ),
+                ...(mcpOAuthConnectService
+                  ? {
+                      mcpCard: {
+                        oauth: {
+                          callbackUrl: (serverId: string) =>
+                            mcpOAuthConnectService.redirectUri(
+                              agentId,
+                              serverId,
+                            ),
+                        },
+                        probe: parseProbeStep((k) => c.req.query(k)),
+                      } satisfies McpCardOptions,
+                    }
+                  : {}),
               }
             : {}),
           ...(appsState ? { githubAppsState: appsState } : {}),
@@ -4182,9 +4227,16 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         );
       }
       const fields = readMcpServerForm(form, transport);
-      const creds = parseCredentialLines(
-        form.get("credentials")?.toString() ?? "",
-      );
+      // A pasted header token (probe "header" branch) is one credential;
+      // otherwise the free-form NAME=value lines.
+      const headerToken = form.get("headerToken")?.toString() ?? "";
+      const creds =
+        headerToken !== ""
+          ? buildHeaderCredentials(
+              form.get("headerName")?.toString() ?? "",
+              headerToken,
+            )
+          : parseCredentialLines(form.get("credentials")?.toString() ?? "");
       if (!creds.ok) throw new UnprocessableEntityError(creds.error);
       await service.create(
         agentId,
@@ -4257,6 +4309,149 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     mcpServerRoute(c, async (agentId, service) => {
       await service.delete(agentId, c.req.param("serverId") ?? "");
     }),
+  );
+
+  // ─── MCP OAuth connect (mcp-oauth 1.3) ────────────────────────────────────
+  // Probe a URL, then branch: oauth -> Connect, header -> masked token form
+  // (the create route above), none -> plain save. Client secrets, codes and
+  // tokens are never logged, rendered or put in a redirect.
+
+  async function mcpOAuthRoute(
+    c: Context<AdminUIEnv>,
+    needsForm: boolean,
+    run: (
+      agentId: string,
+      oauth: NonNullable<typeof mcpOAuthConnectService>,
+      servers: NonNullable<typeof agentMcpServerService>,
+      form: FormData,
+    ) => Promise<Response>,
+  ): Promise<Response> {
+    const agentId = c.req.param("id") ?? "";
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    if (!agentMcpServerService || !mcpOAuthConnectService) {
+      return new Response("Not found", { status: 404 });
+    }
+    let form = new FormData();
+    if (needsForm) {
+      try {
+        form = await c.req.formData();
+      } catch {
+        return c.redirect(mcpBack(agentId), 302);
+      }
+    }
+    try {
+      return await run(
+        agentId,
+        mcpOAuthConnectService,
+        agentMcpServerService,
+        form,
+      );
+    } catch (err) {
+      // Service errors carry safe messages (field names, never values).
+      if (err instanceof ApiError) {
+        return c.redirect(mcpBack(agentId, { error: err.message }), 302);
+      }
+      throw err;
+    }
+  }
+
+  app.post("/admin/agents/:id/mcp-servers/probe", requireAuth, (c) =>
+    mcpOAuthRoute(c, true, async (agentId, oauth, servers, form) => {
+      const name = form.get("name")?.toString().trim() ?? "";
+      const url = form.get("url")?.toString().trim() ?? "";
+      if (!name || !url) {
+        throw new UnprocessableEntityError("name and url are required");
+      }
+      const result = await oauth.probe(url);
+      const step: Record<string, string> = {
+        mcpProbe: result.authType,
+        mcpName: name,
+        mcpUrl: url,
+      };
+      if (result.authType === "oauth") {
+        // The callback URL embeds the server id, so the server is created now
+        // (no credentials) and Advanced can show the exact URL to register.
+        const created = await servers.create(
+          agentId,
+          {
+            name,
+            transport: "http",
+            command: null,
+            args: [],
+            url,
+            toolAllowlist: [],
+            credentials: {},
+          },
+          c.var.userEmail,
+        );
+        step.mcpServer = created.id;
+        if (result.issuer) step.mcpIssuer = result.issuer;
+        if (result.supportsAutoRegistration) step.mcpAuto = "1";
+      }
+      return c.redirect(mcpBack(agentId, step), 302);
+    }),
+  );
+
+  app.post(
+    "/admin/agents/:id/mcp-servers/:serverId/oauth/start",
+    requireAuth,
+    (c) =>
+      mcpOAuthRoute(c, true, async (agentId, oauth, servers, form) => {
+        const serverId = c.req.param("serverId") ?? "";
+        const identityLabel = form.get("identityLabel")?.toString().trim();
+        if (identityLabel) {
+          await servers.update(agentId, serverId, { identityLabel });
+        }
+        const clientId = form.get("clientId")?.toString().trim() || null;
+        const clientSecret = form.get("clientSecret")?.toString() || null;
+        const out = await oauth.start(agentId, serverId, {
+          clientId,
+          clientSecret: clientId ? clientSecret : null,
+          createdBy: c.var.userEmail,
+        });
+        return c.redirect(out.authorizationUrl, 302);
+      }),
+  );
+
+  // The provider redirects the browser here. It completes the sign-in as the
+  // signed-in user and returns to the Extensions section with a flash.
+  app.get(
+    "/admin/agents/:id/mcp-servers/:serverId/oauth/callback",
+    requireAuth,
+    (c) =>
+      mcpOAuthRoute(c, false, async (agentId, oauth) => {
+        const serverId = c.req.param("serverId") ?? "";
+        await oauth.callback(
+          agentId,
+          serverId,
+          new URL(c.req.url).searchParams,
+        );
+        if (c.var.userEmail) {
+          await mcpServerAuthorizer?.markAuthorized(
+            agentId,
+            serverId,
+            c.var.userEmail,
+          );
+        }
+        return c.redirect(mcpBack(agentId, { success: "mcp_connected" }), 302);
+      }),
+  );
+
+  app.post(
+    "/admin/agents/:id/mcp-servers/:serverId/oauth/disconnect",
+    requireAuth,
+    (c) =>
+      mcpOAuthRoute(c, false, async (agentId, oauth) => {
+        await oauth.disconnect(agentId, c.req.param("serverId") ?? "");
+        return c.redirect(
+          mcpBack(agentId, { success: "mcp_disconnected" }),
+          302,
+        );
+      }),
   );
 
   // ─── Plugin mutations (PUI-1.2) ───────────────────────────────────────────

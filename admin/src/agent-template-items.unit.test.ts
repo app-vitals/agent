@@ -8,9 +8,12 @@ import {
   AGENT_TEMPLATE_ITEM_KINDS,
   assertMarketplaceTemplateItem,
   assertTemplateEnvKeyAllowed,
+  isTemplateSettingKey,
   openTemplateItemPayload,
   sealTemplateItemPayload,
+  TEMPLATE_SETTING_KEYS,
 } from "./agent-template-items.ts";
+import { normalizeTemplateItem } from "./agent-templates.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import { makeStrictTokenCrypto } from "./token-crypto.ts";
 
@@ -119,5 +122,56 @@ describe("marketplace template items", () => {
     expect(() =>
       assertMarketplaceTemplateItem("m", { source: "o/r", ref: "a..b" }),
     ).toThrow("ref must be a plain branch, tag or sha");
+  });
+});
+
+describe("setting template items", () => {
+  it("lists setting as an item kind and allowlists restrictSlackToMembers", () => {
+    expect(AGENT_TEMPLATE_ITEM_KINDS).toContain("setting");
+    expect(TEMPLATE_SETTING_KEYS).toEqual(["restrictSlackToMembers"]);
+    expect(isTemplateSettingKey("restrictSlackToMembers")).toBe(true);
+    expect(isTemplateSettingKey("name")).toBe(false);
+  });
+
+  it("accepts an allowlisted key with a boolean value", () => {
+    expect(
+      normalizeTemplateItem({
+        kind: "setting",
+        key: "restrictSlackToMembers",
+        payload: { value: true },
+      }),
+    ).toEqual({
+      kind: "setting",
+      key: "restrictSlackToMembers",
+      payload: { value: true },
+    });
+  });
+
+  it("rejects an unknown key with 422", () => {
+    expect(() =>
+      normalizeTemplateItem({
+        kind: "setting",
+        key: "selfHosted",
+        payload: { value: true },
+      }),
+    ).toThrow(UnprocessableEntityError);
+  });
+
+  it("rejects a missing, non-boolean or extra payload with 422", () => {
+    for (const payload of [
+      undefined,
+      {},
+      { value: "true" },
+      { value: 1 },
+      { value: true, extra: 1 },
+    ]) {
+      expect(() =>
+        normalizeTemplateItem({
+          kind: "setting",
+          key: "restrictSlackToMembers",
+          ...(payload ? { payload } : {}),
+        }),
+      ).toThrow(UnprocessableEntityError);
+    }
   });
 });

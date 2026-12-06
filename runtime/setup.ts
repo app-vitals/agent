@@ -22,6 +22,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { AgentPlugin } from "@app-vitals/agent-admin";
+import { RUNTIME_ONLY_ENV_VARS } from "@app-vitals/agent-lib/child-env";
 import {
   resolveDefaultSpecialtyName,
   resolveSpecialtiesDir,
@@ -341,6 +342,22 @@ type ExecFn = (
   },
 ) => Promise<{ stdout: string; exitCode: number }>;
 
+/**
+ * Spawn env for `claude plugin ...` commands. Copies process.env at call time,
+ * drops the runtime-only secrets and both agent API keys (the plugin commands
+ * need neither), then layers `extra` last. Deliberately not buildChildEnv,
+ * which maps the tools key and logs when it is absent.
+ */
+export function pluginEnv(
+  extra: Record<string, string | undefined> = {},
+): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...process.env };
+  for (const key of RUNTIME_ONLY_ENV_VARS) delete env[key];
+  delete env.SHIPWRIGHT_AGENT_API_KEY;
+  delete env.SHIPWRIGHT_AGENT_TOOLS_API_KEY;
+  return { ...env, ...extra };
+}
+
 /** Max wall time for one subprocess before it is killed (5 minutes). */
 const DEFAULT_EXEC_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -515,7 +532,7 @@ async function runMarketplaceCommand(
 ): Promise<boolean> {
   const result = await execFn("claude", ["plugin", "marketplace", ...args], {
     cwd,
-    ...(opts.env ? { env: opts.env } : {}),
+    env: opts.env ?? pluginEnv(),
   });
   if (result.exitCode !== 0) {
     const hint = opts.failureHint ? ` — ${opts.failureHint}` : "";
@@ -576,7 +593,7 @@ async function reconcileRemoteMarketplace(
   const gh =
     owner !== null
       ? {
-          env: { ...process.env, SHIPWRIGHT_GH_OWNER: owner },
+          env: pluginEnv({ SHIPWRIGHT_GH_OWNER: owner }),
           failureHint: `remote marketplace ${row.name} (${slug}) could not be cloned or updated: install the GitHub App on ${owner} or add a repo from ${owner} to the agent's repo scope; under PAT auth, check the token can read ${slug}`,
         }
       : {};
@@ -726,7 +743,7 @@ export async function installPlugins(
       const extraAdd = await execFn(
         "claude",
         ["plugin", "marketplace", "add", dir],
-        { cwd },
+        { cwd, env: pluginEnv() },
       );
       if (extraAdd.exitCode !== 0) {
         console.warn(
@@ -752,7 +769,7 @@ export async function installPlugins(
       const add = await execFn(
         "claude",
         ["plugin", "marketplace", "add", shipwrightRepoRoot],
-        { cwd },
+        { cwd, env: pluginEnv() },
       );
       if (add.exitCode !== 0) {
         console.warn(
@@ -786,6 +803,7 @@ export async function installPlugins(
         if (allSpecs.includes(spec)) continue;
         const result = await execFn("claude", ["plugin", "uninstall", spec], {
           cwd,
+          env: pluginEnv(),
         });
         if (result.exitCode === 0) {
           nextLedger.plugins = nextLedger.plugins.filter((x) => x !== spec);
@@ -837,6 +855,7 @@ export async function installPlugins(
       );
       const uninstall = await execFn("claude", ["plugin", "uninstall", spec], {
         cwd,
+        env: pluginEnv(),
       });
       if (uninstall.exitCode !== 0) {
         console.warn(
@@ -853,6 +872,7 @@ export async function installPlugins(
       if (failedUninstalls.has(spec)) continue;
       const install = await execFn("claude", ["plugin", "install", spec], {
         cwd,
+        env: pluginEnv(),
       });
       if (install.exitCode !== 0) {
         console.warn(
@@ -869,6 +889,7 @@ export async function installPlugins(
       if (failedUninstalls.has(spec)) continue;
       const update = await execFn("claude", ["plugin", "update", spec], {
         cwd,
+        env: pluginEnv(),
       });
       if (update.exitCode !== 0) {
         console.warn(
