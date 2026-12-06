@@ -71,6 +71,12 @@ export interface BackendConfig {
 
 export interface BackendRegistry {
   list(): Promise<BackendConfig[]>;
+  /**
+   * Optional: asks the source of truth for fresh configs right now (e.g. new
+   * oauth tokens) after a backend answered 401. Must not throw. Registries
+   * without it get no 401 recovery.
+   */
+  reresolve?(): Promise<void>;
   /** Registers a change listener; returns an unsubscribe function. */
   onChange(cb: () => void): () => void;
 }
@@ -82,6 +88,17 @@ export interface BackendClient {
     args: Record<string, unknown> | undefined,
   ): Promise<CallToolResult>;
   close(): Promise<void>;
+}
+
+/**
+ * Thrown by a backend client when the remote answered 401. Fixed message: it
+ * never carries a header, token or response text.
+ */
+export class BackendUnauthorizedError extends Error {
+  constructor() {
+    super("backend rejected the credentials (401)");
+    this.name = "BackendUnauthorizedError";
+  }
 }
 
 export interface BackendConnector {
@@ -143,6 +160,11 @@ export class McpProxy {
   private readonly backends = new Map<string, ConnectedBackend>();
   private readonly servers = new Set<Server>();
   private syncChain: Promise<void> = Promise.resolve();
+  /** In-flight 401 recoveries by backend name, so concurrent 401s share one. */
+  private readonly recovering = new Map<
+    string,
+    Promise<ConnectedBackend | null>
+  >();
   private unsubscribe: (() => void) | null = null;
   private closed = false;
   /** False until the first sync finishes; that sync is the baseline, not a change. */
@@ -323,23 +345,108 @@ export class McpProxy {
       });
       return errorResult(`Unknown tool: ${name}`);
     }
-    try {
-      const result = await backend.client.callTool(parts.tool, args);
-      this.audit({
-        backend: parts.backend,
-        tool: parts.tool,
-        outcome: result.isError ? "error" : "ok",
-      });
-      return result;
-    } catch {
-      // The backend's error may echo credentials; return a fixed message.
-      this.audit({
-        backend: parts.backend,
-        tool: parts.tool,
-        outcome: "error",
-      });
+    const audit = (outcome: AuditOutcome) =>
+      this.audit({ backend: parts.backend, tool: parts.tool, outcome });
+    // The backend's error may echo credentials; results carry fixed messages.
+    const genericFailure = () => {
+      audit("error");
       return errorResult(`Tool ${name} failed in backend "${parts.backend}"`);
+    };
+    const reconnectNeeded = () => {
+      audit("error");
+      return errorResult(
+        `Backend "${parts.backend}" needs to be reconnected (authorization failed); ask the owner to reconnect it in the admin app`,
+      );
+    };
+
+    let result: CallToolResult;
+    try {
+      result = await backend.client.callTool(parts.tool, args);
+    } catch (err) {
+      if (
+        !(err instanceof BackendUnauthorizedError) ||
+        !this.registry.reresolve
+      ) {
+        return genericFailure();
+      }
+      this.log(
+        `mcp-proxy: backend "${parts.backend}" returned 401; re-resolving`,
+      );
+      const fresh = await this.recover(parts.backend, backend);
+      if (!fresh) return reconnectNeeded();
+      try {
+        result = await fresh.client.callTool(parts.tool, args);
+      } catch (retryErr) {
+        return retryErr instanceof BackendUnauthorizedError
+          ? reconnectNeeded()
+          : genericFailure();
+      }
     }
+    audit(result.isError ? "error" : "ok");
+    return result;
+  }
+
+  /**
+   * After a 401: one re-resolve, then a reconnect with the fresh config.
+   * Concurrent callers share the same recovery. Null when the backend could
+   * not be brought back.
+   */
+  private recover(
+    name: string,
+    stale: ConnectedBackend,
+  ): Promise<ConnectedBackend | null> {
+    const current = this.backends.get(name);
+    if (current && current !== stale) return Promise.resolve(current);
+    let pending = this.recovering.get(name);
+    if (!pending) {
+      pending = this.recoverOnce(name, stale).finally(() => {
+        this.recovering.delete(name);
+      });
+      this.recovering.set(name, pending);
+    }
+    return pending;
+  }
+
+  private async recoverOnce(
+    name: string,
+    stale: ConnectedBackend,
+  ): Promise<ConnectedBackend | null> {
+    try {
+      await this.registry.reresolve?.();
+    } catch {
+      this.log(`mcp-proxy: backend "${name}" re-resolve failed`);
+    }
+    const task = this.syncChain.then(async () => {
+      if (this.closed) return null;
+      const current = this.backends.get(name);
+      if (current && current !== stale) return current; // a sync replaced it
+      let configs: BackendConfig[];
+      try {
+        configs = await this.registry.list();
+      } catch {
+        return null;
+      }
+      const config = configs.find(
+        (c) => c.name === name && c.enabled && isValidBackendName(c.name),
+      );
+      if (current) {
+        this.backends.delete(name);
+        await this.closeClient(name, current.client);
+      }
+      if (!config) {
+        this.notifyToolListChanged();
+        return null;
+      }
+      const fresh = await this.connectBackend(config);
+      if (fresh) this.backends.set(name, fresh);
+      else this.notifyToolListChanged();
+      return fresh;
+    });
+    this.syncChain = task.then(
+      () => {},
+      () => {},
+    );
+    return task.catch(() => null);
   }
 
   /**
