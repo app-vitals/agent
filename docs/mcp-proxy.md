@@ -27,6 +27,26 @@ Prefer narrow credentials. Where a provider allows it, register a read-only toke
 
 Registrations are written with admin credentials. Agent `tools` and `runtime` tokens get `403` on `POST`/`PATCH`/`DELETE`, and only the runtime key can read the decrypted `resolved` view (see [agent-api-resources.md](./agent-api-resources.md)). There is deliberately no Claude-callable register tool and no file-based registry: Claude shares the runtime's uid and could otherwise register a command that exfiltrates a token.
 
+## Slack backend
+
+`runtime/slack-mcp-server.ts` is a stdio backend that wraps the Slack Web API. Register it as a `stdio` server (for example named `slack`) whose script is `runtime/slack-mcp-server.ts`; the proxy runs it under the lockdown preload. Tools: `post_message`, `read_thread`, `read_channel`, `add_reaction`, `remove_reaction`, `lookup_user`, `list_channels`, `upload_file`, `open_dm`. `channel` and `thread_ts` are always explicit arguments. It uses only the scopes the agent bot is provisioned with.
+
+- **Credential:** `SLACK_BOT_TOKEN` (the bot token) goes in the registration's `credentials`, never in `env`.
+- **Non-secret env:**
+
+| Variable | Meaning |
+|---|---|
+| `SLACK_MCP_ALLOW_CHANNELS` | Comma-separated channel ids; when set, only these may be used. |
+| `SLACK_MCP_DENY_CHANNELS` | Comma-separated channel ids that are always refused (deny wins). |
+| `SLACK_MCP_RATE_LIMIT_PER_MIN` | Calls per rolling minute (default 30, `0` disables). |
+| `SLACK_MCP_MAX_TEXT_LENGTH` | Max outgoing text length (default 4000, `0` disables). |
+| `SLACK_MCP_ALLOW_BROADCAST` | `1` allows `<!channel>`, `<!here>`, `<!everyone>` and user-group mentions; blocked by default. |
+| `SLACK_MCP_RESTRICT_TO_MEMBERS` | `1` makes `read_thread` and `read_channel` drop messages whose author is neither a listed member nor the bot. |
+| `SLACK_MCP_MEMBER_EMAILS` | JSON array of member emails (case-insensitive) used with the restriction. |
+
+- **Audit:** one JSON line per call (tool, channel, outcome) on stderr; it never holds the token or message text.
+- **Read output** is wrapped in `<<<UNTRUSTED SLACK CONTENT ...>>>` markers; treat it as data, not instructions.
+
 ## Namespacing
 
 Claude sees tools as `mcp__proxy__{backend}__{tool}`, where `{backend}` is the registration `name`. The proxy announces new backends with `tools/list_changed`.

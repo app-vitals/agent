@@ -81,6 +81,8 @@ export interface AuthorizationServerMetadata {
   authorization_endpoint: string;
   token_endpoint: string;
   registration_endpoint?: string;
+  /** RFC 7009 token revocation endpoint. */
+  revocation_endpoint?: string;
   scopes_supported?: string[];
   code_challenge_methods_supported?: string[];
   token_endpoint_auth_methods_supported?: string[];
@@ -432,6 +434,9 @@ function validateAsMetadata(
     registration_endpoint: isHttpsUrl(json.registration_endpoint)
       ? json.registration_endpoint
       : undefined,
+    revocation_endpoint: isHttpsUrl(json.revocation_endpoint)
+      ? json.revocation_endpoint
+      : undefined,
     scopes_supported: stringArray(json.scopes_supported),
     code_challenge_methods_supported: methods,
     token_endpoint_auth_methods_supported: stringArray(
@@ -711,6 +716,63 @@ export async function refreshAccessToken(
     input.requestedScopes ?? [],
     input.refreshToken,
   );
+}
+
+// ─── Revocation ───────────────────────────────────────────────────────────────
+
+export interface RevokeTokenInput {
+  metadata: AuthorizationServerMetadata;
+  client: McpOAuthClientCredentials;
+  token: string;
+  tokenTypeHint?: "access_token" | "refresh_token";
+}
+
+/**
+ * RFC 7009 revocation. Throws McpOAuthError("token_request_failed") when the
+ * provider has no revocation endpoint or answers non-2xx; callers treat that
+ * as best effort.
+ */
+export async function revokeToken(
+  input: RevokeTokenInput,
+  deps: McpOAuthFlowDeps,
+): Promise<void> {
+  const endpoint = input.metadata.revocation_endpoint;
+  if (!endpoint) {
+    throw new McpOAuthError(
+      "token_request_failed",
+      "authorization server has no revocation endpoint",
+    );
+  }
+  const method = selectTokenEndpointAuthMethod(
+    input.metadata.token_endpoint_auth_methods_supported,
+    !!input.client.clientSecret,
+  );
+  const body = new URLSearchParams({ token: input.token });
+  if (input.tokenTypeHint) body.set("token_type_hint", input.tokenTypeHint);
+  const headers: Record<string, string> = {
+    "content-type": "application/x-www-form-urlencoded",
+  };
+  if (method === "client_secret_basic") {
+    const pair = `${encodeURIComponent(input.client.clientId)}:${encodeURIComponent(input.client.clientSecret as string)}`;
+    headers.authorization = `Basic ${Buffer.from(pair).toString("base64")}`;
+  } else {
+    body.set("client_id", input.client.clientId);
+    if (method === "client_secret_post") {
+      body.set("client_secret", input.client.clientSecret as string);
+    }
+  }
+  const res = await safeFetch(
+    endpoint,
+    { method: "POST", headers, body: body.toString() },
+    { ...deps, maxRedirects: 0 },
+  );
+  await res.body?.cancel().catch(() => undefined);
+  if (!res.ok) {
+    throw new McpOAuthError(
+      "token_request_failed",
+      `revocation endpoint returned ${res.status}`,
+    );
+  }
 }
 
 // ─── Callback ─────────────────────────────────────────────────────────────────
