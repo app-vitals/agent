@@ -1052,6 +1052,16 @@ export const AgentMcpServerSchema = z
       description: "Credential names mapped to the masked value `***`.",
       example: { API_KEY: "***" },
     }),
+    authorizedBy: z.string().nullable().openapi({
+      description:
+        "The user who authorized the connection. Set by the server from the authenticated caller; never accepted from a request body.",
+      example: "admin@example.com",
+    }),
+    identityLabel: z.string().nullable().openapi({
+      description:
+        "Free text naming the account the server connects as (for example a bot account).",
+      example: "docs-bot",
+    }),
     createdAt: z
       .string()
       .datetime()
@@ -1077,6 +1087,9 @@ export const CreateAgentMcpServerBodySchema = z
       description:
         "Credential name to value (env for stdio, headers for http). Write-only: encrypted at rest, never returned.",
     }),
+    identityLabel: z.string().nullable().optional().openapi({
+      description: "Optional free text: the account the server connects as.",
+    }),
   })
   .openapi("CreateAgentMcpServerBody");
 
@@ -1092,6 +1105,9 @@ export const UpdateAgentMcpServerBodySchema = z
     credentials: z.record(z.string(), z.string()).optional().openapi({
       description:
         "Replaces the whole stored credential set; `{}` clears it. Write-only.",
+    }),
+    identityLabel: z.string().nullable().optional().openapi({
+      description: "Free text; `null` clears it.",
     }),
   })
   .openapi("UpdateAgentMcpServerBody");

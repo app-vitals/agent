@@ -2813,6 +2813,22 @@
               "API_KEY": "***"
             }
           },
+          "authorizedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The user who authorized the connection. Set by the server from the authenticated caller; never accepted from a request body.",
+            "example": "admin@example.com"
+          },
+          "identityLabel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Free text naming the account the server connects as (for example a bot account).",
+            "example": "docs-bot"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -2835,6 +2851,8 @@
           "toolAllowlist",
           "enabled",
           "credentials",
+          "authorizedBy",
+          "identityLabel",
           "createdAt",
           "updatedAt"
         ]
@@ -2898,6 +2916,13 @@
               "type": "string"
             },
             "description": "Credential name to value (env for stdio, headers for http). Write-only: encrypted at rest, never returned."
+          },
+          "identityLabel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional free text: the account the server connects as."
           }
         },
         "required": [
@@ -3026,6 +3051,13 @@
               "type": "string"
             },
             "description": "Replaces the whole stored credential set; `{}` clears it. Write-only."
+          },
+          "identityLabel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Free text; `null` clears it."
           }
         }
       },
@@ -7974,7 +8006,7 @@
       },
       "post": {
         "summary": "Add an MCP server",
-        "description": "Adds an MCP server to the agent. Credentials are encrypted and never returned. 409 when the agent already has this `name`; 422 on an invalid field.",
+        "description": "Adds an MCP server to the agent. Credentials are encrypted and never returned. 409 when the agent already has this `name`; 422 on an invalid field. Only the agent's owner or an admin may call this (403 otherwise); `authorizedBy` is set from the caller.",
         "parameters": [
           {
             "schema": {
@@ -8008,6 +8040,16 @@
           },
           "400": {
             "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the agent owner or an admin",
             "content": {
               "application/json": {
                 "schema": {
@@ -8152,6 +8194,16 @@
               }
             }
           },
+          "403": {
+            "description": "Only the agent owner or an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "MCP server not found",
             "content": {
@@ -8220,6 +8272,16 @@
         "responses": {
           "204": {
             "description": "MCP server removed"
+          },
+          "403": {
+            "description": "Only the agent owner or an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "description": "MCP server not found",

@@ -25,6 +25,10 @@ export interface McpServerItem {
   enabled: boolean;
   /** Credential names mapped to the masked placeholder. */
   credentials: Record<string, string>;
+  /** Who authorized the connection; null for servers added before MCP-1.3. */
+  authorizedBy?: string | null;
+  /** Free text: the account the server connects as. */
+  identityLabel?: string | null;
 }
 
 export type ParsedCredentials =
@@ -64,6 +68,7 @@ export interface McpServerFormFields {
   args?: string[];
   url?: string | null;
   toolAllowlist: string[];
+  identityLabel: string | null;
 }
 
 /** Transport-specific fields of the add/edit form (never the credentials). */
@@ -74,6 +79,7 @@ export function readMcpServerForm(
   const text = (k: string) => form.get(k)?.toString() ?? "";
   const base = {
     toolAllowlist: parseLines(text("toolAllowlist"), true),
+    identityLabel: text("identityLabel").trim() || null,
   };
   const name = text("name").trim();
   const withName = name ? { name } : {};
@@ -128,6 +134,18 @@ function transportFields(
         <textarea name="args" class="form-input mono" rows="2" placeholder="args, one per line">${escapeHtml((s?.args ?? []).join("\n"))}</textarea>`;
 }
 
+function identityCell(s: McpServerItem): string {
+  const connected = s.identityLabel
+    ? `<div data-identity-label>connected as ${escapeHtml(s.identityLabel)}</div>`
+    : "";
+  const by = s.authorizedBy
+    ? `<div data-authorized-by>authorized by ${escapeHtml(s.authorizedBy)}</div>`
+    : "";
+  return connected || by
+    ? `${connected}${by}`
+    : `<span style="color:var(--vos-text-muted)">unknown</span>`;
+}
+
 function renderRow(
   agentId: string,
   s: McpServerItem,
@@ -143,6 +161,7 @@ function renderRow(
       <td class="mono">${s.args.map((a) => escapeHtml(a)).join(" ")}</td>
       <td class="mono">${s.toolAllowlist.length === 0 ? `<span style="color:var(--vos-text-muted)">all tools</span>` : s.toolAllowlist.map((t) => escapeHtml(t)).join(", ")}</td>
       <td>${credentialsCell(s.credentials)}</td>
+      <td>${identityCell(s)}</td>
       <td>${s.enabled ? badge("enabled", "green") : badge("disabled", "gray")}</td>
       <td>${
         canManage
@@ -160,6 +179,7 @@ function renderRow(
             ${nameField}
             ${transportFields(s.transport, s)}
             <textarea name="toolAllowlist" class="form-input mono" rows="2" placeholder="tool allowlist, one per line (blank = all tools)">${escapeHtml(s.toolAllowlist.join("\n"))}</textarea>
+            <input name="identityLabel" type="text" class="form-input" placeholder="connected as (e.g. bot account name)" value="${escapeHtml(s.identityLabel ?? "")}" />
             <textarea name="credentials" class="form-input mono" rows="3" placeholder="NAME=value (blank keeps stored credentials)" autocomplete="off"></textarea>
             <p style="font-size:12px;color:var(--vos-text-muted);margin:0">${escapeHtml(CREDENTIAL_HELP_EDIT)}</p>
             <button type="submit" class="btn btn-primary" style="align-self:flex-start;font-size:12px">Save</button>
@@ -179,6 +199,7 @@ function renderAddForm(agentId: string): string {
         <input name="name" type="text" class="form-input mono" placeholder="name (e.g. docs)" required />
         ${transportFields(transport)}
         <textarea name="toolAllowlist" class="form-input mono" rows="2" placeholder="tool allowlist, one per line (blank = all tools)"></textarea>
+        <input name="identityLabel" type="text" class="form-input" placeholder="connected as (optional)" />
         <textarea name="credentials" class="form-input mono" rows="2" placeholder="NAME=value" autocomplete="off"></textarea>
         <button type="submit" class="btn btn-primary">Add ${transport} server</button>
       </form>`;
@@ -194,7 +215,7 @@ export function renderMcpServersCard(
 ): string {
   const rows =
     servers.map((s) => renderRow(agentId, s, canManage)).join("\n") ||
-    `<tr><td colspan="8" class="empty-state">No MCP servers.</td></tr>`;
+    `<tr><td colspan="9" class="empty-state">No MCP servers.</td></tr>`;
   return `<div class="card" id="mcp-servers-card">
       <div class="card-title">MCP Servers</div>
       <div class="data-table-wrapper">
@@ -207,6 +228,7 @@ export function renderMcpServersCard(
               <th>Args</th>
               <th>Allowlist</th>
               <th>Credentials</th>
+              <th>Identity</th>
               <th>State</th>
               <th></th>
             </tr>

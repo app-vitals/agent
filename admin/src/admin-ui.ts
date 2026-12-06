@@ -4164,15 +4164,20 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         form.get("credentials")?.toString() ?? "",
       );
       if (!creds.ok) throw new UnprocessableEntityError(creds.error);
-      await service.create(agentId, {
-        name: fields.name ?? "",
-        transport,
-        command: fields.command ?? null,
-        args: fields.args ?? [],
-        url: fields.url ?? null,
-        toolAllowlist: fields.toolAllowlist,
-        credentials: creds.credentials,
-      });
+      await service.create(
+        agentId,
+        {
+          name: fields.name ?? "",
+          transport,
+          command: fields.command ?? null,
+          args: fields.args ?? [],
+          url: fields.url ?? null,
+          toolAllowlist: fields.toolAllowlist,
+          credentials: creds.credentials,
+          identityLabel: fields.identityLabel,
+        },
+        c.var.userEmail,
+      );
     }),
   );
 
@@ -4192,10 +4197,15 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         if (!creds.ok) throw new UnprocessableEntityError(creds.error);
         credentials = creds.credentials;
       }
-      await service.update(agentId, serverId, {
-        ...fields,
-        ...(credentials ? { credentials } : {}),
-      });
+      await service.update(
+        agentId,
+        serverId,
+        {
+          ...fields,
+          ...(credentials ? { credentials } : {}),
+        },
+        c.var.userEmail,
+      );
     }),
   );
 
