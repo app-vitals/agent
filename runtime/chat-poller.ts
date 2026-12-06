@@ -16,7 +16,7 @@
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { wrapUntrusted } from "../lib/untrusted-text.ts";
+import { wrapUntrusted } from "@app-vitals/agent-lib/untrusted-text";
 import type { ClaudeRunResult, ProgressCallback } from "./claude.ts";
 import type { ChatServiceClient } from "./http-chat-service-client.ts";
 import { parseMarkers } from "./markers.ts";
