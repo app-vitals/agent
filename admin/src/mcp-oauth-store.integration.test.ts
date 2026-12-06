@@ -275,6 +275,40 @@ describeOrSkip("MCP OAuth store", () => {
       });
     });
 
+    it("stores the pending connection encrypted and returns it on consume", async () => {
+      await store.createRequest({
+        ...base(),
+        state: "state-conn",
+        connection: {
+          issuer: "https://auth.example.test",
+          clientId: "pending-client",
+          clientSecret: "pending-secret",
+          resource: "https://mcp.example.test/mcp",
+          scopes: ["files:read"],
+        },
+      });
+      const raw = await prisma.mcpOAuthRequest.findFirstOrThrow({
+        where: { serverId },
+      });
+      expect(JSON.stringify(raw)).not.toContain("pending-secret");
+      const r = await store.consumeRequest("state-conn");
+      expect(r.ok && r.request.connection).toMatchObject({
+        clientId: "pending-client",
+        clientSecret: "pending-secret",
+        scopes: ["files:read"],
+      });
+    });
+
+    it("leaves a request for another server unconsumed", async () => {
+      await store.createRequest({ ...base(), state: "state-scoped" });
+      expect(
+        await store.consumeRequest("state-scoped", "other-server"),
+      ).toEqual({ ok: false, reason: "unknown" });
+      const r = await store.consumeRequest("state-scoped", serverId);
+      expect(r.ok).toBe(true);
+      if (r.ok) expect(r.request.connection).toBeNull();
+    });
+
     it("only one of two concurrent consumers wins", async () => {
       await store.createRequest({ ...base(), state: "state-race" });
       const results = await Promise.all([

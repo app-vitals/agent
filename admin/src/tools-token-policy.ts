@@ -233,6 +233,30 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
     note: "mcp server write",
   },
   {
+    method: "POST",
+    path: "/agents/{id}/mcp-oauth/probe",
+    decision: D,
+    note: "mcp oauth connect",
+  },
+  {
+    method: "POST",
+    path: "/agents/{id}/mcp-servers/{serverId}/oauth/start",
+    decision: D,
+    note: "mcp oauth connect",
+  },
+  {
+    method: "GET",
+    path: "/agents/{id}/mcp-servers/{serverId}/oauth/callback",
+    decision: D,
+    note: "mcp oauth connect",
+  },
+  {
+    method: "DELETE",
+    path: "/agents/{id}/mcp-servers/{serverId}/oauth",
+    decision: D,
+    note: "mcp oauth connect",
+  },
+  {
     method: "GET",
     path: "/agents/{id}/github-apps",
     decision: A,
@@ -503,6 +527,22 @@ export const RUNTIME_TOKEN_DENYLIST: readonly ToolsTokenPolicyRule[] = [
   RD("POST", "/agents/{id}/mcp-servers", "mcp server write"),
   RD("PATCH", "/agents/{id}/mcp-servers/{serverId}", "mcp server write"),
   RD("DELETE", "/agents/{id}/mcp-servers/{serverId}", "mcp server write"),
+  RD("POST", "/agents/{id}/mcp-oauth/probe", "mcp oauth connect"),
+  RD(
+    "POST",
+    "/agents/{id}/mcp-servers/{serverId}/oauth/start",
+    "mcp oauth connect",
+  ),
+  RD(
+    "GET",
+    "/agents/{id}/mcp-servers/{serverId}/oauth/callback",
+    "mcp oauth connect",
+  ),
+  RD(
+    "DELETE",
+    "/agents/{id}/mcp-servers/{serverId}/oauth",
+    "mcp oauth connect",
+  ),
   RD("POST", "/agents/{id}/crons", "cron create"),
   RD("PATCH", "/agents/{id}/crons/{cronId}", "cron update"),
   RD("DELETE", "/agents/{id}/crons/{cronId}", "cron delete"),

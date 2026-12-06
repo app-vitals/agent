@@ -135,6 +135,7 @@ import {
   PrismaInstallationAgents,
   PrismaInstallationAudit,
 } from "./installation-ports.ts";
+import { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
 import { systemDnsResolver } from "./mcp-oauth-ssrf.ts";
 import { McpOAuthStore } from "./mcp-oauth-store.ts";
 import { McpOAuthTokenResolver } from "./mcp-oauth-token-resolver.ts";
@@ -327,6 +328,22 @@ export async function startAdmin(
   });
   const appBaseUrl =
     process.env.SHIPWRIGHT_ADMIN_APP_BASE_URL ?? `http://localhost:${port}`;
+  // MCP OAuth connect flow: tokens need the strict crypto (no plain text), so
+  // without SHIPWRIGHT_ENCRYPTION_KEY the routes answer 503.
+  const mcpOAuthCrypto = makeStrictTokenCrypto();
+  const mcpOAuthConnectService = mcpOAuthCrypto
+    ? new McpOAuthConnectService({
+        store: new McpOAuthStore(prisma, mcpOAuthCrypto),
+        servers: agentMcpServerService,
+        flowDeps: {
+          fetch,
+          resolve: systemDnsResolver,
+          clock: SystemClock(),
+          random: (n) => globalThis.crypto.getRandomValues(new Uint8Array(n)),
+        },
+        appBaseUrl,
+      })
+    : undefined;
   // Read once at startup (not per-request) and interpolated into the
   // service worker's cache name — see admin/src/pwa.ts's
   // buildServiceWorkerBody. Falls back to "0.0.0" if version.txt is
@@ -603,6 +620,7 @@ export async function startAdmin(
       agentEnvService,
       agentGitHubAppService,
       agentMcpServerService,
+      ...(mcpOAuthConnectService ? { mcpOAuthConnectService } : {}),
       agentCronJobService,
       agentCronRunService,
       agentCronRunStatsService,
