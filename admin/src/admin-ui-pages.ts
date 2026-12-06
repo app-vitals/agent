@@ -898,7 +898,7 @@ export function renderNewLocalAgentPage(
               value="true"
               onchange="document.getElementById('member-emails-fields').style.display=this.checked?'block':'none'"
             />
-            <label class="form-label" for="restrictSlackToMembers" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.restrictSlackToMembers}</label>
+            <label class="form-label" for="restrictSlackToMembers" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.restrictSlackToMembers}</label>${renderHelpTip("restrict-slack-to-members", TEMPLATE_SETTING_LABELS.restrictSlackToMembers)}
           </div>
           <p style="font-size:12px;color:var(--vos-text-muted);margin-top:-12px">
             When enabled, only AgentMember emails may message this agent over Slack. If the agent has no
@@ -2225,7 +2225,7 @@ export function renderAgentDetailPage(
                apart from "a different form was submitted, this field is
                absent" — see admin-ui.ts's POST /admin/agents/:id/settings. -->
           <input type="hidden" name="restrictSlackToMembers" value="false" />
-          <label class="form-label" for="restrictSlackToMembers" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.restrictSlackToMembers}</label>
+          <label class="form-label" for="restrictSlackToMembers" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.restrictSlackToMembers}</label>${renderHelpTip("restrict-slack-to-members", TEMPLATE_SETTING_LABELS.restrictSlackToMembers)}
         </div>
         <p style="font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px">
           When enabled, only AgentMember emails may message this agent over Slack. If the agent has no
