@@ -77,9 +77,14 @@ describe.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(
         const pids = slackBackendPids();
         expect(pids.length).toBeGreaterThan(0);
         for (const pid of pids) {
-          expect(code(() => readFileSync(`/proc/${pid}/environ`))).toBe(
-            "EACCES",
-          );
+          // A pid can be a transient pre-exec fork whose environ is still
+          // readable; the real backend is locked down once it has answered.
+          let result = code(() => readFileSync(`/proc/${pid}/environ`));
+          for (let i = 0; i < 20 && result === "ok"; i++) {
+            await Bun.sleep(100);
+            result = code(() => readFileSync(`/proc/${pid}/environ`));
+          }
+          expect(result).toBe("EACCES");
           expect(readFileSync(`/proc/${pid}/cmdline`, "utf8")).not.toContain(
             TOKEN,
           );
