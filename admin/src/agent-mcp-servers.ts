@@ -507,7 +507,11 @@ export class AgentMcpServerService {
       settings: merged.settings ? { ...merged.settings } : Prisma.DbNull,
       updatedAt: this.clock.now(),
     };
-    if (input.credentials !== undefined) {
+    if (merged.transport === "builtin") {
+      // A built-in entry stores no credentials: clear any left over from a
+      // stdio/http entry switched to builtin.
+      Object.assign(data, this.encryptCredentials({}));
+    } else if (input.credentials !== undefined) {
       Object.assign(data, this.encryptCredentials(merged.credentials));
       // Replacing the credentials re-authorizes the connection.
       if (authorizedBy) data.authorizedBy = authorizedBy;
