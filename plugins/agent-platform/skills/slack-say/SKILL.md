@@ -37,8 +37,10 @@ without waiting for the final response.
 ## Invocation
 
 ```bash
-bun run "${CLAUDE_PLUGIN_ROOT}/scripts/slack-say.ts" [--channel C] [--thread T] "text"
+bun run /opt/shipwright/marketplaces/app-vitals-agent/agent-platform/scripts/slack-say.ts [--channel C] [--thread T] "text"
 ```
+
+`CLAUDE_PLUGIN_ROOT` is unset in Bash, so use the installed path above rather than `${CLAUDE_PLUGIN_ROOT}/scripts/...`.
 
 - `text` — every non-flag argument is joined with a space, so an unquoted multi-word
   message still works.

@@ -80,8 +80,10 @@ Every invocation receives two injected Slack env vars (set by the agent runtime)
 Use the `slack-say` skill to post a one-line progress message mid-run without ending your turn:
 
 ```bash
-bun run ${CLAUDE_PLUGIN_ROOT}/scripts/slack-say.ts [--channel C] [--thread T] "progress text"
+bun run /opt/shipwright/marketplaces/app-vitals-agent/agent-platform/scripts/slack-say.ts [--channel C] [--thread T] "progress text"
 ```
+
+`CLAUDE_PLUGIN_ROOT` is unset in Bash, so use the installed path above — `${CLAUDE_PLUGIN_ROOT}/scripts/...` fails with "Module not found".
 
 When neither `--channel` nor `--thread` flags are passed, `slack-say` reads `SLACK_CHANNEL_ID` and `SLACK_THREAD_TS` from the environment. If no channel resolves, the text prints to stdout instead.
 
