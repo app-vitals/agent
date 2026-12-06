@@ -8,8 +8,8 @@
  * - child → runtime (stdout, one JSON object per line): `locked` once the child
  *   is non-dumpable, `ready` with its loopback port, `refreshed` after each
  *   refresh.
- * - runtime → child (stdin): the first line is the handoff (admin URL, agent id
- *   and the runtime key), sent only after `locked` has been verified; each
+ * - runtime → child (stdin): the first line is the handoff (admin URL, agent id,
+ *   the runtime key and, when the agent has one, the Slack bot token), sent only after `locked` has been verified; each
  *   later `refresh` line makes the child re-fetch its registry. Closing stdin
  *   (the runtime is gone) makes the child exit.
  */
@@ -19,6 +19,8 @@ export interface ProxyHandoff {
   apiUrl: string;
   agentId: string;
   apiKey: string;
+  /** The runtime's Slack bot token, when it has one. A secret. */
+  slackBotToken?: string;
 }
 
 export type ChildEvent =
@@ -34,6 +36,7 @@ export function encodeHandoff(handoff: ProxyHandoff): string {
     apiUrl: handoff.apiUrl,
     agentId: handoff.agentId,
     apiKey: handoff.apiKey,
+    ...(handoff.slackBotToken ? { slackBotToken: handoff.slackBotToken } : {}),
   })}\n`;
 }
 
@@ -54,10 +57,19 @@ export function parseHandoff(line: string): ProxyHandoff {
       throw new Error(`mcp-proxy: handoff.${field} must be a non-empty string`);
     }
   }
+  if (
+    v.slackBotToken !== undefined &&
+    (typeof v.slackBotToken !== "string" || v.slackBotToken === "")
+  ) {
+    throw new Error(
+      "mcp-proxy: handoff.slackBotToken must be a non-empty string",
+    );
+  }
   return {
     apiUrl: v.apiUrl as string,
     agentId: v.agentId as string,
     apiKey: v.apiKey as string,
+    ...(v.slackBotToken ? { slackBotToken: v.slackBotToken as string } : {}),
   };
 }
 

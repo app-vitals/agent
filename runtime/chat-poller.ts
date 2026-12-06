@@ -16,9 +16,11 @@
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { wrapUntrusted } from "@app-vitals/agent-lib/untrusted-text";
 import type { ClaudeRunResult, ProgressCallback } from "./claude.ts";
 import type { ChatServiceClient } from "./http-chat-service-client.ts";
 import { parseMarkers } from "./markers.ts";
+import { safeFilename } from "./safe-filename.ts";
 import {
   synthesizeSpeech,
   transcribeAudio,
@@ -111,25 +113,32 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
   /** Guards against a slow poll overlapping the next interval tick. */
   let pollInFlight = false;
 
-  async function processThread(threadId: string): Promise<void> {
+  async function processThread(
+    threadId: string,
+    kind?: string | null,
+  ): Promise<void> {
     const message = await client.claimMessage(threadId);
     if (!message) return; // no unclaimed messages — no-op
 
     const sessionKey = `chat:${threadId}`;
 
     // Pull an attachment into the workspace so Claude can Read it.
-    let runnerMessage = message.body;
+    // A message in an agent-to-agent "ask" thread comes from a peer agent, not
+    // a person: label it as untrusted information. Threads without a kind
+    // (older chat service) are treated as before.
+    const isAsk = kind === "ask";
+    const label = (text: string) =>
+      isAsk ? wrapUntrusted("peer-agent-ask", text) : text;
+    const labelledBody = label(message.body);
+    let runnerMessage = labelledBody;
     if (message.attachmentFilename && workspaceDir) {
       try {
         const bytes = await client.getAttachment(threadId, message.id);
         if (bytes) {
-          const safeFilename = message.attachmentFilename.replace(
-            /[^\w.-]+/g,
-            "_",
-          );
+          const safeName = safeFilename(message.attachmentFilename);
           const uploadsDir = join(workspaceDir, "uploads");
           await mkdir(uploadsDir, { recursive: true });
-          const filePath = join(uploadsDir, `${message.id}-${safeFilename}`);
+          const filePath = join(uploadsDir, `${message.id}-${safeName}`);
           await writeFile(filePath, bytes);
 
           // Voice note: transcribe and replace the runner message entirely
@@ -139,7 +148,7 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
           // transcribeAudioFn, or a null/blank transcript) falls through to
           // the generic attached-file note below.
           let transcript: string | null = null;
-          if (transcribeAudioFn && AUDIO_EXTENSION_REGEX.test(safeFilename)) {
+          if (transcribeAudioFn && AUDIO_EXTENSION_REGEX.test(safeName)) {
             try {
               transcript = await transcribeAudioFn(filePath, voiceConfig);
             } catch (err) {
@@ -153,8 +162,8 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
 
           runnerMessage =
             transcript && transcript.trim().length > 0
-              ? `[voice transcript: ${transcript.trim()}]`
-              : `${message.body}\n\n[Attached file: ${safeFilename} saved at ${filePath}]`;
+              ? `[voice transcript: ${label(transcript.trim())}]`
+              : `${labelledBody}\n\n[Attached file: ${safeName} saved at ${filePath}]`;
         }
       } catch (err) {
         console.error(
@@ -314,7 +323,7 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
     // Process each thread independently — errors on one must not block others
     await Promise.all(
       listResult.threads.map((thread) =>
-        processThread(thread.id).catch((err) => {
+        processThread(thread.id, thread.kind).catch((err) => {
           console.error(
             `[chat-poller] error processing thread ${thread.id}:`,
             err instanceof Error ? err.message : String(err),

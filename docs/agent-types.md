@@ -57,7 +57,7 @@ agent. It is meant to be specialized after creation through the admin API.
 
 Every agent created through the platform (admin form, API, self-serve) is seeded with
 `agent-platform@app-vitals-agent`, the platform's own baked-marketplace plugin (the
-`slack-say` progress-ping, `agent-admin` and `investigate-cron` skills under
+`slack-say` progress-ping (calls the proxy's `mcp__proxy__slack__post_message` tool; the agent needs that entry in `allowedTools`), `agent-admin` and `investigate-cron` skills under
 `plugins/agent-platform/skills/`). This is not per-specialty: it comes from
 `resolveDefaultPlugins()` in `lib/default-plugins.ts`, which prepends it to any plugins an
 extension's `specialtyDefaults()` supplies (deduped), so derived images get it without

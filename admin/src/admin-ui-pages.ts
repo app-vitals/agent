@@ -30,6 +30,7 @@ import {
 } from "./admin-ui-installation-repos-pages.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
 import {
+  type McpCardOptions,
   type McpServerItem,
   renderMcpServersCard,
 } from "./admin-ui-mcp-servers.ts";
@@ -41,6 +42,7 @@ import {
 } from "./admin-ui-styles.ts";
 import type { ManualStep } from "./agent-deletion-checklist.ts";
 import type { GitHubAppPrimary } from "./agent-github-apps.ts";
+import type { TemplateSettingKey } from "./agent-template-items.ts";
 import { isAudioFilename } from "./attachment-validation.ts";
 import { parseChatMarkers } from "./chat-markers.ts";
 import type { CronHelpLookup } from "./cron-help.ts";
@@ -455,6 +457,11 @@ export function renderAccountFilter(opts: RenderAccountFilterOptions): string {
 
 // ─── Agents list page ─────────────────────────────────────────────────────────
 
+export interface RenderAgentsPageOptionsAccountFilter {
+  accounts: { id: string; name: string }[];
+  accountId?: string;
+}
+
 export interface RenderAgentsPageOptions {
   successMsg?: string;
   manualSteps?: ManualStep[];
@@ -471,10 +478,7 @@ export interface RenderAgentsPageOptions {
    */
   queueActivityLinks?: boolean;
   /** Admin-only account filter (Account selector above the table). */
-  accountFilter?: {
-    accounts: { id: string; name: string }[];
-    accountId?: string;
-  };
+  accountFilter?: RenderAgentsPageOptionsAccountFilter;
 }
 
 export function renderAgentsPage(
@@ -632,6 +636,16 @@ function slackTokenCopy(
       };
 }
 
+export interface RenderNewLocalAgentPageOptionsTemplate {
+  items: NewAgentTemplateItem[];
+  allowEnv: boolean;
+}
+
+export interface RenderNewLocalAgentPageOptionsSelfServe {
+  remaining: number;
+  max: number;
+}
+
 export interface RenderNewLocalAgentPageOptions {
   error?: string;
   canProvision?: boolean;
@@ -644,7 +658,7 @@ export interface RenderNewLocalAgentPageOptions {
    * remaining agent quota and the prerequisites, and pins the type to
    * the self-serve specialty (the server forces it regardless).
    */
-  selfServe?: { remaining: number; max: number };
+  selfServe?: RenderNewLocalAgentPageOptionsSelfServe;
   /** Platform admins: accounts to pick from when more than one exists. */
   accountChoices?: { id: string; name: string }[];
   /**
@@ -652,7 +666,7 @@ export interface RenderNewLocalAgentPageOptions {
    * template-provided defaults and adds the opt-out checkbox; `allowEnv`
    * (platform admins) adds the explicit env override box.
    */
-  template?: { items: NewAgentTemplateItem[]; allowEnv: boolean };
+  template?: RenderNewLocalAgentPageOptionsTemplate;
 }
 
 export function renderNewLocalAgentPage(
@@ -896,7 +910,7 @@ export function renderNewLocalAgentPage(
               value="true"
               onchange="document.getElementById('member-emails-fields').style.display=this.checked?'block':'none'"
             />
-            <label class="form-label" for="restrictSlackToMembers" style="margin-bottom:0">Restrict Slack to members</label>
+            <label class="form-label" for="restrictSlackToMembers" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.restrictSlackToMembers}</label>${renderHelpTip("restrict-slack-to-members", TEMPLATE_SETTING_LABELS.restrictSlackToMembers)}
           </div>
           <p style="font-size:12px;color:var(--vos-text-muted);margin-top:-12px">
             When enabled, only AgentMember emails may message this agent over Slack. If the agent has no
@@ -1251,6 +1265,7 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/template/detach": "configuration",
   "/template/reattach": "configuration",
   "/template/reset": "configuration",
+  "/template/apply-settings": "configuration",
   "/envs/delete": "configuration",
   "/repos/add": "configuration",
   "/repos/delete": "configuration",
@@ -1271,6 +1286,9 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/marketplaces": "extensions",
   "/marketplaces/delete": "extensions",
   "/mcp-servers": "extensions",
+  "/mcp-servers/probe": "extensions",
+  "/mcp-servers/:serverId/oauth/start": "extensions",
+  "/mcp-servers/:serverId/oauth/disconnect": "extensions",
   "/mcp-servers/:serverId/update": "extensions",
   "/mcp-servers/:serverId/toggle": "extensions",
   "/mcp-servers/:serverId/delete": "extensions",
@@ -1318,6 +1336,10 @@ function stripManagementControls(html: string): string {
     )
     .replace(/<form\b[^>]*\bmethod="POST"[\s\S]*?<\/form>/gi, "")
     .replace(/<button\b[^>]*repo-removal-preview-btn[\s\S]*?<\/button>/gi, "");
+}
+
+export interface RenderAgentDetailPageOptionsTemplate {
+  detached: boolean;
 }
 
 export interface RenderAgentDetailPageOptions {
@@ -1373,6 +1395,8 @@ export interface RenderAgentDetailPageOptions {
   marketplaces?: MarketplaceItem[];
   /** The agent's MCP servers (masked); absent hides the MCP Servers card. */
   mcpServers?: McpServerItem[];
+  /** OAuth probe/connect options for the MCP Servers card. */
+  mcpCard?: McpCardOptions;
   /**
    * GHE-2.5: the enterprise GitHub apps are configured. With isAdmin this
    * adds the GitHub username row; absent or
@@ -1415,8 +1439,22 @@ export interface RenderAgentDetailPageOptions {
    * inherited/custom badges, the detach/reattach toggle and the per-item
    * reset controls.
    */
-  template?: { detached: boolean };
+  template?: RenderAgentDetailPageOptionsTemplate;
+  /** Allowlisted settings whose agent value differs from the template's. */
+  templateSettingDrift?: TemplateSettingDrift[];
 }
+
+/** One agent setting whose value differs from its resolved template's. */
+export interface TemplateSettingDrift {
+  key: TemplateSettingKey;
+  agentValue: boolean;
+  templateValue: boolean;
+}
+
+/** Label shown beside a template-settable agent field (agent and templates pages). */
+export const TEMPLATE_SETTING_LABELS: Record<TemplateSettingKey, string> = {
+  restrictSlackToMembers: "Restrict Slack to members",
+};
 
 export function renderAgentDetailPage(
   agent: AgentDetail,
@@ -1483,6 +1521,24 @@ export function renderAgentDetailPage(
     envResult && "sources" in envResult
       ? ((envResult as { sources?: Record<string, string> }).sources ?? {})
       : {};
+  const drift = tpl && !tpl.detached ? (opts?.templateSettingDrift ?? []) : [];
+  const onOff = (b: boolean) => (b ? "on" : "off");
+  const settingDriftHtml =
+    drift.length === 0
+      ? ""
+      : `<div id="template-setting-drift" style="margin-top:12px">
+        <p style="font-size:13px;margin-bottom:8px">The template sets different values for: ${drift
+          .map(
+            (d) =>
+              `<strong>${escapeHtml(TEMPLATE_SETTING_LABELS[d.key])}</strong> (agent ${onOff(d.agentValue)}, template ${onOff(d.templateValue)})`,
+          )
+          .join(
+            "; ",
+          )}. Template settings apply only when an agent is created; they are not synced automatically.</p>
+        <form method="POST" action="${agentPath}/template/apply-settings">
+          <button type="submit" class="btn btn-secondary">Apply template settings</button>
+        </form>
+      </div>`;
   const templateCard = tpl
     ? `<div class="card" id="template">
       <div class="card-title">Agent template${renderHelpTip("template-following-detached", "template following and detached")}${renderHelpTip("template-row-source", "template row sources")}</div>
@@ -1497,7 +1553,7 @@ export function renderAgentDetailPage(
         Rows marked <em>template</em> are managed from Settings &gt; Templates; editing one makes it <em>custom</em>.</p>
       <form method="POST" action="${agentPath}/template/detach" style="display:inline">
         <button type="submit" class="btn btn-secondary">Detach from template</button>
-      </form>
+      </form>${settingDriftHtml}
       <form method="POST" action="${agentPath}/template/reset" style="display:inline;margin-left:8px">
         <button type="submit" class="btn btn-secondary" title="Drop every override of a key the template defines">Reset all to template</button>
       </form>`
@@ -2185,7 +2241,7 @@ export function renderAgentDetailPage(
                apart from "a different form was submitted, this field is
                absent" — see admin-ui.ts's POST /admin/agents/:id/settings. -->
           <input type="hidden" name="restrictSlackToMembers" value="false" />
-          <label class="form-label" for="restrictSlackToMembers" style="margin-bottom:0">Restrict Slack to members</label>
+          <label class="form-label" for="restrictSlackToMembers" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.restrictSlackToMembers}</label>${renderHelpTip("restrict-slack-to-members", TEMPLATE_SETTING_LABELS.restrictSlackToMembers)}
         </div>
         <p style="font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px">
           When enabled, only AgentMember emails may message this agent over Slack. If the agent has no
@@ -2617,7 +2673,12 @@ export function renderAgentDetailPage(
     access: `${identitySection}${canManage ? membersSection : ""}${authorAllowlistReviewSection}${authorAllowlistPatchSection}${slackSection}${githubSection}${tokensSection}`,
     extensions: `${toolsSection}${pluginsSection}${marketplacesSection}${
       opts?.mcpServers
-        ? renderMcpServersCard(agent.id, opts.mcpServers, canManage)
+        ? renderMcpServersCard(
+            agent.id,
+            opts.mcpServers,
+            canManage,
+            opts.mcpCard,
+          )
         : ""
     }`,
   };

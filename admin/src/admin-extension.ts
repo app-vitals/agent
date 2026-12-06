@@ -107,6 +107,12 @@ export interface AdminPlatformServices {
   githubLookup?: GithubLookupService;
 }
 
+export interface AdminExtensionContextPush {
+  service: PushService;
+  maxDetail: string;
+  vapidPublicKey: string;
+}
+
 /** Everything an extension's hooks may need from the platform. */
 export interface AdminExtensionContext {
   env: NodeJS.ProcessEnv;
@@ -129,7 +135,7 @@ export interface AdminExtensionContext {
     cookie?: string | undefined;
   }) => Promise<string>;
   /** Web Push, present only when VAPID is fully configured. */
-  push?: { service: PushService; maxDetail: string; vapidPublicKey: string };
+  push?: AdminExtensionContextPush;
   /** Sentry, present only when SENTRY_DSN is set (as the admin API gets it). */
   sentryClient?: ErrorCapturingClient;
   /** Admin's pg pool (PLO-1.3), for pool-timeout capture context. */
@@ -203,6 +209,11 @@ export interface AdminBackgroundPass {
   tick(): Promise<unknown>;
 }
 
+export interface AdminOpenApiContributionPlaceAfter {
+  paths?: Record<string, string>;
+  schemas?: Record<string, string>;
+}
+
 /** OpenAPI fragments folded into the admin document (paths use `{param}`). */
 export interface AdminOpenApiContribution {
   paths?: Record<string, Record<string, unknown>>;
@@ -213,10 +224,7 @@ export interface AdminOpenApiContribution {
    * earlier). New keys without a placement are appended. Lets an extension's
    * routes keep a stable position in the generated document.
    */
-  placeAfter?: {
-    paths?: Record<string, string>;
-    schemas?: Record<string, string>;
-  };
+  placeAfter?: AdminOpenApiContributionPlaceAfter;
 }
 
 /** One settings-sidebar entry contributed by an extension. */

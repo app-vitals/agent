@@ -47,12 +47,15 @@ describe("baked marketplace manifests", () => {
     }
   });
 
-  test("slack-say skill and script ship in agent-platform", () => {
+  test("slack-say ships in agent-platform as a skill only", () => {
     const root = join(PLUGINS_DIR, "agent-platform");
     expect(existsSync(join(root, "skills", "slack-say", "SKILL.md"))).toBe(
       true,
     );
-    expect(existsSync(join(root, "scripts", "slack-say.ts"))).toBe(true);
+    expect(existsSync(join(root, "scripts", "slack-say.ts"))).toBe(false);
+    expect(
+      existsSync(join(root, "scripts", "slack-say.unit.test.ts")),
+    ).toBe(false);
   });
 
   test("Dockerfile copies the plugins dir from build into the marketplace root", () => {

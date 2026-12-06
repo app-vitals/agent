@@ -126,15 +126,40 @@ export function parseArgs(argv: string[]): PushArgs {
 }
 
 /** Message ending in the bypass hint, reproducing the user's original args. */
-export function refusalMessage(reason: string, rawArgs: string[]): string {
+export function refusalMessage(
+  reason: string,
+  rawArgs: string[],
+  guidance: string[] = [],
+): string {
   const cmd = ["git", "push", ...rawArgs].join(" ");
   return [
     `signed-push: refusing — ${reason}.`,
     "GitHub's commit API (used to create signed commits) cannot reproduce this exactly.",
+    ...guidance,
     "If an unsigned push is acceptable here, bypass the helper with:",
     `SHIPWRIGHT_SIGNED_COMMITS=off ${cmd}`,
   ].join("\n");
 }
+
+/** Verified-preserving alternatives to a force push (mirrors RUNTIME.md "Signed Commits"). */
+export const FORCE_PUSH_GUIDANCE = [
+  "",
+  "To keep commits verified, do not rewrite pushed history:",
+  "  - Catch up with the base branch by merging it: git merge origin/main (or gh pr update-branch <n>), then a normal git push.",
+  "  - Fix mistakes with a new commit on top instead of amend/rebase/squash.",
+  "  - If a rewrite is truly required, use the API: create the commit with",
+  "    POST /repos/{owner}/{repo}/git/commits, then move the ref with",
+  "    PATCH /repos/{owner}/{repo}/git/refs/heads/<branch> and force=true.",
+  "    (e.g. gh api -X PATCH repos/{owner}/{repo}/git/refs/heads/<branch> -f sha=<new> -F force=true)",
+  "Only bypass signing if a human approves an unsigned push:",
+];
+
+/** Guidance for deleting a branch, which the helper never replays. */
+export const DELETE_GUIDANCE = [
+  "",
+  "To delete a branch, use the API: gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/<branch>",
+  "Only bypass signing if a human approves an unsigned push:",
+];
 
 /** Throws a Refusal for push forms that never go through the replay. */
 export function assertReplayable(args: PushArgs): void {
@@ -147,7 +172,14 @@ export function assertReplayable(args: PushArgs): void {
         : args.all
           ? "--all/--mirror pushes are not supported"
           : undefined;
-  if (why) throw new Refusal(refusalMessage(why, args.raw));
+  if (why) {
+    const guidance = args.force
+      ? FORCE_PUSH_GUIDANCE
+      : args.delete
+        ? DELETE_GUIDANCE
+        : [];
+    throw new Refusal(refusalMessage(why, args.raw, guidance));
+  }
 }
 
 /** Resolve the single destination branch name for this push. */
@@ -163,9 +195,25 @@ export function resolveBranch(
   if (spec === undefined) {
     return currentBranch ?? refuse("HEAD is detached; name a branch to push");
   }
-  if (spec.startsWith("+")) refuse("a '+' refspec is a force push");
+  if (spec.startsWith("+")) {
+    throw new Refusal(
+      refusalMessage(
+        "a '+' refspec is a force push",
+        args.raw,
+        FORCE_PUSH_GUIDANCE,
+      ),
+    );
+  }
   const [src, dst = src] = spec.split(":") as [string, string?];
-  if (src === "") refuse("an empty source refspec deletes the remote branch");
+  if (src === "") {
+    throw new Refusal(
+      refusalMessage(
+        "an empty source refspec deletes the remote branch",
+        args.raw,
+        DELETE_GUIDANCE,
+      ),
+    );
+  }
   const strip = (r: string) => r.replace(/^refs\/heads\//, "");
   if (src !== "HEAD" && strip(src) !== currentBranch) {
     refuse(`only the checked-out branch can be pushed (got '${src}')`);

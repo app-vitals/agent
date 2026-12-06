@@ -77,13 +77,7 @@ Every invocation receives two injected Slack env vars (set by the agent runtime)
 | `SLACK_CHANNEL_ID` | Slack-triggered runs + cron runs | Slack channel ID to post into. Cron runs get this set to the configured alert/report channel. |
 | `SLACK_THREAD_TS` | Slack-triggered runs only | Slack thread timestamp for replying into a thread. Cron runs never receive this since they have no originating Slack thread. |
 
-Use the `slack-say` skill to post a one-line progress message mid-run without ending your turn:
-
-```bash
-bun run ${CLAUDE_PLUGIN_ROOT}/scripts/slack-say.ts [--channel C] [--thread T] "progress text"
-```
-
-When neither `--channel` nor `--thread` flags are passed, `slack-say` reads `SLACK_CHANNEL_ID` and `SLACK_THREAD_TS` from the environment. If no channel resolves, the text prints to stdout instead.
+Use the `slack-say` skill to post a one-line progress message mid-run without ending your turn. It calls the `mcp__proxy__slack__post_message` tool with `channel` set to `SLACK_CHANNEL_ID` and `thread_ts` set to `SLACK_THREAD_TS` (omit when unset). If `SLACK_CHANNEL_ID` is empty, skip the post and continue.
 
 @VOICE.md
 

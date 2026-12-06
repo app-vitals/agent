@@ -64,7 +64,6 @@ Layer structure (from root `CLAUDE.md`): composition roots (`index.ts`, `admin/s
 | `scripts/check-breaking-change.ts` (contract-path gate: linked task and downstream released-task check) | CI gate (pure logic + GitHub/task-store reads) | unit | high | n/a |
 | `scripts/consumer-smoke.ts`, `verify-browser-launch.ts`, `verify-cgroup-delegation.ts`, `signed-push.ts` | External integrations (registry, git remote) | integration | high | n/a |
 | `scripts/bin/gh`, `scripts/bin/git`, `git-credential-shipwright.sh` | Shell wrappers (credential handling) | integration | critical | n/a |
-| `plugins/agent-platform/scripts/slack-say.ts` | External integration (Slack) | integration | medium | n/a |
 | `index.ts`, `agent-types/specialist/templates/*`, `runtime/workspace/*.template` | Composition root + templates | smoke (boot) / unit (template rendering via content tests) | medium | n/a |
 | `charts/**` (agent chart, library chart, templates) | Deployment config (Helm) | integration (`helm template`/lint render checks) | high | n/a |
 | `docs/*.md` content contracts | Docs consistency | unit (content tests) | medium | n/a |
@@ -95,7 +94,7 @@ feature. Importance is prioritization-only and never excludes a feature from the
 | Admin startup and composition | main, server, admin-boot*, startup-policy-reconcile, service-integration, prisma-client, prisma-tx, admin/prisma schema and migrations | integration | core | y |
 | Cron execution and reporting | runtime cron-*, admin agent-cron-*, cron-run-now* | integration | core | y |
 | Claude session execution | runtime claude, sessions, process-tree-kill, run-telemetry, progress-milestones, claude-version, pricing, lib progress/claude-timeout/pricing | integration | core | y |
-| Slack and voice channel | runtime slack*, startup-dm, voice, piper-voice, markers, plugins slack-say | integration | core | y |
+| Slack and voice channel | runtime slack*, startup-dm, voice, piper-voice, markers | integration | core | y |
 | Runtime chat channel | chat-poller, http-chat-service-client, chat-token-reporter, lib/chat-notify | integration | core | y |
 | Chat service | chat thread/message services, stall-reaper, reply-notifier, routes, app, migrations | smoke | core | y |
 | Runtime startup and config sync | boot, entrypoint*, setup, config, cli-args, spawn-env, workspace-paths, sync-config-clone, plugin-sync-gate, agent-config-client, *-ref modules, Dockerfile, index.ts | smoke | core | y |

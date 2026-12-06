@@ -129,3 +129,34 @@ describe("gh wrapper — owner hint", () => {
     expect(existsSync(marker)).toBe(false);
   });
 });
+
+describe("git credential helper — filtered plugin env", () => {
+  test("returns the owner's token under the env pluginEnv produces", async () => {
+    const { RUNTIME_ONLY_ENV_VARS } = await import(
+      "@app-vitals/agent-lib/child-env"
+    );
+    const { pluginEnv } = await import("../runtime/setup.ts");
+    setTokens({ acme: "acme-token" });
+    const saved = { ...process.env };
+    try {
+      for (const k of RUNTIME_ONLY_ENV_VARS) process.env[k] = "leak";
+      process.env.SHIPWRIGHT_AGENT_API_KEY = "leak";
+      process.env.GH_TOKEN_FILE = join(home, "gh-token");
+      const env = pluginEnv({ SHIPWRIGHT_GH_OWNER: "acme" });
+      const r = spawnSync(
+        join(import.meta.dir, "bin", "git-credential-shipwright.sh"),
+        ["get"],
+        {
+          encoding: "utf8",
+          input: "protocol=https\nhost=github.com\n\n",
+          env: env as Record<string, string>,
+        },
+      );
+      expect(r.status).toBe(0);
+      expect(r.stdout).toContain("password=acme-token");
+    } finally {
+      for (const k of Object.keys(process.env)) delete process.env[k];
+      Object.assign(process.env, saved);
+    }
+  });
+});
