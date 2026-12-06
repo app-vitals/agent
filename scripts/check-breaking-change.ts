@@ -674,8 +674,9 @@ export async function run(
   let touched: string[];
   try {
     // Tests, fixtures, test-support and .d.ts files beneath the exported-source
-    // dirs are not contract changes. Other non-TS files there (JSON tokens,
-    // assets, runtime/Dockerfile) stay touched and, unclassified, need pairing.
+    // dirs, and runtime/workspace/*.template files, are not contract changes.
+    // Other non-TS files there (JSON tokens, assets, runtime/Dockerfile) stay
+    // touched and, unclassified, need pairing.
     touched = matchContractFiles(
       deps.changedFiles(base, head),
       deps.contractPaths,

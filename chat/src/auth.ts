@@ -19,19 +19,21 @@
 import type { MiddlewareHandler } from "hono";
 import type { ChatTokenServiceLike } from "./token-service.ts";
 
+export interface ChatAuthEnvVariables {
+  tokenId: string;
+  /** null = admin token (unrestricted); set = agent token scoped to this agent. */
+  agentId: string | null;
+  /**
+   * Repos the agent is scoped to.
+   * null  = admin token (unrestricted — no scoping applied).
+   * []    = agent token with no repos resolved (scoped-but-unknown; fail-safe restrictive).
+   * [...] = agent token with known repo scope.
+   */
+  repos: string[] | null;
+}
+
 export type ChatAuthEnv = {
-  Variables: {
-    tokenId: string;
-    /** null = admin token (unrestricted); set = agent token scoped to this agent. */
-    agentId: string | null;
-    /**
-     * Repos the agent is scoped to.
-     * null  = admin token (unrestricted — no scoping applied).
-     * []    = agent token with no repos resolved (scoped-but-unknown; fail-safe restrictive).
-     * [...] = agent token with known repo scope.
-     */
-    repos: string[] | null;
-  };
+  Variables: ChatAuthEnvVariables;
 };
 
 export interface CreateBearerAuthMiddlewareOptions {

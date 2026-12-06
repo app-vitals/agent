@@ -184,6 +184,7 @@ function supervisor(
     lockedDown?: boolean;
     timeoutMs?: number;
     parentEnv?: Record<string, string>;
+    slackBotToken?: () => string | undefined;
   } = {},
 ) {
   const children: FakeChild[] = [];
@@ -195,6 +196,7 @@ function supervisor(
     apiUrl: "http://admin.test",
     agentId: "a1",
     apiKey: KEY,
+    slackBotToken: opts.slackBotToken,
     claudeJsonPath,
     parentEnv: opts.parentEnv ?? {
       PATH: "/usr/bin",
@@ -264,6 +266,41 @@ describe("McpProxySupervisor.start", () => {
     child.say({ type: "ready", port: 4100 });
     await started;
     expect(h.sup.port).toBe(4100);
+  });
+
+  it("hands the Slack bot token over stdin only, never argv or env", async () => {
+    const TOKEN = "xoxb-unit-fake-slack-token";
+    const h = supervisor({
+      slackBotToken: () => TOKEN,
+      parentEnv: { PATH: "/usr/bin", SLACK_BOT_TOKEN: TOKEN },
+    });
+    const started = h.sup.start();
+    const child = h.children[0] as FakeChild;
+    await bootChild(child);
+    await started;
+    const { cmd, env } = h.spawns[0] as {
+      cmd: string[];
+      env: Record<string, string>;
+    };
+    expect(cmd.join(" ")).not.toContain(TOKEN);
+    expect(JSON.stringify(env)).not.toContain(TOKEN);
+    expect(child.written).toEqual([
+      encodeHandoff({
+        apiUrl: "http://admin.test",
+        agentId: "a1",
+        apiKey: KEY,
+        slackBotToken: TOKEN,
+      }),
+    ]);
+  });
+
+  it("omits the Slack bot token from the handoff when the agent has none", async () => {
+    const h = supervisor({ slackBotToken: () => "" });
+    const started = h.sup.start();
+    const child = h.children[0] as FakeChild;
+    await bootChild(child);
+    await started;
+    expect(child.written[0]).not.toContain("slackBotToken");
   });
 
   it("registers the proxy in ~/.claude.json once ready", async () => {

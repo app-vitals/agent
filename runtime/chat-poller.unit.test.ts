@@ -9,6 +9,7 @@ import { describe, expect, it, mock } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { wrapUntrusted } from "@app-vitals/agent-lib/untrusted-text";
 import { createChatPoller, deriveReply } from "./chat-poller.ts";
 import type { ClaudeRunResult, ProgressCallback } from "./claude.ts";
 import type { ChatServiceClient } from "./http-chat-service-client.ts";
@@ -125,6 +126,41 @@ describe("createChatPoller poll: thread with no unclaimed message", () => {
     await poller.pollOnce();
 
     expect(runner).not.toHaveBeenCalled();
+  });
+});
+
+// ─── poll: thread kind labelling ──────────────────────────────────────────────
+
+describe("createChatPoller poll: thread kind", () => {
+  async function runBodyFor(thread: Record<string, unknown>) {
+    const message = makeMessage("t-kind");
+    const client = makeFakeClient({
+      listThreads: async () => ({
+        threads: [{ ...makeThread("t-kind"), ...thread }],
+        total: 1,
+        limit: 50,
+        offset: 0,
+      }),
+      claimMessage: async () => message,
+      replyToMessage: async () => makeReplyResult(message),
+    });
+    const runner = mock(async () => ({ result: "ok" }));
+    await createChatPoller({ client, runner }).pollOnce();
+    return (runner.mock.calls[0] as unknown as [string])[0];
+  }
+
+  it("wraps the body of an ask thread as a peer-agent ask", async () => {
+    expect(await runBodyFor({ kind: "ask" })).toBe(
+      wrapUntrusted("peer-agent-ask", "Hello from user"),
+    );
+  });
+
+  it("leaves a normal thread unchanged", async () => {
+    expect(await runBodyFor({ kind: "chat" })).toBe("Hello from user");
+  });
+
+  it("leaves a thread with no kind unchanged", async () => {
+    expect(await runBodyFor({})).toBe("Hello from user");
   });
 });
 

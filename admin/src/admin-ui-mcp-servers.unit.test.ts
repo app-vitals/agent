@@ -5,9 +5,12 @@
 
 import { describe, expect, test } from "bun:test";
 import {
+  buildHeaderCredentials,
   type McpServerItem,
   parseCredentialLines,
   parseLines,
+  parseProbeStep,
+  readBuiltinSlackForm,
   readMcpServerForm,
   renderMcpServersCard,
 } from "./admin-ui-mcp-servers.ts";
@@ -162,5 +165,236 @@ describe("renderMcpServersCard identity (MCP-1.3)", () => {
     );
     expect(html).not.toContain("<b>x</b>");
     expect(html).toContain("unknown");
+  });
+});
+
+describe("built-in Slack settings panel", () => {
+  const slack: McpServerItem = {
+    id: "b1",
+    name: "slack",
+    transport: "builtin",
+    builtin: "slack",
+    command: null,
+    args: [],
+    url: null,
+    toolAllowlist: ["post_message"],
+    enabled: true,
+    credentials: {},
+    settings: {
+      allowChannels: ["C012ABC"],
+      denyChannels: ["G099"],
+      allowBroadcast: true,
+      rateLimitPerMin: 9,
+    },
+  };
+
+  test("shows the add form only when no Slack entry exists and the viewer can manage", () => {
+    expect(renderMcpServersCard("a1", [], true)).toContain(
+      'id="add-mcp-builtin-slack-form"',
+    );
+    expect(renderMcpServersCard("a1", [slack], true)).not.toContain(
+      'id="add-mcp-builtin-slack-form"',
+    );
+    expect(renderMcpServersCard("a1", [], false)).not.toContain("<form");
+  });
+
+  test("the edit panel pre-fills lists, toggle, rate limit and tools, with no credential field", () => {
+    const html = renderMcpServersCard("a1", [slack], true);
+    expect(html).toContain("built-in slack");
+    expect(html).toContain("C012ABC");
+    expect(html).toContain("G099");
+    expect(html).toContain('name="allowBroadcast" checked');
+    expect(html).toContain('value="9"');
+    expect(html).toContain('value="post_message" checked');
+    expect(html).not.toContain('value="open_dm" checked');
+    const edit = html.slice(
+      html.indexOf("edit-mcp-server-form"),
+      html.indexOf("</form>", html.indexOf("edit-mcp-server-form")),
+    );
+    expect(edit).not.toContain('name="credentials"');
+    expect(edit).not.toContain('name="command"');
+  });
+
+  test("hides the edit panel without manage rights", () => {
+    const html = renderMcpServersCard("a1", [slack], false);
+    expect(html).not.toContain("data-builtin-settings");
+    expect(html).toContain('data-mcp-server="slack"');
+  });
+
+  test("readBuiltinSlackForm parses lists, toggle, rate limit and tools", () => {
+    const f = new FormData();
+    f.set("allowChannels", "c01a, c01b\nc01c");
+    f.set("denyChannels", "");
+    f.set("allowBroadcast", "on");
+    f.set("rateLimitPerMin", " 20 ");
+    f.append("toolAllowlist", "post_message");
+    f.append("toolAllowlist", "open_dm");
+    expect(readBuiltinSlackForm(f)).toEqual({
+      toolAllowlist: ["post_message", "open_dm"],
+      identityLabel: null,
+      settings: {
+        allowChannels: ["c01a", "c01b", "c01c"],
+        denyChannels: [],
+        allowBroadcast: true,
+        rateLimitPerMin: 20,
+      },
+    });
+    const blank = readBuiltinSlackForm(new FormData());
+    expect(blank.settings).toMatchObject({
+      allowBroadcast: false,
+      rateLimitPerMin: null,
+    });
+  });
+});
+
+describe("MCP OAuth connect card (MCP-1.3)", () => {
+  const server: McpServerItem = {
+    id: "srv 1",
+    name: "docs",
+    transport: "http",
+    command: null,
+    args: [],
+    url: "https://mcp.example.com/mcp",
+    toolAllowlist: [],
+    enabled: true,
+    credentials: {},
+  };
+  const oauth = {
+    callbackUrl: (id: string) =>
+      `https://admin.example.test/admin/agents/a1/mcp-servers/${id}/oauth/callback`,
+  };
+  const card = (
+    servers: McpServerItem[],
+    probe?: Parameters<typeof renderMcpServersCard>[3] extends infer O
+      ? O extends { probe?: infer P }
+        ? P
+        : never
+      : never,
+  ) => renderMcpServersCard("a1", servers, true, { oauth, probe });
+
+  test("no probe form without the OAuth service", () => {
+    expect(renderMcpServersCard("a1", [], true)).not.toContain(
+      "add-mcp-url-form",
+    );
+    expect(card([])).toContain("add-mcp-url-form");
+  });
+
+  test("oauth probe: Connect plus Advanced with the exact callback URL", () => {
+    const html = card([server], {
+      authType: "oauth",
+      name: "docs",
+      url: "https://mcp.example.com/mcp",
+      serverId: "srv 1",
+      issuer: "https://auth.example.test",
+      supportsAutoRegistration: true,
+    });
+    const step = html.slice(html.indexOf('id="mcp-probe-step"'));
+    expect(step).toContain('data-probe="oauth"');
+    expect(step).toContain(
+      'value="https://admin.example.test/admin/agents/a1/mcp-servers/srv 1/oauth/callback"',
+    );
+    expect(step).toContain('name="clientId"');
+    expect(step).toContain('name="clientSecret" type="password"');
+    expect(step).toContain(">Connect</button>");
+  });
+
+  test("oauth probe without auto registration opens Advanced", () => {
+    const html = card([server], {
+      authType: "oauth",
+      name: "docs",
+      url: "https://mcp.example.com/mcp",
+      serverId: "srv 1",
+      supportsAutoRegistration: false,
+    });
+    expect(html).toContain("<details open data-advanced>");
+  });
+
+  test("header probe: masked password token field, name defaults to Authorization", () => {
+    const html = card([], {
+      authType: "header",
+      name: "docs",
+      url: "https://mcp.example.com/mcp",
+    });
+    const step = html.slice(html.indexOf('id="mcp-probe-step"'));
+    expect(step).toContain('data-probe="header"');
+    expect(step).toMatch(/name="headerToken" type="password"/);
+    expect(step).toContain(
+      'name="headerName" type="text" class="form-input mono" value="Authorization"',
+    );
+    expect(step).not.toContain("data-callback-url");
+  });
+
+  test("none probe: plain save, no token field, no Connect", () => {
+    const html = card([], {
+      authType: "none",
+      name: "docs",
+      url: "https://mcp.example.com/mcp",
+    });
+    const step = html.slice(html.indexOf('id="mcp-probe-step"'));
+    expect(step).toContain('data-probe="none"');
+    expect(step).not.toContain('type="password"');
+    expect(step).not.toContain("Connect");
+    expect(step).toContain("Save server");
+  });
+
+  test("probe values are escaped", () => {
+    const html = card([], {
+      authType: "none",
+      name: '"><script>x</script>',
+      url: "https://mcp.example.com/mcp",
+    });
+    expect(html).not.toContain("<script>x</script>");
+  });
+
+  test("list badges: connected, needs reconnect, and who", () => {
+    const html = card([
+      {
+        ...server,
+        oauthStatus: "connected",
+        authorizedBy: "o@example.com",
+        identityLabel: "docs-bot",
+      },
+      { ...server, id: "s2", name: "b", oauthStatus: "reconnect_needed" },
+    ]);
+    expect(html).toContain('data-oauth-status="connected"');
+    expect(html).toContain("authorized by o@example.com");
+    expect(html).toContain("connected as docs-bot");
+    expect(html).toContain('data-oauth-status="reconnect_needed"');
+    expect(html).toContain("needs reconnect");
+    expect(html).toContain("Reconnect");
+    expect(html).toContain("/oauth/disconnect");
+  });
+
+  test("the secret input never carries a value", () => {
+    const html = card([{ ...server, oauthStatus: "connected" }]);
+    expect(html).not.toMatch(/name="clientSecret"[^>]*value=/);
+  });
+
+  test("parseProbeStep reads whitelisted values only", () => {
+    const q = (m: Record<string, string>) => (k: string) => m[k];
+    expect(
+      parseProbeStep(q({ mcpProbe: "header", mcpName: "n", mcpUrl: "u" })),
+    ).toMatchObject({ authType: "header", name: "n", url: "u" });
+    expect(
+      parseProbeStep(q({ mcpProbe: "evil", mcpName: "n", mcpUrl: "u" })),
+    ).toBeUndefined();
+    expect(parseProbeStep(q({ mcpProbe: "none" }))).toBeUndefined();
+  });
+
+  test("buildHeaderCredentials adds Bearer to a bare Authorization token", () => {
+    expect(buildHeaderCredentials("Authorization", "tok")).toEqual({
+      ok: true,
+      credentials: { Authorization: "Bearer tok" },
+    });
+    expect(buildHeaderCredentials("Authorization", "Token abc")).toEqual({
+      ok: true,
+      credentials: { Authorization: "Token abc" },
+    });
+    expect(buildHeaderCredentials("X-Api-Key", "k")).toEqual({
+      ok: true,
+      credentials: { "X-Api-Key": "k" },
+    });
+    expect(buildHeaderCredentials(" ", "k").ok).toBe(false);
+    expect(buildHeaderCredentials("X", "").ok).toBe(false);
   });
 });

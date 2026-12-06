@@ -13,6 +13,7 @@ import {
   type BackendConfig,
   type BackendConnector,
   type BackendRegistry,
+  BackendUnauthorizedError,
   isValidBackendName,
   McpProxy,
   namespacedToolName,
@@ -267,6 +268,149 @@ describe("McpProxy listing and routing", () => {
 });
 
 // ─── Failures ─────────────────────────────────────────────────────────────────
+
+class ReresolvableRegistry extends FakeRegistry {
+  reresolves = 0;
+  onReresolve?: () => void;
+  async reresolve(): Promise<void> {
+    this.reresolves++;
+    this.onReresolve?.();
+  }
+}
+
+function setupReresolve(statuses: Array<"401" | "ok">) {
+  const registry = new ReresolvableRegistry([cfg("alpha", ["read"])]);
+  const audit: AuditEntry[] = [];
+  const logs: string[] = [];
+  const attempts: string[] = [];
+  let connects = 0;
+  const closed: number[] = [];
+  const connector: BackendConnector = {
+    async connect(config) {
+      const n = ++connects;
+      return {
+        listTools: async () => [tool("read")],
+        callTool: async () => {
+          const next = statuses.shift() ?? "ok";
+          attempts.push(`${n}:${next}`);
+          if (next === "401") throw new BackendUnauthorizedError();
+          return { content: [{ type: "text", text: `fresh-${config.name}` }] };
+        },
+        close: async () => {
+          closed.push(n);
+        },
+      };
+    },
+  };
+  const proxy = new McpProxy({
+    registry,
+    connector,
+    audit: (e) => audit.push(e),
+    log: (m) => logs.push(m),
+  });
+  return { registry, proxy, audit, logs, attempts, closed };
+}
+
+describe("McpProxy 401 re-resolve", () => {
+  it("re-resolves once, reconnects and retries once on a 401, then succeeds", async () => {
+    const t = setupReresolve(["401", "ok"]);
+    await t.proxy.start();
+    const result = await t.proxy.callTool("alpha__read", {});
+    expect(result.isError).toBeUndefined();
+    expect(textOf(result)).toBe("fresh-alpha");
+    expect(t.registry.reresolves).toBe(1);
+    expect(t.attempts).toEqual(["1:401", "2:ok"]);
+    expect(t.closed).toEqual([1]);
+    expect(t.audit).toEqual([
+      { backend: "alpha", tool: "read", outcome: "ok" },
+    ]);
+    await t.proxy.close();
+  });
+
+  it("returns a reconnect-needed error after a second 401, with no token", async () => {
+    const t = setupReresolve(["401", "401", "ok"]);
+    await t.proxy.start();
+    const result = await t.proxy.callTool("alpha__read", {});
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain('"alpha"');
+    expect(textOf(result)).toMatch(/reconnect/i);
+    expect(t.registry.reresolves).toBe(1);
+    expect(t.attempts).toEqual(["1:401", "2:401"]);
+    expect(t.audit).toEqual([
+      { backend: "alpha", tool: "read", outcome: "error" },
+    ]);
+    const all = JSON.stringify([textOf(result), t.logs, t.audit]);
+    expect(all).not.toContain(SECRET);
+    await t.proxy.close();
+  });
+
+  it("does not re-resolve on a non-401 failure", async () => {
+    const registry = new ReresolvableRegistry([cfg("alpha", ["read"])]);
+    const connector = new FakeConnector({
+      alpha: {
+        tools: [tool("read")],
+        call: async () => {
+          throw new Error(`boom ${SECRET}`);
+        },
+      },
+    });
+    const proxy = new McpProxy({
+      registry,
+      connector,
+      audit: () => {},
+      log: () => {},
+    });
+    await proxy.start();
+    const result = await proxy.callTool("alpha__read", {});
+    expect(result.isError).toBe(true);
+    expect(registry.reresolves).toBe(0);
+    expect(connector.connected).toEqual(["alpha"]);
+    await proxy.close();
+  });
+
+  it("behaves as a generic failure when the registry has no reresolve hook", async () => {
+    const t = setup([cfg("alpha", ["read"])], {
+      alpha: {
+        tools: [tool("read")],
+        call: async () => {
+          throw new BackendUnauthorizedError();
+        },
+      },
+    });
+    await t.proxy.start();
+    const result = await t.proxy.callTool("alpha__read", {});
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe('Tool alpha__read failed in backend "alpha"');
+    expect(t.connector.connected).toEqual(["alpha"]);
+    await t.proxy.close();
+  });
+
+  it("returns reconnect-needed when the reconnect itself fails", async () => {
+    const t = setupReresolve(["401"]);
+    await t.proxy.start();
+    t.registry.onReresolve = () => {
+      t.registry.configs = [];
+    };
+    const result = await t.proxy.callTool("alpha__read", {});
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toMatch(/reconnect/i);
+    expect(t.attempts).toEqual(["1:401"]);
+    await t.proxy.close();
+  });
+
+  it("shares one re-resolve between concurrent 401s on a backend", async () => {
+    const t = setupReresolve(["401", "401", "ok", "ok"]);
+    await t.proxy.start();
+    const [a, b] = await Promise.all([
+      t.proxy.callTool("alpha__read", {}),
+      t.proxy.callTool("alpha__read", {}),
+    ]);
+    expect(a.isError).toBeUndefined();
+    expect(b.isError).toBeUndefined();
+    expect(t.registry.reresolves).toBe(1);
+    await t.proxy.close();
+  });
+});
 
 describe("McpProxy failures", () => {
   it("audits a throwing backend call as error and leaks no secret or stack", async () => {

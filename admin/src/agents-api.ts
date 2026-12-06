@@ -128,6 +128,7 @@ import {
 import type { GithubSyncService } from "./github-sync.ts";
 import { normalizeGithubUsername } from "./github-username.ts";
 import type { InstallationReposService } from "./installation-repos-service.ts";
+import type { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
 import {
   AddAgentReposBodySchema,
   AgentChatTokenUsageDailySchema,
@@ -175,6 +176,13 @@ import {
   ErrorSchema,
   ListCronRunsQuerySchema,
   MarketplaceIdParamSchema,
+  McpOAuthCallbackQuerySchema,
+  McpOAuthCallbackResultSchema,
+  McpOAuthDisconnectResultSchema,
+  McpOAuthProbeBodySchema,
+  McpOAuthProbeResultSchema,
+  McpOAuthStartBodySchema,
+  McpOAuthStartResultSchema,
   type ModelBreakdownEntry,
   OkSchema,
   PatchAgentBodySchema,
@@ -285,6 +293,14 @@ export interface AdminDeps {
     AgentMcpServerService,
     "list" | "create" | "update" | "delete" | "listResolved"
   >;
+  /**
+   * MCP OAuth connect flow. Optional (additive); absent means the
+   * /agents/{id}/mcp-oauth and .../mcp-servers/{serverId}/oauth routes answer 503.
+   */
+  mcpOAuthConnectService?: Pick<
+    McpOAuthConnectService,
+    "probe" | "start" | "callback" | "disconnect"
+  >;
   agentMemberService: Pick<
     AgentMemberService,
     "add" | "listByAgentId" | "exists" | "listByEmail"
@@ -314,7 +330,8 @@ export interface AdminDeps {
   agentTemplateReconcileService?: Pick<
     AgentTemplateReconcileService,
     "reconcile" | "reset" | "setDetached"
-  >;
+  > &
+    Partial<Pick<AgentTemplateReconcileService, "resolveSettings">>;
   agentChatTokenService: Pick<
     AgentChatTokenService,
     "upsertDailyByModel" | "queryStats"
@@ -1362,6 +1379,94 @@ const deleteMcpServerRoute = createRoute({
     404: { description: "MCP server not found", ...jsonError },
     403: { description: "Only the agent owner or an admin", ...jsonError },
     503: { description: "MCP servers not configured", ...jsonError },
+  },
+});
+
+const mcpOAuthResponses = {
+  400: { description: "Invalid state, issuer or response", ...jsonError },
+  403: { description: "Only the agent owner or an admin", ...jsonError },
+  404: { description: "MCP server not found", ...jsonError },
+  422: { description: "Invalid or blocked request", ...jsonError },
+  502: { description: "Provider or server unreachable", ...jsonError },
+  503: { description: "MCP OAuth not configured", ...jsonError },
+};
+
+const probeMcpOAuthRoute = createRoute({
+  method: "post",
+  path: "/agents/{id}/mcp-oauth/probe",
+  summary: "Probe an MCP server URL for its sign-in needs",
+  description:
+    "Reports whether the server needs OAuth, a pasted token or nothing, with the discovered issuer. The fetch is SSRF-guarded: blocked or unreachable URLs get 422 or 502. Only the agent's owner or an admin may call this.",
+  request: {
+    params: AgentIdParamSchema,
+    body: {
+      content: { "application/json": { schema: McpOAuthProbeBodySchema } },
+    },
+  },
+  responses: {
+    200: {
+      description: "Probe result",
+      content: { "application/json": { schema: McpOAuthProbeResultSchema } },
+    },
+    ...mcpOAuthResponses,
+  },
+});
+
+const startMcpOAuthRoute = createRoute({
+  method: "post",
+  path: "/agents/{id}/mcp-servers/{serverId}/oauth/start",
+  summary: "Start an MCP OAuth sign-in",
+  description:
+    "Records the sign-in request and returns the provider's authorization URL. Only the agent's owner or an admin may call this.",
+  request: {
+    params: AgentMcpServerIdParamSchema,
+    body: {
+      content: { "application/json": { schema: McpOAuthStartBodySchema } },
+    },
+  },
+  responses: {
+    200: {
+      description: "Authorization URL",
+      content: { "application/json": { schema: McpOAuthStartResultSchema } },
+    },
+    ...mcpOAuthResponses,
+  },
+});
+
+const callbackMcpOAuthRoute = createRoute({
+  method: "get",
+  path: "/agents/{id}/mcp-servers/{serverId}/oauth/callback",
+  summary: "Finish an MCP OAuth sign-in",
+  description:
+    "The provider redirects here. Validates state and iss, exchanges the code with the stored PKCE verifier and stores the tokens. The response never contains a code or token. Only the agent's owner or an admin may call this.",
+  request: {
+    params: AgentMcpServerIdParamSchema,
+    query: McpOAuthCallbackQuerySchema,
+  },
+  responses: {
+    200: {
+      description: "Connected",
+      content: { "application/json": { schema: McpOAuthCallbackResultSchema } },
+    },
+    ...mcpOAuthResponses,
+  },
+});
+
+const disconnectMcpOAuthRoute = createRoute({
+  method: "delete",
+  path: "/agents/{id}/mcp-servers/{serverId}/oauth",
+  summary: "Disconnect an MCP OAuth sign-in",
+  description:
+    "Revokes the tokens at the provider (RFC 7009, best effort) and deletes the stored tokens either way; `revokeError` reports a failed revoke. Only the agent's owner or an admin may call this.",
+  request: { params: AgentMcpServerIdParamSchema },
+  responses: {
+    200: {
+      description: "Disconnected",
+      content: {
+        "application/json": { schema: McpOAuthDisconnectResultSchema },
+      },
+    },
+    ...mcpOAuthResponses,
   },
 });
 
@@ -3003,6 +3108,14 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
                 reconcile: deps.agentTemplateReconcileService.reconcile.bind(
                   deps.agentTemplateReconcileService,
                 ),
+                ...(deps.agentTemplateReconcileService.resolveSettings
+                  ? {
+                      resolveSettings:
+                        deps.agentTemplateReconcileService.resolveSettings.bind(
+                          deps.agentTemplateReconcileService,
+                        ),
+                    }
+                  : {}),
               },
             }
           : {}),
@@ -3755,6 +3868,64 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       throw new NotFoundError("MCP server not found");
     }
     return c.body(null, 204);
+  });
+
+  // ─── MCP OAuth connect ────────────────────────────────────────────────────
+  // Same owner-or-admin rule as the MCP server writes. Nothing returned here
+  // carries a code, token or secret.
+
+  const mcpOAuthService = () => {
+    if (!deps.mcpOAuthConnectService) {
+      throw new ApiError(503, "MCP OAuth is not configured");
+    }
+    return deps.mcpOAuthConnectService;
+  };
+
+  app.openapi(probeMcpOAuthRoute, async (c) => {
+    const { id: agentId } = c.req.valid("param");
+    await assertCanManageMcp(c, agentId);
+    const { url } = c.req.valid("json");
+    return c.json(await mcpOAuthService().probe(url), 200);
+  });
+
+  app.openapi(startMcpOAuthRoute, async (c) => {
+    const { id: agentId, serverId } = c.req.valid("param");
+    await assertCanManageMcp(c, agentId);
+    const body = c.req.valid("json");
+    const out = await mcpOAuthService().start(agentId, serverId, {
+      clientId: body.clientId,
+      clientSecret: body.clientSecret,
+      createdBy: mcpAuthorizer(c),
+    });
+    return c.json(
+      {
+        authorizationUrl: out.authorizationUrl,
+        expiresAt: out.expiresAt.toISOString(),
+      },
+      200,
+    );
+  });
+
+  app.openapi(callbackMcpOAuthRoute, async (c) => {
+    const { id: agentId, serverId } = c.req.valid("param");
+    await assertCanManageMcp(c, agentId);
+    const params = new URL(c.req.url).searchParams;
+    const out = await mcpOAuthService().callback(agentId, serverId, params);
+    return c.json(
+      {
+        serverId: out.serverId,
+        status: out.status,
+        scopes: out.scopes,
+        expiresAt: out.expiresAt ? out.expiresAt.toISOString() : null,
+      },
+      200,
+    );
+  });
+
+  app.openapi(disconnectMcpOAuthRoute, async (c) => {
+    const { id: agentId, serverId } = c.req.valid("param");
+    await assertCanManageMcp(c, agentId);
+    return c.json(await mcpOAuthService().disconnect(agentId, serverId), 200);
   });
 
   // ─── Cron-run token stats ──────────────────────────────────────────────────

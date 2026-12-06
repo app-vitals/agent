@@ -719,6 +719,16 @@ describe("renderAgentDetailPage — overview", () => {
     expect(html).not.toContain("delete-agent-form");
   });
 
+  test("renders the Restrict Slack help tip next to the access checkbox, default unchanged", () => {
+    const html = render();
+    expect(html.split('id="help-restrict-slack-to-members"').length - 1).toBe(
+      1,
+    );
+    expect(html).toContain("anyone in the connected Slack workspace");
+    const match = html.match(/<input[^>]*name="restrictSlackToMembers"[^>]*>/);
+    expect(match?.[0]).not.toContain("checked");
+  });
+
   test("renders a restrictSlackToMembers checkbox, unchecked when false", () => {
     const html = render();
     expect(html).toMatch(
@@ -5011,5 +5021,51 @@ describe("renderAgentDetailPage — help tooltips", () => {
     ]) {
       expect(html).not.toContain(`title="${t}`);
     }
+  });
+});
+
+// ─── renderAgentDetailSection: template setting drift ────────────────────────
+
+describe("renderAgentDetailSection: template setting drift", () => {
+  const render = (template: {
+    detached: boolean;
+    settingDrift?: {
+      key: "restrictSlackToMembers";
+      agentValue: boolean;
+      templateValue: boolean;
+    }[];
+  }) =>
+    renderAgentDetailSection(AGENT, {}, [], [], [], [], [], USER_NAME, true, {
+      timezone: "UTC",
+      template: { detached: template.detached },
+      templateSettingDrift: template.settingDrift,
+      section: "configuration",
+    });
+  const DRIFT = [
+    {
+      key: "restrictSlackToMembers" as const,
+      agentValue: false,
+      templateValue: true,
+    },
+  ];
+
+  test("drift shows the note and the apply button", () => {
+    const html = render({ detached: false, settingDrift: DRIFT });
+    expect(html).toContain('id="template-setting-drift"');
+    expect(html).toContain("Restrict Slack to members");
+    expect(html).toContain(`/admin/agents/${AGENT.id}/template/apply-settings`);
+    expect(html).toContain("Apply template settings");
+  });
+
+  test("no drift hides both", () => {
+    const html = render({ detached: false, settingDrift: [] });
+    expect(html).not.toContain("template-setting-drift");
+    expect(html).not.toContain("apply-settings");
+  });
+
+  test("detached hides both even with drift", () => {
+    const html = render({ detached: true, settingDrift: DRIFT });
+    expect(html).not.toContain("template-setting-drift");
+    expect(html).not.toContain("apply-settings");
   });
 });

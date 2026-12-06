@@ -30,14 +30,16 @@ type PrincipalsDeps = Parameters<typeof createPrincipalsApp>[0];
 type TemplatesDeps = Parameters<typeof createAgentTemplatesApp>[0];
 type GithubEnterpriseDeps = Parameters<typeof createGithubEnterpriseApp>[0];
 
+export interface PlatformApiDepsDoc {
+  env: Record<string, string | undefined>;
+  auth: MiddlewareHandler;
+}
+
 export interface PlatformApiDeps {
   runtime: AgentRuntimeDeps;
   adminApi: AdminDeps;
   /** Flag-gated GET /doc; omitted when no doc route should be mounted. */
-  doc?: {
-    env: Record<string, string | undefined>;
-    auth: MiddlewareHandler;
-  };
+  doc?: PlatformApiDepsDoc;
   accounts: AccountsDeps;
   principals: PrincipalsDeps;
   /** Optional so existing callers need not change (additive). */

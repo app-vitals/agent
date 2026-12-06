@@ -83,7 +83,11 @@ import {
   renderSyncResult,
 } from "./admin-ui-installation-repos-pages.ts";
 import {
+  buildHeaderCredentials,
+  type McpCardOptions,
   parseCredentialLines,
+  parseProbeStep,
+  readBuiltinSlackForm,
   readMcpServerForm,
 } from "./admin-ui-mcp-servers.ts";
 import {
@@ -109,6 +113,7 @@ import {
   renderProvisionCompletePage,
   renderProvisionXappTokenPage,
   settingsRedirectSection,
+  type TemplateSettingDrift,
 } from "./admin-ui-pages.ts";
 import { registerAdminPreferencesRoutes } from "./admin-ui-preferences.ts";
 import {
@@ -141,13 +146,15 @@ import {
 } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
-import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
+import {
+  TEMPLATE_SETTING_KEYS,
+  type TemplateSettingKey,
+} from "./agent-template-items.ts";
 import type { AgentTemplateService } from "./agent-templates.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
-import { resolveMintKind } from "./tools-token-policy.ts";
 import type { AgentToolService } from "./agent-tools.ts";
 import type { ToolsTokenEnsurer } from "./agent-tools-token.ts";
-import type { AgentService } from "./agents.ts";
+import type { AgentService, TemplateReconcileDep } from "./agents.ts";
 import {
   ACCOUNT_REQUIRED_MESSAGE,
   createAgent,
@@ -172,6 +179,7 @@ import {
   type MemberCreator,
 } from "./ensure-account-member.ts";
 import {
+  ApiError,
   ConflictError,
   ForbiddenError,
   NotFoundError,
@@ -191,6 +199,9 @@ import {
   toPolledMessage,
 } from "./http-chat-client.ts";
 import { parseByteRange } from "./http-range.ts";
+import { SLACK_BUILTIN_NAME } from "./mcp-builtin-slack.ts";
+import type { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
+import type { McpOAuthStore } from "./mcp-oauth-store.ts";
 import type { OktaAuthClient } from "./okta-auth-client.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 import type { PushService } from "./push-service.ts";
@@ -239,16 +250,19 @@ import {
   DEFAULT_TIMEZONE,
   TIMEZONE_COOKIE,
 } from "./timezone-resolver.ts";
+import { resolveMintKind } from "./tools-token-policy.ts";
 import type { UserPrefsService } from "./user-prefs.ts";
 
+export interface AdminUIEnvVariables {
+  userEmail: string;
+  isAdmin: boolean;
+  settingsNav?: SettingsNav;
+  /** Display timezone resolved for this request (user, cookie, default). */
+  timezone?: string;
+}
+
 export type AdminUIEnv = {
-  Variables: {
-    userEmail: string;
-    isAdmin: boolean;
-    settingsNav?: SettingsNav;
-    /** Display timezone resolved for this request (user, cookie, default). */
-    timezone?: string;
-  };
+  Variables: AdminUIEnvVariables;
 };
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -379,6 +393,25 @@ interface PrismaLike {
   };
 }
 
+export interface AdminUIDepsAccountServices {
+  accounts: Pick<
+    AccountService,
+    | "getByMemberEmail"
+    | "update"
+    | "countAgents"
+    | "listWithCounts"
+    | "getWithCounts"
+    | "listAgents"
+  >;
+  members: Pick<
+    AccountMemberService,
+    "listByAccount" | "getByEmail" | "add" | "remove" | "promote" | "demote"
+  >;
+  invites: Pick<AccountInviteService, "create" | "listPending" | "revoke">;
+  /** SSP-8.2: admin account edits + suspend/reactivate side effects. */
+  lifecycle: Pick<AccountLifecycle, "update">;
+}
+
 export interface AdminUIDeps {
   prisma: PrismaLike;
   /**
@@ -449,6 +482,18 @@ export interface AdminUIDeps {
     AgentMcpServerService,
     "list" | "create" | "update" | "delete"
   >;
+  /** Records who completed an OAuth sign-in. Optional (additive). */
+  mcpServerAuthorizer?: Pick<AgentMcpServerService, "markAuthorized">;
+  /**
+   * MCP OAuth connect (MCP-1.3). Optional (additive); absent hides the
+   * probe/Connect UI and 404s its routes.
+   */
+  mcpOAuthConnectService?: Pick<
+    McpOAuthConnectService,
+    "probe" | "start" | "callback" | "disconnect" | "redirectUri"
+  >;
+  /** Connection status per server, for the list badge. */
+  mcpOAuthStore?: Pick<McpOAuthStore, "getConnection">;
   agentMemberService: Pick<
     AgentMemberService,
     "listByEmail" | "exists" | "add" | "remove" | "listByAgentId"
@@ -501,7 +546,7 @@ export interface AdminUIDeps {
   /** Extension-supplied specialty defaults, consulted before the built-in type. */
   specialtyDefaults?: SpecialtyDefaultsResolver;
   /** ATP-2.2: seeds the resolved agent template inside the create transaction. */
-  templateReconcile?: Pick<AgentTemplateReconcileService, "reconcile">;
+  templateReconcile?: TemplateReconcileDep;
   /** Mints the tools-kind token for a newly created agent. */
   toolsTokenService?: ToolsTokenEnsurer;
   /**
@@ -619,24 +664,7 @@ export interface AdminUIDeps {
    * setting; absent → no /admin/account(s) routes, no nav entry, no quota
    * notice and no Account column.
    */
-  accountServices?: {
-    accounts: Pick<
-      AccountService,
-      | "getByMemberEmail"
-      | "update"
-      | "countAgents"
-      | "listWithCounts"
-      | "getWithCounts"
-      | "listAgents"
-    >;
-    members: Pick<
-      AccountMemberService,
-      "listByAccount" | "getByEmail" | "add" | "remove" | "promote" | "demote"
-    >;
-    invites: Pick<AccountInviteService, "create" | "listPending" | "revoke">;
-    /** SSP-8.2: admin account edits + suspend/reactivate side effects. */
-    lifecycle: Pick<AccountLifecycle, "update">;
-  };
+  accountServices?: AdminUIDepsAccountServices;
   /**
    * IANA timezone name for date/time display in the admin UI.
    * Defaults to "America/Los_Angeles" when absent.
@@ -1075,6 +1103,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     agentPluginService,
     agentMarketplaceService,
     agentMcpServerService,
+    mcpServerAuthorizer,
+    mcpOAuthConnectService,
+    mcpOAuthStore,
     agentMemberService,
     agentService,
     provisioner,
@@ -1825,6 +1856,39 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       agentService.getDetail(agentId),
     ]);
     return scopeCanManageAgent(scope, agent?.accountId);
+  }
+
+  // Template `setting` values for an agent that differ from its own. Settings
+  // are applied only at creation, so this is the manual-sync drift view.
+  // Empty for a detached agent or when the resolver is not wired.
+  async function templateSettingDrift(agent: {
+    accountId?: string | null;
+    specialty: string;
+    templateDetached?: boolean;
+    restrictSlackToMembers: boolean;
+  }): Promise<TemplateSettingDrift[]> {
+    if (agent.templateDetached === true) return [];
+    const resolve = templateReconcile?.resolveSettings;
+    if (!resolve) return [];
+    try {
+      const wanted = await resolve.call(templateReconcile, {
+        accountId: agent.accountId ?? null,
+        specialty: agent.specialty,
+      });
+      const drift: TemplateSettingDrift[] = [];
+      for (const key of TEMPLATE_SETTING_KEYS) {
+        const templateValue = wanted[key];
+        if (
+          typeof templateValue === "boolean" &&
+          templateValue !== agent[key]
+        ) {
+          drift.push({ key, agentValue: agent[key], templateValue });
+        }
+      }
+      return drift;
+    } catch {
+      return [];
+    }
   }
 
   const ERROR_MESSAGES: Record<string, string> = {
@@ -3084,7 +3148,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                           ? "GitHub App removed."
                           : successParam === "github_app_added"
                             ? "GitHub App added."
-                            : undefined;
+                            : successParam === "mcp_connected"
+                              ? "MCP server connected."
+                              : successParam === "mcp_disconnected"
+                                ? "MCP server disconnected."
+                                : successParam === "template_settings_applied"
+                                  ? "Template settings applied."
+                                  : undefined;
     const warningParam = c.req.query("warning");
     const warning =
       warningParam === "restrict_slack_no_members"
@@ -3225,9 +3295,30 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           marketplaces,
           ...(agentMcpServerService
             ? {
-                mcpServers: (await agentMcpServerService.list(agentId)).map(
-                  serializeAgentMcpServer,
+                mcpServers: await Promise.all(
+                  (await agentMcpServerService.list(agentId)).map(
+                    async (view) => ({
+                      ...serializeAgentMcpServer(view),
+                      oauthStatus:
+                        (await mcpOAuthStore?.getConnection(view.id))?.status ??
+                        null,
+                    }),
+                  ),
                 ),
+                ...(mcpOAuthConnectService
+                  ? {
+                      mcpCard: {
+                        oauth: {
+                          callbackUrl: (serverId: string) =>
+                            mcpOAuthConnectService.redirectUri(
+                              agentId,
+                              serverId,
+                            ),
+                        },
+                        probe: parseProbeStep((k) => c.req.query(k)),
+                      } satisfies McpCardOptions,
+                    }
+                  : {}),
               }
             : {}),
           ...(appsState ? { githubAppsState: appsState } : {}),
@@ -3244,7 +3335,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           ...(installationRepos ? { installationRepos } : {}),
           ...(installationSync ? { installationSync } : {}),
           ...(agentsApi
-            ? { template: { detached: agent.templateDetached === true } }
+            ? {
+                template: { detached: agent.templateDetached === true },
+                templateSettingDrift: await templateSettingDrift(agent),
+              }
             : {}),
         },
       ),
@@ -3452,6 +3546,40 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   app.post("/admin/agents/:id/template/reattach", requireAuth, (c) =>
     templateAction(c, "reattach"),
+  );
+
+  // Manual sync of the template's `setting` items onto the agent. Not part of
+  // the OpenAPI document; only allowlisted fields are ever written.
+  app.post(
+    "/admin/agents/:id/template/apply-settings",
+    requireAuth,
+    async (c) => {
+      const agentId = c.req.param("id") ?? "";
+      if (
+        !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+      ) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const fail = (error: string) =>
+        c.redirect(agentSectionPath(agentId, "configuration", { error }), 302);
+      const agent = await agentService.getDetail(agentId);
+      if (!agent) return new Response("Agent not found", { status: 404 });
+      if (agent.templateDetached === true) {
+        return fail("Agent is detached from its template.");
+      }
+      const drift = await templateSettingDrift(agent);
+      if (drift.length > 0) {
+        const fields: Partial<Record<TemplateSettingKey, boolean>> = {};
+        for (const d of drift) fields[d.key] = d.templateValue;
+        await agentService.updateFields(agentId, fields);
+      }
+      return c.redirect(
+        agentSectionPath(agentId, "configuration", {
+          success: "template_settings_applied",
+        }),
+        302,
+      );
+    },
   );
 
   app.post("/admin/agents/:id/template/reset", requireAuth, async (c) => {
@@ -4157,13 +4285,39 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   app.post("/admin/agents/:id/mcp-servers", requireAuth, (c) =>
     mcpServerRoute(c, async (agentId, service, form) => {
       const transport = form.get("transport")?.toString();
+      if (transport === "builtin") {
+        // Built-in Slack: non-secret settings only, no credentials.
+        const b = readBuiltinSlackForm(form);
+        await service.create(
+          agentId,
+          {
+            name: SLACK_BUILTIN_NAME,
+            transport: "builtin",
+            builtin: "slack",
+            toolAllowlist: b.toolAllowlist,
+            identityLabel: b.identityLabel,
+            settings: b.settings,
+          },
+          c.var.userEmail,
+        );
+        return;
+      }
       if (transport !== "stdio" && transport !== "http") {
-        throw new UnprocessableEntityError("transport must be stdio or http");
+        throw new UnprocessableEntityError(
+          "transport must be stdio, http or builtin",
+        );
       }
       const fields = readMcpServerForm(form, transport);
-      const creds = parseCredentialLines(
-        form.get("credentials")?.toString() ?? "",
-      );
+      // A pasted header token (probe "header" branch) is one credential;
+      // otherwise the free-form NAME=value lines.
+      const headerToken = form.get("headerToken")?.toString() ?? "";
+      const creds =
+        headerToken !== ""
+          ? buildHeaderCredentials(
+              form.get("headerName")?.toString() ?? "",
+              headerToken,
+            )
+          : parseCredentialLines(form.get("credentials")?.toString() ?? "");
       if (!creds.ok) throw new UnprocessableEntityError(creds.error);
       await service.create(
         agentId,
@@ -4189,6 +4343,20 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         (s) => s.id === serverId,
       );
       if (!existing) throw new NotFoundError("MCP server not found");
+      if (existing.transport === "builtin") {
+        const b = readBuiltinSlackForm(form);
+        await service.update(
+          agentId,
+          serverId,
+          {
+            toolAllowlist: b.toolAllowlist,
+            identityLabel: b.identityLabel,
+            settings: b.settings,
+          },
+          c.var.userEmail,
+        );
+        return;
+      }
       const fields = readMcpServerForm(form, existing.transport);
       const rawCreds = form.get("credentials")?.toString() ?? "";
       // Blank = keep the stored set; any text replaces the whole set.
@@ -4222,6 +4390,149 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     mcpServerRoute(c, async (agentId, service) => {
       await service.delete(agentId, c.req.param("serverId") ?? "");
     }),
+  );
+
+  // ─── MCP OAuth connect (mcp-oauth 1.3) ────────────────────────────────────
+  // Probe a URL, then branch: oauth -> Connect, header -> masked token form
+  // (the create route above), none -> plain save. Client secrets, codes and
+  // tokens are never logged, rendered or put in a redirect.
+
+  async function mcpOAuthRoute(
+    c: Context<AdminUIEnv>,
+    needsForm: boolean,
+    run: (
+      agentId: string,
+      oauth: NonNullable<typeof mcpOAuthConnectService>,
+      servers: NonNullable<typeof agentMcpServerService>,
+      form: FormData,
+    ) => Promise<Response>,
+  ): Promise<Response> {
+    const agentId = c.req.param("id") ?? "";
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    if (!agentMcpServerService || !mcpOAuthConnectService) {
+      return new Response("Not found", { status: 404 });
+    }
+    let form = new FormData();
+    if (needsForm) {
+      try {
+        form = await c.req.formData();
+      } catch {
+        return c.redirect(mcpBack(agentId), 302);
+      }
+    }
+    try {
+      return await run(
+        agentId,
+        mcpOAuthConnectService,
+        agentMcpServerService,
+        form,
+      );
+    } catch (err) {
+      // Service errors carry safe messages (field names, never values).
+      if (err instanceof ApiError) {
+        return c.redirect(mcpBack(agentId, { error: err.message }), 302);
+      }
+      throw err;
+    }
+  }
+
+  app.post("/admin/agents/:id/mcp-servers/probe", requireAuth, (c) =>
+    mcpOAuthRoute(c, true, async (agentId, oauth, servers, form) => {
+      const name = form.get("name")?.toString().trim() ?? "";
+      const url = form.get("url")?.toString().trim() ?? "";
+      if (!name || !url) {
+        throw new UnprocessableEntityError("name and url are required");
+      }
+      const result = await oauth.probe(url);
+      const step: Record<string, string> = {
+        mcpProbe: result.authType,
+        mcpName: name,
+        mcpUrl: url,
+      };
+      if (result.authType === "oauth") {
+        // The callback URL embeds the server id, so the server is created now
+        // (no credentials) and Advanced can show the exact URL to register.
+        const created = await servers.create(
+          agentId,
+          {
+            name,
+            transport: "http",
+            command: null,
+            args: [],
+            url,
+            toolAllowlist: [],
+            credentials: {},
+          },
+          c.var.userEmail,
+        );
+        step.mcpServer = created.id;
+        if (result.issuer) step.mcpIssuer = result.issuer;
+        if (result.supportsAutoRegistration) step.mcpAuto = "1";
+      }
+      return c.redirect(mcpBack(agentId, step), 302);
+    }),
+  );
+
+  app.post(
+    "/admin/agents/:id/mcp-servers/:serverId/oauth/start",
+    requireAuth,
+    (c) =>
+      mcpOAuthRoute(c, true, async (agentId, oauth, servers, form) => {
+        const serverId = c.req.param("serverId") ?? "";
+        const identityLabel = form.get("identityLabel")?.toString().trim();
+        if (identityLabel) {
+          await servers.update(agentId, serverId, { identityLabel });
+        }
+        const clientId = form.get("clientId")?.toString().trim() || null;
+        const clientSecret = form.get("clientSecret")?.toString() || null;
+        const out = await oauth.start(agentId, serverId, {
+          clientId,
+          clientSecret: clientId ? clientSecret : null,
+          createdBy: c.var.userEmail,
+        });
+        return c.redirect(out.authorizationUrl, 302);
+      }),
+  );
+
+  // The provider redirects the browser here. It completes the sign-in as the
+  // signed-in user and returns to the Extensions section with a flash.
+  app.get(
+    "/admin/agents/:id/mcp-servers/:serverId/oauth/callback",
+    requireAuth,
+    (c) =>
+      mcpOAuthRoute(c, false, async (agentId, oauth) => {
+        const serverId = c.req.param("serverId") ?? "";
+        await oauth.callback(
+          agentId,
+          serverId,
+          new URL(c.req.url).searchParams,
+        );
+        if (c.var.userEmail) {
+          await mcpServerAuthorizer?.markAuthorized(
+            agentId,
+            serverId,
+            c.var.userEmail,
+          );
+        }
+        return c.redirect(mcpBack(agentId, { success: "mcp_connected" }), 302);
+      }),
+  );
+
+  app.post(
+    "/admin/agents/:id/mcp-servers/:serverId/oauth/disconnect",
+    requireAuth,
+    (c) =>
+      mcpOAuthRoute(c, false, async (agentId, oauth) => {
+        await oauth.disconnect(agentId, c.req.param("serverId") ?? "");
+        return c.redirect(
+          mcpBack(agentId, { success: "mcp_disconnected" }),
+          302,
+        );
+      }),
   );
 
   // ─── Plugin mutations (PUI-1.2) ───────────────────────────────────────────
@@ -4407,7 +4718,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                 agent.slackTeamId,
               )) === "required",
             ...(agentsApi
-              ? { template: { detached: agent.templateDetached === true } }
+              ? {
+                  template: { detached: agent.templateDetached === true },
+                  templateSettingDrift: await templateSettingDrift(agent),
+                }
               : {}),
           },
         ),

@@ -9,6 +9,11 @@
  * importing admin-extension.ts.
  */
 
+export interface SpecialtyDefaultCronHelp {
+  summary: string;
+  docsHref: string;
+}
+
 /** A default cron template; defaults optional. */
 export interface SpecialtyDefaultCron {
   name: string;
@@ -24,7 +29,7 @@ export interface SpecialtyDefaultCron {
    * Shown in the info tooltip beside this cron on the agent detail page
    * (cron-help.ts). Display only: never stored on the cron row.
    */
-  help?: { summary: string; docsHref: string };
+  help?: SpecialtyDefaultCronHelp;
 }
 
 /** Any field left undefined falls back to the built-in type for that field. */

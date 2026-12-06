@@ -10,7 +10,7 @@
  * message or log line: validation messages name fields, never values.
  */
 
-import type { Prisma, PrismaClient } from "../prisma/client/client.ts";
+import { Prisma, type PrismaClient } from "../prisma/client/client.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 import {
   ApiError,
@@ -18,11 +18,19 @@ import {
   NotFoundError,
   UnprocessableEntityError,
 } from "./errors.ts";
+import {
+  type McpBuiltinKind,
+  SLACK_BUILTIN_NAME,
+  type SlackBuiltinSettings,
+  validateSlackSettings,
+  validateSlackToolAllowlist,
+} from "./mcp-builtin-slack.ts";
+import type { McpOAuthTokenResolver } from "./mcp-oauth-token-resolver.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-export const MCP_TRANSPORTS = ["stdio", "http"] as const;
+export const MCP_TRANSPORTS = ["stdio", "http", "builtin"] as const;
 export type McpTransport = (typeof MCP_TRANSPORTS)[number];
 
 /** Value shown in place of every credential value on a read. */
@@ -40,6 +48,10 @@ export interface CreateAgentMcpServerInput {
   credentials?: Record<string, string>;
   /** Free text: the account the server connects as (e.g. a bot name). */
   identityLabel?: string | null;
+  /** Built-in kind; required for (and only allowed with) the builtin transport. */
+  builtin?: McpBuiltinKind;
+  /** Non-secret settings of a built-in entry; omitted fields take defaults. */
+  settings?: Partial<SlackBuiltinSettings>;
 }
 
 /**
@@ -59,6 +71,9 @@ export interface ValidatedMcpServer {
   enabled: boolean;
   credentials: Record<string, string>;
   identityLabel: string | null;
+  /** Present only for a built-in entry. */
+  builtin?: McpBuiltinKind;
+  settings?: SlackBuiltinSettings;
 }
 
 interface AgentMcpServerRow {
@@ -75,6 +90,8 @@ interface AgentMcpServerRow {
   credentialKeys: string[];
   authorizedBy: string | null;
   identityLabel: string | null;
+  builtin?: string | null;
+  settings?: unknown;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -93,6 +110,8 @@ export interface AgentMcpServerView {
   credentialKeys: string[];
   authorizedBy: string | null;
   identityLabel: string | null;
+  builtin?: McpBuiltinKind | null;
+  settings?: SlackBuiltinSettings | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -111,6 +130,8 @@ export interface AgentMcpServerWire {
   credentials: Record<string, string>;
   authorizedBy: string | null;
   identityLabel: string | null;
+  builtin?: McpBuiltinKind | null;
+  settings?: SlackBuiltinSettings | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -125,6 +146,9 @@ export interface AgentMcpServerResolved {
   url: string | null;
   toolAllowlist: string[];
   credentials: Record<string, string>;
+  /** Built-in entries only: the kind and its non-secret settings. */
+  builtin?: McpBuiltinKind;
+  settings?: SlackBuiltinSettings;
 }
 
 // ─── Validation ───────────────────────────────────────────────────────────────
@@ -197,6 +221,43 @@ function validateIdentityLabel(
   return v;
 }
 
+function validateBuiltin(
+  input: CreateAgentMcpServerInput,
+  name: string,
+): ValidatedMcpServer {
+  if (input.builtin !== "slack") fail("builtin must be slack");
+  if (name !== SLACK_BUILTIN_NAME) {
+    fail(`name must be ${SLACK_BUILTIN_NAME} for the built-in Slack entry`);
+  }
+  if (
+    nonEmpty(input.command) ||
+    nonEmpty(input.url) ||
+    (input.args !== undefined && input.args.length > 0)
+  ) {
+    fail("command, args and url are not allowed for the builtin transport");
+  }
+  if (input.credentials && Object.keys(input.credentials).length > 0) {
+    fail("credentials are not allowed for the builtin transport");
+  }
+  return {
+    name,
+    transport: "builtin",
+    command: null,
+    args: [],
+    url: null,
+    toolAllowlist: validateSlackToolAllowlist(
+      input.toolAllowlist === undefined
+        ? []
+        : validateStrings("toolAllowlist", input.toolAllowlist),
+    ),
+    enabled: input.enabled ?? true,
+    credentials: {},
+    identityLabel: validateIdentityLabel(input.identityLabel),
+    builtin: "slack",
+    settings: validateSlackSettings(input.settings ?? {}),
+  };
+}
+
 /** Validates a full (create-shaped) server definition; throws 422. */
 export function validateMcpServerInput(
   input: CreateAgentMcpServerInput,
@@ -208,12 +269,18 @@ export function validateMcpServerInput(
     );
   }
   if (!(MCP_TRANSPORTS as readonly string[]).includes(input.transport)) {
-    fail("transport must be stdio or http");
+    fail("transport must be stdio, http or builtin");
+  }
+  if (input.transport !== "builtin") {
+    if (input.builtin !== undefined || input.settings !== undefined) {
+      fail("builtin and settings are only allowed for the builtin transport");
+    }
   }
   const command = nonEmpty(input.command);
   const url = nonEmpty(input.url);
   const args =
     input.args === undefined ? [] : validateStrings("args", input.args);
+  if (input.transport === "builtin") return validateBuiltin(input, name);
   if (input.transport === "stdio") {
     if (!command) fail("command is required for the stdio transport");
     if (url) fail("url is not allowed for the stdio transport");
@@ -261,6 +328,8 @@ export function toAgentMcpServerView(
     credentialKeys: row.credentialKeys,
     authorizedBy: row.authorizedBy,
     identityLabel: row.identityLabel,
+    builtin: (row.builtin ?? null) as McpBuiltinKind | null,
+    settings: row.builtin ? validateSlackSettings(row.settings ?? {}) : null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -285,6 +354,8 @@ export function serializeAgentMcpServer(
     ),
     authorizedBy: view.authorizedBy,
     identityLabel: view.identityLabel,
+    builtin: view.builtin ?? null,
+    settings: view.settings ?? null,
     createdAt: view.createdAt.toISOString(),
     updatedAt: view.updatedAt.toISOString(),
   };
@@ -305,6 +376,7 @@ export class AgentMcpServerService {
     private prisma: PrismaClient,
     private crypto: TokenCrypto,
     private clock: Clock = SystemClock(),
+    private oauthTokens?: McpOAuthTokenResolver,
   ) {}
 
   private encryptCredentials(credentials: Record<string, string>): {
@@ -348,6 +420,9 @@ export class AgentMcpServerService {
           ...this.encryptCredentials(v.credentials),
           authorizedBy,
           identityLabel: v.identityLabel,
+          ...(v.builtin
+            ? { builtin: v.builtin, settings: { ...v.settings } }
+            : {}),
           createdAt: now,
           updatedAt: now,
         },
@@ -361,6 +436,19 @@ export class AgentMcpServerService {
       }
       throw err;
     }
+  }
+
+  /** Records who completed an OAuth sign-in for the server. */
+  async markAuthorized(
+    agentId: string,
+    id: string,
+    authorizedBy: string,
+  ): Promise<void> {
+    const result = await this.prisma.agentMcpServer.updateMany({
+      where: { id, agentId },
+      data: { authorizedBy, updatedAt: this.clock.now() },
+    });
+    if (result.count === 0) throw new NotFoundError("MCP server not found");
   }
 
   /** All of the agent's servers, by name. Masked. */
@@ -384,6 +472,8 @@ export class AgentMcpServerService {
     });
     if (!existing) throw new NotFoundError("MCP server not found");
     // Re-validate the merged definition so a transport switch stays consistent.
+    const effectiveTransport =
+      input.transport ?? (existing.transport as McpTransport);
     const merged = validateMcpServerInput({
       name: input.name ?? existing.name,
       transport: input.transport ?? (existing.transport as McpTransport),
@@ -397,7 +487,13 @@ export class AgentMcpServerService {
         input.identityLabel !== undefined
           ? input.identityLabel
           : existing.identityLabel,
-    });
+      ...(effectiveTransport === "builtin"
+        ? {
+            builtin: input.builtin ?? (existing.builtin as McpBuiltinKind),
+            settings: input.settings ?? existing.settings ?? {},
+          }
+        : { builtin: input.builtin, settings: input.settings }),
+    } as CreateAgentMcpServerInput);
     const data: Prisma.AgentMcpServerUpdateManyMutationInput = {
       name: merged.name,
       transport: merged.transport,
@@ -407,9 +503,15 @@ export class AgentMcpServerService {
       toolAllowlist: merged.toolAllowlist,
       enabled: merged.enabled,
       identityLabel: merged.identityLabel,
+      builtin: merged.builtin ?? null,
+      settings: merged.settings ? { ...merged.settings } : Prisma.DbNull,
       updatedAt: this.clock.now(),
     };
-    if (input.credentials !== undefined) {
+    if (merged.transport === "builtin") {
+      // A built-in entry stores no credentials: clear any left over from a
+      // stdio/http entry switched to builtin.
+      Object.assign(data, this.encryptCredentials({}));
+    } else if (input.credentials !== undefined) {
       Object.assign(data, this.encryptCredentials(merged.credentials));
       // Replacing the credentials re-authorizes the connection.
       if (authorizedBy) data.authorizedBy = authorizedBy;
@@ -454,22 +556,47 @@ export class AgentMcpServerService {
       orderBy: { name: "asc" },
     });
     try {
-      return rows.map((row) => ({
-        id: row.id,
-        name: row.name,
-        transport: row.transport as McpTransport,
-        command: row.command,
-        args: row.args,
-        url: row.url,
-        toolAllowlist: row.toolAllowlist,
-        credentials: row.credentialsEncrypted
-          ? (JSON.parse(
-              this.crypto.decrypt(row.credentialsEncrypted),
-            ) as Record<string, string>)
-          : {},
-      }));
+      return await Promise.all(
+        rows.map(async (row) => ({
+          id: row.id,
+          name: row.name,
+          transport: row.transport as McpTransport,
+          command: row.command,
+          args: row.args,
+          url: row.url,
+          toolAllowlist: row.toolAllowlist,
+          ...(row.builtin
+            ? {
+                builtin: row.builtin as McpBuiltinKind,
+                settings: validateSlackSettings(row.settings ?? {}),
+              }
+            : {}),
+          credentials: row.builtin
+            ? {}
+            : row.authType === "oauth"
+              ? await this.resolveOAuthCredentials(row.id, row.url)
+              : row.credentialsEncrypted
+                ? (JSON.parse(
+                    this.crypto.decrypt(row.credentialsEncrypted),
+                  ) as Record<string, string>)
+                : {},
+        })),
+      );
     } catch {
       throw new ApiError(500, "failed to decrypt MCP server credentials");
     }
+  }
+
+  /** Authorization header only; empty when there is no usable token. */
+  private async resolveOAuthCredentials(
+    serverId: string,
+    url: string | null,
+  ): Promise<Record<string, string>> {
+    if (!this.oauthTokens) return {};
+    const token = await this.oauthTokens.resolveAccessToken({
+      serverId,
+      fallbackResource: url,
+    });
+    return token ? { Authorization: `Bearer ${token}` } : {};
   }
 }

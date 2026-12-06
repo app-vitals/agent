@@ -26,8 +26,23 @@ export const AGENT_TEMPLATE_ITEM_KINDS = [
   "plugin",
   "cron",
   "marketplace",
+  "setting",
 ] as const;
 export type AgentTemplateItemKind = (typeof AGENT_TEMPLATE_ITEM_KINDS)[number];
+
+/**
+ * Agent fields a `setting` template item may carry (key = field name,
+ * payload = `{ value: boolean }`). A setting is applied once, when an agent is
+ * created from the template; it never changes an existing agent (the boot
+ * reconcile and template-write fan-out skip it). Extend this allowlist to
+ * expose another boolean agent field.
+ */
+export const TEMPLATE_SETTING_KEYS = ["restrictSlackToMembers"] as const;
+export type TemplateSettingKey = (typeof TEMPLATE_SETTING_KEYS)[number];
+
+export function isTemplateSettingKey(key: string): key is TemplateSettingKey {
+  return (TEMPLATE_SETTING_KEYS as readonly string[]).includes(key);
+}
 
 /** `source` on AgentEnv / AgentTool / AgentPlugin / AgentCronJob. */
 export const ROW_SOURCES = ["template", "custom"] as const;

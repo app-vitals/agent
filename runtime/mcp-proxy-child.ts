@@ -231,6 +231,7 @@ export async function startProxy(
     apiUrl: handoff.apiUrl,
     agentId: handoff.agentId,
     apiKey: handoff.apiKey,
+    slackBotToken: handoff.slackBotToken,
     fetch: options.fetch,
     log,
   });

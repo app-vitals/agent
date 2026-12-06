@@ -1,5 +1,9 @@
+export interface ReadJsonOptionsReq {
+  json: () => Promise<unknown>;
+}
+
 export interface ReadJsonOptions {
-  req: { json: () => Promise<unknown> };
+  req: ReadJsonOptionsReq;
 }
 
 /** Parses a request body as a JSON object, returning `{}` on any error or non-object shape. */

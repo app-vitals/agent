@@ -122,7 +122,7 @@ describe.skipIf(!BASE_IMAGE)("agent base-image contract", () => {
       "bash",
       DERIVED_TAG,
       "-c",
-      `cat ${base}/.claude-plugin/marketplace.json && echo ::SPLIT:: && cat ${base}/agent-platform/.claude-plugin/plugin.json && test -f ${base}/agent-platform/scripts/slack-say.ts && test -f ${base}/agent-platform/skills/slack-say/SKILL.md`,
+      `cat ${base}/.claude-plugin/marketplace.json && echo ::SPLIT:: && cat ${base}/agent-platform/.claude-plugin/plugin.json && test ! -e ${base}/agent-platform/scripts/slack-say.ts && test -f ${base}/agent-platform/skills/slack-say/SKILL.md`,
     ]);
     expect(run.exitCode, run.stderr).toBe(0);
     const [marketplaceJson, pluginJson] = run.stdout.split("::SPLIT::");
