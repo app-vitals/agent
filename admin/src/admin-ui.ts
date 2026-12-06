@@ -141,13 +141,11 @@ import {
 } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
-import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import type { AgentTemplateService } from "./agent-templates.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
-import { resolveMintKind } from "./tools-token-policy.ts";
 import type { AgentToolService } from "./agent-tools.ts";
 import type { ToolsTokenEnsurer } from "./agent-tools-token.ts";
-import type { AgentService } from "./agents.ts";
+import type { AgentService, TemplateReconcileDep } from "./agents.ts";
 import {
   ACCOUNT_REQUIRED_MESSAGE,
   createAgent,
@@ -239,6 +237,7 @@ import {
   DEFAULT_TIMEZONE,
   TIMEZONE_COOKIE,
 } from "./timezone-resolver.ts";
+import { resolveMintKind } from "./tools-token-policy.ts";
 import type { UserPrefsService } from "./user-prefs.ts";
 
 export type AdminUIEnv = {
@@ -501,7 +500,7 @@ export interface AdminUIDeps {
   /** Extension-supplied specialty defaults, consulted before the built-in type. */
   specialtyDefaults?: SpecialtyDefaultsResolver;
   /** ATP-2.2: seeds the resolved agent template inside the create transaction. */
-  templateReconcile?: Pick<AgentTemplateReconcileService, "reconcile">;
+  templateReconcile?: TemplateReconcileDep;
   /** Mints the tools-kind token for a newly created agent. */
   toolsTokenService?: ToolsTokenEnsurer;
   /**

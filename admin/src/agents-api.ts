@@ -330,7 +330,8 @@ export interface AdminDeps {
   agentTemplateReconcileService?: Pick<
     AgentTemplateReconcileService,
     "reconcile" | "reset" | "setDetached"
-  >;
+  > &
+    Partial<Pick<AgentTemplateReconcileService, "resolveSettings">>;
   agentChatTokenService: Pick<
     AgentChatTokenService,
     "upsertDailyByModel" | "queryStats"
@@ -3107,6 +3108,14 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
                 reconcile: deps.agentTemplateReconcileService.reconcile.bind(
                   deps.agentTemplateReconcileService,
                 ),
+                ...(deps.agentTemplateReconcileService.resolveSettings
+                  ? {
+                      resolveSettings:
+                        deps.agentTemplateReconcileService.resolveSettings.bind(
+                          deps.agentTemplateReconcileService,
+                        ),
+                    }
+                  : {}),
               },
             }
           : {}),
