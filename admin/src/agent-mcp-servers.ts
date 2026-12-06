@@ -18,6 +18,7 @@ import {
   NotFoundError,
   UnprocessableEntityError,
 } from "./errors.ts";
+import type { McpOAuthTokenResolver } from "./mcp-oauth-token-resolver.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -305,6 +306,7 @@ export class AgentMcpServerService {
     private prisma: PrismaClient,
     private crypto: TokenCrypto,
     private clock: Clock = SystemClock(),
+    private oauthTokens?: McpOAuthTokenResolver,
   ) {}
 
   private encryptCredentials(credentials: Record<string, string>): {
@@ -454,22 +456,40 @@ export class AgentMcpServerService {
       orderBy: { name: "asc" },
     });
     try {
-      return rows.map((row) => ({
-        id: row.id,
-        name: row.name,
-        transport: row.transport as McpTransport,
-        command: row.command,
-        args: row.args,
-        url: row.url,
-        toolAllowlist: row.toolAllowlist,
-        credentials: row.credentialsEncrypted
-          ? (JSON.parse(
-              this.crypto.decrypt(row.credentialsEncrypted),
-            ) as Record<string, string>)
-          : {},
-      }));
+      return await Promise.all(
+        rows.map(async (row) => ({
+          id: row.id,
+          name: row.name,
+          transport: row.transport as McpTransport,
+          command: row.command,
+          args: row.args,
+          url: row.url,
+          toolAllowlist: row.toolAllowlist,
+          credentials:
+            row.authType === "oauth"
+              ? await this.resolveOAuthCredentials(row.id, row.url)
+              : row.credentialsEncrypted
+                ? (JSON.parse(
+                    this.crypto.decrypt(row.credentialsEncrypted),
+                  ) as Record<string, string>)
+                : {},
+        })),
+      );
     } catch {
       throw new ApiError(500, "failed to decrypt MCP server credentials");
     }
+  }
+
+  /** Authorization header only; empty when there is no usable token. */
+  private async resolveOAuthCredentials(
+    serverId: string,
+    url: string | null,
+  ): Promise<Record<string, string>> {
+    if (!this.oauthTokens) return {};
+    const token = await this.oauthTokens.resolveAccessToken({
+      serverId,
+      fallbackResource: url,
+    });
+    return token ? { Authorization: `Bearer ${token}` } : {};
   }
 }
