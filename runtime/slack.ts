@@ -43,6 +43,7 @@ import {
   richTextToMarkdown,
 } from "./format.ts";
 import { type Marker, parseMarkers } from "./markers.ts";
+import { safeFilename } from "./safe-filename.ts";
 import { threadKey as defaultThreadKey } from "./sessions.ts";
 import { SlackProgress } from "./slack-progress.ts";
 import { ThreadStatusTracker } from "./slack-thread-status-tracker.ts";
@@ -97,7 +98,10 @@ export async function downloadFile(
   }
 
   const buffer = Buffer.from(await resp.arrayBuffer());
-  const tmpPath = join(tmpdir(), `shipwright-agent-${Date.now()}-${file.name}`);
+  const tmpPath = join(
+    tmpdir(),
+    `shipwright-agent-${Date.now()}-${safeFilename(file.name)}`,
+  );
   await writeFile(tmpPath, buffer);
   return tmpPath;
 }
