@@ -6,6 +6,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 const MARKER = "MCP_PROXY_LOCKDOWN_FAILED";
@@ -78,10 +79,22 @@ describe("mcp-proxy-lockdown preload", () => {
   });
 
   it("fails with the marker when the hardening call is a no-op on a dumpable process", async () => {
-    const uid = process.getuid?.();
-    if (process.platform !== "linux" || uid === undefined || uid === 0) return;
-    // The mocked call does nothing, so /proc/self/environ stays owned by us.
-    await loadPreload(() => {});
+    if (!existsSync("/proc/self/environ")) return;
+    // A dumpable process owns its /proc/self/environ; report that owner as
+    // our (non-root) uid so the check runs the same on any host.
+    const owner = statSync("/proc/self/environ").uid;
+    if (owner === 0) return;
+    const realGetuid = process.getuid;
+    const realPlatform = process.platform;
+    process.getuid = () => owner;
+    Object.defineProperty(process, "platform", { value: "linux" });
+    try {
+      // The mocked call does nothing, so the process stays dumpable.
+      await loadPreload(() => {});
+    } finally {
+      process.getuid = realGetuid;
+      Object.defineProperty(process, "platform", { value: realPlatform });
+    }
     expect(stderr).toEqual([`${MARKER}\n`]);
     expect(exits).toEqual([EXIT_CODE]);
   });
