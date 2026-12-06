@@ -163,6 +163,8 @@ function ipv6Blocked(g: number[]): boolean {
     g5 === 0
   )
     return ipv4Blocked(embeddedV4(g6, g7));
+  // 64:ff9b:1::/48 local-use NAT64 (RFC 8215): never a public destination.
+  if (g0 === 0x64 && g1 === 0xff9b && g2 === 1) return true;
   // 2002::/16 6to4: the IPv4 address is in groups 1-2.
   if (g0 === 0x2002) return ipv4Blocked(embeddedV4(g1, g2));
   if ((g0 & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local (incl. fd00:ec2::254)
@@ -250,7 +252,8 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
  * fetch() with the SSRF rules applied to the URL and to every redirect hop.
  * Redirects are followed manually up to `maxRedirects`; 301/302/303 turn a
  * non-GET into a bodiless GET, 307/308 keep method and body. A cross-origin
- * hop drops the Authorization header.
+ * hop drops the Authorization header, and a cross-origin hop that would still
+ * carry a body is refused. `maxRedirects: 0` refuses every redirect.
  */
 export async function safeFetch(
   url: string | URL,
@@ -276,7 +279,9 @@ export async function safeFetch(
     if (!REDIRECT_STATUSES.has(res.status)) return res;
 
     if (hop >= maxRedirects) {
-      throw new McpOAuthSsrfError("too many redirects");
+      throw new McpOAuthSsrfError(
+        maxRedirects === 0 ? "redirects are not allowed" : "too many redirects",
+      );
     }
     const location = res.headers.get("location");
     if (!location) {
@@ -299,7 +304,16 @@ export async function safeFetch(
       body = undefined;
       headers.delete("content-type");
     }
-    if (next.origin !== current.origin) headers.delete("authorization");
+    if (next.origin !== current.origin) {
+      // A 307/308 keeps the body; never re-send it to another origin (it may
+      // hold credentials such as a client secret or refresh token).
+      if (body != null) {
+        throw new McpOAuthSsrfError(
+          "refusing to forward a request body to another origin",
+        );
+      }
+      headers.delete("authorization");
+    }
     current = next;
   }
 }

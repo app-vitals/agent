@@ -634,6 +634,72 @@ describe("exchangeAuthorizationCode", () => {
     ).rejects.toBeInstanceOf(McpOAuthSsrfError);
   });
 
+  it("refuses a redirect from the token endpoint and never contacts the target", async () => {
+    for (const status of [302, 307, 308]) {
+      for (const target of [
+        "https://elsewhere.example.test/steal",
+        `${ISSUER}/token2`,
+      ]) {
+        const calls: Call[] = [];
+        const deps = makeDeps(
+          {
+            [`POST ${TOKEN_URL}`]: new Response(null, {
+              status,
+              headers: { location: target },
+            }),
+            [target]: tokenOk(),
+          },
+          calls,
+        );
+        await expect(
+          exchangeAuthorizationCode(
+            {
+              ...base,
+              metadata: {
+                ...AS_META,
+                token_endpoint_auth_methods_supported: ["client_secret_post"],
+              },
+              client: { clientId: "c", clientSecret: "sec-1" },
+            },
+            deps,
+          ),
+        ).rejects.toThrow("redirects are not allowed");
+        expect(calls.map((c) => c.url)).toEqual([TOKEN_URL]);
+      }
+    }
+  });
+
+  it("treats an oversized streamed token response as non-JSON", async () => {
+    // Valid JSON once joined, so only the byte cap can reject it.
+    const enc = new TextEncoder();
+    const head = enc.encode(`{"access_token":"${"x".repeat(600_000)}`);
+    const tail = enc.encode(`${"x".repeat(600_000)}","token_type":"Bearer"}`);
+    const deps = makeDeps({
+      [`POST ${TOKEN_URL}`]: () =>
+        new Response(
+          new ReadableStream({
+            start(c) {
+              c.enqueue(head);
+              c.enqueue(tail);
+              c.close();
+            },
+          }),
+          { headers: { "content-type": "application/json" } },
+        ),
+    });
+    await rejectsWith(
+      exchangeAuthorizationCode(
+        {
+          ...base,
+          metadata: AS_META,
+          client: { clientId: "c", clientSecret: null },
+        },
+        deps,
+      ),
+      "invalid_token_response",
+    );
+  });
+
   it("falls back to the requested scopes and null expiry when omitted", async () => {
     const deps = makeDeps({
       [`POST ${TOKEN_URL}`]: Response.json({
@@ -688,6 +754,33 @@ describe("refreshAccessToken", () => {
     // A refresh response without a new refresh token keeps the old one.
     expect(t.refreshToken).toBe("rt-1");
     expect(t.accessToken).toBe("at-2");
+  });
+
+  it("does not follow a token endpoint redirect with the refresh token", async () => {
+    const calls: Call[] = [];
+    const target = "https://elsewhere.example.test/token";
+    const deps = makeDeps(
+      {
+        [`POST ${ISSUER}/token`]: new Response(null, {
+          status: 307,
+          headers: { location: target },
+        }),
+        [target]: Response.json({ access_token: "x", token_type: "Bearer" }),
+      },
+      calls,
+    );
+    await expect(
+      refreshAccessToken(
+        {
+          metadata: AS_META,
+          client: { clientId: "c", clientSecret: null },
+          refreshToken: "rt-1",
+          resource: SERVER,
+        },
+        deps,
+      ),
+    ).rejects.toBeInstanceOf(McpOAuthSsrfError);
+    expect(calls.map((c) => c.url)).toEqual([`${ISSUER}/token`]);
   });
 });
 

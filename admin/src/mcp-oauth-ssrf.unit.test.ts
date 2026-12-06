@@ -74,6 +74,7 @@ describe("isBlockedAddress", () => {
     "::ffff:a9fe:a9fe",
     "::ffff:10.0.0.1",
     "64:ff9b::a9fe:a9fe",
+    "64:ff9b:1::808:808",
     "2002:7f00:1::",
     "::127.0.0.1",
     "0:0:0:0:0:ffff:7f00:0001",
@@ -325,7 +326,7 @@ describe("safeFetch", () => {
     const calls: Call[] = [];
     await safeFetch(
       "https://a.example.test/",
-      { method: "POST", body: "a=1", headers: { authorization: "Basic xyz" } },
+      { method: "GET", headers: { authorization: "Basic xyz" } },
       deps(
         fakeFetch(
           [redirect("https://b.example.test/t", 307), () => Response.json({})],
@@ -335,7 +336,68 @@ describe("safeFetch", () => {
     );
     const h = new Headers(calls[1]?.init?.headers);
     expect(h.get("authorization")).toBeNull();
+    expect(calls[1]?.init?.method).toBe("GET");
+  });
+
+  it("keeps method, body and Authorization on a same-origin 307", async () => {
+    const calls: Call[] = [];
+    await safeFetch(
+      "https://a.example.test/",
+      { method: "POST", body: "a=1", headers: { authorization: "Basic xyz" } },
+      deps(
+        fakeFetch(
+          [redirect("https://a.example.test/t", 307), () => Response.json({})],
+          calls,
+        ),
+      ),
+    );
     expect(calls[1]?.init?.method).toBe("POST");
+    expect(calls[1]?.init?.body).toBe("a=1");
+    expect(new Headers(calls[1]?.init?.headers).get("authorization")).toBe(
+      "Basic xyz",
+    );
+  });
+
+  it("refuses to forward a body to another origin on 307/308", async () => {
+    for (const status of [307, 308]) {
+      const calls: Call[] = [];
+      await expect(
+        safeFetch(
+          "https://a.example.test/",
+          { method: "POST", body: "client_secret=s3cret" },
+          deps(
+            fakeFetch(
+              [
+                redirect("https://b.example.test/t", status),
+                () => Response.json({}),
+              ],
+              calls,
+            ),
+          ),
+        ),
+      ).rejects.toBeInstanceOf(McpOAuthSsrfError);
+      expect(calls.map((c) => c.url)).toEqual(["https://a.example.test/"]);
+    }
+  });
+
+  it("refuses every redirect when maxRedirects is 0", async () => {
+    const calls: Call[] = [];
+    await expect(
+      safeFetch(
+        "https://a.example.test/",
+        {},
+        {
+          ...deps(
+            fakeFetch(
+              [redirect("https://a.example.test/y"), () => Response.json({})],
+              calls,
+            ),
+          ),
+          maxRedirects: 0,
+        },
+      ),
+    ).rejects.toThrow("redirects are not allowed");
+    expect(calls).toHaveLength(1);
   });
 
   it("rejects a redirect without a Location header", async () => {

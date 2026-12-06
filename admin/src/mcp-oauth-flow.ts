@@ -185,11 +185,30 @@ function sanitizeOAuthError(value: unknown): string | undefined {
   return v || undefined;
 }
 
+/** Reads a body as text, giving up (undefined) once it passes MAX_BODY_BYTES. */
+async function readCappedText(res: Response): Promise<string | undefined> {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => {});
+      return undefined;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 async function readJson(res: Response): Promise<unknown> {
   const len = Number(res.headers.get("content-length") ?? "0");
   if (len > MAX_BODY_BYTES) return undefined;
-  const text = await res.text();
-  if (text.length > MAX_BODY_BYTES) return undefined;
+  const text = await readCappedText(res);
+  if (text === undefined) return undefined;
   try {
     return JSON.parse(text);
   } catch {
@@ -580,10 +599,12 @@ async function tokenRequest(
     }
   }
 
+  // Token endpoints have no legitimate reason to redirect, and following one
+  // would re-send the code, verifier, refresh token or client secret.
   const res = await safeFetch(
     metadata.token_endpoint,
     { method: "POST", headers, body: body.toString() },
-    deps,
+    { ...deps, maxRedirects: 0 },
   );
   const json = await readJson(res);
   if (!res.ok) {
