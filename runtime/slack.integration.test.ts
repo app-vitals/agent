@@ -3754,6 +3754,103 @@ describe("app_mention handler — thread history on first mention", () => {
     // The triggering message must not be inside [Thread context]
     expect(threadContextMatch?.[1]).not.toContain("@bot help");
   });
+
+  describe("restricted-agent thread history", () => {
+    const emails: Record<string, string> = {
+      U1: "member@example.com",
+      U2: "outsider@example.com",
+      U3: "other-member@example.com",
+    };
+    const mockEmailFn = async (userId: string) => emails[userId];
+    const makeReplies = () =>
+      mock(async (_client: unknown, _channel: string, _ts: string) => ({
+        messages: [
+          { user: "U2", text: "outsider secret", ts: "998.0" },
+          { user: "U3", text: "member reply", ts: "999.0" },
+        ],
+      }));
+    const mention = async () => {
+      await capturedMentionHandler?.({
+        event: {
+          text: "@bot help",
+          channel: "C123",
+          ts: "1001.0",
+          thread_ts: "1000.0",
+          user: "U1",
+        },
+        say: makeSay(),
+        client: makeMockClient(),
+      });
+    };
+
+    test("restricted + synced: only member replies appear, no name lookup for excluded", async () => {
+      const membershipRef = createAgentSlackMembershipRef();
+      membershipRef.set({
+        restrict: true,
+        emails: ["member@example.com", "OTHER-member@example.com"],
+      });
+      mockResolveUserFn.mockImplementation(
+        async (userId: string) => `name-${userId}`,
+      );
+      createSlackApp({
+        conversationsRepliesFn: makeReplies(),
+        resolveUserEmailFn: mockEmailFn,
+        membershipRef,
+      });
+      await mention();
+
+      const prompt = mockRunClaude.mock.calls[0][0] as string;
+      expect(prompt).toContain("[Thread context]");
+      expect(prompt).toContain("member reply");
+      expect(prompt).not.toContain("outsider secret");
+      expect(prompt).not.toContain("outsider@example.com");
+      const lookedUp = mockResolveUserFn.mock.calls.map((c) => c[0]);
+      expect(lookedUp).not.toContain("U2");
+    });
+
+    test("restricted + synced: no context block when no member replies remain", async () => {
+      const membershipRef = createAgentSlackMembershipRef();
+      membershipRef.set({ restrict: true, emails: ["member@example.com"] });
+      createSlackApp({
+        conversationsRepliesFn: makeReplies(),
+        resolveUserEmailFn: mockEmailFn,
+        membershipRef,
+      });
+      await mention();
+
+      const prompt = mockRunClaude.mock.calls[0][0] as string;
+      expect(prompt).not.toContain("[Thread context]");
+      expect(prompt).not.toContain("outsider secret");
+      expect(prompt).not.toContain("member reply");
+    });
+
+    test("unrestricted + synced: full history included", async () => {
+      const membershipRef = createAgentSlackMembershipRef();
+      membershipRef.set({ restrict: false, emails: [] });
+      createSlackApp({
+        conversationsRepliesFn: makeReplies(),
+        resolveUserEmailFn: mockEmailFn,
+        membershipRef,
+      });
+      await mention();
+
+      const prompt = mockRunClaude.mock.calls[0][0] as string;
+      expect(prompt).toContain("outsider secret");
+      expect(prompt).toContain("member reply");
+    });
+
+    test("unsynced ref: full history included", async () => {
+      createSlackApp({
+        conversationsRepliesFn: makeReplies(),
+        resolveUserEmailFn: mockEmailFn,
+      });
+      await mention();
+
+      const prompt = mockRunClaude.mock.calls[0][0] as string;
+      expect(prompt).toContain("outsider secret");
+      expect(prompt).toContain("member reply");
+    });
+  });
 });
 
 // ─── dispatchMarkers (direct) ─────────────────────────────────────────────────
