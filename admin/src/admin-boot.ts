@@ -776,7 +776,11 @@ export async function startAdmin(
     agentMarketplaceService,
     agentMcpServerService,
     ...(mcpOAuthConnectService && mcpOAuthStore
-      ? { mcpOAuthConnectService, mcpOAuthStore }
+      ? {
+          mcpOAuthConnectService,
+          mcpOAuthStore,
+          mcpServerAuthorizer: agentMcpServerService,
+        }
       : {}),
     agentMemberService,
     callerScopeResolver,

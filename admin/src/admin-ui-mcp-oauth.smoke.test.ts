@@ -129,6 +129,7 @@ function setup(probe: McpProbeResult | Error) {
   const app = createAdminUIApp(
     makeMockDeps({
       agentMcpServerService: servers,
+      mcpServerAuthorizer: servers,
       mcpOAuthConnectService: oauth,
       mcpOAuthStore: {
         getConnection: async (id: string) =>

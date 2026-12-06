@@ -493,12 +493,6 @@ function buildMockDeps(chatClient: ChatClient | undefined): AdminUIDeps {
         }
         return row;
       },
-      markAuthorized: async (_agentId: string, id: string, by: string) => {
-        const row = mcpServerRows.find((m) => m.id === id);
-        if (row) {
-          row.authorizedBy = by;
-        }
-      },
       delete: async (_agentId, id) => {
         const i = mcpServerRows.findIndex((m) => m.id === id);
         if (i >= 0) mcpServerRows.splice(i, 1);
@@ -770,7 +764,7 @@ function buildFakeOAuthStore(): FakeOAuthStore {
 
 function buildMcpOAuthDeps(): Pick<
   AdminUIDeps,
-  "mcpOAuthConnectService" | "mcpOAuthStore"
+  "mcpOAuthConnectService" | "mcpOAuthStore" | "mcpServerAuthorizer"
 > {
   const store = buildFakeOAuthStore();
   const service = new McpOAuthConnectService({
@@ -792,6 +786,12 @@ function buildMcpOAuthDeps(): Pick<
   return {
     mcpOAuthConnectService: service,
     mcpOAuthStore: store as unknown as AdminUIDeps["mcpOAuthStore"],
+    mcpServerAuthorizer: {
+      markAuthorized: async (_agentId: string, id: string, by: string) => {
+        const row = mcpServerRows.find((m) => m.id === id);
+        if (row) row.authorizedBy = by;
+      },
+    },
   };
 }
 

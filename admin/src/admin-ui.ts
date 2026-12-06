@@ -454,8 +454,9 @@ export interface AdminUIDeps {
   agentMcpServerService?: Pick<
     AgentMcpServerService,
     "list" | "create" | "update" | "delete"
-  > &
-    Partial<Pick<AgentMcpServerService, "markAuthorized">>;
+  >;
+  /** Records who completed an OAuth sign-in. Optional (additive). */
+  mcpServerAuthorizer?: Pick<AgentMcpServerService, "markAuthorized">;
   /**
    * MCP OAuth connect (MCP-1.3). Optional (additive); absent hides the
    * probe/Connect UI and 404s its routes.
@@ -1092,6 +1093,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     agentPluginService,
     agentMarketplaceService,
     agentMcpServerService,
+    mcpServerAuthorizer,
     mcpOAuthConnectService,
     mcpOAuthStore,
     agentMemberService,
@@ -4395,7 +4397,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           new URL(c.req.url).searchParams,
         );
         if (c.var.userEmail) {
-          await servers.markAuthorized?.(agentId, serverId, c.var.userEmail);
+          await mcpServerAuthorizer?.markAuthorized(
+            agentId,
+            serverId,
+            c.var.userEmail,
+          );
         }
         return c.redirect(mcpBack(agentId, { success: "mcp_connected" }), 302);
       }),
