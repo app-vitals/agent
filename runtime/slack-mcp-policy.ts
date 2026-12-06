@@ -56,6 +56,8 @@ export interface SlackPolicy {
   check(call: SlackPolicyCheck): void;
   /** Writes the audit line for a call that passed the policy. */
   record(tool: string, channel: string | undefined, outcome: string): void;
+  /** True when the allow and deny lists permit the channel (no audit, no throw). */
+  isChannelPermitted(channel: string): boolean;
 }
 
 export const DEFAULT_MAX_TEXT_LENGTH = 4000;
@@ -172,6 +174,13 @@ export function createSlackPolicy(opts: SlackPolicyOptions): SlackPolicy {
         }
         calls.push(t);
       }
+    },
+    isChannelPermitted(channel) {
+      const id = channel.toUpperCase();
+      if (config.denyChannels.includes(id)) return false;
+      return (
+        config.allowChannels.length === 0 || config.allowChannels.includes(id)
+      );
     },
     record(tool, channel, outcome) {
       audit({ tool, channel: channel ?? "-", outcome });

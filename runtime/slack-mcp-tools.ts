@@ -469,7 +469,7 @@ export function createSlackTools(opts: SlackToolsOptions): SlackTools {
           );
         return {
           result: textResult(
-            `${formatMention(r.user.id)} (${r.user.name ?? ""})`,
+            wrapUntrusted(`${formatMention(r.user.id)} (${r.user.name ?? ""})`),
           ),
         };
       }
@@ -516,11 +516,13 @@ export function createSlackTools(opts: SlackToolsOptions): SlackTools {
           `Several users match; use an email instead: ${matches
             .slice(0, 5)
             .map((m) => `${formatMention(m.id)} (${m.name})`)
-            .join(", ")}`,
+            .join(", ")}`.replace(/<<<|>>>/g, ""),
         );
       }
       const [m] = matches as [{ id: string; name: string }];
-      return { result: textResult(`${formatMention(m.id)} (${m.name})`) };
+      return {
+        result: textResult(wrapUntrusted(`${formatMention(m.id)} (${m.name})`)),
+      };
     },
     async list_channels(args) {
       policy.check({ tool: "list_channels" });
@@ -533,9 +535,11 @@ export function createSlackTools(opts: SlackToolsOptions): SlackTools {
         limit: limitArg(args, 100, 1000),
         cursor: optStr(args, "cursor"),
       });
-      const lines = (r.channels ?? []).map(
-        (c) => `${c.id} #${c.name ?? ""} (${c.num_members ?? "?"} members)`,
-      );
+      const lines = (r.channels ?? [])
+        .filter((c) => policy.isChannelPermitted(c.id))
+        .map(
+          (c) => `${c.id} #${c.name ?? ""} (${c.num_members ?? "?"} members)`,
+        );
       let text = lines.length
         ? wrapUntrusted(lines.join("\n"))
         : "(no channels)";

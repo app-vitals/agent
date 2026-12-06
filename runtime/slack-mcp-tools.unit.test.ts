@@ -245,6 +245,38 @@ describe("tools", () => {
     expect(t).toContain("next_cursor: n");
     expect(calls[0]?.params.get("types")).toBe("public_channel");
   });
+  test("list_channels hides channels outside the allow list or on the deny list", async () => {
+    const { tools } = setup(
+      {
+        "conversations.list": () => ({
+          ok: true,
+          channels: [
+            { id: "C1", name: "open" },
+            { id: "C2", name: "other" },
+            { id: "C3", name: "blocked" },
+          ],
+        }),
+      },
+      { config: { allowChannels: ["C1", "C3"], denyChannels: ["C3"] } },
+    );
+    const t = text(await tools.call("list_channels", {}));
+    expect(t).toContain("C1 #open");
+    expect(t).not.toContain("C2");
+    expect(t).not.toContain("C3");
+  });
+  test("lookup_user result is wrapped as untrusted", async () => {
+    const { tools } = setup({
+      "users.lookupByEmail": () => ({
+        ok: true,
+        user: { id: "U9", name: "sam" },
+      }),
+    });
+    const t = text(
+      await tools.call("lookup_user", { query: "sam@example.com" }),
+    );
+    expect(t).toContain("<@U9>");
+    expect(t).toContain("UNTRUSTED");
+  });
   test("upload_file runs the external upload flow", async () => {
     const { tools, calls } = setup({
       "files.getUploadURLExternal": () => ({
