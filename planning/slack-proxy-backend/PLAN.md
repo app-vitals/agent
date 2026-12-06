@@ -100,3 +100,30 @@ HITL scan: no tasks require human steps.
 - Script vs skill: delete the script, the skill calls the MCP tool directly; a script cannot call an MCP tool.
 - 2.1 cancelled rather than edited: it is blocked, and a replacement task keeps the history. 2.2 is pending so its dependency is re-pointed in place.
 - No dependency on 1.3 for 5.1: it is released, and `@released`/`@deployed` gating on it adds nothing.
+
+## Pass 4 — 2026-12-06 — specs: none (verbal: breaking-change gate pairing for 2.2)
+
+### Why
+
+The `check:breaking-change` gate blocks task 2.2 (PR #563, `SLACK_BOT_TOKEN` runtime-only). Moving the token between `CHILD_ALLOWED_SECRET_ENV_VARS` and `RUNTIME_ONLY_ENV_VARS` changes the declared literal tuple type of both exports in `lib/child-env.ts`, which the exported-TS classifier (break-check) reports as "Type changed" (reproduced locally against the merge base). The gate's pairing rule applies: each downstream consumer repo needs a task depending on `slack-proxy-backend-2.2@released`.
+
+### Design
+
+- Consumers come from the release conductor (`/api/consumers?upstream=app-vitals/agent`): the same two repos and bump branches as Pass 2.
+- The type-level change is a false positive for callers (nothing uses `typeof` on either tuple), but the behavior change is real: spawned `claude -p` children and cron preChecks no longer receive `SLACK_BOT_TOKEN`. The consumer tasks are therefore verification-focused: bump, then confirm nothing in the consumer reads the token from a child process env.
+- An audit of the shipwright repo on main found no plugin, skill, command, agent or task-store code reading the token from a child env; remaining references are comments, the runtime-only cutover validator, fixtures and docs. The specialists repo is not yet audited, and operator-defined crons and skills are out of reach of any repo grep.
+- Gate-rule refinement (a directional rule for these tuples) is deliberately not planned here; revisit if the gate blocks unnecessarily again.
+
+### Tasks
+
+| Task | Repo | Title | Depends on | Complexity / model |
+|---|---|---|---|---|
+| slack-proxy-backend-6.1 | app-vitals/specialists | chore: bump agent for the runtime-only SLACK_BOT_TOKEN | 2.2@released | 1 / haiku |
+| slack-proxy-backend-6.2 | app-vitals/shipwright | chore: bump agent for the runtime-only SLACK_BOT_TOKEN | 2.2@released | 1 / haiku |
+
+Safe to deploy standalone: yes (dependency bumps and a read-only search). HITL scan: no tasks require human steps.
+
+### Decision Log
+
+- Consumer tasks over a gate change: defaulted to consumer tasks, per the requester; gate refinement deferred.
+- `@released` gate: verified, tasks in the dependency's repo (e.g. 1.1, 5.1) have a non-null `releasedAt`.
