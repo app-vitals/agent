@@ -23,10 +23,10 @@ The READY verdict is against the 90% line-coverage target; merged line coverage 
 
 | Layer | Existing tests | Inventory items | Coverage gap |
 |---|---|---|---|
-| Unit | 234 files (+12 docs content tests) | ~14 logic families | a handful of modules without a direct test (see test-migration.md Promote / deepen) |
-| Integration | 121 files | ~16 boundary families | `runtime/github-auth-deps.ts` without a direct test |
-| Smoke | 48 files | 2 apps (admin, chat) plus runtime container contract | composition-root boot for chat (runtime entrypoint boot and chat route 401/403/404 paths are already covered) |
-| E2E | 16 Playwright files | 2 journey groups (mocked, real-stack) | none identified |
+| Unit | 270 files (+13 docs content tests) | ~15 logic families | a handful of modules without a direct test, including the MCP proxy lockdown and main entry (see test-migration.md Promote / deepen) |
+| Integration | 135 files | ~17 boundary families | `runtime/github-auth-deps.ts` without a direct test |
+| Smoke | 64 files | 2 apps (admin, chat) plus runtime container contract | composition-root boot for chat (runtime entrypoint boot and chat route 401/403/404 paths are already covered) |
+| E2E | 18 Playwright files | 2 journey groups (mocked, real-stack) | none identified |
 
 ### Local-runnable status
 
@@ -69,7 +69,7 @@ Tier 2 not triggered — suite is within the Tier 1 aggregate budget.
 
 ## 3. The gap
 
-The suite matches the blueprint: naming convention, per-layer runner configs, canary entry point, real-Postgres integration jobs, per-layer lcov, chart checks inside `CI` and consolidated test-support all shipped in earlier cycles (T-001 to T-021, T-023 released). One gap remains: there is no refresh loop for recorded external-API fixtures (T-022, plan-route, needs a human decision). Merged line coverage (94.9667%) clears the repo minimum, so `CI` is green on main.
+The suite matches the blueprint: naming convention, per-layer runner configs, canary entry point, real-Postgres integration jobs, per-layer lcov, chart checks inside `CI` and consolidated test-support all shipped in earlier cycles (T-001 to T-021, T-023 released). Three gaps remain: the MCP proxy lockdown and main entry (`runtime/mcp-proxy-lockdown.ts`, `mcp-proxy-main.ts`) are tested only through the supervisor, a clean-checkout `bun test` is not green (2 python-extraction tests fail without a `python` on PATH, and 2 runtime-args tests fail when `ANTHROPIC_*` leaks in), and there is no refresh loop for recorded external-API fixtures (T-022, plan-route, needs a human decision). Merged line coverage (94.9667%) clears the repo minimum, so `CI` is green on main.
 
 ### Speed delta
 
@@ -88,12 +88,12 @@ Per-layer ratios are omitted: Tier 2 was not triggered and no per-layer numbers 
 ### Milestone 1 — Infrastructure baseline
 **DOD:** Runners, local substitutes, CI pipeline shape in place. No new tests yet — just the rails.
 
-All earlier rails shipped (naming and runner exclusions, local Postgres docs, chart checks in `CI`, canary entry point, consolidated test-support, coverage publication).
+All earlier rails shipped (naming and runner exclusions, local Postgres docs, chart checks in `CI`, canary entry point, consolidated test-support, coverage publication). T-026 makes a fresh checkout run green.
 
 ### Milestone 2 — Critical-path coverage
 **DOD:** 100% of `critical` tier inventory items have passing tests at the prescribed layer.
 
-No tasks. The new process-hardening and tools-token modules already have unit, integration and smoke tests.
+T-025 only. The process-hardening, tools-token, MCP OAuth and MCP proxy modules have unit, integration and smoke tests; the proxy lockdown preload and main entry are the one direct-test gap.
 
 ### Milestone 3 — Canary suite live
 **DOD:** canary not applicable -- deploy_model=undeclared
@@ -110,15 +110,17 @@ No tasks. The trim audit (T-023) and the unit-test DB audit (T-020) are released
 
 ## 5. Task list
 
-Flat, ordered, agent-executable. Format: `T-NNN | M# | files | layer | bucket | outcome | verify`. Numbering continues from the highest existing `test-t-*-agent` id; T-022 was never filed and keeps its number.
+Flat, ordered, agent-executable. Format: `T-NNN | M# | files | layer | bucket | outcome | verify`. Numbering continues from the highest existing `test-t-*-agent` id (T-024); T-022 is filed but still pending and keeps its number.
 
+T-025 | M2 | runtime/mcp-proxy-lockdown.unit.test.ts, runtime/mcp-proxy-main.unit.test.ts | unit | promote | Direct tests for the lockdown preload (marker line and fixed exit code when the non-dumpable check fails, success path silent) and the proxy main entry (handoff read from stdin, `locked` then `ready` messages, failure exit), using injected prctl and stdio streams and the `runtime/fixtures/mcp-proxy` fixtures | `bun test runtime/mcp-proxy-lockdown.unit.test.ts runtime/mcp-proxy-main.unit.test.ts`
+T-026 | M1 | scripts/test-env-preload.ts, runtime/claude.unit.test.ts, plugins/agent-platform/skills/investigate-cron/SKILL.content.test.ts | infra | promote | Make a clean checkout pass `bun install && bun run test`: clear `ANTHROPIC_*` and `AGENT_*` variables in the test preload, and skip the python-extraction tests when no `python3` is on PATH | `env ANTHROPIC_MODEL=x AGENT_ALLOWED_TOOLS=Read bun run test`
 T-022 | M4 | scripts/, .github/workflows/ | infra | net-new | Design and add a recorded-fixture refresh loop for external-API fixtures (Slack, GitHub, Anthropic) so recorded payloads do not go stale; needs a human decision on tokens and cadence | `ls .github/workflows | grep -i fixture`
 
 ## 6. Open risks
 
 - Merged coverage sits within 0.07 points of the 94.9 minimum, so any PR that adds code without tests may turn `CI` red; consider a minimum with a small tolerance or round-down policy in `scripts/check-coverage-min.ts`.
 - Branch coverage is not measured (lcov from bun carries no branch data), so the 80% branch target cannot be checked.
-- A clean-checkout `bun install && bun run test` fails 4 of 4506 tests: two `runtime/claude.unit.test.ts` cases (`extraAllowedTools` empty args, `--fallback-model` when not configured) and two python-extraction tests in the `investigate-cron` SKILL test. The runtime pair likely reads `ANTHROPIC_*` variables leaked from the ambient environment (the `--fallback-model` case); the python pair depends on `python3` on PATH. Isolate the test environment (clear `ANTHROPIC_*` in the test preload) and skip or gate the python tests so a fresh checkout is green.
+- A clean-checkout `bun install && bun run test` fails 4 of 5116 tests: two `runtime/claude.unit.test.ts` cases (`extraAllowedTools` empty args, `--fallback-model` when not configured) that read `ANTHROPIC_*` / `AGENT_ALLOWED_TOOLS` leaked from the ambient environment (they pass with those unset), and two python-extraction `SKILL.md` content tests that need a `python` on PATH. T-026 covers both.
 - Canary: deploy_model is undeclared, so Milestone 3 is skipped. Declare `## Deploy model` in CLAUDE.md to enable.
 - T-022 needs a human decision (token handling, cadence, ownership); expect it to route to plan.
 - Tier promotion signals (feature flag removed, traffic ramp to 10% of users, general availability milestone, explicit engineer flag) should trigger re-tiering; out-of-band `/test-inventory` re-run on a new service boundary or top-level journey.
