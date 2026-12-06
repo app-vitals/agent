@@ -124,7 +124,10 @@ are removed automatically.
 
 Runtime tools (Python, Ruby, Go, etc.) are managed via [mise](https://mise.jdx.dev).
 Declare tools in `workspace/mise.toml` — the agent installs them automatically on
-startup and they'll be available in any bash session.
+startup. They're on PATH only when the shell's cwd is inside `workspace/`. From `/tmp`
+or other dirs the shims fail with "No version is set for shim". Stay in the workspace
+and use absolute paths for scratch files, or run
+`mise -C /data/agent-home/workspace x -- <cmd>`.
 
 ```toml
 # workspace/mise.toml
