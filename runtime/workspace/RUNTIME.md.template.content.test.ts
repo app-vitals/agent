@@ -58,6 +58,19 @@ describe("RUNTIME.md.template — Agent tool background-dispatch warning", () =>
   });
 });
 
+describe("RUNTIME.md.template — leading sleep warning", () => {
+  it("warns against starting a Bash command with sleep N; <check>", () => {
+    const template = readTemplate();
+    const section = template.slice(template.indexOf("### Waiting and Polling"));
+    expect(section).toContain(
+      "Never start a Bash command with `sleep N; <check>`",
+    );
+    expect(section).toContain("actions/runs");
+    expect(section).toContain("head_sha");
+    expect(section).not.toContain("--watch");
+  });
+});
+
 describe("RUNTIME.md.template — GitHub owner hint", () => {
   it("has a section teaching the SHIPWRIGHT_GH_OWNER=<org> prefix", () => {
     const template = readTemplate();
