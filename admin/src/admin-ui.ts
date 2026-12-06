@@ -112,6 +112,7 @@ import {
   renderProvisionCompletePage,
   renderProvisionXappTokenPage,
   settingsRedirectSection,
+  type TemplateSettingDrift,
 } from "./admin-ui-pages.ts";
 import { registerAdminPreferencesRoutes } from "./admin-ui-preferences.ts";
 import {
@@ -144,6 +145,10 @@ import {
 } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
+import {
+  TEMPLATE_SETTING_KEYS,
+  type TemplateSettingKey,
+} from "./agent-template-items.ts";
 import type { AgentTemplateService } from "./agent-templates.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
 import type { AgentToolService } from "./agent-tools.ts";
@@ -1847,6 +1852,39 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     return scopeCanManageAgent(scope, agent?.accountId);
   }
 
+  // Template `setting` values for an agent that differ from its own. Settings
+  // are applied only at creation, so this is the manual-sync drift view.
+  // Empty for a detached agent or when the resolver is not wired.
+  async function templateSettingDrift(agent: {
+    accountId?: string | null;
+    specialty: string;
+    templateDetached?: boolean;
+    restrictSlackToMembers: boolean;
+  }): Promise<TemplateSettingDrift[]> {
+    if (agent.templateDetached === true) return [];
+    const resolve = templateReconcile?.resolveSettings;
+    if (!resolve) return [];
+    try {
+      const wanted = await resolve.call(templateReconcile, {
+        accountId: agent.accountId ?? null,
+        specialty: agent.specialty,
+      });
+      const drift: TemplateSettingDrift[] = [];
+      for (const key of TEMPLATE_SETTING_KEYS) {
+        const templateValue = wanted[key];
+        if (
+          typeof templateValue === "boolean" &&
+          templateValue !== agent[key]
+        ) {
+          drift.push({ key, agentValue: agent[key], templateValue });
+        }
+      }
+      return drift;
+    } catch {
+      return [];
+    }
+  }
+
   const ERROR_MESSAGES: Record<string, string> = {
     missing_fields: "Required fields are missing.",
     create_failed: "Failed to create — please try again.",
@@ -3108,7 +3146,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                               ? "MCP server connected."
                               : successParam === "mcp_disconnected"
                                 ? "MCP server disconnected."
-                                : undefined;
+                                : successParam === "template_settings_applied"
+                                  ? "Template settings applied."
+                                  : undefined;
     const warningParam = c.req.query("warning");
     const warning =
       warningParam === "restrict_slack_no_members"
@@ -3289,7 +3329,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           ...(installationRepos ? { installationRepos } : {}),
           ...(installationSync ? { installationSync } : {}),
           ...(agentsApi
-            ? { template: { detached: agent.templateDetached === true } }
+            ? {
+                template: {
+                  detached: agent.templateDetached === true,
+                  settingDrift: await templateSettingDrift(agent),
+                },
+              }
             : {}),
         },
       ),
@@ -3497,6 +3542,40 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   app.post("/admin/agents/:id/template/reattach", requireAuth, (c) =>
     templateAction(c, "reattach"),
+  );
+
+  // Manual sync of the template's `setting` items onto the agent. Not part of
+  // the OpenAPI document; only allowlisted fields are ever written.
+  app.post(
+    "/admin/agents/:id/template/apply-settings",
+    requireAuth,
+    async (c) => {
+      const agentId = c.req.param("id") ?? "";
+      if (
+        !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+      ) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const fail = (error: string) =>
+        c.redirect(agentSectionPath(agentId, "configuration", { error }), 302);
+      const agent = await agentService.getDetail(agentId);
+      if (!agent) return new Response("Agent not found", { status: 404 });
+      if (agent.templateDetached === true) {
+        return fail("Agent is detached from its template.");
+      }
+      const drift = await templateSettingDrift(agent);
+      if (drift.length > 0) {
+        const fields: Partial<Record<TemplateSettingKey, boolean>> = {};
+        for (const d of drift) fields[d.key] = d.templateValue;
+        await agentService.updateFields(agentId, fields);
+      }
+      return c.redirect(
+        agentSectionPath(agentId, "configuration", {
+          success: "template_settings_applied",
+        }),
+        302,
+      );
+    },
   );
 
   app.post("/admin/agents/:id/template/reset", requireAuth, async (c) => {
@@ -4602,7 +4681,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                 agent.slackTeamId,
               )) === "required",
             ...(agentsApi
-              ? { template: { detached: agent.templateDetached === true } }
+              ? {
+                  template: {
+                    detached: agent.templateDetached === true,
+                    settingDrift: await templateSettingDrift(agent),
+                  },
+                }
               : {}),
           },
         ),

@@ -150,7 +150,7 @@ A `setting` template item (key = an agent field name, payload `{ value: boolean 
 Settings are applied at agent creation only:
 
 - `createAgent()` resolves the template the same way as the other kinds (account over deployment) and uses the value as the agent's initial one. An explicit value on the create request (`restrictSlackToMembersRaw`) wins, and an agent created with `templateDetached` ignores the template.
-- The reconcile (boot, template-write fan-out, `POST /agents/:id/template/reconcile`, reset) never reads settings. Changing a template setting does not change existing agents; sync them by hand (agent page or `PATCH /agents/:id`).
+- The reconcile (boot, template-write fan-out, `POST /agents/:id/template/reconcile`, reset) never reads settings. Changing a template setting does not change existing agents; sync them by hand with `PATCH /agents/:id`, or from the agent page: when an attached agent's value differs from its resolved template's, the Configuration section shows a note and an "Apply template settings" button (`POST /admin/agents/:id/template/apply-settings`, admin UI only, not in the OpenAPI document; platform admins and the agent's account owner; writes only allowlisted fields). Settings > Templates edits a setting with the same checkbox and label as the agent page.
 
 ### Template-managed marketplaces
 
