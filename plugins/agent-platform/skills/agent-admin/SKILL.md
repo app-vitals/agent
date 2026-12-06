@@ -47,7 +47,7 @@ curl -sf "$SHIPWRIGHT_API_URL/health"
 A tools token is limited to its own agent. The admin service returns **403** for any operation
 outside this list, including every operation the removed sections of this skill used to cover.
 
-- **Read config without env values.** `GET /agents/{id}/config` returns the bundle with `env: {}`.
+- **Read config without env values.** `GET /agents/{id}/config` returns the bundle with `env: {}` and no GitHub App credentials (only admins, the agent's own runtime token and an agent-scoped key receive them).
 - **Manage its own crons.** List, create, update, enable/disable and delete crons on its own agent.
   A `preCheck` must be a `plugin:script` reference; path forms are 403.
 - **Read runs.** Cron runs, cron run stats and outcomes for its own agent.

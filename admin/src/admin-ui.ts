@@ -144,6 +144,7 @@ import type { AgentProvisioner } from "./agent-provisioner.ts";
 import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import type { AgentTemplateService } from "./agent-templates.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
+import { resolveMintKind } from "./tools-token-policy.ts";
 import type { AgentToolService } from "./agent-tools.ts";
 import type { ToolsTokenEnsurer } from "./agent-tools-token.ts";
 import type { AgentService } from "./agents.ts";
@@ -4331,7 +4332,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       bakedMarketplaces: agent.bakedMarketplaces ?? [],
     };
     try {
-      const { rawToken } = await agentTokenService.create(agentId, label);
+      const { rawToken } = await agentTokenService.create(
+        agentId,
+        label,
+        resolveMintKind({
+          isAdmin: c.var.isAdmin,
+          selfHosted: agent.selfHosted,
+        }),
+      );
       // Render the page directly (200) rather than redirecting with the token in the URL.
       // A redirect would expose the raw token in server access logs and browser history.
       const [envResult, crons, tools, tokens, plugins, members, marketplaces] =

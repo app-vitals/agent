@@ -31,7 +31,7 @@
  */
 
 import type { MiddlewareHandler } from "hono";
-import { lookupAdminApiKey } from "./agent-tokens.ts";
+import { type AgentTokenKind, lookupAdminApiKey } from "./agent-tokens.ts";
 import type { AdminApiKey, AdminScope } from "./api-auth.ts";
 import { ForbiddenError } from "./errors.ts";
 
@@ -611,6 +611,55 @@ export function assertToolsTokenPreCheck(
       "Tools tokens may only set a preCheck of the form plugin:script",
     );
   }
+}
+
+/**
+ * Who may read the config bundle's env values and GitHub App credentials:
+ * an admin (`*` key or admin session), the agent's own runtime-kind DB token,
+ * or an env key scoped to this agent id. Everyone else (platform keys, member
+ * and owner sessions, tools tokens, other agents' tokens) gets neither.
+ */
+export function canReadConfigSecrets(
+  scope: AdminScope | undefined,
+  isAdmin: boolean,
+  agentId: string,
+): boolean {
+  if (scope?.kind === "admin") return true;
+  if (scope === undefined) return isAdmin; // session caller: admin sessions only
+  if (scope.kind !== "agent" || scope.agentId !== agentId) return false;
+  // Env key (no tokenKind) or the agent's own runtime-kind token.
+  return scope.tokenKind === undefined || scope.tokenKind === "runtime";
+}
+
+export interface ResolveMintKindOptions {
+  isAdmin: boolean;
+  selfHosted: boolean;
+  requested?: AgentTokenKind;
+}
+
+/**
+ * The kind a token mint produces. An admin, or any caller on a self-hosted
+ * agent (which often manages env outside the admin config), gets the requested
+ * kind, `runtime` when omitted. Any other caller gets a `tools` token when
+ * `tools` is requested or the kind is omitted, and a 403 for `runtime`.
+ */
+export function resolveMintKind(opts: ResolveMintKindOptions): AgentTokenKind {
+  if (opts.isAdmin || opts.selfHosted) return opts.requested ?? "runtime";
+  if (opts.requested === "runtime") {
+    throw new ForbiddenError(
+      "Only admins can mint runtime tokens for this agent; request a tools token instead",
+    );
+  }
+  return "tools";
+}
+
+/** Short caller label for the withheld-secrets warning (never a value). */
+export function configCallerKind(
+  scope: AdminScope | undefined,
+  isAdmin: boolean,
+): string {
+  if (scope === undefined) return isAdmin ? "admin-session" : "session";
+  return scope.tokenKind ? `${scope.kind}-${scope.tokenKind}` : scope.kind;
 }
 
 /** Config bundle env for the caller: `{}` for tools-kind, unchanged otherwise. */
