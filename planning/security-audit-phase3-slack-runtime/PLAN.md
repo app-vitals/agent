@@ -69,3 +69,34 @@ Approach: twelve small tasks in the runtime and admin service (one PR each, each
 - 3.3 adds an optional member to an exported runtime type; 3.1 and 1.3 add exports. No renames or removals.
 - 2.1, 2.2 and 3.2 change prompt content or drop events only on restricted agents; unrestricted and unsynced behavior is unchanged.
 - Safe to deploy standalone: yes for every task; 3.2 lands after 2.2 and 3.1, and 6.x after 4.1 is released.
+
+## Pass 2 — 2026-12-06 — no registered spec (consumer pairing for 4.2 and 4.3)
+
+### Problem
+The breaking-change gate blocks #548 (4.2) and #542 (4.3). 4.2 changes `admin/src`, and 4.3 adds a help-catalogue anchor, which the gate treats as a contract change because a docs consumer needs a section per anchor. Neither has a paired consumer task: the pass 1 consumer tasks (6.1, 6.2) depend only on `4.1@released`, and they are already merged or deployed, so their edges cannot be edited.
+
+### Design
+Add one consumer task per downstream repo returned by the release lookup (names come from the lookup, not this document). Each is a bump-and-adapt task on that repo's bump branch and depends on both `4.2@released` and `4.3@released`, so a single bump PR adopts both changes. The downstream repo that renders a glossary page adds the heading for the new help anchor in the same PR. The upstream tasks stay as they are; once the consumer tasks exist, 4.2 and 4.3 are unblocked and the gate passes on its next run.
+
+### Tasks
+
+| ID | Title | Depends on | Complexity | Model |
+|----|-------|------------|-----------|-------|
+| 6.3 | chore: adopt the template setting UI and Slack restriction help anchor (first downstream consumer) | 4.2@released, 4.3@released | 1 | haiku |
+| 6.4 | chore: adopt the template setting UI and Slack restriction help anchor (second downstream consumer, adds the glossary heading) | 4.2@released, 4.3@released | 2 | haiku |
+
+### Dependency Map
+
+```
+4.2@released ─┬─ 6.3
+4.3@released ─┤
+              └─ 6.4
+```
+
+### Breaking Change Safety
+No renames or removals. 4.2 and 4.3 are additive; the consumer tasks are the migrate step. The `@released` gate is safe: tasks in this repository reach `releasedAt` (1.1 to 4.1 are released). Safe to deploy standalone: yes for 6.3 and 6.4 (bump-only, plus one docs heading).
+
+### Decision Log
+- One consumer task per repo covering both 4.2 and 4.3, rather than four tasks: one bump PR per repo avoids duplicate bump churn on the shared bump branch.
+- New tasks 6.3 and 6.4 rather than editing 6.1 and 6.2: those are already merged or deployed.
+- The agent repository only declares the contract change; consumer names stay out of this file and come from the release lookup.
