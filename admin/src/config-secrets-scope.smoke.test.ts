@@ -130,7 +130,11 @@ describe("config secrets scope", () => {
     }
   });
 
-  it("non-admin session gets env {} (member-use rule passes GETs, secrets withheld)", async () => {
+  // The runtime app wires no membership lookup, so a non-admin session never
+  // reaches the handler: pin the 403. The handler's withholding branch for
+  // sessions is pinned by canReadConfigSecrets(undefined, false) in
+  // tools-token-policy.unit.test.ts.
+  it("non-admin session gets 403 and no bundle", async () => {
     const cookie = await sign(
       {
         isAdmin: false,
@@ -144,13 +148,10 @@ describe("config secrets scope", () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
       const res = await get({ Cookie: `admin_session=${cookie}` });
-      // Without a membership lookup wired the route is 403; if a member is
-      // allowed through, secrets must still be withheld.
-      if (res.status === 200) {
-        expect(((await res.json()) as Bundle).env).toEqual({});
-      } else {
-        expect(res.status).toBe(403);
-      }
+      expect(res.status).toBe(403);
+      const text = await res.text();
+      expect(text).not.toContain("s3cr3t");
+      expect(text).not.toContain("pem");
     } finally {
       warn.mockRestore();
     }

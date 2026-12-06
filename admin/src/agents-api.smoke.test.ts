@@ -5985,6 +5985,109 @@ describe("admin API — PATCH /agents/:id accountId (SSP-5.3)", () => {
   });
 });
 
+// ─── PATCH /agents/:id selfHosted — platform admin only to change ────────────
+// A self-hosted agent may mint runtime tokens, which read env and GitHub App
+// credentials from /config, so a non-admin must not flip the flag.
+
+describe("admin API — PATCH /agents/:id selfHosted is admin-only to change", () => {
+  // The account owner of the agent's account: passes the management check in
+  // the auth middleware, so any 403 comes from the handler's selfHosted gate.
+  function ownerApp(): {
+    app: ReturnType<typeof createAdminApp>;
+    updates: Array<{ selfHosted?: boolean }>;
+  } {
+    const base = makeMockDeps();
+    const updates: Array<{ selfHosted?: boolean }> = [];
+    const app = createAdminApp({
+      ...base,
+      callerScopeResolver: async () => ({
+        kind: "scoped",
+        accountId: "acct-a",
+        agentIds: [AGENT_ID],
+        role: "owner",
+      }),
+      agentService: {
+        ...base.agentService,
+        getDetail: async (id: string) => {
+          const detail = await base.agentService.getDetail(id);
+          return detail && { ...detail, accountId: "acct-a" };
+        },
+        updateSelfHosted: async (...args) => {
+          updates.push(args[1]);
+          return base.agentService.updateSelfHosted(...args);
+        },
+      },
+    });
+    return { app, updates };
+  }
+  const ownerCookie = () =>
+    sign(
+      {
+        isAdmin: false,
+        userId: "user-owner",
+        email: "owner@acct-a.example.com",
+        iat: Math.floor(Date.now() / 1000),
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      },
+      SESSION_SECRET,
+      "HS256",
+    );
+  const patch = (
+    app: ReturnType<typeof createAdminApp>,
+    body: unknown,
+    cookie: string,
+  ) =>
+    app.request(`/agents/${AGENT_ID}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `admin_session=${cookie}`,
+      },
+    });
+
+  it("non-admin account owner setting selfHosted: true gets 403 and nothing changes", async () => {
+    const { app, updates } = ownerApp();
+    const res = await patch(app, { selfHosted: true }, await ownerCookie());
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: string }).error).toContain(
+      "selfHosted",
+    );
+    expect(updates).toEqual([]);
+  });
+
+  it("non-admin account owner echoing the current selfHosted value is allowed", async () => {
+    const { app, updates } = ownerApp();
+    const res = await patch(
+      app,
+      { selfHosted: false, repos: ["org/repo"] },
+      await ownerCookie(),
+    );
+    expect(res.status).toBe(200);
+    expect(updates.length).toBe(1);
+  });
+
+  it("non-admin account owner PATCH without selfHosted is unaffected", async () => {
+    const { app } = ownerApp();
+    const res = await patch(app, { repos: ["org/repo"] }, await ownerCookie());
+    expect(res.status).toBe(200);
+  });
+
+  it("admin may still change selfHosted", async () => {
+    const { app, updates } = ownerApp();
+    const res = await patch(
+      app,
+      { selfHosted: true },
+      await makeSessionCookie(),
+    );
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { selfHosted: boolean }).selfHosted).toBe(
+      true,
+    );
+    expect(updates[0]?.selfHosted).toBe(true);
+  });
+});
+
 // ─── COS-49.1: PATCH /agents/:id podServiceAccountName ───────────────────────
 
 describe("admin API — PATCH /agents/:id podServiceAccountName (COS-49.1)", () => {

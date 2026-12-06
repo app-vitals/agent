@@ -22,7 +22,7 @@ If an `Authorization` header is present but the token is invalid in both token p
 
 Routes marked **admin-only** in the OpenAPI spec require `isAdmin=true`. Per-agent bearer tokens cannot call these routes.
 
-Minting a `runtime`-kind token (the kind that reads the full config bundle) is limited to admins and callers on self-hosted agents; other callers get a `tools` token, or `403` when they ask for `runtime` (see [API tokens](./agent-api-resources.md#api-tokens)).
+Minting a `runtime`-kind token (the kind that reads the full config bundle) is limited to admins and callers on self-hosted agents; other callers get a `tools` token, or `403` when they ask for `runtime` (see [API tokens](./agent-api-resources.md#api-tokens)). Because of this, only a platform admin may change an agent's `selfHosted` flag through `PATCH /agents/{id}`; a non-admin caller gets `403` (sending the current value is a no-op).
 
 Every `/agents/*` (and `/accounts/*`) route sits behind one auth middleware
 (`admin/src/api-auth.ts`). It accepts a bearer token or, when no `Authorization`
