@@ -13,8 +13,9 @@
 
 import { beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { unlinkSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
 import {
   type AgentSlackMembershipRef,
@@ -1952,6 +1953,32 @@ describe("downloadFile", () => {
       expect(r).toBeNull();
       expect(calls).toHaveLength(4);
     });
+  });
+
+  test("temp path stays inside the temp directory for hostile names", async () => {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(new Uint8Array([1, 2, 3]))) as unknown as typeof fetch;
+    const written: string[] = [];
+    try {
+      for (const name of ["../../evil.txt", "/etc/passwd", "..", "a\\..\\b"]) {
+        const result = await downloadFile(
+          {
+            name,
+            mimetype: "text/plain",
+            size: 3,
+            url_private: "https://files.slack.com/x",
+          },
+          "xoxb-token",
+        );
+        expect(result).not.toBeNull();
+        written.push(result as string);
+        expect(dirname(resolve(result as string))).toBe(resolve(tmpdir()));
+      }
+    } finally {
+      globalThis.fetch = realFetch;
+      await Promise.all(written.map((p) => rm(p, { force: true })));
+    }
   });
 });
 

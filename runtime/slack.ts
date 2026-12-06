@@ -43,6 +43,7 @@ import {
   richTextToMarkdown,
 } from "./format.ts";
 import { type Marker, parseMarkers } from "./markers.ts";
+import { safeFilename } from "./safe-filename.ts";
 import { threadKey as defaultThreadKey } from "./sessions.ts";
 import { SlackProgress } from "./slack-progress.ts";
 import { ThreadStatusTracker } from "./slack-thread-status-tracker.ts";
@@ -154,7 +155,10 @@ export async function downloadFile(
   }
 
   const buffer = Buffer.from(await resp.arrayBuffer());
-  const tmpPath = join(tmpdir(), `shipwright-agent-${Date.now()}-${file.name}`);
+  const tmpPath = join(
+    tmpdir(),
+    `shipwright-agent-${Date.now()}-${safeFilename(file.name)}`,
+  );
   await writeFile(tmpPath, buffer);
   return tmpPath;
 }
@@ -358,6 +362,30 @@ export async function resolveSenderEmail(
 const SENDER_EMAIL_PATTERN = /^[^\s@<>[\]]+@[^\s@<>[\]]+$/;
 
 /**
+ * Strips the characters an untrusted display name could use to break out of a
+ * bracketed sender prefix: square/angle brackets and `@` are removed and
+ * whitespace (including line breaks) collapses to single spaces.
+ */
+export function sanitizeSenderLabel(name: string): string {
+  return name
+    .replace(/[[\]<>@]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const MAX_REACTION_NAME_LENGTH = 64;
+
+/**
+ * Restricts a reaction string to emoji-name characters (letters, digits,
+ * underscore, plus, minus, colon, apostrophe) and caps its length.
+ */
+export function sanitizeReactionName(reaction: string): string {
+  return String(reaction)
+    .replace(/[^A-Za-z0-9_+\-:']/g, "")
+    .slice(0, MAX_REACTION_NAME_LENGTH);
+}
+
+/**
  * Builds the prefix that marks who sent a prompt: `[Name]: ` or, when a
  * plain email is known, `[Name <email>]: ` (ACM-8.2). The display name is
  * untrusted, so square brackets, angle brackets, `@` and line breaks are
@@ -365,10 +393,7 @@ const SENDER_EMAIL_PATTERN = /^[^\s@<>[\]]+@[^\s@<>[\]]+$/;
  * early, pose as an email, or forge a second sender.
  */
 export function formatSenderPrefix(name: string, email?: string): string {
-  const safeName = name
-    .replace(/[[\]<>@]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+  const safeName = sanitizeSenderLabel(name);
   return email && SENDER_EMAIL_PATTERN.test(email)
     ? `[${safeName} <${email}>]: `
     : `[${safeName}]: `;
@@ -1223,7 +1248,7 @@ export function createSlackApp(
 
     const sessionKey = getThreadKey(ev.item.channel, ev.item.ts);
     const name = await resolveUserFn(ev.user, client).catch(() => ev.user);
-    const prompt = `[${name} reacted with :${ev.reaction}: to your message]`;
+    const prompt = `[${sanitizeSenderLabel(String(name))} reacted with :${sanitizeReactionName(ev.reaction)}: to your message]`;
 
     // Gated above (`ev.item.channel.startsWith("D")`) — this handler only
     // ever fires for DMs, so recipient_team_id/recipient_user_id are never
