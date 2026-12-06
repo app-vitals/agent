@@ -205,7 +205,15 @@ export function resolveBranch(
     );
   }
   const [src, dst = src] = spec.split(":") as [string, string?];
-  if (src === "") refuse("an empty source refspec deletes the remote branch");
+  if (src === "") {
+    throw new Refusal(
+      refusalMessage(
+        "an empty source refspec deletes the remote branch",
+        args.raw,
+        DELETE_GUIDANCE,
+      ),
+    );
+  }
   const strip = (r: string) => r.replace(/^refs\/heads\//, "");
   if (src !== "HEAD" && strip(src) !== currentBranch) {
     refuse(`only the checked-out branch can be pushed (got '${src}')`);

@@ -245,9 +245,9 @@ describe("force-push refusal guidance", () => {
     expect(msg.indexOf("git merge")).toBeLessThan(
       msg.indexOf("SHIPWRIGHT_SIGNED_COMMITS=off"),
     );
-    expect(
-      msg.trimEnd().endsWith("SHIPWRIGHT_SIGNED_COMMITS=off git push --force-with-lease origin feat/x"),
-    ).toBe(true);
+    const bypass =
+      "SHIPWRIGHT_SIGNED_COMMITS=off git push --force-with-lease origin feat/x";
+    expect(msg.trimEnd().endsWith(bypass)).toBe(true);
   });
 
   test("'+' refspec gets the same guidance", () => {
@@ -263,6 +263,17 @@ describe("force-push refusal guidance", () => {
   test("delete points at the refs API", () => {
     const msg = msgOf(["--delete", "origin", "feat/x"]);
     expect(msg).toContain("-X DELETE");
+  });
+
+  test("empty-source refspec delete points at the refs API", () => {
+    let msg = "";
+    try {
+      resolveBranch(parseArgs(["origin", ":feat/x"]), "feat/x");
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    expect(msg).toContain("-X DELETE");
+    expect(msg).toContain("git/refs/heads/<branch>");
   });
 });
 
