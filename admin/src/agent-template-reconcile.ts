@@ -52,9 +52,11 @@ import { applySystemCronDefaults, isValidCron } from "./agent-cron-jobs.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import {
   type AgentTemplateItemKind,
+  isTemplateSettingKey,
   openTemplateItemPayload,
   TEMPLATE_ENV_DENYLIST,
   type TemplateItemPayload,
+  type TemplateSettingKey,
 } from "./agent-template-items.ts";
 import {
   type MergedTemplate,
@@ -98,7 +100,7 @@ export interface TemplateReconcileResult {
   status: "reconciled" | "detached" | "unknown_specialty";
   /** Template-tracked rows (system crons are counted in `systemCrons`). */
   counts: Record<
-    Exclude<AgentTemplateItemKind, "marketplace">,
+    Exclude<AgentTemplateItemKind, "marketplace" | "setting">,
     TemplateReconcileCounts
   > & {
     /** TMK-2.3: optional so the exported shape stays additive for consumers. */
@@ -241,6 +243,41 @@ export class AgentTemplateReconcileService {
       }
     }
     return { reconciled, failed };
+  }
+
+  /**
+   * The `setting` items the merged template (account over deployment) holds
+   * for a new agent of this scope, as `{ field: value }`. Settings are applied
+   * only at agent creation; reconcile() never reads them. Empty for an
+   * unknown specialty.
+   */
+  async resolveSettings(
+    scope: { accountId: string | null; specialty: string },
+    tx?: PrismaTransactionClient,
+  ): Promise<Partial<Record<TemplateSettingKey, boolean>>> {
+    const defaults = resolveSpecialtyDefaultSet(
+      scope.specialty,
+      this.specialtyRegistry,
+      this.specialtyDefaults,
+    );
+    if (!defaults) return {};
+    const db = tx ?? this.prisma;
+    const merged = await this.resolve(
+      db as PrismaTransactionClient,
+      scope.accountId,
+      scope.specialty,
+      specialtyDefaultLayer(defaults),
+    );
+    const out: Partial<Record<TemplateSettingKey, boolean>> = {};
+    for (const item of merged.setting.values()) {
+      if (
+        isTemplateSettingKey(item.key) &&
+        typeof item.payload.value === "boolean"
+      ) {
+        out[item.key] = item.payload.value;
+      }
+    }
+    return out;
   }
 
   /** Set or clear the agent's detach flag (no reconcile). */

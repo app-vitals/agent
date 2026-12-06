@@ -176,7 +176,7 @@ model AgentMcpServer {
   agentId              String
   agent                Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
   name                 String
-  transport            String   // 'stdio' | 'http'
+  transport            String   // 'stdio' | 'http' | 'builtin'
   command              String?
   args                 String[] @default([])
   url                  String?
@@ -194,6 +194,11 @@ model AgentMcpServer {
   // credential map above, possibly empty; 'none' = no credentials; 'oauth' =
   // a bearer token from the McpOAuthConnection below. CHECK-constrained in SQL.
   authType             String   @default("header")
+  // SLACK-PROXY-1.2: the built-in kind (transport 'builtin'; only 'slack') and
+  // its non-secret settings (channel lists, mention policy, rate limit). Both
+  // nullable; a built-in entry stores no credential.
+  builtin              String?
+  settings             Json?
   oauthConnection      McpOAuthConnection?
   oauthRequests        McpOAuthRequest[]
   createdAt            DateTime @default(now())

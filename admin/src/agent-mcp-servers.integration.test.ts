@@ -223,6 +223,105 @@ describeOrSkip("agent MCP servers", () => {
     });
   });
 
+  describe("built-in Slack entry", () => {
+    const slackBody = {
+      name: "slack",
+      transport: "builtin",
+      builtin: "slack",
+      toolAllowlist: ["post_message"],
+      settings: {
+        allowChannels: ["c012abc"],
+        denyChannels: ["G099"],
+        allowBroadcast: true,
+        rateLimitPerMin: 10,
+      },
+    };
+
+    it("creates, edits and resolves only non-secret settings", async () => {
+      const res = await create(slackBody);
+      expect(res.status).toBe(201);
+      const { server } = (await res.json()) as {
+        server: { id: string; settings: Record<string, unknown> };
+      };
+      expect(server.settings).toEqual({
+        allowChannels: ["C012ABC"],
+        denyChannels: ["G099"],
+        allowBroadcast: true,
+        rateLimitPerMin: 10,
+      });
+      const row = await prisma.agentMcpServer.findUniqueOrThrow({
+        where: { id: server.id },
+      });
+      expect(row.credentialsEncrypted).toBeNull();
+      expect(row.credentialKeys).toEqual([]);
+
+      const patch = await call(ADMIN_KEY, "PATCH", `${base()}/${server.id}`, {
+        settings: { allowBroadcast: false, rateLimitPerMin: 3 },
+        toolAllowlist: ["post_message", "read_thread"],
+      });
+      expect(patch.status).toBe(200);
+
+      const resolved = await call(
+        runtimeKey,
+        "GET",
+        `/agents/${agentId}/mcp-servers/resolved`,
+      );
+      expect(resolved.status).toBe(200);
+      const body = (await resolved.json()) as {
+        servers: Array<Record<string, unknown>>;
+      };
+      expect(body.servers).toHaveLength(1);
+      expect(body.servers[0]).toMatchObject({
+        name: "slack",
+        transport: "builtin",
+        builtin: "slack",
+        credentials: {},
+        toolAllowlist: ["post_message", "read_thread"],
+        settings: {
+          allowChannels: [],
+          denyChannels: [],
+          allowBroadcast: false,
+          rateLimitPerMin: 3,
+        },
+      });
+    });
+
+    it("rejects credentials, command, args and url (422) and a second entry (409)", async () => {
+      for (const extra of [
+        { credentials: { TOKEN: SECRET } },
+        { command: "x" },
+        { args: ["x"] },
+        { url: "https://x.example.com" },
+        { toolAllowlist: ["not_a_tool"] },
+        { settings: { rateLimitPerMin: 0 } },
+        { settings: { allowChannels: ["bad"] } },
+      ]) {
+        const res = await create({ ...slackBody, ...extra });
+        expect(res.status).toBe(422);
+        expect(await res.text()).not.toContain(SECRET);
+      }
+      expect((await create(slackBody)).status).toBe(201);
+      expect((await create(slackBody)).status).toBe(409);
+    });
+
+    it("a PATCH cannot add a credential to the entry", async () => {
+      const { server } = (await (await create(slackBody)).json()) as {
+        server: { id: string };
+      };
+      const res = await call(ADMIN_KEY, "PATCH", `${base()}/${server.id}`, {
+        credentials: { TOKEN: SECRET },
+      });
+      expect(res.status).toBe(422);
+      expect(await res.text()).not.toContain(SECRET);
+    });
+
+    it("403s the runtime and tools tokens on writes", async () => {
+      for (const key of [runtimeKey, toolsKey]) {
+        expect((await call(key, "POST", base(), slackBody)).status).toBe(403);
+      }
+    });
+  });
+
   describe("GET /agents/{id}/mcp-servers/resolved auth matrix", () => {
     const resolved = () => `/agents/${agentId}/mcp-servers/resolved`;
 

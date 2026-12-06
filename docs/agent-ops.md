@@ -143,6 +143,15 @@ Removing or disabling a plugin, or deleting a remote marketplace, takes effect o
 
 An `AgentMarketplace` row is `id`, `agentId`, `name`, `source`, `ref` (nullable), `rowSource` (`template` | `custom`, default `custom`), `enabled` (default true), `createdAt`, `updatedAt`, unique on `(agentId, name)` and deleted with the agent. `name` is the marketplace name that `AgentPlugin` specs reference after the `@`. The CRUD routes are under `/agents/:id/marketplaces` ([agent-api-resources.md](./agent-api-resources.md#marketplaces)), and the rows reach the runtime as the optional `marketplaces` field of `GET /agents/:id/config`, which carries only enabled rows. Deleting a `template` row tombstones it (`enabled = false`, `rowSource = custom`) so a reconcile does not re-add it; deleting a `custom` row removes it, and re-posting a template row makes it a `custom` override.
 
+### Template settings
+
+A `setting` template item (key = an agent field name, payload `{ value: boolean }`) gives new agents an initial value for that field. The allowlist is `TEMPLATE_SETTING_KEYS` in `admin/src/agent-template-items.ts`; it currently holds `restrictSlackToMembers`. An unknown key or a non-boolean payload is a 422 on `PUT /templates` and on the Settings > Templates page.
+
+Settings are applied at agent creation only:
+
+- `createAgent()` resolves the template the same way as the other kinds (account over deployment) and uses the value as the agent's initial one. An explicit value on the create request (`restrictSlackToMembersRaw`) wins, and an agent created with `templateDetached` ignores the template.
+- The reconcile (boot, template-write fan-out, `POST /agents/:id/template/reconcile`, reset) never reads settings. Changing a template setting does not change existing agents; sync them by hand with `PATCH /agents/:id`, or from the agent page: when an attached agent's value differs from its resolved template's, the Configuration section shows a note and an "Apply template settings" button (`POST /admin/agents/:id/template/apply-settings`, admin UI only, not in the OpenAPI document; platform admins and the agent's account owner; writes only allowlisted fields). Settings > Templates edits a setting with the same checkbox and label as the agent page.
+
 ### Template-managed marketplaces
 
 A `marketplace` template item (key = marketplace name, payload `{source, ref?}`) is applied to each following agent by the template reconcile (`admin/src/agent-template-reconcile.ts`, `reconcileMarketplaces`), before plugins so a template `<plugin>@<marketplace>` item and its marketplace land in the same `GET /agents/:id/config`. The rules mirror plugins, on `rowSource`:

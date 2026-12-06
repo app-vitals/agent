@@ -1055,7 +1055,8 @@
                     "tool",
                     "plugin",
                     "cron",
-                    "marketplace"
+                    "marketplace",
+                    "setting"
                   ]
                 },
                 "key": {
@@ -1112,7 +1113,8 @@
               "tool",
               "plugin",
               "cron",
-              "marketplace"
+              "marketplace",
+              "setting"
             ]
           },
           "key": {
@@ -2769,9 +2771,10 @@
             "type": "string",
             "enum": [
               "stdio",
-              "http"
+              "http",
+              "builtin"
             ],
-            "description": "`stdio` runs `command` with `args`; `http` connects to `url`. Which fields apply is validated by the service (422)."
+            "description": "`stdio` runs `command` with `args`; `http` connects to `url`; `builtin` is a platform-provided backend (see `builtin`) with no credentials. Which fields apply is validated by the service (422)."
           },
           "command": {
             "type": [
@@ -2829,6 +2832,61 @@
             "description": "Free text naming the account the server connects as (for example a bot account).",
             "example": "docs-bot"
           },
+          "builtin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "slack",
+              null
+            ],
+            "description": "Built-in kind of a `builtin` entry. Only `slack`, whose name is always `slack`."
+          },
+          "settings": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "allowChannels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "When non-empty, only these Slack channel ids may be used. Ids are uppercased and de-duplicated.",
+                "example": [
+                  "C0123456"
+                ]
+              },
+              "denyChannels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Slack channel ids that are always refused (deny wins)."
+              },
+              "allowBroadcast": {
+                "type": "boolean",
+                "description": "Allow channel, here, everyone and user-group mentions in outgoing text."
+              },
+              "rateLimitPerMin": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 1,
+                "description": "Max calls per minute (positive integer); null keeps the runtime default."
+              }
+            },
+            "required": [
+              "allowChannels",
+              "denyChannels",
+              "allowBroadcast",
+              "rateLimitPerMin"
+            ],
+            "description": "Non-secret settings of a built-in entry; null otherwise."
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -2879,9 +2937,10 @@
             "type": "string",
             "enum": [
               "stdio",
-              "http"
+              "http",
+              "builtin"
             ],
-            "description": "`stdio` runs `command` with `args`; `http` connects to `url`. Which fields apply is validated by the service (422)."
+            "description": "`stdio` runs `command` with `args`; `http` connects to `url`; `builtin` is a platform-provided backend (see `builtin`) with no credentials. Which fields apply is validated by the service (422)."
           },
           "command": {
             "type": [
@@ -2923,12 +2982,49 @@
               "null"
             ],
             "description": "Optional free text: the account the server connects as."
+          },
+          "builtin": {
+            "type": "string",
+            "enum": [
+              "slack"
+            ],
+            "description": "Built-in kind of a `builtin` entry. Only `slack`, whose name is always `slack`."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/McpBuiltinSlackSettingsInput"
           }
         },
         "required": [
           "name",
           "transport"
         ]
+      },
+      "McpBuiltinSlackSettingsInput": {
+        "type": "object",
+        "properties": {
+          "allowChannels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "denyChannels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "allowBroadcast": {
+            "type": "boolean"
+          },
+          "rateLimitPerMin": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "description": "Built-in entries only. Replaces the whole settings object; omitted fields take defaults. Credentials, command, args and url are rejected (422)."
       },
       "AgentMcpServersResolvedWrapper": {
         "type": "object",
@@ -2957,9 +3053,10 @@
             "type": "string",
             "enum": [
               "stdio",
-              "http"
+              "http",
+              "builtin"
             ],
-            "description": "`stdio` runs `command` with `args`; `http` connects to `url`. Which fields apply is validated by the service (422)."
+            "description": "`stdio` runs `command` with `args`; `http` connects to `url`; `builtin` is a platform-provided backend (see `builtin`) with no credentials. Which fields apply is validated by the service (422)."
           },
           "command": {
             "type": [
@@ -2990,7 +3087,17 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "Decrypted credential values. Never log."
+            "description": "Decrypted credential values. Never log. Always `{}` for a built-in entry."
+          },
+          "builtin": {
+            "type": "string",
+            "enum": [
+              "slack"
+            ],
+            "description": "Built-in kind of a `builtin` entry. Only `slack`, whose name is always `slack`."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/McpBuiltinSlackSettings"
           }
         },
         "required": [
@@ -3004,6 +3111,47 @@
           "credentials"
         ]
       },
+      "McpBuiltinSlackSettings": {
+        "type": "object",
+        "properties": {
+          "allowChannels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "When non-empty, only these Slack channel ids may be used. Ids are uppercased and de-duplicated.",
+            "example": [
+              "C0123456"
+            ]
+          },
+          "denyChannels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Slack channel ids that are always refused (deny wins)."
+          },
+          "allowBroadcast": {
+            "type": "boolean",
+            "description": "Allow channel, here, everyone and user-group mentions in outgoing text."
+          },
+          "rateLimitPerMin": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "Max calls per minute (positive integer); null keeps the runtime default."
+          }
+        },
+        "required": [
+          "allowChannels",
+          "denyChannels",
+          "allowBroadcast",
+          "rateLimitPerMin"
+        ],
+        "description": "Built-in entries only: the non-secret settings."
+      },
       "UpdateAgentMcpServerBody": {
         "type": "object",
         "properties": {
@@ -3014,9 +3162,10 @@
             "type": "string",
             "enum": [
               "stdio",
-              "http"
+              "http",
+              "builtin"
             ],
-            "description": "`stdio` runs `command` with `args`; `http` connects to `url`. Which fields apply is validated by the service (422)."
+            "description": "`stdio` runs `command` with `args`; `http` connects to `url`; `builtin` is a platform-provided backend (see `builtin`) with no credentials. Which fields apply is validated by the service (422)."
           },
           "command": {
             "type": [
@@ -3058,6 +3207,16 @@
               "null"
             ],
             "description": "Free text; `null` clears it."
+          },
+          "builtin": {
+            "type": "string",
+            "enum": [
+              "slack"
+            ],
+            "description": "Built-in kind of a `builtin` entry. Only `slack`, whose name is always `slack`."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/McpBuiltinSlackSettingsInput"
           }
         }
       },
@@ -5174,7 +5333,7 @@
           },
           "key": {
             "type": "string",
-            "description": "Env var name, tool pattern, plugin name or cron name (cron items need a stable, non-empty name).",
+            "description": "Env var name, tool pattern, plugin name, cron name or agent setting name (cron items need a stable, non-empty name).",
             "example": "LINEAR_API_KEY"
           },
           "payload": {
@@ -5207,7 +5366,8 @@
           "tool",
           "plugin",
           "cron",
-          "marketplace"
+          "marketplace",
+          "setting"
         ]
       },
       "PutTemplateBody": {
@@ -5246,13 +5406,13 @@
           },
           "key": {
             "type": "string",
-            "description": "Env var name, tool pattern, plugin name or cron name (cron items need a stable, non-empty name).",
+            "description": "Env var name, tool pattern, plugin name, cron name or agent setting name (cron items need a stable, non-empty name).",
             "example": "LINEAR_API_KEY"
           },
           "payload": {
             "type": "object",
             "additionalProperties": {},
-            "description": "Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name).",
+            "description": "Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents).",
             "example": {
               "value": "lin_abc",
               "secret": true

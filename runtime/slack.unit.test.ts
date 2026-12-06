@@ -27,6 +27,7 @@ import {
   sanitizeSenderLabel,
   hasSlackCredentials,
   isAllowedSlackSender,
+  shouldDropUserlessEvent,
   resolveSenderEmail,
 } from "./slack.ts";
 
@@ -130,6 +131,26 @@ describe("isAllowedSlackSender", () => {
     const ref = createAgentSlackMembershipRef();
     ref.set({ restrict: true, emails: ["dan@example.com"] });
     expect(isAllowedSlackSender(undefined, ref)).toBe(false);
+  });
+});
+
+describe("shouldDropUserlessEvent", () => {
+  test("false when the ref has never synced", () => {
+    expect(shouldDropUserlessEvent(createAgentSlackMembershipRef())).toBe(
+      false,
+    );
+  });
+
+  test("false when synced and unrestricted", () => {
+    const ref = createAgentSlackMembershipRef();
+    ref.set({ restrict: false, emails: ["dan@example.com"] });
+    expect(shouldDropUserlessEvent(ref)).toBe(false);
+  });
+
+  test("true when synced and restricted", () => {
+    const ref = createAgentSlackMembershipRef();
+    ref.set({ restrict: true, emails: [] });
+    expect(shouldDropUserlessEvent(ref)).toBe(true);
   });
 });
 
@@ -320,6 +341,72 @@ describe("membership gating — message handler", () => {
     expect(runner).not.toHaveBeenCalled();
     expect(say).not.toHaveBeenCalled();
   });
+});
+
+describe("membership gating — user-less events", () => {
+  const states: Array<[string, (r: AgentSlackMembershipRef) => void, boolean]> =
+    [
+      ["unsynced", () => {}, true],
+      [
+        "synced unrestricted",
+        (r) => r.set({ restrict: false, emails: [] }),
+        true,
+      ],
+      [
+        "synced restricted",
+        (r) => r.set({ restrict: true, emails: ["m@example.com"] }),
+        false,
+      ],
+    ];
+
+  for (const [name, prep, runs] of states) {
+    test(`message without user, ${name}: runner ${runs ? "called" : "not called"}`, async () => {
+      const ref = createAgentSlackMembershipRef();
+      prep(ref);
+      const { runner } = setupGatingApp({
+        membershipRef: ref,
+        resolveUserEmailFn: async () => undefined,
+      });
+      const client = makeMockClient();
+      const say = makeSay();
+      await capturedMessageHandler?.({
+        message: {
+          channel: "D123",
+          ts: "111.222",
+          text: "Hello bot",
+          channel_type: "im",
+        },
+        say,
+        client,
+      });
+      expect(runner).toHaveBeenCalledTimes(runs ? 1 : 0);
+      if (!runs) {
+        expect(say).not.toHaveBeenCalled();
+        expect(client.chat.startStream).not.toHaveBeenCalled();
+      }
+    });
+
+    test(`app_mention without user, ${name}: runner ${runs ? "called" : "not called"}`, async () => {
+      const ref = createAgentSlackMembershipRef();
+      prep(ref);
+      const { runner } = setupGatingApp({
+        membershipRef: ref,
+        resolveUserEmailFn: async () => undefined,
+      });
+      const client = makeMockClient();
+      const say = makeSay();
+      await capturedMentionHandler?.({
+        event: { text: "<@UBOT> hi", channel: "C999", ts: "222.333" },
+        say,
+        client,
+      });
+      expect(runner).toHaveBeenCalledTimes(runs ? 1 : 0);
+      if (!runs) {
+        expect(say).not.toHaveBeenCalled();
+        expect(client.chat.startStream).not.toHaveBeenCalled();
+      }
+    });
+  }
 });
 
 describe("membership gating — app_mention handler", () => {

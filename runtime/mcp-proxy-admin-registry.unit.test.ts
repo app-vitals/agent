@@ -59,6 +59,27 @@ describe("toBackendConfigs", () => {
   });
 });
 
+// A transport this runtime does not connect yet (the built-in Slack entry).
+const BUILTIN = {
+  id: "s3",
+  name: "slack",
+  transport: "builtin",
+  builtin: "slack",
+  command: null,
+  args: [],
+  url: null,
+  toolAllowlist: [],
+  credentials: {},
+} as unknown as ResolvedMcpServer;
+
+describe("toBackendConfigs skips unsupported transports", () => {
+  it("never maps a builtin entry onto an http backend", () => {
+    expect(
+      toBackendConfigs([BUILTIN, HTTP]).map((c) => c.settings?.transport),
+    ).toEqual(["http"]);
+  });
+});
+
 describe("registeredHosts", () => {
   it("returns the host[:port] of every http server URL", () => {
     expect(
@@ -125,6 +146,13 @@ describe("AdminBackendRegistry", () => {
     expect(logs).toEqual(["mcp-proxy: registry change listener threw"]);
   });
 
+  it("reresolve re-fetches immediately and never throws", async () => {
+    const { reg, calls } = registry([ok([STDIO])]);
+    await reg.reresolve();
+    expect(calls).toHaveLength(1);
+    expect((await reg.list()).length).toBe(1);
+  });
+
   it("is empty until the first refresh", async () => {
     const { reg } = registry([ok([STDIO])]);
     expect(await reg.list()).toEqual([]);
@@ -181,6 +209,14 @@ describe("AdminBackendRegistry", () => {
       expect(l).not.toContain(KEY);
       expect(l).not.toContain(CRED);
     }
+  });
+
+  it("skips builtin entries instead of rejecting the whole payload", async () => {
+    const { reg, logs } = registry([ok([STDIO, BUILTIN, HTTP])]);
+    expect(await reg.refresh()).toBe(true);
+    expect((await reg.list()).map((c) => c.name)).toEqual(["files", "tracker"]);
+    expect(reg.allowedHosts()).toEqual(["mcp.tracker.test:8443"]);
+    expect(logs).toEqual([]);
   });
 
   it("treats 404 (admin without the endpoint) as an empty registry", async () => {

@@ -17,29 +17,35 @@ import type { BackendConfig, BackendRegistry } from "./mcp-proxy.ts";
 
 export type ResolvedMcpServer = components["schemas"]["AgentMcpServerResolved"];
 
-/** Maps admin servers onto connector settings (see mcp-proxy-connectors.ts). */
+/**
+ * Maps admin servers onto connector settings (see mcp-proxy-connectors.ts).
+ * Servers with a transport this runtime does not connect (e.g. `builtin`) are
+ * skipped, never mapped onto an http backend.
+ */
 export function toBackendConfigs(
   servers: readonly ResolvedMcpServer[],
 ): BackendConfig[] {
-  return servers.map((s) => ({
-    name: s.name,
-    // The resolved endpoint only returns enabled servers.
-    enabled: true,
-    allowedTools: [...s.toolAllowlist],
-    settings:
-      s.transport === "stdio"
-        ? {
-            transport: "stdio",
-            script: s.command ?? "",
-            args: [...s.args],
-            credentialEnv: { ...s.credentials },
-          }
-        : {
-            transport: "http",
-            url: s.url ?? "",
-            headers: { ...s.credentials },
-          },
-  }));
+  return servers
+    .filter((s) => isSupportedTransport(s.transport))
+    .map((s) => ({
+      name: s.name,
+      // The resolved endpoint only returns enabled servers.
+      enabled: true,
+      allowedTools: [...s.toolAllowlist],
+      settings:
+        s.transport === "stdio"
+          ? {
+              transport: "stdio",
+              script: s.command ?? "",
+              args: [...s.args],
+              credentialEnv: { ...s.credentials },
+            }
+          : {
+              transport: "http",
+              url: s.url ?? "",
+              headers: { ...s.credentials },
+            },
+    }));
 }
 
 /**
@@ -61,12 +67,17 @@ export function registeredHosts(
   return [...hosts];
 }
 
+/** Transports this runtime can connect; others (e.g. `builtin`) are skipped. */
+function isSupportedTransport(transport: unknown): boolean {
+  return transport === "stdio" || transport === "http";
+}
+
 function isResolvedServer(v: unknown): v is ResolvedMcpServer {
   if (typeof v !== "object" || v === null) return false;
   const s = v as Record<string, unknown>;
   return (
     typeof s.name === "string" &&
-    (s.transport === "stdio" || s.transport === "http") &&
+    typeof s.transport === "string" &&
     Array.isArray(s.args) &&
     Array.isArray(s.toolAllowlist) &&
     typeof s.credentials === "object" &&
@@ -112,6 +123,11 @@ export class AdminBackendRegistry implements BackendRegistry {
     return () => {
       this.listeners.delete(cb);
     };
+  }
+
+  /** Immediate re-fetch after a backend answered 401 (admin refreshes tokens). */
+  async reresolve(): Promise<void> {
+    await this.refresh();
   }
 
   /** Fetches the registry; true when it changed. Never throws. */
@@ -169,6 +185,8 @@ export class AdminBackendRegistry implements BackendRegistry {
       this.log("mcp-proxy: registry response is malformed; keeping current");
       return null;
     }
-    return servers;
+    // Entries with a transport this runtime does not handle yet (e.g. a
+    // `builtin` entry) are skipped, not treated as a malformed payload.
+    return servers.filter((s) => isSupportedTransport(s.transport));
   }
 }

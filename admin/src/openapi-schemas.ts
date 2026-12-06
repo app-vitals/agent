@@ -1029,9 +1029,45 @@ export const AgentConfigGitHubAppSchema = z
 
 // ─── AgentMcpServer ───────────────────────────────────────────────────────────
 
-const McpTransportSchema = z.enum(["stdio", "http"]).openapi({
+const McpBuiltinKindSchema = z.enum(["slack"]).openapi({
   description:
-    "`stdio` runs `command` with `args`; `http` connects to `url`. Which fields apply is validated by the service (422).",
+    "Built-in kind of a `builtin` entry. Only `slack`, whose name is always `slack`.",
+});
+
+/** Non-secret settings of the built-in Slack entry. */
+export const McpBuiltinSlackSettingsSchema = z
+  .object({
+    allowChannels: z.array(z.string()).openapi({
+      description:
+        "When non-empty, only these Slack channel ids may be used. Ids are uppercased and de-duplicated.",
+      example: ["C0123456"],
+    }),
+    denyChannels: z.array(z.string()).openapi({
+      description: "Slack channel ids that are always refused (deny wins).",
+    }),
+    allowBroadcast: z.boolean().openapi({
+      description:
+        "Allow channel, here, everyone and user-group mentions in outgoing text.",
+    }),
+    rateLimitPerMin: z.number().int().min(1).nullable().openapi({
+      description:
+        "Max calls per minute (positive integer); null keeps the runtime default.",
+    }),
+  })
+  .openapi("McpBuiltinSlackSettings");
+
+const McpBuiltinSlackSettingsInputSchema = z
+  .object({
+    allowChannels: z.array(z.string()).optional(),
+    denyChannels: z.array(z.string()).optional(),
+    allowBroadcast: z.boolean().optional(),
+    rateLimitPerMin: z.number().nullable().optional(),
+  })
+  .openapi("McpBuiltinSlackSettingsInput");
+
+const McpTransportSchema = z.enum(["stdio", "http", "builtin"]).openapi({
+  description:
+    "`stdio` runs `command` with `args`; `http` connects to `url`; `builtin` is a platform-provided backend (see `builtin`) with no credentials. Which fields apply is validated by the service (422).",
 });
 
 /** Read shape: credential values are masked as `***`, never returned. */
@@ -1062,6 +1098,10 @@ export const AgentMcpServerSchema = z
         "Free text naming the account the server connects as (for example a bot account).",
       example: "docs-bot",
     }),
+    builtin: McpBuiltinKindSchema.nullable().optional(),
+    settings: McpBuiltinSlackSettingsSchema.nullable().optional().openapi({
+      description: "Non-secret settings of a built-in entry; null otherwise.",
+    }),
     createdAt: z
       .string()
       .datetime()
@@ -1090,6 +1130,11 @@ export const CreateAgentMcpServerBodySchema = z
     identityLabel: z.string().nullable().optional().openapi({
       description: "Optional free text: the account the server connects as.",
     }),
+    builtin: McpBuiltinKindSchema.optional(),
+    settings: McpBuiltinSlackSettingsInputSchema.optional().openapi({
+      description:
+        "Built-in entries only. Replaces the whole settings object; omitted fields take defaults. Credentials, command, args and url are rejected (422).",
+    }),
   })
   .openapi("CreateAgentMcpServerBody");
 
@@ -1108,6 +1153,11 @@ export const UpdateAgentMcpServerBodySchema = z
     }),
     identityLabel: z.string().nullable().optional().openapi({
       description: "Free text; `null` clears it.",
+    }),
+    builtin: McpBuiltinKindSchema.optional(),
+    settings: McpBuiltinSlackSettingsInputSchema.optional().openapi({
+      description:
+        "Built-in entries only. Replaces the whole settings object; omitted fields take defaults. Credentials, command, args and url are rejected (422).",
     }),
   })
   .openapi("UpdateAgentMcpServerBody");
@@ -1189,7 +1239,12 @@ export const AgentMcpServerResolvedSchema = z
     url: z.string().nullable(),
     toolAllowlist: z.array(z.string()),
     credentials: z.record(z.string(), z.string()).openapi({
-      description: "Decrypted credential values. Never log.",
+      description:
+        "Decrypted credential values. Never log. Always `{}` for a built-in entry.",
+    }),
+    builtin: McpBuiltinKindSchema.optional(),
+    settings: McpBuiltinSlackSettingsSchema.optional().openapi({
+      description: "Built-in entries only: the non-secret settings.",
     }),
   })
   .openapi("AgentMcpServerResolved");
@@ -1831,7 +1886,7 @@ const TemplateItemBaseSchema = z.object({
   kind: TemplateItemKindSchema,
   key: z.string().openapi({
     description:
-      "Env var name, tool pattern, plugin name or cron name (cron items need a stable, non-empty name).",
+      "Env var name, tool pattern, plugin name, cron name or agent setting name (cron items need a stable, non-empty name).",
     example: "LINEAR_API_KEY",
   }),
   payload: z
@@ -1839,7 +1894,7 @@ const TemplateItemBaseSchema = z.object({
     .optional()
     .openapi({
       description:
-        "Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name).",
+        "Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents).",
       example: { value: "lin_abc", secret: true },
     }),
 });
