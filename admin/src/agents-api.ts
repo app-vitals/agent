@@ -103,6 +103,7 @@ import {
   parseAdminApiKeys,
   requireScope,
 } from "./api-auth.ts";
+import { auditCallerLabel } from "./audit-context.ts";
 import { auditDetail, auditTarget } from "./audit-middleware.ts";
 import {
   auditSettingsChange,
@@ -4211,7 +4212,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const svc = syncService(c);
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
-    const caller = c.get("caller")?.name ?? "anonymous";
+    const caller = auditCallerLabel(c);
     const result = await svc.apply({
       agentId,
       caller,

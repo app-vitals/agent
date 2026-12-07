@@ -28,6 +28,7 @@ import {
   type AdminAuthEnv,
   createAdminAuthFactory,
 } from "./api-auth.ts";
+import { auditCallerLabel } from "./audit-context.ts";
 import {
   ApiError,
   BadGatewayError,
@@ -1255,7 +1256,7 @@ export function createGithubEnterpriseApp(
     const writeAudit = (error?: string) =>
       port.audit.write({
         agentId,
-        caller: "admin",
+        caller: auditCallerLabel(c),
         planHash: GITHUB_UNINSTALL_AUDIT_PLAN_HASH,
         diff: {
           installationAdds: [],

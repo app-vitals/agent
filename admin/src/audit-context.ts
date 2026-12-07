@@ -191,3 +191,13 @@ export function getAuditContext(c: Context): AuditContext {
   };
   return { ...info, actor: resolveAuditActor(vars) };
 }
+
+/**
+ * Label of the authenticated caller for rows that record who acted (the
+ * reconcile audit): the session email when there is one, else the key or
+ * agent name. Never a constant; an unauthenticated request is "anonymous".
+ */
+export function auditCallerLabel(c: Context): string {
+  const { actor } = getAuditContext(c);
+  return actor.email ?? actor.name;
+}
