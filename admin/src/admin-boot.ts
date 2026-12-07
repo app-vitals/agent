@@ -102,6 +102,7 @@ import { AgentService } from "./agents.ts";
 import { parseAdminApiKeys } from "./agents-api.ts";
 import { createAdminAuthFactory } from "./api-auth.ts";
 import {
+  AUDIT_RETENTION_STARTUP_DELAY_MS,
   AuditRetentionSweeper,
   DEFAULT_AUDIT_RETENTION_SWEEP_INTERVAL_MS,
   resolveAuditRetentionDays,
@@ -930,15 +931,23 @@ export async function startAdmin(
       prisma: prisma.adminAuditEvent,
       retentionDays: resolveAuditRetentionDays(process.env),
     });
-    setInterval(() => {
+    const runAuditRetentionTick = () => {
       auditRetentionSweeper
         .tick()
         .catch((err) =>
           console.error("[audit-retention-sweeper] tick error:", err),
         );
-    }, DEFAULT_AUDIT_RETENTION_SWEEP_INTERVAL_MS);
+    };
+    // One sweep shortly after boot: the daily interval resets on every
+    // restart, so without it a service restarted more than once a day would
+    // never sweep.
+    setTimeout(runAuditRetentionTick, AUDIT_RETENTION_STARTUP_DELAY_MS).unref();
+    setInterval(
+      runAuditRetentionTick,
+      DEFAULT_AUDIT_RETENTION_SWEEP_INTERVAL_MS,
+    );
     console.log(
-      `[admin] audit retention sweeper started (interval: ${DEFAULT_AUDIT_RETENTION_SWEEP_INTERVAL_MS}ms)`,
+      `[admin] audit retention sweeper started (interval: ${DEFAULT_AUDIT_RETENTION_SWEEP_INTERVAL_MS}ms, first sweep in ${AUDIT_RETENTION_STARTUP_DELAY_MS}ms)`,
     );
   }
 

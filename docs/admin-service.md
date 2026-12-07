@@ -257,7 +257,7 @@ Route mount order matters because both the runtime and admin apps live under
 Sweepers start after the routes: per-agent warning (hourly) and expiry
 (`SHIPWRIGHT_ADMIN_TRIAL_EXPIRY_SWEEP_INTERVAL_MS`) always, and the account pair
 on the same cadences, also always. The audit retention sweeper
-(`audit-retention-sweeper.ts`) runs daily, also always, deleting `AdminAuditEvent`
+(`audit-retention-sweeper.ts`) runs one minute after boot and then daily, also always, deleting `AdminAuditEvent`
 rows older than `SHIPWRIGHT_ADMIN_AUDIT_RETENTION_DAYS` (`0` keeps them forever).
 The GitHub repo/access cache refresher
 (`github-repo-refresher.ts`, GLC-1.4) starts after them on

@@ -45,6 +45,13 @@ export interface AuditRetentionSweepResult {
 /** Default cadence of the audit retention sweeper: daily. */
 export const DEFAULT_AUDIT_RETENTION_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * Delay before the one-off startup sweep. The daily interval never ticks at
+ * boot and resets on every restart, so without this a service restarted more
+ * than once a day would never sweep.
+ */
+export const AUDIT_RETENTION_STARTUP_DELAY_MS = 60_000;
+
 /** Default retention period in days. */
 export const DEFAULT_AUDIT_RETENTION_DAYS = 365;
 

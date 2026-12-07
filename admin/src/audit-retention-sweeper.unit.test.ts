@@ -5,8 +5,10 @@
 
 import { describe, expect, it } from "bun:test";
 import {
+  AUDIT_RETENTION_STARTUP_DELAY_MS,
   AuditRetentionSweeper,
   DEFAULT_AUDIT_RETENTION_DAYS,
+  DEFAULT_AUDIT_RETENTION_SWEEP_INTERVAL_MS,
   resolveAuditRetentionDays,
 } from "./audit-retention-sweeper.ts";
 import { FixedClock } from "./clock.ts";
@@ -22,6 +24,16 @@ function resolve(value: string | undefined) {
   );
   return { days, warnings };
 }
+
+describe("sweep schedule", () => {
+  it("sweeps once shortly after boot, well before the daily interval", () => {
+    expect(DEFAULT_AUDIT_RETENTION_SWEEP_INTERVAL_MS).toBe(DAY);
+    expect(AUDIT_RETENTION_STARTUP_DELAY_MS).toBe(60_000);
+    expect(AUDIT_RETENTION_STARTUP_DELAY_MS).toBeLessThan(
+      DEFAULT_AUDIT_RETENTION_SWEEP_INTERVAL_MS,
+    );
+  });
+});
 
 describe("resolveAuditRetentionDays", () => {
   it("defaults to 365 without warning when unset", () => {
