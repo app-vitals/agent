@@ -102,6 +102,11 @@ import { AgentService } from "./agents.ts";
 import { parseAdminApiKeys } from "./agents-api.ts";
 import { createAdminAuthFactory } from "./api-auth.ts";
 import {
+  AuditRetentionSweeper,
+  DEFAULT_AUDIT_RETENTION_SWEEP_INTERVAL_MS,
+  resolveAuditRetentionDays,
+} from "./audit-retention-sweeper.ts";
+import {
   callerScopeDepsFromServices,
   createCallerScopeResolver,
 } from "./caller-scope.ts";
@@ -914,6 +919,26 @@ export async function startAdmin(
     }, trialExpirySweepIntervalMs);
     console.log(
       `[admin] trial expiry sweeper started (interval: ${trialExpirySweepIntervalMs}ms)`,
+    );
+  }
+
+  // Audit retention sweeper — daily, deletes AdminAuditEvent rows older than
+  // SHIPWRIGHT_ADMIN_AUDIT_RETENTION_DAYS (default 365; 0 keeps forever) in
+  // bounded batches. Registered HERE, never inside an app factory.
+  {
+    const auditRetentionSweeper = new AuditRetentionSweeper({
+      prisma: prisma.adminAuditEvent,
+      retentionDays: resolveAuditRetentionDays(process.env),
+    });
+    setInterval(() => {
+      auditRetentionSweeper
+        .tick()
+        .catch((err) =>
+          console.error("[audit-retention-sweeper] tick error:", err),
+        );
+    }, DEFAULT_AUDIT_RETENTION_SWEEP_INTERVAL_MS);
+    console.log(
+      `[admin] audit retention sweeper started (interval: ${DEFAULT_AUDIT_RETENTION_SWEEP_INTERVAL_MS}ms)`,
     );
   }
 
