@@ -42,6 +42,13 @@ const baseAgent = {
   minConfidence: 50,
 };
 
+/** A service double whose every method resolves to undefined. */
+const noop = (): unknown =>
+  new Proxy(
+    {},
+    { get: (_t, p) => (p === "then" ? undefined : async () => {}) },
+  );
+
 type Row = Record<string, unknown>;
 
 const detailOf = (row: Row | undefined): Row => (row?.detail ?? {}) as Row;
@@ -76,6 +83,15 @@ function makeRoot(): { root: Hono; rows: Row[]; calls: string[] } {
   const agentService = {
     exists: async () => true,
     getDetail: async () => baseAgent,
+    list: async () => [baseAgent],
+    create: async (input: Row) => ({ ...baseAgent, name: input.name }),
+    updateFields: async (_id: string, input: Row) => ({
+      ...baseAgent,
+      ...input,
+    }),
+    runTransaction: async <T>(fn: (tx: never) => Promise<T>) =>
+      fn(undefined as never),
+    delete: async () => {},
     getSummary: async () => ({ ...baseAgent, selfHosted: true }),
     updateSelfHosted: async (_id: string, input: Row) =>
       patched({
@@ -104,7 +120,27 @@ function makeRoot(): { root: Hono; rows: Row[]; calls: string[] } {
         listByEmail: async () => [],
         listByAgentId: async () => [],
       },
-      agentEnvService: {},
+      agentEnvService: noop(),
+      agentToolService: noop(),
+      agentPluginService: noop(),
+      agentCronJobService: noop(),
+      specialtyRegistry: {
+        getType: () => ({ name: "coding", tools: [], requiredEnv: [] }),
+        tryGetType: () => ({ name: "coding", tools: [], requiredEnv: [] }),
+        listTypes: () => [{ name: "coding", displayName: "Coding" }],
+      },
+      provisioner: {
+        canProvision: true,
+        reconcile: async () => ({
+          recreated: [],
+          migrated: [],
+          noOwner: [],
+          dryRun: true,
+          updated: [],
+          orphans: [],
+          failed: [],
+        }),
+      },
       sessionSecret: "s".repeat(32),
       adminApiKeys: parseAdminApiKeys("root:tok-admin:*"),
     } as unknown as AdminDeps),
@@ -352,5 +388,115 @@ describe("agent lifecycle audit: detail guard", () => {
     });
     expect(detail.dropped).toEqual(["changes.slackBotToken"]);
     expect(JSON.stringify(detail)).not.toContain("xoxb");
+  });
+});
+
+describe("agent lifecycle audit: remaining actions", () => {
+  it("POST /agents/reconcile is audited with no agent target", async () => {
+    const { root, rows } = makeRoot();
+    const res = await api(root, "POST", "/agents/reconcile?dryRun=true");
+    expect(res.status).toBe(200);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      action: "agent.reconcile",
+      actorName: "root",
+      agentId: null,
+      outcome: "success",
+    });
+  });
+
+  it("API POST /agents records the new agent and no body secret", async () => {
+    const { root, rows } = makeRoot();
+    await api(root, "POST", "/agents", {
+      name: "Fresh",
+      specialty: "coding",
+      anthropicApiKey: "sk-ant-secret-value",
+    });
+    expect(rows[0]).toMatchObject({
+      action: "agent.create",
+      actorName: "root",
+      targetId: AGENT_ID,
+      agentId: AGENT_ID,
+      accountId: "acct-1",
+    });
+    expect(JSON.stringify(rows)).not.toContain("sk-ant-secret-value");
+  });
+
+  it("console connect-slack, app-token and connect-github never record a secret", async () => {
+    const { root, rows } = makeRoot();
+    const secrets = {
+      xoxpToken: "xoxe.xoxp-secret-value",
+      xappToken: "xapp-secret-value",
+      ghPat: "ghp_secretvalue123",
+    };
+    await form(root, `/admin/agents/${AGENT_ID}/connect-slack`, {
+      xoxpToken: secrets.xoxpToken,
+    });
+    await form(root, `/admin/agents/${AGENT_ID}/connect-slack/app-token`, {
+      xappToken: secrets.xappToken,
+    });
+    await form(root, `/admin/agents/${AGENT_ID}/connect-github`, {
+      ghAuthMode: "pat",
+      ghPat: secrets.ghPat,
+    });
+    expect(rows.map((r) => r.action)).toEqual([
+      "agent.slack.connect",
+      "agent.slack.connect",
+      "agent.github.connect",
+    ]);
+    for (const r of rows) {
+      expect(r).toMatchObject({
+        actorKind: "session",
+        agentId: AGENT_ID,
+        targetId: AGENT_ID,
+      });
+    }
+    const dump = JSON.stringify(rows);
+    for (const v of Object.values(secrets)) expect(dump).not.toContain(v);
+  });
+
+  it("review and patch allowlist delete record counts and no login", async () => {
+    const { root, rows } = makeRoot();
+    await form(
+      root,
+      `/admin/agents/${AGENT_ID}/review-author-allowlist/delete`,
+      {
+        login: "alice",
+      },
+    );
+    await form(
+      root,
+      `/admin/agents/${AGENT_ID}/patch-author-allowlist/delete`,
+      {
+        login: "alice",
+      },
+    );
+    expect(rows.map((r) => r.action)).toEqual([
+      "agent.review-allowlist.delete",
+      "agent.patch-allowlist.delete",
+    ]);
+    expect(detailOf(rows[0]).changes).toEqual({
+      reviewAuthorAllowlistCount: { before: 1, after: 0 },
+    });
+    expect(JSON.stringify(rows)).not.toContain("alice");
+  });
+
+  it("console repos/remove-confirmed records the repo id and actor", async () => {
+    const { root, rows } = makeRoot();
+    await root.request(`/admin/agents/${AGENT_ID}/repos/remove-confirmed`, {
+      method: "POST",
+      headers: {
+        "Sec-Fetch-Mode": "navigate",
+        Cookie: `admin_session=${cookie}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ repo: "org/one" }),
+    });
+    expect(rows[0]).toMatchObject({
+      action: "agent.repo.remove",
+      actorKind: "session",
+      agentId: AGENT_ID,
+    });
+    expect(detailOf(rows[0]).ids).toEqual(["org/one"]);
   });
 });
