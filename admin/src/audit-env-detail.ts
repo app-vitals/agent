@@ -76,3 +76,19 @@ export function describeEnvDelete(
   const existed = key in (before?.env ?? {});
   return { envKeys: [key], ...(existed ? { envDeleted: [key] } : {}) };
 }
+
+export interface EnvSnapshotSource {
+  getByAgentId(agentId: string): Promise<EnvSnapshot | null>;
+}
+
+/** Pre-write snapshot; auditing must never fail the write, so errors give null. */
+export async function snapshotEnv(
+  svc: EnvSnapshotSource,
+  agentId: string,
+): Promise<EnvSnapshot | null> {
+  try {
+    return await svc.getByAgentId(agentId);
+  } catch {
+    return null;
+  }
+}

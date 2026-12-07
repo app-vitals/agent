@@ -103,7 +103,11 @@ import {
   parseAdminApiKeys,
   requireScope,
 } from "./api-auth.ts";
-import { describeEnvDelete, describeEnvWrite } from "./audit-env-detail.ts";
+import {
+  describeEnvDelete,
+  describeEnvWrite,
+  snapshotEnv,
+} from "./audit-env-detail.ts";
 import { auditDetail } from "./audit-middleware.ts";
 import {
   type CallerScopeResolver,
@@ -3176,7 +3180,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   app.openapi(upsertEnvsRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
-    const before = await agentEnvService.getByAgentId(agentId);
+    const before = await snapshotEnv(agentEnvService, agentId);
     await agentEnvService.upsert(agentId, body);
     auditDetail(
       c,
@@ -3200,7 +3204,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { id: agentId } = c.req.valid("param");
     const { env, secretKeys } = c.req.valid("json");
     const secretSet = secretKeys ? new Set(secretKeys) : undefined;
-    const before = await agentEnvService.getByAgentId(agentId);
+    const before = await snapshotEnv(agentEnvService, agentId);
     await agentEnvService.patch(agentId, env, secretSet);
     auditDetail(
       c,
@@ -3215,7 +3219,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   // DELETE /agents/:id/envs/:key — delete a single key
   app.openapi(deleteEnvKeyRoute, async (c) => {
     const { id: agentId, key } = c.req.valid("param");
-    const before = await agentEnvService.getByAgentId(agentId);
+    const before = await snapshotEnv(agentEnvService, agentId);
     await agentEnvService.deleteKey(agentId, key);
     auditDetail(c, describeEnvDelete(before, key));
     return c.body(null, 204);
