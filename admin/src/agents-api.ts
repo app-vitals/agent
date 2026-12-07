@@ -103,7 +103,11 @@ import {
   parseAdminApiKeys,
   requireScope,
 } from "./api-auth.ts";
-import { auditDetail } from "./audit-middleware.ts";
+import { auditDetail, auditTarget } from "./audit-middleware.ts";
+import {
+  auditSettingsChange,
+  readBeforeSettings,
+} from "./audit-settings-diff.ts";
 import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
@@ -2760,6 +2764,9 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
             (r) => !body.repos?.includes(r),
           )
         : [];
+    const before = await readBeforeSettings(() =>
+      agentService.getDetail(agentId),
+    );
     const agent = await agentService
       .updateSelfHosted(agentId, {
         selfHosted: body.selfHosted,
@@ -2815,6 +2822,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         }
         throw err;
       });
+    auditSettingsChange(c, before, agent, {
+      keys: Object.keys(body).filter(
+        (k) => body[k as keyof typeof body] !== undefined,
+      ),
+    });
     const slackWarning = await computeRestrictSlackToMembersWarning(
       agentMemberService,
       agentId,
@@ -2908,6 +2920,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       selfHosted: current.selfHosted,
       repos: merged,
     });
+    auditSettingsChange(c, current, agent, { ids: toAdd });
     return c.json(serializeAgent(agent), 200);
   });
 
@@ -2930,6 +2943,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       selfHosted: current.selfHosted,
       repos: current.repos.filter((r) => r !== repo),
     });
+    auditSettingsChange(c, current, agent, { ids: [repo] });
     const warning =
       (await blockRepoRemovalWork(deps.openWork, agentId, [repo])).join("; ") ||
       undefined;
@@ -3166,6 +3180,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       );
     }
 
+    auditTarget(c, { agentId: result.agent.id, targetId: result.agent.id });
     return c.json(serializeAgent(result.agent), 200);
   });
 
@@ -3265,6 +3280,9 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     }
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
+    if (body?.kind !== undefined && body.key !== undefined) {
+      auditDetail(c, { keys: [body.kind], ids: [body.key] });
+    }
     const only =
       body?.kind !== undefined && body.key !== undefined
         ? { kind: body.kind, key: body.key }

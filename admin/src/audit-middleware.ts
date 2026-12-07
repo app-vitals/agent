@@ -30,6 +30,15 @@ export type AuditMutatingMethod = (typeof AUDIT_MUTATING_METHODS)[number];
 export const AUDIT_DEFAULT_LOGIN_PATH = "/admin/login";
 
 const AUDIT_DETAIL_VAR = "auditDetail";
+const AUDIT_TARGET_VAR = "auditTarget";
+
+/** Target a handler stages when the route path carries no id (a create). */
+export interface AuditTargetOverride {
+  /** Agent the event concerns; the account is resolved from it. */
+  agentId?: string;
+  /** Id of the record acted on. */
+  targetId?: string;
+}
 
 export interface AuditDescribeInput {
   /** Path parameters of the matched route, decoded. */
@@ -195,6 +204,26 @@ export function auditDetail(c: Context, detail: AuditDetail): void {
   }
 }
 
+/**
+ * Stage the target of a create, where the id only exists after the handler
+ * ran. Fills only what the route path did not provide.
+ */
+export function auditTarget(c: Context, target: AuditTargetOverride): void {
+  try {
+    c.set(AUDIT_TARGET_VAR, target);
+  } catch {
+    // never affect the handler
+  }
+}
+
+function pendingTarget(c: Context): AuditTargetOverride | undefined {
+  try {
+    return c.get(AUDIT_TARGET_VAR) as AuditTargetOverride | undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function pendingDetail(c: Context): AuditDetail | undefined {
   try {
     return c.get(AUDIT_DETAIL_VAR) as AuditDetail | undefined;
@@ -312,6 +341,20 @@ async function recordFor(
       ? { ...(described ?? {}), ...(handlerDetail ?? {}) }
       : undefined;
 
+  const staged = pendingTarget(c);
+  const agentId = match.agentId ?? staged?.agentId ?? null;
+  let accountId = await match.accountId;
+  if (accountId === null && !match.agentId && agentId) {
+    try {
+      accountId = (await opts.resolveAgentAccountId?.(agentId)) ?? null;
+    } catch {
+      accountId = null;
+    }
+  }
+  const pathTargetId = entry.targetParam
+    ? (params[entry.targetParam] ?? null)
+    : null;
+
   const ctx = getAuditContext(c);
   await opts.recorder.record({
     actorKind: ctx.actor.kind,
@@ -320,9 +363,9 @@ async function recordFor(
     actorScope: ctx.actor.scope,
     action: entry.action,
     targetType: entry.targetType,
-    targetId: entry.targetParam ? (params[entry.targetParam] ?? null) : null,
-    agentId: match.agentId,
-    accountId: await match.accountId,
+    targetId: pathTargetId ?? staged?.targetId ?? null,
+    agentId,
+    accountId,
     outcome,
     statusCode: status,
     ip: ctx.ip,
