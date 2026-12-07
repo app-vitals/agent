@@ -62,6 +62,10 @@ export interface AuditDetail {
   envKeys?: string[];
   /** Token id (never the token string). */
   tokenId?: string;
+  /** Token kind, e.g. `api` or `chat` (never the token string). */
+  kind?: string;
+  /** Token label (free text; dropped when it looks secret-bearing). */
+  label?: string;
   /** Allowlisted non-secret settings and their new scalar values. */
   changed?: Record<string, AuditChangedScalar>;
   /** Allowlisted non-secret settings with their before and after scalar values. */
@@ -136,6 +140,13 @@ export function sanitizeAuditDetail(input: unknown): AuditDetail {
         .map(cap);
     } else if (key === "tokenId") {
       if (typeof value === "string" && isSafeIdent(value)) out.tokenId = value;
+      else dropped.push(key);
+    } else if (key === "kind") {
+      if (typeof value === "string" && isSafeIdent(value)) out.kind = value;
+      else dropped.push(key);
+    } else if (key === "label") {
+      if (typeof value === "string" && isSafeChangedText(value))
+        out.label = cap(value);
       else dropped.push(key);
     } else if (key === "changed") {
       if (value === null || typeof value !== "object" || Array.isArray(value)) {

@@ -33,7 +33,9 @@ interface Built {
   logs: string[];
 }
 
-function build(opts: { revokeThrows?: boolean } = {}): Built {
+function build(
+  opts: { revokeThrows?: boolean; listThrows?: boolean } = {},
+): Built {
   const rows: Array<Record<string, unknown>> = [];
   const logs: string[] = [];
   const recorder = new AuditRecorder({
@@ -67,7 +69,10 @@ function build(opts: { revokeThrows?: boolean } = {}): Built {
       if (opts.revokeThrows) throw new Error("db down");
       return null;
     },
-    listForAgent: async () => [],
+    listForAgent: async () => {
+      if (opts.listThrows) throw new Error("read failed");
+      return [];
+    },
   };
 
   const root = new Hono();
@@ -92,6 +97,12 @@ function build(opts: { revokeThrows?: boolean } = {}): Built {
         }),
       },
       agentTokenService: tokenService,
+      chatCredentialsEnabled: true,
+      chatCredentials: {
+        mintToken: async () => ({ id: "chat-1", rawToken: "raw-chat-secret" }),
+        listTokensForAgent: async () => [{ id: "chat-1", label: "ci" }],
+        revokeToken: async () => {},
+      },
       agentMemberService: { listByEmail: async () => [] },
       agentEnvService: {},
       sessionSecret: SESSION_SECRET,
@@ -155,7 +166,7 @@ describe("audit middleware through the real API app", () => {
       statusCode: 201,
       userAgent: "smoke/1",
       requestId: res.headers.get("x-request-id"),
-      detail: { tokenId: "tok-new" },
+      detail: { tokenId: "tok-new", kind: "runtime" },
     });
     expect(row.ip).toBeTruthy();
     expect(b.logs.join("\n")).not.toContain("raw-secret-value");
@@ -186,6 +197,19 @@ describe("audit middleware through the real API app", () => {
     });
   });
 
+  it("revoke succeeds with 204 and audits {tokenId} when the pre-revoke lookup throws", async () => {
+    const b = build({ listThrows: true });
+    const res = await api(b, "DELETE", "/agents/a1/tokens/t9", "tok-admin");
+    expect(res.status).toBe(204);
+    expect(expectOne(b)).toMatchObject({
+      action: "agent.token.revoke",
+      targetId: "t9",
+      outcome: "success",
+      statusCode: 204,
+      detail: { tokenId: "t9" },
+    });
+  });
+
   it("401: nothing recorded", async () => {
     const b = build();
     const res = await api(b, "POST", "/agents/a1/tokens", undefined, {});
@@ -201,6 +225,95 @@ describe("audit middleware through the real API app", () => {
     });
     expect(res.status).toBe(400);
     expect(b.rows).toHaveLength(0);
+  });
+});
+
+describe("token and credential audit", () => {
+  it("chat credential mint: success row names token id, kind and label, never the value", async () => {
+    const b = build();
+    const res = await api(
+      b,
+      "POST",
+      "/agents/a1/chat-credentials",
+      "tok-admin",
+      { label: "ci" },
+    );
+    expect(res.status).toBe(201);
+    const row = expectOne(b);
+    expect(row).toMatchObject({
+      actorName: "root",
+      action: "agent.chat-credential.create",
+      agentId: "a1",
+      outcome: "success",
+      detail: { tokenId: "chat-1", kind: "chat", label: "ci" },
+    });
+    expect(JSON.stringify(row)).not.toContain("raw-chat-secret");
+    expect(b.logs.join("\n")).not.toContain("raw-chat-secret");
+  });
+
+  it("chat credential mint: 403 for a read-only caller", async () => {
+    const b = build();
+    const res = await api(
+      b,
+      "POST",
+      "/agents/a1/chat-credentials",
+      "tok-read",
+      {
+        label: "ci",
+      },
+    );
+    expect(res.status).toBe(403);
+    expect(expectOne(b)).toMatchObject({
+      action: "agent.chat-credential.create",
+      outcome: "denied",
+    });
+  });
+
+  it("chat credential revoke: success and 403", async () => {
+    const b = build();
+    const res = await api(
+      b,
+      "DELETE",
+      "/agents/a1/chat-credentials/chat-1",
+      "tok-admin",
+    );
+    expect(res.status).toBe(204);
+    expect(expectOne(b)).toMatchObject({
+      action: "agent.chat-credential.revoke",
+      targetId: "chat-1",
+      outcome: "success",
+      detail: { tokenId: "chat-1", kind: "chat", label: "ci" },
+    });
+    const d = build();
+    const denied = await api(
+      d,
+      "DELETE",
+      "/agents/a1/chat-credentials/chat-1",
+      "tok-read",
+    );
+    expect(denied.status).toBe(403);
+    expect(expectOne(d)).toMatchObject({ outcome: "denied" });
+  });
+
+  it("daily chat token route is audited", async () => {
+    const b = build();
+    await api(b, "POST", "/agents/a1/chat-tokens/daily", "tok-read", {
+      date: "2026-01-01",
+      modelBreakdown: [],
+    });
+    expect(expectOne(b)).toMatchObject({
+      action: "agent.chat-token-usage.record",
+      outcome: "denied",
+    });
+  });
+
+  it("api token create never records the token value, even a secret-looking label", async () => {
+    const b = build();
+    await api(b, "POST", "/agents/a1/tokens", "tok-admin", {
+      label: "sk-abc123",
+    });
+    const row = expectOne(b);
+    expect(JSON.stringify(row)).not.toContain("raw-secret-value");
   });
 });
 
@@ -228,6 +341,31 @@ describe("audit middleware through the real console app", () => {
       outcome: "success",
       statusCode: 302,
     });
+  });
+
+  it("token mint: records token id and kind, never the raw token", async () => {
+    const b = build();
+    const res = await b.root.request(`/admin/agents/${AGENT_ID}/tokens`, {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        "Sec-Fetch-Mode": "navigate",
+        "content-type": "application/x-www-form-urlencoded",
+        Cookie: `admin_session=${await makeSessionCookie()}`,
+      },
+      body: "label=ci",
+    });
+    expect(res.status).toBe(200);
+    const row = expectOne(b);
+    expect(row).toMatchObject({
+      action: "agent.token.create",
+      agentId: AGENT_ID,
+      outcome: "success",
+    });
+    expect((row.detail as Record<string, unknown>).tokenId).toBeTruthy();
+    expect((row.detail as Record<string, unknown>).kind).toBeTruthy();
+    expect(JSON.stringify(row)).not.toContain("sw_raw123456");
+    expect(b.logs.join("\n")).not.toContain("sw_raw123456");
   });
 
   it("unauthenticated: the login redirect records nothing", async () => {
