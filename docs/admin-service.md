@@ -102,6 +102,9 @@ A `tools` token (`AdminScope.tokenKind === "tools"`) is the per-agent token the 
 | Template | `POST /agents/{id}/template/reconcile` | Allowed |
 | Template | `POST .../template/detach`, `reattach`, `reset` | Denied (admin only) |
 | Chat credentials | `POST`/`GET /agents/{id}/chat-credentials`, `DELETE .../{tokenId}` | Denied (admin only) |
+| Credential routes | `GET /agents/{id}/credential-routes` (masked) | Allowed |
+| Credential routes | `GET /agents/{id}/credential-routes/resolved` (decrypted; runtime-kind token only) | Denied (403) |
+| Credential routes | `POST /agents/{id}/credential-routes`, `PATCH`/`DELETE .../{routeId}` | Denied (403) |
 | Agent lifecycle | `GET`/`POST /agents`, `GET`/`PATCH`/`DELETE /agents/{id}`, `POST .../provision`, `POST /agents/reconcile`, repo add and remove, federation strip-credentials | Denied (admin only) |
 
 **preCheck rule.** On `POST /agents/{id}/crons` and `PATCH /agents/{id}/crons/{cronId}`, a tools token may set a `preCheck` only as `plugin:script`: each side starts with a letter or digit and continues with letters, digits, `_`, `.` or `-`, with no slashes or spaces. Path forms (`./x.ts`, `/abs/x.ts`) and anything else return 403. Absent or `null` (clearing) is allowed.
