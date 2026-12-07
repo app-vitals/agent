@@ -101,6 +101,7 @@ import { AgentToolsTokenService } from "./agent-tools-token.ts";
 import { AgentService } from "./agents.ts";
 import { parseAdminApiKeys } from "./agents-api.ts";
 import { createAdminAuthFactory } from "./api-auth.ts";
+import { AuditEventReader } from "./audit-events.ts";
 import {
   callerScopeDepsFromServices,
   createCallerScopeResolver,
@@ -693,6 +694,13 @@ export async function startAdmin(
     },
     principals: {
       lookup: new PrincipalLookupService(prisma),
+      sessionSecret,
+      adminApiKeys,
+      isAdminSession: isAdminSessionFn,
+      agentTokenService,
+    },
+    auditEvents: {
+      reader: new AuditEventReader(prisma),
       sessionSecret,
       adminApiKeys,
       isAdminSession: isAdminSessionFn,
