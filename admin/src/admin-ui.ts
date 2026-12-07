@@ -165,6 +165,8 @@ import {
   audioContentTypeForFilename,
   validateAttachment,
 } from "./attachment-validation.ts";
+import { describeEnvDelete, describeEnvWrite } from "./audit-env-detail.ts";
+import { auditDetail } from "./audit-middleware.ts";
 import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
@@ -3445,11 +3447,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
     if (key && value !== undefined) {
       const isSecret = secretStr === "true";
+      const secretSet = isSecret ? new Set([key]) : new Set<string>();
+      const before = await agentEnvService.getByAgentId(agentId);
       try {
-        await agentEnvService.patch(
-          agentId,
-          { [key]: value },
-          isSecret ? new Set([key]) : new Set(),
+        await agentEnvService.patch(agentId, { [key]: value }, secretSet);
+        auditDetail(
+          c,
+          describeEnvWrite(before, { keys: [key], secretKeys: secretSet }),
         );
       } catch (err) {
         // WIF-2.1: surface the typed rejection (key names only, never the
@@ -3481,7 +3485,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       return c.redirect(agentSectionPath(agentId, "configuration"), 302);
     }
     if (key) {
+      const before = await agentEnvService.getByAgentId(agentId);
       await agentEnvService.deleteKey(agentId, key);
+      auditDetail(c, describeEnvDelete(before, key));
     }
     return c.redirect(agentSectionPath(agentId, "configuration"), 302);
   });

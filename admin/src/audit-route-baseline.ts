@@ -11,7 +11,7 @@
  * Size of the baseline when it was introduced. Lower it as routes are mapped;
  * never raise it (a new route is mapped or exempt, not baselined).
  */
-export const AUDIT_BASELINE_MAX = 140;
+export const AUDIT_BASELINE_MAX = 136;
 
 export const AUDIT_BASELINE_ROUTES: readonly string[] = [
   "POST /agents/reconcile",
@@ -21,8 +21,6 @@ export const AUDIT_BASELINE_ROUTES: readonly string[] = [
   "POST /agents/:id/repos",
   "DELETE /agents/:id/repos/:owner/:name",
   "POST /agents",
-  "POST /agents/:id/envs",
-  "PATCH /agents/:id/envs",
   "POST /agents/:id/crons",
   "POST /agents/:id/template/reconcile",
   "POST /agents/:id/template/detach",
@@ -80,8 +78,6 @@ export const AUDIT_BASELINE_ROUTES: readonly string[] = [
   "POST /admin/agents/:id/github-orgs/:org/uninstall",
   "POST /admin/agents/:id/github-sync/apply-confirmed",
   "POST /admin/agents/:id/repos/remove-confirmed",
-  "POST /admin/agents/:id/envs",
-  "POST /admin/agents/:id/envs/delete",
   "POST /admin/agents/:id/template/detach",
   "POST /admin/agents/:id/template/reattach",
   "POST /admin/agents/:id/template/apply-settings",
