@@ -33,7 +33,9 @@ interface Built {
   logs: string[];
 }
 
-function build(opts: { revokeThrows?: boolean } = {}): Built {
+function build(
+  opts: { revokeThrows?: boolean; listThrows?: boolean } = {},
+): Built {
   const rows: Array<Record<string, unknown>> = [];
   const logs: string[] = [];
   const recorder = new AuditRecorder({
@@ -67,7 +69,10 @@ function build(opts: { revokeThrows?: boolean } = {}): Built {
       if (opts.revokeThrows) throw new Error("db down");
       return null;
     },
-    listForAgent: async () => [],
+    listForAgent: async () => {
+      if (opts.listThrows) throw new Error("read failed");
+      return [];
+    },
   };
 
   const root = new Hono();
@@ -188,6 +193,19 @@ describe("audit middleware through the real API app", () => {
       targetId: "t9",
       outcome: "failed",
       statusCode: 500,
+      detail: { tokenId: "t9" },
+    });
+  });
+
+  it("revoke succeeds with 204 and audits {tokenId} when the pre-revoke lookup throws", async () => {
+    const b = build({ listThrows: true });
+    const res = await api(b, "DELETE", "/agents/a1/tokens/t9", "tok-admin");
+    expect(res.status).toBe(204);
+    expect(expectOne(b)).toMatchObject({
+      action: "agent.token.revoke",
+      targetId: "t9",
+      outcome: "success",
+      statusCode: 204,
       detail: { tokenId: "t9" },
     });
   });

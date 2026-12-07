@@ -3565,17 +3565,29 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   // DELETE /agents/:id/tokens/:tokenId — revoke a token
   app.openapi(deleteTokenRoute, async (c) => {
     const { id: agentId, tokenId } = c.req.valid("param");
-    const existing = (await agentTokenService.listForAgent(agentId)).find(
-      (t) => t.id === tokenId,
-    );
-    await agentTokenService.revoke(tokenId, agentId);
-    if (existing) {
-      auditDetail(c, {
-        tokenId,
-        kind: agentTokenKindOf(existing.kind),
-        ...(existing.label ? { label: existing.label } : {}),
-      });
+    // Best-effort lookup for audit detail only — a failed read must never
+    // turn a successful revoke into a 500 (audit falls back to {tokenId}).
+    let existing:
+      | Awaited<ReturnType<typeof agentTokenService.listForAgent>>[number]
+      | undefined;
+    try {
+      existing = (await agentTokenService.listForAgent(agentId)).find(
+        (t) => t.id === tokenId,
+      );
+    } catch {
+      existing = undefined;
     }
+    await agentTokenService.revoke(tokenId, agentId);
+    auditDetail(
+      c,
+      existing
+        ? {
+            tokenId,
+            kind: agentTokenKindOf(existing.kind),
+            ...(existing.label ? { label: existing.label } : {}),
+          }
+        : { tokenId },
+    );
     return c.body(null, 204);
   });
 
