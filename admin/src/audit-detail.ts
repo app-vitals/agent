@@ -25,7 +25,33 @@ export const AUDIT_DETAIL_CHANGED_ALLOWLIST = [
   "role",
 ] as const;
 
+/**
+ * Further non-secret setting names recorded in `changes` (before and after)
+ * for agent settings. Kept apart from the list above so that list's type
+ * stays unchanged.
+ */
+export const AUDIT_DETAIL_SETTINGS_ALLOWLIST = [
+  "selfHosted",
+  "specialty",
+  "restrictSlackToMembers",
+  "autoPostReviews",
+  "allowSelfReview",
+  "minConfidence",
+  "maxFindings",
+  "cleanupMergedWorktrees",
+  "cleanupAfterDays",
+  "repoCount",
+  "reviewAuthorAllowlistCount",
+  "patchAuthorAllowlistCount",
+] as const;
+
 export type AuditChangedScalar = string | number | boolean | null;
+
+/** Before and after scalar of one allowlisted setting. */
+export interface AuditChangedPair {
+  before: AuditChangedScalar;
+  after: AuditChangedScalar;
+}
 
 export interface AuditDetail {
   /** Generic key names touched (never values). */
@@ -42,12 +68,17 @@ export interface AuditDetail {
   label?: string;
   /** Allowlisted non-secret settings and their new scalar values. */
   changed?: Record<string, AuditChangedScalar>;
+  /** Allowlisted non-secret settings with their before and after scalar values. */
+  changes?: Record<string, AuditChangedPair>;
   /** Names of input keys that were dropped; never values. */
   dropped?: string[];
 }
 
 const LIST_KEYS = ["keys", "ids", "envKeys"] as const;
-const ALLOWED = new Set<string>(AUDIT_DETAIL_CHANGED_ALLOWLIST);
+const ALLOWED = new Set<string>([
+  ...AUDIT_DETAIL_CHANGED_ALLOWLIST,
+  ...AUDIT_DETAIL_SETTINGS_ALLOWLIST,
+]);
 
 /** Names and ids are identifier-shaped; anything else (spaces, "=", quotes) may carry a value. */
 const SAFE_IDENT = /^[A-Za-z0-9_.:/-]{1,128}$/;
@@ -71,6 +102,11 @@ function isSafeChangedText(s: string): boolean {
 /** A key name that is itself unsafe is recorded as a placeholder, never verbatim. */
 function safeName(s: string): string {
   return isSafeIdent(s) ? s : "[unsafe-name]";
+}
+
+function safeScalar(v: unknown): AuditChangedScalar | undefined {
+  if (v === null || typeof v === "number" || typeof v === "boolean") return v;
+  return typeof v === "string" && isSafeChangedText(v) ? cap(v) : undefined;
 }
 
 function cap(s: string): string {
@@ -129,6 +165,24 @@ export function sanitizeAuditDetail(input: unknown): AuditDetail {
         else dropped.push(`changed.${safeName(name)}`);
       }
       if (Object.keys(changed).length > 0) out.changed = changed;
+    } else if (key === "changes") {
+      if (value === null || typeof value !== "object" || Array.isArray(value)) {
+        dropped.push(key);
+        continue;
+      }
+      const changes: Record<string, AuditChangedPair> = {};
+      for (const [name, pair] of Object.entries(value)) {
+        const p =
+          pair !== null && typeof pair === "object"
+            ? (pair as Record<string, unknown>)
+            : {};
+        const before = safeScalar(p.before);
+        const after = safeScalar(p.after);
+        if (ALLOWED.has(name) && before !== undefined && after !== undefined) {
+          changes[name] = { before, after };
+        } else dropped.push(`changes.${safeName(name)}`);
+      }
+      if (Object.keys(changes).length > 0) out.changes = changes;
     } else {
       dropped.push(safeName(key));
     }
