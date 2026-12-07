@@ -29,7 +29,9 @@ describe("resolveGithubCapabilities", () => {
   });
 
   test("lookup_only: installer ones disabled with reason", () => {
-    for (const c of resolveGithubCapabilities("lookup_only")) {
+    const r = resolveGithubCapabilities("lookup_only");
+    expect(r).toHaveLength(GITHUB_CAPABILITIES.length);
+    for (const c of r) {
       if (c.requirement === "lookup+installer") {
         expect(c).toMatchObject({
           status: "disabled",
@@ -42,7 +44,9 @@ describe("resolveGithubCapabilities", () => {
   });
 
   test("lookup_missing: only always ones available", () => {
-    for (const c of resolveGithubCapabilities("lookup_missing")) {
+    const r = resolveGithubCapabilities("lookup_missing");
+    expect(r).toHaveLength(GITHUB_CAPABILITIES.length);
+    for (const c of r) {
       if (c.requirement === "always") {
         expect(c.status).toBe("available");
       } else {
