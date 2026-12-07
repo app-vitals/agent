@@ -908,6 +908,9 @@ export async function startAdmin(
     ...(resolvedExtensions.settingsNavItems.length > 0
       ? { settingsNavItems: resolvedExtensions.settingsNavItems }
       : {}),
+    ...(resolvedExtensions.toolbarSlot
+      ? { toolbarSlot: resolvedExtensions.toolbarSlot }
+      : {}),
     ...resolvedExtensions.uiDeps,
   });
   root.route("/", adminUIApp);

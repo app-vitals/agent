@@ -30,6 +30,8 @@
  *                            (admin-ui-settings-layout.ts, also exported from
  *                            server.ts with renderSettingsLayout). A throwing
  *                            hook is logged and contributes nothing
+ *   toolbarSlot(ctx)       — per-request HTML rendered in the admin navbar
+ *                            (e.g. an account selector); see ToolbarSlotResolver
  *   specialtyDefaults(name) — a specialty's default crons/tools/plugins. Like
  *                            serviceIntegrations it needs no context and is
  *                            collected before the services are built; the cron
@@ -238,8 +240,29 @@ export interface SettingsNavContribution {
   ownerOnly?: boolean;
 }
 
+/** Who a navbar slot is being rendered for (see AdminExtension.toolbarSlot). */
+export interface ToolbarSlotRequest {
+  email: string;
+  isAdmin: boolean;
+}
+
+/**
+ * Resolves trusted navbar HTML for one request; undefined/"" renders nothing.
+ * A throwing resolver is logged and renders nothing.
+ */
+export type ToolbarSlotResolver = (
+  req: ToolbarSlotRequest,
+) => Promise<string | undefined> | string | undefined;
+
 export interface AdminExtension {
   name?: string;
+  /**
+   * Optional, additive: returns a per-request resolver whose HTML is rendered
+   * in the admin navbar (e.g. an account selector). Called once at boot; with
+   * several extensions the slots are concatenated in order. Absent from every
+   * extension → the navbar is unchanged. Not shown for the public audience.
+   */
+  toolbarSlot?(ctx: AdminExtensionContext): ToolbarSlotResolver | undefined;
   /** See the header: env-only, resolved before the provisioner is built. */
   serviceIntegrations?(env: NodeJS.ProcessEnv): ServiceIntegration[];
   /** See the header: undefined means "no opinion" — the built-in type applies. */
@@ -283,6 +306,8 @@ export interface ResolvedAdminExtensions {
   agentDetailCards: AgentDetailCardSlot[];
   backgroundPasses: AdminBackgroundPass[];
   settingsNavItems: SettingsNavContribution[];
+  /** Combined navbar-slot resolver; absent when no extension supplies one. */
+  toolbarSlot?: ToolbarSlotResolver;
   /** Every extension's toolsTokenPolicy() rules, concatenated in order. */
   toolsTokenPolicy?: ToolsTokenPolicyRule[];
 }
@@ -314,6 +339,36 @@ export function resolveAdminExtensions(
       return [];
     }
   });
+  const slotResolvers = extensions.flatMap((ext) => {
+    try {
+      const r = ext.toolbarSlot?.(ctx);
+      return r ? [{ name: ext.name ?? "unnamed", resolve: r }] : [];
+    } catch (err) {
+      console.error(
+        `[admin] extension "${ext.name ?? "unnamed"}" toolbarSlot failed:`,
+        err,
+      );
+      return [];
+    }
+  });
+  const toolbarSlot: ToolbarSlotResolver | undefined =
+    slotResolvers.length === 0
+      ? undefined
+      : async (req) => {
+          const parts: string[] = [];
+          for (const { name, resolve } of slotResolvers) {
+            try {
+              const html = await resolve(req);
+              if (html) parts.push(html);
+            } catch (err) {
+              console.error(
+                `[admin] extension "${name}" toolbarSlot threw:`,
+                err,
+              );
+            }
+          }
+          return parts.join("");
+        };
   const agentPhaseMethodologyService = services
     .map((s) => s.agentPhaseMethodologyService)
     .filter((svc) => svc !== undefined)
@@ -332,6 +387,7 @@ export function resolveAdminExtensions(
     agentDetailCards,
     backgroundPasses,
     settingsNavItems,
+    ...(toolbarSlot ? { toolbarSlot } : {}),
     toolsTokenPolicy: extensions.flatMap((ext) => [
       ...(ext.toolsTokenPolicy?.() ?? []),
     ]),
