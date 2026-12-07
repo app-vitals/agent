@@ -219,6 +219,7 @@ import { SLACK_BUILTIN_NAME } from "./mcp-builtin-slack.ts";
 import type { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
 import type { McpOAuthStore } from "./mcp-oauth-store.ts";
 import type { OktaAuthClient } from "./okta-auth-client.ts";
+import type { PageHelpLookup } from "./page-help.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 import type { PushService } from "./push-service.ts";
 import {
@@ -561,6 +562,8 @@ export interface AdminUIDeps {
   specialtyRegistry?: SpecialtyTypeResolver;
   /** Extension-supplied specialty defaults, consulted before the built-in type. */
   specialtyDefaults?: SpecialtyDefaultsResolver;
+  /** Extension-supplied page-level help (page-help.ts); absent shows none. */
+  pageHelp?: PageHelpLookup;
   /** ATP-2.2: seeds the resolved agent template inside the create transaction. */
   templateReconcile?: TemplateReconcileDep;
   /** Mints the tools-kind token for a newly created agent. */
@@ -1201,6 +1204,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     accounts: accountNavEnabled,
     preferences: preferencesEnabled,
     extraItems: deps.settingsNavItems ?? [],
+    help: deps.pageHelp?.("settings"),
   });
 
   // Expose the viewer-resolved nav to every /admin/* handler registered after
@@ -2017,6 +2021,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         ),
         ...(selfServeOpts ? { selfServe: selfServeOpts } : {}),
         ...(accountChoices ? { accountChoices } : {}),
+        pageHelp: deps.pageHelp?.("new-agent"),
         ...(templateService
           ? {
               template: {
@@ -3310,6 +3315,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           cronHelp: buildCronHelpLookup(
             specialtyDefaults?.(agentDetail.specialty),
           ),
+          pageHelp: deps.pageHelp?.("agent-detail"),
           marketplaces,
           ...(agentMcpServerService
             ? {
@@ -4899,6 +4905,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             cronHelp: buildCronHelpLookup(
               specialtyDefaults?.(agentDetail.specialty),
             ),
+            pageHelp: deps.pageHelp?.("agent-detail"),
             marketplaces,
             ...(await githubAppsState(c).then((st) =>
               st ? { githubAppsState: st } : {},
