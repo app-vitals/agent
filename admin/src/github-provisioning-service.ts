@@ -158,6 +158,15 @@ interface GithubProvisioningServiceDeps {
   appBaseUrl: string;
   /** Env var keys that must be stored as secrets — mirrors SECRET_ENV_VARS. */
   secretEnvVars: Set<string>;
+  /**
+   * Optional: resolves the template's provisioning settings for an agent's
+   * account and specialty (AgentTemplateReconcileService.resolveProvisioningSettings).
+   * Absent, the manifest keeps the default (no workflows permission).
+   */
+  resolveProvisioningSettings?: (scope: {
+    accountId: string | null;
+    specialty: string;
+  }) => Promise<{ githubAppWorkflows?: boolean }>;
 }
 
 function errorMessage(err: unknown): string {
@@ -453,9 +462,36 @@ export class GithubProvisioningService {
       redirectUri: urls.redirectUri,
       setupUrl: urls.setupUrl,
       public: opts?.public,
+      workflows: await this.resolveWorkflowsSetting(agent),
     });
 
     return { ok: true, provisionStateToken, githubOrg, manifest };
+  }
+
+  /**
+   * The template's workflows-permission setting for this agent. A detached
+   * agent, a missing resolver or any failure gives the default (false); a
+   * failure is logged without values.
+   */
+  private async resolveWorkflowsSetting(agent: {
+    accountId?: string | null;
+    specialty: string;
+    templateDetached?: boolean;
+  }): Promise<boolean> {
+    const resolve = this.deps.resolveProvisioningSettings;
+    if (!resolve || agent.templateDetached === true) return false;
+    try {
+      const settings = await resolve({
+        accountId: agent.accountId ?? null,
+        specialty: agent.specialty,
+      });
+      return settings.githubAppWorkflows === true;
+    } catch {
+      console.error(
+        "[github-provisioning] could not resolve template provisioning settings; using defaults",
+      );
+      return false;
+    }
   }
 
   /**

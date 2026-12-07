@@ -24,9 +24,11 @@ import {
   type AgentTemplateItemKind,
   assertMarketplaceTemplateItem,
   assertTemplateEnvKeyAllowed,
+  isTemplateProvisioningSettingKey,
   isTemplateSettingKey,
   openTemplateItemPayload,
   sealTemplateItemPayload,
+  TEMPLATE_PROVISIONING_SETTING_KEYS,
   TEMPLATE_SETTING_KEYS,
   type TemplateItemPayload,
 } from "./agent-template-items.ts";
@@ -167,9 +169,16 @@ export function normalizeTemplateItem(
     }
     assertTemplateEnvKeyAllowed(key);
   }
-  if (item.kind === "setting" && !isTemplateSettingKey(key)) {
+  if (
+    item.kind === "setting" &&
+    !isTemplateSettingKey(key) &&
+    !isTemplateProvisioningSettingKey(key)
+  ) {
     throw new UnprocessableEntityError(
-      `unknown setting ${key}; allowed: ${TEMPLATE_SETTING_KEYS.join(", ")}`,
+      `unknown setting ${key}; allowed: ${[
+        ...TEMPLATE_SETTING_KEYS,
+        ...TEMPLATE_PROVISIONING_SETTING_KEYS,
+      ].join(", ")}`,
     );
   }
   const defaults = item.kind === "tool" ? {} : undefined;

@@ -1306,6 +1306,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     sessionSecret,
     appBaseUrl,
     secretEnvVars: new Set(SECRET_ENV_VARS),
+    ...(templateReconcile?.resolveProvisioningSettings
+      ? {
+          resolveProvisioningSettings:
+            templateReconcile.resolveProvisioningSettings.bind(
+              templateReconcile,
+            ),
+        }
+      : {}),
   });
 
   /**

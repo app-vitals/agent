@@ -20,6 +20,7 @@ import { escapeHtml } from "./admin-ui-styles.ts";
 import {
   AGENT_TEMPLATE_ITEM_KINDS,
   type AgentTemplateItemKind,
+  isTemplateProvisioningSettingKey,
   isTemplateSettingKey,
 } from "./agent-template-items.ts";
 
@@ -99,6 +100,15 @@ function scopeFields(o: TemplatesPageOpts): string {
 const checked = (b: unknown, dflt = true) =>
   (b === undefined ? dflt : b !== false) ? " checked" : "";
 
+const PROVISIONING_SETTING_LABELS: Record<string, string> = {
+  githubAppWorkflows: "Allow the GitHub App to edit workflow files",
+};
+
+function settingLabel(key: string): string {
+  if (isTemplateSettingKey(key)) return TEMPLATE_SETTING_LABELS[key];
+  return PROVISIONING_SETTING_LABELS[key] ?? "On";
+}
+
 /** The editable fields of one item (shared by the existing-item and add forms). */
 function itemFields(
   kind: TemplateItemRow["kind"],
@@ -124,7 +134,7 @@ function itemFields(
       return `<div style="display:flex;align-items:center;gap:6px">
         <input type="checkbox" id="${escapeHtml(`setting-${key || "new"}`)}" name="value" value="true"${p.value === true ? " checked" : ""} />
         <input type="hidden" name="value" value="false" />
-        <label class="form-label" for="${escapeHtml(`setting-${key || "new"}`)}" style="margin-bottom:0">${escapeHtml(isTemplateSettingKey(key) ? TEMPLATE_SETTING_LABELS[key] : "On")}</label>
+        <label class="form-label" for="${escapeHtml(`setting-${key || "new"}`)}" style="margin-bottom:0">${escapeHtml(settingLabel(key))}</label>
       </div>`;
     case "cron":
       return `<label>Schedule <input name="schedule" class="form-input" value="${escapeHtml(str(p.schedule))}" placeholder="0 9 * * 1-5" /></label>
@@ -151,10 +161,30 @@ const KIND_COPY = {
   },
 } as const;
 
-function kindCard(o: TemplatesPageOpts, kind: TemplateItemRow["kind"]): string {
-  const copy = KIND_COPY[kind];
+/** The second `setting` card: keys read at GitHub App creation, not agent fields. */
+const APP_PERMISSIONS_COPY = {
+  id: "template-github-app-permissions",
+  title:
+    "GitHub App permissions (used when a GitHub App is created for an agent)",
+  key: "Setting",
+  ph: "githubAppWorkflows",
+} as const;
+
+function kindCard(
+  o: TemplatesPageOpts,
+  kind: TemplateItemRow["kind"],
+  group: "default" | "github-app" = "default",
+): string {
+  const copy = group === "github-app" ? APP_PERMISSIONS_COPY : KIND_COPY[kind];
+  const cardId =
+    group === "github-app" ? APP_PERMISSIONS_COPY.id : `template-${kind}`;
   const rows = o.items
-    .filter((i) => i.kind === kind)
+    .filter(
+      (i) =>
+        i.kind === kind &&
+        (kind !== "setting" ||
+          isTemplateProvisioningSettingKey(i.key) === (group === "github-app")),
+    )
     .map(
       (
         i,
@@ -168,7 +198,7 @@ function kindCard(o: TemplatesPageOpts, kind: TemplateItemRow["kind"]): string {
     )
     .join("");
   const empty = rows ? "" : `<p class="help-text empty-state">None yet.</p>`;
-  return `<div class="card" id="template-${kind}">
+  return `<div class="card" id="${cardId}">
       <div class="card-title">${copy.title}</div>
       ${rows}${empty}
       <form method="POST" action="${BASE}/items" class="template-add" style="display:grid;gap:6px;margin-top:12px;max-width:480px">
@@ -211,7 +241,8 @@ export function renderTemplatesPage(o: TemplatesPageOpts): string {
       ${scopePicker(o)}
       ${del}
     </div>
-    ${AGENT_TEMPLATE_ITEM_KINDS.map((k) => kindCard(o, k)).join("\n")}`,
+    ${AGENT_TEMPLATE_ITEM_KINDS.map((k) => kindCard(o, k)).join("\n")}
+    ${kindCard(o, "setting", "github-app")}`,
     }),
   });
 }

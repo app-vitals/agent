@@ -52,10 +52,12 @@ import { applySystemCronDefaults, isValidCron } from "./agent-cron-jobs.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import {
   type AgentTemplateItemKind,
+  isTemplateProvisioningSettingKey,
   isTemplateSettingKey,
   openTemplateItemPayload,
   TEMPLATE_ENV_DENYLIST,
   type TemplateItemPayload,
+  type TemplateProvisioningSettingKey,
   type TemplateSettingKey,
 } from "./agent-template-items.ts";
 import {
@@ -261,21 +263,9 @@ export class AgentTemplateReconcileService {
     scope: { accountId: string | null; specialty: string },
     tx?: PrismaTransactionClient,
   ): Promise<Partial<Record<TemplateSettingKey, boolean>>> {
-    const defaults = resolveSpecialtyDefaultSet(
-      scope.specialty,
-      this.specialtyRegistry,
-      this.specialtyDefaults,
-    );
-    if (!defaults) return {};
-    const db = tx ?? this.prisma;
-    const merged = await this.resolve(
-      db as PrismaTransactionClient,
-      scope.accountId,
-      scope.specialty,
-      specialtyDefaultLayer(defaults),
-    );
+    const merged = await this.resolveSettingItems(scope, tx);
     const out: Partial<Record<TemplateSettingKey, boolean>> = {};
-    for (const item of merged.setting.values()) {
+    for (const item of merged) {
       if (
         isTemplateSettingKey(item.key) &&
         typeof item.payload.value === "boolean"
@@ -284,6 +274,48 @@ export class AgentTemplateReconcileService {
       }
     }
     return out;
+  }
+
+  /**
+   * Like resolveSettings(), for the provisioning-only keys (not agent
+   * fields): same account-over-deployment merge, empty for an unknown
+   * specialty. Read when a GitHub App is created for an agent.
+   */
+  async resolveProvisioningSettings(
+    scope: { accountId: string | null; specialty: string },
+    tx?: PrismaTransactionClient,
+  ): Promise<Partial<Record<TemplateProvisioningSettingKey, boolean>>> {
+    const merged = await this.resolveSettingItems(scope, tx);
+    const out: Partial<Record<TemplateProvisioningSettingKey, boolean>> = {};
+    for (const item of merged) {
+      if (
+        isTemplateProvisioningSettingKey(item.key) &&
+        typeof item.payload.value === "boolean"
+      ) {
+        out[item.key] = item.payload.value;
+      }
+    }
+    return out;
+  }
+
+  private async resolveSettingItems(
+    scope: { accountId: string | null; specialty: string },
+    tx?: PrismaTransactionClient,
+  ): Promise<MergedTemplateItem[]> {
+    const defaults = resolveSpecialtyDefaultSet(
+      scope.specialty,
+      this.specialtyRegistry,
+      this.specialtyDefaults,
+    );
+    if (!defaults) return [];
+    const db = tx ?? this.prisma;
+    const merged = await this.resolve(
+      db as PrismaTransactionClient,
+      scope.accountId,
+      scope.specialty,
+      specialtyDefaultLayer(defaults),
+    );
+    return [...merged.setting.values()];
   }
 
   /** Set or clear the agent's detach flag (no reconcile). */

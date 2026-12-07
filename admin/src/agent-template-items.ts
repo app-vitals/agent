@@ -44,6 +44,28 @@ export function isTemplateSettingKey(key: string): key is TemplateSettingKey {
   return (TEMPLATE_SETTING_KEYS as readonly string[]).includes(key);
 }
 
+/**
+ * Settings a template carries that are not agent fields: they are read when
+ * something is provisioned for the agent, never copied onto it. Same item
+ * shape (`kind: "setting"`, payload `{ value: boolean }`). Boot reconcile,
+ * resolveSettings() and the manual "apply template settings" action skip them.
+ * `githubAppWorkflows`: request the workflows write permission when a GitHub
+ * App is created for an agent (default off).
+ */
+export const TEMPLATE_PROVISIONING_SETTING_KEYS = [
+  "githubAppWorkflows",
+] as const;
+export type TemplateProvisioningSettingKey =
+  (typeof TEMPLATE_PROVISIONING_SETTING_KEYS)[number];
+
+export function isTemplateProvisioningSettingKey(
+  key: string,
+): key is TemplateProvisioningSettingKey {
+  return (TEMPLATE_PROVISIONING_SETTING_KEYS as readonly string[]).includes(
+    key,
+  );
+}
+
 /** `source` on AgentEnv / AgentTool / AgentPlugin / AgentCronJob. */
 export const ROW_SOURCES = ["template", "custom"] as const;
 export type RowSource = (typeof ROW_SOURCES)[number];

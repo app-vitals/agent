@@ -14,16 +14,30 @@ describe("buildAgentAppManifest", () => {
   describe("without redirectUri/setupUrl (unit)", () => {
     const manifest = buildAgentAppManifest(NAME);
 
-    it("locks in exactly the four required permission scopes, no extras", () => {
+    // workflows write is opt-in (template setting), so the default omits it.
+    it("locks in exactly the three default permission scopes, no extras", () => {
       expect(manifest.default_permissions).toEqual({
+        contents: "write",
+        pull_requests: "write",
+        actions: "read",
+      });
+      expect(Object.keys(manifest.default_permissions).sort()).toEqual(
+        ["actions", "contents", "pull_requests"].sort(),
+      );
+    });
+
+    it("adds workflows write only when the workflows flag is true", () => {
+      expect(
+        buildAgentAppManifest(NAME, { workflows: true }).default_permissions,
+      ).toEqual({
         contents: "write",
         pull_requests: "write",
         actions: "read",
         workflows: "write",
       });
-      expect(Object.keys(manifest.default_permissions).sort()).toEqual(
-        ["actions", "contents", "pull_requests", "workflows"].sort(),
-      );
+      expect(
+        buildAgentAppManifest(NAME, { workflows: false }).default_permissions,
+      ).not.toHaveProperty("workflows");
     });
 
     it("sets public: false", () => {
@@ -78,12 +92,12 @@ describe("buildAgentAppManifest", () => {
       expect(manifest.setup_url).toBe(SETUP_URL);
     });
 
-    it("still locks in exactly the four required permission scopes", () => {
+    // workflows write is opt-in (template setting), so the default omits it.
+    it("still locks in exactly the three default permission scopes", () => {
       expect(manifest.default_permissions).toEqual({
         contents: "write",
         pull_requests: "write",
         actions: "read",
-        workflows: "write",
       });
     });
 

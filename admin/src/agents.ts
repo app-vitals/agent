@@ -895,7 +895,12 @@ export type TemplateReconcileDep = Pick<
   AgentTemplateReconcileService,
   "reconcile"
 > &
-  Partial<Pick<AgentTemplateReconcileService, "resolveSettings">>;
+  Partial<
+    Pick<
+      AgentTemplateReconcileService,
+      "resolveSettings" | "resolveProvisioningSettings"
+    >
+  >;
 
 export interface CreateAgentDeps {
   agentService: Pick<
