@@ -101,9 +101,9 @@ import { AgentToolsTokenService } from "./agent-tools-token.ts";
 import { AgentService } from "./agents.ts";
 import { parseAdminApiKeys } from "./agents-api.ts";
 import { createAdminAuthFactory } from "./api-auth.ts";
-import { AuditEventReader } from "./audit-events.ts";
 import { AUDIT_ACTIONS } from "./audit-actions.ts";
 import { auditContextMiddleware } from "./audit-context.ts";
+import { AuditEventReader } from "./audit-events.ts";
 import { auditMiddleware } from "./audit-middleware.ts";
 import { AuditRecorder } from "./audit-recorder.ts";
 import {
