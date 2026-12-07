@@ -170,6 +170,18 @@ describe("auditContextMiddleware", () => {
     expect(body.actor.kind).toBe("system");
   });
 
+  it("echoes the id on a raw Response without rebuilding it", async () => {
+    const a = new Hono<AuditContextEnv>();
+    a.use("*", auditContextMiddleware({ env: {} }));
+    a.get("/raw", () => new Response("Forbidden", { status: 403 }));
+    const res = await a.request("/raw", {
+      headers: { "x-request-id": "req-abcdef12" },
+    });
+    expect(res.status).toBe(403);
+    expect(res.headers.get("x-request-id")).toBe("req-abcdef12");
+    expect(await res.text()).toBe("Forbidden");
+  });
+
   it("replaces a bad request id on the response", async () => {
     const res = await app().request("/x", {
       headers: { "x-request-id": "bad id" },

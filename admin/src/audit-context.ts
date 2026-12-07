@@ -120,10 +120,15 @@ export function auditContextMiddleware(
         AUDIT_USER_AGENT_MAX,
       ),
     });
-    c.header(REQUEST_ID_HEADER, requestId);
     await next();
-    // Re-set in case a downstream handler replaced the response object.
-    c.header(REQUEST_ID_HEADER, requestId);
+    // Mutate the final response in place. `c.header()` after next() rebuilds
+    // the Response, which drops the content type Bun derives lazily from a
+    // string body (browsers then treat a bare 403 page as a download).
+    try {
+      c.res.headers.set(REQUEST_ID_HEADER, requestId);
+    } catch {
+      // Immutable headers (e.g. a proxied fetch Response): id stays in context.
+    }
   };
 }
 
