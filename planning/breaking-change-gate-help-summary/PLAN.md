@@ -26,6 +26,21 @@ removals being caught).
 
 Risk: `parseHelpAnchors` locates `export const HELP_CATALOGUE` and scans the object
 literal; the literal now sits inside a call, so verify it still parses and fails closed.
+It must still match the wrapped `defineHelp({ ... });` form (the literal's closing
+`\n});` still hits the column-0 `\n}` terminator). Declare `defineHelp` above the
+catalogue so the scan starts at `export const HELP_CATALOGUE` and never sees the
+helper body. Task 1.1 adds a unit test in `scripts/check-breaking-change.unit.test.ts`
+covering `parseHelpAnchors` on the wrapped form.
+
+Risk: how 1.1's own PR clears the gate. Widening `summary` from a literal to `string`
+changes the emitted `.d.ts` under `admin/src`, a contract path, so 1.1's own PR is
+likely classified breaking. The repo has no override label, and `acknowledgedChanges`
+is hardcoded to the `*Schema` constants in `scripts/check-breaking-change-exports.ts`,
+so neither applies. 1.1 therefore passes the normal way: it is linked to its task and
+every downstream consumer the lookup returns has a task depending on
+`breaking-change-gate-help-summary-1.1@released`, queued by plan-session before the PR
+merges. 1.1 also runs the break-check locally (base vs head) to confirm the classifier
+output; if the lookup returns no consumers, the pairing is trivially satisfied.
 
 ## Tasks
 | Task | Depends on | HITL |
