@@ -1,0 +1,99 @@
+/**
+ * admin/src/audit-detail.ts
+ * Detail guard for admin audit events. `detail` is a typed structure of key
+ * names and ids, never free-form: strings are length-capped, `changed` entries
+ * are kept only for an allowlist of non-secret setting names, and everything
+ * else is dropped with only the dropped key NAME recorded (never a value).
+ * Env and token detail carries key names or ids only.
+ */
+
+export const AUDIT_DETAIL_MAX_STRING = 200;
+export const AUDIT_DETAIL_MAX_LIST = 50;
+
+/** Non-secret setting names whose new scalar value may be recorded. */
+export const AUDIT_DETAIL_CHANGED_ALLOWLIST = [
+  "name",
+  "displayName",
+  "description",
+  "enabled",
+  "status",
+  "model",
+  "timezone",
+  "schedule",
+  "role",
+] as const;
+
+export type AuditChangedScalar = string | number | boolean | null;
+
+export interface AuditDetail {
+  /** Generic key names touched (never values). */
+  keys?: string[];
+  /** Ids of affected records. */
+  ids?: string[];
+  /** Env var NAMES set/removed (never values). */
+  envKeys?: string[];
+  /** Token id (never the token string). */
+  tokenId?: string;
+  /** Allowlisted non-secret settings and their new scalar values. */
+  changed?: Record<string, AuditChangedScalar>;
+  /** Names of input keys that were dropped; never values. */
+  dropped?: string[];
+}
+
+const LIST_KEYS = ["keys", "ids", "envKeys"] as const;
+const ALLOWED = new Set<string>(AUDIT_DETAIL_CHANGED_ALLOWLIST);
+
+function cap(s: string): string {
+  return s.length > AUDIT_DETAIL_MAX_STRING
+    ? s.slice(0, AUDIT_DETAIL_MAX_STRING)
+    : s;
+}
+
+export function sanitizeAuditDetail(input: unknown): AuditDetail {
+  if (input === undefined || input === null) return {};
+  if (typeof input !== "object" || Array.isArray(input)) {
+    return { dropped: ["detail"] };
+  }
+  const src = input as Record<string, unknown>;
+  const out: AuditDetail = {};
+  const dropped: string[] = [];
+
+  for (const key of Object.keys(src)) {
+    const value = src[key];
+    if ((LIST_KEYS as readonly string[]).includes(key)) {
+      if (!Array.isArray(value)) {
+        dropped.push(key);
+        continue;
+      }
+      const strings = value.filter((v): v is string => typeof v === "string");
+      if (strings.length !== value.length) dropped.push(key);
+      out[key as (typeof LIST_KEYS)[number]] = strings
+        .slice(0, AUDIT_DETAIL_MAX_LIST)
+        .map(cap);
+    } else if (key === "tokenId") {
+      if (typeof value === "string") out.tokenId = cap(value);
+      else dropped.push(key);
+    } else if (key === "changed") {
+      if (value === null || typeof value !== "object" || Array.isArray(value)) {
+        dropped.push(key);
+        continue;
+      }
+      const changed: Record<string, AuditChangedScalar> = {};
+      for (const [name, v] of Object.entries(value)) {
+        const scalar =
+          v === null || typeof v === "number" || typeof v === "boolean"
+            ? v
+            : typeof v === "string"
+              ? cap(v)
+              : undefined;
+        if (ALLOWED.has(name) && scalar !== undefined) changed[name] = scalar;
+        else dropped.push(`changed.${cap(name)}`);
+      }
+      if (Object.keys(changed).length > 0) out.changed = changed;
+    } else {
+      dropped.push(cap(key));
+    }
+  }
+  if (dropped.length > 0) out.dropped = dropped.slice(0, AUDIT_DETAIL_MAX_LIST);
+  return out;
+}

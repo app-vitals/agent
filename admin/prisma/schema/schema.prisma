@@ -844,6 +844,40 @@ model GitHubReconcileAudit {
   @@index([agentId, createdAt])
 }
 
+// ─── AdminAuditEvent ─────────────────────────────────────────────────────────
+// One row per audited admin-surface action. Plain String columns (no DB enums,
+// no relations): the audit trail outlives its targets, like GitHubReconcileAudit.
+// actorKind: admin | platform-read | platform-ops | agent | session | system
+// outcome:   success | denied | failed
+// forwardedFor is the unverified client-supplied chain. detail is key names and
+// ids only, never secret values (see audit-detail.ts).
+
+model AdminAuditEvent {
+  id           String   @id @default(cuid())
+  createdAt    DateTime @default(now())
+  actorKind    String
+  actorName    String
+  actorEmail   String?
+  actorScope   String
+  action       String
+  targetType   String
+  targetId     String?
+  agentId      String?
+  accountId    String?
+  outcome      String
+  statusCode   Int
+  ip           String
+  forwardedFor String?
+  userAgent    String
+  requestId    String
+  detail       Json
+
+  @@index([createdAt])
+  @@index([agentId, createdAt])
+  @@index([accountId, createdAt])
+  @@index([action, createdAt])
+}
+
 // ─── GitHub repo/access cache (GLC-1.1) ──────────────────────────────────────
 // Per-org crawl snapshot, the repos seen by it, and per-user push access.
 // accountId/appRef are plain columns (no relations): cache rows are disposable.
