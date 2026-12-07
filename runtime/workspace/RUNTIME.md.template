@@ -195,6 +195,8 @@ until <condition-check-command>; do sleep 30; done
 or several sequential Bash calls within the same turn. This keeps the wait
 inside a single `claude -p` invocation and its context intact.
 
+Never start a Bash command with `sleep N; <check>` (e.g. `sleep 240; gh pr checks 123 -R org/repo`). The harness blocks it and the turn is wasted. Put the check in the loop condition. For CI, poll the GitHub Actions API in a bounded blocking loop (under 10 minutes per Bash call), not `gh pr checks`: get the head SHA, then `until [ "$(gh api "repos/<org>/<repo>/actions/runs?head_sha=<sha>" --jq '[.workflow_runs[] | select(.status != "completed")] | length')" = 0 ]; do sleep 30; done`. Use `repos/<org>/<repo>/actions/runs/<id>/jobs` for per-job detail.
+
 `ScheduleWakeup` resumes the *same* session — it calls `claude -p -r <sessionId>`
 under the hood (see `agent/src/runtime/claude.ts`'s `_buildArgs`, which appends `-r
 <resumeSessionId>` whenever a stored session id exists for the session key). But
