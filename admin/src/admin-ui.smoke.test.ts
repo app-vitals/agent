@@ -2457,10 +2457,10 @@ describe("admin UI — agent policy fields", () => {
 
     // Numbers default 75/5/14.
     expect(html).toContain(
-      '<input id="minConfidence" name="minConfidence" type="number" value="75"',
+      '<input id="minConfidence" name="minConfidence" type="number" min="0" max="100" step="1" value="75"',
     );
     expect(html).toContain(
-      '<input id="maxFindings" name="maxFindings" type="number" value="5"',
+      '<input id="maxFindings" name="maxFindings" type="number" min="1" step="1" value="5"',
     );
     expect(html).toContain(
       '<input id="cleanupAfterDays" name="cleanupAfterDays" type="number" value="14"',
@@ -2517,13 +2517,42 @@ describe("admin UI — agent policy fields", () => {
     expect(cleanupMergedWorktreesInput).not.toContain("checked");
 
     expect(html).toContain(
-      '<input id="minConfidence" name="minConfidence" type="number" value="90"',
+      '<input id="minConfidence" name="minConfidence" type="number" min="0" max="100" step="1" value="90"',
     );
     expect(html).toContain(
-      '<input id="maxFindings" name="maxFindings" type="number" value="3"',
+      '<input id="maxFindings" name="maxFindings" type="number" min="1" step="1" value="3"',
     );
     expect(html).toContain(
       '<input id="cleanupAfterDays" name="cleanupAfterDays" type="number" value="30"',
+    );
+  });
+
+  it("POST /admin/agents/:id/settings redirects back with the message when the service rejects a threshold", async () => {
+    const app = createAdminUIApp(
+      makeMockDeps({
+        agentService: {
+          ...makeMockDeps().agentService,
+          updateFields: async () => {
+            throw new UnprocessableEntityError(
+              "minConfidence must be an integer between 0 and 100",
+            );
+          },
+        },
+      }),
+    );
+    const res = await app.request(`/admin/agents/${AGENT_ID}/settings`, {
+      method: "POST",
+      body: new URLSearchParams([["minConfidence", "150"]]).toString(),
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Cookie: `admin_session=${cookie}`,
+      },
+    });
+    expect(res.status).toBe(302);
+    const location = res.headers.get("location") ?? "";
+    expect(location).toContain(`/admin/agents/${AGENT_ID}/configuration`);
+    expect(decodeURIComponent(location)).toContain(
+      "error=minConfidence must be an integer between 0 and 100",
     );
   });
 

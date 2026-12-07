@@ -22,6 +22,7 @@ import type {
 } from "./agent-provisioner.ts";
 import { makeInMemoryAgentTokenService } from "./agent-tokens.fixtures.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
+import { AgentService } from "./agents.ts";
 import type { AdminDeps } from "./agents-api.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
 import { PLATFORM_OPS_ROUTES } from "./api-auth.ts";
@@ -8658,5 +8659,53 @@ describe("admin API — POST /agents/:id/tokens mint kind", () => {
       expect(res.status).toBe(201);
       expect((await res.json()).token.kind).toBe("runtime");
     }
+  });
+});
+
+describe("PATCH /agents/:id review threshold bounds", () => {
+  async function patch(body: Record<string, unknown>) {
+    const cookie = await makeSessionCookie();
+    const base = makeMockDeps();
+    let writes = 0;
+    const service = new AgentService(
+      {
+        agent: {
+          update: async () => {
+            writes++;
+            return {};
+          },
+        },
+      } as never,
+      { tryGetType: () => undefined } as never,
+    );
+    const deps: AdminDeps = {
+      ...base,
+      agentService: {
+        ...base.agentService,
+        updateSelfHosted: service.updateSelfHosted.bind(service),
+      },
+    };
+    const res = await createAdminApp(deps).request(`/agents/${AGENT_ID}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `admin_session=${cookie}`,
+      },
+    });
+    return { res, writes: () => writes };
+  }
+
+  it("returns 422 for minConfidence 150 and writes nothing", async () => {
+    const { res, writes } = await patch({ minConfidence: 150 });
+    expect(res.status).toBe(422);
+    expect(JSON.stringify(await res.json())).toContain("minConfidence");
+    expect(writes()).toBe(0);
+  });
+
+  it("returns 422 for maxFindings 0 and writes nothing", async () => {
+    const { res, writes } = await patch({ maxFindings: 0 });
+    expect(res.status).toBe(422);
+    expect(writes()).toBe(0);
   });
 });

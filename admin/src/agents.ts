@@ -31,6 +31,7 @@ import {
   ensureAccountMember,
   type MemberCreator,
 } from "./ensure-account-member.ts";
+import { UnprocessableEntityError } from "./errors.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
 import {
@@ -528,6 +529,7 @@ export class AgentService {
     id: string,
     input: UpdateSelfHostedInput,
   ): Promise<AgentDetail> {
+    assertReviewThresholds(input);
     const row = await this.prisma.agent.update({
       where: { id },
       data: {
@@ -681,6 +683,7 @@ export class AgentService {
     input: UpdateAgentFieldsInput,
     client: PrismaTransactionClient = this.prisma,
   ): Promise<AgentDetail> {
+    assertReviewThresholds(input);
     const row = await client.agent.update({
       where: { id },
       data: {
@@ -733,6 +736,36 @@ export class AgentService {
       client,
     );
     return { ...row, missingRequiredEnv };
+  }
+}
+
+/**
+ * Reject review thresholds that would silently disable review output:
+ * `minConfidence` must be an integer in 0..100 and `maxFindings` an integer
+ * >= 1. Omitted (undefined) values are left alone.
+ */
+function assertReviewThresholds(input: {
+  minConfidence?: number;
+  maxFindings?: number;
+}): void {
+  const { minConfidence, maxFindings } = input;
+  if (
+    minConfidence !== undefined &&
+    (!Number.isInteger(minConfidence) ||
+      minConfidence < 0 ||
+      minConfidence > 100)
+  ) {
+    throw new UnprocessableEntityError(
+      "minConfidence must be an integer between 0 and 100",
+    );
+  }
+  if (
+    maxFindings !== undefined &&
+    (!Number.isInteger(maxFindings) || maxFindings < 1)
+  ) {
+    throw new UnprocessableEntityError(
+      "maxFindings must be an integer of at least 1",
+    );
   }
 }
 

@@ -14,6 +14,7 @@ import type {
   UpdateAgentFieldsInput,
 } from "./agents.ts";
 import { AgentService, createAgent, resolveOwnerEmail } from "./agents.ts";
+import { UnprocessableEntityError } from "./errors.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 import {
   SPECIALIST_TYPE,
@@ -1809,5 +1810,85 @@ describe("resolveOwnerEmail() (PAI-1.2)", () => {
 
   it("returns undefined when there is no caller at all", () => {
     expect(resolveOwnerEmail(undefined, undefined)).toBeUndefined();
+  });
+});
+
+// ─── review threshold bounds ────────────────────────────────────────────────
+
+describe("review threshold validation", () => {
+  const methods = ["updateFields", "updateSelfHosted"] as const;
+
+  for (const method of methods) {
+    describe(`AgentService.${method}`, () => {
+      function setup() {
+        const row = seedRow({ id: "a1" });
+        const prisma = makeFakePrisma([row]) as unknown as FakePrisma;
+        const service = new AgentService(prisma as never, fakeRegistry({}));
+        const call = (input: Record<string, number>) =>
+          method === "updateFields"
+            ? service.updateFields("a1", input)
+            : service.updateSelfHosted("a1", { selfHosted: false, ...input });
+        return { call, row };
+      }
+
+      for (const bad of [-1, 101, 150, 50.5, Number.NaN]) {
+        it(`rejects minConfidence ${bad}`, async () => {
+          const { call, row } = setup();
+          const before = row.minConfidence;
+          await expect(call({ minConfidence: bad })).rejects.toBeInstanceOf(
+            UnprocessableEntityError,
+          );
+          expect(row.minConfidence).toBe(before);
+        });
+      }
+
+      for (const ok of [0, 1, 99, 100]) {
+        it(`accepts minConfidence ${ok}`, async () => {
+          const { call } = setup();
+          const updated = await call({ minConfidence: ok });
+          expect(updated.minConfidence).toBe(ok);
+        });
+      }
+
+      for (const bad of [0, -3, 1.5, Number.NaN]) {
+        it(`rejects maxFindings ${bad}`, async () => {
+          const { call, row } = setup();
+          const before = row.maxFindings;
+          await expect(call({ maxFindings: bad })).rejects.toBeInstanceOf(
+            UnprocessableEntityError,
+          );
+          expect(row.maxFindings).toBe(before);
+        });
+      }
+
+      for (const ok of [1, 2, 50]) {
+        it(`accepts maxFindings ${ok}`, async () => {
+          const { call } = setup();
+          const updated = await call({ maxFindings: ok });
+          expect(updated.maxFindings).toBe(ok);
+        });
+      }
+
+      it("leaves thresholds untouched when omitted", async () => {
+        const { call, row } = setup();
+        const before = { m: row.minConfidence, f: row.maxFindings };
+        const updated = await call({});
+        expect(updated.minConfidence).toBe(before.m);
+        expect(updated.maxFindings).toBe(before.f);
+      });
+    });
+  }
+
+  it("error message names the offending field", async () => {
+    const prisma = makeFakePrisma([
+      seedRow({ id: "a1" }),
+    ]) as unknown as FakePrisma;
+    const service = new AgentService(prisma as never, fakeRegistry({}));
+    await expect(
+      service.updateFields("a1", { minConfidence: 150 }),
+    ).rejects.toThrow("minConfidence must be an integer between 0 and 100");
+    await expect(
+      service.updateFields("a1", { maxFindings: 0 }),
+    ).rejects.toThrow("maxFindings must be an integer of at least 1");
   });
 });

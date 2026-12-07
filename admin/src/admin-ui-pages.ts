@@ -2558,12 +2558,12 @@ export function renderAgentDetailPage(
         </p>
         <div class="form-group">
           <label class="form-label" for="minConfidence">Min confidence (0-100)</label>
-          <input id="minConfidence" name="minConfidence" type="number" value="${agent.minConfidence}" class="form-input" />
+          <input id="minConfidence" name="minConfidence" type="number" min="0" max="100" step="1" value="${agent.minConfidence}" class="form-input" />
           <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Minimum finding confidence to surface in a review.</p>
         </div>
         <div class="form-group">
           <label class="form-label" for="maxFindings">Max findings</label>
-          <input id="maxFindings" name="maxFindings" type="number" value="${agent.maxFindings}" class="form-input" />
+          <input id="maxFindings" name="maxFindings" type="number" min="1" step="1" value="${agent.maxFindings}" class="form-input" />
           <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Max findings surfaced per review.</p>
         </div>
         <div class="form-group">
