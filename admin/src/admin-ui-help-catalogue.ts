@@ -142,7 +142,7 @@ export const HELP_CATALOGUE = {
   },
   "marketplace-ref": {
     summary:
-      "The branch, tag or commit of the marketplace to install from. Blank uses the repository's default branch.",
+      "The tag or commit of the marketplace to install from. Pin a tag or commit sha: a branch, or a blank ref (the default branch), follows the branch tip, so changes reach the agent without review.",
     anchor: "marketplace-ref",
   },
   "marketplace-origin": {

@@ -143,9 +143,9 @@ Changing the origin points the agent at a different source of plugins.
 
 <h4 id="marketplace-ref">Marketplace Ref</h4>
 
-The branch, tag, or commit of the marketplace repository to use. Pin a tag or commit for reproducible installs, or follow a branch for the latest.
+The tag or commit of the marketplace repository to use. Pin a tag or commit sha: reproducible installs, and plugin content only changes when you change the ref.
 
-Leaving it empty uses the repository's default branch.
+A branch, or an empty ref (which uses the repository's default branch), follows the branch tip, so changes reach the agent without review. Adding a marketplace with an empty or default-branch ref saves it and shows a warning.
 
 <h4 id="sync-manifest">Sync Manifest</h4>
 
