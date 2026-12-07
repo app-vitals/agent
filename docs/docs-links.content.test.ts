@@ -30,6 +30,7 @@ const DOCS = [
   "library-chart.md",
   "mcp-proxy.md",
   "mcp-connectors.md",
+  "slack-proxy.md",
   "admin-console-glossary.md",
 ];
 
