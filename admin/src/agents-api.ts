@@ -103,6 +103,12 @@ import {
   parseAdminApiKeys,
   requireScope,
 } from "./api-auth.ts";
+import {
+  changesFor,
+  presentKeys,
+  safeRead,
+  stageConfigAudit,
+} from "./audit-config-detail.ts";
 import { auditCallerLabel } from "./audit-context.ts";
 import {
   describeEnvDelete,
@@ -3249,6 +3255,15 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const body = c.req.valid("json");
     assertToolsTokenPreCheck(c.get("scope"), body.preCheck);
     const cron = await agentCronJobService.create(agentId, body);
+    stageConfigAudit(
+      c,
+      {
+        keys: presentKeys(body),
+        label: cron.name,
+        changed: { schedule: cron.schedule, enabled: cron.enabled },
+      },
+      { targetId: cron.id },
+    );
     return c.json({ cron: serializeCron(cron) }, 201);
   });
 
@@ -3393,6 +3408,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       );
     }
 
+    stageConfigAudit(c, {
+      keys: presentKeys(body),
+      label: existing.name,
+      changes: changesFor(["schedule", "enabled"], existing, cron),
+    });
     return c.json({ cron: serializeCron(cron) }, 200);
   });
 
@@ -3404,6 +3424,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       throw new ForbiddenError("system crons cannot be deleted");
     }
     await agentCronJobService.delete(agentId, cronId);
+    stageConfigAudit(c, { label: cron.name });
     return c.body(null, 204);
   });
 
@@ -3519,6 +3540,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
     const tool = await agentToolService.add(agentId, body.pattern);
+    stageConfigAudit(
+      c,
+      { label: tool.pattern, changed: { enabled: tool.enabled } },
+      { targetId: tool.id },
+    );
     return c.json({ tool: serializeTool(tool) }, 201);
   });
 
@@ -3533,14 +3559,27 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   app.openapi(patchToolRoute, async (c) => {
     const { id: agentId, toolId } = c.req.valid("param");
     const body = c.req.valid("json");
+    const before = await safeRead(() => agentToolService.list(agentId));
     const tool = await agentToolService.toggle(agentId, toolId, body.enabled);
+    stageConfigAudit(c, {
+      label: tool.pattern,
+      changes: changesFor(
+        ["enabled"],
+        before?.find((t) => t.id === toolId),
+        tool,
+      ),
+    });
     return c.json({ tool: serializeTool(tool) }, 200);
   });
 
   // DELETE /agents/:id/tools/:toolId — remove a tool pattern
   app.openapi(deleteToolRoute, async (c) => {
     const { id: agentId, toolId } = c.req.valid("param");
+    const before = await safeRead(() => agentToolService.list(agentId));
     await agentToolService.remove(agentId, toolId);
+    stageConfigAudit(c, {
+      label: before?.find((t) => t.id === toolId)?.pattern,
+    });
     return c.body(null, 204);
   });
 
@@ -3741,6 +3780,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       body.name,
       body.version,
     );
+    stageConfigAudit(
+      c,
+      { ids: [plugin.name], keys: presentKeys({ version: body.version }) },
+      { targetId: plugin.id },
+    );
     return c.json({ plugin: serializePlugin(plugin) }, 201);
   });
 
@@ -3760,6 +3804,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { name } = c.req.valid("query");
     const body = c.req.valid("json");
     const plugin = await agentPluginService.add(agentId, name, body.version);
+    stageConfigAudit(
+      c,
+      { ids: [plugin.name], keys: ["version"] },
+      { targetId: plugin.id },
+    );
     return c.json({ plugin: serializePlugin(plugin) }, 200);
   });
 
@@ -3768,6 +3817,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { id: agentId } = c.req.valid("param");
     const { name } = c.req.valid("query");
     await agentPluginService.removeByName(agentId, name);
+    stageConfigAudit(c, { ids: [name] });
     return c.body(null, 204);
   });
 
@@ -3790,12 +3840,22 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
     const row = await agentMarketplaceService.upsert(agentId, body);
+    // Names only: a source URL can embed credentials.
+    stageConfigAudit(
+      c,
+      { ids: [row.name], keys: presentKeys(body) },
+      { targetId: row.id },
+    );
     return c.json({ marketplace: serializeMarketplace(row) }, 201);
   });
 
   app.openapi(deleteMarketplaceRoute, async (c) => {
     const { id: agentId, marketplaceId } = c.req.valid("param");
+    const before = await safeRead(() => agentMarketplaceService.list(agentId));
     await agentMarketplaceService.remove(agentId, marketplaceId);
+    stageConfigAudit(c, {
+      ids: [before?.find((m) => m.id === marketplaceId)?.name],
+    });
     return c.body(null, 204);
   });
 
@@ -3890,10 +3950,17 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   app.openapi(createMcpServerRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
     await assertCanManageMcp(c, agentId);
+    const body = c.req.valid("json");
     const row = await mcpServerService().create(
       agentId,
-      c.req.valid("json"),
+      body,
       mcpAuthorizer(c),
+    );
+    // Field names only: never a URL, command argument, credential or header.
+    stageConfigAudit(
+      c,
+      { label: row.name, keys: presentKeys(body), ids: [row.transport] },
+      { targetId: row.id },
     );
     return c.json({ server: serializeAgentMcpServer(row) }, 201);
   });
@@ -3920,18 +3987,30 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   app.openapi(updateMcpServerRoute, async (c) => {
     const { id: agentId, serverId } = c.req.valid("param");
     await assertCanManageMcp(c, agentId);
+    const body = c.req.valid("json");
     const row = await mcpServerService().update(
       agentId,
       serverId,
-      c.req.valid("json"),
+      body,
       mcpAuthorizer(c),
     );
+    stageConfigAudit(c, {
+      label: row.name,
+      keys: presentKeys(body),
+      ...(typeof body.enabled === "boolean"
+        ? { changed: { enabled: row.enabled } }
+        : {}),
+    });
     return c.json({ server: serializeAgentMcpServer(row) }, 200);
   });
 
   app.openapi(deleteMcpServerRoute, async (c) => {
     const { id: agentId, serverId } = c.req.valid("param");
     await assertCanManageMcp(c, agentId);
+    const before = await safeRead(() => mcpServerService().list(agentId));
+    stageConfigAudit(c, {
+      label: before?.find((s) => s.id === serverId)?.name,
+    });
     if (!(await mcpServerService().delete(agentId, serverId))) {
       throw new NotFoundError("MCP server not found");
     }
@@ -3953,6 +4032,8 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { id: agentId } = c.req.valid("param");
     await assertCanManageMcp(c, agentId);
     const { url } = c.req.valid("json");
+    // The probed URL is never recorded: it can carry credentials.
+    stageConfigAudit(c, { keys: ["url"] });
     return c.json(await mcpOAuthService().probe(url), 200);
   });
 
@@ -3960,6 +4041,13 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { id: agentId, serverId } = c.req.valid("param");
     await assertCanManageMcp(c, agentId);
     const body = c.req.valid("json");
+    // Which inputs were supplied, never their values.
+    stageConfigAudit(c, {
+      keys: presentKeys({
+        clientId: body.clientId || undefined,
+        clientSecret: body.clientSecret || undefined,
+      }),
+    });
     const out = await mcpOAuthService().start(agentId, serverId, {
       clientId: body.clientId,
       clientSecret: body.clientSecret,
@@ -4140,6 +4228,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       ...new Set(names),
     ]);
     if (!stored) throw new NotFoundError(`agent ${agentId} not found`);
+    stageConfigAudit(c, { ids: stored });
     return c.json({ bakedMarketplaces: stored }, 200);
   });
 

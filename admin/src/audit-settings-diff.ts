@@ -65,7 +65,28 @@ export function diffAgentSettings(
       changes[name] = { before: b, after: a };
     }
   }
-  return Object.keys(changes).length > 0 ? { changes } : undefined;
+  const keys: string[] = Object.keys(changes).filter(
+    (k) => !COUNT_NAMES.has(k),
+  );
+  for (const [f] of COUNT_FIELDS) {
+    const b = before[f];
+    const a = after[f];
+    if (b && a && !sameList(b, a)) keys.push(f);
+  }
+  if (Object.keys(changes).length === 0 && keys.length === 0) return undefined;
+  return {
+    ...(keys.length > 0 ? { keys } : {}),
+    ...(Object.keys(changes).length > 0 ? { changes } : {}),
+  };
+}
+
+const COUNT_NAMES = new Set<string>(COUNT_FIELDS.map(([, n]) => n));
+
+/** Order-insensitive equality of two string lists. */
+function sameList(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const s = new Set(a);
+  return b.every((x) => s.has(x));
 }
 
 /** Stage the diff on the pending audit event; never throws. */
@@ -77,7 +98,10 @@ export function auditSettingsChange(
 ): void {
   try {
     const diff = diffAgentSettings(before, after);
-    if (diff || extra) auditDetail(c, { ...(extra ?? {}), ...(diff ?? {}) });
+    if (diff || extra) {
+      // The caller's own key list (e.g. the submitted body fields) wins.
+      auditDetail(c, { ...(diff ?? {}), ...(extra ?? {}) });
+    }
   } catch {
     // never affect the handler
   }

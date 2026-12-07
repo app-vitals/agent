@@ -30,6 +30,7 @@ import {
   CronRunNowResponseSchema,
   ErrorSchema,
 } from "./openapi-schemas.ts";
+import { stageConfigAudit } from "./audit-config-detail.ts";
 
 // ─── Store ────────────────────────────────────────────────────────────────────
 
@@ -185,6 +186,7 @@ export function registerCronRunNowRoutes(
 
     const cron = await cronRunNow.store.findCron(agentId, cronId);
     if (!cron) throw new NotFoundError(`cron job ${cronId} not found`);
+    stageConfigAudit(c, { ids: [cronId] });
     if (cron.lockdownDisabledAt) {
       throw new ConflictError("cron job is disabled by lockdown");
     }
