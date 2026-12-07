@@ -809,6 +809,7 @@ export async function startAdmin(
 
   const adminUIApp = createAdminUIApp({
     prisma: prisma as never,
+    auditEvents: new AuditEventReader(prisma),
     agentEnvService,
     agentGitHubAppService,
     agentCronJobService,

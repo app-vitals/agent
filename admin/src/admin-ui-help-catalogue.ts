@@ -66,6 +66,11 @@ export const HELP_CATALOGUE = {
       "The date when an account's trial ends. After this date the status becomes trial_expired and the account's agent crons are disabled until the trial is extended or cleared and the account is reactivated.",
     anchor: "account-trial-expires",
   },
+  "audit-event-outcome": {
+    summary:
+      "Whether the audited action succeeded, was denied by an access check, or failed with an error.",
+    anchor: "audit-event-outcome",
+  },
   "deployment-wide-fallback": {
     summary:
       "This value is not set for the account, so the deployment's default is used instead. Set a value on the account to override the default.",

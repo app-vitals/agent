@@ -54,6 +54,7 @@ import {
 } from "./admin-ui-account-nav.ts";
 import { renderZeroQuotaNotice } from "./admin-ui-account-pages.ts";
 import { registerAdminAccountsRoutes } from "./admin-ui-accounts.ts";
+import { registerAdminAuditEventsRoutes } from "./admin-ui-audit-events.ts";
 import type {
   GithubAppCardApp,
   GithubAppCardInstallation,
@@ -176,6 +177,7 @@ import {
   describeEnvWrite,
   snapshotEnv,
 } from "./audit-env-detail.ts";
+import type { AuditEventReader } from "./audit-events.ts";
 import { auditDetail, auditTarget } from "./audit-middleware.ts";
 import {
   auditSettingsChange,
@@ -651,6 +653,11 @@ export interface AdminUIDeps {
     agentId: string,
     orgs: string[],
   ) => Promise<Record<string, string[]>>;
+  /**
+   * Audit trail reader for GET /admin/audit-events (platform admins only).
+   * Optional (additive): absent = no route and no nav entry.
+   */
+  auditEvents?: Pick<AuditEventReader, "list">;
   githubEnterpriseApi?: (
     path: string,
     init?: RequestInit,
@@ -1197,6 +1204,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   const settingsNav = buildSettingsNav({
     githubEnterprise: Boolean(githubEnterpriseApi),
     templates: Boolean(templateService),
+    auditEvents: Boolean(deps.auditEvents),
     slackConfigToken: Boolean(slackConfigToken),
     accounts: accountNavEnabled,
     preferences: preferencesEnabled,
@@ -1265,6 +1273,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     githubEnterpriseApi ||
     templateService ||
     slackConfigToken ||
+    deps.auditEvents ||
     accountNavEnabled ||
     preferencesEnabled
   ) {
@@ -5833,6 +5842,17 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       ...accountServices,
       agents: agentService,
       provisioner,
+      html,
+    });
+  }
+
+  // ─── Audit events (platform admins only) ─────────────────────────────────
+
+  if (deps.auditEvents) {
+    registerAdminAuditEventsRoutes(app, {
+      requireAuth,
+      reader: deps.auditEvents,
+      settingsNav,
       html,
     });
   }
