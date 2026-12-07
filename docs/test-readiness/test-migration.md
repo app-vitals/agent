@@ -44,6 +44,8 @@ The suite is large (500 test files: 270 unit, 135 integration, 64 smoke, 18 Play
 | `admin/src/{admin-session,mcp-oauth-ssrf,mcp-oauth-cimd,mcp-oauth-dcr,mcp-oauth-registration,mcp-oauth-flow,mcp-oauth-connect,admin-ui-github-apps-card}.unit.test.ts`, `mcp-oauth-store.integration.test.ts`, `mcp-oauth-token-resolver.{unit,integration}.test.ts`, `agent-mcp-servers.{unit,integration}.test.ts`, `admin-ui-mcp-servers.{unit,smoke}.test.ts`, `admin/e2e/mcp-oauth-connect.e2e.ts`, `mcp-servers-section.e2e.ts` | unit / integration / smoke / E2E | admin MCP server registry and OAuth connect | new with their code; SSRF, discovery and state logic at unit, store and advisory-lock refresh at integration, route wire at smoke, one connect journey at E2E |
 | `runtime/{mcp-proxy,mcp-proxy-connectors,mcp-proxy-namespace,mcp-proxy-protocol,mcp-proxy-admin-registry,mcp-proxy-child,mcp-proxy-supervisor}.*.test.ts`, `runtime/slack-mcp-{policy,tools,client,server}.*.test.ts`, `runtime/safe-filename.unit.test.ts`, `scripts/check-breaking-change-exports.{unit,integration}.test.ts` | unit / integration / smoke | MCP proxy, Slack MCP backend, attachment-name sanitizer, exports break-check | new with their code, each at its canonical layer; supervisor spans unit (lock-check decision), integration (real child) and smoke |
 
+| `admin/src/audit-{detail,config-detail,env-detail,context,events,middleware,recorder,retention-sweeper,route-sweep}.*.test.ts`, `audit-{agent-lifecycle,config-actions,context,env-writes,events-api,github,middleware,route-sweep}.smoke.test.ts`, `agent-credential-routes.{unit,integration}.test.ts` | unit / integration / smoke | admin audit trail, agent credential routes | new with their code, each at its canonical layer: detail redaction, context, retention window and drift sweep at unit, insert, reader and retention delete at integration, route wire and per-action audit at smoke |
+
 ### Promote / deepen
 
 | Test file | Layer | Gap | Fix |
@@ -51,7 +53,6 @@ The suite is large (500 test files: 270 unit, 135 integration, 64 smoke, 18 Play
 | `admin/src/account-invites.ts`, `account-members.ts`, `account-trial-expiry-sweeper.ts` | integration/unit | no same-stem test; coverage inferred from neighbouring suites | verify with coverage report, add direct tests for gaps |
 | `admin/src/platform-doc-route.ts`, `specialty-defaults.ts`, `prisma-tx.ts`, `github-apps-state.ts` | unit | no direct test | add unit tests or confirm indirect coverage |
 | `runtime/github-auth-deps.ts` | integration | no direct test (`runtime/agent-config-client.ts` is covered by `agent-config-client.integration.test.ts`) | add a boundary test or confirm indirect coverage |
-| `runtime/mcp-proxy-lockdown.ts`, `mcp-proxy-main.ts` | unit / integration | no same-stem test; exercised only through the supervisor integration test and `runtime/fixtures/mcp-proxy` | add a direct unit test for the lockdown exit-code and marker contract and a boot test for `mcp-proxy-main`, or confirm indirect coverage |
 | `chat/src/main.ts`, `index.ts` | smoke | composition roots lack a boot test (`runtime/entrypoint-main.ts` is covered by `entrypoint-main.smoke.test.ts`) | add boot smoke tests |
 | Unit tests that reference `DATABASE_URL` (`admin/src/main.unit.test.ts`, `prisma-client.unit.test.ts`, `schema.unit.test.ts`, `trial-expiry-sweeper.unit.test.ts`) | unit | appear to touch DB/env wiring; confirm none opens a real connection | verify; move DB-touching ones to integration if so (otherwise keep) |
 | Whole suite | all | no `*.canary.test.ts` and no `test:canary` entry point | add `bunfig.canary.toml` + script (dormant until a `staged` deploy model is declared) |
@@ -118,7 +119,7 @@ No passing test is recommended for rebuild or delete. Risk items:
 - **Aggregate wall-clock:** about 3.6 min (latest `ci.yml` run on main, https://github.com/app-vitals/agent/actions/runs/47018231633: 02:15:26Z to 02:19:05Z) vs. <15 min Full PR pipeline budget
 - **Pass / fail / skip counts (from CI):** not extracted. Run 47018231633 on main concluded success, all jobs green.
 
-- **Clean-checkout run (this refresh):** install plus `bun test` on a fresh clone took about 51 s wall (about 16 s for the suite); 5114 of 5116 tests passed. Two `SKILL.md` content tests that extract and run a Python script fail on this runner (no `python` on PATH), so the raw clean-checkout result is a fail on a host without that interpreter, not a product defect. The runtime-args tests also fail when `ANTHROPIC_*` / `AGENT_ALLOWED_TOOLS` leak in from the agent's own environment; scrubbed, they pass.
+- **Clean-checkout run (this refresh):** install plus `bun test` on a fresh clone took about 23 s wall (about 12 s for the suite); 5404 of 5406 tests passed across 311 files. Two `SKILL.md` content tests that extract and run a Python script fail on this runner (no `python` on PATH), so the raw clean-checkout result is a fail on a host without that interpreter, not a product defect. The runtime-args tests also fail when `ANTHROPIC_*` / `AGENT_ALLOWED_TOOLS` leak in from the agent's own environment; scrubbed, they pass.
 
 ### Tier 2 — per-layer breakdown (conditional)
 
@@ -128,7 +129,7 @@ Tier 2 not triggered — suite is within the Tier 1 aggregate budget.
 
 ### Coverage
 
-- **line coverage:** 95.0% (38377 of 40411 lines), commit `345f900`, https://github.com/app-vitals/agent/actions/runs/47018231633
+- **line coverage:** 95.4% (49147 of 51503 lines), commit `c6d7cab`, https://github.com/app-vitals/agent/actions/runs/47896822839
 - **branch coverage:** not measured (lcov carries no branch data)
 - **feature_coverage_pct:** 100, carried forward from `docs/test-readiness/test-inventory.md`.
 - The line figure clears the 90% target.

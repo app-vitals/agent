@@ -40,6 +40,11 @@ Layer structure (from root `CLAUDE.md`): composition roots (`index.ts`, `admin/s
 | `admin/src/user-prefs.ts` (per-member display timezone and notification prefs), `timezone-resolver.ts` | Service boundary (Prisma) + pure resolution logic (user -> cookie -> default fallthrough) | integration (store) / unit (resolver) | medium | n/a |
 | `admin/src/slack-*.ts`, `chat-*.ts`, `http-chat-client.ts` | External integrations (Slack/chat provisioning) | integration | high | n/a |
 | `admin/src/cron-run-now*.ts`, `startup-policy-reconcile.ts`, `admin-boot*.ts`, `service-integration.ts` | Service boundary / startup wiring | integration | high | n/a |
+| `admin/src/audit-detail.ts`, `audit-config-detail.ts`, `audit-env-detail.ts`, `audit-settings-diff.ts` (detail guard: key names and ids only, length caps, allowlisted non-secret settings, no secret values), `audit-actions*.ts` (route -> action map), `audit-route-exempt.ts` | Pure business logic (audit detail redaction, secret handling) | unit | critical | n/a |
+| `admin/src/audit-recorder.ts` (log first, best-effort insert, never alters caller result), `audit-middleware.ts` (single writer for mutating requests), `audit-context.ts` (actor, requestId, ip), `audit-events.ts` (filtered cursor-paginated reader), `audit-retention-sweeper.ts` (daily retention, clock-injected), `admin/prisma/migrations/*_add_admin_audit_event` | Service boundary (Prisma) + error paths (insert failure swallowed) | unit (context, retention window, recorder failure path) / integration (reader, insert, retention delete) | critical | n/a |
+| `admin/src/audit-route-sweep.ts`, `audit-route-baseline.ts` (shrink-only list of unmapped mutating routes) | Pure business logic (audit drift sweep, same shape as the authn sweep) | unit (fake app) | high | n/a |
+| `admin/src/audit-events-api.ts` (`GET /audit-events`, platform-admin only, filters, cursor paging) | HTTP routes / public API (authz gate) | smoke | critical | n/a |
+| `admin/src/agent-credential-routes.ts` (per-agent outbound http/git/gh credential injection so the agent never holds the value; write-only secrets), `admin/prisma/migrations/*_add_agent_credential_route` | Service boundary (Prisma) + secret handling | unit (route matching, validation) / integration (store) | critical | n/a |
 | `admin/src/admin-session.ts` (single derivation of "is this session an admin" from the allow-list; dev-login keeps admin claim) | Pure business logic (authz) | unit | critical | n/a |
 | `admin/src/mcp-oauth-ssrf.ts` (https-only, no userinfo, public-address-only guard with per-hop redirect re-check), `mcp-oauth-cimd.ts`, `mcp-oauth-dcr.ts`, `mcp-oauth-registration.ts` | Pure security logic + external integration (OAuth metadata/registration) | unit (SSRF ranges, metadata parsing) / integration (recorded fixtures) | critical | n/a |
 | `admin/src/mcp-oauth-flow.ts`, `mcp-oauth-connect.ts`, `mcp-oauth-store.ts`, `mcp-oauth-token-resolver.ts` (per-connection advisory-lock refresh, single-flight, `invalid_grant` -> reconnect_needed) | Service boundary (Prisma, OAuth token endpoint) + error paths | unit (state machine, injected clock) / integration (store, advisory lock) | critical | n/a |
@@ -94,6 +99,8 @@ feature. Importance is prioritization-only and never excludes a feature from the
 | Feature name | Member units | Required layer | Importance | Covered (y/n) |
 |---|---|---|---|---|
 | Admin authn/authz and credential crypto | api-auth, tools-token-policy, agent-tools-token, lib/child-env, caller-scope, dev-auth-guard, principal-lookup, secrets-equal, repo-access-rules, user-repo-access-resolver, google/okta auth clients, token-crypto, crypto, push-crypto, anthropic credential/federation modules, lib/redact, lib/secret-env-vars, runtime/process-hardening, lib/route-auth-sweep, admin-session, runtime/safe-filename | integration | security-path | y |
+| Admin audit trail | audit-detail, audit-*-detail, audit-settings-diff, audit-actions*, audit-route-exempt, audit-route-sweep, audit-route-baseline, audit-recorder, audit-middleware, audit-context, audit-events, audit-events-api, audit-retention-sweeper, audit migrations | smoke | security-path | y |
+| Agent credential routing | agent-credential-routes, agent_credential_route migration | integration | security-path | y |
 | Chat service auth and tokens | chat auth, token-service, routes/tokens | smoke | security-path | y |
 | GitHub App and Enterprise integration (admin) | github-app-*, github-enterprise-*, github-lookup-*, github-provisioning-service, github-sync*, github-repo-*, installation-*, github-access-*, reconcile/removal open-work | integration | core | y |
 | Runtime GitHub auth and credential helpers | runtime github-app-auth, github-auth-*, setup-github-auth, gh-token-files, gh-helpers, github-installations*, repo-access-probe, scripts/bin wrappers, signed-push | integration | security-path | y |
@@ -116,7 +123,7 @@ feature. Importance is prioritization-only and never excludes a feature from the
 | Helm charts | charts/** | integration | core | y |
 | Docs content contracts | docs/*.md content tests | unit | auxiliary | y |
 
-**feature_coverage_pct:** 100 (21 of 21 features covered; Helm charts covered by `chart-checks` in `CI`) (covered_features / total_features x 100 — no exclusion category of any kind)
+**feature_coverage_pct:** 100 (23 of 23 features covered; Helm charts covered by `chart-checks` in `CI`) (covered_features / total_features x 100 — no exclusion category of any kind)
 
 ## Per-category detail
 
