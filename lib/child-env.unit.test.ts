@@ -27,6 +27,7 @@ describe("buildChildEnv", () => {
       [
         "GH_APP_PRIVATE_KEY",
         "GH_APP_CLIENT_SECRET",
+        "SLACK_BOT_TOKEN",
         "SLACK_APP_TOKEN",
         "SLACK_SIGNING_SECRET",
         "SLACK_CLIENT_SECRET",
@@ -67,6 +68,15 @@ describe("buildChildEnv", () => {
     );
     expect(child.A).toBe("2");
     expect(child.GH_APP_PRIVATE_KEY).toBe("override");
+  });
+
+  test("regression: SLACK_BOT_TOKEN is absent from the child env", () => {
+    const child = buildChildEnv({
+      SLACK_BOT_TOKEN: "xoxb-secret",
+      PATH: "/bin",
+    });
+    expect("SLACK_BOT_TOKEN" in child).toBe(false);
+    expect(child.PATH).toBe("/bin");
   });
 
   test("does not mutate the input env", () => {
