@@ -34,4 +34,35 @@ export const AUDIT_ACTIONS_TOKENS: readonly AuditActionEntry[] = [
     describe: ({ params }) =>
       params.tokenId ? { tokenId: params.tokenId } : undefined,
   },
+  {
+    method: "POST",
+    path: "/admin/agents/:id/tokens",
+    action: "agent.token.create",
+    targetType: "agent-token",
+    agentParam: "id",
+  },
+  {
+    method: "POST",
+    path: "/agents/:id/chat-credentials",
+    action: "agent.chat-credential.create",
+    targetType: "chat-credential",
+    agentParam: "id",
+  },
+  {
+    method: "DELETE",
+    path: "/agents/:id/chat-credentials/:tokenId",
+    action: "agent.chat-credential.revoke",
+    targetType: "chat-credential",
+    targetParam: "tokenId",
+    agentParam: "id",
+    describe: ({ params }) =>
+      params.tokenId ? { tokenId: params.tokenId, kind: "chat" } : undefined,
+  },
+  {
+    method: "POST",
+    path: "/agents/:id/chat-tokens/daily",
+    action: "agent.chat-token-usage.record",
+    targetType: "chat-token-usage",
+    agentParam: "id",
+  },
 ];

@@ -3525,7 +3525,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       body?.label,
       kind,
     );
-    auditDetail(c, { tokenId: token.id });
+    auditDetail(c, {
+      tokenId: token.id,
+      kind: agentTokenKindOf(token.kind),
+      ...(token.label ? { label: token.label } : {}),
+    });
     // Return the token record (without the hashed token value) + rawToken
     const { token: _hash, ...tokenMeta } = token;
     return c.json(
@@ -3561,7 +3565,17 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   // DELETE /agents/:id/tokens/:tokenId — revoke a token
   app.openapi(deleteTokenRoute, async (c) => {
     const { id: agentId, tokenId } = c.req.valid("param");
+    const existing = (await agentTokenService.listForAgent(agentId)).find(
+      (t) => t.id === tokenId,
+    );
     await agentTokenService.revoke(tokenId, agentId);
+    if (existing) {
+      auditDetail(c, {
+        tokenId,
+        kind: agentTokenKindOf(existing.kind),
+        ...(existing.label ? { label: existing.label } : {}),
+      });
+    }
     return c.body(null, 204);
   });
 
@@ -3593,6 +3607,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       throw new NotFoundError(`agent ${agentId} not found`);
     }
     const { id: tokenId, rawToken } = await client.mintToken(label, agentId);
+    auditDetail(c, { tokenId, kind: "chat", ...(label ? { label } : {}) });
     // Never log rawToken.
     console.log(
       JSON.stringify({
@@ -3638,6 +3653,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       );
     }
     await client.revokeToken(tokenId);
+    auditDetail(c, {
+      tokenId,
+      kind: "chat",
+      ...(token.label ? { label: token.label } : {}),
+    });
     console.log(
       JSON.stringify({
         event: "chat-credential.revoke",
