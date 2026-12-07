@@ -90,6 +90,7 @@ import {
 } from "./agent-github-apps.ts";
 import { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
+import { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import { AgentMcpServerService } from "./agent-mcp-servers.ts";
 import { AgentMemberService } from "./agent-members.ts";
 import { AgentPluginService } from "./agent-plugins.ts";
@@ -249,6 +250,12 @@ export async function startAdmin(
     crypto,
     SystemClock(),
     mcpOAuthTokenResolver,
+  );
+  const agentCredentialRouteService = new AgentCredentialRouteService(
+    prisma,
+    crypto,
+    SystemClock(),
+    agentEnvService,
   );
   // Extension-supplied specialty defaults (crons/tools/plugins), consulted by
   // the cron reconcile and create-time seeding before the built-in type.
@@ -625,6 +632,7 @@ export async function startAdmin(
       agentEnvService,
       agentGitHubAppService,
       agentMcpServerService,
+      agentCredentialRouteService,
       ...(mcpOAuthConnectService ? { mcpOAuthConnectService } : {}),
       agentCronJobService,
       agentCronRunService,
