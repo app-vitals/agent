@@ -103,6 +103,7 @@ import { parseAdminApiKeys } from "./agents-api.ts";
 import { createAdminAuthFactory } from "./api-auth.ts";
 import { AUDIT_ACTIONS } from "./audit-actions.ts";
 import { auditContextMiddleware } from "./audit-context.ts";
+import { AuditEventReader } from "./audit-events.ts";
 import { auditMiddleware } from "./audit-middleware.ts";
 import { AuditRecorder } from "./audit-recorder.ts";
 import {
@@ -727,6 +728,13 @@ export async function startAdmin(
     },
     principals: {
       lookup: new PrincipalLookupService(prisma),
+      sessionSecret,
+      adminApiKeys,
+      isAdminSession: isAdminSessionFn,
+      agentTokenService,
+    },
+    auditEvents: {
+      reader: new AuditEventReader(prisma),
       sessionSecret,
       adminApiKeys,
       isAdminSession: isAdminSessionFn,

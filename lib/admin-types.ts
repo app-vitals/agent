@@ -5630,6 +5630,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/audit-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List admin audit events
+         * @description Platform-admin only (admin session or `*` key); platform readers, agent keys and tokens and member sessions get 403. Newest first, filtered by agentId, accountId, actorName, action, outcome and a createdAt range (from inclusive, to exclusive). Cursor pagination: pass the previous page's nextCursor as `cursor`; `limit` defaults to 50 and is capped at 200. An unknown query parameter or an invalid cursor is a 400. A read: it never writes an audit event.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    agentId?: string;
+                    accountId?: string;
+                    actorName?: string;
+                    action?: string;
+                    outcome?: "success" | "denied" | "failed";
+                    /** @description Inclusive lower bound on createdAt */
+                    from?: string;
+                    /** @description Exclusive upper bound on createdAt */
+                    to?: string;
+                    /** @description Page size (max 200) */
+                    limit?: number;
+                    /** @description nextCursor from the previous page */
+                    cursor?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description A page of audit events */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AuditEventsListResponse"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden (not a platform admin) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/account-lookup/by-repos": {
         parameters: {
             query?: never;
@@ -7695,6 +7775,36 @@ export interface components {
         };
         PrincipalLookupBody: {
             ids: string[];
+        };
+        AuditEventsListResponse: {
+            events: components["schemas"]["AuditEvent"][];
+            /** @description Pass as `cursor` for the next page; null on the last page */
+            nextCursor: string | null;
+        };
+        AuditEvent: {
+            id: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** @enum {string} */
+            actorKind: "admin" | "platform-read" | "platform-ops" | "agent" | "session" | "system";
+            actorName: string;
+            actorEmail: string | null;
+            actorScope: string;
+            action: string;
+            targetType: string;
+            targetId: string | null;
+            agentId: string | null;
+            accountId: string | null;
+            /** @enum {string} */
+            outcome: "success" | "denied" | "failed";
+            statusCode: number;
+            ip: string;
+            /** @description Unverified client-supplied chain */
+            forwardedFor: string | null;
+            userAgent: string;
+            requestId: string;
+            /** @description Typed detail: key names and ids only, never secret values */
+            detail?: unknown;
         };
         AccountRepoLookupResponse: {
             repos: {
