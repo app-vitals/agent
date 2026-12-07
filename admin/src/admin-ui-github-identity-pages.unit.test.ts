@@ -152,7 +152,9 @@ describe("Install on org block (GHC-1.2)", () => {
     expect(page(false, true)).not.toContain("Install on org");
   });
 
-  test("lists orgs with status; not installed gets an enabled Install form", () => {
+  // Install defaults to Selected with nothing ticked and Install disabled, so
+  // the admin must choose repos (or All) deliberately; nothing is pre-chosen.
+  test("lists orgs with status; not installed gets an Install form that starts disabled", () => {
     const html = renderGithubOrgsFragment("agent-123", orgs());
     expect(html).toContain("acme");
     expect(html).toContain(
@@ -160,40 +162,90 @@ describe("Install on org block (GHC-1.2)", () => {
     );
     expect(html).toContain("Installed");
     expect(html).toContain("Not installed");
-    expect(html).not.toMatch(/ disabled/);
     expect(html).not.toContain('name="agentId"');
   });
 
-  test("install form defaults to All with a hint when no cached repos", () => {
+  test("empty cache: Selected checked, All not, panel shown with refresh prompt, Install disabled", () => {
     const html = renderGithubOrgsFragment("agent-123", orgs());
-    expect(html).toContain('value="all" checked');
-    expect(html).toContain('value="selected"');
+    expect(html).toContain('value="selected" checked');
+    expect(html).not.toContain('value="all" checked');
+    expect(html).toContain('value="all"');
     expect(html).not.toContain('name="repositories"');
+    expect(html).toContain('<div data-selected-panel style="display:block">');
+    expect(html).toContain("0 of 50 selected");
     expect(html).toContain("Refresh the GitHub cache");
+    expect(html).toMatch(/disabled>Install<\/button>/);
   });
 
-  test("install form defaults to Selected with an escaped cached checklist", () => {
+  test("populated cache: Selected checked, no repo pre-ticked, Install disabled, escaped checklist", () => {
     const html = renderGithubOrgsFragment("agent-123", orgs(), {
       acme: ["api", "<i>web</i>"],
     });
     expect(html).toContain('value="selected" checked');
+    expect(html).not.toContain('value="all" checked');
+    expect(html).not.toMatch(
+      /type="checkbox" name="repositories" value="[^"]*" checked/,
+    );
     expect(html).toContain(
-      '<input type="checkbox" name="repositories" value="api" checked>',
+      '<input type="checkbox" name="repositories" value="api">',
     );
     expect(html).toContain("&lt;i&gt;web&lt;/i&gt;");
     expect(html).not.toContain("<i>web</i>");
-    expect(html).toContain("2 of 50 selected");
-    expect(html).toContain(">Install</button>");
+    expect(html).toContain('<div data-selected-panel style="display:block">');
+    expect(html).toContain("0 of 50 selected");
+    expect(html).toMatch(/disabled>Install<\/button>/);
   });
 
-  test("the 50 cap: only 50 pre-checked, JS blocks submit above 50", () => {
+  test("the 50 cap: none pre-ticked for 60 cached repos, JS enforces 1..50", () => {
     const repos = Array.from({ length: 60 }, (_, i) => `r${i}`);
     const html = renderGithubOrgsFragment("agent-123", orgs(), { acme: repos });
-    expect(html.match(/name="repositories"[^>]* checked>/g)?.length).toBe(50);
+    expect(html.match(/name="repositories"[^>]* checked>/g)).toBeNull();
     expect(html.match(/name="repositories"/g)?.length).toBe(60);
-    expect(html).toContain("50 of 50 selected");
+    expect(html).toContain("0 of 50 selected");
     expect(html).toContain("n&gt;50");
     expect(html).toContain("b.disabled=bad");
+  });
+
+  test("INSTALL_FORM_JS in onchange still enforces 1..50 bounds and keeps All enabled", () => {
+    const html = renderGithubOrgsFragment("agent-123", orgs(), {
+      acme: ["api"],
+    });
+    const attr = /onchange="([^"]*)"/.exec(html)?.[1] ?? "";
+    const js = attr
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&gt;/g, ">")
+      .replace(/&lt;/g, "<")
+      .replace(/&amp;/g, "&");
+    // Execute the handler against a fake form: bounds drive the button state.
+    const run = (selection: string, ticked: number, locked = false) => {
+      const button = {
+        disabled: true,
+        hasAttribute: (a: string) => locked && a === "data-locked",
+      };
+      const count = { textContent: "", style: { color: "" } };
+      const panel = { style: { display: "" } };
+      const form = {
+        querySelector: (q: string) =>
+          q.includes("repositorySelection")
+            ? { value: selection }
+            : q.includes("submit")
+              ? button
+              : q === "[data-count]"
+                ? count
+                : panel,
+        querySelectorAll: () => new Array(ticked),
+      };
+      new Function(js).call(form);
+      return { disabled: button.disabled, text: count.textContent };
+    };
+    expect(run("selected", 0).disabled).toBe(true);
+    expect(run("selected", 1).disabled).toBe(false);
+    expect(run("selected", 50).disabled).toBe(false);
+    expect(run("selected", 51).disabled).toBe(true);
+    expect(run("selected", 1, true).disabled).toBe(true);
+    expect(run("all", 0).disabled).toBe(false);
+    expect(run("selected", 3).text).toBe("3 of 50 selected");
   });
 
   test("installed org shows Uninstall, not installed keeps Install", () => {
