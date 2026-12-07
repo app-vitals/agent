@@ -220,6 +220,12 @@ The full admin API schema is also committed at `admin/openapi.json`.
 
 ---
 
+## Lookups with a platform key
+
+A `platform.read` (or `platform.ops`) key can call the read-only lookup and account-read routes; a full admin key is not needed. These are not admin-only: `POST /principals/lookup` and `POST /account-lookup/by-repos` (POST only to carry a list in the body), plus `GET /principals/by-email`, `GET /accounts` and `GET /accounts/{id}`. Every other mutating route is still 403 for `platform.read`, and creating or updating accounts stays admin-only.
+
+---
+
 ## Safety Rules
 
 - **Confirm before any DELETE** — cron deletions are not easily reversed.

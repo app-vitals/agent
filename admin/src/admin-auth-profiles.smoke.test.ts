@@ -101,13 +101,13 @@ interface Profile {
 
 const profiles: Profile[] = [
   {
-    name: "account-repo-lookup (admin-only)",
+    name: "account-repo-lookup (admin or platform reader)",
     build: () => createAccountRepoLookupApp({ ...common, lookup: stub }),
     method: "POST",
     path: "/account-lookup/by-repos",
   },
   {
-    name: "accounts (admin-only)",
+    name: "accounts (admin or platform reader reads)",
     build: () =>
       createAccountsApp({
         ...common,
@@ -118,7 +118,7 @@ const profiles: Profile[] = [
     path: "/accounts/x",
   },
   {
-    name: "principals (admin-only)",
+    name: "principals (admin or platform reader)",
     build: () => createPrincipalsApp({ ...common, lookup: stub }),
     method: "GET",
     path: "/principals/x",
@@ -201,31 +201,31 @@ async function matrix(p: Profile): Promise<Record<Cred, number>> {
 }
 
 const EXPECTED: Record<string, Record<Cred, number>> = {
-  "account-repo-lookup (admin-only)": {
+  "account-repo-lookup (admin or platform reader)": {
     none: 401,
     "admin-cookie": 415,
     "member-cookie": 403,
     "admin-key": 415,
-    "platform-read-key": 403,
-    "platform-ops-key": 403,
+    "platform-read-key": 415,
+    "platform-ops-key": 415,
     "agent-key": 415,
     "runtime-token": 415,
     "tools-token": 415,
     "bad-token": 401,
   },
-  "accounts (admin-only)": {
+  "accounts (admin or platform reader reads)": {
     none: 401,
     "admin-cookie": 404,
     "member-cookie": 403,
     "admin-key": 404,
-    "platform-read-key": 403,
-    "platform-ops-key": 403,
+    "platform-read-key": 404,
+    "platform-ops-key": 404,
     "agent-key": 403,
     "runtime-token": 403,
     "tools-token": 403,
     "bad-token": 401,
   },
-  "principals (admin-only)": {
+  "principals (admin or platform reader)": {
     none: 401,
     "admin-cookie": 404,
     "member-cookie": 403,
