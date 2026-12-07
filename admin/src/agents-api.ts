@@ -103,6 +103,7 @@ import {
   parseAdminApiKeys,
   requireScope,
 } from "./api-auth.ts";
+import { auditDetail } from "./audit-middleware.ts";
 import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
@@ -3524,6 +3525,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       body?.label,
       kind,
     );
+    auditDetail(c, { tokenId: token.id });
     // Return the token record (without the hashed token value) + rawToken
     const { token: _hash, ...tokenMeta } = token;
     return c.json(

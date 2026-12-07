@@ -137,6 +137,8 @@ interface AuthVars {
   caller?: { name: string; scope: string };
   scope?: { kind: string };
   callerEmail?: string;
+  /** Set by the console (admin UI) session middleware instead of `caller`. */
+  userEmail?: string;
 }
 
 const SCOPE_KIND_TO_ACTOR: Record<string, AuditActorKind> = {
@@ -148,6 +150,14 @@ const SCOPE_KIND_TO_ACTOR: Record<string, AuditActorKind> = {
 
 export function resolveAuditActor(vars: AuthVars): AuditActor {
   const caller = vars.caller;
+  if (!caller && vars.userEmail) {
+    return {
+      kind: "session",
+      name: vars.userEmail,
+      email: vars.userEmail,
+      scope: "session",
+    };
+  }
   if (!caller) {
     return { kind: "system", name: "anonymous", email: null, scope: "none" };
   }
@@ -177,6 +187,7 @@ export function getAuditContext(c: Context): AuditContext {
     caller: c.get("caller"),
     scope: c.get("scope"),
     callerEmail: c.get("callerEmail"),
+    userEmail: c.get("userEmail"),
   };
   return { ...info, actor: resolveAuditActor(vars) };
 }
