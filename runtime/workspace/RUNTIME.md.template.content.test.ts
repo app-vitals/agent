@@ -69,6 +69,12 @@ describe("RUNTIME.md.template — leading sleep warning", () => {
     expect(section).toContain("head_sha");
     expect(section).not.toContain("--watch");
   });
+
+  it("keeps the wait-loop code block followed directly by its continuing sentence", () => {
+    expect(readTemplate()).toContain(
+      "do sleep 30; done\n```\n\nor several sequential Bash calls within the same turn.",
+    );
+  });
 });
 
 describe("RUNTIME.md.template — GitHub owner hint", () => {
