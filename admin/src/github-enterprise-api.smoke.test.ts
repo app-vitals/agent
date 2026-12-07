@@ -1244,6 +1244,7 @@ describe("DELETE install (uninstall)", () => {
     const state = {
       repos: opts.repos ?? ["org-1/a", "org-1/b", "other/c"],
       audits: [] as {
+        caller: string;
         planHash: string;
         diff: unknown;
         result: { status: string };
@@ -1328,6 +1329,7 @@ describe("DELETE install (uninstall)", () => {
     expect(o.state.repos).toEqual(["other/c"]);
     expect(o.state.blocked.sort()).toEqual(["org-1/a", "org-1/b"]);
     expect(o.state.audits[0]).toMatchObject({
+      caller: "root",
       planHash: "uninstall:org",
       result: { status: "applied" },
     });

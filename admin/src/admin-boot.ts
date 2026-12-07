@@ -102,6 +102,16 @@ import { AgentService } from "./agents.ts";
 import { parseAdminApiKeys } from "./agents-api.ts";
 import { createAdminAuthFactory } from "./api-auth.ts";
 import { AuditEventReader } from "./audit-events.ts";
+import { AUDIT_ACTIONS } from "./audit-actions.ts";
+import { auditContextMiddleware } from "./audit-context.ts";
+import { auditMiddleware } from "./audit-middleware.ts";
+import { AuditRecorder } from "./audit-recorder.ts";
+import {
+  AUDIT_RETENTION_STARTUP_DELAY_MS,
+  AuditRetentionSweeper,
+  DEFAULT_AUDIT_RETENTION_SWEEP_INTERVAL_MS,
+  resolveAuditRetentionDays,
+} from "./audit-retention-sweeper.ts";
 import {
   callerScopeDepsFromServices,
   createCallerScopeResolver,
@@ -520,6 +530,30 @@ export async function startAdmin(
   // (covers every sub-app, including admin UI and extension routes).
   root.use("*", routeContextMiddleware());
 
+  // Request id, client ip and user agent for audit events (see audit-context.ts).
+  root.use("*", auditContextMiddleware());
+
+  // Admin audit trail: one event per mutating request to a mapped route of the
+  // admin API and console apps, after the response is built (see
+  // audit-middleware.ts and the action map in audit-actions.ts).
+  root.use(
+    "*",
+    auditMiddleware({
+      recorder: new AuditRecorder({
+        prisma,
+        ...(process.env.SENTRY_DSN ? { reporter: Sentry } : {}),
+      }),
+      actions: AUDIT_ACTIONS,
+      resolveAgentAccountId: async (agentId) =>
+        (
+          await prisma.agent.findUnique({
+            where: { id: agentId },
+            select: { accountId: true },
+          })
+        )?.accountId ?? null,
+    }),
+  );
+
   // Only mounted when SENTRY_DSN is set — a complete no-op otherwise, matching
   // the app's behavior with Sentry absent. `@sentry/hono`'s `sentry()`
   // middleware performs its own `Sentry.init` call internally, so this stays
@@ -922,6 +956,34 @@ export async function startAdmin(
     }, trialExpirySweepIntervalMs);
     console.log(
       `[admin] trial expiry sweeper started (interval: ${trialExpirySweepIntervalMs}ms)`,
+    );
+  }
+
+  // Audit retention sweeper — daily, deletes AdminAuditEvent rows older than
+  // SHIPWRIGHT_ADMIN_AUDIT_RETENTION_DAYS (default 365; 0 keeps forever) in
+  // bounded batches. Registered HERE, never inside an app factory.
+  {
+    const auditRetentionSweeper = new AuditRetentionSweeper({
+      prisma: prisma.adminAuditEvent,
+      retentionDays: resolveAuditRetentionDays(process.env),
+    });
+    const runAuditRetentionTick = () => {
+      auditRetentionSweeper
+        .tick()
+        .catch((err) =>
+          console.error("[audit-retention-sweeper] tick error:", err),
+        );
+    };
+    // One sweep shortly after boot: the daily interval resets on every
+    // restart, so without it a service restarted more than once a day would
+    // never sweep.
+    setTimeout(runAuditRetentionTick, AUDIT_RETENTION_STARTUP_DELAY_MS).unref();
+    setInterval(
+      runAuditRetentionTick,
+      DEFAULT_AUDIT_RETENTION_SWEEP_INTERVAL_MS,
+    );
+    console.log(
+      `[admin] audit retention sweeper started (interval: ${DEFAULT_AUDIT_RETENTION_SWEEP_INTERVAL_MS}ms, first sweep in ${AUDIT_RETENTION_STARTUP_DELAY_MS}ms)`,
     );
   }
 

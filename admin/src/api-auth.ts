@@ -396,8 +396,7 @@ export function createAdminAuthMiddleware(
               envKey.scope === PLATFORM_OPS_SCOPE &&
               isPlatformOpsRoute(method, c.req.path);
             const readPost = isPlatformReadPostRoute(method, c.req.path);
-            if (!read && !ops && !readPost)
-              return c.json({ error: "Forbidden" }, 403);
+            // Identity is set before any deny so a 403 is attributable (audit).
             c.set("isAdmin", false);
             c.set("caller", { name: envKey.name, scope: envKey.scope });
             c.set("scope", {
@@ -406,10 +405,15 @@ export function createAdminAuthMiddleware(
                   ? "platform-ops"
                   : "platform-read",
             });
+            if (!read && !ops && !readPost)
+              return c.json({ error: "Forbidden" }, 403);
             return next();
           }
           // Scoped key — enforce route agentId matches key scope.
           const match = AGENT_ROUTE_RE.exec(c.req.path);
+          c.set("isAdmin", false);
+          c.set("caller", { name: envKey.name, scope: envKey.scope });
+          c.set("scope", { kind: "agent", agentId: envKey.scope });
           if (
             match &&
             envKey.scope !== match[1] &&
@@ -419,9 +423,6 @@ export function createAdminAuthMiddleware(
           }
           // Non-agent routes: scoped keys are permitted (no agentId to enforce against).
           // All current /agents/* routes match AGENT_ROUTE_RE — revisit if that changes.
-          c.set("isAdmin", false);
-          c.set("caller", { name: envKey.name, scope: envKey.scope });
-          c.set("scope", { kind: "agent", agentId: envKey.scope });
           return next();
         }
       }
@@ -437,6 +438,15 @@ export function createAdminAuthMiddleware(
       // c.req.param() is not available in global middleware (params resolve only at
       // handler dispatch), so we extract the agent ID directly from the URL path.
       const match = AGENT_ROUTE_RE.exec(c.req.path);
+      // DB token path — per-agent bearer, not an admin. Identity is set
+      // before any deny so a 403 is attributable (audit).
+      c.set("isAdmin", false);
+      c.set("caller", { name: result.agentId, scope: result.agentId });
+      c.set("scope", {
+        kind: "agent",
+        agentId: result.agentId,
+        tokenKind: result.kind,
+      });
       if (
         match &&
         result.agentId !== match[1] &&
@@ -458,14 +468,6 @@ export function createAdminAuthMiddleware(
       ) {
         return c.json({ error: "Forbidden" }, 403);
       }
-      // DB token path — per-agent bearer, not an admin.
-      c.set("isAdmin", false);
-      c.set("caller", { name: result.agentId, scope: result.agentId });
-      c.set("scope", {
-        kind: "agent",
-        agentId: result.agentId,
-        tokenKind: result.kind,
-      });
       return next();
     }
 

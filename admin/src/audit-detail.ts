@@ -25,7 +25,33 @@ export const AUDIT_DETAIL_CHANGED_ALLOWLIST = [
   "role",
 ] as const;
 
+/**
+ * Further non-secret setting names recorded in `changes` (before and after)
+ * for agent settings. Kept apart from the list above so that list's type
+ * stays unchanged.
+ */
+export const AUDIT_DETAIL_SETTINGS_ALLOWLIST = [
+  "selfHosted",
+  "specialty",
+  "restrictSlackToMembers",
+  "autoPostReviews",
+  "allowSelfReview",
+  "minConfidence",
+  "maxFindings",
+  "cleanupMergedWorktrees",
+  "cleanupAfterDays",
+  "repoCount",
+  "reviewAuthorAllowlistCount",
+  "patchAuthorAllowlistCount",
+] as const;
+
 export type AuditChangedScalar = string | number | boolean | null;
+
+/** Before and after scalar of one allowlisted setting. */
+export interface AuditChangedPair {
+  before: AuditChangedScalar;
+  after: AuditChangedScalar;
+}
 
 export interface AuditDetail {
   /** Generic key names touched (never values). */
@@ -34,19 +60,44 @@ export interface AuditDetail {
   ids?: string[];
   /** Env var NAMES set/removed (never values). */
   envKeys?: string[];
+  /** Env var NAMES created, updated and deleted by one write. */
+  envCreated?: string[];
+  envUpdated?: string[];
+  envDeleted?: string[];
+  /** Env var NAMES whose secret flag turned on or off. */
+  envSecretOn?: string[];
+  envSecretOff?: string[];
   /** Token id (never the token string). */
   tokenId?: string;
+  /** Token kind, e.g. `api` or `chat` (never the token string). */
+  kind?: string;
+  /** Token label (free text; dropped when it looks secret-bearing). */
+  label?: string;
   /** Allowlisted non-secret settings and their new scalar values. */
   changed?: Record<string, AuditChangedScalar>;
+  /** Allowlisted non-secret settings with their before and after scalar values. */
+  changes?: Record<string, AuditChangedPair>;
   /** Names of input keys that were dropped; never values. */
   dropped?: string[];
 }
 
-const LIST_KEYS = ["keys", "ids", "envKeys"] as const;
-const ALLOWED = new Set<string>(AUDIT_DETAIL_CHANGED_ALLOWLIST);
+const LIST_KEYS = [
+  "keys",
+  "ids",
+  "envKeys",
+  "envCreated",
+  "envUpdated",
+  "envDeleted",
+  "envSecretOn",
+  "envSecretOff",
+] as const;
+const ALLOWED = new Set<string>([
+  ...AUDIT_DETAIL_CHANGED_ALLOWLIST,
+  ...AUDIT_DETAIL_SETTINGS_ALLOWLIST,
+]);
 
-/** Names and ids are identifier-shaped; anything else (spaces, "=", quotes) may carry a value. */
-const SAFE_IDENT = /^[A-Za-z0-9_.:/-]{1,128}$/;
+/** Names and ids are identifier-shaped (`@` allows plugin specs like `name@marketplace`); anything else (spaces, "=", quotes) may carry a value. */
+const SAFE_IDENT = /^[A-Za-z0-9_.:/@-]{1,128}$/;
 const SECRET_PREFIX_SOURCE =
   "(sk-|sk_|ghp_|gho_|ghs_|github_pat_|xox[a-z]-|bearer|eyJ|akia)";
 const SECRET_PREFIX = new RegExp(`^${SECRET_PREFIX_SOURCE}`, "i");
@@ -67,6 +118,11 @@ function isSafeChangedText(s: string): boolean {
 /** A key name that is itself unsafe is recorded as a placeholder, never verbatim. */
 function safeName(s: string): string {
   return isSafeIdent(s) ? s : "[unsafe-name]";
+}
+
+function safeScalar(v: unknown): AuditChangedScalar | undefined {
+  if (v === null || typeof v === "number" || typeof v === "boolean") return v;
+  return typeof v === "string" && isSafeChangedText(v) ? cap(v) : undefined;
 }
 
 function cap(s: string): string {
@@ -101,6 +157,13 @@ export function sanitizeAuditDetail(input: unknown): AuditDetail {
     } else if (key === "tokenId") {
       if (typeof value === "string" && isSafeIdent(value)) out.tokenId = value;
       else dropped.push(key);
+    } else if (key === "kind") {
+      if (typeof value === "string" && isSafeIdent(value)) out.kind = value;
+      else dropped.push(key);
+    } else if (key === "label") {
+      if (typeof value === "string" && isSafeChangedText(value))
+        out.label = cap(value);
+      else dropped.push(key);
     } else if (key === "changed") {
       if (value === null || typeof value !== "object" || Array.isArray(value)) {
         dropped.push(key);
@@ -118,6 +181,24 @@ export function sanitizeAuditDetail(input: unknown): AuditDetail {
         else dropped.push(`changed.${safeName(name)}`);
       }
       if (Object.keys(changed).length > 0) out.changed = changed;
+    } else if (key === "changes") {
+      if (value === null || typeof value !== "object" || Array.isArray(value)) {
+        dropped.push(key);
+        continue;
+      }
+      const changes: Record<string, AuditChangedPair> = {};
+      for (const [name, pair] of Object.entries(value)) {
+        const p =
+          pair !== null && typeof pair === "object"
+            ? (pair as Record<string, unknown>)
+            : {};
+        const before = safeScalar(p.before);
+        const after = safeScalar(p.after);
+        if (ALLOWED.has(name) && before !== undefined && after !== undefined) {
+          changes[name] = { before, after };
+        } else dropped.push(`changes.${safeName(name)}`);
+      }
+      if (Object.keys(changes).length > 0) out.changes = changes;
     } else {
       dropped.push(safeName(key));
     }
