@@ -165,6 +165,11 @@ import {
   audioContentTypeForFilename,
   validateAttachment,
 } from "./attachment-validation.ts";
+import {
+  describeEnvDelete,
+  describeEnvWrite,
+  snapshotEnv,
+} from "./audit-env-detail.ts";
 import { auditDetail, auditTarget } from "./audit-middleware.ts";
 import {
   auditSettingsChange,
@@ -3373,7 +3378,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     ) {
       return new Response("Forbidden", { status: 403 });
     }
-    const envResult = await agentEnvService.getByAgentId(agentId);
+    const envResult = await snapshotEnv(agentEnvService, agentId);
     const steps = deriveAgentSetupSteps(
       agentId,
       envResult?.env ?? {},
@@ -3452,11 +3457,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
     if (key && value !== undefined) {
       const isSecret = secretStr === "true";
+      const secretSet = isSecret ? new Set([key]) : new Set<string>();
+      const before = await snapshotEnv(agentEnvService, agentId);
       try {
-        await agentEnvService.patch(
-          agentId,
-          { [key]: value },
-          isSecret ? new Set([key]) : new Set(),
+        await agentEnvService.patch(agentId, { [key]: value }, secretSet);
+        auditDetail(
+          c,
+          describeEnvWrite(before, { keys: [key], secretKeys: secretSet }),
         );
       } catch (err) {
         // WIF-2.1: surface the typed rejection (key names only, never the
@@ -3488,7 +3495,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       return c.redirect(agentSectionPath(agentId, "configuration"), 302);
     }
     if (key) {
+      const before = await snapshotEnv(agentEnvService, agentId);
       await agentEnvService.deleteKey(agentId, key);
+      auditDetail(c, describeEnvDelete(before, key));
     }
     return c.redirect(agentSectionPath(agentId, "configuration"), 302);
   });
