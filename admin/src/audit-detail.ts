@@ -60,6 +60,13 @@ export interface AuditDetail {
   ids?: string[];
   /** Env var NAMES set/removed (never values). */
   envKeys?: string[];
+  /** Env var NAMES created, updated and deleted by one write. */
+  envCreated?: string[];
+  envUpdated?: string[];
+  envDeleted?: string[];
+  /** Env var NAMES whose secret flag turned on or off. */
+  envSecretOn?: string[];
+  envSecretOff?: string[];
   /** Token id (never the token string). */
   tokenId?: string;
   /** Token kind, e.g. `api` or `chat` (never the token string). */
@@ -74,7 +81,16 @@ export interface AuditDetail {
   dropped?: string[];
 }
 
-const LIST_KEYS = ["keys", "ids", "envKeys"] as const;
+const LIST_KEYS = [
+  "keys",
+  "ids",
+  "envKeys",
+  "envCreated",
+  "envUpdated",
+  "envDeleted",
+  "envSecretOn",
+  "envSecretOff",
+] as const;
 const ALLOWED = new Set<string>([
   ...AUDIT_DETAIL_CHANGED_ALLOWLIST,
   ...AUDIT_DETAIL_SETTINGS_ALLOWLIST,

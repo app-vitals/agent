@@ -109,6 +109,12 @@ import {
   safeRead,
   stageConfigAudit,
 } from "./audit-config-detail.ts";
+import { auditCallerLabel } from "./audit-context.ts";
+import {
+  describeEnvDelete,
+  describeEnvWrite,
+  snapshotEnv,
+} from "./audit-env-detail.ts";
 import { auditDetail, auditTarget } from "./audit-middleware.ts";
 import {
   auditSettingsChange,
@@ -3196,7 +3202,12 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   app.openapi(upsertEnvsRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
+    const before = await snapshotEnv(agentEnvService, agentId);
     await agentEnvService.upsert(agentId, body);
+    auditDetail(
+      c,
+      describeEnvWrite(before, { keys: Object.keys(body), replaceAll: true }),
+    );
     return c.json({ ok: true } as const, 201);
   });
 
@@ -3214,10 +3225,15 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   app.openapi(patchEnvsRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
     const { env, secretKeys } = c.req.valid("json");
-    await agentEnvService.patch(
-      agentId,
-      env,
-      secretKeys ? new Set(secretKeys) : undefined,
+    const secretSet = secretKeys ? new Set(secretKeys) : undefined;
+    const before = await snapshotEnv(agentEnvService, agentId);
+    await agentEnvService.patch(agentId, env, secretSet);
+    auditDetail(
+      c,
+      describeEnvWrite(before, {
+        keys: Object.keys(env),
+        secretKeys: secretSet,
+      }),
     );
     return c.json({ ok: true } as const, 200);
   });
@@ -3225,7 +3241,9 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   // DELETE /agents/:id/envs/:key — delete a single key
   app.openapi(deleteEnvKeyRoute, async (c) => {
     const { id: agentId, key } = c.req.valid("param");
+    const before = await snapshotEnv(agentEnvService, agentId);
     await agentEnvService.deleteKey(agentId, key);
+    auditDetail(c, describeEnvDelete(before, key));
     return c.body(null, 204);
   });
 
@@ -4300,7 +4318,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const svc = syncService(c);
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
-    const caller = c.get("caller")?.name ?? "anonymous";
+    const caller = auditCallerLabel(c);
     const result = await svc.apply({
       agentId,
       caller,
