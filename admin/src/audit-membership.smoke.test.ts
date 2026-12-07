@@ -130,7 +130,7 @@ function ownerConsole() {
   } as never);
   const root = makeRoot(rows);
   root.route("/", app as never);
-  return { root, rows };
+  return { root, rows, members: () => members, account };
 }
 
 const formPost = (
@@ -246,6 +246,40 @@ describe("account membership audit: owner console", () => {
   });
 });
 
+describe("account membership audit: denied on every owner-console route", () => {
+  const cases: Array<[string, string, Record<string, string>]> = [
+    ["invite", "account.invite.create", { email: "new@x.com" }],
+    ["invites/revoke", "account.invite.revoke", { email: "new@x.com" }],
+    ["members/remove", "account.member.remove", { email: "member@x.com" }],
+    ["members/promote", "account.member.promote", { email: "member@x.com" }],
+    ["members/demote", "account.member.demote", { email: "owner@x.com" }],
+    ["rename", "account.update", { name: "Hijacked" }],
+  ];
+  for (const [path, action, fields] of cases) {
+    it(`/admin/account/${path} is denied for a non-owner and changes nothing`, async () => {
+      const { root, rows, members, account } = ownerConsole();
+      const res = await formPost(root, `/admin/account/${path}`, fields, {
+        "x-test-user-email": "member@x.com",
+        "x-test-admin": "1",
+      });
+      expect(res.status).toBe(403);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        action,
+        outcome: "denied",
+        statusCode: 403,
+        accountId: "a1",
+      });
+      expect(detailOf(rows[0]).changes).toBeUndefined();
+      expect(members().map((m) => [m.email, m.role])).toEqual([
+        ["owner@x.com", "owner"],
+        ["member@x.com", "member"],
+      ]);
+      expect(account.name).toBe("Acme");
+    });
+  }
+});
+
 // ─── Platform admin console (/admin/accounts/:id) ────────────────────────────
 
 function adminConsole() {
@@ -342,7 +376,7 @@ function adminConsole() {
   } as never);
   const root = makeRoot(rows);
   root.route("/", app as never);
-  return { root, rows };
+  return { root, rows, members: () => members, account, agentAccounts };
 }
 
 const ADMIN = { "x-test-admin": "1" };
@@ -468,6 +502,46 @@ describe("account membership audit: platform admin console", () => {
     });
     expect(detailOf(rows[0]).changes).toBeUndefined();
   });
+});
+
+describe("account membership audit: denied on every platform-admin route", () => {
+  const cases: Array<[string, string, Record<string, string>]> = [
+    ["update", "account.update", { name: "Hijacked", maxAgents: "9" }],
+    ["suspend", "account.suspend", {}],
+    ["reactivate", "account.reactivate", {}],
+    ["agents/assign", "account.agent.assign", { agentId: "free" }],
+    ["agents/unassign", "account.agent.unassign", { agentId: "g1" }],
+    [
+      "members/add",
+      "account.member.add",
+      { email: "new@x.com", role: "owner" },
+    ],
+    ["members/remove", "account.member.remove", { email: "member@x.com" }],
+    ["members/promote", "account.member.promote", { email: "member@x.com" }],
+    ["members/demote", "account.member.demote", { email: "owner@x.com" }],
+  ];
+  for (const [path, action, fields] of cases) {
+    it(`/admin/accounts/a1/${path} is denied for a non-admin and changes nothing`, async () => {
+      const { root, rows, members, account, agentAccounts } = adminConsole();
+      const res = await formPost(root, `/admin/accounts/a1/${path}`, fields);
+      expect(res.status).toBe(403);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        action,
+        outcome: "denied",
+        statusCode: 403,
+        accountId: "a1",
+      });
+      expect(detailOf(rows[0]).changes).toBeUndefined();
+      expect(members().map((m) => [m.email, m.role])).toEqual([
+        ["owner@x.com", "owner"],
+        ["member@x.com", "member"],
+      ]);
+      expect(account.name).toBe("Acme");
+      expect(account.status).toBe("active");
+      expect(agentAccounts).toEqual({ g1: "a1", free: null });
+    });
+  }
 });
 
 // ─── Accounts API ────────────────────────────────────────────────────────────
