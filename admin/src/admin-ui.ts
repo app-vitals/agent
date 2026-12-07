@@ -3888,15 +3888,28 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       await agentEnvService.deleteKey(agentId, "SHIPWRIGHT_SIGNED_COMMITS");
     }
 
-    const agent = await agentService.updateFields(agentId, {
-      ...(restrictSlackToMembers !== undefined && { restrictSlackToMembers }),
-      ...(autoPostReviews !== undefined && { autoPostReviews }),
-      ...(allowSelfReview !== undefined && { allowSelfReview }),
-      ...(cleanupMergedWorktrees !== undefined && { cleanupMergedWorktrees }),
-      ...(minConfidence !== undefined && { minConfidence }),
-      ...(maxFindings !== undefined && { maxFindings }),
-      ...(cleanupAfterDays !== undefined && { cleanupAfterDays }),
-    });
+    let agent: Awaited<ReturnType<typeof agentService.updateFields>>;
+    try {
+      agent = await agentService.updateFields(agentId, {
+        ...(restrictSlackToMembers !== undefined && { restrictSlackToMembers }),
+        ...(autoPostReviews !== undefined && { autoPostReviews }),
+        ...(allowSelfReview !== undefined && { allowSelfReview }),
+        ...(cleanupMergedWorktrees !== undefined && { cleanupMergedWorktrees }),
+        ...(minConfidence !== undefined && { minConfidence }),
+        ...(maxFindings !== undefined && { maxFindings }),
+        ...(cleanupAfterDays !== undefined && { cleanupAfterDays }),
+      });
+    } catch (err) {
+      if (err instanceof UnprocessableEntityError) {
+        return c.redirect(
+          agentSectionPath(agentId, settingsRedirectSection(formData), {
+            error: err.message,
+          }),
+          302,
+        );
+      }
+      throw err;
+    }
     return redirectWithMembersWarning(
       c,
       agentMemberService,

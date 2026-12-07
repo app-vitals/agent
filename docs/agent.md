@@ -150,7 +150,7 @@ through `deleteAgentFully()`; see [admin-service.md](admin-service.md#provisioni
 Decided 2026-10-30 (confirmed by Dan): the `coding.prisma` models (`AgentWorkQueueSnapshot`,
 `AgentPhaseMethodology`, `SessionFollow`, `SessionAlertState`) and the coding-owned `Agent`
 columns (`reviewAuthorAllowlist`, `patchAuthorAllowlist`, `autoPostReviews`, `allowSelfReview`,
-`minConfidence`, `maxFindings`) stay in the platform schema.
+`minConfidence`, `maxFindings`) stay in the platform schema. `minConfidence` is validated as an integer 0-100 and `maxFindings` as an integer >= 1 in `AgentService` (`updateSelfHosted`, `updateFields`); violations throw `UnprocessableEntityError` (422).
 
 **Reason.** The platform has one multi-file Prisma schema, one datasource, one generated
 client and one migration history, and Shipwright owns no schema. Moving them out would create
