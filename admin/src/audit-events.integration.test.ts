@@ -8,7 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
-import { AuditEventReader } from "./audit-events.ts";
+import { AUDIT_EVENTS_MAX_LIMIT, AuditEventReader } from "./audit-events.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
@@ -115,8 +115,33 @@ describeOrSkip("AuditEventReader (integration)", () => {
     expect(seen).toEqual(["e1", "e4", "e3", "e2", "e5"]);
   });
 
-  it("caps the page size", async () => {
+  it("caps the page size against real rows", async () => {
+    const base = Date.parse("2026-12-01T00:00:00Z");
+    await prisma.adminAuditEvent.createMany({
+      data: Array.from({ length: AUDIT_EVENTS_MAX_LIMIT + 5 }, (_, n) =>
+        data({
+          id: `row-${String(n).padStart(4, "0")}`,
+          createdAt: new Date(base + n * 1000),
+        }),
+      ),
+    });
     const page = await reader.list({ limit: 100000 });
-    expect(page.events).toEqual([]);
+    expect(page.events).toHaveLength(AUDIT_EVENTS_MAX_LIMIT);
+    expect(page.nextCursor).not.toBeNull();
+  });
+
+  it("treats from as inclusive and to as exclusive", async () => {
+    await prisma.adminAuditEvent.createMany({
+      data: [
+        data({ id: "lo", createdAt: new Date("2026-12-01T00:00:00Z") }),
+        data({ id: "mid", createdAt: new Date("2026-12-02T00:00:00Z") }),
+        data({ id: "hi", createdAt: new Date("2026-12-03T00:00:00Z") }),
+      ],
+    });
+    const page = await reader.list({
+      from: new Date("2026-12-01T00:00:00Z"),
+      to: new Date("2026-12-03T00:00:00Z"),
+    });
+    expect(page.events.map((e) => e.id)).toEqual(["mid", "lo"]);
   });
 });
