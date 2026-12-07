@@ -101,6 +101,7 @@ import { AgentToolsTokenService } from "./agent-tools-token.ts";
 import { AgentService } from "./agents.ts";
 import { parseAdminApiKeys } from "./agents-api.ts";
 import { createAdminAuthFactory } from "./api-auth.ts";
+import { auditContextMiddleware } from "./audit-context.ts";
 import {
   callerScopeDepsFromServices,
   createCallerScopeResolver,
@@ -518,6 +519,9 @@ export async function startAdmin(
   // Records method + route per request so held connections are attributable
   // (covers every sub-app, including admin UI and extension routes).
   root.use("*", routeContextMiddleware());
+
+  // Request id, client ip and user agent for audit events (see audit-context.ts).
+  root.use("*", auditContextMiddleware());
 
   // Only mounted when SENTRY_DSN is set — a complete no-op otherwise, matching
   // the app's behavior with Sentry absent. `@sentry/hono`'s `sentry()`
