@@ -151,7 +151,7 @@ import {
   type TemplateSettingKey,
 } from "./agent-template-items.ts";
 import type { AgentTemplateService } from "./agent-templates.ts";
-import type { AgentTokenService } from "./agent-tokens.ts";
+import { type AgentTokenService, agentTokenKindOf } from "./agent-tokens.ts";
 import type { AgentToolService } from "./agent-tools.ts";
 import type { ToolsTokenEnsurer } from "./agent-tools-token.ts";
 import type { AgentService, TemplateReconcileDep } from "./agents.ts";
@@ -165,6 +165,7 @@ import {
   audioContentTypeForFilename,
   validateAttachment,
 } from "./attachment-validation.ts";
+import { auditDetail } from "./audit-middleware.ts";
 import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
@@ -4656,7 +4657,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       bakedMarketplaces: agent.bakedMarketplaces ?? [],
     };
     try {
-      const { rawToken } = await agentTokenService.create(
+      const { token: created, rawToken } = await agentTokenService.create(
         agentId,
         label,
         resolveMintKind({
@@ -4664,6 +4665,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           selfHosted: agent.selfHosted,
         }),
       );
+      auditDetail(c, {
+        tokenId: created.id,
+        kind: agentTokenKindOf(created.kind),
+        ...(created.label ? { label: created.label } : {}),
+      });
       // Render the page directly (200) rather than redirecting with the token in the URL.
       // A redirect would expose the raw token in server access logs and browser history.
       const [envResult, crons, tools, tokens, plugins, members, marketplaces] =
@@ -4759,7 +4765,19 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         return new Response("Forbidden", { status: 403 });
       }
       try {
+        const existing = (await agentTokenService.listForAgent(agentId)).find(
+          (t) => t.id === tokenId,
+        );
         await agentTokenService.revoke(tokenId, agentId);
+        auditDetail(c, {
+          tokenId,
+          ...(existing
+            ? {
+                kind: agentTokenKindOf(existing.kind),
+                ...(existing.label ? { label: existing.label } : {}),
+              }
+            : {}),
+        });
       } catch {
         // ignore errors — redirect back regardless
       }
