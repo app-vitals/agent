@@ -143,6 +143,16 @@ describe("resolveAuditActor", () => {
   it("is anonymous without auth", () => {
     expect(resolveAuditActor({}).kind).toBe("system");
   });
+  it("console session (userEmail only) is a session actor", () => {
+    expect(resolveAuditActor({ userEmail: "u@x.test", isAdmin: true })).toEqual(
+      {
+        kind: "session",
+        name: "u@x.test",
+        email: "u@x.test",
+        scope: "session",
+      },
+    );
+  });
 });
 
 describe("auditContextMiddleware", () => {

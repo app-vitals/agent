@@ -101,7 +101,10 @@ import { AgentToolsTokenService } from "./agent-tools-token.ts";
 import { AgentService } from "./agents.ts";
 import { parseAdminApiKeys } from "./agents-api.ts";
 import { createAdminAuthFactory } from "./api-auth.ts";
+import { AUDIT_ACTIONS } from "./audit-actions.ts";
 import { auditContextMiddleware } from "./audit-context.ts";
+import { auditMiddleware } from "./audit-middleware.ts";
+import { AuditRecorder } from "./audit-recorder.ts";
 import {
   callerScopeDepsFromServices,
   createCallerScopeResolver,
@@ -522,6 +525,27 @@ export async function startAdmin(
 
   // Request id, client ip and user agent for audit events (see audit-context.ts).
   root.use("*", auditContextMiddleware());
+
+  // Admin audit trail: one event per mutating request to a mapped route of the
+  // admin API and console apps, after the response is built (see
+  // audit-middleware.ts and the action map in audit-actions.ts).
+  root.use(
+    "*",
+    auditMiddleware({
+      recorder: new AuditRecorder({
+        prisma,
+        ...(process.env.SENTRY_DSN ? { reporter: Sentry } : {}),
+      }),
+      actions: AUDIT_ACTIONS,
+      resolveAgentAccountId: async (agentId) =>
+        (
+          await prisma.agent.findUnique({
+            where: { id: agentId },
+            select: { accountId: true },
+          })
+        )?.accountId ?? null,
+    }),
+  );
 
   // Only mounted when SENTRY_DSN is set — a complete no-op otherwise, matching
   // the app's behavior with Sentry absent. `@sentry/hono`'s `sentry()`
