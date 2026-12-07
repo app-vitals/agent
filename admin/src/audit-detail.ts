@@ -43,6 +43,20 @@ export interface AuditDetail {
 const LIST_KEYS = ["keys", "ids", "envKeys"] as const;
 const ALLOWED = new Set<string>(AUDIT_DETAIL_CHANGED_ALLOWLIST);
 
+/** Names and ids are identifier-shaped; anything else (spaces, "=", quotes) may carry a value. */
+const SAFE_IDENT = /^[A-Za-z0-9_.:/-]{1,128}$/;
+const SECRET_PREFIX =
+  /^(sk-|sk_|ghp_|gho_|ghs_|github_pat_|xox[a-z]-|bearer|eyJ|akia)/i;
+
+function isSafeIdent(s: string): boolean {
+  return SAFE_IDENT.test(s) && !SECRET_PREFIX.test(s);
+}
+
+/** A key name that is itself unsafe is recorded as a placeholder, never verbatim. */
+function safeName(s: string): string {
+  return isSafeIdent(s) ? s : "[unsafe-name]";
+}
+
 function cap(s: string): string {
   return s.length > AUDIT_DETAIL_MAX_STRING
     ? s.slice(0, AUDIT_DETAIL_MAX_STRING)
@@ -65,13 +79,15 @@ export function sanitizeAuditDetail(input: unknown): AuditDetail {
         dropped.push(key);
         continue;
       }
-      const strings = value.filter((v): v is string => typeof v === "string");
+      const strings = value.filter(
+        (v): v is string => typeof v === "string" && isSafeIdent(v),
+      );
       if (strings.length !== value.length) dropped.push(key);
       out[key as (typeof LIST_KEYS)[number]] = strings
         .slice(0, AUDIT_DETAIL_MAX_LIST)
         .map(cap);
     } else if (key === "tokenId") {
-      if (typeof value === "string") out.tokenId = cap(value);
+      if (typeof value === "string" && isSafeIdent(value)) out.tokenId = value;
       else dropped.push(key);
     } else if (key === "changed") {
       if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -87,11 +103,11 @@ export function sanitizeAuditDetail(input: unknown): AuditDetail {
               ? cap(v)
               : undefined;
         if (ALLOWED.has(name) && scalar !== undefined) changed[name] = scalar;
-        else dropped.push(`changed.${cap(name)}`);
+        else dropped.push(`changed.${safeName(name)}`);
       }
       if (Object.keys(changed).length > 0) out.changed = changed;
     } else {
-      dropped.push(cap(key));
+      dropped.push(safeName(key));
     }
   }
   if (dropped.length > 0) out.dropped = dropped.slice(0, AUDIT_DETAIL_MAX_LIST);

@@ -23,7 +23,7 @@ describe("sanitizeAuditDetail", () => {
     ).toEqual({ envKeys: ["FOO", "BAR"], ids: ["a", "b"], tokenId: "tok_1" });
   });
 
-  test("caps string length and list size", () => {
+  test("drops over-long identifiers and caps list size", () => {
     const long = "x".repeat(AUDIT_DETAIL_MAX_STRING + 50);
     const out = sanitizeAuditDetail({
       tokenId: long,
@@ -32,7 +32,8 @@ describe("sanitizeAuditDetail", () => {
         (_, i) => `id${i}`,
       ),
     });
-    expect(out.tokenId?.length).toBe(AUDIT_DETAIL_MAX_STRING);
+    expect(out.tokenId).toBeUndefined();
+    expect(out.dropped).toContain("tokenId");
     expect(out.ids?.length).toBe(AUDIT_DETAIL_MAX_LIST);
   });
 
@@ -69,5 +70,22 @@ describe("sanitizeAuditDetail", () => {
     const out = sanitizeAuditDetail({ ids: ["a", 5, { x: 1 }] });
     expect(out.ids).toEqual(["a"]);
     expect(out.dropped).toEqual(["ids"]);
+  });
+});
+
+describe("sanitizeAuditDetail value-shaped strings in permitted slots", () => {
+  const SECRET = "sk-live-abc123SECRET";
+  test("tokenId, envKeys, ids and key names carrying secrets are dropped", () => {
+    const out = sanitizeAuditDetail({
+      tokenId: SECRET,
+      envKeys: ["API_KEY=" + SECRET, "OK_NAME"],
+      ids: [SECRET, "id_1"],
+      [SECRET]: 1,
+      changed: { [SECRET]: "x" },
+    });
+    expect(JSON.stringify(out)).not.toContain(SECRET);
+    expect(out.envKeys).toEqual(["OK_NAME"]);
+    expect(out.ids).toEqual(["id_1"]);
+    expect(out.tokenId).toBeUndefined();
   });
 });
