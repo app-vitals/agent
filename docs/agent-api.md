@@ -41,9 +41,9 @@ entries. The middleware exposes the result as `scope: {kind, agentId?}` beside
 | `<agentId>` (or a DB agent token) | `agent` | false | Routes of that one agent. |
 | `platform.read` | `platform-read` | false | Every `GET`/`HEAD`, plus the read-only `POST` routes on `PLATFORM_READ_POST_ROUTES` (`POST /principals/lookup`, `POST /account-lookup/by-repos`; they only read and use `POST` to carry a list). Every other mutating method is 403. |
 | `platform.ops` | `platform-ops` | false | Everything `platform.read` has, plus the mutating routes in `PLATFORM_OPS_ROUTES`. |
+| _(none, session cookie)_ | _(no `scope`)_ | per the JWT's `isAdmin` claim | Not a key scope: a cookie sets `caller.scope` to `session` for logging only. See [Session cookies](#session-cookies). |
 
 The admin-only handlers for `GET /principals/by-email`, `GET /accounts` and `GET /accounts/{id}` also accept `platform.read` and `platform.ops`, so a narrow key can replace a full-admin key for lookups. `POST /accounts`, `PATCH /accounts/{id}` and every other admin-only route stay `403` for them.
-| _(none, session cookie)_ | _(no `scope`)_ | per the JWT's `isAdmin` claim | Not a key scope: a cookie sets `caller.scope` to `session` for logging only. See [Session cookies](#session-cookies). |
 
 `PLATFORM_OPS_ROUTES` (exported from `api-auth.ts`) is the complete list of
 mutating routes a `platform.ops` key may call:
