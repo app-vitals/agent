@@ -11,12 +11,10 @@
  * Size of the baseline when it was introduced. Lower it as routes are mapped;
  * never raise it (a new route is mapped or exempt, not baselined).
  */
-export const AUDIT_BASELINE_MAX = 86;
+export const AUDIT_BASELINE_MAX = 82;
 
 export const AUDIT_BASELINE_ROUTES: readonly string[] = [
   "POST /agents/federation/strip-credentials",
-  "POST /agents/:id/envs",
-  "PATCH /agents/:id/envs",
   "POST /agents/:id/crons",
   "POST /agents/:id/crons/reconcile",
   "PATCH /agents/:id/crons/:cronId",
@@ -45,8 +43,6 @@ export const AUDIT_BASELINE_ROUTES: readonly string[] = [
   "DELETE /templates/:id",
   "PUT /templates/:id/items",
   "DELETE /templates/:id/items",
-  "POST /admin/agents/:id/envs",
-  "POST /admin/agents/:id/envs/delete",
   "POST /admin/agents/:id/crons",
   "POST /admin/agents/:id/crons/:cronId/toggle",
   "POST /admin/agents/:id/crons/:cronId/update",
