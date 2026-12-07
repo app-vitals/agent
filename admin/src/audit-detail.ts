@@ -23,6 +23,14 @@ export const AUDIT_DETAIL_CHANGED_ALLOWLIST = [
   "timezone",
   "schedule",
   "role",
+] as const;
+
+/**
+ * Further non-secret setting names recorded in `changes` (before and after)
+ * for agent settings. Kept apart from the list above so that list's type
+ * stays unchanged.
+ */
+export const AUDIT_DETAIL_SETTINGS_ALLOWLIST = [
   "selfHosted",
   "specialty",
   "restrictSlackToMembers",
@@ -63,7 +71,10 @@ export interface AuditDetail {
 }
 
 const LIST_KEYS = ["keys", "ids", "envKeys"] as const;
-const ALLOWED = new Set<string>(AUDIT_DETAIL_CHANGED_ALLOWLIST);
+const ALLOWED = new Set<string>([
+  ...AUDIT_DETAIL_CHANGED_ALLOWLIST,
+  ...AUDIT_DETAIL_SETTINGS_ALLOWLIST,
+]);
 
 /** Names and ids are identifier-shaped; anything else (spaces, "=", quotes) may carry a value. */
 const SAFE_IDENT = /^[A-Za-z0-9_.:/-]{1,128}$/;
