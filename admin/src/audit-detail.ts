@@ -43,6 +43,9 @@ export const AUDIT_DETAIL_SETTINGS_ALLOWLIST = [
   "repoCount",
   "reviewAuthorAllowlistCount",
   "patchAuthorAllowlistCount",
+  "maxAgents",
+  "plan",
+  "trialExpiresAt",
 ] as const;
 
 export type AuditChangedScalar = string | number | boolean | null;
@@ -64,6 +67,8 @@ export interface AuditDetail {
   tokenId?: string;
   /** Token kind, e.g. `api` or `chat` (never the token string). */
   kind?: string;
+  /** Member the event concerns: an email address or a membership id. */
+  member?: string;
   /** Token label (free text; dropped when it looks secret-bearing). */
   label?: string;
   /** Allowlisted non-secret settings and their new scalar values. */
@@ -89,6 +94,14 @@ const SECRET_PREFIX = new RegExp(`^${SECRET_PREFIX_SOURCE}`, "i");
 const SECRET_TOKEN = new RegExp(`(^|[^A-Za-z0-9])${SECRET_PREFIX_SOURCE}`, "i");
 /** `NAME=value` pairs in free text may carry a value. */
 const KEY_VALUE = /[A-Za-z0-9_]+\s*=\s*\S/;
+
+/** A member reference is an email address or an identifier-shaped id. */
+const MEMBER_EMAIL =
+  /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,}$/;
+
+function isSafeMember(s: string): boolean {
+  return (MEMBER_EMAIL.test(s) && !SECRET_PREFIX.test(s)) || isSafeIdent(s);
+}
 
 function isSafeIdent(s: string): boolean {
   return SAFE_IDENT.test(s) && !SECRET_PREFIX.test(s);
@@ -143,6 +156,9 @@ export function sanitizeAuditDetail(input: unknown): AuditDetail {
       else dropped.push(key);
     } else if (key === "kind") {
       if (typeof value === "string" && isSafeIdent(value)) out.kind = value;
+      else dropped.push(key);
+    } else if (key === "member") {
+      if (typeof value === "string" && isSafeMember(value)) out.member = value;
       else dropped.push(key);
     } else if (key === "label") {
       if (typeof value === "string" && isSafeChangedText(value))

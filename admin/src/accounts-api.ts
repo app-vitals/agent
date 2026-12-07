@@ -27,6 +27,10 @@ import {
   requireAdminOrPlatformReader,
 } from "./api-auth.ts";
 import {
+  auditAccountChange,
+  auditAccountTarget,
+} from "./audit-membership-detail.ts";
+import {
   ApiError,
   ConflictError,
   ForbiddenError,
@@ -266,6 +270,19 @@ export function createAccountsApp(
       }
       throw err;
     }
+    auditAccountTarget(c, createdId);
+    auditAccountChange(
+      c,
+      null,
+      {
+        name: body.name,
+        maxAgents: body.maxAgents,
+        plan: body.plan,
+        trialExpiresAt: body.trialExpiresAt,
+      },
+      ["name", "maxAgents", "plan", "trialExpiresAt"],
+      { member: body.ownerEmail },
+    );
     const account = await accountService.getWithCounts(createdId);
     if (!account) throw new NotFoundError(`account ${createdId} not found`);
     return c.json(serialize(account), 201);
@@ -275,9 +292,9 @@ export function createAccountsApp(
     requireAdmin(c);
     const { id } = c.req.valid("param");
     const body = c.req.valid("json");
-    if (!(await accountService.getWithCounts(id))) {
-      throw new NotFoundError(`account ${id} not found`);
-    }
+    const existing = await accountService.getWithCounts(id);
+    if (!existing) throw new NotFoundError(`account ${id} not found`);
+    const before = { ...existing } as Record<string, unknown>;
     const { trialExpiresAt, ...rest } = body;
     const data: UpdateAccountInput = {
       ...rest,
@@ -286,6 +303,13 @@ export function createAccountsApp(
         : {}),
     };
     await deps.accountLifecycle.update(id, data);
+    auditAccountChange(c, before, data, [
+      "name",
+      "maxAgents",
+      "plan",
+      "status",
+      "trialExpiresAt",
+    ]);
     const account = await accountService.getWithCounts(id);
     if (!account) throw new NotFoundError(`account ${id} not found`);
     return c.json(serialize(account), 200);

@@ -20,6 +20,11 @@ import type { Account, AccountService } from "./accounts.ts";
 import type { AdminUIEnv } from "./admin-ui.ts";
 import { ACCOUNT_PATH, renderAccountPage } from "./admin-ui-account-pages.ts";
 import type { SettingsNav } from "./admin-ui-settings-layout.ts";
+import {
+  auditAccountChange,
+  auditAccountTarget,
+  auditMemberChange,
+} from "./audit-membership-detail.ts";
 
 export interface AccountRouteDeps {
   /**
@@ -103,6 +108,7 @@ export function registerAccountRoutes(
     path: string,
     field: "email" | "name",
     run: (args: {
+      c: Context<AdminUIEnv>;
       account: Account;
       value: string;
       userEmail: string;
@@ -111,6 +117,7 @@ export function registerAccountRoutes(
     app.post(`${ACCOUNT_PATH}/${path}`, deps.requireAuth, async (c) => {
       const ctx = await resolve(c);
       if (ctx instanceof Response) return ctx;
+      auditAccountTarget(c, ctx.account.id);
       if (!ctx.isOwner) return new Response("Forbidden", { status: 403 });
 
       let value = "";
@@ -123,6 +130,7 @@ export function registerAccountRoutes(
 
       try {
         const error = await run({
+          c,
           account: ctx.account,
           value,
           userEmail: c.var.userEmail,
@@ -147,41 +155,51 @@ export function registerAccountRoutes(
     });
   }
 
-  ownerAction("invite", "email", async ({ account, value, userEmail }) => {
+  ownerAction("invite", "email", async ({ c, account, value, userEmail }) => {
     if (!EMAIL_RE.test(value)) return "Enter a valid email address.";
     if (await deps.members.getByEmail(value)) {
       return "That email already belongs to an account.";
     }
+    auditMemberChange(c, { member: normalizeEmail(value) });
     await deps.invites.create(account.id, value, normalizeEmail(userEmail));
     return undefined;
   });
 
-  ownerAction("invites/revoke", "email", async ({ account, value }) => {
+  ownerAction("invites/revoke", "email", async ({ c, account, value }) => {
+    auditMemberChange(c, { member: normalizeEmail(value) });
     await deps.invites.revoke(account.id, value);
     return undefined;
   });
 
-  ownerAction("members/remove", "email", async ({ account, value }) => {
+  ownerAction("members/remove", "email", async ({ c, account, value }) => {
+    const held = (await deps.members.getByEmail(value))?.role ?? null;
     await deps.members.remove(account.id, value);
+    auditMemberChange(c, { member: value, before: held, after: null });
     return undefined;
   });
 
-  ownerAction("members/promote", "email", async ({ account, value }) => {
+  ownerAction("members/promote", "email", async ({ c, account, value }) => {
+    const held = (await deps.members.getByEmail(value))?.role ?? null;
     await deps.members.promote(account.id, value);
+    auditMemberChange(c, { member: value, before: held, after: "owner" });
     return undefined;
   });
 
-  ownerAction("members/demote", "email", async ({ account, value }) => {
+  ownerAction("members/demote", "email", async ({ c, account, value }) => {
+    const held = (await deps.members.getByEmail(value))?.role ?? null;
     await deps.members.demote(account.id, value);
+    auditMemberChange(c, { member: value, before: held, after: "member" });
     return undefined;
   });
 
-  ownerAction("rename", "name", async ({ account, value }) => {
+  ownerAction("rename", "name", async ({ c, account, value }) => {
     if (!value) return "Account name is required.";
     if (value.length > MAX_NAME_LENGTH) {
       return `Account name must be at most ${MAX_NAME_LENGTH} characters.`;
     }
+    const before = { name: account.name };
     await deps.accounts.update(account.id, { name: value });
+    auditAccountChange(c, before, { name: value }, ["name"]);
     return undefined;
   });
 }
