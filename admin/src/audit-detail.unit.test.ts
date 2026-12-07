@@ -89,3 +89,39 @@ describe("sanitizeAuditDetail value-shaped strings in permitted slots", () => {
     expect(out.tokenId).toBeUndefined();
   });
 });
+
+describe("sanitizeAuditDetail secret-looking changed values", () => {
+  test("changed.description / changed.name with secret-like strings are dropped", () => {
+    const out = sanitizeAuditDetail({
+      changed: {
+        description: "rotated to sk-live-FAKE000",
+        name: "FAKE_KEY=not-a-real-value",
+        status: "ghp_FAKEFAKEFAKE",
+        schedule: "0 9 * * *",
+        timezone: "America/New_York",
+        displayName: "Nightly report",
+      },
+    });
+    expect(out.changed).toEqual({
+      schedule: "0 9 * * *",
+      timezone: "America/New_York",
+      displayName: "Nightly report",
+    });
+    expect(out.dropped).toEqual([
+      "changed.description",
+      "changed.name",
+      "changed.status",
+    ]);
+    const text = JSON.stringify(out);
+    expect(text).not.toContain("sk-live-FAKE000");
+    expect(text).not.toContain("not-a-real-value");
+    expect(text).not.toContain("ghp_FAKEFAKEFAKE");
+  });
+
+  test("non-string changed scalars are unaffected", () => {
+    const out = sanitizeAuditDetail({
+      changed: { enabled: false, model: null },
+    });
+    expect(out).toEqual({ changed: { enabled: false, model: null } });
+  });
+});

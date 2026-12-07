@@ -2,7 +2,9 @@
  * admin/src/audit-detail.ts
  * Detail guard for admin audit events. `detail` is a typed structure of key
  * names and ids, never free-form: strings are length-capped, `changed` entries
- * are kept only for an allowlist of non-secret setting names, and everything
+ * are kept only for an allowlist of non-secret setting names (string values
+ * that look secret-bearing — a known secret prefix or `NAME=value` — are
+ * dropped like any other unsafe entry), and everything
  * else is dropped with only the dropped key NAME recorded (never a value).
  * Env and token detail carries key names or ids only.
  */
@@ -45,11 +47,21 @@ const ALLOWED = new Set<string>(AUDIT_DETAIL_CHANGED_ALLOWLIST);
 
 /** Names and ids are identifier-shaped; anything else (spaces, "=", quotes) may carry a value. */
 const SAFE_IDENT = /^[A-Za-z0-9_.:/-]{1,128}$/;
-const SECRET_PREFIX =
-  /^(sk-|sk_|ghp_|gho_|ghs_|github_pat_|xox[a-z]-|bearer|eyJ|akia)/i;
+const SECRET_PREFIX_SOURCE =
+  "(sk-|sk_|ghp_|gho_|ghs_|github_pat_|xox[a-z]-|bearer|eyJ|akia)";
+const SECRET_PREFIX = new RegExp(`^${SECRET_PREFIX_SOURCE}`, "i");
+/** A secret-prefixed token anywhere in free text (start or after a non-word char). */
+const SECRET_TOKEN = new RegExp(`(^|[^A-Za-z0-9])${SECRET_PREFIX_SOURCE}`, "i");
+/** `NAME=value` pairs in free text may carry a value. */
+const KEY_VALUE = /[A-Za-z0-9_]+\s*=\s*\S/;
 
 function isSafeIdent(s: string): boolean {
   return SAFE_IDENT.test(s) && !SECRET_PREFIX.test(s);
+}
+
+/** Free-text `changed` values: reject anything that looks like it carries a secret. */
+function isSafeChangedText(s: string): boolean {
+  return !SECRET_TOKEN.test(s) && !KEY_VALUE.test(s);
 }
 
 /** A key name that is itself unsafe is recorded as a placeholder, never verbatim. */
@@ -99,7 +111,7 @@ export function sanitizeAuditDetail(input: unknown): AuditDetail {
         const scalar =
           v === null || typeof v === "number" || typeof v === "boolean"
             ? v
-            : typeof v === "string"
+            : typeof v === "string" && isSafeChangedText(v)
               ? cap(v)
               : undefined;
         if (ALLOWED.has(name) && scalar !== undefined) changed[name] = scalar;

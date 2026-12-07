@@ -74,7 +74,52 @@ describe("AuditRecorder", () => {
     await expect(recorder.record(event())).resolves.toBeUndefined();
     expect(errors.length).toBe(1);
     expect(errors[0]).toContain("req-1");
-    expect(reported).toEqual([boom]);
+    expect(reported.length).toBe(1);
+    expect(reported[0]).not.toBe(boom);
+  });
+
+  test("insert failure logs and reports only error class and code, never the message", async () => {
+    class FakeKnownRequestError extends Error {
+      code = "P2000";
+    }
+    const UA = "fake-ua-sk-live-LEAKED";
+    const FWD = "198.51.100.7, FAKE_KEY=leaked-value";
+    const { recorder, errors, reported } = setup(async () => {
+      throw new FakeKnownRequestError(
+        `Invalid create() invocation: { userAgent: "${UA}", forwardedFor: "${FWD}" }`,
+      );
+    });
+    await recorder.record(event({ userAgent: UA, forwardedFor: FWD }));
+    const line = JSON.parse(errors[0] as string);
+    expect(line).toEqual({
+      event: "admin_audit_insert_failed",
+      requestId: "req-1",
+      errorClass: "FakeKnownRequestError",
+      code: "P2000",
+    });
+    expect(reported.length).toBe(1);
+    const rep = reported[0] as Error;
+    expect(rep).toBeInstanceOf(Error);
+    expect(rep.message).toBe(
+      "admin audit insert failed: FakeKnownRequestError (P2000)",
+    );
+    const all = JSON.stringify([errors, rep.message, rep.stack]);
+    expect(all).not.toContain("LEAKED");
+    expect(all).not.toContain("leaked-value");
+  });
+
+  test("non-Error throw is reported as unknown", async () => {
+    const { recorder, errors, reported } = setup(async () => {
+      throw "raw string with FAKE_KEY=leaked-value";
+    });
+    await recorder.record(event());
+    expect(JSON.parse(errors[0] as string)).toMatchObject({
+      errorClass: "unknown",
+      code: null,
+    });
+    expect(
+      JSON.stringify([errors, (reported[0] as Error).message]),
+    ).not.toContain("leaked-value");
   });
 
   test("synchronous insert throw is also contained", async () => {
@@ -134,7 +179,11 @@ describe("AuditRecorder", () => {
         // value-bearing extras a careless caller might pass
         token: SECRET_TOKEN,
         env: { API_KEY: SECRET_ENV },
-        changed: { password: SECRET_ENV },
+        changed: {
+          password: SECRET_ENV,
+          description: `rotated ${SECRET_TOKEN}`,
+          name: `API_KEY=${SECRET_ENV}`,
+        },
       },
     } as never);
     for (const fail of [false, true]) {
@@ -151,6 +200,16 @@ describe("AuditRecorder", () => {
       expect(all).not.toContain(SECRET_ENV);
       expect(all).toContain("API_KEY");
       expect(all).toContain("dropped");
+      const line = JSON.parse(logs[0] as string);
+      expect(line.detail.dropped).toEqual(
+        expect.arrayContaining([
+          "token",
+          "env",
+          "changed.password",
+          "changed.description",
+          "changed.name",
+        ]),
+      );
     }
   });
 });

@@ -2,7 +2,8 @@
  * admin/src/audit-recorder.ts
  * AuditRecorder: records one AdminAuditEvent. Logs a structured JSON line
  * FIRST, then inserts best-effort. An insert failure is logged and reported
- * but never thrown to, nor allowed to alter, the caller's result. `detail`
+ * but never thrown to, nor allowed to alter, the caller's result; only the
+ * error class and code are logged/reported, never the message. `detail`
  * passes through the guard in audit-detail.ts, so value-bearing input (env
  * values, token strings) reaches neither the log nor the row.
  */
@@ -97,23 +98,62 @@ export class AuditRecorder {
   }
 
   private fail(err: unknown, requestId: unknown): void {
+    const { errorClass, code } = describeError(err);
     try {
       this.logError(
         JSON.stringify({
           event: "admin_audit_insert_failed",
           requestId: typeof requestId === "string" ? cap(requestId) : null,
-          error: err instanceof Error ? err.message : "unknown",
+          errorClass,
+          code,
         }),
       );
     } catch {
       // ignore
     }
     try {
-      this.deps.reporter?.captureException(err);
+      this.deps.reporter?.captureException(scrubbedError(errorClass, code));
     } catch {
       // ignore
     }
   }
+}
+
+const SAFE_TOKEN = /^[A-Za-z0-9_.-]{1,64}$/;
+
+/**
+ * Error class and (Prisma) error code only. Prisma error messages embed the
+ * invocation args, which include unscreened client-supplied fields
+ * (userAgent, forwardedFor), so the message is never logged or reported.
+ */
+function describeError(err: unknown): {
+  errorClass: string;
+  code: string | null;
+} {
+  let errorClass = "unknown";
+  let code: string | null = null;
+  try {
+    if (err instanceof Error) {
+      const name = err.constructor?.name || err.name;
+      if (typeof name === "string" && SAFE_TOKEN.test(name)) errorClass = name;
+    }
+    const c =
+      err !== null && typeof err === "object"
+        ? (err as { code?: unknown }).code
+        : undefined;
+    if (typeof c === "string" && SAFE_TOKEN.test(c)) code = c;
+  } catch {
+    // ignore
+  }
+  return { errorClass, code };
+}
+
+function scrubbedError(errorClass: string, code: string | null): Error {
+  const e = new Error(
+    `admin audit insert failed: ${errorClass}${code ? ` (${code})` : ""}`,
+  );
+  e.name = "AdminAuditInsertError";
+  return e;
 }
 
 function buildRow(event: AuditEventInput, createdAt: Date) {
