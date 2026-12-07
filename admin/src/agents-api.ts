@@ -108,7 +108,11 @@ import {
   describeEnvWrite,
   snapshotEnv,
 } from "./audit-env-detail.ts";
-import { auditDetail } from "./audit-middleware.ts";
+import { auditDetail, auditTarget } from "./audit-middleware.ts";
+import {
+  auditSettingsChange,
+  readBeforeSettings,
+} from "./audit-settings-diff.ts";
 import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
@@ -2765,6 +2769,9 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
             (r) => !body.repos?.includes(r),
           )
         : [];
+    const before = await readBeforeSettings(() =>
+      agentService.getDetail(agentId),
+    );
     const agent = await agentService
       .updateSelfHosted(agentId, {
         selfHosted: body.selfHosted,
@@ -2820,6 +2827,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         }
         throw err;
       });
+    auditSettingsChange(c, before, agent, {
+      keys: Object.keys(body).filter(
+        (k) => body[k as keyof typeof body] !== undefined,
+      ),
+    });
     const slackWarning = await computeRestrictSlackToMembersWarning(
       agentMemberService,
       agentId,
@@ -2913,6 +2925,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       selfHosted: current.selfHosted,
       repos: merged,
     });
+    auditSettingsChange(c, current, agent, { ids: toAdd });
     return c.json(serializeAgent(agent), 200);
   });
 
@@ -2935,6 +2948,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       selfHosted: current.selfHosted,
       repos: current.repos.filter((r) => r !== repo),
     });
+    auditSettingsChange(c, current, agent, { ids: [repo] });
     const warning =
       (await blockRepoRemovalWork(deps.openWork, agentId, [repo])).join("; ") ||
       undefined;
@@ -3171,6 +3185,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       );
     }
 
+    auditTarget(c, { agentId: result.agent.id, targetId: result.agent.id });
     return c.json(serializeAgent(result.agent), 200);
   });
 
@@ -3282,6 +3297,9 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     }
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
+    if (body?.kind !== undefined && body.key !== undefined) {
+      auditDetail(c, { keys: [body.kind], ids: [body.key] });
+    }
     const only =
       body?.kind !== undefined && body.key !== undefined
         ? { kind: body.kind, key: body.key }
@@ -3542,7 +3560,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       body?.label,
       kind,
     );
-    auditDetail(c, { tokenId: token.id });
+    auditDetail(c, {
+      tokenId: token.id,
+      kind: agentTokenKindOf(token.kind),
+      ...(token.label ? { label: token.label } : {}),
+    });
     // Return the token record (without the hashed token value) + rawToken
     const { token: _hash, ...tokenMeta } = token;
     return c.json(
@@ -3578,7 +3600,29 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   // DELETE /agents/:id/tokens/:tokenId — revoke a token
   app.openapi(deleteTokenRoute, async (c) => {
     const { id: agentId, tokenId } = c.req.valid("param");
+    // Best-effort lookup for audit detail only — a failed read must never
+    // turn a successful revoke into a 500 (audit falls back to {tokenId}).
+    let existing:
+      | Awaited<ReturnType<typeof agentTokenService.listForAgent>>[number]
+      | undefined;
+    try {
+      existing = (await agentTokenService.listForAgent(agentId)).find(
+        (t) => t.id === tokenId,
+      );
+    } catch {
+      existing = undefined;
+    }
     await agentTokenService.revoke(tokenId, agentId);
+    auditDetail(
+      c,
+      existing
+        ? {
+            tokenId,
+            kind: agentTokenKindOf(existing.kind),
+            ...(existing.label ? { label: existing.label } : {}),
+          }
+        : { tokenId },
+    );
     return c.body(null, 204);
   });
 
@@ -3610,6 +3654,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       throw new NotFoundError(`agent ${agentId} not found`);
     }
     const { id: tokenId, rawToken } = await client.mintToken(label, agentId);
+    auditDetail(c, { tokenId, kind: "chat", ...(label ? { label } : {}) });
     // Never log rawToken.
     console.log(
       JSON.stringify({
@@ -3655,6 +3700,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       );
     }
     await client.revokeToken(tokenId);
+    auditDetail(c, {
+      tokenId,
+      kind: "chat",
+      ...(token.label ? { label: token.label } : {}),
+    });
     console.log(
       JSON.stringify({
         event: "chat-credential.revoke",

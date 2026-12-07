@@ -151,7 +151,7 @@ import {
   type TemplateSettingKey,
 } from "./agent-template-items.ts";
 import type { AgentTemplateService } from "./agent-templates.ts";
-import type { AgentTokenService } from "./agent-tokens.ts";
+import { type AgentTokenService, agentTokenKindOf } from "./agent-tokens.ts";
 import type { AgentToolService } from "./agent-tools.ts";
 import type { ToolsTokenEnsurer } from "./agent-tools-token.ts";
 import type { AgentService, TemplateReconcileDep } from "./agents.ts";
@@ -170,7 +170,11 @@ import {
   describeEnvWrite,
   snapshotEnv,
 } from "./audit-env-detail.ts";
-import { auditDetail } from "./audit-middleware.ts";
+import { auditDetail, auditTarget } from "./audit-middleware.ts";
+import {
+  auditSettingsChange,
+  readBeforeSettings,
+} from "./audit-settings-diff.ts";
 import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
@@ -2195,6 +2199,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       );
     }
     const { agent, restrictSlackToMembers } = result;
+    auditTarget(c, { agentId: agent.id, targetId: agent.id });
 
     // ─── UAP-2.1: inline Slack/GitHub connect branches ─────────────────────
     // The agent row already exists at this point, so any failure below
@@ -3063,6 +3068,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         method: "DELETE",
       });
       if (!res?.ok) return apiErrorFragment(res, "Could not remove the repo.");
+      auditDetail(c, { ids: [name] });
       let warning = "";
       try {
         warning = ((await res.json()) as { warning?: string }).warning ?? "";
@@ -3536,7 +3542,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           : {}),
       },
     );
-    if (res?.ok) return c.redirect(agentSectionPath(agentId, section), 302);
+    if (res?.ok) {
+      if (body?.kind !== undefined && body.key !== undefined) {
+        auditDetail(c, { keys: [body.kind], ids: [body.key] });
+      }
+      return c.redirect(agentSectionPath(agentId, section), 302);
+    }
     let message = "Could not update the agent template.";
     try {
       const j = (await res?.json()) as { error?: unknown };
@@ -3581,7 +3592,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       if (drift.length > 0) {
         const fields: Partial<Record<TemplateSettingKey, boolean>> = {};
         for (const d of drift) fields[d.key] = d.templateValue;
-        await agentService.updateFields(agentId, fields);
+        const updatedAgent = await agentService.updateFields(agentId, fields);
+        auditSettingsChange(c, agent, updatedAgent);
       }
       return c.redirect(
         agentSectionPath(agentId, "configuration", {
@@ -3655,7 +3667,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         302,
       );
     }
-    await agentService.updateFields(agentId, { repos: deduped });
+    const updatedAgent = await agentService.updateFields(agentId, {
+      repos: deduped,
+    });
+    auditSettingsChange(c, agent, updatedAgent, { ids: [repo] });
     return c.redirect(agentSectionPath(agentId, "configuration"), 302);
   });
 
@@ -3679,7 +3694,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         return new Response("Agent not found", { status: 404 });
       }
       const updated = (agent.repos ?? []).filter((r) => r !== repo);
-      await agentService.updateFields(agentId, { repos: updated });
+      const updatedAgent = await agentService.updateFields(agentId, {
+        repos: updated,
+      });
+      auditSettingsChange(c, agent, updatedAgent, { ids: [repo] });
     }
     return c.redirect(agentSectionPath(agentId, "configuration"), 302);
   });
@@ -3719,9 +3737,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const deduped = existing.includes(login)
         ? existing
         : [...existing, login];
-      await agentService.updateFields(agentId, {
+      const updatedAgent = await agentService.updateFields(agentId, {
         reviewAuthorAllowlist: deduped,
       });
+      auditSettingsChange(c, agent, updatedAgent);
       return c.redirect(agentSectionPath(agentId, "access"), 302);
     },
   );
@@ -3751,9 +3770,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         const updated = (agent.reviewAuthorAllowlist ?? []).filter(
           (l) => l !== login,
         );
-        await agentService.updateFields(agentId, {
+        const updatedAgent = await agentService.updateFields(agentId, {
           reviewAuthorAllowlist: updated,
         });
+        auditSettingsChange(c, agent, updatedAgent);
       }
       return c.redirect(agentSectionPath(agentId, "access"), 302);
     },
@@ -3794,9 +3814,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const deduped = existing.includes(login)
         ? existing
         : [...existing, login];
-      await agentService.updateFields(agentId, {
+      const updatedAgent = await agentService.updateFields(agentId, {
         patchAuthorAllowlist: deduped,
       });
+      auditSettingsChange(c, agent, updatedAgent);
       return c.redirect(agentSectionPath(agentId, "access"), 302);
     },
   );
@@ -3826,9 +3847,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         const updated = (agent.patchAuthorAllowlist ?? []).filter(
           (l) => l !== login,
         );
-        await agentService.updateFields(agentId, {
+        const updatedAgent = await agentService.updateFields(agentId, {
           patchAuthorAllowlist: updated,
         });
+        auditSettingsChange(c, agent, updatedAgent);
       }
       return c.redirect(agentSectionPath(agentId, "access"), 302);
     },
@@ -3898,6 +3920,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       await agentEnvService.deleteKey(agentId, "SHIPWRIGHT_SIGNED_COMMITS");
     }
 
+    const beforeSettings = await readBeforeSettings(() =>
+      agentService.getDetail(agentId),
+    );
     let agent: Awaited<ReturnType<typeof agentService.updateFields>>;
     try {
       agent = await agentService.updateFields(agentId, {
@@ -3920,6 +3945,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       }
       throw err;
     }
+    auditSettingsChange(
+      c,
+      beforeSettings,
+      agent,
+      signedCommits !== undefined
+        ? { envKeys: ["SHIPWRIGHT_SIGNED_COMMITS"] }
+        : undefined,
+    );
     return redirectWithMembersWarning(
       c,
       agentMemberService,
@@ -4666,7 +4699,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       bakedMarketplaces: agent.bakedMarketplaces ?? [],
     };
     try {
-      const { rawToken } = await agentTokenService.create(
+      const { token: created, rawToken } = await agentTokenService.create(
         agentId,
         label,
         resolveMintKind({
@@ -4674,6 +4707,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           selfHosted: agent.selfHosted,
         }),
       );
+      auditDetail(c, {
+        tokenId: created.id,
+        kind: agentTokenKindOf(created.kind),
+        ...(created.label ? { label: created.label } : {}),
+      });
       // Render the page directly (200) rather than redirecting with the token in the URL.
       // A redirect would expose the raw token in server access logs and browser history.
       const [envResult, crons, tools, tokens, plugins, members, marketplaces] =
@@ -4769,7 +4807,19 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         return new Response("Forbidden", { status: 403 });
       }
       try {
+        const existing = (await agentTokenService.listForAgent(agentId)).find(
+          (t) => t.id === tokenId,
+        );
         await agentTokenService.revoke(tokenId, agentId);
+        auditDetail(c, {
+          tokenId,
+          ...(existing
+            ? {
+                kind: agentTokenKindOf(existing.kind),
+                ...(existing.label ? { label: existing.label } : {}),
+              }
+            : {}),
+        });
       } catch {
         // ignore errors — redirect back regardless
       }

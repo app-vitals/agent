@@ -125,3 +125,57 @@ describe("sanitizeAuditDetail secret-looking changed values", () => {
     expect(out).toEqual({ changed: { enabled: false, model: null } });
   });
 });
+
+describe("sanitizeAuditDetail changes (before/after)", () => {
+  test("keeps before and after for allowlisted fields", () => {
+    const out = sanitizeAuditDetail({
+      changes: {
+        autoPostReviews: { before: false, after: true },
+        minConfidence: { before: 50, after: 80 },
+        reviewAuthorAllowlistCount: { before: 2, after: 3 },
+      },
+    });
+    expect(out).toEqual({
+      changes: {
+        autoPostReviews: { before: false, after: true },
+        minConfidence: { before: 50, after: 80 },
+        reviewAuthorAllowlistCount: { before: 2, after: 3 },
+      },
+    });
+  });
+
+  test("a non-allowlisted field is dropped by name, values never recorded", () => {
+    const out = sanitizeAuditDetail({
+      changes: {
+        autoPostReviews: { before: false, after: true },
+        slackBotToken: { before: "old-value", after: "new-value" },
+      },
+    });
+    expect(out.changes).toEqual({
+      autoPostReviews: { before: false, after: true },
+    });
+    expect(out.dropped).toEqual(["changes.slackBotToken"]);
+    expect(JSON.stringify(out)).not.toContain("old-value");
+    expect(JSON.stringify(out)).not.toContain("new-value");
+  });
+
+  test("secret-looking or non-scalar before/after drops the whole field", () => {
+    const out = sanitizeAuditDetail({
+      changes: {
+        description: { before: "ok", after: "sk-abc123" },
+        model: { before: { a: 1 }, after: "x" },
+        status: "plain",
+      },
+    });
+    expect(out.changes).toBeUndefined();
+    expect(out.dropped).toEqual([
+      "changes.description",
+      "changes.model",
+      "changes.status",
+    ]);
+  });
+
+  test("non-object changes is dropped", () => {
+    expect(sanitizeAuditDetail({ changes: [] }).dropped).toEqual(["changes"]);
+  });
+});

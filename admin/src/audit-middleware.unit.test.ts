@@ -8,6 +8,7 @@ import {
   auditDetail,
   auditMiddleware,
   auditOutcome,
+  auditTarget,
   buildAuditActionIndex,
   extractPathParams,
   selectHandlerRoute,
@@ -397,5 +398,42 @@ describe("recorder ownership", () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+});
+
+describe("auditTarget", () => {
+  it("fills agent, target and account for a route without ids in its path", async () => {
+    const events: AuditEventInput[] = [];
+    const app = new Hono();
+    app.use("*", auditContextMiddleware({ env: {} }));
+    app.use(
+      "*",
+      auditMiddleware({
+        recorder: {
+          record: async (e: AuditEventInput) => void events.push(e),
+        } as never,
+        actions: [
+          {
+            method: "POST",
+            path: "/agents",
+            action: "agent.create",
+            targetType: "agent",
+          },
+        ],
+        resolveAgentAccountId: async (id) => (id === "new-1" ? "acct-9" : null),
+      }),
+    );
+    app.post("/agents", (c) => {
+      auditTarget(c, { agentId: "new-1", targetId: "new-1" });
+      return c.json({ id: "new-1" }, 201);
+    });
+    await app.request("/agents", { method: "POST" });
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      action: "agent.create",
+      agentId: "new-1",
+      targetId: "new-1",
+      accountId: "acct-9",
+    });
   });
 });
