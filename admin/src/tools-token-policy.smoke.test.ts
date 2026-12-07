@@ -86,6 +86,19 @@ function makeRoot() {
         throw new Error("env write must not be reached by a tools token");
       },
     },
+    agentCredentialRouteService: {
+      list: async () => [],
+      listResolved: async () => [],
+      create: async () => {
+        throw new Error("route write must not be reached by a tools token");
+      },
+      update: async () => {
+        throw new Error("route write must not be reached by a tools token");
+      },
+      delete: async () => {
+        throw new Error("route write must not be reached by a tools token");
+      },
+    },
     sessionSecret,
     toolsTokenPolicy: extensionRules,
   } as unknown as AdminDeps);
@@ -148,6 +161,53 @@ describe("tools-kind token through the in-process admin app", () => {
     expect(
       (await send(root, TOOLS, "DELETE", `/agents/${ID}/envs/A`)).status,
     ).toBe(403);
+  });
+
+  it("credential routes: tools-kind is 403 on writes and resolved, may read the masked list", async () => {
+    const base = `/agents/${ID}/credential-routes`;
+    for (const [method, path] of [
+      ["POST", base],
+      ["PATCH", `${base}/r1`],
+      ["DELETE", `${base}/r1`],
+      ["GET", `${base}/resolved`],
+    ] as const) {
+      expect(
+        (
+          await send(
+            root,
+            TOOLS,
+            method,
+            path,
+            method === "GET" ? undefined : {},
+          )
+        ).status,
+      ).toBe(403);
+    }
+    expect((await send(root, TOOLS, "GET", base)).status).toBe(200);
+  });
+
+  it("credential routes: runtime-kind reads resolved but cannot write", async () => {
+    const base = `/agents/${ID}/credential-routes`;
+    const res = await send(root, RUNTIME, "GET", `${base}/resolved`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ routes: [] });
+    for (const [method, path] of [
+      ["POST", base],
+      ["PATCH", `${base}/r1`],
+      ["DELETE", `${base}/r1`],
+    ] as const) {
+      expect(
+        (
+          await send(
+            root,
+            RUNTIME,
+            method,
+            path,
+            method === "DELETE" ? undefined : {},
+          )
+        ).status,
+      ).toBe(403);
+    }
   });
 
   it("gets the config bundle with env {}", async () => {

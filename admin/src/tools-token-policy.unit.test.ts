@@ -42,6 +42,10 @@ describe("toolsTokenDecision", () => {
     ["DELETE", `/agents/${ID}/plugins`],
     ["POST", `/agents/${ID}/marketplaces`],
     ["DELETE", `/agents/${ID}/marketplaces/m1`],
+    ["POST", `/agents/${ID}/credential-routes`],
+    ["PATCH", `/agents/${ID}/credential-routes/r1`],
+    ["DELETE", `/agents/${ID}/credential-routes/r1`],
+    ["GET", `/agents/${ID}/credential-routes/resolved`],
   ];
   for (const [method, path] of denied) {
     it(`denies ${method} ${path}`, () => {
@@ -52,6 +56,7 @@ describe("toolsTokenDecision", () => {
   const allowed: Array<[string, string]> = [
     ["GET", `/agents/${ID}/config`],
     ["GET", `/agents/${ID}/envs`],
+    ["GET", `/agents/${ID}/credential-routes`],
     ["GET", `/agents/${ID}/crons`],
     ["POST", `/agents/${ID}/crons`],
     ["PATCH", `/agents/${ID}/crons/c1`],
@@ -329,6 +334,9 @@ describe("runtime-kind denylist", () => {
     ["POST", `/agents/${ID}/crons`],
     ["PATCH", `/agents/${ID}/crons/c1`],
     ["DELETE", `/agents/${ID}/crons/c1`],
+    ["POST", `/agents/${ID}/credential-routes`],
+    ["PATCH", `/agents/${ID}/credential-routes/r1`],
+    ["DELETE", `/agents/${ID}/credential-routes/r1`],
   ];
   const allowed: Array<[string, string]> = [
     ["GET", `/agents/${ID}/config`],
@@ -346,6 +354,8 @@ describe("runtime-kind denylist", () => {
     ["POST", `/agents/${ID}/work-queue`],
     ["PUT", `/agents/${ID}/phase-methodology`],
     ["GET", `/agents/${ID}/envs`],
+    ["GET", `/agents/${ID}/credential-routes`],
+    ["GET", `/agents/${ID}/credential-routes/resolved`],
   ];
   for (const [m, p] of denied)
     it(`denies ${m} ${p}`, () =>
