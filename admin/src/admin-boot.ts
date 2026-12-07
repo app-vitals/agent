@@ -106,6 +106,12 @@ import { auditContextMiddleware } from "./audit-context.ts";
 import { auditMiddleware } from "./audit-middleware.ts";
 import { AuditRecorder } from "./audit-recorder.ts";
 import {
+  AUDIT_RETENTION_STARTUP_DELAY_MS,
+  AuditRetentionSweeper,
+  DEFAULT_AUDIT_RETENTION_SWEEP_INTERVAL_MS,
+  resolveAuditRetentionDays,
+} from "./audit-retention-sweeper.ts";
+import {
   callerScopeDepsFromServices,
   createCallerScopeResolver,
 } from "./caller-scope.ts";
@@ -942,6 +948,34 @@ export async function startAdmin(
     }, trialExpirySweepIntervalMs);
     console.log(
       `[admin] trial expiry sweeper started (interval: ${trialExpirySweepIntervalMs}ms)`,
+    );
+  }
+
+  // Audit retention sweeper — daily, deletes AdminAuditEvent rows older than
+  // SHIPWRIGHT_ADMIN_AUDIT_RETENTION_DAYS (default 365; 0 keeps forever) in
+  // bounded batches. Registered HERE, never inside an app factory.
+  {
+    const auditRetentionSweeper = new AuditRetentionSweeper({
+      prisma: prisma.adminAuditEvent,
+      retentionDays: resolveAuditRetentionDays(process.env),
+    });
+    const runAuditRetentionTick = () => {
+      auditRetentionSweeper
+        .tick()
+        .catch((err) =>
+          console.error("[audit-retention-sweeper] tick error:", err),
+        );
+    };
+    // One sweep shortly after boot: the daily interval resets on every
+    // restart, so without it a service restarted more than once a day would
+    // never sweep.
+    setTimeout(runAuditRetentionTick, AUDIT_RETENTION_STARTUP_DELAY_MS).unref();
+    setInterval(
+      runAuditRetentionTick,
+      DEFAULT_AUDIT_RETENTION_SWEEP_INTERVAL_MS,
+    );
+    console.log(
+      `[admin] audit retention sweeper started (interval: ${DEFAULT_AUDIT_RETENTION_SWEEP_INTERVAL_MS}ms, first sweep in ${AUDIT_RETENTION_STARTUP_DELAY_MS}ms)`,
     );
   }
 

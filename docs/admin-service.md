@@ -257,7 +257,10 @@ Route mount order matters because both the runtime and admin apps live under
 
 Sweepers start after the routes: per-agent warning (hourly) and expiry
 (`SHIPWRIGHT_ADMIN_TRIAL_EXPIRY_SWEEP_INTERVAL_MS`) always, and the account pair
-on the same cadences, also always. The GitHub repo/access cache refresher
+on the same cadences, also always. The audit retention sweeper
+(`audit-retention-sweeper.ts`) runs one minute after boot and then daily, also always, deleting `AdminAuditEvent`
+rows older than `SHIPWRIGHT_ADMIN_AUDIT_RETENTION_DAYS` (`0` keeps them forever).
+The GitHub repo/access cache refresher
 (`github-repo-refresher.ts`, GLC-1.4) starts after them on
 `SHIPWRIGHT_ADMIN_GITHUB_REFRESH_INTERVAL_MS`. They are registered in
 `admin-boot.ts`, never inside an app factory.
@@ -287,7 +290,7 @@ Read at startup in `admin-boot.ts` and `admin-boot-config.ts`. Highlights; see
 | Anthropic federation | `SHIPWRIGHT_K8S_AGENT_ANTHROPIC_FEDERATION_*` (identity mode `shared` or `perAgent`; partial config throws at boot); admin pod's own sign-in via `ANTHROPIC_IDENTITY_TOKEN_FILE`, `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID` |
 | Chat service | `SHIPWRIGHT_CHAT_SERVICE_URL` and `SHIPWRIGHT_CHAT_SERVICE_ADMIN_TOKEN` (both needed; otherwise chat pages degrade and deletion uses a no-op client) |
 | Push | `SHIPWRIGHT_ADMIN_VAPID_PUBLIC_KEY`/`_PRIVATE_KEY`/`_SUBJECT` (all three or push is off), `SHIPWRIGHT_ADMIN_PUSH_MAX_DETAIL`, `SHIPWRIGHT_ADMIN_PUSH_WEBHOOK_TOKEN` |
-| Sweepers | `SHIPWRIGHT_ADMIN_TRIAL_EXPIRY_WARNING_DAYS`, `SHIPWRIGHT_ADMIN_TRIAL_EXPIRY_SWEEP_INTERVAL_MS` |
+| Sweepers | `SHIPWRIGHT_ADMIN_TRIAL_EXPIRY_WARNING_DAYS`, `SHIPWRIGHT_ADMIN_TRIAL_EXPIRY_SWEEP_INTERVAL_MS`, `SHIPWRIGHT_ADMIN_AUDIT_RETENTION_DAYS` (daily audit-event retention, default 365, 0 = keep forever) |
 | GitHub cache refresher | `SHIPWRIGHT_ADMIN_GITHUB_REFRESH_INTERVAL_MS` (1 min), `_TTL_MS` (1 h), `_STALENESS_CAP_MS` (6 h), `_TIME_BUDGET_MS` (45 s) |
 
 ## Run and test
