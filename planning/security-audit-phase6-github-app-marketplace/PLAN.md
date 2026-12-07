@@ -31,7 +31,7 @@ Approach: four small tasks in the admin service, one of them an operator action.
 | ID | Title | Depends on | Complexity | Model |
 |----|-------|------------|-----------|-------|
 | 1.1 | feat: add a template setting for the GitHub App workflow permission | | 4 | sonnet |
-| 1.2 | chore: turn on workflow editing for GitHub Apps in our deployment's agent template (HITL) | 1.1@deployed | 1 | haiku |
+| 1.2 | chore: turn on workflow editing for GitHub Apps in our deployment's agent template (HITL) | 1.1@released | 1 | haiku |
 | 2.1 | fix: default the org install form to selected repositories with none pre-ticked | | 2 | haiku |
 | 3.1 | feat: recommend pinning a marketplace ref and warn when none is set | | 2 | haiku |
 
@@ -39,7 +39,7 @@ Approach: four small tasks in the admin service, one of them an operator action.
 
 ```
 [START]
-  ├─ 1.1 ── 1.2 (HITL, after 1.1 is deployed)
+  ├─ 1.1 ── 1.2 (HITL, after 1.1 is released)
   ├─ 2.1
   └─ 3.1
 ```
@@ -49,4 +49,4 @@ Approach: four small tasks in the admin service, one of them an operator action.
 - 1.1 changes the default for Apps created after it deploys: they lack workflow-edit rights unless a template turns it on. Existing Apps are unaffected, and 1.2 restores the old behavior for our own deployment.
 - 2.1 makes the install form stricter; the backend contract is unchanged.
 - 3.1 adds an advisory warning only.
-- Safe to deploy standalone: yes for every task; 1.2 waits for 1.1 to be deployed.
+- Safe to deploy standalone: yes for every task; 1.2 waits for 1.1 to be released.
