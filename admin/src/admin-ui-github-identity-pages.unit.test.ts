@@ -154,7 +154,7 @@ describe("Install on org block (GHC-1.2)", () => {
 
   // Install defaults to Selected with nothing ticked and Install disabled, so
   // the admin must choose repos (or All) deliberately; nothing is pre-chosen.
-  test("lists orgs with status; not installed gets a Install form that starts disabled", () => {
+  test("lists orgs with status; not installed gets an Install form that starts disabled", () => {
     const html = renderGithubOrgsFragment("agent-123", orgs());
     expect(html).toContain("acme");
     expect(html).toContain(
@@ -217,10 +217,35 @@ describe("Install on org block (GHC-1.2)", () => {
       .replace(/&gt;/g, ">")
       .replace(/&lt;/g, "<")
       .replace(/&amp;/g, "&");
-    expect(js).toContain("n<1||n>50");
-    expect(js).toContain("bad=s&&(n<1||n>50)");
-    expect(js).toContain("b.disabled=bad||b.hasAttribute('data-locked')");
-    expect(js).toContain("'block':'none'");
+    // Execute the handler against a fake form: bounds drive the button state.
+    const run = (selection: string, ticked: number, locked = false) => {
+      const button = {
+        disabled: true,
+        hasAttribute: (a: string) => locked && a === "data-locked",
+      };
+      const count = { textContent: "", style: { color: "" } };
+      const panel = { style: { display: "" } };
+      const form = {
+        querySelector: (q: string) =>
+          q.includes("repositorySelection")
+            ? { value: selection }
+            : q.includes("submit")
+              ? button
+              : q === "[data-count]"
+                ? count
+                : panel,
+        querySelectorAll: () => new Array(ticked),
+      };
+      new Function(js).call(form);
+      return { disabled: button.disabled, text: count.textContent };
+    };
+    expect(run("selected", 0).disabled).toBe(true);
+    expect(run("selected", 1).disabled).toBe(false);
+    expect(run("selected", 50).disabled).toBe(false);
+    expect(run("selected", 51).disabled).toBe(true);
+    expect(run("selected", 1, true).disabled).toBe(true);
+    expect(run("all", 0).disabled).toBe(false);
+    expect(run("selected", 3).text).toBe("3 of 50 selected");
   });
 
   test("installed org shows Uninstall, not installed keeps Install", () => {
