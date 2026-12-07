@@ -99,6 +99,7 @@ import {
 import type { AdminApiKey, AdminAuthEnv, AdminScope } from "./api-auth.ts";
 import {
   createAdminAuthFactory,
+  isPlatformCaller,
   parseAdminApiKeys,
   requireScope,
 } from "./api-auth.ts";
@@ -2524,11 +2525,8 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
 
   // Platform readers/operators (platform.read / platform.ops admin keys): the
   // auth middleware has already enforced the method and PLATFORM_OPS_ROUTES
-  // allowlist, so handlers only widen their reader checks for them.
-  const isPlatformCaller = (c: { get: (k: "scope") => unknown }) => {
-    const kind = (c.get("scope") as AdminScope | undefined)?.kind;
-    return kind === "platform-read" || kind === "platform-ops";
-  };
+  // allowlist, so handlers only widen their reader checks for them
+  // (`isPlatformCaller`, imported from api-auth.ts).
 
   // Admin, a platform reader/operator, or a session-cookie caller (membership
   // of the route's agent already enforced by the auth middleware). Bearer

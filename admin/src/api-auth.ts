@@ -131,6 +131,16 @@ export const PLATFORM_OPS_ROUTES: readonly PlatformOpsRoute[] = [
 ];
 
 /**
+ * Read-only POST routes a `platform.read` key (and so `platform.ops`) may
+ * call. They only read; they use POST to carry a list in the body. Every
+ * other mutating route stays 403 for `platform.read`.
+ */
+export const PLATFORM_READ_POST_ROUTES: readonly PlatformOpsRoute[] = [
+  { method: "POST", path: "/principals/lookup" },
+  { method: "POST", path: "/account-lookup/by-repos" },
+];
+
+/**
  * Routes an agent-scoped key may call on ANOTHER agent's path. The middleware
  * skips its path-agent check for them; the handler binds the caller to a body
  * field instead (POST /agents/{id}/ask: `from` must equal the key's agent, so
@@ -169,7 +179,33 @@ function isMemberUseRoute(method: string, path: string): boolean {
 }
 
 const isPlatformOpsRoute = routeMatchers(PLATFORM_OPS_ROUTES);
+/** True when `method path` is on the PLATFORM_READ_POST_ROUTES allowlist. */
+export const isPlatformReadPostRoute = routeMatchers(PLATFORM_READ_POST_ROUTES);
 const isAgentCrossRoute = routeMatchers(AGENT_CROSS_ROUTES);
+
+export interface ScopeReader {
+  get: (k: "scope") => unknown;
+}
+
+export interface AdminOrScopeReader {
+  get: (k: "isAdmin" | "scope") => unknown;
+}
+
+/** True for a `platform.read` / `platform.ops` bearer caller. */
+export function isPlatformCaller(c: ScopeReader): boolean {
+  const kind = (c.get("scope") as AdminScope | undefined)?.kind;
+  return kind === "platform-read" || kind === "platform-ops";
+}
+
+/**
+ * Handler guard for admin-only reads that a platform reader may also call:
+ * passes for an admin or a platform.read / platform.ops caller, 403 otherwise.
+ */
+export function requireAdminOrPlatformReader(c: AdminOrScopeReader): void {
+  if (c.get("isAdmin") !== true && !isPlatformCaller(c)) {
+    throw new ForbiddenError("Admin access required");
+  }
+}
 
 export interface RequireScopeOptions {
   get: (k: "scope") => unknown;
@@ -359,7 +395,9 @@ export function createAdminAuthMiddleware(
             const ops =
               envKey.scope === PLATFORM_OPS_SCOPE &&
               isPlatformOpsRoute(method, c.req.path);
-            if (!read && !ops) return c.json({ error: "Forbidden" }, 403);
+            const readPost = isPlatformReadPostRoute(method, c.req.path);
+            if (!read && !ops && !readPost)
+              return c.json({ error: "Forbidden" }, 403);
             c.set("isAdmin", false);
             c.set("caller", { name: envKey.name, scope: envKey.scope });
             c.set("scope", {

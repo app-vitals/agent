@@ -5494,7 +5494,7 @@ export interface paths {
         put?: never;
         /**
          * Batch-resolve principal ids
-         * @description Admin-only. Resolves AccountMember ids (type user) and Agent ids (type agent) to type and email. Agents have no email (null). Unknown ids are listed in notFound; they are not an error.
+         * @description Admin or platform.read/platform.ops. Resolves AccountMember ids (type user) and Agent ids (type agent) to type and email. Agents have no email (null). Unknown ids are listed in notFound; they are not an error.
          */
         post: {
             parameters: {
@@ -5536,7 +5536,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (non-admin caller) */
+                /** @description Forbidden (not an admin or platform reader) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5562,7 +5562,7 @@ export interface paths {
         };
         /**
          * Resolve an email to its principal id
-         * @description Admin-only. Case-insensitive (emails are stored lowercased). 404 when no member has the email.
+         * @description Admin or platform.read/platform.ops. Case-insensitive (emails are stored lowercased). 404 when no member has the email.
          */
         get: {
             parameters: {
@@ -5602,7 +5602,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (non-admin caller) */
+                /** @description Forbidden (not an admin or platform reader) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5641,7 +5641,7 @@ export interface paths {
         put?: never;
         /**
          * Resolve repos to the accounts of the agents that list them
-         * @description Admin-only. For each repo, the distinct accounts of the agents that list it, matched case-insensitively. An agent with no account counts as the default account. Also reports whether the deployment has exactly one account and its id.
+         * @description Admin or platform.read/platform.ops. For each repo, the distinct accounts of the agents that list it, matched case-insensitively. An agent with no account counts as the default account. Also reports whether the deployment has exactly one account and its id.
          */
         post: {
             parameters: {
@@ -5683,7 +5683,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (non-admin caller) */
+                /** @description Forbidden (not an admin or platform reader) */
                 403: {
                     headers: {
                         [name: string]: unknown;

@@ -60,6 +60,19 @@ describe("agent-admin SKILL.md routes exist in admin/src", () => {
     expect(skill).toContain(scope);
   });
 
+  it("documents the platform-readable lookup routes, not as admin-only", () => {
+    for (const route of [
+      "POST /principals/lookup",
+      "POST /account-lookup/by-repos",
+      "GET /principals/by-email",
+      "GET /accounts",
+    ]) {
+      expect(skill).toContain(route);
+    }
+    expect(skill).toContain("not admin-only");
+    expect(skill).toContain("creating or updating accounts stays admin-only");
+  });
+
   it.each(["SHIPWRIGHT_AGENT_ASK_ENABLED", "SHIPWRIGHT_ADMIN_DOC_ENABLED"])(
     "names flag %s",
     (flag) => {

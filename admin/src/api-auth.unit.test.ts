@@ -21,7 +21,9 @@ import {
   AGENT_CROSS_ROUTES,
   createAdminAuthMiddleware,
   extractAgentId,
+  isPlatformReadPostRoute,
   PLATFORM_OPS_ROUTES,
+  PLATFORM_READ_POST_ROUTES,
   parseAdminApiKeys,
   requireScope,
 } from "./api-auth.ts";
@@ -970,6 +972,75 @@ describe("createAdminAuthMiddleware — platform scopes", () => {
     expect(PLATFORM_OPS_ROUTES.map((r) => `${r.method} ${r.path}`)).toContain(
       "PATCH /agents/{id}",
     );
+  });
+});
+
+// ─── Read-only POST allowlist ───────────────────────────────────────────────
+
+describe("isPlatformReadPostRoute", () => {
+  it("lists exactly the two read-only POST routes", () => {
+    expect(
+      PLATFORM_READ_POST_ROUTES.map((r) => `${r.method} ${r.path}`),
+    ).toEqual(["POST /principals/lookup", "POST /account-lookup/by-repos"]);
+  });
+
+  it("matches the listed routes", () => {
+    expect(isPlatformReadPostRoute("POST", "/principals/lookup")).toBe(true);
+    expect(isPlatformReadPostRoute("POST", "/account-lookup/by-repos")).toBe(
+      true,
+    );
+  });
+
+  it("matches a trailing slash", () => {
+    expect(isPlatformReadPostRoute("POST", "/principals/lookup/")).toBe(true);
+  });
+
+  it("does not match an un-listed POST", () => {
+    expect(isPlatformReadPostRoute("POST", `/agents/${AGENT_ID}/envs`)).toBe(
+      false,
+    );
+    expect(isPlatformReadPostRoute("POST", "/accounts")).toBe(false);
+  });
+
+  it("does not match another method on a listed path", () => {
+    for (const method of ["GET", "PATCH", "PUT", "DELETE"]) {
+      expect(isPlatformReadPostRoute(method, "/principals/lookup")).toBe(false);
+    }
+  });
+
+  it("does not match a subpath or look-alike prefix", () => {
+    expect(isPlatformReadPostRoute("POST", "/principals/lookup/x")).toBe(false);
+    expect(isPlatformReadPostRoute("POST", "/principals/lookupx")).toBe(false);
+    expect(isPlatformReadPostRoute("POST", "/x/principals/lookup")).toBe(false);
+  });
+});
+
+describe("createAdminAuthMiddleware — platform read POST routes", () => {
+  const READ = "read-token";
+  const OPS = "ops-token";
+  const buildLookupApp = () => {
+    const app = buildApp(
+      async () => null,
+      parseAdminApiKeys(`r:${READ}:platform.read,o:${OPS}:platform.ops`),
+    );
+    app.post("/principals/lookup", (c) => c.json({ ok: true }));
+    app.post("/accounts", (c) => c.json({ ok: true }));
+    app.post("/agents/:id/envs", (c) => c.json({ ok: true }));
+    return app;
+  };
+  const post = (token: string, path: string) =>
+    buildLookupApp().request(path, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+
+  it.each([READ, OPS])("%s: 200 on a listed POST", async (token) => {
+    expect((await post(token, "/principals/lookup")).status).toBe(200);
+  });
+
+  it.each([READ, OPS])("%s: 403 on an un-listed POST", async (token) => {
+    expect((await post(token, "/accounts")).status).toBe(403);
+    expect((await post(token, `/agents/${AGENT_ID}/envs`)).status).toBe(403);
   });
 });
 
