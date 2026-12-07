@@ -11,6 +11,7 @@
  * gets 403.
  */
 
+import { stageConfigAudit } from "./audit-config-detail.ts";
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { createAccountIdFromScope } from "./account-agent-create.ts";
@@ -270,6 +271,15 @@ export function createAgentTemplatesApp(
       },
       body.items,
     );
+    stageConfigAudit(
+      c,
+      {
+        keys: [...new Set(body.items.map((i) => i.kind))],
+        ids: body.items.map((i) => i.key),
+        changed: { specialty: template.specialty ?? null },
+      },
+      { targetId: template.id },
+    );
     return c.json(serialize(template), created ? 201 : 200);
   });
 
@@ -281,11 +291,13 @@ export function createAgentTemplatesApp(
 
   app.openapi(putItemRoute, async (c) => {
     const actor = await resolveActor(c);
+    const item = c.req.valid("json");
     const t = await templateService.putItem(
       actor,
       c.req.valid("param").id,
-      c.req.valid("json"),
+      item,
     );
+    stageConfigAudit(c, { keys: [item.kind], ids: [item.key] });
     return c.json(serialize(t), 200);
   });
 
@@ -293,6 +305,7 @@ export function createAgentTemplatesApp(
     const actor = await resolveActor(c);
     const { kind, key } = c.req.valid("query");
     await templateService.deleteItem(actor, c.req.valid("param").id, kind, key);
+    stageConfigAudit(c, { keys: [kind], ids: [key] });
     return c.body(null, 204);
   });
 

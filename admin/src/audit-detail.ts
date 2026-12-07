@@ -80,8 +80,8 @@ const ALLOWED = new Set<string>([
   ...AUDIT_DETAIL_SETTINGS_ALLOWLIST,
 ]);
 
-/** Names and ids are identifier-shaped; anything else (spaces, "=", quotes) may carry a value. */
-const SAFE_IDENT = /^[A-Za-z0-9_.:/-]{1,128}$/;
+/** Names and ids are identifier-shaped (`@` allows plugin specs like `name@marketplace`); anything else (spaces, "=", quotes) may carry a value. */
+const SAFE_IDENT = /^[A-Za-z0-9_.:/@-]{1,128}$/;
 const SECRET_PREFIX_SOURCE =
   "(sk-|sk_|ghp_|gho_|ghs_|github_pat_|xox[a-z]-|bearer|eyJ|akia)";
 const SECRET_PREFIX = new RegExp(`^${SECRET_PREFIX_SOURCE}`, "i");
