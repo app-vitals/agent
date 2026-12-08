@@ -133,8 +133,8 @@ import { GitHubEnterpriseAppService } from "./github-enterprise-apps.ts";
 import {
   createGithubInstallationRepos,
   createGithubSync,
-  githubAppsStateProbe,
   createStoredAppRefreshDiscovery,
+  githubAppsStateProbe,
 } from "./github-installation-wiring.ts";
 import { createGithubRefreshAction } from "./github-refresh-action.ts";
 import { GitHubRepoCacheService } from "./github-repo-cache.ts";
