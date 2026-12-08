@@ -23,6 +23,7 @@ import { createAdminPrismaClient } from "./prisma-client.ts";
 import type { SpecialtyType } from "./specialty-types.ts";
 import { runTemplateSeed } from "./template-seed.ts";
 import { makeStrictTokenCrypto } from "./token-crypto.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -106,8 +107,15 @@ describeOrSkip("template seed (integration)", () => {
     }).then((outcome) => ({ outcome, errors, logs }));
   };
 
-  const mkAgent = (name: string, data: Record<string, unknown> = {}) =>
-    prisma.agent.create({ data: { name, specialty: "specialist", ...data } });
+  const mkAgent = async (name: string, data: Record<string, unknown> = {}) =>
+    prisma.agent.create({
+      data: {
+        accountId: await defaultAccountId(prisma),
+        name,
+        specialty: "specialist",
+        ...data,
+      },
+    });
 
   const templateItems = () =>
     prisma.agentTemplateItem.findMany({

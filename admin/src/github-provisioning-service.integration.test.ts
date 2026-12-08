@@ -16,6 +16,7 @@ import { AgentGitHubAppService } from "./agent-github-apps.ts";
 import { GithubProvisioningService } from "./github-provisioning-service.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { makeTokenCrypto } from "./token-crypto.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -79,7 +80,11 @@ describeOrSkip("GithubProvisioningService (integration)", () => {
       appBaseUrl: "https://example.com",
       secretEnvVars: SECRETS,
     });
-    agentId = (await prisma.agent.create({ data: { name: "Prov Agent" } })).id;
+    agentId = (
+      await prisma.agent.create({
+        data: { accountId: await defaultAccountId(prisma), name: "Prov Agent" },
+      })
+    ).id;
   });
 
   afterEach(async () => {
@@ -166,7 +171,11 @@ describeOrSkip("GithubProvisioningService (integration)", () => {
       url: "https://github.com/apps/table-slug/installations/new",
     });
 
-    const other = (await prisma.agent.create({ data: { name: "No App" } })).id;
+    const other = (
+      await prisma.agent.create({
+        data: { accountId: await defaultAccountId(prisma), name: "No App" },
+      })
+    ).id;
     expect((await service.getAddOrgUrl(other)).ok).toBe(false);
   });
 

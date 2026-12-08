@@ -148,8 +148,8 @@ export type Change =
       type: "moveAgent";
       agentId: string;
       name: string;
-      from: string | null;
-      to: string | null;
+      from: string;
+      to: string;
     }
   | {
       type: "moveSetting";
@@ -200,8 +200,8 @@ const ChangeSchema: z.ZodType<Change> = z.union([
     type: z.literal("moveAgent"),
     agentId: z.string(),
     name: z.string(),
-    from: z.string().nullable(),
-    to: z.string().nullable(),
+    from: z.string(),
+    to: z.string(),
   }),
   z.object({
     type: z.literal("moveSetting"),
@@ -387,7 +387,7 @@ export async function planMove(
   // Agents: by id, else by unique name; each in at most one account.
   const agentTargets = new Map<
     string,
-    { ref: string; name: string; from: string | null; to: string[] }
+    { ref: string; name: string; from: string; to: string[] }
   >();
   for (const a of mapping.accounts) {
     for (const ref of a.agents) {

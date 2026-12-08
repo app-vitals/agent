@@ -27,6 +27,7 @@ import {
 } from "./account-move.ts";
 import { runMoveAccountsCli } from "./move-accounts.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -148,9 +149,19 @@ describeOrSkip("admin account move (integration)", () => {
         accountId: "example-home",
       },
     });
-    await prisma.agent.create({ data: { id: "agent-two-id", name: "two" } });
     await prisma.agent.create({
-      data: { id: "agent-three-id", name: "example-agent-three" },
+      data: {
+        accountId: await defaultAccountId(prisma),
+        id: "agent-two-id",
+        name: "two",
+      },
+    });
+    await prisma.agent.create({
+      data: {
+        accountId: await defaultAccountId(prisma),
+        id: "agent-three-id",
+        name: "example-agent-three",
+      },
     });
     await prisma.gitHubEnterpriseApp.create({
       data: {
@@ -391,8 +402,20 @@ describeOrSkip("admin account move (integration)", () => {
     });
 
     it("refuses an agent name that matches more than one agent", async () => {
-      await prisma.agent.create({ data: { id: "dup-1", name: "same-name" } });
-      await prisma.agent.create({ data: { id: "dup-2", name: "same-name" } });
+      await prisma.agent.create({
+        data: {
+          accountId: await defaultAccountId(prisma),
+          id: "dup-1",
+          name: "same-name",
+        },
+      });
+      await prisma.agent.create({
+        data: {
+          accountId: await defaultAccountId(prisma),
+          id: "dup-2",
+          name: "same-name",
+        },
+      });
       await expectRefused(
         {
           accounts: [

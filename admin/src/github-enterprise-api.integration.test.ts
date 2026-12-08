@@ -30,6 +30,7 @@ import {
 } from "./installation-ports.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { identityCrypto, makeStrictTokenCrypto } from "./token-crypto.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -250,7 +251,9 @@ describeOrSkip("github-enterprise API (integration)", () => {
   });
 
   it("install resolves the agent's slug from its stored app against the cassettes", async () => {
-    const agent = await prisma.agent.create({ data: { name: "Ghe Agent" } });
+    const agent = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "Ghe Agent" },
+    });
     await new AgentGitHubAppService(prisma, identityCrypto).create(agent.id, {
       appId: "1001",
       privateKey: PEM,
@@ -272,7 +275,9 @@ describeOrSkip("github-enterprise API (integration)", () => {
   });
 
   it("install prefers the stored client id and skips the public lookup", async () => {
-    const agent = await prisma.agent.create({ data: { name: "Ghe Agent" } });
+    const agent = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "Ghe Agent" },
+    });
     await new AgentGitHubAppService(prisma, identityCrypto).create(agent.id, {
       appId: "1001",
       privateKey: PEM,
@@ -295,7 +300,9 @@ describeOrSkip("github-enterprise API (integration)", () => {
   });
 
   it("install refuses a private App when no client id is stored", async () => {
-    const agent = await prisma.agent.create({ data: { name: "Ghe Agent" } });
+    const agent = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "Ghe Agent" },
+    });
     await new AgentGitHubAppService(prisma, identityCrypto).create(agent.id, {
       appId: "1001",
       privateKey: PEM,
@@ -315,7 +322,9 @@ describeOrSkip("github-enterprise API (integration)", () => {
   });
 
   it("install with several stored apps requires appId and installs the named one", async () => {
-    const agent = await prisma.agent.create({ data: { name: "Ghe Agent" } });
+    const agent = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "Ghe Agent" },
+    });
     const apps = new AgentGitHubAppService(prisma, identityCrypto);
     for (const [id, slug, clientId] of [
       ["777", "target-app", "Iv1.targetapp0001"],
@@ -359,7 +368,9 @@ describeOrSkip("github-enterprise API (integration)", () => {
   });
 
   it("isolation: no agent-facing path returns the stored key", async () => {
-    const agent = await prisma.agent.create({ data: { name: "Iso Agent" } });
+    const agent = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "Iso Agent" },
+    });
     const envService = new AgentEnvService(prisma, identityCrypto);
     await new AgentGitHubAppService(prisma, identityCrypto).create(agent.id, {
       appId: "1001",
@@ -453,6 +464,7 @@ describeOrSkip("DELETE /orgs/{org}/install (integration)", () => {
     });
     const agent = await prisma.agent.create({
       data: {
+        accountId: await defaultAccountId(prisma),
         name: "Uninstall Agent",
         repos: ["acme-eng/a", "acme-eng/b", "other/c"],
       },
@@ -526,6 +538,7 @@ describeOrSkip("DELETE /orgs/{org}/install (integration)", () => {
     });
     const agent = await prisma.agent.create({
       data: {
+        accountId: await defaultAccountId(prisma),
         name: "Uninstall Agent",
         repos: ["acme-eng/a", "acme-eng/b", "other/c"],
       },

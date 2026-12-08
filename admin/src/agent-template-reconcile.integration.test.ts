@@ -19,6 +19,7 @@ import { createAdminPrismaClient } from "./prisma-client.ts";
 import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
 import { SPECIALIST_TYPE } from "./specialty-types.ts";
 import { makeStrictTokenCrypto, type TokenCrypto } from "./token-crypto.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -125,7 +126,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
       data: {
         name: `agent-${Math.random().toString(36).slice(2)}`,
         specialty: opts.specialty ?? FIXTURE,
-        accountId: opts.accountId ?? null,
+        accountId: opts.accountId ?? (await defaultAccountId(prisma)),
         templateDetached: opts.templateDetached ?? false,
       },
     });

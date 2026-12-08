@@ -90,15 +90,11 @@ export const PatchAgentBodySchema = z
       .openapi({ example: ["octocat"] }),
     restrictSlackToMembers: z.boolean().optional().openapi({ example: false }),
     /**
-     * SSP-5.3: assign the agent to an account (or null to clear). Platform
-     * admin only. Does not move historical task-store rows.
+     * SSP-5.3: reassign the agent to another account (an agent always has
+     * one, so it cannot be cleared). Platform admin only. Does not move
+     * historical task-store rows.
      */
-    accountId: z
-      .string()
-      .min(1)
-      .nullable()
-      .optional()
-      .openapi({ example: "acct_123" }),
+    accountId: z.string().min(1).optional().openapi({ example: "acct_123" }),
     /**
      * COS-49.1: the Kubernetes ServiceAccount the agent's pod runs as
      * (RFC 1123 label). Platform admin only; `null` clears it. Rejected 409

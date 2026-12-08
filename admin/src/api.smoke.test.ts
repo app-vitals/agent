@@ -17,6 +17,7 @@ import type { AgentEnvBundle } from "./agent-envs.ts";
 import { NoopAgentProvisioner } from "./agent-provisioner.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
 import { createAgentRuntimeApp } from "./api.ts";
+import { singleAccountTx } from "./test-support/single-account-tx.ts";
 
 // ─── Mock types ───────────────────────────────────────────────────────────────
 
@@ -804,7 +805,7 @@ function buildCombinedApp() {
       updateFields: async () => {
         throw new Error("not implemented");
       },
-      runTransaction: async (fn) => fn(undefined as never),
+      runTransaction: async (fn) => fn(singleAccountTx()),
     },
     specialtyRegistry: {
       getType: () => {

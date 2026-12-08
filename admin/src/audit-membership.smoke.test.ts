@@ -467,7 +467,7 @@ describe("account membership audit: platform admin console", () => {
     });
   });
 
-  it("agent assign and unassign record the agent id", async () => {
+  it("agent assign records the agent id", async () => {
     const { root, rows } = adminConsole();
     await formPost(
       root,
@@ -475,16 +475,7 @@ describe("account membership audit: platform admin console", () => {
       { agentId: "free" },
       ADMIN,
     );
-    await formPost(
-      root,
-      "/admin/accounts/a1/agents/unassign",
-      { agentId: "free" },
-      ADMIN,
-    );
-    expect(rows.map((r) => r.action)).toEqual([
-      "account.agent.assign",
-      "account.agent.unassign",
-    ]);
+    expect(rows.map((r) => r.action)).toEqual(["account.agent.assign"]);
     expect(detailOf(rows[0]).ids).toEqual(["free"]);
     expect(rows[0]).toMatchObject({ accountId: "a1" });
   });
@@ -510,7 +501,6 @@ describe("account membership audit: denied on every platform-admin route", () =>
     ["suspend", "account.suspend", {}],
     ["reactivate", "account.reactivate", {}],
     ["agents/assign", "account.agent.assign", { agentId: "free" }],
-    ["agents/unassign", "account.agent.unassign", { agentId: "g1" }],
     [
       "members/add",
       "account.member.add",

@@ -15,6 +15,7 @@ import {
 } from "./agent-template-items.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { makeStrictTokenCrypto } from "./token-crypto.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 
@@ -123,7 +124,8 @@ describeOrSkip("AgentTemplate schema (integration)", () => {
     // Raw INSERTs that omit the new columns exercise the database DEFAULTs,
     // which is what ADD COLUMN gives rows written before the migration.
     it("source defaults to custom, templateDetached to false, AgentTool.updatedAt to now", async () => {
-      await prisma.$executeRaw`INSERT INTO "Agent" ("id", "name", "updatedAt") VALUES ('ag1', 'legacy', now())`;
+      const accountId = await defaultAccountId(prisma);
+      await prisma.$executeRaw`INSERT INTO "Agent" ("id", "name", "accountId", "updatedAt") VALUES ('ag1', 'legacy', ${accountId}, now())`;
       await prisma.$executeRaw`INSERT INTO "AgentEnv" ("id", "agentId", "key", "value", "updatedAt") VALUES ('e1', 'ag1', 'K', 'v', now())`;
       await prisma.$executeRaw`INSERT INTO "AgentTool" ("id", "agentId", "pattern") VALUES ('t1', 'ag1', 'Read')`;
       await prisma.$executeRaw`INSERT INTO "AgentPlugin" ("id", "agentId", "name", "updatedAt") VALUES ('p1', 'ag1', 'x@y', now())`;
@@ -146,7 +148,9 @@ describeOrSkip("AgentTemplate schema (integration)", () => {
     });
 
     it("keeps an explicit source=template and bumps AgentTool.updatedAt on update", async () => {
-      const agent = await prisma.agent.create({ data: { name: "a" } });
+      const agent = await prisma.agent.create({
+        data: { accountId: await defaultAccountId(prisma), name: "a" },
+      });
       const tool = await prisma.agentTool.create({
         data: { agentId: agent.id, pattern: "Bash", source: "template" },
       });

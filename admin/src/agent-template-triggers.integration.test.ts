@@ -28,6 +28,7 @@ import { createAgentRuntimeApp } from "./api.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import type { SpecialtyType } from "./specialty-types.ts";
 import { makeStrictTokenCrypto } from "./token-crypto.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -77,8 +78,16 @@ describeOrSkip("agent template triggers (integration)", () => {
     await prisma.$disconnect();
   });
 
-  const mkAgent = (name: string, data: Record<string, unknown> = {}) =>
-    prisma.agent.create({ data: { name, specialty: "specialist", ...data } });
+  const mkAgent = async (name: string, data: Record<string, unknown> = {}) =>
+    prisma.agent.create({
+      data: {
+        accountId:
+          (data.accountId as string) ?? (await defaultAccountId(prisma)),
+        name,
+        specialty: "specialist",
+        ...data,
+      },
+    });
 
   const envOf = async (agentId: string, key: string) => {
     const row = await prisma.agentEnv.findUnique({
@@ -145,7 +154,10 @@ describeOrSkip("agent template triggers (integration)", () => {
         data: { name: "A", status: "active", maxAgents: 5 },
       });
       const inAcct = await mkAgent("in", { accountId: acct.id });
-      const outside = await mkAgent("out");
+      const other = await prisma.account.create({
+        data: { name: "B", status: "active", maxAgents: 5 },
+      });
+      const outside = await mkAgent("out", { accountId: other.id });
 
       await templates.replace({ kind: "account", accountId: acct.id }, {}, [
         { kind: "env", key: "ACCT", payload: { value: "1" } },
@@ -153,11 +165,20 @@ describeOrSkip("agent template triggers (integration)", () => {
       expect(await envOf(inAcct.id, "ACCT")).not.toBeNull();
       expect(await envOf(outside.id, "ACCT")).toBeNull();
 
+      // A deployment-wide template is only allowed with a single account.
+      await prisma.agent.delete({ where: { id: outside.id } });
+      await prisma.account.delete({ where: { id: other.id } });
+      const sameType = await mkAgent("same", { accountId: acct.id });
+      const otherType = await mkAgent("typed", {
+        accountId: acct.id,
+        specialty: "other-type",
+      });
       await templates.replace({ kind: "admin" }, { specialty: "specialist" }, [
         { kind: "env", key: "TYPED", payload: { value: "1" } },
       ]);
       expect(await envOf(inAcct.id, "TYPED")).not.toBeNull();
-      expect(await envOf(outside.id, "TYPED")).not.toBeNull();
+      expect(await envOf(sameType.id, "TYPED")).not.toBeNull();
+      expect(await envOf(otherType.id, "TYPED")).toBeNull();
     });
 
     it("item edits and template deletion fan out too", async () => {
@@ -356,6 +377,7 @@ describeOrSkip("agent template triggers (integration)", () => {
       const res = await post("/agents", {
         name: "viaapi",
         specialty: "specialist",
+        accountId: await defaultAccountId(prisma),
         templateDetached: true,
         env: { MINE: "1" },
       });

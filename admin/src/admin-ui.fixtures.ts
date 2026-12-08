@@ -22,6 +22,7 @@ import type {
   OktaTokenResponse,
   OktaUserInfo,
 } from "./okta-auth-client.ts";
+import { singleAccountTx } from "./test-support/single-account-tx.ts";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -349,6 +350,7 @@ export function makeMockDeps(
       listByAgentId: async () => [],
     },
     agentService: {
+      runTransaction: async (fn) => fn(singleAccountTx()),
       listAll: async () => [
         {
           id: AGENT_ID,

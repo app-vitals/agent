@@ -81,7 +81,7 @@ function agent(overrides: Partial<AgentSummary> & { id: string }) {
     name: `${overrides.id}-slug`,
     selfHosted: false,
     specialty: "dev",
-    accountId: null,
+    accountId: "acct-default",
     ...overrides,
   } satisfies AgentSummary;
 }
@@ -98,7 +98,7 @@ describe("managedReconcileTargets", () => {
       ]),
     ).toEqual([
       { id: "a1", slug: "alpha", accountId: "acct-1", specialty: "dev" },
-      { id: "a3", slug: "gamma", accountId: null, specialty: "dev" },
+      { id: "a3", slug: "gamma", accountId: "acct-default", specialty: "dev" },
     ]);
   });
 });
@@ -122,7 +122,7 @@ describe("managedReconcileTargets identity fields", () => {
       {
         id: "a1",
         slug: "alpha",
-        accountId: null,
+        accountId: "acct-default",
         ownerEmail: "jane.doe@example.com",
         anthropicIdentityName: "jane-doe-a1",
         anthropicServiceAccountId: "svac_1",
@@ -133,7 +133,7 @@ describe("managedReconcileTargets identity fields", () => {
       {
         id: "a2",
         slug: "beta",
-        accountId: null,
+        accountId: "acct-default",
         ownerEmail: null,
         specialty: "dev",
       },
@@ -158,7 +158,12 @@ describe("runStartupPolicyReconcile", () => {
     expect(calls).toEqual([
       {
         agents: [
-          { id: "a1", slug: "alpha", accountId: null, specialty: "dev" },
+          {
+            id: "a1",
+            slug: "alpha",
+            accountId: "acct-default",
+            specialty: "dev",
+          },
           {
             id: "a3",
             slug: "gamma",

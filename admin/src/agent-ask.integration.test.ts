@@ -18,6 +18,7 @@ import {
   parseAdminApiKeys,
 } from "./agents-api.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -34,8 +35,16 @@ describeOrSkip("agent ask audit (integration)", () => {
   beforeEach(async () => {
     prisma = createAdminPrismaClient(TEST_DB as string);
     await prisma.agentAsk.deleteMany();
-    fromId = (await prisma.agent.create({ data: { name: "Asker" } })).id;
-    toId = (await prisma.agent.create({ data: { name: "Answerer" } })).id;
+    fromId = (
+      await prisma.agent.create({
+        data: { accountId: await defaultAccountId(prisma), name: "Asker" },
+      })
+    ).id;
+    toId = (
+      await prisma.agent.create({
+        data: { accountId: await defaultAccountId(prisma), name: "Answerer" },
+      })
+    ).id;
   });
 
   afterEach(async () => {

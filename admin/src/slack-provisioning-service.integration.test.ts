@@ -22,6 +22,7 @@ import {
 import type { AppManifest } from "./slack-provisioning-client.ts";
 import { SlackProvisioningService } from "./slack-provisioning-service.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -861,7 +862,12 @@ describeDbOrSkip(
       await prisma.agentEnv.deleteMany();
       await prisma.agent.deleteMany();
       await prisma.agent.create({
-        data: { id: AGENT_ID, name: "Test Agent", slackId: "UOLD" },
+        data: {
+          accountId: await defaultAccountId(prisma),
+          id: AGENT_ID,
+          name: "Test Agent",
+          slackId: "UOLD",
+        },
       });
     });
 

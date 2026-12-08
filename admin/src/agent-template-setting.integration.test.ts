@@ -27,6 +27,7 @@ import { UnprocessableEntityError } from "./errors.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import type { SpecialtyType } from "./specialty-types.ts";
 import { makeStrictTokenCrypto } from "./token-crypto.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -98,7 +99,11 @@ describeOrSkip("template setting items (integration)", () => {
         Authorization: "Bearer tok-admin",
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ specialty: "specialist", ...body }),
+      body: JSON.stringify({
+        specialty: "specialist",
+        accountId: await defaultAccountId(prisma),
+        ...body,
+      }),
     });
     expect(res.status).toBe(200);
     const { id } = (await res.json()) as { id: string };
