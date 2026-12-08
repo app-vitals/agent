@@ -114,6 +114,10 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: {{ include "agent-platform.chat.serviceAccountName" . }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- range . }}
@@ -128,6 +132,12 @@ spec:
         - name: wait-for-postgres
           image: busybox:1.36
           command: ['sh', '-c', 'until nc -z {{ include "agent-platform.postgresql.fullname" . }} 5432; do echo "waiting for postgresql..."; sleep 2; done']
+          securityContext:
+            runAsUser: 65534
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
       {{- end }}
       {{- if and .Values.cloudSqlProxy.enabled .Values.cloudSqlProxy.nativeSidecar }}
         {{- include "agent-platform.cloudSqlProxy.container" (dict "context" $ "nativeSidecar" true) | nindent 8 }}
@@ -137,6 +147,11 @@ spec:
         - name: chat
           image: {{ include "agent-platform.imageRef" (dict "context" $ "repository" .Values.chat.image.repository "tag" (.Values.chat.image.tag | default .Chart.AppVersion)) | quote }}
           imagePullPolicy: {{ .Values.chat.image.pullPolicy | default .Values.imagePullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           ports:
             - name: http
               containerPort: 3000

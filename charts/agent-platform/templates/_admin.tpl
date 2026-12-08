@@ -34,6 +34,10 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: {{ include "agent-platform.admin.serviceAccountName" . }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- range . }}
@@ -46,6 +50,12 @@ spec:
         - name: wait-for-postgres
           image: busybox:1.36
           command: ['sh', '-c', 'until nc -z {{ include "agent-platform.postgresql.fullname" . }} 5432; do echo "waiting for postgresql..."; sleep 2; done']
+          securityContext:
+            runAsUser: 65534
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
       {{- end }}
       {{- if and .Values.cloudSqlProxy.enabled .Values.cloudSqlProxy.nativeSidecar }}
         {{- include "agent-platform.cloudSqlProxy.container" (dict "context" $ "nativeSidecar" true) | nindent 8 }}
@@ -55,6 +65,11 @@ spec:
         - name: admin
           image: {{ include "agent-platform.imageRef" (dict "context" $ "repository" .Values.admin.image.repository "tag" (.Values.admin.image.tag | default .Chart.AppVersion)) | quote }}
           imagePullPolicy: {{ .Values.admin.image.pullPolicy | default .Values.imagePullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           ports:
             - name: http
               containerPort: 3001
@@ -189,8 +204,8 @@ spec:
               value: {{ .Values.auth.google.allowedEmails | quote }}
             {{- end }}
             {{- else if eq .Values.auth.mode "okta" }}
-            # auth.mode=okta — Okta OIDC env wiring (chart-only; admin app has
-            # no Okta login handler yet, see values.yaml auth.mode comment).
+            # auth.mode=okta — Okta OIDC login mode: wires the OIDC env the admin
+            # app's Okta login handler reads.
             # Production hardening (NODE_ENV=production) on regardless.
             - name: NODE_ENV
               value: "production"

@@ -6,7 +6,7 @@ It renders nothing on its own; consumers add it as a dependency (see [docs/libra
 ```yaml
 dependencies:
   - name: agent-platform
-    version: 0.4.0
+    version: 0.5.0
     repository: https://app-vitals.github.io/agent
 ```
 
@@ -130,12 +130,17 @@ Same one-line-stub pattern; each renders nothing when its own guard is off:
 - cert-manager: `certificate`, `certManagerIssuer`, `certManagerBootstrapJob`,
   `certManagerBootstrapRbac`
 - Policy: `tenantNetworkPolicy`* (`selfServe.networkPolicy.enabled`),
+  `servicesNetworkPolicies` (`networkPolicy.services.enabled`: ingress-only policy per
+  enabled admin/chat/whisper; `networkPolicy.services.extraIngress` peers on every policy;
+  `networkPolicy.services.exposureNamespace` overrides the ingress/gateway namespace) and
+  the reusable `serviceNetworkPolicy` (args `context`, `component`, `ports`, `fromAdmin`,
+  `fromAgents`, `fromExposure`) for consumer services,
   `securityGroupPolicy` (`awsSecurityGroupPolicy.enabled`)
 - Bundled PostgreSQL: `postgresql.initdbConfigMap`*, `postgresql.dbBootstrapJob`
 - `notes`* — the whole NOTES.txt body; also runs `agent-platform.validate`
 
 They read the consumer's `networking.*`, `tls.*`, `selfServe.*`,
-`awsSecurityGroupPolicy.*`, `postgresql.*`, `dbBootstrap.*`, `cert-manager`,
+`awsSecurityGroupPolicy.*`, `networkPolicy.services.*`, `postgresql.*`, `dbBootstrap.*`, `cert-manager`,
 `ingress-nginx`, `traefik`, `admin.*`, `chat.*`, `auth.*` and `agent.*` values.
 
 ## Extension lists

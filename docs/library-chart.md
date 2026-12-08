@@ -20,7 +20,7 @@ Declare the dependency in the consumer's `Chart.yaml`:
 ```yaml
 dependencies:
   - name: agent-platform
-    version: 0.4.0
+    version: 0.5.0
     repository: https://app-vitals.github.io/agent
 ```
 

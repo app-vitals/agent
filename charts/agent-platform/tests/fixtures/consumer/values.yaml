@@ -498,15 +498,15 @@ agent:
     # -- Whether the admin service provisions agent workloads at runtime. OFF by
     # default: the chart renders NO provisioning RBAC/ServiceAccount and injects
     # NO provisioning env, so admin stays in Noop mode (no cluster access). Set
-    # true to render the Role/ClusterRole + RoleBinding/ClusterRoleBinding + agent SA
+    # true to render the Role + RoleBinding + agent SA
     # and inject the provisioner env contract (matching admin/src/main.ts buildProvisioner)
-    # into the admin Deployment. RBAC scope depends on provisioning.namespace: empty =
-    # namespace-scoped Role; non-empty = cluster-scoped ClusterRole.
+    # into the admin Deployment. The Role/RoleBinding live in provisioning.namespace
+    # when set, else the release namespace (never cluster-scoped).
     enabled: false
     # -- Override namespace for provisioned agent resources. Empty (default) uses
     # the pod's own release namespace (injected via the downward API). Set to
-    # provision agents into a different namespace — uses ClusterRole RBAC when set,
-    # Role when empty.
+    # provision agents into a different namespace — the Role/RoleBinding are
+    # created in that namespace.
     namespace: ""
     # -- Image the admin provisioner stamps onto agent Deployments.
     image:
@@ -731,6 +731,24 @@ selfServe:
     # renders no extra rule.
     dnsCidrs:
       - 169.254.20.10/32
+
+# -- Ingress NetworkPolicies for the service pods (admin, chat, whisper). OFF by
+# default: nothing renders. Ingress only (no egress rules); only enforced if the
+# cluster CNI supports NetworkPolicy.
+networkPolicy:
+  services:
+    # -- Render one ingress-only NetworkPolicy per enabled service. Admitted:
+    # agent pods (agent namespace), the admin pods (chat only) and, for admin,
+    # the ingress controller / gateway namespace.
+    enabled: false
+    # -- Namespace of the ingress controller / gateway data plane admitted to
+    # the admin pods when networking.type is ingress or gateway. Empty derives
+    # it: nginx -> ingress-nginx, traefik -> traefik, gateway -> gateway-system.
+    exposureNamespace: ""
+    # -- Extra NetworkPolicyPeer entries (podSelector / namespaceSelector /
+    # ipBlock) appended to the ingress rule of every service policy, e.g. a
+    # managed load balancer's source range or a monitoring namespace.
+    extraIngress: []
 
 # -- Authentication mode for the admin service.
 auth:

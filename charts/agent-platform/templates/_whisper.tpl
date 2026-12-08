@@ -30,6 +30,11 @@ spec:
       labels:
         {{- include "agent-platform.whisper.selectorLabels" . | nindent 8 }}
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
       {{- with .Values.global.imagePullSecrets }}
       imagePullSecrets:
         {{- range . }}
@@ -40,6 +45,11 @@ spec:
         - name: whisper
           image: "{{ with .Values.global.imageRegistry }}{{ . }}/{{ end }}{{ .Values.agent.voice.whisper.image }}"
           imagePullPolicy: {{ .Values.imagePullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           ports:
             - name: http
               containerPort: 9000
