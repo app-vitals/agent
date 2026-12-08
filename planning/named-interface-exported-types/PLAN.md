@@ -21,8 +21,8 @@ Exported `Pick` / `Omit` aliases hide their member list inside the alias text, w
 | Task | Repo | Title | Depends on | Layer | Complexity / model | Hours |
 |---|---|---|---|---|---|---|
 | named-interface-exported-types-1.1 | home | refactor: convert exported Pick/Omit aliases to named interfaces | — | Shared | 4 / sonnet | 3 |
-| named-interface-exported-types-1.2 | downstream consumer | chore: adopt agent release with named-interface exported types | 1.1 | Shared | 2 / haiku | 1 |
-| named-interface-exported-types-1.3 | downstream consumer | chore: adopt agent release with named-interface exported types | 1.1 | Shared | 2 / haiku | 1 |
+| named-interface-exported-types-1.2 | downstream consumer | chore: adopt agent release with named-interface exported types | 1.1@released | Shared | 2 / haiku | 1 |
+| named-interface-exported-types-1.3 | downstream consumer | chore: adopt agent release with named-interface exported types | 1.1@released | Shared | 2 / haiku | 1 |
 | named-interface-exported-types-2.1 | home | chore: forbid Pick/Omit key lists in exported types | 1.1 | Shared | 3 / sonnet | 2 |
 
 ### Dependency map
@@ -30,8 +30,8 @@ Exported `Pick` / `Omit` aliases hide their member list inside the alias text, w
 ```
 [START]
   └─ named-interface-exported-types-1.1: convert exported Pick/Omit aliases
-        ├─ named-interface-exported-types-1.2: downstream consumer bump (needs 1.1)
-        ├─ named-interface-exported-types-1.3: downstream consumer bump (needs 1.1)
+        ├─ named-interface-exported-types-1.2: downstream consumer bump (needs 1.1 @released)
+        ├─ named-interface-exported-types-1.3: downstream consumer bump (needs 1.1 @released)
         └─ named-interface-exported-types-2.1: lint rule (needs 1.1)
 ```
 
@@ -50,5 +50,5 @@ A separate blocked task in another session adds an optional member to one of the
 
 - Rule scope: defaulted to flagging only `Pick` / `Omit` with a string-literal key list (and `Partial` / `Required` wrapping them) — `Partial<NamedType>` is stable because changes to the named type are diffed under its own name. Chosen by the owner over a blanket ban of all utility types (about 16 conversions, duplicates fields).
 - Exemptions: the three aliases over generated or third-party types use `biome-ignore` with a reason — writing them out member by member is impractical.
-- Downstream pairing edges are plain `{id}` edges, not `@released`: no task in either downstream repo has a release timestamp in the task store, so a `@released` gate could not be confirmed to ever clear.
+- Downstream pairing edges are `{id}@released` edges: the breaking-change gate requires that exact form, and tasks in both downstream repos were confirmed to reach `@released` (a recent task in each has a non-null release timestamp).
 - One batch migration PR, not one per alias, so the gate's one-time breaking verdict is paired once.
