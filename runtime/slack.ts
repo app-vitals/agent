@@ -66,6 +66,8 @@ export interface SlackFile {
   mimetype: string;
   size: number;
   url_private?: string;
+  /** Preferred over url_private when present: avoids the sandboxed-origin redirect Slack uses for some types (e.g. PDFs). */
+  url_private_download?: string;
 }
 
 /** Hosts allowed to receive the bot token (exact match, https only). */
@@ -112,7 +114,7 @@ export async function downloadFile(
     );
     return null;
   }
-  const rawUrl = file.url_private;
+  const rawUrl = file.url_private_download ?? file.url_private;
   if (!rawUrl) return null;
 
   let current = rawUrl;
