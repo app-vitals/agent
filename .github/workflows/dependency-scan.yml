@@ -31,7 +31,7 @@ jobs:
 
       - name: Scan lockfiles
         run: |
-          set -uo pipefail
+          set +e -uo pipefail # runner shell starts with -e; exit 1 means findings
           mkdir -p dependency-scan-report
           "$RUNNER_TEMP/osv-scanner" scan --recursive --format json \
             --output dependency-scan-report/osv-report.json .
