@@ -68,3 +68,34 @@ unit: policy matching, header overwrite, redaction, route config parsing, git sc
 - Opt-in per-agent routes with HITL cutover per route group (Dan).
 - No sidecar (Dan): non-dumpable + ptrace_scope already stop same-uid reads.
 - Vitals OS and Sentry deferred (Dan). `SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN` moves to runtime-only inside 5.1; the minting recipe is operator-only.
+
+## Pass 2 — 2026-12-08 — specs none (pairing follow-up for 1.2)
+
+### Design
+
+Task 1.2 (broker core) moved the shared method/path matcher into `lib/route-policy` so the broker and the tools-token policy use one implementation. The admin module that previously defined it, `admin/src/tools-token-policy.ts`, no longer exports `ruleMatches` and `normalizePolicyPath`; it imports them from lib. Nothing outside this repository imports those two functions, but the exported-TS classifier counts the removal as a breaking change, so the gate needs the downstream pairing. Pass 1 stated 1.2 was additive; the matcher move made that wrong for the admin export surface.
+
+`ToolsTokenPolicyRule` stays where it is, declared with its own members (the shared rule shape plus a `decision`): it is the tools-token guard's own rule type and a downstream consumer imports it, so it is not a duplicate to delete. Declaring `extends` of the lib type would be cleaner, but the classifier cannot follow an `extends` across packages and reports it as removed members; revisit if the classifier learns to.
+
+This pass adds one bump task per consumer returned by the downstream lookup, on the branch the lookup names for each, depending on `1.2@released`. They only bump: no consumer code references the removed functions.
+
+### Tasks
+
+| Task | Title | Depends on |
+|---|---|---|
+| 7.1 | chore: adopt the shared route policy matcher (first consumer) | 1.2@released |
+| 7.2 | chore: adopt the shared route policy matcher (second consumer) | 1.2@released |
+
+```
+[START]
+  └─ 1.2 ─ 7.1, 7.2 (1.2@released)
+```
+
+Breaking change safety: 7.1 and 7.2 only consume the released change. Safe to deploy standalone: yes.
+
+### Decision Log
+
+- Remove the two matcher re-exports now (nothing external imports them) rather than keep wrapper shims; pair once.
+- Keep `ToolsTokenPolicyRule` declared in place instead of deleting it or extending the lib type: a consumer uses it, it carries the guard-specific `decision`, and an `extends` clause is misread by the classifier.
+- Edges use `1.2@released`: the gate requires that form and `@released` is reached in both downstream repos.
+- Same bump branches as the other pairing tasks (the lookup's branch, never invented).
