@@ -1,0 +1,2 @@
+{{- /* Exercises the reusable define the way a consumer renders its own services (e.g. task-store). */ -}}
+{{ include "agent-platform.serviceNetworkPolicy" (dict "context" . "component" "task-store" "ports" (list 3000) "fromAdmin" true "fromAgents" true) }}
