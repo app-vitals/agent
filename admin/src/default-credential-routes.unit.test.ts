@@ -1,0 +1,238 @@
+import { describe, expect, it } from "bun:test";
+import { policyAllows } from "../../runtime/credential-broker-policy.ts";
+import { validateCredentialRouteInput } from "./agent-credential-routes.ts";
+import {
+  applyDefaultCredentialRoutes,
+  brokerDecision,
+  buildDefaultCredentialRoutes,
+  CHAT_POLICY,
+  type DefaultCredentialRoutesOptions,
+  deriveAdminPolicy,
+  TASK_STORE_POLICY,
+} from "./default-credential-routes.ts";
+import { ConflictError } from "./errors.ts";
+import {
+  TOOLS_TOKEN_POLICY,
+  toolsTokenDecision,
+} from "./tools-token-policy.ts";
+
+const AGENT = "agent-abc123";
+const OPTS: DefaultCredentialRoutesOptions = {
+  agentId: AGENT,
+  taskStoreUrl: "https://tasks.example.com",
+  adminUrl: "https://admin.example.com",
+  chatUrl: "https://chat.example.com",
+};
+
+/** A concrete path for a template: {id} is the agent, other {x} a sample. */
+function sample(path: string, id = AGENT): string {
+  return path
+    .split("/")
+    .map((s) => (s === "{id}" ? id : /^\{[^}]+\}$/.test(s) ? "x1" : s))
+    .join("/");
+}
+
+describe("deriveAdminPolicy", () => {
+  const { policy, narrowed } = deriveAdminPolicy(AGENT);
+
+  it("produces a policy the admin validator accepts", () => {
+    const v = validateCredentialRouteInput(
+      buildDefaultCredentialRoutes(OPTS).find((r) => r.name === "admin"),
+    );
+    expect(v.policy.paths.length).toBeGreaterThan(0);
+  });
+
+  it("every tools-token rule has a broker decision equal to its tools decision", () => {
+    const narrowedRules = new Set(narrowed.map((n) => n.rule));
+    for (const rule of TOOLS_TOKEN_POLICY) {
+      const paths = [sample(rule.path)];
+      if (rule.subpaths) paths.push(`${sample(rule.path)}/deeper/x`);
+      for (const path of paths) {
+        const want = toolsTokenDecision(rule.method, path);
+        const got = brokerDecision(policy, rule.method, path);
+        if (narrowedRules.has(rule)) {
+          // Deliberately narrower: allowed by tools, denied by the broker.
+          expect(got).toBe("deny");
+          expect(want).toBe("allow");
+        } else {
+          expect(`${rule.method} ${path} ${got}`).toBe(
+            `${rule.method} ${path} ${want}`,
+          );
+        }
+      }
+    }
+  });
+
+  it("fails loudly when a rule would lack a decision (derivation is table-driven)", () => {
+    const extra = [
+      ...TOOLS_TOKEN_POLICY,
+      {
+        method: "GET",
+        path: "/agents/{id}/new-thing",
+        decision: "allow" as const,
+      },
+    ];
+    const d = deriveAdminPolicy(AGENT, extra);
+    expect(brokerDecision(d.policy, "GET", `/agents/${AGENT}/new-thing`)).toBe(
+      "allow",
+    );
+    // The shipped policy does not know the new rule: it denies it.
+    expect(brokerDecision(policy, "GET", `/agents/${AGENT}/new-thing`)).toBe(
+      "deny",
+    );
+  });
+
+  it("never allows what an explicit tools-token deny rule denies", () => {
+    for (const rule of TOOLS_TOKEN_POLICY.filter(
+      (r) => r.decision === "deny",
+    )) {
+      expect(brokerDecision(policy, rule.method, sample(rule.path))).toBe(
+        "deny",
+      );
+      if (rule.subpaths) {
+        expect(
+          brokerDecision(policy, rule.method, `${sample(rule.path)}/y/z`),
+        ).toBe("deny");
+      }
+    }
+  });
+
+  it("denies token minting and env writes, allows config, crons and asks", () => {
+    const d = (m: string, p: string) =>
+      brokerDecision(policy, m, `/agents/${AGENT}${p}`);
+    expect(d("POST", "/tokens")).toBe("deny");
+    expect(d("GET", "/tokens")).toBe("deny");
+    expect(d("POST", "/envs")).toBe("deny");
+    expect(d("PATCH", "/envs")).toBe("deny");
+    expect(d("DELETE", "/envs/FOO")).toBe("deny");
+    expect(d("POST", "/chat-credentials")).toBe("deny");
+    expect(d("POST", "/credential-routes")).toBe("deny");
+    expect(d("GET", "/credential-routes/resolved")).toBe("deny");
+    expect(d("GET", "/mcp-servers/resolved")).toBe("deny");
+    expect(d("GET", "/config")).toBe("allow");
+    expect(d("GET", "/crons")).toBe("allow");
+    expect(d("POST", "/crons")).toBe("allow");
+    expect(d("PATCH", "/crons/c1")).toBe("allow");
+    expect(d("POST", "/crons/c1/runs")).toBe("allow");
+    expect(d("GET", "/asks")).toBe("allow");
+    expect(d("POST", "/ask")).toBe("allow");
+  });
+
+  it("is scoped to the agent itself", () => {
+    expect(brokerDecision(policy, "GET", "/agents/other-agent/config")).toBe(
+      "deny",
+    );
+    expect(brokerDecision(policy, "GET", "/agents")).toBe("deny");
+    expect(brokerDecision(policy, "GET", "/health")).toBe("deny");
+  });
+
+  it("records why an allow rule was narrowed", () => {
+    const envRead = narrowed.find(
+      (n) => n.rule.method === "GET" && n.rule.path === "/agents/{id}/envs",
+    );
+    expect(envRead?.conflictsWith.decision).toBe("deny");
+    expect(policy.paths).not.toContain(`/agents/${AGENT}/envs`);
+  });
+
+  it("rejects an agent id that is not a plain path segment", () => {
+    expect(() => deriveAdminPolicy("a/b")).toThrow();
+    expect(() => deriveAdminPolicy("a*")).toThrow();
+    expect(() => deriveAdminPolicy("..")).toThrow();
+  });
+
+  it("agrees with the runtime broker's own policy check", () => {
+    const probes: Array<[string, string]> = [
+      ["GET", `/agents/${AGENT}/config`],
+      ["POST", `/agents/${AGENT}/tokens`],
+      ["POST", `/agents/${AGENT}/envs`],
+      ["DELETE", `/agents/${AGENT}/crons/c1`],
+      ["GET", `/agents/${AGENT}/crons/c1/runs`],
+      ["GET", "/agents/other/config"],
+    ];
+    for (const [m, p] of probes) {
+      expect(brokerDecision(policy, m, p) === "allow").toBe(
+        policyAllows(policy, m, p),
+      );
+    }
+  });
+});
+
+describe("task-store and chat policies", () => {
+  const ts = (m: string, p: string) => brokerDecision(TASK_STORE_POLICY, m, p);
+  it("allows the skill calls", () => {
+    expect(ts("GET", "/tasks")).toBe("allow");
+    expect(ts("POST", "/tasks/bulk")).toBe("allow");
+    expect(ts("POST", "/tasks/t-1/claim")).toBe("allow");
+    expect(ts("POST", "/tasks/t-1/unblock")).toBe("allow");
+    expect(ts("PATCH", "/tasks/t-1")).toBe("allow");
+    expect(ts("POST", "/prs/claim")).toBe("allow");
+    expect(ts("POST", "/prs/p1/release")).toBe("allow");
+    expect(ts("GET", "/sessions/slug")).toBe("allow");
+    expect(ts("GET", "/verification-checks")).toBe("allow");
+  });
+  it("denies token minting, admin routes and deletes", () => {
+    expect(ts("POST", "/tokens")).toBe("deny");
+    expect(ts("GET", "/tokens")).toBe("deny");
+    expect(ts("GET", "/admin/keys")).toBe("deny");
+    expect(ts("DELETE", "/tasks/t-1")).toBe("deny");
+    expect(ts("POST", "/system-crons/abc/fire")).toBe("deny");
+  });
+  it("chat: threads yes, tokens no", () => {
+    expect(brokerDecision(CHAT_POLICY, "POST", "/threads/t1/messages")).toBe(
+      "allow",
+    );
+    expect(brokerDecision(CHAT_POLICY, "POST", "/tokens")).toBe("deny");
+    expect(brokerDecision(CHAT_POLICY, "DELETE", "/threads/t1")).toBe("deny");
+  });
+});
+
+describe("buildDefaultCredentialRoutes", () => {
+  it("builds the three http templates sourced from the agent env bundle", () => {
+    const routes = buildDefaultCredentialRoutes(OPTS);
+    expect(routes.map((r) => [r.name, r.kind, r.credentialSource])).toEqual([
+      ["task-store", "http", "agent-env:SHIPWRIGHT_TASK_STORE_TOKEN"],
+      ["admin", "http", "agent-env:SHIPWRIGHT_AGENT_TOOLS_API_KEY"],
+      ["chat", "http", "agent-env:SHIPWRIGHT_CHAT_SERVICE_TOKEN"],
+    ]);
+    for (const r of routes) {
+      expect(() => validateCredentialRouteInput(r)).not.toThrow();
+    }
+  });
+
+  it("builds only the requested names", () => {
+    const routes = buildDefaultCredentialRoutes({ ...OPTS, names: ["chat"] });
+    expect(routes.map((r) => r.name)).toEqual(["chat"]);
+  });
+});
+
+describe("applyDefaultCredentialRoutes", () => {
+  it("creates missing routes and skips existing ones", async () => {
+    const calls: string[] = [];
+    const service = {
+      async create(_agentId: string, input: { name: string }) {
+        calls.push(input.name);
+        if (input.name === "admin") throw new ConflictError("exists");
+        return {};
+      },
+    };
+    const { agentId: _a, ...rest } = OPTS;
+    const result = await applyDefaultCredentialRoutes(service, AGENT, rest);
+    expect(result).toEqual({
+      created: ["task-store", "chat"],
+      skipped: ["admin"],
+    });
+    expect(calls).toEqual(["task-store", "admin", "chat"]);
+  });
+
+  it("propagates other errors", async () => {
+    const service = {
+      async create(): Promise<unknown> {
+        throw new Error("db down");
+      },
+    };
+    const { agentId: _a, ...rest } = OPTS;
+    await expect(
+      applyDefaultCredentialRoutes(service, AGENT, rest),
+    ).rejects.toThrow("db down");
+  });
+});
