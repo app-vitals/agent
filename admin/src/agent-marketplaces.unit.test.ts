@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from "bun:test";
 import {
+  isUnpinnedMarketplaceRef,
   validateMarketplaceName,
   validateMarketplaceRef,
   validateMarketplaceSource,
@@ -68,5 +69,34 @@ describe("validateMarketplaceRef", () => {
   });
   it.each(["", "-x", "a b", "a..b", "x;rm"])("rejects %p", (ref) => {
     expect(() => validateMarketplaceRef(ref)).toThrow(UnprocessableEntityError);
+  });
+});
+
+describe("isUnpinnedMarketplaceRef", () => {
+  it.each([
+    undefined,
+    null,
+    "",
+    "  ",
+    "main",
+    "Main",
+    "MASTER",
+    "Develop",
+    "trunk",
+    "TRUNK",
+    "head",
+    "HEAD",
+  ])("is true for %p", (ref) => {
+    expect(isUnpinnedMarketplaceRef(ref)).toBe(true);
+  });
+
+  it.each([
+    "v1.2.3",
+    "1.0",
+    "abc1234",
+    "0123456789abcdef0123456789abcdef01234567",
+    "feature/pin-refs",
+  ])("is false for %s", (ref) => {
+    expect(isUnpinnedMarketplaceRef(ref)).toBe(false);
   });
 });

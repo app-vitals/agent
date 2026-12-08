@@ -135,7 +135,10 @@ import { deleteAgentFully } from "./agent-deletion.ts";
 import type { ManualStep } from "./agent-deletion-checklist.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
 import type { AgentGitHubAppService } from "./agent-github-apps.ts";
-import type { AgentMarketplaceService } from "./agent-marketplaces.ts";
+import {
+  type AgentMarketplaceService,
+  isUnpinnedMarketplaceRef,
+} from "./agent-marketplaces.ts";
 import {
   type AgentMcpServerService,
   serializeAgentMcpServer,
@@ -4323,6 +4326,17 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         );
       }
       // other errors — redirect back silently, like the tool routes
+      return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+    }
+    // Non-blocking: the marketplace is saved; this only recommends pinning.
+    if (isUnpinnedMarketplaceRef(ref)) {
+      return c.redirect(
+        agentSectionPath(agentId, "extensions", {
+          warning:
+            "Marketplace saved without a pinned ref. An empty ref or a branch follows the branch tip, so changes reach this agent without review. Pin a tag or commit sha instead.",
+        }),
+        302,
+      );
     }
     return c.redirect(agentSectionPath(agentId, "extensions"), 302);
   });
