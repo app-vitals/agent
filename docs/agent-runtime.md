@@ -83,8 +83,10 @@ kubelet probes stay green during setup.
   another owner's. While such a route is enabled, no token file is written and
   any earlier ones are removed (`createTokenWriter()` in `github-auth-deps.ts`);
   agents without one keep the file layer unchanged. `gh` (via `scripts/bin/gh`)
-  still reads the token files until the `gh` broker lands, so enable this route
-  only once `gh` no longer needs them.
+  still reads the token files: the broker's `gh` route kind
+  (`credential-broker-gh.ts`) exists, but the runtime does not yet set
+  `SHIPWRIGHT_GH_BROKER_URL`, so the wrapper stays on the file path. Enable this
+  route only once `gh` no longer needs them.
    The repeat ticks are wrapped in `singleFlight()` (`single-flight.ts`): a tick
    that outlasts the 60 s interval is skipped with a `[config-sync] tick skipped`
    warning rather than overlapping the next, since plugin installs spawn

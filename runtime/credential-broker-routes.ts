@@ -6,10 +6,10 @@
  * decrypted credentials; admin/src/agent-credential-routes.ts). Runs inside
  * the broker child, which holds the runtime key.
  *
- * This phase serves `http` and `git` routes whose credential is an agent env
- * value or a stored literal, plus `git` routes with the `github-app` source
- * (token chosen per owner from broker memory); `gh` routes and `http` routes
- * with `github-app` are skipped.
+ * This phase serves `http`, `git` and `gh` routes whose credential is an
+ * agent env value or a stored literal, plus `git` and `gh` routes with the
+ * `github-app` source (token chosen per owner from broker memory); `http`
+ * routes with `github-app` are skipped.
  *
  * Also the runtime-side opt-in probe (hasEnabledCredentialRoutes), which reads
  * the masked list and never sees a credential.
@@ -29,9 +29,11 @@ function isServedSource(source: string): boolean {
 }
 
 function isServed(r: ResolvedCredentialRoute): boolean {
-  if (r.credential.source === "github-app") return r.kind === "git";
+  if (r.credential.source === "github-app") {
+    return r.kind === "git" || r.kind === "gh";
+  }
   return (
-    (r.kind === "http" || r.kind === "git") &&
+    (r.kind === "http" || r.kind === "git" || r.kind === "gh") &&
     isServedSource(r.credential.source)
   );
 }
@@ -42,7 +44,7 @@ export function toBrokerRoutes(
 ): BrokerRoute[] {
   return routes.filter(isServed).map((r) => ({
     name: r.name,
-    ...(r.kind === "git" ? { kind: "git" as const } : {}),
+    ...(r.kind === "git" || r.kind === "gh" ? { kind: r.kind } : {}),
     upstream: r.upstream,
     policy: { methods: [...r.policy.methods], paths: [...r.policy.paths] },
     credential: r.credential.value || null,
@@ -319,14 +321,16 @@ export async function fetchEnabledHttpCredentialRoutes(
 }
 
 /**
- * True when the agent has at least one enabled `http` or `git` credential
- * route; false otherwise, so the broker stays off.
+ * True when the agent has at least one enabled `http`, `git` or `gh`
+ * credential route; false otherwise, so the broker stays off.
  */
 export async function hasEnabledCredentialRoutes(
   options: HasEnabledCredentialRoutesOptions,
 ): Promise<boolean> {
   const routes = await listEnabledCredentialRoutes(options);
-  return routes.some((r) => r.kind === "http" || r.kind === "git");
+  return routes.some(
+    (r) => r.kind === "http" || r.kind === "git" || r.kind === "gh",
+  );
 }
 
 /** Maps masked routes to child-env routing (token var from `agent-env:KEY`). */

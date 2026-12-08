@@ -12,10 +12,11 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 const GH_WRAPPER = join(import.meta.dir, "bin", "gh");
 let root: string;
@@ -127,6 +128,145 @@ describe("gh wrapper — owner hint", () => {
     const r = runGh(["pr", "list", "-R", "acme/x"], "acme", [shimDir]);
     expect(r.stdout).toContain("TOKEN=acme-token");
     expect(existsSync(marker)).toBe(false);
+  });
+});
+
+describe("gh wrapper — brokered forwarding", () => {
+  let server: ReturnType<typeof Bun.serve> | undefined;
+  const seen: Array<Record<string, unknown>> = [];
+
+  afterEach(() => {
+    server?.stop(true);
+    server = undefined;
+    seen.length = 0;
+  });
+
+  function frames(parts: Array<[number, string]>): Uint8Array {
+    const chunks = parts.map(([id, text]) => {
+      const payload = new TextEncoder().encode(text);
+      const out = new Uint8Array(5 + payload.length);
+      out[0] = id;
+      new DataView(out.buffer).setUint32(1, payload.length, false);
+      out.set(payload, 5);
+      return out;
+    });
+    return Buffer.concat(chunks);
+  }
+
+  function serve(respond: (body: Record<string, unknown>) => Response): string {
+    server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(req) {
+        const body = (await req.json()) as Record<string, unknown>;
+        seen.push({ path: new URL(req.url).pathname, ...body });
+        return respond(body);
+      },
+    });
+    return `http://127.0.0.1:${server.port}/gh`;
+  }
+
+  async function runBrokered(
+    url: string,
+    args: string[],
+    env: Record<string, string> = {},
+  ) {
+    const proc = Bun.spawn([GH_WRAPPER, ...args], {
+      cwd: root,
+      env: {
+        PATH: [stubDir, dirname(process.execPath), "/usr/bin", "/bin"].join(
+          ":",
+        ),
+        SHIPWRIGHT_GH_BROKER_URL: url,
+        ...env,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [out, err] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
+    return { status: await proc.exited, out, err };
+  }
+
+  test("forwards argv, cwd and the owner hint, and relays stdout, stderr and the exit code", async () => {
+    const url = serve(
+      () =>
+        new Response(
+          frames([
+            [1, "to-stdout\n"],
+            [2, "to-stderr\n"],
+            [3, "4"],
+          ]) as unknown as BodyInit,
+        ),
+    );
+    const r = await runBrokered(url, ["pr", "view", "1", "-R", "acme/x"], {
+      SHIPWRIGHT_GH_OWNER: "acme",
+    });
+    expect(r.out).toBe("to-stdout\n");
+    expect(r.err).toBe("to-stderr\n");
+    expect(r.status).toBe(4);
+    expect(seen).toEqual([
+      {
+        path: "/gh/exec",
+        argv: ["pr", "view", "1", "-R", "acme/x"],
+        cwd: root,
+        owner: "acme",
+      },
+    ]);
+  });
+
+  test("ignores token files and never runs the real gh", async () => {
+    setTokens({ acme: "acme-token" });
+    const url = serve(
+      () => new Response(frames([[3, "0"]]) as unknown as BodyInit),
+    );
+    // No owner hint: the direct path would fail with the teaching error.
+    const r = await runBrokered(url, ["pr", "list"], {
+      GH_TOKEN_FILE: join(home, "gh-token"),
+    });
+    expect(r.status).toBe(0);
+    expect(r.err).toBe("");
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.owner).toBeUndefined();
+  });
+
+  test("a denial prints the broker's message and exits 126", async () => {
+    const url = serve(() =>
+      Response.json({ error: "gh broker: denied: nope" }, { status: 403 }),
+    );
+    const r = await runBrokered(url, ["auth", "token"]);
+    expect(r.status).toBe(126);
+    expect(r.out).toBe("");
+    expect(r.err).toContain("gh broker: denied: nope");
+  });
+
+  test("a broker failure or a missing exit frame exits 125", async () => {
+    const down = await runBrokered("http://127.0.0.1:1/gh", ["pr", "list"]);
+    expect(down.status).toBe(125);
+    const url = serve(
+      () => new Response(frames([[1, "partial"]]) as unknown as BodyInit),
+    );
+    const cut = await runBrokered(url, ["pr", "list"]);
+    expect(cut.status).toBe(125);
+    expect(cut.err).toContain("without an exit code");
+  });
+
+  test("fails clearly when bun is not on PATH", () => {
+    // Only the tools the wrapper itself needs, so no bun can be found.
+    const toolDir = join(root, "tools");
+    mkdirSync(toolDir);
+    for (const tool of ["env", "bash", "dirname"]) {
+      symlinkSync(Bun.which(tool) as string, join(toolDir, tool));
+    }
+    const r = spawnSync(GH_WRAPPER, ["pr", "list"], {
+      cwd: root,
+      encoding: "utf8",
+      env: { PATH: toolDir, SHIPWRIGHT_GH_BROKER_URL: "http://127.0.0.1:1/gh" },
+    });
+    expect(r.status).toBe(127);
+    expect(r.stderr).toContain("bun is required");
   });
 });
 

@@ -67,10 +67,45 @@ describe("toBrokerRoutes", () => {
     ]);
   });
 
-  it("skips gh routes and github-app sources (later route types)", () => {
+  it("serves gh routes (kind kept), including the github-app source", () => {
+    const gh: ResolvedCredentialRoute = {
+      ...HTTP_ENV,
+      name: "gh",
+      kind: "gh",
+      upstream: "https://github.com",
+      policy: { methods: ["*"], paths: ["/acme/**"] },
+    };
     expect(
       toBrokerRoutes([
-        { ...HTTP_ENV, kind: "gh" },
+        gh,
+        {
+          ...gh,
+          name: "gh2",
+          credential: { source: "github-app", value: null },
+        },
+      ]),
+    ).toEqual([
+      {
+        name: "gh",
+        kind: "gh",
+        upstream: "https://github.com",
+        policy: { methods: ["*"], paths: ["/acme/**"] },
+        credential: SECRET,
+      },
+      {
+        name: "gh2",
+        kind: "gh",
+        upstream: "https://github.com",
+        policy: { methods: ["*"], paths: ["/acme/**"] },
+        credential: null,
+        credentialSource: "github-app",
+      },
+    ]);
+  });
+
+  it("skips http routes with the github-app source", () => {
+    expect(
+      toBrokerRoutes([
         { ...HTTP_ENV, credential: { source: "github-app", value: null } },
       ]),
     ).toEqual([]);
@@ -201,6 +236,15 @@ describe("hasEnabledCredentialRoutes", () => {
 
   const base = { apiUrl: "http://admin.test", agentId: "a1", apiKey: KEY };
 
+  it("is true with only an enabled gh route", async () => {
+    const f = fakeFetch(() =>
+      Response.json({ routes: [{ name: "g", kind: "gh", enabled: true }] }),
+    );
+    expect(await hasEnabledCredentialRoutes({ ...base, fetch: f.fn })).toBe(
+      true,
+    );
+  });
+
   it("is true when the masked list has an enabled http route", async () => {
     const f = fakeFetch(() =>
       Response.json({
@@ -224,7 +268,7 @@ describe("hasEnabledCredentialRoutes", () => {
         Response.json({
           routes: [
             { name: "t", kind: "http", enabled: false },
-            { name: "g", kind: "gh", enabled: true },
+            { name: "o", kind: "other", enabled: true },
           ],
         }),
       () => new Response("{}", { status: 404 }),

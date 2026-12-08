@@ -771,6 +771,7 @@ export async function startAgent(
       port: resolveCredentialBrokerPort(
         process.env.SHIPWRIGHT_CREDENTIAL_BROKER_PORT,
       ),
+      workspaceDir: config.paths.workspace,
       shouldRun: () => hasEnabledCredentialRoutes(brokerOptions),
     });
     const broker = credentialBroker;
