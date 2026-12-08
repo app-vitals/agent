@@ -11,7 +11,7 @@ The headline machine-checkable verdict — computed by `check-coverage-gate.ts`,
 | Field | Value |
 |---|---|
 | Feature coverage | 100% (target 90%) — source: docs/test-readiness/test-inventory.md |
-| Line coverage | 95.4274% (target 90%; repo `minLinePct` 94.9 met) — source: lcov snapshot c6d7cab (https://github.com/app-vitals/agent/actions/runs/47896822839) |
+| Line coverage | 95.4927% (target 90%; repo `minLinePct` 94.9 met) — source: lcov snapshot cc472cb (https://github.com/app-vitals/agent/actions/runs/48087262503) |
 | Branch coverage | not measured (target 80%) — source: not measured |
 | **Verdict** | **READY** |
 
@@ -23,9 +23,9 @@ The READY verdict is against the 90% line-coverage target; merged line coverage 
 
 | Layer | Existing tests | Inventory items | Coverage gap |
 |---|---|---|---|
-| Unit | ~280 files (+13 docs content tests) | ~15 logic families | a handful of modules without a direct test (see test-migration.md Promote / deepen) |
-| Integration | 135 files | ~17 boundary families | `runtime/github-auth-deps.ts` without a direct test |
-| Smoke | 64 files | 2 apps (admin, chat) plus runtime container contract | composition-root boot for chat (runtime entrypoint boot and chat route 401/403/404 paths are already covered) |
+| Unit | ~303 files (+15 docs content tests) | ~15 logic families | a handful of modules without a direct test (see test-migration.md Promote / deepen) |
+| Integration | 150 files | ~18 boundary families | the shared hardened-child and credential-broker entry modules without a direct test (exercised through the supervisor tests) |
+| Smoke | 82 files | 2 apps (admin, chat) plus runtime container contract | composition-root boot for chat (runtime entrypoint boot and chat route 401/403/404 paths are already covered) |
 | E2E | 18 Playwright files | 2 journey groups (mocked, real-stack) | none identified |
 
 ### Local-runnable status
@@ -45,7 +45,7 @@ The READY verdict is against the 90% line-coverage target; merged line coverage 
 
 | Aggregate wall-clock | Budget | Ratio |
 |---|---|---|
-| about 3.6 min | <15 min (Full PR pipeline) | 0.24 |
+| about 3.9 min | <15 min (Full PR pipeline) | 0.26 |
 
 **Tier 2 triggered:** no (yes/no — per speed-budgets' escalation formula)
 
@@ -69,7 +69,7 @@ Tier 2 not triggered — suite is within the Tier 1 aggregate budget.
 
 ## 3. The gap
 
-The suite matches the blueprint: naming convention, per-layer runner configs, canary entry point, real-Postgres integration jobs, per-layer lcov, chart checks inside `CI`, consolidated test-support, the MCP proxy lockdown and main-entry unit tests and the clean-checkout environment scrub all shipped in earlier cycles (T-001 to T-021, T-023 to T-026 released). One gap remains: there is no refresh loop for recorded external-API fixtures (T-022, plan-route, needs a human decision). Merged line coverage (95.4274%) clears the repo minimum, so `CI` is green on main.
+The suite matches the blueprint: naming convention, per-layer runner configs, canary entry point, real-Postgres integration jobs, per-layer lcov, chart checks inside `CI`, consolidated test-support, the MCP proxy lockdown, credential broker and main-entry unit tests and the clean-checkout environment scrub all shipped in earlier cycles (T-001 to T-021, T-023 to T-026 released). One gap remains: there is no refresh loop for recorded external-API fixtures (T-022, plan-route, needs a human decision). Merged line coverage (95.4927%) clears the repo minimum, so `CI` is green on main.
 
 ### Speed delta
 
@@ -77,7 +77,7 @@ The suite matches the blueprint: naming convention, per-layer runner configs, ca
 
 | Aggregate wall-clock | Budget | Ratio / time-to-close |
 |---|---|---|
-| about 3.6 min | <15 min (Full PR pipeline) | 0.24; about 11.4 min of headroom |
+| about 3.9 min | <15 min (Full PR pipeline) | 0.26; about 11.1 min of headroom |
 
 **Tier 2 triggered:** no (yes/no)
 
@@ -93,7 +93,7 @@ All earlier rails shipped (naming and runner exclusions, local Postgres docs, ch
 ### Milestone 2 — Critical-path coverage
 **DOD:** 100% of `critical` tier inventory items have passing tests at the prescribed layer.
 
-No open tasks. The process-hardening, tools-token, MCP OAuth, MCP proxy, admin audit trail and credential-route modules have unit, integration and smoke tests.
+No open tasks. The process-hardening, tools-token, MCP OAuth, MCP proxy, credential broker, admin audit trail and credential-route modules have unit, integration and smoke tests.
 
 ### Milestone 3 — Canary suite live
 **DOD:** canary not applicable -- deploy_model=undeclared
@@ -116,7 +116,7 @@ T-022 | M4 | scripts/, .github/workflows/ | infra | net-new | Design and add a r
 
 ## 6. Open risks
 
-- Merged coverage sits within 0.53 points of the 94.9 minimum, so any PR that adds code without tests may turn `CI` red; consider a minimum with a small tolerance or round-down policy in `scripts/check-coverage-min.ts`.
+- Merged coverage sits within 0.6 points of the 94.9 minimum, so any PR that adds code without tests may turn `CI` red; consider a minimum with a small tolerance or round-down policy in `scripts/check-coverage-min.ts`.
 - Branch coverage is not measured (lcov from bun carries no branch data), so the 80% branch target cannot be checked.
 - A clean-checkout `bun install && bun run test` can still fail the two python-extraction `SKILL.md` content tests on a host whose `python` shim does not resolve to a working interpreter; both pass where Python is installed.
 - Canary: deploy_model is undeclared, so Milestone 3 is skipped. Declare `## Deploy model` in CLAUDE.md to enable.
