@@ -65,9 +65,14 @@ describe("breaking-change gate wiring", () => {
     expect(i).toBeLessThan(gates.indexOf(step));
     const inst = gates[i];
     expect(inst.if).toBeUndefined();
-    expect(inst.env.SQUAWK_VERSION).toBe("2.74.0");
-    expect(inst.run).toContain("npm install -g");
-    expect(inst.run).toContain("squawk-cli@$SQUAWK_VERSION");
+    expect(inst.run).toContain("bun install --frozen-lockfile");
+    expect(inst.run).toContain(".github/tools/squawk");
+    expect(inst.run).toContain("GITHUB_PATH");
+    expect(inst.run).not.toContain("npm install");
+    const pkg = JSON.parse(
+      readFileSync(join(root, ".github/tools/squawk/package.json"), "utf8"),
+    );
+    expect(pkg.dependencies["squawk-cli"]).toBe("2.74.0");
     expect(inst.run).not.toContain("${{");
   });
   test("checkout has full history for merge-base", () => {
