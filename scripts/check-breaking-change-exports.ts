@@ -282,7 +282,7 @@ export type ExportsDeps = {
   /** Parent env to scrub for the break-check child. */
   env: Record<string, string | undefined>;
   /** Existing directories to symlink into each checkout so third-party imports resolve (node_modules). */
-  linkIntoCheckout?: (dest: string) => void;
+  linkIntoCheckout?: (dest: string, side: "base" | "head") => void;
   /** Existing directories to symlink into each declaration root so ambient types (bun-types) resolve. */
   linkIntoDecl?: (declRoot: string) => void;
   /** Lists `file#name` of exported `*Schema` constants in emitted declarations; defaults to `schemaExportNames`. */
@@ -378,7 +378,7 @@ function emitSide(
   mkdirSync(srcRoot, { recursive: true });
   mkdirSync(declRoot, { recursive: true });
   deps.checkout(rev, srcRoot);
-  deps.linkIntoCheckout?.(srcRoot);
+  deps.linkIntoCheckout?.(srcRoot, label);
 
   const plans = EXPORT_PACKAGES.map((p) => {
     const m = readManifest(srcRoot, p.dir);
@@ -724,6 +724,54 @@ export function reportSaysBreaking(reportPath: string): boolean {
   }
 }
 
+/** Prisma schemas whose generated clients the exported TS surface imports: [package dir, schema path]. */
+export const PRISMA_CLIENTS: readonly (readonly [string, string])[] = [
+  ["admin", "prisma/schema"],
+  ["chat", "prisma/schema.prisma"],
+];
+
+/** Generates the Prisma client of `pkgDir` inside `checkout` from that checkout's own schema; throws on failure. */
+export type PrismaGenerate = (
+  checkout: string,
+  pkgDir: string,
+  schema: string,
+) => void;
+
+/**
+ * Links dependencies into a checkout. Both sides share the working tree's
+ * node_modules. Generated Prisma clients are gitignored: the head side links
+ * the working tree's, while the base side generates its own from its own
+ * schemas, because base source does not type-check against a head client
+ * after a schema change (TS2322). A generate failure throws, so the gate
+ * fails closed rather than falling back to the head client.
+ */
+export function makeLinkIntoCheckout(
+  repoRoot: string,
+  generate: PrismaGenerate,
+): (dest: string, side: "base" | "head") => void {
+  const link = (dest: string, rel: string) => {
+    const target = join(repoRoot, rel);
+    if (!existsSync(target)) return;
+    const path = join(dest, rel);
+    mkdirSync(dirname(path), { recursive: true });
+    if (!existsSync(path)) symlinkSync(target, path);
+  };
+  return (dest, side) => {
+    for (const rel of [
+      "node_modules",
+      ...EXPORT_PACKAGES.map((p) => `${p.dir}/node_modules`),
+      "chat/node_modules",
+    ]) {
+      link(dest, rel);
+    }
+    for (const [dir, schema] of PRISMA_CLIENTS) {
+      if (side === "head") link(dest, `${dir}/prisma/client`);
+      // A base without the schema has no client to generate (nothing imports it).
+      else if (existsSync(join(dest, dir, schema))) generate(dest, dir, schema);
+    }
+  };
+}
+
 /** Real tools: `git archive`, the repo's tsc, and a pinned `npx @clerk/break-check`. */
 export async function realExportsDeps(
   repoRoot: string,
@@ -734,6 +782,18 @@ export async function realExportsDeps(
     status: r.signal ? null : r.status,
     error: !!r.error,
   });
+  const generatePrismaClient: PrismaGenerate = (checkout, pkgDir, schema) => {
+    const r = spawnSync(
+      join(repoRoot, "node_modules/.bin/prisma"),
+      ["generate", `--schema=${schema}`],
+      {
+        cwd: join(checkout, pkgDir),
+        stdio: "ignore",
+        env: { ...env } as NodeJS.ProcessEnv,
+      },
+    );
+    if (r.status !== 0 || r.error) throw new Error("prisma generate");
+  };
   return {
     env,
     checkout: (rev, dest) => {
@@ -747,24 +807,7 @@ export async function realExportsDeps(
       });
       if (tar.status !== 0 || tar.error) throw new Error("tar");
     },
-    linkIntoCheckout: (dest) => {
-      for (const rel of [
-        "node_modules",
-        ...EXPORT_PACKAGES.map((p) => `${p.dir}/node_modules`),
-        "chat/node_modules",
-        // Generated Prisma clients are gitignored, so a checkout lacks them.
-        // Both sides use the working tree's client; schema changes are
-        // covered by the Prisma contract paths, not by this classifier.
-        "admin/prisma/client",
-        "chat/prisma/client",
-      ]) {
-        const target = join(repoRoot, rel);
-        if (!existsSync(target)) continue;
-        const link = join(dest, rel);
-        mkdirSync(dirname(link), { recursive: true });
-        if (!existsSync(link)) symlinkSync(target, link);
-      }
-    },
+    linkIntoCheckout: makeLinkIntoCheckout(repoRoot, generatePrismaClient),
     linkIntoDecl: (dest) => {
       const target = join(repoRoot, "node_modules");
       const link = join(dest, "node_modules");
