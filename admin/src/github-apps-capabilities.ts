@@ -138,3 +138,35 @@ export function resolveGithubCapabilities(
       : { ...cap, status: "disabled", reason };
   });
 }
+
+const BY_ID = new Map(GITHUB_CAPABILITIES.map((c) => [c.id, c]));
+
+/** The capability table row for an id (every id has one). */
+export function githubCapability(id: GithubCapabilityId): GithubCapability {
+  return BY_ID.get(id) as GithubCapability;
+}
+
+/**
+ * Why a capability is refused for this state, or null when the state allows
+ * it. API refusals (Sync, installation repos) read their reason from here.
+ */
+export function githubCapabilityRefusal(
+  id: GithubCapabilityId,
+  state: GithubAppsState,
+): { state: Exclude<GithubAppsState, "both">; reason: string } | null {
+  if (state === "both") return null;
+  const reason = disabledReason(githubCapability(id).requirement, state);
+  return reason === null ? null : { state, reason };
+}
+
+/**
+ * The enterprise install/uninstall routes refuse when the installer App row
+ * is absent; both need the installer, so both name a lookup+installer
+ * capability.
+ */
+export const INSTALLER_APP_NOT_CONFIGURED_REASON =
+  "the installer App is not configured";
+export const INSTALLER_REFUSAL_CAPABILITIES = [
+  GITHUB_CAPABILITY_IDS.installOnOrg,
+  GITHUB_CAPABILITY_IDS.uninstallFromOrg,
+] as const;

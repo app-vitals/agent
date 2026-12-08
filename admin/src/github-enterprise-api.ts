@@ -40,6 +40,7 @@ import {
 import type { GithubAccessPreviewFn } from "./github-access-preview.ts";
 import { lookupKeysForApp } from "./github-agent-installation-crawler.ts";
 import { fetchAuthenticatedApp, fetchPublicApp } from "./github-app-api.ts";
+import { INSTALLER_APP_NOT_CONFIGURED_REASON } from "./github-apps-capabilities.ts";
 import {
   GITHUB_ENTERPRISE_APP_ROLES,
   type GitHubEnterpriseAppMetadata,
@@ -1126,7 +1127,7 @@ export function createGithubEnterpriseApp(
 
     const installer = await appService.get("installer", accountId);
     if (!installer) {
-      throw new ConflictError("the installer App is not configured");
+      throw new ConflictError(INSTALLER_APP_NOT_CONFIGURED_REASON);
     }
     const agent = await resolveAgentApp(body.agentId, body.appId);
     let clientId = agent.clientId;
@@ -1187,7 +1188,7 @@ export function createGithubEnterpriseApp(
 
     const installer = await appService.get("installer", accountId);
     if (!installer) {
-      throw new ConflictError("the installer App is not configured");
+      throw new ConflictError(INSTALLER_APP_NOT_CONFIGURED_REASON);
     }
     const agent = await resolveAgentApp(agentId, query.appId);
     const record = await port.agents.get(agentId);

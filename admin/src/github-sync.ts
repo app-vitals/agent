@@ -41,9 +41,12 @@ import {
   getAccessRowsAcrossKeys,
 } from "./github-agent-installation-crawler.ts";
 import {
-  GITHUB_APPS_STATE_REASONS,
-  type GithubAppsState,
-  type GithubAppsStateFn,
+  GITHUB_CAPABILITY_IDS,
+  githubCapabilityRefusal,
+} from "./github-apps-capabilities.ts";
+import type {
+  GithubAppsState,
+  GithubAppsStateFn,
 } from "./github-apps-state.ts";
 import { DEFAULT_REFRESH_STALENESS_CAP_MS } from "./github-repo-refresher.ts";
 import {
@@ -803,10 +806,14 @@ export class GithubSyncService {
     }
     if (this.deps.appsState) {
       const state = await this.deps.appsState(agent.accountId);
-      if (state !== "both") {
+      const refusal = githubCapabilityRefusal(
+        GITHUB_CAPABILITY_IDS.sync,
+        state,
+      );
+      if (refusal) {
         return none({
-          ...skippedPlan(GITHUB_APPS_STATE_REASONS[state]),
-          appsState: state,
+          ...skippedPlan(refusal.reason),
+          appsState: refusal.state,
         });
       }
     }
