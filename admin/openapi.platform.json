@@ -5187,7 +5187,7 @@
               "string",
               "null"
             ],
-            "description": "Null for the deployment-wide App."
+            "description": "The owning account. Apps are per account."
           },
           "role": {
             "type": "string",
@@ -5655,7 +5655,7 @@
               "string",
               "null"
             ],
-            "description": "Owning account; null or omitted = deployment-wide (platform admins only). Account callers may omit it or send their own account."
+            "description": "Owning account. Templates are per account with no deployment-wide scope: platform admins must name one (422 when null or omitted). Account callers may omit it or send their own account."
           },
           "specialty": {
             "type": [
@@ -10789,10 +10789,10 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "Account whose App pair to read/write. Omit for the deployment-wide pair."
+              "description": "Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422)."
             },
             "required": false,
-            "description": "Account whose App pair to read/write. Omit for the deployment-wide pair.",
+            "description": "Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422).",
             "name": "accountId",
             "in": "query"
           }
@@ -10856,10 +10856,10 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "Account whose App pair to read/write. Omit for the deployment-wide pair."
+              "description": "Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422)."
             },
             "required": false,
-            "description": "Account whose App pair to read/write. Omit for the deployment-wide pair.",
+            "description": "Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422).",
             "name": "accountId",
             "in": "query"
           }
@@ -10950,10 +10950,10 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "Account whose App pair to read/write. Omit for the deployment-wide pair."
+              "description": "Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422)."
             },
             "required": false,
-            "description": "Account whose App pair to read/write. Omit for the deployment-wide pair.",
+            "description": "Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422).",
             "name": "accountId",
             "in": "query"
           }
@@ -11080,10 +11080,10 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "Account whose App pair to read/write. Omit for the deployment-wide pair."
+              "description": "Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422)."
             },
             "required": false,
-            "description": "Account whose App pair to read/write. Omit for the deployment-wide pair.",
+            "description": "Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422).",
             "name": "accountId",
             "in": "query"
           }
@@ -11144,10 +11144,10 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "Account whose App pair to read/write. Omit for the deployment-wide pair."
+              "description": "Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422)."
             },
             "required": false,
-            "description": "Account whose App pair to read/write. Omit for the deployment-wide pair.",
+            "description": "Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422).",
             "name": "accountId",
             "in": "query"
           },
@@ -11289,10 +11289,10 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "Account whose App pair to read/write. Omit for the deployment-wide pair."
+              "description": "Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422)."
             },
             "required": false,
-            "description": "Account whose App pair to read/write. Omit for the deployment-wide pair.",
+            "description": "Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422).",
             "name": "accountId",
             "in": "query"
           }
@@ -11440,10 +11440,10 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "Account whose App pair to read/write. Omit for the deployment-wide pair."
+              "description": "Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422)."
             },
             "required": false,
-            "description": "Account whose App pair to read/write. Omit for the deployment-wide pair.",
+            "description": "Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422).",
             "name": "accountId",
             "in": "query"
           },
@@ -11671,7 +11671,7 @@
             }
           },
           "403": {
-            "description": "Forbidden (caller is not an account owner, or names another account / the deployment scope)",
+            "description": "Forbidden (caller is not an account owner, or names another account)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11697,7 +11697,7 @@
           "templates"
         ],
         "summary": "Create or replace an agent template",
-        "description": "Creates the template for the (accountId, specialty) scope, or replaces the items of the existing one (201 / 200). Account callers may only write their own account (403 otherwise); only platform admins write deployment-wide templates. 422 for an unknown specialty, a denylisted env key (per-agent credentials: Slack tokens, GH_TOKEN, Anthropic credentials, task-store URL/token), an invalid item payload, a cron item without a name key, a marketplace item with an invalid name, source or ref (same messages as POST /agents/:id/marketplaces), or a duplicate (kind, key). Env values are encrypted at rest; a secret env item sent as `\"***\"` keeps its stored value.",
+        "description": "Creates the template for the (accountId, specialty) scope, or replaces the items of the existing one (201 / 200). Account callers may only write their own account (403 otherwise); platform admins must name an account (templates are per account, there is no deployment-wide template). 422 for a missing or unknown account, an unknown specialty, a denylisted env key (per-agent credentials: Slack tokens, GH_TOKEN, Anthropic credentials, task-store URL/token), an invalid item payload, a cron item without a name key, a marketplace item with an invalid name, source or ref (same messages as POST /agents/:id/marketplaces), or a duplicate (kind, key). Env values are encrypted at rest; a secret env item sent as `\"***\"` keeps its stored value.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -11749,7 +11749,7 @@
             }
           },
           "403": {
-            "description": "Forbidden (caller is not an account owner, or names another account / the deployment scope)",
+            "description": "Forbidden (caller is not an account owner, or names another account)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11820,7 +11820,7 @@
             }
           },
           "403": {
-            "description": "Forbidden (caller is not an account owner, or names another account / the deployment scope)",
+            "description": "Forbidden (caller is not an account owner, or names another account)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11872,7 +11872,7 @@
             }
           },
           "403": {
-            "description": "Forbidden (caller is not an account owner, or names another account / the deployment scope)",
+            "description": "Forbidden (caller is not an account owner, or names another account)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11952,7 +11952,7 @@
             }
           },
           "403": {
-            "description": "Forbidden (caller is not an account owner, or names another account / the deployment scope)",
+            "description": "Forbidden (caller is not an account owner, or names another account)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12031,7 +12031,7 @@
             }
           },
           "403": {
-            "description": "Forbidden (caller is not an account owner, or names another account / the deployment scope)",
+            "description": "Forbidden (caller is not an account owner, or names another account)",
             "content": {
               "application/json": {
                 "schema": {

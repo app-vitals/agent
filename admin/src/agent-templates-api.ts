@@ -3,8 +3,8 @@
  * /templates API (ATP-1.3): list, read, create/replace and delete agent
  * templates and their items.
  *
- * Auth: platform admins (admin key or admin session) manage every template,
- * including deployment-wide ones. An account owner session (resolved through
+ * Auth: platform admins (admin key or admin session) manage every account's
+ * templates (templates are per account; there is no deployment-wide one). An account owner session (resolved through
  * the caller-scope resolver, never from the request) manages only that
  * account's templates, like the Settings > Templates page. Every other caller
  * (agent keys, platform.* keys, account members, users without an account)
@@ -59,7 +59,7 @@ const errorResponses = {
   401: { description: "Unauthorized", ...jsonError },
   403: {
     description:
-      "Forbidden (caller is not an account owner, or names another account / the deployment scope)",
+      "Forbidden (caller is not an account owner, or names another account)",
     ...jsonError,
   },
   404: {
@@ -107,7 +107,7 @@ const putTemplateRoute = createRoute({
   tags: ["templates"],
   summary: "Create or replace an agent template",
   description:
-    'Creates the template for the (accountId, specialty) scope, or replaces the items of the existing one (201 / 200). Account callers may only write their own account (403 otherwise); only platform admins write deployment-wide templates. 422 for an unknown specialty, a denylisted env key (per-agent credentials: Slack tokens, GH_TOKEN, Anthropic credentials, task-store URL/token), an invalid item payload, a cron item without a name key, a marketplace item with an invalid name, source or ref (same messages as POST /agents/:id/marketplaces), or a duplicate (kind, key). Env values are encrypted at rest; a secret env item sent as `"***"` keeps its stored value.',
+    'Creates the template for the (accountId, specialty) scope, or replaces the items of the existing one (201 / 200). Account callers may only write their own account (403 otherwise); platform admins must name an account (templates are per account, there is no deployment-wide template). 422 for a missing or unknown account, an unknown specialty, a denylisted env key (per-agent credentials: Slack tokens, GH_TOKEN, Anthropic credentials, task-store URL/token), an invalid item payload, a cron item without a name key, a marketplace item with an invalid name, source or ref (same messages as POST /agents/:id/marketplaces), or a duplicate (kind, key). Env values are encrypted at rest; a secret env item sent as `"***"` keeps its stored value.',
   request: {
     body: {
       content: { "application/json": { schema: PutTemplateBodySchema } },

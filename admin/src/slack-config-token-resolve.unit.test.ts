@@ -8,20 +8,22 @@ import {
 } from "./slack-config-token.ts";
 
 interface Row {
-  accountId: string | null;
+  accountId: string;
   slackTeamId?: string | null;
 }
 
-/** Fake resolver: rows by scope; records which scope minted tokens. */
+/**
+ * Fake resolver: rows by account; records which account minted tokens. Like
+ * the real service (account-consistency-6.3) there is no deployment-wide
+ * default: an account sees only its own row, no account sees nothing.
+ */
 function fake(rows: Row[]) {
   const used: Array<string | null> = [];
   const resolver = {
     get: async (accountId: string | null) =>
       rows.find((r) => r.accountId === accountId) ?? null,
     resolveForAccount: async (accountId: string) =>
-      rows.find((r) => r.accountId === accountId) ??
-      rows.find((r) => r.accountId === null) ??
-      null,
+      rows.find((r) => r.accountId === accountId) ?? null,
     withSlackConfigAccessToken: async <T>(
       accountId: string | null,
       fn: (t: string) => Promise<T>,
@@ -40,31 +42,12 @@ describe("hasStoredSlackConfigToken", () => {
       false,
     );
   });
-  test("true for the account row, the default row, and null account + default", async () => {
-    expect(
-      await hasStoredSlackConfigToken(
-        fake([{ accountId: "a1" }]).resolver,
-        "a1",
-      ),
-    ).toBe(true);
-    expect(
-      await hasStoredSlackConfigToken(
-        fake([{ accountId: null }]).resolver,
-        "a1",
-      ),
-    ).toBe(true);
-    expect(
-      await hasStoredSlackConfigToken(
-        fake([{ accountId: null }]).resolver,
-        null,
-      ),
-    ).toBe(true);
-    expect(
-      await hasStoredSlackConfigToken(
-        fake([{ accountId: "a1" }]).resolver,
-        null,
-      ),
-    ).toBe(false);
+  test("true only for the account's own row (no inheritance)", async () => {
+    const { resolver } = fake([{ accountId: "a1" }]);
+    expect(await hasStoredSlackConfigToken(resolver, "a1")).toBe(true);
+    expect(await hasStoredSlackConfigToken(resolver, "a2")).toBe(false);
+    expect(await hasStoredSlackConfigToken(resolver, null)).toBe(false);
+    expect(await hasStoredSlackConfigToken(resolver, undefined)).toBe(false);
   });
 });
 
@@ -79,8 +62,8 @@ describe("withSlackConfigToken", () => {
     expect(got).toBe("xoxe.xoxp-paste");
     expect(used).toEqual([]);
   });
-  test("account row overrides the default row", async () => {
-    const { resolver, used } = fake([{ accountId: null }, { accountId: "a1" }]);
+  test("mints from the account's own row", async () => {
+    const { resolver, used } = fake([{ accountId: "a2" }, { accountId: "a1" }]);
     const got = await withSlackConfigToken(
       resolver,
       { accountId: "a1" },
@@ -89,12 +72,15 @@ describe("withSlackConfigToken", () => {
     expect(got).toBe("minted-a1");
     expect(used).toEqual(["a1"]);
   });
-  test("falls back to the default row", async () => {
-    const { resolver, used } = fake([{ accountId: null }]);
-    expect(
-      await withSlackConfigToken(resolver, { accountId: "a9" }, async (t) => t),
-    ).toBe("minted-default");
-    expect(used).toEqual([null]);
+  test("never falls back to another account's row", async () => {
+    const { resolver, used } = fake([{ accountId: "a1" }]);
+    await expect(
+      withSlackConfigToken(resolver, { accountId: "a9" }, async (t) => t),
+    ).rejects.toThrow(/No .*Slack config token/);
+    await expect(
+      withSlackConfigToken(resolver, { accountId: null }, async (t) => t),
+    ).rejects.toThrow(/No .*Slack config token/);
+    expect(used).toEqual([]);
   });
   test("throws when nothing resolves", async () => {
     await expect(
@@ -126,25 +112,25 @@ describe("slackConfigTokenRequirement", () => {
 });
 
 describe("resolveSlackConfigTokenRequirement", () => {
-  test("compares against the account row, not the default row", async () => {
+  test("compares against the account's own row, not another account's", async () => {
     const { resolver } = fake([
-      { accountId: null, slackTeamId: "T-default" },
+      { accountId: "a2", slackTeamId: "T-other-acct" },
       { accountId: "a1", slackTeamId: "T-acct" },
     ]);
     expect(
       await resolveSlackConfigTokenRequirement(resolver, "a1", "T-acct"),
     ).toBe("optional");
     expect(
-      await resolveSlackConfigTokenRequirement(resolver, "a1", "T-default"),
+      await resolveSlackConfigTokenRequirement(resolver, "a1", "T-other-acct"),
     ).toBe("required");
   });
-  test("falls back to the default row", async () => {
-    const { resolver } = fake([{ accountId: null, slackTeamId: "T-default" }]);
+  test("another account's row never applies (no inheritance)", async () => {
+    const { resolver } = fake([{ accountId: "a2", slackTeamId: "T-2" }]);
     expect(
       await resolveSlackConfigTokenRequirement(resolver, "a1", "T-other"),
-    ).toBe("required");
+    ).toBe("optional");
     expect(
-      await resolveSlackConfigTokenRequirement(resolver, "a1", "T-default"),
+      await resolveSlackConfigTokenRequirement(resolver, null, "T-other"),
     ).toBe("optional");
   });
   test("no resolver, no row, or null team ids -> optional", async () => {
@@ -156,7 +142,7 @@ describe("resolveSlackConfigTokenRequirement", () => {
     ).toBe("optional");
     expect(
       await resolveSlackConfigTokenRequirement(
-        fake([{ accountId: null }]).resolver,
+        fake([{ accountId: "a1" }]).resolver,
         "a1",
         "T1",
       ),

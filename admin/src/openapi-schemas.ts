@@ -214,7 +214,7 @@ export const CreateAgentBodySchema = z
 /**
  * DELETE /agents/:id request body. Entirely optional — omit it (or the
  * xoxpToken field) to use the stored Slack config token when one resolves for
- * the agent's account (else the deployment default). With neither a pasted nor
+ * the agent's account (tokens are per account; nothing is inherited). With neither a pasted nor
  * a stored token, a present Slack app becomes a manual checklist entry instead
  * of a hard failure. A pasted xoxpToken wins over the stored token.
  */
@@ -2069,7 +2069,7 @@ export const PutTemplateBodySchema = z
   .object({
     accountId: z.string().nullable().optional().openapi({
       description:
-        "Owning account; null or omitted = deployment-wide (platform admins only). Account callers may omit it or send their own account.",
+        "Owning account. Templates are per account with no deployment-wide scope: platform admins must name one (422 when null or omitted). Account callers may omit it or send their own account.",
     }),
     specialty: z.string().nullable().optional().openapi({
       description: "Specialty the template applies to; null = every specialty.",

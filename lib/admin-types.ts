@@ -4701,7 +4701,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    /** @description Account whose App pair to read/write. Omit for the deployment-wide pair. */
+                    /** @description Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422). */
                     accountId?: string;
                 };
                 header?: never;
@@ -4762,7 +4762,7 @@ export interface paths {
         put: {
             parameters: {
                 query?: {
-                    /** @description Account whose App pair to read/write. Omit for the deployment-wide pair. */
+                    /** @description Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422). */
                     accountId?: string;
                 };
                 header?: never;
@@ -4832,7 +4832,7 @@ export interface paths {
         delete: {
             parameters: {
                 query?: {
-                    /** @description Account whose App pair to read/write. Omit for the deployment-wide pair. */
+                    /** @description Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422). */
                     accountId?: string;
                 };
                 header?: never;
@@ -4962,7 +4962,7 @@ export interface paths {
         post: {
             parameters: {
                 query?: {
-                    /** @description Account whose App pair to read/write. Omit for the deployment-wide pair. */
+                    /** @description Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422). */
                     accountId?: string;
                 };
                 header?: never;
@@ -5031,7 +5031,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    /** @description Account whose App pair to read/write. Omit for the deployment-wide pair. */
+                    /** @description Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422). */
                     accountId?: string;
                     agentId?: string;
                     /** @description Which of the agent's GitHub Apps to report installed state for (App id or row id). Required with agentId when the agent has more than one App. */
@@ -5150,7 +5150,7 @@ export interface paths {
         post: {
             parameters: {
                 query?: {
-                    /** @description Account whose App pair to read/write. Omit for the deployment-wide pair. */
+                    /** @description Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422). */
                     accountId?: string;
                 };
                 header?: never;
@@ -5273,7 +5273,7 @@ export interface paths {
         delete: {
             parameters: {
                 query: {
-                    /** @description Account whose App pair to read/write. Omit for the deployment-wide pair. */
+                    /** @description Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422). */
                     accountId?: string;
                     agentId: string;
                     /** @description Which of the agent's GitHub Apps to uninstall: the App's numeric id (or its AgentGitHubApp row id). Required when the agent has more than one App; defaults to the only App otherwise. */
@@ -5447,7 +5447,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (caller is not an account owner, or names another account / the deployment scope) */
+                /** @description Forbidden (caller is not an account owner, or names another account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5469,7 +5469,7 @@ export interface paths {
         };
         /**
          * Create or replace an agent template
-         * @description Creates the template for the (accountId, specialty) scope, or replaces the items of the existing one (201 / 200). Account callers may only write their own account (403 otherwise); only platform admins write deployment-wide templates. 422 for an unknown specialty, a denylisted env key (per-agent credentials: Slack tokens, GH_TOKEN, Anthropic credentials, task-store URL/token), an invalid item payload, a cron item without a name key, a marketplace item with an invalid name, source or ref (same messages as POST /agents/:id/marketplaces), or a duplicate (kind, key). Env values are encrypted at rest; a secret env item sent as `"***"` keeps its stored value.
+         * @description Creates the template for the (accountId, specialty) scope, or replaces the items of the existing one (201 / 200). Account callers may only write their own account (403 otherwise); platform admins must name an account (templates are per account, there is no deployment-wide template). 422 for a missing or unknown account, an unknown specialty, a denylisted env key (per-agent credentials: Slack tokens, GH_TOKEN, Anthropic credentials, task-store URL/token), an invalid item payload, a cron item without a name key, a marketplace item with an invalid name, source or ref (same messages as POST /agents/:id/marketplaces), or a duplicate (kind, key). Env values are encrypted at rest; a secret env item sent as `"***"` keeps its stored value.
          */
         put: {
             parameters: {
@@ -5520,7 +5520,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (caller is not an account owner, or names another account / the deployment scope) */
+                /** @description Forbidden (caller is not an account owner, or names another account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5596,7 +5596,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (caller is not an account owner, or names another account / the deployment scope) */
+                /** @description Forbidden (caller is not an account owner, or names another account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5649,7 +5649,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (caller is not an account owner, or names another account / the deployment scope) */
+                /** @description Forbidden (caller is not an account owner, or names another account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5728,7 +5728,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (caller is not an account owner, or names another account / the deployment scope) */
+                /** @description Forbidden (caller is not an account owner, or names another account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5792,7 +5792,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (caller is not an account owner, or names another account / the deployment scope) */
+                /** @description Forbidden (caller is not an account owner, or names another account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -8026,7 +8026,7 @@ export interface components {
             lookup: components["schemas"]["GithubEnterpriseApp"];
         };
         GithubEnterpriseApp: {
-            /** @description Null for the deployment-wide App. */
+            /** @description The owning account. Apps are per account. */
             accountId?: string | null;
             /** @example installer */
             role: string;
@@ -8175,7 +8175,7 @@ export interface components {
         /** @enum {string} */
         TemplateItemKind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting";
         PutTemplateBody: {
-            /** @description Owning account; null or omitted = deployment-wide (platform admins only). Account callers may omit it or send their own account. */
+            /** @description Owning account. Templates are per account with no deployment-wide scope: platform admins must name one (422 when null or omitted). Account callers may omit it or send their own account. */
             accountId?: string | null;
             /** @description Specialty the template applies to; null = every specialty. */
             specialty?: string | null;

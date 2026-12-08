@@ -36,7 +36,7 @@ export interface GithubLookupRepositories {
 
 /** The extension-facing lister (optional member of AdminPlatformServices). */
 export interface GithubLookupService {
-  /** Lists the account's App pair, else the deployment-wide pair (no argument: deployment-wide). */
+  /** Lists the account's own App pair (no argument: none, Apps are per account). */
   listRepositories(
     accountId?: string | null,
   ): Promise<GithubLookupRepositories>;
