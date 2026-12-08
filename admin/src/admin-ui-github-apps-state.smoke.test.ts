@@ -109,6 +109,14 @@ describe("admin UI — GitHub Apps state per account", () => {
     expect(html).toContain('data-reason="lookup-only"');
   });
 
+  it("another account's lookup App does not leak to the viewed agent's account", async () => {
+    const res = await get(setup({ "lookup:acct-1": true }, "acct-2"), admin);
+    const html = await res.text();
+    expect(html).toContain(
+      "is not configured, so repo access cannot be checked",
+    );
+  });
+
   it("an account's own installer App plus deployment-wide lookup resolves per role to both", async () => {
     const res = await get(
       setup({ "lookup:deployment": true, "installer:acct-1": true }),
