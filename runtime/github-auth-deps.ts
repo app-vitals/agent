@@ -198,6 +198,10 @@ export function buildGitHubAuthDeps(
     // the installations manager (see module docstring).
     writeToken: (token: string) => {
       if (opts.appTokenSink?.isRouted()) {
+        // Default token only: the broker serves it for every owner while it
+        // holds no per-owner tokens (AppTokenStore.tokenFor). This drops any
+        // per-owner tokens held, which are stale on this path anyway (the
+        // installations manager that refreshes them was never started).
         opts.appTokenSink.publish({ defaultToken: token });
         removeTokenFiles(agentHome);
         return;

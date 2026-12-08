@@ -74,12 +74,17 @@ export class AppTokenStore {
   }
 
   /**
-   * The token for `owner`. With an owner there is no fallback: an owner with
-   * no token gets null, never another owner's or the default token. Without
-   * an owner (null) the default installation's token.
+   * The token for `owner`. Without an owner (null) the default installation's
+   * token. With no per-owner tokens held at all (the single pinned
+   * installation, which only knows its installation id) every owner gets the
+   * default token, as the credential helper uses `gh-token` when there is no
+   * `gh-token.d/`. Once per-owner tokens are held there is no fallback: an
+   * owner with no token gets null, never another owner's or the default token.
    */
   tokenFor(owner: string | null): string | null {
-    if (owner === null) return this.defaultToken ?? null;
+    if (owner === null || this.owners.size === 0) {
+      return this.defaultToken ?? null;
+    }
     return this.owners.get(owner.toLowerCase()) ?? null;
   }
 

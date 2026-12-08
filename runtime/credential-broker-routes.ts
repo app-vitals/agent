@@ -226,7 +226,7 @@ async function fetchEnabledCredentialRoutes(
     );
     if (response.status === 404) {
       await response.body?.cancel().catch(() => {});
-      return response.status === 404 || response.status === 503 ? [] : null;
+      return [];
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});

@@ -1,12 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import {
-  AppTokenStore,
-  ownerFromRequest,
-} from "./credential-broker-app-tokens.ts";
-import {
   type BrokerRoute,
   createCredentialBrokerHandler,
 } from "./credential-broker.ts";
+import {
+  AppTokenStore,
+  ownerFromRequest,
+} from "./credential-broker-app-tokens.ts";
 import {
   encodeBrokerHandoff,
   encodeTokensCommand,
@@ -42,6 +42,23 @@ describe("AppTokenStore", () => {
     s.apply({ ownerTokens: { acme: "unit-new-acme" } });
     expect(s.tokenFor("beta")).toBeNull();
     expect(s.secrets().sort()).toEqual(["unit-new-acme", DEFAULT].sort());
+  });
+
+  it("serves the default token for every owner while it holds no per-owner tokens", () => {
+    const s = new AppTokenStore();
+    expect(s.tokenFor("acme")).toBeNull();
+    s.apply({ defaultToken: DEFAULT });
+    expect(s.tokenFor("acme")).toBe(DEFAULT);
+    expect(s.tokenFor("Beta")).toBe(DEFAULT);
+    expect(s.tokenFor(null)).toBe(DEFAULT);
+    s.apply({ defaultToken: DEFAULT, ownerTokens: { acme: ACME } });
+    expect(s.tokenFor("acme")).toBe(ACME);
+    expect(s.tokenFor("beta")).toBeNull();
+    // A default-only (pinned) update drops the per-owner tokens, so the
+    // default token is served again.
+    s.apply({ defaultToken: "unit-pinned-refresh" });
+    expect(s.tokenFor("acme")).toBe("unit-pinned-refresh");
+    expect(s.tokenFor("beta")).toBe("unit-pinned-refresh");
   });
 
   it("rejects an invalid owner name", () => {
@@ -106,11 +123,11 @@ describe("github-app git route", () => {
     ownerTokens: { acme: ACME, beta: BETA },
   });
 
-  async function call(path: string) {
+  async function call(path: string, appTokens: AppTokenStore = store) {
     const seen: string[] = [];
     const handler = createCredentialBrokerHandler({
       routes: () => [route],
-      appTokens: store,
+      appTokens,
       write: () => {},
       fetch: (async (_url: string, init: RequestInit) => {
         seen.push(new Headers(init.headers).get("authorization") ?? "");
@@ -133,6 +150,18 @@ describe("github-app git route", () => {
   it("is unavailable for an in-scope owner without a token (never another owner's)", async () => {
     const r = await call("/git/gamma/x.git/info/refs?service=git-upload-pack");
     expect(r).toEqual({ status: 503, seen: [] });
+  });
+
+  it("sends the default token for a pinned single installation (no per-owner tokens)", async () => {
+    const pinned = new AppTokenStore({
+      defaultToken: DEFAULT,
+      ownerTokens: {},
+    });
+    const r = await call(
+      "/git/acme/app.git/info/refs?service=git-upload-pack",
+      pinned,
+    );
+    expect(r).toEqual({ status: 200, seen: [basic(DEFAULT)] });
   });
 });
 
