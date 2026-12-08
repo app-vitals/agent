@@ -15,7 +15,6 @@ import {
   isPluginScriptPreCheck,
   resolveMintKind,
   RUNTIME_TOKEN_DENYLIST,
-  ruleMatches,
   runtimeTokenDecision,
   runtimeTokenDenied,
   TOOLS_TOKEN_POLICY,
@@ -112,20 +111,6 @@ describe("toolsTokenDecision", () => {
   it("every table entry has a unique method+path key", () => {
     const keys = TOOLS_TOKEN_POLICY.map((r) => `${r.method} ${r.path}`);
     expect(new Set(keys).size).toBe(keys.length);
-  });
-
-  it("ruleMatches treats {param} as exactly one segment", () => {
-    const rule: ToolsTokenPolicyRule = {
-      method: "GET",
-      path: "/agents/{id}/x",
-      decision: "deny",
-    };
-    expect(ruleMatches(rule, "GET", "/agents/a/x")).toBe(true);
-    expect(ruleMatches(rule, "GET", "/agents/a/b/x")).toBe(false);
-    expect(ruleMatches(rule, "GET", "/agents/a/x/y")).toBe(false);
-    expect(
-      ruleMatches({ ...rule, subpaths: true }, "GET", "/agents/a/x/y"),
-    ).toBe(true);
   });
 });
 

@@ -42,8 +42,15 @@ import { ForbiddenError } from "./errors.ts";
 
 export type ToolsTokenDecision = "allow" | "deny";
 
-export interface ToolsTokenPolicyRule extends RoutePolicyRule {
+// Structurally a RoutePolicyRule (lib/route-policy.ts) plus a decision; kept as
+// its own declaration until consumers move to RoutePolicyRule.
+export interface ToolsTokenPolicyRule {
+  method: string;
+  /** Path template; `{name}` matches exactly one segment. */
+  path: string;
   decision: ToolsTokenDecision;
+  /** Also match any deeper path below `path`. */
+  subpaths?: boolean;
   /** Why; recorded for the platform table, optional for extensions. */
   note?: string;
 }
@@ -614,8 +621,7 @@ export function runtimeTokenDenied(method: string, path: string): boolean {
 // ─── Matching ─────────────────────────────────────────────────────────────────
 
 // One matcher for the tools-token table and the credential broker's route
-// policies (lib/route-policy.ts).
-export { normalizePolicyPath, ruleMatches };
+// policies: imported from lib/route-policy.ts.
 
 /**
  * The decision for a tools-kind caller on method+path. Any matching rule
