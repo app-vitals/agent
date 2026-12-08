@@ -233,6 +233,36 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
     note: "mcp server write",
   },
   {
+    method: "GET",
+    path: "/agents/{id}/credential-routes",
+    decision: A,
+    note: "masked read",
+  },
+  {
+    method: "GET",
+    path: "/agents/{id}/credential-routes/resolved",
+    decision: D,
+    note: "decrypted credentials; runtime-kind token only",
+  },
+  {
+    method: "POST",
+    path: "/agents/{id}/credential-routes",
+    decision: D,
+    note: "credential route write",
+  },
+  {
+    method: "PATCH",
+    path: "/agents/{id}/credential-routes/{routeId}",
+    decision: D,
+    note: "credential route write",
+  },
+  {
+    method: "DELETE",
+    path: "/agents/{id}/credential-routes/{routeId}",
+    decision: D,
+    note: "credential route write",
+  },
+  {
     method: "POST",
     path: "/agents/{id}/mcp-oauth/probe",
     decision: D,
@@ -527,6 +557,17 @@ export const RUNTIME_TOKEN_DENYLIST: readonly ToolsTokenPolicyRule[] = [
   RD("POST", "/agents/{id}/mcp-servers", "mcp server write"),
   RD("PATCH", "/agents/{id}/mcp-servers/{serverId}", "mcp server write"),
   RD("DELETE", "/agents/{id}/mcp-servers/{serverId}", "mcp server write"),
+  RD("POST", "/agents/{id}/credential-routes", "credential route write"),
+  RD(
+    "PATCH",
+    "/agents/{id}/credential-routes/{routeId}",
+    "credential route write",
+  ),
+  RD(
+    "DELETE",
+    "/agents/{id}/credential-routes/{routeId}",
+    "credential route write",
+  ),
   RD("POST", "/agents/{id}/mcp-oauth/probe", "mcp oauth connect"),
   RD(
     "POST",

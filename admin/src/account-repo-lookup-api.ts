@@ -1,10 +1,10 @@
 /**
  * admin/src/account-repo-lookup-api.ts
- * Admin-only account lookup by repo (MA-2.5):
+ * Admin and platform-reader account lookup by repo (MA-2.5):
  *   POST /account-lookup/by-repos  {repos} ->
  *     {repos:[{repo,accountIds}], singleAccount, singleAccountId}
- * Auth: admin cookie or scope "*" key (service credential); every other
- * caller class gets 403, unauthenticated callers 401.
+ * Auth: admin cookie, scope "*" key or a platform.read/platform.ops key
+ * (service credential); every other caller class gets 403, unauthenticated callers 401.
  */
 
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
@@ -16,8 +16,9 @@ import {
   type AdminApiKey,
   type AdminAuthEnv,
   createAdminAuthFactory,
+  requireAdminOrPlatformReader,
 } from "./api-auth.ts";
-import { ApiError, ForbiddenError } from "./errors.ts";
+import { ApiError } from "./errors.ts";
 import {
   AccountRepoLookupBodySchema,
   AccountRepoLookupResponseSchema,
@@ -41,7 +42,7 @@ const lookupRoute = createRoute({
   tags: ["accounts"],
   summary: "Resolve repos to the accounts of the agents that list them",
   description:
-    "Admin-only. For each repo, the distinct accounts of the agents that list it, matched case-insensitively. An agent with no account counts as the default account. Also reports whether the deployment has exactly one account and its id.",
+    "Admin or platform.read/platform.ops. For each repo, the distinct accounts of the agents that list it, matched case-insensitively. An agent with no account counts as the default account. Also reports whether the deployment has exactly one account and its id.",
   request: {
     body: {
       content: { "application/json": { schema: AccountRepoLookupBodySchema } },
@@ -56,7 +57,10 @@ const lookupRoute = createRoute({
     },
     400: { description: "Bad request", ...jsonError },
     401: { description: "Unauthorized", ...jsonError },
-    403: { description: "Forbidden (non-admin caller)", ...jsonError },
+    403: {
+      description: "Forbidden (not an admin or platform reader)",
+      ...jsonError,
+    },
   },
 });
 
@@ -99,9 +103,7 @@ export function createAccountRepoLookupApp(
   );
 
   app.openapi(lookupRoute, async (c) => {
-    if (c.get("isAdmin") !== true) {
-      throw new ForbiddenError("Admin access required");
-    }
+    requireAdminOrPlatformReader(c);
     const { repos } = c.req.valid("json");
     return c.json(await deps.lookup.lookupByRepos(repos), 200);
   });

@@ -53,6 +53,7 @@ import type {
   MessageTokens,
   ThreadStats,
 } from "./http-chat-client.ts";
+import { type PageHelp, renderPageHelpTip } from "./page-help.ts";
 import { renderPushToggle } from "./push-toggle.ts";
 import type { SpecialtyOption } from "./specialty-types.ts";
 
@@ -667,6 +668,8 @@ export interface RenderNewLocalAgentPageOptions {
    * (platform admins) adds the explicit env override box.
    */
   template?: RenderNewLocalAgentPageOptionsTemplate;
+  /** Page-level help (page-help.ts) shown beside the title; absent shows none. */
+  pageHelp?: PageHelp;
 }
 
 export function renderNewLocalAgentPage(
@@ -810,7 +813,7 @@ export function renderNewLocalAgentPage(
     <div class="page-header">
       <div>
         <a href="/admin/agents" style="font-size:13px;color:var(--vos-text-muted);text-decoration:none">← Agents</a>
-        <h1 class="page-title" style="margin-top:4px">New Agent</h1>
+        <h1 class="page-title" style="margin-top:4px">New Agent${renderPageHelpTip(opts?.pageHelp, "new-agent", "New Agent")}</h1>
       </div>
     </div>
     ${errorHtml}
@@ -1391,6 +1394,8 @@ export interface RenderAgentDetailPageOptions {
    * a name, renders that row without one.
    */
   cronHelp?: CronHelpLookup;
+  /** Page-level help (page-help.ts) shown in the header; absent shows none. */
+  pageHelp?: PageHelp;
   /** PMK-1.5: remote AgentMarketplace rows for the Marketplaces card. */
   marketplaces?: MarketplaceItem[];
   /** The agent's MCP servers (masked); absent hides the MCP Servers card. */
@@ -2634,6 +2639,7 @@ export function renderAgentDetailPage(
         <div style="margin-top:4px">
           <span style="font-size:13px;color:var(--vos-text-muted)">Type: <span class="mono">${escapeHtml(agent.specialty)}</span></span>
           ${agent.slackId ? `<span style="font-size:13px;color:var(--vos-text-muted)">Slack ID: <span class="mono">${escapeHtml(agent.slackId)}</span></span>` : ""}
+          ${opts?.pageHelp ? `<span data-page-help="agent-detail" style="font-size:13px;color:var(--vos-text-muted);margin-left:12px">About this page ${renderPageHelpTip(opts.pageHelp, "agent-detail", "the agent page")}</span>` : ""}
         </div>
       </div>
       ${

@@ -1,9 +1,9 @@
 /**
  * admin/src/principals-api.ts
- * Admin-only /principals lookup API (ACM-1.1):
+ * Admin and platform-reader /principals lookup API (ACM-1.1):
  *   POST /principals/lookup   {ids} -> {principals:[{id,type,email}], notFound:[id]}
  *   GET  /principals/by-email ?email= -> {id,type,email} (404 when unknown)
- * Auth: admin cookie or scope "*" key; every other caller class gets 403.
+ * Auth: admin cookie, scope "*" key or a platform.read/platform.ops key; every other caller class gets 403.
  */
 
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
@@ -14,8 +14,9 @@ import {
   type AdminApiKey,
   type AdminAuthEnv,
   createAdminAuthFactory,
+  requireAdminOrPlatformReader,
 } from "./api-auth.ts";
-import { ApiError, ForbiddenError, NotFoundError } from "./errors.ts";
+import { ApiError, NotFoundError } from "./errors.ts";
 import {
   ErrorSchema,
   PrincipalByEmailQuerySchema,
@@ -38,7 +39,10 @@ const jsonError = { content: { "application/json": { schema: ErrorSchema } } };
 
 const errorResponses = {
   401: { description: "Unauthorized", ...jsonError },
-  403: { description: "Forbidden (non-admin caller)", ...jsonError },
+  403: {
+    description: "Forbidden (not an admin or platform reader)",
+    ...jsonError,
+  },
 };
 
 const lookupRoute = createRoute({
@@ -47,7 +51,7 @@ const lookupRoute = createRoute({
   tags: ["principals"],
   summary: "Batch-resolve principal ids",
   description:
-    "Admin-only. Resolves AccountMember ids (type user) and Agent ids (type agent) to type and email. Agents have no email (null). Unknown ids are listed in notFound; they are not an error.",
+    "Admin or platform.read/platform.ops. Resolves AccountMember ids (type user) and Agent ids (type agent) to type and email. Agents have no email (null). Unknown ids are listed in notFound; they are not an error.",
   request: {
     body: {
       content: { "application/json": { schema: PrincipalLookupBodySchema } },
@@ -71,7 +75,7 @@ const byEmailRoute = createRoute({
   tags: ["principals"],
   summary: "Resolve an email to its principal id",
   description:
-    "Admin-only. Case-insensitive (emails are stored lowercased). 404 when no member has the email.",
+    "Admin or platform.read/platform.ops. Case-insensitive (emails are stored lowercased). 404 when no member has the email.",
   request: { query: PrincipalByEmailQuerySchema },
   responses: {
     200: {
@@ -122,20 +126,14 @@ export function createPrincipalsApp(
     })(),
   );
 
-  const requireAdmin = (c: { get: (k: "isAdmin") => unknown }) => {
-    if (c.get("isAdmin") !== true) {
-      throw new ForbiddenError("Admin access required");
-    }
-  };
-
   app.openapi(lookupRoute, async (c) => {
-    requireAdmin(c);
+    requireAdminOrPlatformReader(c);
     const { ids } = c.req.valid("json");
     return c.json(await deps.lookup.resolveMany(ids), 200);
   });
 
   app.openapi(byEmailRoute, async (c) => {
-    requireAdmin(c);
+    requireAdminOrPlatformReader(c);
     const { email } = c.req.valid("query");
     const principal = await deps.lookup.findIdByEmail(email);
     if (!principal) throw new NotFoundError("no principal with that email");

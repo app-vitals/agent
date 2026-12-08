@@ -39,6 +39,8 @@ Every external dependency from the inventory, with its local substitute. No test
 | DNS resolution and outbound fetch (SSRF guard in `mcp-oauth-ssrf.ts`) | Injected resolver and fetch returning scripted addresses (IPv4/IPv6 private, mapped, NAT64, 6to4, redirect chains); no real DNS in any layer | `admin/src/mcp-oauth-ssrf.ts` (injection seam) |
 | Stdio MCP backends (proxy children, Slack MCP server) | Fixture stdio servers (`stdio-server.ts`, `failing-preload.ts`) spawned by the real supervisor; Slack MCP exercised over a stdio harness against the fake Slack client | `runtime/fixtures/mcp-proxy/` |
 | Per-connection advisory lock (token refresh across replicas) | Real Postgres; two concurrent resolvers on separate pool connections | `admin/src/mcp-oauth-token-resolver.ts` integration test |
+| Admin audit trail (structured log line plus best-effort `AdminAuditEvent` insert, daily retention delete) | Real Postgres for reader, insert and retention delete; captured log sink and a throwing insert stub for the "log first, insert failure never alters the caller" path; injected clock for the retention window; fake app for the route-sweep drift check | `admin/src/audit-recorder.ts`, `audit-retention-sweeper.ts` (injection seams) |
+| Agent credential routes (outbound http/git/gh credential injection, write-only secrets) | Real Postgres for the store; pure route matching and validation at unit; secrets asserted absent from every response and log via the shared redaction helper | `admin/src/agent-credential-routes.ts` |
 | Helm | `helm lint` and `helm template` rendered output checks, no cluster | `charts/tests/render.test.sh` |
 
 **Blockers (no clean local substitute):**

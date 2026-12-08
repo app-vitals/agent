@@ -2982,6 +2982,340 @@ export interface paths {
         };
         trace?: never;
     };
+    "/agents/{id}/credential-routes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List credential routes
+         * @description Returns the agent's credential routes by name. A literal credential is shown as `***`; its value is never returned.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description List of credential routes */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentCredentialRoutesWrapper"];
+                    };
+                };
+                /** @description Credential routes not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Add a credential route
+         * @description Adds a credential route to the agent. A literal credential is encrypted and never returned. 409 when the agent already has this `name`; 422 on an invalid or unknown field. Only the agent's owner or an admin may call this (403 otherwise).
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["CreateAgentCredentialRouteBody"];
+                };
+            };
+            responses: {
+                /** @description Credential route added */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentCredentialRouteWrapper"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Only the agent owner or an admin */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Name already used */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Invalid or unknown field */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Credential routes not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{id}/credential-routes/resolved": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Resolve credential routes (runtime only)
+         * @description Returns the agent's enabled credential routes with decrypted credentials. Accepted only for the agent's own runtime-kind token: tools-kind tokens, other agents' tokens, admin keys and sessions get 403.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Enabled credential routes with decrypted credentials */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentCredentialRoutesResolvedWrapper"];
+                    };
+                };
+                /** @description Not a runtime-kind token */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Credential routes not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{id}/credential-routes/{routeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a credential route
+         * @description Removes the route by id. 404 when the id does not exist or belongs to a different agent.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    routeId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Credential route removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Only the agent owner or an admin */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Credential route not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Credential routes not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Update a credential route
+         * @description Partial update: omitted fields are unchanged. `credentialValue` rotates a stored literal and is never returned.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    routeId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["UpdateAgentCredentialRouteBody"];
+                };
+            };
+            responses: {
+                /** @description Credential route updated */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentCredentialRouteWrapper"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Only the agent owner or an admin */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Credential route not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Name already used */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Invalid or unknown field */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Credential routes not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
     "/agents/{id}/mcp-oauth/probe": {
         parameters: {
             query?: never;
@@ -5494,7 +5828,7 @@ export interface paths {
         put?: never;
         /**
          * Batch-resolve principal ids
-         * @description Admin-only. Resolves AccountMember ids (type user) and Agent ids (type agent) to type and email. Agents have no email (null). Unknown ids are listed in notFound; they are not an error.
+         * @description Admin or platform.read/platform.ops. Resolves AccountMember ids (type user) and Agent ids (type agent) to type and email. Agents have no email (null). Unknown ids are listed in notFound; they are not an error.
          */
         post: {
             parameters: {
@@ -5536,7 +5870,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (non-admin caller) */
+                /** @description Forbidden (not an admin or platform reader) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5562,7 +5896,7 @@ export interface paths {
         };
         /**
          * Resolve an email to its principal id
-         * @description Admin-only. Case-insensitive (emails are stored lowercased). 404 when no member has the email.
+         * @description Admin or platform.read/platform.ops. Case-insensitive (emails are stored lowercased). 404 when no member has the email.
          */
         get: {
             parameters: {
@@ -5602,7 +5936,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (non-admin caller) */
+                /** @description Forbidden (not an admin or platform reader) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -5613,6 +5947,86 @@ export interface paths {
                 };
                 /** @description No principal with that email */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/audit-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List admin audit events
+         * @description Platform-admin only (admin session or `*` key); platform readers, agent keys and tokens and member sessions get 403. Newest first, filtered by agentId, accountId, actorName, action, outcome and a createdAt range (from inclusive, to exclusive). Cursor pagination: pass the previous page's nextCursor as `cursor`; `limit` defaults to 50 and is capped at 200. An unknown query parameter or an invalid cursor is a 400. A read: it never writes an audit event.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    agentId?: string;
+                    accountId?: string;
+                    actorName?: string;
+                    action?: string;
+                    outcome?: "success" | "denied" | "failed";
+                    /** @description Inclusive lower bound on createdAt */
+                    from?: string;
+                    /** @description Exclusive upper bound on createdAt */
+                    to?: string;
+                    /** @description Page size (max 200) */
+                    limit?: number;
+                    /** @description nextCursor from the previous page */
+                    cursor?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description A page of audit events */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AuditEventsListResponse"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden (not a platform admin) */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -5641,7 +6055,7 @@ export interface paths {
         put?: never;
         /**
          * Resolve repos to the accounts of the agents that list them
-         * @description Admin-only. For each repo, the distinct accounts of the agents that list it, matched case-insensitively. An agent with no account counts as the default account. Also reports whether the deployment has exactly one account and its id.
+         * @description Admin or platform.read/platform.ops. For each repo, the distinct accounts of the agents that list it, matched case-insensitively. An agent with no account counts as the default account. Also reports whether the deployment has exactly one account and its id.
          */
         post: {
             parameters: {
@@ -5683,7 +6097,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (non-admin caller) */
+                /** @description Forbidden (not an admin or platform reader) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6909,6 +7323,123 @@ export interface components {
             builtin?: "slack";
             settings?: components["schemas"]["McpBuiltinSlackSettingsInput"];
         };
+        AgentCredentialRoutesWrapper: {
+            routes: components["schemas"]["AgentCredentialRoute"][];
+        };
+        AgentCredentialRoute: {
+            /** @example clx1234567890 */
+            id: string;
+            /** @example clx1234567890 */
+            agentId: string;
+            /** @example widgets-api */
+            name: string;
+            /**
+             * @description `http` routes plain HTTP(S) calls, `git` git-over-https, `gh` GitHub API calls. `git` and `gh` upstreams must be https.
+             * @enum {string}
+             */
+            kind: "http" | "git" | "gh";
+            /** @example https://api.example.com/ */
+            upstream: string;
+            /**
+             * @description `agent-env:KEY` (an agent env var), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`).
+             * @example agent-env:WIDGETS_KEY
+             */
+            credentialSource: string;
+            /**
+             * @description `***` for a literal source; null otherwise.
+             * @example ***
+             */
+            credentialValue: string | null;
+            policy: components["schemas"]["CredentialRoutePolicy"];
+            enabled: boolean;
+            /**
+             * Format: date-time
+             * @example 2026-01-01T00:00:00.000Z
+             */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @example 2026-01-01T00:00:00.000Z
+             */
+            updatedAt: string;
+        };
+        CredentialRoutePolicy: {
+            /**
+             * @description Allowed HTTP methods (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS), or `["*"]` for all. Upper-cased and de-duplicated.
+             * @example [
+             *       "GET"
+             *     ]
+             */
+            methods: string[];
+            /**
+             * @description Allowed path patterns: start with `/`; `*` is one whole segment; `**` is only allowed as the last segment.
+             * @example [
+             *       "/v1/**"
+             *     ]
+             */
+            paths: string[];
+        };
+        AgentCredentialRouteWrapper: {
+            route: components["schemas"]["AgentCredentialRoute"];
+        };
+        /** @description Unknown fields are rejected with 422. */
+        CreateAgentCredentialRouteBody: {
+            /** @example widgets-api */
+            name: string;
+            /**
+             * @description `http` routes plain HTTP(S) calls, `git` git-over-https, `gh` GitHub API calls. `git` and `gh` upstreams must be https.
+             * @enum {string}
+             */
+            kind: "http" | "git" | "gh";
+            /** @example https://api.example.com */
+            upstream: string;
+            /** @description `agent-env:KEY` (an agent env var), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`). */
+            credentialSource: string;
+            /** @description Required with (and only allowed for) a `literal` source. Write-only: encrypted at rest, shown as `***`. */
+            credentialValue?: string;
+            policy: components["schemas"]["CredentialRoutePolicy"];
+            enabled?: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        AgentCredentialRoutesResolvedWrapper: {
+            routes: components["schemas"]["AgentCredentialRouteResolved"][];
+        };
+        AgentCredentialRouteResolved: {
+            id: string;
+            name: string;
+            /**
+             * @description `http` routes plain HTTP(S) calls, `git` git-over-https, `gh` GitHub API calls. `git` and `gh` upstreams must be https.
+             * @enum {string}
+             */
+            kind: "http" | "git" | "gh";
+            upstream: string;
+            policy: components["schemas"]["CredentialRoutePolicy"];
+            credential: components["schemas"]["AgentCredentialRouteResolvedCredential"];
+        };
+        AgentCredentialRouteResolvedCredential: {
+            source: string;
+            /** @description Decrypted value. Never log. Null for `github-app` or an agent-env key that is not set. */
+            value: string | null;
+        };
+        /** @description Partial update. Unknown fields are rejected with 422. */
+        UpdateAgentCredentialRouteBody: {
+            name?: string;
+            /**
+             * @description `http` routes plain HTTP(S) calls, `git` git-over-https, `gh` GitHub API calls. `git` and `gh` upstreams must be https.
+             * @enum {string}
+             */
+            kind?: "http" | "git" | "gh";
+            upstream?: string;
+            /** @description `agent-env:KEY` (an agent env var), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`). */
+            credentialSource?: string;
+            /** @description Rotates a stored literal. Write-only. Changing `credentialSource` away from `literal` clears the stored value. */
+            credentialValue?: string;
+            policy?: components["schemas"]["CredentialRoutePolicy"];
+            enabled?: boolean;
+        } & {
+            [key: string]: unknown;
+        };
         McpOAuthProbeResult: {
             /**
              * @description `none`: no sign-in needed. `oauth`: the server supports OAuth. `header`: a pasted token or header is needed.
@@ -7695,6 +8226,36 @@ export interface components {
         };
         PrincipalLookupBody: {
             ids: string[];
+        };
+        AuditEventsListResponse: {
+            events: components["schemas"]["AuditEvent"][];
+            /** @description Pass as `cursor` for the next page; null on the last page */
+            nextCursor: string | null;
+        };
+        AuditEvent: {
+            id: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** @enum {string} */
+            actorKind: "admin" | "platform-read" | "platform-ops" | "agent" | "session" | "system";
+            actorName: string;
+            actorEmail: string | null;
+            actorScope: string;
+            action: string;
+            targetType: string;
+            targetId: string | null;
+            agentId: string | null;
+            accountId: string | null;
+            /** @enum {string} */
+            outcome: "success" | "denied" | "failed";
+            statusCode: number;
+            ip: string;
+            /** @description Unverified client-supplied chain */
+            forwardedFor: string | null;
+            userAgent: string;
+            requestId: string;
+            /** @description Typed detail: key names and ids only, never secret values */
+            detail?: unknown;
         };
         AccountRepoLookupResponse: {
             repos: {

@@ -131,6 +131,16 @@ export const PLATFORM_OPS_ROUTES: readonly PlatformOpsRoute[] = [
 ];
 
 /**
+ * Read-only POST routes a `platform.read` key (and so `platform.ops`) may
+ * call. They only read; they use POST to carry a list in the body. Every
+ * other mutating route stays 403 for `platform.read`.
+ */
+export const PLATFORM_READ_POST_ROUTES: readonly PlatformOpsRoute[] = [
+  { method: "POST", path: "/principals/lookup" },
+  { method: "POST", path: "/account-lookup/by-repos" },
+];
+
+/**
  * Routes an agent-scoped key may call on ANOTHER agent's path. The middleware
  * skips its path-agent check for them; the handler binds the caller to a body
  * field instead (POST /agents/{id}/ask: `from` must equal the key's agent, so
@@ -169,7 +179,33 @@ function isMemberUseRoute(method: string, path: string): boolean {
 }
 
 const isPlatformOpsRoute = routeMatchers(PLATFORM_OPS_ROUTES);
+/** True when `method path` is on the PLATFORM_READ_POST_ROUTES allowlist. */
+export const isPlatformReadPostRoute = routeMatchers(PLATFORM_READ_POST_ROUTES);
 const isAgentCrossRoute = routeMatchers(AGENT_CROSS_ROUTES);
+
+export interface ScopeReader {
+  get: (k: "scope") => unknown;
+}
+
+export interface AdminOrScopeReader {
+  get: (k: "isAdmin" | "scope") => unknown;
+}
+
+/** True for a `platform.read` / `platform.ops` bearer caller. */
+export function isPlatformCaller(c: ScopeReader): boolean {
+  const kind = (c.get("scope") as AdminScope | undefined)?.kind;
+  return kind === "platform-read" || kind === "platform-ops";
+}
+
+/**
+ * Handler guard for admin-only reads that a platform reader may also call:
+ * passes for an admin or a platform.read / platform.ops caller, 403 otherwise.
+ */
+export function requireAdminOrPlatformReader(c: AdminOrScopeReader): void {
+  if (c.get("isAdmin") !== true && !isPlatformCaller(c)) {
+    throw new ForbiddenError("Admin access required");
+  }
+}
 
 export interface RequireScopeOptions {
   get: (k: "scope") => unknown;
@@ -359,7 +395,8 @@ export function createAdminAuthMiddleware(
             const ops =
               envKey.scope === PLATFORM_OPS_SCOPE &&
               isPlatformOpsRoute(method, c.req.path);
-            if (!read && !ops) return c.json({ error: "Forbidden" }, 403);
+            const readPost = isPlatformReadPostRoute(method, c.req.path);
+            // Identity is set before any deny so a 403 is attributable (audit).
             c.set("isAdmin", false);
             c.set("caller", { name: envKey.name, scope: envKey.scope });
             c.set("scope", {
@@ -368,10 +405,15 @@ export function createAdminAuthMiddleware(
                   ? "platform-ops"
                   : "platform-read",
             });
+            if (!read && !ops && !readPost)
+              return c.json({ error: "Forbidden" }, 403);
             return next();
           }
           // Scoped key — enforce route agentId matches key scope.
           const match = AGENT_ROUTE_RE.exec(c.req.path);
+          c.set("isAdmin", false);
+          c.set("caller", { name: envKey.name, scope: envKey.scope });
+          c.set("scope", { kind: "agent", agentId: envKey.scope });
           if (
             match &&
             envKey.scope !== match[1] &&
@@ -381,9 +423,6 @@ export function createAdminAuthMiddleware(
           }
           // Non-agent routes: scoped keys are permitted (no agentId to enforce against).
           // All current /agents/* routes match AGENT_ROUTE_RE — revisit if that changes.
-          c.set("isAdmin", false);
-          c.set("caller", { name: envKey.name, scope: envKey.scope });
-          c.set("scope", { kind: "agent", agentId: envKey.scope });
           return next();
         }
       }
@@ -399,6 +438,15 @@ export function createAdminAuthMiddleware(
       // c.req.param() is not available in global middleware (params resolve only at
       // handler dispatch), so we extract the agent ID directly from the URL path.
       const match = AGENT_ROUTE_RE.exec(c.req.path);
+      // DB token path — per-agent bearer, not an admin. Identity is set
+      // before any deny so a 403 is attributable (audit).
+      c.set("isAdmin", false);
+      c.set("caller", { name: result.agentId, scope: result.agentId });
+      c.set("scope", {
+        kind: "agent",
+        agentId: result.agentId,
+        tokenKind: result.kind,
+      });
       if (
         match &&
         result.agentId !== match[1] &&
@@ -420,14 +468,6 @@ export function createAdminAuthMiddleware(
       ) {
         return c.json({ error: "Forbidden" }, 403);
       }
-      // DB token path — per-agent bearer, not an admin.
-      c.set("isAdmin", false);
-      c.set("caller", { name: result.agentId, scope: result.agentId });
-      c.set("scope", {
-        kind: "agent",
-        agentId: result.agentId,
-        tokenKind: result.kind,
-      });
       return next();
     }
 

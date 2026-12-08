@@ -87,7 +87,11 @@ export const MAX_INSTALL_REPOSITORIES = 50;
 // count only for Selected, and blocks submit for 0 or more than the cap.
 const INSTALL_FORM_JS = `var f=this,s=f.querySelector('input[name=repositorySelection]:checked').value==='selected',n=f.querySelectorAll('input[name=repositories]:checked').length,b=f.querySelector('button[type=submit]'),c=f.querySelector('[data-count]'),bad=s&&(n<1||n>${MAX_INSTALL_REPOSITORIES});f.querySelector('[data-selected-panel]').style.display=s?'block':'none';c.textContent=n+' of ${MAX_INSTALL_REPOSITORIES} selected';c.style.color=bad?'#b91c1c':'';b.disabled=bad||b.hasAttribute('data-locked')`;
 
-/** The Install form for one not-installed org: All or Selected (capped checklist). */
+/**
+ * The Install form for one not-installed org: Selected (capped checklist) or All.
+ * Starts on Selected with nothing ticked and Install disabled, so the admin must
+ * pick at least one repo (or All) on purpose; no repo is pre-chosen for them.
+ */
 function installForm(
   base: string,
   repos: readonly string[],
@@ -98,18 +102,17 @@ function installForm(
     ? `<input type="hidden" name="appId" value="${escapeHtml(appId)}" />`
     : "";
   const known = repos.length > 0;
-  const initial = repos.slice(0, MAX_INSTALL_REPOSITORIES);
   const items = repos
-    .map((r, i) => {
-      const checked = i < MAX_INSTALL_REPOSITORIES ? " checked" : "";
-      return `<label style="display:block;font-size:12px"><input type="checkbox" name="repositories" value="${escapeHtml(r)}"${checked}> ${escapeHtml(r)}</label>`;
-    })
+    .map(
+      (r) =>
+        `<label style="display:block;font-size:12px"><input type="checkbox" name="repositories" value="${escapeHtml(r)}"> ${escapeHtml(r)}</label>`,
+    )
     .join("");
   const panel = known
     ? `<div style="max-height:160px;overflow:auto;border:1px solid #ddd;padding:4px 8px;margin:4px 0">${items}</div>`
     : `<p style="font-size:12px;margin:4px 0">No cached repositories for this organization yet. Refresh the GitHub cache to choose repositories, or install on All.</p>`;
   const locked = disabled ? " data-locked" : "";
-  return `<form method="POST" action="${base}/install" style="display:inline-block;margin:0;text-align:left" onchange="${escapeHtml(INSTALL_FORM_JS)}">${appField}<label style="font-size:12px"><input type="radio" name="repositorySelection" value="all"${known ? "" : " checked"}> All repositories</label> <label style="font-size:12px"><input type="radio" name="repositorySelection" value="selected"${known ? " checked" : ""}> Selected (max ${MAX_INSTALL_REPOSITORIES})</label><div data-selected-panel style="display:${known ? "block" : "none"}">${panel}<span data-count style="font-size:12px">${initial.length} of ${MAX_INSTALL_REPOSITORIES} selected</span></div><button type="submit" class="btn btn-primary" style="font-size:12px;padding:4px 10px"${locked}${disabled}>Install</button></form>`;
+  return `<form method="POST" action="${base}/install" style="display:inline-block;margin:0;text-align:left" onchange="${escapeHtml(INSTALL_FORM_JS)}">${appField}<label style="font-size:12px"><input type="radio" name="repositorySelection" value="all"> All repositories</label> <label style="font-size:12px"><input type="radio" name="repositorySelection" value="selected" checked> Selected (max ${MAX_INSTALL_REPOSITORIES})</label><div data-selected-panel style="display:block">${panel}<span data-count style="font-size:12px">0 of ${MAX_INSTALL_REPOSITORIES} selected</span></div><button type="submit" class="btn btn-primary" style="font-size:12px;padding:4px 10px" disabled${locked}>Install</button></form>`;
 }
 
 /** Fragment for the Install on org block: org list with app status and Install buttons. */

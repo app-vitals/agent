@@ -329,8 +329,11 @@ describe("admin UI — GitHub identity (GHE-2.5)", () => {
       });
       const html = await (await app.request(orgsUrl, opts(admin))).text();
       expect(calls2).toEqual(["acme"]);
-      expect(html).toContain('name="repositories" value="api" checked');
+      // Cached repos are offered but none is pre-ticked (Install stays disabled until one is picked).
+      expect(html).toContain('name="repositories" value="api">');
+      expect(html).not.toContain('name="repositories" value="api" checked');
       expect(html).toContain('value="selected" checked');
+      expect(html).toContain("0 of 50 selected");
     });
 
     it("install: already installed", async () => {

@@ -37,6 +37,7 @@
  * (override with --boot / --no-boot).
  */
 
+import { randomBytes } from "node:crypto";
 import {
   cpSync,
   mkdirSync,
@@ -631,6 +632,11 @@ export function buildDockerRunArgs(
     name,
     "-e",
     "AGENT_HOME=/tmp/agent-home",
+    // The admin image refuses to boot in production without an encryption key.
+    // A per-run throwaway key keeps the smoke honest (no plaintext-env bypass).
+    ...(kind === "admin"
+      ? ["-e", `SHIPWRIGHT_ENCRYPTION_KEY=${randomBytes(32).toString("hex")}`]
+      : []),
     ...(kind === "agent" && fixtureSpecialties !== null
       ? [
           "-v",

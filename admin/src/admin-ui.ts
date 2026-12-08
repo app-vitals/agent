@@ -154,7 +154,7 @@ import {
   type TemplateSettingKey,
 } from "./agent-template-items.ts";
 import type { AgentTemplateService } from "./agent-templates.ts";
-import type { AgentTokenService } from "./agent-tokens.ts";
+import { type AgentTokenService, agentTokenKindOf } from "./agent-tokens.ts";
 import type { AgentToolService } from "./agent-tools.ts";
 import type { ToolsTokenEnsurer } from "./agent-tools-token.ts";
 import type { AgentService, TemplateReconcileDep } from "./agents.ts";
@@ -168,6 +168,22 @@ import {
   audioContentTypeForFilename,
   validateAttachment,
 } from "./attachment-validation.ts";
+import {
+  changesFor,
+  presentKeys,
+  safeRead,
+  stageConfigAudit,
+} from "./audit-config-detail.ts";
+import {
+  describeEnvDelete,
+  describeEnvWrite,
+  snapshotEnv,
+} from "./audit-env-detail.ts";
+import { auditDetail, auditTarget } from "./audit-middleware.ts";
+import {
+  auditSettingsChange,
+  readBeforeSettings,
+} from "./audit-settings-diff.ts";
 import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
@@ -206,6 +222,7 @@ import { SLACK_BUILTIN_NAME } from "./mcp-builtin-slack.ts";
 import type { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
 import type { McpOAuthStore } from "./mcp-oauth-store.ts";
 import type { OktaAuthClient } from "./okta-auth-client.ts";
+import type { PageHelpLookup } from "./page-help.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 import type { PushService } from "./push-service.ts";
 import {
@@ -548,6 +565,8 @@ export interface AdminUIDeps {
   specialtyRegistry?: SpecialtyTypeResolver;
   /** Extension-supplied specialty defaults, consulted before the built-in type. */
   specialtyDefaults?: SpecialtyDefaultsResolver;
+  /** Extension-supplied page-level help (page-help.ts); absent shows none. */
+  pageHelp?: PageHelpLookup;
   /** ATP-2.2: seeds the resolved agent template inside the create transaction. */
   templateReconcile?: TemplateReconcileDep;
   /** Mints the tools-kind token for a newly created agent. */
@@ -1188,6 +1207,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     accounts: accountNavEnabled,
     preferences: preferencesEnabled,
     extraItems: deps.settingsNavItems ?? [],
+    help: deps.pageHelp?.("settings"),
   });
 
   // Expose the viewer-resolved nav to every /admin/* handler registered after
@@ -2004,6 +2024,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         ),
         ...(selfServeOpts ? { selfServe: selfServeOpts } : {}),
         ...(accountChoices ? { accountChoices } : {}),
+        pageHelp: deps.pageHelp?.("new-agent"),
         ...(templateService
           ? {
               template: {
@@ -2192,6 +2213,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       );
     }
     const { agent, restrictSlackToMembers } = result;
+    auditTarget(c, { agentId: agent.id, targetId: agent.id });
 
     // ─── UAP-2.1: inline Slack/GitHub connect branches ─────────────────────
     // The agent row already exists at this point, so any failure below
@@ -3060,6 +3082,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         method: "DELETE",
       });
       if (!res?.ok) return apiErrorFragment(res, "Could not remove the repo.");
+      auditDetail(c, { ids: [name] });
       let warning = "";
       try {
         warning = ((await res.json()) as { warning?: string }).warning ?? "";
@@ -3295,6 +3318,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           cronHelp: buildCronHelpLookup(
             specialtyDefaults?.(agentDetail.specialty),
           ),
+          pageHelp: deps.pageHelp?.("agent-detail"),
           marketplaces,
           ...(agentMcpServerService
             ? {
@@ -3369,7 +3393,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     ) {
       return new Response("Forbidden", { status: 403 });
     }
-    const envResult = await agentEnvService.getByAgentId(agentId);
+    const envResult = await snapshotEnv(agentEnvService, agentId);
     const steps = deriveAgentSetupSteps(
       agentId,
       envResult?.env ?? {},
@@ -3448,11 +3472,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
     if (key && value !== undefined) {
       const isSecret = secretStr === "true";
+      const secretSet = isSecret ? new Set([key]) : new Set<string>();
+      const before = await snapshotEnv(agentEnvService, agentId);
       try {
-        await agentEnvService.patch(
-          agentId,
-          { [key]: value },
-          isSecret ? new Set([key]) : new Set(),
+        await agentEnvService.patch(agentId, { [key]: value }, secretSet);
+        auditDetail(
+          c,
+          describeEnvWrite(before, { keys: [key], secretKeys: secretSet }),
         );
       } catch (err) {
         // WIF-2.1: surface the typed rejection (key names only, never the
@@ -3484,7 +3510,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       return c.redirect(agentSectionPath(agentId, "configuration"), 302);
     }
     if (key) {
+      const before = await snapshotEnv(agentEnvService, agentId);
       await agentEnvService.deleteKey(agentId, key);
+      auditDetail(c, describeEnvDelete(before, key));
     }
     return c.redirect(agentSectionPath(agentId, "configuration"), 302);
   });
@@ -3529,7 +3557,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           : {}),
       },
     );
-    if (res?.ok) return c.redirect(agentSectionPath(agentId, section), 302);
+    if (res?.ok) {
+      if (body?.kind !== undefined && body.key !== undefined) {
+        auditDetail(c, { keys: [body.kind], ids: [body.key] });
+      }
+      return c.redirect(agentSectionPath(agentId, section), 302);
+    }
     let message = "Could not update the agent template.";
     try {
       const j = (await res?.json()) as { error?: unknown };
@@ -3574,7 +3607,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       if (drift.length > 0) {
         const fields: Partial<Record<TemplateSettingKey, boolean>> = {};
         for (const d of drift) fields[d.key] = d.templateValue;
-        await agentService.updateFields(agentId, fields);
+        const updatedAgent = await agentService.updateFields(agentId, fields);
+        auditSettingsChange(c, agent, updatedAgent);
       }
       return c.redirect(
         agentSectionPath(agentId, "configuration", {
@@ -3648,7 +3682,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         302,
       );
     }
-    await agentService.updateFields(agentId, { repos: deduped });
+    const updatedAgent = await agentService.updateFields(agentId, {
+      repos: deduped,
+    });
+    auditSettingsChange(c, agent, updatedAgent, { ids: [repo] });
     return c.redirect(agentSectionPath(agentId, "configuration"), 302);
   });
 
@@ -3672,7 +3709,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         return new Response("Agent not found", { status: 404 });
       }
       const updated = (agent.repos ?? []).filter((r) => r !== repo);
-      await agentService.updateFields(agentId, { repos: updated });
+      const updatedAgent = await agentService.updateFields(agentId, {
+        repos: updated,
+      });
+      auditSettingsChange(c, agent, updatedAgent, { ids: [repo] });
     }
     return c.redirect(agentSectionPath(agentId, "configuration"), 302);
   });
@@ -3712,9 +3752,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const deduped = existing.includes(login)
         ? existing
         : [...existing, login];
-      await agentService.updateFields(agentId, {
+      const updatedAgent = await agentService.updateFields(agentId, {
         reviewAuthorAllowlist: deduped,
       });
+      auditSettingsChange(c, agent, updatedAgent);
       return c.redirect(agentSectionPath(agentId, "access"), 302);
     },
   );
@@ -3744,9 +3785,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         const updated = (agent.reviewAuthorAllowlist ?? []).filter(
           (l) => l !== login,
         );
-        await agentService.updateFields(agentId, {
+        const updatedAgent = await agentService.updateFields(agentId, {
           reviewAuthorAllowlist: updated,
         });
+        auditSettingsChange(c, agent, updatedAgent);
       }
       return c.redirect(agentSectionPath(agentId, "access"), 302);
     },
@@ -3787,9 +3829,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const deduped = existing.includes(login)
         ? existing
         : [...existing, login];
-      await agentService.updateFields(agentId, {
+      const updatedAgent = await agentService.updateFields(agentId, {
         patchAuthorAllowlist: deduped,
       });
+      auditSettingsChange(c, agent, updatedAgent);
       return c.redirect(agentSectionPath(agentId, "access"), 302);
     },
   );
@@ -3819,9 +3862,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         const updated = (agent.patchAuthorAllowlist ?? []).filter(
           (l) => l !== login,
         );
-        await agentService.updateFields(agentId, {
+        const updatedAgent = await agentService.updateFields(agentId, {
           patchAuthorAllowlist: updated,
         });
+        auditSettingsChange(c, agent, updatedAgent);
       }
       return c.redirect(agentSectionPath(agentId, "access"), 302);
     },
@@ -3891,6 +3935,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       await agentEnvService.deleteKey(agentId, "SHIPWRIGHT_SIGNED_COMMITS");
     }
 
+    const beforeSettings = await readBeforeSettings(() =>
+      agentService.getDetail(agentId),
+    );
     let agent: Awaited<ReturnType<typeof agentService.updateFields>>;
     try {
       agent = await agentService.updateFields(agentId, {
@@ -3913,6 +3960,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       }
       throw err;
     }
+    auditSettingsChange(
+      c,
+      beforeSettings,
+      agent,
+      signedCommits !== undefined
+        ? { envKeys: ["SHIPWRIGHT_SIGNED_COMMITS"] }
+        : undefined,
+    );
     return redirectWithMembersWarning(
       c,
       agentMemberService,
@@ -3961,7 +4016,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       );
     }
     try {
-      await agentCronJobService.create(agentId, {
+      const created = await agentCronJobService.create(agentId, {
         schedule,
         prompt,
         channel,
@@ -3970,6 +4025,15 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         enabled,
         name,
       });
+      stageConfigAudit(
+        c,
+        {
+          keys: ["schedule", "prompt", "channel", "user", "silent", "enabled"],
+          label: created?.name ?? name,
+          changed: { schedule, enabled },
+        },
+        { targetId: created?.id },
+      );
     } catch (err) {
       if (err instanceof UnprocessableEntityError) {
         const msg = err.message.toLowerCase();
@@ -4018,7 +4082,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       // use default
     }
     try {
+      const before = await safeRead(() =>
+        agentCronJobService.get(agentId, cronId),
+      );
       await agentCronJobService.setEnabled(agentId, cronId, enabled);
+      stageConfigAudit(c, {
+        label: before?.name,
+        changes: changesFor(["enabled"], before, { enabled }),
+      });
     } catch {
       // ignore errors — redirect back regardless
     }
@@ -4078,6 +4149,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         user: existing.user,
         silent: existing.silent,
       });
+      stageConfigAudit(c, {
+        keys: ["schedule", "prompt", "channel", "preCheck"],
+        label: existing.name,
+        changes: changesFor(["schedule"], existing, { schedule }),
+      });
     } catch (err) {
       // Surface validation errors (e.g. invalid cron expression) back to the page.
       return c.redirect(
@@ -4104,6 +4180,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         throw new ForbiddenError("system crons cannot be deleted");
       }
       await agentCronJobService.delete(agentId, cronId);
+      stageConfigAudit(c, { label: cron.name });
     } catch (err) {
       if (err instanceof ForbiddenError) {
         return c.redirect(
@@ -4139,7 +4216,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       );
     }
     try {
-      await agentToolService.add(agentId, pattern);
+      const tool = await agentToolService.add(agentId, pattern);
+      stageConfigAudit(
+        c,
+        { label: tool?.pattern ?? pattern },
+        { targetId: tool?.id },
+      );
     } catch {
       // ignore errors — redirect back regardless
     }
@@ -4162,7 +4244,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       // use default
     }
     try {
+      const before = (
+        await safeRead(() => agentToolService.list(agentId))
+      )?.find((t) => t.id === toolId);
       await agentToolService.toggle(agentId, toolId, enabled);
+      stageConfigAudit(c, {
+        label: before?.pattern,
+        changes: changesFor(["enabled"], before, { enabled }),
+      });
     } catch {
       // ignore errors — redirect back regardless
     }
@@ -4178,7 +4267,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       return new Response("Forbidden", { status: 403 });
     }
     try {
+      const before = (
+        await safeRead(() => agentToolService.list(agentId))
+      )?.find((t) => t.id === toolId);
       await agentToolService.remove(agentId, toolId);
+      stageConfigAudit(c, { label: before?.pattern });
     } catch {
       // ignore errors — redirect back regardless
     }
@@ -4214,7 +4307,17 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       );
     }
     try {
-      await agentMarketplaceService?.upsert(agentId, { name, source, ref });
+      const row = await agentMarketplaceService?.upsert(agentId, {
+        name,
+        source,
+        ref,
+      });
+      // Names only: a source URL can embed credentials.
+      stageConfigAudit(
+        c,
+        { ids: [name], keys: presentKeys({ name, source, ref }) },
+        { targetId: row?.id },
+      );
     } catch (err) {
       if (err instanceof UnprocessableEntityError) {
         return c.redirect(
@@ -4254,7 +4357,17 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
     if (marketplaceId) {
       try {
+        const before = (
+          await safeRead(
+            async () => await agentMarketplaceService?.list(agentId),
+          )
+        )?.find((m) => m.id === marketplaceId);
         await agentMarketplaceService?.remove(agentId, marketplaceId);
+        stageConfigAudit(
+          c,
+          { ids: [before?.name] },
+          { targetId: marketplaceId },
+        );
       } catch {
         // already gone, ignore
       }
@@ -4315,7 +4428,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       if (transport === "builtin") {
         // Built-in Slack: non-secret settings only, no credentials.
         const b = readBuiltinSlackForm(form);
-        await service.create(
+        const created = await service.create(
           agentId,
           {
             name: SLACK_BUILTIN_NAME,
@@ -4326,6 +4439,15 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             settings: b.settings,
           },
           c.var.userEmail,
+        );
+        stageConfigAudit(
+          c,
+          {
+            label: SLACK_BUILTIN_NAME,
+            ids: ["builtin"],
+            keys: ["toolAllowlist", "identityLabel", "settings"],
+          },
+          { targetId: created?.id },
         );
         return;
       }
@@ -4346,7 +4468,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             )
           : parseCredentialLines(form.get("credentials")?.toString() ?? "");
       if (!creds.ok) throw new UnprocessableEntityError(creds.error);
-      await service.create(
+      const created = await service.create(
         agentId,
         {
           name: fields.name ?? "",
@@ -4359,6 +4481,28 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           identityLabel: fields.identityLabel,
         },
         c.var.userEmail,
+      );
+      // Field names only: never a URL, command argument, credential or header.
+      stageConfigAudit(
+        c,
+        {
+          label: created?.name ?? fields.name,
+          ids: [transport],
+          keys: [
+            ...presentKeys({
+              name: fields.name,
+              command: fields.command,
+              args: fields.args,
+              url: fields.url,
+              toolAllowlist: fields.toolAllowlist,
+              identityLabel: fields.identityLabel,
+            }),
+            ...(Object.keys(creds.credentials).length > 0
+              ? ["credentials"]
+              : []),
+          ],
+        },
+        { targetId: created?.id },
       );
     }),
   );
@@ -4382,6 +4526,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           },
           c.var.userEmail,
         );
+        stageConfigAudit(c, {
+          label: existing.name,
+          keys: ["toolAllowlist", "identityLabel", "settings"],
+        });
         return;
       }
       const fields = readMcpServerForm(form, existing.transport);
@@ -4402,20 +4550,36 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         },
         c.var.userEmail,
       );
+      stageConfigAudit(c, {
+        label: existing.name,
+        keys: [...presentKeys(fields), ...(credentials ? ["credentials"] : [])],
+      });
     }),
   );
 
   app.post("/admin/agents/:id/mcp-servers/:serverId/toggle", requireAuth, (c) =>
     mcpServerRoute(c, async (agentId, service, form) => {
-      await service.update(agentId, c.req.param("serverId") ?? "", {
-        enabled: form.get("enabled")?.toString() === "true",
+      const serverId = c.req.param("serverId") ?? "";
+      const enabled = form.get("enabled")?.toString() === "true";
+      const before = (await safeRead(() => service.list(agentId)))?.find(
+        (s) => s.id === serverId,
+      );
+      await service.update(agentId, serverId, { enabled });
+      stageConfigAudit(c, {
+        label: before?.name,
+        changes: changesFor(["enabled"], before, { enabled }),
       });
     }),
   );
 
   app.post("/admin/agents/:id/mcp-servers/:serverId/delete", requireAuth, (c) =>
     mcpServerRoute(c, async (agentId, service) => {
-      await service.delete(agentId, c.req.param("serverId") ?? "");
+      const serverId = c.req.param("serverId") ?? "";
+      const before = (await safeRead(() => service.list(agentId)))?.find(
+        (s) => s.id === serverId,
+      );
+      await service.delete(agentId, serverId);
+      stageConfigAudit(c, { label: before?.name });
     }),
   );
 
@@ -4475,6 +4639,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         throw new UnprocessableEntityError("name and url are required");
       }
       const result = await oauth.probe(url);
+      // The probed URL is never recorded: it can carry credentials.
+      stageConfigAudit(c, { label: name, keys: ["name", "url"] });
       const step: Record<string, string> = {
         mcpProbe: result.authType,
         mcpName: name,
@@ -4497,6 +4663,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           c.var.userEmail,
         );
         step.mcpServer = created.id;
+        stageConfigAudit(c, {}, { targetId: created.id });
         if (result.issuer) step.mcpIssuer = result.issuer;
         if (result.supportsAutoRegistration) step.mcpAuto = "1";
       }
@@ -4516,6 +4683,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         }
         const clientId = form.get("clientId")?.toString().trim() || null;
         const clientSecret = form.get("clientSecret")?.toString() || null;
+        stageConfigAudit(c, {
+          keys: presentKeys({
+            identityLabel: identityLabel || undefined,
+            clientId: clientId ?? undefined,
+            clientSecret: clientId && clientSecret ? clientSecret : undefined,
+          }),
+        });
         const out = await oauth.start(agentId, serverId, {
           clientId,
           clientSecret: clientId ? clientSecret : null,
@@ -4588,7 +4762,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       );
     if (!raw) return redirectError("missing_fields");
     try {
-      await agentPluginService.add(agentId, normalizePluginSpec(raw));
+      const spec = normalizePluginSpec(raw);
+      const plugin = await agentPluginService.add(agentId, spec);
+      stageConfigAudit(
+        c,
+        { ids: [plugin?.name ?? spec] },
+        { targetId: plugin?.id },
+      );
     } catch (err) {
       if (err instanceof UnprocessableEntityError) {
         return redirectError(err.message);
@@ -4614,7 +4794,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
     if (pluginId) {
       try {
+        const before = (
+          await safeRead(() => agentPluginService.list(agentId))
+        )?.find((p) => p.id === pluginId);
         await agentPluginService.remove?.(agentId, pluginId);
+        stageConfigAudit(c, { ids: [before?.name] }, { targetId: pluginId });
       } catch {
         // already gone, ignore
       }
@@ -4670,7 +4854,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       bakedMarketplaces: agent.bakedMarketplaces ?? [],
     };
     try {
-      const { rawToken } = await agentTokenService.create(
+      const { token: created, rawToken } = await agentTokenService.create(
         agentId,
         label,
         resolveMintKind({
@@ -4678,6 +4862,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           selfHosted: agent.selfHosted,
         }),
       );
+      auditDetail(c, {
+        tokenId: created.id,
+        kind: agentTokenKindOf(created.kind),
+        ...(created.label ? { label: created.label } : {}),
+      });
       // Render the page directly (200) rather than redirecting with the token in the URL.
       // A redirect would expose the raw token in server access logs and browser history.
       const [envResult, crons, tools, tokens, plugins, members, marketplaces] =
@@ -4730,6 +4919,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             cronHelp: buildCronHelpLookup(
               specialtyDefaults?.(agentDetail.specialty),
             ),
+            pageHelp: deps.pageHelp?.("agent-detail"),
             marketplaces,
             ...(await githubAppsState(c).then((st) =>
               st ? { githubAppsState: st } : {},
@@ -4773,7 +4963,19 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         return new Response("Forbidden", { status: 403 });
       }
       try {
+        const existing = (await agentTokenService.listForAgent(agentId)).find(
+          (t) => t.id === tokenId,
+        );
         await agentTokenService.revoke(tokenId, agentId);
+        auditDetail(c, {
+          tokenId,
+          ...(existing
+            ? {
+                kind: agentTokenKindOf(existing.kind),
+                ...(existing.label ? { label: existing.label } : {}),
+              }
+            : {}),
+        });
       } catch {
         // ignore errors — redirect back regardless
       }
