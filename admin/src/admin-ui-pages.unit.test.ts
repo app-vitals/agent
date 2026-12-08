@@ -791,6 +791,24 @@ describe("renderNewLocalAgentPage", () => {
     );
   });
 
+  test("renders selected on the default option only", () => {
+    const html = renderNewLocalAgentPage(USER_NAME, [
+      { name: "specialist", displayName: "Specialist Agent" },
+      { ...CODING_TYPE, isDefault: true },
+    ]);
+    expect(html).toContain(
+      '<option value="coding" selected>Coding Agent</option>',
+    );
+    expect(html).toContain(
+      '<option value="specialist">Specialist Agent</option>',
+    );
+  });
+
+  test("renders no selected type option when none is marked default", () => {
+    const html = renderNewLocalAgentPage(USER_NAME, [CODING_TYPE]);
+    expect(html).not.toContain('<option value="coding" selected>');
+  });
+
   test("renders exactly one option per registry type, value=name label=displayName", () => {
     const html = renderNewLocalAgentPage(USER_NAME, [CODING_TYPE]);
     expect(html).toContain('<option value="coding">Coding Agent</option>');
