@@ -549,6 +549,12 @@ export interface SignedPushOptions {
    * scripts/signed-push-guard.ts). Omitted: git inherits process.env.
    */
   gitEnv?: Record<string, string | undefined>;
+  /**
+   * Runs before every git call and throws to abort the push (the credential
+   * broker re-checks the repo config here, since the child can edit it while
+   * the replay runs).
+   */
+  beforeGit?: () => void;
   /** Test hooks for the request client (concurrency, retries, sleep). */
   client?: Partial<Parameters<typeof createApiClient>[0]>;
 }
@@ -577,6 +583,7 @@ export async function signedPush(
   } catch (err) {
     if (!(err instanceof RateLimitError)) throw err;
     const remote = parseArgs(opts.argv).remote ?? "origin";
+    opts.beforeGit?.();
     const url =
       runGit(opts.cwd, ["remote", "get-url", remote], opts.gitEnv).text ||
       remote;
@@ -597,8 +604,15 @@ async function replayPush(
   opts: SignedPushOptions,
 ): Promise<{ message: string }> {
   const { cwd, env, gitEnv } = opts;
-  const run = (a: string[]) => runGit(cwd, a, gitEnv);
-  const ok = (a: string[]) => gitOk(cwd, a, gitEnv);
+  const before = opts.beforeGit ?? (() => {});
+  const run = (a: string[]) => {
+    before();
+    return runGit(cwd, a, gitEnv);
+  };
+  const ok = (a: string[]) => {
+    before();
+    return gitOk(cwd, a, gitEnv);
+  };
   const args = parseArgs(opts.argv);
   assertReplayable(args);
   const refuse = (why: string): never => {
@@ -707,7 +721,12 @@ async function replayPush(
       if (entryType(a.mode) === "commit") {
         return { path: a.path, mode: a.mode, commit: a.sha };
       }
-      if (remoteParents.some((p) => blobAt(cwd, p, a.path, gitEnv) === a.sha)) {
+      if (
+        remoteParents.some((p) => {
+          before();
+          return blobAt(cwd, p, a.path, gitEnv) === a.sha;
+        })
+      ) {
         return { path: a.path, mode: a.mode, remoteSha: a.sha };
       }
       const contents = run(["cat-file", "blob", a.sha]).stdout;
@@ -719,7 +738,14 @@ async function replayPush(
       }
       return { path: a.path, mode: a.mode, contents };
     });
-    const message = ok(["log", "-1", "--format=%B", sha]);
+    // --no-show-signature: verifying a signature would run gpg.program.
+    const message = ok([
+      "log",
+      "-1",
+      "--no-show-signature",
+      "--format=%B",
+      sha,
+    ]);
     return { sha, parents, message, additions, deletions: c.deletions };
   });
 
@@ -817,7 +843,8 @@ async function replayPush(
   }
 
   ok(["fetch", remote]);
-  ok(["reset", "--mixed", head]);
+  // --no-refresh: refreshing the index can run clean filters.
+  ok(["reset", "--mixed", "-q", "--no-refresh", head]);
   if (args.setUpstream) {
     ok(["branch", `--set-upstream-to=${remote}/${branch}`, current || branch]);
   }

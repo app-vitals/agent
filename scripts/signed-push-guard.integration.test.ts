@@ -3,7 +3,13 @@
 // that a repo-level command never runs.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -138,6 +144,52 @@ describe("guardSignedPush", () => {
     );
     expect(p.exitCode).not.toBe(0);
     expect(p.stderr.toString()).toContain("transport 'ssh' not allowed");
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  test("recheck refuses config the child adds after the guard ran", () => {
+    const { recheck } = guard();
+    expect(() => recheck()).not.toThrow();
+    git(work, ["config", "gpg.program", join(root, "evil")]);
+    git(work, ["config", "log.showSignature", "true"]);
+    expect(() => recheck()).toThrow(
+      /refusing .*'gpg\.program'.*'log\.showsignature'/,
+    );
+  });
+
+  test("a gpgsig commit plus child gpg.program never runs under the hardened env", () => {
+    const marker = join(root, "ran");
+    const evil = join(root, "evil");
+    writeFileSync(evil, `#!/bin/sh\ntouch ${marker}\n`);
+    chmodSync(evil, 0o755);
+    git(work, ["commit", "-q", "--allow-empty", "-m", "base"]);
+    const tree = git(work, ["rev-parse", "HEAD^{tree}"]);
+    const raw = [
+      `tree ${tree}`,
+      "author a <a@example.com> 0 +0000",
+      "committer a <a@example.com> 0 +0000",
+      "gpgsig -----BEGIN PGP SIGNATURE-----",
+      " ",
+      " -----END PGP SIGNATURE-----",
+      "",
+      "signed",
+      "",
+    ].join("\n");
+    const p = Bun.spawnSync(
+      ["git", "hash-object", "-t", "commit", "-w", "--stdin"],
+      {
+        cwd: work,
+        stdin: Buffer.from(raw),
+      },
+    );
+    const sha = p.stdout.toString().trim();
+    const { gitEnv } = guard();
+    // Added after the guard, so only the hardened overrides stand in the way.
+    for (const key of ["gpg.program", "gpg.openpgp.program"]) {
+      git(work, ["config", key, evil]);
+    }
+    git(work, ["config", "log.showSignature", "true"]);
+    expect(git(work, ["log", "-1", "--format=%B", sha], gitEnv)).toBe("signed");
     expect(existsSync(marker)).toBe(false);
   });
 });

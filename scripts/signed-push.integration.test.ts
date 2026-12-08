@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
+  chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -483,5 +485,87 @@ describe("signedPush", () => {
         repo: "acme/widgets",
       }),
     ).rejects.toThrow(/nobody/);
+  });
+
+  test("beforeGit runs before every git call and aborts the push before the ref moves", async () => {
+    commitTwo();
+    const gh = fakeGitHub(bare);
+    let calls = 0;
+    const ok = await signedPush({
+      argv: ["origin", "feat/x"],
+      env: env(),
+      cwd: work,
+      fetch: gh.fetch,
+      repo: "acme/widgets",
+      beforeGit: () => {
+        calls++;
+      },
+    });
+    expect(ok.message).toContain("Pushed 2 signed commit(s)");
+    expect(calls).toBeGreaterThan(10);
+
+    // Abort on the final git call before the ref update (the tree check).
+    writeFileSync(join(work, "b.txt"), "b\n");
+    git(work, ["add", "."]);
+    git(work, ["commit", "-m", "feat: b"]);
+    const before = git(bare, ["rev-parse", "refs/heads/feat/x"]);
+    const gh2 = fakeGitHub(bare);
+    let n = 0;
+    const err = await signedPush({
+      argv: ["origin", "feat/x"],
+      env: env(),
+      cwd: work,
+      fetch: gh2.fetch,
+      repo: "acme/widgets",
+      beforeGit: () => {
+        if (gh2.requests.some((r) => r.path.endsWith("/git/commits"))) {
+          n++;
+          throw new Error("signed-push: refusing — config changed");
+        }
+      },
+    }).catch((e) => e as Error);
+    expect(err.message).toContain("config changed");
+    expect(n).toBe(1);
+    expect(gh2.requests.some((r) => r.path.includes("/git/refs"))).toBe(false);
+    expect(git(bare, ["rev-parse", "refs/heads/feat/x"])).toBe(before);
+  });
+
+  test("a child gpg.program with log.showSignature never runs during the replay", async () => {
+    const marker = join(root, "ran");
+    const evil = join(root, "evil");
+    writeFileSync(evil, `#!/bin/sh\ntouch ${marker}\n`);
+    chmodSync(evil, 0o755);
+    const tree = git(work, ["rev-parse", "HEAD^{tree}"]);
+    const parent = git(work, ["rev-parse", "HEAD"]);
+    const raw = [
+      `tree ${tree}`,
+      `parent ${parent}`,
+      "author a <a@example.com> 0 +0000",
+      "committer a <a@example.com> 0 +0000",
+      "gpgsig -----BEGIN PGP SIGNATURE-----",
+      " ",
+      " -----END PGP SIGNATURE-----",
+      "",
+      "feat: signed",
+      "",
+    ].join("\n");
+    const p = Bun.spawnSync(
+      ["git", "hash-object", "-t", "commit", "-w", "--stdin"],
+      { cwd: work, stdin: Buffer.from(raw) },
+    );
+    git(work, ["reset", "-q", p.stdout.toString().trim()]);
+    git(work, ["config", "gpg.program", evil]);
+    git(work, ["config", "log.showSignature", "true"]);
+    const gh = fakeGitHub(bare);
+    await signedPush({
+      argv: ["origin", "feat/x"],
+      env: env(),
+      cwd: work,
+      fetch: gh.fetch,
+      repo: "acme/widgets",
+    });
+    const commit = gh.requests.find((r) => r.path.endsWith("/git/commits"));
+    expect(commit?.body.message).toBe("feat: signed");
+    expect(existsSync(marker)).toBe(false);
   });
 });

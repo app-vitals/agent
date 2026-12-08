@@ -6,7 +6,8 @@
  * only); it checks the push with guardSignedPush (repo config allowlist,
  * https github.com remote, route policy) before the token is used, replays
  * it with signedPush and posts back the outcome. Every git call runs with the
- * guard's hardened env, and the push's own `git fetch` goes through the
+ * guard's hardened env after re-checking the repo config (the child can edit
+ * it while the replay runs), and the push's own `git fetch` goes through the
  * broker's git route. A worker keeps the synchronous git calls in signedPush
  * off the broker's event loop.
  */
@@ -44,7 +45,7 @@ self.onmessage = async (event) => {
   const { argv, cwd, token, owner, routes, brokerOrigin, maxBytes } =
     event.data;
   try {
-    const { repo, gitEnv } = guardSignedPush({
+    const { repo, gitEnv, recheck } = guardSignedPush({
       argv,
       cwd,
       owner,
@@ -61,6 +62,7 @@ self.onmessage = async (event) => {
       cwd,
       env,
       gitEnv,
+      beforeGit: recheck,
       fetch,
       repo,
       token,

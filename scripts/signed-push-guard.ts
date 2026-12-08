@@ -15,6 +15,8 @@
  *   an allowlist of inert settings (remotes, branches, identity, core
  *   layout flags); anything else (filters, includes, url rewrites, ssh or
  *   proxy commands) refuses the push;
+ *   The repo stays writable by the child during the replay, so the check is
+ *   re-run before every git call of the push (`recheck`), not only once;
  * - the remote must be an `https://github.com/<owner>/<repo>` URL, its owner
  *   must match the requested owner, and `<owner>/<repo>` must be allowed for
  *   push (`POST git-receive-pack`) by one of the agent's GitHub App git
@@ -49,6 +51,13 @@ export const HARDENED_GIT_CONFIG: readonly [string, string][] = [
   ["maintenance.auto", "false"],
   ["protocol.allow", "never"],
   ["protocol.https.allow", "always"],
+  // Signature verification runs a gpg/ssh program; never show or verify.
+  ["log.showSignature", "false"],
+  ["gpg.program", "false"],
+  ["gpg.openpgp.program", "false"],
+  ["gpg.x509.program", "false"],
+  ["gpg.ssh.program", "false"],
+  ["gpg.ssh.defaultKeyCommand", ""],
 ];
 
 /** Broker env vars git may inherit (no HOME: global config stays unread). */
@@ -210,6 +219,11 @@ export interface GuardedSignedPush {
   repo: string;
   /** The env for every git call of the push. */
   gitEnv: Record<string, string>;
+  /**
+   * Re-checks the repo config allowlist; throws the refusal when the child
+   * changed it since the guard ran. Run before every git call of the push.
+   */
+  recheck: () => void;
 }
 
 function runGit(cwd: string, args: string[], env: Record<string, string>) {
@@ -217,17 +231,15 @@ function runGit(cwd: string, args: string[], env: Record<string, string>) {
   return { code: p.exitCode, text: p.stdout.toString() };
 }
 
-/** Throws the refusal message when the push may not run with the owner's token. */
-export function guardSignedPush(
-  options: GuardSignedPushOptions,
-): GuardedSignedPush {
-  const { cwd } = options;
-  const probeEnv = hardenedGitEnv({ base: options.env });
-
+/** Throws when the repo's local/worktree config holds a key off the allowlist. */
+export function assertRepoConfigAllowed(
+  cwd: string,
+  env: Record<string, string>,
+): void {
   const listing = runGit(
     cwd,
     ["config", "--list", "--show-scope", "-z", "--no-includes"],
-    probeEnv,
+    env,
   );
   if (listing.code !== 0) {
     throw new Error("signed-push: could not read the repository's git config");
@@ -243,6 +255,16 @@ export function guardSignedPush(
         "Remove it (git config --unset) and push again.",
     );
   }
+}
+
+/** Throws the refusal message when the push may not run with the owner's token. */
+export function guardSignedPush(
+  options: GuardSignedPushOptions,
+): GuardedSignedPush {
+  const { cwd } = options;
+  const probeEnv = hardenedGitEnv({ base: options.env });
+
+  assertRepoConfigAllowed(cwd, probeEnv);
 
   const remote = parseArgs(options.argv).remote ?? "origin";
   if (!REMOTE_NAME.test(remote)) {
@@ -284,5 +306,6 @@ export function guardSignedPush(
       base: options.env,
       rewrite: { origin: options.brokerOrigin, route: route.name },
     }),
+    recheck: () => assertRepoConfigAllowed(cwd, probeEnv),
   };
 }
