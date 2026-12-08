@@ -28,7 +28,8 @@ const nodeVersion = spawnSync("node", ["--version"], { encoding: "utf8" })
 const nodeOk =
   (nodeVersion[0] ?? 0) > 22 ||
   ((nodeVersion[0] ?? 0) === 22 && (nodeVersion[1] ?? 0) >= 13);
-const repoNodeModules = join(import.meta.dir, "..", "node_modules");
+const repoRoot = join(import.meta.dir, "..");
+const repoNodeModules = join(repoRoot, "node_modules");
 
 let repo = "";
 const git = (...args: string[]) => {
@@ -63,6 +64,8 @@ let breaking = "";
 let additive = "";
 let newFile = "";
 let removed = "";
+let prismaBase = "";
+let prismaRequired = "";
 
 beforeAll(() => {
   repo = mkdtempSync(join(tmpdir(), "bc-int-"));
@@ -132,6 +135,27 @@ beforeAll(() => {
     }),
   );
   removed = commit("removed subpath");
+
+  // A nullable -> required column change: base source type-checks only
+  // against a client generated from the base schema.
+  const schema = (field: string) =>
+    `generator client {\n  provider = "prisma-client"\n  output   = "../client"\n}\n\ndatasource db {\n  provider = "postgresql"\n}\n\nmodel Item {\n  id        String @id\n  accountId ${field}\n}\n`;
+  const prismaConfig =
+    'import { defineConfig } from "prisma/config";\nexport default defineConfig({ schema: "prisma/schema", datasource: { url: "postgresql://u:p@localhost:5432/db" } });\n';
+  git("checkout", "-q", base);
+  write("admin/prisma/schema/schema.prisma", schema("String?"));
+  write("admin/prisma.config.ts", prismaConfig);
+  write(
+    "admin/src/m.ts",
+    'import type { Item } from "../prisma/client/client.ts";\nexport const adminValue = 1;\n// Type-checks only against a client whose accountId is nullable (TS2322 otherwise).\nexport const sample: Item = { id: "1", accountId: null };\n',
+  );
+  prismaBase = commit("prisma base");
+  write("admin/prisma/schema/schema.prisma", schema("String"));
+  write(
+    "admin/src/m.ts",
+    'import type { Item } from "../prisma/client/client.ts";\nexport const adminValue = 1;\nexport const sample: Item = { id: "1", accountId: "a" };\n',
+  );
+  prismaRequired = commit("prisma required column");
 });
 
 afterAll(() => {
@@ -164,6 +188,25 @@ describe.skipIf(!nodeOk)(
 
     test("a removed subpath is breaking", async () => {
       expect(await classify(removed)).toBe("breaking");
+    }, 240_000);
+
+    test("a nullable -> required Prisma column classifies instead of crashing on a stale client", async () => {
+      const deps = await realExportsDeps(repo, { ...process.env });
+      // Generate the working tree's client from the head (required) schema.
+      git("checkout", "-q", prismaRequired);
+      const gen = spawnSync(
+        join(repoRoot, "node_modules/.bin/prisma"),
+        ["generate", "--schema=prisma/schema"],
+        { cwd: join(repo, "admin"), encoding: "utf8" },
+      );
+      expect(gen.status).toBe(0);
+      const verdict = await classifyExportedTs(
+        prismaBase,
+        prismaRequired,
+        deps,
+      );
+      // Never "failed": base type-checks against its own generated client.
+      expect(verdict).not.toBe("failed");
     }, 240_000);
 
     test("no change is clean", async () => {
