@@ -7,7 +7,9 @@
  * the broker child, which holds the runtime key.
  *
  * This phase serves `http` and `git` routes whose credential is an agent env
- * value or a stored literal; `gh` routes and `github-app` sources are skipped.
+ * value or a stored literal, plus `git` routes with the `github-app` source
+ * (token chosen per owner from broker memory); `gh` routes and `http` routes
+ * with `github-app` are skipped.
  *
  * Also the runtime-side opt-in probe (hasEnabledCredentialRoutes), which reads
  * the masked list and never sees a credential.
@@ -25,23 +27,28 @@ function isServedSource(source: string): boolean {
   return source === "literal" || source.startsWith("agent-env:");
 }
 
+function isServed(r: ResolvedCredentialRoute): boolean {
+  if (r.credential.source === "github-app") return r.kind === "git";
+  return (
+    (r.kind === "http" || r.kind === "git") &&
+    isServedSource(r.credential.source)
+  );
+}
+
 /** The resolved routes this broker serves, as BrokerRoutes. */
 export function toBrokerRoutes(
   routes: readonly ResolvedCredentialRoute[],
 ): BrokerRoute[] {
-  return routes
-    .filter(
-      (r) =>
-        (r.kind === "http" || r.kind === "git") &&
-        isServedSource(r.credential.source),
-    )
-    .map((r) => ({
-      name: r.name,
-      ...(r.kind === "git" ? { kind: "git" as const } : {}),
-      upstream: r.upstream,
-      policy: { methods: [...r.policy.methods], paths: [...r.policy.paths] },
-      credential: r.credential.value || null,
-    }));
+  return routes.filter(isServed).map((r) => ({
+    name: r.name,
+    ...(r.kind === "git" ? { kind: "git" as const } : {}),
+    upstream: r.upstream,
+    policy: { methods: [...r.policy.methods], paths: [...r.policy.paths] },
+    credential: r.credential.value || null,
+    ...(r.credential.source === "github-app"
+      ? { credentialSource: "github-app" as const }
+      : {}),
+  }));
 }
 
 function isStringArray(v: unknown): v is string[] {
@@ -182,16 +189,19 @@ export interface HasEnabledCredentialRoutesOptions {
 export interface EnabledCredentialRoute {
   name: string;
   kind: string;
+  /** `agent-env:KEY`, `github-app` or `literal`, when the list reports it. */
+  credentialSource?: string;
 }
 
 /**
  * The agent's enabled routes from the masked
- * `GET /agents/{id}/credential-routes`. Empty on any error, 404 (older admin)
- * or 503 (routes not configured).
+ * `GET /agents/{id}/credential-routes`. Empty on 404 (older admin) or 503
+ * (routes not configured); null when the answer is unknown (network error,
+ * other failure, malformed body), so a caller can keep its last state.
  */
-export async function listEnabledCredentialRoutes(
+export async function probeEnabledCredentialRoutes(
   options: HasEnabledCredentialRoutesOptions,
-): Promise<EnabledCredentialRoute[]> {
+): Promise<EnabledCredentialRoute[] | null> {
   try {
     const response = await (options.fetch ?? fetch)(
       agentUrl(options.apiUrl, options.agentId, "credential-routes"),
@@ -204,23 +214,50 @@ export async function listEnabledCredentialRoutes(
     );
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
-      return [];
+      return response.status === 404 || response.status === 503 ? [] : null;
     }
     const body = (await response.json()) as { routes?: unknown } | null;
     const routes = body?.routes;
-    if (!Array.isArray(routes)) return [];
+    if (!Array.isArray(routes)) return null;
     return routes.flatMap((r) => {
       if (typeof r !== "object" || r === null) return [];
       const o = r as Record<string, unknown>;
       return o.enabled === true &&
         typeof o.name === "string" &&
         typeof o.kind === "string"
-        ? [{ name: o.name, kind: o.kind }]
+        ? [
+            {
+              name: o.name,
+              kind: o.kind,
+              ...(typeof o.credentialSource === "string"
+                ? { credentialSource: o.credentialSource }
+                : {}),
+            },
+          ]
         : [];
     });
   } catch {
-    return [];
+    return null;
   }
+}
+
+/** Like probeEnabledCredentialRoutes, with an unknown answer read as none. */
+export async function listEnabledCredentialRoutes(
+  options: HasEnabledCredentialRoutesOptions,
+): Promise<EnabledCredentialRoute[]> {
+  return (await probeEnabledCredentialRoutes(options)) ?? [];
+}
+
+/**
+ * True when the agent has an enabled `git` route that uses the `github-app`
+ * credential: its App tokens then live in broker memory, not in token files.
+ */
+export function hasGitHubAppRoute(
+  routes: readonly EnabledCredentialRoute[],
+): boolean {
+  return routes.some(
+    (r) => r.kind === "git" && r.credentialSource === "github-app",
+  );
 }
 
 /**

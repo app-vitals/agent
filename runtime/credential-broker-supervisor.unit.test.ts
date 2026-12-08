@@ -1,5 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { encodeBrokerHandoff } from "./credential-broker-protocol.ts";
+import {
+  encodeBrokerHandoff,
+  encodeTokensCommand,
+} from "./credential-broker-protocol.ts";
 import {
   CredentialBrokerSupervisor,
   resolveCredentialBrokerPort,
@@ -207,5 +210,38 @@ describe("resolveCredentialBrokerPort", () => {
     for (const v of ["abc", "-1", "0", "70000", "1.5"]) {
       expect(resolveCredentialBrokerPort(v)).toBe(3462);
     }
+  });
+});
+
+describe("CredentialBrokerSupervisor app tokens", () => {
+  const update = {
+    defaultToken: "unit-default-tok",
+    ownerTokens: { acme: "unit-acme-tok" },
+  };
+
+  it("sends a tokens line to a running broker, and none when not running", async () => {
+    const h = supervisor();
+    h.sup.setAppTokens(update);
+    expect(h.children).toHaveLength(0);
+    const started = h.sup.start();
+    await bootChild(h.children, 0);
+    await started;
+    const child = h.children[0] as FakeChild;
+    expect(child.written).toEqual([
+      encodeBrokerHandoff({
+        apiUrl: "http://admin.test",
+        agentId: "a1",
+        apiKey: KEY,
+        port: 3462,
+        appTokens: update as never,
+      }),
+    ]);
+    h.sup.setAppTokens({ ownerTokens: { acme: "unit-newer-tok" } });
+    expect(child.written.at(-1)).toBe(
+      encodeTokensCommand({
+        defaultToken: "unit-default-tok",
+        ownerTokens: { acme: "unit-newer-tok" },
+      }),
+    );
   });
 });

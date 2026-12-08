@@ -19,6 +19,10 @@
  * Runs inside the non-dumpable broker child (credential-broker-child.ts).
  */
 
+import {
+  type AppTokenStore,
+  ownerFromRequest,
+} from "./credential-broker-app-tokens.ts";
 import { gitBasicAuth, gitRequestAllowed } from "./credential-broker-git.ts";
 import {
   type CredentialRoutePolicy,
@@ -47,6 +51,12 @@ export interface BrokerRoute {
   policy: CredentialRoutePolicy;
   /** The value sent as the bearer token; null when it is not available. */
   credential: string | null;
+  /**
+   * `github-app`: the credential is the GitHub App installation token of the
+   * request's owner, taken from the broker's in-memory token store
+   * (credential-broker-app-tokens.ts) instead of `credential`.
+   */
+  credentialSource?: "github-app";
 }
 
 export type CredentialBrokerDecision =
@@ -71,6 +81,8 @@ export interface CredentialBrokerAuditLine {
 export interface CreateCredentialBrokerHandlerOptions {
   /** The current routes; read per request so a refresh applies at once. */
   routes: () => readonly BrokerRoute[];
+  /** In-memory GitHub App tokens, for routes with source `github-app`. */
+  appTokens?: Pick<AppTokenStore, "tokenFor" | "secrets">;
   /**
    * Host header values to accept (DNS-rebinding protection). An empty list
    * skips the check.
@@ -138,7 +150,10 @@ export function createCredentialBrokerHandler(
   return async (req) => {
     const started = now();
     const routes = options.routes();
-    const redactor = createRedactor(routes.map((r) => r.credential));
+    const redactor = createRedactor([
+      ...routes.map((r) => r.credential),
+      ...(options.appTokens?.secrets() ?? []),
+    ]);
     const url = new URL(req.url);
     const method = req.method.toUpperCase();
     const slash = url.pathname.indexOf("/", 1);
@@ -192,7 +207,13 @@ export function createCredentialBrokerHandler(
       finish("denied", 403, route.name);
       return jsonError(403, "forbidden by credential route policy");
     }
-    if (!route.credential) {
+    const credential =
+      route.credentialSource === "github-app"
+        ? (options.appTokens?.tokenFor(
+            ownerFromRequest(isGit ? "git" : "http", method, path, url.search),
+          ) ?? null)
+        : route.credential;
+    if (!credential) {
       finish("unavailable", 503, route.name);
       return jsonError(503, "credential not available for this route");
     }
@@ -206,7 +227,7 @@ export function createCredentialBrokerHandler(
     // Overwrite, never append: the client's Authorization was dropped above.
     headers.set(
       "authorization",
-      isGit ? gitBasicAuth(route.credential) : `Bearer ${route.credential}`,
+      isGit ? gitBasicAuth(credential) : `Bearer ${credential}`,
     );
 
     let upstream: Response;

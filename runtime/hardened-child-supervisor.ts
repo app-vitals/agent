@@ -213,6 +213,14 @@ export class HardenedChildSupervisor {
     this.options.onReady?.(running.port);
   }
 
+  /** Writes one command line to the running child; false when none is running. */
+  send(line: string): boolean {
+    const running = this.running;
+    if (!running?.alive) return false;
+    running.child.stdin.write(line.endsWith("\n") ? line : `${line}\n`);
+    return true;
+  }
+
   /** Stops the child for good. */
   async stop(): Promise<void> {
     this.stopped = true;
