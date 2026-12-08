@@ -284,6 +284,9 @@ export class McpProxy {
       for (const tool of await client.listTools()) {
         if (allowed.has(tool.name)) tools.set(tool.name, tool);
       }
+      if (tools.size === 0) {
+        this.log(`mcp-proxy: backend "${config.name}" exposes zero tools`);
+      }
       return { config, key: configKey(config), client, tools };
     } catch {
       this.log(`mcp-proxy: backend "${config.name}" failed to list tools`);

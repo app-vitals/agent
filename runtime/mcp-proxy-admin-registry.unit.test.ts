@@ -80,6 +80,17 @@ describe("toBackendConfigs skips unsupported transports", () => {
   });
 });
 
+describe("toBackendConfigs warns on a tokenless built-in Slack entry", () => {
+  it("logs the entry name only and still skips it", () => {
+    const logs: string[] = [];
+    const entry = BUILTIN;
+    expect(toBackendConfigs([entry], { log: (m) => logs.push(m) })).toEqual([]);
+    expect(logs).toEqual([
+      `mcp-proxy: built-in Slack entry "${entry.name}" skipped: no bot token`,
+    ]);
+  });
+});
+
 const SLACK_TOKEN = "xoxb-unit-fake-slack-token";
 const SLACK_ENTRY = {
   ...BUILTIN,
@@ -175,7 +186,9 @@ describe("built-in Slack entry", () => {
     });
     expect(await reg2.refresh()).toBe(true);
     expect(await reg2.list()).toEqual([]);
-    expect(logs).toEqual([]);
+    expect(logs).toEqual([
+      'mcp-proxy: built-in Slack entry "slack" skipped: no bot token',
+    ]);
   });
 
   it("rejects a builtin entry whose settings are not an object", async () => {
@@ -337,7 +350,9 @@ describe("AdminBackendRegistry", () => {
     expect(await reg.refresh()).toBe(true);
     expect((await reg.list()).map((c) => c.name)).toEqual(["files", "tracker"]);
     expect(reg.allowedHosts()).toEqual(["mcp.tracker.test:8443"]);
-    expect(logs).toEqual([]);
+    expect(logs).toEqual([
+      'mcp-proxy: built-in Slack entry "slack" skipped: no bot token',
+    ]);
   });
 
   it("treats 404 (admin without the endpoint) as an empty registry", async () => {
