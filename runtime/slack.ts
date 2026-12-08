@@ -629,6 +629,11 @@ const defaultConversationsRepliesFn: ConversationsRepliesFn = async (
   ts,
 ) => client.conversations.replies({ channel, ts, limit: 200 });
 
+/** Prompt line telling the agent an attachment could not be downloaded. */
+function unfetchedNotice(file: SlackFile): string {
+  return `[attachment not fetched: ${safeFilename(file.name)}]`;
+}
+
 async function buildPromptWithFiles(
   text: string,
   files: SlackFile[] | undefined,
@@ -658,9 +663,12 @@ async function buildPromptWithFiles(
         } else {
           fileParts.push(`[file: ${filePath}]`);
         }
+      } else {
+        fileParts.push(unfetchedNotice(file));
       }
     } catch (err) {
       console.warn(`[slack] file download error for ${file.name}:`, err);
+      fileParts.push(unfetchedNotice(file));
     }
   }
   return fileParts.length ? `${fileParts.join("\n")}\n${text}`.trim() : text;
