@@ -140,6 +140,9 @@ import a specialty module; only `index.ts` wires one in.
   `gh repo clone` through an async spawn so health probes are not blocked.
 - `worktree-reaper.ts` force-removes `worktrees/<repo>-<branch>` directories
   older than the configured cleanup age, with no GitHub or task-store calls.
+- `tool-cache-cap.ts` runs on the same periodic tick and clears the largest tool
+  caches on the persistent volume until they fit `SHIPWRIGHT_AGENT_PACKAGE_CACHE_MAX_GB`.
+  It only runs while no session is active (`session-activity.ts`).
 
 ## Health (`health.ts`)
 
