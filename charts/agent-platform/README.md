@@ -6,7 +6,7 @@ It renders nothing on its own; consumers add it as a dependency (see [docs/libra
 ```yaml
 dependencies:
   - name: agent-platform
-    version: 0.5.0
+    version: 0.5.1
     repository: https://app-vitals.github.io/agent
 ```
 
@@ -112,7 +112,10 @@ off). A consumer calls it from a one-line file under its own `templates/`, e.g.
 - Chat (`chat.enabled`): `chat.deployment`, `chat.service`, `chat.secret`,
   `chat.serviceaccount`, `chat.pdb`
 - Whisper (`agent.voice.enabled`, provider `whisper`): `whisper.deployment`,
-  `whisper.service`
+  `whisper.service`. The pod runs non-root with `HOME=/cache` on an `emptyDir`
+  and a readiness probe on `GET /health`, so an `agent.voice.whisper.image`
+  override must serve `/health` (the default is
+  `onerahmet/openai-whisper-asr-webservice:v2.0.1`).
 - Voice (`agent.voice.enabled`): `voice.secret`
 
 They read the consumer's `chat.*`, `agent.voice.*`, `cloudSqlProxy.*`,
