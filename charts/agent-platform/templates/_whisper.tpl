@@ -60,8 +60,6 @@ spec:
           # The image runs as a non-root uid and cannot write its default cache
           # locations (/.cache); point HOME at a writable emptyDir instead.
           env:
-            - name: HOME
-              value: /cache
             {{- with .Values.agent.voice.whisper.model }}
             - name: ASR_MODEL
               value: {{ . | quote }}
