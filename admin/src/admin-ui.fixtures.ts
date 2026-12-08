@@ -25,17 +25,17 @@ import type {
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-export const SESSION_SECRET = "test-admin-session-secret-32-bytes!";
-export const GOOGLE_CLIENT_ID = "test-google-client-id";
-export const GOOGLE_CLIENT_SECRET = "test-google-client-secret";
-export const OKTA_CLIENT_ID = "test-okta-client-id";
-export const OKTA_CLIENT_SECRET = "test-okta-client-secret";
-export const OKTA_ISSUER = "https://example.okta.com/oauth2/default";
-export const ADMIN_ALLOWED_EMAILS = ["admin@example.com"];
-export const AGENT_ID = "agent-test-123";
-export const CRON_ID = "cron-test-456";
-export const TOOL_ID = "tool-test-789";
-export const TOKEN_ID = "token-test-abc";
+export const SESSION_SECRET: string = "test-admin-session-secret-32-bytes!";
+export const GOOGLE_CLIENT_ID: string = "test-google-client-id";
+export const GOOGLE_CLIENT_SECRET: string = "test-google-client-secret";
+export const OKTA_CLIENT_ID: string = "test-okta-client-id";
+export const OKTA_CLIENT_SECRET: string = "test-okta-client-secret";
+export const OKTA_ISSUER: string = "https://example.okta.com/oauth2/default";
+export const ADMIN_ALLOWED_EMAILS: string[] = ["admin@example.com"];
+export const AGENT_ID: string = "agent-test-123";
+export const CRON_ID: string = "cron-test-456";
+export const TOOL_ID: string = "tool-test-789";
+export const TOKEN_ID: string = "token-test-abc";
 
 // ─── Mock fixtures ────────────────────────────────────────────────────────────
 

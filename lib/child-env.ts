@@ -31,7 +31,7 @@ export const RUNTIME_ONLY_ENV_VARS: readonly string[] = [
   "SENTRY_DSN",
   "GROQ_API_KEY",
   "ELEVENLABS_API_KEY",
-];
+] satisfies readonly (SecretEnvVar | "SENTRY_DSN")[];
 
 /**
  * Secrets that pass through to the child. Some the child uses directly (skills,
@@ -59,7 +59,7 @@ export const CHILD_ALLOWED_SECRET_ENV_VARS: readonly string[] = [
   "SHIPWRIGHT_CHAT_PUSH_WEBHOOK_TOKEN",
   "SHIPWRIGHT_CHAT_SERVICE_ADMIN_TOKEN",
   "GOOGLE_CLIENT_SECRET",
-];
+] satisfies readonly SecretEnvVar[];
 
 /**
  * Secrets the child receives under a different name. The tools-kind token is
@@ -69,7 +69,7 @@ export const CHILD_ALLOWED_SECRET_ENV_VARS: readonly string[] = [
  */
 export const MAPPED_ENV_VARS: readonly string[] = [
   "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
-];
+] satisfies readonly SecretEnvVar[];
 
 const TOOLS_KEY = "SHIPWRIGHT_AGENT_TOOLS_API_KEY";
 const AGENT_KEY = "SHIPWRIGHT_AGENT_API_KEY";
