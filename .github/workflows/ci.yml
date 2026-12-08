@@ -113,14 +113,14 @@ jobs:
 
       # squawk classifies Prisma migration changes in the breaking-change gate
       # (only its breaking-change rules are consulted, see SQUAWK_BREAKING_RULES).
-      # Pinned npm release; the linux binary ships as a platform package.
+      # Pinned and lockfile-backed (.github/tools/squawk); the linux binary
+      # ships as a platform package.
       - name: Install squawk
-        env:
-          SQUAWK_VERSION: 2.74.0
         run: |
           set -euo pipefail
-          npm install -g "squawk-cli@$SQUAWK_VERSION"
-          squawk --version
+          bun install --frozen-lockfile --cwd .github/tools/squawk
+          echo "$GITHUB_WORKSPACE/.github/tools/squawk/node_modules/.bin" >> "$GITHUB_PATH"
+          .github/tools/squawk/node_modules/.bin/squawk --version
 
       # Breaking-change gate: a PR touching a contract path declared in
       # .shipwright/contract.json must be linked to a planned task, and every
