@@ -132,6 +132,22 @@ describe("buildSettingsNav / firstVisibleSettingsItem (SGL-2.2)", () => {
       ],
     });
   });
+  test("Audit events is an admin-only Platform item", () => {
+    expect(buildSettingsNav({ auditEvents: true })).toEqual({
+      sections: [
+        {
+          label: "Platform",
+          items: [
+            {
+              label: "Audit events",
+              path: "/admin/audit-events",
+              adminOnly: true,
+            },
+          ],
+        },
+      ],
+    });
+  });
   test("omits unregistered features and empty sections", () => {
     expect(buildSettingsNav({})).toEqual({ sections: [] });
     expect(

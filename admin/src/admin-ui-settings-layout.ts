@@ -133,6 +133,7 @@ export const SETTINGS_GHE_PATH = "/admin/settings/github-enterprise";
 export const SETTINGS_ACCOUNT_PATH = "/admin/account";
 export const SETTINGS_ACCOUNTS_PATH = "/admin/accounts";
 export const SETTINGS_TEMPLATES_PATH = "/admin/settings/templates";
+export const SETTINGS_AUDIT_EVENTS_PATH = "/admin/audit-events";
 export const SETTINGS_PREFERENCES_PATH = "/admin/settings/preferences";
 export const SETTINGS_SLACK_CONFIG_TOKEN_PATH =
   "/admin/settings/slack-config-token";
@@ -144,6 +145,8 @@ export interface BuildSettingsNavOptions {
   accounts?: boolean;
   /** Include the Templates item (its routes are registered). */
   templates?: boolean;
+  /** Include the admin-only Audit events item (its route is registered). */
+  auditEvents?: boolean;
   /** Include the Slack config token item (its routes are registered). */
   slackConfigToken?: boolean;
   /** Include the Preferences item (per-user timezone), visible to every role. */
@@ -167,6 +170,13 @@ export function buildSettingsNav(
     platform.push({
       label: "GitHub Enterprise",
       path: SETTINGS_GHE_PATH,
+      adminOnly: true,
+    });
+  }
+  if (opts.auditEvents) {
+    platform.push({
+      label: "Audit events",
+      path: SETTINGS_AUDIT_EVENTS_PATH,
       adminOnly: true,
     });
   }
