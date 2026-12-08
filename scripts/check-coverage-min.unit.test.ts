@@ -9,12 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import {
-  checkCoverageMin,
-  LAYERS,
-  mergeLcov,
-  parseLcov,
-} from "./check-coverage-min.ts";
+import { checkCoverageMin, LAYERS, mergeLcov, parseLcov } from "./check-coverage-min.ts";
 
 let dir: string;
 beforeEach(() => {
@@ -33,32 +28,15 @@ function rec(file: string, lines: Array<[number, number]>): string {
 
 describe("parseLcov / mergeLcov", () => {
   test("parses DA records per file", () => {
-    const m = parseLcov(
-      rec("a.ts", [
-        [1, 1],
-        [2, 0],
-      ]),
-    );
+    const m = parseLcov(rec("a.ts", [[1, 1], [2, 0]]));
     expect(m.get("a.ts")?.get(1)).toBe(1);
     expect(m.get("a.ts")?.get(2)).toBe(0);
   });
 
   test("a line counts covered when any layer hits it", () => {
     const merged = mergeLcov([
-      parseLcov(
-        rec("a.ts", [
-          [1, 1],
-          [2, 0],
-          [3, 0],
-        ]),
-      ),
-      parseLcov(
-        rec("a.ts", [
-          [1, 0],
-          [2, 4],
-          [3, 0],
-        ]),
-      ),
+      parseLcov(rec("a.ts", [[1, 1], [2, 0], [3, 0]])),
+      parseLcov(rec("a.ts", [[1, 0], [2, 4], [3, 0]])),
       parseLcov(rec("b.ts", [[1, 0]])),
     ]);
     expect(merged).toEqual({ found: 4, hit: 2 });
@@ -67,27 +45,9 @@ describe("parseLcov / mergeLcov", () => {
 
 describe("checkCoverageMin", () => {
   const all = () => {
-    writeLayer(
-      "unit",
-      rec("a.ts", [
-        [1, 1],
-        [2, 0],
-      ]),
-    );
-    writeLayer(
-      "integration",
-      rec("a.ts", [
-        [1, 0],
-        [2, 1],
-      ]),
-    );
-    writeLayer(
-      "smoke",
-      rec("b.ts", [
-        [1, 0],
-        [2, 1],
-      ]),
-    );
+    writeLayer("unit", rec("a.ts", [[1, 1], [2, 0]]));
+    writeLayer("integration", rec("a.ts", [[1, 0], [2, 1]]));
+    writeLayer("smoke", rec("b.ts", [[1, 0], [2, 1]]));
   };
 
   test("passes at or above the minimum", () => {
@@ -108,8 +68,7 @@ describe("checkCoverageMin", () => {
     writeLayer("unit", rec("a.ts", [[1, 1]]));
     const r = checkCoverageMin(dir, 0);
     expect(r.ok).toBe(false);
-    for (const l of LAYERS.filter((l) => l !== "unit"))
-      expect(r.errors.join()).toContain(l);
+    for (const l of LAYERS.filter((l) => l !== "unit")) expect(r.errors.join()).toContain(l);
   });
 
   test("fails when there are no instrumented lines", () => {

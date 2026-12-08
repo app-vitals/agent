@@ -722,9 +722,9 @@ describe("Zod schema constants", () => {
     expect(
       removedSchemaExports(base, new Set([...base, "a.d.ts#NewSchema"])),
     ).toEqual([]);
-    expect(removedSchemaExports(base, new Set(["a.d.ts#BarSchema"]))).toEqual([
-      "a.d.ts#FooSchema",
-    ]);
+    expect(
+      removedSchemaExports(base, new Set(["a.d.ts#BarSchema"])),
+    ).toEqual(["a.d.ts#FooSchema"]);
     expect(
       removedSchemaExports(
         base,
@@ -732,10 +732,7 @@ describe("Zod schema constants", () => {
       ),
     ).toEqual(["a.d.ts#FooSchema"]);
     expect(
-      removedSchemaExports(
-        base,
-        new Set(["b.d.ts#FooSchema", "a.d.ts#BarSchema"]),
-      ),
+      removedSchemaExports(base, new Set(["b.d.ts#FooSchema", "a.d.ts#BarSchema"])),
     ).toEqual(["a.d.ts#FooSchema"]);
   });
 
@@ -800,10 +797,7 @@ describe("Zod schema constants", () => {
         return { status: 1 };
       },
     };
-    return {
-      result: classifyExportedTs("mb", "head", deps),
-      detects: () => detects,
-    };
+    return { result: classifyExportedTs("mb", "head", deps), detects: () => detects };
   };
 
   const schema = (fields: string, name = "FooSchema") =>
@@ -823,18 +817,12 @@ describe("Zod schema constants", () => {
 
   test("removing a field or changing its kind on an existing schema is accepted (documented gap)", () => {
     expect(
-      run({
-        base: schema("a: string; b: string"),
-        head: schema("a: string"),
-        change: "FooSchema",
-      }).result,
+      run({ base: schema("a: string; b: string"), head: schema("a: string"), change: "FooSchema" })
+        .result,
     ).toBe("clean");
     expect(
-      run({
-        base: schema("a: string"),
-        head: schema("a: number"),
-        change: "FooSchema",
-      }).result,
+      run({ base: schema("a: string"), head: schema("a: number"), change: "FooSchema" })
+        .result,
     ).toBe("clean");
   });
 
@@ -883,20 +871,12 @@ describe("Zod schema constants", () => {
           : [],
       );
     expect(
-      run({
-        base: "// OLD",
-        head: "// NEW",
-        change: "x",
-        listSchemaNames: names,
-      }).result,
+      run({ base: "// OLD", head: "// NEW", change: "x", listSchemaNames: names })
+        .result,
     ).toBe("breaking");
     expect(
-      run({
-        base: "// NEW",
-        head: "// OLD",
-        change: "xSchema",
-        listSchemaNames: names,
-      }).result,
+      run({ base: "// NEW", head: "// OLD", change: "xSchema", listSchemaNames: names })
+        .result,
     ).toBe("clean");
   });
 });

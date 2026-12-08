@@ -38,10 +38,7 @@ describe("stampPluginVersion", () => {
   test("defaults to the checked-in plugin.json path", () => {
     const real = JSON.parse(
       readFileSync(
-        join(
-          import.meta.dir,
-          "../plugins/agent-platform/.claude-plugin/plugin.json",
-        ),
+        join(import.meta.dir, "../plugins/agent-platform/.claude-plugin/plugin.json"),
         "utf8",
       ),
     );
