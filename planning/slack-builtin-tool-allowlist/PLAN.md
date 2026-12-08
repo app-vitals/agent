@@ -2,42 +2,21 @@
 
 Home repo: app-vitals/agent. Spec: PRODUCT-SPEC.md.
 
-## Pass 1
+Status: shipped. This is a record of what landed, not a work plan; no tasks remain.
 
-### Design
-- Root cause: `runtime/mcp-proxy.ts` (connectBackend) keeps only tools in `new Set(config.allowedTools)`;
-  an empty set exposes nothing. Docs call the proxy allowlist authoritative for every server type.
-  The built-in Slack form (`admin/src/admin-ui-mcp-servers.ts`, `builtinSlackFields`) says
-  "none checked = all tools", which contradicts that.
-- `toBackendConfigs` (`runtime/mcp-proxy-admin-registry.ts`) skips a built-in Slack entry when the
-  agent has no `SLACK_BOT_TOKEN`, with no log.
-- Decision (approved): reject an empty allowlist for the built-in Slack entry (fail closed) rather
-  than treating it as allow-all. stdio/http semantics are unchanged.
-- Admin: `validateSlackToolAllowlist` rejects an empty list (422) on create; on update it validates the
-  merged list, so an unrelated PATCH to an existing empty entry is not blocked unless tools are sent.
-  Form pre-checks all tools on add; legend reworded. The card flags an existing empty entry as inert.
-- Runtime: log a warning (entry name only) when a built-in Slack entry is dropped for a missing token
-  or carries an empty allowlist.
+## Shipped
 
-### Tasks
-| Task | Repo | Layer | Depends on | Model |
-|---|---|---|---|---|
-| slack-builtin-tool-allowlist-1.1 | app-vitals/agent | API | none | sonnet |
-| slack-builtin-tool-allowlist-1.2 | app-vitals/agent | Background | none | haiku |
+- #636 (`fix: reject an empty tool allowlist on the built-in Slack entry`):
+  - `validateSlackToolAllowlist` (`admin/src/mcp-builtin-slack.ts`) rejects an empty list (422) on create.
+    An update that does not touch the allowlist passes `allowEmpty`, so an existing inert entry is not blocked.
+  - The built-in Slack form (`admin/src/admin-ui-mcp-servers.ts`) pre-checks all tools on add and the legend
+    reads "at least one required; unchecked tools are not exposed".
+  - The card flags an existing empty built-in entry as "inert: no tools allowed".
+- #637 (`fix: log when the proxy skips a tokenless Slack builtin or a backend exposes zero tools`):
+  - `toBackendConfigs` (`runtime/mcp-proxy-admin-registry.ts`) logs a warning (entry name only) when a built-in
+    Slack entry is dropped for a missing bot token.
+  - `connectBackend` (`runtime/mcp-proxy.ts`) logs when a backend exposes zero tools.
 
-### Dependency Map
-[START]
-  ├─ slack-builtin-tool-allowlist-1.1 (no deps)
-  └─ slack-builtin-tool-allowlist-1.2 (no deps)
-
-### Breaking Change Safety
-1.1 tightens validation on a create/update path: an empty allowlist previously saved (and was inert),
-and now 422s. Existing empty rows are left untouched and flagged, not migrated. Safe to deploy standalone: yes.
-1.2 adds log lines only. Safe to deploy standalone: yes.
-
-### Not carried
-- Card warning for a missing SLACK_BOT_TOKEN: admin cannot see the agent runtime env; the runtime log in 1.2 covers it.
-- shipwright's copy of the proxy docs is not updated here.
-
-### Decision Log
-- Empty allowlist on built-in Slack: reject (fail closed) over allow-all, per approval.
+## Decision Log
+- Empty allowlist on built-in Slack: reject (fail closed) over allow-all. stdio/http semantics are unchanged.
+- Card warning for a missing SLACK_BOT_TOKEN is not added: admin cannot see the agent runtime env; the runtime log covers it.
