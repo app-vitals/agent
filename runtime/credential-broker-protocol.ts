@@ -7,6 +7,8 @@
  * port to bind (non-secret, but kept off argv so argv stays fixed).
  */
 
+import type { AppTokenSnapshot } from "./credential-broker-app-tokens.ts";
+
 /** What the broker child needs. `apiKey` is a secret. */
 export interface BrokerHandoff {
   apiUrl: string;
@@ -14,6 +16,41 @@ export interface BrokerHandoff {
   apiKey: string;
   /** Loopback port to bind; 0 picks an ephemeral port. */
   port: number;
+  /** GitHub App tokens held so far (secrets); later ones arrive as `tokens` lines. */
+  appTokens?: AppTokenSnapshot;
+}
+
+/** Prefix of the stdin line carrying the full GitHub App token snapshot. */
+export const TOKENS_COMMAND_PREFIX = "tokens ";
+
+function isSnapshot(v: unknown): v is AppTokenSnapshot {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
+  const s = v as Record<string, unknown>;
+  if (s.defaultToken !== undefined && typeof s.defaultToken !== "string") {
+    return false;
+  }
+  const owners = s.ownerTokens;
+  return (
+    typeof owners === "object" &&
+    owners !== null &&
+    !Array.isArray(owners) &&
+    Object.values(owners).every((t) => typeof t === "string")
+  );
+}
+
+export function encodeTokensCommand(snapshot: AppTokenSnapshot): string {
+  return `${TOKENS_COMMAND_PREFIX}${JSON.stringify(snapshot)}\n`;
+}
+
+/** Parses a `tokens` line; null when it is not one or is malformed. */
+export function parseTokensCommand(line: string): AppTokenSnapshot | null {
+  if (!line.startsWith(TOKENS_COMMAND_PREFIX)) return null;
+  try {
+    const v: unknown = JSON.parse(line.slice(TOKENS_COMMAND_PREFIX.length));
+    return isSnapshot(v) ? v : null;
+  } catch {
+    return null;
+  }
 }
 
 export function encodeBrokerHandoff(handoff: BrokerHandoff): string {
@@ -22,6 +59,7 @@ export function encodeBrokerHandoff(handoff: BrokerHandoff): string {
     agentId: handoff.agentId,
     apiKey: handoff.apiKey,
     port: handoff.port,
+    ...(handoff.appTokens ? { appTokens: handoff.appTokens } : {}),
   })}\n`;
 }
 
@@ -53,10 +91,14 @@ export function parseBrokerHandoff(line: string): BrokerHandoff {
   ) {
     throw new Error("credential-broker: handoff.port must be a valid port");
   }
+  if (v.appTokens !== undefined && !isSnapshot(v.appTokens)) {
+    throw new Error("credential-broker: handoff.appTokens is malformed");
+  }
   return {
     apiUrl: v.apiUrl as string,
     agentId: v.agentId as string,
     apiKey: v.apiKey as string,
     port,
+    ...(v.appTokens ? { appTokens: v.appTokens as AppTokenSnapshot } : {}),
   };
 }

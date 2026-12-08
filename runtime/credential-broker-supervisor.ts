@@ -15,7 +15,14 @@
 
 import { fileURLToPath } from "node:url";
 import { CREDENTIAL_BROKER_DEFAULT_PORT } from "./credential-broker.ts";
-import { encodeBrokerHandoff } from "./credential-broker-protocol.ts";
+import {
+  AppTokenStore,
+  type AppTokenUpdate,
+} from "./credential-broker-app-tokens.ts";
+import {
+  encodeBrokerHandoff,
+  encodeTokensCommand,
+} from "./credential-broker-protocol.ts";
 import {
   HardenedChildSupervisor,
   type SpawnHardenedChild,
@@ -63,6 +70,8 @@ export class CredentialBrokerSupervisor {
   private readonly child: HardenedChildSupervisor;
   private readonly shouldRun?: () => Promise<boolean>;
   private stopped = false;
+  /** Latest App tokens: replayed in the handoff of every (re)started child. */
+  private readonly appTokens = new AppTokenStore();
 
   constructor(options: CredentialBrokerSupervisorOptions) {
     this.shouldRun = options.shouldRun;
@@ -76,6 +85,9 @@ export class CredentialBrokerSupervisor {
           agentId: options.agentId,
           apiKey: options.apiKey,
           port: options.port ?? CREDENTIAL_BROKER_DEFAULT_PORT,
+          ...(this.appTokens.isEmpty
+            ? {}
+            : { appTokens: this.appTokens.snapshot() }),
         }),
       parentEnv: options.parentEnv,
       spawn: options.spawn,
@@ -96,6 +108,16 @@ export class CredentialBrokerSupervisor {
     return this.child.pid;
   }
 
+  /**
+   * Hands a GitHub App mint/refresh result to the broker, which holds it in
+   * memory only. Kept here too so a restarted broker gets the latest tokens
+   * in its handoff.
+   */
+  setAppTokens(update: AppTokenUpdate): void {
+    this.appTokens.apply(update);
+    this.child.send(encodeTokensCommand(this.appTokens.snapshot()));
+  }
+
   /** Starts the broker regardless of `shouldRun`. Rejects on failure. */
   start(): Promise<void> {
     return this.child.start();
@@ -112,6 +134,10 @@ export class CredentialBrokerSupervisor {
     }
     if (this.stopped) return;
     await this.child.refresh();
+    // Heals an update that landed while the child was still starting.
+    if (!this.appTokens.isEmpty) {
+      this.child.send(encodeTokensCommand(this.appTokens.snapshot()));
+    }
   }
 
   /** Stops the broker for good. */

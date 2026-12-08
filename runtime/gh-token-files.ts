@@ -90,3 +90,12 @@ export function writeTokenFiles(
     }
   }
 }
+
+/**
+ * Removes `gh-token` and `gh-token.d/` (a routed agent's tokens live in the
+ * credential broker's memory, so none may remain on disk). Idempotent.
+ */
+export function removeTokenFiles(agentHome: string): void {
+  rmSync(join(agentHome, "gh-token"), { force: true });
+  rmSync(join(agentHome, "gh-token.d"), { recursive: true, force: true });
+}

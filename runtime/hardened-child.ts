@@ -29,6 +29,8 @@ export interface RunningHardenedService {
   readonly port: number;
   /** Re-fetches the configuration and settles once the service has synced. */
   refresh(): Promise<void>;
+  /** Handles any other stdin line (a service-specific command). */
+  command?(line: string): void | Promise<void>;
   close(): Promise<void>;
 }
 
@@ -61,7 +63,10 @@ export async function runHardenedChild<H>(
 
   try {
     for await (const line of lines) {
-      if (line !== REFRESH_COMMAND) continue;
+      if (line !== REFRESH_COMMAND) {
+        await service.command?.(line);
+        continue;
+      }
       await service.refresh();
       deps.emit({ type: "refreshed" });
     }

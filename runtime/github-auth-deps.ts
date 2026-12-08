@@ -23,7 +23,12 @@ import {
   resolveGitHubAppSources,
 } from "./agent-github-apps-ref.ts";
 import { agentReposRef } from "./agent-repos-ref.ts";
-import { writeFileAtomic, writeTokenFiles } from "./gh-token-files.ts";
+import {
+  removeTokenFiles,
+  type TokenFilesInput,
+  writeFileAtomic,
+  writeTokenFiles,
+} from "./gh-token-files.ts";
 import {
   createGitHubTokenManager,
   type GitHubTokenManager,
@@ -111,7 +116,38 @@ function createInstallationsManager(
   return manager;
 }
 
+/**
+ * Where a routed agent's GitHub App tokens go instead of disk: the credential
+ * broker's memory (CredentialBrokerSupervisor.setAppTokens).
+ */
+export interface AppTokenSink {
+  /** True while the agent has a git route using the `github-app` credential. */
+  isRouted(): boolean;
+  publish(input: TokenFilesInput): void;
+}
+
+/**
+ * The token writer setupGitHubAuth drives. Unrouted agents (or no sink) get
+ * the file layer unchanged; for a routed agent the tokens go to the sink and
+ * any token files from before it was routed are removed.
+ */
+export function createTokenWriter(
+  agentHome: string,
+  sink?: AppTokenSink,
+): (input: TokenFilesInput) => void {
+  return (input) => {
+    if (sink?.isRouted()) {
+      sink.publish(input);
+      removeTokenFiles(agentHome);
+      return;
+    }
+    writeTokenFiles(agentHome, input);
+  };
+}
+
 export interface BuildGitHubAuthDepsOptions {
+  /** Routes a routed agent's tokens to the broker instead of token files. */
+  appTokenSink?: AppTokenSink;
   withInstallations?: boolean;
   installationsReporter?: GitHubInstallationsReporter;
 }
@@ -138,7 +174,7 @@ export function buildGitHubAuthDeps(
                 new NoopGitHubInstallationsReporter(),
             ),
           getScopeOwners: () => scopeOwnersOf(agentReposRef),
-          writeTokenFiles: (input) => writeTokenFiles(agentHome, input),
+          writeTokenFiles: createTokenWriter(agentHome, opts.appTokenSink),
           onActivated: (manager) => githubInstallationsManagerRef.set(manager),
         }
       : undefined;
@@ -161,6 +197,15 @@ export function buildGitHubAuthDeps(
     // Single-installation path: `gh-token` only — `gh-token.d/` belongs to
     // the installations manager (see module docstring).
     writeToken: (token: string) => {
+      if (opts.appTokenSink?.isRouted()) {
+        // Default token only: the broker serves it for every owner while it
+        // holds no per-owner tokens (AppTokenStore.tokenFor). This drops any
+        // per-owner tokens held, which are stale on this path anyway (the
+        // installations manager that refreshes them was never started).
+        opts.appTokenSink.publish({ defaultToken: token });
+        removeTokenFiles(agentHome);
+        return;
+      }
       writeFileAtomic(tokenPath, token);
     },
     tokenPath,

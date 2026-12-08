@@ -74,6 +74,17 @@ kubelet probes stay green during setup.
   URLs. The `git` route's `policy.paths` are repo scope (`/<owner>/<repo>`,
   `/<owner>/*`, `/<owner>/**`); only `info/refs`, `git-upload-pack` and
   `git-receive-pack` are served, and force-push/ref delete are allowed.
+  A `git` route with the `github-app` credential source holds the agent's
+  GitHub App installation tokens in broker memory instead of `gh-token` /
+  `gh-token.d/*`: the runtime still mints and refreshes them, hands each result
+  to the broker over its stdin (`CredentialBrokerSupervisor.setAppTokens()`,
+  a `tokens` line; replayed in the handoff of a restarted broker), and the
+  broker picks the token by the request's repo owner, never falling back to
+  another owner's. While such a route is enabled, no token file is written and
+  any earlier ones are removed (`createTokenWriter()` in `github-auth-deps.ts`);
+  agents without one keep the file layer unchanged. `gh` (via `scripts/bin/gh`)
+  still reads the token files until the `gh` broker lands, so enable this route
+  only once `gh` no longer needs them.
    The repeat ticks are wrapped in `singleFlight()` (`single-flight.ts`): a tick
    that outlasts the 60 s interval is skipped with a `[config-sync] tick skipped`
    warning rather than overlapping the next, since plugin installs spawn

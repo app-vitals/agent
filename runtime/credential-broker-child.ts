@@ -12,9 +12,11 @@
  */
 
 import { serveCredentialBroker } from "./credential-broker.ts";
+import { AppTokenStore } from "./credential-broker-app-tokens.ts";
 import {
   type BrokerHandoff,
   parseBrokerHandoff,
+  parseTokensCommand,
 } from "./credential-broker-protocol.ts";
 import { AdminCredentialRouteRegistry } from "./credential-broker-routes.ts";
 import {
@@ -61,8 +63,11 @@ export async function startBroker(
     log,
   });
   await registry.refresh();
+  // GitHub App tokens live in this process only; the runtime pushes them.
+  const appTokens = new AppTokenStore(handoff.appTokens);
   const server = serveCredentialBroker({
     routes: () => registry.routes(),
+    appTokens,
     port: handoff.port,
     fetch: options.fetch,
     write: options.write,
@@ -71,6 +76,10 @@ export async function startBroker(
     port: server.port,
     async refresh() {
       await registry.refresh();
+    },
+    command(line) {
+      const snapshot = parseTokensCommand(line);
+      if (snapshot) appTokens.replace(snapshot);
     },
     async close() {
       await server.stop();

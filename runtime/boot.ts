@@ -65,7 +65,9 @@ import {
 } from "./credential-broker-git.ts";
 import {
   hasEnabledCredentialRoutes,
+  hasGitHubAppRoute,
   listEnabledCredentialRoutes,
+  probeEnabledCredentialRoutes,
   refreshChildEnvRouting,
 } from "./credential-broker-routes.ts";
 import {
@@ -82,7 +84,7 @@ import {
 } from "./cron-run-reporter.ts";
 import { reconcileCronTasks, type ScheduledEntry } from "./cron-sync.ts";
 import { markdownToSlack } from "./format.ts";
-import { buildGitHubAuthDeps } from "./github-auth-deps.ts";
+import { type AppTokenSink, buildGitHubAuthDeps } from "./github-auth-deps.ts";
 import {
   githubAuthActiveRef,
   githubInstallationsManagerRef,
@@ -451,6 +453,18 @@ export async function startAgent(
   // already runs setupGitHubAuth() once at boot in its own (separate)
   // process, and this process's first syncConfig() tick (awaited below,
   // before Step 5) is this process's own "boot" for GitHub App auth.
+  // Credential-broker routing (credential-broker-supervisor.ts): true while the
+  // agent has a git route using the github-app credential, set by
+  // syncCredentialBroker below. Its App tokens then go to the broker's memory
+  // and no token files are written.
+  const gitHubTokenRouting: {
+    routed: boolean;
+    broker: CredentialBrokerSupervisor | undefined;
+  } = { routed: false, broker: undefined };
+  const appTokenSink: AppTokenSink = {
+    isRouted: () => gitHubTokenRouting.routed,
+    publish: (input) => gitHubTokenRouting.broker?.setAppTokens(input),
+  };
   const githubAuthStartDeps = {
     getApps: agentGitHubAppsRef.get,
     isActive: githubAuthActiveRef.isActive,
@@ -459,6 +473,7 @@ export async function startAgent(
       setupGitHubAuth(
         buildGitHubAuthDeps(agentHome, SCRIPTS_BIN, {
           withInstallations: true,
+          appTokenSink,
           installationsReporter: githubInstallationsReporter,
         }),
       ),
@@ -759,6 +774,7 @@ export async function startAgent(
       shouldRun: () => hasEnabledCredentialRoutes(brokerOptions),
     });
     const broker = credentialBroker;
+    gitHubTokenRouting.broker = broker;
 
     // Same contract as syncMcpProxy: independent of the bundle fetch, never
     // throws, and a no-op until the agent has credential routes.
@@ -808,7 +824,16 @@ export async function startAgent(
       }
     }
 
+    // Before syncConfig mints: a routed agent's tokens must never reach disk.
+    // An unknown answer keeps the last state.
+    async function syncTokenRouting() {
+      const routes = await probeEnabledCredentialRoutes(brokerOptions);
+      if (routes !== null)
+        gitHubTokenRouting.routed = hasGitHubAppRoute(routes);
+    }
+
     async function syncConfigAndProxy() {
+      await syncTokenRouting();
       await syncConfig();
       await syncMcpProxy();
       await syncCredentialBroker();
