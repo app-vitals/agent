@@ -5,6 +5,7 @@
  * value, including the detail JSON, goes through escapeHtml.
  */
 
+import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
 import {
   buildSettingsNav,
@@ -158,7 +159,7 @@ export function renderAuditEventsPage(opts: AuditEventsPageOptions): string {
       isAdmin: true,
       body: `${error}${renderFilterForm(opts.filters)}<div class="card">
       <table class="data-table">
-        <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Outcome</th><th>IP</th><th>Request ID</th></tr></thead>
+        <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Outcome${renderHelpTip("audit-event-outcome", "Outcome")}</th><th>IP</th><th>Request ID</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>${older}`,
