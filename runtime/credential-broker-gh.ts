@@ -818,20 +818,20 @@ const INHERITED_ENV = [
  * The cwd of the real gh. Not the request cwd: nothing in it may be an
  * agent-writable git checkout or file gh could pick up.
  */
-export const GH_RUN_CWD = "/";
+export const GH_RUN_CWD: string = "/";
 
 /**
  * GIT_DIR of the real gh: not a directory and not creatable, so every git gh
  * runs fails with "not a git repository" instead of discovering a checkout.
  */
-export const GH_NO_GIT_DIR = "/dev/null";
+export const GH_NO_GIT_DIR: string = "/dev/null";
 
 /**
  * GH_CONFIG_DIR of the real gh: a path below /proc/self that cannot exist or
  * be created, so gh runs on its defaults (GH_TOKEN, GH_HOST) and never reads
  * an agent-writable config.yml (aliases, pager, http_unix_socket, ...).
  */
-export const GH_NO_CONFIG_DIR = "/proc/self/gh-broker-no-config";
+export const GH_NO_CONFIG_DIR: string = "/proc/self/gh-broker-no-config";
 
 /**
  * Command-line git config (highest precedence) for any git that gh runs: a

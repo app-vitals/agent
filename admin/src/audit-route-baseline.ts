@@ -11,7 +11,7 @@
  * Size of the baseline when it was introduced. Lower it as routes are mapped;
  * never raise it (a new route is mapped or exempt, not baselined).
  */
-export const AUDIT_BASELINE_MAX = 37;
+export const AUDIT_BASELINE_MAX: number = 37;
 
 export const AUDIT_BASELINE_ROUTES: readonly string[] = [
   "POST /agents/federation/strip-credentials",

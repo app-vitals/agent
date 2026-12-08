@@ -28,7 +28,7 @@ import {
 import { join, relative, resolve, sep } from "node:path";
 import { type SessionActivity, sessionActivity } from "./session-activity.ts";
 
-export const DEFAULT_PACKAGE_CACHE_MAX_GB = 10;
+export const DEFAULT_PACKAGE_CACHE_MAX_GB: number = 10;
 const GIB = 1024 ** 3;
 const YIELD_EVERY = 200;
 const TRASH_DIR = ".tool-cache-trash";

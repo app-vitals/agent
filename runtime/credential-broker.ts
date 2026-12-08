@@ -39,8 +39,8 @@ import { createRedactor } from "./credential-broker-redact.ts";
 import { assertLoopbackHost, loopbackHostHeaders } from "./hardened-child.ts";
 
 /** Default broker port; distinct from the health server (3459). */
-export const CREDENTIAL_BROKER_DEFAULT_PORT = 3462;
-export const CREDENTIAL_BROKER_DEFAULT_HOST = "127.0.0.1";
+export const CREDENTIAL_BROKER_DEFAULT_PORT: number = 3462;
+export const CREDENTIAL_BROKER_DEFAULT_HOST: string = "127.0.0.1";
 
 /** A route the broker serves. `credential` is a secret: never log it. */
 export interface BrokerRoute {

@@ -15,11 +15,11 @@ export type GithubAppsStateFn = (
 ) => Promise<GithubAppsState>;
 
 /** Lookup-only: repo access is visible, the installer-dependent surfaces are not. */
-export const LOOKUP_ONLY_REASON =
+export const LOOKUP_ONLY_REASON: string =
   "Only the lookup GitHub App is configured, so repo access is visible but Sync and the agent App's installation repos need an enterprise installer App (GitHub Enterprise Cloud).";
 
 /** Lookup App missing (with or without the installer App). */
-export const LOOKUP_MISSING_REASON =
+export const LOOKUP_MISSING_REASON: string =
   "The lookup GitHub App is not configured, so repo access cannot be checked. Configure the lookup App first.";
 
 export const GITHUB_APPS_STATE_REASONS: Record<

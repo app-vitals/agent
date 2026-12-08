@@ -15,7 +15,7 @@ import {
 import { escapeHtml } from "./admin-ui-styles.ts";
 import type { AuditEventRecord } from "./audit-events.ts";
 
-export const ADMIN_AUDIT_EVENTS_PATH = "/admin/audit-events";
+export const ADMIN_AUDIT_EVENTS_PATH: string = "/admin/audit-events";
 
 /** Raw (already trimmed) filter values as typed into the form. */
 export interface AuditEventsFilterValues {

@@ -136,7 +136,7 @@ export interface GithubLookupClientOptions {
 
 const PER_PAGE = 100;
 const MAX_PAGES = 100;
-export const DEFAULT_LOOKUP_REQUEST_TIMEOUT_MS = 30_000;
+export const DEFAULT_LOOKUP_REQUEST_TIMEOUT_MS: number = 30_000;
 /** When a rate-limit response carries no reset hint, wait this long. */
 const DEFAULT_RATE_LIMIT_WAIT_MS = 60_000;
 /** Refresh a cached installation token this long before it expires. */

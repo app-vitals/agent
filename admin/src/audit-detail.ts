@@ -9,11 +9,11 @@
  * Env and token detail carries key names or ids only.
  */
 
-export const AUDIT_DETAIL_MAX_STRING = 200;
-export const AUDIT_DETAIL_MAX_LIST = 50;
+export const AUDIT_DETAIL_MAX_STRING: number = 200;
+export const AUDIT_DETAIL_MAX_LIST: number = 50;
 
 /** Non-secret setting names whose new scalar value may be recorded. */
-export const AUDIT_DETAIL_CHANGED_ALLOWLIST = [
+export const AUDIT_DETAIL_CHANGED_ALLOWLIST: readonly string[] = [
   "name",
   "displayName",
   "description",
@@ -23,14 +23,14 @@ export const AUDIT_DETAIL_CHANGED_ALLOWLIST = [
   "timezone",
   "schedule",
   "role",
-] as const;
+];
 
 /**
  * Further non-secret setting names recorded in `changes` (before and after)
  * for agent settings. Kept apart from the list above so that list's type
  * stays unchanged.
  */
-export const AUDIT_DETAIL_SETTINGS_ALLOWLIST = [
+export const AUDIT_DETAIL_SETTINGS_ALLOWLIST: readonly string[] = [
   "selfHosted",
   "specialty",
   "restrictSlackToMembers",
@@ -43,7 +43,7 @@ export const AUDIT_DETAIL_SETTINGS_ALLOWLIST = [
   "repoCount",
   "reviewAuthorAllowlistCount",
   "patchAuthorAllowlistCount",
-] as const;
+];
 
 export type AuditChangedScalar = string | number | boolean | null;
 

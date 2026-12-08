@@ -25,7 +25,7 @@ import { isAbsolute, join } from "node:path";
 import type { CredentialRoutePolicy } from "./credential-broker-policy.ts";
 import { validateOwner } from "./gh-token-files.ts";
 
-export const SIGNED_PUSH_PATH = "/_signed-push";
+export const SIGNED_PUSH_PATH: string = "/_signed-push";
 
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_ARGS = 256;
@@ -232,7 +232,7 @@ export async function handleSignedPush(
 /** Default wall-clock limit for one signed push. */
 export const SIGNED_PUSH_TIMEOUT_MS = 10 * 60 * 1000;
 /** Default cap on signed pushes running at once. */
-export const SIGNED_PUSH_MAX_CONCURRENT = 4;
+export const SIGNED_PUSH_MAX_CONCURRENT: number = 4;
 
 export interface WorkerSignedPushRunnerOptions {
   /** Wall-clock limit per push; the worker is terminated after it. */

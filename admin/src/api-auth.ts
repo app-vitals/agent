@@ -102,8 +102,8 @@ export function extractAgentId(path: string): string | null {
 
 // ─── Platform scopes ──────────────────────────────────────────────────────────
 
-export const PLATFORM_READ_SCOPE = "platform.read";
-export const PLATFORM_OPS_SCOPE = "platform.ops";
+export const PLATFORM_READ_SCOPE: string = "platform.read";
+export const PLATFORM_OPS_SCOPE: string = "platform.ops";
 
 export interface PlatformOpsRoute {
   method: string;

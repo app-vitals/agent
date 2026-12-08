@@ -297,14 +297,14 @@ export interface AdminExtension {
 }
 
 /** The order resolveAdminExtensions calls the context hooks in. */
-export const ADMIN_EXTENSION_HOOK_ORDER = [
+export const ADMIN_EXTENSION_HOOK_ORDER: readonly string[] = [
   "services",
   "apiRoutes",
   "adminUiRoutes",
   "agentDetailCards",
   "backgroundPasses",
   "settingsNavItems",
-] as const;
+];
 
 export interface ResolvedAdminExtensions {
   apiDeps: Partial<AdminDeps>;

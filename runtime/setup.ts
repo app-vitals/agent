@@ -293,7 +293,7 @@ export function isNewWorkspace(home: string): boolean {
  * separate: they live in the `AgentMarketplace` table and arrive in the config
  * bundle. A baked marketplace of the same name wins over a remote row.
  */
-export const BAKED_MARKETPLACES_ROOT = "/opt/shipwright/marketplaces";
+export const BAKED_MARKETPLACES_ROOT: string = "/opt/shipwright/marketplaces";
 
 /**
  * Scans `conventionRoot` for directories that contain a

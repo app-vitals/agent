@@ -38,6 +38,7 @@ export function accountIdFromScope(scope: CallerScope): string | null {
 }
 
 /** Clear, user-facing messages for the account-specific createAgent() errors. */
+// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const ACCOUNT_CREATE_ERROR_MESSAGES = {
   quota_exceeded:
     "This account has reached its agent limit. Delete an agent to free a slot.",

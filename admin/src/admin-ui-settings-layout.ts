@@ -129,13 +129,13 @@ export function mergeSettingsNavItems(
   return { ...nav, sections };
 }
 
-export const SETTINGS_GHE_PATH = "/admin/settings/github-enterprise";
-export const SETTINGS_ACCOUNT_PATH = "/admin/account";
-export const SETTINGS_ACCOUNTS_PATH = "/admin/accounts";
-export const SETTINGS_TEMPLATES_PATH = "/admin/settings/templates";
-export const SETTINGS_AUDIT_EVENTS_PATH = "/admin/audit-events";
-export const SETTINGS_PREFERENCES_PATH = "/admin/settings/preferences";
-export const SETTINGS_SLACK_CONFIG_TOKEN_PATH =
+export const SETTINGS_GHE_PATH: string = "/admin/settings/github-enterprise";
+export const SETTINGS_ACCOUNT_PATH: string = "/admin/account";
+export const SETTINGS_ACCOUNTS_PATH: string = "/admin/accounts";
+export const SETTINGS_TEMPLATES_PATH: string = "/admin/settings/templates";
+export const SETTINGS_AUDIT_EVENTS_PATH: string = "/admin/audit-events";
+export const SETTINGS_PREFERENCES_PATH: string = "/admin/settings/preferences";
+export const SETTINGS_SLACK_CONFIG_TOKEN_PATH: string =
   "/admin/settings/slack-config-token";
 
 export interface BuildSettingsNavOptions {
@@ -256,6 +256,7 @@ export function filterSettingsNavForRole(
 }
 
 /** Request-context key under which the viewer-resolved nav is stored. */
+// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const SETTINGS_NAV_CONTEXT_KEY = "settingsNav";
 
 export interface GetSettingsNavOptions {

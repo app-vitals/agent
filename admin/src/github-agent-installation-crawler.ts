@@ -33,7 +33,7 @@ import { identityOf } from "./installation-repos-service.ts";
  * SnapshotKey.accountId for an agent with no account (the deployment-wide
  * installer/App pair). The cache requires a non-empty accountId.
  */
-export const DEPLOYMENT_WIDE_ACCOUNT_KEY = "deployment";
+export const DEPLOYMENT_WIDE_ACCOUNT_KEY: string = "deployment";
 
 /**
  * The SnapshotKey.accountId values a lookup reads for an agent: its own

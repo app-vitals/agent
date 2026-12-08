@@ -59,7 +59,7 @@ export function runProxyChild(deps: ProxyChildDeps): Promise<void> {
 // ─── HTTP listener ────────────────────────────────────────────────────────────
 
 /** Path Claude's MCP entry points at. */
-export const MCP_PROXY_PATH = "/mcp";
+export const MCP_PROXY_PATH: string = "/mcp";
 
 /** Sessions kept at most; the least recently used is closed beyond this. */
 const MAX_SESSIONS = 256;

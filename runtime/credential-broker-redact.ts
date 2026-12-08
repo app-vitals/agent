@@ -7,7 +7,7 @@
  * bodies pass through untouched unless they contain a credential.
  */
 
-export const CREDENTIAL_REDACTED = "[REDACTED]";
+export const CREDENTIAL_REDACTED: string = "[REDACTED]";
 
 export interface CredentialRedactor {
   /** `s` with every credential value replaced. */

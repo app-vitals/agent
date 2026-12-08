@@ -316,7 +316,7 @@ export function isTrialExpired(
  * The message posted (once per inbound event) when isAccountPaused() rejects a
  * Slack message/mention/reaction — SSP-8.3.
  */
-export const ACCOUNT_PAUSED_NOTICE =
+export const ACCOUNT_PAUSED_NOTICE: string =
   "This agent is paused because its account is not active — contact us to resume.";
 
 /**

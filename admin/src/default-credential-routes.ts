@@ -43,6 +43,7 @@ import {
   type ToolsTokenPolicyRule,
 } from "./tools-token-policy.ts";
 
+// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const DEFAULT_CREDENTIAL_ROUTE_NAMES = [
   "task-store",
   "admin",

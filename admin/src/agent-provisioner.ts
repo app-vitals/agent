@@ -393,9 +393,9 @@ export interface PerAgentIdentityConfig {
 }
 
 /** OAuth scope of every per-agent federation rule. */
-export const PER_AGENT_RULE_SCOPE = "workspace:inference";
+export const PER_AGENT_RULE_SCOPE: string = "workspace:inference";
 /** Lifetime of the Anthropic access tokens a per-agent rule mints. */
-export const PER_AGENT_RULE_TOKEN_LIFETIME_SECONDS = 600;
+export const PER_AGENT_RULE_TOKEN_LIFETIME_SECONDS: number = 600;
 
 /** The token subject Kubernetes stamps on a pod's projected ServiceAccount token. */
 export function serviceAccountSubject(

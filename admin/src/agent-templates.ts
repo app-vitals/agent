@@ -40,7 +40,7 @@ import {
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 
-export const SECRET_MASK = "***";
+export const SECRET_MASK: string = "***";
 
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -98,7 +98,7 @@ export interface ManagedItemsResult {
  * replicas ("TMK2" as a 32-bit integer). Constant so every replica contends
  * on the same lock.
  */
-export const MANAGED_ITEMS_LOCK_KEY = 0x544d4b32;
+export const MANAGED_ITEMS_LOCK_KEY: number = 0x544d4b32;
 
 /** Deep JSON equality that ignores object key order (jsonb reorders keys). */
 function sameJson(a: unknown, b: unknown): boolean {

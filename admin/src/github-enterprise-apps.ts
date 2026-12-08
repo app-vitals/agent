@@ -25,6 +25,7 @@ import { assertDeploymentWideAllowed } from "./deployment-wide-settings.ts";
 import { ApiError, UnprocessableEntityError } from "./errors.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 
+// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const GITHUB_ENTERPRISE_APP_ROLES = ["installer", "lookup"] as const;
 export type GitHubEnterpriseAppRole =
   (typeof GITHUB_ENTERPRISE_APP_ROLES)[number];

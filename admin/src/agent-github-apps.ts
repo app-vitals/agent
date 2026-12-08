@@ -221,14 +221,14 @@ export function toConfigBundleApps(
  * The legacy GH_APP_* env keys. Only the boot-time backfill (reads them) and
  * the safe drop (deletes them) touch these; nothing else reads them.
  */
-export const GH_APP_ENV_KEYS = [
+export const GH_APP_ENV_KEYS: readonly string[] = [
   "GH_APP_ID",
   "GH_APP_SLUG",
   "GH_APP_CLIENT_ID",
   "GH_APP_CLIENT_SECRET",
   "GH_APP_PRIVATE_KEY",
   "GH_APP_INSTALLATION_ID",
-] as const;
+];
 
 export interface GitHubAppBackfillData {
   appId: string;

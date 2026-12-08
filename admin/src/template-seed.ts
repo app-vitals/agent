@@ -36,10 +36,10 @@ import {
   type TemplateItemInput,
 } from "./agent-templates.ts";
 
-export const TEMPLATE_SEED_ENV = "SHIPWRIGHT_TEMPLATE_SEED";
+export const TEMPLATE_SEED_ENV: string = "SHIPWRIGHT_TEMPLATE_SEED";
 
 /** AgentTemplateItem.managedBy for seeded items. */
-export const TEMPLATE_SEED_MANAGER = "helm";
+export const TEMPLATE_SEED_MANAGER: string = "helm";
 
 type SeedKind = Extract<AgentTemplateItemKind, "marketplace" | "plugin">;
 

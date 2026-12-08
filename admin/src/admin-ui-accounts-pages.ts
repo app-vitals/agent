@@ -17,7 +17,7 @@ import {
 } from "./admin-ui-settings-layout.ts";
 import { escapeHtml } from "./admin-ui-styles.ts";
 
-export const ADMIN_ACCOUNTS_PATH = "/admin/accounts";
+export const ADMIN_ACCOUNTS_PATH: string = "/admin/accounts";
 
 export interface AccountAgentRef {
   id: string;
