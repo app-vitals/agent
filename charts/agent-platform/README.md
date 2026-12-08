@@ -6,7 +6,7 @@ It renders nothing on its own; consumers add it as a dependency (see [docs/libra
 ```yaml
 dependencies:
   - name: agent-platform
-    version: 0.4.0
+    version: 0.5.0
     repository: https://app-vitals.github.io/agent
 ```
 
