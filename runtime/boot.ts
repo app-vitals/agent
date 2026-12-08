@@ -124,6 +124,7 @@ import {
   buildProductionDeps as buildSyncConfigCloneDeps,
   syncClonedRepos,
 } from "./sync-config-clone.ts";
+import { runToolCacheCap } from "./tool-cache-cap.ts";
 import { resolveDisplayName, resolveUserEmail } from "./users.ts";
 import {
   buildVoiceConfig,
@@ -801,6 +802,13 @@ export async function startAgent(
             getScopedRepos: agentReposRef.get,
           });
           await reconcileStaleWorktrees(worktreeReaperDeps);
+        },
+      },
+      {
+        name: "tool-cache-cap",
+        logPrefix: "[tool-cache-cap]",
+        run: async () => {
+          await runToolCacheCap({ agentHome });
         },
       },
     ];

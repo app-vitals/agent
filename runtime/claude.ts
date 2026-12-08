@@ -10,6 +10,7 @@ import {
 } from "./process-tree-kill.ts";
 import { type ContentBlock, phaseForBlock } from "./progress-milestones.ts";
 import { type RunTelemetry, RunTelemetryAccumulator } from "./run-telemetry.ts";
+import { sessionActivity } from "./session-activity.ts";
 
 export type { RunTelemetry } from "./run-telemetry.ts";
 
@@ -603,6 +604,29 @@ export function createRunClaude(
     // Passthrough to Install Children") for the one place that is NOT true — a
     // target repo whose task runner enforces a strict env allowlist.
     const spawnEnvironment = buildChildEnv(process.env, extraEnv);
+    // Register as a running session (waits while a tool-cache clear is in
+    // progress). Released when the CLI exits or the spawn throws.
+    const releaseSession = await sessionActivity.beginSession();
+    try {
+      return await _spawnTracked(
+        spawnEnvironment,
+        args,
+        perCallOnProgress,
+        signal,
+        onEarlySessionId,
+      );
+    } finally {
+      releaseSession();
+    }
+  }
+
+  async function _spawnTracked(
+    spawnEnvironment: Record<string, string | undefined>,
+    args: string[],
+    perCallOnProgress?: ProgressCallback,
+    signal?: AbortSignal,
+    onEarlySessionId?: EarlySessionIdCallback,
+  ): Promise<ClaudeRunResult> {
     // Two literal option objects rather than one spread: the "pipe" literals
     // have to stay literal for Bun.spawn's overloads to type stdout/stderr as
     // readable streams rather than the widened number|stream|undefined union.
