@@ -740,5 +740,6 @@ export function renderAdminToolbar(userName: string, activePath = ""): string {
     metricsUrl: process.env.METRICS_DASHBOARD_URL ?? "/dashboard",
     audience: viewer?.audience ?? "member",
     logoUrl: currentHeaderLogoUrl(),
+    ...(viewer?.slotHtml ? { slotHtml: viewer.slotHtml } : {}),
   });
 }

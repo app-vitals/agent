@@ -45,6 +45,7 @@ import {
   type AgentDetailCardSlot,
   renderAgentDetailCardSlots,
   type SettingsNavContribution,
+  type ToolbarSlotResolver,
 } from "./admin-extension.ts";
 import { isAdminSession } from "./admin-session.ts";
 import { registerAccountRoutes } from "./admin-ui-account.ts";
@@ -471,6 +472,11 @@ export interface AdminUIDeps {
    * ResolvedAdminExtensions.settingsNavItems); absent adds none.
    */
   settingsNavItems?: readonly SettingsNavContribution[];
+  /**
+   * Optional per-request navbar slot (ResolvedAdminExtensions.toolbarSlot);
+   * absent leaves the navbar unchanged.
+   */
+  toolbarSlot?: ToolbarSlotResolver;
   /**
    * True when an extension mounts /admin/agents/:id/queue-activity (the coding
    * extension, AEP-3.6); the agents list and agent detail render their Queue &
@@ -1281,7 +1287,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     templateService ||
     slackConfigToken ||
     accountNavEnabled ||
-    preferencesEnabled
+    preferencesEnabled ||
+    deps.toolbarSlot
   ) {
     app.use("/admin/*", async (c, next) => {
       const token = getCookie(c, SESSION_COOKIE);
@@ -1299,9 +1306,19 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       }
       // Account members (SGL-2.2) get the `admin` audience: the manifest lists
       // Settings admin-only, and members with an account keep it.
+      let slotHtml: string | undefined;
+      if (user && deps.toolbarSlot) {
+        try {
+          slotHtml = await deps.toolbarSlot({ email: user.email, isAdmin });
+        } catch (err) {
+          // cosmetic — never fail the page over the slot
+          console.error("[admin-ui] toolbarSlot failed:", err);
+        }
+      }
       return runWithToolbarAudience(
         isAdmin || hasAccount ? "admin" : "member",
         () => next(),
+        slotHtml,
       );
     });
   }
