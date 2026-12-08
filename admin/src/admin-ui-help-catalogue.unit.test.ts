@@ -52,6 +52,14 @@ describe("help catalogue", () => {
     );
   });
 
+  test("tools-pattern tip warns about unscoped Bash and web tools", () => {
+    const summary = getHelpEntry("tools-pattern")?.summary ?? "";
+    expect(summary).toContain("Unscoped Bash");
+    expect(summary).toContain("WebSearch");
+    expect(summary).toContain("WebFetch");
+    expect(summary).toContain("scope");
+  });
+
   test("every entry is well-formed", () => {
     for (const id of ids) {
       const entry = getHelpEntry(id);

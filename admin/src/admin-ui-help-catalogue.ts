@@ -143,7 +143,7 @@ export const HELP_CATALOGUE = defineHelp({
   },
   "tools-pattern": {
     summary:
-      "A permission rule for a tool the agent may run without asking, such as Bash(git:*). The part in brackets narrows what is allowed.",
+      "A permission rule for a tool the agent may run, such as Bash(git:*); the brackets narrow it. Unscoped Bash and the web tools (WebSearch, WebFetch) are powerful: in sensitive setups scope them (agent templates can override the tool list).",
     anchor: "tools-pattern",
   },
   plugins: {

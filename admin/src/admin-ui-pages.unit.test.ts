@@ -5003,6 +5003,11 @@ describe("renderAgentDetailPage — help tooltips", () => {
     }
   }
 
+  test("extensions section tools-pattern tip carries the unscoped Bash warning", () => {
+    const html = renderSection("extensions");
+    expect(html).toContain("Unscoped Bash and the web tools");
+  });
+
   test("no help tip renders inside a scrolling table wrapper", () => {
     const html = AGENT_SECTIONS.map(renderSection).join("");
     const wrappers =

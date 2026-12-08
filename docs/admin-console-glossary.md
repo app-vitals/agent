@@ -123,6 +123,8 @@ A rule that allows or blocks a tool the agent may call, written as a name with o
 
 Example: a pattern ending in a wildcard allows every tool with that prefix.
 
+An unscoped `Bash` rule and the web tools (`WebSearch`, `WebFetch`) are powerful: they let the agent run any command and reach arbitrary URLs. Operators in sensitive setups should scope them, for example `Bash(git:*)`, or remove the web tools; account agent templates can override the tool list. The seeded default tools are unchanged, because scoped Bash patterns are brittle for coding agents. The real boundaries are scoped tokens, the container, no admin credentials in the agent's process, branch protection and network egress (a deployment concern).
+
 <h4 id="plugins">Plugins</h4>
 
 Bundles of commands, skills, and agents that extend what an agent can do. Installing a plugin makes its commands available to the agent's runs.
