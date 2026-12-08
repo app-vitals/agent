@@ -58,6 +58,11 @@ import { cleanupAfterDaysRef } from "./cleanup-after-days-ref.ts";
 import { SystemClock } from "./clock.ts";
 import { createConfig } from "./config.ts";
 import { createContextStampReader } from "./context-stamp.ts";
+import { hasEnabledCredentialRoutes } from "./credential-broker-routes.ts";
+import {
+  CredentialBrokerSupervisor,
+  resolveCredentialBrokerPort,
+} from "./credential-broker-supervisor.ts";
 import { reportCronFailure } from "./cron-failure-reporter.ts";
 import type { CronHandlerDeps } from "./cron-handler.ts";
 import { handleCronRequest } from "./cron-handler.ts";
@@ -493,6 +498,11 @@ export async function startAgent(
   // (handed over stdin, never env or argv) and is the one MCP server written
   // into ~/.claude.json. Started and refreshed by every config-sync tick.
   let mcpProxy: McpProxySupervisor | undefined;
+  // Credential broker (credential-broker-supervisor.ts): a second non-dumpable
+  // child, a loopback forwarder that injects route credentials. Opt-in: it is
+  // only started once the agent has an enabled http credential route in
+  // admin, so agents without routes see no change.
+  let credentialBroker: CredentialBrokerSupervisor | undefined;
 
   if (runtimeClient && agentId) {
     let configNotFoundLogged = false;
@@ -727,9 +737,37 @@ export async function startAgent(
       }
     }
 
+    const brokerOptions = {
+      apiUrl: config.shipwright.apiUrl ?? "",
+      agentId,
+      apiKey: config.shipwright.apiKey ?? "",
+    };
+    credentialBroker = new CredentialBrokerSupervisor({
+      ...brokerOptions,
+      port: resolveCredentialBrokerPort(
+        process.env.SHIPWRIGHT_CREDENTIAL_BROKER_PORT,
+      ),
+      shouldRun: () => hasEnabledCredentialRoutes(brokerOptions),
+    });
+    const broker = credentialBroker;
+
+    // Same contract as syncMcpProxy: independent of the bundle fetch, never
+    // throws, and a no-op until the agent has credential routes.
+    async function syncCredentialBroker() {
+      try {
+        await broker.refresh();
+      } catch (err) {
+        console.error(
+          "[credential-broker] start/refresh failed (non-fatal, retried next sync):",
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+    }
+
     async function syncConfigAndProxy() {
       await syncConfig();
       await syncMcpProxy();
+      await syncCredentialBroker();
     }
 
     // Await first sync so ANTHROPIC_API_KEY is set before Slack starts (and
@@ -1044,6 +1082,7 @@ export async function startAgent(
     // Stop the MCP proxy child (it would also exit on its own once our end of
     // its stdin closes).
     await mcpProxy?.stop().catch(() => {});
+    await credentialBroker?.stop().catch(() => {});
 
     // Close the Slack socket (bounded — don't let Bolt hang indefinitely).
     // Skipped entirely when Slack never started (offline mode).

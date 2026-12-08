@@ -60,6 +60,10 @@
 export { getSettingsNav } from "./admin-ui-settings-layout.ts";
 
 import type { PoolLike } from "@app-vitals/agent-lib/pool-observability";
+import {
+  normalizePolicyPath,
+  ruleMatches,
+} from "@app-vitals/agent-lib/route-policy";
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
 import type { Hono } from "hono";
 import type { PrismaClient } from "../prisma/client/client.ts";
@@ -90,8 +94,6 @@ import type {
   SpecialtyTypeResolver,
 } from "./specialty-types.ts";
 import {
-  normalizePolicyPath,
-  ruleMatches,
   TOOLS_TOKEN_POLICY,
   type ToolsTokenPolicyRule,
 } from "./tools-token-policy.ts";

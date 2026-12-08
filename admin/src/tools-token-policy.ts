@@ -30,13 +30,23 @@
  * (tools tokens are per-agent and every agent route lives under /agents).
  */
 
+import {
+  normalizePolicyPath,
+  ruleMatches,
+} from "@app-vitals/agent-lib/route-policy";
 import type { MiddlewareHandler } from "hono";
 import { type AgentTokenKind, lookupAdminApiKey } from "./agent-tokens.ts";
 import type { AdminApiKey, AdminScope } from "./api-auth.ts";
 import { ForbiddenError } from "./errors.ts";
 
+// Public surface preserved: these were exported from this module before moving
+// to the shared lib (admin exposes ./* as a subpath export).
+export { normalizePolicyPath, ruleMatches };
+
 export type ToolsTokenDecision = "allow" | "deny";
 
+// Structurally a RoutePolicyRule (lib/route-policy.ts) plus a decision; kept as
+// its own declaration until consumers move to RoutePolicyRule.
 export interface ToolsTokenPolicyRule {
   method: string;
   /** Path template; `{name}` matches exactly one segment. */
@@ -613,35 +623,8 @@ export function runtimeTokenDenied(method: string, path: string): boolean {
 
 // ─── Matching ─────────────────────────────────────────────────────────────────
 
-/** Decode, collapse repeated slashes and drop a trailing slash. */
-export function normalizePolicyPath(path: string): string {
-  let p = path;
-  try {
-    p = decodeURIComponent(p);
-  } catch {
-    // keep the raw path
-  }
-  p = p.replace(/\/{2,}/g, "/");
-  return p.length > 1 && p.endsWith("/") ? p.slice(0, -1) : p;
-}
-
-export function ruleMatches(
-  rule: ToolsTokenPolicyRule,
-  method: string,
-  path: string,
-): boolean {
-  if (rule.method !== method.toUpperCase()) return false;
-  const body = rule.path
-    .split(/(\{[^}]+\})/)
-    .map((part) =>
-      /^\{[^}]+\}$/.test(part)
-        ? "[^/]+"
-        : part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-    )
-    .join("");
-  const re = new RegExp(`^${body}${rule.subpaths ? "(?:/.*)?" : ""}$`);
-  return re.test(normalizePolicyPath(path));
-}
+// One matcher for the tools-token table and the credential broker's route
+// policies: imported from lib/route-policy.ts.
 
 /**
  * The decision for a tools-kind caller on method+path. Any matching rule

@@ -64,7 +64,9 @@ kubelet probes stay green during setup.
    sync gate (runs on a bundle change, a failed run, or every 10 min; and uninstall
    ones removed or disabled since, ledger-scoped; see
    [agent-ops.md](./agent-ops.md#removal-and-the-ledger)), clone newly
-   configured repos, and start Slack if credentials have appeared.
+   configured repos, and start Slack if credentials have appeared. Each tick then
+  refreshes the credential broker (`syncCredentialBroker()` in `boot.ts`), which
+  stays unstarted until the agent has an enabled `http` credential route.
    The repeat ticks are wrapped in `singleFlight()` (`single-flight.ts`): a tick
    that outlasts the 60 s interval is skipped with a `[config-sync] tick skipped`
    warning rather than overlapping the next, since plugin installs spawn

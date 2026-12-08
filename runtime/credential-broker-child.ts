@@ -1,0 +1,79 @@
+/**
+ * runtime/credential-broker-child.ts
+ *
+ * The credential broker child process (entry: credential-broker-main.ts),
+ * started by the runtime's CredentialBrokerSupervisor. It runs the shared
+ * hardened-child protocol (hardened-child.ts): non-dumpable first, then the
+ * handoff (admin URL, agent id, runtime key, port) from stdin, then its
+ * routes from the admin resolved endpoint and the loopback forwarder
+ * (credential-broker.ts). Each `refresh` re-fetches the routes.
+ *
+ * stdout carries protocol events only; logs and audit lines go to stderr.
+ */
+
+import { serveCredentialBroker } from "./credential-broker.ts";
+import {
+  type BrokerHandoff,
+  parseBrokerHandoff,
+} from "./credential-broker-protocol.ts";
+import { AdminCredentialRouteRegistry } from "./credential-broker-routes.ts";
+import {
+  type RunningHardenedService,
+  runHardenedChild,
+} from "./hardened-child.ts";
+import type { ChildEvent } from "./mcp-proxy-protocol.ts";
+
+export interface BrokerChildDeps {
+  /** Makes this process non-dumpable; throws when it cannot. */
+  harden(): void;
+  stdin: ReadableStream<Uint8Array>;
+  emit(event: ChildEvent): void;
+  start(handoff: BrokerHandoff): Promise<RunningHardenedService>;
+}
+
+/** Runs the broker child protocol; resolves when stdin closes. */
+export function runBrokerChild(deps: BrokerChildDeps): Promise<void> {
+  return runHardenedChild({
+    ...deps,
+    parseHandoff: parseBrokerHandoff,
+    label: "credential-broker",
+  });
+}
+
+export interface StartBrokerOptions {
+  fetch?: typeof fetch;
+  log?: (message: string) => void;
+  /** Audit-line sink; defaults to stderr (stdout is the protocol channel). */
+  write?: (line: string) => void;
+}
+
+/** Builds the real broker: admin-backed routes and the loopback forwarder. */
+export async function startBroker(
+  handoff: BrokerHandoff,
+  options: StartBrokerOptions = {},
+): Promise<RunningHardenedService> {
+  const log = options.log ?? ((m: string) => console.error(m));
+  const registry = new AdminCredentialRouteRegistry({
+    apiUrl: handoff.apiUrl,
+    agentId: handoff.agentId,
+    apiKey: handoff.apiKey,
+    fetch: options.fetch,
+    log,
+  });
+  await registry.refresh();
+  const server = serveCredentialBroker({
+    routes: () => registry.routes(),
+    port: handoff.port,
+    fetch: options.fetch,
+    write: options.write,
+  });
+  return {
+    port: server.port,
+    async refresh() {
+      await registry.refresh();
+    },
+    async close() {
+      await server.stop();
+    },
+  };
+}

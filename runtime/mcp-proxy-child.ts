@@ -21,6 +21,11 @@
 
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import {
+  loopbackHostHeaders,
+  type RunningHardenedService,
+  runHardenedChild,
+} from "./hardened-child.ts";
+import {
   assertLoopbackHost,
   MCP_PROXY_DEFAULT_HOST,
   McpProxy,
@@ -31,19 +36,12 @@ import {
   type ChildEvent,
   type ProxyHandoff,
   parseHandoff,
-  REFRESH_COMMAND,
-  readLines,
 } from "./mcp-proxy-protocol.ts";
 
 // ─── Child main loop ──────────────────────────────────────────────────────────
 
 /** A started proxy, as the main loop sees it. */
-export interface RunningProxy {
-  readonly port: number;
-  /** Re-fetches the registry and settles once the proxy has synced. */
-  refresh(): Promise<void>;
-  close(): Promise<void>;
-}
+export interface RunningProxy extends RunningHardenedService {}
 
 export interface ProxyChildDeps {
   /** Makes this process non-dumpable; throws when it cannot. */
@@ -54,27 +52,8 @@ export interface ProxyChildDeps {
 }
 
 /** Runs the child protocol; resolves when stdin closes. */
-export async function runProxyChild(deps: ProxyChildDeps): Promise<void> {
-  // Before stdin is read: the credential must only arrive once nothing
-  // same-uid can read this process.
-  deps.harden();
-  deps.emit({ type: "locked" });
-
-  const lines = readLines(deps.stdin);
-  const first = await lines.next();
-  if (first.done) throw new Error("mcp-proxy: no handoff on stdin");
-  const proxy = await deps.start(parseHandoff(first.value));
-  deps.emit({ type: "ready", port: proxy.port });
-
-  try {
-    for await (const line of lines) {
-      if (line !== REFRESH_COMMAND) continue;
-      await proxy.refresh();
-      deps.emit({ type: "refreshed" });
-    }
-  } finally {
-    await proxy.close();
-  }
+export function runProxyChild(deps: ProxyChildDeps): Promise<void> {
+  return runHardenedChild({ ...deps, parseHandoff, label: "mcp-proxy" });
 }
 
 // ─── HTTP listener ────────────────────────────────────────────────────────────
@@ -192,7 +171,7 @@ export function serveProxyHttp(
     },
   });
   const port = server.port as number;
-  allowedHosts = [`${host}:${port}`, `localhost:${port}`, `[::1]:${port}`];
+  allowedHosts = loopbackHostHeaders(host, port);
   const sweepTimer = setInterval(sweep, 10 * 60_000);
   sweepTimer.unref?.();
 
