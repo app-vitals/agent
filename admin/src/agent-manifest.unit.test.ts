@@ -247,6 +247,18 @@ describe("buildAgentDeploymentManifest", () => {
     });
   });
 
+  it("hardens the pod spec (no token automount, seccomp RuntimeDefault, drop ALL caps)", () => {
+    const podSpec = buildAgentDeploymentManifest(deployOpts).spec.template.spec;
+    expect(podSpec.automountServiceAccountToken).toBe(false);
+    expect(podSpec.securityContext).toMatchObject({
+      seccompProfile: { type: "RuntimeDefault" },
+    });
+    expect(podSpec.containers[0].securityContext).toMatchObject({
+      allowPrivilegeEscalation: false,
+      capabilities: { drop: ["ALL"] },
+    });
+  });
+
   it("does not set ownerReferences", () => {
     const d = buildAgentDeploymentManifest(deployOpts);
     expect(d.metadata.ownerReferences).toBeUndefined();
@@ -835,6 +847,18 @@ describe("buildAgentDeploymentManifest — anthropic federation", () => {
       mountPath: "/var/run/secrets/anthropic.com",
       readOnly: true,
     });
+  });
+
+  it("keeps the projected token volume and mount alongside the hardened spec", () => {
+    const podSpec = buildAgentDeploymentManifest({
+      ...deployOpts,
+      anthropicFederation,
+    }).spec.template.spec;
+    expect(podSpec.automountServiceAccountToken).toBe(false);
+    expect(podSpec.volumes?.map((v) => v.name)).toContain("anthropic-token");
+    expect(
+      podSpec.containers[0]?.volumeMounts?.map((m) => m.name),
+    ).toContain("anthropic-token");
   });
 
   it("injects the federation env vars (no workspace id when unset)", () => {
