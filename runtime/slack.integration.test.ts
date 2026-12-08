@@ -1906,6 +1906,51 @@ describe("downloadFile", () => {
       expect(msg).not.toContain("/path");
     });
 
+    test("prefers url_private_download and sends the token", async () => {
+      const { fn, calls } = fake([okResp()]);
+      const r = await downloadFile(
+        {
+          ...mk("https://files.slack.com/a"),
+          url_private_download: "https://files.slack.com/download/a",
+        },
+        "xoxb-token",
+        fn,
+      );
+      expect(r).not.toBeNull();
+      expect(calls.map((c) => c.url)).toEqual([
+        "https://files.slack.com/download/a",
+      ]);
+      expect(calls[0]?.auth).toBe("Bearer xoxb-token");
+    });
+
+    test("falls back to url_private when url_private_download is absent", async () => {
+      const { fn, calls } = fake([okResp()]);
+      const r = await downloadFile(
+        mk("https://files.slack.com/a"),
+        "xoxb-token",
+        fn,
+      );
+      expect(r).not.toBeNull();
+      expect(calls.map((c) => c.url)).toEqual(["https://files.slack.com/a"]);
+    });
+
+    test("refuses a redirect to slack-files.com without sending the token", async () => {
+      const { fn, calls } = fake([
+        redirect("https://slack-files.com/b"),
+        okResp(),
+      ]);
+      const r = await downloadFile(
+        {
+          ...mk("https://files.slack.com/a"),
+          url_private_download: "https://files.slack.com/download/a",
+        },
+        "xoxb-token",
+        fn,
+      );
+      expect(r).toBeNull();
+      expect(calls).toHaveLength(1);
+    });
+
     test("follows a redirect to an allowed host", async () => {
       const { fn, calls } = fake([
         redirect("https://files.slack.com/b"),
