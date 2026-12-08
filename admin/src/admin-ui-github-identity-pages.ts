@@ -10,14 +10,29 @@ import type { GheOrgs } from "./admin-ui-github-enterprise-pages.ts";
 import { escapeHtml } from "./admin-ui-styles.ts";
 import {
   type GithubAppsState,
+  LOOKUP_MISSING_REASON,
   LOOKUP_ONLY_REASON,
 } from "./github-apps-state.ts";
 
-/** The GitHub username `<tr>` for the "Owner & identities" card. */
+/**
+ * The GitHub username `<tr>` for the "Owner & identities" card. With a
+ * `disabledReason` (the lookup App is missing) the row stays visible but its
+ * controls are disabled and the reason is shown.
+ */
 export function renderGithubUsernameRow(
   agentId: string,
   username: string | null | undefined,
+  disabledReason?: string,
 ): string {
+  if (disabledReason) {
+    return `<tr><td style="color:var(--vos-text-muted);width:200px">GitHub username</td><td>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <input name="githubUsername" type="text" class="form-input mono" placeholder="GitHub login" value="${escapeHtml(username ?? "")}" disabled />
+          <button type="button" class="btn btn-primary" disabled>Save</button>
+        </div>
+        <div class="alert alert-warning" data-reason="github-username-disabled" style="margin-top:8px">${escapeHtml(disabledReason)}</div>
+      </td></tr>`;
+  }
   const action = `/admin/agents/${escapeHtml(agentId)}/github-username`;
   const clear = username
     ? `<form method="POST" action="${action}" style="display:inline">
@@ -53,6 +68,12 @@ export function renderGithubInstallCard(
     return `<div id="github-install-card" style="margin-top:20px">
       <div class="form-label" style="font-weight:600;margin-bottom:6px">Install on org</div>
       <div class="alert alert-warning" data-reason="lookup-only">${escapeHtml(LOOKUP_ONLY_REASON)}</div>
+    </div>`;
+  }
+  if (appsState === "lookup_missing") {
+    return `<div id="github-install-card" style="margin-top:20px">
+      <div class="form-label" style="font-weight:600;margin-bottom:6px">Install on org</div>
+      <div class="alert alert-warning" data-reason="lookup-missing">${escapeHtml(LOOKUP_MISSING_REASON)}</div>
     </div>`;
   }
   const url = `/admin/agents/${escapeHtml(agentId)}/github-orgs`;

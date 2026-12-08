@@ -85,12 +85,15 @@ describe("agent detail — identity card (GHE-2.5)", () => {
     expect(html).not.toContain("Owner &amp; Anthropic identity");
   });
 
-  test("hidden when enterprise apps are not configured", () => {
+  test("present but disabled with the reason when enterprise apps are not configured", () => {
     for (const cfg of [false, undefined]) {
       const html = page(true, cfg);
-      expect(html).not.toContain("GitHub username");
-      expect(html).not.toContain("Preview access");
-      expect(html).not.toContain("github-username");
+      expect(html).toContain("GitHub username");
+      expect(html).toContain('data-reason="github-username-disabled"');
+      expect(html).not.toContain("github-username-form");
+      expect(html).not.toContain(
+        'action="/admin/agents/agent-123/github-username"',
+      );
     }
   });
 
@@ -148,7 +151,7 @@ describe("Install on org block (GHC-1.2)", () => {
       "/admin/agents/agent-123/github-orgs",
     );
     expect(page(true, true)).toContain("Install on org");
-    expect(page(true, false)).not.toContain("Install on org");
+    expect(page(true, false)).toContain('data-reason="lookup-missing"');
     expect(page(false, true)).not.toContain("Install on org");
   });
 
@@ -367,14 +370,37 @@ describe("GitHub identity surfaces by App state (GFU-2.2)", () => {
     expect(html).toContain("Install on org");
   });
 
-  test("lookup-missing: only the Sync card, saying the lookup App is missing", () => {
+  test("lookup-missing: Sync, username and removal check are disabled with the reason; Apps list and forms still render", () => {
     const html = pageState("lookup_missing");
     expect(html).toContain('data-reason="lookup-missing"');
-    expect(html).not.toContain("Install on org");
+    expect(html).toContain('data-reason="github-username-disabled"');
+    expect(html).toContain('data-reason="repo-removal-check-disabled"');
+    expect(html).not.toContain('id="github-sync-btn"');
+    expect(html).toContain("Install on org");
+    expect(html).toContain('id="github-apps-add"');
+    expect(html).toContain('id="github-repos-link"');
   });
 
-  test("no state: hidden; legacy githubEnterpriseConfigured: true means both", () => {
-    expect(pageState()).not.toContain('id="github-installation-card"');
+  test("lookup-only: username and removal check enabled; Apps list and forms render", () => {
+    const html = pageState("lookup_only");
+    expect(html).toContain('id="github-username-form"');
+    expect(html).not.toContain('data-reason="github-username-disabled"');
+    expect(html).not.toContain('data-reason="repo-removal-check-disabled"');
+    expect(html).toContain('id="github-apps-add"');
+  });
+
+  test("both: nothing is disabled", () => {
+    const html = pageState("both");
+    expect(html).not.toContain('data-reason="github-username-disabled"');
+    expect(html).not.toContain('data-reason="repo-removal-check-disabled"');
+    expect(html).toContain('id="github-apps-add"');
+  });
+
+  test("no state for an admin reads as lookup-missing and the card still renders; a non-admin gets no controls", () => {
+    expect(pageState()).toContain('id="github-installation-card"');
+    expect(pageState()).toContain('data-reason="lookup-missing"');
+    expect(page(false, true)).not.toContain('id="github-apps-add"');
+    expect(page(false, true)).not.toContain('id="github-installation-card"');
     expect(page(true, true)).toContain('id="github-installation-card"');
     expect(page(true, true)).not.toContain('data-reason="lookup-only"');
   });
@@ -394,5 +420,26 @@ describe("GitHub identity surfaces by App state (GFU-2.2)", () => {
     expect(html).toContain("The installer GitHub App is not configured.");
     expect(html).toContain("enterprise installer App");
     expect(html).not.toContain("lookup");
+  });
+});
+
+describe("renderGithubUsernameRow disabled", () => {
+  test("a disabled reason renders the row present but disabled with the reason", () => {
+    const html = renderGithubUsernameRow(
+      "agent-1",
+      "octo",
+      "Lookup App missing",
+    );
+    expect(html).toContain("GitHub username");
+    expect(html).toContain('data-reason="github-username-disabled"');
+    expect(html).toContain("Lookup App missing");
+    expect(html).toContain("disabled");
+    expect(html).not.toContain("clear-github-username");
+  });
+
+  test("no reason leaves the row enabled", () => {
+    const html = renderGithubUsernameRow("agent-1", "octo");
+    expect(html).not.toContain("disabled");
+    expect(html).not.toContain("github-username-disabled");
   });
 });
