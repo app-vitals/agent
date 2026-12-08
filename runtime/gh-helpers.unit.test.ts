@@ -323,7 +323,9 @@ describe("GhAuthError", () => {
       writeFailingGhBinary(tmpDir, 1, "HTTP 401: Bad credentials");
       const err = (await call().catch((e) => e)) as Error;
       expect(err).toBeInstanceOf(GhAuthError);
-      expect(err.message).toContain("failed (exit 1): HTTP 401: Bad credentials");
+      expect(err.message).toContain(
+        "failed (exit 1): HTTP 401: Bad credentials",
+      );
     });
 
     test(`${name} throws GhAuthError on bare HTTP 401`, async () => {

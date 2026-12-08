@@ -1,0 +1,205 @@
+// A signed push through a real broker listener: the client forwards the
+// request, the broker replays it with its in-memory token against a fake Git
+// Data API, and no token is in the child's env or files.
+
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { brokerPush } from "../scripts/signed-push-client.ts";
+import { fakeGitHub, git } from "../scripts/signed-push.fixtures.ts";
+import { signedPush } from "../scripts/signed-push.ts";
+import { serveCredentialBroker } from "./credential-broker.ts";
+import { AppTokenStore } from "./credential-broker-app-tokens.ts";
+import {
+  createWorkerSignedPushRunner,
+  type SignedPushRunner,
+} from "./credential-broker-signed-push.ts";
+
+let root: string;
+let bare: string;
+let work: string;
+let server: ReturnType<typeof serveCredentialBroker> | undefined;
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "broker-signed-push-"));
+  bare = join(root, "remote.git");
+  work = join(root, "work");
+  const seed = join(root, "seed");
+  git(root, ["init", "--bare", "-b", "main", bare]);
+  git(root, ["init", "-b", "main", seed]);
+  writeFileSync(join(seed, "README.md"), "hello\n");
+  git(seed, ["add", "."]);
+  git(seed, ["commit", "-m", "init"]);
+  git(seed, ["push", bare, "main"]);
+  git(root, ["clone", bare, work]);
+  git(work, ["checkout", "-b", "feat/x"]);
+  writeFileSync(join(work, "a.txt"), "one\n");
+  git(work, ["add", "."]);
+  git(work, ["commit", "-m", "feat: first"]);
+});
+
+afterEach(async () => {
+  await server?.stop();
+  server = undefined;
+  rmSync(root, { recursive: true, force: true });
+});
+
+function start(run: SignedPushRunner, tokens = { acme: "broker-held-token" }) {
+  server = serveCredentialBroker({
+    routes: () => [],
+    appTokens: new AppTokenStore({ ownerTokens: tokens }),
+    signedPush: run,
+    port: 0,
+    write: () => {},
+  });
+  return `http://127.0.0.1:${server.port}`;
+}
+
+/** The child's view: no token in env, only the owner hint. */
+const childEnv = { SHIPWRIGHT_GH_OWNER: "Acme", PATH: process.env.PATH };
+
+describe("signed push via the broker", () => {
+  test("lands signed commits with the broker's token and none in the child", async () => {
+    const gh = fakeGitHub(bare);
+    const runner: SignedPushRunner = (r) =>
+      signedPush({
+        argv: r.args,
+        cwd: r.cwd,
+        env: {},
+        fetch: gh.fetch,
+        repo: "acme/widgets",
+        token: r.token,
+      });
+    const url = start(runner);
+    const r = await brokerPush({
+      url,
+      argv: ["origin", "feat/x"],
+      cwd: work,
+      env: childEnv,
+      fetch,
+    });
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout).toContain("Pushed 1 signed commit(s) to origin/feat/x");
+    expect(git(bare, ["log", "-1", "--format=%an", "feat/x"])).toBe("app[bot]");
+    expect(gh.requests.length).toBeGreaterThan(0);
+    expect(
+      gh.requests.every((q) => q.auth === "Bearer broker-held-token"),
+    ).toBe(true);
+    expect(JSON.stringify(r)).not.toContain("broker-held-token");
+    // Nothing token-shaped was written into the repo or its config.
+    expect(readFileSync(join(work, ".git", "config"), "utf8")).not.toContain(
+      "broker-held-token",
+    );
+  });
+
+  test.each([
+    ["tag pushes", ["--tags", "origin"]],
+    ["deletes", ["--delete", "origin", "feat/x"]],
+    ["multiple refspecs", ["origin", "feat/x", "other"]],
+    ["force", ["-f", "origin", "feat/x"]],
+  ])("refuses %s exactly as the local helper does", async (_n, argv) => {
+    const gh = fakeGitHub(bare);
+    const runner: SignedPushRunner = (r) =>
+      signedPush({
+        argv: r.args,
+        cwd: r.cwd,
+        env: {},
+        fetch: gh.fetch,
+        repo: "acme/widgets",
+        token: r.token,
+      });
+    const url = start(runner);
+    const viaBroker = await brokerPush({
+      url,
+      argv,
+      cwd: work,
+      env: childEnv,
+      fetch,
+    });
+    let local = "";
+    try {
+      await signedPush({
+        argv,
+        cwd: work,
+        env: {},
+        fetch: gh.fetch,
+        repo: "acme/widgets",
+        token: "t",
+      });
+    } catch (e) {
+      local = (e as Error).message;
+    }
+    expect(viaBroker.exitCode).toBe(1);
+    expect(viaBroker.stdout).toBe("");
+    expect(viaBroker.stderr).toBe(`${local}\n`);
+    expect(local).toContain("refusing");
+    expect(gh.requests).toHaveLength(0);
+  });
+
+  test("an oversized push is refused with the cap forwarded from the child env", async () => {
+    const gh = fakeGitHub(bare);
+    const runner: SignedPushRunner = (r) =>
+      signedPush({
+        argv: r.args,
+        cwd: r.cwd,
+        env: r.maxBytes
+          ? { SHIPWRIGHT_SIGNED_COMMITS_MAX_BYTES: String(r.maxBytes) }
+          : {},
+        fetch: gh.fetch,
+        repo: "acme/widgets",
+        token: r.token,
+      });
+    const url = start(runner);
+    const r = await brokerPush({
+      url,
+      argv: ["origin", "feat/x"],
+      cwd: work,
+      env: { ...childEnv, SHIPWRIGHT_SIGNED_COMMITS_MAX_BYTES: "1" },
+      fetch,
+    });
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr).toContain("refusing");
+    expect(gh.requests.some((q) => q.path.includes("/git/commits"))).toBe(
+      false,
+    );
+  });
+
+  test("an owner without a token fails; a non-repo cwd is rejected", async () => {
+    const url = start(async () => ({ message: "" }));
+    const noToken = await brokerPush({
+      url,
+      argv: ["origin", "feat/x"],
+      cwd: work,
+      env: { SHIPWRIGHT_GH_OWNER: "nobody" },
+      fetch,
+    });
+    expect(noToken.exitCode).toBe(1);
+    expect(noToken.stderr).toContain("no GitHub App installation token");
+    const notRepo = await brokerPush({
+      url,
+      argv: [],
+      cwd: root,
+      env: childEnv,
+      fetch,
+    });
+    expect(notRepo.exitCode).toBe(1);
+    expect(notRepo.stderr).toContain("not a git repository");
+  });
+
+  test("the real worker runner reports helper errors verbatim", async () => {
+    // The fixture remote is a local path, not github.com: the helper's own
+    // error must come back through the worker.
+    const url = start(createWorkerSignedPushRunner());
+    const r = await brokerPush({
+      url,
+      argv: ["origin", "feat/x"],
+      cwd: work,
+      env: childEnv,
+      fetch,
+    });
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr).toContain("is not a github.com URL");
+    expect(r.stderr).not.toContain("broker-held-token");
+  });
+});

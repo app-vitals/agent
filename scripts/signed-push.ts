@@ -526,6 +526,11 @@ export interface SignedPushOptions {
   fetch: typeof fetch;
   /** `owner/repo`; derived from the remote URL when omitted. */
   repo?: string;
+  /**
+   * The installation token, when the caller already holds it (the credential
+   * broker's in-memory store). Omitted: read from the token files via env.
+   */
+  token?: string;
   /** Test hooks for the request client (concurrency, retries, sleep). */
   client?: Partial<Parameters<typeof createApiClient>[0]>;
 }
@@ -581,7 +586,7 @@ async function replayPush(
   const current = runGit(cwd, ["symbolic-ref", "--short", "-q", "HEAD"]).text;
   const branch = resolveBranch(args, current || undefined);
   const remote = args.remote ?? "origin";
-  const token = readOwnerToken(env);
+  const token = opts.token ?? readOwnerToken(env);
   const maxBytes = readMaxBytes(env);
 
   const remoteUrl = gitOk(cwd, ["remote", "get-url", remote]);

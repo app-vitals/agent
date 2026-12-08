@@ -13,6 +13,11 @@
 # intercepted push they are applied to the helper (cd / GIT_CONFIG_*), since the
 # helper takes plain `git push` arguments.
 #
+# Credential broker (opt-in): when a broker is configured, the push request is
+# forwarded to it (scripts/signed-push-client.ts) and runs there with the
+# in-memory App token, so the child holds none. With no broker, or one that
+# holds no App token, the paths below are unchanged.
+#
 # GitHub App auth ($GH_TOKEN_FILE points at an existing file): an intercepted
 # push needs $SHIPWRIGHT_GH_OWNER to pick the org token; an unset hint fails
 # with a teaching error. PAT auth (no $GH_TOKEN_FILE, or the file is missing)
@@ -70,6 +75,57 @@ if [[ "${SHIPWRIGHT_SIGNED_COMMITS:-}" != "1" || "$subcommand" != "push" ]]; the
   exec git "$@"
 fi
 
+# Applies -C (in order, as git does) and -c to the current process.
+apply_globals() {
+  local d kv n
+  for d in "${chdirs[@]+"${chdirs[@]}"}"; do
+    cd "$d" || exit 1
+  done
+  if (( ${#confs[@]} > 0 )); then
+    n=${GIT_CONFIG_COUNT:-0}
+    for kv in "${confs[@]}"; do
+      export "GIT_CONFIG_KEY_$n=${kv%%=*}"
+      if [[ "$kv" == *=* ]]; then
+        export "GIT_CONFIG_VALUE_$n=${kv#*=}"
+      else
+        export "GIT_CONFIG_VALUE_$n=true"
+      fi
+      n=$((n + 1))
+    done
+    export GIT_CONFIG_COUNT=$n
+  fi
+}
+
+# Credential broker: $SHIPWRIGHT_SIGNED_PUSH_BROKER_URL, else the loopback URL
+# the runtime's `url.<broker>/<route>/.insteadOf` git rewrite points at.
+broker_url=${SHIPWRIGHT_SIGNED_PUSH_BROKER_URL:-}
+if [[ -z "$broker_url" ]]; then
+  while IFS= read -r key; do
+    if [[ "$key" =~ ^url\.(http://127\.0\.0\.1:[0-9]+)/[^/]+/\.insteadof$ ]]; then
+      broker_url=${BASH_REMATCH[1]}
+      break
+    fi
+  done < <(git config --global --name-only --get-regexp '\.insteadof$' 2>/dev/null || true)
+fi
+
+if [[ -n "$broker_url" ]] && command -v bun >/dev/null 2>&1; then
+  # The broker runs the push with its in-memory token. Exit 64: it holds no
+  # App token (PAT auth), so fall through to the usual paths below.
+  if [[ -z "${SHIPWRIGHT_GH_OWNER:-}" && -n "${GH_TOKEN_FILE:-}" && -f "$GH_TOKEN_FILE" ]]; then
+    :  # the owner hint error below applies
+  else
+    rc=0
+    (
+      apply_globals
+      SHIPWRIGHT_SIGNED_PUSH_BROKER_URL="$broker_url" \
+        exec bun "$(dirname "$self_dir")/signed-push-client.ts" "${rest[@]:i+1}"
+    ) || rc=$?
+    if (( rc != 64 )); then
+      exit "$rc"
+    fi
+  fi
+fi
+
 # PAT auth: nothing to sign with, push as usual.
 if [[ -z "${GH_TOKEN_FILE:-}" || ! -f "$GH_TOKEN_FILE" ]]; then
   exec git "$@"
@@ -94,22 +150,6 @@ if ! command -v bun >/dev/null 2>&1; then
   exit 127
 fi
 
-# Apply -C (in order, as git does) and -c to the helper's process.
-for d in "${chdirs[@]+"${chdirs[@]}"}"; do
-  cd "$d" || exit 1
-done
-if (( ${#confs[@]} > 0 )); then
-  n=${GIT_CONFIG_COUNT:-0}
-  for kv in "${confs[@]}"; do
-    export "GIT_CONFIG_KEY_$n=${kv%%=*}"
-    if [[ "$kv" == *=* ]]; then
-      export "GIT_CONFIG_VALUE_$n=${kv#*=}"
-    else
-      export "GIT_CONFIG_VALUE_$n=true"
-    fi
-    n=$((n + 1))
-  done
-  export GIT_CONFIG_COUNT=$n
-fi
+apply_globals
 
 exec bun "$(dirname "$self_dir")/signed-push.ts" "${rest[@]:i+1}"
