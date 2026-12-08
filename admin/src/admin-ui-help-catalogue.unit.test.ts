@@ -19,7 +19,6 @@ describe("help catalogue", () => {
       [
         "account-status",
         "account-trial-expires",
-        "audit-event-outcome",
         "badge-from-helm-values",
         "badge-user-can-push",
         "badge-user-cannot-push",

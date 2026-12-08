@@ -231,12 +231,6 @@ The date when an account's trial ends. After it, the account needs to be upgrade
 
 Shown only for accounts in a trial.
 
-### Settings: audit events
-
-<h4 id="audit-event-outcome">Outcome</h4>
-
-Whether the audited action succeeded, was denied by an access check, or failed with an error.
-
 <h4 id="deployment-wide-fallback">Deployment-wide fallback</h4>
 
 This value is not set for the account, so the deployment's default is used instead.
