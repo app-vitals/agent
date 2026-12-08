@@ -387,7 +387,7 @@ describe("admin UI — new local agent create flow", () => {
     const html = await res.text();
     expect(html).toMatch(/<select[^>]*name="type"[^>]*required/);
     expect(html).toContain(
-      `<option value="${TYPE}">${TYPE_META.displayName}</option>`,
+      `<option value="${TYPE}" selected>${TYPE_META.displayName}</option>`,
     );
   });
 
