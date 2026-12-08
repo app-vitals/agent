@@ -110,10 +110,11 @@ export class AgentAskService implements AgentAskStore {
 // ─── Deps ─────────────────────────────────────────────────────────────────────
 
 /** The chat-service calls the ask flow makes. */
-export type AskChatClient = Pick<
-  ChatClient,
-  "createThread" | "createMessage" | "listMessages"
->;
+export interface AskChatClient {
+  createThread: ChatClient["createThread"];
+  createMessage: ChatClient["createMessage"];
+  listMessages: ChatClient["listMessages"];
+}
 
 export interface AgentAskDeps {
   config: AgentAskConfig;

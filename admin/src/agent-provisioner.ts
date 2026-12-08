@@ -360,16 +360,15 @@ export interface KubernetesAgentProvisionerConfig {
 // ─── perAgent identity ──────────────────────────────────────────────────────
 
 /** Read/save of an agent's owner and identity IDs (AgentAnthropicIdentityService). */
-export type AgentIdentityStore = Pick<
-  AgentAnthropicIdentityService,
-  "get" | "set"
->;
+export interface AgentIdentityStore {
+  get: AgentAnthropicIdentityService["get"];
+  set: AgentAnthropicIdentityService["set"];
+}
 
 /** Idempotent identity-name allocation (AnthropicIdentityNameAllocator). */
-export type AgentIdentityNameSource = Pick<
-  AnthropicIdentityNameAllocator,
-  "allocate"
->;
+export interface AgentIdentityNameSource {
+  allocate: AnthropicIdentityNameAllocator["allocate"];
+}
 
 export interface PerAgentIdentityConfig {
   /** Anthropic Admin API client (the admin pod's own federated sign-in). */

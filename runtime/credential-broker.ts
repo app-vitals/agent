@@ -323,8 +323,15 @@ export function createCredentialBrokerHandler(
 
 // ─── Listener ─────────────────────────────────────────────────────────────────
 
-export interface ServeCredentialBrokerOptions
-  extends Omit<CreateCredentialBrokerHandlerOptions, "allowedHosts"> {
+export interface ServeCredentialBrokerOptions {
+  routes: CreateCredentialBrokerHandlerOptions["routes"];
+  appTokens?: CreateCredentialBrokerHandlerOptions["appTokens"];
+  signedPush?: CreateCredentialBrokerHandlerOptions["signedPush"];
+  fetch?: CreateCredentialBrokerHandlerOptions["fetch"];
+  ghBinary?: CreateCredentialBrokerHandlerOptions["ghBinary"];
+  ghWorkspaceDir?: CreateCredentialBrokerHandlerOptions["ghWorkspaceDir"];
+  write?: CreateCredentialBrokerHandlerOptions["write"];
+  now?: CreateCredentialBrokerHandlerOptions["now"];
   host?: string;
   /** 0 picks an ephemeral port. Defaults to CREDENTIAL_BROKER_DEFAULT_PORT. */
   port?: number;
