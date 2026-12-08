@@ -5,8 +5,8 @@
  * serves `http://127.0.0.1:<port>/<route>/<path>`: for a known route whose
  * method/path policy allows the call, it forwards to `<upstream><path>` with
  * the route's credential in `Authorization: Bearer ...` (HTTP Basic for `git`
- * routes; any client-supplied
- * Authorization is replaced), so the caller never holds the value.
+ * routes; any client-supplied Authorization is replaced), so the caller never
+ * holds the value.
  *
  * - Policy: credential-broker-policy.ts. A disallowed call gets 403 and never
  *   reaches the upstream.
