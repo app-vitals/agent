@@ -73,29 +73,34 @@ unit: policy matching, header overwrite, redaction, route config parsing, git sc
 
 ### Design
 
-Task 1.2 (broker core) moved the shared method/path matcher into `lib/route-policy` so the broker and the tools-token policy use one implementation. The admin module that previously defined it, `admin/src/tools-token-policy.ts`, no longer exports `ruleMatches` and `normalizePolicyPath`; it imports them from lib. Nothing outside this repository imports those two functions, but the exported-TS classifier counts the removal as a breaking change, so the gate needs the downstream pairing. Pass 1 stated 1.2 was additive; the matcher move made that wrong for the admin export surface.
+Task 1.2 (broker core) moved the shared method/path matcher into `lib/route-policy` so the broker and the tools-token policy use one implementation. `admin/src/tools-token-policy.ts` still re-exports `ruleMatches` and `normalizePolicyPath` (`export { normalizePolicyPath, ruleMatches };`), kept deliberately because admin exposes `./*` as a subpath export. With the re-export in place the exported-TS classifier sees no removal, so 1.2 is additive and needs no pairing on its own. Pass 1 stated 1.2 was additive; that stays true.
+
+This pass removes the re-export in a new task, 7.0. Nothing outside this repository imports the two functions; the in-repo importers are `admin/src/admin-extension.ts` and `admin/src/tools-token-policy.unit.test.ts`, which 7.0 repoints at `@app-vitals/agent-lib/route-policy` (the unit test's "still exposes" case goes with the re-export). The classifier counts the removal as breaking, so 7.0 is paired with consumer tasks 7.1/7.2 the same way 5.1 is paired with 6.1/6.2.
 
 `ToolsTokenPolicyRule` stays where it is, declared with its own members (the shared rule shape plus a `decision`): it is the tools-token guard's own rule type and a downstream consumer imports it, so it is not a duplicate to delete. Declaring `extends` of the lib type would be cleaner, but the classifier cannot follow an `extends` across packages and reports it as removed members; revisit if the classifier learns to.
 
-This pass adds one bump task per consumer returned by the downstream lookup, on the branch the lookup names for each, depending on `1.2@released`. They only bump: no consumer code references the removed functions.
+This pass adds one bump task per consumer returned by the downstream lookup, on the branch each consumer's pass 1 pairing task already uses, depending on `7.0@released`. They only bump: no consumer code references the removed functions.
 
 ### Tasks
 
-| Task | Title | Depends on |
-|---|---|---|
-| 7.1 | chore: adopt the shared route policy matcher (first consumer) | 1.2@released |
-| 7.2 | chore: adopt the shared route policy matcher (second consumer) | 1.2@released |
+| ID | Title | Repo | Branch | Deps | Cx / Model |
+|----|-------|------|--------|------|-----------|
+| credential-hiding-7.0 | refactor: remove ruleMatches/normalizePolicyPath re-exports from admin tools-token-policy | agent | — | 1.2 | 2 / sonnet |
+| credential-hiding-7.1 | chore: adopt the removal (shipwright consumer of 7.0) | shipwright | chore/platform-release | 7.0@released | 3 / sonnet |
+| credential-hiding-7.2 | chore: adopt the removal (specialists consumer of 7.0) | specialists | chore/agent-base-tag | 7.0@released | 1 / haiku |
 
 ```
-[START]
-  └─ 1.2 ─ 7.1, 7.2 (1.2@released)
+1.2 -> 7.0 -> 7.1 (@released)
+         +--> 7.2 (@released)
 ```
 
-Breaking change safety: 7.1 and 7.2 only consume the released change. Safe to deploy standalone: yes.
+### Breaking Change Safety
+7.0 removes two exports from the admin subpath surface: breaking per the classifier, so it is paired with 7.1/7.2 (`7.0@released`, verified reachable: the agent repo has released tasks). 7.1 and 7.2 only consume the released change and are safe to deploy standalone. 1.2 itself is unchanged and stays unpaired.
 
 ### Decision Log
 
-- Remove the two matcher re-exports now (nothing external imports them) rather than keep wrapper shims; pair once.
+- Remove the two matcher re-exports in their own task (7.0) rather than keep wrapper shims; pair once. The re-export existed only because of the `./*` subpath export, and nothing external imports it.
+- Consumer edges depend on `7.0@released`, not `1.2@released`: 1.2 does not remove anything, 7.0 is the change that ships the break.
 - Keep `ToolsTokenPolicyRule` declared in place instead of deleting it or extending the lib type: a consumer uses it, it carries the guard-specific `decision`, and an `extends` clause is misread by the classifier.
-- Edges use `1.2@released`: the gate requires that form and `@released` is reached in both downstream repos.
-- Same bump branches as the other pairing tasks (the lookup's branch, never invented).
+- Edges use the `@released` form: the gate requires it and `@released` is reached in both downstream repos.
+- Consumer repos and branches are the ones pass 1's 6.1/6.2 use (shipwright `chore/platform-release`, specialists `chore/agent-base-tag`), never invented.
