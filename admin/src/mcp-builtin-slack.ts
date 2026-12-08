@@ -109,8 +109,19 @@ export function validateSlackSettings(value: unknown): SlackBuiltinSettings {
   return out;
 }
 
-/** Tool allowlist for the built-in Slack entry: known tool names, deduped. */
-export function validateSlackToolAllowlist(list: readonly string[]): string[] {
+/**
+ * Tool allowlist for the built-in Slack entry: known tool names. The proxy
+ * keeps only allowlisted tools, so an empty list exposes nothing; it is
+ * rejected unless `allowEmpty` (an update that leaves an existing inert
+ * entry's allowlist untouched).
+ */
+export function validateSlackToolAllowlist(
+  list: readonly string[],
+  allowEmpty = false,
+): string[] {
+  if (list.length === 0 && !allowEmpty) {
+    fail("toolAllowlist must name at least one Slack tool");
+  }
   for (const t of list) {
     if (!(SLACK_BUILTIN_TOOLS as readonly string[]).includes(t)) {
       fail("toolAllowlist entries must be known Slack tool names");
