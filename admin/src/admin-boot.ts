@@ -133,6 +133,7 @@ import { GitHubEnterpriseAppService } from "./github-enterprise-apps.ts";
 import {
   createGithubInstallationRepos,
   createGithubSync,
+  githubAppsStateProbe,
   createStoredAppRefreshDiscovery,
 } from "./github-installation-wiring.ts";
 import { createGithubRefreshAction } from "./github-refresh-action.ts";
@@ -883,6 +884,9 @@ export async function startAdmin(
     })(),
     githubEnterpriseApi: (path, init) =>
       githubEnterpriseApp.request(path, init),
+    githubAppsState: githubAppsStateProbe({
+      appService: githubEnterpriseAppService,
+    }),
     installRepoChoices: (agentId, orgs) =>
       githubSync.installRepoChoices(agentId, orgs),
     agentsApi: (path, init) => adminApiApp.request(path, init),

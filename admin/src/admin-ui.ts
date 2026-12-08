@@ -201,7 +201,10 @@ import {
   NotFoundError,
   UnprocessableEntityError,
 } from "./errors.ts";
-import type { GithubAppsState } from "./github-apps-state.ts";
+import type {
+  GithubAppsState,
+  GithubAppsStateFn,
+} from "./github-apps-state.ts";
 import {
   GITHUB_PROVISION_STATE_COOKIE,
   GITHUB_PROVISION_STATE_TTL_SECONDS,
@@ -658,6 +661,11 @@ export interface AdminUIDeps {
     path: string,
     init?: RequestInit,
   ) => Response | Promise<Response>;
+  /**
+   * Resolves the GitHub Apps state for an account (own App wins, else the
+   * deployment-wide one, per role). Optional (additive): absent = no state.
+   */
+  githubAppsState?: GithubAppsStateFn;
   /**
    * GHE-2.5: the admin API app's `request` (PATCH /agents/:id).
    * Optional (additive): absent hides the GitHub username row.
@@ -2397,35 +2405,23 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
   };
 
-  // Which enterprise GitHub Apps are configured (GHE-1.3 status), for a
-  // platform admin with the agents API seam wired. undefined = nothing to show
-  // (not an admin, seam unwired, status unavailable, or neither App set).
-  // "both": today's behavior. "lookup_only": access preview works, Sync and
-  // installation repos need an installer App. "lookup_missing": the lookup App
-  // is missing (the installer alone cannot preview access or sync).
+  // Which enterprise GitHub Apps are usable for the agent's account, for a
+  // platform admin with the agents API seam and the state probe wired. The
+  // probe is fallback-aware per role: the account's own App wins, else the
+  // deployment-wide one. For an admin it always resolves (never undefined for
+  // "nothing configured"); undefined means no state to show (not an admin, or
+  // a seam unwired). "both": today's behavior. "lookup_only": access preview
+  // works, Sync and installation repos need an installer App. "lookup_missing":
+  // the lookup App is missing (the installer alone cannot preview access or sync).
   const githubAppsState = async (
     c: Context<AdminUIEnv>,
+    accountId: string | null | undefined,
   ): Promise<GithubAppsState | undefined> => {
-    if (!c.var.isAdmin || !githubEnterpriseApi || !agentsApi) return undefined;
-    const res = await callApi(
-      c,
-      githubEnterpriseApi,
-      "/github-enterprise/apps",
-    );
-    if (!res?.ok) return undefined;
+    if (!c.var.isAdmin || !deps.githubAppsState || !agentsApi) return undefined;
     try {
-      const status = (await res.json()) as {
-        configured?: unknown;
-        installer?: unknown;
-        lookup?: unknown;
-      };
-      if (status.configured !== true) return undefined;
-      if (status.lookup == null) {
-        return status.installer != null ? "lookup_missing" : undefined;
-      }
-      return status.installer != null ? "both" : "lookup_only";
+      return await deps.githubAppsState(accountId ?? null);
     } catch {
-      return undefined;
+      return "lookup_missing";
     }
   };
 
@@ -3217,7 +3213,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
     // IRM-1.4: the repos the agent App's installation covers, for the repos
     // list's coverage warning. Best effort: unknown means no warning.
-    const appsState = await githubAppsState(c);
+    const appsState = await githubAppsState(c, agent.accountId);
     const enterpriseConfigured = appsState === "both";
     const githubApp = await primaryGithubApp(agentId);
     let installationRepos: string[] | undefined;
@@ -4907,7 +4903,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             ),
             pageHelp: deps.pageHelp?.("agent-detail"),
             marketplaces,
-            ...(await githubAppsState(c).then((st) =>
+            ...(await githubAppsState(c, agent.accountId).then((st) =>
               st ? { githubAppsState: st } : {},
             )),
             slackConfigTokenStored: await hasStoredSlackConfigToken(
@@ -5531,7 +5527,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       if (
         !result.addApp &&
         githubEnterpriseApi &&
-        (await githubAppsState(c)) === "both" &&
+        (await githubAppsState(
+          c,
+          (
+            await agentService.getDetail(agentId)
+          )?.accountId,
+        )) === "both" &&
         result.githubOrg
       ) {
         const res = await callApi(

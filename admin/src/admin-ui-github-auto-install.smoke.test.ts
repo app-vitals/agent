@@ -58,6 +58,10 @@ function setup(opts: {
       });
       return opts.install ? opts.install(path, init) : json({ created: true });
     },
+    githubAppsState: async () => {
+      const c = opts.configured ?? "both";
+      return c === "both" ? "both" : "lookup_missing";
+    },
     agentsApi: () => json({}),
   } as never);
   return { app: createAdminUIApp(deps), installCalls };

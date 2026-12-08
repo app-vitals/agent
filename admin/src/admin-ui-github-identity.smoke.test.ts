@@ -78,6 +78,10 @@ function setup(opts: {
               },
       );
     },
+    githubAppsState: async () =>
+      opts.configured === false || opts.configured === "installer-only"
+        ? "lookup_missing"
+        : "both",
     agentsApi: (path: string, init?: RequestInit) => {
       calls.push({ path, init });
       return opts.agentsApi ? opts.agentsApi(path, init) : json({});
