@@ -71,6 +71,38 @@ describe("hardenedGitEnv", () => {
     expect(o["protocol.http.allow"]).toBe("always");
   });
 
+  test("pins the remote URL (reset then set) and clears its proxy", () => {
+    const env = hardenedGitEnv({
+      base: {},
+      remote: { name: "origin", url: "https://github.com/a/b" },
+    });
+    const pairs: [string, string][] = [];
+    for (let i = 0; i < Number(env.GIT_CONFIG_COUNT); i++) {
+      pairs.push([
+        env[`GIT_CONFIG_KEY_${i}`] as string,
+        env[`GIT_CONFIG_VALUE_${i}`] as string,
+      ]);
+    }
+    expect(pairs).toEqual(
+      expect.arrayContaining([
+        ["remote.origin.url", ""],
+        ["remote.origin.url", "https://github.com/a/b"],
+        ["remote.origin.pushurl", ""],
+        ["remote.origin.pushurl", "https://github.com/a/b"],
+        ["remote.origin.proxy", ""],
+      ]),
+    );
+    const urls = pairs.filter(([k]) => k === "remote.origin.url");
+    expect(urls.map(([, v]) => v)).toEqual(["", "https://github.com/a/b"]);
+  });
+
+  test("bounds stalled transfers", () => {
+    expect(overrides(hardenedGitEnv({ base: {} }))).toMatchObject({
+      "http.lowSpeedLimit": "1000",
+      "http.lowSpeedTime": "60",
+    });
+  });
+
   test("ignores a non-loopback rewrite origin", () => {
     const o = overrides(
       hardenedGitEnv({

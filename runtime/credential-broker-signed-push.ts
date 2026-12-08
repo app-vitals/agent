@@ -229,29 +229,77 @@ export async function handleSignedPush(
   }
 }
 
-/** The real runner: one worker per push (scripts/signed-push-worker.ts). */
-export function createWorkerSignedPushRunner(): SignedPushRunner {
+/** Default wall-clock limit for one signed push. */
+export const SIGNED_PUSH_TIMEOUT_MS = 10 * 60 * 1000;
+/** Default cap on signed pushes running at once. */
+export const SIGNED_PUSH_MAX_CONCURRENT = 4;
+
+export interface WorkerSignedPushRunnerOptions {
+  /** Wall-clock limit per push; the worker is terminated after it. */
+  timeoutMs?: number;
+  /** Pushes running at once; further requests are refused. */
+  maxConcurrent?: number;
+  /** Worker entry; defaults to scripts/signed-push-worker.ts. */
+  workerPath?: string;
+}
+
+/**
+ * The real runner: one worker per push (scripts/signed-push-worker.ts),
+ * bounded by a wall-clock timeout and a concurrency cap so a hung push cannot
+ * pin threads in the token-holding broker.
+ */
+export function createWorkerSignedPushRunner(
+  options: WorkerSignedPushRunnerOptions = {},
+): SignedPushRunner {
   // Resolved at runtime (not a static import): scripts/ ships beside runtime/
   // in the image, and the runtime package must not import it directly.
-  const workerPath = join(
-    import.meta.dir,
-    "..",
-    "scripts",
-    "signed-push-worker.ts",
-  );
-  return (request) =>
-    new Promise((resolve, reject) => {
+  const workerPath =
+    options.workerPath ??
+    join(import.meta.dir, "..", "scripts", "signed-push-worker.ts");
+  const timeoutMs = options.timeoutMs ?? SIGNED_PUSH_TIMEOUT_MS;
+  const maxConcurrent = options.maxConcurrent ?? SIGNED_PUSH_MAX_CONCURRENT;
+  let running = 0;
+  return (request) => {
+    if (running >= maxConcurrent) {
+      return Promise.reject(
+        new Error(
+          "signed-push: too many signed pushes in progress in the credential broker; try again shortly.",
+        ),
+      );
+    }
+    running++;
+    return new Promise<{ message: string }>((resolve, reject) => {
       const worker = new Worker(workerPath);
-      const done = () => worker.terminate();
+      let settled = false;
+      const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        running--;
+        worker.terminate();
+        fn();
+      };
+      const timer = setTimeout(
+        () =>
+          finish(() =>
+            reject(
+              new Error(
+                `signed-push: timed out after ${Math.round(timeoutMs / 1000)}s in the credential broker`,
+              ),
+            ),
+          ),
+        timeoutMs,
+      );
       worker.onmessage = (event: MessageEvent) => {
-        done();
         const r = event.data as { ok: boolean; message: string };
-        if (r.ok) resolve({ message: r.message });
-        else reject(new Error(r.message));
+        finish(() =>
+          r.ok ? resolve({ message: r.message }) : reject(new Error(r.message)),
+        );
       };
       worker.onerror = () => {
-        done();
-        reject(new Error("signed-push: the broker worker failed"));
+        finish(() =>
+          reject(new Error("signed-push: the broker worker failed")),
+        );
       };
       worker.postMessage({
         argv: request.args,
@@ -265,4 +313,5 @@ export function createWorkerSignedPushRunner(): SignedPushRunner {
           : {}),
       });
     });
+  };
 }

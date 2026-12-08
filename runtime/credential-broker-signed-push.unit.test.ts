@@ -1,7 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { AppTokenStore } from "./credential-broker-app-tokens.ts";
 import { createCredentialBrokerHandler } from "./credential-broker.ts";
 import {
+  createWorkerSignedPushRunner,
   handleSignedPush,
   parseSignedPushRequest,
   SIGNED_PUSH_PATH,
@@ -243,5 +247,51 @@ describe("createCredentialBrokerHandler signed-push wiring", () => {
       }),
     );
     expect(res.status).toBe(403);
+  });
+});
+
+describe("createWorkerSignedPushRunner", () => {
+  const dir = mkdtempSync(join(tmpdir(), "signed-push-runner-"));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const hang = join(dir, "hang.ts");
+  writeFileSync(hang, "self.onmessage = () => {};\n");
+  const echo = join(dir, "echo.ts");
+  writeFileSync(
+    echo,
+    'self.onmessage = (e) => self.postMessage({ ok: true, message: "pushed " + e.data.cwd });\n',
+  );
+  const request = {
+    cwd: "/tmp/work",
+    args: ["origin", "main"],
+    owner: "acme",
+    token: "t",
+    routes: [],
+    brokerOrigin: "http://127.0.0.1:1",
+  };
+
+  test("resolves the worker's message", async () => {
+    const run = createWorkerSignedPushRunner({ workerPath: echo });
+    expect(await run(request)).toEqual({ message: "pushed /tmp/work" });
+  });
+
+  test("a hung worker is terminated and rejects after the timeout", async () => {
+    const run = createWorkerSignedPushRunner({
+      workerPath: hang,
+      timeoutMs: 50,
+    });
+    await expect(run(request)).rejects.toThrow("signed-push: timed out");
+    // The slot is released: the next push runs (and times out) again.
+    await expect(run(request)).rejects.toThrow("signed-push: timed out");
+  });
+
+  test("refuses pushes beyond the concurrency cap", async () => {
+    const run = createWorkerSignedPushRunner({
+      workerPath: hang,
+      timeoutMs: 200,
+      maxConcurrent: 1,
+    });
+    const first = run(request);
+    await expect(run(request)).rejects.toThrow("too many signed pushes");
+    await expect(first).rejects.toThrow("timed out");
   });
 });

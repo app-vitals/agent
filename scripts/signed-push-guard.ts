@@ -17,6 +17,10 @@
  *   proxy commands) refuses the push;
  *   The repo stays writable by the child during the replay, so the check is
  *   re-run before every git call of the push (`recheck`), not only once;
+ * - the validated remote URL is pinned on the command line
+ *   (`remote.<name>.url` / `.pushurl` reset then set, `.proxy` empty), so a
+ *   URL the child swaps into the repo config mid-replay is never fetched;
+ *   `recheck` also confirms git resolves the remote to the pinned URL only;
  * - the remote must be an `https://github.com/<owner>/<repo>` URL, its owner
  *   must match the requested owner, and `<owner>/<repo>` must be allowed for
  *   push (`POST git-receive-pack`) by one of the agent's GitHub App git
@@ -45,6 +49,9 @@ export const HARDENED_GIT_CONFIG: readonly [string, string][] = [
   ["credential.helper", ""],
   ["http.proxy", ""],
   ["http.extraHeader", ""],
+  // Abort a transfer stalled below 1 KB/s for 60s instead of hanging.
+  ["http.lowSpeedLimit", "1000"],
+  ["http.lowSpeedTime", "60"],
   ["fetch.recurseSubmodules", "false"],
   ["submodule.recurse", "false"],
   ["gc.auto", "0"],
@@ -85,6 +92,13 @@ export interface HardenedGitRewrite {
   route: string;
 }
 
+export interface HardenedGitRemote {
+  /** The remote name. */
+  name: string;
+  /** The guard-validated URL every git call uses for it. */
+  url: string;
+}
+
 export interface HardenedGitEnvOptions {
   /** The broker env to take the allowlisted vars from. */
   base: Record<string, string | undefined>;
@@ -93,6 +107,11 @@ export interface HardenedGitEnvOptions {
    * route). Ignored unless `origin` is a loopback http origin.
    */
   rewrite?: HardenedGitRewrite;
+  /**
+   * Pins the remote's fetch and push URL to the validated value (an empty
+   * value first resets what the repo config lists) and clears its proxy.
+   */
+  remote?: HardenedGitRemote;
 }
 
 /** The env every guarded git call runs with. */
@@ -105,6 +124,17 @@ export function hardenedGitEnv(
     if (v !== undefined) env[key] = v;
   }
   const config: [string, string][] = [...HARDENED_GIT_CONFIG];
+  const remote = options.remote;
+  if (remote) {
+    const k = `remote.${remote.name}`;
+    config.push(
+      [`${k}.url`, ""],
+      [`${k}.url`, remote.url],
+      [`${k}.pushurl`, ""],
+      [`${k}.pushurl`, remote.url],
+      [`${k}.proxy`, ""],
+    );
+  }
   const rewrite = options.rewrite;
   if (rewrite && isLoopbackHttpOrigin(rewrite.origin)) {
     config.push(
@@ -220,8 +250,9 @@ export interface GuardedSignedPush {
   /** The env for every git call of the push. */
   gitEnv: Record<string, string>;
   /**
-   * Re-checks the repo config allowlist; throws the refusal when the child
-   * changed it since the guard ran. Run before every git call of the push.
+   * Re-checks the repo config allowlist and that the remote resolves to the
+   * pinned URL only; throws the refusal when the child changed the config
+   * since the guard ran. Run before every git call of the push.
    */
   recheck: () => void;
 }
@@ -254,6 +285,28 @@ export function assertRepoConfigAllowed(
         .join(", ")}, which the credential broker does not run git with. ` +
         "Remove it (git config --unset) and push again.",
     );
+  }
+}
+
+/** Throws unless git resolves `remote` to exactly `url` (fetch and push). */
+export function assertRemotePinned(
+  cwd: string,
+  env: Record<string, string>,
+  remote: string,
+  url: string,
+): void {
+  for (const extra of [[], ["--push"]]) {
+    const got = runGit(
+      cwd,
+      ["remote", "get-url", ...extra, "--all", remote],
+      env,
+    );
+    const urls = got.text.split("\n").filter((l) => l !== "");
+    if (got.code !== 0 || urls.length !== 1 || urls[0] !== url) {
+      throw new Error(
+        `signed-push: refusing — remote '${remote}' no longer resolves to ${url} only.`,
+      );
+    }
   }
 }
 
@@ -300,12 +353,21 @@ export function guardSignedPush(
       `signed-push: ${owner}/${name} is not allowed for push by the agent's git credential route policy.`,
     );
   }
+  const pin = { name: remote, url };
+  // Same pin, no rewrite: get-url expands insteadOf.
+  const pinnedProbeEnv = hardenedGitEnv({ base: options.env, remote: pin });
+  const recheck = () => {
+    assertRepoConfigAllowed(cwd, probeEnv);
+    assertRemotePinned(cwd, pinnedProbeEnv, remote, url);
+  };
+  recheck();
   return {
     repo: `${owner}/${name}`,
     gitEnv: hardenedGitEnv({
       base: options.env,
+      remote: pin,
       rewrite: { origin: options.brokerOrigin, route: route.name },
     }),
-    recheck: () => assertRepoConfigAllowed(cwd, probeEnv),
+    recheck,
   };
 }

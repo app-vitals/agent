@@ -157,6 +157,26 @@ describe("guardSignedPush", () => {
     );
   });
 
+  test("a remote URL the child swaps in after the guard is never used", () => {
+    const { gitEnv, recheck } = guard();
+    git(work, ["remote", "set-url", "origin", "https://evil.example/x/y"]);
+    git(work, [
+      "config",
+      "--add",
+      "remote.origin.url",
+      "https://evil.example/z",
+    ]);
+    git(work, ["config", "remote.origin.pushurl", "https://evil.example/p"]);
+    // The pinned URL wins on the command line, still through the broker route.
+    expect(git(work, ["remote", "get-url", "--all", "origin"], gitEnv)).toBe(
+      "http://127.0.0.1:4100/gh/acme/widgets.git",
+    );
+    expect(
+      git(work, ["remote", "get-url", "--push", "--all", "origin"], gitEnv),
+    ).toBe("http://127.0.0.1:4100/gh/acme/widgets.git");
+    expect(() => recheck()).not.toThrow();
+  });
+
   test("a gpgsig commit plus child gpg.program never runs under the hardened env", () => {
     const marker = join(root, "ran");
     const evil = join(root, "evil");
