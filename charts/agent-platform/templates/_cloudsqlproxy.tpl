@@ -29,6 +29,10 @@ at the caller's `nindent 8` (matches every existing call site's indentation).
     {{- end }}
   securityContext:
     runAsNonRoot: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
   {{- with $ctx.Values.cloudSqlProxy.resources }}
   resources:
     {{- toYaml . | nindent 4 }}
