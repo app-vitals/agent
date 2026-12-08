@@ -159,9 +159,8 @@ export async function discoverToolCaches(
 
 /**
  * Clears a cache: moves it aside atomically (so nothing observes a partial
- * delete), recreates it empty, then deletes the moved-aside tree. Returns the
- * trash path via the callback so the caller can delete it after releasing the
- * session gate.
+ * delete) and recreates it empty. Returns the moved-aside path so the caller
+ * can delete it after releasing the session gate.
  */
 async function moveAside(agentHome: string, path: string): Promise<string> {
   const trash = join(agentHome, TRASH_DIR);
