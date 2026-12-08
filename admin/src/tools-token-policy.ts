@@ -39,6 +39,10 @@ import { type AgentTokenKind, lookupAdminApiKey } from "./agent-tokens.ts";
 import type { AdminApiKey, AdminScope } from "./api-auth.ts";
 import { ForbiddenError } from "./errors.ts";
 
+// Public surface preserved: these were exported from this module before moving
+// to the shared lib (admin exposes ./* as a subpath export).
+export { normalizePolicyPath, ruleMatches };
+
 export type ToolsTokenDecision = "allow" | "deny";
 
 // Structurally a RoutePolicyRule (lib/route-policy.ts) plus a decision; kept as
