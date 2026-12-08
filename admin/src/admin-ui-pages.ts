@@ -731,7 +731,7 @@ export function renderNewLocalAgentPage(
   const typeOptions = types
     .map(
       (t) =>
-        `<option value="${escapeHtml(t.name)}">${escapeHtml(t.displayName)}</option>`,
+        `<option value="${escapeHtml(t.name)}"${t.isDefault ? " selected" : ""}>${escapeHtml(t.displayName)}</option>`,
     )
     .join("\n");
   const selfServeHtml = selfServe

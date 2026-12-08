@@ -1492,7 +1492,7 @@ describe("admin UI — authenticated pages", () => {
       '<select id="type" name="type" class="form-input" required>',
     );
     expect(html).toContain(
-      `<option value="${TYPE}">${TYPE_RECORD.displayName}</option>`,
+      `<option value="${TYPE}" selected>${TYPE_RECORD.displayName}</option>`,
     );
   });
 
@@ -6277,7 +6277,7 @@ describe("admin UI — create agent seeds type tools and extension plugins", () 
       headers: { Cookie: `admin_session=${cookie}` },
     });
     expect(await form.text()).toContain(
-      '<option value="fixture">fixture</option>',
+      '<option value="fixture" selected>fixture</option>',
     );
     const res = await app.request("/admin/agents", {
       method: "POST",
