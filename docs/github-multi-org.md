@@ -19,7 +19,7 @@ With a single installation, behavior is identical to a one-org setup. Per-owner 
 
 ## Operator setup
 
-An agent's GitHub Apps live in admin (the `AgentGitHubApp` table), not in environment variables. Add them from the agent's GitHub card (Access tab) (create a new App from a manifest, or add an existing one by App id, slug and PEM key) or through `/agents/{id}/github-apps`. Each app has:
+An agent's GitHub Apps live in admin (the `AgentGitHubApp` table), not in environment variables. Add them from the agent's GitHub card on the Access tab (create a new App from a manifest, or add an existing one by App id, slug and PEM key) or through `/agents/{id}/github-apps`. Each app has:
 
 | Field | Required | Notes |
 |-------|----------|-------|
@@ -54,7 +54,7 @@ Once the first install exists, no admin provisioning session is needed to comple
 
 ## Admin status card
 
-The agent detail page shows a **GitHub Installations** card on the General tab (the GitHub card and its Apps are on the Access tab and the repo list on Configuration; see [`github-enterprise-apps.md`](./github-enterprise-apps.md#where-each-capability-shows-on-the-agent-page)) with one row per installation: owner, state, and last error. The agent reports its state to admin (`PUT /agents/:id/github-installations`, see [`agent-api-resources.md`](./agent-api-resources.md#github-installations-snapshot)) when it changes and on a 30-minute heartbeat. Reports never include tokens or keys. Admin only displays the snapshot; it never calls GitHub or the agent.
+The agent detail page shows installations in the GitHub card on the Access tab (the repo list is on Configuration; see [`github-enterprise-apps.md`](./github-enterprise-apps.md#where-each-capability-shows-on-the-agent-page)) with one row per installation: owner, state, and last error. The agent reports its state to admin (`PUT /agents/:id/github-installations`, see [`agent-api-resources.md`](./agent-api-resources.md#github-installations-snapshot)) when it changes and on a 30-minute heartbeat. Reports never include tokens or keys. Admin only displays the snapshot; it never calls GitHub or the agent.
 
 | State | Meaning |
 |-------|---------|

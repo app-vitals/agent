@@ -23,9 +23,14 @@ describe("docs/github-enterprise-apps.md", () => {
     },
   );
 
-  it("names the three agent page tabs in the placement map", () => {
-    for (const tab of ["General", "Access", "Configuration"]) {
+  it("names the Access and Configuration tabs in the placement map", () => {
+    for (const tab of ["Access", "Configuration"]) {
       expect(DOC).toContain(`| ${tab} |`);
     }
+  });
+
+  it("does not claim GitHub installations on the General tab", () => {
+    const row = DOC.split("\n").find((l) => l.startsWith("| General |"));
+    expect(row ?? "").not.toMatch(/install|connect|Sync/i);
   });
 });

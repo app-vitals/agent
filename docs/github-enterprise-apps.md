@@ -45,8 +45,7 @@ With no lookup App (or no key) only the `always` rows work (`appsState: lookup_m
 
 | Tab | What it holds |
 |-----|---------------|
-| General | The installations summary (owner, state, last error per installation) and the connect cards, which link to Access. |
-| Access | The GitHub card and its Apps: the Apps list, create/add/edit/remove, per-App installations, install/uninstall, Sync and the username access preview. Controls whose capability is unavailable are hidden or disabled with the reason from the table. |
+| Access | The GitHub card: the connect actions, the Apps list (create/add/edit/remove), per-App installations (owner, state, last error), install/uninstall, Sync and the username access preview. Controls whose capability is unavailable are hidden or disabled with the reason from the table. |
 | Configuration | The repo list (`#agent-repos`); the GitHub card links to it. |
 
 Each role can be configured at two scopes: **deployment-wide** (no account) and **per account**. An account uses its own App for a role when it has one, otherwise it falls back to the deployment-wide App for that role. Roles resolve independently, so an account can have its own lookup App and still use the deployment-wide installer. The settings page has an account selector on both cards (deployment-wide default plus each account); saving, validating and deleting act on the chosen scope, and the card says whether the account is using its own App or the deployment-wide fallback. With more than one account the deployment-wide pair can no longer be saved, validated or replaced (`DeploymentWideSettingBlockedError`, 422; it stays readable and removable), so the page opens on the first account and the deployment-wide option is hidden unless it is already the selected scope. Over the API, pass `accountId` as a query parameter; omit it for the deployment-wide pair.
