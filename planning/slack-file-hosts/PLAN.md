@@ -11,10 +11,14 @@ All changes are in `runtime/slack.ts` and `runtime/slack.integration.test.ts`.
 - **Risk accepted:** the `url_private_download` behaviour for PDFs comes from community reports, not Slack docs or our own repro. Task 1.1 falls back to `url_private`, so nothing regresses if the reports are wrong; the follow-up notice (1.2) makes any remaining failure visible.
 
 ### Tasks
-| Task | Depends on | Blocks | HITL |
-|------|-----------|--------|------|
-| slack-file-hosts-1.1 | — | 1.2 | |
-| slack-file-hosts-1.2 | 1.1 | — | |
+| Task | Title | Depends on | Layer | Hours | Model |
+|---|---|---|---|---|---|
+| slack-file-hosts-1.1 | fix: use url_private_download for Slack downloads | — | API | 2 | sonnet |
+| slack-file-hosts-1.2 | feat: tell the agent when an attachment is not fetched | 1.1 | API | 2 | sonnet |
+
+Spec success criteria covered (`PRODUCT-SPEC.md`):
+- 1.1 — a file carrying `url_private_download` is fetched from that URL with the token; a redirect to a host outside the allowlist is never sent the token.
+- 1.2 — when an attachment cannot be fetched, the prompt tells the agent so it can say so in the thread.
 
 ```
 [START]
@@ -27,4 +31,4 @@ Both tasks touch the same functions, so 1.2 depends on 1.1 to avoid conflicts.
 Breaking Change Safety: both tasks are additions (optional field, extra prompt line). Safe to deploy standalone: yes.
 
 ### Decision Log
-- Host allowlist: kept exact-match `files.slack.com`; `slack-files.com` not added — Slack's guide does not list it and the observed hop is a redirect.
+- Host allowlist: kept exact-match `files.slack.com`; `slack-files.com` not added — Slack's guide does not list it and the refusal of `slack-files.com` is observed in our logs, but that it is a redirect from `url_private` is community-reported and unconfirmed (see PRODUCT-SPEC.md Evidence).
