@@ -72,7 +72,7 @@ describe("breaking-change gate wiring", () => {
     const pkg = JSON.parse(
       readFileSync(join(root, ".github/tools/squawk/package.json"), "utf8"),
     );
-    expect(pkg.dependencies["squawk-cli"]).toBe("2.74.0");
+    expect(pkg.dependencies["squawk-cli"]).toBe("2.75.0");
     expect(inst.run).not.toContain("${{");
   });
   test("checkout has full history for merge-base", () => {
