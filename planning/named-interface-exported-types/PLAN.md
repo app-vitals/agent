@@ -14,7 +14,7 @@ Exported `Pick` / `Omit` aliases hide their member list inside the alias text, w
 
 **3. Lint rule (task 2.1).** A Grit rule in `biome-plugins/` flags an exported type alias, or an exported interface `extends`, whose type arguments contain a string-literal type under `Pick` / `Omit` (also inside `Partial` / `Required` or an intersection). `Partial<NamedType>`, indexed access types and non-exported types are not flagged. A prototype run flagged the intended cases and ignored the others. Registered next to the existing named-option-types plugin (same file set, error severity). The three exempt aliases carry a `biome-ignore` with a one-line reason. The convention is added to CLAUDE.md and CONTRIBUTING.md.
 
-**Test strategy.** No runtime behaviour changes, so no new unit or integration tests. The existing plugin has no automated tests; the repo-wide `bun run lint` over converted code is the check for the rule, and typecheck for the migration. Accepted gap: the rule itself has no regression test.
+**Test strategy.** No runtime behaviour changes. Task 2.1 adds a unit test for the new Grit rule, modelled on `biome-plugins/named-option-types.unit.test.ts` (writes fixtures to a temp dir and runs `biome lint`), covering flagged cases (`Pick` / `Omit` with string-literal keys, including inside `Partial` / `Required` or an intersection, and on an interface `extends`) and not-flagged cases (`Partial<NamedType>`, indexed access types, non-exported types). The repo-wide `bun run lint` over converted code and typecheck cover the migration.
 
 ### Tasks
 
@@ -67,7 +67,7 @@ The same false positive as the selection types exists for exported consts initia
 
 **Order.** 3.1 has no dependency on pass 1 and may run in parallel, but both touch contract paths so their PRs serialize at the gate. 4.1 depends on 2.1 (the plugin registration in `biome.json`) and on 3.1 (the conversions and the `biome-ignore` markers must exist before the rule is enabled).
 
-**Test strategy.** No runtime change. Typecheck is the equivalence check for 3.1; the repo-wide lint run is the check for 4.1. Accepted gap: no regression test for the rule.
+**Test strategy.** No runtime change. Typecheck is the equivalence check for 3.1; the repo-wide lint run plus the unit test is the check for 4.1. Task 4.1 adds a unit test for its Grit rule following the same `named-option-types.unit.test.ts` pattern, covering flagged cases (unannotated exported const initialized with a literal, array, object, or `as const` / `satisfies` expression of those) and not-flagged cases (annotated consts, schema-builder calls, non-exported consts).
 
 ### Tasks
 

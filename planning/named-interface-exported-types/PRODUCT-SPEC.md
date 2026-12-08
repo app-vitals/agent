@@ -14,7 +14,7 @@ The breaking-change gate's exported-TypeScript classifier (break-check over API 
 
 ## Constraints
 - Converting an alias to an interface is itself seen by the classifier as removing the alias, so the migration is breaking exactly once and needs the downstream pairing.
-- The existing named-option-types Biome plugin has no automated tests; the repo-wide lint run is the check.
+- The existing named-option-types Biome plugin is tested by `biome-plugins/named-option-types.unit.test.ts`; follow that test's pattern for the new rules.
 
 ## Success criteria
 - No exported `Pick` / `Omit` key list remains outside the exempt list.
