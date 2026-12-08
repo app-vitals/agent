@@ -211,6 +211,12 @@ export function createCredentialBrokerHandler(
         appTokens: options.appTokens,
         run: options.signedPush,
         redact: (s) => redactor.text(s),
+        routes: routes
+          .filter(
+            (r) => r.kind === "git" && r.credentialSource === "github-app",
+          )
+          .map((r) => ({ name: r.name, policy: r.policy })),
+        brokerOrigin: url.origin,
       });
       finish("allowed", response.status, null);
       return response;

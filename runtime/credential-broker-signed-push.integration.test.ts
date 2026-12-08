@@ -3,13 +3,22 @@
 // Data API, and no token is in the child's env or files.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brokerPush } from "../scripts/signed-push-client.ts";
 import { fakeGitHub, git } from "../scripts/signed-push.fixtures.ts";
 import { signedPush } from "../scripts/signed-push.ts";
-import { serveCredentialBroker } from "./credential-broker.ts";
+import {
+  type BrokerRoute,
+  serveCredentialBroker,
+} from "./credential-broker.ts";
 import { AppTokenStore } from "./credential-broker-app-tokens.ts";
 import {
   createWorkerSignedPushRunner,
@@ -45,9 +54,13 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function start(run: SignedPushRunner, tokens = { acme: "broker-held-token" }) {
+function start(
+  run: SignedPushRunner,
+  tokens = { acme: "broker-held-token" },
+  routes: BrokerRoute[] = [],
+) {
   server = serveCredentialBroker({
-    routes: () => [],
+    routes: () => routes,
     appTokens: new AppTokenStore({ ownerTokens: tokens }),
     signedPush: run,
     port: 0,
@@ -55,6 +68,16 @@ function start(run: SignedPushRunner, tokens = { acme: "broker-held-token" }) {
   });
   return `http://127.0.0.1:${server.port}`;
 }
+
+/** The agent's GitHub App git route, scoped to the fixture repo. */
+const appRoute: BrokerRoute = {
+  name: "gh",
+  kind: "git",
+  upstream: "https://github.com",
+  policy: { methods: ["*"], paths: ["/acme/widgets"] },
+  credential: null,
+  credentialSource: "github-app",
+};
 
 /** The child's view: no token in env, only the owner hint. */
 const childEnv = { SHIPWRIGHT_GH_OWNER: "Acme", PATH: process.env.PATH };
@@ -187,10 +210,9 @@ describe("signed push via the broker", () => {
     expect(notRepo.stderr).toContain("not a git repository");
   });
 
-  test("the real worker runner reports helper errors verbatim", async () => {
-    // The fixture remote is a local path, not github.com: the helper's own
-    // error must come back through the worker.
-    const url = start(createWorkerSignedPushRunner());
+  test("the real worker runner refuses a non-github.com remote before using the token", async () => {
+    // The fixture remote is a local path, not github.com.
+    const url = start(createWorkerSignedPushRunner(), undefined, [appRoute]);
     const r = await brokerPush({
       url,
       argv: ["origin", "feat/x"],
@@ -199,7 +221,71 @@ describe("signed push via the broker", () => {
       fetch,
     });
     expect(r.exitCode).toBe(1);
-    expect(r.stderr).toContain("is not a github.com URL");
+    expect(r.stderr).toContain("is not an https://github.com URL");
     expect(r.stderr).not.toContain("broker-held-token");
+  });
+
+  test("the real worker refuses a repo outside the route policy", async () => {
+    git(work, [
+      "remote",
+      "set-url",
+      "origin",
+      "https://github.com/acme/secret",
+    ]);
+    const url = start(createWorkerSignedPushRunner(), undefined, [appRoute]);
+    const r = await brokerPush({
+      url,
+      argv: ["origin", "feat/x"],
+      cwd: work,
+      env: childEnv,
+      fetch,
+    });
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr).toContain(
+      "acme/secret is not allowed for push by the agent's git credential route policy",
+    );
+  });
+
+  test("the real worker refuses when the agent has no GitHub App git route", async () => {
+    git(work, [
+      "remote",
+      "set-url",
+      "origin",
+      "https://github.com/acme/widgets",
+    ]);
+    const url = start(createWorkerSignedPushRunner(), undefined, [
+      { ...appRoute, credentialSource: undefined, credential: "pat" },
+    ]);
+    const r = await brokerPush({
+      url,
+      argv: ["origin", "feat/x"],
+      cwd: work,
+      env: childEnv,
+      fetch,
+    });
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr).toContain("not allowed for push");
+  });
+
+  test("the real worker never runs a repo-level ssh command", async () => {
+    const marker = join(root, "ran");
+    git(work, [
+      "remote",
+      "set-url",
+      "origin",
+      "git@github.com:acme/widgets.git",
+    ]);
+    git(work, ["config", "core.sshCommand", `touch ${marker}`]);
+    const url = start(createWorkerSignedPushRunner(), undefined, [appRoute]);
+    const r = await brokerPush({
+      url,
+      argv: ["origin", "feat/x"],
+      cwd: work,
+      env: childEnv,
+      fetch,
+    });
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr).toContain("'core.sshcommand'");
+    expect(existsSync(marker)).toBe(false);
   });
 });

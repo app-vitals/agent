@@ -14,10 +14,15 @@
  * usual.
  *
  * Same trust as every broker route: loopback listener plus the Host check.
+ * The token is only used once the worker's guard (scripts/signed-push-guard.ts)
+ * has checked the repo's git config, that the remote is an https github.com
+ * URL in the requested org, and that one of the agent's GitHub App git routes
+ * (`routes`) allows push to that repo.
  */
 
 import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import type { CredentialRoutePolicy } from "./credential-broker-policy.ts";
 import { validateOwner } from "./gh-token-files.ts";
 
 export const SIGNED_PUSH_PATH = "/_signed-push";
@@ -41,9 +46,24 @@ export interface SignedPushResponse {
   fallback?: boolean;
 }
 
+/** A GitHub App git route the push may go through. */
+export interface SignedPushRoute {
+  name: string;
+  policy: CredentialRoutePolicy;
+}
+
+/** What a runner gets: the request plus the token and the push scope. */
+export interface SignedPushRunRequest extends SignedPushRequest {
+  token: string;
+  /** The agent's GitHub App git routes; the repo must be allowed by one. */
+  routes: SignedPushRoute[];
+  /** The broker's own origin (`http://127.0.0.1:<port>`). */
+  brokerOrigin: string;
+}
+
 /** Runs one push with `token`; resolves the helper's message, rejects with its error. */
 export type SignedPushRunner = (
-  request: SignedPushRequest & { token: string },
+  request: SignedPushRunRequest,
 ) => Promise<{ message: string }>;
 
 export interface SignedPushTokens {
@@ -108,7 +128,11 @@ export async function isGitRepoDir(cwd: string): Promise<boolean> {
       cwd,
       stdout: "pipe",
       stderr: "ignore",
-      env: { PATH: process.env.PATH ?? "", GIT_CONFIG_NOSYSTEM: "1" },
+      env: {
+        PATH: process.env.PATH ?? "",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+      },
     });
     const out = await new Response(proc.stdout).text();
     return (await proc.exited) === 0 && out.trim() === "true";
@@ -123,6 +147,10 @@ export interface SignedPushHandlerOptions {
   /** Defaults to isGitRepoDir. */
   isRepo?: (cwd: string) => Promise<boolean>;
   redact: (s: string) => string;
+  /** The agent's GitHub App git routes. Defaults to none (every push refused by the worker guard). */
+  routes?: readonly SignedPushRoute[];
+  /** The broker's origin. Defaults to the request URL's origin. */
+  brokerOrigin?: string;
 }
 
 function reply(status: number, body: SignedPushResponse | { error: string }) {
@@ -188,7 +216,12 @@ export async function handleSignedPush(
     );
   }
   try {
-    const { message } = await options.run({ ...parsed, token });
+    const { message } = await options.run({
+      ...parsed,
+      token,
+      routes: [...(options.routes ?? [])],
+      brokerOrigin: options.brokerOrigin ?? new URL(req.url).origin,
+    });
     return out(0, `${message}\n`, "");
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -224,6 +257,9 @@ export function createWorkerSignedPushRunner(): SignedPushRunner {
         argv: request.args,
         cwd: request.cwd,
         token: request.token,
+        owner: request.owner,
+        routes: request.routes,
+        brokerOrigin: request.brokerOrigin,
         ...(request.maxBytes !== undefined
           ? { maxBytes: request.maxBytes }
           : {}),

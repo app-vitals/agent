@@ -78,7 +78,15 @@ describe("handleSignedPush", () => {
       stdout: "Pushed 1 signed commit(s)\n",
       stderr: "",
     });
-    expect(seen).toEqual([{ ...good, owner: "acme", token: "tok-acme" }]);
+    expect(seen).toEqual([
+      {
+        ...good,
+        owner: "acme",
+        token: "tok-acme",
+        routes: [],
+        brokerOrigin: "http://127.0.0.1:1",
+      },
+    ]);
   });
 
   test("a refusal comes back verbatim on stderr with exit 1", async () => {
@@ -171,6 +179,50 @@ describe("createCredentialBrokerHandler signed-push wiring", () => {
     );
     // "/" is not a git repo in the sandbox of this test: 400, not 404.
     expect([200, 400]).toContain(res.status);
+  });
+
+  test("passes only the GitHub App git routes and the broker origin", async () => {
+    const seen: Parameters<SignedPushRunner>[0][] = [];
+    const policy = { methods: ["*"], paths: ["/acme/**"] };
+    const res = await make({
+      routes: () => [
+        {
+          name: "gh",
+          kind: "git",
+          upstream: "https://github.com",
+          policy,
+          credential: null,
+          credentialSource: "github-app",
+        },
+        {
+          name: "pat",
+          kind: "git",
+          upstream: "https://github.com",
+          policy,
+          credential: "pat-secret",
+        },
+        {
+          name: "api",
+          upstream: "https://api.example",
+          policy,
+          credential: "api-secret",
+        },
+      ],
+      signedPush: async (r: Parameters<SignedPushRunner>[0]) => {
+        seen.push(r);
+        return { message: "ok" };
+      },
+    })(
+      new Request(`http://127.0.0.1:1${SIGNED_PUSH_PATH}`, {
+        method: "POST",
+        headers: { host: "127.0.0.1:1" },
+        body: JSON.stringify({ cwd: process.cwd(), args: [], owner: "acme" }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.routes).toEqual([{ name: "gh", policy }]);
+    expect(seen[0]?.brokerOrigin).toBe("http://127.0.0.1:1");
   });
 
   test("404s as an unknown route when not configured", async () => {
