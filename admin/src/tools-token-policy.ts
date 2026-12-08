@@ -32,7 +32,6 @@
 
 import {
   normalizePolicyPath,
-  type RoutePolicyRule,
   ruleMatches,
 } from "@app-vitals/agent-lib/route-policy";
 import type { MiddlewareHandler } from "hono";
