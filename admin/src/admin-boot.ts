@@ -152,6 +152,7 @@ import { systemDnsResolver } from "./mcp-oauth-ssrf.ts";
 import { McpOAuthStore } from "./mcp-oauth-store.ts";
 import { McpOAuthTokenResolver } from "./mcp-oauth-token-resolver.ts";
 import { HttpOktaAuthClient } from "./okta-auth-client.ts";
+import { collectPageHelp } from "./page-help.ts";
 import { mountPlatformApis } from "./platform-routes.ts";
 import { parsePodServiceAccountConfig } from "./pod-service-account-config.ts";
 import { PrincipalLookupService } from "./principal-lookup.ts";
@@ -839,6 +840,7 @@ export async function startAdmin(
     anthropicFederationEnabled,
     specialtyRegistry,
     specialtyDefaults,
+    pageHelp: collectPageHelp(extensions),
     templateService,
     slackConfigToken: {
       tokens: slackConfigTokenService,

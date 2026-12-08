@@ -56,6 +56,7 @@ const VALUES: Record<string, unknown> = {
   devAuthEnabled: false,
   agentDetailCards: [],
   settingsNavItems: [],
+  pageHelp: undefined,
   toolsTokenPolicy: [],
   agentDetailErrorMessages: {},
   decrypt: () => "",

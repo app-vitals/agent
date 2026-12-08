@@ -41,6 +41,11 @@
  *                            types beyond the built-in specialist. Extension
  *                            entries win over a built-in of the same name; a type's
  *                            crons still come from specialtyDefaults(name)
+ *   pageHelp(slot)         — a short summary and docs link for one of the
+ *                            platform's own pages (page-help.ts), shown in an
+ *                            info tooltip beside the page's title. Needs no
+ *                            context; the first extension with a valid entry
+ *                            for a slot wins, and no entry shows no tooltip
  *
  * openApi() is static (no context): scripts/generate-admin-spec.ts calls it to
  * fold extension routes/schemas into admin/openapi.json without booting.
@@ -70,6 +75,7 @@ import type { AdminDeps, parseAdminApiKeys } from "./agents-api.ts";
 import type { AgentPhaseMethodologyServiceLike } from "./api.ts";
 import type { createCallerScopeResolver } from "./caller-scope.ts";
 import type { GithubLookupService } from "./github-lookup-repositories.ts";
+import type { PageHelp, PageHelpSlot } from "./page-help.ts";
 import type { PushService } from "./push-service.ts";
 import type { OpenWorkPort } from "./reconcile-open-work.ts";
 import type { ServiceIntegration } from "./service-integration.ts";
@@ -246,6 +252,8 @@ export interface AdminExtension {
   specialtyDefaults?(specialty: string): SpecialtyDefaults | undefined;
   /** See the header: additive; merged over the built-in types. */
   agentTypes?(): SpecialtyOption[];
+  /** See the header: undefined means no tooltip on that page. */
+  pageHelp?(slot: PageHelpSlot): PageHelp | undefined;
   services?(ctx: AdminExtensionContext): AdminExtensionServices;
   apiRoutes?(ctx: AdminExtensionContext): AdminRouteContribution[];
   adminUiRoutes?(ctx: AdminExtensionContext): AdminRouteContribution[];
