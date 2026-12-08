@@ -52,3 +52,51 @@ A separate blocked task in another session adds an optional member to one of the
 - Exemptions: the three aliases over generated or third-party types use `biome-ignore` with a reason — writing them out member by member is impractical.
 - Downstream pairing edges are `{id}@released` edges: the breaking-change gate requires that exact form, and tasks in both downstream repos were confirmed to reach `@released` (a recent task in each has a non-null release timestamp).
 - One batch migration PR, not one per alias, so the gate's one-time breaking verdict is paired once.
+
+## Pass 2 — 2026-12-08 — specs none (literal-typed exported consts)
+
+### Design
+
+The same false positive as the selection types exists for exported consts initialised with a literal, an array, an object or an `as const` expression: the declared type is the literal itself, so adding a tuple member, or changing a numeric limit, reads as a type change to the exported-TS classifier. About 170 such untyped exports exist in `lib`, `runtime` and `admin/src` (about 100 are `as const`); only a handful have a type derived from them.
+
+**Pattern.** An exported const's declared type is its contract. Const data (allowlists, limits, lookup tables) is annotated with a wide type (`readonly string[]`, `number`, `Record<string, T>`, or a named interface for an object) so editing its values is not a type change. A literal type is kept only when something derives a type from it (`typeof X[number]`, `keyof typeof X`) and that union is meant to be the contract; such a const carries a one-line `biome-ignore` stating that.
+
+**Test for "relied on".** Widening is correct unless it fails typecheck somewhere; a const whose widening breaks a caller or a derived type is by definition relied on, so it keeps its literal type and gets the `biome-ignore`.
+
+**Tasks.** 3.1 converts the exported literal consts in one PR (breaking once, so one pairing: 3.2 and 3.3). 4.1 adds a second Grit rule, after 3.1, flagging an exported const with no type annotation whose initializer is a literal, array, object, or `as const` / `satisfies` expression of those. Calls such as schema builders are not flagged. Kept as a separate milestone from pass 1 so each PR stays reviewable and the first pairing round is not blocked on the larger conversion.
+
+**Order.** 3.1 has no dependency on pass 1 and may run in parallel, but both touch contract paths so their PRs serialize at the gate. 4.1 depends on 2.1 (the plugin registration in `biome.json`) and on 3.1 (the conversions and the `biome-ignore` markers must exist before the rule is enabled).
+
+**Test strategy.** No runtime change. Typecheck is the equivalence check for 3.1; the repo-wide lint run is the check for 4.1. Accepted gap: no regression test for the rule.
+
+### Tasks
+
+| Task | Repo | Title | Depends on |
+|---|---|---|---|
+| named-interface-exported-types-3.1 | home | refactor: annotate exported const data with wide types | — |
+| named-interface-exported-types-3.2 | downstream consumer | chore: adopt agent release with wide-typed exported consts | 3.1@released |
+| named-interface-exported-types-3.3 | downstream consumer | chore: adopt agent release with wide-typed exported consts | 3.1@released |
+| named-interface-exported-types-4.1 | home | chore: forbid unannotated literal exported consts | 2.1, 3.1 |
+
+```
+[START]
+  └─ 3.1: annotate exported const data
+        ├─ 3.2, 3.3: downstream consumer bumps (3.1@released)
+        └─ 4.1: lint rule (needs 2.1, 3.1)
+```
+
+HITL: none.
+
+### Breaking Change Safety
+
+3.1 changes the declared type of each converted const (literal to wide), which the classifier counts as a type change, once; paired by 3.2 and 3.3. No consumer code is expected to change. Safe to deploy standalone: yes at runtime; the gate requires the pairing. 4.1 adds a lint rule and comments only: safe standalone.
+
+### Follow-on (not a task)
+
+Other tasks that edit a literal-typed const (for example an allowlist that grows) are held until 3.1 merges; after that, appending to a `readonly string[]` is not a type change and passes the gate. Those PRs will conflict on the converted line and a patch cycle resolves it.
+
+### Decision Log
+
+- Separate milestone and pairing (owner's choice) rather than folding into 1.1: the conversion is about 165 sites, a different review from the alias work.
+- Keep the literal type only where something derives a type from it, decided by typecheck failing on widening, not by a hand-kept list.
+- Edges use `3.1@released`: the gate requires that form, and `@released` is reached in both downstream repos.
