@@ -540,7 +540,11 @@ export function buildAgentDeploymentManifest(
             : opts.podServiceAccountName
               ? { serviceAccountName: opts.podServiceAccountName }
               : {}),
+          // The agent never reads the default API token; federation uses its own
+          // explicit projected volume, which this setting does not affect.
+          automountServiceAccountToken: false,
           securityContext: {
+            seccompProfile: { type: "RuntimeDefault" },
             fsGroup: AGENT_RUN_AS,
             fsGroupChangePolicy: "OnRootMismatch",
             runAsNonRoot: true,
@@ -678,6 +682,7 @@ export function buildAgentDeploymentManifest(
                 runAsNonRoot: true,
                 runAsUser: AGENT_RUN_AS,
                 allowPrivilegeEscalation: false,
+                capabilities: { drop: ["ALL"] },
               },
             },
           ],
