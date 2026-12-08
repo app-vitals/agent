@@ -189,8 +189,8 @@ spec:
               value: {{ .Values.auth.google.allowedEmails | quote }}
             {{- end }}
             {{- else if eq .Values.auth.mode "okta" }}
-            # auth.mode=okta — Okta OIDC env wiring (chart-only; admin app has
-            # no Okta login handler yet, see values.yaml auth.mode comment).
+            # auth.mode=okta — Okta OIDC login mode: wires the OIDC env the admin
+            # app's Okta login handler reads.
             # Production hardening (NODE_ENV=production) on regardless.
             - name: NODE_ENV
               value: "production"
