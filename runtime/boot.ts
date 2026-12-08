@@ -60,7 +60,12 @@ import { SystemClock } from "./clock.ts";
 import { createConfig } from "./config.ts";
 import { createContextStampReader } from "./context-stamp.ts";
 import {
+  applyGitBrokerRewrite,
+  type GitRewriteState,
+} from "./credential-broker-git.ts";
+import {
   hasEnabledCredentialRoutes,
+  listEnabledCredentialRoutes,
   refreshChildEnvRouting,
 } from "./credential-broker-routes.ts";
 import {
@@ -757,6 +762,7 @@ export async function startAgent(
 
     // Same contract as syncMcpProxy: independent of the bundle fetch, never
     // throws, and a no-op until the agent has credential routes.
+    const gitRewriteState: GitRewriteState = { applied: null };
     async function syncCredentialBroker() {
       try {
         await broker.refresh();
@@ -773,6 +779,27 @@ export async function startAgent(
             "[credential-broker] route list fetch failed; keeping current child-env routing",
           );
         }
+        // Re-asserted every sync; unrouted agents (no running broker) are
+        // left on the credential helper.
+        const port = broker.port;
+        const gitRoute =
+          port === null
+            ? undefined
+            : (await listEnabledCredentialRoutes(brokerOptions)).find(
+                (r) => r.kind === "git",
+              );
+        applyGitBrokerRewrite({
+          routeName: gitRoute?.name ?? null,
+          port,
+          state: gitRewriteState,
+          spawnSync: (cmd, args) => {
+            const r = Bun.spawnSync([cmd, ...args], {
+              stdout: "pipe",
+              stderr: "ignore",
+            });
+            return { status: r.exitCode, stdout: r.stdout.toString() };
+          },
+        });
       } catch (err) {
         console.error(
           "[credential-broker] start/refresh failed (non-fatal, retried next sync):",

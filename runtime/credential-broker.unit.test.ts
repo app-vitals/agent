@@ -269,3 +269,73 @@ describe("serveCredentialBroker", () => {
     }
   });
 });
+
+describe("git routes", () => {
+  const GIT_ROUTE: BrokerRoute = {
+    name: "git",
+    kind: "git",
+    upstream: "https://github.example.test",
+    policy: { methods: ["*"], paths: ["/acme/app"] },
+    credential: SECRET,
+  };
+  const basic = `Basic ${Buffer.from(`x-access-token:${SECRET}`).toString("base64")}`;
+
+  it("forwards info/refs with Basic auth, overwriting a client Authorization", async () => {
+    const h = harness({ routes: [GIT_ROUTE] });
+    const res = await h.call(
+      "/git/acme/app.git/info/refs?service=git-upload-pack",
+      {
+        headers: {
+          authorization: "Bearer client-thing",
+          "git-protocol": "version=2",
+        },
+      },
+    );
+    expect(res.status).toBe(200);
+    expect(h.seen[0]?.url).toBe(
+      "https://github.example.test/acme/app.git/info/refs?service=git-upload-pack",
+    );
+    expect(h.seen[0]?.headers.get("authorization")).toBe(basic);
+    expect(h.seen[0]?.headers.get("git-protocol")).toBe("version=2");
+  });
+
+  it("keeps content-encoding on the request and does not touch binary response bytes", async () => {
+    const bytes = new Uint8Array([0, 255, 1, 254, 128, 10, 13]);
+    const h = harness({
+      routes: [GIT_ROUTE],
+      upstream: () => new Response(bytes, { headers: { "x-echo": SECRET } }),
+    });
+    const res = await h.call("/git/acme/app/git-upload-pack", {
+      method: "POST",
+      headers: { "content-encoding": "gzip" },
+      body: Bun.gzipSync(new TextEncoder().encode("0000")),
+    });
+    expect(h.seen[0]?.headers.get("content-encoding")).toBe("gzip");
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(bytes);
+    // Headers are still redacted.
+    expect(res.headers.get("x-echo")).toBe(CREDENTIAL_REDACTED);
+  });
+
+  it("refuses a repo outside scope and other endpoints, and audits them", async () => {
+    const h = harness({ routes: [GIT_ROUTE] });
+    const out = await h.call(
+      "/git/acme/other.git/info/refs?service=git-upload-pack",
+    );
+    const dumb = await h.call("/git/acme/app.git/HEAD");
+    expect(out.status).toBe(403);
+    expect(dumb.status).toBe(403);
+    expect(h.seen).toHaveLength(0);
+    expect(h.audit.map((a) => [a.route, a.decision, a.status])).toEqual([
+      ["git", "denied", 403],
+      ["git", "denied", 403],
+    ]);
+  });
+
+  it("is unavailable (503) without a credential", async () => {
+    const h = harness({ routes: [{ ...GIT_ROUTE, credential: null }] });
+    const res = await h.call(
+      "/git/acme/app.git/info/refs?service=git-upload-pack",
+    );
+    expect(res.status).toBe(503);
+  });
+});

@@ -1,0 +1,184 @@
+/**
+ * runtime/credential-broker-git.ts
+ *
+ * The `git` route kind of the credential broker: a smart-HTTP forwarder to
+ * the route's upstream (github.com). Only three endpoints are served:
+ *
+ *   GET  /<owner>/<repo>[.git]/info/refs?service=git-upload-pack|git-receive-pack
+ *   POST /<owner>/<repo>[.git]/git-upload-pack
+ *   POST /<owner>/<repo>[.git]/git-receive-pack
+ *
+ * Policy is repo scope and nothing else: the route's `policy.paths` are repo
+ * patterns (`/<owner>/<repo>`, `/<owner>/*`, `/<owner>/**`, matched
+ * case-insensitively without the `.git` suffix) and `policy.methods` the
+ * allowed HTTP methods. Empty paths allow nothing (fail closed). Refs are not
+ * inspected: force-push and ref delete pass; branch protection owns the
+ * default branch.
+ *
+ * Also the runtime-side `url.<broker>/<route>/.insteadOf` setup that points
+ * git at the broker, which injects the credential, so a routed agent's
+ * credential helper never sees a token for those URLs.
+ */
+
+import {
+  type CredentialRoutePolicy,
+  policyAllows,
+} from "./credential-broker-policy.ts";
+
+const GIT_SERVICES = new Set(["git-upload-pack", "git-receive-pack"]);
+
+export interface GitRepoRef {
+  owner: string;
+  repo: string;
+}
+
+/**
+ * The repo a smart-HTTP request targets, or null when it is not one of the
+ * three allowed endpoints. `path` is relative to the route; `search` is the
+ * raw query string (with or without the leading `?`).
+ */
+export function parseGitRequest(
+  method: string,
+  path: string,
+  search: string,
+): GitRepoRef | null {
+  const segments = path.split("/");
+  if (segments[0] !== "") return null;
+  const [, owner, rawRepo, ...rest] = segments;
+  if (!owner || !rawRepo) return null;
+  const repo = rawRepo.endsWith(".git") ? rawRepo.slice(0, -4) : rawRepo;
+  if (!repo) return null;
+  const upper = method.toUpperCase();
+  const tail = rest.join("/");
+  if (tail === "info/refs") {
+    if (upper !== "GET") return null;
+    const service = new URLSearchParams(search).get("service");
+    if (service === null || !GIT_SERVICES.has(service)) return null;
+  } else if (tail === "git-upload-pack" || tail === "git-receive-pack") {
+    if (upper !== "POST") return null;
+  } else {
+    return null;
+  }
+  return { owner, repo };
+}
+
+/** True when the request is a smart-HTTP call on a repo within the route's scope. */
+export function gitRequestAllowed(
+  policy: CredentialRoutePolicy,
+  method: string,
+  path: string,
+  search: string,
+): boolean {
+  const ref = parseGitRequest(method, path, search);
+  if (!ref) return false;
+  const lowered: CredentialRoutePolicy = {
+    methods: policy.methods,
+    paths: policy.paths.map((p) => p.toLowerCase()),
+  };
+  return policyAllows(
+    lowered,
+    method,
+    `/${ref.owner.toLowerCase()}/${ref.repo.toLowerCase()}`,
+  );
+}
+
+/** `Authorization` value for a git route: HTTP Basic `x-access-token:<credential>`. */
+export function gitBasicAuth(credential: string): string {
+  return `Basic ${Buffer.from(`x-access-token:${credential}`).toString("base64")}`;
+}
+
+// ─── Runtime side: git config ─────────────────────────────────────────────────
+
+/** The git config key that rewrites github.com URLs onto the broker. */
+export function gitInsteadOfKey(port: number, routeName: string): string {
+  return `url.http://127.0.0.1:${port}/${routeName}/.insteadOf`;
+}
+
+export interface GitRewriteState {
+  /** The key this process last set, so it can be removed later. */
+  applied: string | null;
+  /** True once rewrites left by an earlier process were swept. */
+  swept?: boolean;
+}
+
+const STALE_KEY = /^url\.http:\/\/127\.0\.0\.1:\d+\/[^/]+\/\.insteadof$/i;
+
+/** Unsets loopback-broker rewrites a previous process left in git config. */
+function sweepStaleRewrites(
+  keep: string | null,
+  spawnSync: ApplyGitBrokerRewriteOptions["spawnSync"],
+): void {
+  const { stdout } = spawnSync("git", [
+    "config",
+    "--global",
+    "--name-only",
+    "--get-regexp",
+    "\\.insteadof$",
+  ]);
+  for (const key of (stdout ?? "").split("\n")) {
+    if (STALE_KEY.test(key) && key !== keep) {
+      spawnSync("git", ["config", "--global", "--unset-all", key]);
+    }
+  }
+}
+
+export interface ApplyGitBrokerRewriteOptions {
+  /** Name of the agent's enabled git route, or null when it has none. */
+  routeName: string | null;
+  /** Port of the running broker, or null when it is not running. */
+  port: number | null;
+  state: GitRewriteState;
+  spawnSync: (
+    cmd: string,
+    args: string[],
+  ) => { status: number | null; stdout?: string };
+  log?: (message: string) => void;
+}
+
+/**
+ * Asserts `url.<broker>/<route>/.insteadOf = https://github.com/` on every
+ * call while the agent has an enabled git route and a running broker (so a
+ * changed port or a reset config heals on the next sync). Agents without a
+ * git route are left alone, except for removing a rewrite this process set
+ * earlier. Never throws.
+ */
+export function applyGitBrokerRewrite(
+  options: ApplyGitBrokerRewriteOptions,
+): void {
+  const { routeName, port, state, spawnSync } = options;
+  const log = options.log ?? ((m) => console.warn(m));
+  try {
+    const key =
+      routeName !== null && port !== null
+        ? gitInsteadOfKey(port, routeName)
+        : null;
+    // A restart loses `state`, so clear what an earlier process left behind
+    // (e.g. a route removed while down) once, before the first assertion.
+    if (!state.swept) {
+      state.swept = true;
+      sweepStaleRewrites(key, spawnSync);
+    }
+    if (key !== null) {
+      if (state.applied !== null && state.applied !== key) {
+        spawnSync("git", ["config", "--global", "--unset-all", state.applied]);
+        state.applied = null;
+      }
+      const { status } = spawnSync("git", [
+        "config",
+        "--global",
+        "--replace-all",
+        key,
+        "https://github.com/",
+      ]);
+      if (status === 0) state.applied = key;
+      else log(`[credential-broker] git config exited with status ${status}`);
+      return;
+    }
+    if (state.applied !== null) {
+      spawnSync("git", ["config", "--global", "--unset-all", state.applied]);
+      state.applied = null;
+    }
+  } catch {
+    log("[credential-broker] git rewrite setup failed (non-fatal)");
+  }
+}

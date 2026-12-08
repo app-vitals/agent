@@ -6,8 +6,8 @@
  * decrypted credentials; admin/src/agent-credential-routes.ts). Runs inside
  * the broker child, which holds the runtime key.
  *
- * This phase serves `http` routes whose credential is an agent env value or
- * a stored literal; `git`/`gh` routes and `github-app` sources are skipped.
+ * This phase serves `http` and `git` routes whose credential is an agent env
+ * value or a stored literal; `gh` routes and `github-app` sources are skipped.
  *
  * Also the runtime-side opt-in probe (hasEnabledCredentialRoutes), which reads
  * the masked list and never sees a credential.
@@ -31,9 +31,14 @@ export function toBrokerRoutes(
   routes: readonly ResolvedCredentialRoute[],
 ): BrokerRoute[] {
   return routes
-    .filter((r) => r.kind === "http" && isServedSource(r.credential.source))
+    .filter(
+      (r) =>
+        (r.kind === "http" || r.kind === "git") &&
+        isServedSource(r.credential.source),
+    )
     .map((r) => ({
       name: r.name,
+      ...(r.kind === "git" ? { kind: "git" as const } : {}),
       upstream: r.upstream,
       policy: { methods: [...r.policy.methods], paths: [...r.policy.paths] },
       credential: r.credential.value || null,
@@ -174,21 +179,32 @@ export interface HasEnabledCredentialRoutesOptions {
   fetch?: typeof fetch;
 }
 
+/** An enabled route from the masked list (no credential). */
+export interface EnabledCredentialRoute {
+  name: string;
+  kind: string;
+}
+
 export interface EnabledHttpRoute {
   name: string;
   upstream: string;
   credentialSource: string;
 }
 
+interface MaskedEnabledRoute extends EnabledCredentialRoute {
+  upstream: string;
+  credentialSource: string;
+}
+
 /**
- * The agent's enabled `http` routes from the masked
+ * The agent's enabled routes (any kind) from the masked
  * `GET /agents/{id}/credential-routes`: empty on 404 (older admin), null on
  * any other error (network, non-2xx, non-JSON or malformed body), so callers
  * can tell a failed fetch from a successful empty list.
  */
-export async function fetchEnabledHttpCredentialRoutes(
+async function fetchEnabledCredentialRoutes(
   options: HasEnabledCredentialRoutesOptions,
-): Promise<EnabledHttpRoute[] | null> {
+): Promise<MaskedEnabledRoute[] | null> {
   try {
     const response = await (options.fetch ?? fetch)(
       agentUrl(options.apiUrl, options.agentId, "credential-routes"),
@@ -209,17 +225,19 @@ export async function fetchEnabledHttpCredentialRoutes(
     }
     const body = (await response.json()) as { routes?: unknown } | null;
     if (!Array.isArray(body?.routes)) return null;
-    const out: EnabledHttpRoute[] = [];
+    const out: MaskedEnabledRoute[] = [];
     for (const r of body.routes as unknown[]) {
       const o = r as Record<string, unknown> | null;
       if (
         o &&
-        o.kind === "http" &&
+        typeof o === "object" &&
         o.enabled === true &&
-        typeof o.name === "string"
+        typeof o.name === "string" &&
+        typeof o.kind === "string"
       ) {
         out.push({
           name: o.name,
+          kind: o.kind,
           upstream: typeof o.upstream === "string" ? o.upstream : "",
           credentialSource:
             typeof o.credentialSource === "string" ? o.credentialSource : "",
@@ -233,21 +251,44 @@ export async function fetchEnabledHttpCredentialRoutes(
 }
 
 /**
- * The agent's enabled `http` routes from the masked
+ * The agent's enabled routes from the masked
  * `GET /agents/{id}/credential-routes`. Empty on any error, 404 (older admin)
  * or 503 (routes not configured).
  */
-export async function listEnabledHttpCredentialRoutes(
+export async function listEnabledCredentialRoutes(
   options: HasEnabledCredentialRoutesOptions,
-): Promise<EnabledHttpRoute[]> {
-  return (await fetchEnabledHttpCredentialRoutes(options)) ?? [];
+): Promise<EnabledCredentialRoute[]> {
+  const routes = (await fetchEnabledCredentialRoutes(options)) ?? [];
+  return routes.map((r) => ({ name: r.name, kind: r.kind }));
 }
 
-/** True when the agent has at least one enabled `http` credential route. */
+/**
+ * The agent's enabled `http` routes: empty on 404 (older admin), null on any
+ * other error, so callers can tell a failed fetch from a successful empty list.
+ */
+export async function fetchEnabledHttpCredentialRoutes(
+  options: HasEnabledCredentialRoutesOptions,
+): Promise<EnabledHttpRoute[] | null> {
+  const routes = await fetchEnabledCredentialRoutes(options);
+  if (routes === null) return null;
+  return routes
+    .filter((r) => r.kind === "http")
+    .map((r) => ({
+      name: r.name,
+      upstream: r.upstream,
+      credentialSource: r.credentialSource,
+    }));
+}
+
+/**
+ * True when the agent has at least one enabled `http` or `git` credential
+ * route; false otherwise, so the broker stays off.
+ */
 export async function hasEnabledCredentialRoutes(
   options: HasEnabledCredentialRoutesOptions,
 ): Promise<boolean> {
-  return (await listEnabledHttpCredentialRoutes(options)).length > 0;
+  const routes = await listEnabledCredentialRoutes(options);
+  return routes.some((r) => r.kind === "http" || r.kind === "git");
 }
 
 /** Maps masked routes to child-env routing (token var from `agent-env:KEY`). */
