@@ -84,6 +84,22 @@ describe("credential broker: forwarding and header overwrite", () => {
     expect(headers.get("host")).not.toBe(HOST);
   });
 
+  it("drops method-override headers so the method allowlist cannot be bypassed", async () => {
+    const h = harness();
+    await h.call("/tasks/tasks", {
+      method: "GET",
+      headers: {
+        "X-HTTP-Method-Override": "DELETE",
+        "X-HTTP-Method": "DELETE",
+        "X-Method-Override": "DELETE",
+      },
+    });
+    const headers = h.seen[0]?.headers as Headers;
+    expect(headers.get("x-http-method-override")).toBeNull();
+    expect(headers.get("x-http-method")).toBeNull();
+    expect(headers.get("x-method-override")).toBeNull();
+  });
+
   it("forwards method and body", async () => {
     const h = harness();
     await h.call("/tasks/tasks/t-1", {

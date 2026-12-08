@@ -73,7 +73,7 @@ export interface CreateCredentialBrokerHandlerOptions {
   now?: () => number;
 }
 
-/** Request headers never forwarded: hop-by-hop, auth and host. */
+/** Request headers never forwarded: hop-by-hop, auth, host and method-override. */
 const DROP_REQUEST_HEADERS = new Set([
   "authorization",
   "proxy-authorization",
@@ -87,6 +87,10 @@ const DROP_REQUEST_HEADERS = new Set([
   "upgrade",
   "content-length",
   "accept-encoding",
+  // Method-override headers would let a client bypass the method allowlist.
+  "x-http-method-override",
+  "x-http-method",
+  "x-method-override",
 ]);
 
 /** Response headers dropped: the body is decoded and may change length. */
