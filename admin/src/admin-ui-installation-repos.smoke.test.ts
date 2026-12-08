@@ -68,6 +68,14 @@ function setup(opts: {
           lookup: { role: "lookup" },
         },
       ),
+    githubAppsState: async () => {
+      const e = (opts.enterprise ?? {
+        installer: { role: "installer" },
+        lookup: { role: "lookup" },
+      }) as { installer?: unknown; lookup?: unknown };
+      if (e.lookup == null) return "lookup_missing";
+      return e.installer != null ? "both" : "lookup_only";
+    },
     agentsApi: (path: string, init?: RequestInit) => {
       calls.push({ path, init });
       return opts.agentsApi ? opts.agentsApi(path, init) : json({});
@@ -189,12 +197,15 @@ describe("admin UI — GitHub sync card (IRM-3.2)", () => {
       expect(html).not.toContain('data-reason="lookup-only"');
     });
 
-    it("is absent when no App is configured", async () => {
+    it("no App configured: an admin gets the lookup-missing card, never a hidden one", async () => {
       const { app } = setup({
         enterprise: { configured: false, installer: null, lookup: null },
       });
       const html = await (await get(app, "/access")).text();
-      expect(html).not.toContain("github-installation-card");
+      expect(html).toContain("github-installation-card");
+      expect(html).toContain(
+        "is not configured, so repo access cannot be checked",
+      );
     });
 
     it("shows the missing-App-id reason, not the button, with no GitHub App", async () => {
