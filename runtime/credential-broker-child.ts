@@ -12,6 +12,7 @@
  */
 
 import { serveCredentialBroker } from "./credential-broker.ts";
+import { createWorkerSignedPushRunner } from "./credential-broker-signed-push.ts";
 import { AppTokenStore } from "./credential-broker-app-tokens.ts";
 import {
   type BrokerHandoff,
@@ -68,6 +69,7 @@ export async function startBroker(
   const server = serveCredentialBroker({
     routes: () => registry.routes(),
     appTokens,
+    signedPush: createWorkerSignedPushRunner(),
     port: handoff.port,
     fetch: options.fetch,
     write: options.write,

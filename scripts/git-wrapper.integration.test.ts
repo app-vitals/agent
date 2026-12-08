@@ -229,3 +229,70 @@ describe("git wrapper — no PATH recursion", () => {
     expect(r.stdout).toContain("REAL-GIT ARGS=status");
   });
 });
+
+describe("git wrapper — credential broker", () => {
+  const broker = "http://127.0.0.1:4999";
+  const on = { SHIPWRIGHT_SIGNED_COMMITS: "1", SHIPWRIGHT_GH_OWNER: "acme" };
+
+  test("forwards the push to the broker client, with no token file needed", () => {
+    const r = runGit(["push", "-u", "origin", "feat/x"], {
+      app: false,
+      env: { ...on, SHIPWRIGHT_SIGNED_PUSH_BROKER_URL: broker },
+    });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain(
+      `BUN SCRIPT=${join(import.meta.dir, "signed-push-client.ts")} ARGS=-u origin feat/x`,
+    );
+    expect(r.stdout).not.toContain("REAL-GIT");
+  });
+
+  test("applies -C to the client", () => {
+    const r = runGit(["-C", workDir, "push", "origin", "b"], {
+      env: { ...on, SHIPWRIGHT_SIGNED_PUSH_BROKER_URL: broker },
+    });
+    expect(r.stdout).toContain(`CWD=${workDir}`);
+  });
+
+  test("a broker with no App token (exit 64) falls back to the usual path", () => {
+    writeExec(join(stubDir, "bun"), "#!/usr/bin/env bash\nexit 64\n");
+    const r = runGit(["push", "origin", "feat/x"], {
+      app: false,
+      env: { ...on, SHIPWRIGHT_SIGNED_PUSH_BROKER_URL: broker },
+    });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("REAL-GIT ARGS=push origin feat/x");
+  });
+
+  test("the broker's exit code is passed through", () => {
+    writeExec(
+      join(stubDir, "bun"),
+      "#!/usr/bin/env bash\necho refused >&2\nexit 1\n",
+    );
+    const r = runGit(["push", "origin", "feat/x"], {
+      env: { ...on, SHIPWRIGHT_SIGNED_PUSH_BROKER_URL: broker },
+    });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("refused");
+  });
+
+  test("an App agent without an owner hint still gets the teaching error", () => {
+    const r = runGit(["push", "origin", "feat/x"], {
+      env: {
+        SHIPWRIGHT_SIGNED_COMMITS: "1",
+        SHIPWRIGHT_SIGNED_PUSH_BROKER_URL: broker,
+      },
+    });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("SHIPWRIGHT_GH_OWNER is not set");
+  });
+
+  test("the flag off never reaches the broker", () => {
+    const r = runGit(["push", "origin", "feat/x"], {
+      env: {
+        SHIPWRIGHT_SIGNED_COMMITS: "off",
+        SHIPWRIGHT_SIGNED_PUSH_BROKER_URL: broker,
+      },
+    });
+    expect(r.stdout).toContain("REAL-GIT ARGS=push origin feat/x");
+  });
+});

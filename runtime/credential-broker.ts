@@ -30,6 +30,11 @@ import {
   isSafeRoutePath,
   policyAllows,
 } from "./credential-broker-policy.ts";
+import {
+  SIGNED_PUSH_PATH,
+  type SignedPushRunner,
+  handleSignedPush,
+} from "./credential-broker-signed-push.ts";
 import { createRedactor } from "./credential-broker-redact.ts";
 import { assertLoopbackHost, loopbackHostHeaders } from "./hardened-child.ts";
 
@@ -87,7 +92,12 @@ export interface CreateCredentialBrokerHandlerOptions {
   /** The current routes; read per request so a refresh applies at once. */
   routes: () => readonly BrokerRoute[];
   /** In-memory GitHub App tokens, for routes with source `github-app`. */
-  appTokens?: Pick<AppTokenStore, "tokenFor" | "secrets">;
+  appTokens?: Pick<AppTokenStore, "tokenFor" | "secrets" | "isEmpty">;
+  /**
+   * Runs signed pushes for `POST /_signed-push` (credential-broker-signed-push.ts).
+   * Absent: the endpoint is not served.
+   */
+  signedPush?: SignedPushRunner;
   /**
    * Host header values to accept (DNS-rebinding protection). An empty list
    * skips the check.
@@ -201,6 +211,26 @@ export function createCredentialBrokerHandler(
     ) {
       finish("denied", 403, null);
       return jsonError(403, "host not allowed");
+    }
+
+    if (
+      options.signedPush &&
+      options.appTokens &&
+      url.pathname === SIGNED_PUSH_PATH
+    ) {
+      const response = await handleSignedPush(req, {
+        appTokens: options.appTokens,
+        run: options.signedPush,
+        redact: (s) => redactor.text(s),
+        routes: routes
+          .filter(
+            (r) => r.kind === "git" && r.credentialSource === "github-app",
+          )
+          .map((r) => ({ name: r.name, policy: r.policy })),
+        brokerOrigin: url.origin,
+      });
+      finish("allowed", response.status, null);
+      return response;
     }
 
     const route = routes.find((r) => r.name === routeName);
