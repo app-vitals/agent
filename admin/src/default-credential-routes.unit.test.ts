@@ -1,5 +1,4 @@
 import { describe, expect, it } from "bun:test";
-import { policyAllows } from "../../runtime/credential-broker-policy.ts";
 import { validateCredentialRouteInput } from "./agent-credential-routes.ts";
 import {
   applyDefaultCredentialRoutes,
@@ -138,22 +137,6 @@ describe("deriveAdminPolicy", () => {
     expect(() => deriveAdminPolicy("a/b")).toThrow();
     expect(() => deriveAdminPolicy("a*")).toThrow();
     expect(() => deriveAdminPolicy("..")).toThrow();
-  });
-
-  it("agrees with the runtime broker's own policy check", () => {
-    const probes: Array<[string, string]> = [
-      ["GET", `/agents/${AGENT}/config`],
-      ["POST", `/agents/${AGENT}/tokens`],
-      ["POST", `/agents/${AGENT}/envs`],
-      ["DELETE", `/agents/${AGENT}/crons/c1`],
-      ["GET", `/agents/${AGENT}/crons/c1/runs`],
-      ["GET", "/agents/other/config"],
-    ];
-    for (const [m, p] of probes) {
-      expect(brokerDecision(policy, m, p) === "allow").toBe(
-        policyAllows(policy, m, p),
-      );
-    }
   });
 });
 

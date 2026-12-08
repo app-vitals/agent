@@ -1,20 +1,20 @@
 /**
- * admin/src/default-credential-routes.integration.test.ts
+ * runtime/default-credential-routes.integration.test.ts
  * The default route group applied to an agent and served by the real
  * credential broker handler against fake upstreams (no DB: the routes are
  * fed through the same validator and resolved shape the broker reads).
  */
 
 import { describe, expect, it } from "bun:test";
-import {
-  type BrokerRoute,
-  createCredentialBrokerHandler,
-} from "../../runtime/credential-broker.ts";
-import { validateCredentialRouteInput } from "./agent-credential-routes.ts";
+import { validateCredentialRouteInput } from "@app-vitals/agent-admin/agent-credential-routes";
 import {
   applyDefaultCredentialRoutes,
   type DefaultCredentialRoutesOptions,
-} from "./default-credential-routes.ts";
+} from "@app-vitals/agent-admin/default-credential-routes";
+import {
+  type BrokerRoute,
+  createCredentialBrokerHandler,
+} from "./credential-broker.ts";
 
 const AGENT = "agent-abc123";
 const HOST = "127.0.0.1:3462";
