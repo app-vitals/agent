@@ -1,4 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
 import {
   getHelpEntry,
   HELP_CATALOGUE,
@@ -46,6 +50,14 @@ describe("help catalogue", () => {
         "specialty",
       ].sort(),
     );
+  });
+
+  test("tools-pattern tip warns about unscoped Bash and web tools", () => {
+    const summary = getHelpEntry("tools-pattern")?.summary ?? "";
+    expect(summary).toContain("Unscoped Bash");
+    expect(summary).toContain("WebSearch");
+    expect(summary).toContain("WebFetch");
+    expect(summary).toContain("scope");
   });
 
   test("every entry is well-formed", () => {
@@ -108,5 +120,62 @@ describe("help catalogue", () => {
     const summary = HELP_CATALOGUE["template-managed-by"].summary;
     expect(summary).toContain("an item with this badge");
     expect(summary).toContain("Items without the badge are not affected.");
+  });
+});
+
+describe("help catalogue declaration emit", () => {
+  const emitted = (() => {
+    const outDir = mkdtempSync(path.join(tmpdir(), "help-decl-"));
+    try {
+      const proc = Bun.spawnSync(
+        [
+          path.resolve(import.meta.dir, "../../node_modules/.bin/tsc"),
+          "--ignoreConfig",
+          "--declaration",
+          "--emitDeclarationOnly",
+          "--skipLibCheck",
+          "--strict",
+          "--target",
+          "ES2022",
+          "--module",
+          "ESNext",
+          "--moduleResolution",
+          "bundler",
+          "--allowImportingTsExtensions",
+          "--types",
+          "",
+          "--outDir",
+          outDir,
+          path.resolve(import.meta.dir, "admin-ui-help-catalogue.ts"),
+        ],
+        { stderr: "pipe", stdout: "pipe" },
+      );
+      if (proc.exitCode !== 0) {
+        throw new Error(`tsc failed: ${proc.stdout.toString()}`);
+      }
+      return readFileSync(
+        path.join(outDir, "admin-ui-help-catalogue.d.ts"),
+        "utf8",
+      );
+    } finally {
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  })();
+
+  test("emits a declaration", () => {
+    expect(emitted).toContain("HELP_CATALOGUE");
+  });
+
+  test("contains no summary text", () => {
+    for (const entry of Object.values(HELP_CATALOGUE)) {
+      expect(emitted).not.toContain(entry.summary.slice(0, 30));
+    }
+  });
+
+  test("keeps every id and anchor as a literal type", () => {
+    for (const [id, entry] of Object.entries(HELP_CATALOGUE)) {
+      expect(emitted).toMatch(new RegExp(`"?${id}"?: \\{`));
+      expect(emitted).toContain(`anchor: "${entry.anchor}"`);
+    }
   });
 });

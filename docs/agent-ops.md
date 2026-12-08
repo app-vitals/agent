@@ -128,6 +128,8 @@ Every step warns and continues on failure.
 
 The agent page's **Plugins** card lists the agent's `AgentPlugin` rows and has an add form and a per-row **Remove** button. The form takes `plugin@marketplace`; a bare name means the `shipwright` marketplace, and the field suggests the agent's marketplace names (remote and baked). A malformed spec is rejected and the page reloads with an error. Both actions use the same `AgentPluginService` as the `/agents/:id/plugins` API and need access to the agent. Changes reach the runtime on the next config-sync tick (≤60 s). The **Marketplaces** card adds and removes remote marketplace rows the same way; baked rows are read-only. Rows from the agent template carry a `template` badge and hand-added rows a `custom` badge; a tombstoned template row shows as disabled and is not suggested in the plugin field. Template marketplaces are managed in Settings > Templates.
 
+**Pin the marketplace ref.** A marketplace follows whatever ref it is configured with. An empty ref or a branch ref (such as `main`) follows the branch tip, so new plugin content reaches the agent on the next sync without review. Prefer a tag or a commit sha. When you add a marketplace with an empty ref or a common default branch name (`main`, `master`, `develop`, `trunk`, `HEAD`, case-insensitive), the marketplace is still saved and the page shows a non-blocking warning; other branch names are not detected. Nothing is enforced and there is no setting to require a pin.
+
 ### Removal and the ledger
 
 Removing or disabling a plugin, or deleting a remote marketplace, takes effect on the agent without a restart. Earlier versions only ever installed, so deleting a row left the plugin installed in the agent's `~/.claude`; removal now works as follows.

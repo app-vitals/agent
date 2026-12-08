@@ -116,13 +116,13 @@ test("adds a remote row and then removes it", async ({ page, context }) => {
   const form = page.locator("#add-marketplace-form");
   await form.locator('input[name="name"]').fill("added-remote");
   await form.locator('input[name="source"]').fill("owner/added");
-  await form.locator('input[name="ref"]').fill("main");
+  await form.locator('input[name="ref"]').fill("v2.0.0");
   await form.getByRole("button", { name: "Add marketplace" }).click();
   await page.waitForURL(`${BASE_URL}/admin/agents/${AGENT_ID}/extensions`);
 
   const added = table(page).locator("tbody tr", { hasText: "added-remote" });
   await expect(added).toContainText("owner/added");
-  await expect(added).toContainText("main");
+  await expect(added).toContainText("v2.0.0");
 
   await added.getByRole("button", { name: "Remove" }).click();
   await page.waitForURL(`${BASE_URL}/admin/agents/${AGENT_ID}/extensions`);

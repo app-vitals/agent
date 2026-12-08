@@ -30,6 +30,25 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const REF = /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/;
 const HOST = /^[A-Za-z0-9][A-Za-z0-9.-]*$/;
 
+const DEFAULT_BRANCH_REFS = new Set([
+  "main",
+  "master",
+  "develop",
+  "trunk",
+  "head",
+]);
+
+/**
+ * True for an empty ref and the usual default branch names (case-insensitive):
+ * refs that follow the branch tip. Other branch names are not guessed.
+ */
+export function isUnpinnedMarketplaceRef(
+  ref: string | null | undefined,
+): boolean {
+  const r = (ref ?? "").trim().toLowerCase();
+  return r === "" || DEFAULT_BRANCH_REFS.has(r);
+}
+
 /** Throws UnprocessableEntityError unless `source` is `owner/repo` or an https git URL. */
 export function validateMarketplaceSource(source: string): void {
   if (GITHUB_SHORTHAND.test(source)) return;
