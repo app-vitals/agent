@@ -6,8 +6,8 @@
  * decrypted credentials; admin/src/agent-credential-routes.ts). Runs inside
  * the broker child, which holds the runtime key.
  *
- * This phase serves `http` routes whose credential is an agent env value or
- * a stored literal; `git`/`gh` routes and `github-app` sources are skipped.
+ * This phase serves `http` and `git` routes whose credential is an agent env
+ * value or a stored literal; `gh` routes and `github-app` sources are skipped.
  *
  * Also the runtime-side opt-in probe (hasEnabledCredentialRoutes), which reads
  * the masked list and never sees a credential.
@@ -30,9 +30,14 @@ export function toBrokerRoutes(
   routes: readonly ResolvedCredentialRoute[],
 ): BrokerRoute[] {
   return routes
-    .filter((r) => r.kind === "http" && isServedSource(r.credential.source))
+    .filter(
+      (r) =>
+        (r.kind === "http" || r.kind === "git") &&
+        isServedSource(r.credential.source),
+    )
     .map((r) => ({
       name: r.name,
+      ...(r.kind === "git" ? { kind: "git" as const } : {}),
       upstream: r.upstream,
       policy: { methods: [...r.policy.methods], paths: [...r.policy.paths] },
       credential: r.credential.value || null,
@@ -173,14 +178,20 @@ export interface HasEnabledCredentialRoutesOptions {
   fetch?: typeof fetch;
 }
 
+/** An enabled route from the masked list (no credential). */
+export interface EnabledCredentialRoute {
+  name: string;
+  kind: string;
+}
+
 /**
- * True when the agent has at least one enabled `http` credential route, read
- * from the masked `GET /agents/{id}/credential-routes`. False on any error,
- * 404 (older admin) or 503 (routes not configured): the broker stays off.
+ * The agent's enabled routes from the masked
+ * `GET /agents/{id}/credential-routes`. Empty on any error, 404 (older admin)
+ * or 503 (routes not configured).
  */
-export async function hasEnabledCredentialRoutes(
+export async function listEnabledCredentialRoutes(
   options: HasEnabledCredentialRoutesOptions,
-): Promise<boolean> {
+): Promise<EnabledCredentialRoute[]> {
   try {
     const response = await (options.fetch ?? fetch)(
       agentUrl(options.apiUrl, options.agentId, "credential-routes"),
@@ -193,19 +204,32 @@ export async function hasEnabledCredentialRoutes(
     );
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
-      return false;
+      return [];
     }
     const body = (await response.json()) as { routes?: unknown } | null;
     const routes = body?.routes;
-    if (!Array.isArray(routes)) return false;
-    return routes.some(
-      (r) =>
-        typeof r === "object" &&
-        r !== null &&
-        (r as Record<string, unknown>).kind === "http" &&
-        (r as Record<string, unknown>).enabled === true,
-    );
+    if (!Array.isArray(routes)) return [];
+    return routes.flatMap((r) => {
+      if (typeof r !== "object" || r === null) return [];
+      const o = r as Record<string, unknown>;
+      return o.enabled === true &&
+        typeof o.name === "string" &&
+        typeof o.kind === "string"
+        ? [{ name: o.name, kind: o.kind }]
+        : [];
+    });
   } catch {
-    return false;
+    return [];
   }
+}
+
+/**
+ * True when the agent has at least one enabled `http` or `git` credential
+ * route; false otherwise, so the broker stays off.
+ */
+export async function hasEnabledCredentialRoutes(
+  options: HasEnabledCredentialRoutesOptions,
+): Promise<boolean> {
+  const routes = await listEnabledCredentialRoutes(options);
+  return routes.some((r) => r.kind === "http" || r.kind === "git");
 }
