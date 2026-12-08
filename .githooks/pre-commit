@@ -6,8 +6,9 @@
 set -e
 bunx biome lint --staged --no-errors-on-unmatched
 bunx biome format --staged --no-errors-on-unmatched
-# Secret scan uses the repo's .gitleaks.toml. Local only (no network). Skipped
-# with a notice when gitleaks is not installed; CI is the backstop.
+# Secret scan uses the repo's .gitleaks.toml. Local only (no network). This is a
+# local convenience, not a guarantee: it is skipped with a notice when gitleaks
+# is not installed, and bypassed by --no-verify (no CI job runs gitleaks).
 if command -v gitleaks >/dev/null 2>&1; then
   gitleaks protect --staged --redact --config .gitleaks.toml
 else
