@@ -405,6 +405,76 @@ jobs:
           helm dependency build charts/agent-platform/tests/fixtures/consumer
           helm unittest charts/agent-platform/tests/fixtures/consumer
 
+  # Smoke layer for the whisper pod: boots the rendered Deployment + Service in a
+  # kind cluster so a pod that crash-loops (e.g. an unwritable cache dir under
+  # the non-root uid) or never turns ready fails CI. The job always runs (the
+  # required `CI` gate fails on a skipped job); only its steps are skipped when
+  # the diff provably touches no chart files.
+  whisper-boot:
+    name: whisper boot (kind)
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect chart changes
+        id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          base="$BASE_SHA"
+          [ "$EVENT" = "push" ] && base="$PUSH_BEFORE"
+          run=true
+          if [ -n "$base" ] && git cat-file -e "${base}^{commit}" 2>/dev/null \
+            && files=$(git diff --name-only "$base" "$HEAD_SHA" 2>/dev/null); then
+            if ! echo "$files" | grep -qE '^(charts/|\.github/workflows/ci\.yml$)'; then
+              run=false
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "whisper boot check runs: $run"
+
+      - name: Install Helm
+        if: steps.changes.outputs.run == 'true'
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+
+      - name: Create kind cluster
+        if: steps.changes.outputs.run == 'true'
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+
+      - name: Render whisper Deployment and Service
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          helm dependency build charts/agent-platform/tests/fixtures/consumer
+          helm template whisper-smoke charts/agent-platform/tests/fixtures/consumer \
+            --namespace default \
+            --set agent.voice.enabled=true \
+            --set agent.voice.provider=whisper \
+            --set agent.voice.whisper.image=onerahmet/openai-whisper-asr-webservice:v2.0.1 \
+            --show-only templates/whisper-deployment.yaml \
+            --show-only templates/whisper-service.yaml > "$RUNNER_TEMP/whisper.yaml"
+          cat "$RUNNER_TEMP/whisper.yaml"
+
+      - name: Apply and wait for rollout
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          kubectl apply -f "$RUNNER_TEMP/whisper.yaml"
+          deploy=$(kubectl get deploy -o name | head -n1)
+          if ! kubectl rollout status "$deploy" --timeout=600s; then
+            kubectl get pods -o wide
+            kubectl describe pods
+            kubectl logs --all-containers --tail=100 -l app.kubernetes.io/component=whisper || true
+            exit 1
+          fi
+
   # Single required check covering every job above except the main-only
   # coverage publisher. `always()` so a failed, cancelled or skipped job fails
   # it instead of skipping it. It reports late (it needs every other job), so
@@ -424,6 +494,7 @@ jobs:
       - chat-docker-build
       - runtime-docker-build
       - chart-checks
+      - whisper-boot
     if: always()
     timeout-minutes: 2
     runs-on: ubuntu-latest

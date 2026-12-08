@@ -41,6 +41,9 @@ spec:
         - name: {{ . }}
         {{- end }}
       {{- end }}
+      volumes:
+        - name: cache
+          emptyDir: {}
       containers:
         - name: whisper
           image: "{{ with .Values.global.imageRegistry }}{{ . }}/{{ end }}{{ .Values.agent.voice.whisper.image }}"
@@ -54,11 +57,26 @@ spec:
             - name: http
               containerPort: 9000
               protocol: TCP
-          {{- with .Values.agent.voice.whisper.model }}
+          # The image runs as a non-root uid and cannot write its default cache
+          # locations (/.cache); point HOME at a writable emptyDir instead.
           env:
+            - name: HOME
+              value: /cache
+            {{- with .Values.agent.voice.whisper.model }}
             - name: ASR_MODEL
               value: {{ . | quote }}
-          {{- end }}
+            {{- end }}
+          volumeMounts:
+            - name: cache
+              mountPath: /cache
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
           {{- with .Values.agent.voice.whisper.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
