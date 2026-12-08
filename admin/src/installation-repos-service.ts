@@ -14,9 +14,12 @@ import {
   getAccessRowsAcrossKeys,
 } from "./github-agent-installation-crawler.ts";
 import {
-  GITHUB_APPS_STATE_REASONS,
-  type GithubAppsState,
-  type GithubAppsStateFn,
+  GITHUB_CAPABILITY_IDS,
+  githubCapabilityRefusal,
+} from "./github-apps-capabilities.ts";
+import type {
+  GithubAppsState,
+  GithubAppsStateFn,
 } from "./github-apps-state.ts";
 import {
   type AppIdentity,
@@ -396,14 +399,16 @@ export class InstallationReposService {
         ...(s.lastTickAt ? { lastTickAt: iso(s.lastTickAt) } : {}),
       });
     }
+    const refusal = githubCapabilityRefusal(
+      GITHUB_CAPABILITY_IDS.installationReposList,
+      state,
+    );
     return {
       status: "ok",
       appId: agent.appId,
       orgs,
       ...summarize(orgs),
-      ...(state !== "both"
-        ? { appsState: state, reason: GITHUB_APPS_STATE_REASONS[state] }
-        : {}),
+      ...(refusal ? { appsState: refusal.state, reason: refusal.reason } : {}),
     };
   }
 }
