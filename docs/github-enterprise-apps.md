@@ -19,18 +19,35 @@ The **installer is optional**. The lookup App works alone: it lists the organiza
 
 ### What works with only the lookup App
 
-With the lookup App configured and no installer (or an installer with no enterprise slug), these work and the rest is refused with an explicit reason (`appsState: lookup_only`):
+Every GitHub capability, the App it needs and what happens without it is defined in one table, `GITHUB_CAPABILITIES` in `admin/src/github-apps-capabilities.ts`. The admin UI and the API refusals both read it, and this page lists the same ids (a content test fails when one is missing). The requirement is `always` (no enterprise App), `lookup` (needs the lookup App) or `lookup+installer` (needs both). With the lookup App configured and no installer (or an installer with no enterprise slug), the `always` and `lookup` rows work and the rest is refused with an explicit reason (`appsState: lookup_only`):
 
-| Capability | Lookup only | Needs the installer |
-|------------|-------------|---------------------|
-| Repo crawl and the repo/access cache | Works | |
-| System-crons repo picker | Works | |
-| Installation repos list (`GET /agents/{id}/github-installation/repos`) | | Needs the installer: the agent App's installation is found through it |
-| Sync (`github-sync/preview` and `apply`) | | Needs the installer |
-| Install on org (`POST /github-enterprise/orgs/{org}/install`) | | Needs the installer, on Enterprise Cloud |
-| Uninstall from org (`DELETE /github-enterprise/orgs/{org}/install`) | | Needs the installer, on Enterprise Cloud |
+| Capability id | What it is | Requirement |
+|---------------|------------|-------------|
+| `apps-list` | Per-agent Apps list | Always available |
+| `app-create-manifest` | Create new App (manifest) | Always available |
+| `app-add-existing` | Add existing App (paste) | Always available |
+| `app-edit-remove` | Edit/remove App | Always available |
+| `add-another-org-link` | Add-another-org link | Always available |
+| `connect-buttons` | Connect buttons | Always available |
+| `app-installations` | Per-App installations (snapshot) | Always available |
+| `repo-crawl-cache` | Repo crawl and the repo/access cache | Lookup App |
+| `system-crons-repo-picker` | System-crons repo picker | Lookup App |
+| `username-access-preview` | GitHub username access preview | Lookup App |
+| `repo-removal-check` | Repo-removal check | Lookup App |
+| `installation-repos-list` | Installation repos list (`GET /agents/{id}/github-installation/repos`); the agent App's installation is found through the installer | Lookup App and installer |
+| `sync` | Sync (`github-sync/preview` and `apply`) | Lookup App and installer |
+| `install-on-org` | Install on org (`POST /github-enterprise/orgs/{org}/install`), on Enterprise Cloud | Lookup App and installer |
+| `uninstall-from-org` | Uninstall from org (`DELETE /github-enterprise/orgs/{org}/install`), on Enterprise Cloud | Lookup App and installer |
 
-With no lookup App (or no key) nothing in this table works (`appsState: lookup_missing`).
+With no lookup App (or no key) only the `always` rows work (`appsState: lookup_missing`). The state is resolved per agent account, so an account with its own lookup App is judged on that App.
+
+### Where each capability shows on the agent page
+
+| Tab | What it holds |
+|-----|---------------|
+| General | The installations summary (owner, state, last error per installation) and the connect cards, which link to Access. |
+| Access | The GitHub card and its Apps: the Apps list, create/add/edit/remove, per-App installations, install/uninstall, Sync and the username access preview. Controls whose capability is unavailable are hidden or disabled with the reason from the table. |
+| Configuration | The repo list (`#agent-repos`); the GitHub card links to it. |
 
 Each role can be configured at two scopes: **deployment-wide** (no account) and **per account**. An account uses its own App for a role when it has one, otherwise it falls back to the deployment-wide App for that role. Roles resolve independently, so an account can have its own lookup App and still use the deployment-wide installer. The settings page has an account selector on both cards (deployment-wide default plus each account); saving, validating and deleting act on the chosen scope, and the card says whether the account is using its own App or the deployment-wide fallback. With more than one account the deployment-wide pair can no longer be saved, validated or replaced (`DeploymentWideSettingBlockedError`, 422; it stays readable and removable), so the page opens on the first account and the deployment-wide option is hidden unless it is already the selected scope. Over the API, pass `accountId` as a query parameter; omit it for the deployment-wide pair.
 
