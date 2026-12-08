@@ -97,6 +97,29 @@ export function gitInsteadOfKey(port: number, routeName: string): string {
 export interface GitRewriteState {
   /** The key this process last set, so it can be removed later. */
   applied: string | null;
+  /** True once rewrites left by an earlier process were swept. */
+  swept?: boolean;
+}
+
+const STALE_KEY = /^url\.http:\/\/127\.0\.0\.1:\d+\/[^/]+\/\.insteadof$/i;
+
+/** Unsets loopback-broker rewrites a previous process left in git config. */
+function sweepStaleRewrites(
+  keep: string | null,
+  spawnSync: ApplyGitBrokerRewriteOptions["spawnSync"],
+): void {
+  const { stdout } = spawnSync("git", [
+    "config",
+    "--global",
+    "--name-only",
+    "--get-regexp",
+    "\\.insteadof$",
+  ]);
+  for (const key of (stdout ?? "").split("\n")) {
+    if (STALE_KEY.test(key) && key !== keep) {
+      spawnSync("git", ["config", "--global", "--unset-all", key]);
+    }
+  }
 }
 
 export interface ApplyGitBrokerRewriteOptions {
@@ -105,7 +128,10 @@ export interface ApplyGitBrokerRewriteOptions {
   /** Port of the running broker, or null when it is not running. */
   port: number | null;
   state: GitRewriteState;
-  spawnSync: (cmd: string, args: string[]) => { status: number | null };
+  spawnSync: (
+    cmd: string,
+    args: string[],
+  ) => { status: number | null; stdout?: string };
   log?: (message: string) => void;
 }
 
@@ -122,8 +148,17 @@ export function applyGitBrokerRewrite(
   const { routeName, port, state, spawnSync } = options;
   const log = options.log ?? ((m) => console.warn(m));
   try {
-    if (routeName !== null && port !== null) {
-      const key = gitInsteadOfKey(port, routeName);
+    const key =
+      routeName !== null && port !== null
+        ? gitInsteadOfKey(port, routeName)
+        : null;
+    // A restart loses `state`, so clear what an earlier process left behind
+    // (e.g. a route removed while down) once, before the first assertion.
+    if (!state.swept) {
+      state.swept = true;
+      sweepStaleRewrites(key, spawnSync);
+    }
+    if (key !== null) {
       if (state.applied !== null && state.applied !== key) {
         spawnSync("git", ["config", "--global", "--unset-all", state.applied]);
         state.applied = null;

@@ -132,9 +132,10 @@ describe("applyGitBrokerRewrite", () => {
   function run(
     routeName: string | null,
     port: number | null,
-    state: { applied: string | null },
+    state: { applied: string | null; swept?: boolean },
   ) {
     const calls: string[][] = [];
+    state.swept = true;
     applyGitBrokerRewrite({
       routeName,
       port,
@@ -162,6 +163,42 @@ describe("applyGitBrokerRewrite", () => {
     expect(gitInsteadOfKey(3462, "git")).toBe(
       "url.http://127.0.0.1:3462/git/.insteadOf",
     );
+  });
+
+  it("sweeps rewrites a previous process left, once, keeping the current key", () => {
+    const calls: string[][] = [];
+    const state: { applied: string | null; swept?: boolean } = {
+      applied: null,
+    };
+    const spawnSync = (cmd: string, args: string[]) => {
+      calls.push([cmd, ...args]);
+      return {
+        status: 0,
+        stdout: args.includes("--get-regexp")
+          ? "url.http://127.0.0.1:3400/git/.insteadof\nurl.http://127.0.0.1:3462/git/.insteadof\nurl.https://other/.insteadof\n"
+          : "",
+      };
+    };
+    applyGitBrokerRewrite({ routeName: null, port: null, state, spawnSync });
+    expect(calls.filter((c) => c.includes("--unset-all"))).toEqual([
+      [
+        "git",
+        "config",
+        "--global",
+        "--unset-all",
+        "url.http://127.0.0.1:3400/git/.insteadof",
+      ],
+      [
+        "git",
+        "config",
+        "--global",
+        "--unset-all",
+        "url.http://127.0.0.1:3462/git/.insteadof",
+      ],
+    ]);
+    const before = calls.length;
+    applyGitBrokerRewrite({ routeName: null, port: null, state, spawnSync });
+    expect(calls.length).toBe(before);
   });
 
   it("does nothing for an unrouted agent", () => {

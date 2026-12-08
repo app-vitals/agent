@@ -777,12 +777,13 @@ export async function startAgent(
           routeName: gitRoute?.name ?? null,
           port,
           state: gitRewriteState,
-          spawnSync: (cmd, args) => ({
-            status: Bun.spawnSync([cmd, ...args], {
-              stdout: "ignore",
+          spawnSync: (cmd, args) => {
+            const r = Bun.spawnSync([cmd, ...args], {
+              stdout: "pipe",
               stderr: "ignore",
-            }).exitCode,
-          }),
+            });
+            return { status: r.exitCode, stdout: r.stdout.toString() };
+          },
         });
       } catch (err) {
         console.error(
