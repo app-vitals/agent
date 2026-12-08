@@ -12,6 +12,9 @@ import {
   buildGhEnv,
   confineGhCwd,
   GH_GIT_CONFIG_OVERRIDES,
+  GH_NO_CONFIG_DIR,
+  GH_NO_GIT_DIR,
+  GH_RUN_CWD,
   type GhCommandDecision,
   ghCommandAllowed,
   ghHostFromUpstream,
@@ -386,9 +389,28 @@ describe("ghCommandAllowed: repo scope", () => {
     allowed(["repo", "view", "WIDGETS/deep"]);
   });
 
-  it("plans a cwd lookup when no repo is named, and none for denied scope", () => {
-    expect(allowed(["pr", "view", "5"]).target).toEqual({ kind: "cwd" });
-    expect(allowed(["repo", "view"]).target).toEqual({ kind: "cwd" });
+  it("denies every form that would infer the repo from a git checkout", () => {
+    for (const argv of [
+      ["pr", "view", "5"],
+      ["pr", "view"],
+      ["pr", "status"],
+      ["pr", "checks"],
+      ["pr", "create", "--title", "t", "-b", "x"],
+      ["pr", "merge", "5", "-d", "--squash"],
+      ["pr", "close", "5", "-d"],
+      ["issue", "list"],
+      ["run", "watch", "9"],
+    ]) {
+      expect(denied(argv).reason).toContain("needs -R <owner>/<repo>");
+    }
+    expect(denied(["repo", "view"]).reason).toContain(
+      "needs the repository as <owner>/<repo>",
+    );
+    expect(allowed(["pr", "view", "5", "-R", "acme/app"]).target).toEqual({
+      kind: "repo",
+      owner: "acme",
+      repo: "app",
+    });
   });
 
   it("ghRepoInScope", () => {
@@ -646,12 +668,22 @@ describe("gh binary and env", () => {
     );
   });
 
-  it("neutralises git config and pins GH_REPO when given", () => {
+  it("hides any git repository and gh config, and neutralises git config", () => {
     const env = buildGhEnv(
       "tok",
-      { PATH: "/bin", GIT_CONFIG_GLOBAL: "/agent/.gitconfig", GH_REPO: "x/y" },
+      {
+        PATH: "/bin",
+        GIT_CONFIG_GLOBAL: "/agent/.gitconfig",
+        GH_REPO: "x/y",
+        GIT_DIR: "/agent/.git",
+        GIT_WORK_TREE: "/agent",
+        GH_CONFIG_DIR: "/agent/.config/gh",
+      },
       null,
     );
+    expect(env.GIT_DIR).toBe(GH_NO_GIT_DIR);
+    expect(env.GIT_WORK_TREE).toBeUndefined();
+    expect(env.GH_CONFIG_DIR).toBe(GH_NO_CONFIG_DIR);
     expect(env.GIT_CONFIG_NOSYSTEM).toBe("1");
     expect(env.GIT_CONFIG_GLOBAL).toBe("/dev/null");
     expect(env.GIT_ASKPASS).toBe("false");
@@ -666,9 +698,12 @@ describe("gh binary and env", () => {
     expect(overrides["core.fsmonitor"]).toBe("false");
     expect(overrides["core.hooksPath"]).toBe("/dev/null");
     expect(overrides["credential.helper"]).toBe("");
-    expect(
-      buildGhEnv("t", {}, null, { owner: "acme", repo: "app" }).GH_REPO,
-    ).toBe("acme/app");
+  });
+
+  it("pins gh's config and git dirs to paths that cannot be created", () => {
+    expect(() => mkdirSync(GH_NO_CONFIG_DIR, { recursive: true })).toThrow();
+    expect(() => mkdirSync(join(GH_NO_GIT_DIR, "x"))).toThrow();
+    expect(GH_RUN_CWD).toBe("/");
   });
 
   it("ghHostFromUpstream", () => {

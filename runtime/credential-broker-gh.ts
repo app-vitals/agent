@@ -32,26 +32,35 @@
  *    does), else GET. A non-GET method is allowed only on the WRITE_RULES
  *    paths of a repo.
  *  - cwd: must be inside the agent workspace (`workspaceDir`, symlinks
- *    resolved); without one every command is denied.
+ *    resolved); without one every command is denied. gh does not run in it
+ *    (see "No git checkout" below).
  *  - Methods: a read-only form needs GET (or `*`) in `policy.methods`; a
  *    mutating form needs `*` or a mutating method.
  *  - Repo scope: `policy.paths` are repo patterns exactly as for the git kind
  *    (`/<owner>/<repo>`, `/<owner>/*`, `/<owner>/**`, case-insensitive). The
  *    target is `-R/--repo`, the `repo view` argument or the `repos/<o>/<r>`
  *    path. `orgs/<o>` and `users/<o>` need whole-owner scope (`/<o>/*` or
- *    `/<o>/**`), `search/` needs whole-scope (`/**`). With no explicit
- *    target (`pr`, `issue`, `run`, `repo view` in a directory) the broker
- *    asks gh itself which repo the cwd resolves to and checks that against
- *    the scope; an unresolvable cwd is denied, and the resolved repo is
- *    pinned as GH_REPO for the run. URL arguments
+ *    `/<o>/**`), `search/` needs whole-scope (`/**`). Every `pr`, `issue` and
+ *    `run` form needs an explicit `-R <owner>/<repo>` and `repo view` needs
+ *    its `<owner>/<repo>` argument: the broker never lets gh infer the repo
+ *    (or the current branch) from a git checkout. URL arguments
  *    (`gh pr view https://...`) are denied, as they could name another repo.
  *  - Token: the target repo's owner, else the client's owner hint
  *    ($SHIPWRIGHT_GH_OWNER); `github-app` routes take it from the AppTokenStore.
+ *  - No git checkout: gh runs in GH_RUN_CWD (`/`), not the request cwd, with
+ *    GIT_DIR=/dev/null, so any git that gh runs finds no repository and never
+ *    reads an agent-writable .git/config or .gitattributes (whose filters,
+ *    hooks, remote programs or helpers would run with GH_TOKEN in the env).
+ *    gh then works through the API only; forms that need a local checkout
+ *    (`pr create` without `--head`, `pr view` without a number, ...) fail in
+ *    gh. `pr merge|close -d` with `-R` deletes the remote branch only.
  *  - Env of the real gh: GH_TOKEN plus the broker's own PATH (without the
  *    wrapper directory, so gh never resolves back to scripts/bin/gh), HOME,
- *    locale, certificates and proxies; no system or global git config, and
- *    command-line git config that disables program-running keys of the
- *    repo-local config (GH_GIT_CONFIG_OVERRIDES).
+ *    locale, certificates and proxies; GH_CONFIG_DIR pinned to a path that
+ *    cannot exist (GH_NO_CONFIG_DIR), so no agent-writable gh config is read;
+ *    no system or global git config, and command-line git config that
+ *    disables program-running git keys (GH_GIT_CONFIG_OVERRIDES) as a second
+ *    layer behind GIT_DIR.
  *
  * Audit lines carry the matched form (`pr view`) and never an argument,
  * flag value, endpoint or body.
@@ -366,9 +375,7 @@ export type GhTarget =
   | { kind: "repo"; owner: string; repo: string }
   | { kind: "owner"; owner: string }
   | { kind: "global" }
-  | { kind: "none" }
-  /** No explicit target: the repo the cwd resolves to. */
-  | { kind: "cwd" };
+  | { kind: "none" };
 
 export interface GhCommandPlan {
   /** The matched form, e.g. `pr view` or `api`. Safe to audit. */
@@ -443,7 +450,6 @@ function targetInScope(
     case "global":
       return globalScope(policy);
     case "none":
-    case "cwd":
       return true;
   }
 }
@@ -586,11 +592,7 @@ function parseApi(
   return { allowed: true, plan: { form: "api", write, target } };
 }
 
-/**
- * Whether `argv` (the arguments after `gh`) may run on a route with `policy`.
- * A plan with target `cwd` still needs the cwd's repo checked with
- * `ghRepoInScope` once resolved.
- */
+/** Whether `argv` (the arguments after `gh`) may run on a route with `policy`. */
 export function ghCommandAllowed(
   policy: CredentialRoutePolicy,
   argv: readonly string[],
@@ -623,17 +625,18 @@ export function ghCommandAllowed(
     );
   }
 
-  let target: GhTarget = { kind: "cwd" };
+  let target: GhTarget;
   if (def.repoPositional) {
     if (flags.positionals.length > 1) {
       return deny(argv, "too many arguments");
     }
     const arg = flags.positionals[0];
-    if (arg !== undefined) {
-      const ref = parseRepoArg(arg);
-      if (!ref) return deny(argv, "repository must be <owner>/<repo>");
-      target = { kind: "repo", ...ref };
+    if (arg === undefined) {
+      return deny(argv, `gh ${key} needs the repository as <owner>/<repo>`);
     }
+    const ref = parseRepoArg(arg);
+    if (!ref) return deny(argv, "repository must be <owner>/<repo>");
+    target = { kind: "repo", ...ref };
   } else {
     for (const p of flags.positionals) {
       if (p.includes("://")) {
@@ -649,18 +652,21 @@ export function ghCommandAllowed(
     if (refs.some((r) => r === null)) {
       return deny(argv, "--repo must be <owner>/<repo>");
     }
-    if (first) {
-      if (
-        refs.some(
-          (r) =>
-            r?.owner.toLowerCase() !== first.owner.toLowerCase() ||
-            r?.repo.toLowerCase() !== first.repo.toLowerCase(),
-        )
-      ) {
-        return deny(argv, "conflicting --repo values");
-      }
-      target = { kind: "repo", ...first };
+    if (!first) {
+      // Without -R gh would infer the repo (and branch) from a git checkout,
+      // whose repo-local config could run programs with the token in env.
+      return deny(argv, `gh ${key} needs -R <owner>/<repo>`);
     }
+    if (
+      refs.some(
+        (r) =>
+          r?.owner.toLowerCase() !== first.owner.toLowerCase() ||
+          r?.repo.toLowerCase() !== first.repo.toLowerCase(),
+      )
+    ) {
+      return deny(argv, "conflicting --repo values");
+    }
+    target = { kind: "repo", ...first };
   }
   if (!methodAllowed(policy, def.write, null)) {
     return deny(argv, "method not allowed by credential route policy");
@@ -809,8 +815,27 @@ const INHERITED_ENV = [
 ] as const;
 
 /**
- * Command-line git config (highest precedence) for every git that gh runs in
- * the agent-controlled cwd: a repo-local .git/config must not run a program
+ * The cwd of the real gh. Not the request cwd: nothing in it may be an
+ * agent-writable git checkout or file gh could pick up.
+ */
+export const GH_RUN_CWD = "/";
+
+/**
+ * GIT_DIR of the real gh: not a directory and not creatable, so every git gh
+ * runs fails with "not a git repository" instead of discovering a checkout.
+ */
+export const GH_NO_GIT_DIR = "/dev/null";
+
+/**
+ * GH_CONFIG_DIR of the real gh: a path below /proc/self that cannot exist or
+ * be created, so gh runs on its defaults (GH_TOKEN, GH_HOST) and never reads
+ * an agent-writable config.yml (aliases, pager, http_unix_socket, ...).
+ */
+export const GH_NO_CONFIG_DIR = "/proc/self/gh-broker-no-config";
+
+/**
+ * Command-line git config (highest precedence) for any git that gh runs: a
+ * second layer behind GH_NO_GIT_DIR, so a git config must not run a program
  * while GH_TOKEN is in the env.
  */
 export const GH_GIT_CONFIG_OVERRIDES: ReadonlyArray<readonly [string, string]> =
@@ -828,15 +853,13 @@ export const GH_GIT_CONFIG_OVERRIDES: ReadonlyArray<readonly [string, string]> =
   ];
 
 /**
- * The env of the real gh: the token, a wrapper-free PATH, neutral basics and
- * neutralised git config. `repo` pins gh's base repo (GH_REPO) to the one the
- * scope check resolved, so a remote changed afterwards cannot redirect it.
+ * The env of the real gh: the token, a wrapper-free PATH, neutral basics, no
+ * gh config and no git repository or git config.
  */
 export function buildGhEnv(
   token: string,
   parentEnv: Record<string, string | undefined>,
   host: string | null,
-  repo?: GhRepoRef | null,
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const key of INHERITED_ENV) {
@@ -847,6 +870,8 @@ export function buildGhEnv(
   env.GH_TOKEN = token;
   env.GH_PROMPT_DISABLED = "1";
   env.GH_NO_UPDATE_NOTIFIER = "1";
+  env.GH_CONFIG_DIR = GH_NO_CONFIG_DIR;
+  env.GIT_DIR = GH_NO_GIT_DIR;
   env.GIT_TERMINAL_PROMPT = "0";
   env.GIT_ASKPASS = "false";
   env.GIT_CONFIG_NOSYSTEM = "1";
@@ -857,7 +882,6 @@ export function buildGhEnv(
     env[`GIT_CONFIG_VALUE_${i}`] = value;
   });
   if (host) env.GH_HOST = host;
-  if (repo) env.GH_REPO = `${repo.owner}/${repo.repo}`;
   return env;
 }
 
@@ -897,36 +921,6 @@ export function isDirectory(path: string): boolean {
     return statSync(path).isDirectory();
   } catch {
     return false;
-  }
-}
-
-/**
- * The repo the cwd resolves to, asked of gh itself so it matches what the
- * command will target; null when it cannot be resolved.
- */
-export async function resolveCwdRepo(
-  ghBinary: string,
-  env: Record<string, string>,
-  cwd: string,
-): Promise<GhRepoRef | null> {
-  try {
-    const proc = Bun.spawn(
-      [
-        ghBinary,
-        "repo",
-        "view",
-        "--json",
-        "nameWithOwner",
-        "-q",
-        ".nameWithOwner",
-      ],
-      { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "ignore" },
-    );
-    const out = await new Response(proc.stdout).text();
-    if ((await proc.exited) !== 0) return null;
-    return parseRepoArg(out.trim());
-  } catch {
-    return null;
   }
 }
 
@@ -1097,39 +1091,10 @@ export async function handleGhExec(ctx: GhExecContext): Promise<GhExecOutcome> {
     route.credentialSource === "github-app"
       ? (ctx.appTokens?.tokenFor(owner) ?? null)
       : route.credential;
-  const host = ghHostFromUpstream(route.upstream);
-  const envFor = (token: string, repo: GhRepoRef | null = null) =>
-    buildGhEnv(token, parentEnv, host, repo);
-  let pinnedRepo: GhRepoRef | null = null;
-
-  let owner: string | null =
+  const owner: string | null =
     plan.target.kind === "repo" || plan.target.kind === "owner"
       ? plan.target.owner
       : body.owner;
-  if (plan.target.kind === "cwd") {
-    const probe = tokenFor(body.owner);
-    if (!probe) {
-      return fail(
-        "unavailable",
-        503,
-        "gh broker: credential not available",
-        plan.form,
-      );
-    }
-    const repo = await resolveCwdRepo(ghBinary, envFor(probe), cwd);
-    if (!repo || !ghRepoInScope(route.policy, repo.owner, repo.repo)) {
-      return fail(
-        "denied",
-        403,
-        repo
-          ? "gh broker: denied: outside this route's repo scope"
-          : "gh broker: denied: could not resolve the repository of this directory; pass -R <owner>/<repo>",
-        plan.form,
-      );
-    }
-    owner = repo.owner;
-    pinnedRepo = repo;
-  }
   const token = tokenFor(owner);
   if (!token) {
     return fail(
@@ -1147,8 +1112,8 @@ export async function handleGhExec(ctx: GhExecContext): Promise<GhExecOutcome> {
       streamGh({
         ghBinary,
         argv: body.argv,
-        cwd,
-        env: envFor(token, pinnedRepo),
+        cwd: GH_RUN_CWD,
+        env: buildGhEnv(token, parentEnv, ghHostFromUpstream(route.upstream)),
         redactor,
       }),
       { headers: { "content-type": GH_FRAMES_CONTENT_TYPE } },

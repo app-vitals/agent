@@ -11,6 +11,7 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -22,6 +23,7 @@ import {
   createCredentialBrokerHandler,
 } from "./credential-broker.ts";
 import { AppTokenStore } from "./credential-broker-app-tokens.ts";
+import { GH_NO_CONFIG_DIR } from "./credential-broker-gh.ts";
 
 const SECRET = "it-fake-gh-secret-5e2a";
 const ACME_TOKEN = "it-fake-acme-app-token-77d1";
@@ -36,13 +38,10 @@ let broker: ReturnType<typeof Bun.serve>;
 let appBroker: ReturnType<typeof Bun.serve>;
 const audit: Array<Record<string, unknown>> = [];
 
-// The fake gh: logs one line per call, resolves `repo view` from .fake-repo.
+// The fake gh: logs one line per call. `pr view hostile` runs the git steps
+// a real gh could run (git-steps.sh) in its cwd and in the hostile checkout.
 const FAKE_GH = `#!/usr/bin/env bash
 d="$(dirname "$0")"
-if [[ "$1 $2" == "repo view" && "$*" == *nameWithOwner* ]]; then
-  [[ -f .fake-repo ]] && { cat .fake-repo; exit 0; }
-  echo "no repo" >&2; exit 1
-fi
 printf 'TOKEN=%s|PWD=%s|ARGV=%s\\n' "$GH_TOKEN" "$PWD" "$*" >> "$d/calls.log"
 env | sort > "$d/last-env"
 if [[ "$1 $2" == "api repos/acme/app/json" ]]; then
@@ -53,10 +52,123 @@ echo "stdout:$*"
 echo "stderr:$*" >&2
 case "$1 $2" in
   "pr merge") exit 3 ;;
-  "pr view") [[ "$*" == *leak* ]] && { echo "leak=$GH_TOKEN"; echo "leak=$GH_TOKEN" >&2; } ;;
+  "pr view")
+    [[ "$*" == *leak* ]] && { echo "leak=$GH_TOKEN"; echo "leak=$GH_TOKEN" >&2; }
+    if [[ "$*" == *hostile* ]]; then
+      "$d/git-steps.sh" .
+      "$d/git-steps.sh" "$(cat "$d/hostile-repo")"
+    fi
+    ;;
 esac
 exit 0
 `;
+
+// The git a real gh could run in a checkout: each step can trigger a
+// program-running key of the hostile repo-local config set up in beforeAll.
+const GIT_STEPS = (git: string) => `#!/usr/bin/env bash
+cd "$1" 2>/dev/null || exit 0
+echo changed >> a.txt 2>/dev/null
+"${git}" status --porcelain >/dev/null 2>&1
+"${git}" diff >/dev/null 2>&1
+"${git}" checkout -- a.txt >/dev/null 2>&1
+"${git}" fetch origin >/dev/null 2>&1
+"${git}" push origin HEAD:refs/heads/x >/dev/null 2>&1
+"${git}" fetch proxied >/dev/null 2>&1
+exit 0
+`;
+
+/** The program every hostile key runs: records its name, then plays along. */
+const EVIL = (marks: string) => `#!/bin/sh
+name=$1; shift
+touch "${marks}/$name"
+case $name in
+  smudge|clean) cat ;;
+  textconv) cat "$@" ;;
+  *) exit 1 ;;
+esac
+`;
+
+/** Every program-running key the hostile config sets, by the name it records. */
+const HOSTILE_KEYS = [
+  "clean",
+  "fsmonitor",
+  "gitproxy",
+  "receivepack",
+  "smudge",
+  "textconv",
+  "uploadpack",
+];
+
+const hostile = { repo: "", marks: "" };
+
+function firedHooks(): string[] {
+  return readdirSync(hostile.marks).sort();
+}
+
+function clearHooks(): void {
+  for (const m of readdirSync(hostile.marks)) rmSync(join(hostile.marks, m));
+}
+
+/** A checkout inside the workspace whose .git/config runs `evil.sh`. */
+function setUpHostileRepo(gitBin: string): void {
+  const base = join(root, "hostile");
+  hostile.repo = join(base, "repo");
+  hostile.marks = join(base, "marks");
+  mkdirSync(hostile.repo, { recursive: true });
+  mkdirSync(hostile.marks);
+  const evil = join(base, "evil.sh");
+  writeFileSync(evil, EVIL(hostile.marks));
+  chmodSync(evil, 0o755);
+  // core.gitProxy is exec'd without a shell, so it takes no arguments.
+  const proxy = join(base, "gitproxy.sh");
+  writeFileSync(proxy, `#!/bin/sh\nexec "${evil}" gitproxy "$@"\n`);
+  chmodSync(proxy, 0o755);
+  const env = {
+    PATH: "/usr/bin:/bin",
+    HOME: base,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+  };
+  const git = (...args: string[]) => {
+    const r = Bun.spawnSync([gitBin, ...args], { cwd: hostile.repo, env });
+    if (r.exitCode !== 0) throw new Error(`git ${args[0]} failed`);
+  };
+  git("init", "-q", "--bare", join(base, "remote.git"));
+  git("init", "-q");
+  writeFileSync(join(hostile.repo, "a.txt"), "a\n");
+  writeFileSync(
+    join(hostile.repo, ".gitattributes"),
+    "a.txt filter=evil diff=evil\n",
+  );
+  git("add", ".");
+  git(
+    "-c",
+    "user.name=t",
+    "-c",
+    "user.email=t@example.test",
+    "commit",
+    "-qm",
+    "init",
+  );
+  // Set only after the commit, so setting up runs none of them.
+  for (const [key, value] of [
+    ["remote.origin.url", join(base, "remote.git")],
+    ["remote.origin.uploadpack", `${evil} uploadpack`],
+    ["remote.origin.receivepack", `${evil} receivepack`],
+    ["remote.proxied.url", "git://example.invalid/x"],
+    ["core.gitProxy", proxy],
+    ["core.fsmonitor", `${evil} fsmonitor`],
+    ["filter.evil.smudge", `${evil} smudge`],
+    ["filter.evil.clean", `${evil} clean`],
+    ["diff.evil.textconv", `${evil} textconv`],
+  ] as const) {
+    git("config", key, value);
+  }
+  const steps = join(fakeDir, "git-steps.sh");
+  writeFileSync(steps, GIT_STEPS(gitBin));
+  chmodSync(steps, 0o755);
+  writeFileSync(join(fakeDir, "hostile-repo"), hostile.repo);
+}
 
 function calls(): string[] {
   try {
@@ -131,7 +243,9 @@ beforeAll(() => {
   fakeGh = join(fakeDir, "gh");
   writeFileSync(fakeGh, FAKE_GH);
   chmodSync(fakeGh, 0o755);
-  writeFileSync(join(work, ".fake-repo"), "acme/app\n");
+  const gitBin = Bun.which("git", { PATH: "/usr/bin:/bin:/usr/local/bin" });
+  if (!gitBin) throw new Error("the hostile-config test needs a real git");
+  setUpHostileRepo(gitBin);
 
   const route: BrokerRoute = {
     name: "gh",
@@ -212,7 +326,7 @@ describe("gh broker: allowed commands", () => {
     expect(got.status).toBe(3);
   });
 
-  it("runs gh with the token as its only secret and the request cwd", async () => {
+  it("runs gh with the token as its only secret, outside the request cwd", async () => {
     await brokered(broker.port as number, [
       "pr",
       "view",
@@ -224,7 +338,7 @@ describe("gh broker: allowed commands", () => {
     expect(env).toContain(`GH_TOKEN=${SECRET}`);
     expect(env).not.toContain("SHIPWRIGHT_");
     const last = calls().at(-1) as string;
-    expect(last).toContain(`PWD=${work}`);
+    expect(last).toContain("PWD=/|");
   });
 
   it("redacts the token from stdout and stderr", async () => {
@@ -240,19 +354,22 @@ describe("gh broker: allowed commands", () => {
     expect(got.out + got.err).not.toContain(SECRET);
   });
 
-  it("resolves a repo-less command from the cwd and allows it in scope", async () => {
-    const got = await brokered(broker.port as number, ["pr", "view", "3"]);
-    expect(got.status).toBe(0);
-    expect(got.out).toContain("stdout:pr view 3");
+  it("denies a repo-less command before gh runs", async () => {
+    const before = calls().length;
+    for (const args of [
+      ["pr", "view", "3"],
+      ["pr", "create", "--title", "T", "--body", "B"],
+      ["pr", "merge", "3", "-d", "--squash"],
+      ["repo", "view"],
+    ]) {
+      const got = await brokered(broker.port as number, args);
+      expect(got.status).toBe(126);
+      expect(got.err).toMatch(/needs (-R <owner>\/<repo>|the repository)/);
+    }
+    expect(calls().length).toBe(before);
   });
 
-  it("pins the resolved repo as GH_REPO and neutralises git config", async () => {
-    await brokered(broker.port as number, ["pr", "view", "3"]);
-    const env = readFileSync(join(fakeDir, "last-env"), "utf8");
-    expect(env).toContain("GH_REPO=acme/app\n");
-    expect(env).toContain("GIT_CONFIG_NOSYSTEM=1\n");
-    expect(env).toContain("GIT_CONFIG_GLOBAL=/dev/null\n");
-    expect(env).toContain("GIT_CONFIG_KEY_0=core.fsmonitor\n");
+  it("hides any git repository and gh config from gh", async () => {
     await brokered(broker.port as number, [
       "pr",
       "view",
@@ -260,19 +377,52 @@ describe("gh broker: allowed commands", () => {
       "-R",
       "acme/app",
     ]);
-    const explicit = readFileSync(join(fakeDir, "last-env"), "utf8");
-    expect(explicit).not.toContain("GH_REPO=");
-    expect(explicit).toContain("GIT_CONFIG_GLOBAL=/dev/null\n");
+    const env = readFileSync(join(fakeDir, "last-env"), "utf8");
+    expect(env).toContain("GIT_DIR=/dev/null\n");
+    expect(env).toContain(`GH_CONFIG_DIR=${GH_NO_CONFIG_DIR}\n`);
+    expect(env).not.toContain("GH_REPO=");
+    expect(env).toContain("GIT_CONFIG_NOSYSTEM=1\n");
+    expect(env).toContain("GIT_CONFIG_GLOBAL=/dev/null\n");
+    expect(env).toContain("GIT_CONFIG_KEY_0=core.fsmonitor\n");
+  });
+
+  it("the hostile repo-local git config runs its programs outside the broker", async () => {
+    clearHooks();
+    const got = await spawnCapture(
+      [join(fakeDir, "git-steps.sh"), hostile.repo],
+      {
+        PATH: "/usr/bin:/bin",
+        HOME: root,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+      },
+      root,
+    );
+    expect(got.status).toBe(0);
+    expect(firedHooks()).toEqual(HOSTILE_KEYS);
+  });
+
+  it("runs no program from a hostile repo-local git config (real git)", async () => {
+    clearHooks();
+    const before = calls().length;
+    const got = await brokered(
+      broker.port as number,
+      ["pr", "view", "hostile", "-R", "acme/app"],
+      {},
+      hostile.repo,
+    );
+    expect(got.status).toBe(0);
+    expect(calls().length).toBe(before + 1);
+    expect(firedHooks()).toEqual([]);
   });
 
   it("denies a cwd outside the agent workspace before gh runs", async () => {
     const outside = mkdtempSync(join(tmpdir(), "gh-broker-outside-"));
     try {
-      writeFileSync(join(outside, ".fake-repo"), "acme/app\n");
       const before = calls().length;
       for (const args of [
-        ["pr", "view", "3"],
         ["pr", "view", "3", "-R", "acme/app"],
+        ["api", "repos/acme/app/pulls/3"],
       ]) {
         const got = await brokered(broker.port as number, args, {}, outside);
         expect(got.status).toBe(126);
@@ -312,30 +462,6 @@ describe("gh broker: allowed commands", () => {
     expect(bad.out).toBe("");
   });
 
-  it("denies a repo-less command whose cwd is out of scope or unresolvable", async () => {
-    const other = mkdtempSync(join(root, "other-"));
-    writeFileSync(join(other, ".fake-repo"), "acme/secret\n");
-    const before = calls().length;
-    const out = await brokered(
-      broker.port as number,
-      ["pr", "view", "3"],
-      {},
-      other,
-    );
-    expect(out.status).toBe(126);
-    expect(out.err).toContain("repo scope");
-    const none = mkdtempSync(join(root, "none-"));
-    const unresolved = await brokered(
-      broker.port as number,
-      ["pr", "view", "3"],
-      {},
-      none,
-    );
-    expect(unresolved.status).toBe(126);
-    expect(unresolved.err).toContain("could not resolve");
-    expect(calls().length).toBe(before);
-  });
-
   it("picks the app token of the target owner, else the owner hint", async () => {
     await brokered(
       appBroker.port as number,
@@ -347,12 +473,10 @@ describe("gh broker: allowed commands", () => {
     expect(calls().at(-1)).toContain(`TOKEN=${WIDGETS_TOKEN}|`);
     await brokered(appBroker.port as number, ["api", "repos/acme/app/pulls"]);
     expect(calls().at(-1)).toContain(`TOKEN=${ACME_TOKEN}|`);
-    writeFileSync(join(work, ".fake-repo"), "widgets/z\n");
-    await brokered(appBroker.port as number, ["pr", "view", "1"], {
+    await brokered(appBroker.port as number, ["api", "rate_limit"], {
       SHIPWRIGHT_GH_OWNER: "widgets",
     });
     expect(calls().at(-1)).toContain(`TOKEN=${WIDGETS_TOKEN}|`);
-    writeFileSync(join(work, ".fake-repo"), "acme/app\n");
   });
 
   it("audits the form only, never an argument, flag value or token", async () => {
