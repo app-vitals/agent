@@ -109,6 +109,8 @@ A `tools` token (`AdminScope.tokenKind === "tools"`) is the per-agent token the 
 | Credential routes | `POST /agents/{id}/credential-routes`, `PATCH`/`DELETE .../{routeId}` | Denied (403) |
 | Agent lifecycle | `GET`/`POST /agents`, `GET`/`PATCH`/`DELETE /agents/{id}`, `POST .../provision`, `POST /agents/reconcile`, repo add and remove, federation strip-credentials | Denied (admin only) |
 
+**Default credential routes.** `admin/src/default-credential-routes.ts` ships `http` route templates named `task-store`, `admin` and `chat` (credentials `agent-env:SHIPWRIGHT_TASK_STORE_TOKEN`, `agent-env:SHIPWRIGHT_AGENT_TOOLS_API_KEY`, `agent-env:SHIPWRIGHT_CHAT_SERVICE_TOKEN`). The `admin` route's method/path policy is derived from this table (every allow rule, scoped to the agent's own id; an allow that collides with a deny rule under the route's method list is dropped), so token minting, env writes and credential-route writes stay denied. Routes are created per agent on request with `applyDefaultCredentialRoutes(service, agentId, opts)` (idempotent: existing names are skipped); nothing creates them at boot or provisioning.
+
 **preCheck rule.** On `POST /agents/{id}/crons` and `PATCH /agents/{id}/crons/{cronId}`, a tools token may set a `preCheck` only as `plugin:script`: each side starts with a letter or digit and continues with letters, digits, `_`, `.` or `-`, with no slashes or spaces. Path forms (`./x.ts`, `/abs/x.ts`) and anything else return 403. Absent or `null` (clearing) is allowed.
 
 ### Agent records and configuration services
