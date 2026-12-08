@@ -3,6 +3,11 @@ import { Hono } from "hono";
 import { UNKNOWN_CLAUDE_CODE_VERSION } from "./claude-version.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 
+export interface SlackState {
+  connected: boolean;
+  downSince: number | null;
+}
+
 /**
  * Shared connection state — mutated by index.ts as Slack socket connects/disconnects.
  *
@@ -11,13 +16,17 @@ import { type Clock, SystemClock } from "./clock.ts";
  * socket is up or has never connected. It is the anchor for the grace-window
  * wedge detection in /health.
  */
-export const slackState = {
+export const slackState: SlackState = {
   connected: false,
-  downSince: null as number | null,
+  downSince: null,
 };
 
+export interface ClaudeVersionState {
+  version: string;
+}
+
 /** Claude Code CLI version detected at startup (set by index.ts); reported in /health. */
-export const claudeVersionState = {
+export const claudeVersionState: ClaudeVersionState = {
   version: UNKNOWN_CLAUDE_CODE_VERSION,
 };
 
@@ -27,10 +36,10 @@ export const claudeVersionState = {
  * trip the probe, while a sustained wedge does. K8s liveness on /health is
  * periodSeconds=30, failureThreshold=3 — ~90s of failures triggers a restart.
  */
-export const SLACK_DOWN_GRACE_MS = 90_000;
+export const SLACK_DOWN_GRACE_MS: number = 90_000;
 
 /** Default port for the dedicated health server (SHIPWRIGHT_HEALTH_PORT). */
-export const DEFAULT_HEALTH_PORT = 3459;
+export const DEFAULT_HEALTH_PORT: number = 3459;
 
 /** Mark the Slack socket as connected and clear the down-timer. */
 export function markSlackConnected(): void {

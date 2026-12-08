@@ -9,9 +9,9 @@ import type { AccountMemberService } from "./account-members.ts";
 import { isValidIanaTimezone, type UserPrefsService } from "./user-prefs.ts";
 
 /** Used when neither the user, the cookie nor the deployment supplies a zone. */
-export const DEFAULT_TIMEZONE = "America/Los_Angeles";
+export const DEFAULT_TIMEZONE: string = "America/Los_Angeles";
 
-export const TIMEZONE_COOKIE = "tz";
+export const TIMEZONE_COOKIE: string = "tz";
 
 export interface TimezoneSources {
   /** The user's saved setting. */

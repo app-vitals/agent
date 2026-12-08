@@ -1211,6 +1211,7 @@ export function renderAgentSetupPage(
   });
 }
 
+// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const AGENT_SECTIONS = [
   "general",
   "automation",
@@ -3179,11 +3180,11 @@ const STALL_INDICATOR_CLASS = "chat-stall-indicator";
  * progressSeq has been unchanged for this long; ABSOLUTE_MAX_MS is the only
  * hard stop.
  */
-export const STALL_WARN_AFTER_MS = 120_000;
+export const STALL_WARN_AFTER_MS: number = 120_000;
 // 65min — mirrors DEFAULT_CLAIM_TTL_MS (Shipwright claim-ttl)
 // (DEFAULT_CLAUDE_TIMEOUT_MS 1hr + CLAIM_TTL_BUFFER_MS 5min). Inline JS can't
 // import the lib file, so the value is hardcoded here with this reference.
-export const ABSOLUTE_MAX_MS = 3_900_000;
+export const ABSOLUTE_MAX_MS: number = 3_900_000;
 
 /**
  * Module-level pure bubble renderer (hoisted out of renderChatThreadPage in

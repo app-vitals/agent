@@ -20,9 +20,9 @@ import type {
 } from "./mcp-oauth-registration.ts";
 
 /** Stable path of the client metadata document; its URL is the client_id. */
-export const CIMD_DOCUMENT_PATH = "/oauth/client-metadata.json";
+export const CIMD_DOCUMENT_PATH: string = "/oauth/client-metadata.json";
 
-export const CIMD_CLIENT_NAME = "Shipwright Admin";
+export const CIMD_CLIENT_NAME: string = "Shipwright Admin";
 
 export interface ClientMetadataDocument {
   client_id: string;

@@ -52,7 +52,7 @@ import {
 import { join } from "node:path";
 
 /** Where the cgroup v2 unified hierarchy is mounted on Linux. */
-export const CGROUP_MOUNT_ROOT = "/sys/fs/cgroup";
+export const CGROUP_MOUNT_ROOT: string = "/sys/fs/cgroup";
 
 interface CgroupSupport {
   usable: boolean;

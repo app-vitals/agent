@@ -23,7 +23,7 @@ export interface BrokerHandoff {
 }
 
 /** Prefix of the stdin line carrying the full GitHub App token snapshot. */
-export const TOKENS_COMMAND_PREFIX = "tokens ";
+export const TOKENS_COMMAND_PREFIX: string = "tokens ";
 
 function isSnapshot(v: unknown): v is AppTokenSnapshot {
   if (typeof v !== "object" || v === null || Array.isArray(v)) return false;

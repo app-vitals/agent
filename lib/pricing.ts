@@ -10,7 +10,7 @@ interface ModelRates {
   output: number;
 }
 
-export const OPUS_MODEL = "claude-opus-4-8";
+export const OPUS_MODEL: string = "claude-opus-4-8";
 
 export const RATES: Record<string, ModelRates> = {
   "claude-fable-5-1": { input: 10.0, output: 50.0 },
@@ -75,10 +75,7 @@ export function normalizeModelToRateKey(model: string): string | null {
   if (bareModel === "haiku") return "claude-haiku-5-5";
   if (bareModel === "opus") return "claude-opus-5-5";
   if (bareModel === "sonnet") return "claude-sonnet-5-5";
-  if (
-    bareModel === "claude-haiku-4-5" ||
-    bareModel === "claude-haiku-4-6"
-  ) {
+  if (bareModel === "claude-haiku-4-5" || bareModel === "claude-haiku-4-6") {
     return "claude-haiku-4-5";
   }
   if (bareModel === "claude-sonnet-4-6") {

@@ -32,6 +32,7 @@ export class MoveRefusedError extends Error {
 
 // ─── Mapping ──────────────────────────────────────────────────────────────────
 
+// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const SETTING_KINDS = [
   "githubLookupApp",
   "githubInstallerApp",

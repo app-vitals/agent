@@ -11,11 +11,11 @@
  * framing lets the client demux without parsing JSON or escaping bytes.
  */
 
-export const GH_FRAME_STDOUT = 1;
-export const GH_FRAME_STDERR = 2;
-export const GH_FRAME_EXIT = 3;
+export const GH_FRAME_STDOUT: number = 1;
+export const GH_FRAME_STDERR: number = 2;
+export const GH_FRAME_EXIT: number = 3;
 
-export const GH_FRAMES_CONTENT_TYPE = "application/x-gh-broker-frames";
+export const GH_FRAMES_CONTENT_TYPE: string = "application/x-gh-broker-frames";
 
 /** Largest payload of one frame; longer output is split. */
 export const GH_FRAME_MAX_PAYLOAD = 64 * 1024;

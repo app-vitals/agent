@@ -131,7 +131,7 @@ interface RegisterDeps {
 }
 
 /** Poll cadence while waiting for a reply. */
-export const ASK_POLL_INTERVAL_MS = 1000;
+export const ASK_POLL_INTERVAL_MS: number = 1000;
 
 const realSleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));

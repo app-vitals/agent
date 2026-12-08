@@ -19,6 +19,7 @@ export type { AgentToken };
  * (the model's own process). Stored as a TEXT column (with a DB CHECK), so the
  * allowed values live here and are validated in code.
  */
+// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const AGENT_TOKEN_KINDS = ["runtime", "tools"] as const;
 export type AgentTokenKind = (typeof AGENT_TOKEN_KINDS)[number];
 

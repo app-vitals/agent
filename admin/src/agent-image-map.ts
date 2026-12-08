@@ -16,7 +16,7 @@ export interface AgentImageRef {
 
 export type AgentImageMap = Readonly<Record<string, AgentImageRef>>;
 
-export const DEFAULT_IMAGE_KEY = "default";
+export const DEFAULT_IMAGE_KEY: string = "default";
 
 function fail(reason: string): never {
   throw new Error(`SHIPWRIGHT_AGENT_IMAGES is malformed: ${reason}`);

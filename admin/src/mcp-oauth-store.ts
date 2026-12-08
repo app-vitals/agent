@@ -26,9 +26,11 @@ import type { TokenCrypto } from "./token-crypto.ts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
+// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const MCP_AUTH_TYPES = ["none", "header", "oauth"] as const;
 export type McpAuthType = (typeof MCP_AUTH_TYPES)[number];
 
+// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const MCP_OAUTH_STATUSES = [
   "pending",
   "connected",

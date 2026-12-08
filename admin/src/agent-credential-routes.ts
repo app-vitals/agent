@@ -28,9 +28,11 @@ export { MASKED_CREDENTIAL };
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
+// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const CREDENTIAL_ROUTE_KINDS = ["http", "git", "gh"] as const;
 export type CredentialRouteKind = (typeof CREDENTIAL_ROUTE_KINDS)[number];
 
+// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const CREDENTIAL_SOURCE_KINDS = [
   "agent-env",
   "github-app",
@@ -38,7 +40,7 @@ export const CREDENTIAL_SOURCE_KINDS = [
 ] as const;
 export type CredentialSourceKind = (typeof CREDENTIAL_SOURCE_KINDS)[number];
 
-export const CREDENTIAL_ROUTE_METHODS = [
+export const CREDENTIAL_ROUTE_METHODS: readonly string[] = [
   "GET",
   "HEAD",
   "POST",
@@ -46,7 +48,7 @@ export const CREDENTIAL_ROUTE_METHODS = [
   "PATCH",
   "DELETE",
   "OPTIONS",
-] as const;
+];
 
 /** Method/path allowlist of a route. `methods: ["*"]` allows every method. */
 export interface CredentialRoutePolicy {

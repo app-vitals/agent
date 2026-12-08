@@ -8,7 +8,7 @@
  */
 
 /** `<plugin>@<marketplace>`: the platform's own baked marketplace plugin. */
-export const AGENT_PLATFORM_PLUGIN = "agent-platform@app-vitals-agent";
+export const AGENT_PLATFORM_PLUGIN: string = "agent-platform@app-vitals-agent";
 
 export const DEFAULT_PLATFORM_PLUGINS: readonly string[] = [
   AGENT_PLATFORM_PLUGIN,

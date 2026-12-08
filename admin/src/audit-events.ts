@@ -12,8 +12,8 @@
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { BadRequestError } from "./errors.ts";
 
-export const AUDIT_EVENTS_DEFAULT_LIMIT = 50;
-export const AUDIT_EVENTS_MAX_LIMIT = 200;
+export const AUDIT_EVENTS_DEFAULT_LIMIT: number = 50;
+export const AUDIT_EVENTS_MAX_LIMIT: number = 200;
 
 export interface AuditEventRecord {
   id: string;

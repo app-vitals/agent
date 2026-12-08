@@ -65,7 +65,7 @@ export function asFetch(
   return fn as unknown as typeof fetch;
 }
 
-export const TOKEN_EXCHANGE_PATH = "/v1/oauth/token";
+export const TOKEN_EXCHANGE_PATH: string = "/v1/oauth/token";
 
 export interface RecordedFixtureFetch {
   fetchFn: typeof fetch;

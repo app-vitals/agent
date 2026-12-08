@@ -50,13 +50,13 @@ export const DEFAULT_AUDIT_RETENTION_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
  * boot and resets on every restart, so without this a service restarted more
  * than once a day would never sweep.
  */
-export const AUDIT_RETENTION_STARTUP_DELAY_MS = 60_000;
+export const AUDIT_RETENTION_STARTUP_DELAY_MS: number = 60_000;
 
 /** Default retention period in days. */
-export const DEFAULT_AUDIT_RETENTION_DAYS = 365;
+export const DEFAULT_AUDIT_RETENTION_DAYS: number = 365;
 
-export const AUDIT_RETENTION_BATCH_SIZE = 1000;
-export const AUDIT_RETENTION_MAX_BATCHES_PER_TICK = 100;
+export const AUDIT_RETENTION_BATCH_SIZE: number = 1000;
+export const AUDIT_RETENTION_MAX_BATCHES_PER_TICK: number = 100;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

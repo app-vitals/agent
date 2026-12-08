@@ -50,7 +50,7 @@ export interface InstallationReposPort extends AppInstallationPort {
   ): Promise<InstalledOrgsResult>;
 }
 
-export const NO_INSTALLATION_REASON =
+export const NO_INSTALLATION_REASON: string =
   "No installation of the agent GitHub App was found on any org the installer can reach (matched by client id or slug). Check the App installation and the client id and slug stored on the agent App.";
 
 export interface InstallationRepoView {

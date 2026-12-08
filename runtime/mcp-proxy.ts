@@ -25,7 +25,7 @@ import {
 // ─── Names ────────────────────────────────────────────────────────────────────
 
 /** Separator between the backend name and the backend's own tool name. */
-export const TOOL_NAMESPACE_SEPARATOR = "__";
+export const TOOL_NAMESPACE_SEPARATOR: string = "__";
 
 /**
  * Backend names are alphanumeric runs joined by single `-` or `_`, so a name
@@ -498,7 +498,7 @@ export class McpProxy {
 // ─── Loopback guard ───────────────────────────────────────────────────────────
 
 /** Default bind address for any proxy listener. */
-export const MCP_PROXY_DEFAULT_HOST = "127.0.0.1";
+export const MCP_PROXY_DEFAULT_HOST: string = "127.0.0.1";
 
 /**
  * Returns `host` when it is a loopback address and throws otherwise. The proxy

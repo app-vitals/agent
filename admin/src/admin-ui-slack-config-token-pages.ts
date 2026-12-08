@@ -16,7 +16,7 @@ import {
 } from "./admin-ui-settings-layout.ts";
 import { escapeHtml } from "./admin-ui-styles.ts";
 
-export const ADMIN_SLACK_CONFIG_TOKEN_PATH =
+export const ADMIN_SLACK_CONFIG_TOKEN_PATH: string =
   "/admin/settings/slack-config-token";
 
 const BASE = ADMIN_SLACK_CONFIG_TOKEN_PATH;

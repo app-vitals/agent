@@ -19,7 +19,7 @@ type SecretEnvVar = (typeof SECRET_ENV_VARS)[number];
  * except SENTRY_DSN, a client DSN that is not secret but must not let a spawned
  * session (or any `bun test` it runs) build a real Sentry client.
  */
-export const RUNTIME_ONLY_ENV_VARS = [
+export const RUNTIME_ONLY_ENV_VARS: readonly string[] = [
   // Legacy GitHub App env keys: no longer read (Apps come from the config
   // bundle), kept only to strip any leftover value from a child's env.
   "GH_APP_PRIVATE_KEY",
@@ -31,7 +31,7 @@ export const RUNTIME_ONLY_ENV_VARS = [
   "SENTRY_DSN",
   "GROQ_API_KEY",
   "ELEVENLABS_API_KEY",
-] as const satisfies readonly (SecretEnvVar | "SENTRY_DSN")[];
+] satisfies readonly (SecretEnvVar | "SENTRY_DSN")[];
 
 /**
  * Secrets that pass through to the child. Some the child uses directly (skills,
@@ -39,7 +39,7 @@ export const RUNTIME_ONLY_ENV_VARS = [
  * services: the platform never writes them onto an agent, so one present on an
  * agent was set there on purpose by an operator and is kept.
  */
-export const CHILD_ALLOWED_SECRET_ENV_VARS = [
+export const CHILD_ALLOWED_SECRET_ENV_VARS: readonly string[] = [
   "ANTHROPIC_API_KEY",
   "CLAUDE_CODE_OAUTH_TOKEN",
   "GH_TOKEN",
@@ -59,7 +59,7 @@ export const CHILD_ALLOWED_SECRET_ENV_VARS = [
   "SHIPWRIGHT_CHAT_PUSH_WEBHOOK_TOKEN",
   "SHIPWRIGHT_CHAT_SERVICE_ADMIN_TOKEN",
   "GOOGLE_CLIENT_SECRET",
-] as const satisfies readonly SecretEnvVar[];
+] satisfies readonly SecretEnvVar[];
 
 /**
  * Secrets the child receives under a different name. The tools-kind token is
@@ -67,9 +67,9 @@ export const CHILD_ALLOWED_SECRET_ENV_VARS = [
  * the tools variable itself is not passed on. The runtime keeps the pod's own
  * SHIPWRIGHT_AGENT_API_KEY for its admin calls.
  */
-export const MAPPED_ENV_VARS = [
+export const MAPPED_ENV_VARS: readonly string[] = [
   "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
-] as const satisfies readonly SecretEnvVar[];
+] satisfies readonly SecretEnvVar[];
 
 const TOOLS_KEY = "SHIPWRIGHT_AGENT_TOOLS_API_KEY";
 const AGENT_KEY = "SHIPWRIGHT_AGENT_API_KEY";
@@ -77,14 +77,14 @@ const AGENT_KEY = "SHIPWRIGHT_AGENT_API_KEY";
 let warnedMissingToolsKey = false;
 
 /** Upstream URL vars a broker route can replace in the child env. */
-export const BROKER_ROUTABLE_URL_VARS = [
+export const BROKER_ROUTABLE_URL_VARS: readonly string[] = [
   "SHIPWRIGHT_TASK_STORE_URL",
   "SHIPWRIGHT_API_URL",
   "SHIPWRIGHT_CHAT_SERVICE_URL",
-] as const;
+];
 
 /** Stands in for a brokered token so `-z $TOKEN` checks still pass. */
-export const BROKER_PLACEHOLDER_TOKEN = "broker-managed";
+export const BROKER_PLACEHOLDER_TOKEN: string = "broker-managed";
 
 export interface ChildEnvBrokerRoute {
   /** Route name: the first path segment on the broker. */

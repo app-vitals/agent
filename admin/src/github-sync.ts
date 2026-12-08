@@ -87,23 +87,25 @@ import type {
 } from "./user-repo-access-resolver.ts";
 
 /** `planHash` of the audit row a sync apply writes. */
-export const GITHUB_SYNC_AUDIT_PLAN_HASH = "sync:apply";
+export const GITHUB_SYNC_AUDIT_PLAN_HASH: string = "sync:apply";
 
-export const STILL_PUSHABLE_REASON =
+export const STILL_PUSHABLE_REASON: string =
   "the bound user can still push to this repo";
-export const NOT_ADDABLE_REASON = "the bound user cannot push to this repo";
-export const ALREADY_INSTALLED_REASON = "already on the agent installation";
-export const NOT_INSTALLED_ORG_REASON =
+export const NOT_ADDABLE_REASON: string =
+  "the bound user cannot push to this repo";
+export const ALREADY_INSTALLED_REASON: string =
+  "already on the agent installation";
+export const NOT_INSTALLED_ORG_REASON: string =
   "the agent App is not installed on this org";
-export const REVERIFY_FAILED_REASON =
+export const REVERIFY_FAILED_REASON: string =
   "the live permission re-check failed, so the removal was dropped";
-export const NOT_PRESENT_REASON =
+export const NOT_PRESENT_REASON: string =
   "not on the agent installation or in the agent's repos";
-export const ARCHIVED_REASON =
+export const ARCHIVED_REASON: string =
   "the repo is archived (read-only), so it is not added to the installation";
 
 /** Shown for an org whose agent installation is on All repositories. */
-export const ALL_REPOS_INSTALLATION_REASON =
+export const ALL_REPOS_INSTALLATION_REASON: string =
   "Sync does not work when the app has access to all repositories; uninstall the app and install again with selected repositories.";
 
 export interface SyncLists {

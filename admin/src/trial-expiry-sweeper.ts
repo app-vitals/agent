@@ -59,7 +59,7 @@ export interface TrialExpirySweepResult {
 }
 
 /** Default cadence of the trial-expiry sweeper. */
-export const DEFAULT_TRIAL_EXPIRY_SWEEP_INTERVAL_MS = 60_000;
+export const DEFAULT_TRIAL_EXPIRY_SWEEP_INTERVAL_MS: number = 60_000;
 
 /**
  * Resolve the trial-expiry sweeper's tick interval from the environment.

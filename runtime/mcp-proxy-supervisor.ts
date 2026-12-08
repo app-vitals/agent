@@ -39,7 +39,7 @@ import { stripNonProxyMcpEntries } from "./mcp-proxy-namespace.ts";
 import { encodeHandoff } from "./mcp-proxy-protocol.ts";
 
 /** The single MCP entry name Claude sees; tools are `mcp__proxy__{backend}__{tool}`. */
-export const MCP_PROXY_ENTRY_NAME = "proxy";
+export const MCP_PROXY_ENTRY_NAME: string = "proxy";
 
 // ─── ~/.claude.json ───────────────────────────────────────────────────────────
 

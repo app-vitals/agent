@@ -13,7 +13,7 @@ import { SECRET_ENV_VARS } from "@app-vitals/agent-lib/secret-env-vars";
 import type { AgentEnvService } from "./agent-envs.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
 
-export const TOOLS_TOKEN_ENV_KEY = "SHIPWRIGHT_AGENT_TOOLS_API_KEY";
+export const TOOLS_TOKEN_ENV_KEY: string = "SHIPWRIGHT_AGENT_TOOLS_API_KEY";
 
 export type EnsureToolsTokenResult = "created" | "unchanged";
 

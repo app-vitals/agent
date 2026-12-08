@@ -1380,14 +1380,14 @@ export const AgentCredentialRouteResolvedSchema = z
 // shipwright-loop cron can dispatch (PDR-4.1 added "plan-session"/"prd" to the
 // wider pipeline) — see PMC-1.1.
 
-export const AGENT_PHASES = [
+export const AGENT_PHASES: readonly string[] = [
   "prd",
   "plan-session",
   "review",
   "patch",
   "deploy",
   "dev-task",
-] as const;
+];
 
 // ─── AgentEnv ─────────────────────────────────────────────────────────────────
 

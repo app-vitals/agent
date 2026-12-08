@@ -53,7 +53,7 @@ export function setLiveClaudeConfig(patch: Partial<LiveClaudeConfig>): void {
  * agent with no AgentTool rows (or a 404'd config bundle) no longer gets
  * Bash/WebSearch/WebFetch/Agent for free.
  */
-export const FLOOR_TOOLS = [
+export const FLOOR_TOOLS: readonly string[] = [
   "Read",
   "Write",
   "Edit",

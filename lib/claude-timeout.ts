@@ -7,4 +7,4 @@
  * idle timer keeps resetting) but never converges — e.g. a runaway loop that
  * keeps emitting output without ever finishing.
  */
-export const DEFAULT_CLAUDE_TIMEOUT_MS = 3_600_000;
+export const DEFAULT_CLAUDE_TIMEOUT_MS: number = 3_600_000;

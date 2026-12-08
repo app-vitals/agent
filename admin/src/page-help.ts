@@ -12,6 +12,7 @@ import { renderInfoTip } from "./admin-ui-info-tip.ts";
 import { isValidCronHelp } from "./cron-help.ts";
 
 /** The platform pages that can show page-level help. */
+// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const PAGE_HELP_SLOTS = [
   "agent-detail",
   "new-agent",

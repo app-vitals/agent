@@ -16,8 +16,8 @@ export { escapeHtml };
  * can assert against the actual numeric constant instead of grepping for a
  * hardcoded literal like "640px" in the rendered HTML string.
  */
-export const BREAKPOINT_MOBILE_MAX = 640;
-export const BREAKPOINT_TABLET_MAX = 960;
+export const BREAKPOINT_MOBILE_MAX: number = 640;
+export const BREAKPOINT_TABLET_MAX: number = 960;
 
 export function baseStyles(): string {
   return `${toolbarBaseStyles()}

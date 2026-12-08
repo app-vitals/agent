@@ -28,7 +28,7 @@ function validEnv(raw: string | undefined, re: RegExp): string | undefined {
 }
 
 /** More removals than this need confirmRemovals. */
-export const MAX_UNCONFIRMED_REMOVALS = 10;
+export const MAX_UNCONFIRMED_REMOVALS: number = 10;
 
 /** One of an agent's own GitHub Apps, as the installation code matches it. */
 export interface AgentAppRef {
@@ -149,7 +149,7 @@ export interface InstallationAuditPort {
 }
 
 /** Skip reason when the agent has no usable GitHub App. */
-export const MISSING_APP_ID_REASON =
+export const MISSING_APP_ID_REASON: string =
   "agent has no GitHub App (its own GitHub App is not set up)";
 
 /** Prisma-backed audit store (GitHubReconcileAudit). */

@@ -20,15 +20,15 @@ import type { Hono, MiddlewareHandler } from "hono";
 import type { AdminUIEnv } from "./admin-ui.ts";
 import type { PushService } from "./push-service.ts";
 
-export const PUSH_TEST_PATH = "/admin/push/test";
+export const PUSH_TEST_PATH: string = "/admin/push/test";
 
 /** Fixed payload — shape matches what the service worker's `push` handler reads. */
-export const PUSH_TEST_PAYLOAD = {
+export const PUSH_TEST_PAYLOAD: Record<string, string> = {
   title: "Shipwright test notification",
   body: "Push notifications are working on this device.",
   url: "/admin/settings/notifications",
   tag: "shipwright-push-test",
-} as const;
+};
 
 export interface PushTestRouteDeps {
   requireAuth: MiddlewareHandler<AdminUIEnv>;

@@ -81,7 +81,7 @@ export function renderToolbarLogo(logoUrl: string | undefined): string {
 }
 
 /** localStorage key holding the visitor's saved theme: "light" or "dark". */
-export const THEME_STORAGE_KEY = "shipwright-theme";
+export const THEME_STORAGE_KEY: string = "shipwright-theme";
 
 /** Light palette (`:root`) and dark palette (`:root[data-theme="dark"]`). */
 const THEME_LIGHT: Record<string, string> = {
@@ -161,7 +161,10 @@ const THEME_DARK: Record<string, string> = {
 };
 
 /** The two palettes as plain objects, keyed by token name (no `--vos-` prefix). */
-export const THEME_PALETTES = { light: THEME_LIGHT, dark: THEME_DARK } as const;
+export const THEME_PALETTES: Record<string, Record<string, string>> = {
+  light: THEME_LIGHT,
+  dark: THEME_DARK,
+};
 
 function declarations(palette: Record<string, string>): string {
   return Object.entries(palette)
