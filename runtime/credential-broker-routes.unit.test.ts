@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   AdminCredentialRouteRegistry,
   hasEnabledCredentialRoutes,
+  listEnabledCredentialRoutes,
   type ResolvedCredentialRoute,
   toBrokerRoutes,
 } from "./credential-broker-routes.ts";
@@ -41,10 +42,31 @@ describe("toBrokerRoutes", () => {
     ]);
   });
 
-  it("skips git/gh routes and github-app sources (later route types)", () => {
+  it("serves git routes (kind kept) with agent-env/literal credentials", () => {
     expect(
       toBrokerRoutes([
-        { ...HTTP_ENV, kind: "git" },
+        {
+          ...HTTP_ENV,
+          name: "git",
+          kind: "git",
+          upstream: "https://github.com",
+          policy: { methods: ["*"], paths: ["/acme/**"] },
+        },
+      ]),
+    ).toEqual([
+      {
+        name: "git",
+        kind: "git",
+        upstream: "https://github.com",
+        policy: { methods: ["*"], paths: ["/acme/**"] },
+        credential: SECRET,
+      },
+    ]);
+  });
+
+  it("skips gh routes and github-app sources (later route types)", () => {
+    expect(
+      toBrokerRoutes([
         { ...HTTP_ENV, kind: "gh" },
         { ...HTTP_ENV, credential: { source: "github-app", value: null } },
       ]),
@@ -138,7 +160,42 @@ describe("AdminCredentialRouteRegistry", () => {
   });
 });
 
+describe("listEnabledCredentialRoutes", () => {
+  it("lists enabled routes by name and kind", async () => {
+    const f = fakeFetch(() =>
+      Response.json({
+        routes: [
+          { name: "git", kind: "git", enabled: true },
+          { name: "t", kind: "http", enabled: false },
+        ],
+      }),
+    );
+    expect(
+      await listEnabledCredentialRoutes({
+        apiUrl: "http://admin.test",
+        agentId: "a1",
+        apiKey: KEY,
+        fetch: f.fn,
+      }),
+    ).toEqual([{ name: "git", kind: "git" }]);
+  });
+});
+
 describe("hasEnabledCredentialRoutes", () => {
+  it("is true with only an enabled git route (git routes opt in)", async () => {
+    const f = fakeFetch(() =>
+      Response.json({ routes: [{ name: "g", kind: "git", enabled: true }] }),
+    );
+    expect(
+      await hasEnabledCredentialRoutes({
+        apiUrl: "http://admin.test",
+        agentId: "a1",
+        apiKey: KEY,
+        fetch: f.fn,
+      }),
+    ).toBe(true);
+  });
+
   const base = { apiUrl: "http://admin.test", agentId: "a1", apiKey: KEY };
 
   it("is true when the masked list has an enabled http route", async () => {

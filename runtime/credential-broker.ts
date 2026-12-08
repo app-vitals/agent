@@ -4,8 +4,9 @@
  * The credential broker's HTTP forwarder. It listens on loopback only and
  * serves `http://127.0.0.1:<port>/<route>/<path>`: for a known route whose
  * method/path policy allows the call, it forwards to `<upstream><path>` with
- * the route's credential in `Authorization: Bearer ...` (any client-supplied
- * Authorization is replaced), so the caller never holds the value.
+ * the route's credential in `Authorization: Bearer ...` (HTTP Basic for `git`
+ * routes; any client-supplied Authorization is replaced), so the caller never
+ * holds the value.
  *
  * - Policy: credential-broker-policy.ts. A disallowed call gets 403 and never
  *   reaches the upstream.
@@ -18,6 +19,7 @@
  * Runs inside the non-dumpable broker child (credential-broker-child.ts).
  */
 
+import { gitBasicAuth, gitRequestAllowed } from "./credential-broker-git.ts";
 import {
   type CredentialRoutePolicy,
   isSafeRoutePath,
@@ -33,6 +35,13 @@ export const CREDENTIAL_BROKER_DEFAULT_HOST = "127.0.0.1";
 /** A route the broker serves. `credential` is a secret: never log it. */
 export interface BrokerRoute {
   name: string;
+  /**
+   * `http` (default): any method/path the policy allows, bearer credential.
+   * `git`: smart-HTTP forwarder (credential-broker-git.ts), Basic credential,
+   * policy paths are repo scope, response bodies are passed through
+   * unredacted (packfiles are binary; headers are still redacted).
+   */
+  kind?: "http" | "git";
   /** Base URL; the request path below the route name is appended to it. */
   upstream: string;
   policy: CredentialRoutePolicy;
@@ -173,7 +182,13 @@ export function createCredentialBrokerHandler(
       finish("unknown-route", 404, routeName || null);
       return jsonError(404, "unknown credential route");
     }
-    if (!isSafeRoutePath(path) || !policyAllows(route.policy, method, path)) {
+    const isGit = route.kind === "git";
+    const allowed =
+      isSafeRoutePath(path) &&
+      (isGit
+        ? gitRequestAllowed(route.policy, method, path, url.search)
+        : policyAllows(route.policy, method, path));
+    if (!allowed) {
       finish("denied", 403, route.name);
       return jsonError(403, "forbidden by credential route policy");
     }
@@ -189,7 +204,10 @@ export function createCredentialBrokerHandler(
       }
     });
     // Overwrite, never append: the client's Authorization was dropped above.
-    headers.set("authorization", `Bearer ${route.credential}`);
+    headers.set(
+      "authorization",
+      isGit ? gitBasicAuth(route.credential) : `Bearer ${route.credential}`,
+    );
 
     let upstream: Response;
     try {
@@ -216,7 +234,9 @@ export function createCredentialBrokerHandler(
     finish("allowed", upstream.status, route.name);
     const body =
       upstream.body && method !== "HEAD"
-        ? upstream.body.pipeThrough(redactor.stream())
+        ? isGit
+          ? upstream.body
+          : upstream.body.pipeThrough(redactor.stream())
         : null;
     return new Response(body, {
       status: upstream.status,

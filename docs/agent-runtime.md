@@ -66,7 +66,14 @@ kubelet probes stay green during setup.
    [agent-ops.md](./agent-ops.md#removal-and-the-ledger)), clone newly
    configured repos, and start Slack if credentials have appeared. Each tick then
   refreshes the credential broker (`syncCredentialBroker()` in `boot.ts`), which
-  stays unstarted until the agent has an enabled `http` credential route.
+  stays unstarted until the agent has an enabled `http` or `git` credential route.
+  While a `git` route is enabled and the broker runs, each sync re-asserts
+  `git config --global url.http://127.0.0.1:<port>/<route>/.insteadOf https://github.com/`
+  (`credential-broker-git.ts`), so git reaches the broker, which injects the
+  credential as HTTP Basic; the credential helper is not consulted for those
+  URLs. The `git` route's `policy.paths` are repo scope (`/<owner>/<repo>`,
+  `/<owner>/*`, `/<owner>/**`); only `info/refs`, `git-upload-pack` and
+  `git-receive-pack` are served, and force-push/ref delete are allowed.
    The repeat ticks are wrapped in `singleFlight()` (`single-flight.ts`): a tick
    that outlasts the 60 s interval is skipped with a `[config-sync] tick skipped`
    warning rather than overlapping the next, since plugin installs spawn
