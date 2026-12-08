@@ -187,5 +187,6 @@ Prisma mocking. Smoke tests drive the Hono apps through `app.request()`, except
 - [configuration-agent.md](configuration-agent.md): agent runtime environment variable reference.
 - [library-chart.md](library-chart.md): the `agent-platform` Helm library chart, its extension-list contract, versioning and stable names.
 - [observability.md](observability.md): optional Sentry reporting for the admin and runtime services.
+- [audit-trail.md](audit-trail.md): the admin audit trail, its retention, client IP handling and how to audit a new route.
 - [anthropic-usage-by-agent.md](anthropic-usage-by-agent.md): splitting Anthropic usage by per-agent service account.
 - `CLAUDE.md` section "Database env vars": the per-service `DATABASE_URL_*` convention.
