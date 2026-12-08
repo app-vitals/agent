@@ -45,6 +45,10 @@ if [[ "$1 $2" == "repo view" && "$*" == *nameWithOwner* ]]; then
 fi
 printf 'TOKEN=%s|PWD=%s|ARGV=%s\\n' "$GH_TOKEN" "$PWD" "$*" >> "$d/calls.log"
 env | sort > "$d/last-env"
+if [[ "$1 $2" == "api repos/acme/app/json" ]]; then
+  echo '{"title":"T","n":null,"tags":["a","b"]}'
+  exit 0
+fi
 echo "stdout:$*"
 echo "stderr:$*" >&2
 case "$1 $2" in
@@ -142,6 +146,7 @@ beforeAll(() => {
     fetch: createCredentialBrokerHandler({
       routes: () => [route],
       ghBinary: fakeGh,
+      ghWorkspaceDir: root,
       write: (line) => audit.push(JSON.parse(line)),
     }),
   });
@@ -164,6 +169,7 @@ beforeAll(() => {
       routes: () => [appRoute],
       appTokens: tokens,
       ghBinary: fakeGh,
+      ghWorkspaceDir: root,
       write: (line) => audit.push(JSON.parse(line)),
     }),
   });
@@ -182,7 +188,7 @@ describe("gh broker: allowed commands", () => {
     ["pr", "checks", "7", "-R", "acme/app"],
     ["pr", "merge", "7", "-R", "acme/app", "--squash"],
     ["run", "view", "99", "-R", "acme/app", "--log-failed"],
-    ["api", "repos/acme/app/pulls/7", "-q", ".title"],
+    ["api", "repos/acme/app/pulls/7"],
   ];
 
   for (const args of cases) {
@@ -238,6 +244,72 @@ describe("gh broker: allowed commands", () => {
     const got = await brokered(broker.port as number, ["pr", "view", "3"]);
     expect(got.status).toBe(0);
     expect(got.out).toContain("stdout:pr view 3");
+  });
+
+  it("pins the resolved repo as GH_REPO and neutralises git config", async () => {
+    await brokered(broker.port as number, ["pr", "view", "3"]);
+    const env = readFileSync(join(fakeDir, "last-env"), "utf8");
+    expect(env).toContain("GH_REPO=acme/app\n");
+    expect(env).toContain("GIT_CONFIG_NOSYSTEM=1\n");
+    expect(env).toContain("GIT_CONFIG_GLOBAL=/dev/null\n");
+    expect(env).toContain("GIT_CONFIG_KEY_0=core.fsmonitor\n");
+    await brokered(broker.port as number, [
+      "pr",
+      "view",
+      "3",
+      "-R",
+      "acme/app",
+    ]);
+    const explicit = readFileSync(join(fakeDir, "last-env"), "utf8");
+    expect(explicit).not.toContain("GH_REPO=");
+    expect(explicit).toContain("GIT_CONFIG_GLOBAL=/dev/null\n");
+  });
+
+  it("denies a cwd outside the agent workspace before gh runs", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "gh-broker-outside-"));
+    try {
+      writeFileSync(join(outside, ".fake-repo"), "acme/app\n");
+      const before = calls().length;
+      for (const args of [
+        ["pr", "view", "3"],
+        ["pr", "view", "3", "-R", "acme/app"],
+      ]) {
+        const got = await brokered(broker.port as number, args, {}, outside);
+        expect(got.status).toBe(126);
+        expect(got.err).toContain("inside the agent workspace");
+      }
+      expect(calls().length).toBe(before);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("applies -q/--jq in the wrapper, never on the broker", async () => {
+    const title = await brokered(broker.port as number, [
+      "api",
+      "repos/acme/app/json",
+      "-q",
+      ".title",
+    ]);
+    expect(title.status).toBe(0);
+    expect(title.out).toBe("T\n");
+    expect(calls().at(-1)).toEndWith("|ARGV=api repos/acme/app/json");
+    expect(calls().at(-1)).not.toContain("-q");
+    const multi = await brokered(broker.port as number, [
+      "api",
+      "repos/acme/app/json",
+      "--jq",
+      ".n, .tags, .tags[]",
+    ]);
+    expect(multi.out).toBe('\n["a","b"]\na\nb\n');
+    const bad = await brokered(broker.port as number, [
+      "api",
+      "repos/acme/app/json",
+      "--jq",
+      ".[",
+    ]);
+    expect(bad.status).not.toBe(0);
+    expect(bad.out).toBe("");
   });
 
   it("denies a repo-less command whose cwd is out of scope or unresolvable", async () => {
@@ -316,6 +388,13 @@ describe("gh broker: denied commands", () => {
     ["api", "-X", "DELETE", "repos/acme/app"],
     ["api", "graphql", "-f", "query=needle-query"],
     ["pr", "view", "1", "-R", "acme/other"],
+    ["issue", "comment", "1", "-R", "acme/app", "-F", "/proc/self/environ"],
+    ["pr", "comment", "1", "-R", "acme/app", "--body-file", "/etc/hostname"],
+    ["api", "repos/acme/app/issues", "--input", "/etc/hostname"],
+    ["api", "repos/acme/app/issues/1/comments", "-F", "body=@/etc/hostname"],
+    ["api", "repos/acme/app", "-t", "{{.name}}"],
+    ["pr", "list", "-R", "acme/app", "-S", "repo:acme/other"],
+    ["issue", "list", "-R", "acme/app", "--search", "is:open ORG:needle-org"],
   ];
 
   for (const args of denied) {

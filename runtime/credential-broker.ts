@@ -96,6 +96,8 @@ export interface CreateCredentialBrokerHandlerOptions {
   fetch?: typeof fetch;
   /** Path of the real `gh` for `gh` routes; resolved from PATH when absent. */
   ghBinary?: string;
+  /** The agent workspace; a `gh` request cwd must be inside it (unset: denied). */
+  ghWorkspaceDir?: string;
   /** Audit-line sink (one JSON object per call). */
   write?: (line: string) => void;
   now?: () => number;
@@ -214,6 +216,7 @@ export function createCredentialBrokerHandler(
         appTokens: options.appTokens,
         redactor,
         ghBinary: options.ghBinary,
+        workspaceDir: options.ghWorkspaceDir,
       });
       finish(out.decision, out.status, route.name, out.command);
       return out.response;

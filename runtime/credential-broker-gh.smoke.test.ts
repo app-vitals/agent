@@ -63,6 +63,7 @@ describe.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(
         agentId: "smoke-gh-agent",
         apiKey: KEY,
         port: 0,
+        workspaceDir: root,
         parentEnv: {
           ...process.env,
           PATH: `${bin}:${process.env.PATH ?? ""}`,
@@ -80,9 +81,9 @@ describe.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(
     });
 
     // Async spawn: the fake admin shares this process's event loop.
-    async function gh(args: string[]) {
+    async function gh(args: string[], cwd = root) {
       const proc = Bun.spawn([WRAPPER, ...args], {
-        cwd: root,
+        cwd,
         env: {
           PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
           SHIPWRIGHT_GH_BROKER_URL: `http://127.0.0.1:${sup.port}/gh`,
@@ -115,6 +116,19 @@ describe.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(
         const r = await gh(args);
         expect(r.status).toBe(126);
         expect(r.err).toContain("denied");
+      }
+      expect(existsSync(log) ? readFileSync(log, "utf8") : "").toBe(before);
+    });
+
+    test("a cwd outside the agent workspace is refused before gh runs", async () => {
+      const before = existsSync(log) ? readFileSync(log, "utf8") : "";
+      const outside = mkdtempSync(join(tmpdir(), "gh-smoke-outside-"));
+      try {
+        const r = await gh(["pr", "view", "5", "-R", "acme/app"], outside);
+        expect(r.status).toBe(126);
+        expect(r.err).toContain("inside the agent workspace");
+      } finally {
+        rmSync(outside, { recursive: true, force: true });
       }
       expect(existsSync(log) ? readFileSync(log, "utf8") : "").toBe(before);
     });

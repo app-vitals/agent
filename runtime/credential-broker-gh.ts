@@ -19,13 +19,20 @@
  *    `pr checkout` needs local git credentials; use the git route.
  *  - Flags are checked against a per-form table; an unknown flag denies the
  *    command. Flags that need a terminal or the broker host (`--web`,
- *    `--editor`, `--recover`) are not in the tables.
+ *    `--editor`, `--recover`) are not in the tables. Flags that would read a
+ *    broker-host file or evaluate an expression with the token in gh's env
+ *    are denied with a reason: `--body-file`, `api --input`, `api -F k=@file`,
+ *    `--jq` (the gh wrapper applies it locally, see splitGhJqFilter) and the
+ *    output `--template`. A `--search` naming `repo:`/`org:`/`user:`/`owner:`
+ *    is denied, as GitHub would OR it with the scoped repo.
  *  - `api`: exactly one relative endpoint under `repos/`, `orgs/`, `users/`,
  *    `search/` or `rate_limit`; no `graphql`, absolute URL, placeholder,
- *    `--hostname`, `--input` on a GET, or header other than Accept and
- *    X-GitHub-Api-Version. The method is the explicit one, else POST when
- *    fields or `--input` are given (as gh does), else GET. A non-GET method
- *    is allowed only on the WRITE_RULES paths of a repo.
+ *    `--hostname`, or header other than Accept and X-GitHub-Api-Version. The
+ *    method is the explicit one, else POST when fields are given (as gh
+ *    does), else GET. A non-GET method is allowed only on the WRITE_RULES
+ *    paths of a repo.
+ *  - cwd: must be inside the agent workspace (`workspaceDir`, symlinks
+ *    resolved); without one every command is denied.
  *  - Methods: a read-only form needs GET (or `*`) in `policy.methods`; a
  *    mutating form needs `*` or a mutating method.
  *  - Repo scope: `policy.paths` are repo patterns exactly as for the git kind
@@ -35,13 +42,16 @@
  *    `/<o>/**`), `search/` needs whole-scope (`/**`). With no explicit
  *    target (`pr`, `issue`, `run`, `repo view` in a directory) the broker
  *    asks gh itself which repo the cwd resolves to and checks that against
- *    the scope; an unresolvable cwd is denied. URL arguments
+ *    the scope; an unresolvable cwd is denied, and the resolved repo is
+ *    pinned as GH_REPO for the run. URL arguments
  *    (`gh pr view https://...`) are denied, as they could name another repo.
  *  - Token: the target repo's owner, else the client's owner hint
  *    ($SHIPWRIGHT_GH_OWNER); `github-app` routes take it from the AppTokenStore.
  *  - Env of the real gh: GH_TOKEN plus the broker's own PATH (without the
  *    wrapper directory, so gh never resolves back to scripts/bin/gh), HOME,
- *    locale, certificates and proxies.
+ *    locale, certificates and proxies; no system or global git config, and
+ *    command-line git config that disables program-running keys of the
+ *    repo-local config (GH_GIT_CONFIG_OVERRIDES).
  *
  * Audit lines carry the matched form (`pr view`) and never an argument,
  * flag value, endpoint or body.
@@ -92,6 +102,8 @@ function spec(text: string): FlagSpec {
   return out;
 }
 
+// `--jq`, `--template`, `--body-file` and (on `api`) `--input` are parsed so
+// they can be refused with a clear reason (see hostSideFlagReason).
 const JSON_FLAGS = "json= q/jq= t/template=";
 const BODY_FLAGS = "b/body= F/body-file=";
 
@@ -253,11 +265,21 @@ const ALLOWED_HEADERS = new Set(["accept", "x-github-api-version"]);
 
 // ─── Parsing ──────────────────────────────────────────────────────────────────
 
+interface FlagValue {
+  name: string;
+  value: string;
+  /** Index range `[start, end]` of the flag (and its value) in `args`. */
+  start: number;
+  end: number;
+  /** The flag shares its token with other short flags (`-iq .x`). */
+  bundled: boolean;
+}
+
 type ParsedFlags =
   | {
       ok: true;
       positionals: string[];
-      values: Array<{ name: string; value: string }>;
+      values: FlagValue[];
       bools: Set<string>;
     }
   | { ok: false; reason: string };
@@ -265,9 +287,10 @@ type ParsedFlags =
 /** Splits `args` into positionals and flags per `flags`; unknown flags fail. */
 function parseFlags(args: readonly string[], flags: FlagSpec): ParsedFlags {
   const positionals: string[] = [];
-  const values: Array<{ name: string; value: string }> = [];
+  const values: FlagValue[] = [];
   const bools = new Set<string>();
   for (let i = 0; i < args.length; i++) {
+    const start = i;
     const tok = args[i] as string;
     if (tok === "--") {
       positionals.push(...args.slice(i + 1));
@@ -289,7 +312,7 @@ function parseFlags(args: readonly string[], flags: FlagSpec): ParsedFlags {
       if (value === undefined) {
         return { ok: false, reason: `--${name} needs a value` };
       }
-      values.push({ name, value });
+      values.push({ name, value, start, end: i, bundled: false });
       continue;
     }
     if (tok.startsWith("-") && tok.length > 1) {
@@ -309,7 +332,7 @@ function parseFlags(args: readonly string[], flags: FlagSpec): ParsedFlags {
         if (value === undefined) {
           return { ok: false, reason: `-${char} needs a value` };
         }
-        values.push({ name, value });
+        values.push({ name, value, start, end: i, bundled: j > 1 });
         break;
       }
       continue;
@@ -432,12 +455,54 @@ function hasControlChar(s: string): boolean {
   return false;
 }
 
+/**
+ * Why a flag value would make the real gh read a file or evaluate an
+ * expression on the broker host, where the token is in its env; null when
+ * none does. `goTemplate`: the form's `--template` is gh's output template
+ * (a `--json` form or `api`), not an issue/PR template name.
+ */
+function hostSideFlagReason(
+  values: readonly FlagValue[],
+  goTemplate: boolean,
+): string | null {
+  for (const { name, value } of values) {
+    if (name === "body-file") {
+      return "--body-file reads a file on the broker host; pass the text with --body";
+    }
+    if (name === "input") {
+      return "gh api --input reads a file on the broker host; pass fields with -f/-F";
+    }
+    if (
+      name === "field" &&
+      value.slice(value.indexOf("=") + 1).startsWith("@")
+    ) {
+      return "gh api -F <key>=@<file> reads a file on the broker host; pass the value inline";
+    }
+    if (name === "jq") {
+      return "--jq is applied by the gh wrapper, not the broker; use the gh wrapper or pipe --json output to jq";
+    }
+    if (name === "template" && goTemplate) {
+      return "--template is not allowed through the broker; use --json with --jq";
+    }
+  }
+  return null;
+}
+
+/**
+ * A search qualifier that widens a `--search` beyond the `-R` repo: GitHub
+ * ORs repo/org/user qualifiers with the one gh adds. Matched case-insensitively
+ * at a word boundary, with or without a leading `-` or quote.
+ */
+const SCOPE_QUALIFIER = /(?:^|[^A-Za-z0-9_])(?:repo|org|user|owner)\s*:/i;
+
 function parseApi(
   policy: CredentialRoutePolicy,
   argv: readonly string[],
 ): GhCommandDecision {
   const flags = parseFlags(argv.slice(1), API_FLAGS);
   if (!flags.ok) return deny(argv, flags.reason);
+  const hostSide = hostSideFlagReason(flags.values, true);
+  if (hostSide) return deny(argv, hostSide);
   if (flags.positionals.length !== 1) {
     return deny(argv, "gh api needs exactly one endpoint");
   }
@@ -498,7 +563,7 @@ function parseApi(
     .filter((v) => v.name === "method")
     .map((v) => v.value.toUpperCase());
   const hasBody = flags.values.some((v) =>
-    ["field", "raw-field", "input"].includes(v.name),
+    ["field", "raw-field"].includes(v.name),
   );
   if (new Set(methods).size > 1) {
     return deny(argv, "gh api was given conflicting methods");
@@ -511,8 +576,6 @@ function parseApi(
       WRITE_RULES.some((r) => r.method === method && r.path.test(rest));
     if (!ok)
       return deny(argv, `gh api ${method} is not allowed on this endpoint`);
-  } else if (flags.values.some((v) => v.name === "input")) {
-    return deny(argv, "gh api --input is only allowed on a write");
   }
   if (!methodAllowed(policy, write, method)) {
     return deny(argv, "method not allowed by credential route policy");
@@ -547,6 +610,18 @@ export function ghCommandAllowed(
   }
   const flags = parseFlags(argv.slice(2), def.flags);
   if (!flags.ok) return deny(argv, flags.reason);
+  const hostSide = hostSideFlagReason(flags.values, def.flags.long.has("json"));
+  if (hostSide) return deny(argv, hostSide);
+  if (
+    flags.values.some(
+      (v) => v.name === "search" && SCOPE_QUALIFIER.test(v.value),
+    )
+  ) {
+    return deny(
+      argv,
+      "--search must not name a repo, org, user or owner; use -R <owner>/<repo>",
+    );
+  }
 
   let target: GhTarget = { kind: "cwd" };
   if (def.repoPositional) {
@@ -594,6 +669,45 @@ export function ghCommandAllowed(
     return deny(argv, "outside this route's repo scope");
   }
   return { allowed: true, plan: { form: key, write: def.write, target } };
+}
+
+export interface GhJqSplit {
+  /** argv without its `-q/--jq` flags. */
+  argv: string[];
+  /** The jq expression to apply on the client (the last one given); null for none. */
+  jq: string | null;
+}
+
+/**
+ * Takes `-q/--jq` off `argv` so the gh wrapper can apply it locally: on the
+ * broker host gh's jq could read the token from the environment. Returns argv
+ * unchanged (and jq null) when the command does not parse or `-q` is bundled
+ * with other short flags, so the broker refuses it with its own reason.
+ */
+export function splitGhJqFilter(argv: readonly string[]): GhJqSplit {
+  const unchanged = { argv: [...argv], jq: null };
+  const [cmd, sub] = argv;
+  let flagSpec: FlagSpec | undefined;
+  let offset = 2;
+  if (cmd === "api") {
+    flagSpec = API_FLAGS;
+    offset = 1;
+  } else if (cmd !== undefined && sub !== undefined) {
+    flagSpec = FORMS[ALIASES[`${cmd} ${sub}`] ?? `${cmd} ${sub}`]?.flags;
+  }
+  if (!flagSpec) return unchanged;
+  const flags = parseFlags(argv.slice(offset), flagSpec);
+  if (!flags.ok) return unchanged;
+  const jqFlags = flags.values.filter((v) => v.name === "jq");
+  if (jqFlags.length === 0 || jqFlags.some((v) => v.bundled)) return unchanged;
+  const drop = new Set<number>();
+  for (const v of jqFlags) {
+    for (let i = v.start; i <= v.end; i++) drop.add(i + offset);
+  }
+  return {
+    argv: argv.filter((_, i) => !drop.has(i)),
+    jq: (jqFlags.at(-1) as FlagValue).value,
+  };
 }
 
 // ─── Request body ─────────────────────────────────────────────────────────────
@@ -694,11 +808,35 @@ const INHERITED_ENV = [
   "no_proxy",
 ] as const;
 
-/** The env of the real gh: the token, a wrapper-free PATH and neutral basics. */
+/**
+ * Command-line git config (highest precedence) for every git that gh runs in
+ * the agent-controlled cwd: a repo-local .git/config must not run a program
+ * while GH_TOKEN is in the env.
+ */
+export const GH_GIT_CONFIG_OVERRIDES: ReadonlyArray<readonly [string, string]> =
+  [
+    ["core.fsmonitor", "false"],
+    ["core.hooksPath", "/dev/null"],
+    ["credential.helper", ""],
+    ["core.askPass", "false"],
+    ["core.sshCommand", "ssh"],
+    ["core.pager", "cat"],
+    ["core.editor", "false"],
+    ["sequence.editor", "false"],
+    ["log.showSignature", "false"],
+    ["protocol.ext.allow", "never"],
+  ];
+
+/**
+ * The env of the real gh: the token, a wrapper-free PATH, neutral basics and
+ * neutralised git config. `repo` pins gh's base repo (GH_REPO) to the one the
+ * scope check resolved, so a remote changed afterwards cannot redirect it.
+ */
 export function buildGhEnv(
   token: string,
   parentEnv: Record<string, string | undefined>,
   host: string | null,
+  repo?: GhRepoRef | null,
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const key of INHERITED_ENV) {
@@ -710,8 +848,38 @@ export function buildGhEnv(
   env.GH_PROMPT_DISABLED = "1";
   env.GH_NO_UPDATE_NOTIFIER = "1";
   env.GIT_TERMINAL_PROMPT = "0";
+  env.GIT_ASKPASS = "false";
+  env.GIT_CONFIG_NOSYSTEM = "1";
+  env.GIT_CONFIG_GLOBAL = "/dev/null";
+  env.GIT_CONFIG_COUNT = String(GH_GIT_CONFIG_OVERRIDES.length);
+  GH_GIT_CONFIG_OVERRIDES.forEach(([key, value], i) => {
+    env[`GIT_CONFIG_KEY_${i}`] = key;
+    env[`GIT_CONFIG_VALUE_${i}`] = value;
+  });
   if (host) env.GH_HOST = host;
+  if (repo) env.GH_REPO = `${repo.owner}/${repo.repo}`;
   return env;
+}
+
+/**
+ * `cwd` resolved through symlinks when it is `workspaceDir` or below it; null
+ * otherwise, or when no workspace is configured (fail closed).
+ */
+export function confineGhCwd(
+  cwd: string,
+  workspaceDir: string | undefined,
+): string | null {
+  if (!workspaceDir) return null;
+  let real: string;
+  let root: string;
+  try {
+    real = realpathSync(cwd);
+    root = realpathSync(workspaceDir);
+  } catch {
+    return null;
+  }
+  const prefix = root.endsWith("/") ? root : `${root}/`;
+  return real === root || real.startsWith(prefix) ? real : null;
 }
 
 /** A GitHub Enterprise host from the route upstream; null for github.com. */
@@ -846,6 +1014,11 @@ export interface GhExecContext {
   ghBinary?: string;
   /** Source of the env gh inherits; defaults to process.env. */
   parentEnv?: Record<string, string | undefined>;
+  /**
+   * The agent workspace; the request cwd must be inside it. Unset denies
+   * every command (fail closed).
+   */
+  workspaceDir?: string;
 }
 
 export interface GhExecOutcome {
@@ -905,6 +1078,15 @@ export async function handleGhExec(ctx: GhExecContext): Promise<GhExecOutcome> {
   if (!isDirectory(body.cwd)) {
     return fail("error", 400, "gh broker: cwd is not a directory", plan.form);
   }
+  const cwd = confineGhCwd(body.cwd, ctx.workspaceDir);
+  if (!cwd) {
+    return fail(
+      "denied",
+      403,
+      "gh broker: denied: cwd must be inside the agent workspace",
+      plan.form,
+    );
+  }
   const parentEnv = ctx.parentEnv ?? process.env;
   const ghBinary =
     ctx.ghBinary ?? resolveGhBinary(parentEnv.PATH ?? "") ?? null;
@@ -916,7 +1098,9 @@ export async function handleGhExec(ctx: GhExecContext): Promise<GhExecOutcome> {
       ? (ctx.appTokens?.tokenFor(owner) ?? null)
       : route.credential;
   const host = ghHostFromUpstream(route.upstream);
-  const envFor = (token: string) => buildGhEnv(token, parentEnv, host);
+  const envFor = (token: string, repo: GhRepoRef | null = null) =>
+    buildGhEnv(token, parentEnv, host, repo);
+  let pinnedRepo: GhRepoRef | null = null;
 
   let owner: string | null =
     plan.target.kind === "repo" || plan.target.kind === "owner"
@@ -932,7 +1116,7 @@ export async function handleGhExec(ctx: GhExecContext): Promise<GhExecOutcome> {
         plan.form,
       );
     }
-    const repo = await resolveCwdRepo(ghBinary, envFor(probe), body.cwd);
+    const repo = await resolveCwdRepo(ghBinary, envFor(probe), cwd);
     if (!repo || !ghRepoInScope(route.policy, repo.owner, repo.repo)) {
       return fail(
         "denied",
@@ -944,6 +1128,7 @@ export async function handleGhExec(ctx: GhExecContext): Promise<GhExecOutcome> {
       );
     }
     owner = repo.owner;
+    pinnedRepo = repo;
   }
   const token = tokenFor(owner);
   if (!token) {
@@ -962,8 +1147,8 @@ export async function handleGhExec(ctx: GhExecContext): Promise<GhExecOutcome> {
       streamGh({
         ghBinary,
         argv: body.argv,
-        cwd: body.cwd,
-        env: envFor(token),
+        cwd,
+        env: envFor(token, pinnedRepo),
         redactor,
       }),
       { headers: { "content-type": GH_FRAMES_CONTENT_TYPE } },

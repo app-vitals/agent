@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   buildGhEnv,
+  confineGhCwd,
+  GH_GIT_CONFIG_OVERRIDES,
   type GhCommandDecision,
   ghCommandAllowed,
   ghHostFromUpstream,
@@ -17,6 +19,7 @@ import {
   parseGhExecBody,
   pathWithoutWrapper,
   resolveGhBinary,
+  splitGhJqFilter,
 } from "./credential-broker-gh.ts";
 import {
   encodeGhExitFrame,
@@ -156,6 +159,196 @@ describe("ghCommandAllowed: command forms", () => {
   });
 });
 
+describe("ghCommandAllowed: broker-host files and expressions", () => {
+  it("denies --body-file and -F on every body form", () => {
+    for (const argv of [
+      ["issue", "comment", "1", "-R", "acme/app", "-F", "/proc/1/environ"],
+      ["issue", "comment", "1", "-R", "acme/app", "--body-file", "/x"],
+      ["issue", "comment", "1", "-R", "acme/app", "--body-file=/x"],
+      ["pr", "create", "-R", "acme/app", "-t", "t", "-F", "/x"],
+      ["pr", "comment", "1", "-R", "acme/app", "-F/x"],
+      ["pr", "review", "1", "-R", "acme/app", "-c", "-F", "/x"],
+      ["pr", "merge", "1", "-R", "acme/app", "--body-file", "/x"],
+      ["pr", "edit", "1", "-R", "acme/app", "-F", "/x"],
+      ["issue", "create", "-R", "acme/app", "-t", "t", "-F", "/x"],
+      ["issue", "edit", "1", "-R", "acme/app", "-F", "/x"],
+    ]) {
+      expect(denied(argv).reason).toContain("--body-file");
+    }
+    allowed(["issue", "comment", "1", "-R", "acme/app", "-b", "@/x"]);
+  });
+
+  it("denies api --input and -F fields that read a file", () => {
+    for (const argv of [
+      ["api", "repos/acme/app/issues", "--input", "body.json"],
+      ["api", "-X", "POST", "repos/acme/app/issues", "--input=-"],
+      ["api", "-X", "GET", "repos/acme/app", "--input", "body.json"],
+    ]) {
+      expect(denied(argv).reason).toContain("--input");
+    }
+    for (const argv of [
+      [
+        "api",
+        "repos/acme/app/issues/3/comments",
+        "-F",
+        "body=@/proc/1/environ",
+      ],
+      ["api", "repos/acme/app/issues/3/comments", "-Fbody=@x"],
+      ["api", "repos/acme/app/issues/3/comments", "--field", "body=@-"],
+      ["api", "repos/acme/app/issues/3/comments", "--field=a[]=@x"],
+      ["api", "repos/acme/app/issues/3/comments", "-F", "@x"],
+    ]) {
+      expect(denied(argv).reason).toContain("=@");
+    }
+    allowed(["api", "repos/acme/app/issues/3/comments", "-F", "body=a@b"]);
+    allowed(["api", "repos/acme/app/issues/3/comments", "-f", "body=@x"]);
+  });
+
+  it("denies --jq and the output --template on forms and api", () => {
+    for (const argv of [
+      ["api", "repos/acme/app", "-q", "env.GH_TOKEN | explode"],
+      ["api", "repos/acme/app", "--jq", "$ENV.GH_TOKEN"],
+      ["api", "repos/acme/app", "--jq=.x"],
+      ["api", "repos/acme/app", "-iq", ".x"],
+      ["pr", "view", "1", "-R", "acme/app", "--json", "title", "-q", ".title"],
+      ["run", "list", "-R", "acme/app", "--json", "status", "--jq", ".[]"],
+    ]) {
+      expect(denied(argv).reason).toContain("--jq");
+    }
+    for (const argv of [
+      ["api", "repos/acme/app", "-t", "{{.name}}"],
+      ["api", "repos/acme/app", "--template={{.name}}"],
+      [
+        "pr",
+        "view",
+        "1",
+        "-R",
+        "acme/app",
+        "--json",
+        "title",
+        "-t",
+        "{{.title}}",
+      ],
+      ["repo", "view", "acme/app", "--json", "name", "--template", "x"],
+    ]) {
+      expect(denied(argv).reason).toContain("--template");
+    }
+    // pr/issue create's -T names an issue template, not a Go template.
+    allowed(["pr", "create", "-R", "acme/app", "-T", "bug.md", "-t", "x"]);
+    allowed([
+      "issue",
+      "create",
+      "-R",
+      "acme/app",
+      "--template",
+      "Bug",
+      "-t",
+      "x",
+    ]);
+  });
+
+  it("denies --search qualifiers that widen the repo scope", () => {
+    for (const q of [
+      "repo:evil/other",
+      "is:open repo:evil/other",
+      "REPO:evil/other",
+      "Org:evil",
+      "user:someone",
+      "owner:someone",
+      "-repo:acme/app",
+      '"repo:evil/other"',
+      "(repo:evil/x)",
+      "fix repo :evil/x",
+    ]) {
+      for (const form of ["pr", "issue"]) {
+        expect(
+          denied([form, "list", "-R", "acme/app", "-S", q]).reason,
+        ).toContain("--search");
+        denied([form, "list", "-R", "acme/app", `--search=${q}`]);
+      }
+    }
+    allowed(["pr", "list", "-R", "acme/app", "-S", "is:open review:required"]);
+    allowed(["issue", "list", "-R", "acme/app", "--search", "myrepo: bug"]);
+    allowed(["issue", "list", "-R", "acme/app", "--search", "author:bot"]);
+  });
+});
+
+describe("splitGhJqFilter", () => {
+  it("takes every spelling of -q/--jq off argv and keeps the last", () => {
+    expect(splitGhJqFilter(["api", "repos/a/b", "-q", ".x"])).toEqual({
+      argv: ["api", "repos/a/b"],
+      jq: ".x",
+    });
+    expect(
+      splitGhJqFilter(["api", "--jq=.a", "repos/a/b", "-q.b", "--paginate"]),
+    ).toEqual({ argv: ["api", "repos/a/b", "--paginate"], jq: ".b" });
+    expect(
+      splitGhJqFilter([
+        "pr",
+        "view",
+        "1",
+        "-R",
+        "a/b",
+        "--json",
+        "title",
+        "--jq",
+        ".title",
+      ]),
+    ).toEqual({
+      argv: ["pr", "view", "1", "-R", "a/b", "--json", "title"],
+      jq: ".title",
+    });
+    expect(splitGhJqFilter(["pr", "ls", "--json", "n", "-q", ".[]"])).toEqual({
+      argv: ["pr", "ls", "--json", "n"],
+      jq: ".[]",
+    });
+  });
+
+  it("never mistakes a flag value or positional for -q", () => {
+    const keep = [
+      ["pr", "create", "-R", "a/b", "-b", "-q", "-t", "x"],
+      ["api", "repos/a/b", "-f", "q=-q"],
+      ["pr", "view", "-R", "a/b", "--", "-q"],
+      ["api", "repos/a/b", "-iq", ".x"],
+      ["auth", "token", "-q", ".x"],
+      ["pr", "view", "--nope", "-q", ".x"],
+      [],
+    ];
+    for (const argv of keep) {
+      expect(splitGhJqFilter(argv)).toEqual({ argv, jq: null });
+    }
+  });
+});
+
+describe("confineGhCwd", () => {
+  it("allows the workspace and below, resolving symlinks, and nothing else", () => {
+    const root = mkdtempSync(join(tmpdir(), "gh-confine-"));
+    const ws = join(root, "ws");
+    const inner = join(ws, "repos", "app");
+    const outside = join(root, "outside");
+    const sibling = join(root, "ws-evil");
+    for (const d of [inner, outside, sibling])
+      mkdirSync(d, { recursive: true });
+    symlinkSync(outside, join(ws, "escape"));
+    symlinkSync(ws, join(root, "ws-link"));
+    expect(confineGhCwd(ws, ws)).toBe(ws);
+    expect(confineGhCwd(inner, ws)).toBe(inner);
+    expect(confineGhCwd(join(inner, ".."), ws)).toBe(join(ws, "repos"));
+    expect(confineGhCwd(join(root, "ws-link", "repos"), ws)).toBe(
+      join(ws, "repos"),
+    );
+    expect(confineGhCwd(inner, join(root, "ws-link"))).toBe(inner);
+    expect(confineGhCwd(outside, ws)).toBeNull();
+    expect(confineGhCwd(sibling, ws)).toBeNull();
+    expect(confineGhCwd(join(ws, "escape"), ws)).toBeNull();
+    expect(confineGhCwd(join(ws, ".."), ws)).toBeNull();
+    expect(confineGhCwd("/", ws)).toBeNull();
+    expect(confineGhCwd(join(ws, "missing"), ws)).toBeNull();
+    expect(confineGhCwd(inner, undefined)).toBeNull();
+    expect(confineGhCwd(inner, "")).toBeNull();
+  });
+});
+
 describe("ghCommandAllowed: repo scope", () => {
   it("matches -R in every spelling, case-insensitively", () => {
     for (const f of [
@@ -231,13 +424,7 @@ describe("ghCommandAllowed: methods", () => {
 describe("ghCommandAllowed: api", () => {
   it("allows GET reads", () => {
     expect(allowed(["api", "repos/acme/app/pulls/1"]).form).toBe("api");
-    allowed([
-      "api",
-      "/repos/acme/app/commits?per_page=5",
-      "--paginate",
-      "-q",
-      ".[].sha",
-    ]);
+    allowed(["api", "/repos/acme/app/commits?per_page=5", "--paginate"]);
     allowed(["api", "-X", "GET", "repos/acme/app/issues", "-f", "state=open"]);
     allowed([
       "api",
@@ -457,6 +644,31 @@ describe("gh binary and env", () => {
     expect(buildGhEnv("t", {}, "ghe.example.test").GH_HOST).toBe(
       "ghe.example.test",
     );
+  });
+
+  it("neutralises git config and pins GH_REPO when given", () => {
+    const env = buildGhEnv(
+      "tok",
+      { PATH: "/bin", GIT_CONFIG_GLOBAL: "/agent/.gitconfig", GH_REPO: "x/y" },
+      null,
+    );
+    expect(env.GIT_CONFIG_NOSYSTEM).toBe("1");
+    expect(env.GIT_CONFIG_GLOBAL).toBe("/dev/null");
+    expect(env.GIT_ASKPASS).toBe("false");
+    expect(env.GH_REPO).toBeUndefined();
+    expect(Number(env.GIT_CONFIG_COUNT)).toBe(GH_GIT_CONFIG_OVERRIDES.length);
+    const overrides: Record<string, string> = {};
+    for (let i = 0; i < Number(env.GIT_CONFIG_COUNT); i++) {
+      overrides[env[`GIT_CONFIG_KEY_${i}`] as string] = env[
+        `GIT_CONFIG_VALUE_${i}`
+      ] as string;
+    }
+    expect(overrides["core.fsmonitor"]).toBe("false");
+    expect(overrides["core.hooksPath"]).toBe("/dev/null");
+    expect(overrides["credential.helper"]).toBe("");
+    expect(
+      buildGhEnv("t", {}, null, { owner: "acme", repo: "app" }).GH_REPO,
+    ).toBe("acme/app");
   });
 
   it("ghHostFromUpstream", () => {

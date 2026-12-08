@@ -71,6 +71,7 @@ export async function startBroker(
     port: handoff.port,
     fetch: options.fetch,
     write: options.write,
+    ghWorkspaceDir: handoff.workspaceDir,
   });
   return {
     port: server.port,

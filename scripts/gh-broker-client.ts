@@ -7,13 +7,19 @@
  * $SHIPWRIGHT_GH_OWNER hint to `POST <url>/exec`, writes the framed stdout and
  * stderr to its own, and exits with gh's exit code. The caller holds no token.
  *
- * stdin is not forwarded: the command sees an empty stdin, so
- * `--body-file -` and `gh api --input -` do not work through the broker.
+ * stdin is not forwarded: the command sees an empty stdin. `--body-file` and
+ * `gh api --input` are refused by the broker (they read broker-host files).
+ *
+ * `-q/--jq` is taken off argv and applied here with the local `jq` (`-r -c`,
+ * null printed as an empty line, as gh does) once gh exits 0: on the broker
+ * host gh's jq could read the token from its environment. A failing gh's
+ * stdout is passed through unfiltered.
  *
  * Exit codes: gh's own on a run; 126 when the broker denies the command (the
  * reason goes to stderr); 125 for any other broker or transport failure.
  */
 
+import { splitGhJqFilter } from "../runtime/credential-broker-gh.ts";
 import {
   GH_FRAME_EXIT,
   GH_FRAME_STDERR,
@@ -39,6 +45,35 @@ async function errorMessage(res: Response): Promise<string> {
   return `broker returned HTTP ${res.status}`;
 }
 
+/**
+ * Applies `expr` to gh's buffered JSON stdout with the local jq and writes the
+ * result; returns jq's exit code (125 when jq is missing).
+ */
+async function applyJq(
+  expr: string,
+  input: Uint8Array,
+  env: Record<string, string | undefined>,
+): Promise<number> {
+  const jq = Bun.which("jq", { PATH: env.PATH ?? "" });
+  if (!jq) {
+    console.error(
+      "gh: --jq needs `jq` on PATH when gh runs through the credential broker",
+    );
+    return GH_BROKER_FAILURE_EXIT;
+  }
+  const proc = Bun.spawn(
+    [jq, "-r", "-c", `(${expr}) | if . == null then "" else . end`],
+    { stdin: input, stdout: "pipe", stderr: "pipe" },
+  );
+  const [out, err] = await Promise.all([
+    new Response(proc.stdout).bytes(),
+    new Response(proc.stderr).bytes(),
+  ]);
+  await write(process.stdout, out);
+  await write(process.stderr, err);
+  return await proc.exited;
+}
+
 export async function runGhBrokerClient(
   argv: readonly string[],
   env: Record<string, string | undefined>,
@@ -48,13 +83,14 @@ export async function runGhBrokerClient(
     console.error("gh: SHIPWRIGHT_GH_BROKER_URL is not set");
     return GH_BROKER_FAILURE_EXIT;
   }
+  const { argv: forwarded, jq } = splitGhJqFilter(argv);
   let res: Response;
   try {
     res = await fetch(`${url.replace(/\/+$/, "")}/exec`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        argv,
+        argv: forwarded,
         cwd: process.cwd(),
         ...(env.SHIPWRIGHT_GH_OWNER ? { owner: env.SHIPWRIGHT_GH_OWNER } : {}),
       }),
@@ -70,11 +106,15 @@ export async function runGhBrokerClient(
   }
   const decoder = new GhFrameDecoder();
   let code: number | null = null;
+  // With --jq, stdout is held back until gh's exit code is known.
+  const held: Uint8Array[] = [];
   try {
     for await (const chunk of res.body) {
       for (const frame of decoder.push(chunk)) {
         if (frame.stream === GH_FRAME_EXIT) {
           code = Number.parseInt(new TextDecoder().decode(frame.payload), 10);
+        } else if (jq !== null && frame.stream !== GH_FRAME_STDERR) {
+          held.push(frame.payload.slice());
         } else {
           await write(
             frame.stream === GH_FRAME_STDERR ? process.stderr : process.stdout,
@@ -90,6 +130,11 @@ export async function runGhBrokerClient(
   if (code === null || Number.isNaN(code) || !decoder.idle) {
     console.error("gh: the broker response ended without an exit code");
     return GH_BROKER_FAILURE_EXIT;
+  }
+  if (jq !== null) {
+    const stdout = Buffer.concat(held);
+    if (code === 0) return applyJq(jq, stdout, env);
+    await write(process.stdout, stdout);
   }
   return code;
 }

@@ -20,6 +20,13 @@ describe("broker handoff", () => {
     expect(parseBrokerHandoff(line.trim())).toEqual(base);
   });
 
+  it("round-trips an absolute workspaceDir", () => {
+    const withWs = { ...base, workspaceDir: "/agent/workspace" };
+    expect(parseBrokerHandoff(encodeBrokerHandoff(withWs).trim())).toEqual(
+      withWs,
+    );
+  });
+
   it("accepts port 0 (ephemeral)", () => {
     expect(parseBrokerHandoff(JSON.stringify({ ...base, port: 0 })).port).toBe(
       0,
@@ -35,6 +42,8 @@ describe("broker handoff", () => {
       JSON.stringify({ ...base, port: 70000 }),
       JSON.stringify({ ...base, port: 1.5 }),
       JSON.stringify({ apiUrl: "x", agentId: "y", port: 1 }),
+      JSON.stringify({ ...base, workspaceDir: "relative/ws" }),
+      JSON.stringify({ ...base, workspaceDir: 7 }),
     ];
     for (const c of cases) {
       let msg = "";
