@@ -45,6 +45,7 @@ import {
   type AgentDetailCardSlot,
   renderAgentDetailCardSlots,
   type SettingsNavContribution,
+  type ToolbarSlotResolver,
 } from "./admin-extension.ts";
 import { isAdminSession } from "./admin-session.ts";
 import { registerAccountRoutes } from "./admin-ui-account.ts";
@@ -136,7 +137,10 @@ import { deleteAgentFully } from "./agent-deletion.ts";
 import type { ManualStep } from "./agent-deletion-checklist.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
 import type { AgentGitHubAppService } from "./agent-github-apps.ts";
-import type { AgentMarketplaceService } from "./agent-marketplaces.ts";
+import {
+  type AgentMarketplaceService,
+  isUnpinnedMarketplaceRef,
+} from "./agent-marketplaces.ts";
 import {
   type AgentMcpServerService,
   serializeAgentMcpServer,
@@ -203,7 +207,10 @@ import {
   NotFoundError,
   UnprocessableEntityError,
 } from "./errors.ts";
-import type { GithubAppsState } from "./github-apps-state.ts";
+import type {
+  GithubAppsState,
+  GithubAppsStateFn,
+} from "./github-apps-state.ts";
 import {
   GITHUB_PROVISION_STATE_COOKIE,
   GITHUB_PROVISION_STATE_TTL_SECONDS,
@@ -221,6 +228,7 @@ import { SLACK_BUILTIN_NAME } from "./mcp-builtin-slack.ts";
 import type { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
 import type { McpOAuthStore } from "./mcp-oauth-store.ts";
 import type { OktaAuthClient } from "./okta-auth-client.ts";
+import type { PageHelpLookup } from "./page-help.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 import type { PushService } from "./push-service.ts";
 import {
@@ -467,6 +475,11 @@ export interface AdminUIDeps {
    */
   settingsNavItems?: readonly SettingsNavContribution[];
   /**
+   * Optional per-request navbar slot (ResolvedAdminExtensions.toolbarSlot);
+   * absent leaves the navbar unchanged.
+   */
+  toolbarSlot?: ToolbarSlotResolver;
+  /**
    * True when an extension mounts /admin/agents/:id/queue-activity (the coding
    * extension, AEP-3.6); the agents list and agent detail render their Queue &
    * Activity / Logs links only then. Absent renders none.
@@ -563,6 +576,8 @@ export interface AdminUIDeps {
   specialtyRegistry?: SpecialtyTypeResolver;
   /** Extension-supplied specialty defaults, consulted before the built-in type. */
   specialtyDefaults?: SpecialtyDefaultsResolver;
+  /** Extension-supplied page-level help (page-help.ts); absent shows none. */
+  pageHelp?: PageHelpLookup;
   /** ATP-2.2: seeds the resolved agent template inside the create transaction. */
   templateReconcile?: TemplateReconcileDep;
   /** Mints the tools-kind token for a newly created agent. */
@@ -662,6 +677,11 @@ export interface AdminUIDeps {
     path: string,
     init?: RequestInit,
   ) => Response | Promise<Response>;
+  /**
+   * Resolves the GitHub Apps state for an account (own App wins, else the
+   * deployment-wide one, per role). Optional (additive): absent = no state.
+   */
+  githubAppsState?: GithubAppsStateFn;
   /**
    * GHE-2.5: the admin API app's `request` (PATCH /agents/:id).
    * Optional (additive): absent hides the GitHub username row.
@@ -1209,6 +1229,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     accounts: accountNavEnabled,
     preferences: preferencesEnabled,
     extraItems: deps.settingsNavItems ?? [],
+    help: deps.pageHelp?.("settings"),
   });
 
   // Expose the viewer-resolved nav to every /admin/* handler registered after
@@ -1275,7 +1296,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     slackConfigToken ||
     deps.auditEvents ||
     accountNavEnabled ||
-    preferencesEnabled
+    preferencesEnabled ||
+    deps.toolbarSlot
   ) {
     app.use("/admin/*", async (c, next) => {
       const token = getCookie(c, SESSION_COOKIE);
@@ -1293,9 +1315,19 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       }
       // Account members (SGL-2.2) get the `admin` audience: the manifest lists
       // Settings admin-only, and members with an account keep it.
+      let slotHtml: string | undefined;
+      if (user && deps.toolbarSlot) {
+        try {
+          slotHtml = await deps.toolbarSlot({ email: user.email, isAdmin });
+        } catch (err) {
+          // cosmetic — never fail the page over the slot
+          console.error("[admin-ui] toolbarSlot failed:", err);
+        }
+      }
       return runWithToolbarAudience(
         isAdmin || hasAccount ? "admin" : "member",
         () => next(),
+        slotHtml,
       );
     });
   }
@@ -2026,6 +2058,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         ),
         ...(selfServeOpts ? { selfServe: selfServeOpts } : {}),
         ...(accountChoices ? { accountChoices } : {}),
+        pageHelp: deps.pageHelp?.("new-agent"),
         ...(templateService
           ? {
               template: {
@@ -2401,35 +2434,23 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
   };
 
-  // Which enterprise GitHub Apps are configured (GHE-1.3 status), for a
-  // platform admin with the agents API seam wired. undefined = nothing to show
-  // (not an admin, seam unwired, status unavailable, or neither App set).
-  // "both": today's behavior. "lookup_only": access preview works, Sync and
-  // installation repos need an installer App. "lookup_missing": the lookup App
-  // is missing (the installer alone cannot preview access or sync).
+  // Which enterprise GitHub Apps are usable for the agent's account, for a
+  // platform admin with the agents API seam and the state probe wired. The
+  // probe is fallback-aware per role: the account's own App wins, else the
+  // deployment-wide one. For an admin it always resolves (never undefined for
+  // "nothing configured"); undefined means no state to show (not an admin, or
+  // a seam unwired). "both": today's behavior. "lookup_only": access preview
+  // works, Sync and installation repos need an installer App. "lookup_missing":
+  // the lookup App is missing (the installer alone cannot preview access or sync).
   const githubAppsState = async (
     c: Context<AdminUIEnv>,
+    accountId: string | null | undefined,
   ): Promise<GithubAppsState | undefined> => {
-    if (!c.var.isAdmin || !githubEnterpriseApi || !agentsApi) return undefined;
-    const res = await callApi(
-      c,
-      githubEnterpriseApi,
-      "/github-enterprise/apps",
-    );
-    if (!res?.ok) return undefined;
+    if (!c.var.isAdmin || !deps.githubAppsState || !agentsApi) return undefined;
     try {
-      const status = (await res.json()) as {
-        configured?: unknown;
-        installer?: unknown;
-        lookup?: unknown;
-      };
-      if (status.configured !== true) return undefined;
-      if (status.lookup == null) {
-        return status.installer != null ? "lookup_missing" : undefined;
-      }
-      return status.installer != null ? "both" : "lookup_only";
+      return await deps.githubAppsState(accountId ?? null);
     } catch {
-      return undefined;
+      return "lookup_missing";
     }
   };
 
@@ -2481,6 +2502,16 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   // call the GHE-1.3 API with the agent implicit (the route's :id).
   const appQuery = (appId: string | undefined) =>
     appId?.trim() ? `&appId=${encodeURIComponent(appId.trim())}` : "";
+  // The enterprise org routes resolve the installer App for ?accountId= (else
+  // the deployment-wide one). Pass the agent's account so they use the same
+  // App the per-account githubAppsState probe reported. "" without an account.
+  const agentAccountQuery = async (
+    agentId: string,
+    sep: "?" | "&",
+  ): Promise<string> => {
+    const accountId = (await agentService.getDetail(agentId))?.accountId;
+    return accountId ? `${sep}accountId=${encodeURIComponent(accountId)}` : "";
+  };
   const gheError = async (res: Response | null, fallback: string) => {
     try {
       const j = (await res?.json()) as { error?: unknown };
@@ -2500,7 +2531,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     const res = await callApi(
       c,
       githubEnterpriseApi,
-      `/github-enterprise/orgs?agentId=${encodeURIComponent(agentId)}${orgsAppId ? `&appId=${encodeURIComponent(orgsAppId)}` : ""}`,
+      `/github-enterprise/orgs?agentId=${encodeURIComponent(agentId)}${orgsAppId ? `&appId=${encodeURIComponent(orgsAppId)}` : ""}${await agentAccountQuery(agentId, "&")}`,
     );
     if (!res?.ok) {
       return html(
@@ -2752,7 +2783,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const res = await callApi(
         c,
         githubEnterpriseApi,
-        `/github-enterprise/orgs/${encodeURIComponent(c.req.param("org"))}/install`,
+        `/github-enterprise/orgs/${encodeURIComponent(c.req.param("org"))}/install${await agentAccountQuery(agentId, "?")}`,
         {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -2802,7 +2833,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const res = await callApi(
         c,
         githubEnterpriseApi,
-        `/github-enterprise/orgs/${encodeURIComponent(c.req.param("org"))}/install?agentId=${encodeURIComponent(agentId)}${appQuery(c.req.query("appId"))}&preview=true`,
+        `/github-enterprise/orgs/${encodeURIComponent(c.req.param("org"))}/install?agentId=${encodeURIComponent(agentId)}${appQuery(c.req.query("appId"))}${await agentAccountQuery(agentId, "&")}&preview=true`,
         { method: "DELETE" },
       );
       if (!res?.ok) {
@@ -2842,7 +2873,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const res = await callApi(
         c,
         githubEnterpriseApi,
-        `/github-enterprise/orgs/${encodeURIComponent(c.req.param("org"))}/install?agentId=${encodeURIComponent(agentId)}${confirm}`,
+        `/github-enterprise/orgs/${encodeURIComponent(c.req.param("org"))}/install?agentId=${encodeURIComponent(agentId)}${confirm}${await agentAccountQuery(agentId, "&")}`,
         { method: "DELETE" },
       );
       if (!res?.ok) {
@@ -3221,7 +3252,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
     // IRM-1.4: the repos the agent App's installation covers, for the repos
     // list's coverage warning. Best effort: unknown means no warning.
-    const appsState = await githubAppsState(c);
+    const appsState = await githubAppsState(c, agent.accountId);
     const enterpriseConfigured = appsState === "both";
     const githubApp = await primaryGithubApp(agentId);
     let installationRepos: string[] | undefined;
@@ -3319,6 +3350,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           cronHelp: buildCronHelpLookup(
             specialtyDefaults?.(agentDetail.specialty),
           ),
+          pageHelp: deps.pageHelp?.("agent-detail"),
           marketplaces,
           ...(agentMcpServerService
             ? {
@@ -4326,6 +4358,17 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         );
       }
       // other errors — redirect back silently, like the tool routes
+      return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+    }
+    // Non-blocking: the marketplace is saved; this only recommends pinning.
+    if (isUnpinnedMarketplaceRef(ref)) {
+      return c.redirect(
+        agentSectionPath(agentId, "extensions", {
+          warning:
+            "Marketplace saved without a pinned ref. An empty ref or a branch follows the branch tip, so changes reach this agent without review. Pin a tag or commit sha instead.",
+        }),
+        302,
+      );
     }
     return c.redirect(agentSectionPath(agentId, "extensions"), 302);
   });
@@ -4908,8 +4951,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             cronHelp: buildCronHelpLookup(
               specialtyDefaults?.(agentDetail.specialty),
             ),
+            pageHelp: deps.pageHelp?.("agent-detail"),
             marketplaces,
-            ...(await githubAppsState(c).then((st) =>
+            ...(await githubAppsState(c, agent.accountId).then((st) =>
               st ? { githubAppsState: st } : {},
             )),
             slackConfigTokenStored: await hasStoredSlackConfigToken(
@@ -5530,16 +5574,20 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       // Admin + both enterprise apps configured: install on the cookie's org
       // via the enterprise API instead of the manual install page.
       let autoInstallWarning: string | undefined;
+      const autoInstallAccountId =
+        !result.addApp && githubEnterpriseApi
+          ? (await agentService.getDetail(agentId))?.accountId
+          : undefined;
       if (
         !result.addApp &&
         githubEnterpriseApi &&
-        (await githubAppsState(c)) === "both" &&
+        (await githubAppsState(c, autoInstallAccountId)) === "both" &&
         result.githubOrg
       ) {
         const res = await callApi(
           c,
           githubEnterpriseApi,
-          `/github-enterprise/orgs/${encodeURIComponent(result.githubOrg)}/install`,
+          `/github-enterprise/orgs/${encodeURIComponent(result.githubOrg)}/install${autoInstallAccountId ? `?accountId=${encodeURIComponent(autoInstallAccountId)}` : ""}`,
           {
             method: "POST",
             headers: { "content-type": "application/json" },

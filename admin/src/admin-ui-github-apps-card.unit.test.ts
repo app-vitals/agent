@@ -11,6 +11,7 @@ import {
   renderGithubAppsCard,
 } from "./admin-ui-github-apps-card.ts";
 import { renderGithubInstallCard } from "./admin-ui-github-identity-pages.ts";
+import { LOOKUP_MISSING_REASON } from "./github-apps-state.ts";
 
 const appA: GithubAppCardApp = {
   id: "row-a",
@@ -105,6 +106,46 @@ describe("renderGithubAppsCard", () => {
     expect(html).not.toContain("<u>e");
     expect(html).not.toContain('a"><i>');
     expect(html).not.toContain("/apps/%22");
+  });
+});
+
+describe("renderGithubAppsCard across apps states", () => {
+  for (const state of ["both", "lookup_only", "lookup_missing"] as const) {
+    test(`${state}: lists Apps with installations, add forms and the add-org link`, () => {
+      const html = renderGithubAppsCard(
+        "agent-1",
+        [appA, appB],
+        [
+          {
+            owner: "acme",
+            state: "active",
+            appId: "111",
+            lastError: "token expired",
+          },
+        ],
+        state,
+      );
+      expect(html).toContain('id="github-apps-add"');
+      expect(html).toContain("/github-apps/new");
+      expect(html).toContain("/github-apps/add");
+      expect(html).toContain("app-a/installations/new");
+      expect(html).toContain("github-app-section");
+      expect(html).toContain("acme");
+      expect(html).toContain("token expired");
+    });
+
+    test(`${state}: a single App still renders the add forms`, () => {
+      const html = renderGithubAppsCard("agent-1", [appA], [], state);
+      expect(html).toContain('id="github-apps-add"');
+      expect(html).toContain("app-a/installations/new");
+    });
+  }
+
+  test("lookup_missing: the install block carries the reason and does not load orgs", () => {
+    const html = renderGithubAppsCard("agent-1", [appA], [], "lookup_missing");
+    expect(html).toContain('data-reason="lookup-missing"');
+    expect(html).toContain(LOOKUP_MISSING_REASON);
+    expect(html).not.toContain("/github-orgs");
   });
 });
 

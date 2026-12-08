@@ -12,16 +12,22 @@ import type { ToolbarAudience } from "@app-vitals/agent-lib/web/toolbar.ts";
 
 export interface ToolbarViewer {
   audience: ToolbarAudience;
+  /** Trusted extension HTML for the navbar slot (see AdminExtension.toolbarSlot). */
+  slotHtml?: string;
 }
 
 const storage = new AsyncLocalStorage<ToolbarViewer>();
 
-/** Wrap a request so the toolbar renders for the given audience. */
+/**
+ * Wrap a request so the toolbar renders for the given audience, optionally
+ * with extension-supplied slot HTML.
+ */
 export function runWithToolbarAudience<T>(
   audience: ToolbarAudience,
   fn: () => T,
+  slotHtml?: string,
 ): T {
-  return storage.run({ audience }, fn);
+  return storage.run({ audience, ...(slotHtml ? { slotHtml } : {}) }, fn);
 }
 
 const logoStorage = new AsyncLocalStorage<string>();

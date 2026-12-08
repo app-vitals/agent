@@ -1,0 +1,8 @@
+{
+  "name": "ci-squawk",
+  "private": true,
+  "description": "Lockfile-backed squawk install for the CI breaking-change gate",
+  "dependencies": {
+    "squawk-cli": "2.74.0"
+  }
+}

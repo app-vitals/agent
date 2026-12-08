@@ -35,6 +35,7 @@ function setup(refreshStatus = 202) {
         lookup: { role: "lookup" },
       });
     },
+    githubAppsState: async () => "both",
     agentsApi: () => json({ appId: 1, orgs: [] }),
   } as never);
   return { app: createAdminUIApp(deps), paths };

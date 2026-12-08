@@ -46,6 +46,11 @@ import type { TemplateSettingKey } from "./agent-template-items.ts";
 import { isAudioFilename } from "./attachment-validation.ts";
 import { parseChatMarkers } from "./chat-markers.ts";
 import type { CronHelpLookup } from "./cron-help.ts";
+import {
+  GITHUB_CAPABILITY_IDS,
+  type GithubCapabilityId,
+  resolveGithubCapabilities,
+} from "./github-apps-capabilities.ts";
 import type { GithubAppsState } from "./github-apps-state.ts";
 import type {
   ChatMessage,
@@ -53,6 +58,7 @@ import type {
   MessageTokens,
   ThreadStats,
 } from "./http-chat-client.ts";
+import { type PageHelp, renderPageHelpTip } from "./page-help.ts";
 import { renderPushToggle } from "./push-toggle.ts";
 import type { SpecialtyOption } from "./specialty-types.ts";
 
@@ -667,6 +673,8 @@ export interface RenderNewLocalAgentPageOptions {
    * (platform admins) adds the explicit env override box.
    */
   template?: RenderNewLocalAgentPageOptionsTemplate;
+  /** Page-level help (page-help.ts) shown beside the title; absent shows none. */
+  pageHelp?: PageHelp;
 }
 
 export function renderNewLocalAgentPage(
@@ -810,7 +818,7 @@ export function renderNewLocalAgentPage(
     <div class="page-header">
       <div>
         <a href="/admin/agents" style="font-size:13px;color:var(--vos-text-muted);text-decoration:none">← Agents</a>
-        <h1 class="page-title" style="margin-top:4px">New Agent</h1>
+        <h1 class="page-title" style="margin-top:4px">New Agent${renderPageHelpTip(opts?.pageHelp, "new-agent", "New Agent")}</h1>
       </div>
     </div>
     ${errorHtml}
@@ -1391,6 +1399,8 @@ export interface RenderAgentDetailPageOptions {
    * a name, renders that row without one.
    */
   cronHelp?: CronHelpLookup;
+  /** Page-level help (page-help.ts) shown in the header; absent shows none. */
+  pageHelp?: PageHelp;
   /** PMK-1.5: remote AgentMarketplace rows for the Marketplaces card. */
   marketplaces?: MarketplaceItem[];
   /** The agent's MCP servers (masked); absent hides the MCP Servers card. */
@@ -2045,14 +2055,28 @@ export function renderAgentDetailPage(
     </div>`
     : "";
 
-  const appsState: GithubAppsState | undefined =
+  // One place decides what shows: the capability table resolved against the
+  // App state. An admin always gets a state (a missing probe result reads as
+  // lookup_missing); non-admins get no GitHub controls.
+  const appsState: GithubAppsState =
     opts?.githubAppsState ??
-    (opts?.githubEnterpriseConfigured === true ? "both" : undefined);
-  // Username and the repo-removal flow need the lookup App;
-  // the Sync/Install cards also show for a missing lookup App, to say so.
-  const showGithubIdentity =
-    isAdmin && (appsState === "both" || appsState === "lookup_only");
-  const showGithubCards = isAdmin && appsState !== undefined;
+    (opts?.githubEnterpriseConfigured === true ? "both" : "lookup_missing");
+  const githubCaps = new Map(
+    resolveGithubCapabilities(appsState).map((c) => [c.id, c]),
+  );
+  /** The disabled reason for a capability, or undefined when it is available. */
+  const capabilityReason = (id: GithubCapabilityId): string | undefined => {
+    const cap = githubCaps.get(id);
+    return cap?.status === "disabled" ? cap.reason : undefined;
+  };
+  const repoRemovalCheckReason = capabilityReason(
+    GITHUB_CAPABILITY_IDS.repoRemovalCheck,
+  );
+  const usernameReason = capabilityReason(
+    GITHUB_CAPABILITY_IDS.usernameAccessPreview,
+  );
+  const repoRemovalCheckEnabled =
+    isAdmin && repoRemovalCheckReason === undefined;
   // IRM-1.7: removing a repo first shows the open work it would block.
   const repoRemovalScript = `<div id="repo-removal-confirm" style="margin-top:12px"></div>
       <script>
@@ -2086,7 +2110,7 @@ export function renderAgentDetailPage(
       ? uncoveredRepos(agent.repos, opts.installationRepos)
       : [],
   );
-  const reposSection = `<div class="card">
+  const reposSection = `<div class="card" id="agent-repos">
       <div class="card-title">Repos${renderHelpTip("repo-uncovered", "repos not on the installation")}</div>
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/repos/add" style="margin-bottom:16px">
         <div class="form-row">
@@ -2114,7 +2138,7 @@ export function renderAgentDetailPage(
                       (repo) => `<tr>
             <td class="mono">${escapeHtml(repo)}${uncovered.has(repo) ? renderUncoveredBadge() : ""}</td>
             <td>${
-              showGithubIdentity
+              repoRemovalCheckEnabled
                 ? `<button type="button" class="btn btn-danger repo-removal-preview-btn" style="font-size:11px;padding:3px 8px" data-repo="${escapeHtml(repo)}" data-url="/admin/agents/${escapeHtml(agent.id)}/repos/removal-confirm?repo=${encodeURIComponent(repo)}">Remove</button>`
                 : `<form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/repos/delete" style="display:inline">
                 <input type="hidden" name="repo" value="${escapeHtml(repo)}" />
@@ -2133,7 +2157,8 @@ export function renderAgentDetailPage(
           ? `<div class="alert alert-warning" id="repos-uncovered-warning" style="margin-top:12px">The agent App's installation does not cover ${[...uncovered].map((r) => `<span class="mono">${escapeHtml(r)}</span>`).join(", ")}. Nothing is changed automatically; add them to the installation or remove them here.</div>`
           : ""
       }
-      ${showGithubIdentity ? repoRemovalScript : ""}
+      ${repoRemovalCheckEnabled ? repoRemovalScript : ""}
+      ${isAdmin && repoRemovalCheckReason ? `<div class="alert alert-warning" data-reason="repo-removal-check-disabled" style="margin-top:12px">Repo-removal check disabled: ${escapeHtml(repoRemovalCheckReason)}</div>` : ""}
     </div>`;
 
   const authorAllowlistReviewSection = `<div class="card">
@@ -2474,13 +2499,17 @@ export function renderAgentDetailPage(
         ${identityRow("Anthropic identity name", agent.anthropicIdentityName, true)}
         ${identityRow("Service account ID", agent.anthropicServiceAccountId, true)}
         ${identityRow("Federation rule ID", agent.anthropicFederationRuleId, true)}
-        ${showGithubIdentity ? renderGithubUsernameRow(agent.id, agent.githubUsername) : ""}
+        ${isAdmin ? renderGithubUsernameRow(agent.id, agent.githubUsername, usernameReason) : ""}
       </tbody></table>
     </div>`;
 
-  // One GitHub card: connect actions plus (admin + enterprise GitHub) the
-  // GitHub sync fragments.
-  const githubCardBody = `${githubConnectActionsHtml}${showGithubCards ? renderGithubSyncCard(agent.id, { hasAppId: hasGithubApp, githubUsername: agent.githubUsername, ...(appsState === "both" ? {} : { appsState }) }) : ""}${showGithubIdentity ? renderGithubAppsCard(agent.id, opts?.githubApps ?? [], opts?.githubInstallations ?? [], appsState) : ""}`;
+  // One GitHub card, always rendered for admins: connect actions, Sync (disabled
+  // with its reason when the App is missing), the Apps list and add forms, and
+  // a link to the repo list on the Configuration tab.
+  const reposLinkHtml = `<div style="margin-top:16px"><a id="github-repos-link" href="${escapeHtml(agentSectionPath(agent.id, "configuration"))}#agent-repos">Manage this agent's repos on the Configuration tab</a></div>`;
+  const githubCardBody = isAdmin
+    ? `${githubConnectActionsHtml}${renderGithubSyncCard(agent.id, { hasAppId: hasGithubApp, githubUsername: agent.githubUsername, ...(appsState === "both" ? {} : { appsState }) })}${renderGithubAppsCard(agent.id, opts?.githubApps ?? [], opts?.githubInstallations ?? [], appsState)}${reposLinkHtml}`
+    : githubConnectActionsHtml;
   const githubSection =
     canManage && githubCardBody.trim() !== ""
       ? `<div class="card">
@@ -2634,6 +2663,7 @@ export function renderAgentDetailPage(
         <div style="margin-top:4px">
           <span style="font-size:13px;color:var(--vos-text-muted)">Type: <span class="mono">${escapeHtml(agent.specialty)}</span></span>
           ${agent.slackId ? `<span style="font-size:13px;color:var(--vos-text-muted)">Slack ID: <span class="mono">${escapeHtml(agent.slackId)}</span></span>` : ""}
+          ${opts?.pageHelp ? `<span data-page-help="agent-detail" style="font-size:13px;color:var(--vos-text-muted);margin-left:12px">About this page ${renderPageHelpTip(opts.pageHelp, "agent-detail", "the agent page")}</span>` : ""}
         </div>
       </div>
       ${

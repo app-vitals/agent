@@ -90,6 +90,7 @@ import {
 } from "./agent-github-apps.ts";
 import { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
+import { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import { AgentMcpServerService } from "./agent-mcp-servers.ts";
 import { AgentMemberService } from "./agent-members.ts";
 import { AgentPluginService } from "./agent-plugins.ts";
@@ -133,6 +134,7 @@ import {
   createGithubInstallationRepos,
   createGithubSync,
   createStoredAppRefreshDiscovery,
+  githubAppsStateProbe,
 } from "./github-installation-wiring.ts";
 import { createGithubRefreshAction } from "./github-refresh-action.ts";
 import { GitHubRepoCacheService } from "./github-repo-cache.ts";
@@ -151,6 +153,7 @@ import { systemDnsResolver } from "./mcp-oauth-ssrf.ts";
 import { McpOAuthStore } from "./mcp-oauth-store.ts";
 import { McpOAuthTokenResolver } from "./mcp-oauth-token-resolver.ts";
 import { HttpOktaAuthClient } from "./okta-auth-client.ts";
+import { collectPageHelp } from "./page-help.ts";
 import { mountPlatformApis } from "./platform-routes.ts";
 import { parsePodServiceAccountConfig } from "./pod-service-account-config.ts";
 import { PrincipalLookupService } from "./principal-lookup.ts";
@@ -260,6 +263,12 @@ export async function startAdmin(
     crypto,
     SystemClock(),
     mcpOAuthTokenResolver,
+  );
+  const agentCredentialRouteService = new AgentCredentialRouteService(
+    prisma,
+    crypto,
+    SystemClock(),
+    agentEnvService,
   );
   // Extension-supplied specialty defaults (crons/tools/plugins), consulted by
   // the cron reconcile and create-time seeding before the built-in type.
@@ -660,6 +669,7 @@ export async function startAdmin(
       agentEnvService,
       agentGitHubAppService,
       agentMcpServerService,
+      agentCredentialRouteService,
       ...(mcpOAuthConnectService ? { mcpOAuthConnectService } : {}),
       agentCronJobService,
       agentCronRunService,
@@ -832,6 +842,7 @@ export async function startAdmin(
     anthropicFederationEnabled,
     specialtyRegistry,
     specialtyDefaults,
+    pageHelp: collectPageHelp(extensions),
     templateService,
     slackConfigToken: {
       tokens: slackConfigTokenService,
@@ -874,6 +885,9 @@ export async function startAdmin(
     })(),
     githubEnterpriseApi: (path, init) =>
       githubEnterpriseApp.request(path, init),
+    githubAppsState: githubAppsStateProbe({
+      appService: githubEnterpriseAppService,
+    }),
     installRepoChoices: (agentId, orgs) =>
       githubSync.installRepoChoices(agentId, orgs),
     agentsApi: (path, init) => adminApiApp.request(path, init),
@@ -900,6 +914,9 @@ export async function startAdmin(
       : {}),
     ...(resolvedExtensions.settingsNavItems.length > 0
       ? { settingsNavItems: resolvedExtensions.settingsNavItems }
+      : {}),
+    ...(resolvedExtensions.toolbarSlot
+      ? { toolbarSlot: resolvedExtensions.toolbarSlot }
       : {}),
     ...resolvedExtensions.uiDeps,
   });

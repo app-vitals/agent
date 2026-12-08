@@ -633,6 +633,11 @@ export function baseStyles(): string {
     }
     .settings-nav-mobile { display: none; }
     .settings-nav-section { margin-bottom: 16px; }
+    .settings-nav-help {
+      font-size: 13px;
+      color: var(--vos-text-muted);
+      padding: 0 12px 12px;
+    }
     .settings-nav-label {
       font-size: 12px;
       font-weight: 600;
@@ -735,5 +740,6 @@ export function renderAdminToolbar(userName: string, activePath = ""): string {
     metricsUrl: process.env.METRICS_DASHBOARD_URL ?? "/dashboard",
     audience: viewer?.audience ?? "member",
     logoUrl: currentHeaderLogoUrl(),
+    ...(viewer?.slotHtml ? { slotHtml: viewer.slotHtml } : {}),
   });
 }
