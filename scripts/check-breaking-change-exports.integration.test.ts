@@ -140,6 +140,8 @@ beforeAll(() => {
   // against a client generated from the base schema.
   const schema = (field: string) =>
     `generator client {\n  provider = "prisma-client"\n  output   = "../client"\n}\n\ndatasource db {\n  provider = "postgresql"\n}\n\nmodel Item {\n  id        String @id\n  accountId ${field}\n}\n`;
+  // Built at runtime: it is fixture text, not an import of this file.
+  const clientModule = ["..", "prisma", "client", "client.ts"].join("/");
   const prismaConfig =
     'import { defineConfig } from "prisma/config";\nexport default defineConfig({ schema: "prisma/schema", datasource: { url: "postgresql://u:p@localhost:5432/db" } });\n';
   git("checkout", "-q", base);
@@ -147,13 +149,13 @@ beforeAll(() => {
   write("admin/prisma.config.ts", prismaConfig);
   write(
     "admin/src/m.ts",
-    'import type { Item } from "../prisma/client/client.ts";\nexport const adminValue = 1;\n// Type-checks only against a client whose accountId is nullable (TS2322 otherwise).\nexport const sample: Item = { id: "1", accountId: null };\n',
+    `import type { Item } from "${clientModule}";\nexport const adminValue = 1;\n// Type-checks only against a client whose accountId is nullable (TS2322 otherwise).\nexport const sample: Item = { id: "1", accountId: null };\n`,
   );
   prismaBase = commit("prisma base");
   write("admin/prisma/schema/schema.prisma", schema("String"));
   write(
     "admin/src/m.ts",
-    'import type { Item } from "../prisma/client/client.ts";\nexport const adminValue = 1;\nexport const sample: Item = { id: "1", accountId: "a" };\n',
+    `import type { Item } from "${clientModule}";\nexport const adminValue = 1;\nexport const sample: Item = { id: "1", accountId: "a" };\n`,
   );
   prismaRequired = commit("prisma required column");
 });
