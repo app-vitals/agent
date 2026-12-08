@@ -1,0 +1,122 @@
+/**
+ * runtime/credential-broker-supervisor.ts
+ *
+ * Runs the credential broker (credential-broker-main.ts) as a child of the
+ * runtime, with the same lifecycle as the MCP proxy
+ * (hardened-child-supervisor.ts): minimal env, fixed argv, non-dumpable
+ * child verified from outside before the runtime key goes over stdin,
+ * refreshed on every config-sync tick, restarted when it died.
+ *
+ * Opt-in: with `shouldRun`, a refresh only starts a broker that is not
+ * running when it resolves true (the agent has enabled http credential
+ * routes). Until then nothing is spawned and nothing changes for the agent.
+ * A running broker keeps running and re-fetches its routes on refresh.
+ */
+
+import { fileURLToPath } from "node:url";
+import { CREDENTIAL_BROKER_DEFAULT_PORT } from "./credential-broker.ts";
+import { encodeBrokerHandoff } from "./credential-broker-protocol.ts";
+import {
+  HardenedChildSupervisor,
+  type SpawnHardenedChild,
+} from "./hardened-child-supervisor.ts";
+
+const DEFAULT_ENTRY_SCRIPT = fileURLToPath(
+  new URL("./credential-broker-main.ts", import.meta.url),
+);
+
+/**
+ * The broker port from `SHIPWRIGHT_CREDENTIAL_BROKER_PORT`: an integer in
+ * 1-65535, else the default (3462).
+ */
+export function resolveCredentialBrokerPort(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === "") {
+    return CREDENTIAL_BROKER_DEFAULT_PORT;
+  }
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 && n <= 65_535
+    ? n
+    : CREDENTIAL_BROKER_DEFAULT_PORT;
+}
+
+export interface CredentialBrokerSupervisorOptions {
+  apiUrl: string;
+  agentId: string;
+  /** The runtime-kind key; handed to the child over stdin only. */
+  apiKey: string;
+  /** Loopback port for the broker; 0 picks an ephemeral one. */
+  port?: number;
+  /** Gate for starting a broker that is not running (opt-in rollout). */
+  shouldRun?: () => Promise<boolean>;
+  /** Source of the allowlisted child env; defaults to process.env. */
+  parentEnv?: Record<string, string | undefined>;
+  spawn?: SpawnHardenedChild;
+  isLockedDown?: (pid: number) => boolean;
+  bunPath?: string;
+  entryScript?: string;
+  /** Bound on start-up and on each refresh acknowledgement. */
+  timeoutMs?: number;
+  log?: (message: string) => void;
+}
+
+export class CredentialBrokerSupervisor {
+  private readonly child: HardenedChildSupervisor;
+  private readonly shouldRun?: () => Promise<boolean>;
+  private stopped = false;
+
+  constructor(options: CredentialBrokerSupervisorOptions) {
+    this.shouldRun = options.shouldRun;
+    this.child = new HardenedChildSupervisor({
+      label: "credential-broker",
+      logSubject: "[credential-broker] broker",
+      entryScript: options.entryScript ?? DEFAULT_ENTRY_SCRIPT,
+      handoff: () =>
+        encodeBrokerHandoff({
+          apiUrl: options.apiUrl,
+          agentId: options.agentId,
+          apiKey: options.apiKey,
+          port: options.port ?? CREDENTIAL_BROKER_DEFAULT_PORT,
+        }),
+      parentEnv: options.parentEnv,
+      spawn: options.spawn,
+      isLockedDown: options.isLockedDown,
+      bunPath: options.bunPath,
+      timeoutMs: options.timeoutMs,
+      log: options.log,
+    });
+  }
+
+  /** Loopback port of the running broker, or null when it is not running. */
+  get port(): number | null {
+    return this.child.port;
+  }
+
+  /** Pid of the running broker child, or null when it is not running. */
+  get pid(): number | null {
+    return this.child.pid;
+  }
+
+  /** Starts the broker regardless of `shouldRun`. Rejects on failure. */
+  start(): Promise<void> {
+    return this.child.start();
+  }
+
+  /**
+   * One config-sync tick: refreshes a running broker; otherwise starts one
+   * when `shouldRun` (if set) says the agent has routes.
+   */
+  async refresh(): Promise<void> {
+    if (this.stopped) return;
+    if (!this.child.isRunning && this.shouldRun && !(await this.shouldRun())) {
+      return;
+    }
+    if (this.stopped) return;
+    await this.child.refresh();
+  }
+
+  /** Stops the broker for good. */
+  stop(): Promise<void> {
+    this.stopped = true;
+    return this.child.stop();
+  }
+}

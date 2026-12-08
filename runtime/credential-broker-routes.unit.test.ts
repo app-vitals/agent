@@ -1,0 +1,183 @@
+import { describe, expect, it } from "bun:test";
+import {
+  AdminCredentialRouteRegistry,
+  hasEnabledCredentialRoutes,
+  type ResolvedCredentialRoute,
+  toBrokerRoutes,
+} from "./credential-broker-routes.ts";
+
+const KEY = "unit-fake-runtime-key-c0de";
+const SECRET = "unit-fake-route-value-91ab";
+
+const HTTP_ENV: ResolvedCredentialRoute = {
+  id: "r1",
+  name: "tasks",
+  kind: "http",
+  upstream: "https://upstream.test/",
+  policy: { methods: ["GET"], paths: ["/tasks"] },
+  credential: { source: "agent-env:TASKS_TOKEN", value: SECRET },
+};
+
+describe("toBrokerRoutes", () => {
+  it("keeps http routes with agent-env and literal sources", () => {
+    const literal = {
+      ...HTTP_ENV,
+      name: "lit",
+      credential: { source: "literal", value: SECRET },
+    };
+    expect(toBrokerRoutes([HTTP_ENV, literal])).toEqual([
+      {
+        name: "tasks",
+        upstream: "https://upstream.test/",
+        policy: { methods: ["GET"], paths: ["/tasks"] },
+        credential: SECRET,
+      },
+      {
+        name: "lit",
+        upstream: "https://upstream.test/",
+        policy: { methods: ["GET"], paths: ["/tasks"] },
+        credential: SECRET,
+      },
+    ]);
+  });
+
+  it("skips git/gh routes and github-app sources (later route types)", () => {
+    expect(
+      toBrokerRoutes([
+        { ...HTTP_ENV, kind: "git" },
+        { ...HTTP_ENV, kind: "gh" },
+        { ...HTTP_ENV, credential: { source: "github-app", value: null } },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("keeps an unset agent-env value as an unavailable route", () => {
+    expect(
+      toBrokerRoutes([
+        {
+          ...HTTP_ENV,
+          credential: { source: "agent-env:TASKS_TOKEN", value: null },
+        },
+      ])[0]?.credential,
+    ).toBeNull();
+  });
+});
+
+function fakeFetch(
+  respond: (url: string, init?: RequestInit) => Response | Promise<Response>,
+) {
+  const calls: Array<{ url: string; auth: string | null }> = [];
+  const fn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    calls.push({
+      url,
+      auth: new Headers(init?.headers).get("authorization"),
+    });
+    return respond(url, init);
+  }) as typeof fetch;
+  return { fn, calls };
+}
+
+describe("AdminCredentialRouteRegistry", () => {
+  const base = {
+    apiUrl: "http://admin.test/",
+    agentId: "agent 1",
+    apiKey: KEY,
+  };
+
+  it("fetches the resolved routes with the runtime key", async () => {
+    const f = fakeFetch(() => Response.json({ routes: [HTTP_ENV] }));
+    const logs: string[] = [];
+    const reg = new AdminCredentialRouteRegistry({
+      ...base,
+      fetch: f.fn,
+      log: (m) => logs.push(m),
+    });
+    expect(await reg.refresh()).toBe(true);
+    expect(f.calls).toEqual([
+      {
+        url: "http://admin.test/agents/agent%201/credential-routes/resolved",
+        auth: `Bearer ${KEY}`,
+      },
+    ]);
+    expect(reg.routes().map((r) => r.name)).toEqual(["tasks"]);
+    expect(reg.secrets()).toEqual([SECRET]);
+    expect(await reg.refresh()).toBe(false); // unchanged
+    expect(logs.join("\n")).not.toContain(SECRET);
+  });
+
+  it("treats 404 (admin without the endpoint) as no routes", async () => {
+    const f = fakeFetch(() => new Response("{}", { status: 404 }));
+    const reg = new AdminCredentialRouteRegistry({ ...base, fetch: f.fn });
+    await reg.refresh();
+    expect(reg.routes()).toEqual([]);
+  });
+
+  it("keeps the last good routes on an error, a non-JSON or a malformed body", async () => {
+    let mode = "ok";
+    const f = fakeFetch(() => {
+      if (mode === "ok") return Response.json({ routes: [HTTP_ENV] });
+      if (mode === "500") return new Response("boom", { status: 500 });
+      if (mode === "text") return new Response("not json");
+      if (mode === "throw") throw new Error(`net ${SECRET}`);
+      return Response.json({ routes: [{ name: 1 }] });
+    });
+    const logs: string[] = [];
+    const reg = new AdminCredentialRouteRegistry({
+      ...base,
+      fetch: f.fn,
+      log: (m) => logs.push(m),
+    });
+    await reg.refresh();
+    for (mode of ["500", "text", "throw", "malformed"]) {
+      expect(await reg.refresh()).toBe(false);
+      expect(reg.routes()).toHaveLength(1);
+    }
+    expect(logs.join("\n")).not.toContain(SECRET);
+    expect(logs.join("\n")).not.toContain(KEY);
+  });
+});
+
+describe("hasEnabledCredentialRoutes", () => {
+  const base = { apiUrl: "http://admin.test", agentId: "a1", apiKey: KEY };
+
+  it("is true when the masked list has an enabled http route", async () => {
+    const f = fakeFetch(() =>
+      Response.json({
+        routes: [
+          { name: "g", kind: "git", enabled: true },
+          { name: "t", kind: "http", enabled: true },
+        ],
+      }),
+    );
+    expect(await hasEnabledCredentialRoutes({ ...base, fetch: f.fn })).toBe(
+      true,
+    );
+    expect(f.calls[0]?.url).toBe(
+      "http://admin.test/agents/a1/credential-routes",
+    );
+  });
+
+  it("is false with only disabled or non-http routes, on errors and on 404/503", async () => {
+    for (const respond of [
+      () =>
+        Response.json({
+          routes: [
+            { name: "t", kind: "http", enabled: false },
+            { name: "g", kind: "gh", enabled: true },
+          ],
+        }),
+      () => new Response("{}", { status: 404 }),
+      () => new Response("{}", { status: 503 }),
+      () => new Response("nope"),
+      () => {
+        throw new Error("down");
+      },
+    ]) {
+      const f = fakeFetch(respond);
+      expect(await hasEnabledCredentialRoutes({ ...base, fetch: f.fn })).toBe(
+        false,
+      );
+    }
+  });
+});
