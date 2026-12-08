@@ -20,6 +20,7 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { setChildEnvBrokerRouting } from "@app-vitals/agent-lib/child-env";
 import { initSentry } from "@app-vitals/agent-lib/sentry";
 import * as Sentry from "@sentry/bun";
 import { WebClient } from "@slack/web-api";
@@ -58,7 +59,11 @@ import { cleanupAfterDaysRef } from "./cleanup-after-days-ref.ts";
 import { SystemClock } from "./clock.ts";
 import { createConfig } from "./config.ts";
 import { createContextStampReader } from "./context-stamp.ts";
-import { hasEnabledCredentialRoutes } from "./credential-broker-routes.ts";
+import {
+  hasEnabledCredentialRoutes,
+  listEnabledHttpCredentialRoutes,
+  toChildEnvRouting,
+} from "./credential-broker-routes.ts";
 import {
   CredentialBrokerSupervisor,
   resolveCredentialBrokerPort,
@@ -756,6 +761,16 @@ export async function startAgent(
     async function syncCredentialBroker() {
       try {
         await broker.refresh();
+        // Child envs point at the broker only while it is actually serving.
+        const port = broker.port;
+        setChildEnvBrokerRouting(
+          port === null
+            ? null
+            : toChildEnvRouting(
+                await listEnabledHttpCredentialRoutes(brokerOptions),
+                port,
+              ),
+        );
       } catch (err) {
         console.error(
           "[credential-broker] start/refresh failed (non-fatal, retried next sync):",

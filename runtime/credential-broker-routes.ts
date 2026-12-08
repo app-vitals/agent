@@ -16,6 +16,7 @@
  */
 
 import type { components } from "@app-vitals/agent-lib/admin-types";
+import type { ChildEnvBrokerRouting } from "@app-vitals/agent-lib/child-env";
 import type { BrokerRoute } from "./credential-broker.ts";
 
 export type ResolvedCredentialRoute =
@@ -173,14 +174,20 @@ export interface HasEnabledCredentialRoutesOptions {
   fetch?: typeof fetch;
 }
 
+export interface EnabledHttpRoute {
+  name: string;
+  upstream: string;
+  credentialSource: string;
+}
+
 /**
- * True when the agent has at least one enabled `http` credential route, read
- * from the masked `GET /agents/{id}/credential-routes`. False on any error,
- * 404 (older admin) or 503 (routes not configured): the broker stays off.
+ * The agent's enabled `http` routes from the masked
+ * `GET /agents/{id}/credential-routes`. Empty on any error, 404 (older admin)
+ * or 503 (routes not configured).
  */
-export async function hasEnabledCredentialRoutes(
+export async function listEnabledHttpCredentialRoutes(
   options: HasEnabledCredentialRoutesOptions,
-): Promise<boolean> {
+): Promise<EnabledHttpRoute[]> {
   try {
     const response = await (options.fetch ?? fetch)(
       agentUrl(options.apiUrl, options.agentId, "credential-routes"),
@@ -193,19 +200,54 @@ export async function hasEnabledCredentialRoutes(
     );
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
-      return false;
+      return [];
     }
     const body = (await response.json()) as { routes?: unknown } | null;
-    const routes = body?.routes;
-    if (!Array.isArray(routes)) return false;
-    return routes.some(
-      (r) =>
-        typeof r === "object" &&
-        r !== null &&
-        (r as Record<string, unknown>).kind === "http" &&
-        (r as Record<string, unknown>).enabled === true,
-    );
+    if (!Array.isArray(body?.routes)) return [];
+    const out: EnabledHttpRoute[] = [];
+    for (const r of body.routes as unknown[]) {
+      const o = r as Record<string, unknown> | null;
+      if (
+        o &&
+        o.kind === "http" &&
+        o.enabled === true &&
+        typeof o.name === "string"
+      ) {
+        out.push({
+          name: o.name,
+          upstream: typeof o.upstream === "string" ? o.upstream : "",
+          credentialSource:
+            typeof o.credentialSource === "string" ? o.credentialSource : "",
+        });
+      }
+    }
+    return out;
   } catch {
-    return false;
+    return [];
   }
+}
+
+/** True when the agent has at least one enabled `http` credential route. */
+export async function hasEnabledCredentialRoutes(
+  options: HasEnabledCredentialRoutesOptions,
+): Promise<boolean> {
+  return (await listEnabledHttpCredentialRoutes(options)).length > 0;
+}
+
+/** Maps masked routes to child-env routing (token var from `agent-env:KEY`). */
+export function toChildEnvRouting(
+  routes: readonly EnabledHttpRoute[],
+  port: number,
+): ChildEnvBrokerRouting | null {
+  if (routes.length === 0) return null;
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    routes: routes.map((r) => ({
+      name: r.name,
+      upstream: r.upstream,
+      tokenVar: r.credentialSource.startsWith("agent-env:")
+        ? r.credentialSource.slice("agent-env:".length)
+        : null,
+    })),
+  };
 }
