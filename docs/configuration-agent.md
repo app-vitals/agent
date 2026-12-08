@@ -65,6 +65,7 @@ GitHub Apps are not configured through environment variables. An agent's apps (A
 |---|---|---|---|
 | `GH_TOKEN` | `string` | — | Personal Access Token. Settable via the admin UI agent detail page's "Add GitHub PAT" action or as an env var. Used only when the agent has no GitHub App. Env-var-only (secret). |
 | `SHIPWRIGHT_GH_OWNER` | `string` | — | Owner hint under GitHub App auth: names the org whose `gh-token.d/<owner>` token the `gh` wrapper (`scripts/bin/gh`) and git credential helper use. Set per spawn by `runtime/spawn-env.ts` and per call by the `gh` helpers in `runtime/gh-helpers.ts`. Unset fails with a teaching error; an owner with no token file fails naming the org. Ignored under PAT auth. |
+| `SHIPWRIGHT_GH_BROKER_URL` | `string` | — | URL of the credential broker's `gh` route (e.g. `http://127.0.0.1:3462/gh`). When set in a command's env, the `gh` wrapper (`scripts/bin/gh`) forwards argv, cwd and `SHIPWRIGHT_GH_OWNER` to the broker (`scripts/gh-broker-client.ts`), which runs the real `gh` with the owner's token if the command passes the broker's allowlist (`runtime/credential-broker-gh.ts`) and streams stdout, stderr and the exit code back. Exit 126 means the broker denied the command, 125 a broker failure. stdin is not forwarded. Unset (the default) leaves the wrapper on the token-file / PAT path. Not yet set by the runtime. |
 
 ### Platform
 
