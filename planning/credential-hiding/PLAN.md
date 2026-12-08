@@ -79,7 +79,7 @@ This pass removes the re-export in a new task, 7.0. Nothing outside this reposit
 
 `ToolsTokenPolicyRule` stays where it is, declared with its own members (the shared rule shape plus a `decision`): it is the tools-token guard's own rule type and a downstream consumer imports it, so it is not a duplicate to delete. Declaring `extends` of the lib type would be cleaner, but the classifier cannot follow an `extends` across packages and reports it as removed members; revisit if the classifier learns to.
 
-This pass adds one bump task per consumer returned by the downstream lookup, on the branch each consumer's pass 1 pairing task already uses, depending on `7.0@released`. They only bump: no consumer code references the removed functions.
+This pass adds one bump task per consumer returned by the downstream lookup, on the branch the other plans' consumer bump tasks use (`chore/platform-release` for shipwright, `chore/agent-base-tag` for specialists; see the mcp-proxy and multi-github-apps plans), depending on `7.0@released`. They only bump: no consumer code references the removed functions.
 
 ### Tasks
 
@@ -103,4 +103,4 @@ This pass adds one bump task per consumer returned by the downstream lookup, on 
 - Consumer edges depend on `7.0@released`, not `1.2@released`: 1.2 does not remove anything, 7.0 is the change that ships the break.
 - Keep `ToolsTokenPolicyRule` declared in place instead of deleting it or extending the lib type: a consumer uses it, it carries the guard-specific `decision`, and an `extends` clause is misread by the classifier.
 - Edges use the `@released` form: the gate requires it and `@released` is reached in both downstream repos.
-- Consumer repos and branches are the ones pass 1's 6.1/6.2 use (shipwright `chore/platform-release`, specialists `chore/agent-base-tag`), never invented.
+- Consumer repos and branches follow the existing consumer bump convention in `planning/mcp-proxy/PLAN.md` and `planning/multi-github-apps/PLAN.md` (shipwright `chore/platform-release`, specialists `chore/agent-base-tag`), never invented. Pass 1's tables carry no Branch column.
