@@ -182,12 +182,13 @@ export interface EnabledHttpRoute {
 
 /**
  * The agent's enabled `http` routes from the masked
- * `GET /agents/{id}/credential-routes`. Empty on any error, 404 (older admin)
- * or 503 (routes not configured).
+ * `GET /agents/{id}/credential-routes`: empty on 404 (older admin), null on
+ * any other error (network, non-2xx, non-JSON or malformed body), so callers
+ * can tell a failed fetch from a successful empty list.
  */
-export async function listEnabledHttpCredentialRoutes(
+export async function fetchEnabledHttpCredentialRoutes(
   options: HasEnabledCredentialRoutesOptions,
-): Promise<EnabledHttpRoute[]> {
+): Promise<EnabledHttpRoute[] | null> {
   try {
     const response = await (options.fetch ?? fetch)(
       agentUrl(options.apiUrl, options.agentId, "credential-routes"),
@@ -198,12 +199,16 @@ export async function listEnabledHttpCredentialRoutes(
         },
       },
     );
-    if (!response.ok) {
+    if (response.status === 404) {
       await response.body?.cancel().catch(() => {});
       return [];
     }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      return null;
+    }
     const body = (await response.json()) as { routes?: unknown } | null;
-    if (!Array.isArray(body?.routes)) return [];
+    if (!Array.isArray(body?.routes)) return null;
     const out: EnabledHttpRoute[] = [];
     for (const r of body.routes as unknown[]) {
       const o = r as Record<string, unknown> | null;
@@ -223,8 +228,19 @@ export async function listEnabledHttpCredentialRoutes(
     }
     return out;
   } catch {
-    return [];
+    return null;
   }
+}
+
+/**
+ * The agent's enabled `http` routes from the masked
+ * `GET /agents/{id}/credential-routes`. Empty on any error, 404 (older admin)
+ * or 503 (routes not configured).
+ */
+export async function listEnabledHttpCredentialRoutes(
+  options: HasEnabledCredentialRoutesOptions,
+): Promise<EnabledHttpRoute[]> {
+  return (await fetchEnabledHttpCredentialRoutes(options)) ?? [];
 }
 
 /** True when the agent has at least one enabled `http` credential route. */
@@ -250,4 +266,31 @@ export function toChildEnvRouting(
         : null,
     })),
   };
+}
+
+export interface RefreshChildEnvRoutingOptions
+  extends HasEnabledCredentialRoutesOptions {
+  /** The broker's port, or null while it is not serving. */
+  port: number | null;
+  /** Installs the routing (setChildEnvBrokerRouting in the runtime). */
+  apply: (routing: ChildEnvBrokerRouting | null) => void;
+}
+
+/**
+ * Updates child-env routing from the masked route list. Clears it when the
+ * broker is not serving or the list is successfully empty; keeps the previous
+ * routing when the fetch fails, so a flaky sync never sends children to the
+ * real upstream while the broker is up. False when the routing was kept.
+ */
+export async function refreshChildEnvRouting(
+  options: RefreshChildEnvRoutingOptions,
+): Promise<boolean> {
+  if (options.port === null) {
+    options.apply(null);
+    return true;
+  }
+  const routes = await fetchEnabledHttpCredentialRoutes(options);
+  if (routes === null) return false;
+  options.apply(toChildEnvRouting(routes, options.port));
+  return true;
 }

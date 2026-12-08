@@ -61,8 +61,7 @@ import { createConfig } from "./config.ts";
 import { createContextStampReader } from "./context-stamp.ts";
 import {
   hasEnabledCredentialRoutes,
-  listEnabledHttpCredentialRoutes,
-  toChildEnvRouting,
+  refreshChildEnvRouting,
 } from "./credential-broker-routes.ts";
 import {
   CredentialBrokerSupervisor,
@@ -762,15 +761,18 @@ export async function startAgent(
       try {
         await broker.refresh();
         // Child envs point at the broker only while it is actually serving.
-        const port = broker.port;
-        setChildEnvBrokerRouting(
-          port === null
-            ? null
-            : toChildEnvRouting(
-                await listEnabledHttpCredentialRoutes(brokerOptions),
-                port,
-              ),
-        );
+        // A failed route fetch keeps the previous routing (see
+        // refreshChildEnvRouting); only a successful empty list clears it.
+        const updated = await refreshChildEnvRouting({
+          ...brokerOptions,
+          port: broker.port,
+          apply: setChildEnvBrokerRouting,
+        });
+        if (!updated) {
+          console.warn(
+            "[credential-broker] route list fetch failed; keeping current child-env routing",
+          );
+        }
       } catch (err) {
         console.error(
           "[credential-broker] start/refresh failed (non-fatal, retried next sync):",
