@@ -497,17 +497,9 @@ export class McpProxy {
 /** Default bind address for any proxy listener. */
 export const MCP_PROXY_DEFAULT_HOST = "127.0.0.1";
 
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
-
 /**
  * Returns `host` when it is a loopback address and throws otherwise. The proxy
  * holds backend credentials, so a listener must never be reachable off-box.
+ * Shared with the credential broker (hardened-child.ts).
  */
-export function assertLoopbackHost(host: string): string {
-  if (!LOOPBACK_HOSTS.has(host)) {
-    throw new Error(
-      `mcp-proxy: refusing to bind non-loopback host ${JSON.stringify(host)}`,
-    );
-  }
-  return host;
-}
+export { assertLoopbackHost } from "./hardened-child.ts";

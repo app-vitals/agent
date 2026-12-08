@@ -74,6 +74,7 @@ path into another package.
 | Module | What it provides |
 |---|---|
 | `route-auth-sweep` | `sweepRouteAuth(app, {publicRoutes, loginPath})` sends each route of an app (a structural `SweepApp`, so hono apps fit as-is) an unauthenticated request and reports routes that answer with anything other than 401, 403 or a redirect to the login path, plus public-list entries that match no route. `assertRoutesAuthenticated` throws with the list of open or stale routes. Routes are probed with `:param` and `*` placeholders filled in (`fillPathParams`). Use it in a test to catch a route that was mounted without auth. |
+| `route-policy` | `ruleMatches(rule, method, path)` and `normalizePolicyPath(path)`: the one method/path matcher (`{name}` is one segment, `subpaths` matches anything below). Used by admin's tools-token policy table and by the runtime credential broker's route policies. |
 
 ### Web
 
