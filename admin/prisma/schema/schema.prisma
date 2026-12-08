@@ -1,5 +1,5 @@
 // Shipwright — Admin Service Schema
-// Owns: Agent, AgentEnv, AgentGitHubApp, AgentMcpServer, McpOAuthConnection,
+// Owns: Agent, AgentEnv, AgentGitHubApp, AgentMcpServer, AgentCredentialRoute, McpOAuthConnection,
 // McpOAuthRequest, AgentCronJob, AgentTool, AgentToken,
 // AgentPlugin, AgentMarketplace, AgentTemplate, AgentTemplateItem, SlackConfigToken,
 // plus the coding-owned models in coding.prisma (AgentWorkQueueSnapshot,
@@ -100,6 +100,7 @@ model Agent {
   envVars          AgentEnv[]
   githubApps       AgentGitHubApp[]
   mcpServers       AgentMcpServer[]
+  credentialRoutes AgentCredentialRoute[]
   cronJobs         AgentCronJob[]
   tools            AgentTool[]
   tokens           AgentToken[]
@@ -203,6 +204,33 @@ model AgentMcpServer {
   oauthRequests        McpOAuthRequest[]
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
+
+  @@unique([agentId, name])
+  @@index([agentId])
+}
+
+// ─── Agent credential routes ─────────────────────────────────────────────────
+// CREDENTIAL-HIDING-1.1: where an agent's outbound http/git/gh calls get their
+// credential injected, so the agent never holds the value. `sourceKind` is
+// 'agent-env' (sourceRef = the AgentEnv key), 'github-app' (no ref) or
+// 'literal' (literalEncrypted = AES-256-GCM, same TokenCrypto as AgentEnv;
+// never returned by a read path, only by the runtime-only resolved endpoint).
+// `policy` is the method/path allowlist: { methods: string[], paths: string[] }.
+
+model AgentCredentialRoute {
+  id               String   @id @default(cuid())
+  agentId          String
+  agent            Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  name             String
+  kind             String   // 'http' | 'git' | 'gh'
+  upstream         String
+  sourceKind       String   // 'agent-env' | 'github-app' | 'literal'
+  sourceRef        String?  // AgentEnv key for 'agent-env'
+  literalEncrypted String?
+  policy           Json
+  enabled          Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   @@unique([agentId, name])
   @@index([agentId])
@@ -842,6 +870,40 @@ model GitHubReconcileAudit {
   createdAt DateTime @default(now())
 
   @@index([agentId, createdAt])
+}
+
+// ─── AdminAuditEvent ─────────────────────────────────────────────────────────
+// One row per audited admin-surface action. Plain String columns (no DB enums,
+// no relations): the audit trail outlives its targets, like GitHubReconcileAudit.
+// actorKind: admin | platform-read | platform-ops | agent | session | system
+// outcome:   success | denied | failed
+// forwardedFor is the unverified client-supplied chain. detail is key names and
+// ids only, never secret values (see audit-detail.ts).
+
+model AdminAuditEvent {
+  id           String   @id @default(cuid())
+  createdAt    DateTime @default(now())
+  actorKind    String
+  actorName    String
+  actorEmail   String?
+  actorScope   String
+  action       String
+  targetType   String
+  targetId     String?
+  agentId      String?
+  accountId    String?
+  outcome      String
+  statusCode   Int
+  ip           String
+  forwardedFor String?
+  userAgent    String
+  requestId    String
+  detail       Json
+
+  @@index([createdAt])
+  @@index([agentId, createdAt])
+  @@index([accountId, createdAt])
+  @@index([action, createdAt])
 }
 
 // ─── GitHub repo/access cache (GLC-1.1) ──────────────────────────────────────

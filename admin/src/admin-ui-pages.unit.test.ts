@@ -5074,3 +5074,48 @@ describe("renderAgentDetailSection: template setting drift", () => {
     expect(html).not.toContain("apply-settings");
   });
 });
+
+// ─── Page-level help (page-help.ts) ──────────────────────────────────────────
+
+describe("page-level help tooltips", () => {
+  const PAGE_HELP = {
+    summary: "What this <page> is for.",
+    docsHref: "https://shipwrightharness.com/docs/widgets#page",
+  };
+  const CODING_TYPE = { name: "coding", displayName: "Coding Agent" };
+  const count = (html: string, needle: string) => html.split(needle).length - 1;
+  const detail = (pageHelp?: typeof PAGE_HELP) =>
+    renderAgentDetailSection(AGENT, {}, [], [], [], [], [], USER_NAME, true, {
+      timezone: "UTC",
+      section: "general",
+      pageHelp,
+    });
+
+  test("the new-agent title shows the tooltip when help is supplied", () => {
+    const html = renderNewLocalAgentPage(USER_NAME, [CODING_TYPE], {
+      pageHelp: PAGE_HELP,
+    });
+    expect(count(html, 'id="page-help-new-agent"')).toBe(1);
+    expect(html).toMatch(
+      /<h1 class="page-title"[^>]*>New Agent<span class="info-tip">/,
+    );
+    expect(html).toContain("What this &lt;page&gt; is for.");
+    expect(html).toContain(PAGE_HELP.docsHref);
+  });
+
+  test("the new-agent page has no page tooltip without help", () => {
+    const html = renderNewLocalAgentPage(USER_NAME, [CODING_TYPE]);
+    expect(html).not.toContain("page-help-new-agent");
+  });
+
+  test("the agent page header shows the tooltip when help is supplied", () => {
+    const html = detail(PAGE_HELP);
+    expect(count(html, 'id="page-help-agent-detail"')).toBe(1);
+    expect(html).toContain('data-page-help="agent-detail"');
+    expect(html).toContain(PAGE_HELP.docsHref);
+  });
+
+  test("the agent page header has no page tooltip without help", () => {
+    expect(detail()).not.toContain("data-page-help");
+  });
+});

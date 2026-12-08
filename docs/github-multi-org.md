@@ -36,7 +36,7 @@ Older deployments stored the single App as `GH_APP_*` environment variables. At 
 
 ### Creating the App from admin
 
-The admin "Set up GitHub App (auto)" action has an **Installable on multiple orgs (public App)** checkbox, off by default. Check it for an App that will be installed on orgs other than its owner. The manifest flow stores the App's slug, and the installed callback no longer overwrites an installation id that is already stored.
+The admin "Set up GitHub App (auto)" action has an **Installable on multiple orgs (public App)** checkbox, off by default. Check it for an App that will be installed on orgs other than its owner. A public App can be installed by any organization, so leave it off unless that is what you want; a private App can only be installed on its owning account, and private is the default. The manifest flow stores the App's slug, and the installed callback no longer overwrites an installation id that is already stored.
 
 ### Using an existing private App
 

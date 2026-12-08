@@ -1,8 +1,9 @@
 /**
  * admin/src/accounts-api.ts
- * Admin-only /accounts API (SSP-5.1): list/get/create/patch self-serve
- * accounts. Admin-only (admin cookie or scope "*" key); every other caller
- * class gets 403. Available whether or not self-serve signup is enabled.
+ * /accounts API (SSP-5.1): list/get/create/patch self-serve accounts.
+ * List and get accept an admin (cookie or scope "*" key) or a
+ * platform.read/platform.ops key; create and patch are admin-only. Every other
+ * caller class gets 403. Available whether or not self-serve signup is enabled.
  *
  * POST /accounts goes through AccountService.create(), which seeds the owner
  * AccountMember row — so that owner's first login joins this account instead
@@ -23,6 +24,7 @@ import {
   type AdminApiKey,
   type AdminAuthEnv,
   createAdminAuthFactory,
+  requireAdminOrPlatformReader,
 } from "./api-auth.ts";
 import {
   ApiError,
@@ -66,7 +68,10 @@ const jsonError = { content: { "application/json": { schema: ErrorSchema } } };
 
 const errorResponses = {
   401: { description: "Unauthorized", ...jsonError },
-  403: { description: "Forbidden (non-admin caller)", ...jsonError },
+  403: {
+    description: "Forbidden (not an admin or platform reader)",
+    ...jsonError,
+  },
   404: { description: "Not found", ...jsonError },
 };
 
@@ -76,7 +81,7 @@ const listAccountsRoute = createRoute({
   tags: ["accounts"],
   summary: "List accounts",
   description:
-    "Admin-only. Returns every account with agentCount and memberCount.",
+    "Admin or platform.read/platform.ops. Returns every account with agentCount and memberCount.",
   responses: {
     200: {
       description: "Accounts",
@@ -91,7 +96,7 @@ const getAccountRoute = createRoute({
   path: "/accounts/{id}",
   tags: ["accounts"],
   summary: "Get an account",
-  description: "Admin-only.",
+  description: "Admin or platform.read/platform.ops.",
   request: { params: AccountIdParamSchema },
   responses: {
     200: {
@@ -225,13 +230,13 @@ export function createAccountsApp(
   };
 
   app.openapi(listAccountsRoute, async (c) => {
-    requireAdmin(c);
+    requireAdminOrPlatformReader(c);
     const accounts = await accountService.listWithCounts();
     return c.json({ accounts: accounts.map(serialize) }, 200);
   });
 
   app.openapi(getAccountRoute, async (c) => {
-    requireAdmin(c);
+    requireAdminOrPlatformReader(c);
     const { id } = c.req.valid("param");
     const account = await accountService.getWithCounts(id);
     if (!account) throw new NotFoundError(`account ${id} not found`);

@@ -1292,6 +1292,15 @@ describe("help catalogue anchor pairing", () => {
     expect(parseHelpAnchors("export const X = {};")).toBeNull();
     expect(parseHelpAnchors(cat([]))).toBeNull();
   });
+  test("parses the defineHelp-wrapped literal", () => {
+    const wrapped = cat([
+      ["a", "Alpha", "a"],
+      ["b", "Beta", "b"],
+    ])
+      .replace("HELP_CATALOGUE = {", "HELP_CATALOGUE = defineHelp({")
+      .replace("} as const;", "});");
+    expect([...(parseHelpAnchors(wrapped) ?? [])]).toEqual(["a", "b"]);
+  });
   test("an added anchor applies the pairing rule", async () => {
     const head = cat([
       ["a", "Alpha", "a"],
