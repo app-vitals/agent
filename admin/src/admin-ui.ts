@@ -2473,6 +2473,16 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   // call the GHE-1.3 API with the agent implicit (the route's :id).
   const appQuery = (appId: string | undefined) =>
     appId?.trim() ? `&appId=${encodeURIComponent(appId.trim())}` : "";
+  // The enterprise org routes resolve the installer App for ?accountId= (else
+  // the deployment-wide one). Pass the agent's account so they use the same
+  // App the per-account githubAppsState probe reported. "" without an account.
+  const agentAccountQuery = async (
+    agentId: string,
+    sep: "?" | "&",
+  ): Promise<string> => {
+    const accountId = (await agentService.getDetail(agentId))?.accountId;
+    return accountId ? `${sep}accountId=${encodeURIComponent(accountId)}` : "";
+  };
   const gheError = async (res: Response | null, fallback: string) => {
     try {
       const j = (await res?.json()) as { error?: unknown };
@@ -2492,7 +2502,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     const res = await callApi(
       c,
       githubEnterpriseApi,
-      `/github-enterprise/orgs?agentId=${encodeURIComponent(agentId)}${orgsAppId ? `&appId=${encodeURIComponent(orgsAppId)}` : ""}`,
+      `/github-enterprise/orgs?agentId=${encodeURIComponent(agentId)}${orgsAppId ? `&appId=${encodeURIComponent(orgsAppId)}` : ""}${await agentAccountQuery(agentId, "&")}`,
     );
     if (!res?.ok) {
       return html(
@@ -2744,7 +2754,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const res = await callApi(
         c,
         githubEnterpriseApi,
-        `/github-enterprise/orgs/${encodeURIComponent(c.req.param("org"))}/install`,
+        `/github-enterprise/orgs/${encodeURIComponent(c.req.param("org"))}/install${await agentAccountQuery(agentId, "?")}`,
         {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -2794,7 +2804,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const res = await callApi(
         c,
         githubEnterpriseApi,
-        `/github-enterprise/orgs/${encodeURIComponent(c.req.param("org"))}/install?agentId=${encodeURIComponent(agentId)}${appQuery(c.req.query("appId"))}&preview=true`,
+        `/github-enterprise/orgs/${encodeURIComponent(c.req.param("org"))}/install?agentId=${encodeURIComponent(agentId)}${appQuery(c.req.query("appId"))}${await agentAccountQuery(agentId, "&")}&preview=true`,
         { method: "DELETE" },
       );
       if (!res?.ok) {
@@ -2834,7 +2844,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const res = await callApi(
         c,
         githubEnterpriseApi,
-        `/github-enterprise/orgs/${encodeURIComponent(c.req.param("org"))}/install?agentId=${encodeURIComponent(agentId)}${confirm}`,
+        `/github-enterprise/orgs/${encodeURIComponent(c.req.param("org"))}/install?agentId=${encodeURIComponent(agentId)}${confirm}${await agentAccountQuery(agentId, "&")}`,
         { method: "DELETE" },
       );
       if (!res?.ok) {
@@ -5524,21 +5534,20 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       // Admin + both enterprise apps configured: install on the cookie's org
       // via the enterprise API instead of the manual install page.
       let autoInstallWarning: string | undefined;
+      const autoInstallAccountId =
+        !result.addApp && githubEnterpriseApi
+          ? (await agentService.getDetail(agentId))?.accountId
+          : undefined;
       if (
         !result.addApp &&
         githubEnterpriseApi &&
-        (await githubAppsState(
-          c,
-          (
-            await agentService.getDetail(agentId)
-          )?.accountId,
-        )) === "both" &&
+        (await githubAppsState(c, autoInstallAccountId)) === "both" &&
         result.githubOrg
       ) {
         const res = await callApi(
           c,
           githubEnterpriseApi,
-          `/github-enterprise/orgs/${encodeURIComponent(result.githubOrg)}/install`,
+          `/github-enterprise/orgs/${encodeURIComponent(result.githubOrg)}/install${autoInstallAccountId ? `?accountId=${encodeURIComponent(autoInstallAccountId)}` : ""}`,
           {
             method: "POST",
             headers: { "content-type": "application/json" },

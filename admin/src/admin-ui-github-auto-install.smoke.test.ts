@@ -26,10 +26,23 @@ type Configured = "both" | "installer-only" | "none";
 
 function setup(opts: {
   configured?: Configured;
+  accountId?: string;
   install?: (path: string, init?: RequestInit) => Response | Promise<Response>;
 }) {
   const installCalls: { path: string; body: unknown }[] = [];
+  const base = makeMockDeps();
   const deps = makeMockDeps({
+    ...(opts.accountId
+      ? {
+          agentService: {
+            ...base.agentService,
+            getDetail: async (id: string) => ({
+              ...(await base.agentService.getDetail(id)),
+              accountId: opts.accountId,
+            }),
+          },
+        }
+      : {}),
     githubAppClient: {
       exchangeManifestCode: async () => ({
         appId: "1",
@@ -111,6 +124,18 @@ describe("admin UI — connect-github callback auto-install (SWI-16.1)", () => {
     expect(installCalls).toEqual([
       {
         path: "/github-enterprise/orgs/my-org/install",
+        body: { agentId: AGENT_ID },
+      },
+    ]);
+  });
+
+  it("agent on an account → install call carries its encoded accountId", async () => {
+    const { app, installCalls } = setup({ accountId: "acct 1" });
+    const html = await (await callback(app, admin)).text();
+    expect(html).toContain("GitHub App installed!");
+    expect(installCalls).toEqual([
+      {
+        path: "/github-enterprise/orgs/my-org/install?accountId=acct%201",
         body: { agentId: AGENT_ID },
       },
     ]);

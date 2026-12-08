@@ -40,7 +40,11 @@ function fakeAppService(rows: Rows) {
   };
 }
 
-function setup(rows: Rows, accountId: string | null = "acct-1") {
+function setup(
+  rows: Rows,
+  accountId: string | null = "acct-1",
+  enterpriseCalls?: string[],
+) {
   const base = makeMockDeps();
   const deps = makeMockDeps({
     agentService: {
@@ -76,8 +80,13 @@ function setup(rows: Rows, accountId: string | null = "acct-1") {
       appService: fakeAppService(rows) as never,
     }),
     // The old deployment-wide status path must no longer drive the state.
-    githubEnterpriseApi: () =>
-      json({ configured: false, installer: null, lookup: null }),
+    githubEnterpriseApi: (path: string) => {
+      if (path.startsWith("/github-enterprise/orgs")) {
+        enterpriseCalls?.push(path);
+        return json({ error: "stub" }, 502);
+      }
+      return json({ configured: false, installer: null, lookup: null });
+    },
     agentsApi: () => json({ appId: 123, orgs: [{ org: "acme", repos: [] }] }),
   } as never);
   return createAdminUIApp(deps);
@@ -151,5 +160,60 @@ describe("admin UI — GitHub Apps state per account", () => {
     const res = await get(setup({ "lookup:acct-1": true }), member);
     const html = await res.text();
     expect(html).not.toContain('id="github-installation-card"');
+  });
+});
+
+describe("admin UI — enterprise org calls carry the agent's account", () => {
+  let admin: string;
+  beforeAll(async () => {
+    admin = await makeSessionCookie();
+  });
+  const send = (
+    app: ReturnType<typeof setup>,
+    path: string,
+    method = "GET",
+    body?: string,
+  ) =>
+    app.request(`/admin/agents/${AGENT_ID}${path}`, {
+      method,
+      headers: {
+        Cookie: `admin_session=${admin}`,
+        ...(body
+          ? { "Content-Type": "application/x-www-form-urlencoded" }
+          : {}),
+      },
+      ...(body ? { body } : {}),
+    });
+  const drive = async (accountId: string | null) => {
+    const calls: string[] = [];
+    const app = setup({ "installer:acct 1": true }, accountId, calls);
+    await send(app, "/github-orgs?appId=7");
+    await send(app, "/github-orgs/acme/install", "POST", "appId=7");
+    await send(app, "/github-orgs/acme/uninstall-confirm?appId=7");
+    await send(
+      app,
+      "/github-orgs/acme/uninstall",
+      "POST",
+      "confirmRemovals=true",
+    );
+    return calls;
+  };
+
+  it("an agent on an account passes its encoded accountId to the orgs, install and uninstall calls", async () => {
+    expect(await drive("acct 1")).toEqual([
+      `/github-enterprise/orgs?agentId=${AGENT_ID}&appId=7&accountId=acct%201`,
+      "/github-enterprise/orgs/acme/install?accountId=acct%201",
+      `/github-enterprise/orgs/acme/install?agentId=${AGENT_ID}&appId=7&accountId=acct%201&preview=true`,
+      `/github-enterprise/orgs/acme/install?agentId=${AGENT_ID}&confirmRemovals=true&accountId=acct%201`,
+    ]);
+  });
+
+  it("an agent with no account keeps the deployment-wide calls", async () => {
+    expect(await drive(null)).toEqual([
+      `/github-enterprise/orgs?agentId=${AGENT_ID}&appId=7`,
+      "/github-enterprise/orgs/acme/install",
+      `/github-enterprise/orgs/acme/install?agentId=${AGENT_ID}&appId=7&preview=true`,
+      `/github-enterprise/orgs/acme/install?agentId=${AGENT_ID}&confirmRemovals=true`,
+    ]);
   });
 });
