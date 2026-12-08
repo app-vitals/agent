@@ -20,6 +20,7 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { setChildEnvBrokerRouting } from "@app-vitals/agent-lib/child-env";
 import { initSentry } from "@app-vitals/agent-lib/sentry";
 import * as Sentry from "@sentry/bun";
 import { WebClient } from "@slack/web-api";
@@ -67,6 +68,7 @@ import {
   hasGitHubAppRoute,
   listEnabledCredentialRoutes,
   probeEnabledCredentialRoutes,
+  refreshChildEnvRouting,
 } from "./credential-broker-routes.ts";
 import {
   CredentialBrokerSupervisor,
@@ -780,6 +782,19 @@ export async function startAgent(
     async function syncCredentialBroker() {
       try {
         await broker.refresh();
+        // Child envs point at the broker only while it is actually serving.
+        // A failed route fetch keeps the previous routing (see
+        // refreshChildEnvRouting); only a successful empty list clears it.
+        const updated = await refreshChildEnvRouting({
+          ...brokerOptions,
+          port: broker.port,
+          apply: setChildEnvBrokerRouting,
+        });
+        if (!updated) {
+          console.warn(
+            "[credential-broker] route list fetch failed; keeping current child-env routing",
+          );
+        }
         // Re-asserted every sync; unrouted agents (no running broker) are
         // left on the credential helper.
         const port = broker.port;

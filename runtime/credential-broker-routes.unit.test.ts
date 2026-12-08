@@ -1,9 +1,12 @@
 import { describe, expect, it } from "bun:test";
+import type { ChildEnvBrokerRouting } from "@app-vitals/agent-lib/child-env";
 import {
   AdminCredentialRouteRegistry,
+  fetchEnabledHttpCredentialRoutes,
   hasEnabledCredentialRoutes,
   listEnabledCredentialRoutes,
   type ResolvedCredentialRoute,
+  refreshChildEnvRouting,
   toBrokerRoutes,
 } from "./credential-broker-routes.ts";
 
@@ -236,5 +239,92 @@ describe("hasEnabledCredentialRoutes", () => {
         false,
       );
     }
+  });
+});
+
+describe("fetchEnabledHttpCredentialRoutes", () => {
+  const base = { apiUrl: "http://admin.test", agentId: "a1", apiKey: KEY };
+
+  it("is empty on 404 and null on other errors", async () => {
+    const f404 = fakeFetch(() => new Response("{}", { status: 404 }));
+    expect(
+      await fetchEnabledHttpCredentialRoutes({ ...base, fetch: f404.fn }),
+    ).toEqual([]);
+    for (const respond of [
+      () => new Response("{}", { status: 500 }),
+      () => new Response("{}", { status: 503 }),
+      () => new Response("nope"),
+      () => Response.json({ routes: "x" }),
+      () => {
+        throw new Error("down");
+      },
+    ]) {
+      const f = fakeFetch(respond);
+      expect(
+        await fetchEnabledHttpCredentialRoutes({ ...base, fetch: f.fn }),
+      ).toBeNull();
+    }
+  });
+});
+
+describe("refreshChildEnvRouting", () => {
+  const base = { apiUrl: "http://admin.test", agentId: "a1", apiKey: KEY };
+  const ROUTE = {
+    name: "t",
+    kind: "http",
+    enabled: true,
+    upstream: "https://upstream.test",
+    credentialSource: "agent-env:T_TOKEN",
+  };
+
+  it("keeps the previous routing when the fetch fails and clears it on a successful empty list", async () => {
+    let mode = "ok";
+    const f = fakeFetch(() => {
+      if (mode === "ok") return Response.json({ routes: [ROUTE] });
+      if (mode === "500") return new Response("boom", { status: 500 });
+      if (mode === "throw") throw new Error("down");
+      return Response.json({ routes: [] });
+    });
+    const applied: Array<ChildEnvBrokerRouting | null> = [];
+    const opts = {
+      ...base,
+      fetch: f.fn,
+      port: 3462,
+      apply: (r: ChildEnvBrokerRouting | null) => applied.push(r),
+    };
+
+    expect(await refreshChildEnvRouting(opts)).toBe(true);
+    expect(applied).toEqual([
+      {
+        baseUrl: "http://127.0.0.1:3462",
+        routes: [
+          { name: "t", upstream: "https://upstream.test", tokenVar: "T_TOKEN" },
+        ],
+      },
+    ]);
+
+    for (mode of ["500", "throw"]) {
+      expect(await refreshChildEnvRouting(opts)).toBe(false);
+    }
+    expect(applied).toHaveLength(1); // previous routing untouched
+
+    mode = "empty";
+    expect(await refreshChildEnvRouting(opts)).toBe(true);
+    expect(applied.at(-1)).toBeNull();
+  });
+
+  it("clears the routing without fetching while the broker is not serving", async () => {
+    const f = fakeFetch(() => Response.json({ routes: [ROUTE] }));
+    const applied: Array<ChildEnvBrokerRouting | null> = [];
+    expect(
+      await refreshChildEnvRouting({
+        ...base,
+        fetch: f.fn,
+        port: null,
+        apply: (r) => applied.push(r),
+      }),
+    ).toBe(true);
+    expect(applied).toEqual([null]);
+    expect(f.calls).toHaveLength(0);
   });
 });

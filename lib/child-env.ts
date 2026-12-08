@@ -76,6 +76,70 @@ const AGENT_KEY = "SHIPWRIGHT_AGENT_API_KEY";
 
 let warnedMissingToolsKey = false;
 
+/** Upstream URL vars a broker route can replace in the child env. */
+export const BROKER_ROUTABLE_URL_VARS = [
+  "SHIPWRIGHT_TASK_STORE_URL",
+  "SHIPWRIGHT_API_URL",
+  "SHIPWRIGHT_CHAT_SERVICE_URL",
+] as const;
+
+/** Stands in for a brokered token so `-z $TOKEN` checks still pass. */
+export const BROKER_PLACEHOLDER_TOKEN = "broker-managed";
+
+export interface ChildEnvBrokerRoute {
+  /** Route name: the first path segment on the broker. */
+  name: string;
+  /** Route upstream; matched against the URL vars. */
+  upstream: string;
+  /** Env var named by the route's `agent-env:KEY` credential source. */
+  tokenVar: string | null;
+}
+
+export interface ChildEnvBrokerRouting {
+  /** Broker base URL, e.g. `http://127.0.0.1:3462`. */
+  baseUrl: string;
+  routes: readonly ChildEnvBrokerRoute[];
+}
+
+let brokerRouting: ChildEnvBrokerRouting | null = null;
+
+/**
+ * Set by the runtime while the credential broker is running with enabled http
+ * routes; null (the default) leaves every child env untouched.
+ */
+export function setChildEnvBrokerRouting(
+  routing: ChildEnvBrokerRouting | null,
+): void {
+  brokerRouting = routing;
+}
+
+function normalizeUrl(url: string): string {
+  return url.trim().replace(/\/+$/, "");
+}
+
+/** Points routed URL vars at the broker and blanks their tokens in place. */
+function applyBrokerRouting(
+  child: Record<string, string | undefined>,
+  routing: ChildEnvBrokerRouting,
+): void {
+  const base = normalizeUrl(routing.baseUrl);
+  for (const route of routing.routes) {
+    const upstream = normalizeUrl(route.upstream);
+    let matched = false;
+    for (const urlVar of BROKER_ROUTABLE_URL_VARS) {
+      const value = child[urlVar];
+      if (value && normalizeUrl(value) === upstream) {
+        child[urlVar] = `${base}/${route.name}`;
+        matched = true;
+      }
+    }
+    if (!matched || !route.tokenVar) continue;
+    // The tools token reaches the child as the agent key.
+    const tokenVar = route.tokenVar === TOOLS_KEY ? AGENT_KEY : route.tokenVar;
+    if (child[tokenVar]) child[tokenVar] = BROKER_PLACEHOLDER_TOKEN;
+  }
+}
+
 /** Test hook: re-arm the once-per-process missing-key error. */
 export function resetChildEnvWarning(): void {
   warnedMissingToolsKey = false;
@@ -85,6 +149,9 @@ export function resetChildEnvWarning(): void {
  * Copy `env`, drop every runtime-only key, map the tools token onto
  * SHIPWRIGHT_AGENT_API_KEY, then layer `extra` last so a per-run override
  * still wins.
+ *
+ * While broker routing is set, routed upstream URLs become broker URLs and
+ * their tokens a placeholder; with none set the output is unchanged.
  *
  * Fails closed: with no tools token the child gets no SHIPWRIGHT_AGENT_API_KEY
  * at all (the runtime token never reaches the model's process) and one error is
@@ -109,5 +176,6 @@ export function buildChildEnv(
       );
     }
   }
+  if (brokerRouting) applyBrokerRouting(child, brokerRouting);
   return { ...child, ...extra };
 }
