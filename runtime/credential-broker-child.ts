@@ -89,7 +89,9 @@ export async function startBroker(
     try {
       ghSocket = serveGhSocket({
         path: handoff.ghSocketPath,
-        credentials: appTokenGhCredentialSource(appTokens),
+        credentials: appTokenGhCredentialSource(appTokens, {
+          fetch: options.fetch,
+        }),
         fetch: options.fetch,
         write: options.write,
       });

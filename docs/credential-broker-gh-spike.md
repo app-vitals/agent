@@ -58,6 +58,8 @@ Not tested with installation tokens or two orgs. Proposed selection order:
 
 If this holds, nothing needs to set `SHIPWRIGHT_GH_OWNER` by hand for repo commands.
 
+Implemented in task 12.3 (`runtime/credential-broker-gh-owner.ts`) with these choices: the override is `GH_TOKEN=broker-managed:<org>`; IDs are resolved with `nodes(ids:)` under every held org token and cached, not remembered from responses; schema-introspection-only documents may use any held token; an override that disagrees with the org a request names is refused; agents holding one org token skip selection.
+
 ## Token exposure
 
 The real token is only in the broker. This removes the exposure of the command broker, where a `gh` process holding the token runs under the model's user.
