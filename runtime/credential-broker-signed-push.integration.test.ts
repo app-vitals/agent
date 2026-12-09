@@ -289,3 +289,107 @@ describe("signed push via the broker", () => {
     expect(existsSync(marker)).toBe(false);
   });
 });
+
+describe("signed push via the broker — org from the push remote", () => {
+  const twoOwners = { acme: "acme-held-token", beta: "beta-held-token" };
+  const noHint = { PATH: process.env.PATH };
+
+  function runner(gh: ReturnType<typeof fakeGitHub>): SignedPushRunner {
+    return (r) =>
+      signedPush({
+        argv: r.args,
+        cwd: r.cwd,
+        env: {},
+        fetch: ((url: string, init: RequestInit) =>
+          gh.fetch(
+            url.replace("/repos/beta/widgets", "/repos/acme/widgets"),
+            init,
+          )) as typeof fetch,
+        repo: "acme/widgets",
+        token: r.token,
+      });
+  }
+
+  test("with no hint, a remote in the second org uses that org's token", async () => {
+    git(work, [
+      "remote",
+      "set-url",
+      "origin",
+      "https://github.com/beta/widgets",
+    ]);
+    const gh = fakeGitHub(bare);
+    const url = start(runner(gh), twoOwners);
+    const r = await brokerPush({
+      url,
+      argv: ["origin", "feat/x"],
+      cwd: work,
+      env: noHint,
+      fetch,
+    });
+    // The remote has no server behind it, so only the trailing `git fetch`
+    // fails; the signed ref move has already happened.
+    expect(r.stderr).toContain("git fetch origin failed");
+    expect(
+      git(bare, ["rev-parse", "--verify", "refs/heads/feat/x"]),
+    ).toBeTruthy();
+    expect(gh.requests.length).toBeGreaterThan(0);
+    expect(gh.requests.every((q) => q.auth === "Bearer beta-held-token")).toBe(
+      true,
+    );
+  });
+
+  test("a hint that disagrees with the remote still refuses", async () => {
+    git(work, [
+      "remote",
+      "set-url",
+      "origin",
+      "https://github.com/beta/widgets",
+    ]);
+    const gh = fakeGitHub(bare);
+    const url = start(createWorkerSignedPushRunner(), twoOwners, [appRoute]);
+    const r = await brokerPush({
+      url,
+      argv: ["origin", "feat/x"],
+      cwd: work,
+      env: { ...noHint, SHIPWRIGHT_GH_OWNER: "acme" },
+      fetch,
+    });
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr).toContain("in org 'beta', not 'acme'");
+    expect(gh.requests).toHaveLength(0);
+  });
+
+  test("a non-GitHub remote refuses clearly", async () => {
+    const url = start(async () => ({ message: "" }), twoOwners);
+    const r = await brokerPush({
+      url,
+      argv: ["origin", "feat/x"],
+      cwd: work,
+      env: noHint,
+      fetch,
+    });
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr).toContain("not an https://github.com URL");
+  });
+
+  test("a remote org with no token refuses clearly", async () => {
+    git(work, [
+      "remote",
+      "set-url",
+      "origin",
+      "https://github.com/gamma/widgets",
+    ]);
+    const url = start(async () => ({ message: "" }), twoOwners);
+    const r = await brokerPush({
+      url,
+      argv: ["origin", "feat/x"],
+      cwd: work,
+      env: noHint,
+      fetch,
+    });
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr).toContain(
+      "no GitHub App installation token for org 'gamma'",
+    );
+  });
+});

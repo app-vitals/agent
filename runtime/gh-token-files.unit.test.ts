@@ -9,7 +9,36 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { validateOwner, writeTokenFiles } from "./gh-token-files.ts";
+import {
+  ownerFromRemoteUrl,
+  validateOwner,
+  writeTokenFiles,
+} from "./gh-token-files.ts";
+
+describe("ownerFromRemoteUrl", () => {
+  test.each([
+    ["https://github.com/beta/widgets", "beta"],
+    ["https://github.com/beta/widgets.git", "beta"],
+    ["https://github.com/beta/widgets/", "beta"],
+    ["https://github.com/Beta-Org/Widgets.git\n", "beta-org"],
+  ])("derives the org from %p", (url, owner) => {
+    expect(ownerFromRemoteUrl(url)).toBe(owner);
+  });
+
+  test.each([
+    "git@github.com:beta/widgets.git",
+    "ssh://git@github.com/beta/widgets.git",
+    "http://github.com/beta/widgets",
+    "https://gitlab.com/beta/widgets",
+    "https://github.com.evil.test/beta/widgets",
+    "https://github.com/beta",
+    "https://github.com/-bad-/widgets",
+    "/tmp/remote.git",
+    "",
+  ])("returns null for %p", (url) => {
+    expect(ownerFromRemoteUrl(url)).toBeNull();
+  });
+});
 
 describe("validateOwner", () => {
   test("lowercases valid owners", () => {

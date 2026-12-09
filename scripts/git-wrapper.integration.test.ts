@@ -161,16 +161,13 @@ describe("git wrapper — signed push interception", () => {
 });
 
 describe("git wrapper — owner hint", () => {
-  test("unset hint under app auth fails with the teaching error and runs nothing", () => {
+  test("unset hint under app auth still runs the signed-push helper", () => {
     const r = runGit(["push", "origin", "feat/x"], {
       env: { SHIPWRIGHT_SIGNED_COMMITS: "1" },
     });
-    expect(r.status).toBe(1);
-    expect(r.stdout).toBe("");
-    expect(r.stderr).toContain("SHIPWRIGHT_GH_OWNER");
-    expect(r.stderr).toContain("each org has its own token");
-    expect(r.stderr).toContain("SHIPWRIGHT_GH_OWNER=<org> git");
-    expect(r.stderr).toContain("SHIPWRIGHT_SIGNED_COMMITS=off");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain(`BUN SCRIPT=${SIGNED_PUSH} ARGS=origin feat/x`);
+    expect(r.stdout).not.toContain("REAL-GIT");
   });
 
   test("PAT mode (no GH_TOKEN_FILE) passes push through to the real git", () => {
@@ -275,15 +272,17 @@ describe("git wrapper — credential broker", () => {
     expect(r.stderr).toContain("refused");
   });
 
-  test("an App agent without an owner hint still gets the teaching error", () => {
+  test("an App agent without an owner hint still forwards to the broker", () => {
     const r = runGit(["push", "origin", "feat/x"], {
       env: {
         SHIPWRIGHT_SIGNED_COMMITS: "1",
         SHIPWRIGHT_SIGNED_PUSH_BROKER_URL: broker,
       },
     });
-    expect(r.status).toBe(1);
-    expect(r.stderr).toContain("SHIPWRIGHT_GH_OWNER is not set");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain(
+      `BUN SCRIPT=${join(import.meta.dir, "signed-push-client.ts")} ARGS=origin feat/x`,
+    );
   });
 
   test("the flag off never reaches the broker", () => {
