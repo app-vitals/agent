@@ -11,11 +11,32 @@
  * reads show them as `***`; only listResolved() decrypts, for the
  * runtime-only resolved endpoint. Validation messages name fields, never
  * values.
+ *
+ * Platform routes (CREDENTIAL-HIDING-10.1): when the service is given the
+ * platform upstream URLs, list() and listResolved() also return the routes
+ * of every platform group switched on for the agent (an
+ * AgentCredentialRouteGroup row; off by default), generated from code by
+ * generatePlatformCredentialRoutes (default-credential-routes.ts). They have
+ * no stored row: their id is `platform:<name>`, so update and delete answer
+ * 404, and createdAt/updatedAt are when the group was switched on.
+ *
+ * Collision rule: a generated route wins over a stored route of the same
+ * name. While the group is on, the stored row is left out of both views
+ * (kept in the DB, unchanged, still updatable and deletable by id) and it
+ * returns when the group is switched off. Who may call `resolved` is decided
+ * by the endpoint and is the same for generated and stored routes.
  */
 
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { MASKED_CREDENTIAL } from "./agent-mcp-servers.ts";
 import { type Clock, SystemClock } from "./clock.ts";
+import {
+  generatePlatformCredentialRoutes,
+  PLATFORM_CREDENTIAL_ROUTE_GROUPS,
+  PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX,
+  type PlatformCredentialRouteGroup,
+  type PlatformCredentialRouteUrls,
+} from "./default-credential-routes.ts";
 import {
   ApiError,
   ConflictError,
@@ -151,6 +172,12 @@ export interface AgentCredentialRouteResolved {
   upstream: string;
   policy: CredentialRoutePolicy;
   credential: ResolvedCredential;
+}
+
+/** Turns on generated platform routes (see the module comment). */
+export interface AgentCredentialRoutePlatformOptions {
+  /** Upstreams of the generated routes: the URLs the agent pods receive. */
+  urls: PlatformCredentialRouteUrls;
 }
 
 /** The slice of AgentEnvService the resolved view needs. */
@@ -447,7 +474,117 @@ export class AgentCredentialRouteService {
     private crypto: TokenCrypto,
     private clock: Clock = SystemClock(),
     private envs?: CredentialRouteEnvLookup,
+    private platform?: AgentCredentialRoutePlatformOptions,
   ) {}
+
+  /** Platform groups switched on for the agent, by name. */
+  async listPlatformGroups(
+    agentId: string,
+  ): Promise<PlatformCredentialRouteGroup[]> {
+    const rows = await this.prisma.agentCredentialRouteGroup.findMany({
+      where: { agentId },
+      orderBy: { name: "asc" },
+    });
+    return rows
+      .map((r) => r.name)
+      .filter((n): n is PlatformCredentialRouteGroup =>
+        (PLATFORM_CREDENTIAL_ROUTE_GROUPS as readonly string[]).includes(n),
+      );
+  }
+
+  /**
+   * Switches a platform group on or off for the agent (idempotent) and
+   * returns the groups now on. 422 on an unknown group or agent.
+   */
+  async setPlatformGroup(
+    agentId: string,
+    group: string,
+    enabled: boolean,
+  ): Promise<PlatformCredentialRouteGroup[]> {
+    if (
+      !(PLATFORM_CREDENTIAL_ROUTE_GROUPS as readonly string[]).includes(group)
+    ) {
+      fail(
+        `group must be one of ${PLATFORM_CREDENTIAL_ROUTE_GROUPS.join(", ")}`,
+      );
+    }
+    if (enabled) {
+      const agent = await this.prisma.agent.findUnique({
+        where: { id: agentId },
+        select: { id: true },
+      });
+      if (!agent) fail("agent not found");
+      await this.prisma.agentCredentialRouteGroup.upsert({
+        where: { agentId_name: { agentId, name: group } },
+        create: { agentId, name: group, createdAt: this.clock.now() },
+        update: {},
+      });
+    } else {
+      await this.prisma.agentCredentialRouteGroup.deleteMany({
+        where: { agentId, name: group },
+      });
+    }
+    return this.listPlatformGroups(agentId);
+  }
+
+  /**
+   * The generated routes of the agent's switched-on groups, as read views
+   * (only when the platform URLs are configured). A route whose definition
+   * does not validate (e.g. a malformed URL) is left out.
+   */
+  private async platformViews(
+    agentId: string,
+  ): Promise<AgentCredentialRouteView[]> {
+    if (!this.platform) return [];
+    const groups = await this.prisma.agentCredentialRouteGroup.findMany({
+      where: { agentId },
+      orderBy: { name: "asc" },
+    });
+    const views: AgentCredentialRouteView[] = [];
+    for (const group of groups) {
+      const inputs = generatePlatformCredentialRoutes({
+        agentId,
+        groups: [group.name],
+        urls: this.platform.urls,
+      });
+      for (const input of inputs) {
+        if (views.some((v) => v.name === input.name)) continue;
+        let v: ValidatedCredentialRoute;
+        try {
+          v = validateCredentialRouteInput(input);
+        } catch {
+          continue;
+        }
+        views.push({
+          id: `${PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX}${v.name}`,
+          agentId,
+          name: v.name,
+          kind: v.kind,
+          // As configured (not URL-normalized): it must equal the pod's value.
+          upstream: input.upstream,
+          credentialSource: sourceString(v.sourceKind, v.sourceRef),
+          hasLiteral: false,
+          policy: v.policy,
+          enabled: true,
+          createdAt: group.createdAt,
+          updatedAt: group.createdAt,
+        });
+      }
+    }
+    return views;
+  }
+
+  /** Stored views plus generated ones; a generated route wins a name clash. */
+  private merge(
+    stored: AgentCredentialRouteView[],
+    generated: AgentCredentialRouteView[],
+  ): AgentCredentialRouteView[] {
+    if (generated.length === 0) return stored;
+    const names = new Set(generated.map((g) => g.name));
+    return [...stored.filter((r) => !names.has(r.name)), ...generated].sort(
+      (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+    );
+  }
 
   /** Create a route. 409 when the agent already has this name. */
   async create(
@@ -489,13 +626,16 @@ export class AgentCredentialRouteService {
     }
   }
 
-  /** All of the agent's routes, by name. Masked. */
+  /** All of the agent's routes (stored and generated), by name. Masked. */
   async list(agentId: string): Promise<AgentCredentialRouteView[]> {
     const rows = await this.prisma.agentCredentialRoute.findMany({
       where: { agentId },
       orderBy: { name: "asc" },
     });
-    return rows.map(toAgentCredentialRouteView);
+    return this.merge(
+      rows.map(toAgentCredentialRouteView),
+      await this.platformViews(agentId),
+    );
   }
 
   /** Partial update. 404 when the route does not exist for this agent. */
@@ -590,17 +730,22 @@ export class AgentCredentialRouteService {
       where: { agentId, enabled: true },
       orderBy: { name: "asc" },
     });
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const views = this.merge(
+      rows.map(toAgentCredentialRouteView),
+      await this.platformViews(agentId),
+    );
     try {
       return await Promise.all(
-        rows.map(async (row) => ({
-          id: row.id,
-          name: row.name,
-          kind: row.kind as CredentialRouteKind,
-          upstream: row.upstream,
-          policy: storedPolicy(row.policy),
+        views.map(async (view) => ({
+          id: view.id,
+          name: view.name,
+          kind: view.kind,
+          upstream: view.upstream,
+          policy: view.policy,
           credential: {
-            source: sourceString(row.sourceKind, row.sourceRef),
-            value: await this.resolveValue(agentId, row),
+            source: view.credentialSource,
+            value: await this.resolveValue(agentId, view, byId),
           },
         })),
       );
@@ -609,17 +754,23 @@ export class AgentCredentialRouteService {
     }
   }
 
+  /** A stored route reads its row; a generated one its (validated) source. */
   private async resolveValue(
     agentId: string,
-    row: AgentCredentialRouteRow,
+    view: AgentCredentialRouteView,
+    rows: ReadonlyMap<string, AgentCredentialRouteRow>,
   ): Promise<string | null> {
-    if (row.sourceKind === "literal") {
-      return row.literalEncrypted
+    const row = rows.get(view.id);
+    const source = row
+      ? { kind: row.sourceKind, ref: row.sourceRef }
+      : parseCredentialSource(view.credentialSource);
+    if (source.kind === "literal") {
+      return row?.literalEncrypted
         ? this.crypto.decrypt(row.literalEncrypted)
         : null;
     }
-    if (row.sourceKind === "agent-env" && row.sourceRef && this.envs) {
-      return this.envs.getValue(agentId, row.sourceRef);
+    if (source.kind === "agent-env" && source.ref && this.envs) {
+      return this.envs.getValue(agentId, source.ref);
     }
     return null;
   }

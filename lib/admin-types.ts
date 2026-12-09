@@ -2991,7 +2991,7 @@ export interface paths {
         };
         /**
          * List credential routes
-         * @description Returns the agent's credential routes by name. A literal credential is shown as `***`; its value is never returned.
+         * @description Returns the agent's credential routes by name. A literal credential is shown as `***`; its value is never returned. While a platform route group is switched on for the agent, the group's routes (`api`: `task-store`, `admin`, `chat`) are generated from code and listed with the id `platform:<name>`; they have no stored row (update and delete answer 404), and a stored route of the same name is left out until the group is switched off.
          */
         get: {
             parameters: {
@@ -3115,7 +3115,7 @@ export interface paths {
         };
         /**
          * Resolve credential routes (runtime only)
-         * @description Returns the agent's enabled credential routes with decrypted credentials. Accepted only for the agent's own runtime-kind token: tools-kind tokens, other agents' tokens, admin keys and sessions get 403.
+         * @description Returns the agent's enabled credential routes with decrypted credentials, including the generated platform routes of its switched-on groups (same collision rule as the list). Accepted only for the agent's own runtime-kind token: tools-kind tokens, other agents' tokens, admin keys and sessions get 403.
          */
         get: {
             parameters: {

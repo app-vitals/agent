@@ -5,8 +5,12 @@ import {
   brokerDecision,
   buildDefaultCredentialRoutes,
   CHAT_POLICY,
+  DEFAULT_CREDENTIAL_ROUTE_URL_ENV,
   type DefaultCredentialRoutesOptions,
   deriveAdminPolicy,
+  generatePlatformCredentialRoutes,
+  PLATFORM_CREDENTIAL_ROUTE_GROUP_ROUTES,
+  PLATFORM_CREDENTIAL_ROUTE_GROUPS,
   TASK_STORE_POLICY,
 } from "./default-credential-routes.ts";
 import { ConflictError } from "./errors.ts";
@@ -217,5 +221,108 @@ describe("applyDefaultCredentialRoutes", () => {
     await expect(
       applyDefaultCredentialRoutes(service, AGENT, rest),
     ).rejects.toThrow("db down");
+  });
+});
+
+describe("generatePlatformCredentialRoutes", () => {
+  const URLS = {
+    taskStoreUrl: OPTS.taskStoreUrl,
+    adminUrl: OPTS.adminUrl,
+    chatUrl: OPTS.chatUrl,
+  };
+
+  it("has one group today, api, covering the three default routes", () => {
+    expect([...PLATFORM_CREDENTIAL_ROUTE_GROUPS]).toEqual(["api"]);
+    expect([...PLATFORM_CREDENTIAL_ROUTE_GROUP_ROUTES.api]).toEqual([
+      "task-store",
+      "admin",
+      "chat",
+    ]);
+  });
+
+  it("generates nothing with no group on", () => {
+    expect(
+      generatePlatformCredentialRoutes({
+        agentId: AGENT,
+        groups: [],
+        urls: URLS,
+      }),
+    ).toEqual([]);
+  });
+
+  it("generates the api group from the one default definition", () => {
+    const routes = generatePlatformCredentialRoutes({
+      agentId: AGENT,
+      groups: ["api"],
+      urls: URLS,
+    });
+    expect(routes).toEqual(buildDefaultCredentialRoutes(OPTS));
+    for (const r of routes) {
+      expect(() => validateCredentialRouteInput(r)).not.toThrow();
+    }
+  });
+
+  it("fills in the agent id: the admin policy is scoped to this agent", () => {
+    const [admin] = generatePlatformCredentialRoutes({
+      agentId: "agent-other9",
+      groups: ["api"],
+      urls: { adminUrl: OPTS.adminUrl },
+    });
+    expect(admin?.name).toBe("admin");
+    expect(admin?.policy).toEqual(deriveAdminPolicy("agent-other9").policy);
+  });
+
+  it("keeps each URL exactly as configured (only trimmed), so it matches the pod env value", () => {
+    const routes = generatePlatformCredentialRoutes({
+      agentId: AGENT,
+      groups: ["api"],
+      urls: {
+        taskStoreUrl: " http://Task-Store.ns.svc:4000 ",
+        adminUrl: "http://admin.ns.svc:80/",
+        chatUrl: "http://chat.ns.svc:3000/base",
+      },
+    });
+    expect(routes.map((r) => r.upstream)).toEqual([
+      "http://Task-Store.ns.svc:4000",
+      "http://admin.ns.svc:80/",
+      "http://chat.ns.svc:3000/base",
+    ]);
+  });
+
+  it("leaves out a route whose URL is not configured", () => {
+    const routes = generatePlatformCredentialRoutes({
+      agentId: AGENT,
+      groups: ["api"],
+      urls: { adminUrl: OPTS.adminUrl, chatUrl: "  " },
+    });
+    expect(routes.map((r) => r.name)).toEqual(["admin"]);
+  });
+
+  it("ignores an unknown group name and de-duplicates groups", () => {
+    expect(
+      generatePlatformCredentialRoutes({
+        agentId: AGENT,
+        groups: ["api", "nope", "api"],
+        urls: URLS,
+      }).map((r) => r.name),
+    ).toEqual(["task-store", "admin", "chat"]);
+  });
+
+  it("leaves out the admin route for an agent id that is not a path segment", () => {
+    expect(
+      generatePlatformCredentialRoutes({
+        agentId: "a/b",
+        groups: ["api"],
+        urls: URLS,
+      }).map((r) => r.name),
+    ).toEqual(["task-store", "chat"]);
+  });
+
+  it("names the pod env var each default route upstream comes from", () => {
+    expect(DEFAULT_CREDENTIAL_ROUTE_URL_ENV).toEqual({
+      "task-store": "SHIPWRIGHT_TASK_STORE_URL",
+      admin: "SHIPWRIGHT_API_URL",
+      chat: "SHIPWRIGHT_CHAT_SERVICE_URL",
+    });
   });
 });

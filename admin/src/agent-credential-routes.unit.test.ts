@@ -13,6 +13,10 @@ import {
   serializeAgentCredentialRoute,
   validateCredentialRouteInput,
 } from "./agent-credential-routes.ts";
+import {
+  deriveAdminPolicy,
+  TASK_STORE_POLICY,
+} from "./default-credential-routes.ts";
 import { ConflictError, UnprocessableEntityError } from "./errors.ts";
 import { makeTokenCrypto } from "./token-crypto.ts";
 
@@ -276,9 +280,46 @@ describe("validateCredentialRouteInput", () => {
 /** In-memory double for the slice of PrismaClient the service uses. */
 function fakePrisma() {
   const rows: Record<string, unknown>[] = [];
+  const groups: Array<{ agentId: string; name: string; createdAt: Date }> = [];
+  const groupQueries: string[] = [];
   let seq = 0;
   return {
     rows,
+    groups,
+    groupQueries,
+    agentCredentialRouteGroup: {
+      findMany: async ({ where }: { where: { agentId: string } }) => {
+        groupQueries.push(where.agentId);
+        return groups
+          .filter((g) => g.agentId === where.agentId)
+          .sort((a, b) => a.name.localeCompare(b.name));
+      },
+      upsert: async ({
+        where,
+      }: {
+        where: { agentId_name: { agentId: string; name: string } };
+      }) => {
+        const { agentId, name } = where.agentId_name;
+        let g = groups.find((x) => x.agentId === agentId && x.name === name);
+        if (!g) {
+          g = { agentId, name, createdAt: new Date(Date.UTC(2026, 0, 2)) };
+          groups.push(g);
+        }
+        return g;
+      },
+      deleteMany: async ({
+        where,
+      }: {
+        where: { agentId: string; name: string };
+      }) => {
+        const i = groups.findIndex(
+          (x) => x.agentId === where.agentId && x.name === where.name,
+        );
+        if (i < 0) return { count: 0 };
+        groups.splice(i, 1);
+        return { count: 1 };
+      },
+    },
     agent: {
       findUnique: async ({ where }: { where: { id: string } }) =>
         where.id === "a1" ? { id: "a1" } : null,
@@ -462,5 +503,164 @@ describe("AgentCredentialRouteService", () => {
     await expect(
       svc.update("a1", created.id, { credentialValue: SECRET }),
     ).rejects.toThrow(UnprocessableEntityError);
+  });
+});
+
+describe("AgentCredentialRouteService platform routes", () => {
+  const URLS = {
+    taskStoreUrl: "http://task-store.ns.svc:4000",
+    adminUrl: "http://admin.ns.svc:3001",
+    chatUrl: "http://chat.ns.svc:3000",
+  };
+  const ENV: Record<string, string> = {
+    SHIPWRIGHT_TASK_STORE_TOKEN: "ts-value",
+    SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-value",
+    SHIPWRIGHT_CHAT_SERVICE_TOKEN: "chat-value",
+  };
+  const make = (platform = true) => {
+    const prisma = fakePrisma();
+    const svc = new AgentCredentialRouteService(
+      prisma as never,
+      makeTokenCrypto(KEY),
+      undefined,
+      { getValue: async (_id: string, key: string) => ENV[key] ?? null },
+      platform ? { urls: URLS } : undefined,
+    );
+    return { prisma, svc };
+  };
+
+  it("group off: list and resolved are the stored routes only", async () => {
+    const { svc } = make();
+    await svc.create("a1", httpRoute);
+    expect((await svc.list("a1")).map((r) => r.name)).toEqual(["widgets-api"]);
+    expect((await svc.listResolved("a1")).map((r) => r.name)).toEqual([
+      "widgets-api",
+    ]);
+    expect(await svc.listPlatformGroups("a1")).toEqual([]);
+  });
+
+  it("without platform config the group table is never read", async () => {
+    const { prisma, svc } = make(false);
+    prisma.groups.push({ agentId: "a1", name: "api", createdAt: new Date() });
+    await svc.create("a1", httpRoute);
+    expect((await svc.list("a1")).map((r) => r.name)).toEqual(["widgets-api"]);
+    expect((await svc.listResolved("a1")).map((r) => r.name)).toEqual([
+      "widgets-api",
+    ]);
+    expect(prisma.groupQueries).toEqual([]);
+  });
+
+  it("api group on: masked view adds the three generated routes, sorted by name", async () => {
+    const { prisma, svc } = make();
+    await svc.create("a1", httpRoute);
+    expect(await svc.setPlatformGroup("a1", "api", true)).toEqual(["api"]);
+    expect(prisma.rows).toHaveLength(1); // nothing stored per platform route
+    const list = await svc.list("a1");
+    expect(list.map((r) => r.name)).toEqual([
+      "admin",
+      "chat",
+      "task-store",
+      "widgets-api",
+    ]);
+    const ts = list.find((r) => r.name === "task-store");
+    expect(ts).toEqual({
+      id: "platform:task-store",
+      agentId: "a1",
+      name: "task-store",
+      kind: "http",
+      upstream: URLS.taskStoreUrl,
+      credentialSource: "agent-env:SHIPWRIGHT_TASK_STORE_TOKEN",
+      hasLiteral: false,
+      policy: TASK_STORE_POLICY,
+      enabled: true,
+      createdAt: new Date(Date.UTC(2026, 0, 2)),
+      updatedAt: new Date(Date.UTC(2026, 0, 2)),
+    });
+    expect(list.find((r) => r.name === "admin")?.policy).toEqual(
+      deriveAdminPolicy("a1").policy,
+    );
+    const wire = list.map(serializeAgentCredentialRoute);
+    expect(JSON.stringify(wire)).not.toContain("ts-value");
+    expect(wire.every((w) => w.credentialValue === null)).toBe(true);
+  });
+
+  it("api group on: resolved view carries the generated routes with env values", async () => {
+    const { svc } = make();
+    await svc.setPlatformGroup("a1", "api", true);
+    const resolved = await svc.listResolved("a1");
+    expect(resolved.map((r) => [r.id, r.upstream, r.credential.value])).toEqual(
+      [
+        ["platform:admin", URLS.adminUrl, "tools-value"],
+        ["platform:chat", URLS.chatUrl, "chat-value"],
+        ["platform:task-store", URLS.taskStoreUrl, "ts-value"],
+      ],
+    );
+  });
+
+  it("switching the group off removes the generated routes again", async () => {
+    const { svc } = make();
+    await svc.setPlatformGroup("a1", "api", true);
+    expect(await svc.setPlatformGroup("a1", "api", true)).toEqual(["api"]);
+    expect(await svc.setPlatformGroup("a1", "api", false)).toEqual([]);
+    expect(await svc.setPlatformGroup("a1", "api", false)).toEqual([]);
+    expect(await svc.list("a1")).toEqual([]);
+    expect(await svc.listResolved("a1")).toEqual([]);
+  });
+
+  it("collision: a generated route hides a stored route of the same name in both views", async () => {
+    const { svc } = make();
+    const stored = await svc.create("a1", {
+      ...httpRoute,
+      name: "admin",
+      upstream: "https://stale.example.com",
+    });
+    await svc.setPlatformGroup("a1", "api", true);
+    const admins = (await svc.list("a1")).filter((r) => r.name === "admin");
+    expect(admins.map((r) => [r.id, r.upstream])).toEqual([
+      ["platform:admin", URLS.adminUrl],
+    ]);
+    const resolved = (await svc.listResolved("a1")).filter(
+      (r) => r.name === "admin",
+    );
+    expect(resolved.map((r) => r.id)).toEqual(["platform:admin"]);
+    // The stored row is untouched and comes back when the group is off.
+    await svc.setPlatformGroup("a1", "api", false);
+    expect((await svc.list("a1")).map((r) => r.id)).toEqual([stored.id]);
+  });
+
+  it("generated routes have no stored row: update is 404, delete is false", async () => {
+    const { svc } = make();
+    await svc.setPlatformGroup("a1", "api", true);
+    await expect(
+      svc.update("a1", "platform:admin", { enabled: false }),
+    ).rejects.toThrow("credential route not found");
+    expect(await svc.delete("a1", "platform:admin")).toBe(false);
+    expect((await svc.list("a1")).map((r) => r.name)).toContain("admin");
+  });
+
+  it("leaves out a route whose configured URL is invalid", async () => {
+    const prisma = fakePrisma();
+    const svc = new AgentCredentialRouteService(
+      prisma as never,
+      makeTokenCrypto(KEY),
+      undefined,
+      undefined,
+      { urls: { ...URLS, chatUrl: "not a url" } },
+    );
+    await svc.setPlatformGroup("a1", "api", true);
+    expect((await svc.list("a1")).map((r) => r.name)).toEqual([
+      "admin",
+      "task-store",
+    ]);
+  });
+
+  it("422s an unknown group or agent", async () => {
+    const { svc } = make();
+    await expect(svc.setPlatformGroup("a1", "nope", true)).rejects.toThrow(
+      UnprocessableEntityError,
+    );
+    await expect(svc.setPlatformGroup("zz", "api", true)).rejects.toThrow(
+      UnprocessableEntityError,
+    );
   });
 });
