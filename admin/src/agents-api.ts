@@ -105,6 +105,7 @@ import {
   createAdminAuthFactory,
   isPlatformCaller,
   parseAdminApiKeys,
+  requireAdminOrPlatformReader,
   requireScope,
 } from "./api-auth.ts";
 import {
@@ -968,7 +969,7 @@ const listAgentsRoute = createRoute({
   request: { query: accountFilterQuerySchema },
   summary: "List all agents",
   description:
-    "Admin-only. Returns every agent's `id`, `name`, `selfHosted`, and `specialty` — used for metrics name resolution. Optional `accountId` restricts the list to that account's agents; a non-admin caller naming an account other than its own gets 403.",
+    "Admin or a `platform.read` / `platform.ops` key. Returns every agent's `id`, `name`, `selfHosted`, and `specialty` — used for metrics name resolution. Optional `accountId` restricts the list to that account's agents; a non-admin caller naming an account other than its own gets 403.",
   responses: {
     200: {
       description: "List of agents",
@@ -1004,7 +1005,7 @@ const getAgentRoute = createRoute({
   path: "/agents/{id}",
   summary: "Get an agent",
   description:
-    "Admin-only. Returns the full agent record including `selfHosted`, `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `specialty`, `accountId` (null for unassigned agents), and `missingRequiredEnv` — required env keys declared by the agent's type with no corresponding AgentEnv row yet (informational only).",
+    "Admin or a `platform.read` / `platform.ops` key. Returns the full agent record including `selfHosted`, `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `specialty`, `accountId` (null for unassigned agents), and `missingRequiredEnv` — required env keys declared by the agent's type with no corresponding AgentEnv row yet (informational only).",
   request: { params: AgentIdParamSchema },
   responses: {
     200: {
@@ -2428,7 +2429,7 @@ const cronRunTokenStatsRoute = createRoute({
   path: "/agents/all/cron-runs/stats",
   summary: "Get aggregated cron-run token stats",
   description:
-    "Admin-only. Returns token usage and cost aggregated across all agents' cron runs, broken down by agent, cron, model, day, and pipeline phase. Optional `from`/`to` ISO datetime query params bound the range; optional `accountId` restricts the stats to that account's agents.",
+    "Admin or a `platform.read` / `platform.ops` key. Returns token usage and cost aggregated across all agents' cron runs, broken down by agent, cron, model, day, and pipeline phase. Optional `from`/`to` ISO datetime query params bound the range; optional `accountId` restricts the stats to that account's agents.",
   request: {
     query: cronRunStatsQuerySchema.extend(accountFilterQuerySchema.shape),
   },
@@ -2467,7 +2468,7 @@ const cronRunOutcomesRoute = createRoute({
   path: "/agents/all/cron-runs/outcomes",
   summary: "Get cron-run outcomes per phase and context fingerprint",
   description:
-    "Admin-only. Returns, per (phase, contextFingerprint): run, completed, failed, and skipped counts, a skipReasons histogram, avg and p50 duration, avg turns, avg tool calls, and avg first-turn context tokens. Optional `from`/`to` ISO datetime query params bound the range on startedAt.",
+    "Admin or a `platform.read` / `platform.ops` key. Returns, per (phase, contextFingerprint): run, completed, failed, and skipped counts, a skipReasons histogram, avg and p50 duration, avg turns, avg tool calls, and avg first-turn context tokens. Optional `from`/`to` ISO datetime query params bound the range on startedAt.",
   request: {
     query: cronRunStatsQuerySchema,
   },
@@ -2515,7 +2516,7 @@ const chatTokenDailyStatsRoute = createRoute({
   path: "/agents/chat-tokens/daily/stats",
   summary: "Get aggregated chat token daily stats",
   description:
-    "Admin-only. Returns Slack chat token usage aggregated across all agents, broken down by agent, model, and day. Optional `from`/`to` YYYY-MM-DD query params bound the range; optional `accountId` restricts the stats to that account's agents.",
+    "Admin or a `platform.read` / `platform.ops` key. Returns Slack chat token usage aggregated across all agents, broken down by agent, model, and day. Optional `from`/`to` YYYY-MM-DD query params bound the range; optional `accountId` restricts the stats to that account's agents.",
   request: {
     query: chatTokenDailyStatsQuerySchema.extend(
       accountFilterQuerySchema.shape,
@@ -4290,11 +4291,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   // Static path "all" must be registered before any /:id routes to prevent
   // the literal "all" being matched as an agentId.
   app.openapi(cronRunTokenStatsRoute, async (c) => {
-    if (c.get("isAdmin") !== true) {
-      throw new ForbiddenError(
-        "Only admin bearers and session users can access cross-agent stats",
-      );
-    }
+    requireAdminOrPlatformReader(c);
     const { from, to, accountId } = c.req.valid("query");
     const stats = await agentCronRunStatsService.query(
       from,
@@ -4307,11 +4304,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
 
   // GET /agents/all/cron-runs/outcomes — per-(phase, contextFingerprint) outcomes
   app.openapi(cronRunOutcomesRoute, async (c) => {
-    if (c.get("isAdmin") !== true) {
-      throw new ForbiddenError(
-        "Only admin bearers and session users can access cross-agent stats",
-      );
-    }
+    requireAdminOrPlatformReader(c);
     const { from, to } = c.req.valid("query");
     const outcomes = await agentCronRunStatsService.outcomes(from, to);
     return c.json(outcomes, 200);
@@ -4341,11 +4334,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   // Static path "chat-tokens" must be registered before any /:id routes to
   // prevent "chat-tokens" from being matched as an agentId.
   app.openapi(chatTokenDailyStatsRoute, async (c) => {
-    if (c.get("isAdmin") !== true) {
-      throw new ForbiddenError(
-        "Only admin bearers and session users can access cross-agent stats",
-      );
-    }
+    requireAdminOrPlatformReader(c);
     const { from, to, accountId } = c.req.valid("query");
     const stats = await agentChatTokenService.queryStats(
       from,

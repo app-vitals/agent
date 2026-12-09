@@ -6885,6 +6885,70 @@ describe("platform.read / platform.ops keys over the real route table", () => {
     ).toBe(403);
   });
 
+  describe("fleet-wide stats routes", () => {
+    const AGENT_KEY = "agent-scoped-token";
+    const MEMBER_EMAIL = "member@example.com";
+    const ROUTES = [
+      "/agents/all/cron-runs/stats",
+      "/agents/all/cron-runs/outcomes",
+      "/agents/chat-tokens/daily/stats",
+    ];
+    const statsApp = () => {
+      const base = makeMockDeps();
+      return createAdminApp({
+        ...base,
+        agentTokenService: {
+          ...base.agentTokenService,
+          validate: async (t: string) =>
+            t === AGENT_KEY
+              ? { agentId: AGENT_ID, kind: "runtime" as const }
+              : null,
+        },
+        adminApiKeys: parseAdminApiKeys(
+          `root:root-token:*,reader:${READ}:platform.read,operator:${OPS}:platform.ops`,
+        ),
+      });
+    };
+    const memberCookie = () =>
+      sign(
+        {
+          isAdmin: false,
+          userId: "user-m",
+          email: MEMBER_EMAIL,
+          iat: Math.floor(Date.now() / 1000),
+          exp: Math.floor(Date.now() / 1000) + 3600,
+        },
+        SESSION_SECRET,
+        "HS256",
+      );
+
+    for (const path of ROUTES) {
+      it(`${path}: admin, platform.read and platform.ops get 200; others keep 403/401`, async () => {
+        const app = statsApp();
+        for (const token of ["root-token", READ, OPS]) {
+          expect((await send(app, token, "GET", path)).status).toBe(200);
+        }
+        expect((await send(app, AGENT_KEY, "GET", path)).status).toBe(403);
+        const member = await app.request(path, {
+          headers: { Cookie: `admin_session=${await memberCookie()}` },
+        });
+        expect(member.status).toBe(403);
+        expect((await app.request(path)).status).toBe(401);
+      });
+    }
+
+    it("platform.read still cannot mutate accounts or agents", async () => {
+      const app = statsApp();
+      expect(
+        (await send(app, READ, "POST", "/agents", { name: "x" })).status,
+      ).toBe(403);
+      expect(
+        (await send(app, READ, "PATCH", `/agents/${AGENT_ID}`, { repos: [] }))
+          .status,
+      ).toBe(403);
+    });
+  });
+
   it("platform.ops can patch repos but not accountId, envs, or delete", async () => {
     const app = makeApp();
     expect(
