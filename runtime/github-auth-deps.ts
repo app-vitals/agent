@@ -22,6 +22,7 @@ import {
   type GitHubAppSource,
   resolveGitHubAppSources,
 } from "./agent-github-apps-ref.ts";
+import { agentMarketplaceSourcesRef } from "./agent-marketplace-sources-ref.ts";
 import { agentReposRef } from "./agent-repos-ref.ts";
 import {
   removeTokenFiles,
@@ -38,6 +39,10 @@ import {
   githubInstallationsManagerRef,
   scopeOwnersOf,
 } from "./github-auth-startup.ts";
+import {
+  buildRepoLimits,
+  type RepoLimits,
+} from "./github-token-repo-limits.ts";
 import {
   GitHubInstallationsManager,
   type ManagedGitHubApp,
@@ -101,11 +106,18 @@ export function createManagedAppsProvider(
 function createInstallationsManager(
   onTokensChanged: () => void,
   reporter: GitHubInstallationsReporter,
+  getRepoLimits?: () => RepoLimits | null,
 ): GitHubInstallationsManager {
   const manager: GitHubInstallationsManager = new GitHubInstallationsManager({
     getApps: createManagedAppsProvider(agentGitHubAppsRef),
+    getRepoLimits,
     onEvent: (event) => {
-      if (event.type === "minted") onTokensChanged();
+      if (
+        event.type === "minted" ||
+        (event.type === "mint_failed" && event.revoked === true)
+      ) {
+        onTokensChanged();
+      }
     },
     onChange: (state) => {
       onTokensChanged();
@@ -172,6 +184,15 @@ export function buildGitHubAuthDeps(
               onTokensChanged,
               opts.installationsReporter ??
                 new NoopGitHubInstallationsReporter(),
+              // Routed agents only: tokens limited to the agent's repos and
+              // its plugin marketplace repos.
+              () =>
+                opts.appTokenSink?.isRouted()
+                  ? buildRepoLimits(
+                      agentReposRef.get(),
+                      agentMarketplaceSourcesRef.get(),
+                    )
+                  : null,
             ),
           getScopeOwners: () => scopeOwnersOf(agentReposRef),
           writeTokenFiles: createTokenWriter(agentHome, opts.appTokenSink),

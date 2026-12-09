@@ -70,6 +70,11 @@ export interface TokenFilesInput {
    * left untouched and are not pruned.
    */
   failedOwners?: string[];
+  /**
+   * Remove `gh-token` (the repo limit refused the default installation's
+   * owner). Ignored when `defaultToken` is set.
+   */
+  clearDefault?: boolean;
 }
 
 /**
@@ -90,6 +95,8 @@ export function writeTokenFiles(
 
   if (input.defaultToken !== undefined) {
     writeFileAtomic(join(agentHome, "gh-token"), input.defaultToken);
+  } else if (input.clearDefault === true) {
+    rmSync(join(agentHome, "gh-token"), { force: true });
   }
 
   // Nothing to track (e.g. a default-token-only write): don't create an empty

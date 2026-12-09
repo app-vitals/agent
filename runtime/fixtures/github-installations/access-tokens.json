@@ -1,0 +1,31 @@
+{
+  "created_restricted": {
+    "status": 201,
+    "body": {
+      "token": "ghs_FIXTURE_RESTRICTED_TOKEN",
+      "expires_at": "2099-01-01T00:00:00Z",
+      "permissions": { "contents": "write", "metadata": "read" },
+      "repository_selection": "selected",
+      "repositories": [
+        { "id": 1, "name": "api", "full_name": "acme/api" },
+        { "id": 2, "name": "web", "full_name": "acme/web" }
+      ]
+    }
+  },
+  "created_unrestricted": {
+    "status": 201,
+    "body": {
+      "token": "ghs_FIXTURE_UNRESTRICTED_TOKEN",
+      "expires_at": "2099-01-01T00:00:00Z",
+      "permissions": { "contents": "write", "metadata": "read" },
+      "repository_selection": "all"
+    }
+  },
+  "too_many_repositories": {
+    "status": 422,
+    "body": {
+      "message": "Validation Failed",
+      "errors": [{ "resource": "Installation", "field": "repositories", "code": "invalid", "message": "Maximum number of repositories exceeded" }]
+    }
+  }
+}

@@ -85,6 +85,13 @@ describe("writeTokenFiles — single installation", () => {
     expect(readdirSync(join(home, "gh-token.d"))).toEqual(["acme"]);
   });
 
+  test("clearDefault removes gh-token and an empty write prunes every owner", () => {
+    writeTokenFiles(home, { defaultToken: "a", ownerTokens: { acme: "a" } });
+    writeTokenFiles(home, { ownerTokens: {}, clearDefault: true });
+    expect(existsSync(join(home, "gh-token"))).toBe(false);
+    expect(readdirSync(join(home, "gh-token.d"))).toEqual([]);
+  });
+
   test("a default-token-only write creates no gh-token.d", () => {
     writeTokenFiles(home, { defaultToken: "t1" });
     expect(readdirSync(home)).toEqual(["gh-token"]);

@@ -8,7 +8,7 @@
  * agent this replaces the `gh-token` / `gh-token.d/*` files.
  *
  * `apply` has the same semantics as writeTokenFiles (gh-token-files.ts): the
- * default token is kept when absent, owners that failed to mint keep their
+ * default token is kept when absent (unless `clearDefault`), owners that failed to mint keep their
  * last good token, and owners neither minted nor failed are dropped.
  */
 
@@ -28,6 +28,11 @@ export interface AppTokenUpdate {
   ownerTokens?: Record<string, string>;
   /** Owners whose mint failed transiently: their last good token is kept. */
   failedOwners?: string[];
+  /**
+   * Drop the held default token (the repo limit refused the default
+   * installation's owner). Ignored when `defaultToken` is set.
+   */
+  clearDefault?: boolean;
 }
 
 export class AppTokenStore {
@@ -46,6 +51,8 @@ export class AppTokenStore {
     const failed = (update.failedOwners ?? []).map(validateOwner);
     if (update.defaultToken !== undefined) {
       this.defaultToken = update.defaultToken;
+    } else if (update.clearDefault === true) {
+      this.defaultToken = undefined;
     }
     const keep = new Set([...minted.map(([o]) => o), ...failed]);
     for (const owner of this.owners.keys()) {

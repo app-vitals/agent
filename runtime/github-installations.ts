@@ -10,6 +10,11 @@
 
 import { type Clock, SystemClock } from "./clock.ts";
 import { type FetchFn, GitHubTokenManager } from "./github-app-auth.ts";
+import {
+  RepoLimitError,
+  type RepoLimits,
+  repositoryNamesFor,
+} from "./github-token-repo-limits.ts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -258,6 +263,11 @@ export type InstallationEvent =
       statusClass: MintFailureClass;
       status: number | null;
       broken: boolean;
+      /**
+       * Set (true) on the first repo-limit refusal after the installation
+       * held a token: the published token must be dropped, not kept.
+       */
+      revoked?: boolean;
     }
   | { type: "discovery_failed" };
 
@@ -314,6 +324,12 @@ interface GitHubInstallationsManagerOptions {
   refreshIntervalMs?: number;
   onEvent?: (event: InstallationEvent) => void;
   onChange?: (state: InstallationsSnapshot) => void;
+  /**
+   * Read on every mint. Non-null restricts each installation's token to the
+   * repos listed for its owner (github-token-repo-limits.ts); an owner with no
+   * listing, or too many repos, gets no token. Null/absent: unrestricted.
+   */
+  getRepoLimits?: () => RepoLimits | null;
 }
 
 // Shorter than GitHubTokenManager's REFRESH_BUFFER_MS so a tick always lands
@@ -338,6 +354,8 @@ interface Tracked {
   auth: ManagerAuthFn;
   tokens: GitHubTokenManager;
   lastToken: string | null;
+  /** True while the repo limit refuses this installation's mint. */
+  refused: boolean;
 }
 
 /**
@@ -378,6 +396,21 @@ export class GitHubInstallationsManager {
       ].sort((a, b) => a.id - b.id),
       defaultId: this.defaultId,
     };
+  }
+
+  /** The repo limit for an installation's owner, or undefined when unrestricted. */
+  private repositoryNamesFor(installationId: number): string[] | undefined {
+    const limits = this.opts.getRepoLimits?.() ?? null;
+    if (limits === null) return undefined;
+    const owner = this.tracked.get(installationId)?.state.owner ?? null;
+    try {
+      return repositoryNamesFor(limits, owner);
+    } catch (err) {
+      if (err instanceof RepoLimitError) {
+        console.error(`[github-installations] ${err.message}`);
+      }
+      throw err;
+    }
   }
 
   /** Returns a fresh installation token; throws if the installation is unknown or broken. */
@@ -508,10 +541,12 @@ export class GitHubInstallationsManager {
             state,
             auth,
             lastToken: null,
+            refused: false,
             tokens: new GitHubTokenManager({
               auth,
               installationId: sel.id,
               clock: this.clock,
+              getRepositoryNames: () => this.repositoryNamesFor(sel.id),
             }),
           });
           if (!existing) {
@@ -591,11 +626,21 @@ export class GitHubInstallationsManager {
     try {
       const token = await t.tokens.getToken();
       t.state.health = "ok";
+      t.refused = false;
       if (token !== t.lastToken) {
         t.lastToken = token;
         this.emit({ type: "minted", installationId: id });
       }
     } catch (err) {
+      // A repo-limit refusal (list narrowed or emptied) revokes the token
+      // already published, once per refusal spell, so writers drop it now
+      // instead of serving it until it expires.
+      const refused = err instanceof RepoLimitError;
+      const revoked = refused && !t.refused;
+      if (refused) {
+        t.refused = true;
+        t.lastToken = null;
+      }
       const status = statusOf(err);
       const broken = status !== null && BROKEN_STATUSES.has(status);
       if (broken) {
@@ -609,6 +654,7 @@ export class GitHubInstallationsManager {
         statusClass: failureClass(status),
         status,
         broken,
+        ...(revoked ? { revoked: true } : {}),
       });
     }
   }
