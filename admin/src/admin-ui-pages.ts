@@ -432,6 +432,9 @@ export function renderLoginPage(opts?: RenderLoginPageOptions): string {
 }
 
 // ─── Admin account filter ─────────────────────────────────────────────────────
+// Deprecated: the admin UI now follows the navbar account selection and no
+// longer renders this in-page filter. Kept, with the `accountFilter` options
+// below, because the exported surface is additive-only (see CLAUDE.md).
 
 export interface RenderAccountFilterOptions {
   action: string;
@@ -441,6 +444,7 @@ export interface RenderAccountFilterOptions {
 }
 
 /**
+ * @deprecated The admin UI uses the navbar account selection instead.
  * Account selector shown to platform admins on the Agents and Chat pages.
  * A GET form: "All accounts" (empty value) is the default. `hidden` carries
  * other query params (e.g. the selected chat agent) across the switch.
@@ -488,7 +492,10 @@ export interface RenderAgentsPageOptions {
    * mounts /admin/agents/:id/queue-activity; absent/false omits the link.
    */
   queueActivityLinks?: boolean;
-  /** Admin-only account filter (Account selector above the table). */
+  /**
+   * @deprecated The admin UI uses the navbar account selection instead.
+   * Admin-only account filter (Account selector above the table).
+   */
   accountFilter?: RenderAgentsPageOptionsAccountFilter;
 }
 

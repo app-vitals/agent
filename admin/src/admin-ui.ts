@@ -41,6 +41,7 @@ import type { AccountLifecycle } from "./account-lifecycle.ts";
 import type { AccountMemberService } from "./account-members.ts";
 import type { AccountOnboardingService } from "./account-onboarding.ts";
 import type { AccountService } from "./accounts.ts";
+import { resolveAdminAccountId } from "./admin-ui-account-selection.ts";
 import {
   type AgentDetailCardSlot,
   renderAgentDetailCardSlots,
@@ -493,6 +494,12 @@ export interface AdminUIDeps {
    * Activity / Logs links only then. Absent renders none.
    */
   queueActivityLinks?: boolean;
+  /**
+   * Name of the cookie that persists the navbar account selection. When set,
+   * a platform admin's Agents and Chat pages default to that account; an
+   * explicit ?account= (alias ?accountId=) overrides it. Absent: all accounts.
+   */
+  accountCookieName?: string;
   agentToolService: Pick<
     AgentToolService,
     "list" | "add" | "toggle" | "remove"
@@ -1137,21 +1144,18 @@ function normalizePluginSpec(spec: string): string {
   return spec.includes("@") ? spec : `${spec}@${DEFAULT_PLUGIN_MARKETPLACE}`;
 }
 
-interface AccountFilter {
-  accounts: { id: string; name: string }[];
-  accountId?: string;
-}
-
-/** Admin account filter state; an unknown accountId falls back to all accounts. */
-function adminAccountFilter(
-  accounts: { id: string; name: string }[],
-  requested: string | undefined,
-): AccountFilter {
-  const list = accounts.map((a) => ({ id: a.id, name: a.name }));
-  const accountId = list.some((a) => a.id === requested)
-    ? requested
-    : undefined;
-  return { accounts: list, accountId };
+/** Account selected in the navbar: ?account= / ?accountId= > cookie > all. */
+function selectedAdminAccountId(
+  c: Context<AdminUIEnv>,
+  accounts: readonly { id: string }[],
+  cookieName: string | undefined,
+): string | undefined {
+  return resolveAdminAccountId({
+    accounts,
+    account: c.req.query("account"),
+    accountId: c.req.query("accountId"),
+    cookie: cookieName ? getCookie(c, cookieName) : undefined,
+  });
 }
 
 export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
@@ -1931,13 +1935,15 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
     // SSP-5.2: admins get an Account column.
     let accountNames: Map<string, string> | undefined;
-    let accountFilter: AccountFilter | undefined;
     let visibleAgents = agents;
     if (c.var.isAdmin && accountServices) {
       const accountList = await accountServices.accounts.listWithCounts();
       accountNames = new Map(accountList.map((a) => [a.id, a.name]));
-      accountFilter = adminAccountFilter(accountList, c.req.query("accountId"));
-      const selected = accountFilter.accountId;
+      const selected = selectedAdminAccountId(
+        c,
+        accountList,
+        deps.accountCookieName,
+      );
       if (selected) {
         visibleAgents = agents.filter((a) => a.accountId === selected);
       }
@@ -1945,7 +1951,6 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     return html(
       renderAgentsPage(visibleAgents, c.var.userEmail, c.var.isAdmin, tzOf(c), {
         accountNames,
-        accountFilter,
         queueActivityLinks: deps.queueActivityLinks,
         successMsg,
         manualSteps,
@@ -6087,19 +6092,21 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   app.get("/admin/chat", requireAuth, async (c) => {
     const requestedAgentId = c.req.query("agentId") || undefined;
     const q = c.req.query("q") || undefined;
-    // Admin account filter: narrows the agent picker only. Every thread,
-    // message and upload route still goes through canAccessChat.
-    let accountFilter: AccountFilter | undefined;
+    // The navbar account selection narrows the agent picker only. Every
+    // thread, message and upload route still goes through canAccessChat.
+    let selectedAccountId: string | undefined;
     let agents: AgentOption[];
     if (c.var.isAdmin) {
       agents = await agentService.listOptions();
       if (accountServices) {
-        accountFilter = adminAccountFilter(
+        selectedAccountId = selectedAdminAccountId(
+          c,
           await accountServices.accounts.listWithCounts(),
-          c.req.query("accountId"),
+          deps.accountCookieName,
         );
-        const selected = accountFilter.accountId;
-        if (selected) agents = agents.filter((a) => a.accountId === selected);
+        if (selectedAccountId) {
+          agents = agents.filter((a) => a.accountId === selectedAccountId);
+        }
       }
     } else {
       agents = (await resolveAccessibleAgents(c.var.userEmail, false)).map(
@@ -6115,18 +6122,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
     // An admin's stale agent from outside the selected account is ignored.
     const selectedAgentId =
-      accountFilter?.accountId && !inList ? undefined : requestedAgentId;
+      selectedAccountId && !inList ? undefined : requestedAgentId;
 
     if (!chatClient) {
       return html(
-        renderChatPage(
-          agents,
-          selectedAgentId,
-          null,
-          c.var.userEmail,
-          q,
-          accountFilter,
-        ),
+        renderChatPage(agents, selectedAgentId, null, c.var.userEmail, q),
       );
     }
 
@@ -6148,14 +6148,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
 
     return html(
-      renderChatPage(
-        agents,
-        selectedAgentId,
-        threads,
-        c.var.userEmail,
-        q,
-        accountFilter,
-      ),
+      renderChatPage(agents, selectedAgentId, threads, c.var.userEmail, q),
     );
   });
 
