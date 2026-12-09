@@ -171,7 +171,6 @@ export class ThreadService implements ThreadServiceLike {
   }
 }
 
-
 function isPrismaNotFound(err: unknown): boolean {
   return (
     typeof err === "object" &&

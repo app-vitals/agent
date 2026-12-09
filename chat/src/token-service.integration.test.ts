@@ -41,7 +41,9 @@ describeOrSkip("ChatTokenService (integration)", () => {
       const { token, rawToken } = await service.create();
 
       expect(rawToken).toMatch(/^[0-9a-f]{64}$/);
-      const read = await prisma.chatToken.findUnique({ where: { id: token.id } });
+      const read = await prisma.chatToken.findUnique({
+        where: { id: token.id },
+      });
       expect(read).not.toBeNull();
       expect(read?.label).toBeNull();
       expect(read?.agentId).toBeNull();
@@ -52,7 +54,9 @@ describeOrSkip("ChatTokenService (integration)", () => {
     it("persists a token with label and agentId populated", async () => {
       const { token } = await service.create("ci token", "agent-1");
 
-      const read = await prisma.chatToken.findUnique({ where: { id: token.id } });
+      const read = await prisma.chatToken.findUnique({
+        where: { id: token.id },
+      });
       expect(read?.label).toBe("ci token");
       expect(read?.agentId).toBe("agent-1");
     });
@@ -146,9 +150,9 @@ describeOrSkip("ChatTokenService (integration)", () => {
       const { token } = await service.create();
       await service.revoke(token.id);
 
-      await expect(
-        service.update(token.id, { label: "new" }),
-      ).rejects.toThrow("token is revoked");
+      await expect(service.update(token.id, { label: "new" })).rejects.toThrow(
+        "token is revoked",
+      );
     });
   });
 
