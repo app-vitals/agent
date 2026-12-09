@@ -7378,6 +7378,11 @@ export interface components {
              *     ]
              */
             paths: string[];
+            /** @description Additive method/path pairs allowed on top of `methods x paths`. When given, `methods` and `paths` may be empty. */
+            rules?: {
+                method: string;
+                path: string;
+            }[];
         };
         AgentCredentialRouteWrapper: {
             route: components["schemas"]["AgentCredentialRoute"];

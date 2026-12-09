@@ -1268,6 +1268,13 @@ export const CredentialRoutePolicySchema = z
         "Allowed path patterns: start with `/`; `*` is one whole segment; `**` is only allowed as the last segment.",
       example: ["/v1/**"],
     }),
+    rules: z
+      .array(z.object({ method: z.string(), path: z.string() }))
+      .optional()
+      .openapi({
+        description:
+          "Additive method/path pairs allowed on top of `methods x paths`. When given, `methods` and `paths` may be empty.",
+      }),
   })
   .openapi("CredentialRoutePolicy");
 

@@ -74,6 +74,14 @@ export function gitRequestAllowed(
   const lowered: CredentialRoutePolicy = {
     methods: policy.methods,
     paths: policy.paths.map((p) => p.toLowerCase()),
+    ...(policy.rules
+      ? {
+          rules: policy.rules.map((r) => ({
+            method: r.method,
+            path: r.path.toLowerCase(),
+          })),
+        }
+      : {}),
   };
   return policyAllows(
     lowered,
