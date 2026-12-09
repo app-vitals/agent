@@ -176,3 +176,89 @@ describe("credential broker (real child)", () => {
     expect((await broker("/tasks/tasks")).status).toBe(200);
   });
 });
+
+describe("credential broker runtime env (production shape)", () => {
+  const TS_TOKEN = "it-fake-task-store-token-71aa";
+  const CHAT_TOKEN = "it-fake-chat-token-92bb";
+  const AGENT_KEY = "it-fake-agent-key-33cc";
+  const ADMIN_VALUE = "it-fake-admin-resolved-44dd";
+  // The runtime's env: tokens in the pod env, no env rows for them in admin.
+  const runtimeEnv = {
+    SHIPWRIGHT_TASK_STORE_TOKEN: TS_TOKEN,
+    SHIPWRIGHT_CHAT_SERVICE_TOKEN: CHAT_TOKEN,
+    SHIPWRIGHT_AGENT_API_KEY: AGENT_KEY,
+  };
+
+  const envRoute = (
+    name: string,
+    envVar: string,
+    value: string | null,
+    upstreamUrl: string,
+  ): ResolvedCredentialRoute => ({
+    id: name,
+    name,
+    kind: "http",
+    upstream: `${upstreamUrl}/${name}/`,
+    policy: { methods: ["GET"], paths: ["/**"] },
+    credential: { source: `agent-env:${envVar}`, value },
+  });
+
+  let envSup: CredentialBrokerSupervisor;
+  beforeEach(() => {
+    envSup = new CredentialBrokerSupervisor({
+      apiUrl: admin.url,
+      agentId: AGENT_ID,
+      apiKey: KEY,
+      port: 0,
+      runtimeEnv,
+      log: () => {},
+    });
+    admin.routes = [
+      envRoute("task-store", "SHIPWRIGHT_TASK_STORE_TOKEN", null, upstream.url),
+      envRoute("chat", "SHIPWRIGHT_CHAT_SERVICE_TOKEN", "", upstream.url),
+      envRoute("agentkey", "SHIPWRIGHT_AGENT_API_KEY", null, upstream.url),
+      envRoute(
+        "admin-wins",
+        "SHIPWRIGHT_TASK_STORE_TOKEN",
+        ADMIN_VALUE,
+        upstream.url,
+      ),
+    ];
+  });
+  afterEach(async () => {
+    await envSup.stop();
+  });
+
+  const via = (path: string) => fetch(`http://127.0.0.1:${envSup.port}${path}`);
+
+  it("injects the runtime tokens, keeps admin values first, never the agent key", async () => {
+    await envSup.start();
+    const ts = await via("/task-store/tasks");
+    expect(ts.status).toBe(200);
+    expect(await ts.text()).not.toContain(TS_TOKEN);
+    expect((await via("/chat/threads")).status).toBe(200);
+    expect((await via("/admin-wins/x")).status).toBe(200);
+    expect((await via("/agentkey/x")).status).not.toBe(200);
+
+    const auths = upstream.seen.map((s) => [s.path, s.auth]);
+    expect(auths).toEqual([
+      ["/task-store/tasks", `Bearer ${TS_TOKEN}`],
+      ["/chat/threads", `Bearer ${CHAT_TOKEN}`],
+      ["/admin-wins/x", `Bearer ${ADMIN_VALUE}`],
+    ]);
+    expect(JSON.stringify(upstream.seen)).not.toContain(AGENT_KEY);
+  });
+
+  it("gives a restarted broker child the values again", async () => {
+    await envSup.start();
+    const firstPid = envSup.pid as number;
+    process.kill(firstPid, "SIGKILL");
+    for (let i = 0; i < 100 && envSup.pid !== null; i++) await Bun.sleep(20);
+    await envSup.start();
+    expect(envSup.pid).not.toBe(firstPid);
+    const res = await via("/chat/threads");
+    expect(res.status).toBe(200);
+    expect(await res.text()).not.toContain(CHAT_TOKEN);
+    expect(upstream.seen.at(-1)?.auth).toBe(`Bearer ${CHAT_TOKEN}`);
+  });
+});

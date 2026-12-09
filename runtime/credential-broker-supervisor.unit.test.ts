@@ -66,7 +66,11 @@ function fakeChild(pid: number): FakeChild {
 }
 
 function supervisor(
-  opts: { shouldRun?: () => Promise<boolean>; lockedDown?: boolean } = {},
+  opts: {
+    shouldRun?: () => Promise<boolean>;
+    lockedDown?: boolean;
+    runtimeEnv?: Record<string, string | undefined>;
+  } = {},
 ) {
   const children: FakeChild[] = [];
   const spawns: Array<{ cmd: string[]; env: Record<string, string> }> = [];
@@ -76,6 +80,7 @@ function supervisor(
     apiKey: KEY,
     port: 3462,
     shouldRun: opts.shouldRun,
+    runtimeEnv: opts.runtimeEnv ?? {},
     parentEnv: { PATH: "/usr/bin", SHIPWRIGHT_AGENT_API_KEY: KEY },
     bunPath: "/usr/local/bin/bun",
     entryScript: "/app/runtime/credential-broker-main.ts",
@@ -243,5 +248,53 @@ describe("CredentialBrokerSupervisor app tokens", () => {
         ownerTokens: { acme: "unit-newer-tok" },
       }),
     );
+  });
+});
+
+describe("CredentialBrokerSupervisor runtime env", () => {
+  const runtimeEnv = {
+    SHIPWRIGHT_TASK_STORE_TOKEN: "unit-ts-token",
+    SHIPWRIGHT_CHAT_SERVICE_TOKEN: "unit-chat-token",
+    SHIPWRIGHT_AGENT_API_KEY: "unit-agent-key",
+  };
+
+  it("hands only the allowlisted values over stdin, never argv or env", async () => {
+    const h = supervisor({ runtimeEnv });
+    const started = h.sup.start();
+    await bootChild(h.children, 0);
+    await started;
+    const child = h.children[0] as FakeChild;
+    expect(child.written).toEqual([
+      encodeBrokerHandoff({
+        apiUrl: "http://admin.test",
+        agentId: "a1",
+        apiKey: KEY,
+        port: 3462,
+        runtimeEnv: {
+          SHIPWRIGHT_TASK_STORE_TOKEN: "unit-ts-token",
+          SHIPWRIGHT_CHAT_SERVICE_TOKEN: "unit-chat-token",
+        },
+      }),
+    ]);
+    expect(child.written.join("")).not.toContain("unit-agent-key");
+    const spawned = h.spawns[0] as { cmd: string[]; env: object };
+    expect(JSON.stringify(spawned)).not.toContain("unit-ts-token");
+  });
+
+  it("hands the values to a restarted child again", async () => {
+    const h = supervisor({ shouldRun: async () => true, runtimeEnv });
+    const first = h.sup.refresh();
+    await bootChild(h.children, 0);
+    await first;
+    (h.children[0] as FakeChild).exit(1);
+    await tick();
+    const second = h.sup.refresh();
+    await bootChild(h.children, 1, 3463);
+    await second;
+    const handoff = JSON.parse((h.children[1] as FakeChild).written[0] ?? "{}");
+    expect(handoff.runtimeEnv).toEqual({
+      SHIPWRIGHT_TASK_STORE_TOKEN: "unit-ts-token",
+      SHIPWRIGHT_CHAT_SERVICE_TOKEN: "unit-chat-token",
+    });
   });
 });

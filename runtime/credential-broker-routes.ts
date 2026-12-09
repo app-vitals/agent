@@ -20,6 +20,7 @@
 import type { components } from "@app-vitals/agent-lib/admin-types";
 import type { ChildEnvBrokerRouting } from "@app-vitals/agent-lib/child-env";
 import type { BrokerRoute } from "./credential-broker.ts";
+import { BROKER_RUNTIME_ENV_NAMES } from "./credential-broker-protocol.ts";
 
 export type ResolvedCredentialRoute =
   components["schemas"]["AgentCredentialRouteResolved"];
@@ -38,16 +39,38 @@ function isServed(r: ResolvedCredentialRoute): boolean {
   );
 }
 
-/** The resolved routes this broker serves, as BrokerRoutes. */
+const AGENT_ENV_PREFIX = "agent-env:";
+
+/**
+ * The credential for a route: the admin-resolved value when set, else (for an
+ * `agent-env:NAME` source with an allowlisted NAME) the runtime's own value.
+ */
+function credentialFor(
+  r: ResolvedCredentialRoute,
+  runtimeEnv: Readonly<Record<string, string>> | undefined,
+): string | null {
+  if (r.credential.value) return r.credential.value;
+  const source = r.credential.source;
+  if (!runtimeEnv || !source.startsWith(AGENT_ENV_PREFIX)) return null;
+  const name = source.slice(AGENT_ENV_PREFIX.length);
+  if (!BROKER_RUNTIME_ENV_NAMES.includes(name)) return null;
+  return Object.hasOwn(runtimeEnv, name) ? runtimeEnv[name] || null : null;
+}
+
+/**
+ * The resolved routes this broker serves, as BrokerRoutes. `runtimeEnv`
+ * (allowlisted names only) backs `agent-env:` routes the admin resolved empty.
+ */
 export function toBrokerRoutes(
   routes: readonly ResolvedCredentialRoute[],
+  runtimeEnv?: Readonly<Record<string, string>>,
 ): BrokerRoute[] {
   return routes.filter(isServed).map((r) => ({
     name: r.name,
     ...(r.kind === "git" || r.kind === "gh" ? { kind: r.kind } : {}),
     upstream: r.upstream,
     policy: { methods: [...r.policy.methods], paths: [...r.policy.paths] },
-    credential: r.credential.value || null,
+    credential: credentialFor(r, runtimeEnv),
     ...(r.credential.source === "github-app"
       ? { credentialSource: "github-app" as const }
       : {}),
@@ -87,6 +110,8 @@ export interface AdminCredentialRouteRegistryOptions {
   agentId: string;
   /** The runtime-kind key. Held in memory only. */
   apiKey: string;
+  /** Runtime env values for allowlisted `agent-env:` names admin resolved empty. */
+  runtimeEnv?: Readonly<Record<string, string>>;
   fetch?: typeof fetch;
   log?: (message: string) => void;
 }
@@ -94,6 +119,7 @@ export interface AdminCredentialRouteRegistryOptions {
 export class AdminCredentialRouteRegistry {
   private readonly url: string;
   private readonly apiKey: string;
+  private readonly runtimeEnv?: Readonly<Record<string, string>>;
   private readonly fetchFn: typeof fetch;
   private readonly log: (message: string) => void;
   private current: BrokerRoute[] = [];
@@ -106,6 +132,7 @@ export class AdminCredentialRouteRegistry {
       "credential-routes/resolved",
     );
     this.apiKey = options.apiKey;
+    this.runtimeEnv = options.runtimeEnv;
     this.fetchFn = options.fetch ?? fetch;
     this.log = options.log ?? ((m) => console.warn(m));
   }
@@ -174,7 +201,7 @@ export class AdminCredentialRouteRegistry {
       );
       return null;
     }
-    return toBrokerRoutes(routes);
+    return toBrokerRoutes(routes, this.runtimeEnv);
   }
 }
 
