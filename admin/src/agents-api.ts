@@ -68,6 +68,10 @@ import {
 import type { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import {
+  type AgentCredentialRouteService,
+  serializeAgentCredentialRoute,
+} from "./agent-credential-routes.ts";
+import {
   type AgentMcpServerService,
   serializeAgentMcpServer,
 } from "./agent-mcp-servers.ts";
@@ -103,6 +107,18 @@ import {
   parseAdminApiKeys,
   requireScope,
 } from "./api-auth.ts";
+import {
+  changesFor,
+  presentKeys,
+  safeRead,
+  stageConfigAudit,
+} from "./audit-config-detail.ts";
+import { auditCallerLabel } from "./audit-context.ts";
+import {
+  describeEnvDelete,
+  describeEnvWrite,
+  snapshotEnv,
+} from "./audit-env-detail.ts";
 import { auditDetail, auditTarget } from "./audit-middleware.ts";
 import {
   auditSettingsChange,
@@ -148,6 +164,9 @@ import {
   AgentGitHubInstallationsSnapshotSchema,
   AgentIdParamSchema,
   AgentMarketplaceSchema,
+  AgentCredentialRouteIdParamSchema,
+  AgentCredentialRouteResolvedSchema,
+  AgentCredentialRouteSchema,
   AgentMcpServerIdParamSchema,
   AgentMcpServerResolvedSchema,
   AgentMcpServerSchema,
@@ -163,6 +182,7 @@ import {
   CreateAgentCronJobBodySchema,
   CreateAgentCronRunBodySchema,
   CreateAgentGitHubAppBodySchema,
+  CreateAgentCredentialRouteBodySchema,
   CreateAgentMcpServerBodySchema,
   CreateAgentPluginBodySchema,
   CreateAgentTokenBodySchema,
@@ -202,6 +222,7 @@ import {
   TokenIdParamSchema,
   ToolIdParamSchema,
   UpdateAgentGitHubAppBodySchema,
+  UpdateAgentCredentialRouteBodySchema,
   UpdateAgentMcpServerBodySchema,
   UpsertAgentMarketplaceBodySchema,
   UpsertChatTokenDailyBodySchema,
@@ -297,6 +318,14 @@ export interface AdminDeps {
    */
   agentMcpServerService?: Pick<
     AgentMcpServerService,
+    "list" | "create" | "update" | "delete" | "listResolved"
+  >;
+  /**
+   * Per-agent credential routes. Optional (additive); absent means the
+   * /agents/{id}/credential-routes routes answer 503.
+   */
+  agentCredentialRouteService?: Pick<
+    AgentCredentialRouteService,
     "list" | "create" | "update" | "delete" | "listResolved"
   >;
   /**
@@ -1268,6 +1297,125 @@ const deleteGitHubAppRoute = createRoute({
     204: { description: "GitHub App removed" },
     404: { description: "GitHub App not found", ...jsonError },
     503: { description: "GitHub Apps not configured", ...jsonError },
+  },
+});
+
+const CredentialRouteWrapperSchema = z
+  .object({ route: AgentCredentialRouteSchema })
+  .openapi("AgentCredentialRouteWrapper");
+
+const CredentialRoutesWrapperSchema = z
+  .object({ routes: z.array(AgentCredentialRouteSchema) })
+  .openapi("AgentCredentialRoutesWrapper");
+
+const CredentialRoutesResolvedWrapperSchema = z
+  .object({ routes: z.array(AgentCredentialRouteResolvedSchema) })
+  .openapi("AgentCredentialRoutesResolvedWrapper");
+
+const listCredentialRoutesRoute = createRoute({
+  method: "get",
+  path: "/agents/{id}/credential-routes",
+  summary: "List credential routes",
+  description:
+    "Returns the agent's credential routes by name. A literal credential is shown as `***`; its value is never returned.",
+  request: { params: AgentIdParamSchema },
+  responses: {
+    200: {
+      description: "List of credential routes",
+      content: {
+        "application/json": { schema: CredentialRoutesWrapperSchema },
+      },
+    },
+    503: { description: "Credential routes not configured", ...jsonError },
+  },
+});
+
+const createCredentialRouteRoute = createRoute({
+  method: "post",
+  path: "/agents/{id}/credential-routes",
+  summary: "Add a credential route",
+  description:
+    "Adds a credential route to the agent. A literal credential is encrypted and never returned. 409 when the agent already has this `name`; 422 on an invalid or unknown field. Only the agent's owner or an admin may call this (403 otherwise).",
+  request: {
+    params: AgentIdParamSchema,
+    body: {
+      content: {
+        "application/json": { schema: CreateAgentCredentialRouteBodySchema },
+      },
+    },
+  },
+  responses: {
+    201: {
+      description: "Credential route added",
+      content: { "application/json": { schema: CredentialRouteWrapperSchema } },
+    },
+    400: { description: "Bad request", ...jsonError },
+    403: { description: "Only the agent owner or an admin", ...jsonError },
+    409: { description: "Name already used", ...jsonError },
+    422: { description: "Invalid or unknown field", ...jsonError },
+    503: { description: "Credential routes not configured", ...jsonError },
+  },
+});
+
+const resolvedCredentialRoutesRoute = createRoute({
+  method: "get",
+  path: "/agents/{id}/credential-routes/resolved",
+  summary: "Resolve credential routes (runtime only)",
+  description:
+    "Returns the agent's enabled credential routes with decrypted credentials. Accepted only for the agent's own runtime-kind token: tools-kind tokens, other agents' tokens, admin keys and sessions get 403.",
+  request: { params: AgentIdParamSchema },
+  responses: {
+    200: {
+      description: "Enabled credential routes with decrypted credentials",
+      content: {
+        "application/json": { schema: CredentialRoutesResolvedWrapperSchema },
+      },
+    },
+    403: { description: "Not a runtime-kind token", ...jsonError },
+    503: { description: "Credential routes not configured", ...jsonError },
+  },
+});
+
+const updateCredentialRouteRoute = createRoute({
+  method: "patch",
+  path: "/agents/{id}/credential-routes/{routeId}",
+  summary: "Update a credential route",
+  description:
+    "Partial update: omitted fields are unchanged. `credentialValue` rotates a stored literal and is never returned.",
+  request: {
+    params: AgentCredentialRouteIdParamSchema,
+    body: {
+      content: {
+        "application/json": { schema: UpdateAgentCredentialRouteBodySchema },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "Credential route updated",
+      content: { "application/json": { schema: CredentialRouteWrapperSchema } },
+    },
+    400: { description: "Bad request", ...jsonError },
+    403: { description: "Only the agent owner or an admin", ...jsonError },
+    404: { description: "Credential route not found", ...jsonError },
+    409: { description: "Name already used", ...jsonError },
+    422: { description: "Invalid or unknown field", ...jsonError },
+    503: { description: "Credential routes not configured", ...jsonError },
+  },
+});
+
+const deleteCredentialRouteRoute = createRoute({
+  method: "delete",
+  path: "/agents/{id}/credential-routes/{routeId}",
+  summary: "Remove a credential route",
+  description:
+    "Removes the route by id. 404 when the id does not exist or belongs to a different agent.",
+  request: { params: AgentCredentialRouteIdParamSchema },
+  responses: {
+    204: { description: "Credential route removed" },
+    403: { description: "Only the agent owner or an admin", ...jsonError },
+    404: { description: "Credential route not found", ...jsonError },
+    503: { description: "Credential routes not configured", ...jsonError },
   },
 });
 
@@ -3190,7 +3338,12 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   app.openapi(upsertEnvsRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
+    const before = await snapshotEnv(agentEnvService, agentId);
     await agentEnvService.upsert(agentId, body);
+    auditDetail(
+      c,
+      describeEnvWrite(before, { keys: Object.keys(body), replaceAll: true }),
+    );
     return c.json({ ok: true } as const, 201);
   });
 
@@ -3208,10 +3361,15 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   app.openapi(patchEnvsRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
     const { env, secretKeys } = c.req.valid("json");
-    await agentEnvService.patch(
-      agentId,
-      env,
-      secretKeys ? new Set(secretKeys) : undefined,
+    const secretSet = secretKeys ? new Set(secretKeys) : undefined;
+    const before = await snapshotEnv(agentEnvService, agentId);
+    await agentEnvService.patch(agentId, env, secretSet);
+    auditDetail(
+      c,
+      describeEnvWrite(before, {
+        keys: Object.keys(env),
+        secretKeys: secretSet,
+      }),
     );
     return c.json({ ok: true } as const, 200);
   });
@@ -3219,7 +3377,9 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   // DELETE /agents/:id/envs/:key — delete a single key
   app.openapi(deleteEnvKeyRoute, async (c) => {
     const { id: agentId, key } = c.req.valid("param");
+    const before = await snapshotEnv(agentEnvService, agentId);
     await agentEnvService.deleteKey(agentId, key);
+    auditDetail(c, describeEnvDelete(before, key));
     return c.body(null, 204);
   });
 
@@ -3231,6 +3391,15 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const body = c.req.valid("json");
     assertToolsTokenPreCheck(c.get("scope"), body.preCheck);
     const cron = await agentCronJobService.create(agentId, body);
+    stageConfigAudit(
+      c,
+      {
+        keys: presentKeys(body),
+        label: cron.name,
+        changed: { schedule: cron.schedule, enabled: cron.enabled },
+      },
+      { targetId: cron.id },
+    );
     return c.json({ cron: serializeCron(cron) }, 201);
   });
 
@@ -3375,6 +3544,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       );
     }
 
+    stageConfigAudit(c, {
+      keys: presentKeys(body),
+      label: existing.name,
+      changes: changesFor(["schedule", "enabled"], existing, cron),
+    });
     return c.json({ cron: serializeCron(cron) }, 200);
   });
 
@@ -3386,6 +3560,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       throw new ForbiddenError("system crons cannot be deleted");
     }
     await agentCronJobService.delete(agentId, cronId);
+    stageConfigAudit(c, { label: cron.name });
     return c.body(null, 204);
   });
 
@@ -3501,6 +3676,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
     const tool = await agentToolService.add(agentId, body.pattern);
+    stageConfigAudit(
+      c,
+      { label: tool.pattern, changed: { enabled: tool.enabled } },
+      { targetId: tool.id },
+    );
     return c.json({ tool: serializeTool(tool) }, 201);
   });
 
@@ -3515,14 +3695,27 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   app.openapi(patchToolRoute, async (c) => {
     const { id: agentId, toolId } = c.req.valid("param");
     const body = c.req.valid("json");
+    const before = await safeRead(() => agentToolService.list(agentId));
     const tool = await agentToolService.toggle(agentId, toolId, body.enabled);
+    stageConfigAudit(c, {
+      label: tool.pattern,
+      changes: changesFor(
+        ["enabled"],
+        before?.find((t) => t.id === toolId),
+        tool,
+      ),
+    });
     return c.json({ tool: serializeTool(tool) }, 200);
   });
 
   // DELETE /agents/:id/tools/:toolId — remove a tool pattern
   app.openapi(deleteToolRoute, async (c) => {
     const { id: agentId, toolId } = c.req.valid("param");
+    const before = await safeRead(() => agentToolService.list(agentId));
     await agentToolService.remove(agentId, toolId);
+    stageConfigAudit(c, {
+      label: before?.find((t) => t.id === toolId)?.pattern,
+    });
     return c.body(null, 204);
   });
 
@@ -3723,6 +3916,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       body.name,
       body.version,
     );
+    stageConfigAudit(
+      c,
+      { ids: [plugin.name], keys: presentKeys({ version: body.version }) },
+      { targetId: plugin.id },
+    );
     return c.json({ plugin: serializePlugin(plugin) }, 201);
   });
 
@@ -3742,6 +3940,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { name } = c.req.valid("query");
     const body = c.req.valid("json");
     const plugin = await agentPluginService.add(agentId, name, body.version);
+    stageConfigAudit(
+      c,
+      { ids: [plugin.name], keys: ["version"] },
+      { targetId: plugin.id },
+    );
     return c.json({ plugin: serializePlugin(plugin) }, 200);
   });
 
@@ -3750,6 +3953,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { id: agentId } = c.req.valid("param");
     const { name } = c.req.valid("query");
     await agentPluginService.removeByName(agentId, name);
+    stageConfigAudit(c, { ids: [name] });
     return c.body(null, 204);
   });
 
@@ -3772,12 +3976,22 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
     const row = await agentMarketplaceService.upsert(agentId, body);
+    // Names only: a source URL can embed credentials.
+    stageConfigAudit(
+      c,
+      { ids: [row.name], keys: presentKeys(body) },
+      { targetId: row.id },
+    );
     return c.json({ marketplace: serializeMarketplace(row) }, 201);
   });
 
   app.openapi(deleteMarketplaceRoute, async (c) => {
     const { id: agentId, marketplaceId } = c.req.valid("param");
+    const before = await safeRead(() => agentMarketplaceService.list(agentId));
     await agentMarketplaceService.remove(agentId, marketplaceId);
+    stageConfigAudit(c, {
+      ids: [before?.find((m) => m.id === marketplaceId)?.name],
+    });
     return c.body(null, 204);
   });
 
@@ -3872,10 +4086,17 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   app.openapi(createMcpServerRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
     await assertCanManageMcp(c, agentId);
+    const body = c.req.valid("json");
     const row = await mcpServerService().create(
       agentId,
-      c.req.valid("json"),
+      body,
       mcpAuthorizer(c),
+    );
+    // Field names only: never a URL, command argument, credential or header.
+    stageConfigAudit(
+      c,
+      { label: row.name, keys: presentKeys(body), ids: [row.transport] },
+      { targetId: row.id },
     );
     return c.json({ server: serializeAgentMcpServer(row) }, 201);
   });
@@ -3902,20 +4123,96 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   app.openapi(updateMcpServerRoute, async (c) => {
     const { id: agentId, serverId } = c.req.valid("param");
     await assertCanManageMcp(c, agentId);
+    const body = c.req.valid("json");
     const row = await mcpServerService().update(
       agentId,
       serverId,
-      c.req.valid("json"),
+      body,
       mcpAuthorizer(c),
     );
+    stageConfigAudit(c, {
+      label: row.name,
+      keys: presentKeys(body),
+      ...(typeof body.enabled === "boolean"
+        ? { changed: { enabled: row.enabled } }
+        : {}),
+    });
     return c.json({ server: serializeAgentMcpServer(row) }, 200);
   });
 
   app.openapi(deleteMcpServerRoute, async (c) => {
     const { id: agentId, serverId } = c.req.valid("param");
     await assertCanManageMcp(c, agentId);
+    const before = await safeRead(() => mcpServerService().list(agentId));
+    stageConfigAudit(c, {
+      label: before?.find((s) => s.id === serverId)?.name,
+    });
     if (!(await mcpServerService().delete(agentId, serverId))) {
       throw new NotFoundError("MCP server not found");
+    }
+    return c.body(null, 204);
+  });
+
+  // ─── Credential routes ─────────────────────────────────────────────────────
+  // Literal credentials are write-only: every admin response goes through
+  // serializeAgentCredentialRoute; only /resolved returns values, to runtime
+  // tokens. Writes follow the MCP server rule (owner or admin).
+
+  const credentialRouteService = () => {
+    if (!deps.agentCredentialRouteService) {
+      throw new ApiError(503, "Credential routes are not configured");
+    }
+    return deps.agentCredentialRouteService;
+  };
+
+  app.openapi(listCredentialRoutesRoute, async (c) => {
+    const { id: agentId } = c.req.valid("param");
+    const rows = await credentialRouteService().list(agentId);
+    return c.json({ routes: rows.map(serializeAgentCredentialRoute) }, 200);
+  });
+
+  app.openapi(createCredentialRouteRoute, async (c) => {
+    const { id: agentId } = c.req.valid("param");
+    await assertCanManageMcp(c, agentId);
+    const row = await credentialRouteService().create(
+      agentId,
+      c.req.valid("json") as never,
+    );
+    return c.json({ route: serializeAgentCredentialRoute(row) }, 201);
+  });
+
+  app.openapi(resolvedCredentialRoutesRoute, async (c) => {
+    const { id: agentId } = c.req.valid("param");
+    const scope = c.get("scope");
+    if (
+      scope?.kind !== "agent" ||
+      scope.agentId !== agentId ||
+      scope.tokenKind !== "runtime"
+    ) {
+      throw new ForbiddenError(
+        "Only the agent's runtime token can resolve credential routes",
+      );
+    }
+    const routes = await credentialRouteService().listResolved(agentId);
+    return c.json({ routes }, 200);
+  });
+
+  app.openapi(updateCredentialRouteRoute, async (c) => {
+    const { id: agentId, routeId } = c.req.valid("param");
+    await assertCanManageMcp(c, agentId);
+    const row = await credentialRouteService().update(
+      agentId,
+      routeId,
+      c.req.valid("json") as never,
+    );
+    return c.json({ route: serializeAgentCredentialRoute(row) }, 200);
+  });
+
+  app.openapi(deleteCredentialRouteRoute, async (c) => {
+    const { id: agentId, routeId } = c.req.valid("param");
+    await assertCanManageMcp(c, agentId);
+    if (!(await credentialRouteService().delete(agentId, routeId))) {
+      throw new NotFoundError("Credential route not found");
     }
     return c.body(null, 204);
   });
@@ -3935,6 +4232,8 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { id: agentId } = c.req.valid("param");
     await assertCanManageMcp(c, agentId);
     const { url } = c.req.valid("json");
+    // The probed URL is never recorded: it can carry credentials.
+    stageConfigAudit(c, { keys: ["url"] });
     return c.json(await mcpOAuthService().probe(url), 200);
   });
 
@@ -3942,6 +4241,13 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { id: agentId, serverId } = c.req.valid("param");
     await assertCanManageMcp(c, agentId);
     const body = c.req.valid("json");
+    // Which inputs were supplied, never their values.
+    stageConfigAudit(c, {
+      keys: presentKeys({
+        clientId: body.clientId || undefined,
+        clientSecret: body.clientSecret || undefined,
+      }),
+    });
     const out = await mcpOAuthService().start(agentId, serverId, {
       clientId: body.clientId,
       clientSecret: body.clientSecret,
@@ -4122,6 +4428,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       ...new Set(names),
     ]);
     if (!stored) throw new NotFoundError(`agent ${agentId} not found`);
+    stageConfigAudit(c, { ids: stored });
     return c.json({ bakedMarketplaces: stored }, 200);
   });
 
@@ -4211,7 +4518,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const svc = syncService(c);
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
-    const caller = c.get("caller")?.name ?? "anonymous";
+    const caller = auditCallerLabel(c);
     const result = await svc.apply({
       agentId,
       caller,

@@ -8,6 +8,12 @@
 # hint fails with a teaching error; a hint with no token file fails naming the
 # org. Neither case ever falls back to another org's token or the default one.
 #
+# Brokered ($SHIPWRIGHT_GH_BROKER_URL set): the credential broker holds the
+# token and runs the real gh. argv, the cwd and the owner hint are forwarded to
+# scripts/gh-broker-client.ts, which streams stdout, stderr and the exit code
+# back (126: denied by the broker's allowlist; 125: broker failure). stdin is
+# not forwarded. Nothing below runs, so no token file is read.
+#
 # PAT auth (no $GH_TOKEN_FILE, or the file is missing): pass through without
 # touching GH_TOKEN; the hint is ignored.
 
@@ -20,6 +26,14 @@ while [[ -L "$source" ]]; do
   [[ "$source" != /* ]] && source="$dir/$source"
 done
 self_dir=$(cd -P "$(dirname "$source")" && pwd)
+
+if [[ -n "${SHIPWRIGHT_GH_BROKER_URL:-}" ]]; then
+  if ! command -v bun >/dev/null 2>&1; then
+    echo "gh wrapper: bun is required to reach the credential broker but was not found on PATH" >&2
+    exit 127
+  fi
+  exec bun "$self_dir/../gh-broker-client.ts" "$@"
+fi
 
 if [[ -n "${GH_TOKEN_FILE:-}" && -f "$GH_TOKEN_FILE" ]]; then
   if [[ -z "${SHIPWRIGHT_GH_OWNER:-}" ]]; then

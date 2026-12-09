@@ -32,6 +32,7 @@ import type {
 import { markdownToSlack } from "./format.ts";
 import { parseMarkers } from "./markers.ts";
 import type { RunTelemetry } from "./run-telemetry.ts";
+import { sessionActivity } from "./session-activity.ts";
 import { dispatchMarkers, type SynthesizeSpeechFn } from "./slack.ts";
 import { buildSpawnEnv } from "./spawn-env.ts";
 import type { VoiceConfig } from "./voice.ts";
@@ -346,24 +347,35 @@ export async function handleCronRequest(
     // files like `state/agent-policy.md`. Without this the cwd roots at /app and
     // workspace-relative reads fail. Mirrors the claude run, which is already
     // rooted at the workspace.
-    const checkProc = spawner(["bun", scriptPath], {
-      ...(workspace ? { cwd: workspace } : {}),
-      // env: process.env is required — Bun.spawn otherwise snapshots env at Bun
-      // startup and misses runtime mutations from config-sync (index.ts does
-      // applyEnvToProcess(bundle.env) every 60s). Without this, a
-      // preCheck reads boot-time credentials — e.g. a rotated
-      // SHIPWRIGHT_TASK_STORE_TOKEN — and fails (401) until the pod restarts.
-      // Mirrors setup.ts defaultExec, which documents the same gotcha.
-      // buildChildEnv strips runtime-only secrets from that live snapshot.
-      env: buildChildEnv(process.env),
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [checkOutput, checkStderr] = await Promise.all([
-      new Response(checkProc.stdout).text(),
-      new Response(checkProc.stderr).text(),
-    ]);
-    const checkExitCode = await checkProc.exited;
+    // The preCheck is a running agent process too: hold a session slot so the
+    // tool-cache cap pass does not clear caches underneath it.
+    const releasePreCheckSession = await sessionActivity.beginSession();
+    let checkProc: ReturnType<typeof Bun.spawn>;
+    let checkOutput: string;
+    let checkStderr: string;
+    let checkExitCode: number;
+    try {
+      checkProc = spawner(["bun", scriptPath], {
+        ...(workspace ? { cwd: workspace } : {}),
+        // env: process.env is required — Bun.spawn otherwise snapshots env at Bun
+        // startup and misses runtime mutations from config-sync (index.ts does
+        // applyEnvToProcess(bundle.env) every 60s). Without this, a
+        // preCheck reads boot-time credentials — e.g. a rotated
+        // SHIPWRIGHT_TASK_STORE_TOKEN — and fails (401) until the pod restarts.
+        // Mirrors setup.ts defaultExec, which documents the same gotcha.
+        // buildChildEnv strips runtime-only secrets from that live snapshot.
+        env: buildChildEnv(process.env),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      [checkOutput, checkStderr] = await Promise.all([
+        new Response(checkProc.stdout as ReadableStream).text(),
+        new Response(checkProc.stderr as ReadableStream).text(),
+      ]);
+      checkExitCode = await checkProc.exited;
+    } finally {
+      releasePreCheckSession();
+    }
     const output = checkOutput.trim();
 
     if (checkExitCode >= 2) {

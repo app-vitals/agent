@@ -31,8 +31,8 @@ import { buildAgentManifest } from "./slack-provisioning-client.ts";
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 /** Shared with admin-ui.ts — the signed cookie carrying provision state across the Slack OAuth redirect. */
-export const PROVISION_STATE_COOKIE = "slack_provision_state";
-export const PROVISION_STATE_TTL_SECONDS = 300; // 5 min
+export const PROVISION_STATE_COOKIE: string = "slack_provision_state";
+export const PROVISION_STATE_TTL_SECONDS: number = 300; // 5 min
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 

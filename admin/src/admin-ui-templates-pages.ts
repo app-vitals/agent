@@ -23,7 +23,7 @@ import {
   isTemplateSettingKey,
 } from "./agent-template-items.ts";
 
-export const ADMIN_TEMPLATES_PATH = "/admin/settings/templates";
+export const ADMIN_TEMPLATES_PATH: string = "/admin/settings/templates";
 
 const BASE = ADMIN_TEMPLATES_PATH;
 

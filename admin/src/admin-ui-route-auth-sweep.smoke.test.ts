@@ -61,6 +61,7 @@ const PUBLIC: PublicRoute[] = [
 function makeApp(): SweepApp {
   const deps = {
     prisma: unreachable(),
+    auditEvents: unreachable(),
     agentEnvService: unreachable(),
     agentCronJobService: unreachable(),
     agentToolService: unreachable(),
@@ -116,6 +117,14 @@ describe("admin UI route authentication sweep", () => {
   it("covers the whole app", async () => {
     const app = makeApp();
     expect(app.routes.length).toBeGreaterThan(70);
+  });
+
+  it("includes the audit events page", () => {
+    expect(
+      makeApp().routes.some(
+        (r) => r.method === "GET" && r.path === "/admin/audit-events",
+      ),
+    ).toBe(true);
   });
 
   it("flags an undeclared open route", async () => {

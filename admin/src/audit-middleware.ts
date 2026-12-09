@@ -19,6 +19,7 @@ import { getAuditContext } from "./audit-context.ts";
 import type { AuditDetail } from "./audit-detail.ts";
 import type { AuditOutcome, AuditRecorder } from "./audit-recorder.ts";
 
+// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const AUDIT_MUTATING_METHODS = [
   "POST",
   "PUT",
@@ -27,7 +28,7 @@ export const AUDIT_MUTATING_METHODS = [
 ] as const;
 export type AuditMutatingMethod = (typeof AUDIT_MUTATING_METHODS)[number];
 
-export const AUDIT_DEFAULT_LOGIN_PATH = "/admin/login";
+export const AUDIT_DEFAULT_LOGIN_PATH: string = "/admin/login";
 
 const AUDIT_DETAIL_VAR = "auditDetail";
 const AUDIT_TARGET_VAR = "auditTarget";

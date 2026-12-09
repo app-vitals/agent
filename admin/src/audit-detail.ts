@@ -9,11 +9,11 @@
  * Env and token detail carries key names or ids only.
  */
 
-export const AUDIT_DETAIL_MAX_STRING = 200;
-export const AUDIT_DETAIL_MAX_LIST = 50;
+export const AUDIT_DETAIL_MAX_STRING: number = 200;
+export const AUDIT_DETAIL_MAX_LIST: number = 50;
 
 /** Non-secret setting names whose new scalar value may be recorded. */
-export const AUDIT_DETAIL_CHANGED_ALLOWLIST = [
+export const AUDIT_DETAIL_CHANGED_ALLOWLIST: readonly string[] = [
   "name",
   "displayName",
   "description",
@@ -23,14 +23,14 @@ export const AUDIT_DETAIL_CHANGED_ALLOWLIST = [
   "timezone",
   "schedule",
   "role",
-] as const;
+];
 
 /**
  * Further non-secret setting names recorded in `changes` (before and after)
  * for agent settings. Kept apart from the list above so that list's type
  * stays unchanged.
  */
-export const AUDIT_DETAIL_SETTINGS_ALLOWLIST = [
+export const AUDIT_DETAIL_SETTINGS_ALLOWLIST: readonly string[] = [
   "selfHosted",
   "specialty",
   "restrictSlackToMembers",
@@ -46,7 +46,7 @@ export const AUDIT_DETAIL_SETTINGS_ALLOWLIST = [
   "maxAgents",
   "plan",
   "trialExpiresAt",
-] as const;
+];
 
 export type AuditChangedScalar = string | number | boolean | null;
 
@@ -63,6 +63,13 @@ export interface AuditDetail {
   ids?: string[];
   /** Env var NAMES set/removed (never values). */
   envKeys?: string[];
+  /** Env var NAMES created, updated and deleted by one write. */
+  envCreated?: string[];
+  envUpdated?: string[];
+  envDeleted?: string[];
+  /** Env var NAMES whose secret flag turned on or off. */
+  envSecretOn?: string[];
+  envSecretOff?: string[];
   /** Token id (never the token string). */
   tokenId?: string;
   /** Token kind, e.g. `api` or `chat` (never the token string). */
@@ -79,14 +86,23 @@ export interface AuditDetail {
   dropped?: string[];
 }
 
-const LIST_KEYS = ["keys", "ids", "envKeys"] as const;
+const LIST_KEYS = [
+  "keys",
+  "ids",
+  "envKeys",
+  "envCreated",
+  "envUpdated",
+  "envDeleted",
+  "envSecretOn",
+  "envSecretOff",
+] as const;
 const ALLOWED = new Set<string>([
   ...AUDIT_DETAIL_CHANGED_ALLOWLIST,
   ...AUDIT_DETAIL_SETTINGS_ALLOWLIST,
 ]);
 
-/** Names and ids are identifier-shaped; anything else (spaces, "=", quotes) may carry a value. */
-const SAFE_IDENT = /^[A-Za-z0-9_.:/-]{1,128}$/;
+/** Names and ids are identifier-shaped (`@` allows plugin specs like `name@marketplace`); anything else (spaces, "=", quotes) may carry a value. */
+const SAFE_IDENT = /^[A-Za-z0-9_.:/@-]{1,128}$/;
 const SECRET_PREFIX_SOURCE =
   "(sk-|sk_|ghp_|gho_|ghs_|github_pat_|xox[a-z]-|bearer|eyJ|akia)";
 const SECRET_PREFIX = new RegExp(`^${SECRET_PREFIX_SOURCE}`, "i");

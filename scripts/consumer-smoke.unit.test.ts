@@ -153,6 +153,20 @@ describe("buildDockerRunArgs", () => {
     expect(args.join(" ")).not.toContain("SPECIALTIES");
     expect(args.at(-1)).toBe("admin:ci");
   });
+
+  test("admin gets a per-run random 32-byte hex encryption key", () => {
+    const keyArg = (a: string[]) =>
+      a.find((x) => x.startsWith("SHIPWRIGHT_ENCRYPTION_KEY="));
+    const first = keyArg(buildDockerRunArgs("admin", "admin:ci", "n", null));
+    const second = keyArg(buildDockerRunArgs("admin", "admin:ci", "n", null));
+    expect(first).toMatch(/^SHIPWRIGHT_ENCRYPTION_KEY=[0-9a-f]{64}$/);
+    expect(first).not.toBe(second);
+  });
+
+  test("agent gets no encryption key", () => {
+    const args = buildDockerRunArgs("agent", "agent:ci", "n", null);
+    expect(args.join(" ")).not.toContain("SHIPWRIGHT_ENCRYPTION_KEY");
+  });
 });
 
 describe("evaluateBoot", () => {

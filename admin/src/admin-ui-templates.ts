@@ -10,6 +10,7 @@
 
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { accountIdFromScope } from "./account-agent-create.ts";
+import { stageConfigAudit } from "./audit-config-detail.ts";
 import type { AccountMemberService } from "./account-members.ts";
 import type { AccountService } from "./accounts.ts";
 import type { AdminUIEnv } from "./admin-ui.ts";
@@ -338,10 +339,15 @@ export function registerAdminTemplatesRoutes(
     mutate(c, "saved", async (actor, scope, form) => {
       const item = itemFromForm(form);
       const template = await findTemplate(actor, scope);
+      stageConfigAudit(
+        c,
+        { keys: [item.kind], ids: [item.key] },
+        { targetId: template?.id },
+      );
       if (template) {
         await deps.templateService.putItem(actor, template.id, item);
       } else {
-        await deps.templateService.replace(
+        const created = await deps.templateService.replace(
           actor,
           {
             accountId: scope.accountId === "" ? null : scope.accountId,
@@ -349,6 +355,7 @@ export function registerAdminTemplatesRoutes(
           },
           [item],
         );
+        stageConfigAudit(c, {}, { targetId: created.template.id });
       }
     }),
   );
@@ -359,6 +366,11 @@ export function registerAdminTemplatesRoutes(
       if (!isKind(kind)) throw new ApiError(422, `unknown item kind ${kind}`);
       const template = await findTemplate(actor, scope);
       if (!template) throw new ApiError(404, "template not found");
+      stageConfigAudit(
+        c,
+        { keys: [kind], ids: [field(form, "key")] },
+        { targetId: template.id },
+      );
       await deps.templateService.deleteItem(
         actor,
         template.id,
@@ -372,6 +384,7 @@ export function registerAdminTemplatesRoutes(
     mutate(c, "deleted", async (actor, scope) => {
       const template = await findTemplate(actor, scope);
       if (!template) throw new ApiError(404, "template not found");
+      stageConfigAudit(c, {}, { targetId: template.id });
       await deps.templateService.delete(actor, template.id);
     }),
   );

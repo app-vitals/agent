@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
+  BROKER_PLACEHOLDER_TOKEN,
   buildChildEnv,
   CHILD_ALLOWED_SECRET_ENV_VARS,
   MAPPED_ENV_VARS,
   RUNTIME_ONLY_ENV_VARS,
   resetChildEnvWarning,
+  setChildEnvBrokerRouting,
 } from "./child-env.ts";
 import { SECRET_ENV_VARS } from "./secret-env-vars.ts";
 
@@ -144,5 +146,87 @@ describe("buildChildEnv tools-token mapping", () => {
     });
     expect("SHIPWRIGHT_AGENT_API_KEY" in child).toBe(false);
     expect("SHIPWRIGHT_AGENT_TOOLS_API_KEY" in child).toBe(false);
+  });
+});
+
+describe("buildChildEnv broker routing", () => {
+  const env = {
+    PATH: "/bin",
+    SHIPWRIGHT_TASK_STORE_URL: "https://ts.example.com/",
+    SHIPWRIGHT_TASK_STORE_TOKEN: "real-ts",
+    SHIPWRIGHT_API_URL: "https://admin.example.com",
+    SHIPWRIGHT_AGENT_TOOLS_API_KEY: "real-tools",
+    SHIPWRIGHT_CHAT_SERVICE_URL: "https://chat.example.com",
+    SHIPWRIGHT_CHAT_SERVICE_TOKEN: "real-chat",
+  };
+  beforeEach(() => {
+    resetChildEnvWarning();
+    setChildEnvBrokerRouting(null);
+  });
+  afterEach(() => setChildEnvBrokerRouting(null));
+
+  test("unrouted output is unchanged", () => {
+    const before = buildChildEnv(env);
+    setChildEnvBrokerRouting(null);
+    expect(buildChildEnv(env)).toEqual(before);
+    expect(before.SHIPWRIGHT_TASK_STORE_URL).toBe("https://ts.example.com/");
+    expect(before.SHIPWRIGHT_TASK_STORE_TOKEN).toBe("real-ts");
+  });
+
+  test("routed vars get broker URLs and placeholder tokens; others untouched", () => {
+    setChildEnvBrokerRouting({
+      baseUrl: "http://127.0.0.1:3462",
+      routes: [
+        {
+          name: "task-store",
+          upstream: "https://ts.example.com",
+          tokenVar: "SHIPWRIGHT_TASK_STORE_TOKEN",
+        },
+        {
+          name: "admin",
+          upstream: "https://admin.example.com/",
+          tokenVar: "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
+        },
+      ],
+    });
+    const child = buildChildEnv(env);
+    expect(child.SHIPWRIGHT_TASK_STORE_URL).toBe(
+      "http://127.0.0.1:3462/task-store",
+    );
+    expect(child.SHIPWRIGHT_TASK_STORE_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    expect(child.SHIPWRIGHT_API_URL).toBe("http://127.0.0.1:3462/admin");
+    expect(child.SHIPWRIGHT_AGENT_API_KEY).toBe(BROKER_PLACEHOLDER_TOKEN);
+    expect(child.SHIPWRIGHT_CHAT_SERVICE_URL).toBe("https://chat.example.com");
+    expect(child.SHIPWRIGHT_CHAT_SERVICE_TOKEN).toBe("real-chat");
+    expect(env.SHIPWRIGHT_TASK_STORE_TOKEN).toBe("real-ts");
+  });
+
+  test("a route whose upstream matches no URL var changes nothing", () => {
+    setChildEnvBrokerRouting({
+      baseUrl: "http://127.0.0.1:3462",
+      routes: [
+        {
+          name: "x",
+          upstream: "https://other.example.com",
+          tokenVar: "GH_TOKEN",
+        },
+      ],
+    });
+    expect(buildChildEnv({ ...env, GH_TOKEN: "t" }).GH_TOKEN).toBe("t");
+  });
+
+  test("extra still wins over broker routing", () => {
+    setChildEnvBrokerRouting({
+      baseUrl: "http://127.0.0.1:3462",
+      routes: [
+        {
+          name: "task-store",
+          upstream: "https://ts.example.com",
+          tokenVar: null,
+        },
+      ],
+    });
+    const child = buildChildEnv(env, { SHIPWRIGHT_TASK_STORE_URL: "x" });
+    expect(child.SHIPWRIGHT_TASK_STORE_URL).toBe("x");
   });
 });

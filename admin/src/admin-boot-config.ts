@@ -515,7 +515,7 @@ export async function checkDbReady(
 
 // ─── Server config ────────────────────────────────────────────────────────────
 
-export const DEFAULT_PORT = 3000;
+export const DEFAULT_PORT: number = 3000;
 
 /**
  * Resolve the public read-only task board repo from the environment.
@@ -530,7 +530,7 @@ export function resolvePublicRepo(
 }
 
 /** Default cadence of the session-alert sweeper — matches chat's stall reaper. */
-export const DEFAULT_SESSION_ALERT_INTERVAL_MS = 60_000;
+export const DEFAULT_SESSION_ALERT_INTERVAL_MS: number = 60_000;
 
 /**
  * Hard timeout on the sweeper's task-store `GET /sessions` calls. Longer than
@@ -538,7 +538,7 @@ export const DEFAULT_SESSION_ALERT_INTERVAL_MS = 60_000;
  * sessions, but still well inside the default 60s tick so a stalled
  * task-store can't wedge the sweep loop behind its in-flight guard.
  */
-export const SESSION_ALERT_FETCH_TIMEOUT_MS = 10_000;
+export const SESSION_ALERT_FETCH_TIMEOUT_MS: number = 10_000;
 
 /**
  * Resolve the session-alert sweeper's tick interval from the environment.

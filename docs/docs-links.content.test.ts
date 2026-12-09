@@ -32,6 +32,7 @@ const DOCS = [
   "mcp-connectors.md",
   "slack-proxy.md",
   "admin-console-glossary.md",
+  "audit-trail.md",
 ];
 
 /** Remove fenced code blocks so links inside examples are not checked. */

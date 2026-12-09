@@ -38,8 +38,8 @@ import { buildAgentAppManifest } from "./github-app-provisioning-client.ts";
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 /** Signed cookie carrying provision state across the GitHub App manifest-flow redirect. */
-export const GITHUB_PROVISION_STATE_COOKIE = "github_provision_state";
-export const GITHUB_PROVISION_STATE_TTL_SECONDS = 300; // 5 min
+export const GITHUB_PROVISION_STATE_COOKIE: string = "github_provision_state";
+export const GITHUB_PROVISION_STATE_TTL_SECONDS: number = 300; // 5 min
 
 /**
  * GitHub org login name pattern (matches GitHub's own username/org-name

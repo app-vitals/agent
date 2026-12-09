@@ -442,10 +442,11 @@ export class SlackConfigTokenService {
  * flows need. Flows take it as an optional dependency: absent means no stored
  * token and today's paste-only behavior.
  */
-export type SlackConfigTokenResolver = Pick<
-  SlackConfigTokenService,
-  "get" | "resolveForAccount" | "withSlackConfigAccessToken"
->;
+export interface SlackConfigTokenResolver {
+  get: SlackConfigTokenService["get"];
+  resolveForAccount: SlackConfigTokenService["resolveForAccount"];
+  withSlackConfigAccessToken: SlackConfigTokenService["withSlackConfigAccessToken"];
+}
 
 async function resolveStoredScope(
   resolver: SlackConfigTokenResolver | undefined,

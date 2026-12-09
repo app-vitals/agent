@@ -360,16 +360,15 @@ export interface KubernetesAgentProvisionerConfig {
 // ─── perAgent identity ──────────────────────────────────────────────────────
 
 /** Read/save of an agent's owner and identity IDs (AgentAnthropicIdentityService). */
-export type AgentIdentityStore = Pick<
-  AgentAnthropicIdentityService,
-  "get" | "set"
->;
+export interface AgentIdentityStore {
+  get: AgentAnthropicIdentityService["get"];
+  set: AgentAnthropicIdentityService["set"];
+}
 
 /** Idempotent identity-name allocation (AnthropicIdentityNameAllocator). */
-export type AgentIdentityNameSource = Pick<
-  AnthropicIdentityNameAllocator,
-  "allocate"
->;
+export interface AgentIdentityNameSource {
+  allocate: AnthropicIdentityNameAllocator["allocate"];
+}
 
 export interface PerAgentIdentityConfig {
   /** Anthropic Admin API client (the admin pod's own federated sign-in). */
@@ -393,9 +392,9 @@ export interface PerAgentIdentityConfig {
 }
 
 /** OAuth scope of every per-agent federation rule. */
-export const PER_AGENT_RULE_SCOPE = "workspace:inference";
+export const PER_AGENT_RULE_SCOPE: string = "workspace:inference";
 /** Lifetime of the Anthropic access tokens a per-agent rule mints. */
-export const PER_AGENT_RULE_TOKEN_LIFETIME_SECONDS = 600;
+export const PER_AGENT_RULE_TOKEN_LIFETIME_SECONDS: number = 600;
 
 /** The token subject Kubernetes stamps on a pod's projected ServiceAccount token. */
 export function serviceAccountSubject(

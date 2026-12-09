@@ -15,6 +15,7 @@ import {
   getSettingsNav,
   SETTINGS_ACCOUNT_PATH,
   SETTINGS_ACCOUNTS_PATH,
+  SETTINGS_AUDIT_EVENTS_PATH,
   SETTINGS_GHE_PATH,
   SETTINGS_TEMPLATES_PATH,
   type SettingsNav,
@@ -50,6 +51,10 @@ const selfServe = {
   enabled: true,
   contactEmail: "c@x.com",
   defaultMaxAgents: 1,
+};
+
+const auditReader = {
+  list: async () => ({ events: [], nextCursor: null }),
 };
 
 const adminCookie = async () => `admin_session=${await makeSessionCookie()}`;
@@ -171,6 +176,18 @@ describe("contract: nav item present iff its route is registered", () => {
       present: true,
     },
     {
+      name: "Audit events on",
+      deps: { auditEvents: auditReader },
+      path: SETTINGS_AUDIT_EVENTS_PATH,
+      present: true,
+    },
+    {
+      name: "Audit events off",
+      deps: {},
+      path: SETTINGS_AUDIT_EVENTS_PATH,
+      present: false,
+    },
+    {
       name: "Accounts off",
       deps: {},
       path: SETTINGS_ACCOUNTS_PATH,
@@ -187,4 +204,34 @@ describe("contract: nav item present iff its route is registered", () => {
       expect(res.status === 404).toBe(!present);
     });
   }
+});
+
+describe("audit events nav is admin-only", () => {
+  it("is hidden from a non-admin session and the page is denied", async () => {
+    const cookie = `admin_session=${await makeSessionCookie(
+      undefined,
+      "sub-2",
+      "member@example.com",
+      false,
+    )}`;
+    const base = accountServices("member@example.com") as unknown as {
+      accounts: unknown;
+    };
+    const deps = {
+      auditEvents: auditReader,
+      accountServices: {
+        ...base,
+        members: {
+          getByEmail: async (email: string) => ({ email, role: "member" }),
+        },
+      } as never,
+    };
+    const nav = await navSeenByExtension(deps, cookie);
+    expect(paths(nav)).not.toContain(SETTINGS_AUDIT_EVENTS_PATH);
+    const app = createAdminUIApp(makeMockDeps(deps));
+    const res = await app.request(SETTINGS_AUDIT_EVENTS_PATH, {
+      headers: { cookie },
+    });
+    expect(res.status).toBe(403);
+  });
 });

@@ -102,8 +102,8 @@ export function extractAgentId(path: string): string | null {
 
 // ─── Platform scopes ──────────────────────────────────────────────────────────
 
-export const PLATFORM_READ_SCOPE = "platform.read";
-export const PLATFORM_OPS_SCOPE = "platform.ops";
+export const PLATFORM_READ_SCOPE: string = "platform.read";
+export const PLATFORM_OPS_SCOPE: string = "platform.ops";
 
 export interface PlatformOpsRoute {
   method: string;
@@ -523,10 +523,12 @@ export function createAdminAuthMiddleware(
 type AdminAuthDeps = Parameters<typeof createAdminAuthMiddleware>[0];
 
 /** Dependencies every admin auth middleware needs, whatever the module. */
-export type AdminAuthCommonDeps = Pick<
-  AdminAuthDeps,
-  "sessionSecret" | "agentTokenService" | "adminApiKeys" | "isAdminSession"
->;
+export interface AdminAuthCommonDeps {
+  sessionSecret: AdminAuthDeps["sessionSecret"];
+  agentTokenService: AdminAuthDeps["agentTokenService"];
+  adminApiKeys?: AdminAuthDeps["adminApiKeys"];
+  isAdminSession?: AdminAuthDeps["isAdminSession"];
+}
 
 /**
  * Builds the common dependencies once and returns the middleware for a module

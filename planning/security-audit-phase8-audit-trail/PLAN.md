@@ -63,3 +63,30 @@ Breaking change safety: everything is additive (new table, new route, new middle
 HITL scan: no task requires human steps. Operators opt in to trusted proxy hops through an environment variable; deployment wiring is out of scope.
 
 Not carried: chart or Helm wiring of the new environment variables (later phase); account-owner read access (deferred, rows store the account id for it).
+
+## Pass 2 — 2026-12-08 — specs none (pairing follow-up)
+
+### Design
+
+Task 4.3 adds a help-catalogue entry (`audit-event-outcome`) and a glossary section. The breaking-change gate treats an added help anchor as a contract change that needs one downstream task per consumer, depending on the PR's task `@released` (a docs consumer needs a section for each anchor). Pass 1 paired only the schema and route changes (5.1, 5.2), which depend on 1.1 and 4.2; they are in flight and not changed. This pass adds the missing pairing for 4.3 as a new milestone, one task per consumer returned by the downstream lookup, on the branch the lookup names for each.
+
+### Tasks
+
+| Task | Title | Depends on |
+|---|---|---|
+| 6.1 | chore: adopt the audit events console page (first consumer) | 4.3@released |
+| 6.2 | chore: adopt the audit events console page (second consumer) | 4.3@released |
+
+```
+[START]
+  └─ 4.3 ─ 6.1, 6.2 (4.3@released)
+```
+
+Breaking change safety: 6.1 and 6.2 only consume the released change. Safe to deploy standalone: yes.
+
+### Decision Log
+
+- Pairing is needed for the new help anchor only; the classifier's other findings on the 4.3 PR are optional additions.
+- New milestone (6) rather than editing 5.1 and 5.2: those tasks are already `pr_open`, so their dependencies are left unchanged.
+- Edges use `4.3@released`: the gate requires that exact form, and `@released` is reached in both downstream repos (verified: released tasks in each, plus existing `@released` edges).
+- Each new task shares its branch with the existing bump task for the same consumer (the branch the lookup returns); same-branch tasks serialize and ship as one PR.

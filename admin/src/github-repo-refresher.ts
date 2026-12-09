@@ -56,10 +56,10 @@ export interface RefreshConfig {
   timeBudgetMs: number;
 }
 
-export const DEFAULT_REFRESH_INTERVAL_MS = 60_000;
-export const DEFAULT_REFRESH_TTL_MS = 3_600_000;
+export const DEFAULT_REFRESH_INTERVAL_MS: number = 60_000;
+export const DEFAULT_REFRESH_TTL_MS: number = 3_600_000;
 export const DEFAULT_REFRESH_STALENESS_CAP_MS = 6 * 3_600_000;
-export const DEFAULT_REFRESH_TIME_BUDGET_MS = 45_000;
+export const DEFAULT_REFRESH_TIME_BUDGET_MS: number = 45_000;
 /** How long discovered targets are reused before discovery runs again. */
 export const DEFAULT_REFRESH_DISCOVERY_INTERVAL_MS = 10 * 60_000;
 

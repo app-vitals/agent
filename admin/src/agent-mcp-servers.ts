@@ -30,11 +30,12 @@ import type { TokenCrypto } from "./token-crypto.ts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
+// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const MCP_TRANSPORTS = ["stdio", "http", "builtin"] as const;
 export type McpTransport = (typeof MCP_TRANSPORTS)[number];
 
 /** Value shown in place of every credential value on a read. */
-export const MASKED_CREDENTIAL = "***";
+export const MASKED_CREDENTIAL: string = "***";
 
 export interface CreateAgentMcpServerInput {
   name: string;
@@ -224,6 +225,7 @@ function validateIdentityLabel(
 function validateBuiltin(
   input: CreateAgentMcpServerInput,
   name: string,
+  keepEmptyAllowlist: boolean,
 ): ValidatedMcpServer {
   if (input.builtin !== "slack") fail("builtin must be slack");
   if (name !== SLACK_BUILTIN_NAME) {
@@ -249,6 +251,7 @@ function validateBuiltin(
       input.toolAllowlist === undefined
         ? []
         : validateStrings("toolAllowlist", input.toolAllowlist),
+      keepEmptyAllowlist,
     ),
     enabled: input.enabled ?? true,
     credentials: {},
@@ -261,6 +264,7 @@ function validateBuiltin(
 /** Validates a full (create-shaped) server definition; throws 422. */
 export function validateMcpServerInput(
   input: CreateAgentMcpServerInput,
+  keepEmptyBuiltinAllowlist = false,
 ): ValidatedMcpServer {
   const name = input.name?.trim() ?? "";
   if (!NAME_RE.test(name)) {
@@ -280,7 +284,8 @@ export function validateMcpServerInput(
   const url = nonEmpty(input.url);
   const args =
     input.args === undefined ? [] : validateStrings("args", input.args);
-  if (input.transport === "builtin") return validateBuiltin(input, name);
+  if (input.transport === "builtin")
+    return validateBuiltin(input, name, keepEmptyBuiltinAllowlist);
   if (input.transport === "stdio") {
     if (!command) fail("command is required for the stdio transport");
     if (url) fail("url is not allowed for the stdio transport");
@@ -474,26 +479,30 @@ export class AgentMcpServerService {
     // Re-validate the merged definition so a transport switch stays consistent.
     const effectiveTransport =
       input.transport ?? (existing.transport as McpTransport);
-    const merged = validateMcpServerInput({
-      name: input.name ?? existing.name,
-      transport: input.transport ?? (existing.transport as McpTransport),
-      command: input.command !== undefined ? input.command : existing.command,
-      args: input.args ?? existing.args,
-      url: input.url !== undefined ? input.url : existing.url,
-      toolAllowlist: input.toolAllowlist ?? existing.toolAllowlist,
-      enabled: input.enabled ?? existing.enabled,
-      credentials: input.credentials ?? {},
-      identityLabel:
-        input.identityLabel !== undefined
-          ? input.identityLabel
-          : existing.identityLabel,
-      ...(effectiveTransport === "builtin"
-        ? {
-            builtin: input.builtin ?? (existing.builtin as McpBuiltinKind),
-            settings: input.settings ?? existing.settings ?? {},
-          }
-        : { builtin: input.builtin, settings: input.settings }),
-    } as CreateAgentMcpServerInput);
+    const merged = validateMcpServerInput(
+      {
+        name: input.name ?? existing.name,
+        transport: input.transport ?? (existing.transport as McpTransport),
+        command: input.command !== undefined ? input.command : existing.command,
+        args: input.args ?? existing.args,
+        url: input.url !== undefined ? input.url : existing.url,
+        toolAllowlist: input.toolAllowlist ?? existing.toolAllowlist,
+        enabled: input.enabled ?? existing.enabled,
+        credentials: input.credentials ?? {},
+        identityLabel:
+          input.identityLabel !== undefined
+            ? input.identityLabel
+            : existing.identityLabel,
+        ...(effectiveTransport === "builtin"
+          ? {
+              builtin: input.builtin ?? (existing.builtin as McpBuiltinKind),
+              settings: input.settings ?? existing.settings ?? {},
+            }
+          : { builtin: input.builtin, settings: input.settings }),
+      } as CreateAgentMcpServerInput,
+      // An existing built-in entry's untouched empty allowlist stays valid.
+      input.toolAllowlist === undefined && existing.transport === "builtin",
+    );
     const data: Prisma.AgentMcpServerUpdateManyMutationInput = {
       name: merged.name,
       transport: merged.transport,

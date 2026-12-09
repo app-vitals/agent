@@ -1492,7 +1492,7 @@ describe("admin UI — authenticated pages", () => {
       '<select id="type" name="type" class="form-input" required>',
     );
     expect(html).toContain(
-      `<option value="${TYPE}">${TYPE_RECORD.displayName}</option>`,
+      `<option value="${TYPE}" selected>${TYPE_RECORD.displayName}</option>`,
     );
   });
 
@@ -4064,6 +4064,63 @@ describe("admin UI — marketplaces (PMK-1.5)", () => {
     ]);
   });
 
+  it.each([[undefined], ["main"], ["HEAD"]])(
+    "add with an unpinned ref (%p) saves and redirects with a warning",
+    async (ref) => {
+      const calls: unknown[] = [];
+      const app = createAdminUIApp(
+        makeMockDeps({
+          agentMarketplaceService: {
+            list: async () => [],
+            upsert: async (_id: string, input: unknown) => {
+              calls.push(input);
+              return {} as never;
+            },
+            remove: async () => {},
+          },
+        }),
+      );
+      const fields: Record<string, string> = {
+        name: "shipwright",
+        source: "app-vitals/shipwright",
+      };
+      if (ref) fields.ref = ref;
+      const res = await app.request(
+        `/admin/agents/${AGENT_ID}/marketplaces`,
+        form(fields, await makeSessionCookie()),
+      );
+      expect(res.status).toBe(302);
+      expect(calls).toHaveLength(1);
+      const location = res.headers.get("location") ?? "";
+      expect(location).toContain("warning=");
+      expect(location).not.toContain("error=");
+    },
+  );
+
+  it.each([["v1.2.3"], ["0123456789abcdef0123456789abcdef01234567"]])(
+    "add with a pinned ref (%s) redirects with no warning",
+    async (ref) => {
+      const app = createAdminUIApp(
+        makeMockDeps({
+          agentMarketplaceService: {
+            list: async () => [],
+            upsert: async () => ({}) as never,
+            remove: async () => {},
+          },
+        }),
+      );
+      const res = await app.request(
+        `/admin/agents/${AGENT_ID}/marketplaces`,
+        form(
+          { name: "shipwright", source: "app-vitals/shipwright", ref },
+          await makeSessionCookie(),
+        ),
+      );
+      expect(res.status).toBe(302);
+      expect(res.headers.get("location")).not.toContain("warning=");
+    },
+  );
+
   it("add with an invalid source redirects with the validation message", async () => {
     const app = createAdminUIApp(
       makeMockDeps({
@@ -6220,7 +6277,7 @@ describe("admin UI — create agent seeds type tools and extension plugins", () 
       headers: { Cookie: `admin_session=${cookie}` },
     });
     expect(await form.text()).toContain(
-      '<option value="fixture">fixture</option>',
+      '<option value="fixture" selected>fixture</option>',
     );
     const res = await app.request("/admin/agents", {
       method: "POST",

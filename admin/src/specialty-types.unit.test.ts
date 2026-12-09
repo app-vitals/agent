@@ -42,6 +42,25 @@ describe("specialist type contract", () => {
   });
 });
 
+describe("listTypes default marking", () => {
+  it("marks only the configured default when it is coding", () => {
+    const types = new SpecialtyTypes({ defaultTypeName: "coding" });
+    expect(
+      types.listTypes().map((t) => [t.name, t.isDefault === true]),
+    ).toEqual([
+      ["specialist", false],
+      ["coding", true],
+    ]);
+  });
+
+  it("marks specialist without a duplicate entry when it is the default", () => {
+    const types = new SpecialtyTypes({ defaultTypeName: "specialist" });
+    const listed = types.listTypes();
+    expect(listed.map((t) => t.name)).toEqual(["specialist"]);
+    expect(listed[0]?.isDefault).toBe(true);
+  });
+});
+
 describe("extension-registered types", () => {
   const wrapped = withExtensionAgentTypes(
     new SpecialtyTypes({ defaultTypeName: "specialist" }),
@@ -50,7 +69,7 @@ describe("extension-registered types", () => {
 
   it("lists the extension type next to specialist", () => {
     expect(wrapped.listTypes()).toEqual([
-      { name: "specialist", displayName: "Specialist Agent" },
+      { name: "specialist", displayName: "Specialist Agent", isDefault: true },
       { name: "coding", displayName: "Coding Agent" },
     ]);
   });

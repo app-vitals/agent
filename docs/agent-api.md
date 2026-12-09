@@ -43,6 +43,8 @@ entries. The middleware exposes the result as `scope: {kind, agentId?}` beside
 | `platform.ops` | `platform-ops` | false | Everything `platform.read` has, plus the mutating routes in `PLATFORM_OPS_ROUTES`. |
 | _(none, session cookie)_ | _(no `scope`)_ | per the JWT's `isAdmin` claim | Not a key scope: a cookie sets `caller.scope` to `session` for logging only. See [Session cookies](#session-cookies). |
 
+`GET /audit-events` is platform-admin only: `*` key or admin session. `platform.read`, `platform.ops`, agent keys, tokens and member sessions get `403`, no credentials `401`. Filters: `agentId`, `accountId`, `actorName`, `action`, `outcome`, `from`, `to`; newest first; `limit` (default 50, max 200) and `cursor` (the previous page's `nextCursor`). Unknown parameters are `400`.
+
 The admin-only handlers for `GET /principals/by-email`, `GET /accounts` and `GET /accounts/{id}` also accept `platform.read` and `platform.ops`, so a narrow key can replace a full-admin key for lookups. `POST /accounts`, `PATCH /accounts/{id}` and every other admin-only route stay `403` for them.
 
 `PLATFORM_OPS_ROUTES` (exported from `api-auth.ts`) is the complete list of

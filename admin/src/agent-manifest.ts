@@ -24,10 +24,10 @@ import type { ServiceEnvSpec } from "./service-integration.ts";
 // ─── Constants ──────────────────────────────────────────────────────────────
 
 /** Agent health/liveness port (matches the agent's `SHIPWRIGHT_HEALTH_PORT`). */
-export const AGENT_HEALTH_PORT = 3459;
+export const AGENT_HEALTH_PORT: number = 3459;
 
 /** Where the agent's persistent home volume is mounted in the container. */
-export const AGENT_HOME_MOUNT_PATH = "/data/agent-home";
+export const AGENT_HOME_MOUNT_PATH: string = "/data/agent-home";
 
 /**
  * Repo clones and git worktrees must live on the PVC. The plugin commands
@@ -129,22 +129,23 @@ const INSTANCE_LABEL = "app.kubernetes.io/instance";
 const MANAGED_BY_LABEL = "app.kubernetes.io/managed-by";
 const AGENT_ID_LABEL = "shipwright.dev/agent-id";
 /** Marks pods belonging to a tenant account (set only when accountId is present). */
-export const TENANT_LABEL = "shipwright.dev/tenant";
+export const TENANT_LABEL: string = "shipwright.dev/tenant";
 const AGENT_APP_NAME = "shipwright-agent";
 
 /** Volume name, mount dir, and ConfigMap key for the Claude Code managed policy. */
-export const CLAUDE_POLICY_VOLUME = "claude-policy";
-export const CLAUDE_POLICY_MOUNT_PATH = "/etc/claude-code";
+export const CLAUDE_POLICY_VOLUME: string = "claude-policy";
+export const CLAUDE_POLICY_MOUNT_PATH: string = "/etc/claude-code";
 const CLAUDE_POLICY_FILE = "managed-settings.json";
 /** Pod-template annotation carrying the policy hash so a policy change rolls pods. */
-export const CLAUDE_POLICY_HASH_ANNOTATION =
+export const CLAUDE_POLICY_HASH_ANNOTATION: string =
   "shipwright.dev/claude-policy-hash";
 /** 0444 — policy is read-only to the agent user. */
 const CLAUDE_POLICY_FILE_MODE = 292;
 
 /** Volume name and mount dir for the projected Anthropic identity token. */
-export const ANTHROPIC_TOKEN_VOLUME = "anthropic-token";
-export const ANTHROPIC_TOKEN_MOUNT_PATH = "/var/run/secrets/anthropic.com";
+export const ANTHROPIC_TOKEN_VOLUME: string = "anthropic-token";
+export const ANTHROPIC_TOKEN_MOUNT_PATH: string =
+  "/var/run/secrets/anthropic.com";
 const ANTHROPIC_TOKEN_FILE = "token";
 
 /**
@@ -152,13 +153,13 @@ const ANTHROPIC_TOKEN_FILE = "token";
  * reconcile patch walks this list so a var that is no longer desired (feature
  * off, or workspace id unset) is deleted from live Deployments.
  */
-export const ANTHROPIC_FEDERATION_ENV_NAMES = [
+export const ANTHROPIC_FEDERATION_ENV_NAMES: readonly string[] = [
   "ANTHROPIC_IDENTITY_TOKEN_FILE",
   "ANTHROPIC_FEDERATION_RULE_ID",
   "ANTHROPIC_ORGANIZATION_ID",
   "ANTHROPIC_SERVICE_ACCOUNT_ID",
   "ANTHROPIC_WORKSPACE_ID",
-] as const;
+];
 
 // ─── Name sanitization ──────────────────────────────────────────────────────
 
@@ -539,7 +540,11 @@ export function buildAgentDeploymentManifest(
             : opts.podServiceAccountName
               ? { serviceAccountName: opts.podServiceAccountName }
               : {}),
+          // The agent never reads the default API token; federation uses its own
+          // explicit projected volume, which this setting does not affect.
+          automountServiceAccountToken: false,
           securityContext: {
+            seccompProfile: { type: "RuntimeDefault" },
             fsGroup: AGENT_RUN_AS,
             fsGroupChangePolicy: "OnRootMismatch",
             runAsNonRoot: true,
@@ -677,6 +682,7 @@ export function buildAgentDeploymentManifest(
                 runAsNonRoot: true,
                 runAsUser: AGENT_RUN_AS,
                 allowPrivilegeEscalation: false,
+                capabilities: { drop: ["ALL"] },
               },
             },
           ],

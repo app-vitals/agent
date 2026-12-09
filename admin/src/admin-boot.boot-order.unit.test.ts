@@ -41,6 +41,7 @@ describe("admin-boot.ts boot sequence", () => {
       "mountRouteContributions(root, resolvedExtensions.adminUiRoutes)",
       "new TrialExpiryWarningSweeper(",
       "new TrialExpirySweeper(",
+      "new AuditRetentionSweeper(",
       "new AccountTrialWarningSweeper(",
       "new AccountTrialExpirySweeper(",
       "new GithubRepoRefresher(",

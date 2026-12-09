@@ -60,8 +60,8 @@ export interface SlackPolicy {
   isChannelPermitted(channel: string): boolean;
 }
 
-export const DEFAULT_MAX_TEXT_LENGTH = 4000;
-export const DEFAULT_RATE_LIMIT_PER_MIN = 30;
+export const DEFAULT_MAX_TEXT_LENGTH: number = 4000;
+export const DEFAULT_RATE_LIMIT_PER_MIN: number = 30;
 
 type EnvLike = Readonly<Record<string, string | undefined>>;
 

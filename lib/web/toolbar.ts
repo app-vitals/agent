@@ -65,6 +65,12 @@ export interface ShipwrightToolbarOptions {
    * (starts with a single "/"); anything else is ignored. Unset = no logo.
    */
   logoUrl?: string;
+  /**
+   * Optional trusted HTML rendered in the navbar between the nav links and the
+   * user section (e.g. an account selector). The caller escapes its own
+   * content. Ignored for the public audience; unset/empty = unchanged output.
+   */
+  slotHtml?: string;
 }
 
 /** Returns an escaped <img> for a same-origin logo path, or "" if unset/unsafe. */
@@ -75,7 +81,7 @@ export function renderToolbarLogo(logoUrl: string | undefined): string {
 }
 
 /** localStorage key holding the visitor's saved theme: "light" or "dark". */
-export const THEME_STORAGE_KEY = "shipwright-theme";
+export const THEME_STORAGE_KEY: string = "shipwright-theme";
 
 /** Light palette (`:root`) and dark palette (`:root[data-theme="dark"]`). */
 const THEME_LIGHT: Record<string, string> = {
@@ -155,7 +161,10 @@ const THEME_DARK: Record<string, string> = {
 };
 
 /** The two palettes as plain objects, keyed by token name (no `--vos-` prefix). */
-export const THEME_PALETTES = { light: THEME_LIGHT, dark: THEME_DARK } as const;
+export const THEME_PALETTES: Record<string, Record<string, string>> = {
+  light: THEME_LIGHT,
+  dark: THEME_DARK,
+};
 
 function declarations(palette: Record<string, string>): string {
   return Object.entries(palette)
@@ -453,7 +462,7 @@ export function renderShipwrightToolbar(
     <a href="${adminBase}/admin/agents" class="vos-wordmark">${renderToolbarLogo(opts.logoUrl)}Shipwright</a>
     <div id="vos-nav-content" class="vos-nav">
       ${links}
-    </div>
+    </div>${opts.slotHtml ? `\n    <div class="vos-toolbar-slot">${opts.slotHtml}</div>` : ""}
     <div class="vos-user">
       <span class="vos-username">${escapeHtml(userName)}</span>
       ${THEME_TOGGLE}

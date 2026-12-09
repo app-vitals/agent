@@ -132,6 +132,22 @@ describe("buildSettingsNav / firstVisibleSettingsItem (SGL-2.2)", () => {
       ],
     });
   });
+  test("Audit events is an admin-only Platform item", () => {
+    expect(buildSettingsNav({ auditEvents: true })).toEqual({
+      sections: [
+        {
+          label: "Platform",
+          items: [
+            {
+              label: "Audit events",
+              path: "/admin/audit-events",
+              adminOnly: true,
+            },
+          ],
+        },
+      ],
+    });
+  });
   test("omits unregistered features and empty sections", () => {
     expect(buildSettingsNav({})).toEqual({ sections: [] });
     expect(
@@ -298,5 +314,33 @@ describe("settings nav reorg: Personal / Account sections", () => {
   test("an extension item targeting Personal merges into the Preferences section", () => {
     expect(nav.sections.filter((s) => s.label === "Personal")).toHaveLength(1);
     expect(section(nav, "Personal")).toEqual(["Preferences", "Profile"]);
+  });
+});
+
+describe("settings page help", () => {
+  const HELP = {
+    summary: "Groups <your> settings.",
+    docsHref: "https://shipwrightharness.com/docs/widgets#settings",
+  };
+
+  test("no help leaves the sidebar without a tooltip", () => {
+    expect(render()).not.toContain("data-page-help");
+  });
+
+  test("help on the nav renders once, at the top of the sidebar", () => {
+    const html = render({ nav: { ...nav, help: HELP } });
+    expect(html.split('id="page-help-settings"').length - 1).toBe(1);
+    expect(html).toContain(
+      '<nav class="settings-sidebar" aria-label="Settings"><div class="settings-nav-help" data-page-help="settings">',
+    );
+    expect(html).toContain("Groups &lt;your&gt; settings.");
+    expect(html).toContain(HELP.docsHref);
+  });
+
+  test("buildSettingsNav carries the help, and role filtering keeps it", () => {
+    const built = buildSettingsNav({ preferences: true, help: HELP });
+    expect(built.help).toEqual(HELP);
+    expect(filterSettingsNavForRole(built, "member").help).toEqual(HELP);
+    expect(buildSettingsNav({ preferences: true }).help).toBeUndefined();
   });
 });

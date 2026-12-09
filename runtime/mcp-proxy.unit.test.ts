@@ -167,6 +167,12 @@ describe("tool namespacing", () => {
 // ─── Listing and routing ──────────────────────────────────────────────────────
 
 describe("McpProxy listing and routing", () => {
+  it("warns with the backend name when the allowlist leaves zero tools", async () => {
+    const t = setup([cfg("alpha", [])], twoBackends);
+    await t.proxy.start();
+    expect(t.logs).toEqual(['mcp-proxy: backend "alpha" exposes zero tools']);
+  });
+
   it("lists every enabled backend's allowed tools, namespaced", async () => {
     const t = setup(
       [cfg("alpha", ["read", "write"]), cfg("beta", ["search"])],

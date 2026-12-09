@@ -10,6 +10,7 @@ export type GheRole = "installer" | "lookup";
 export type GheValidationStatus = "valid" | "missing_permission" | "error";
 
 /** Warning code -> message. Codes are stable; the UI carries them in a redirect. */
+// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const GHE_WARNINGS = {
   installer_repositories_write:
     "The installer App lacks enterprise_organization_installation_repositories (write). Sync needs it to add, remove and switch the agent App's repositories; without it those changes fail. Validation still passes.",

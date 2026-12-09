@@ -14,9 +14,10 @@ import type { Context, MiddlewareHandler } from "hono";
 import { getConnInfo } from "hono/bun";
 import type { AuditActorKind } from "./audit-recorder.ts";
 
-export const REQUEST_ID_HEADER = "X-Request-Id";
-export const TRUSTED_PROXY_HOPS_ENV = "SHIPWRIGHT_ADMIN_TRUSTED_PROXY_HOPS";
-export const AUDIT_USER_AGENT_MAX = 256;
+export const REQUEST_ID_HEADER: string = "X-Request-Id";
+export const TRUSTED_PROXY_HOPS_ENV: string =
+  "SHIPWRIGHT_ADMIN_TRUSTED_PROXY_HOPS";
+export const AUDIT_USER_AGENT_MAX: number = 256;
 const FORWARDED_FOR_MAX = 512;
 const UNKNOWN_IP = "unknown";
 
@@ -190,4 +191,14 @@ export function getAuditContext(c: Context): AuditContext {
     userEmail: c.get("userEmail"),
   };
   return { ...info, actor: resolveAuditActor(vars) };
+}
+
+/**
+ * Label of the authenticated caller for rows that record who acted (the
+ * reconcile audit): the session email when there is one, else the key or
+ * agent name. Never a constant; an unauthenticated request is "anonymous".
+ */
+export function auditCallerLabel(c: Context): string {
+  const { actor } = getAuditContext(c);
+  return actor.email ?? actor.name;
 }

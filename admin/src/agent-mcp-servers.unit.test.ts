@@ -223,7 +223,39 @@ describe("built-in Slack entry in the service", () => {
     name: "slack",
     transport: "builtin" as const,
     builtin: "slack" as const,
+    toolAllowlist: ["post_message"],
   };
+
+  it("rejects an empty or omitted allowlist on create and update", async () => {
+    const prisma = fakePrisma();
+    const svc = new AgentMcpServerService(
+      prisma as never,
+      makeTokenCrypto(KEY),
+    );
+    await expect(
+      svc.create("a1", { ...slack, toolAllowlist: [] }),
+    ).rejects.toThrow(UnprocessableEntityError);
+    await expect(
+      svc.create("a1", { ...slack, toolAllowlist: undefined }),
+    ).rejects.toThrow(UnprocessableEntityError);
+    const created = await svc.create("a1", slack);
+    await expect(
+      svc.update("a1", created.id, { toolAllowlist: [] }),
+    ).rejects.toThrow(UnprocessableEntityError);
+  });
+
+  it("an update that omits toolAllowlist keeps an existing empty entry", async () => {
+    const prisma = fakePrisma();
+    const svc = new AgentMcpServerService(
+      prisma as never,
+      makeTokenCrypto(KEY),
+    );
+    const created = await svc.create("a1", slack);
+    prisma.rows[0].toolAllowlist = [];
+    const view = await svc.update("a1", created.id, { enabled: false });
+    expect(view.enabled).toBe(false);
+    expect(view.toolAllowlist).toEqual([]);
+  });
 
   it("stores no credential and serializes the settings", async () => {
     const prisma = fakePrisma();
@@ -290,6 +322,7 @@ describe("built-in Slack entry in the service", () => {
     const view = await svc.update("a1", created.id, {
       transport: "builtin",
       builtin: "slack",
+      toolAllowlist: ["post_message"],
       command: null,
       args: [],
     });

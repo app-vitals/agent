@@ -1,0 +1,626 @@
+/**
+ * admin/src/agent-credential-routes.ts
+ * AgentCredentialRouteService — where an agent's outbound http/git/gh calls
+ * get their credential injected, so the agent itself never holds the value.
+ *
+ * A route has a name, a kind (http|git|gh), an upstream URL, a credential
+ * source and a method/path policy. The source is `agent-env:KEY` (an
+ * AgentEnv value), `github-app`, or a write-only literal. Literals are
+ * encrypted with the same TokenCrypto (AES-256-GCM via
+ * SHIPWRIGHT_ENCRYPTION_KEY) as AgentEnvService and AgentMcpServerService;
+ * reads show them as `***`; only listResolved() decrypts, for the
+ * runtime-only resolved endpoint. Validation messages name fields, never
+ * values.
+ */
+
+import type { PrismaClient } from "../prisma/client/client.ts";
+import { MASKED_CREDENTIAL } from "./agent-mcp-servers.ts";
+import { type Clock, SystemClock } from "./clock.ts";
+import {
+  ApiError,
+  ConflictError,
+  NotFoundError,
+  UnprocessableEntityError,
+} from "./errors.ts";
+import type { TokenCrypto } from "./token-crypto.ts";
+
+export { MASKED_CREDENTIAL };
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
+export const CREDENTIAL_ROUTE_KINDS = ["http", "git", "gh"] as const;
+export type CredentialRouteKind = (typeof CREDENTIAL_ROUTE_KINDS)[number];
+
+// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
+export const CREDENTIAL_SOURCE_KINDS = [
+  "agent-env",
+  "github-app",
+  "literal",
+] as const;
+export type CredentialSourceKind = (typeof CREDENTIAL_SOURCE_KINDS)[number];
+
+export const CREDENTIAL_ROUTE_METHODS: readonly string[] = [
+  "GET",
+  "HEAD",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "OPTIONS",
+];
+
+/** Method/path allowlist of a route. `methods: ["*"]` allows every method. */
+export interface CredentialRoutePolicy {
+  methods: string[];
+  paths: string[];
+}
+
+export interface CreateAgentCredentialRouteInput {
+  name: string;
+  kind: CredentialRouteKind;
+  upstream: string;
+  /** `agent-env:KEY`, `github-app` or `literal`. */
+  credentialSource: string;
+  /** Write-only; required with (and only allowed for) `literal`. */
+  credentialValue?: string;
+  policy: CredentialRoutePolicy;
+  enabled?: boolean;
+}
+
+/**
+ * Partial update. Omitted fields are unchanged. `credentialValue` rotates a
+ * stored literal; changing `credentialSource` away from `literal` clears it.
+ */
+export type UpdateAgentCredentialRouteInput =
+  Partial<CreateAgentCredentialRouteInput>;
+
+export interface ValidatedCredentialRoute {
+  name: string;
+  kind: CredentialRouteKind;
+  upstream: string;
+  sourceKind: CredentialSourceKind;
+  sourceRef: string | null;
+  /** The literal to encrypt; null when none was sent (or none applies). */
+  literal: string | null;
+  policy: CredentialRoutePolicy;
+  enabled: boolean;
+}
+
+export interface ValidateCredentialRouteOptions {
+  /** A literal is already stored and may be kept when no value is sent. */
+  keepLiteral?: boolean;
+}
+
+interface AgentCredentialRouteRow {
+  id: string;
+  agentId: string;
+  name: string;
+  kind: string;
+  upstream: string;
+  sourceKind: string;
+  sourceRef: string | null;
+  literalEncrypted: string | null;
+  policy: unknown;
+  enabled: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** Read shape: never carries the literal. */
+export interface AgentCredentialRouteView {
+  id: string;
+  agentId: string;
+  name: string;
+  kind: CredentialRouteKind;
+  upstream: string;
+  credentialSource: string;
+  hasLiteral: boolean;
+  policy: CredentialRoutePolicy;
+  enabled: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** Wire shape of an admin read: a literal is shown as `***`. */
+export interface AgentCredentialRouteWire {
+  id: string;
+  agentId: string;
+  name: string;
+  kind: CredentialRouteKind;
+  upstream: string;
+  credentialSource: string;
+  credentialValue: string | null;
+  policy: CredentialRoutePolicy;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ResolvedCredential {
+  source: string;
+  /** Decrypted value; null for `github-app` or an unset agent-env key. */
+  value: string | null;
+}
+
+/** Decrypted route for the runtime. Never log. */
+export interface AgentCredentialRouteResolved {
+  id: string;
+  name: string;
+  kind: CredentialRouteKind;
+  upstream: string;
+  policy: CredentialRoutePolicy;
+  credential: ResolvedCredential;
+}
+
+/** The slice of AgentEnvService the resolved view needs. */
+export interface CredentialRouteEnvLookup {
+  getValue(agentId: string, key: string): Promise<string | null>;
+}
+
+// ─── Validation ───────────────────────────────────────────────────────────────
+
+const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+const PATH_MAX = 512;
+const LITERAL_MAX = 8192;
+
+const INPUT_FIELDS: readonly string[] = [
+  "name",
+  "kind",
+  "upstream",
+  "credentialSource",
+  "credentialValue",
+  "policy",
+  "enabled",
+];
+
+function fail(message: string): never {
+  throw new UnprocessableEntityError(message);
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function rejectUnknownFields(
+  obj: Record<string, unknown>,
+  allowed: readonly string[],
+  prefix = "",
+): void {
+  for (const key of Object.keys(obj)) {
+    if (!allowed.includes(key)) fail(`unknown field: ${prefix}${key}`);
+  }
+}
+
+function hasControlChar(v: string): boolean {
+  for (let i = 0; i < v.length; i++) {
+    const c = v.charCodeAt(i);
+    if (c < 0x20 || c === 0x7f) return true;
+  }
+  return false;
+}
+
+function validatePath(p: unknown): string {
+  if (typeof p !== "string" || p === "") {
+    return fail("policy.paths entries must be non-empty strings");
+  }
+  if (p.length > PATH_MAX) {
+    fail(`policy.paths entries must be at most ${PATH_MAX} characters`);
+  }
+  if (!p.startsWith("/")) fail("policy.paths entries must start with '/'");
+  if (/[\s?#\\]/.test(p) || hasControlChar(p)) {
+    fail("policy.paths entries must not contain whitespace, '?', '#' or '\\'");
+  }
+  const segments = p.slice(1).split("/");
+  segments.forEach((seg, i) => {
+    if (seg === "" && !(p === "/" && i === 0)) {
+      fail("policy.paths entries must not contain empty segments");
+    }
+    if (seg === "." || seg === "..") {
+      fail("policy.paths entries must not contain '.' or '..' segments");
+    }
+    if (seg.includes("*")) {
+      if (seg === "**") {
+        if (i !== segments.length - 1) {
+          fail("'**' is only allowed as the last path segment");
+        }
+      } else if (seg !== "*") {
+        fail("'*' must be a whole path segment");
+      }
+    }
+  });
+  return p;
+}
+
+/** Validates and normalizes a method/path policy; throws 422. */
+export function parseCredentialRoutePolicy(
+  raw: unknown,
+): CredentialRoutePolicy {
+  if (!isPlainObject(raw)) return fail("policy must be an object");
+  rejectUnknownFields(raw, ["methods", "paths"], "policy.");
+  const { methods, paths } = raw;
+  if (!Array.isArray(methods) || methods.length === 0) {
+    return fail("policy.methods must be a non-empty array");
+  }
+  if (!Array.isArray(paths) || paths.length === 0) {
+    return fail("policy.paths must be a non-empty array");
+  }
+  const outMethods: string[] = [];
+  for (const m of methods) {
+    const up = typeof m === "string" ? m.trim().toUpperCase() : "";
+    if (
+      up !== "*" &&
+      !(CREDENTIAL_ROUTE_METHODS as readonly string[]).includes(up)
+    ) {
+      fail(
+        `policy.methods entries must be one of ${CREDENTIAL_ROUTE_METHODS.join(", ")} or '*'`,
+      );
+    }
+    if (!outMethods.includes(up)) outMethods.push(up);
+  }
+  if (outMethods.includes("*") && outMethods.length > 1) {
+    fail("policy.methods '*' cannot be combined with other methods");
+  }
+  const outPaths: string[] = [];
+  for (const p of paths) {
+    const v = validatePath(p);
+    if (!outPaths.includes(v)) outPaths.push(v);
+  }
+  return { methods: outMethods, paths: outPaths };
+}
+
+/** Parses `agent-env:KEY`, `github-app` or `literal`; throws 422. */
+export function parseCredentialSource(raw: unknown): {
+  kind: CredentialSourceKind;
+  ref: string | null;
+} {
+  const fmt =
+    "credentialSource must be 'agent-env:KEY', 'github-app' or 'literal'";
+  if (typeof raw !== "string") return fail(fmt);
+  if (raw === "github-app") return { kind: "github-app", ref: null };
+  if (raw === "literal") return { kind: "literal", ref: null };
+  if (raw.startsWith("agent-env:")) {
+    const key = raw.slice("agent-env:".length);
+    if (!ENV_KEY_RE.test(key)) {
+      return fail(
+        "credentialSource agent-env key must be a valid env var name",
+      );
+    }
+    return { kind: "agent-env", ref: key };
+  }
+  return fail(fmt);
+}
+
+function validateUpstream(kind: CredentialRouteKind, raw: unknown): string {
+  if (typeof raw !== "string" || raw.trim() === "") {
+    return fail("upstream is required");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(raw.trim());
+  } catch {
+    return fail("upstream must be a valid URL");
+  }
+  const okProtocols = kind === "http" ? ["http:", "https:"] : ["https:"];
+  if (!okProtocols.includes(parsed.protocol)) {
+    fail(
+      kind === "http"
+        ? "upstream must be an http(s) URL"
+        : "upstream must be an https URL for git and gh routes",
+    );
+  }
+  if (parsed.username || parsed.password) {
+    fail("upstream must not embed credentials; use credentialSource instead");
+  }
+  if (parsed.search || parsed.hash) {
+    fail("upstream must not carry a query or fragment");
+  }
+  return parsed.toString();
+}
+
+/**
+ * Validates a full (create-shaped) route definition; throws 422. Unknown
+ * fields are rejected by name.
+ */
+export function validateCredentialRouteInput(
+  input: unknown,
+  opts: ValidateCredentialRouteOptions = {},
+): ValidatedCredentialRoute {
+  if (!isPlainObject(input)) return fail("body must be an object");
+  rejectUnknownFields(input, INPUT_FIELDS);
+  const name = typeof input.name === "string" ? input.name.trim() : "";
+  if (!NAME_RE.test(name)) {
+    fail(
+      "name must be 1-64 letters, digits, '-' or '_' and start with a letter or digit",
+    );
+  }
+  const kind = input.kind;
+  if (!(CREDENTIAL_ROUTE_KINDS as readonly unknown[]).includes(kind)) {
+    fail("kind must be http, git or gh");
+  }
+  const routeKind = kind as CredentialRouteKind;
+  const upstream = validateUpstream(routeKind, input.upstream);
+  const source = parseCredentialSource(input.credentialSource);
+  if (source.kind === "github-app" && routeKind === "http") {
+    fail("credentialSource github-app is only allowed for git and gh routes");
+  }
+  const value = input.credentialValue;
+  let literal: string | null = null;
+  if (source.kind === "literal") {
+    if (value === undefined || value === null) {
+      if (!opts.keepLiteral) {
+        fail("credentialValue is required for a literal credentialSource");
+      }
+    } else if (typeof value !== "string" || value === "") {
+      fail("credentialValue must be a non-empty string");
+    } else if (value.length > LITERAL_MAX) {
+      fail(`credentialValue must be at most ${LITERAL_MAX} characters`);
+    } else {
+      literal = value;
+    }
+  } else if (value !== undefined) {
+    fail("credentialValue is only allowed for a literal credentialSource");
+  }
+  const enabled = input.enabled;
+  if (enabled !== undefined && typeof enabled !== "boolean") {
+    fail("enabled must be a boolean");
+  }
+  return {
+    name,
+    kind: routeKind,
+    upstream,
+    sourceKind: source.kind,
+    sourceRef: source.ref,
+    literal,
+    policy: parseCredentialRoutePolicy(input.policy),
+    enabled: enabled ?? true,
+  };
+}
+
+// ─── Serializers ──────────────────────────────────────────────────────────────
+
+function sourceString(kind: string, ref: string | null): string {
+  return kind === "agent-env" ? `agent-env:${ref ?? ""}` : kind;
+}
+
+function storedPolicy(raw: unknown): CredentialRoutePolicy {
+  const p = isPlainObject(raw) ? raw : {};
+  return {
+    methods: Array.isArray(p.methods) ? (p.methods as string[]) : [],
+    paths: Array.isArray(p.paths) ? (p.paths as string[]) : [],
+  };
+}
+
+/** Row to read view. Drops the ciphertext. */
+export function toAgentCredentialRouteView(
+  row: AgentCredentialRouteRow,
+): AgentCredentialRouteView {
+  return {
+    id: row.id,
+    agentId: row.agentId,
+    name: row.name,
+    kind: row.kind as CredentialRouteKind,
+    upstream: row.upstream,
+    credentialSource: sourceString(row.sourceKind, row.sourceRef),
+    hasLiteral: row.literalEncrypted !== null,
+    policy: storedPolicy(row.policy),
+    enabled: row.enabled,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+/** Admin read serializer: declared fields only; a literal is masked. */
+export function serializeAgentCredentialRoute(
+  view: AgentCredentialRouteView,
+): AgentCredentialRouteWire {
+  return {
+    id: view.id,
+    agentId: view.agentId,
+    name: view.name,
+    kind: view.kind,
+    upstream: view.upstream,
+    credentialSource: view.credentialSource,
+    credentialValue:
+      view.credentialSource === "literal" ? MASKED_CREDENTIAL : null,
+    policy: view.policy,
+    enabled: view.enabled,
+    createdAt: view.createdAt.toISOString(),
+    updatedAt: view.updatedAt.toISOString(),
+  };
+}
+
+function isUniqueViolation(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    (err as { code?: unknown }).code === "P2002"
+  );
+}
+
+// ─── Service ──────────────────────────────────────────────────────────────────
+
+export class AgentCredentialRouteService {
+  constructor(
+    private prisma: PrismaClient,
+    private crypto: TokenCrypto,
+    private clock: Clock = SystemClock(),
+    private envs?: CredentialRouteEnvLookup,
+  ) {}
+
+  /** Create a route. 409 when the agent already has this name. */
+  async create(
+    agentId: string,
+    input: CreateAgentCredentialRouteInput,
+  ): Promise<AgentCredentialRouteView> {
+    const v = validateCredentialRouteInput(input);
+    const agent = await this.prisma.agent.findUnique({
+      where: { id: agentId },
+      select: { id: true },
+    });
+    if (!agent) fail("agent not found");
+    const now = this.clock.now();
+    try {
+      const row = await this.prisma.agentCredentialRoute.create({
+        data: {
+          agentId,
+          name: v.name,
+          kind: v.kind,
+          upstream: v.upstream,
+          sourceKind: v.sourceKind,
+          sourceRef: v.sourceRef,
+          literalEncrypted:
+            v.literal === null ? null : this.crypto.encrypt(v.literal),
+          policy: { ...v.policy },
+          enabled: v.enabled,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      return toAgentCredentialRouteView(row);
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        throw new ConflictError(
+          `agent already has a credential route named ${v.name}; update it instead`,
+        );
+      }
+      throw err;
+    }
+  }
+
+  /** All of the agent's routes, by name. Masked. */
+  async list(agentId: string): Promise<AgentCredentialRouteView[]> {
+    const rows = await this.prisma.agentCredentialRoute.findMany({
+      where: { agentId },
+      orderBy: { name: "asc" },
+    });
+    return rows.map(toAgentCredentialRouteView);
+  }
+
+  /** Partial update. 404 when the route does not exist for this agent. */
+  async update(
+    agentId: string,
+    id: string,
+    input: UpdateAgentCredentialRouteInput,
+  ): Promise<AgentCredentialRouteView> {
+    if (!isPlainObject(input)) fail("body must be an object");
+    rejectUnknownFields(input, INPUT_FIELDS);
+    const existing = await this.prisma.agentCredentialRoute.findFirst({
+      where: { id, agentId },
+    });
+    if (!existing) throw new NotFoundError("credential route not found");
+    const sourceChanged =
+      input.credentialSource !== undefined &&
+      input.credentialSource !==
+        sourceString(existing.sourceKind, existing.sourceRef);
+    // Re-validate the merged definition so a kind/source switch stays consistent.
+    const merged = validateCredentialRouteInput(
+      {
+        name: input.name ?? existing.name,
+        kind: input.kind ?? existing.kind,
+        upstream: input.upstream ?? existing.upstream,
+        credentialSource:
+          input.credentialSource ??
+          sourceString(existing.sourceKind, existing.sourceRef),
+        ...(input.credentialValue !== undefined
+          ? { credentialValue: input.credentialValue }
+          : {}),
+        policy: input.policy ?? storedPolicy(existing.policy),
+        enabled: input.enabled ?? existing.enabled,
+      },
+      {
+        keepLiteral:
+          existing.literalEncrypted !== null &&
+          !(sourceChanged && input.credentialSource !== "literal"),
+      },
+    );
+    const data: Record<string, unknown> = {
+      name: merged.name,
+      kind: merged.kind,
+      upstream: merged.upstream,
+      sourceKind: merged.sourceKind,
+      sourceRef: merged.sourceRef,
+      policy: { ...merged.policy },
+      enabled: merged.enabled,
+      updatedAt: this.clock.now(),
+    };
+    if (merged.sourceKind !== "literal") data.literalEncrypted = null;
+    else if (merged.literal !== null) {
+      data.literalEncrypted = this.crypto.encrypt(merged.literal);
+    }
+    try {
+      const result = await this.prisma.agentCredentialRoute.updateMany({
+        where: { id, agentId },
+        data,
+      });
+      if (result.count === 0) {
+        throw new NotFoundError("credential route not found");
+      }
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        throw new ConflictError(
+          `agent already has a credential route named ${merged.name}`,
+        );
+      }
+      throw err;
+    }
+    const row = await this.prisma.agentCredentialRoute.findFirst({
+      where: { id, agentId },
+    });
+    if (!row) throw new NotFoundError("credential route not found");
+    return toAgentCredentialRouteView(row);
+  }
+
+  /** Delete one route. Returns false when it did not exist for this agent. */
+  async delete(agentId: string, id: string): Promise<boolean> {
+    const result = await this.prisma.agentCredentialRoute.deleteMany({
+      where: { id, agentId },
+    });
+    return result.count > 0;
+  }
+
+  /**
+   * The agent's enabled routes with decrypted credentials, for the
+   * runtime-only resolved endpoint. Throws a generic 500 (no ciphertext, no
+   * values) when a row cannot be decrypted.
+   */
+  async listResolved(agentId: string): Promise<AgentCredentialRouteResolved[]> {
+    const rows = await this.prisma.agentCredentialRoute.findMany({
+      where: { agentId, enabled: true },
+      orderBy: { name: "asc" },
+    });
+    try {
+      return await Promise.all(
+        rows.map(async (row) => ({
+          id: row.id,
+          name: row.name,
+          kind: row.kind as CredentialRouteKind,
+          upstream: row.upstream,
+          policy: storedPolicy(row.policy),
+          credential: {
+            source: sourceString(row.sourceKind, row.sourceRef),
+            value: await this.resolveValue(agentId, row),
+          },
+        })),
+      );
+    } catch {
+      throw new ApiError(500, "failed to resolve credential routes");
+    }
+  }
+
+  private async resolveValue(
+    agentId: string,
+    row: AgentCredentialRouteRow,
+  ): Promise<string | null> {
+    if (row.sourceKind === "literal") {
+      return row.literalEncrypted
+        ? this.crypto.decrypt(row.literalEncrypted)
+        : null;
+    }
+    if (row.sourceKind === "agent-env" && row.sourceRef && this.envs) {
+      return this.envs.getValue(agentId, row.sourceRef);
+    }
+    return null;
+  }
+}

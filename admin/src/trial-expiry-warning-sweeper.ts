@@ -145,7 +145,7 @@ export interface TrialExpirySweepResult {
 }
 
 /** Matches the task description's default warning window. */
-export const DEFAULT_TRIAL_EXPIRY_WARNING_DAYS = 3;
+export const DEFAULT_TRIAL_EXPIRY_WARNING_DAYS: number = 3;
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 

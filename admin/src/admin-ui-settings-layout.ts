@@ -8,6 +8,7 @@
 import type { SettingsNavContribution } from "./admin-extension.ts";
 import { escapeHtml, renderAdminToolbar } from "./admin-ui-styles.ts";
 import type { ViewerRole } from "./caller-scope.ts";
+import { type PageHelp, renderPageHelpTip } from "./page-help.ts";
 
 export interface SettingsNavItem {
   label: string;
@@ -25,6 +26,8 @@ export interface SettingsNavSection {
 
 export interface SettingsNav {
   sections: SettingsNavSection[];
+  /** Page-level help for Settings, shown at the top of the sidebar. */
+  help?: PageHelp;
 }
 
 export interface RenderSettingsLayoutOptions {
@@ -85,10 +88,15 @@ export function renderSettingsLayout(
     sections.flatMap((s) => s.items).find((i) => i.path === opts.active)
       ?.label ?? opts.title;
 
+  const helpTip = renderPageHelpTip(opts.nav.help, "settings", "Settings");
+  const helpHtml = helpTip
+    ? `<div class="settings-nav-help" data-page-help="settings">About Settings ${helpTip}</div>`
+    : "";
+
   return `${renderAdminToolbar(opts.userName, opts.toolbarPath ?? opts.active)}
 <div class="vos-page vos-page-wide vos-page-settings">
   <div class="settings-layout">
-    <nav class="settings-sidebar" aria-label="Settings">${sectionsHtml}</nav>
+    <nav class="settings-sidebar" aria-label="Settings">${helpHtml}${sectionsHtml}</nav>
     <details class="settings-nav-mobile"><summary>${escapeHtml(activeLabel)}</summary>${sectionsHtml}</details>
     <main class="settings-content">
       <h1>${escapeHtml(opts.title)}</h1>
@@ -118,15 +126,16 @@ export function mergeSettingsNavItems(
     }
     target.items.push(item);
   }
-  return { sections };
+  return { ...nav, sections };
 }
 
-export const SETTINGS_GHE_PATH = "/admin/settings/github-enterprise";
-export const SETTINGS_ACCOUNT_PATH = "/admin/account";
-export const SETTINGS_ACCOUNTS_PATH = "/admin/accounts";
-export const SETTINGS_TEMPLATES_PATH = "/admin/settings/templates";
-export const SETTINGS_PREFERENCES_PATH = "/admin/settings/preferences";
-export const SETTINGS_SLACK_CONFIG_TOKEN_PATH =
+export const SETTINGS_GHE_PATH: string = "/admin/settings/github-enterprise";
+export const SETTINGS_ACCOUNT_PATH: string = "/admin/account";
+export const SETTINGS_ACCOUNTS_PATH: string = "/admin/accounts";
+export const SETTINGS_TEMPLATES_PATH: string = "/admin/settings/templates";
+export const SETTINGS_AUDIT_EVENTS_PATH: string = "/admin/audit-events";
+export const SETTINGS_PREFERENCES_PATH: string = "/admin/settings/preferences";
+export const SETTINGS_SLACK_CONFIG_TOKEN_PATH: string =
   "/admin/settings/slack-config-token";
 
 export interface BuildSettingsNavOptions {
@@ -136,12 +145,16 @@ export interface BuildSettingsNavOptions {
   accounts?: boolean;
   /** Include the Templates item (its routes are registered). */
   templates?: boolean;
+  /** Include the admin-only Audit events item (its route is registered). */
+  auditEvents?: boolean;
   /** Include the Slack config token item (its routes are registered). */
   slackConfigToken?: boolean;
   /** Include the Preferences item (per-user timezone), visible to every role. */
   preferences?: boolean;
   /** Extension-contributed items (SGL-2.1). */
   extraItems?: readonly SettingsNavContribution[];
+  /** Page-level help for Settings (page-help.ts); absent shows none. */
+  help?: PageHelp;
 }
 
 /**
@@ -157,6 +170,13 @@ export function buildSettingsNav(
     platform.push({
       label: "GitHub Enterprise",
       path: SETTINGS_GHE_PATH,
+      adminOnly: true,
+    });
+  }
+  if (opts.auditEvents) {
+    platform.push({
+      label: "Audit events",
+      path: SETTINGS_AUDIT_EVENTS_PATH,
       adminOnly: true,
     });
   }
@@ -193,13 +213,16 @@ export function buildSettingsNav(
   }
   if (platform.length > 0)
     sections.push({ label: "Platform", items: platform });
-  const base: SettingsNav = { sections };
+  const base: SettingsNav = opts.help
+    ? { sections, help: opts.help }
+    : { sections };
   return mergeSettingsNavItems(base, [...(opts.extraItems ?? [])]);
 }
 
 /** The nav minus the Account item, for a viewer who has no account. */
 export function withoutAccountItem(nav: SettingsNav): SettingsNav {
   return {
+    ...nav,
     sections: nav.sections.map((sec) => ({
       ...sec,
       items: sec.items.filter((i) => i.path !== SETTINGS_ACCOUNT_PATH),
@@ -218,6 +241,7 @@ export function filterSettingsNavForRole(
   role: ViewerRole | null,
 ): SettingsNav {
   return {
+    ...nav,
     sections: nav.sections
       .map((sec) => ({
         ...sec,
@@ -232,6 +256,7 @@ export function filterSettingsNavForRole(
 }
 
 /** Request-context key under which the viewer-resolved nav is stored. */
+// Literal type kept on purpose: hono's typed c.set/c.get key must stay the literal.
 export const SETTINGS_NAV_CONTEXT_KEY = "settingsNav";
 
 export interface GetSettingsNavOptions {

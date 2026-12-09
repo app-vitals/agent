@@ -5,8 +5,8 @@
  * segments, no hidden files), the result is capped, and a fixed fallback is
  * used when nothing is left. Already-safe names keep their value.
  */
-export const SAFE_FILENAME_MAX_LENGTH = 100;
-export const SAFE_FILENAME_FALLBACK = "attachment";
+export const SAFE_FILENAME_MAX_LENGTH: number = 100;
+export const SAFE_FILENAME_FALLBACK: string = "attachment";
 
 export function safeFilename(name: string): string {
   const cleaned = name

@@ -1,7 +1,16 @@
 #!/bin/sh
 # Pre-commit: run the same biome checks as `bun run lint` / `bun run format`,
-# scoped to staged files. Installed via `core.hooksPath` by `bun install`
-# (`prepare` script in package.json). Bypass with `git commit --no-verify`.
+# scoped to staged files, then scan staged changes for secrets. Installed via
+# `core.hooksPath` by `bun install` (`prepare` script in package.json).
+# Bypass with `git commit --no-verify`.
 set -e
 bunx biome lint --staged --no-errors-on-unmatched
 bunx biome format --staged --no-errors-on-unmatched
+# Secret scan uses the repo's .gitleaks.toml. Local only (no network). This is a
+# local convenience, not a guarantee: it is skipped with a notice when gitleaks
+# is not installed, and bypassed by --no-verify (no CI job runs gitleaks).
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks protect --staged --redact --config .gitleaks.toml
+else
+  echo "pre-commit: gitleaks not installed, skipping secret scan (https://github.com/gitleaks/gitleaks)" >&2
+fi

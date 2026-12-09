@@ -51,7 +51,7 @@ export interface LookupSnapshotView {
 }
 
 /** Default age after which a completed crawl is reported stale (hourly refresh). */
-export const DEFAULT_LOOKUP_TTL_MS = 3_600_000;
+export const DEFAULT_LOOKUP_TTL_MS: number = 3_600_000;
 
 /** Folds per-org snapshots into one result: failed > syncing > stale > ready. */
 export function summarizeLookupSnapshots(

@@ -1,0 +1,247 @@
+/**
+ * admin/src/agent-credential-routes.integration.test.ts
+ * Per-agent credential routes against a real PostgreSQL DB with real
+ * AES-256-GCM crypto: CRUD over the admin API (masked reads, encrypted at
+ * rest, unknown fields 422) and the auth matrix of
+ * GET /agents/{id}/credential-routes/resolved.
+ *
+ * Requires DATABASE_URL_ADMIN_TEST to be set; skips otherwise.
+ */
+
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import type { PrismaClient } from "../prisma/client/client.ts";
+import { AgentCredentialRouteService } from "./agent-credential-routes.ts";
+import { AgentEnvService } from "./agent-envs.ts";
+import { AgentTokenService } from "./agent-tokens.ts";
+import { AgentService } from "./agents.ts";
+import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
+import { createAdminPrismaClient } from "./prisma-client.ts";
+import { makeTokenCrypto } from "./token-crypto.ts";
+
+const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
+const describeOrSkip = TEST_DB ? describe : describe.skip;
+
+const KEY = "0000000000000000000000000000000000000000000000000000000000000001";
+const SESSION_SECRET = "test-admin-session-secret-32-bytes!";
+const ADMIN_KEY = "routes-admin-key";
+const SECRET = "sk-test-super-secret-value";
+const ENV_SECRET = "env-test-secret-value";
+
+describeOrSkip("agent credential routes", () => {
+  let prisma: PrismaClient;
+  let app: ReturnType<typeof createAdminApp>;
+  let agentId: string;
+  let otherAgentId: string;
+  let runtimeKey: string;
+  let toolsKey: string;
+  let otherRuntimeKey: string;
+
+  const call = (
+    token: string | null,
+    method: string,
+    path: string,
+    body?: unknown,
+  ) =>
+    app.request(path, {
+      method,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+
+  beforeEach(async () => {
+    prisma = createAdminPrismaClient(TEST_DB as string);
+    const crypto = makeTokenCrypto(KEY);
+    const tokens = new AgentTokenService(prisma);
+    const envs = new AgentEnvService(prisma, crypto);
+    agentId = (await prisma.agent.create({ data: { name: "Route A" } })).id;
+    otherAgentId = (await prisma.agent.create({ data: { name: "Route B" } }))
+      .id;
+    runtimeKey = (await tokens.create(agentId, "rt", "runtime")).rawToken;
+    toolsKey = (await tokens.create(agentId, "tl", "tools")).rawToken;
+    otherRuntimeKey = (await tokens.create(otherAgentId, "rt", "runtime"))
+      .rawToken;
+    await envs.upsert(agentId, { WIDGETS_KEY: ENV_SECRET });
+    app = createAdminApp({
+      agentService: new AgentService(prisma),
+      agentEnvService: envs,
+      agentTokenService: tokens,
+      agentCredentialRouteService: new AgentCredentialRouteService(
+        prisma,
+        crypto,
+        undefined,
+        envs,
+      ),
+      sessionSecret: SESSION_SECRET,
+      adminApiKeys: parseAdminApiKeys(`admin:${ADMIN_KEY}:*`),
+      agentMemberService: {
+        exists: async () => false,
+        listByEmail: async () => [],
+      },
+    } as never);
+  });
+
+  afterEach(async () => {
+    await prisma.agent.deleteMany({
+      where: { id: { in: [agentId, otherAgentId] } },
+    });
+    await prisma.$disconnect();
+  });
+
+  const base = () => `/agents/${agentId}/credential-routes`;
+  const literalBody = {
+    name: "widgets-api",
+    kind: "http",
+    upstream: "https://api.example.com",
+    credentialSource: "literal",
+    credentialValue: SECRET,
+    policy: { methods: ["get"], paths: ["/v1/**"] },
+  };
+  const envBody = {
+    name: "env-api",
+    kind: "http",
+    upstream: "https://env.example.com",
+    credentialSource: "agent-env:WIDGETS_KEY",
+    policy: { methods: ["GET", "POST"], paths: ["/a"] },
+  };
+  const create = (body: unknown = literalBody) =>
+    call(ADMIN_KEY, "POST", base(), body);
+
+  it("encrypts a literal at rest and masks it on every read", async () => {
+    const res = await create();
+    expect(res.status).toBe(201);
+    const { route } = (await res.json()) as {
+      route: { id: string; credentialValue: string; policy: unknown };
+    };
+    expect(route.credentialValue).toBe("***");
+    expect(route.policy).toEqual({ methods: ["GET"], paths: ["/v1/**"] });
+    const row = await prisma.agentCredentialRoute.findUniqueOrThrow({
+      where: { id: route.id },
+    });
+    expect(row.literalEncrypted).toEqual(expect.any(String));
+    expect(row.literalEncrypted).not.toContain(SECRET);
+    expect(JSON.stringify(row)).not.toContain(SECRET);
+
+    const list = await call(ADMIN_KEY, "GET", base());
+    expect(list.status).toBe(200);
+    const text = await list.text();
+    expect(text).not.toContain(SECRET);
+    expect(text).toContain("***");
+  });
+
+  it("answers 409 for a duplicate name and 422 for invalid or unknown fields", async () => {
+    expect((await create()).status).toBe(201);
+    expect((await create()).status).toBe(409);
+    const unknown = await create({ ...envBody, token: SECRET });
+    expect(unknown.status).toBe(422);
+    expect(await unknown.text()).not.toContain(SECRET);
+    // A kind outside the OpenAPI enum fails request-shape validation (400).
+    expect((await create({ ...envBody, kind: "ssh" })).status).toBe(400);
+    expect(
+      (await create({ ...envBody, upstream: "ftp://x.example.com" })).status,
+    ).toBe(422);
+    expect(
+      (await create({ ...envBody, policy: { methods: [], paths: ["/a"] } }))
+        .status,
+    ).toBe(422);
+    expect(
+      await prisma.agentCredentialRoute.count({ where: { agentId } }),
+    ).toBe(1);
+  });
+
+  it("updates, rotates and deletes; 404 across agents", async () => {
+    const { route } = (await (await create()).json()) as {
+      route: { id: string };
+    };
+    const rotated = await call(ADMIN_KEY, "PATCH", `${base()}/${route.id}`, {
+      credentialValue: "rotated-value",
+      enabled: true,
+    });
+    expect(rotated.status).toBe(200);
+    const unknown = await call(ADMIN_KEY, "PATCH", `${base()}/${route.id}`, {
+      surprise: 1,
+    });
+    expect(unknown.status).toBe(422);
+    const resolved = await call(runtimeKey, "GET", `${base()}/resolved`);
+    const body = (await resolved.json()) as {
+      routes: Array<{ credential: { value: string } }>;
+    };
+    expect(body.routes[0]?.credential.value).toBe("rotated-value");
+
+    expect(
+      (
+        await call(
+          ADMIN_KEY,
+          "DELETE",
+          `/agents/${otherAgentId}/credential-routes/${route.id}`,
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (await call(ADMIN_KEY, "DELETE", `${base()}/${route.id}`)).status,
+    ).toBe(204);
+    expect(
+      (await call(ADMIN_KEY, "DELETE", `${base()}/${route.id}`)).status,
+    ).toBe(404);
+  });
+
+  describe("resolved", () => {
+    it("returns decrypted literal and agent-env values to the agent's runtime token only", async () => {
+      await create();
+      await create(envBody);
+      await create({ ...envBody, name: "off", enabled: false });
+      const res = await call(runtimeKey, "GET", `${base()}/resolved`);
+      expect(res.status).toBe(200);
+      const { routes } = (await res.json()) as {
+        routes: Array<{
+          name: string;
+          credential: { source: string; value: string | null };
+        }>;
+      };
+      expect(routes.map((r) => r.name)).toEqual(["env-api", "widgets-api"]);
+      expect(routes[0]?.credential).toEqual({
+        source: "agent-env:WIDGETS_KEY",
+        value: ENV_SECRET,
+      });
+      expect(routes[1]?.credential).toEqual({
+        source: "literal",
+        value: SECRET,
+      });
+    });
+
+    it("is 403 for tools tokens, other agents' tokens, admin keys and anonymous callers", async () => {
+      await create();
+      for (const key of [toolsKey, otherRuntimeKey, ADMIN_KEY]) {
+        expect((await call(key, "GET", `${base()}/resolved`)).status).toBe(403);
+      }
+      expect((await call(null, "GET", `${base()}/resolved`)).status).toBe(401);
+    });
+
+    it("tools and runtime tokens cannot write; tools tokens can list masked", async () => {
+      const { route } = (await (await create()).json()) as {
+        route: { id: string };
+      };
+      for (const key of [toolsKey, runtimeKey]) {
+        expect((await call(key, "POST", base(), envBody)).status).toBe(403);
+        expect(
+          (
+            await call(key, "PATCH", `${base()}/${route.id}`, {
+              enabled: false,
+            })
+          ).status,
+        ).toBe(403);
+        expect(
+          (await call(key, "DELETE", `${base()}/${route.id}`)).status,
+        ).toBe(403);
+      }
+      const list = await call(toolsKey, "GET", base());
+      expect(list.status).toBe(200);
+      expect(await list.text()).not.toContain(SECRET);
+      expect(
+        await prisma.agentCredentialRoute.count({ where: { agentId } }),
+      ).toBe(1);
+    });
+  });
+});

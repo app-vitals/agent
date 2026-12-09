@@ -19,6 +19,7 @@ import { createAccountsApp } from "./accounts-api.ts";
 import { createAgentTemplatesApp } from "./agent-templates-api.ts";
 import { type AdminDeps, createAdminApp } from "./agents-api.ts";
 import { createAgentRuntimeApp } from "./api.ts";
+import { createAuditEventsApp } from "./audit-events-api.ts";
 import { createGithubEnterpriseApp } from "./github-enterprise-api.ts";
 import { mountPlatformDoc } from "./platform-doc-route.ts";
 import { createPrincipalsApp } from "./principals-api.ts";
@@ -27,6 +28,7 @@ type AgentRuntimeDeps = Parameters<typeof createAgentRuntimeApp>[0];
 type AccountsDeps = Parameters<typeof createAccountsApp>[0];
 type AccountRepoLookupDeps = Parameters<typeof createAccountRepoLookupApp>[0];
 type PrincipalsDeps = Parameters<typeof createPrincipalsApp>[0];
+type AuditEventsDeps = Parameters<typeof createAuditEventsApp>[0];
 type TemplatesDeps = Parameters<typeof createAgentTemplatesApp>[0];
 type GithubEnterpriseDeps = Parameters<typeof createGithubEnterpriseApp>[0];
 
@@ -44,6 +46,8 @@ export interface PlatformApiDeps {
   principals: PrincipalsDeps;
   /** Optional so existing callers need not change (additive). */
   accountRepoLookup?: AccountRepoLookupDeps;
+  /** Optional so existing callers need not change (additive). */
+  auditEvents?: AuditEventsDeps;
   templates: TemplatesDeps;
   githubEnterprise: GithubEnterpriseDeps;
 }
@@ -130,6 +134,14 @@ export function mountPlatformApis(
     app: createPrincipalsApp(deps.principals),
     inSpec: true,
   });
+  if (deps.auditEvents) {
+    mount({
+      name: "audit-events",
+      prefix: "/",
+      app: createAuditEventsApp(deps.auditEvents),
+      inSpec: true,
+    });
+  }
   if (deps.accountRepoLookup) {
     mount({
       name: "account-repo-lookup",
