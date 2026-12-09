@@ -9,9 +9,8 @@
  * Earlier tests stubbed lookupRepos or the cache, which hid readers that
  * looked under the wrong account key (GSF-1.1, GSF-4.1). Only the GitHub
  * ports are faked here (lookup client, installer client); time is an injected
- * Clock. Two scopes: a deployment-wide (null-account) lookup App, filed under
- * DEPLOYMENT_WIDE_ACCOUNT_KEY, and an account-scoped App, read through its own
- * account key plus the deployment key (lookupAccountKeys).
+ * Clock. Every App is account-scoped: its snapshots and access rows are filed
+ * under, and read back through, that account's own key only.
  *
  * Requires DATABASE_URL_ADMIN_TEST to be set; skips otherwise.
  */
@@ -20,10 +19,6 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import type { Clock } from "./clock.ts";
 import type { GithubAccessPreviewFn } from "./github-access-preview.ts";
-import {
-  DEPLOYMENT_WIDE_ACCOUNT_KEY,
-  lookupAccountKeys,
-} from "./github-agent-installation-crawler.ts";
 import { createGithubLookupService } from "./github-enterprise-api.ts";
 import type { GitHubEnterpriseAppService } from "./github-enterprise-apps.ts";
 import {
@@ -145,18 +140,15 @@ describeOrSkip("GitHub repo cache round trip (integration)", () => {
 
   /** Resolves a lookup App per scope, as the stored-App wiring would. */
   interface Apps {
-    /** scope (null = deployment-wide) -> the App row that scope resolves to. */
-    byScope: Map<
-      string | null,
-      { ownerAccountId: string | null; orgs: string[] }
-    >;
+    /** account -> the lookup App row that account resolves to. */
+    byScope: Map<string, { ownerAccountId: string; orgs: string[] }>;
   }
 
   const appService = (apps: Apps) =>
     ({
       get: async (role: string, scope?: string | null) => {
         if (role !== "lookup") return null;
-        const found = apps.byScope.get(scope ?? null) ?? apps.byScope.get(null);
+        const found = scope ? apps.byScope.get(scope) : undefined;
         if (!found) return null;
         return {
           appId: LOOKUP_APP_ID,
@@ -166,10 +158,7 @@ describeOrSkip("GitHub repo cache round trip (integration)", () => {
         };
       },
       getPrivateKey: async (role: string, scope?: string | null) =>
-        role === "lookup" &&
-        (apps.byScope.has(scope ?? null) || apps.byScope.has(null))
-          ? "pem"
-          : null,
+        role === "lookup" && scope && apps.byScope.has(scope) ? "pem" : null,
     }) as unknown as GitHubEnterpriseAppService;
 
   /** Run the real refresher until every target is crawled and backfilled. */
@@ -188,9 +177,8 @@ describeOrSkip("GitHub repo cache round trip (integration)", () => {
         return out;
       },
       async lookupApp(scope) {
-        // As the stored-App resolver does: the scope's own App, else the
-        // deployment-wide one.
-        const found = apps.byScope.get(scope) ?? apps.byScope.get(null);
+        // As the stored-App resolver does: the scope's own App only.
+        const found = scope ? apps.byScope.get(scope) : undefined;
         if (!found) return null;
         return {
           accountId: found.ownerAccountId,
@@ -301,92 +289,39 @@ describeOrSkip("GitHub repo cache round trip (integration)", () => {
     await prisma.$disconnect();
   });
 
-  it("null-account lookup App: every reader reads the deployment-keyed snapshots", async () => {
-    const agentId = await makeAgent(null);
-    const apps: Apps = {
-      byScope: new Map([[null, { ownerAccountId: null, orgs: ["acme"] }]]),
-    };
-    const installer = await refresh(apps, null);
-
-    // The writers filed everything under the deployment key.
-    const snaps = await prisma.gitHubRepoSnapshot.findMany();
-    expect(snaps.map((s) => [s.appKind, s.accountId, s.org]).sort()).toEqual([
-      ["agent", DEPLOYMENT_WIDE_ACCOUNT_KEY, "acme"],
-      ["lookup", DEPLOYMENT_WIDE_ACCOUNT_KEY, "acme"],
-    ]);
-
-    // 1. githubLookup.listRepositories
-    const listed = await lister(apps).listRepositories(null);
-    expect(listed.configured).toBe(true);
-    expect(listed.syncState).toBe("ready");
-    expect(listed.repos.map((r) => r.fullName).sort()).toEqual(reposOf("acme"));
-
-    // 2. Sync preview: lookupRepos + cachedAccess over the real cache.
-    const sync = createGithubSync(wiring(apps, installer));
-    const preview = await sync.preview(agentId);
-    if (preview.status !== "previewed") throw new Error(preview.status);
-    expect(preview.plan.skippedOrgs).toEqual([]);
-    expect(preview.plan.appRemoves).toEqual(["acme/b", "acme/c"]);
-
-    // 3. Installation list: the agent App snapshot.
-    const list = await createGithubInstallationRepos(
-      wiring(apps, installer),
-    ).list(agentId);
-    if (list.status !== "ok") throw new Error(list.status);
-    expect(list.appId).toBe(AGENT_APP_ID);
-    expect(list.orgs).toHaveLength(1);
-    expect(list.orgs[0]?.org).toBe("acme");
-    expect(list.orgs[0]?.complete).toBe(true);
-    expect(list.orgs[0]?.repos.map((r) => r.fullName).sort()).toEqual(
-      reposOf("acme"),
-    );
-  });
-
-  it("account-scoped App: readers use the own account key plus the deployment key, never another account's", async () => {
+  it("account-scoped App: readers use the account's own key, never another account's", async () => {
     const acct = await makeAccount("roundtrip-own");
     const other = await makeAccount("roundtrip-other");
     const agentId = await makeAgent(acct);
     const apps: Apps = {
       byScope: new Map([
-        // The account's own App covers `acme`; the deployment-wide App `beta`.
+        // The account's own App covers `acme`; another account's App, same App
+        // id, covers `evil` and must never be read for this account.
         [acct, { ownerAccountId: acct, orgs: ["acme"] }],
-        [null, { ownerAccountId: null, orgs: ["beta"] }],
-        // Another account's App, same App id, must never be read.
         [other, { ownerAccountId: other, orgs: ["evil"] }],
       ]),
     };
     const installer = await refresh(apps, acct);
 
-    expect(lookupAccountKeys(acct)).toEqual([
-      acct,
-      DEPLOYMENT_WIDE_ACCOUNT_KEY,
-    ]);
     const lookupSnaps = await prisma.gitHubRepoSnapshot.findMany({
       where: { appKind: "lookup" },
     });
     expect(lookupSnaps.map((s) => [s.accountId, s.org]).sort()).toEqual(
       [
         [acct, "acme"],
-        [DEPLOYMENT_WIDE_ACCOUNT_KEY, "beta"],
         [other, "evil"],
       ].sort(),
     );
 
-    // 1. Lister: own account's acme plus the deployment-wide beta, no evil.
+    // 1. Lister: the account's own org only, no other account's.
     const listed = await lister(apps).listRepositories(acct);
     expect(listed.configured).toBe(true);
     expect(listed.syncState).toBe("ready");
-    expect(listed.repos.map((r) => r.fullName).sort()).toEqual(
-      [...reposOf("acme"), ...reposOf("beta")].sort(),
-    );
-    expect(listed.repos.some((r) => r.fullName.startsWith("evil/"))).toBe(
-      false,
-    );
+    expect(listed.repos.map((r) => r.fullName).sort()).toEqual(reposOf("acme"));
 
-    // The other account's lister sees its own org plus the deployment key only.
     const otherListed = await lister(apps).listRepositories(other);
     expect(otherListed.repos.map((r) => r.fullName).sort()).toEqual(
-      [...reposOf("evil"), ...reposOf("beta")].sort(),
+      reposOf("evil"),
     );
 
     // 2. Sync preview over the account's own access rows.
@@ -409,40 +344,22 @@ describeOrSkip("GitHub repo cache round trip (integration)", () => {
     );
   });
 
-  it("account-scoped agent on a deployment-wide lookup App: access rows under the deployment key still reach Sync and the installation list (GFU-3.1)", async () => {
-    const acct = await makeAccount("roundtrip-fallback");
-    const agentId = await makeAgent(acct);
-    // Only the deployment-wide lookup App exists; the account has none, so
-    // the writer files the per-user access rows under DEPLOYMENT_WIDE_ACCOUNT_KEY.
+  it("an agent with no account is never crawled and reads no lookup data", async () => {
+    const acct = await makeAccount("roundtrip-unowned");
+    await makeAgent(null);
     const apps: Apps = {
-      byScope: new Map([[null, { ownerAccountId: null, orgs: ["acme"] }]]),
+      byScope: new Map([[acct, { ownerAccountId: acct, orgs: ["acme"] }]]),
     };
-    const installer = await refresh(apps, acct);
+    await refresh(apps, null);
 
-    const rowKeys = await prisma.gitHubRepoAccess.findMany({
-      where: { username: USERNAME },
-    });
-    expect(rowKeys.length).toBeGreaterThan(0);
     expect(
-      rowKeys.every((r) => r.accountId === DEPLOYMENT_WIDE_ACCOUNT_KEY),
-    ).toBe(true);
-
-    // Sync preview: the access data is complete, not "incomplete".
-    const sync = createGithubSync(wiring(apps, installer));
-    const preview = await sync.preview(agentId);
-    if (preview.status !== "previewed") throw new Error(preview.status);
-    expect(preview.plan.skippedOrgs).toEqual([]);
-    expect(JSON.stringify(preview)).not.toContain("access data is incomplete");
-
-    // Installation list: repos carry access hints read from the deployment rows.
-    const list = await createGithubInstallationRepos(
-      wiring(apps, installer),
-    ).list(agentId);
-    if (list.status !== "ok") throw new Error(list.status);
-    const repos = list.orgs[0]?.repos ?? [];
-    expect(repos.map((r) => r.fullName).sort()).toEqual(reposOf("acme"));
+      await prisma.gitHubRepoSnapshot.count({ where: { appKind: "agent" } }),
+    ).toBe(0);
     expect(
-      repos.some((r) => Object.keys(r).some((k) => k !== "fullName")),
-    ).toBe(true);
+      await prisma.gitHubRepoSnapshot.count({
+        where: { accountId: "deployment" },
+      }),
+    ).toBe(0);
+    expect((await lister(apps).listRepositories(null)).configured).toBe(false);
   });
 });

@@ -10,10 +10,6 @@
 
 import type { GithubAccessPreviewFn } from "./github-access-preview.ts";
 import {
-  DEPLOYMENT_WIDE_ACCOUNT_KEY,
-  getAccessRowsAcrossKeys,
-} from "./github-agent-installation-crawler.ts";
-import {
   GITHUB_CAPABILITY_IDS,
   githubCapabilityRefusal,
 } from "./github-apps-capabilities.ts";
@@ -341,9 +337,9 @@ export class InstallationReposService {
       return { status: "no_app_id", reason: MISSING_APP_ID_REASON };
     }
     const cache = this.deps.cache;
-    const accountId = agent.accountId || DEPLOYMENT_WIDE_ACCOUNT_KEY;
+    const accountId = agent.accountId;
     const perApp: InstallationSnapshotRow[][] = [];
-    if (cache) {
+    if (cache && accountId) {
       for (const app of agentApps(agent)) {
         perApp.push(
           await cache.listAgentSnapshots(accountId, String(app.appId)),
@@ -364,10 +360,10 @@ export class InstallationReposService {
       let repos: InstallationRepoView[] = names.map((fullName) => ({
         fullName,
       }));
-      if (cache && username && s.completedAt && names.length > 0) {
+      if (cache && accountId && username && s.completedAt && names.length > 0) {
         try {
-          const rows = await getAccessRowsAcrossKeys(cache, {
-            accountId: agent.accountId,
+          const rows = await cache.getAccessRows({
+            accountId,
             org: s.org,
             username,
             repos: names.map((f) => f.slice(f.indexOf("/") + 1)),
