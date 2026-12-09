@@ -9,6 +9,7 @@
 
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import type { AdminUIEnv } from "./admin-ui.ts";
+import { selectedSingleAdminAccountId } from "./admin-ui-account-selection.ts";
 import {
   ADMIN_GITHUB_ENTERPRISE_PATH as BASE,
   type GheOrgs,
@@ -27,8 +28,10 @@ export interface AdminGithubEnterpriseRouteDeps {
   requireAuth: MiddlewareHandler<AdminUIEnv>;
   /** Calls the GHE-1.3 API app (its `.request`), e.g. `/github-enterprise/apps`. */
   api: (path: string, init?: RequestInit) => Response | Promise<Response>;
-  /** Accounts for the per-account App selector; omitted hides it. */
+  /** Accounts the navbar selection resolves against; omitted = no account scope. */
   accounts?: AdminGithubEnterpriseRouteDepsAccounts;
+  /** Navbar account cookie name; the page follows that selection. */
+  accountCookieName?: string;
   /** Settings sidebar nav (SGL-2.2). */
   settingsNav?: SettingsNav;
   html: (content: string, opts?: { status?: number }) => Response;
@@ -96,9 +99,24 @@ export function registerAdminGithubEnterpriseRoutes(
     return { ok: false, status: res.status, error };
   }
 
-  /** Selected account (query), as an API query suffix and a redirect suffix. */
-  const scopeOf = (c: Context<AdminUIEnv>) => {
-    const accountId = c.req.query("accountId")?.trim() || undefined;
+  const field = (form: FormData, name: string) =>
+    (form.get(name)?.toString() ?? "").trim();
+
+  /**
+   * The single account this page edits: explicit param / the form's hidden
+   * field, else the navbar cookie, else the first account by name.
+   */
+  const scopeOf = async (c: Context<AdminUIEnv>, form?: FormData) => {
+    let accountId: string | undefined;
+    if (deps.accounts) {
+      const accounts = await deps.accounts.listWithCounts().catch(() => []);
+      accountId = selectedSingleAdminAccountId(
+        c,
+        accounts,
+        deps.accountCookieName,
+        (form ? field(form, "accountId") : "") || undefined,
+      );
+    }
     const q = accountId ? `accountId=${encodeURIComponent(accountId)}` : "";
     return { accountId, q };
   };
@@ -108,8 +126,9 @@ export function registerAdminGithubEnterpriseRoutes(
   async function renderPage(
     c: Context<AdminUIEnv>,
     flash: { error?: string; notice?: string; status?: number } = {},
+    form?: FormData,
   ): Promise<Response> {
-    const { accountId, q } = scopeOf(c);
+    const { accountId, q } = await scopeOf(c, form);
     const statusRes = await call<GheStatus>(
       c,
       "GET",
@@ -130,10 +149,6 @@ export function registerAdminGithubEnterpriseRoutes(
     const status = statusRes.data;
     let orgs: GheOrgs | undefined;
     let orgsError: string | undefined;
-    let accounts: { id: string; name: string }[] | undefined;
-    if (deps.accounts) {
-      accounts = await deps.accounts.listWithCounts().catch(() => undefined);
-    }
     if (status.installer) {
       const r = await call<GheOrgs>(
         c,
@@ -152,7 +167,6 @@ export function registerAdminGithubEnterpriseRoutes(
         ...(deps.settingsNav ? { nav: deps.settingsNav } : {}),
         status,
         accountId,
-        accounts: accounts?.map((a) => ({ id: a.id, name: a.name })),
         orgs,
         orgsError,
         error: flash.error,
@@ -163,8 +177,6 @@ export function registerAdminGithubEnterpriseRoutes(
     );
   }
 
-  const field = (form: FormData, name: string) =>
-    (form.get(name)?.toString() ?? "").trim();
   async function readForm(c: Context<AdminUIEnv>): Promise<FormData> {
     try {
       return await c.req.formData();
@@ -172,27 +184,21 @@ export function registerAdminGithubEnterpriseRoutes(
       return new FormData();
     }
   }
-  const back = (c: Context<AdminUIEnv>, notice: string) => {
-    const { q } = scopeOf(c);
-    return c.redirect(`${BASE}?notice=${notice}${q ? `&${q}` : ""}`, 302);
-  };
-  const fail = (c: Context<AdminUIEnv>, r: ApiResult<unknown>) =>
-    renderPage(c, { error: r.error, status: r.status >= 400 ? r.status : 400 });
+  const back = (q: string, notice: string, c: Context<AdminUIEnv>) =>
+    c.redirect(`${BASE}?notice=${notice}${q ? `&${q}` : ""}`, 302);
+  const fail = (
+    c: Context<AdminUIEnv>,
+    r: ApiResult<unknown>,
+    form?: FormData,
+  ) =>
+    renderPage(
+      c,
+      { error: r.error, status: r.status >= 400 ? r.status : 400 },
+      form,
+    );
 
-  // Each page edits one account: a request that names none lands on the
-  // first account.
-  app.get(BASE, deps.requireAuth, requireAdmin, async (c) => {
-    if (!c.req.query("accountId") && deps.accounts) {
-      const accounts = await deps.accounts.listWithCounts().catch(() => []);
-      const first = accounts[0];
-      if (first) {
-        const url = new URL(c.req.url);
-        url.searchParams.set("accountId", first.id);
-        return c.redirect(`${BASE}${url.search}`, 302);
-      }
-    }
-    return renderPage(c);
-  });
+  // Each page edits one account, following the navbar selection.
+  app.get(BASE, deps.requireAuth, requireAdmin, (c) => renderPage(c));
 
   app.post(`${BASE}/apps/:role`, deps.requireAuth, requireAdmin, async (c) => {
     const role = c.req.param("role");
@@ -200,8 +206,10 @@ export function registerAdminGithubEnterpriseRoutes(
     const form = await readForm(c);
     const enterpriseSlug = field(form, "enterpriseSlug");
     const key = await readPrivateKeyField(form);
-    if (!key.ok) return renderPage(c, { error: key.error, status: 400 });
-    const { q } = scopeOf(c);
+    if (!key.ok) {
+      return renderPage(c, { error: key.error, status: 400 }, form);
+    }
+    const { q } = await scopeOf(c, form);
     const r = await call(
       c,
       "PUT",
@@ -214,7 +222,7 @@ export function registerAdminGithubEnterpriseRoutes(
         privateKey: key.pem,
       },
     );
-    return r.ok ? back(c, "saved") : fail(c, r);
+    return r.ok ? back(q, "saved", c) : fail(c, r, form);
   });
 
   app.post(
@@ -224,18 +232,20 @@ export function registerAdminGithubEnterpriseRoutes(
     async (c) => {
       const role = c.req.param("role");
       if (!isRole(role)) return new Response("Not Found", { status: 404 });
+      const form = await readForm(c);
+      const { q } = await scopeOf(c, form);
       const r = await call<{ warnings?: string[] }>(
         c,
         "POST",
-        withQuery(`/github-enterprise/apps/${role}/validate`, scopeOf(c).q),
+        withQuery(`/github-enterprise/apps/${role}/validate`, q),
       );
-      if (!r.ok) return fail(c, r);
+      if (!r.ok) return fail(c, r, form);
       // Warnings ride the redirect as stable codes, never free text.
       const codes = (r.data?.warnings ?? [])
         .map(warningCodeFor)
         .filter((x): x is NonNullable<typeof x> => x !== undefined);
       return c.redirect(
-        `${BASE}?notice=validated${codes.length ? `&warn=${codes.join(",")}` : ""}${scopeOf(c).q ? `&${scopeOf(c).q}` : ""}`,
+        `${BASE}?notice=validated${codes.length ? `&warn=${codes.join(",")}` : ""}${q ? `&${q}` : ""}`,
         302,
       );
     },
@@ -248,12 +258,14 @@ export function registerAdminGithubEnterpriseRoutes(
     async (c) => {
       const role = c.req.param("role");
       if (!isRole(role)) return new Response("Not Found", { status: 404 });
+      const form = await readForm(c);
+      const { q } = await scopeOf(c, form);
       const r = await call(
         c,
         "DELETE",
-        withQuery(`/github-enterprise/apps/${role}`, scopeOf(c).q),
+        withQuery(`/github-enterprise/apps/${role}`, q),
       );
-      return r.ok ? back(c, "deleted") : fail(c, r);
+      return r.ok ? back(q, "deleted", c) : fail(c, r, form);
     },
   );
 }

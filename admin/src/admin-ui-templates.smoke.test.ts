@@ -134,6 +134,7 @@ function setup(
       getWithCounts: async (id: string) =>
         ({ id, name: id === "acct-1" ? "Acme" : "Globex" }) as never,
     },
+    accountCookieName: "admin_account",
     specialtyRegistry: {
       listTypes: () =>
         SPECIALTIES.map((name) => ({ name, displayName: `Type ${name}` })),
@@ -166,8 +167,8 @@ describe("/admin/settings/templates smoke", () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).not.toContain("Deployment-wide");
+    expect(html).not.toContain('<select name="accountId"');
     expect(html).toContain("Acme");
-    expect(html).toContain("Globex");
     expect(html).toContain("All agent types");
     expect(html).toContain("Type reviewer");
   });
@@ -454,10 +455,59 @@ describe("/admin/settings/templates with several accounts", () => {
   it("opens the first account when none is named; no deployment-wide option", async () => {
     const { app } = setup();
     const html = await (await app.request(BASE)).text();
-    expect(html).toContain('<option value="acct-1" selected>Acme</option>');
-    expect(html).toContain('<option value="acct-2">Globex</option>');
+    expect(html).not.toContain('<select name="accountId"');
+    expect(html).toContain(
+      '<input type="hidden" name="accountId" value="acct-1" />',
+    );
     expect(html).not.toContain("Deployment-wide");
     expect(html).not.toContain("cannot be created or changed");
+  });
+
+  const withCookie = (v: string) => ({
+    headers: { Cookie: `admin_account=${v}` },
+  });
+  const hidden = (id: string) =>
+    `<input type="hidden" name="accountId" value="${id}" />`;
+
+  it("follows the navbar account cookie", async () => {
+    const { app } = setup();
+    const html = await (await app.request(BASE, withCookie("acct-2"))).text();
+    expect(html).toContain(hidden("acct-2"));
+    expect(html).toContain("Globex");
+  });
+
+  it("an explicit accountId overrides the cookie", async () => {
+    const { app } = setup();
+    const html = await (
+      await app.request(`${BASE}?accountId=acct-1`, withCookie("acct-2"))
+    ).text();
+    expect(html).toContain(hidden("acct-1"));
+    expect(html).not.toContain(hidden("acct-2"));
+  });
+
+  it("all accounts (empty param) falls back to the first account by name", async () => {
+    const { app } = setup();
+    const html = await (
+      await app.request(`${BASE}?accountId=`, withCookie("acct-2"))
+    ).text();
+    expect(html).toContain(hidden("acct-1"));
+  });
+
+  it("a form post with the hidden field edits that account", async () => {
+    const { app, rows } = setup();
+    await app.request(`${BASE}/items`, {
+      ...form({
+        accountId: "acct-2",
+        specialty: "",
+        kind: "tool",
+        key: "Bash",
+      }),
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Cookie: "admin_account=acct-1",
+      },
+    });
+    expect(rows[0]?.accountId).toBe("acct-2");
   });
 
   it("edits one account at a time and keeps the other untouched", async () => {

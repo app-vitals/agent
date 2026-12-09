@@ -59,7 +59,7 @@ export interface TemplatesPageOpts {
   isAdmin?: boolean;
   /** Settings sidebar nav; defaults to the base Platform nav. */
   nav?: SettingsNav;
-  /** Accounts the caller may pick. */
+  /** Accounts known to the caller; names the selected one (picked in the navbar). */
   accountOptions: TemplateScopeOption[];
   specialtyOptions: TemplateScopeOption[];
   /** The account being edited (specialty "" = all agent types). */
@@ -85,7 +85,8 @@ function options(opts: TemplateScopeOption[], selected: string): string {
 
 function scopePicker(o: TemplatesPageOpts): string {
   return `<form method="GET" action="${BASE}" class="template-scope" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">
-      <label>Account <select name="accountId" class="form-input">${options(o.accountOptions, o.accountId)}</select></label>
+      <input type="hidden" name="accountId" value="${escapeHtml(o.accountId)}" />
+      <div class="template-account"><span class="help-text">Account</span> <strong>${escapeHtml(o.accountOptions.find((a) => a.value === o.accountId)?.label ?? o.accountId)}</strong></div>
       <label>Agent type <select name="specialty" class="form-input">${options(o.specialtyOptions, o.specialty)}</select></label>
       <button type="submit" class="btn btn-secondary">Open template</button>
     </form>`;

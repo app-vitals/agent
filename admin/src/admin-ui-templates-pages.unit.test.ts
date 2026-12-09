@@ -54,7 +54,10 @@ describe("renderTemplatesPage", () => {
       ],
     });
     expect(html).toContain("&lt;b&gt;Acme&lt;/b&gt;");
-    expect(html).toContain('<option value="a1" selected>');
+    expect(html).not.toContain('<select name="accountId"');
+    expect(html).toContain(
+      '<input type="hidden" name="accountId" value="a1" />',
+    );
     expect(html).toContain("&lt;script&gt;x&lt;/script&gt;");
     expect(html).toContain('value="***"');
     expect(html).toContain("Delete this template");

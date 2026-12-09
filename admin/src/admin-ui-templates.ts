@@ -13,6 +13,7 @@ import { accountIdFromScope } from "./account-agent-create.ts";
 import type { AccountMemberService } from "./account-members.ts";
 import type { AccountService } from "./accounts.ts";
 import type { AdminUIEnv } from "./admin-ui.ts";
+import { selectedSingleAdminAccountId } from "./admin-ui-account-selection.ts";
 import type { SettingsNav } from "./admin-ui-settings-layout.ts";
 import {
   ADMIN_TEMPLATES_PATH as BASE,
@@ -48,6 +49,8 @@ export interface AdminTemplatesRouteDeps {
   settingsNav?: SettingsNav;
   /** Optional: without it admins have no account to pick. */
   accounts?: Pick<AccountService, "listWithCounts" | "getWithCounts">;
+  /** Navbar account cookie name; the page follows that selection. */
+  accountCookieName?: string;
   specialtyRegistry: Pick<SpecialtyTypeResolver, "listTypes">;
   html: (content: string, opts?: { status?: number }) => Response;
 }
@@ -117,14 +120,26 @@ export function registerAdminTemplatesRoutes(
     );
   }
 
-  /** An admin who did not name an account lands on the first one. */
+  /**
+   * An admin edits one account: explicit param (or the form's hidden field),
+   * else the navbar cookie, else the first account by name.
+   */
   async function defaultedAccount(
+    c: Context<AdminUIEnv>,
     actor: TemplateActor,
     requested: string | undefined,
   ): Promise<string> {
-    if (requested || actor.kind === "account") return requested ?? "";
-    const accounts = (await deps.accounts?.listWithCounts()) ?? [];
-    return accounts[0]?.id ?? "";
+    if (actor.kind === "account") return requested ?? "";
+    if (!deps.accounts) return requested ?? "";
+    const accounts = await deps.accounts.listWithCounts();
+    return (
+      selectedSingleAdminAccountId(
+        c,
+        accounts,
+        deps.accountCookieName,
+        requested || undefined,
+      ) ?? ""
+    );
   }
 
   async function accountOptions(
@@ -259,7 +274,11 @@ export function registerAdminTemplatesRoutes(
     };
     let scope: Scope;
     try {
-      scope = resolveScope(actor, requested.accountId, requested.specialty);
+      scope = resolveScope(
+        actor,
+        await defaultedAccount(c, actor, requested.accountId),
+        requested.specialty,
+      );
     } catch {
       return new Response("Forbidden", { status: 403 });
     }
@@ -293,7 +312,11 @@ export function registerAdminTemplatesRoutes(
     try {
       scope = resolveScope(
         actor,
-        await defaultedAccount(actor, c.req.query("accountId")?.trim()),
+        await defaultedAccount(
+          c,
+          actor,
+          c.req.query("account")?.trim() ?? c.req.query("accountId")?.trim(),
+        ),
         c.req.query("specialty")?.trim() ?? "",
       );
     } catch {
