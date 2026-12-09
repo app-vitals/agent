@@ -18,7 +18,8 @@
  *    detection) may use any held token.
  * 4. Otherwise the placeholder override, `GH_TOKEN=broker-managed:<org>`.
  * 5. Otherwise refuse. A request naming (or resolving to) two orgs is always
- *    refused; an override disagreeing with the named org is refused. There is
+ *    refused, as is a GraphQL `query` that fails to parse or exceeds the
+ *    token cap (what it names is unknown); an override disagreeing with the named org is refused. There is
  *    never a default-org fallback.
  *
  * Agents holding at most one org token (single org, or a default-only store
@@ -46,6 +47,11 @@ export interface GhRequestTargets {
   nodeIds: string[];
   /** A GraphQL document of schema introspection only. */
   introspectionOnly: boolean;
+  /**
+   * A GraphQL body whose `query` string could not be read: it fails to parse
+   * or exceeds the token cap. What it names is unknown, so it is refused.
+   */
+  unreadable: boolean;
 }
 
 /** The parts of a socket request org selection reads. */
@@ -70,7 +76,12 @@ const OWNER_ARG_FIELDS = new Set(["repositoryOwner", "organization", "user"]);
 const INTROSPECTION_FIELDS = new Set(["__schema", "__type", "__typename"]);
 
 function emptyTargets(): GhRequestTargets {
-  return { owners: [], nodeIds: [], introspectionOnly: false };
+  return {
+    owners: [],
+    nodeIds: [],
+    introspectionOnly: false,
+    unreadable: false,
+  };
 }
 
 function searchOwners(query: string, into: Set<string>): void {
@@ -233,7 +244,9 @@ function graphqlTargets(body: string): GhRequestTargets {
   try {
     doc = parse(p.query, { maxTokens: MAX_GRAPHQL_TOKENS, noLocation: true });
   } catch {
-    return emptyTargets();
+    // GitHub may still run a document this parser rejects (one over the
+    // token cap, say), so its orgs are unknown, not absent.
+    return { ...emptyTargets(), unreadable: true };
   }
   const fragments = new Map<string, FragmentDefinitionNode>();
   const operations: OperationDefinitionNode[] = [];
@@ -278,6 +291,7 @@ function graphqlTargets(body: string): GhRequestTargets {
     nodeIds: [...ids],
     introspectionOnly:
       roots.size > 0 && [...roots].every((f) => INTROSPECTION_FIELDS.has(f)),
+    unreadable: false,
   };
 }
 
@@ -295,7 +309,12 @@ export function ghRequestTargets(request: GhTargetRequest): GhRequestTargets {
     const q = new URLSearchParams(request.search).get("q");
     if (q) searchOwners(q, owners);
   }
-  return { owners: [...owners].sort(), nodeIds: [], introspectionOnly: false };
+  return {
+    owners: [...owners].sort(),
+    nodeIds: [],
+    introspectionOnly: false,
+    unreadable: false,
+  };
 }
 
 // ─── Placeholder override ────────────────────────────────────────────────────
@@ -513,6 +532,12 @@ export async function selectGhOrgToken(
 ): Promise<string | GhSocketRefusal> {
   const { request, override, held, resolver } = options;
   const targets = ghRequestTargets(request);
+  if (targets.unreadable) {
+    const named = override === null ? "" : ` (GH_TOKEN names '${override}')`;
+    return {
+      refused: `credential broker: cannot read this GraphQL document (it does not parse or is over ${MAX_GRAPHQL_TOKENS} tokens), so its GitHub org is unknown${named}; fix or split the query, and name its org with ${GH_OVERRIDE_HINT}`,
+    };
+  }
   if (targets.owners.length > 1) return twoOrgs(targets.owners);
   if (targets.owners.length === 1) {
     return tokenForOrg(targets.owners[0] as string, override, held);

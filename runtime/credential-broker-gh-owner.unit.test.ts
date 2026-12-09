@@ -69,6 +69,7 @@ describe("ghRequestTargets: REST", () => {
         owners: [],
         nodeIds: [],
         introspectionOnly: false,
+        unreadable: false,
       });
     }
   });
@@ -194,11 +195,24 @@ describe("ghRequestTargets: GraphQL", () => {
     ).toBe(false);
   });
 
-  it("names nothing for an unparseable body or document", () => {
-    const empty = { owners: [], nodeIds: [], introspectionOnly: false };
+  it("names nothing for a body that is not a GraphQL request", () => {
+    const empty = {
+      owners: [],
+      nodeIds: [],
+      introspectionOnly: false,
+      unreadable: false,
+    };
     expect(ghRequestTargets({ ...gql("{"), body: "not json" })).toEqual(empty);
-    expect(ghRequestTargets(gql("{ repository(owner: "))).toEqual(empty);
     expect(ghRequestTargets({ ...gql(""), body: undefined })).toEqual(empty);
+  });
+
+  it("flags a query string that fails to parse or is over the token cap", () => {
+    expect(ghRequestTargets(gql("{ repository(owner: ")).unreadable).toBe(true);
+    const big = `{ repository(owner: "other", name: "x") { id ${"a ".repeat(20_000)}} }`;
+    expect(ghRequestTargets(gql(big))).toMatchObject({
+      owners: [],
+      unreadable: true,
+    });
   });
 });
 
@@ -455,6 +469,25 @@ describe("appTokenGhCredentialSource: several orgs", () => {
     const { src } = source();
     const got = await src.tokenFor({ ...rest("/user"), override: "nope" });
     expect(got).toMatchObject({ refused: expect.stringContaining("nope") });
+  });
+
+  it("refuses an unparseable or oversized document, even with an override", async () => {
+    const { src } = source();
+    // Valid GraphQL naming another org, over the parser's token cap.
+    const big = `{ repository(owner: "widgets", name: "x") { id ${"a ".repeat(20_000)}} }`;
+    for (const req of [gql("{ repository(owner: "), gql(big)]) {
+      for (const override of [undefined, "acme"]) {
+        const got = await src.tokenFor({ ...req, override });
+        expect(typeof (got as { refused?: unknown }).refused).toBe("string");
+        const msg = (got as { refused: string }).refused;
+        expect(msg).toContain("cannot read this GraphQL document");
+        expect(msg).toContain("GH_TOKEN=broker-managed:<org>");
+        if (override) expect(msg).toContain(`GH_TOKEN names '${override}'`);
+        for (const t of ["a-tok", "w-tok", "d-tok"]) {
+          expect(msg).not.toContain(t);
+        }
+      }
+    }
   });
 
   it("refuses an override that disagrees with the org the request names", async () => {
