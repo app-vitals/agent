@@ -331,10 +331,12 @@ export function planGitHubAppBackfill(
 }
 
 /** The non-secret fields of an agent's primary app that pages read. */
-export type GitHubAppPrimary = Pick<
-  AgentGitHubAppView,
-  "appId" | "slug" | "clientId" | "installationId"
->;
+export interface GitHubAppPrimary {
+  appId: AgentGitHubAppView["appId"];
+  slug: AgentGitHubAppView["slug"];
+  clientId: AgentGitHubAppView["clientId"];
+  installationId: AgentGitHubAppView["installationId"];
+}
 
 /** A partial write of one app's fields, as the provisioning flows carry it. */
 export interface AgentGitHubAppPatch {

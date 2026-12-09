@@ -891,11 +891,10 @@ export function describeRepoNameCollision(repos: string[]): string | null {
  * the methods this function calls.
  */
 /** The template engine createAgent() uses; resolveSettings is optional (additive). */
-export type TemplateReconcileDep = Pick<
-  AgentTemplateReconcileService,
-  "reconcile"
-> &
-  Partial<Pick<AgentTemplateReconcileService, "resolveSettings">>;
+export interface TemplateReconcileDep {
+  reconcile: AgentTemplateReconcileService["reconcile"];
+  resolveSettings?: AgentTemplateReconcileService["resolveSettings"];
+}
 
 export interface CreateAgentDeps {
   agentService: Pick<
