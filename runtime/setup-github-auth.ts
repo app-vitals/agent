@@ -312,7 +312,10 @@ async function writeInstallationTokens(
         // A repo-limit refusal is a deliberate "no token" for this owner: it
         // is not a transient failure, so the last good (wider or stale)
         // token must not be kept for it.
-        if (err instanceof RepoLimitError) continue;
+        if (err instanceof RepoLimitError) {
+          (deps.logger ?? console).error(`[github-auth] ${err.message}`);
+          continue;
+        }
         // a failed mint never blocks the others; refresh keeps its last good file
         if (i.owner) failedOwners.push(i.owner);
       }
