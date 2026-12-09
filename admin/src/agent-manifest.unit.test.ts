@@ -259,6 +259,53 @@ describe("buildAgentDeploymentManifest", () => {
     });
   });
 
+  it("leaves the manifest unchanged when readOnlyRootFilesystem is off", () => {
+    const base = buildAgentDeploymentManifest(deployOpts);
+    expect(
+      buildAgentDeploymentManifest({
+        ...deployOpts,
+        readOnlyRootFilesystem: false,
+      }),
+    ).toEqual(base);
+    const c = base.spec.template.spec.containers[0];
+    expect(c.securityContext).not.toHaveProperty("readOnlyRootFilesystem");
+    expect(c.env?.some((e) => e.name === "HOME")).toBe(false);
+  });
+
+  it("sets readOnlyRootFilesystem with writable /tmp and $HOME emptyDirs when on", () => {
+    const podSpec = buildAgentDeploymentManifest({
+      ...deployOpts,
+      readOnlyRootFilesystem: true,
+    }).spec.template.spec;
+    const c = podSpec.containers[0];
+    expect(c.securityContext).toMatchObject({
+      readOnlyRootFilesystem: true,
+      allowPrivilegeEscalation: false,
+      capabilities: { drop: ["ALL"] },
+    });
+    expect(podSpec.volumes).toContainEqual({
+      name: "agent-tmp",
+      emptyDir: {},
+    });
+    expect(podSpec.volumes).toContainEqual({
+      name: "agent-home-scratch",
+      emptyDir: {},
+    });
+    expect(c.volumeMounts).toContainEqual({
+      name: "agent-tmp",
+      mountPath: "/tmp",
+    });
+    expect(c.volumeMounts).toContainEqual({
+      name: "agent-home-scratch",
+      mountPath: "/scratch/home",
+    });
+    expect(c.volumeMounts).toContainEqual({
+      name: "agent-home",
+      mountPath: AGENT_HOME_MOUNT_PATH,
+    });
+    expect(c.env).toContainEqual({ name: "HOME", value: "/scratch/home" });
+  });
+
   it("does not set ownerReferences", () => {
     const d = buildAgentDeploymentManifest(deployOpts);
     expect(d.metadata.ownerReferences).toBeUndefined();

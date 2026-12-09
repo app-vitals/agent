@@ -171,3 +171,28 @@ describe("platformCredentialRouteUrls", () => {
     ).toEqual({});
   });
 });
+
+describe("buildProvisioner read-only root filesystem", () => {
+  const config = (env: Record<string, string>) =>
+    (
+      buildProvisioner(
+        { SHIPWRIGHT_K8S_PROVISIONING: "enabled", ...env },
+        {} as AgentTokenService,
+      ) as unknown as { config: { readOnlyRootFilesystem?: boolean } }
+    ).config;
+
+  it("is on only when SHIPWRIGHT_K8S_AGENT_READ_ONLY_ROOTFS is exactly enabled", () => {
+    expect(
+      config({ SHIPWRIGHT_K8S_AGENT_READ_ONLY_ROOTFS: "enabled" })
+        .readOnlyRootFilesystem,
+    ).toBe(true);
+  });
+
+  it.each(["", "true", "disabled"])("is off for %p and when unset", (value) => {
+    expect(
+      config({ SHIPWRIGHT_K8S_AGENT_READ_ONLY_ROOTFS: value })
+        .readOnlyRootFilesystem,
+    ).toBeUndefined();
+    expect(config({}).readOnlyRootFilesystem).toBeUndefined();
+  });
+});

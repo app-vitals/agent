@@ -230,6 +230,10 @@ export function buildProvisioner(
     ...(anthropicFederation ? { anthropicFederation } : {}),
     ...(perAgentIdentity ? { perAgentIdentity } : {}),
     podServiceAccount: parsePodServiceAccountConfig(env),
+    // Off by default; only the literal "enabled" turns it on.
+    ...(env.SHIPWRIGHT_K8S_AGENT_READ_ONLY_ROOTFS === "enabled"
+      ? { readOnlyRootFilesystem: true }
+      : {}),
     // When SHIPWRIGHT_AGENT_PVC_NAME_TEMPLATE is set (e.g. "acme-agent-{name}-home"),
     // substitute {name} with the pre-sanitized name resolved by pvcNameFor()
     // (slug sanitized via sanitizeAgentName, or falls back to resourceName).

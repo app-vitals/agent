@@ -35,6 +35,19 @@ export const AGENT_HOME_MOUNT_PATH: string = "/data/agent-home";
  * ephemeral overlay layer — a single worktree with node_modules can exceed
  * the pod's ephemeral-storage limit and get the pod evicted.
  */
+/**
+ * Read-only root filesystem support (off by default). Every path an agent
+ * writes outside the persistent volume lands under /tmp or $HOME (observed in
+ * the chart-security-hardening 2.3 discovery), so each gets an emptyDir and
+ * $HOME is redirected to a writable emptyDir. $HOME itself cannot be mounted
+ * over: the image keeps baked content under /home/bun, and start-time files
+ * (.bashrc, .gitconfig, .claude symlinks) live directly in it.
+ */
+export const READONLY_TMP_VOLUME: string = "agent-tmp";
+export const READONLY_TMP_MOUNT_PATH: string = "/tmp";
+export const READONLY_HOME_VOLUME: string = "agent-home-scratch";
+export const READONLY_HOME_MOUNT_PATH: string = "/scratch/home";
+
 const AGENT_REPO_DIR = `${AGENT_HOME_MOUNT_PATH}/workspace/repos`;
 const AGENT_WORKTREE_DIR = `${AGENT_HOME_MOUNT_PATH}/workspace/worktrees`;
 
@@ -332,6 +345,12 @@ export interface AgentDeploymentOpts {
    * PodServiceAccountConflictError. Omit for an unchanged manifest.
    */
   podServiceAccountName?: string;
+  /**
+   * When true the agent container runs with `readOnlyRootFilesystem: true`;
+   * /tmp and a redirected $HOME (READONLY_HOME_MOUNT_PATH) are emptyDir
+   * volumes. Omit/false for an unchanged manifest.
+   */
+  readOnlyRootFilesystem?: boolean;
 }
 
 /** Both a pod ServiceAccount and Anthropic federation were supplied. */
@@ -502,6 +521,7 @@ export function buildAgentDeploymentManifest(
     [INSTANCE_LABEL]: name,
   };
 
+  const readOnlyRootFs = opts.readOnlyRootFilesystem === true;
   const policy = opts.claudePolicy;
   const federation = opts.anthropicFederation;
   if (federation && opts.podServiceAccountName) {
@@ -558,6 +578,12 @@ export function buildAgentDeploymentManifest(
               name: volumeName,
               persistentVolumeClaim: { claimName: opts.pvcName },
             },
+            ...(readOnlyRootFs
+              ? [
+                  { name: READONLY_TMP_VOLUME, emptyDir: {} },
+                  { name: READONLY_HOME_VOLUME, emptyDir: {} },
+                ]
+              : []),
             ...(policy
               ? [
                   {
@@ -623,9 +649,26 @@ export function buildAgentDeploymentManifest(
                 ...voiceEnvEntries(opts.voice),
                 // Workload identity federation env — none when disabled.
                 ...anthropicFederationEnvEntries(federation),
+                // Read-only rootfs: $HOME must be writable (mise, gh, helm,
+                // .bashrc, .gitconfig, .claude symlinks), so point it at an emptyDir.
+                ...(readOnlyRootFs
+                  ? [{ name: "HOME", value: READONLY_HOME_MOUNT_PATH }]
+                  : []),
               ],
               volumeMounts: [
                 { name: volumeName, mountPath: AGENT_HOME_MOUNT_PATH },
+                ...(readOnlyRootFs
+                  ? [
+                      {
+                        name: READONLY_TMP_VOLUME,
+                        mountPath: READONLY_TMP_MOUNT_PATH,
+                      },
+                      {
+                        name: READONLY_HOME_VOLUME,
+                        mountPath: READONLY_HOME_MOUNT_PATH,
+                      },
+                    ]
+                  : []),
                 // Directory mount (not subPath) so ConfigMap updates propagate.
                 ...(policy
                   ? [
@@ -683,6 +726,7 @@ export function buildAgentDeploymentManifest(
                 runAsUser: AGENT_RUN_AS,
                 allowPrivilegeEscalation: false,
                 capabilities: { drop: ["ALL"] },
+                ...(readOnlyRootFs ? { readOnlyRootFilesystem: true } : {}),
               },
             },
           ],
