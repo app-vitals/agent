@@ -272,20 +272,22 @@ export function buildDefaultCredentialRoutes(
 // ─── Generated platform routes ───────────────────────────────────────────────
 
 // biome-ignore lint/plugin: literal type kept on purpose: PlatformCredentialRouteGroup derives from it (typeof).
-export const PLATFORM_CREDENTIAL_ROUTE_GROUPS = ["api", "git"] as const;
+export const PLATFORM_CREDENTIAL_ROUTE_GROUPS = ["api", "git", "gh"] as const;
 export type PlatformCredentialRouteGroup =
   (typeof PLATFORM_CREDENTIAL_ROUTE_GROUPS)[number];
 
 /**
  * The default http routes each platform group generates, in order. The `git`
  * group generates one `git` route from the agent's repos instead
- * (`generateGitCredentialRoute`), so it lists none here.
+ * (`generateGitCredentialRoute`) and the `gh` group one `gh` route
+ * (`generateGhCredentialRoute`), so both list none here.
  */
 export const PLATFORM_CREDENTIAL_ROUTE_GROUP_ROUTES: Readonly<
   Record<PlatformCredentialRouteGroup, readonly DefaultCredentialRouteName[]>
 > = {
   api: DEFAULT_CREDENTIAL_ROUTE_NAMES,
   git: [],
+  gh: [],
 };
 
 // ─── Generated git route ─────────────────────────────────────────────────────
@@ -364,6 +366,37 @@ export function generateGitCredentialRoute(
   };
 }
 
+// ─── Generated gh route ──────────────────────────────────────────────────────
+
+/** Name of the route the `gh` group generates. */
+export const GH_CREDENTIAL_ROUTE_NAME: string = "gh";
+
+/** Upstream of the generated gh route: the GitHub API. */
+export const GH_CREDENTIAL_ROUTE_UPSTREAM: string = "https://api.github.com";
+
+/** What the generated gh route is built from. */
+export interface PlatformGhRouteOptions {
+  /** True when the agent has at least one GitHub App registered. */
+  hasGitHubApp: boolean;
+}
+
+/**
+ * The agent's `gh` route. It has no request policy (whatever the token
+ * permits is allowed; the repo limit is the token's), so the policy matches
+ * every method and path.
+ */
+export function generateGhCredentialRoute(
+  opts: PlatformGhRouteOptions,
+): CreateAgentCredentialRouteInput {
+  return {
+    name: GH_CREDENTIAL_ROUTE_NAME,
+    kind: "gh",
+    upstream: GH_CREDENTIAL_ROUTE_UPSTREAM,
+    credentialSource: selectGitCredentialSource(opts.hasGitHubApp),
+    policy: { methods: ["*"], paths: ["/**"] },
+  };
+}
+
 /**
  * Id of a generated route in the masked and resolved views. Generated routes
  * have no stored row, so update and delete answer 404 for these ids.
@@ -387,6 +420,8 @@ export interface GeneratePlatformCredentialRoutesOptions {
   urls: PlatformCredentialRouteUrls;
   /** Inputs of the `git` group; without them that group generates nothing. */
   git?: PlatformGitRouteOptions;
+  /** Inputs of the `gh` group; without them that group generates nothing. */
+  gh?: PlatformGhRouteOptions;
 }
 
 function isPlatformGroup(name: string): name is PlatformCredentialRouteGroup {
@@ -431,6 +466,9 @@ export function generatePlatformCredentialRoutes(
   if (opts.groups.includes("git") && opts.git) {
     const git = generateGitCredentialRoute(opts.git);
     if (git) routes.push(git);
+  }
+  if (opts.groups.includes("gh") && opts.gh) {
+    routes.push(generateGhCredentialRoute(opts.gh));
   }
   return routes;
 }

@@ -19,7 +19,7 @@
  * no stored row: their id is `platform:<name>`, so update and delete answer
  * 404, and createdAt/updatedAt are when the group was switched on. The `api`
  * group's routes need the platform upstream URLs (a route with no URL is left
- * out); the `git` group's upstream is fixed, so it needs none.
+ * out); the `git` and `gh` groups' upstreams are fixed, so they need none.
  *
  * Collision rule: a generated route wins over a stored route of the same
  * name. While the group is on, the stored row is left out of both views
@@ -37,6 +37,7 @@ import {
   PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX,
   type PlatformCredentialRouteGroup,
   type PlatformCredentialRouteUrls,
+  type PlatformGhRouteOptions,
   type PlatformGitRouteOptions,
 } from "./default-credential-routes.ts";
 import {
@@ -592,10 +593,18 @@ export class AgentCredentialRouteService {
     return { repos: agent?.repos ?? [], hasGitHubApp: apps > 0 };
   }
 
+  /** Whether the agent has a GitHub App, for the gh group. */
+  private async ghRouteOptions(
+    agentId: string,
+  ): Promise<PlatformGhRouteOptions> {
+    const apps = await this.prisma.agentGitHubApp.count({ where: { agentId } });
+    return { hasGitHubApp: apps > 0 };
+  }
+
   /**
    * The generated routes of the agent's switched-on groups, as read views.
    * Without platform URLs the `api` group generates nothing, while the
-   * `git` group (fixed upstream) is still generated. A route whose
+   * `git` and `gh` groups (fixed upstreams) are still generated. A route whose
    * definition does not validate (e.g. a malformed URL) is left out.
    */
   private async platformViews(
@@ -611,12 +620,16 @@ export class AgentCredentialRouteService {
     const git = groups.some((g) => g.name === "git")
       ? await this.gitRouteOptions(agentId)
       : undefined;
+    const gh = groups.some((g) => g.name === "gh")
+      ? await this.ghRouteOptions(agentId)
+      : undefined;
     for (const group of groups) {
       const inputs = generatePlatformCredentialRoutes({
         agentId,
         groups: [group.name],
         urls: this.platform?.urls ?? {},
         ...(git ? { git } : {}),
+        ...(gh ? { gh } : {}),
       });
       for (const input of inputs) {
         if (views.some((v) => v.name === input.name)) continue;

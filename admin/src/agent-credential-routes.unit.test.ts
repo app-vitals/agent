@@ -680,6 +680,28 @@ describe("AgentCredentialRouteService platform routes", () => {
     ]);
   });
 
+  it("gh group: generated at read time, with no repo scope", async () => {
+    const { prisma, svc } = make();
+    await svc.setPlatformGroup("a1", "gh", true);
+    expect(prisma.rows).toHaveLength(0);
+    const [route] = await svc.list("a1");
+    expect(route).toMatchObject({
+      id: "platform:gh",
+      name: "gh",
+      kind: "gh",
+      upstream: "https://api.github.com",
+      credentialSource: "agent-env:GH_TOKEN",
+      policy: { methods: ["*"], paths: ["/**"] },
+    });
+    prisma.agentState.apps = 1;
+    const resolved = await svc.listResolved("a1");
+    expect(resolved).toHaveLength(1);
+    expect(resolved[0]?.credential).toEqual({
+      source: "github-app",
+      value: null,
+    });
+  });
+
   it("git group: generated at read time from the agent's repos and auth", async () => {
     const { prisma, svc } = make();
     prisma.agentState.repos = ["acme/app", "globex/tools"];
