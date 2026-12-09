@@ -18,6 +18,7 @@ import { AgentService, createAgent } from "./agents.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { SpecialtyTypes } from "./specialty-types.ts";
 import { identityCrypto } from "./token-crypto.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -49,7 +50,11 @@ describeOrSkip("AgentToolsTokenService (integration)", () => {
   });
 
   async function newAgent(name: string): Promise<string> {
-    return (await prisma.agent.create({ data: { name } })).id;
+    return (
+      await prisma.agent.create({
+        data: { accountId: await defaultAccountId(prisma), name },
+      })
+    ).id;
   }
 
   it("creates a token and secret env row that validates as tools-kind, idempotently", async () => {
@@ -109,6 +114,7 @@ describeOrSkip("AgentToolsTokenService (integration)", () => {
       {
         name: "agent-created",
         specialty: "specialist",
+        accountId: await defaultAccountId(prisma),
         runtime: undefined,
         reposRaw: undefined,
         authorAllowlistRaw: undefined,

@@ -55,8 +55,8 @@ interface CreateAgentInput {
   patchAuthorAllowlist?: string[];
   /** Initial restrictSlackToMembers flag. Omitted means the column default (false) applies. */
   restrictSlackToMembers?: boolean;
-  /** Owning Account (SSP-4.1). Omitted means the agent has no account (legacy behavior). */
-  accountId?: string;
+  /** Owning Account. Required: an agent always belongs to an account. */
+  accountId: string;
   /** Owner's email (PAI-1.2). Already normalized by createAgent(); omitted means no owner. */
   ownerEmail?: string;
   /** ATP-2.2: create the agent detached from the agent template. */
@@ -71,8 +71,8 @@ export interface AgentRecord {
   specialty: string;
   createdAt: Date;
   updatedAt: Date;
-  /** Owning account (SSP-5.2 admin Account column); null for legacy agents. */
-  accountId?: string | null;
+  /** Owning account. Always set by the database; optional only so narrow test-double literals still compile. */
+  accountId?: string;
   /**
    * Optional here even though listAll()/listByIds()/searchByName() below
    * always return the full Prisma row (repos included, since none of them
@@ -97,8 +97,8 @@ export interface AgentSummary extends Partial<AgentAnthropicIdentity> {
   name: string;
   selfHosted: boolean;
   specialty: string;
-  /** Owning account; null/absent for platform agents. */
-  accountId?: string | null;
+  /** Owning account. Always set by the database; optional only so narrow test-double literals still compile. */
+  accountId?: string;
 }
 
 export interface AgentDetail extends Partial<AgentAnthropicIdentity> {
@@ -115,12 +115,8 @@ export interface AgentDetail extends Partial<AgentAnthropicIdentity> {
   patchAuthorAllowlist: string[];
   restrictSlackToMembers: boolean;
   specialty: string;
-  /**
-   * Owning account, null for unassigned (platform) agents. Optional here so
-   * existing test doubles constructing a narrower AgentDetail literal don't
-   * need updating.
-   */
-  accountId?: string | null;
+  /** Owning account. Always set by the database; optional only so narrow test-double literals still compile. */
+  accountId?: string;
   createdAt: Date;
   updatedAt: Date;
   /**
@@ -170,8 +166,8 @@ interface UpdateSelfHostedInput {
   specialty?: string;
   /** COS-49.1: pod ServiceAccount; null clears it. */
   podServiceAccountName?: string | null;
-  /** SSP-5.3: owning account; null clears it (unassigned/platform agent). */
-  accountId?: string | null;
+  /** SSP-5.3: reassign the agent to another account. An agent always has one. */
+  accountId?: string;
   /**
    * Optional to mirror Prisma's generated AgentUpdateInput shape (undefined
    * means "leave unchanged"); callers such as PATCH /agents/:id currently
@@ -252,13 +248,13 @@ export interface AgentOption {
   id: string;
   name: string;
   /** Owning account; present when the lister selects it (admin account filter). */
-  accountId?: string | null;
+  accountId?: string;
 }
 
 export interface UpdateAgentFieldsInput {
   name?: string;
-  /** SSP-5.3: owning account; null clears it (unassigned/platform agent). */
-  accountId?: string | null;
+  /** SSP-5.3: reassign to another account. An agent always has one. */
+  accountId?: string;
   repos?: string[];
   reviewAuthorAllowlist?: string[];
   patchAuthorAllowlist?: string[];
@@ -378,9 +374,7 @@ export class AgentService {
         ...(input.restrictSlackToMembers !== undefined
           ? { restrictSlackToMembers: input.restrictSlackToMembers }
           : {}),
-        ...(input.accountId !== undefined
-          ? { accountId: input.accountId }
-          : {}),
+        accountId: input.accountId,
         ...(input.ownerEmail !== undefined
           ? { ownerEmail: input.ownerEmail }
           : {}),
@@ -972,9 +966,9 @@ async function checkAccountQuota(
   return count >= account.maxAgents ? "quota_exceeded" : null;
 }
 
-/** Shown when an admin creates an agent without an account and several exist. */
+/** Shown when an agent is created without an account and none could be inferred. */
 export const ACCOUNT_REQUIRED_MESSAGE: string =
-  "More than one account exists. Choose the account for this agent.";
+  "An account is required. Choose the account for this agent.";
 
 /** Thrown inside the create transaction so a member failure rolls everything back. */
 class MemberEnsureFailure extends Error {
@@ -1092,9 +1086,9 @@ export async function createAgent(
         // Quota enforcement must precede the create so a rejected request
         // writes nothing. Skipped when tx is undefined (admin-ui.ts test
         // doubles without runTransaction pass no real transaction).
-        // Every new agent gets an account when accounts exist: a platform
-        // admin who names none gets the only account, or must choose one when
-        // there are several. No account rows keeps the unassigned behavior.
+        // Every new agent carries an account: a platform admin who names
+        // none gets the only account, or must choose one when there are
+        // several (or none exist). No account resolved is a rejection.
         let accountId = input.accountId;
         if (
           accountId === undefined &&
@@ -1107,15 +1101,16 @@ export async function createAgent(
           });
           if (accounts.length === 1) {
             accountId = (accounts[0] as { id: string }).id;
-          } else if (accounts.length > 1) {
-            return {
-              ok: false,
-              errorCode: "account_required",
-              errorMessage: ACCOUNT_REQUIRED_MESSAGE,
-            };
           }
         }
-        if (accountId !== undefined && tx) {
+        if (accountId === undefined) {
+          return {
+            ok: false,
+            errorCode: "account_required",
+            errorMessage: ACCOUNT_REQUIRED_MESSAGE,
+          };
+        }
+        if (tx) {
           const denied = await checkAccountQuota(tx, accountId, {
             enforceQuota: input.memberCreator?.platformAdmin !== true,
           });
@@ -1128,7 +1123,7 @@ export async function createAgent(
           deps.templateReconcile?.resolveSettings
         ) {
           const settings = await deps.templateReconcile.resolveSettings(
-            { accountId: accountId ?? null, specialty },
+            { accountId, specialty },
             tx,
           );
           restrictSlackToMembers =
@@ -1141,7 +1136,7 @@ export async function createAgent(
             selfHosted: !inCluster,
             specialty,
             restrictSlackToMembers,
-            ...(accountId !== undefined ? { accountId } : {}),
+            accountId,
             ...(ownerEmail !== undefined ? { ownerEmail } : {}),
             ...(input.templateDetached ? { templateDetached: true } : {}),
           },
@@ -1278,7 +1273,7 @@ export async function createAgent(
             if (tx) {
               const ensured = await ensureAccountMember(tx, {
                 email,
-                agentAccountId: accountId ?? null,
+                agentAccountId: accountId,
                 ...(input.memberCreator
                   ? { creator: input.memberCreator }
                   : {}),

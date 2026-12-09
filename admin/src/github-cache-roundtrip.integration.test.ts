@@ -43,6 +43,7 @@ import {
 } from "./installation-ports.ts";
 import { createInstallationReposPort } from "./installation-repos-service.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -229,6 +230,7 @@ describeOrSkip("GitHub repo cache round trip (integration)", () => {
   async function makeAgent(accountId: string | null) {
     const agent = await prisma.agent.create({
       data: {
+        accountId: await defaultAccountId(prisma),
         name: `roundtrip-${agentIds.length}`,
         githubUsername: USERNAME,
         repos: ["acme/a"],
@@ -301,17 +303,22 @@ describeOrSkip("GitHub repo cache round trip (integration)", () => {
     await prisma.$disconnect();
   });
 
-  it("null-account lookup App: every reader reads the deployment-keyed snapshots", async () => {
-    const agentId = await makeAgent(null);
+  it("deployment-wide lookup App: every reader reads the deployment-keyed lookup snapshots", async () => {
+    const acct = await makeAccount("roundtrip-deployment-wide");
+    const agentId = await makeAgent(acct);
     const apps: Apps = {
-      byScope: new Map([[null, { ownerAccountId: null, orgs: ["acme"] }]]),
+      byScope: new Map([
+        [null, { ownerAccountId: null, orgs: ["acme"] }],
+        [acct, { ownerAccountId: null, orgs: ["acme"] }],
+      ]),
     };
-    const installer = await refresh(apps, null);
+    const installer = await refresh(apps, acct);
 
-    // The writers filed everything under the deployment key.
+    // The lookup snapshot is filed under the deployment key (its owner), the
+    // agent App snapshot under the agent's own account.
     const snaps = await prisma.gitHubRepoSnapshot.findMany();
     expect(snaps.map((s) => [s.appKind, s.accountId, s.org]).sort()).toEqual([
-      ["agent", DEPLOYMENT_WIDE_ACCOUNT_KEY, "acme"],
+      ["agent", acct, "acme"],
       ["lookup", DEPLOYMENT_WIDE_ACCOUNT_KEY, "acme"],
     ]);
 

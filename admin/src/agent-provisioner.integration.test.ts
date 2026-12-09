@@ -46,6 +46,7 @@ import type {
   ServiceIntegration,
 } from "./service-integration.ts";
 import type { SlackProvisioningClient } from "./slack-provisioning-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -96,7 +97,9 @@ describeOrSkip("KubernetesAgentProvisioner (integration)", () => {
   });
 
   async function createAgent(name = "Test Agent"): Promise<string> {
-    const agent = await prisma.agent.create({ data: { name } });
+    const agent = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name },
+    });
     return agent.id;
   }
 
@@ -628,7 +631,9 @@ describeOrSkip(
     async function createAgentWithSlackEnv(
       name = "Journey Agent",
     ): Promise<string> {
-      const agent = await prisma.agent.create({ data: { name } });
+      const agent = await prisma.agent.create({
+        data: { accountId: await defaultAccountId(prisma), name },
+      });
       // Plaintext SLACK_APP_ID — identity `decrypt` below treats env values as
       // unencrypted in this test, matching agent-deletion.unit.test.ts's FakePrisma
       // convention, so the Slack deletion branch is exercised end-to-end.

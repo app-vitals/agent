@@ -18,6 +18,7 @@ import {
   resolveViewerRole,
 } from "./caller-scope.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -54,7 +55,9 @@ describeOrSkip("caller scope role resolver (integration)", () => {
       data: { name: "a2", accountId: account.id },
     });
     accountAgentIds = [a1.id, a2.id];
-    const side = await prisma.agent.create({ data: { name: "side" } });
+    const side = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "side" },
+    });
     sideAgentId = side.id;
     await agentMemberService.add(side.id, "member@acme.com");
   });

@@ -18,7 +18,6 @@ import type { PrismaClient } from "../prisma/client/client.ts";
 import {
   crawlAgentInstallation,
   crawlAgentInstallations,
-  DEPLOYMENT_WIDE_ACCOUNT_KEY,
 } from "./github-agent-installation-crawler.ts";
 import { lazyInstallerClient } from "./github-installation-wiring.ts";
 import {
@@ -30,6 +29,7 @@ import {
 import type { CrawlSnapshot, CrawlStore } from "./github-repo-crawler.ts";
 import { PrismaInstallationAgents } from "./installation-ports.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 interface CassetteEntry {
   status: number;
@@ -329,7 +329,11 @@ describeOrSkip(
       apps: { appId: string; slug?: string; clientId?: string }[],
     ) {
       const agent = await prisma.agent.create({
-        data: { name: `per-app-${agentIds.length}`, repos: [] },
+        data: {
+          accountId: await defaultAccountId(prisma),
+          name: `per-app-${agentIds.length}`,
+          repos: [],
+        },
       });
       agentIds.push(agent.id);
       for (const [priority, app] of apps.entries()) {
@@ -349,8 +353,8 @@ describeOrSkip(
       return rec;
     }
 
-    const snapshots = (appRef: string) =>
-      cache.listAgentSnapshots(DEPLOYMENT_WIDE_ACCOUNT_KEY, appRef);
+    const snapshots = async (appRef: string) =>
+      cache.listAgentSnapshots(await defaultAccountId(prisma), appRef);
 
     it("records each App's installation, repos and repository selection in its own snapshot", async () => {
       const agent = await agentWithApps([
@@ -431,7 +435,7 @@ describeOrSkip(
       await prisma.gitHubRepoSnapshot.deleteMany();
       await crawlAgentInstallation({
         agent: {
-          accountId: null,
+          accountId: await defaultAccountId(prisma),
           appId: 777,
           clientId: "Iv1.agentapp0001",
           slug: "doc-agent",

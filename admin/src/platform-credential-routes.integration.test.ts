@@ -18,6 +18,7 @@ import { AgentService } from "./agents.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
 import { deriveAdminPolicy } from "./default-credential-routes.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 import { makeTokenCrypto } from "./token-crypto.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
@@ -93,9 +94,13 @@ describeOrSkip("platform credential routes (real DB)", () => {
     const crypto = makeTokenCrypto(KEY);
     const tokens = new AgentTokenService(prisma);
     const envs = new AgentEnvService(prisma, crypto);
-    agentId = (await prisma.agent.create({ data: { name: "Platform A" } })).id;
-    otherAgentId = (await prisma.agent.create({ data: { name: "Platform B" } }))
-      .id;
+    const accountId = await defaultAccountId(prisma);
+    agentId = (
+      await prisma.agent.create({ data: { name: "Platform A", accountId } })
+    ).id;
+    otherAgentId = (
+      await prisma.agent.create({ data: { name: "Platform B", accountId } })
+    ).id;
     runtimeKey = (await tokens.create(agentId, "rt", "runtime")).rawToken;
     toolsKey = (await tokens.create(agentId, "tl", "tools")).rawToken;
     otherRuntimeKey = (await tokens.create(otherAgentId, "rt", "runtime"))

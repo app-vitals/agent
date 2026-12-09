@@ -99,14 +99,6 @@ export const AUDIT_ACTIONS_MEMBERSHIP: readonly AuditActionEntry[] = [
   },
   {
     method: "POST",
-    path: "/admin/accounts/:id/agents/unassign",
-    action: "account.agent.unassign",
-    targetType: "account",
-    targetParam: "id",
-    accountParam: "id",
-  },
-  {
-    method: "POST",
     path: "/admin/accounts/:id/members/add",
     action: "account.member.add",
     targetType: "account-member",

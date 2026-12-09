@@ -105,21 +105,14 @@ describeOrSkip("/account-lookup/by-repos API (integration)", () => {
     expect(body.repos).toEqual([{ repo: "acme/WIDGETS", accountIds: [a] }]);
   });
 
-  it("counts an agent with no account as the default (oldest) account", async () => {
-    const a = await account("A");
-    await new Promise((r) => setTimeout(r, 5));
-    await account("B");
-    await prisma.agent.create({
-      data: { name: "x", repos: ["acme/widgets"] },
-    });
-    const body = await lookup(["acme/widgets"]);
-    expect(body.repos).toEqual([{ repo: "acme/widgets", accountIds: [a] }]);
-  });
-
-  it("reports the single-account case and resolves no-account agents to it", async () => {
+  it("reports the single-account case", async () => {
     const a = await account("A");
     await prisma.agent.create({
-      data: { name: "x", repos: ["acme/widgets"] },
+      data: {
+        accountId: a,
+        name: "x",
+        repos: ["acme/widgets"],
+      },
     });
     const body = await lookup(["acme/widgets"]);
     expect(body.singleAccount).toBe(true);
