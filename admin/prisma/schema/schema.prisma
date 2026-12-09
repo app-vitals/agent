@@ -4,7 +4,7 @@
 // McpOAuthRequest, AgentCronJob, AgentTool, AgentToken,
 // AgentPlugin, AgentMarketplace, AgentTemplate, AgentTemplateItem, SlackConfigToken,
 // plus the coding-owned models in coding.prisma (AgentWorkQueueSnapshot,
-// AgentPhaseMethodology, SessionFollow, SessionAlertState).
+// AgentPhaseMethodology).
 // Agent is a first-class model (standalone, not embedded in a User model).
 //
 // WARNING: This schema uses DATABASE_URL_SHIPWRIGHT_ADMIN — a dedicated database
@@ -813,29 +813,12 @@ model ChatThreadWatch {
 
 // ─── User Notification Prefs ─────────────────────────────────────────────────
 // One row per user, holding their notification preferences. `memberId` (AccountMember.id) is
-// the primary key (one row per user, not per session). `autoFollowSessions`
-// controls whether sessions *visible to* the user (any session in an agent or
-// repo they can see — not only sessions they started) are auto-followed by
-// session-alert-sweeper.ts; `autoFollowSince` records when that behavior was
-// turned on (null if never explicitly set), and the sweeper skips
-// auto-following sessions that were already waiting before that moment. When
-// it is null the sweeper falls back to this row's `createdAt` as the boundary
-// — `autoFollowSessions` defaults to true and a row is created just by loading
-// the settings page, so "null" must not mean "no boundary", or the first sweep
-// would back-follow and immediately push the whole waiting backlog. Rows that
-// predate the sweeper were stamped once by
-// 20260911000000_backfill_auto_follow_since.
-// `reminderHourLocal` is validated to be an integer in
-// [0, 23] at the service layer (session-follow-service.ts), not here — Prisma
-// has no native CHECK constraint support in this schema style.
+// the primary key (one row per user, not per session).
 model UserPrefs {
-  memberId           String    @id // AccountMember.id
-  timezone           String? // IANA zone name, validated in UserPrefsService
-  autoFollowSessions Boolean   @default(true)
-  reminderHourLocal  Int       @default(9)
-  autoFollowSince    DateTime?
-  createdAt          DateTime  @default(now())
-  updatedAt          DateTime  @updatedAt
+  memberId  String   @id // AccountMember.id
+  timezone  String? // IANA zone name, validated in UserPrefsService
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@map("UserPrefs")
 }
