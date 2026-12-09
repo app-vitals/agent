@@ -29,7 +29,6 @@ import {
 import type { CrawlSnapshot, CrawlStore } from "./github-repo-crawler.ts";
 import { PrismaInstallationAgents } from "./installation-ports.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
-import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 interface CassetteEntry {
   status: number;
@@ -271,6 +270,23 @@ describe("crawlAgentInstallation through the installer client (integration)", ()
     expect(store.snap).toBeNull();
   });
 
+  it("never crawls an agent without an account, and files nothing under a deployment key", async () => {
+    const { client, store, paths } = setup({
+      installs: "org_installations_agent",
+    });
+    const res = await crawlAgentInstallation({
+      agent: { accountId: null, appId: 777, clientId: "Iv1.agentapp0001" },
+      org: "acme-eng",
+      client,
+      store,
+      clock,
+    });
+    expect(res).toEqual({ outcome: "skipped_no_account", pagesFetched: 0 });
+    expect(paths).toEqual([]);
+    expect(store.key).toBeNull();
+    expect(store.snap).toBeNull();
+  });
+
   it("ends the run on a 429 with the retry-after reset recorded", async () => {
     const { client, store } = setup({
       installs: "org_installations_agent",
@@ -304,6 +320,7 @@ describeOrSkip(
     let prisma: PrismaClient;
     let cache: GitHubRepoCacheService;
     const agentIds: string[] = [];
+    const accountIds: string[] = [];
     const noEnv = { getConfigBundle: async () => ({ env: {} }) } as never;
 
     beforeEach(async () => {
@@ -321,18 +338,26 @@ describeOrSkip(
         await prisma.agent.deleteMany({ where: { id: { in: agentIds } } });
         agentIds.length = 0;
       }
+      if (accountIds.length > 0) {
+        await prisma.account.deleteMany({ where: { id: { in: accountIds } } });
+        accountIds.length = 0;
+      }
       await prisma.$disconnect();
     });
 
-    /** An agent whose AgentGitHubApp rows are the given apps (priority = index). */
+    /** An agent of its own account whose AgentGitHubApp rows are the given apps (priority = index). */
     async function agentWithApps(
       apps: { appId: string; slug?: string; clientId?: string }[],
     ) {
+      const account = await prisma.account.create({
+        data: { name: `crawl-acct-${accountIds.length}` },
+      });
+      accountIds.push(account.id);
       const agent = await prisma.agent.create({
         data: {
-          accountId: await defaultAccountId(prisma),
           name: `per-app-${agentIds.length}`,
           repos: [],
+          accountId: account.id,
         },
       });
       agentIds.push(agent.id);
@@ -353,8 +378,13 @@ describeOrSkip(
       return rec;
     }
 
-    const snapshots = async (appRef: string) =>
-      cache.listAgentSnapshots(await defaultAccountId(prisma), appRef);
+    const snapshots = (
+      accountId: string | null | undefined,
+      appRef: string,
+    ) => {
+      if (!accountId) throw new Error("agent has no account");
+      return cache.listAgentSnapshots(accountId, appRef);
+    };
 
     it("records each App's installation, repos and repository selection in its own snapshot", async () => {
       const agent = await agentWithApps([
@@ -380,7 +410,7 @@ describeOrSkip(
         [333, "not_installed"],
       ]);
 
-      const [first] = await snapshots("777");
+      const [first] = await snapshots(agent.accountId, "777");
       expect(first).toMatchObject({
         org: "acme-eng",
         repositorySelection: "selected",
@@ -389,7 +419,7 @@ describeOrSkip(
       });
       expect(first?.repos).toHaveLength(3);
 
-      const [second] = await snapshots("111");
+      const [second] = await snapshots(agent.accountId, "111");
       expect(second).toMatchObject({
         org: "acme-eng",
         repositorySelection: "all",
@@ -400,7 +430,12 @@ describeOrSkip(
         "acme-eng/r10002",
       ]);
 
-      const [absent] = await snapshots("333");
+      const [absent] = await snapshots(agent.accountId, "333");
+      expect(
+        await prisma.gitHubRepoSnapshot.count({
+          where: { accountId: "deployment" },
+        }),
+      ).toBe(0);
       expect(absent).toMatchObject({
         repositorySelection: null,
         totalCount: 0,
@@ -414,7 +449,7 @@ describeOrSkip(
         { appId: "777", clientId: "Iv1.agentapp0001", slug: "doc-agent" },
       ]);
       const shape = async () =>
-        (await snapshots("777")).map((s) => ({
+        (await snapshots(agent.accountId, "777")).map((s) => ({
           org: s.org,
           completedAt: s.completedAt,
           totalCount: s.totalCount,
@@ -435,7 +470,7 @@ describeOrSkip(
       await prisma.gitHubRepoSnapshot.deleteMany();
       await crawlAgentInstallation({
         agent: {
-          accountId: await defaultAccountId(prisma),
+          accountId: agent.accountId,
           appId: 777,
           clientId: "Iv1.agentapp0001",
           slug: "doc-agent",

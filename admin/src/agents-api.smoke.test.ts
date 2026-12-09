@@ -7731,6 +7731,7 @@ describe("admin API — agent App installation repos and GitHub Sync (IRM-1.2, I
             ? null
             : {
                 id: AGENT_ID,
+                accountId: "acct-1",
                 repos: [...state.repos],
                 githubUsername:
                   opts.username === undefined ? "dev" : opts.username,
