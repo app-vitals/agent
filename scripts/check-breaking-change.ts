@@ -56,6 +56,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  type ChildOutcome,
+  Diagnostics,
+  childTimeoutMs,
+  describeSpawn,
+  summarizeOutcome,
+} from "./check-breaking-change-diag.ts";
+import {
   type Classification,
   classifyExportedTs,
   isExportedSurfaceInput,
@@ -87,11 +94,7 @@ export const OPENAPI_SPECS: readonly string[] = [
   "chat/openapi.json",
 ];
 
-export type OasdiffOutcome = {
-  status: number | null;
-  /** True when the binary could not be spawned. */
-  error?: boolean;
-};
+export type OasdiffOutcome = ChildOutcome;
 
 /** With --fail-on ERR: exit 0 = clean, exit 1 = breaking, anything else = failure. */
 export function interpretOasdiff(o: OasdiffOutcome): Classification {
@@ -259,12 +262,7 @@ export function isMigrationSql(file: string): boolean {
   );
 }
 
-export type SquawkOutcome = {
-  status: number | null;
-  stdout: string;
-  /** True when the binary could not be spawned. */
-  error?: boolean;
-};
+export type SquawkOutcome = ChildOutcome & { stdout: string };
 
 export type SquawkVerdict =
   | { kind: "failed" }
@@ -479,10 +477,14 @@ function classifyOpenApi(
     mergeBase?: (base: string, head: string) => string;
     readSpec?: (rev: string, path: string) => string | null;
     oasdiff?: (baseSpec: string, headSpec: string) => OasdiffOutcome;
+    diag?: Diagnostics;
   },
 ): Classification {
-  const { mergeBase, readSpec, oasdiff } = deps;
-  if (!mergeBase || !readSpec || !oasdiff) return "failed";
+  const { mergeBase, readSpec, oasdiff, diag } = deps;
+  if (!mergeBase || !readSpec || !oasdiff) {
+    diag?.fail("oasdiff", undefined, "OpenAPI classifier dependency missing");
+    return "failed";
+  }
   try {
     const mb = mergeBase(base, head);
     let breaking = false;
@@ -494,12 +496,19 @@ function classifyOpenApi(
         breaking = true; // spec removed
         continue;
       }
-      const c = interpretOasdiff(oasdiff(before, after));
-      if (c === "failed") return "failed";
+      const outcome = diag
+        ? diag.time("oasdiff", () => oasdiff(before, after))
+        : oasdiff(before, after);
+      const c = interpretOasdiff(outcome);
+      if (c === "failed") {
+        diag?.fail("oasdiff", outcome, "oasdiff failed or exited unexpectedly");
+        return "failed";
+      }
       if (c === "breaking") breaking = true;
     }
     return breaking ? "breaking" : "clean";
-  } catch {
+  } catch (err) {
+    diag?.failWith(err, "oasdiff");
     return "failed";
   }
 }
@@ -556,13 +565,26 @@ function classifyExportsTs(
   head: string,
   deps: {
     mergeBase?: (base: string, head: string) => string;
-    exportsClassifier?: (mergeBase: string, head: string) => Classification;
+    exportsClassifier?: (
+      mergeBase: string,
+      head: string,
+      diag?: Diagnostics,
+    ) => Classification;
+    diag?: Diagnostics;
   },
 ): Classification {
-  if (!deps.mergeBase || !deps.exportsClassifier) return "failed";
+  if (!deps.mergeBase || !deps.exportsClassifier) {
+    deps.diag?.fail(
+      "exports classify",
+      undefined,
+      "exports classifier dependency missing",
+    );
+    return "failed";
+  }
   try {
-    return deps.exportsClassifier(deps.mergeBase(base, head), head);
-  } catch {
+    return deps.exportsClassifier(deps.mergeBase(base, head), head, deps.diag);
+  } catch (err) {
+    deps.diag?.failWith(err, "exports classify");
     return "failed";
   }
 }
@@ -588,10 +610,14 @@ function classifyMigrations(
   deps: {
     readSpec?: (rev: string, path: string) => string | null;
     squawk?: (sql: string) => SquawkOutcome;
+    diag?: Diagnostics;
   },
 ): { verdict: Classification; rules: string[]; suppressed?: boolean } {
-  const { readSpec, squawk } = deps;
-  if (!readSpec || !squawk) return { verdict: "failed", rules: [] };
+  const { readSpec, squawk, diag } = deps;
+  if (!readSpec || !squawk) {
+    diag?.fail("squawk", undefined, "squawk classifier dependency missing");
+    return { verdict: "failed", rules: [] };
+  }
   const rules = new Set<string>();
   try {
     for (const path of files) {
@@ -600,12 +626,23 @@ function classifyMigrations(
       if (hasSquawkSuppression(sql)) {
         return { verdict: "failed", rules: [], suppressed: true };
       }
-      const v = interpretSquawk(squawk(sql));
-      if (v.kind === "failed") return { verdict: "failed", rules: [] };
+      const outcome = diag
+        ? diag.time("squawk", () => squawk(sql))
+        : squawk(sql);
+      const v = interpretSquawk(outcome);
+      if (v.kind === "failed") {
+        diag?.fail(
+          "squawk",
+          outcome,
+          "squawk failed, exited unexpectedly or produced output that could not be interpreted",
+        );
+        return { verdict: "failed", rules: [] };
+      }
       if (v.kind === "breaking") for (const r of v.rules) rules.add(r);
       if (hasUniqueIndexCreation(sql)) rules.add(UNIQUE_INDEX_RULE);
     }
-  } catch {
+  } catch (err) {
+    diag?.failWith(err, "squawk");
     return { verdict: "failed", rules: [] };
   }
   return { verdict: rules.size > 0 ? "breaking" : "clean", rules: [...rules] };
@@ -643,7 +680,13 @@ export interface RunOptions {
    * Classifies the exported TypeScript surface of lib, runtime and admin
    * between the merge base and head (declaration emit + break-check).
    */
-  exportsClassifier?: (mergeBase: string, head: string) => Classification;
+  exportsClassifier?: (
+    mergeBase: string,
+    head: string,
+    diag?: Diagnostics,
+  ) => Classification;
+  /** Collects phase timings and failure detail; created per run when absent. */
+  diag?: Diagnostics;
   /** Runs `squawk --reporter json` on one migration's SQL. */
   squawk?: (sql: string) => SquawkOutcome;
   makeClients?: (e: Record<string, string | undefined>) => {
@@ -652,9 +695,28 @@ export interface RunOptions {
   };
 }
 
+/** Runs the gate and appends the failure detail (on a failed verdict) and per-phase timings. */
 export async function run(
   env: Record<string, string | undefined>,
   deps: RunOptions,
+): Promise<{ code: number; messages: string[] }> {
+  const diag =
+    deps.diag ?? new Diagnostics({ env, timeoutMs: childTimeoutMs(env) });
+  const r = await runGate(env, { ...deps, diag }, diag);
+  return {
+    code: r.code,
+    messages: [
+      ...r.messages,
+      ...(r.code === 0 ? [] : diag.failureLines()),
+      ...diag.timingLines(),
+    ],
+  };
+}
+
+async function runGate(
+  env: Record<string, string | undefined>,
+  deps: RunOptions,
+  diag: Diagnostics,
 ): Promise<{ code: number; messages: string[] }> {
   if (env.GITHUB_EVENT_NAME !== "pull_request") {
     return {
@@ -820,7 +882,9 @@ export async function run(
     taskStore: createTaskStoreClient(tsUrl, tsToken),
     consumers: createConsumersClient(cUrl, getJson, cKey),
   };
-  const result = await evaluate({ repo, prNumber, ...clients });
+  const result = await diag.timeAsync("downstream lookup", () =>
+    evaluate({ repo, prNumber, ...clients }),
+  );
   return {
     code: result.ok ? 0 : 1,
     messages: [
@@ -832,30 +896,46 @@ export async function run(
 
 if (import.meta.main) {
   const { spawnSync } = await import("node:child_process");
-  const exportsDeps = await realExportsDeps(process.cwd(), process.env);
+  const timeout = childTimeoutMs(process.env);
+  const diag = new Diagnostics({ env: process.env, timeoutMs: timeout });
+  // Every child gets the timeout and a SIGKILL on expiry; output is captured, never inherited.
+  const child = { timeout, killSignal: "SIGKILL" as const };
+  const exportsDeps = await realExportsDeps(process.cwd(), process.env, diag);
   const configPath = process.argv[2] ?? ".shipwright/contract.json";
   const { code, messages } = await run(process.env, {
+    diag,
     contractPaths: parseContractPaths(readFileSync(configPath, "utf8")),
     mergeBase: (base, head) => {
       const r = spawnSync("git", ["merge-base", base, head], {
         encoding: "utf8",
+        ...child,
       });
-      if (r.status !== 0) throw new Error("git merge-base failed");
+      if (r.status !== 0) {
+        throw new Error(
+          `git merge-base failed (${summarizeOutcome(describeSpawn(r))})`,
+        );
+      }
       return r.stdout.trim();
     },
     readSpec: (rev, path) => {
       const r = spawnSync("git", ["show", `${rev}:${path}`], {
         encoding: "utf8",
         maxBuffer: 256 * 1024 * 1024,
+        ...child,
       });
       if (r.status === 0) return r.stdout;
-      const exists = spawnSync("git", ["cat-file", "-e", `${rev}:${path}`]);
+      const exists = spawnSync("git", ["cat-file", "-e", `${rev}:${path}`], {
+        ...child,
+      });
       if (exists.status !== 0) return null; // absent at that revision
-      throw new Error("git show failed");
+      throw new Error(
+        `git show failed (${summarizeOutcome(describeSpawn(r))})`,
+      );
     },
     exportsClassifier: (mb, head) =>
       classifyExportedTs(mb, head, {
         ...exportsDeps,
+        diag,
         checkAll: process.env.BREAK_CHECK_ALL === "1",
       }),
     squawk: (sql) => {
@@ -870,13 +950,9 @@ if (import.meta.main) {
         const r = spawnSync(
           "squawk",
           ["--config", config, "--reporter", "json", file],
-          { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, cwd: dir },
+          { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, cwd: dir, ...child },
         );
-        return {
-          status: r.signal ? null : r.status,
-          stdout: r.stdout ?? "",
-          error: !!r.error,
-        };
+        return { ...describeSpawn(r), stdout: r.stdout ?? "" };
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
@@ -889,9 +965,11 @@ if (import.meta.main) {
         writeFileSync(a, baseSpec);
         writeFileSync(b, headSpec);
         const r = spawnSync("oasdiff", ["breaking", a, b, "--fail-on", "ERR"], {
-          stdio: "ignore",
+          encoding: "utf8",
+          maxBuffer: 64 * 1024 * 1024,
+          ...child,
         });
-        return { status: r.signal ? null : r.status, error: !!r.error };
+        return describeSpawn(r);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
@@ -899,8 +977,13 @@ if (import.meta.main) {
     changedFiles: (base, head) => {
       const r = spawnSync("git", ["diff", "--name-only", `${base}...${head}`], {
         encoding: "utf8",
+        ...child,
       });
-      if (r.status !== 0) throw new Error("git diff failed");
+      if (r.status !== 0) {
+        throw new Error(
+          `git diff failed (${summarizeOutcome(describeSpawn(r))})`,
+        );
+      }
       return parseDiffNames(r.stdout);
     },
   });
