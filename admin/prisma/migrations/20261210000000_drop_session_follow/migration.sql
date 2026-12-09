@@ -1,15 +1,13 @@
 -- SFR-2.1: contract step. Session follow and session alerts moved out of the
--- platform; nothing reads or writes these tables or columns any more.
--- Drops data (follow rows, alert state and per-user follow preferences).
--- UserPrefs.timezone stays.
+-- platform; nothing reads or writes these tables any more.
+-- Drops data (follow rows and alert state).
+-- The retired UserPrefs follow columns (autoFollowSessions, reminderHourLocal,
+-- autoFollowSince) are kept for one release so pods still on the previous
+-- image, which select every UserPrefs column, keep working during the rolling
+-- update and after a rollback. A follow-up migration drops them.
 
 -- DropTable
 DROP TABLE "SessionFollow";
 
 -- DropTable
 DROP TABLE "SessionAlertState";
-
--- AlterTable
-ALTER TABLE "UserPrefs" DROP COLUMN "autoFollowSessions",
-DROP COLUMN "reminderHourLocal",
-DROP COLUMN "autoFollowSince";

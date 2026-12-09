@@ -2,11 +2,12 @@
  * admin/src/drop-session-follow-migration.integration.test.ts
  * Migration test for 20261210000000_drop_session_follow (SFR-2.1 contract
  * step): applied on a database still holding follow rows, it drops the
- * follow/alert tables and the follow columns on UserPrefs, and keeps each
- * UserPrefs row with its timezone.
+ * follow/alert tables and leaves UserPrefs untouched. The retired follow
+ * columns stay for one release (rollout/rollback safety), so every UserPrefs
+ * row keeps its timezone and its follow columns.
  *
- * The dropped table and column names are read from the migration itself, so
- * this test asserts the migration does what it says without restating them.
+ * The dropped table names are read from the migration itself, so this test
+ * asserts the migration does what it says without restating them.
  *
  * Requires DATABASE_URL_ADMIN_TEST; skips otherwise.
  */
@@ -33,20 +34,16 @@ const dropSql = migrationSql(DROP);
 const DROPPED_TABLES = [...dropSql.matchAll(/DROP TABLE "(\w+)"/g)].map(
   (m) => m[1] as string,
 );
-const DROPPED_COLUMNS = [...dropSql.matchAll(/DROP COLUMN "(\w+)"/g)].map(
-  (m) => m[1] as string,
-);
 
 describe("drop session follow migration SQL", () => {
-  it("drops two tables and three UserPrefs columns, never timezone", () => {
+  it("drops two tables and leaves UserPrefs alone", () => {
     expect(DROPPED_TABLES).toHaveLength(2);
-    expect(DROPPED_COLUMNS).toHaveLength(3);
-    expect(dropSql).toContain(`ALTER TABLE "UserPrefs" DROP COLUMN`);
-    expect(DROPPED_COLUMNS).not.toContain("timezone");
+    expect(dropSql).not.toMatch(/DROP COLUMN/);
+    expect(dropSql).not.toMatch(/ALTER TABLE "UserPrefs"/);
   });
 
-  it("is the newest migration", () => {
-    expect(ALL_MIGRATIONS.at(-1)).toBe(DROP);
+  it("is a known migration", () => {
+    expect(ALL_MIGRATIONS).toContain(DROP);
   });
 });
 
@@ -99,14 +96,18 @@ describeOrSkip("drop session follow migration", () => {
        VALUES ('m1','Europe/Paris',now()),('m2',NULL,now())`,
     );
     const before = await columnsOf("UserPrefs");
-    for (const c of DROPPED_COLUMNS) expect(before).toContain(c);
 
     await client.query(dropSql);
 
     for (const t of DROPPED_TABLES) expect(await tableExists(t)).toBe(false);
-    const after = await columnsOf("UserPrefs");
-    for (const c of DROPPED_COLUMNS) expect(after).not.toContain(c);
-    expect(after).toEqual(["createdAt", "memberId", "timezone", "updatedAt"]);
+    expect(await columnsOf("UserPrefs")).toEqual(before);
+    for (const c of [
+      "autoFollowSessions",
+      "reminderHourLocal",
+      "autoFollowSince",
+    ]) {
+      expect(before).toContain(c);
+    }
     const { rows } = await client.query(
       `SELECT "memberId","timezone" FROM "UserPrefs" ORDER BY "memberId"`,
     );

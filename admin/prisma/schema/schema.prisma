@@ -814,11 +814,18 @@ model ChatThreadWatch {
 // ─── User Notification Prefs ─────────────────────────────────────────────────
 // One row per user, holding their notification preferences. `memberId` (AccountMember.id) is
 // the primary key (one row per user, not per session).
+// `autoFollowSessions`, `reminderHourLocal` and `autoFollowSince` are retired:
+// nothing reads or writes them. They stay declared (and in the database) for
+// one release so a rolling update or an image rollback to a build that still
+// selects them keeps working; a follow-up migration drops them.
 model UserPrefs {
-  memberId  String   @id // AccountMember.id
-  timezone  String? // IANA zone name, validated in UserPrefsService
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  memberId           String    @id // AccountMember.id
+  timezone           String? // IANA zone name, validated in UserPrefsService
+  autoFollowSessions Boolean   @default(true) // retired, dropped in a follow-up release
+  reminderHourLocal  Int       @default(9) // retired, dropped in a follow-up release
+  autoFollowSince    DateTime? // retired, dropped in a follow-up release
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
   @@map("UserPrefs")
 }
