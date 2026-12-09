@@ -47,7 +47,7 @@ describe("docs/admin-console-glossary.md", () => {
     expect(missingAnchors(doc, [...anchors])).toEqual([]);
   });
 
-  it("keeps all 38 platform sections", () => {
-    expect(h4Ids(doc).size).toBe(38);
+  it("keeps all 37 platform sections", () => {
+    expect(h4Ids(doc).size).toBe(37);
   });
 });

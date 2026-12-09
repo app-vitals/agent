@@ -162,22 +162,22 @@ const ownerScope: CallerScope = {
 describe("/admin/settings/templates smoke", () => {
   it("renders the page with the scope picker for an admin", async () => {
     const { app } = setup();
-    const res = await app.request(`${BASE}?accountId=`);
+    const res = await app.request(BASE);
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).toContain("Deployment-wide");
+    expect(html).not.toContain("Deployment-wide");
     expect(html).toContain("Acme");
     expect(html).toContain("Globex");
     expect(html).toContain("All agent types");
     expect(html).toContain("Type reviewer");
   });
 
-  it("creates a deployment-wide secret env var and shows it masked", async () => {
+  it("creates an account secret env var and shows it masked", async () => {
     const { app, rows, secrets } = setup({ accounts: 1 });
     const res = await app.request(
       `${BASE}/items`,
       form({
-        accountId: "",
+        accountId: "acct-1",
         specialty: "",
         kind: "env",
         key: "API_KEY",
@@ -186,7 +186,7 @@ describe("/admin/settings/templates smoke", () => {
       }),
     );
     expect(res.status).toBe(302);
-    expect(rows[0]).toMatchObject({ accountId: null, specialty: null });
+    expect(rows[0]).toMatchObject({ accountId: "acct-1", specialty: null });
     expect(secrets.get("t1:API_KEY")).toBe("s3cr3t");
     const page = await app.request(res.headers.get("location") as string);
     const html = await page.text();
@@ -224,7 +224,7 @@ describe("/admin/settings/templates smoke", () => {
     await app.request(
       `${BASE}/items`,
       form({
-        accountId: "",
+        accountId: "acct-1",
         specialty: "",
         kind: "cron",
         key: "digest",
@@ -245,7 +245,7 @@ describe("/admin/settings/templates smoke", () => {
     const res = await app.request(
       `${BASE}/items`,
       form({
-        accountId: "",
+        accountId: "acct-1",
         specialty: "",
         kind: "env",
         key: "SLACK_BOT_TOKEN",
@@ -264,7 +264,7 @@ describe("/admin/settings/templates smoke", () => {
     const res = await app.request(
       `${BASE}/items`,
       form({
-        accountId: "",
+        accountId: "acct-1",
         specialty: "ghost",
         kind: "tool",
         key: "Bash",
@@ -302,7 +302,7 @@ describe("/admin/settings/templates smoke", () => {
     const { app, rows } = setup({ accounts: 1 });
     rows.push({
       id: "t-seed",
-      accountId: null,
+      accountId: "acct-1",
       specialty: null,
       createdAt: now,
       updatedAt: now,
@@ -347,7 +347,7 @@ describe("/admin/settings/templates smoke", () => {
     for (const path of ["items", "items/delete", "delete"]) {
       const res = await app.request(
         `${BASE}/${path}`,
-        form({ accountId: "", specialty: "", kind: "tool", key: "Bash" }),
+        form({ accountId: "acct-1", specialty: "", kind: "tool", key: "Bash" }),
       );
       expect(res.status).toBe(403);
     }
@@ -370,7 +370,7 @@ describe("/admin/settings/templates smoke", () => {
 });
 
 describe("/admin/settings/templates marketplace items (TMK-3.1)", () => {
-  const scope = { accountId: "", specialty: "" };
+  const scope = { accountId: "acct-1", specialty: "" };
 
   it("creates a marketplace item with name, source and ref and lists it", async () => {
     const { app, rows } = setup({ accounts: 1 });
@@ -451,25 +451,31 @@ describe("/admin/settings/templates marketplace items (TMK-3.1)", () => {
 });
 
 describe("/admin/settings/templates with several accounts", () => {
-  it("opens the first account when none is named and hides the deployment-wide option", async () => {
+  it("opens the first account when none is named; no deployment-wide option", async () => {
     const { app } = setup();
     const html = await (await app.request(BASE)).text();
     expect(html).toContain('<option value="acct-1" selected>Acme</option>');
-    expect(html).not.toContain("Deployment-wide (all accounts)");
+    expect(html).toContain('<option value="acct-2">Globex</option>');
+    expect(html).not.toContain("Deployment-wide");
     expect(html).not.toContain("cannot be created or changed");
   });
 
-  it("still opens the deployment-wide scope on request, with a notice", async () => {
-    const { app } = setup();
-    const html = await (await app.request(`${BASE}?accountId=`)).text();
-    expect(html).toContain("Deployment-wide (all accounts)");
-    expect(html).toContain("cannot be created or changed");
-  });
-
-  it("with one account the deployment-wide scope is the default", async () => {
-    const { app } = setup({ accounts: 1 });
-    const html = await (await app.request(BASE)).text();
-    expect(html).toContain("Deployment-wide (all accounts)");
-    expect(html).not.toContain("cannot be created or changed");
+  it("edits one account at a time and keeps the other untouched", async () => {
+    const { app, rows } = setup();
+    await app.request(
+      `${BASE}/items`,
+      form({
+        accountId: "acct-2",
+        specialty: "",
+        kind: "tool",
+        key: "ZedTool",
+      }),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.accountId).toBe("acct-2");
+    const one = await (await app.request(`${BASE}?accountId=acct-1`)).text();
+    const two = await (await app.request(`${BASE}?accountId=acct-2`)).text();
+    expect(one).not.toContain("ZedTool");
+    expect(two).toContain("ZedTool");
   });
 });

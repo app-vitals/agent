@@ -23,7 +23,6 @@ describe("help catalogue", () => {
         "badge-from-helm-values",
         "badge-user-can-push",
         "badge-user-cannot-push",
-        "deployment-wide-fallback",
         "github-app-id",
         "cron-system-vs-custom",
         "cron-schedule",

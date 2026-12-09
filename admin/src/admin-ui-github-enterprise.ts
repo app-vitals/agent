@@ -130,17 +130,11 @@ export function registerAdminGithubEnterpriseRoutes(
     const status = statusRes.data;
     let orgs: GheOrgs | undefined;
     let orgsError: string | undefined;
-    // With an account selected, the deployment-wide pair is the fallback.
-    let defaultStatus: GheStatus | undefined;
-    if (accountId) {
-      const d = await call<GheStatus>(c, "GET", "/github-enterprise/apps");
-      if (d.ok) defaultStatus = d.data;
-    }
     let accounts: { id: string; name: string }[] | undefined;
     if (deps.accounts) {
       accounts = await deps.accounts.listWithCounts().catch(() => undefined);
     }
-    if (status.installer ?? defaultStatus?.installer) {
+    if (status.installer) {
       const r = await call<GheOrgs>(
         c,
         "GET",
@@ -159,7 +153,6 @@ export function registerAdminGithubEnterpriseRoutes(
         status,
         accountId,
         accounts: accounts?.map((a) => ({ id: a.id, name: a.name })),
-        defaultStatus,
         orgs,
         orgsError,
         error: flash.error,
@@ -186,15 +179,13 @@ export function registerAdminGithubEnterpriseRoutes(
   const fail = (c: Context<AdminUIEnv>, r: ApiResult<unknown>) =>
     renderPage(c, { error: r.error, status: r.status >= 400 ? r.status : 400 });
 
-  // With several accounts a deployment-wide pair cannot be created or
-  // changed, so a request that names no account lands on the first one. An
-  // explicit empty accountId still opens the deployment-wide pair (it stays
-  // readable and removable).
+  // Each page edits one account: a request that names none lands on the
+  // first account.
   app.get(BASE, deps.requireAuth, requireAdmin, async (c) => {
-    if (c.req.query("accountId") === undefined && deps.accounts) {
+    if (!c.req.query("accountId") && deps.accounts) {
       const accounts = await deps.accounts.listWithCounts().catch(() => []);
       const first = accounts[0];
-      if (accounts.length > 1 && first) {
+      if (first) {
         const url = new URL(c.req.url);
         url.searchParams.set("accountId", first.id);
         return c.redirect(`${BASE}${url.search}`, 302);
