@@ -856,9 +856,9 @@ describe("buildAgentDeploymentManifest — anthropic federation", () => {
     }).spec.template.spec;
     expect(podSpec.automountServiceAccountToken).toBe(false);
     expect(podSpec.volumes?.map((v) => v.name)).toContain("anthropic-token");
-    expect(
-      podSpec.containers[0]?.volumeMounts?.map((m) => m.name),
-    ).toContain("anthropic-token");
+    expect(podSpec.containers[0]?.volumeMounts?.map((m) => m.name)).toContain(
+      "anthropic-token",
+    );
   });
 
   it("injects the federation env vars (no workspace id when unset)", () => {
