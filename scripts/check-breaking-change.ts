@@ -52,25 +52,40 @@
  * Usage: bun scripts/check-breaking-change.ts [contractConfigPath]
  */
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type ChildOutcome,
+  breakDetailLines,
   childTimeoutMs,
   Diagnostics,
   describeSpawn,
+  parseBreakReport,
   summarizeOutcome,
+  unclassifiedLines,
+  verdictLine,
 } from "./check-breaking-change-diag.ts";
 import {
   type Classification,
   classifyExportedTs,
   isExportedSurfaceInput,
   isIgnorableUnderExportDirs,
+  REPORT_FILE,
   realExportsDeps,
 } from "./check-breaking-change-exports.ts";
 
 export type { Classification };
+
+/** Gate log written next to report.json in the artifact dir. */
+export const GATE_LOG_FILE: string = "breaking-change-gate.log";
 
 export type Task = {
   id: string;
@@ -687,6 +702,8 @@ export interface RunOptions {
     head: string,
     diag?: Diagnostics,
   ) => Classification;
+  /** Raw break-check report.json text, or null when absent; read only for a breaking exports verdict. */
+  readReport?: () => string | null;
   /** Collects phase timings and failure detail; created per run when absent. */
   diag?: Diagnostics;
   /** Runs `squawk --reporter json` on one migration's SQL. */
@@ -784,18 +801,22 @@ async function runGate(
       !isExportedSurfaceInput(f) &&
       (!isSchemaFile(f) || uncovered.includes(f)),
   );
+  const lines: string[] = [];
+  const failClosed = (message: string) => ({
+    code: 1,
+    messages: [...lines, message],
+  });
+  if (unclassified.length > 0) lines.push(...unclassifiedLines(unclassified));
   if (unclassified.length === 0) {
     const verdicts: Classification[] = [];
     const clean: string[] = [];
     if (specs.length > 0) {
       const v = classifyOpenApi(specs, base, head, deps);
+      lines.push(verdictLine("OpenAPI", v));
       if (v === "failed") {
-        return {
-          code: 1,
-          messages: [
-            "breaking-change gate: could not classify the OpenAPI change (classifier unavailable or errored); failing closed.",
-          ],
-        };
+        return failClosed(
+          "breaking-change gate: could not classify the OpenAPI change (classifier unavailable or errored); failing closed.",
+        );
       }
       verdicts.push(v);
       clean.push(
@@ -804,21 +825,16 @@ async function runGate(
     }
     if (migrations.length > 0) {
       const mg = classifyMigrations(migrations, head, deps);
+      lines.push(verdictLine("migrations", mg.verdict));
       if (mg.verdict === "failed" && mg.suppressed) {
-        return {
-          code: 1,
-          messages: [
-            "breaking-change gate: a changed Prisma migration contains a squawk-ignore comment; suppressions are not allowed in classified migrations. Remove it so the migration can be classified. Failing closed.",
-          ],
-        };
+        return failClosed(
+          "breaking-change gate: a changed Prisma migration contains a squawk-ignore comment; suppressions are not allowed in classified migrations. Remove it so the migration can be classified. Failing closed.",
+        );
       }
       if (mg.verdict === "failed") {
-        return {
-          code: 1,
-          messages: [
-            "breaking-change gate: could not classify the Prisma migration change (squawk unavailable or errored); failing closed.",
-          ],
-        };
+        return failClosed(
+          "breaking-change gate: could not classify the Prisma migration change (squawk unavailable or errored); failing closed.",
+        );
       }
       verdicts.push(mg.verdict);
       clean.push(
@@ -827,13 +843,22 @@ async function runGate(
     }
     if (tsInputs.length > 0) {
       const v = classifyExportsTs(base, head, deps);
+      lines.push(verdictLine("exports", v));
+      if (v === "breaking") {
+        let text: string | null = null;
+        try {
+          text = deps.readReport?.() ?? null;
+        } catch {
+          text = null;
+        }
+        lines.push(
+          ...breakDetailLines(parseBreakReport(text), (t) => diag.sanitize(t)),
+        );
+      }
       if (v === "failed") {
-        return {
-          code: 1,
-          messages: [
-            "breaking-change gate: could not classify the exported TypeScript surface (declaration emit or break-check unavailable or errored); failing closed.",
-          ],
-        };
+        return failClosed(
+          "breaking-change gate: could not classify the exported TypeScript surface (declaration emit or break-check unavailable or errored); failing closed.",
+        );
       }
       verdicts.push(v);
       clean.push(
@@ -842,13 +867,11 @@ async function runGate(
     }
     if (touched.includes(HELP_CATALOGUE_PATH)) {
       const v = classifyHelpAnchors(base, head, deps);
+      lines.push(verdictLine("help anchors", v));
       if (v === "failed") {
-        return {
-          code: 1,
-          messages: [
-            "breaking-change gate: could not read or parse the help catalogue anchors at the merge base or head; failing closed.",
-          ],
-        };
+        return failClosed(
+          "breaking-change gate: could not read or parse the help catalogue anchors at the merge base or head; failing closed.",
+        );
       }
       verdicts.push(v);
       clean.push(
@@ -858,7 +881,11 @@ async function runGate(
     if (verdicts.every((v) => v === "clean")) {
       return {
         code: 0,
-        messages: [`${touched.length} contract file(s) changed.`, ...clean],
+        messages: [
+          `${touched.length} contract file(s) changed.`,
+          ...lines,
+          ...clean,
+        ],
       };
     }
   }
@@ -891,6 +918,7 @@ async function runGate(
     code: result.ok ? 0 : 1,
     messages: [
       `${touched.length} contract file(s) changed.`,
+      ...lines,
       ...result.messages,
     ],
   };
@@ -902,10 +930,24 @@ if (import.meta.main) {
   const diag = new Diagnostics({ env: process.env, timeoutMs: timeout });
   // Every child gets the timeout and a SIGKILL on expiry; output is captured, never inherited.
   const child = { timeout, killSignal: "SIGKILL" as const };
+  // CI artifact dir: receives break-check's report.json and the gate log.
+  const artifactDir = process.env.BREAKING_CHANGE_ARTIFACT_DIR || undefined;
   const exportsDeps = await realExportsDeps(process.cwd(), process.env, diag);
+  if (artifactDir) {
+    mkdirSync(artifactDir, { recursive: true });
+    exportsDeps.reportDir = artifactDir;
+  }
   const configPath = process.argv[2] ?? ".shipwright/contract.json";
   const { code, messages } = await run(process.env, {
     diag,
+    readReport: () => {
+      if (!artifactDir) return null;
+      try {
+        return readFileSync(join(artifactDir, REPORT_FILE), "utf8");
+      } catch {
+        return null;
+      }
+    },
     contractPaths: parseContractPaths(readFileSync(configPath, "utf8")),
     mergeBase: (base, head) => {
       const r = spawnSync("git", ["merge-base", base, head], {
@@ -990,5 +1032,24 @@ if (import.meta.main) {
     },
   });
   for (const m of messages) console.log(m);
+  const text = `${messages.join("\n")}\n`;
+  if (artifactDir) {
+    try {
+      writeFileSync(join(artifactDir, GATE_LOG_FILE), text);
+    } catch {
+      // best effort: the log is an artifact, not the verdict
+    }
+  }
+  const summary = process.env.GITHUB_STEP_SUMMARY;
+  if (summary) {
+    try {
+      appendFileSync(
+        summary,
+        `### Breaking-change gate\n\n\`\`\`\n${text}\`\`\`\n`,
+      );
+    } catch {
+      // best effort
+    }
+  }
   process.exit(code);
 }
