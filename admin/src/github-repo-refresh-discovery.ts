@@ -52,6 +52,7 @@ import {
 
 /** The lookup-client surface discovery and its targets use. */
 export type LookupAppClient = AccessProbe &
+  // biome-ignore lint/plugin: deliberately narrow slice of a client, listing keys is the intent
   Pick<
     GithubLookupClient,
     "listInstallations" | "listInstallationRepositoriesPage"

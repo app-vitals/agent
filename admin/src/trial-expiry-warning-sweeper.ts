@@ -248,6 +248,7 @@ export function buildTrialExpiryWarningMessage(
  * on purpose so tests can inject a typed double covering the real send path
  * (same approach as agent/src/runtime/startup-dm.ts's injected WebClient).
  */
+// biome-ignore lint/plugin: deliberately narrow slice of a third-party client, listing keys is the intent
 export type SlackPostMessageClient = Pick<WebClient, "chat">;
 
 /** Builds a Slack client for one agent's bot token. */
