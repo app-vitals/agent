@@ -13,6 +13,7 @@ import { hashToken } from "./agent-tokens.ts";
 import type { AdminDeps } from "./agents-api.ts";
 import { createAdminApp } from "./agents-api.ts";
 import { NotFoundError } from "./errors.ts";
+import { singleAccountTx } from "./test-support/single-account-tx.ts";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -146,7 +147,7 @@ function makeMockDeps(opts?: {
       updateFields: async () => {
         throw new Error("not implemented");
       },
-      runTransaction: async (fn) => fn(undefined as never),
+      runTransaction: async (fn) => fn(singleAccountTx()),
     },
     agentEnvService: {
       upsert: async () => {},

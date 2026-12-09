@@ -1,11 +1,11 @@
 /**
  * admin/src/github-enterprise-apps.ts
  * GitHubEnterpriseAppService — storage for the two optional admin-level GitHub
- * Apps ('installer' and 'lookup'), at most one row per (accountId, role).
- * accountId null is the deployment-wide pair; an account row overrides it for
- * that account (get() falls back to the deployment-wide row). Every method takes
- * an optional accountId; omitting it behaves as before (deployment-wide row).
- * No rows means the feature is off.
+ * Apps ('installer' and 'lookup'), exactly one row per (accountId, role).
+ * There is no deployment-wide pair and no fallback (account-consistency-6.3):
+ * an account with no App of its own has none and configures its own. Every
+ * method still takes an optional accountId; without one, reads find nothing
+ * and save() is refused (422). No rows means the feature is off.
  *
  * The private key is encrypted on write (AES-256-GCM via TokenCrypto) and is
  * never returned by any read path: reads return metadata plus a `keySet` flag.
@@ -21,7 +21,7 @@
 
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { type Clock, SystemClock } from "./clock.ts";
-import { assertDeploymentWideAllowed } from "./deployment-wide-settings.ts";
+import { requireSettingAccount } from "./account-scoped-settings.ts";
 import { ApiError, UnprocessableEntityError } from "./errors.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 
@@ -31,7 +31,7 @@ export type GitHubEnterpriseAppRole =
   (typeof GITHUB_ENTERPRISE_APP_ROLES)[number];
 
 export interface GitHubEnterpriseAppMetadata {
-  /** Null/absent for the deployment-wide app. */
+  /** The owning account (always set; the type stays optional for consumers). */
   accountId?: string | null;
   role: string;
   appId: string;
@@ -47,7 +47,7 @@ export interface GitHubEnterpriseAppMetadata {
 }
 
 export interface SaveGitHubEnterpriseAppInput {
-  /** Omit/null for the deployment-wide app. */
+  /** The owning account. Required: omitted/null is refused (422). */
   accountId?: string | null;
   role: GitHubEnterpriseAppRole;
   appId: string;
@@ -126,20 +126,15 @@ export class GitHubEnterpriseAppService {
     private clock: Clock = SystemClock(),
   ) {}
 
-  /** Exact-scope row lookup: no fallback. */
-  private findExact(role: GitHubEnterpriseAppRole, accountId: string | null) {
+  /** The account's own row for `role`: no fallback, nothing without an account. */
+  private async findExact(
+    role: GitHubEnterpriseAppRole,
+    accountId: string | null | undefined,
+  ) {
+    if (!accountId) return null;
     return this.prisma.gitHubEnterpriseApp.findFirst({
       where: { role, accountId },
     });
-  }
-
-  /** Account row if present, else the deployment-wide row. */
-  private async resolve(
-    role: GitHubEnterpriseAppRole,
-    accountId: string | null,
-  ) {
-    const own = accountId ? await this.findExact(role, accountId) : null;
-    return own ?? (await this.findExact(role, null));
   }
 
   /** Create or replace the app for a (accountId, role). Resets validation state. */
@@ -147,13 +142,10 @@ export class GitHubEnterpriseAppService {
     input: SaveGitHubEnterpriseAppInput,
   ): Promise<GitHubEnterpriseAppMetadata> {
     assertRole(input.role);
+    const accountId = requireSettingAccount(input.accountId, "A GitHub App");
     if (!this.crypto) throw new PrivateKeyEncryptionUnavailableError();
     if (!input.privateKey) {
       throw new UnprocessableEntityError("privateKey is required");
-    }
-    const accountId = input.accountId ?? null;
-    if (accountId === null) {
-      await assertDeploymentWideAllowed(this.prisma, "a GitHub App");
     }
     const data = {
       appId: input.appId,
@@ -166,9 +158,7 @@ export class GitHubEnterpriseAppService {
       lastValidationError: null,
       updatedAt: this.clock.now(),
     };
-    // Not upsert: Prisma cannot target the NULL accountId side of the
-    // composite unique. The partial unique indexes still reject a racing
-    // duplicate insert.
+    // The (accountId, role) unique index rejects a racing duplicate insert.
     const existing = await this.findExact(input.role, accountId);
     const row = existing
       ? await this.prisma.gitHubEnterpriseApp.update({
@@ -181,53 +171,54 @@ export class GitHubEnterpriseAppService {
     return toGitHubEnterpriseAppMetadata(row);
   }
 
-  /** The account's row if present, otherwise the deployment-wide row. */
+  /** The account's own App for `role`, or null (no fallback; null without an account). */
   async get(
     role: GitHubEnterpriseAppRole,
     accountId?: string | null,
   ): Promise<GitHubEnterpriseAppMetadata | null> {
     assertRole(role);
-    const row = await this.resolve(role, accountId ?? null);
+    const row = await this.findExact(role, accountId);
     return row ? toGitHubEnterpriseAppMetadata(row) : null;
   }
 
-  /** Rows at exactly this scope (deployment-wide when accountId is omitted). */
+  /** The account's own Apps (empty without an account). */
   async list(
     accountId?: string | null,
   ): Promise<GitHubEnterpriseAppMetadata[]> {
+    if (!accountId) return [];
     const rows = await this.prisma.gitHubEnterpriseApp.findMany({
-      where: { accountId: accountId ?? null },
+      where: { accountId },
       orderBy: { role: "asc" },
     });
     return rows.map(toGitHubEnterpriseAppMetadata);
   }
 
-  /** Ids of the accounts with at least one App of their own (no key material). */
+  /** Ids of the accounts with at least one App (no key material). */
   async listAccountIds(): Promise<string[]> {
     const rows = await this.prisma.gitHubEnterpriseApp.findMany({
-      where: { accountId: { not: null } },
       select: { accountId: true },
       distinct: ["accountId"],
     });
-    return rows.flatMap((r) => (r.accountId ? [r.accountId] : []));
+    return rows.map((r) => r.accountId);
   }
 
-  /** Delete the app at exactly this (accountId, role). No-ops if absent. */
+  /** Delete the account's App for `role`. No-ops if absent or without an account. */
   async delete(
     role: GitHubEnterpriseAppRole,
     accountId?: string | null,
   ): Promise<void> {
     assertRole(role);
+    if (!accountId) return;
     await this.prisma.gitHubEnterpriseApp.deleteMany({
-      where: { role, accountId: accountId ?? null },
+      where: { role, accountId },
     });
   }
 
   /**
-   * Server-side only: decrypt the stored PEM of the row get() would return
-   * (account row, else deployment-wide). Strict — any failure throws
-   * PrivateKeyDecryptError (never includes the PEM or ciphertext). Returns
-   * null when no row resolves.
+   * Server-side only: decrypt the stored PEM of the account's own App for
+   * `role`. Strict — any failure throws PrivateKeyDecryptError (never includes
+   * the PEM or ciphertext). Returns null when the account has no such App, or
+   * without an account.
    */
   async getPrivateKey(
     role: GitHubEnterpriseAppRole,
@@ -235,7 +226,7 @@ export class GitHubEnterpriseAppService {
   ): Promise<string | null> {
     assertRole(role);
     if (!this.crypto) throw new PrivateKeyEncryptionUnavailableError();
-    const row = await this.resolve(role, accountId ?? null);
+    const row = await this.findExact(role, accountId);
     if (!row) return null;
     try {
       return this.crypto.decrypt(row.privateKeyEncrypted);
@@ -251,8 +242,9 @@ export class GitHubEnterpriseAppService {
     accountId?: string | null,
   ): Promise<void> {
     assertRole(role);
+    if (!accountId) return;
     await this.prisma.gitHubEnterpriseApp.updateMany({
-      where: { role, accountId: accountId ?? null },
+      where: { role, accountId },
       data: {
         lastValidationStatus: result.status,
         lastValidatedAt: this.clock.now(),

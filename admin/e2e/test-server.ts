@@ -565,6 +565,13 @@ function buildMockDeps(chatClient: ChatClient | undefined): AdminUIDeps {
         createdAt: new Date("2024-01-01"),
         updatedAt: new Date("2024-01-01"),
       }),
+      // Every agent needs an account: expose the single mock account to the
+      // platform-admin create path inside the transaction.
+      runTransaction: async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn({
+          account: { findMany: async () => [{ id: MOCK_ACCOUNT.id }] },
+          $queryRaw: async () => [{ status: "active", maxAgents: 5 }],
+        }),
       delete: async () => {},
       getDetail: async () => ({
         id: ADMIN_E2E_AGENT.id,

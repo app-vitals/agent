@@ -26,6 +26,7 @@ import {
   SPECIALIST_TYPE,
   type SpecialtyTypeResolver,
 } from "./specialty-types.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 
@@ -91,7 +92,9 @@ async function createAgent(
   name = "Test Agent",
   specialty = FIXTURE_TYPE,
 ): Promise<string> {
-  const agent = await prisma.agent.create({ data: { name, specialty } });
+  const agent = await prisma.agent.create({
+    data: { accountId: await defaultAccountId(prisma), name, specialty },
+  });
   return agent.id;
 }
 

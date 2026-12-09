@@ -29,6 +29,14 @@ describe("broker handoff", () => {
     );
   });
 
+  it("round-trips an absolute ghSocketPath and omits it when unset", () => {
+    const withSock = { ...base, ghSocketPath: "/run/agent/gh/gh.sock" };
+    expect(parseBrokerHandoff(encodeBrokerHandoff(withSock).trim())).toEqual(
+      withSock,
+    );
+    expect(encodeBrokerHandoff(base)).not.toContain("ghSocketPath");
+  });
+
   it("accepts port 0 (ephemeral)", () => {
     expect(parseBrokerHandoff(JSON.stringify({ ...base, port: 0 })).port).toBe(
       0,
@@ -46,6 +54,8 @@ describe("broker handoff", () => {
       JSON.stringify({ apiUrl: "x", agentId: "y", port: 1 }),
       JSON.stringify({ ...base, workspaceDir: "relative/ws" }),
       JSON.stringify({ ...base, workspaceDir: 7 }),
+      JSON.stringify({ ...base, ghSocketPath: "rel/gh.sock" }),
+      JSON.stringify({ ...base, ghSocketPath: 7 }),
     ];
     for (const c of cases) {
       let msg = "";

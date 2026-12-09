@@ -178,7 +178,7 @@ export class SlackProvisioningService {
     redirectUri: string,
     /**
      * Account whose stored Slack config token applies when `xoxpToken` is
-     * absent (its own row, else the deployment-wide default). Ignored when a
+     * absent (its own row only; nothing is inherited). Ignored when a
      * token was pasted.
      */
     accountId?: string | null,

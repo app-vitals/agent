@@ -59,6 +59,7 @@ describe("toolsTokenDecision", () => {
     ["PATCH", `/agents/${ID}/credential-routes/r1`],
     ["DELETE", `/agents/${ID}/credential-routes/r1`],
     ["GET", `/agents/${ID}/credential-routes/resolved`],
+    ["PUT", `/agents/${ID}/credential-route-groups/api`],
   ];
   for (const [method, path] of denied) {
     it(`denies ${method} ${path}`, () => {
@@ -336,6 +337,7 @@ describe("runtime-kind denylist", () => {
     ["POST", `/agents/${ID}/credential-routes`],
     ["PATCH", `/agents/${ID}/credential-routes/r1`],
     ["DELETE", `/agents/${ID}/credential-routes/r1`],
+    ["PUT", `/agents/${ID}/credential-route-groups/api`],
   ];
   const allowed: Array<[string, string]> = [
     ["GET", `/agents/${ID}/config`],

@@ -12,8 +12,8 @@ import {
 const base: SlackConfigTokenPageOpts = {
   userEmail: "a@x.com",
   isAdmin: true,
-  accountOptions: [{ value: "", label: "Deployment-wide" }],
-  accountId: "",
+  accountOptions: [{ value: "acct-1", label: "Acme" }],
+  accountId: "acct-1",
   status: null,
   encryptionConfigured: true,
 };

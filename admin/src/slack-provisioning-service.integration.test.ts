@@ -22,6 +22,7 @@ import {
 import type { AppManifest } from "./slack-provisioning-client.ts";
 import { SlackProvisioningService } from "./slack-provisioning-service.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -218,18 +219,18 @@ class TokenRecordingSlackClient extends RecordedSlackClient {
 }
 
 /** Stored-token resolver double: `scopes` are the rows that exist; mints sequential tokens. */
-function makeStoredResolver(scopes: Array<string | null>) {
+/**
+ * Stored-token resolver double: `scopes` are the accounts with a row. Like the
+ * real service there is no deployment-wide default (account-consistency-6.3).
+ */
+function makeStoredResolver(scopes: string[]) {
   const mintedFor: Array<string | null> = [];
   let n = 0;
   const resolver = {
     get: async (a: string | null) =>
-      scopes.includes(a) ? { accountId: a } : null,
+      a && scopes.includes(a) ? { accountId: a } : null,
     resolveForAccount: async (a: string) =>
-      scopes.includes(a)
-        ? { accountId: a }
-        : scopes.includes(null)
-          ? { accountId: null }
-          : null,
+      scopes.includes(a) ? { accountId: a } : null,
     withSlackConfigAccessToken: async <T>(
       scope: string | null,
       fn: (t: string) => Promise<T>,
@@ -433,9 +434,9 @@ describe("SlackProvisioningService.startConnect", () => {
 });
 
 describe("SlackProvisioningService.startConnect — stored Slack config token", () => {
-  it("no pasted token + stored default row → mints a token and creates the app", async () => {
+  it("no pasted token + the account's stored row → mints a token and creates the app", async () => {
     const client = new TokenRecordingSlackClient();
-    const { resolver, mintedFor } = makeStoredResolver([null]);
+    const { resolver, mintedFor } = makeStoredResolver(["acct-1"]);
     const service = makeService({
       slackClient: client,
       getDetail: agentInAccount("acct-1"),
@@ -448,23 +449,30 @@ describe("SlackProvisioningService.startConnect — stored Slack config token", 
     );
     expect(result.ok).toBe(true);
     expect(client.tokens).toEqual(["minted-1"]);
-    expect(mintedFor).toEqual([null]);
+    expect(mintedFor).toEqual(["acct-1"]);
   });
 
-  it("account row overrides the default row", async () => {
-    const { resolver, mintedFor } = makeStoredResolver([null, "acct-1"]);
+  it("another account's row never applies (no inheritance) → today's prefix error", async () => {
+    const client = new TokenRecordingSlackClient();
+    const { resolver, mintedFor } = makeStoredResolver(["acct-2"]);
     const service = makeService({
-      slackClient: new TokenRecordingSlackClient(),
+      slackClient: client,
       getDetail: agentInAccount("acct-1"),
       slackConfigTokens: resolver,
     });
-    await service.startConnect(AGENT_ID, "", CONNECT_SLACK_CALLBACK);
-    expect(mintedFor).toEqual(["acct-1"]);
+    const result = await service.startConnect(
+      AGENT_ID,
+      "",
+      CONNECT_SLACK_CALLBACK,
+    );
+    expect(result.ok).toBe(false);
+    expect(client.tokens).toEqual([]);
+    expect(mintedFor).toEqual([]);
   });
 
   it("a pasted token wins and the resolver is not used", async () => {
     const client = new TokenRecordingSlackClient();
-    const { resolver, mintedFor } = makeStoredResolver([null]);
+    const { resolver, mintedFor } = makeStoredResolver(["acct-1"]);
     const service = makeService({
       slackClient: client,
       slackConfigTokens: resolver,
@@ -481,7 +489,7 @@ describe("SlackProvisioningService.startConnect — stored Slack config token", 
 
   it("a pasted token still needs the xoxe.xoxp- prefix even when a stored token exists", async () => {
     const client = new TokenRecordingSlackClient();
-    const { resolver } = makeStoredResolver([null]);
+    const { resolver } = makeStoredResolver(["acct-1"]);
     const service = makeService({
       slackClient: client,
       slackConfigTokens: resolver,
@@ -510,9 +518,10 @@ describe("SlackProvisioningService.startConnect — stored Slack config token", 
 
   it("token_revoked on the manifest call → one forced rotate + retry succeeds", async () => {
     const client = new TokenRecordingSlackClient("token_revoked");
-    const { resolver, mintedFor } = makeStoredResolver([null]);
+    const { resolver, mintedFor } = makeStoredResolver(["acct-1"]);
     const service = makeService({
       slackClient: client,
+      getDetail: agentInAccount("acct-1"),
       slackConfigTokens: resolver,
     });
     const result = await service.startConnect(
@@ -527,7 +536,7 @@ describe("SlackProvisioningService.startConnect — stored Slack config token", 
 
   it("createAppManifest (legacy wizard) mints a token when none is pasted, and prefers a pasted one", async () => {
     const client = new TokenRecordingSlackClient();
-    const { resolver } = makeStoredResolver([null]);
+    const { resolver } = makeStoredResolver(["acct-1"]);
     const service = makeService({
       slackClient: client,
       slackConfigTokens: resolver,
@@ -536,13 +545,13 @@ describe("SlackProvisioningService.startConnect — stored Slack config token", 
       "wiz",
       undefined,
       LEGACY_PROVISION_COMPLETE,
-      null,
+      "acct-1",
     );
     await service.createAppManifest(
       "wiz",
       "xoxe.xoxp-1-p",
       LEGACY_PROVISION_COMPLETE,
-      null,
+      "acct-1",
     );
     expect(client.tokens).toEqual(["minted-1", "xoxe.xoxp-1-p"]);
   });
@@ -861,7 +870,12 @@ describeDbOrSkip(
       await prisma.agentEnv.deleteMany();
       await prisma.agent.deleteMany();
       await prisma.agent.create({
-        data: { id: AGENT_ID, name: "Test Agent", slackId: "UOLD" },
+        data: {
+          accountId: await defaultAccountId(prisma),
+          id: AGENT_ID,
+          name: "Test Agent",
+          slackId: "UOLD",
+        },
       });
     });
 

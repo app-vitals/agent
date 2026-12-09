@@ -5,7 +5,7 @@
  * audit event.
  */
 
-import type { Hono, MiddlewareHandler } from "hono";
+import type { Context, Hono, MiddlewareHandler } from "hono";
 import type { AdminUIEnv } from "./admin-ui.ts";
 import {
   ADMIN_AUDIT_EVENTS_PATH,
@@ -25,6 +25,11 @@ export interface AdminAuditEventsRouteDeps {
   reader: Pick<AuditEventReader, "list">;
   /** Settings sidebar nav. */
   settingsNav?: SettingsNav;
+  /**
+   * Navbar account selection when the URL has no explicit `account` /
+   * `accountId`: the selected account id, or undefined for all accounts.
+   */
+  defaultAccountId?: (c: Context<AdminUIEnv>) => Promise<string | undefined>;
   html: (content: string, opts?: { status?: number }) => Response;
 }
 
@@ -107,8 +112,23 @@ export function registerAdminAuditEventsRoutes(
     async (c) => {
       const nav = deps.settingsNav ? { nav: deps.settingsNav } : {};
       let parsed: ReturnType<typeof parseQuery>;
+      // An explicit `account` / `accountId` (even empty = all accounts) wins
+      // over the navbar selection.
+      const explicitAccount =
+        c.req.query("account") ?? c.req.query("accountId");
+      const allAccounts =
+        explicitAccount !== undefined && !explicitAccount.trim();
       try {
-        parsed = parseQuery((name) => c.req.query(name));
+        parsed = parseQuery((name) =>
+          name === "accountId" ? explicitAccount : c.req.query(name),
+        );
+        if (explicitAccount === undefined && deps.defaultAccountId) {
+          const selected = await deps.defaultAccountId(c);
+          if (selected) {
+            parsed.filters.accountId = selected;
+            parsed.query.accountId = selected;
+          }
+        }
       } catch (err) {
         if (!(err instanceof BadRequestError)) throw err;
         return deps.html(
@@ -131,6 +151,7 @@ export function registerAdminAuditEventsRoutes(
             events: page.events,
             filters: parsed.filters,
             nextCursor: page.nextCursor,
+            ...(allAccounts ? { allAccounts } : {}),
             ...nav,
           }),
         );

@@ -3,21 +3,23 @@
  * AgentTemplateService (ATP-1.3) — CRUD for agent templates and their items.
  *
  * A template is the default env/tool/plugin/cron set for one scope:
- * (accountId | null = deployment-wide, specialty | null = every specialty).
- * Items are keyed by (kind, key): env var name, tool pattern, plugin name or
- * cron name.
+ * (accountId, specialty | null = every specialty). Templates are per account
+ * (account-consistency-6.3): there is no deployment-wide template, and an
+ * account with none of its own inherits nothing. Items are keyed by (kind,
+ * key): env var name, tool pattern, plugin name or cron name.
  *
  * Authorization is part of the service so every caller shares it: a platform
  * admin ("admin" actor) manages any template; an account-scoped caller
  * ("account" actor) manages only that account's templates. A template outside
  * the actor's account reads as 404 (no existence leak); naming another
- * account, or the deployment scope, in a request is 403.
+ * account in a request is 403, and an admin write naming no account is 422.
  *
  * Env values are encrypted at rest (sealTemplateItemPayload) and secret ones
  * are masked as "***" on every read; non-secret ones are returned decrypted.
  */
 
 import { z } from "zod";
+import { requireSettingAccount } from "./account-scoped-settings.ts";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import {
   AGENT_TEMPLATE_ITEM_KINDS,
@@ -32,7 +34,6 @@ import {
   TEMPLATE_SETTING_KEYS,
   type TemplateItemPayload,
 } from "./agent-template-items.ts";
-import { assertDeploymentWideAllowed } from "./deployment-wide-settings.ts";
 import {
   ConflictError,
   ForbiddenError,
@@ -57,7 +58,7 @@ export interface TemplateItemInput {
 }
 
 export interface TemplateScopeInput {
-  /** Omitted = the actor's own account (account actors) / deployment-wide (admins). */
+  /** Omitted = the actor's own account (account actors); required for admins (422 without). */
   accountId?: string | null;
   specialty?: string | null;
 }
@@ -76,6 +77,7 @@ export interface TemplateItemView {
 
 export interface TemplateView {
   id: string;
+  /** The owning account (always set; the type stays nullable for consumers). */
   accountId: string | null;
   specialty: string | null;
   createdAt: Date;
@@ -85,7 +87,7 @@ export interface TemplateView {
 
 /** Outcome of AgentTemplateService.applyManagedItems() (TMK-3.2). */
 export interface ManagedItemsResult {
-  /** The deployment-wide template; null when none existed and none was needed. */
+  /** The account's all-specialties template; null when none existed and none was needed. */
   templateId: string | null;
   created: number;
   updated: number;
@@ -206,7 +208,7 @@ export function normalizeTemplateItem(
 
 type TemplateRow = {
   id: string;
-  accountId: string | null;
+  accountId: string;
   specialty: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -306,6 +308,16 @@ export class AgentTemplateService {
     return row;
   }
 
+  private async assertAccountExists(accountId: string): Promise<void> {
+    const account = await this.prisma.account.findUnique({
+      where: { id: accountId },
+      select: { id: true },
+    });
+    if (!account) {
+      throw new UnprocessableEntityError(`account ${accountId} not found`);
+    }
+  }
+
   private validateSpecialty(specialty: string | null): void {
     if (specialty !== null && !this.specialtyRegistry.tryGetType(specialty)) {
       throw new UnprocessableEntityError(`unknown specialty ${specialty}`);
@@ -385,19 +397,20 @@ export class AgentTemplateService {
     scopeInput: TemplateScopeInput,
     itemsInput: TemplateItemInput[],
   ): Promise<{ template: TemplateView; created: boolean }> {
-    let accountId: string | null;
+    let accountId: string;
     if (actor.kind === "account") {
       if (
         scopeInput.accountId !== undefined &&
         scopeInput.accountId !== actor.accountId
       ) {
-        throw new ForbiddenError(
-          "cannot manage another account's or deployment-wide templates",
-        );
+        throw new ForbiddenError("cannot manage another account's templates");
       }
       accountId = actor.accountId;
     } else {
-      accountId = scopeInput.accountId ?? null;
+      accountId = requireSettingAccount(
+        scopeInput.accountId,
+        "An agent template",
+      );
     }
     const specialty = scopeInput.specialty ?? null;
     this.validateSpecialty(specialty);
@@ -415,17 +428,7 @@ export class AgentTemplateService {
       return item;
     });
 
-    if (accountId === null) {
-      await assertDeploymentWideAllowed(this.prisma, "an agent template");
-    } else {
-      const account = await this.prisma.account.findUnique({
-        where: { id: accountId },
-        select: { id: true },
-      });
-      if (!account) {
-        throw new UnprocessableEntityError(`account ${accountId} not found`);
-      }
-    }
+    await this.assertAccountExists(accountId);
 
     let outcome: { template: TemplateView; created: boolean };
     try {
@@ -490,9 +493,6 @@ export class AgentTemplateService {
     input: TemplateItemInput,
   ): Promise<TemplateView> {
     const existing = await this.load(actor, templateId);
-    if (existing.accountId === null) {
-      await assertDeploymentWideAllowed(this.prisma, "an agent template");
-    }
     const item = normalizeTemplateItem(input);
     const prior = existing.items.find(
       (it) => it.kind === item.kind && it.key === item.key,
@@ -541,9 +541,10 @@ export class AgentTemplateService {
   }
 
   /**
-   * TMK-3.2: make the deployment-wide, all-specialties template hold exactly
+   * TMK-3.2: make `accountId`'s all-specialties template hold exactly
    * `itemsInput` among the items `managedBy` owns for `kinds`, creating the
-   * template if absent. In one transaction under a constant advisory lock, so
+   * template if absent. The account must exist (422 otherwise); the template
+   * seed passes the bootstrap account (template-seed.ts). In one transaction under a constant advisory lock, so
    * concurrent admin replicas serialize and end with one copy of each item:
    *
    * - each item is created, or updated in place, with `managedBy`;
@@ -561,6 +562,7 @@ export class AgentTemplateService {
     managedBy: string,
     kinds: readonly AgentTemplateItemKind[],
     itemsInput: TemplateItemInput[],
+    accountId: string,
   ): Promise<ManagedItemsResult> {
     const seen = new Set<string>();
     const items = itemsInput.map((raw) => {
@@ -580,10 +582,11 @@ export class AgentTemplateService {
       return item;
     });
 
+    await this.assertAccountExists(accountId);
     const result = await this.prisma.$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT pg_advisory_xact_lock(${MANAGED_ITEMS_LOCK_KEY}::bigint)::text`;
-        const scope = { accountId: null, specialty: null };
+        const scope = { accountId, specialty: null };
         const existing = await tx.agentTemplate.findFirst({
           where: scope,
           include: { items: true },
@@ -659,7 +662,7 @@ export class AgentTemplateService {
       { timeout: 30_000, maxWait: 30_000 },
     );
     if (result.templateId !== null) {
-      await this.propagate({ accountId: null, specialty: null });
+      await this.propagate({ accountId, specialty: null });
     }
     return result;
   }

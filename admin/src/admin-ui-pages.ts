@@ -13,6 +13,11 @@
 import { PROGRESS_LABELS } from "@app-vitals/agent-lib/progress-phases";
 import { getOwnerAgentSpecialty } from "./account-agent-create.ts";
 import {
+  type CredentialRouteItem,
+  type CredentialRoutesCardOptions,
+  renderCredentialRoutesCard,
+} from "./admin-ui-credential-routes.ts";
+import {
   type GithubAppCardApp,
   type GithubAppCardInstallation,
   renderGithubAppsCard,
@@ -427,6 +432,9 @@ export function renderLoginPage(opts?: RenderLoginPageOptions): string {
 }
 
 // ─── Admin account filter ─────────────────────────────────────────────────────
+// Deprecated: the admin UI now follows the navbar account selection and no
+// longer renders this in-page filter. Kept, with the `accountFilter` options
+// below, because the exported surface is additive-only (see CLAUDE.md).
 
 export interface RenderAccountFilterOptions {
   action: string;
@@ -436,6 +444,7 @@ export interface RenderAccountFilterOptions {
 }
 
 /**
+ * @deprecated The admin UI uses the navbar account selection instead.
  * Account selector shown to platform admins on the Agents and Chat pages.
  * A GET form: "All accounts" (empty value) is the default. `hidden` carries
  * other query params (e.g. the selected chat agent) across the switch.
@@ -483,7 +492,10 @@ export interface RenderAgentsPageOptions {
    * mounts /admin/agents/:id/queue-activity; absent/false omits the link.
    */
   queueActivityLinks?: boolean;
-  /** Admin-only account filter (Account selector above the table). */
+  /**
+   * @deprecated The admin UI uses the navbar account selection instead.
+   * Admin-only account filter (Account selector above the table).
+   */
   accountFilter?: RenderAgentsPageOptionsAccountFilter;
 }
 
@@ -1276,6 +1288,7 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/template/reset": "configuration",
   "/template/apply-settings": "configuration",
   "/envs/delete": "configuration",
+  "/credential-route-groups/:group": "configuration",
   "/repos/add": "configuration",
   "/repos/delete": "configuration",
   "/review-author-allowlist/add": "access",
@@ -1406,6 +1419,10 @@ export interface RenderAgentDetailPageOptions {
   marketplaces?: MarketplaceItem[];
   /** The agent's MCP servers (masked); absent hides the MCP Servers card. */
   mcpServers?: McpServerItem[];
+  /** The agent's credential routes; absent hides the Credential routes card. */
+  credentialRoutes?: CredentialRouteItem[];
+  /** Options of the Credential routes card (the temporary group switch). */
+  credentialRoutesCard?: CredentialRoutesCardOptions;
   /** OAuth probe/connect options for the MCP Servers card. */
   mcpCard?: McpCardOptions;
   /**
@@ -2700,7 +2717,15 @@ export function renderAgentDetailPage(
 
     ${dangerZoneSection}`,
     automation: cronJobsSection,
-    configuration: `${templateCard}${envVarsSection}${reposSection}${(opts?.configurationCardsHtml ?? []).join("")}${agentPolicySection}`,
+    configuration: `${templateCard}${envVarsSection}${
+      opts?.credentialRoutes
+        ? renderCredentialRoutesCard(
+            agent.id,
+            opts.credentialRoutes,
+            opts.credentialRoutesCard,
+          )
+        : ""
+    }${reposSection}${(opts?.configurationCardsHtml ?? []).join("")}${agentPolicySection}`,
     access: `${identitySection}${canManage ? membersSection : ""}${authorAllowlistReviewSection}${authorAllowlistPatchSection}${slackSection}${githubSection}${tokensSection}`,
     extensions: `${toolsSection}${pluginsSection}${marketplacesSection}${
       opts?.mcpServers

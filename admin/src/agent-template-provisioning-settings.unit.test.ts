@@ -45,7 +45,7 @@ describe("resolveProvisioningSettings", () => {
   it("returns the deployment value", async () => {
     const svc = make([
       {
-        accountId: null,
+        accountId: "a1",
         specialty: null,
         items: [setting("githubAppWorkflows", true)],
       },
@@ -61,7 +61,7 @@ describe("resolveProvisioningSettings", () => {
   it("lets the account template win over the deployment template", async () => {
     const svc = make([
       {
-        accountId: null,
+        accountId: "a1",
         specialty: null,
         items: [setting("githubAppWorkflows", true)],
       },
@@ -82,14 +82,14 @@ describe("resolveProvisioningSettings", () => {
   it("returns {} for an unknown specialty", async () => {
     const svc = make([
       {
-        accountId: null,
+        accountId: "a1",
         specialty: null,
         items: [setting("githubAppWorkflows", true)],
       },
     ]);
     expect(
       await svc.resolveProvisioningSettings({
-        accountId: null,
+        accountId: "a1",
         specialty: "nope",
       }),
     ).toEqual({});
@@ -98,7 +98,7 @@ describe("resolveProvisioningSettings", () => {
   it("returns only provisioning keys, and resolveSettings skips the new key", async () => {
     const svc = make([
       {
-        accountId: null,
+        accountId: "a1",
         specialty: null,
         items: [
           setting("githubAppWorkflows", true),
@@ -107,7 +107,7 @@ describe("resolveProvisioningSettings", () => {
         ],
       },
     ]);
-    const scope = { accountId: null, specialty: "specialist" };
+    const scope = { accountId: "a1", specialty: "specialist" };
     expect(await svc.resolveProvisioningSettings(scope)).toEqual({
       githubAppWorkflows: true,
     });
@@ -119,14 +119,14 @@ describe("resolveProvisioningSettings", () => {
   it("ignores a non-boolean value", async () => {
     const svc = make([
       {
-        accountId: null,
+        accountId: "a1",
         specialty: null,
         items: [setting("githubAppWorkflows", "yes")],
       },
     ]);
     expect(
       await svc.resolveProvisioningSettings({
-        accountId: null,
+        accountId: "a1",
         specialty: "specialist",
       }),
     ).toEqual({});

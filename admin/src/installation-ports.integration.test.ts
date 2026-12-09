@@ -13,6 +13,7 @@ import {
   PrismaInstallationAudit,
 } from "./installation-ports.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -64,7 +65,12 @@ describeOrSkip("installation ports (integration)", () => {
 
   it("reads the agent's app from its table row and writes repos", async () => {
     const a = await prisma.agent.create({
-      data: { name: "A", repos: ["acme/a"], githubUsername: "dev" },
+      data: {
+        accountId: await defaultAccountId(prisma),
+        name: "A",
+        repos: ["acme/a"],
+        githubUsername: "dev",
+      },
     });
     const agents = new PrismaInstallationAgents(prisma);
     const none = await agents.get(a.id);
@@ -85,7 +91,9 @@ describeOrSkip("installation ports (integration)", () => {
   });
 
   it("resolves every app from the agent's GitHub apps table in priority order", async () => {
-    const a = await prisma.agent.create({ data: { name: "A", repos: [] } });
+    const a = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "A", repos: [] },
+    });
     await addApp(a.id, "300", { priority: 2, slug: "third-app" });
     await addApp(a.id, "100", {
       priority: 0,
@@ -109,7 +117,9 @@ describeOrSkip("installation ports (integration)", () => {
   });
 
   it("writes one audit row per entry and returns its id", async () => {
-    const a = await prisma.agent.create({ data: { name: "A", repos: [] } });
+    const a = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "A", repos: [] },
+    });
     const audit = new PrismaInstallationAudit(prisma);
     const id = await audit.write({
       agentId: a.id,

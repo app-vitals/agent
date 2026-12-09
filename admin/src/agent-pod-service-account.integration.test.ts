@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -30,13 +31,19 @@ describeOrSkip("Agent.podServiceAccountName (integration)", () => {
   });
 
   it("defaults to null for a new agent", async () => {
-    const agent = await prisma.agent.create({ data: { name: "A" } });
+    const agent = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "A" },
+    });
     expect(agent.podServiceAccountName).toBeNull();
   });
 
   it("round-trips without touching k8sServiceAccountName", async () => {
     const agent = await prisma.agent.create({
-      data: { name: "A", podServiceAccountName: "agent-a-sa" },
+      data: {
+        accountId: await defaultAccountId(prisma),
+        name: "A",
+        podServiceAccountName: "agent-a-sa",
+      },
     });
     const row = await prisma.agent.findUniqueOrThrow({
       where: { id: agent.id },

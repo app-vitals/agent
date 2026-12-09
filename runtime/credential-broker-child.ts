@@ -6,7 +6,9 @@
  * hardened-child protocol (hardened-child.ts): non-dumpable first, then the
  * handoff (admin URL, agent id, runtime key, port) from stdin, then its
  * routes from the admin resolved endpoint and the loopback forwarder
- * (credential-broker.ts). Each `refresh` re-fetches the routes.
+ * (credential-broker.ts), plus the gh unix socket
+ * (credential-broker-gh-socket.ts) when the handoff names one. Each
+ * `refresh` re-fetches the routes.
  *
  * stdout carries protocol events only; logs and audit lines go to stderr.
  */
@@ -14,6 +16,11 @@
 import { serveCredentialBroker } from "./credential-broker.ts";
 import { createWorkerSignedPushRunner } from "./credential-broker-signed-push.ts";
 import { AppTokenStore } from "./credential-broker-app-tokens.ts";
+import {
+  appTokenGhCredentialSource,
+  type GhSocketServer,
+  serveGhSocket,
+} from "./credential-broker-gh-socket.ts";
 import {
   type BrokerHandoff,
   parseBrokerHandoff,
@@ -76,6 +83,25 @@ export async function startBroker(
     write: options.write,
     ghWorkspaceDir: handoff.workspaceDir,
   });
+  // The gh socket only when configured; a failure leaves the HTTP broker up.
+  let ghSocket: GhSocketServer | null = null;
+  if (handoff.ghSocketPath) {
+    try {
+      ghSocket = serveGhSocket({
+        path: handoff.ghSocketPath,
+        credentials: appTokenGhCredentialSource(appTokens, {
+          fetch: options.fetch,
+        }),
+        fetch: options.fetch,
+        write: options.write,
+      });
+      log(`[credential-broker] gh socket listening at ${ghSocket.path}`);
+    } catch (err) {
+      log(
+        `[credential-broker] gh socket not started: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
   return {
     port: server.port,
     async refresh() {
@@ -86,6 +112,7 @@ export async function startBroker(
       if (snapshot) appTokens.replace(snapshot);
     },
     async close() {
+      await ghSocket?.stop();
       await server.stop();
     },
   };

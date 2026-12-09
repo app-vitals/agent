@@ -51,6 +51,8 @@ describeOrSkip("agent template triggers (integration)", () => {
   let prisma: PrismaClient;
   let engine: AgentTemplateReconcileService;
   let templates: AgentTemplateService;
+  /** The account agents and templates belong to unless a test says otherwise. */
+  let home: string;
   const crypto = makeStrictTokenCrypto(KEY);
   if (!crypto) throw new Error("test crypto");
 
@@ -69,6 +71,11 @@ describeOrSkip("agent template triggers (integration)", () => {
     await prisma.accountInvite.deleteMany();
     await prisma.accountMember.deleteMany();
     await prisma.account.deleteMany();
+    home = (
+      await prisma.account.create({
+        data: { name: "Home", status: "active", maxAgents: 50 },
+      })
+    ).id;
     engine = new AgentTemplateReconcileService(prisma, crypto, registry);
     templates = new AgentTemplateService(prisma, crypto, registry, engine);
   });
@@ -78,7 +85,9 @@ describeOrSkip("agent template triggers (integration)", () => {
   });
 
   const mkAgent = (name: string, data: Record<string, unknown> = {}) =>
-    prisma.agent.create({ data: { name, specialty: "specialist", ...data } });
+    prisma.agent.create({
+      data: { name, specialty: "specialist", accountId: home, ...data },
+    });
 
   const envOf = async (agentId: string, key: string) => {
     const row = await prisma.agentEnv.findUnique({
@@ -103,7 +112,7 @@ describeOrSkip("agent template triggers (integration)", () => {
         },
       });
 
-      await templates.replace({ kind: "admin" }, {}, [
+      await templates.replace({ kind: "admin" }, { accountId: home }, [
         { kind: "env", key: "FLAG", payload: { value: "v1" } },
         { kind: "tool", key: "Grep" },
       ]);
@@ -121,7 +130,7 @@ describeOrSkip("agent template triggers (integration)", () => {
       ).toBe(0);
 
       // An edit of the template propagates again.
-      await templates.replace({ kind: "admin" }, {}, [
+      await templates.replace({ kind: "admin" }, { accountId: home }, [
         { kind: "env", key: "FLAG", payload: { value: "v2" } },
       ]);
       expect(await envOf(follower.id, "FLAG")).toEqual({
@@ -153,16 +162,24 @@ describeOrSkip("agent template triggers (integration)", () => {
       expect(await envOf(inAcct.id, "ACCT")).not.toBeNull();
       expect(await envOf(outside.id, "ACCT")).toBeNull();
 
-      await templates.replace({ kind: "admin" }, { specialty: "specialist" }, [
-        { kind: "env", key: "TYPED", payload: { value: "1" } },
-      ]);
-      expect(await envOf(inAcct.id, "TYPED")).not.toBeNull();
+      // Templates are per account: the home account's specialty template
+      // never reaches the other account's agent (no inheritance).
+      await templates.replace(
+        { kind: "admin" },
+        { accountId: home, specialty: "specialist" },
+        [{ kind: "env", key: "TYPED", payload: { value: "1" } }],
+      );
+      expect(await envOf(inAcct.id, "TYPED")).toBeNull();
       expect(await envOf(outside.id, "TYPED")).not.toBeNull();
     });
 
     it("item edits and template deletion fan out too", async () => {
       const agent = await mkAgent("a");
-      const { template } = await templates.replace({ kind: "admin" }, {}, []);
+      const { template } = await templates.replace(
+        { kind: "admin" },
+        { accountId: home },
+        [],
+      );
       await templates.putItem({ kind: "admin" }, template.id, {
         kind: "env",
         key: "K",
@@ -196,7 +213,7 @@ describeOrSkip("agent template triggers (integration)", () => {
       const originalError = console.error;
       console.error = () => {};
       try {
-        await templates.replace({ kind: "admin" }, {}, [
+        await templates.replace({ kind: "admin" }, { accountId: home }, [
           { kind: "env", key: "K", payload: { value: "1" } },
         ]);
       } finally {
@@ -210,7 +227,7 @@ describeOrSkip("agent template triggers (integration)", () => {
   describe("reset to template", () => {
     it("drops custom overrides and tombstones for template keys, restoring template rows", async () => {
       const agent = await mkAgent("a");
-      await templates.replace({ kind: "admin" }, {}, [
+      await templates.replace({ kind: "admin" }, { accountId: home }, [
         { kind: "env", key: "A", payload: { value: "tpl" } },
         { kind: "env", key: "B", payload: { value: "tpl" } },
         { kind: "tool", key: "Grep" },
@@ -300,7 +317,7 @@ describeOrSkip("agent template triggers (integration)", () => {
     it("reconcile applies the template; detach stops it; reattach resumes; reset restores", async () => {
       const agent = await mkAgent("a", { templateDetached: true });
       await prisma.agentTemplate
-        .create({ data: { accountId: null, specialty: null } })
+        .create({ data: { accountId: home, specialty: null } })
         .then((t) =>
           prisma.agentTemplateItem.create({
             data: {
@@ -356,6 +373,7 @@ describeOrSkip("agent template triggers (integration)", () => {
       const res = await post("/agents", {
         name: "viaapi",
         specialty: "specialist",
+        accountId: home,
         templateDetached: true,
         env: { MINE: "1" },
       });
@@ -396,7 +414,7 @@ describeOrSkip("agent template triggers (integration)", () => {
         };
       };
 
-      await templates.replace({ kind: "admin" }, {}, [
+      await templates.replace({ kind: "admin" }, { accountId: home }, [
         {
           kind: "marketplace",
           key: "example-mk",
@@ -417,7 +435,7 @@ describeOrSkip("agent template triggers (integration)", () => {
       ).toBe(0);
 
       // Editing the template fans out again.
-      await templates.replace({ kind: "admin" }, {}, [
+      await templates.replace({ kind: "admin" }, { accountId: home }, [
         {
           kind: "marketplace",
           key: "example-mk",
@@ -435,7 +453,7 @@ describeOrSkip("agent template triggers (integration)", () => {
         where: { agentId_name: { agentId: agent.id, name: "example-mk" } },
       });
       await marketplaces.remove(agent.id, row.id);
-      await templates.replace({ kind: "admin" }, {}, [
+      await templates.replace({ kind: "admin" }, { accountId: home }, [
         {
           kind: "marketplace",
           key: "example-mk",

@@ -1,8 +1,9 @@
 /**
  * admin/src/slack-config-token.ts
  * SlackConfigTokenService — storage for the Slack app-configuration token
- * (refresh token plus short-lived access token), scoped like AgentTemplate:
- * accountId null = deployment-wide default, an account row overrides it.
+ * (refresh token plus short-lived access token), one row per account. There
+ * is no deployment-wide default (account-consistency-6.3): an account with no
+ * row of its own has none, and a call without an account finds nothing.
  *
  * Tokens are encrypted on write (AES-256-GCM via a strict TokenCrypto) and are
  * never returned by any read path: reads return metadata plus `*Set` flags.
@@ -19,7 +20,7 @@
 
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { type Clock, SystemClock } from "./clock.ts";
-import { assertDeploymentWideAllowed } from "./deployment-wide-settings.ts";
+import { requireSettingAccount } from "./account-scoped-settings.ts";
 import {
   BadGatewayError,
   NotFoundError,
@@ -57,7 +58,7 @@ export interface GetSlackConfigAccessTokenOptions {
 
 export interface SlackConfigTokenMetadata {
   id: string;
-  /** null = deployment-wide default. */
+  /** The owning account (always set; the type stays nullable for consumers). */
   accountId: string | null;
   refreshTokenSet: boolean;
   accessTokenSet: boolean;
@@ -82,7 +83,7 @@ export interface SaveSlackConfigTokenInput {
 
 interface SlackConfigTokenRow {
   id: string;
-  accountId: string | null;
+  accountId: string;
   refreshTokenEncrypted: string;
   accessTokenEncrypted: string | null;
   accessTokenExpiresAt: Date | null;
@@ -122,12 +123,12 @@ export function toSlackConfigTokenMetadata(
   };
 }
 
-/** No SlackConfigToken row exists for the requested scope. */
+/** The account has no SlackConfigToken row (or no account was given). */
 export class SlackConfigTokenNotConfiguredError extends NotFoundError {
   constructor(accountId: string | null) {
     super(
       accountId === null
-        ? "No deployment-wide Slack config token is configured"
+        ? "No account was given, so no Slack config token applies (tokens are per account)"
         : `No Slack config token is configured for account ${accountId}`,
     );
     this.name = "SlackConfigTokenNotConfiguredError";
@@ -202,20 +203,17 @@ export class SlackConfigTokenService {
   ) {}
 
   /**
-   * Create or replace the token for a scope (accountId null = deployment-wide
-   * default, refused while there are several accounts). Resets lastError;
-   * stamps lastRotatedAt.
+   * Create or replace the account's token. A null account is refused (422):
+   * there is no deployment-wide token. Resets lastError; stamps lastRotatedAt.
    */
   async save(
     accountId: string | null,
     input: SaveSlackConfigTokenInput,
   ): Promise<SlackConfigTokenMetadata> {
+    const account = requireSettingAccount(accountId, "The Slack config token");
     if (!this.crypto) throw new SlackConfigTokenEncryptionUnavailableError();
     if (!input.refreshToken) {
       throw new UnprocessableEntityError("refreshToken is required");
-    }
-    if (accountId === null) {
-      await assertDeploymentWideAllowed(this.prisma, "the Slack config token");
     }
     const now = this.clock.now();
     const data = {
@@ -230,12 +228,11 @@ export class SlackConfigTokenService {
       lastError: null,
       updatedAt: now,
     };
-    // Prisma has no upsert for a nullable-scoped partial unique index, so
-    // update-then-create; a concurrent create loses on the index and retries
-    // as an update.
+    // Update-then-create: a concurrent create loses on the unique accountId
+    // index and retries as an update.
     const update = async () => {
-      const existing = await this.prisma.slackConfigToken.findFirst({
-        where: { accountId },
+      const existing = await this.prisma.slackConfigToken.findUnique({
+        where: { accountId: account },
       });
       if (!existing) return null;
       return this.prisma.slackConfigToken.update({
@@ -247,7 +244,7 @@ export class SlackConfigTokenService {
     if (!row) {
       try {
         row = await this.prisma.slackConfigToken.create({
-          data: { accountId, ...data },
+          data: { accountId: account, ...data },
         });
       } catch (err) {
         if (!isUniqueViolation(err)) throw err;
@@ -258,21 +255,25 @@ export class SlackConfigTokenService {
     return toSlackConfigTokenMetadata(row);
   }
 
-  /** Metadata for exactly this scope (no fallback), or null. */
+  /** Metadata for the account's own row, or null (always null without an account). */
   async get(
     accountId: string | null,
   ): Promise<SlackConfigTokenMetadata | null> {
-    const row = await this.prisma.slackConfigToken.findFirst({
+    if (!accountId) return null;
+    const row = await this.prisma.slackConfigToken.findUnique({
       where: { accountId },
     });
     return row ? toSlackConfigTokenMetadata(row) : null;
   }
 
-  /** Account row, else the deployment-wide default row, else null. */
+  /**
+   * The account's own row, or null. Same as get(accountId): there is no
+   * deployment-wide default to fall back to, so nothing is inherited.
+   */
   async resolveForAccount(
     accountId: string,
   ): Promise<SlackConfigTokenMetadata | null> {
-    return (await this.get(accountId)) ?? (await this.get(null));
+    return this.get(accountId);
   }
 
   async list(): Promise<SlackConfigTokenMetadata[]> {
@@ -282,15 +283,16 @@ export class SlackConfigTokenService {
     return rows.map(toSlackConfigTokenMetadata);
   }
 
-  /** Delete the token for a scope. No-ops if absent. */
+  /** Delete the account's token. No-ops if absent or without an account. */
   async clear(accountId: string | null): Promise<void> {
+    if (!accountId) return;
     await this.prisma.slackConfigToken.deleteMany({ where: { accountId } });
   }
 
   /**
-   * Server-side only: a usable Slack config access token for exactly this
-   * scope (no fallback to the default; callers resolve the scope first, e.g.
-   * via resolveForAccount). Never logged; errors never contain token values.
+   * Server-side only: a usable Slack config access token from the account's
+   * own row (SlackConfigTokenNotConfiguredError without one, or without an
+   * account). Never logged; errors never contain token values.
    */
   async getAccessToken(
     accountId: string | null,
@@ -305,9 +307,10 @@ export class SlackConfigTokenService {
       );
     }
 
+    if (!accountId) throw new SlackConfigTokenNotConfiguredError(null);
     const forceRotate = opts.forceRotate === true;
     if (!forceRotate) {
-      const row = await this.prisma.slackConfigToken.findFirst({
+      const row = await this.prisma.slackConfigToken.findUnique({
         where: { accountId },
       });
       if (!row) throw new SlackConfigTokenNotConfiguredError(accountId);
@@ -317,14 +320,9 @@ export class SlackConfigTokenService {
 
     const outcome = await this.prisma.$transaction(
       async (tx): Promise<RotateOutcome> => {
-        const locked =
-          accountId === null
-            ? await tx.$queryRaw<
-                { id: string }[]
-              >`SELECT id FROM "SlackConfigToken" WHERE "accountId" IS NULL FOR UPDATE`
-            : await tx.$queryRaw<
-                { id: string }[]
-              >`SELECT id FROM "SlackConfigToken" WHERE "accountId" = ${accountId} FOR UPDATE`;
+        const locked = await tx.$queryRaw<
+          { id: string }[]
+        >`SELECT id FROM "SlackConfigToken" WHERE "accountId" = ${accountId} FOR UPDATE`;
         const id = locked[0]?.id;
         if (!id) throw new SlackConfigTokenNotConfiguredError(accountId);
         const row = await tx.slackConfigToken.findUniqueOrThrow({
@@ -452,13 +450,13 @@ async function resolveStoredScope(
   resolver: SlackConfigTokenResolver | undefined,
   accountId: string | null | undefined,
 ): Promise<SlackConfigTokenMetadata | null> {
-  if (!resolver) return null;
-  return accountId ? resolver.resolveForAccount(accountId) : resolver.get(null);
+  if (!resolver || !accountId) return null;
+  return resolver.resolveForAccount(accountId);
 }
 
 /**
- * True when a stored config token applies to this account: its own row, else
- * the deployment-wide default row (a null account only sees the default).
+ * True when the account has a stored config token of its own. No account, or
+ * an account with no row, has none (there is no deployment-wide default).
  */
 export async function hasStoredSlackConfigToken(
   resolver: SlackConfigTokenResolver | undefined,
@@ -486,9 +484,9 @@ export function slackConfigTokenRequirement(
 }
 
 /**
- * slackConfigTokenRequirement against the *resolved* stored row for the
- * account (its own row, else the deployment default). No row, or no resolver,
- * is "optional": the existing no-stored-token handling applies instead.
+ * slackConfigTokenRequirement against the account's own stored row. No row,
+ * no account, or no resolver is "optional": the existing no-stored-token
+ * handling applies instead.
  */
 export async function resolveSlackConfigTokenRequirement(
   resolver: SlackConfigTokenResolver | undefined,
@@ -506,11 +504,11 @@ export interface WithSlackConfigTokenOptions {
 
 /**
  * Run `fn` with a Slack config token: a pasted token wins (used as-is, no
- * retry); otherwise mint an access token from the account's stored row, else
- * the default row, with the revoked-token retry-once of
- * withSlackConfigAccessToken. Throws SlackConfigTokenNotConfiguredError when
- * neither exists, so callers check hasStoredSlackConfigToken() first when they
- * have a paste-only fallback.
+ * retry); otherwise mint an access token from the account's own stored row,
+ * with the revoked-token retry-once of withSlackConfigAccessToken. Throws
+ * SlackConfigTokenNotConfiguredError when there is no such row (or no
+ * account), so callers check hasStoredSlackConfigToken() first when they have
+ * a paste-only fallback.
  */
 export async function withSlackConfigToken<T>(
   resolver: SlackConfigTokenResolver | undefined,

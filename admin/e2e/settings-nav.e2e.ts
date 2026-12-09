@@ -218,7 +218,10 @@ test.describe("/admin/settings", () => {
       await sidebar(page)
         .getByRole("link", { name: item.label, exact: true })
         .click();
-      await expect(page).toHaveURL(`${BASE_URL}${item.path}`);
+      // Account-scoped pages redirect to `?accountId=<first>`; ignore the query.
+      await expect(page).toHaveURL(
+        new RegExp(`^${BASE_URL}${item.path}(\\?.*)?$`),
+      );
       await expect(activePill(page)).toHaveCount(1);
       await expect(activePill(page)).toHaveText(item.label);
     }

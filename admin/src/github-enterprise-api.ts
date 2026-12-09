@@ -38,7 +38,6 @@ import {
   UnprocessableEntityError,
 } from "./errors.ts";
 import type { GithubAccessPreviewFn } from "./github-access-preview.ts";
-import { lookupKeysForApp } from "./github-agent-installation-crawler.ts";
 import { fetchAuthenticatedApp, fetchPublicApp } from "./github-app-api.ts";
 import { INSTALLER_APP_NOT_CONFIGURED_REASON } from "./github-apps-capabilities.ts";
 import {
@@ -164,14 +163,14 @@ const AccountQuerySchema = z.object({
     .openapi({
       param: { name: "accountId", in: "query" },
       description:
-        "Account whose App pair to read/write. Omit for the deployment-wide pair.",
+        "Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422).",
     }),
 });
 
 const AppMetadataSchema = z
   .object({
     accountId: z.string().nullable().optional().openapi({
-      description: "Null for the deployment-wide App.",
+      description: "The owning account. Apps are per account.",
     }),
     role: z.string().openapi({ example: "installer" }),
     appId: z.string().openapi({ example: "12345" }),
@@ -686,6 +685,8 @@ export function createGithubLookupService(
 ): GithubLookupService {
   return {
     async listRepositories(accountId) {
+      // Apps are per account: without one there is no lookup App and no data.
+      if (!accountId) return { configured: false, repos: [] };
       const [installer, lookup] = await Promise.all([
         deps.appService.get("installer", accountId),
         deps.appService.get("lookup", accountId),
@@ -701,11 +702,7 @@ export function createGithubLookupService(
         return { configured: false, repos: [] };
       }
       const snapshots = await deps.cache.listLookupSnapshots(
-        await lookupKeysForApp(
-          lookup,
-          accountId,
-          async () => (await deps.appService.get("lookup", null)) !== null,
-        ),
+        [accountId],
         lookup.appId,
       );
       return summarizeLookupSnapshots(
@@ -1024,8 +1021,7 @@ export function createGithubEnterpriseApp(
       }
     }
 
-    // Record against the row that was validated (the deployment-wide row when
-    // the account has none of its own).
+    // Record against the row that was validated (the account's own row).
     await appService.recordValidation(
       role,
       { status, error },

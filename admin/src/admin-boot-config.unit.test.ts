@@ -3,12 +3,14 @@ import {
   buildDeletionClients,
   buildProvisioner,
   checkEncryptionKeyForProduction,
+  platformCredentialRouteUrls,
 } from "./admin-boot-config.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
 import {
   HttpChatServiceProvisioningClient,
   NoopChatServiceProvisioningClient,
 } from "./chat-service-provisioning-client.ts";
+import type { ServiceIntegration } from "./service-integration.ts";
 
 describe("buildDeletionClients", () => {
   it("returns a no-op client when nothing is configured", () => {
@@ -112,6 +114,60 @@ describe("checkEncryptionKeyForProduction", () => {
         NODE_ENV: "production",
         SHIPWRIGHT_ENCRYPTION_KEY: KEY,
       }),
+    ).toEqual({});
+  });
+});
+
+describe("platformCredentialRouteUrls", () => {
+  const integration = (urlEnv: string, url?: string) =>
+    ({
+      name: urlEnv,
+      tokenEnv: `${urlEnv}_TOKEN`,
+      urlEnv,
+      secretKey: "k",
+      ...(url ? { url } : {}),
+    }) as unknown as ServiceIntegration;
+  const ENV = {
+    SHIPWRIGHT_K8S_PROVISIONING: "enabled",
+    SHIPWRIGHT_API_URL: "http://admin.ns.svc:3001",
+    SHIPWRIGHT_CHAT_SERVICE_URL: "http://chat.ns.svc:3000",
+    SHIPWRIGHT_CHAT_SERVICE_ADMIN_TOKEN: "chat-admin",
+  };
+  const INTEGRATIONS = [
+    integration("OTHER_URL", "http://other.ns.svc"),
+    integration("SHIPWRIGHT_TASK_STORE_URL", "http://task-store.ns.svc:4000"),
+  ];
+
+  it("takes the same values the provisioner injects into the pod", () => {
+    const provisioner = buildProvisioner(
+      ENV,
+      {} as AgentTokenService,
+      undefined,
+      INTEGRATIONS,
+    ) as unknown as {
+      config: {
+        apiUrl: string;
+        chatServiceUrl?: string;
+        serviceIntegrations?: ServiceIntegration[];
+      };
+    };
+    const urls = platformCredentialRouteUrls(ENV, INTEGRATIONS);
+    expect(urls).toEqual({
+      adminUrl: provisioner.config.apiUrl,
+      taskStoreUrl: provisioner.config.serviceIntegrations?.find(
+        (i) => i.urlEnv === "SHIPWRIGHT_TASK_STORE_URL",
+      )?.url,
+      chatUrl: provisioner.config.chatServiceUrl,
+    });
+    expect(urls.taskStoreUrl).toBe("http://task-store.ns.svc:4000");
+  });
+
+  it("leaves out what the pod does not receive", () => {
+    expect(
+      platformCredentialRouteUrls(
+        { SHIPWRIGHT_CHAT_SERVICE_URL: "http://chat.ns.svc:3000" },
+        [integration("SHIPWRIGHT_TASK_STORE_URL")],
+      ),
     ).toEqual({});
   });
 });

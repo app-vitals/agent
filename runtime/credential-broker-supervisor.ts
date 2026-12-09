@@ -56,6 +56,11 @@ export interface CredentialBrokerSupervisorOptions {
   port?: number;
   /** The agent workspace; `gh` route commands must run inside it. */
   workspaceDir?: string;
+  /**
+   * Absolute path of the gh unix socket the broker serves
+   * (credential-broker-gh-socket.ts). Absent: no socket.
+   */
+  ghSocketPath?: string;
   /** Gate for starting a broker that is not running (opt-in rollout). */
   shouldRun?: () => Promise<boolean>;
   /**
@@ -98,6 +103,9 @@ export class CredentialBrokerSupervisor {
             ? { workspaceDir: options.workspaceDir }
             : {}),
           runtimeEnv: pickBrokerRuntimeEnv(options.runtimeEnv ?? process.env),
+          ...(options.ghSocketPath
+            ? { ghSocketPath: options.ghSocketPath }
+            : {}),
           ...(this.appTokens.isEmpty
             ? {}
             : { appTokens: this.appTokens.snapshot() }),

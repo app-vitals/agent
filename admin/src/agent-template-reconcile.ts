@@ -5,9 +5,11 @@
  * crons.
  *
  * reconcile(agentId) resolves the agent's merged template
- * (agent-template-merge.ts: specialty defaults, deployment/all,
- * deployment/type, account/all, account/type) and applies it in ONE
- * transaction, so a failure leaves no partial writes:
+ * (agent-template-merge.ts: specialty defaults, account/all, account/type;
+ * templates are per account since account-consistency-6.3, so the deployment
+ * layers are never loaded and an agent with no account gets only the
+ * specialty defaults) and applies it in ONE transaction, so a failure leaves
+ * no partial writes:
  *
  * - Missing items are created with source="template".
  * - Rows with source="template" track the template: edited in place (ids
@@ -219,8 +221,8 @@ export class AgentTemplateReconcileService {
 
   /**
    * Fan a template change out to the agents that follow it: every attached
-   * agent the template's scope covers (deployment-wide = all accounts, an
-   * account = that account's agents; a specialty narrows to that type).
+   * agent the template's scope covers (an account = that account's agents; a
+   * specialty narrows to that type; a null account still means every agent).
    * One transaction per agent; a failing agent is logged and skipped so one
    * bad agent never blocks the rest.
    */
@@ -254,7 +256,7 @@ export class AgentTemplateReconcileService {
   }
 
   /**
-   * The `setting` items the merged template (account over deployment) holds
+   * The `setting` items the account's merged template holds
    * for a new agent of this scope, as `{ field: value }`. Settings are applied
    * only at agent creation; reconcile() never reads them. Empty for an
    * unknown specialty.
@@ -453,27 +455,23 @@ export class AgentTemplateReconcileService {
     });
   }
 
-  /** Loads the in-scope templates and merges them over `base`. */
+  /**
+   * Loads the account's in-scope templates and merges them over `base`. No
+   * fallback: an account with no template of its own, or no account, gets
+   * `base` alone.
+   */
   private async resolve(
     tx: PrismaTransactionClient,
     accountId: string | null,
     specialty: string,
     base: TemplateLayerInput,
   ): Promise<MergedTemplate> {
-    const templates = await tx.agentTemplate.findMany({
-      where: {
-        AND: [
-          {
-            OR: [
-              { accountId: null },
-              ...(accountId === null ? [] : [{ accountId }]),
-            ],
-          },
-          { OR: [{ specialty: null }, { specialty }] },
-        ],
-      },
-      include: { items: true },
-    });
+    const templates = accountId
+      ? await tx.agentTemplate.findMany({
+          where: { accountId, OR: [{ specialty: null }, { specialty }] },
+          include: { items: true },
+        })
+      : [];
     const layers: TemplateLayerInput[] = [base];
     for (const t of templates) {
       layers.push({

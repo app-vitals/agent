@@ -30,6 +30,7 @@ import type {
   SpecialtyTypeResolver,
 } from "./specialty-types.ts";
 import { makeTokenCrypto } from "./token-crypto.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -154,13 +155,19 @@ describeOrSkip("Agent.githubUsername (integration)", () => {
     const idx = await prisma.$queryRaw<Array<{ indexdef: string }>>`
       SELECT indexdef FROM pg_indexes WHERE tablename = 'Agent' AND indexdef LIKE '%githubUsername%'`;
     expect(idx).toEqual([]);
-    const agent = await prisma.agent.create({ data: { name: "Legacy" } });
+    const agent = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "Legacy" },
+    });
     expect(agent.githubUsername).toBeNull();
   });
 
   it("set, get, and clear round-trip via PATCH/GET, lower-cased, duplicates allowed", async () => {
-    const a = await prisma.agent.create({ data: { name: "A" } });
-    const b = await prisma.agent.create({ data: { name: "B" } });
+    const a = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "A" },
+    });
+    const b = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "B" },
+    });
     const cookie = await makeSessionCookie();
     const app = createAdminApp(makeDeps(prisma));
     const send = (id: string, method: string, body?: unknown) =>

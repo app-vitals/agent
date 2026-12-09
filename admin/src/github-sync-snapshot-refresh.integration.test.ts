@@ -12,7 +12,6 @@ import type { PrismaClient } from "../prisma/client/client.ts";
 import {
   type AgentInstallationClient,
   crawlAgentInstallation,
-  DEPLOYMENT_WIDE_ACCOUNT_KEY,
 } from "./github-agent-installation-crawler.ts";
 import { GitHubRepoCacheService } from "./github-repo-cache.ts";
 import { type GithubSyncDeps, GithubSyncService } from "./github-sync.ts";
@@ -27,6 +26,9 @@ const T0 = new Date("2026-11-25T12:00:00Z");
 let tick = 0;
 const clock = { now: () => new Date(T0.getTime() + tick++ * 1000) };
 const APP_ID = 4243;
+
+/** The agent's account; the cache keys its App snapshots and access rows by it. */
+const ACCOUNT = "acct-test";
 
 describeOrSkip("Sync apply refreshes the agent snapshot (integration)", () => {
   let prisma: PrismaClient;
@@ -52,19 +54,14 @@ describeOrSkip("Sync apply refreshes the agent snapshot (integration)", () => {
   });
   const crawl = () =>
     crawlAgentInstallation({
-      agent: { accountId: null, appId: APP_ID },
+      agent: { accountId: ACCOUNT, appId: APP_ID },
       org: "acme",
       client: installer(),
       store: cache,
       clock,
     });
   const listed = async () =>
-    (
-      await cache.listAgentSnapshots(
-        DEPLOYMENT_WIDE_ACCOUNT_KEY,
-        String(APP_ID),
-      )
-    )[0]?.repos
+    (await cache.listAgentSnapshots(ACCOUNT, String(APP_ID)))[0]?.repos
       .map((r) => r.fullName)
       .sort();
 
@@ -86,6 +83,7 @@ describeOrSkip("Sync apply refreshes the agent snapshot (integration)", () => {
       agents: {
         get: async () => ({
           id: "ag",
+          accountId: ACCOUNT,
           githubUsername: "octo",
           appId: APP_ID,
           repos: [] as string[],
@@ -132,7 +130,7 @@ describeOrSkip("Sync apply refreshes the agent snapshot (integration)", () => {
     // Access rows so the plan can propose removals (a pushable, b/c not).
     for (const repo of ["a", "b", "c"]) {
       await cache.upsertAccess({
-        accountId: DEPLOYMENT_WIDE_ACCOUNT_KEY,
+        accountId: ACCOUNT,
         org: "acme",
         repo,
         username: "octo",
@@ -141,12 +139,7 @@ describeOrSkip("Sync apply refreshes the agent snapshot (integration)", () => {
         status: "ok",
       });
     }
-    const snap = (
-      await cache.listAgentSnapshots(
-        DEPLOYMENT_WIDE_ACCOUNT_KEY,
-        String(APP_ID),
-      )
-    )[0];
+    const snap = (await cache.listAgentSnapshots(ACCOUNT, String(APP_ID)))[0];
     expect(snap?.repos).toHaveLength(3);
   });
   afterEach(async () => {

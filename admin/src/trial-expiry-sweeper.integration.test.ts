@@ -14,6 +14,7 @@ import { AgentCronJobService } from "./agent-cron-jobs.ts";
 import { FixedClock } from "./clock.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { TrialExpirySweeper } from "./trial-expiry-sweeper.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 
@@ -34,6 +35,7 @@ async function createAgent(
 ): Promise<string> {
   const agent = await prisma.agent.create({
     data: {
+      accountId: await defaultAccountId(prisma),
       name: opts.name ?? "Test Agent",
       specialty: "coding",
       trialExpiresAt: opts.trialExpiresAt ?? null,

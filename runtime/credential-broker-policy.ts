@@ -21,6 +21,17 @@ import {
 export interface CredentialRoutePolicy {
   methods: string[];
   paths: string[];
+  /**
+   * Additive method/path pairs, allowed on top of `methods x paths`. Lets a
+   * policy say "GET here, POST there" without the product allowing more.
+   */
+  rules?: CredentialRouteRule[];
+}
+
+/** One allowed method (or `*`) on one path pattern. */
+export interface CredentialRouteRule {
+  method: string;
+  path: string;
 }
 
 /** A path pattern translated onto the shared matcher, for any method. */
@@ -62,6 +73,10 @@ export function policyRules(policy: CredentialRoutePolicy): RoutePolicyRule[] {
       const rule = toPathRule(pattern);
       if (rule) rules.push({ method: method.toUpperCase(), ...rule });
     }
+  }
+  for (const pair of policy.rules ?? []) {
+    const rule = toPathRule(pair.path);
+    if (rule) rules.push({ method: pair.method.toUpperCase(), ...rule });
   }
   return rules;
 }

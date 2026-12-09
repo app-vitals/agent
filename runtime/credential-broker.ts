@@ -30,12 +30,12 @@ import {
   isSafeRoutePath,
   policyAllows,
 } from "./credential-broker-policy.ts";
+import { createRedactor } from "./credential-broker-redact.ts";
 import {
+  handleSignedPush,
   SIGNED_PUSH_PATH,
   type SignedPushRunner,
-  handleSignedPush,
 } from "./credential-broker-signed-push.ts";
-import { createRedactor } from "./credential-broker-redact.ts";
 import { assertLoopbackHost, loopbackHostHeaders } from "./hardened-child.ts";
 
 /** Default broker port; distinct from the health server (3459). */
@@ -114,7 +114,7 @@ export interface CreateCredentialBrokerHandlerOptions {
 }
 
 /** Request headers never forwarded: hop-by-hop, auth, host and method-override. */
-const DROP_REQUEST_HEADERS = new Set([
+export const BROKER_DROP_REQUEST_HEADERS: ReadonlySet<string> = new Set([
   "authorization",
   "proxy-authorization",
   "host",
@@ -134,7 +134,7 @@ const DROP_REQUEST_HEADERS = new Set([
 ]);
 
 /** Response headers dropped: the body is decoded and may change length. */
-const DROP_RESPONSE_HEADERS = new Set([
+export const BROKER_DROP_RESPONSE_HEADERS: ReadonlySet<string> = new Set([
   "connection",
   "keep-alive",
   "transfer-encoding",
@@ -143,6 +143,9 @@ const DROP_RESPONSE_HEADERS = new Set([
 ]);
 
 const MAX_AUDIT_PATH = 512;
+
+/** `GET` path listing the routes that currently hold a credential. */
+export const BROKER_STATUS_PATH: string = "/_status";
 
 function jsonError(status: number, error: string): Response {
   return Response.json({ error }, { status });
@@ -213,6 +216,19 @@ export function createCredentialBrokerHandler(
       return jsonError(403, "host not allowed");
     }
 
+    if (method === "GET" && url.pathname === BROKER_STATUS_PATH) {
+      // Route names only, never a credential: lets the runtime redirect a
+      // child to a route only when the broker can serve it.
+      const tokensHeld = !(options.appTokens?.isEmpty ?? true);
+      const names = routes
+        .filter((r) =>
+          r.credentialSource === "github-app" ? tokensHeld : !!r.credential,
+        )
+        .map((r) => r.name);
+      finish("allowed", 200, null);
+      return Response.json({ credentialed: names });
+    }
+
     if (
       options.signedPush &&
       options.appTokens &&
@@ -274,7 +290,7 @@ export function createCredentialBrokerHandler(
 
     const headers = new Headers();
     req.headers.forEach((value, key) => {
-      if (!DROP_REQUEST_HEADERS.has(key.toLowerCase())) {
+      if (!BROKER_DROP_REQUEST_HEADERS.has(key.toLowerCase())) {
         headers.set(key, value);
       }
     });
@@ -302,7 +318,7 @@ export function createCredentialBrokerHandler(
 
     const outHeaders = new Headers();
     upstream.headers.forEach((value, key) => {
-      if (!DROP_RESPONSE_HEADERS.has(key.toLowerCase())) {
+      if (!BROKER_DROP_RESPONSE_HEADERS.has(key.toLowerCase())) {
         outHeaders.append(key, redactor.text(value));
       }
     });

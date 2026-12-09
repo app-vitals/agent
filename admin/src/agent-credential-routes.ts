@@ -11,11 +11,32 @@
  * reads show them as `***`; only listResolved() decrypts, for the
  * runtime-only resolved endpoint. Validation messages name fields, never
  * values.
+ *
+ * Platform routes (CREDENTIAL-HIDING-10.1): when the service is given the
+ * platform upstream URLs, list() and listResolved() also return the routes
+ * of every platform group switched on for the agent (an
+ * AgentCredentialRouteGroup row; off by default), generated from code by
+ * generatePlatformCredentialRoutes (default-credential-routes.ts). They have
+ * no stored row: their id is `platform:<name>`, so update and delete answer
+ * 404, and createdAt/updatedAt are when the group was switched on.
+ *
+ * Collision rule: a generated route wins over a stored route of the same
+ * name. While the group is on, the stored row is left out of both views
+ * (kept in the DB, unchanged, still updatable and deletable by id) and it
+ * returns when the group is switched off. Who may call `resolved` is decided
+ * by the endpoint and is the same for generated and stored routes.
  */
 
-import type { PrismaClient } from "../prisma/client/client.ts";
+import type { Prisma, PrismaClient } from "../prisma/client/client.ts";
 import { MASKED_CREDENTIAL } from "./agent-mcp-servers.ts";
 import { type Clock, SystemClock } from "./clock.ts";
+import {
+  generatePlatformCredentialRoutes,
+  PLATFORM_CREDENTIAL_ROUTE_GROUPS,
+  PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX,
+  type PlatformCredentialRouteGroup,
+  type PlatformCredentialRouteUrls,
+} from "./default-credential-routes.ts";
 import {
   ApiError,
   ConflictError,
@@ -54,6 +75,13 @@ export const CREDENTIAL_ROUTE_METHODS: readonly string[] = [
 export interface CredentialRoutePolicy {
   methods: string[];
   paths: string[];
+  /** Additive method/path pairs, allowed on top of `methods x paths`. */
+  rules?: CredentialRouteRule[];
+}
+
+export interface CredentialRouteRule {
+  method: string;
+  path: string;
 }
 
 export interface CreateAgentCredentialRouteInput {
@@ -153,6 +181,12 @@ export interface AgentCredentialRouteResolved {
   credential: ResolvedCredential;
 }
 
+/** Turns on generated platform routes (see the module comment). */
+export interface AgentCredentialRoutePlatformOptions {
+  /** Upstreams of the generated routes: the URLs the agent pods receive. */
+  urls: PlatformCredentialRouteUrls;
+}
+
 /** The slice of AgentEnvService the resolved view needs. */
 export interface CredentialRouteEnvLookup {
   getValue(agentId: string, key: string): Promise<string | null>;
@@ -233,30 +267,58 @@ function validatePath(p: unknown): string {
   return p;
 }
 
+function parseMethod(m: unknown, where: string): string {
+  const up = typeof m === "string" ? m.trim().toUpperCase() : "";
+  if (
+    up !== "*" &&
+    !(CREDENTIAL_ROUTE_METHODS as readonly string[]).includes(up)
+  ) {
+    fail(
+      `${where} must be one of ${CREDENTIAL_ROUTE_METHODS.join(", ")} or '*'`,
+    );
+  }
+  return up;
+}
+
+function parseRules(raw: unknown): CredentialRouteRule[] {
+  if (!Array.isArray(raw)) return fail("policy.rules must be an array");
+  const out: CredentialRouteRule[] = [];
+  for (const r of raw) {
+    if (!isPlainObject(r)) return fail("policy.rules entries must be objects");
+    rejectUnknownFields(r, ["method", "path"], "policy.rules.");
+    const rule = {
+      method: parseMethod(r.method, "policy.rules method"),
+      path: validatePath(r.path),
+    };
+    if (!out.some((o) => o.method === rule.method && o.path === rule.path)) {
+      out.push(rule);
+    }
+  }
+  return out;
+}
+
 /** Validates and normalizes a method/path policy; throws 422. */
 export function parseCredentialRoutePolicy(
   raw: unknown,
 ): CredentialRoutePolicy {
   if (!isPlainObject(raw)) return fail("policy must be an object");
-  rejectUnknownFields(raw, ["methods", "paths"], "policy.");
+  rejectUnknownFields(raw, ["methods", "paths", "rules"], "policy.");
   const { methods, paths } = raw;
-  if (!Array.isArray(methods) || methods.length === 0) {
+  const rules = raw.rules === undefined ? undefined : parseRules(raw.rules);
+  // With `rules`, the methods x paths grid may be empty (pairs only).
+  const gridOptional = rules !== undefined && rules.length > 0;
+  if (!Array.isArray(methods) || (methods.length === 0 && !gridOptional)) {
     return fail("policy.methods must be a non-empty array");
   }
-  if (!Array.isArray(paths) || paths.length === 0) {
+  if (!Array.isArray(paths) || (paths.length === 0 && !gridOptional)) {
     return fail("policy.paths must be a non-empty array");
+  }
+  if (rules !== undefined && rules.length === 0) {
+    return fail("policy.rules must not be empty when given");
   }
   const outMethods: string[] = [];
   for (const m of methods) {
-    const up = typeof m === "string" ? m.trim().toUpperCase() : "";
-    if (
-      up !== "*" &&
-      !(CREDENTIAL_ROUTE_METHODS as readonly string[]).includes(up)
-    ) {
-      fail(
-        `policy.methods entries must be one of ${CREDENTIAL_ROUTE_METHODS.join(", ")} or '*'`,
-      );
-    }
+    const up = parseMethod(m, "policy.methods entries");
     if (!outMethods.includes(up)) outMethods.push(up);
   }
   if (outMethods.includes("*") && outMethods.length > 1) {
@@ -267,7 +329,9 @@ export function parseCredentialRoutePolicy(
     const v = validatePath(p);
     if (!outPaths.includes(v)) outPaths.push(v);
   }
-  return { methods: outMethods, paths: outPaths };
+  return rules
+    ? { methods: outMethods, paths: outPaths, rules }
+    : { methods: outMethods, paths: outPaths };
 }
 
 /** Parses `agent-env:KEY`, `github-app` or `literal`; throws 422. */
@@ -384,11 +448,23 @@ function sourceString(kind: string, ref: string | null): string {
   return kind === "agent-env" ? `agent-env:${ref ?? ""}` : kind;
 }
 
+/** The policy as the JSON column value. */
+function policyJson(p: CredentialRoutePolicy): Prisma.InputJsonObject {
+  return {
+    methods: [...p.methods],
+    paths: [...p.paths],
+    ...(p.rules ? { rules: p.rules.map((r) => ({ ...r })) } : {}),
+  };
+}
+
 function storedPolicy(raw: unknown): CredentialRoutePolicy {
   const p = isPlainObject(raw) ? raw : {};
   return {
     methods: Array.isArray(p.methods) ? (p.methods as string[]) : [],
     paths: Array.isArray(p.paths) ? (p.paths as string[]) : [],
+    ...(Array.isArray(p.rules)
+      ? { rules: p.rules as CredentialRouteRule[] }
+      : {}),
   };
 }
 
@@ -447,7 +523,117 @@ export class AgentCredentialRouteService {
     private crypto: TokenCrypto,
     private clock: Clock = SystemClock(),
     private envs?: CredentialRouteEnvLookup,
+    private platform?: AgentCredentialRoutePlatformOptions,
   ) {}
+
+  /** Platform groups switched on for the agent, by name. */
+  async listPlatformGroups(
+    agentId: string,
+  ): Promise<PlatformCredentialRouteGroup[]> {
+    const rows = await this.prisma.agentCredentialRouteGroup.findMany({
+      where: { agentId },
+      orderBy: { name: "asc" },
+    });
+    return rows
+      .map((r) => r.name)
+      .filter((n): n is PlatformCredentialRouteGroup =>
+        (PLATFORM_CREDENTIAL_ROUTE_GROUPS as readonly string[]).includes(n),
+      );
+  }
+
+  /**
+   * Switches a platform group on or off for the agent (idempotent) and
+   * returns the groups now on. 422 on an unknown group or agent.
+   */
+  async setPlatformGroup(
+    agentId: string,
+    group: string,
+    enabled: boolean,
+  ): Promise<PlatformCredentialRouteGroup[]> {
+    if (
+      !(PLATFORM_CREDENTIAL_ROUTE_GROUPS as readonly string[]).includes(group)
+    ) {
+      fail(
+        `group must be one of ${PLATFORM_CREDENTIAL_ROUTE_GROUPS.join(", ")}`,
+      );
+    }
+    if (enabled) {
+      const agent = await this.prisma.agent.findUnique({
+        where: { id: agentId },
+        select: { id: true },
+      });
+      if (!agent) fail("agent not found");
+      await this.prisma.agentCredentialRouteGroup.upsert({
+        where: { agentId_name: { agentId, name: group } },
+        create: { agentId, name: group, createdAt: this.clock.now() },
+        update: {},
+      });
+    } else {
+      await this.prisma.agentCredentialRouteGroup.deleteMany({
+        where: { agentId, name: group },
+      });
+    }
+    return this.listPlatformGroups(agentId);
+  }
+
+  /**
+   * The generated routes of the agent's switched-on groups, as read views
+   * (only when the platform URLs are configured). A route whose definition
+   * does not validate (e.g. a malformed URL) is left out.
+   */
+  private async platformViews(
+    agentId: string,
+  ): Promise<AgentCredentialRouteView[]> {
+    if (!this.platform) return [];
+    const groups = await this.prisma.agentCredentialRouteGroup.findMany({
+      where: { agentId },
+      orderBy: { name: "asc" },
+    });
+    const views: AgentCredentialRouteView[] = [];
+    for (const group of groups) {
+      const inputs = generatePlatformCredentialRoutes({
+        agentId,
+        groups: [group.name],
+        urls: this.platform.urls,
+      });
+      for (const input of inputs) {
+        if (views.some((v) => v.name === input.name)) continue;
+        let v: ValidatedCredentialRoute;
+        try {
+          v = validateCredentialRouteInput(input);
+        } catch {
+          continue;
+        }
+        views.push({
+          id: `${PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX}${v.name}`,
+          agentId,
+          name: v.name,
+          kind: v.kind,
+          // As configured (not URL-normalized): it must equal the pod's value.
+          upstream: input.upstream,
+          credentialSource: sourceString(v.sourceKind, v.sourceRef),
+          hasLiteral: false,
+          policy: v.policy,
+          enabled: true,
+          createdAt: group.createdAt,
+          updatedAt: group.createdAt,
+        });
+      }
+    }
+    return views;
+  }
+
+  /** Stored views plus generated ones; a generated route wins a name clash. */
+  private merge(
+    stored: AgentCredentialRouteView[],
+    generated: AgentCredentialRouteView[],
+  ): AgentCredentialRouteView[] {
+    if (generated.length === 0) return stored;
+    const names = new Set(generated.map((g) => g.name));
+    return [...stored.filter((r) => !names.has(r.name)), ...generated].sort(
+      (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+    );
+  }
 
   /** Create a route. 409 when the agent already has this name. */
   async create(
@@ -472,7 +658,7 @@ export class AgentCredentialRouteService {
           sourceRef: v.sourceRef,
           literalEncrypted:
             v.literal === null ? null : this.crypto.encrypt(v.literal),
-          policy: { ...v.policy },
+          policy: policyJson(v.policy),
           enabled: v.enabled,
           createdAt: now,
           updatedAt: now,
@@ -489,13 +675,16 @@ export class AgentCredentialRouteService {
     }
   }
 
-  /** All of the agent's routes, by name. Masked. */
+  /** All of the agent's routes (stored and generated), by name. Masked. */
   async list(agentId: string): Promise<AgentCredentialRouteView[]> {
     const rows = await this.prisma.agentCredentialRoute.findMany({
       where: { agentId },
       orderBy: { name: "asc" },
     });
-    return rows.map(toAgentCredentialRouteView);
+    return this.merge(
+      rows.map(toAgentCredentialRouteView),
+      await this.platformViews(agentId),
+    );
   }
 
   /** Partial update. 404 when the route does not exist for this agent. */
@@ -541,7 +730,7 @@ export class AgentCredentialRouteService {
       upstream: merged.upstream,
       sourceKind: merged.sourceKind,
       sourceRef: merged.sourceRef,
-      policy: { ...merged.policy },
+      policy: policyJson(merged.policy),
       enabled: merged.enabled,
       updatedAt: this.clock.now(),
     };
@@ -590,17 +779,22 @@ export class AgentCredentialRouteService {
       where: { agentId, enabled: true },
       orderBy: { name: "asc" },
     });
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const views = this.merge(
+      rows.map(toAgentCredentialRouteView),
+      await this.platformViews(agentId),
+    );
     try {
       return await Promise.all(
-        rows.map(async (row) => ({
-          id: row.id,
-          name: row.name,
-          kind: row.kind as CredentialRouteKind,
-          upstream: row.upstream,
-          policy: storedPolicy(row.policy),
+        views.map(async (view) => ({
+          id: view.id,
+          name: view.name,
+          kind: view.kind,
+          upstream: view.upstream,
+          policy: view.policy,
           credential: {
-            source: sourceString(row.sourceKind, row.sourceRef),
-            value: await this.resolveValue(agentId, row),
+            source: view.credentialSource,
+            value: await this.resolveValue(agentId, view, byId),
           },
         })),
       );
@@ -609,17 +803,23 @@ export class AgentCredentialRouteService {
     }
   }
 
+  /** A stored route reads its row; a generated one its (validated) source. */
   private async resolveValue(
     agentId: string,
-    row: AgentCredentialRouteRow,
+    view: AgentCredentialRouteView,
+    rows: ReadonlyMap<string, AgentCredentialRouteRow>,
   ): Promise<string | null> {
-    if (row.sourceKind === "literal") {
-      return row.literalEncrypted
+    const row = rows.get(view.id);
+    const source = row
+      ? { kind: row.sourceKind, ref: row.sourceRef }
+      : parseCredentialSource(view.credentialSource);
+    if (source.kind === "literal") {
+      return row?.literalEncrypted
         ? this.crypto.decrypt(row.literalEncrypted)
         : null;
     }
-    if (row.sourceKind === "agent-env" && row.sourceRef && this.envs) {
-      return this.envs.getValue(agentId, row.sourceRef);
+    if (source.kind === "agent-env" && source.ref && this.envs) {
+      return this.envs.getValue(agentId, source.ref);
     }
     return null;
   }

@@ -17,6 +17,7 @@ import { FixedClock } from "./clock.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { TrialExpirySweeper } from "./trial-expiry-sweeper.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -86,7 +87,12 @@ describeOrSkip("account lifecycle (integration)", () => {
     trialExpiresAt: Date | null = null,
   ): Promise<string> {
     const a = await prisma.agent.create({
-      data: { name: "agent", specialty: "coding", accountId, trialExpiresAt },
+      data: {
+        name: "agent",
+        specialty: "coding",
+        accountId: accountId ?? (await defaultAccountId(prisma)),
+        trialExpiresAt,
+      },
     });
     return a.id;
   }

@@ -273,6 +273,12 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
     note: "credential route write",
   },
   {
+    method: "PUT",
+    path: "/agents/{id}/credential-route-groups/{group}",
+    decision: D,
+    note: "credential route group switch (operator migration tooling)",
+  },
+  {
     method: "POST",
     path: "/agents/{id}/mcp-oauth/probe",
     decision: D,
@@ -577,6 +583,11 @@ export const RUNTIME_TOKEN_DENYLIST: readonly ToolsTokenPolicyRule[] = [
     "DELETE",
     "/agents/{id}/credential-routes/{routeId}",
     "credential route write",
+  ),
+  RD(
+    "PUT",
+    "/agents/{id}/credential-route-groups/{group}",
+    "credential route group switch",
   ),
   RD("POST", "/agents/{id}/mcp-oauth/probe", "mcp oauth connect"),
   RD(

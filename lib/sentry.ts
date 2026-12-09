@@ -8,11 +8,10 @@ import { SECRET_ENV_VARS } from "./secret-env-vars.ts";
  * transitive dependency), so it's derived here from `beforeSendLog`'s parameter type instead of
  * adding a direct dependency on `@sentry/core`.
  */
-type SentryLog = NonNullable<BunOptions["beforeSendLog"]> extends (
-  log: infer L,
-) => unknown
-  ? L
-  : never;
+type SentryLog =
+  NonNullable<BunOptions["beforeSendLog"]> extends (log: infer L) => unknown
+    ? L
+    : never;
 
 interface InitSentryOptions {
   service: string;

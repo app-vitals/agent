@@ -28,7 +28,7 @@ interface Record {
 }
 
 function setup(opts: {
-  agentAccountId: string | null;
+  agentAccountId: string;
   accountIds: string[];
   records?: Record[];
   scope?: CallerScope;
@@ -151,19 +151,6 @@ describe("POST /admin/agents/:id/members ensures an account member", () => {
     expect(records).toEqual([existing]);
     expect(writes).toEqual([]);
     expect(added).toEqual(["e@example.com"]);
-  });
-
-  it("shows a clear message and writes nothing when no account can be chosen", async () => {
-    const { app, records, added } = setup({
-      agentAccountId: null,
-      accountIds: ["a", "b"],
-    });
-    const res = await post(app, true, "n@example.com");
-    const location = res.headers.get("Location") ?? "";
-    expect(location.startsWith(`${OK_PATH}?error=`)).toBe(true);
-    expect(decodeURIComponent(location)).toContain("more than one account");
-    expect(records).toEqual([]);
-    expect(added).toEqual([]);
   });
 
   it("denies a member-role caller with a 403: nothing written", async () => {

@@ -136,6 +136,39 @@ describe("handleSignedPush", () => {
     );
   });
 
+  test("without a hint the push remote's org picks the token", async () => {
+    const seen: { owner: unknown; token: unknown }[] = [];
+    const res = await handleSignedPush(post({ ...good, owner: undefined }), {
+      ...deps(async (r) => {
+        seen.push({ owner: r.owner, token: r.token });
+        return { message: "ok" };
+      }, store()),
+      remoteOwner: async () => "other",
+    });
+    expect(((await res.json()) as { exitCode: number }).exitCode).toBe(0);
+    expect(seen).toEqual([{ owner: "other", token: "tok-other" }]);
+  });
+
+  test("without a hint, a non-GitHub remote or an org with no token refuses", async () => {
+    for (const [remote, expected] of [
+      [null, "not an https://github.com URL"],
+      ["nobody", "no GitHub App installation token for org 'nobody'"],
+    ] as const) {
+      let ran = false;
+      const res = await handleSignedPush(post({ ...good, owner: undefined }), {
+        ...deps(async () => {
+          ran = true;
+          return { message: "" };
+        }, store()),
+        remoteOwner: async () => remote,
+      });
+      const body = (await res.json()) as { exitCode: number; stderr: string };
+      expect(ran).toBe(false);
+      expect(body.exitCode).toBe(1);
+      expect(body.stderr).toContain(expected);
+    }
+  });
+
   test("a broker with no App tokens answers fallback", async () => {
     const res = await handleSignedPush(
       post(good),

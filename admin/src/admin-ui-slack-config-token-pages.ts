@@ -38,17 +38,12 @@ export interface SlackConfigTokenPageOpts {
   userEmail: string;
   isAdmin?: boolean;
   nav?: SettingsNav;
-  /** Accounts the caller may pick; the deployment-wide option only for admins. */
+  /** Accounts the caller may pick. */
   accountOptions: SlackConfigTokenScopeOption[];
-  /** Selected scope ("" = deployment-wide). */
+  /** The account being edited. */
   accountId: string;
   /** Row at the selected scope, or null when not configured. */
   status: SlackConfigTokenStatusView | null;
-  /**
-   * Deployment-wide scope selected while several accounts exist: a new token
-   * cannot be saved there (pick an account); an existing one can be cleared.
-   */
-  deploymentWideBlocked?: boolean;
   /** SHIPWRIGHT_ENCRYPTION_KEY is set; without it saving is refused. */
   encryptionConfigured: boolean;
   error?: string;
@@ -108,10 +103,6 @@ export function renderSlackConfigTokenPage(
   const encryptionWarning = o.encryptionConfigured
     ? ""
     : `<div class="alert alert-error">SHIPWRIGHT_ENCRYPTION_KEY is not configured, so a Slack config token cannot be saved. Set it to a 64-character hex string (openssl rand -hex 32) and restart.</div>`;
-  const blocked = o.deploymentWideBlocked === true;
-  const blockedNotice = blocked
-    ? `<div class="alert alert-error">There is more than one account, so a deployment-wide Slack config token cannot be created or replaced. Choose an account above. An existing deployment-wide token can still be cleared.</div>`
-    : "";
   return renderAdminPage({
     title: "Slack config token — Settings — Shipwright Admin",
     body: renderSettingsLayout({
@@ -123,9 +114,9 @@ export function renderSlackConfigTokenPage(
       active: BASE,
       isAdmin: o.isAdmin ?? false,
       isOwner: true,
-      body: `${error}${notice}${encryptionWarning}${blockedNotice}
+      body: `${error}${notice}${encryptionWarning}
     <div class="card">
-      <p class="help-text">The Slack App Configuration token used to create and update agent Slack apps. A deployment-wide token is the default; an account's own token overrides it. Tokens are stored encrypted and never shown.</p>
+      <p class="help-text">The Slack App Configuration token used to create and update agent Slack apps. Each account has its own token. Tokens are stored encrypted and never shown.</p>
       ${accountPicker(o)}
     </div>
     <div class="card">
@@ -138,7 +129,7 @@ export function renderSlackConfigTokenPage(
         ${scopeField(o)}
         <label>Refresh token (xoxe-1-...) <input type="password" name="refreshToken" class="form-input" autocomplete="off" required placeholder="xoxe-1-..." /></label>
         <p class="help-text">Generate it at api.slack.com/apps under Your App Configuration Tokens. It is validated by rotating it once; the rotated pair is stored.</p>
-        <div><button type="submit" class="btn btn-primary"${o.encryptionConfigured && !blocked ? "" : " disabled"}>Validate and save</button></div>
+        <div><button type="submit" class="btn btn-primary"${o.encryptionConfigured && o.accountId ? "" : " disabled"}>Validate and save</button></div>
       </form>
     </div>`,
     }),

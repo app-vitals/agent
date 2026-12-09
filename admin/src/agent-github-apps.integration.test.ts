@@ -21,6 +21,7 @@ import {
 } from "./errors.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { makeTokenCrypto, type TokenCrypto } from "./token-crypto.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 
@@ -73,7 +74,11 @@ describeOrSkip("AgentGitHubAppService (integration)", () => {
   let envService: AgentEnvService;
 
   async function createAgent(name = "Test Agent"): Promise<string> {
-    return (await prisma.agent.create({ data: { name } })).id;
+    return (
+      await prisma.agent.create({
+        data: { accountId: await defaultAccountId(prisma), name },
+      })
+    ).id;
   }
 
   async function seedEnv(
