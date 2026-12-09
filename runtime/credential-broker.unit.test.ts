@@ -339,3 +339,16 @@ describe("git routes", () => {
     expect(res.status).toBe(503);
   });
 });
+
+describe("GET /_status", () => {
+  it("lists only routes holding a credential, never a value", async () => {
+    const { call } = harness({
+      routes: [ROUTE, { ...ROUTE, name: "empty", credential: null }],
+    });
+    const res = await call("/_status");
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(JSON.parse(text)).toEqual({ credentialed: ["tasks"] });
+    expect(text).not.toContain(SECRET);
+  });
+});

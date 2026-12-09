@@ -2,8 +2,10 @@ import { describe, expect, it } from "bun:test";
 import type { ChildEnvBrokerRouting } from "@app-vitals/agent-lib/child-env";
 import {
   AdminCredentialRouteRegistry,
+  fetchCredentialedRouteNames,
   fetchEnabledHttpCredentialRoutes,
   hasEnabledCredentialRoutes,
+  keepCredentialedRoutes,
   listEnabledCredentialRoutes,
   type ResolvedCredentialRoute,
   refreshChildEnvRouting,
@@ -334,6 +336,7 @@ describe("refreshChildEnvRouting", () => {
       ...base,
       fetch: f.fn,
       port: 3462,
+      credentialed: async () => new Set(["t"]) as ReadonlySet<string>,
       apply: (r: ChildEnvBrokerRouting | null) => applied.push(r),
     };
 
@@ -370,6 +373,84 @@ describe("refreshChildEnvRouting", () => {
     ).toBe(true);
     expect(applied).toEqual([null]);
     expect(f.calls).toHaveLength(0);
+  });
+});
+
+describe("credential-less routes keep direct access", () => {
+  const base = { apiUrl: "http://admin.test", agentId: "a1", apiKey: KEY };
+  const routeNamed = (name: string) => ({
+    name,
+    kind: "http",
+    enabled: true,
+    upstream: `https://${name}.test`,
+    credentialSource: `agent-env:${name.toUpperCase()}_TOKEN`,
+  });
+
+  it("keepCredentialedRoutes drops routes without a credential and warns by name only", () => {
+    const warnings: string[] = [];
+    const kept = keepCredentialedRoutes(
+      [{ name: "a" }, { name: "b" }],
+      new Set(["a"]),
+      (m) => warnings.push(m),
+    );
+    expect(kept).toEqual([{ name: "a" }]);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('"b"');
+  });
+
+  it("redirects only credentialed routes and follows a route gaining a credential", async () => {
+    const f = fakeFetch(() =>
+      Response.json({ routes: [routeNamed("a"), routeNamed("b")] }),
+    );
+    let have = new Set(["a"]);
+    const applied: Array<ChildEnvBrokerRouting | null> = [];
+    const opts = {
+      ...base,
+      fetch: f.fn,
+      port: 3462,
+      credentialed: async () => have as ReadonlySet<string>,
+      apply: (r: ChildEnvBrokerRouting | null) => applied.push(r),
+    };
+    await refreshChildEnvRouting(opts);
+    expect(applied.at(-1)?.routes.map((r) => r.name)).toEqual(["a"]);
+    have = new Set(["a", "b"]);
+    await refreshChildEnvRouting(opts);
+    expect(applied.at(-1)?.routes.map((r) => r.name)).toEqual(["a", "b"]);
+    have = new Set();
+    await refreshChildEnvRouting(opts);
+    expect(applied.at(-1)).toBeNull();
+  });
+
+  it("keeps the previous routing when the broker cannot say", async () => {
+    const f = fakeFetch(() => Response.json({ routes: [routeNamed("a")] }));
+    const applied: Array<ChildEnvBrokerRouting | null> = [];
+    const ok = await refreshChildEnvRouting({
+      ...base,
+      fetch: f.fn,
+      port: 3462,
+      credentialed: async () => null,
+      apply: (r) => applied.push(r),
+    });
+    expect(ok).toBe(false);
+    expect(applied).toHaveLength(0);
+  });
+
+  it("fetchCredentialedRouteNames reads names and returns null on failure", async () => {
+    const good = fakeFetch(() => Response.json({ credentialed: ["a"] }));
+    expect(await fetchCredentialedRouteNames(1, good.fn)).toEqual(
+      new Set(["a"]),
+    );
+    for (const respond of [
+      () => new Response("x", { status: 503 }),
+      () => Response.json({ credentialed: "a" }),
+      () => {
+        throw new Error("down");
+      },
+    ]) {
+      expect(
+        await fetchCredentialedRouteNames(1, fakeFetch(respond).fn),
+      ).toBeNull();
+    }
   });
 });
 
