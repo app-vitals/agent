@@ -13,7 +13,7 @@
  * values.
  */
 
-import type { PrismaClient } from "../prisma/client/client.ts";
+import type { Prisma, PrismaClient } from "../prisma/client/client.ts";
 import { MASKED_CREDENTIAL } from "./agent-mcp-servers.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 import {
@@ -54,6 +54,13 @@ export const CREDENTIAL_ROUTE_METHODS: readonly string[] = [
 export interface CredentialRoutePolicy {
   methods: string[];
   paths: string[];
+  /** Additive method/path pairs, allowed on top of `methods x paths`. */
+  rules?: CredentialRouteRule[];
+}
+
+export interface CredentialRouteRule {
+  method: string;
+  path: string;
 }
 
 export interface CreateAgentCredentialRouteInput {
@@ -233,30 +240,58 @@ function validatePath(p: unknown): string {
   return p;
 }
 
+function parseMethod(m: unknown, where: string): string {
+  const up = typeof m === "string" ? m.trim().toUpperCase() : "";
+  if (
+    up !== "*" &&
+    !(CREDENTIAL_ROUTE_METHODS as readonly string[]).includes(up)
+  ) {
+    fail(
+      `${where} must be one of ${CREDENTIAL_ROUTE_METHODS.join(", ")} or '*'`,
+    );
+  }
+  return up;
+}
+
+function parseRules(raw: unknown): CredentialRouteRule[] {
+  if (!Array.isArray(raw)) return fail("policy.rules must be an array");
+  const out: CredentialRouteRule[] = [];
+  for (const r of raw) {
+    if (!isPlainObject(r)) return fail("policy.rules entries must be objects");
+    rejectUnknownFields(r, ["method", "path"], "policy.rules.");
+    const rule = {
+      method: parseMethod(r.method, "policy.rules method"),
+      path: validatePath(r.path),
+    };
+    if (!out.some((o) => o.method === rule.method && o.path === rule.path)) {
+      out.push(rule);
+    }
+  }
+  return out;
+}
+
 /** Validates and normalizes a method/path policy; throws 422. */
 export function parseCredentialRoutePolicy(
   raw: unknown,
 ): CredentialRoutePolicy {
   if (!isPlainObject(raw)) return fail("policy must be an object");
-  rejectUnknownFields(raw, ["methods", "paths"], "policy.");
+  rejectUnknownFields(raw, ["methods", "paths", "rules"], "policy.");
   const { methods, paths } = raw;
-  if (!Array.isArray(methods) || methods.length === 0) {
+  const rules = raw.rules === undefined ? undefined : parseRules(raw.rules);
+  // With `rules`, the methods x paths grid may be empty (pairs only).
+  const gridOptional = rules !== undefined && rules.length > 0;
+  if (!Array.isArray(methods) || (methods.length === 0 && !gridOptional)) {
     return fail("policy.methods must be a non-empty array");
   }
-  if (!Array.isArray(paths) || paths.length === 0) {
+  if (!Array.isArray(paths) || (paths.length === 0 && !gridOptional)) {
     return fail("policy.paths must be a non-empty array");
+  }
+  if (rules !== undefined && rules.length === 0) {
+    return fail("policy.rules must not be empty when given");
   }
   const outMethods: string[] = [];
   for (const m of methods) {
-    const up = typeof m === "string" ? m.trim().toUpperCase() : "";
-    if (
-      up !== "*" &&
-      !(CREDENTIAL_ROUTE_METHODS as readonly string[]).includes(up)
-    ) {
-      fail(
-        `policy.methods entries must be one of ${CREDENTIAL_ROUTE_METHODS.join(", ")} or '*'`,
-      );
-    }
+    const up = parseMethod(m, "policy.methods entries");
     if (!outMethods.includes(up)) outMethods.push(up);
   }
   if (outMethods.includes("*") && outMethods.length > 1) {
@@ -267,7 +302,9 @@ export function parseCredentialRoutePolicy(
     const v = validatePath(p);
     if (!outPaths.includes(v)) outPaths.push(v);
   }
-  return { methods: outMethods, paths: outPaths };
+  return rules
+    ? { methods: outMethods, paths: outPaths, rules }
+    : { methods: outMethods, paths: outPaths };
 }
 
 /** Parses `agent-env:KEY`, `github-app` or `literal`; throws 422. */
@@ -384,11 +421,23 @@ function sourceString(kind: string, ref: string | null): string {
   return kind === "agent-env" ? `agent-env:${ref ?? ""}` : kind;
 }
 
+/** The policy as the JSON column value. */
+function policyJson(p: CredentialRoutePolicy): Prisma.InputJsonObject {
+  return {
+    methods: [...p.methods],
+    paths: [...p.paths],
+    ...(p.rules ? { rules: p.rules.map((r) => ({ ...r })) } : {}),
+  };
+}
+
 function storedPolicy(raw: unknown): CredentialRoutePolicy {
   const p = isPlainObject(raw) ? raw : {};
   return {
     methods: Array.isArray(p.methods) ? (p.methods as string[]) : [],
     paths: Array.isArray(p.paths) ? (p.paths as string[]) : [],
+    ...(Array.isArray(p.rules)
+      ? { rules: p.rules as CredentialRouteRule[] }
+      : {}),
   };
 }
 
@@ -472,7 +521,7 @@ export class AgentCredentialRouteService {
           sourceRef: v.sourceRef,
           literalEncrypted:
             v.literal === null ? null : this.crypto.encrypt(v.literal),
-          policy: { ...v.policy },
+          policy: policyJson(v.policy),
           enabled: v.enabled,
           createdAt: now,
           updatedAt: now,
@@ -541,7 +590,7 @@ export class AgentCredentialRouteService {
       upstream: merged.upstream,
       sourceKind: merged.sourceKind,
       sourceRef: merged.sourceRef,
-      policy: { ...merged.policy },
+      policy: policyJson(merged.policy),
       enabled: merged.enabled,
       updatedAt: this.clock.now(),
     };

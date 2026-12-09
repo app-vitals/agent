@@ -150,6 +150,31 @@ describe("credential broker (real child)", () => {
     expect(upstream.seen).toHaveLength(1);
   });
 
+  it("brokers an additive-pair GET and denies a write on the same path", async () => {
+    admin.routes = [
+      {
+        ...route(upstream.url),
+        policy: {
+          methods: [],
+          paths: [],
+          rules: [
+            { method: "GET", path: "/agents/broker-it-agent/envs" },
+            { method: "POST", path: "/agents/broker-it-agent/asks" },
+          ],
+        },
+      },
+    ];
+    await sup.refresh();
+    expect((await broker("/tasks/agents/broker-it-agent/envs")).status).toBe(
+      200,
+    );
+    const denied = await broker("/tasks/agents/broker-it-agent/envs", {
+      method: "POST",
+    });
+    expect(denied.status).toBe(403);
+    expect(upstream.seen).toHaveLength(1);
+  });
+
   it("picks up route changes on refresh", async () => {
     admin.routes = [route(upstream.url)];
     await sup.refresh();

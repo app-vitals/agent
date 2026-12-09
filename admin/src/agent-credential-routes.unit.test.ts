@@ -464,3 +464,48 @@ describe("AgentCredentialRouteService", () => {
     ).rejects.toThrow(UnprocessableEntityError);
   });
 });
+
+describe("parseCredentialRoutePolicy rules", () => {
+  it("accepts pairs with an empty grid and keeps the old shape unchanged", () => {
+    expect(
+      parseCredentialRoutePolicy({
+        methods: [],
+        paths: [],
+        rules: [{ method: "get", path: "/a/*" }],
+      }),
+    ).toEqual({
+      methods: [],
+      paths: [],
+      rules: [{ method: "GET", path: "/a/*" }],
+    });
+    expect(
+      parseCredentialRoutePolicy({ methods: ["GET"], paths: ["/a"] }),
+    ).toEqual({ methods: ["GET"], paths: ["/a"] });
+  });
+  it("still rejects an empty grid without rules, and bad rules", () => {
+    expect(() =>
+      parseCredentialRoutePolicy({ methods: [], paths: [] }),
+    ).toThrow();
+    expect(() =>
+      parseCredentialRoutePolicy({
+        methods: ["GET"],
+        paths: ["/a"],
+        rules: [],
+      }),
+    ).toThrow();
+    expect(() =>
+      parseCredentialRoutePolicy({
+        methods: [],
+        paths: [],
+        rules: [{ method: "NOPE", path: "/a" }],
+      }),
+    ).toThrow();
+    expect(() =>
+      parseCredentialRoutePolicy({
+        methods: [],
+        paths: [],
+        rules: [{ method: "GET", path: "a" }],
+      }),
+    ).toThrow();
+  });
+});
