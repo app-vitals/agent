@@ -43,7 +43,7 @@ A throwaway proxy listening on a unix socket, with `gh` 2.102.0 on macOS configu
 
 - **REST:** method and path allowlist, as for `http` routes.
 - **GraphQL writes:** parse the document and require every root mutation field to be on an allowlist. This needs a real GraphQL parser; matching on text is not enough (aliases, several fields, several operations).
-- **Repo scope:** parsing requests is not a reliable boundary. Mint installation tokens restricted to the agent's repo list instead, so GitHub enforces it for every request shape. Today `github-app-auth.ts` mints with no repository restriction, so a token covers everything the installation does. GitHub limits how many repositories one restricted token can name; check agents with large lists.
+- **Repo scope:** parsing requests is not a reliable boundary. Mint installation tokens restricted to the agent's repo list instead, so GitHub enforces it for every request shape. Routed agents now mint restricted tokens: `github-token-repo-limits.ts` passes each owner's agent repos (plus its plugin marketplace repos) as the token's `repositories` list, and refuses the mint when an owner has no listed repos or more than the 500 names GitHub allows. Unrouted agents still mint unrestricted tokens, so a token there covers everything the installation does.
 - **PAT agents:** the token cannot be narrowed by us. This design loses the command broker's repo scope for them; the PAT's own grants become the boundary.
 
 ## Several orgs and `SHIPWRIGHT_GH_OWNER`
