@@ -1,0 +1,25 @@
+language js(typescript)
+
+// Exported types do not list keys with Pick/Omit: a key list hides which
+// members the type has from the breaking-change classifier and from readers.
+// Declare a named exported interface with the members instead.
+//
+// Flags an exported type alias, or an exported interface `extends` clause,
+// that contains Pick or Omit with a string-literal type argument, also when
+// wrapped in Partial/Required or intersected (`Partial<Pick<X, "a">>`,
+// `Pick<X, "a"> & Y`). Partial<NamedType>, indexed access types (`X["a"]`)
+// and non-exported types are left alone. An unavoidable key list is exempted
+// with a `biome-ignore` comment that gives the reason.
+or {
+  JsExport(export_clause=TsTypeAliasDeclaration(ty=$ty)),
+  JsExport(export_clause=TsInterfaceDeclaration(extends_clause=TsExtendsClause(types=$ty)))
+} where {
+  $ty <: contains bubble TsReferenceType(name=$name, type_arguments=$args) as $ref where {
+    $name <: or {
+      `Pick`,
+      `Omit`
+    },
+    $args <: contains TsStringLiteralType(),
+    register_diagnostic(span=$ref, message="Exported types name their members; a Pick/Omit key list hides member changes from the breaking-change classifier. Declare an exported interface, or add a biome-ignore with the reason.", severity="error")
+  }
+}

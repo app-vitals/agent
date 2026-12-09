@@ -84,6 +84,8 @@ Types, return shapes and dependency objects that `@app-vitals/agent-lib`, `agent
 
 This rule is enforced, not just documented: the `gates` CI job runs `bun run check:breaking-change`, which compares the exported declarations of the three packages against the merge base. A PR that makes a breaking TypeScript or OpenAPI change, or changes any other path listed in `.shipwright/contract.json`, needs a linked task and a downstream `@released` task per consumer the conductor lists; additive changes pass on their own.
 
+Exported types list their members in a named interface rather than with a `Pick`/`Omit` key list, so the classifier diffs real members. The `biome-plugins/forbid-pick-omit-lists.grit` Biome plugin (error severity, same non-test file set as `named-option-types.grit`) flags an exported type alias, or an exported interface `extends` clause, whose type arguments contain a string-literal type under `Pick` or `Omit`, also inside `Partial`/`Required` or an intersection. `Partial<NamedType>`, indexed access types and non-exported types pass. If a key list is genuinely unavoidable, exempt that declaration with a `// biome-ignore lint/plugin: <reason>` comment on the line above it, with a one-line reason.
+
 ## Development workflow
 
 1. Branch from `main`; never commit to `main` directly.
