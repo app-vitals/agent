@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { Diagnostics } from "./check-breaking-change-diag.ts";
 import {
   type ConsumersClient,
   createConsumersClient,
@@ -1353,5 +1354,166 @@ describe("help catalogue anchor pairing", () => {
     const d = mk(BASE, BASE);
     expect((await run(env, { ...d, readSpec: undefined })).code).toBe(1);
     expect((await run(env, { ...d, mergeBase: undefined })).code).toBe(1);
+  });
+});
+
+describe("failure diagnostics and phase timing", () => {
+  const env = {
+    GITHUB_EVENT_NAME: "pull_request",
+    GITHUB_REPOSITORY: REPO,
+    PR_NUMBER: "7",
+    PR_BASE_SHA: "basesha",
+    PR_HEAD_SHA: "headsha",
+    SHIPWRIGHT_TASK_STORE_URL: "https://ts",
+    SHIPWRIGHT_TASK_STORE_TOKEN: "t",
+    DOWNSTREAM_CONSUMERS_URL: "https://c",
+  };
+  const SPEC_A = '{"openapi":"3.0.3"}';
+  const base = (files: string[]) => ({
+    contractPaths: [...PATHS, "lib", "admin/openapi.json"],
+    changedFiles: () => files,
+    mergeBase: () => "mb",
+    readSpec: () => SPEC_A,
+  });
+  const mig = "chat/prisma/migrations/20260101000000_a/migration.sql";
+
+  test("a failed exports verdict prints phase, status, timeout flag and output tail", async () => {
+    const r = await run(env, {
+      ...base(["lib/x.ts"]),
+      exportsClassifier: (_mb, _head, diag) => {
+        diag?.fail("detect", {
+          status: 2,
+          output: "line one\nTypeError: bad thing",
+        });
+        return "failed";
+      },
+    });
+    const out = r.messages.join("\n");
+    expect(r.code).toBe(1);
+    expect(out).toContain("could not classify the exported TypeScript");
+    expect(out).toContain("failing phase: detect");
+    expect(out).toContain("exit status: 2");
+    expect(out).toContain("timed out: no");
+    expect(out).toContain("TypeError: bad thing");
+  });
+
+  test("a thrown exports classifier prints its message", async () => {
+    const r = await run(env, {
+      ...base(["lib/x.ts"]),
+      exportsClassifier: () => {
+        throw new Error("classifier blew up");
+      },
+    });
+    expect(r.messages.join("\n")).toContain("classifier blew up");
+  });
+
+  test("an OpenAPI failure prints the oasdiff exit status and output", async () => {
+    const r = await run(env, {
+      ...base(["chat/openapi.json"]),
+      oasdiff: () => ({ status: 3, output: "spec parse error" }),
+    });
+    const out = r.messages.join("\n");
+    expect(r.code).toBe(1);
+    expect(out).toContain("failing phase: oasdiff");
+    expect(out).toContain("exit status: 3");
+    expect(out).toContain("spec parse error");
+  });
+
+  test("an OpenAPI timeout is named", async () => {
+    const r = await run(env, {
+      ...base(["chat/openapi.json"]),
+      oasdiff: () => ({
+        status: null,
+        signal: "SIGKILL",
+        timedOut: true,
+        error: true,
+      }),
+    });
+    expect(r.messages.join("\n")).toContain("timed out: yes");
+  });
+
+  test("an OpenAPI error prints the message, with URLs and secrets removed", async () => {
+    const r = await run(
+      { ...env, MY_AUTH_TOKEN: "tok-12345" },
+      {
+        ...base(["chat/openapi.json"]),
+        oasdiff: () => {
+          throw new Error("failed https://secret-host/x with tok-12345");
+        },
+      },
+    );
+    const out = r.messages.join("\n");
+    expect(out).toContain("failed <url> with <redacted>");
+    expect(out).not.toContain("secret-host");
+    expect(out).not.toContain("tok-12345");
+  });
+
+  test("a migration failure prints the squawk status and output", async () => {
+    const r = await run(env, {
+      ...base([mig]),
+      squawk: () => ({ status: 3, stdout: "[]", output: "squawk crashed" }),
+    });
+    const out = r.messages.join("\n");
+    expect(out).toContain("failing phase: squawk");
+    expect(out).toContain("exit status: 3");
+    expect(out).toContain("squawk crashed");
+  });
+
+  test("a migration error prints the message", async () => {
+    const r = await run(env, {
+      ...base([mig]),
+      squawk: () => {
+        throw new Error("squawk runner exploded");
+      },
+    });
+    expect(r.messages.join("\n")).toContain("squawk runner exploded");
+  });
+
+  test("timings print on success and on failure, without repo names", async () => {
+    let t = 0;
+    const diag = new Diagnostics({ now: () => (t += 2000) });
+    const ok = await run(env, {
+      ...base(["chat/openapi.json", mig]),
+      diag,
+      oasdiff: () => ({ status: 0 }),
+      squawk: () => ({ status: 0, stdout: "[]" }),
+    });
+    expect(ok.code).toBe(0);
+    const out = ok.messages.join("\n");
+    expect(out).toContain("phase oasdiff: 2.0s");
+    expect(out).toContain("phase squawk: 2.0s");
+    expect(out).toMatch(/total: \d+\.\ds/);
+
+    const bad = await run(env, {
+      ...base(["chat/openapi.json"]),
+      oasdiff: () => ({ status: 1 }),
+      makeClients: () => fakes({ pr: [{ id: "T-1" }] }),
+    });
+    expect(bad.code).toBe(1);
+    const badOut = bad.messages.join("\n");
+    expect(badOut).toContain("phase oasdiff: ");
+    expect(badOut).toContain("phase downstream lookup: ");
+    expect(badOut).toContain("total: ");
+    noLeak(bad.messages);
+  });
+
+  test("a run that does no timed work prints no timing lines", async () => {
+    const r = await run(env, { ...base(["README.md"]) });
+    expect(r.messages.join("\n")).not.toContain("total:");
+  });
+});
+
+describe("Diagnostics.fail message", () => {
+  test("includes the underlying spawn error message", async () => {
+    const { Diagnostics } = await import("./check-breaking-change-diag.ts");
+    const d = new Diagnostics();
+    d.fail(
+      "oasdiff",
+      { status: null, error: true, errorMessage: "spawn oasdiff ENOENT" },
+      "oasdiff failed",
+    );
+    expect(d.failureLines().join("\n")).toContain(
+      "oasdiff failed: spawn oasdiff ENOENT",
+    );
   });
 });
