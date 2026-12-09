@@ -28,11 +28,11 @@ export { MASKED_CREDENTIAL };
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
+// biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const CREDENTIAL_ROUTE_KINDS = ["http", "git", "gh"] as const;
 export type CredentialRouteKind = (typeof CREDENTIAL_ROUTE_KINDS)[number];
 
-// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
+// biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const CREDENTIAL_SOURCE_KINDS = [
   "agent-env",
   "github-app",

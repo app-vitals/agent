@@ -52,11 +52,16 @@ import { join, resolve } from "node:path";
 export type Exports = Record<string, string>;
 export type Entry = { specifier: string; mode: "import" | "resolve" };
 
-export const PACKAGES = [
+export interface SmokePackage {
+  dir: string;
+  name: string;
+}
+
+export const PACKAGES: readonly SmokePackage[] = [
   { dir: "lib", name: "@app-vitals/agent-lib" },
   { dir: "runtime", name: "@app-vitals/agent-runtime" },
   { dir: "admin", name: "@app-vitals/agent-admin" },
-] as const;
+];
 
 const MODULE_FILE = /\.(ts|tsx|js|mjs|cjs)$/;
 /** Test files and test-support fixtures (these need dev-only deps like ajv). */
@@ -231,7 +236,7 @@ export function evaluateBoot(
 }
 
 /** Throwaway Postgres for the chat boot check; not a published artifact. */
-export const CHAT_SMOKE_POSTGRES_IMAGE = "postgres:17-alpine";
+export const CHAT_SMOKE_POSTGRES_IMAGE: string = "postgres:17-alpine";
 const CHAT_SMOKE_DB_PASSWORD = "smoke";
 const CHAT_MIGRATIONS_MARKER = "[chat] migrations complete";
 
@@ -435,10 +440,10 @@ async function install(args: Args, scratch: string): Promise<void> {
 }
 
 /** Total time to wait for npm propagation, and for bun add to succeed after it. */
-export const REGISTRY_WAIT_MS = 10 * 60_000;
-export const REGISTRY_POLL_INTERVAL_MS = 15_000;
-export const BUN_ADD_ATTEMPTS = 30;
-export const BUN_ADD_RETRY_DELAY_MS = 20_000;
+export const REGISTRY_WAIT_MS: number = 10 * 60_000;
+export const REGISTRY_POLL_INTERVAL_MS: number = 15_000;
+export const BUN_ADD_ATTEMPTS: number = 30;
+export const BUN_ADD_RETRY_DELAY_MS: number = 20_000;
 
 type Sleep = (ms: number) => Promise<unknown>;
 
@@ -578,7 +583,7 @@ function importProbe(repoRoot: string, scratch: string): boolean {
 }
 
 /** Script run inside the scratch dir: listTypes() must not throw without agent-types/. */
-export const LIST_TYPES_PROBE = `import { SpecialtyTypes } from "@app-vitals/agent-admin/specialty-types";
+export const LIST_TYPES_PROBE: string = `import { SpecialtyTypes } from "@app-vitals/agent-admin/specialty-types";
 const warn = console.warn;
 console.warn = () => {};
 const types = new SpecialtyTypes().listTypes();

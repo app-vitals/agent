@@ -9,7 +9,7 @@
 import { UnprocessableEntityError } from "./errors.ts";
 
 /** The only built-in kind today. */
-// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
+// biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const MCP_BUILTIN_KINDS = ["slack"] as const;
 export type McpBuiltinKind = (typeof MCP_BUILTIN_KINDS)[number];
 

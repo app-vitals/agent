@@ -19,7 +19,7 @@ import { getAuditContext } from "./audit-context.ts";
 import type { AuditDetail } from "./audit-detail.ts";
 import type { AuditOutcome, AuditRecorder } from "./audit-recorder.ts";
 
-// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
+// biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const AUDIT_MUTATING_METHODS = [
   "POST",
   "PUT",
