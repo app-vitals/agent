@@ -9,6 +9,29 @@
 
 import type { AppTokenSnapshot } from "./credential-broker-app-tokens.ts";
 
+/**
+ * Env var names the runtime may hand the broker. In-cluster agents hold these
+ * two only in the pod env, not in the agent env bundle, so an `agent-env:`
+ * route naming one resolves to no value in admin. Nothing else (in
+ * particular not the runtime agent key) may travel this way.
+ */
+export const BROKER_RUNTIME_ENV_NAMES: readonly string[] = [
+  "SHIPWRIGHT_TASK_STORE_TOKEN",
+  "SHIPWRIGHT_CHAT_SERVICE_TOKEN",
+];
+
+/** The allowlisted, non-empty entries of `env`. */
+export function pickBrokerRuntimeEnv(
+  env: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const name of BROKER_RUNTIME_ENV_NAMES) {
+    const v = env[name];
+    if (typeof v === "string" && v !== "") out[name] = v;
+  }
+  return out;
+}
+
 /** What the broker child needs. `apiKey` is a secret. */
 export interface BrokerHandoff {
   apiUrl: string;
@@ -20,6 +43,8 @@ export interface BrokerHandoff {
   appTokens?: AppTokenSnapshot;
   /** The agent workspace, for the `gh` route kind's cwd check (non-secret). */
   workspaceDir?: string;
+  /** Allowlisted runtime env values (secrets); see BROKER_RUNTIME_ENV_NAMES. */
+  runtimeEnv?: Record<string, string>;
 }
 
 /** Prefix of the stdin line carrying the full GitHub App token snapshot. */
@@ -55,7 +80,12 @@ export function parseTokensCommand(line: string): AppTokenSnapshot | null {
   }
 }
 
+function hasKeys(o: object): boolean {
+  return Object.keys(o).length > 0;
+}
+
 export function encodeBrokerHandoff(handoff: BrokerHandoff): string {
+  const runtimeEnv = pickBrokerRuntimeEnv(handoff.runtimeEnv ?? {});
   return `${JSON.stringify({
     apiUrl: handoff.apiUrl,
     agentId: handoff.agentId,
@@ -63,6 +93,7 @@ export function encodeBrokerHandoff(handoff: BrokerHandoff): string {
     port: handoff.port,
     ...(handoff.appTokens ? { appTokens: handoff.appTokens } : {}),
     ...(handoff.workspaceDir ? { workspaceDir: handoff.workspaceDir } : {}),
+    ...(hasKeys(runtimeEnv) ? { runtimeEnv } : {}),
   })}\n`;
 }
 
@@ -105,6 +136,20 @@ export function parseBrokerHandoff(line: string): BrokerHandoff {
       "credential-broker: handoff.workspaceDir must be an absolute path",
     );
   }
+  let runtimeEnv: Record<string, string> = {};
+  if (v.runtimeEnv !== undefined) {
+    const e = v.runtimeEnv;
+    if (
+      typeof e !== "object" ||
+      e === null ||
+      Array.isArray(e) ||
+      !Object.values(e).every((x) => typeof x === "string")
+    ) {
+      throw new Error("credential-broker: handoff.runtimeEnv is malformed");
+    }
+    // Only allowlisted names are kept, whatever the sender put in.
+    runtimeEnv = pickBrokerRuntimeEnv(e as Record<string, string>);
+  }
   return {
     apiUrl: v.apiUrl as string,
     agentId: v.agentId as string,
@@ -112,5 +157,6 @@ export function parseBrokerHandoff(line: string): BrokerHandoff {
     port,
     ...(v.appTokens ? { appTokens: v.appTokens as AppTokenSnapshot } : {}),
     ...(v.workspaceDir ? { workspaceDir: v.workspaceDir as string } : {}),
+    ...(hasKeys(runtimeEnv) ? { runtimeEnv } : {}),
   };
 }

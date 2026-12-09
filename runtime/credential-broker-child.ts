@@ -60,6 +60,7 @@ export async function startBroker(
     apiUrl: handoff.apiUrl,
     agentId: handoff.agentId,
     apiKey: handoff.apiKey,
+    runtimeEnv: handoff.runtimeEnv,
     fetch: options.fetch,
     log,
   });
