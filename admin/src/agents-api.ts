@@ -52,6 +52,10 @@ import {
   registerAgentAskRoutes,
 } from "./agent-ask.ts";
 import type { AgentChatTokenService } from "./agent-chat-tokens.ts";
+import {
+  type AgentCredentialRouteService,
+  serializeAgentCredentialRoute,
+} from "./agent-credential-routes.ts";
 import type {
   AgentCronJobService,
   AgentCronJobWithRunSummary,
@@ -67,10 +71,6 @@ import {
 } from "./agent-github-apps.ts";
 import type { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
-import {
-  type AgentCredentialRouteService,
-  serializeAgentCredentialRoute,
-} from "./agent-credential-routes.ts";
 import {
   type AgentMcpServerService,
   serializeAgentMcpServer,
@@ -154,6 +154,10 @@ import type { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
 import {
   AddAgentReposBodySchema,
   AgentChatTokenUsageDailySchema,
+  AgentCredentialRouteGroupParamSchema,
+  AgentCredentialRouteIdParamSchema,
+  AgentCredentialRouteResolvedSchema,
+  AgentCredentialRouteSchema,
   AgentCronJobSchema,
   AgentCronRunSchema,
   AgentEnvBodySchema,
@@ -164,9 +168,6 @@ import {
   AgentGitHubInstallationsSnapshotSchema,
   AgentIdParamSchema,
   AgentMarketplaceSchema,
-  AgentCredentialRouteIdParamSchema,
-  AgentCredentialRouteResolvedSchema,
-  AgentCredentialRouteSchema,
   AgentMcpServerIdParamSchema,
   AgentMcpServerResolvedSchema,
   AgentMcpServerSchema,
@@ -179,10 +180,10 @@ import {
   ChatCredentialsWrapperSchema,
   ChatTokenStatsSchema,
   CreateAgentBodySchema,
+  CreateAgentCredentialRouteBodySchema,
   CreateAgentCronJobBodySchema,
   CreateAgentCronRunBodySchema,
   CreateAgentGitHubAppBodySchema,
-  CreateAgentCredentialRouteBodySchema,
   CreateAgentMcpServerBodySchema,
   CreateAgentPluginBodySchema,
   CreateAgentTokenBodySchema,
@@ -190,6 +191,7 @@ import {
   CreateAgentToolBodySchema,
   CreateChatCredentialBodySchema,
   CreateChatCredentialResponseSchema,
+  CredentialRouteGroupsWrapperSchema,
   CronIdParamSchema,
   CronRunIdParamSchema,
   CronRunOutcomesSchema,
@@ -219,10 +221,11 @@ import {
   PluginNameQuerySchema,
   PutBakedMarketplacesBodySchema,
   PutGitHubInstallationsBodySchema,
+  SetCredentialRouteGroupBodySchema,
   TokenIdParamSchema,
   ToolIdParamSchema,
-  UpdateAgentGitHubAppBodySchema,
   UpdateAgentCredentialRouteBodySchema,
+  UpdateAgentGitHubAppBodySchema,
   UpdateAgentMcpServerBodySchema,
   UpsertAgentMarketplaceBodySchema,
   UpsertChatTokenDailyBodySchema,
@@ -327,6 +330,15 @@ export interface AdminDeps {
   agentCredentialRouteService?: Pick<
     AgentCredentialRouteService,
     "list" | "create" | "update" | "delete" | "listResolved"
+  >;
+  /**
+   * Platform route group switch (temporary migration tooling). Optional
+   * (additive); absent means PUT /agents/{id}/credential-route-groups/{group}
+   * answers 503.
+   */
+  agentCredentialRouteGroupService?: Pick<
+    AgentCredentialRouteService,
+    "setPlatformGroup"
   >;
   /**
    * MCP OAuth connect flow. Optional (additive); absent means the
@@ -579,8 +591,8 @@ const GetAgentResultSchema = z
     specialty: z.string(),
     /** COS-49.1: the pod ServiceAccount; null when unset. */
     podServiceAccountName: z.string().nullable(),
-    /** Owning account; null for unassigned agents (task-store maps null to its 'default' account). */
-    accountId: z.string().nullable(),
+    /** Owning account. Every agent belongs to one. */
+    accountId: z.string(),
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
     /**
@@ -1004,7 +1016,7 @@ const getAgentRoute = createRoute({
   path: "/agents/{id}",
   summary: "Get an agent",
   description:
-    "Admin-only. Returns the full agent record including `selfHosted`, `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `specialty`, `accountId` (null for unassigned agents), and `missingRequiredEnv` — required env keys declared by the agent's type with no corresponding AgentEnv row yet (informational only).",
+    "Admin-only. Returns the full agent record including `selfHosted`, `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `specialty`, `accountId`, and `missingRequiredEnv` — required env keys declared by the agent's type with no corresponding AgentEnv row yet (informational only).",
   request: { params: AgentIdParamSchema },
   responses: {
     200: {
@@ -1021,7 +1033,7 @@ const patchAgentRoute = createRoute({
   path: "/agents/{id}",
   summary: "Update an agent",
   description:
-    "Admin-only. Updates `selfHosted` (platform admin only to change — 403 otherwise; sending the current value is a no-op), `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `slackId`, `trialExpiresAt`, `githubUsername` (platform admin only — 403 otherwise; `null` clears it; lower-cased on save; 422 for invalid GitHub login syntax; no GitHub call), `accountId` (platform admin only — 403 for session members; `null` clears it; reconciles the workload of in-cluster agents; does not move historical task-store rows), and/or `podServiceAccountName` (platform admin only — 403 otherwise; `null` clears it; 409 unless SHIPWRIGHT_K8S_AGENT_POD_SERVICE_ACCOUNT_ENABLED is on; 422 for agents with a per-agent federated identity; reconciles the workload so the pod is recreated under the new ServiceAccount). `specialty` (platform admin only — 403 otherwise; 422 when the type is unknown; a no-op when unchanged; otherwise persists the new type, reconciles the agent's system crons against it — system crons the new type does not declare are deleted, user crons survive — and reconciles the workload of in-cluster agents so the pod runs the image mapped to the new specialty). `trialExpiryWarnedAt` is not updatable via this route. `repos` here REPLACES the whole list; for incremental changes use `POST /agents/{id}/repos` (add) and `DELETE /agents/{id}/repos/{owner}/{name}` (remove). Returns the updated agent, including a `warning` field when `restrictSlackToMembers` is set true on an agent with zero members.",
+    "Admin-only. Updates `selfHosted` (platform admin only to change — 403 otherwise; sending the current value is a no-op), `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `slackId`, `trialExpiresAt`, `githubUsername` (platform admin only — 403 otherwise; `null` clears it; lower-cased on save; 422 for invalid GitHub login syntax; no GitHub call), `accountId` (platform admin only — 403 for session members; reassigns the agent, it cannot be cleared; reconciles the workload of in-cluster agents; does not move historical task-store rows), and/or `podServiceAccountName` (platform admin only — 403 otherwise; `null` clears it; 409 unless SHIPWRIGHT_K8S_AGENT_POD_SERVICE_ACCOUNT_ENABLED is on; 422 for agents with a per-agent federated identity; reconciles the workload so the pod is recreated under the new ServiceAccount). `specialty` (platform admin only — 403 otherwise; 422 when the type is unknown; a no-op when unchanged; otherwise persists the new type, reconciles the agent's system crons against it — system crons the new type does not declare are deleted, user crons survive — and reconciles the workload of in-cluster agents so the pod runs the image mapped to the new specialty). `trialExpiryWarnedAt` is not updatable via this route. `repos` here REPLACES the whole list; for incremental changes use `POST /agents/{id}/repos` (add) and `DELETE /agents/{id}/repos/{owner}/{name}` (remove). Returns the updated agent, including a `warning` field when `restrictSlackToMembers` is set true on an agent with zero members.",
   request: {
     params: AgentIdParamSchema,
     body: {
@@ -1415,6 +1427,35 @@ const deleteCredentialRouteRoute = createRoute({
     204: { description: "Credential route removed" },
     403: { description: "Only the agent owner or an admin", ...jsonError },
     404: { description: "Credential route not found", ...jsonError },
+    503: { description: "Credential routes not configured", ...jsonError },
+  },
+});
+
+const setCredentialRouteGroupRoute = createRoute({
+  method: "put",
+  path: "/agents/{id}/credential-route-groups/{group}",
+  summary: "Switch a platform credential route group on or off",
+  description:
+    "Temporary migration tooling (removed with the credential-hiding rollout). Switches one platform route group (`api`) on or off for the agent and returns the groups now on; the agent's generated routes follow on its next sync, and switching off restores direct access. Idempotent. Only an admin or a `platform.ops` key may call this: agent tokens (runtime and tools), `platform.read` keys and non-admin session members get 403. 422 on an unknown group or agent.",
+  request: {
+    params: AgentCredentialRouteGroupParamSchema,
+    body: {
+      content: {
+        "application/json": { schema: SetCredentialRouteGroupBodySchema },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "Platform groups now switched on for the agent",
+      content: {
+        "application/json": { schema: CredentialRouteGroupsWrapperSchema },
+      },
+    },
+    400: { description: "Bad request", ...jsonError },
+    403: { description: "Admin or platform.ops key required", ...jsonError },
+    404: { description: "Agent not found", ...jsonError },
+    422: { description: "Unknown group or agent", ...jsonError },
     503: { description: "Credential routes not configured", ...jsonError },
   },
 });
@@ -4217,6 +4258,25 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     return c.body(null, 204);
   });
 
+  app.openapi(setCredentialRouteGroupRoute, async (c) => {
+    const { id: agentId, group } = c.req.valid("param");
+    const scope = c.get("scope");
+    if (c.get("isAdmin") !== true && scope?.kind !== "platform-ops") {
+      throw new ForbiddenError("Admin or platform.ops access required");
+    }
+    const { enabled } = c.req.valid("json");
+    if (!deps.agentCredentialRouteGroupService) {
+      throw new ApiError(503, "Credential route groups are not configured");
+    }
+    const groups = await deps.agentCredentialRouteGroupService.setPlatformGroup(
+      agentId,
+      group,
+      enabled,
+    );
+    stageConfigAudit(c, { keys: [group], changed: { enabled } });
+    return c.json({ groups }, 200);
+  });
+
   // ─── MCP OAuth connect ────────────────────────────────────────────────────
   // Same owner-or-admin rule as the MCP server writes. Nothing returned here
   // carries a code, token or secret.
@@ -4817,7 +4877,7 @@ function serializeAgent(
     patchAuthorAllowlist?: string[];
     restrictSlackToMembers?: boolean;
     specialty: string;
-    accountId?: string | null;
+    accountId?: string;
     podServiceAccountName?: string | null;
     createdAt: Date;
     updatedAt: Date;
@@ -4849,7 +4909,8 @@ function serializeAgent(
     patchAuthorAllowlist: agent.patchAuthorAllowlist ?? [],
     restrictSlackToMembers: agent.restrictSlackToMembers ?? false,
     specialty: agent.specialty,
-    accountId: agent.accountId ?? null,
+    // Always set in the database; the fallback only covers narrow test doubles.
+    accountId: agent.accountId ?? "",
     podServiceAccountName: agent.podServiceAccountName ?? null,
     createdAt: agent.createdAt.toISOString(),
     updatedAt: agent.updatedAt.toISOString(),

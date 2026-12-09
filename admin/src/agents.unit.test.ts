@@ -309,6 +309,7 @@ describe("AgentService.create", () => {
     const service = new AgentService(prisma as never);
 
     const agent = await service.create({
+      accountId: "acct-1",
       name: "New Agent",
       slackId: "U123",
       selfHosted: true,
@@ -324,7 +325,10 @@ describe("AgentService.create", () => {
     const prisma = makeFakePrisma() as unknown as FakePrisma;
     const service = new AgentService(prisma as never);
 
-    const agent = await service.create({ name: "Plain Agent" });
+    const agent = await service.create({
+      accountId: "acct-1",
+      name: "Plain Agent",
+    });
 
     expect(agent.slackId).toBeNull();
     expect(agent.selfHosted).toBe(false);
@@ -335,6 +339,7 @@ describe("AgentService.create", () => {
     const service = new AgentService(prisma as never);
 
     const agent = await service.create({
+      accountId: "acct-1",
       name: "New Agent",
       reviewAuthorAllowlist: ["octocat", "hubot"],
     });
@@ -346,7 +351,10 @@ describe("AgentService.create", () => {
     const prisma = makeFakePrisma() as unknown as FakePrisma;
     const service = new AgentService(prisma as never);
 
-    const agent = await service.create({ name: "Plain Agent" });
+    const agent = await service.create({
+      accountId: "acct-1",
+      name: "Plain Agent",
+    });
 
     expect(agent.reviewAuthorAllowlist).toEqual([]);
   });
@@ -358,7 +366,10 @@ describe("AgentService.create", () => {
       fakeRegistry({ coding: ["CLAUDE_CODE_OAUTH_TOKEN"] }),
     );
 
-    const agent = await service.create({ name: "New Agent" });
+    const agent = await service.create({
+      accountId: "acct-1",
+      name: "New Agent",
+    });
 
     expect(agent.missingRequiredEnv).toEqual(["CLAUDE_CODE_OAUTH_TOKEN"]);
   });
@@ -370,7 +381,10 @@ describe("AgentService.create", () => {
       fakeRegistry({ coding: [] }),
     );
 
-    const agent = await service.create({ name: "New Agent" });
+    const agent = await service.create({
+      accountId: "acct-1",
+      name: "New Agent",
+    });
 
     expect(agent.missingRequiredEnv).toEqual([]);
     expect(agent.missingRequiredEnv).not.toBeUndefined();
@@ -1140,6 +1154,7 @@ interface CreateAgentHarnessCalls {
     name: string;
     specialty?: string;
     selfHosted?: boolean;
+    accountId?: string;
   }>;
   deleted: string[];
   toolsAdded: Array<{ agentId: string; pattern: string }>;
@@ -1201,6 +1216,7 @@ function makeCreateAgentHarness(
         name: input.name,
         specialty: input.specialty,
         selfHosted: input.selfHosted,
+        accountId: input.accountId,
       });
       return detail;
     },
@@ -1294,6 +1310,7 @@ function baseCreateAgentInput(
   return {
     name: "Test Agent",
     specialty: "coding",
+    accountId: "acct-1",
     runtime: undefined,
     reposRaw: undefined,
     authorAllowlistRaw: undefined,
@@ -1404,7 +1421,7 @@ describe("createAgent()", () => {
     expect(calls.created).toHaveLength(1);
   });
 
-  it("does not set accountId when none is supplied (regression)", async () => {
+  it("always passes the account to agentService.create", async () => {
     const { deps } = makeCreateAgentHarness();
     let seen: Record<string, unknown> | undefined;
     const origCreate = deps.agentService.create;
@@ -1415,7 +1432,72 @@ describe("createAgent()", () => {
 
     await createAgent(deps, baseCreateAgentInput());
 
-    expect(seen && "accountId" in seen).toBe(false);
+    expect(seen?.accountId).toBe("acct-1");
+  });
+
+  it("returns account_required and creates nothing when no account is supplied", async () => {
+    const { deps, calls } = makeCreateAgentHarness();
+
+    const result = await createAgent(
+      deps,
+      baseCreateAgentInput({ accountId: undefined }),
+    );
+
+    expect(result).toMatchObject({
+      ok: false,
+      errorCode: "account_required",
+    });
+    expect(calls.created).toEqual([]);
+  });
+
+  it.each([
+    ["no account exists", [] as { id: string }[]],
+    ["several accounts exist", [{ id: "a" }, { id: "b" }]],
+  ])(
+    "rejects a platform admin who names no account when %s",
+    async (_label, accounts) => {
+      const { deps, calls } = makeCreateAgentHarness();
+      const fakeTx = { account: { findMany: async () => accounts } };
+      deps.agentService.runTransaction = (async (
+        fn: (tx: unknown) => unknown,
+      ) => fn(fakeTx)) as typeof deps.agentService.runTransaction;
+
+      const result = await createAgent(
+        deps,
+        baseCreateAgentInput({
+          accountId: undefined,
+          memberCreator: { platformAdmin: true, ownerOfAccountId: null },
+        }),
+      );
+
+      expect(result).toMatchObject({
+        ok: false,
+        errorCode: "account_required",
+      });
+      expect(calls.created).toEqual([]);
+    },
+  );
+
+  it("gives a platform admin who names no account the only account", async () => {
+    const { deps, calls } = makeCreateAgentHarness();
+    const fakeTx = {
+      account: { findMany: async () => [{ id: "only-acct" }] },
+      $queryRaw: async () => [{ status: "active", maxAgents: 0 }],
+      agent: { count: async () => 0 },
+    };
+    deps.agentService.runTransaction = (async (fn: (tx: unknown) => unknown) =>
+      fn(fakeTx)) as typeof deps.agentService.runTransaction;
+
+    const result = await createAgent(
+      deps,
+      baseCreateAgentInput({
+        accountId: undefined,
+        memberCreator: { platformAdmin: true, ownerOfAccountId: null },
+      }),
+    );
+
+    expect(result.ok).toBe(true);
+    expect(calls.created[0]).toMatchObject({ accountId: "only-acct" });
   });
 
   it("passes a trimmed, lower-cased ownerEmail to agentService.create (PAI-1.2)", async () => {

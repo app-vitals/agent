@@ -210,6 +210,15 @@ describe("tools-kind token through the in-process admin app", () => {
     }
   });
 
+  it("credential route group switch: tools-kind and runtime-kind are 403", async () => {
+    const path = `/agents/${ID}/credential-route-groups/api`;
+    for (const token of [TOOLS, RUNTIME]) {
+      expect(
+        (await send(root, token, "PUT", path, { enabled: true })).status,
+      ).toBe(403);
+    }
+  });
+
   it("gets the config bundle with env {}", async () => {
     const res = await send(root, TOOLS, "GET", `/agents/${ID}/config`);
     expect(res.status).toBe(200);

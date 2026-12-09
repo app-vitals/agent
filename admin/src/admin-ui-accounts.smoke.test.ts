@@ -222,27 +222,6 @@ describe("/admin/accounts agent assignment (SSP-5.3)", () => {
     expect(reconciled).toEqual([]);
   });
 
-  it("unassigns an agent and reconciles with a null accountId", async () => {
-    const { app, agentAccounts, reconciled } = setup();
-    const res = await post(app, "/admin/accounts/a1/agents/unassign", {
-      agentId: "g1",
-    });
-    expect(res.status).toBe(302);
-    expect(agentAccounts.g1).toBeNull();
-    expect(reconciled).toEqual([{ id: "g1", slug: "g1", accountId: null }]);
-  });
-
-  it("refuses to unassign an agent owned by another account", async () => {
-    const { app, agentAccounts } = setup();
-    const res = await post(app, "/admin/accounts/a1/agents/unassign", {
-      agentId: "free",
-    });
-    expect(res.status).toBe(400);
-    expect(agentAccounts.free).toBeNull();
-  });
-});
-
-describe("/admin/accounts", () => {
   it("lists accounts for admin", async () => {
     const { app } = setup();
     const res = await app.request("/admin/accounts", { headers: ADMIN });
@@ -267,7 +246,6 @@ describe("/admin/accounts", () => {
       "members/promote",
       "members/demote",
       "agents/assign",
-      "agents/unassign",
     ]) {
       const res = await post(
         app,

@@ -6,6 +6,7 @@
  */
 
 import type { PrismaClient } from "../../prisma/client/client.ts";
+import { defaultAccountId } from "./fixture-account.ts";
 
 export async function resetMemberIdFixture(prisma: PrismaClient) {
   await prisma.userPrefs.deleteMany();
@@ -23,7 +24,11 @@ export async function resetMemberIdFixture(prisma: PrismaClient) {
     data: { accountId: account.id, email: "bob@acme.com", role: "member" },
   });
   const agent = await prisma.agent.create({
-    data: { id: "acm41-agent", name: "acm41-agent" },
+    data: {
+      accountId: await defaultAccountId(prisma),
+      id: "acm41-agent",
+      name: "acm41-agent",
+    },
   });
   return { alice, bob, agent };
 }

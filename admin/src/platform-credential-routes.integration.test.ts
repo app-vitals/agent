@@ -18,6 +18,7 @@ import { AgentService } from "./agents.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
 import { deriveAdminPolicy } from "./default-credential-routes.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 import { makeTokenCrypto } from "./token-crypto.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
@@ -26,6 +27,8 @@ const describeOrSkip = TEST_DB ? describe : describe.skip;
 const KEY = "0000000000000000000000000000000000000000000000000000000000000001";
 const SESSION_SECRET = "test-admin-session-secret-32-bytes!";
 const ADMIN_KEY = "platform-routes-admin-key";
+const OPS_KEY = "platform-routes-ops-key";
+const READ_KEY = "platform-routes-read-key";
 const URLS = {
   taskStoreUrl: "http://task-store.example.svc:4000",
   adminUrl: "http://admin.example.svc:3001",
@@ -93,9 +96,13 @@ describeOrSkip("platform credential routes (real DB)", () => {
     const crypto = makeTokenCrypto(KEY);
     const tokens = new AgentTokenService(prisma);
     const envs = new AgentEnvService(prisma, crypto);
-    agentId = (await prisma.agent.create({ data: { name: "Platform A" } })).id;
-    otherAgentId = (await prisma.agent.create({ data: { name: "Platform B" } }))
-      .id;
+    const accountId = await defaultAccountId(prisma);
+    agentId = (
+      await prisma.agent.create({ data: { name: "Platform A", accountId } })
+    ).id;
+    otherAgentId = (
+      await prisma.agent.create({ data: { name: "Platform B", accountId } })
+    ).id;
     runtimeKey = (await tokens.create(agentId, "rt", "runtime")).rawToken;
     toolsKey = (await tokens.create(agentId, "tl", "tools")).rawToken;
     otherRuntimeKey = (await tokens.create(otherAgentId, "rt", "runtime"))
@@ -109,8 +116,11 @@ describeOrSkip("platform credential routes (real DB)", () => {
       agentEnvService: envs,
       agentTokenService: tokens,
       agentCredentialRouteService: service,
+      agentCredentialRouteGroupService: service,
       sessionSecret: SESSION_SECRET,
-      adminApiKeys: parseAdminApiKeys(`admin:${ADMIN_KEY}:*`),
+      adminApiKeys: parseAdminApiKeys(
+        `admin:${ADMIN_KEY}:*,ops:${OPS_KEY}:platform.ops,read:${READ_KEY}:platform.read`,
+      ),
       agentMemberService: {
         exists: async () => false,
         listByEmail: async () => [],
@@ -300,5 +310,63 @@ describeOrSkip("platform credential routes (real DB)", () => {
     await expect(
       service.setPlatformGroup("no-such-agent", "api", true),
     ).rejects.toThrow("agent not found");
+  });
+
+  describe("operator switch endpoint (10.2)", () => {
+    const sw = (token: string | null, group: string, enabled: unknown) =>
+      call(
+        token,
+        "PUT",
+        `/agents/${agentId}/credential-route-groups/${group}`,
+        { enabled },
+      );
+
+    it("an operator key switches the group on, the next list and resolve follow, and off restores direct access", async () => {
+      const on = await sw(OPS_KEY, "api", true);
+      expect(on.status).toBe(200);
+      expect(await on.json()).toEqual({ groups: ["api"] });
+      expect(await service.listPlatformGroups(agentId)).toEqual(["api"]);
+      expect((await masked()).map((r) => r.name)).toContain("task-store");
+      expect((await resolved()).map((r) => r.name)).toContain("task-store");
+      // Idempotent.
+      expect((await sw(ADMIN_KEY, "api", true)).status).toBe(200);
+      expect(
+        await prisma.agentCredentialRouteGroup.count({ where: { agentId } }),
+      ).toBe(1);
+
+      const off = await sw(OPS_KEY, "api", false);
+      expect(off.status).toBe(200);
+      expect(await off.json()).toEqual({ groups: [] });
+      expect((await masked()).map((r) => r.name)).toEqual(["widgets-api"]);
+      expect((await resolved()).map((r) => r.name)).toEqual(["widgets-api"]);
+    });
+
+    it("only the target agent is affected", async () => {
+      expect((await sw(ADMIN_KEY, "api", true)).status).toBe(200);
+      expect(await service.listPlatformGroups(otherAgentId)).toEqual([]);
+    });
+
+    it("tools, runtime and platform.read tokens are 403 and change nothing", async () => {
+      for (const token of [toolsKey, runtimeKey, otherRuntimeKey, READ_KEY]) {
+        expect((await sw(token, "api", true)).status).toBe(403);
+      }
+      expect((await sw(null, "api", true)).status).toBe(401);
+      expect(await service.listPlatformGroups(agentId)).toEqual([]);
+    });
+
+    it("422 on an unknown group or agent; 400 on a bad body", async () => {
+      expect((await sw(ADMIN_KEY, "nope", true)).status).toBe(422);
+      expect(
+        (
+          await call(
+            ADMIN_KEY,
+            "PUT",
+            "/agents/no-such-agent/credential-route-groups/api",
+            { enabled: true },
+          )
+        ).status,
+      ).toBe(422);
+      expect((await sw(ADMIN_KEY, "api", "yes")).status).toBe(400);
+    });
   });
 });

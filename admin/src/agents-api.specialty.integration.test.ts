@@ -31,6 +31,7 @@ import { NoopChatServiceProvisioningClient } from "./chat-service-provisioning-c
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { SpecialtyTypes } from "./specialty-types.ts";
 import { makeTokenCrypto } from "./token-crypto.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -133,7 +134,11 @@ describeOrSkip("PATCH /agents/:id specialty (integration)", () => {
 
   it("flips Agent.specialty and reconciles a Saul-shaped cron set against the specialist type", async () => {
     const agent = await prisma.agent.create({
-      data: { name: "Saul", specialty: "saul" },
+      data: {
+        accountId: await defaultAccountId(prisma),
+        name: "Saul",
+        specialty: "saul",
+      },
     });
     const systemNames = [
       "shipwright-dev-loop",

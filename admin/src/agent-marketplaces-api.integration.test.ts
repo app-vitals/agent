@@ -20,6 +20,7 @@ import {
 import { createAgentRuntimeApp } from "./api.ts";
 import { NotFoundError, UnprocessableEntityError } from "./errors.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -64,8 +65,16 @@ describeOrSkip("AgentMarketplaceService + routes (integration)", () => {
     await prisma.agentMember.deleteMany();
     await prisma.agent.deleteMany();
 
-    agentA = (await prisma.agent.create({ data: { name: "A" } })).id;
-    agentB = (await prisma.agent.create({ data: { name: "B" } })).id;
+    agentA = (
+      await prisma.agent.create({
+        data: { accountId: await defaultAccountId(prisma), name: "A" },
+      })
+    ).id;
+    agentB = (
+      await prisma.agent.create({
+        data: { accountId: await defaultAccountId(prisma), name: "B" },
+      })
+    ).id;
     service = new AgentMarketplaceService(prisma);
     tokens = new AgentTokenService(prisma);
     tokenA = (await tokens.create(agentA)).rawToken;

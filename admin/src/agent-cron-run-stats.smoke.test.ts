@@ -14,6 +14,7 @@ import type {
 } from "./agent-cron-run-stats.ts";
 import type { AdminDeps } from "./agents-api.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
+import { singleAccountTx } from "./test-support/single-account-tx.ts";
 
 const SESSION_SECRET = "test-admin-session-secret-32-bytes!";
 const AGENT_ID = "agent-test-123";
@@ -251,7 +252,7 @@ function makeMockDeps(): AdminDeps {
       updateFields: async () => {
         throw new Error("not implemented");
       },
-      runTransaction: async (fn) => fn(undefined as never),
+      runTransaction: async (fn) => fn(singleAccountTx()),
     },
     agentEnvService: {
       upsert: async () => {},

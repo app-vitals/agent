@@ -38,6 +38,7 @@ import {
 } from "./installation-ports.ts";
 import { createInstallationReposPort } from "./installation-repos-service.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -217,6 +218,7 @@ describeOrSkip("GitHub repo cache round trip (integration)", () => {
   async function makeAgent(accountId: string | null) {
     const agent = await prisma.agent.create({
       data: {
+        accountId: await defaultAccountId(prisma),
         name: `roundtrip-${agentIds.length}`,
         githubUsername: USERNAME,
         repos: ["acme/a"],

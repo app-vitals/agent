@@ -19,7 +19,7 @@
 
 import type { components } from "@app-vitals/agent-lib/admin-types";
 import type { ChildEnvBrokerRouting } from "@app-vitals/agent-lib/child-env";
-import type { BrokerRoute } from "./credential-broker.ts";
+import { BROKER_STATUS_PATH, type BrokerRoute } from "./credential-broker.ts";
 import { BROKER_RUNTIME_ENV_NAMES } from "./credential-broker-protocol.ts";
 
 export type ResolvedCredentialRoute =
@@ -398,10 +398,56 @@ export function toChildEnvRouting(
   };
 }
 
+/**
+ * The names of the routes the broker at `port` currently holds a credential
+ * for, or null when it cannot say (network error, non-2xx, malformed body).
+ */
+export async function fetchCredentialedRouteNames(
+  port: number,
+  fetchFn: typeof fetch = fetch,
+): Promise<ReadonlySet<string> | null> {
+  try {
+    const response = await fetchFn(
+      `http://127.0.0.1:${port}${BROKER_STATUS_PATH}`,
+    );
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      return null;
+    }
+    const body = (await response.json()) as { credentialed?: unknown } | null;
+    return isStringArray(body?.credentialed)
+      ? new Set(body.credentialed)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Keeps the routes the broker can serve; each dropped route stays on direct
+ * access and is logged by name (never a URL, token or value).
+ * Temporary: removed once the broker is the only path.
+ */
+export function keepCredentialedRoutes<T extends { name: string }>(
+  routes: readonly T[],
+  credentialed: ReadonlySet<string>,
+  warn: (message: string) => void = (m) => console.warn(m),
+): T[] {
+  return routes.filter((r) => {
+    if (credentialed.has(r.name)) return true;
+    warn(
+      `[credential-broker] route "${r.name}" has no credential in the broker; leaving direct access`,
+    );
+    return false;
+  });
+}
+
 export interface RefreshChildEnvRoutingOptions
   extends HasEnabledCredentialRoutesOptions {
   /** The broker's port, or null while it is not serving. */
   port: number | null;
+  /** Names of routes the broker holds a credential for; null when unknown. */
+  credentialed?: (port: number) => Promise<ReadonlySet<string> | null>;
   /** Installs the routing (setChildEnvBrokerRouting in the runtime). */
   apply: (routing: ChildEnvBrokerRouting | null) => void;
 }
@@ -421,6 +467,15 @@ export async function refreshChildEnvRouting(
   }
   const routes = await fetchEnabledHttpCredentialRoutes(options);
   if (routes === null) return false;
-  options.apply(toChildEnvRouting(routes, options.port));
+  const credentialed = await (
+    options.credentialed ?? fetchCredentialedRouteNames
+  )(options.port);
+  if (credentialed === null) return false;
+  options.apply(
+    toChildEnvRouting(
+      keepCredentialedRoutes(routes, credentialed),
+      options.port,
+    ),
+  );
   return true;
 }

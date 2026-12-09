@@ -35,6 +35,7 @@ import type {
   SpecialtyTypeResolver,
 } from "./specialty-types.ts";
 import { makeTokenCrypto } from "./token-crypto.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const FIXTURE_DEFAULTS = () => ({ plugins: ["shipwright"] });
 
@@ -95,10 +96,13 @@ function makeProvisioner(
   };
 }
 
+const FIXTURE_ACCOUNT_ID = "acct-fixture";
+
 function baseInput(overrides: Partial<Parameters<typeof createAgent>[1]> = {}) {
   return {
     name: "Test Agent",
     specialty: "coding",
+    accountId: FIXTURE_ACCOUNT_ID,
     runtime: undefined,
     reposRaw: undefined,
     authorAllowlistRaw: undefined,
@@ -158,6 +162,9 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
     await prisma.agentCronJob.deleteMany();
     await prisma.agent.deleteMany();
     await prisma.account.deleteMany();
+    await prisma.account.create({
+      data: { id: FIXTURE_ACCOUNT_ID, name: "Fixture", maxAgents: 100 },
+    });
   });
 
   afterEach(async () => {
@@ -250,29 +257,6 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
     expect(await prisma.agent.findMany()).toEqual([]);
     expect(await prisma.agentMember.findMany()).toEqual([]);
     expect(await prisma.accountMember.findMany()).toEqual([]);
-  });
-
-  it("with several accounts and an owner-less agent, a member email still fails and rolls back records made for earlier emails", async () => {
-    const acct = await prisma.account.create({ data: { name: "A" } });
-    await prisma.accountMember.create({
-      data: { accountId: acct.id, email: "known@example.com", role: "owner" },
-    });
-    await prisma.account.create({ data: { name: "B" } });
-    const result = await createAgent(
-      deps(),
-      baseInput({
-        memberEmailsRaw: "known@example.com\nnew@example.com",
-        // No memberCreator: no account is chosen for the agent, so the new
-        // email has nowhere to go.
-        memberCreator: { platformAdmin: false, ownerOfAccountId: null },
-      }),
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) throw new Error("expected failure");
-    expect(result.errorCode).toBe("member_account_unresolved");
-    expect(await prisma.agent.findMany()).toEqual([]);
-    expect(await prisma.agentMember.findMany()).toEqual([]);
-    expect(await prisma.accountMember.count()).toBe(1);
   });
 
   it("a failure at the tool-seeding step leaves ZERO Agent row behind in the real database (single-transaction rollback)", async () => {
@@ -613,21 +597,31 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
 
   describe("account assignment for new agents", () => {
     const admin = { platformAdmin: true, ownerOfAccountId: null };
+    // These tests exercise account inference, so they name no account and
+    // start with no accounts at all (the fixture account is removed).
+    const inferred = (o: Parameters<typeof baseInput>[0] = {}) =>
+      baseInput({ accountId: undefined, ...o });
 
-    it("with no accounts, an admin create stays unassigned", async () => {
+    beforeEach(async () => {
+      await prisma.account.deleteMany();
+    });
+
+    it("with no accounts, an admin create is rejected and writes nothing", async () => {
       const result = await createAgent(
         deps(),
-        baseInput({ memberCreator: admin }),
+        inferred({ memberCreator: admin }),
       );
-      if (!result.ok) throw new Error("expected success");
-      expect(result.agent.accountId).toBeNull();
+      expect(result.ok).toBe(false);
+      if (result.ok) throw new Error("expected failure");
+      expect(result.errorCode).toBe("account_required");
+      expect(await prisma.agent.count()).toBe(0);
     });
 
     it("with one account, an admin create is assigned to it without asking", async () => {
       const acct = await prisma.account.create({ data: { name: "Solo" } });
       const result = await createAgent(
         deps(),
-        baseInput({ memberCreator: admin }),
+        inferred({ memberCreator: admin }),
       );
       if (!result.ok) throw new Error("expected success");
       expect(result.agent.accountId).toBe(acct.id);
@@ -637,7 +631,7 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
       const acct = await prisma.account.create({ data: { name: "Solo" } });
       const result = await createAgent(
         deps(),
-        baseInput({ memberCreator: admin, memberEmailsRaw: "new@example.com" }),
+        inferred({ memberCreator: admin, memberEmailsRaw: "new@example.com" }),
       );
       if (!result.ok) throw new Error("expected success");
       const member = await prisma.accountMember.findUniqueOrThrow({
@@ -651,7 +645,7 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
       await prisma.account.create({ data: { name: "Two" } });
       const result = await createAgent(
         deps(),
-        baseInput({ memberCreator: admin }),
+        inferred({ memberCreator: admin }),
       );
       expect(result.ok).toBe(false);
       if (result.ok) throw new Error("expected failure");
@@ -665,7 +659,7 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
       const two = await prisma.account.create({ data: { name: "Two" } });
       const result = await createAgent(
         deps(),
-        baseInput({
+        inferred({
           memberCreator: admin,
           accountId: two.id,
           memberEmailsRaw: "new@example.com",
@@ -689,17 +683,17 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
       const owner = { platformAdmin: false, ownerOfAccountId: acct.id };
       const first = await createAgent(
         deps(),
-        baseInput({ name: "first", accountId: acct.id, memberCreator: owner }),
+        inferred({ name: "first", accountId: acct.id, memberCreator: owner }),
       );
       expect(first.ok).toBe(true);
       const blocked = await createAgent(
         deps(),
-        baseInput({ name: "second", accountId: acct.id, memberCreator: owner }),
+        inferred({ name: "second", accountId: acct.id, memberCreator: owner }),
       );
       expect(blocked).toEqual({ ok: false, errorCode: "quota_exceeded" });
       const byAdmin = await createAgent(
         deps(),
-        baseInput({ name: "third", accountId: acct.id, memberCreator: admin }),
+        inferred({ name: "third", accountId: acct.id, memberCreator: admin }),
       );
       expect(byAdmin.ok).toBe(true);
       expect(await prisma.agent.count({ where: { accountId: acct.id } })).toBe(
@@ -713,7 +707,7 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
       });
       const result = await createAgent(
         deps(),
-        baseInput({ accountId: acct.id, memberCreator: admin }),
+        inferred({ accountId: acct.id, memberCreator: admin }),
       );
       expect(result).toEqual({ ok: false, errorCode: "account_inactive" });
     });
@@ -887,16 +881,6 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
       );
       expect(again.ok).toBe(true);
     });
-
-    it("agents created without accountId are unaffected", async () => {
-      const result = await createAgent(deps(), baseInput());
-      expect(result.ok).toBe(true);
-      if (!result.ok) throw new Error("expected success");
-      const row = await prisma.agent.findUnique({
-        where: { id: result.agent.id },
-      });
-      expect(row?.accountId).toBeNull();
-    });
   });
 });
 
@@ -918,6 +902,7 @@ describeOrSkip("Agent.specialty — final shape (AGR-6.3)", () => {
 
   it("create() persists specialty and exposes no typeName anywhere", async () => {
     const created = await agentService.create({
+      accountId: await defaultAccountId(prisma),
       name: "Final Shape",
       specialty: "research",
     });
@@ -941,6 +926,7 @@ describeOrSkip("Agent.specialty — final shape (AGR-6.3)", () => {
 
   it("every read path returns the stored specialty", async () => {
     const created = await agentService.create({
+      accountId: await defaultAccountId(prisma),
       name: "Reads Specialty",
       specialty: "research",
     });
@@ -967,11 +953,18 @@ describeOrSkip("Agent.specialty — final shape (AGR-6.3)", () => {
     await expect(
       (async () =>
         prisma.agent.create({
-          data: { name: "Null Specialty", specialty: null as never },
+          data: {
+            accountId: await defaultAccountId(prisma),
+            name: "Null Specialty",
+            specialty: null as never,
+          },
         }))(),
     ).rejects.toThrow();
 
-    const created = await agentService.create({ name: "No Specialty" });
+    const created = await agentService.create({
+      accountId: await defaultAccountId(prisma),
+      name: "No Specialty",
+    });
     createdIds.push(created.id);
     expect(created.specialty).toBe("specialist");
   });

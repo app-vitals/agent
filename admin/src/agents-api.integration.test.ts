@@ -35,6 +35,7 @@ import type {
   SpecialtyTypeResolver,
 } from "./specialty-types.ts";
 import { makeTokenCrypto } from "./token-crypto.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -67,7 +68,9 @@ async function createAgent(
   prisma: PrismaClient,
   name = "Test Agent",
 ): Promise<string> {
-  const agent = await prisma.agent.create({ data: { name } });
+  const agent = await prisma.agent.create({
+    data: { accountId: await defaultAccountId(prisma), name },
+  });
   return agent.id;
 }
 
@@ -351,7 +354,10 @@ describeOrSkip("admin CRUD API (integration)", () => {
     // Seed a second "pre-existing" agent with one row in every child table,
     // simulating data that existed prior to the specialty migration landing.
     const preExisting = await prisma.agent.create({
-      data: { name: "Pre-Existing Agent" },
+      data: {
+        accountId: await defaultAccountId(prisma),
+        name: "Pre-Existing Agent",
+      },
     });
 
     const cron = await prisma.agentCronJob.create({
