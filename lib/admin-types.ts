@@ -183,7 +183,7 @@ export interface paths {
         };
         /**
          * Get an agent
-         * @description Admin-only. Returns the full agent record including `selfHosted`, `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `specialty`, `accountId`, and `missingRequiredEnv` — required env keys declared by the agent's type with no corresponding AgentEnv row yet (informational only).
+         * @description Admin or a `platform.read` / `platform.ops` key. Returns the full agent record including `selfHosted`, `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `specialty`, `accountId`, and `missingRequiredEnv` — required env keys declared by the agent's type with no corresponding AgentEnv row yet (informational only).
          */
         get: {
             parameters: {
@@ -565,7 +565,7 @@ export interface paths {
         };
         /**
          * List all agents
-         * @description Admin-only. Returns every agent's `id`, `name`, `selfHosted`, and `specialty` — used for metrics name resolution. Optional `accountId` restricts the list to that account's agents; a non-admin caller naming an account other than its own gets 403.
+         * @description Admin or a `platform.read` / `platform.ops` key. Returns every agent's `id`, `name`, `selfHosted`, and `specialty` — used for metrics name resolution. Optional `accountId` restricts the list to that account's agents; a non-admin caller naming an account other than its own gets 403.
          */
         get: {
             parameters: {
@@ -3812,7 +3812,7 @@ export interface paths {
         };
         /**
          * Get aggregated cron-run token stats
-         * @description Admin-only. Returns token usage and cost aggregated across all agents' cron runs, broken down by agent, cron, model, day, and pipeline phase. Optional `from`/`to` ISO datetime query params bound the range; optional `accountId` restricts the stats to that account's agents.
+         * @description Admin or a `platform.read` / `platform.ops` key. Returns token usage and cost aggregated across all agents' cron runs, broken down by agent, cron, model, day, and pipeline phase. Optional `from`/`to` ISO datetime query params bound the range; optional `accountId` restricts the stats to that account's agents.
          */
         get: {
             parameters: {
@@ -3873,7 +3873,7 @@ export interface paths {
         };
         /**
          * Get cron-run outcomes per phase and context fingerprint
-         * @description Admin-only. Returns, per (phase, contextFingerprint): run, completed, failed, and skipped counts, a skipReasons histogram, avg and p50 duration, avg turns, avg tool calls, and avg first-turn context tokens. Optional `from`/`to` ISO datetime query params bound the range on startedAt.
+         * @description Admin or a `platform.read` / `platform.ops` key. Returns, per (phase, contextFingerprint): run, completed, failed, and skipped counts, a skipReasons histogram, avg and p50 duration, avg turns, avg tool calls, and avg first-turn context tokens. Optional `from`/`to` ISO datetime query params bound the range on startedAt.
          */
         get: {
             parameters: {
@@ -4057,7 +4057,7 @@ export interface paths {
         };
         /**
          * Get aggregated chat token daily stats
-         * @description Admin-only. Returns Slack chat token usage aggregated across all agents, broken down by agent, model, and day. Optional `from`/`to` YYYY-MM-DD query params bound the range; optional `accountId` restricts the stats to that account's agents.
+         * @description Admin or a `platform.read` / `platform.ops` key. Returns Slack chat token usage aggregated across all agents, broken down by agent, model, and day. Optional `from`/`to` YYYY-MM-DD query params bound the range; optional `accountId` restricts the stats to that account's agents.
          */
         get: {
             parameters: {

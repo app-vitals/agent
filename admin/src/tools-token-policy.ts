@@ -389,13 +389,13 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
     method: "GET",
     path: "/agents/all/cron-runs/stats",
     decision: D,
-    note: ADMIN_ONLY,
+    note: "fleet-wide read for admin and platform keys; tools tokens stay denied",
   },
   {
     method: "GET",
     path: "/agents/all/cron-runs/outcomes",
     decision: D,
-    note: ADMIN_ONLY,
+    note: "fleet-wide read for admin and platform keys; tools tokens stay denied",
   },
   {
     method: "GET",
@@ -466,7 +466,7 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
     method: "GET",
     path: "/agents/chat-tokens/daily/stats",
     decision: D,
-    note: ADMIN_ONLY,
+    note: "fleet-wide read for admin and platform keys; tools tokens stay denied",
   },
   {
     method: "GET",
