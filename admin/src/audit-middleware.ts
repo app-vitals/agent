@@ -39,6 +39,8 @@ export interface AuditTargetOverride {
   agentId?: string;
   /** Id of the record acted on. */
   targetId?: string;
+  /** Account the event concerns, when the route path carries none. */
+  accountId?: string;
 }
 
 export interface AuditDescribeInput {
@@ -207,11 +209,11 @@ export function auditDetail(c: Context, detail: AuditDetail): void {
 
 /**
  * Stage the target of a create, where the id only exists after the handler
- * ran. Fills only what the route path did not provide.
+ * ran. Fills only what the route path did not provide; later calls merge over earlier ones.
  */
 export function auditTarget(c: Context, target: AuditTargetOverride): void {
   try {
-    c.set(AUDIT_TARGET_VAR, target);
+    c.set(AUDIT_TARGET_VAR, { ...(pendingTarget(c) ?? {}), ...target });
   } catch {
     // never affect the handler
   }
@@ -344,7 +346,7 @@ async function recordFor(
 
   const staged = pendingTarget(c);
   const agentId = match.agentId ?? staged?.agentId ?? null;
-  let accountId = await match.accountId;
+  let accountId = (await match.accountId) ?? staged?.accountId ?? null;
   if (accountId === null && !match.agentId && agentId) {
     try {
       accountId = (await opts.resolveAgentAccountId?.(agentId)) ?? null;

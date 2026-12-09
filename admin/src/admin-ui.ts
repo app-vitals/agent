@@ -182,6 +182,7 @@ import {
   snapshotEnv,
 } from "./audit-env-detail.ts";
 import type { AuditEventReader } from "./audit-events.ts";
+import { auditMemberChange } from "./audit-membership-detail.ts";
 import { auditDetail, auditTarget } from "./audit-middleware.ts";
 import {
   auditSettingsChange,
@@ -5740,6 +5741,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       }
       try {
         await agentMemberService.add(agentId, email);
+        auditMemberChange(c, { member: email });
       } catch (err) {
         if (err instanceof NoAccountMemberError) {
           return c.redirect(
@@ -5772,6 +5774,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     if (memberId) {
       try {
         await agentMemberService.remove(agentId, memberId);
+        auditMemberChange(c, { member: memberId });
       } catch {
         // already gone, ignore
       }
