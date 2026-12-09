@@ -1,9 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { renderAccountsListPage } from "./admin-ui-accounts-pages.ts";
-import {
-  type GheApp,
-  renderGithubEnterpriseSettingsPage,
-} from "./admin-ui-github-enterprise-pages.ts";
 import { HELP_CATALOGUE } from "./admin-ui-help-catalogue.ts";
 import { renderInstallationReposBody } from "./admin-ui-installation-repos-pages.ts";
 import {
@@ -29,21 +25,6 @@ const account = (id: string) => ({
   agentCount: 1,
   memberCount: 1,
 });
-
-function app(role: "installer" | "lookup"): GheApp {
-  return {
-    role,
-    appId: "1",
-    slug: `acme-${role}`,
-    enterpriseSlug: null,
-    keySet: true,
-    lastValidationStatus: "valid",
-    lastValidatedAt: null,
-    lastValidationError: null,
-    createdAt: "2026-11-09T11:00:00.000Z",
-    updatedAt: "2026-11-09T11:00:00.000Z",
-  };
-}
 
 describe("settings page help tooltips", () => {
   test("accounts list renders Status and Trial expires tips once with several rows", () => {
