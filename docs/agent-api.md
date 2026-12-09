@@ -60,6 +60,7 @@ mutating routes a `platform.ops` key may call:
 | `POST` | `/agents/{id}/crons/{cronId}/run-now` | Flag-gated (`SHIPWRIGHT_CRON_RUN_NOW_ENABLED`). No body, `202 {requestedAt}`. See [agent-api-ops.md](agent-api-ops.md#cron-run-now). |
 | `POST` | `/agents/{id}/chat-credentials` | Also matches deeper paths. Flag-gated. |
 | `DELETE` | `/agents/{id}/chat-credentials` | Also matches deeper paths, e.g. `/agents/{id}/chat-credentials/{tokenId}`. Flag-gated. |
+| `PUT` | `/agents/{id}/credential-route-groups/{group}` | Temporary migration tooling: switches a platform credential route group on or off. Admin or `platform.ops` only. |
 
 Every other mutating route (env writes, agent create/delete/provision, tokens,
 federation, accounts) stays 403 for both platform scopes.

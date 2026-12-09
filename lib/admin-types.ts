@@ -3316,6 +3316,97 @@ export interface paths {
         };
         trace?: never;
     };
+    "/agents/{id}/credential-route-groups/{group}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Switch a platform credential route group on or off
+         * @description Temporary migration tooling (removed with the credential-hiding rollout). Switches one platform route group (`api`) on or off for the agent and returns the groups now on; the agent's generated routes follow on its next sync, and switching off restores direct access. Idempotent. Only an admin or a `platform.ops` key may call this: agent tokens (runtime and tools), `platform.read` keys and non-admin session members get 403. 422 on an unknown group or agent.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    group: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["SetCredentialRouteGroupBody"];
+                };
+            };
+            responses: {
+                /** @description Platform groups now switched on for the agent */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CredentialRouteGroupsWrapper"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Admin or platform.ops key required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Agent not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unknown group or agent */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Credential routes not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agents/{id}/mcp-oauth/probe": {
         parameters: {
             query?: never;
@@ -7444,6 +7535,12 @@ export interface components {
             enabled?: boolean;
         } & {
             [key: string]: unknown;
+        };
+        CredentialRouteGroupsWrapper: {
+            groups: string[];
+        };
+        SetCredentialRouteGroupBody: {
+            enabled: boolean;
         };
         McpOAuthProbeResult: {
             /**
