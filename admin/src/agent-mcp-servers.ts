@@ -30,7 +30,7 @@ import type { TokenCrypto } from "./token-crypto.ts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
+// biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const MCP_TRANSPORTS = ["stdio", "http", "builtin"] as const;
 export type McpTransport = (typeof MCP_TRANSPORTS)[number];
 

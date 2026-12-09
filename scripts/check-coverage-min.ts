@@ -15,7 +15,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const LAYERS = ["unit", "integration", "smoke"] as const;
+export const LAYERS: readonly string[] = ["unit", "integration", "smoke"];
 
 /** file -> line -> hit count. */
 export type LineMap = Map<string, Map<number, number>>;
@@ -71,7 +71,10 @@ export interface CheckResult {
   errors: string[];
 }
 
-export function checkCoverageMin(coverageDir: string, minLinePct: number): CheckResult {
+export function checkCoverageMin(
+  coverageDir: string,
+  minLinePct: number,
+): CheckResult {
   const errors: string[] = [];
   const maps: LineMap[] = [];
   for (const layer of LAYERS) {
@@ -84,9 +87,12 @@ export function checkCoverageMin(coverageDir: string, minLinePct: number): Check
   }
   const { found, hit } = mergeLcov(maps);
   const pct = found === 0 ? 0 : (hit / found) * 100;
-  if (errors.length === 0 && found === 0) errors.push("no instrumented lines in any layer report");
+  if (errors.length === 0 && found === 0)
+    errors.push("no instrumented lines in any layer report");
   if (errors.length === 0 && pct < minLinePct) {
-    errors.push(`merged line coverage ${pct.toFixed(2)}% is below the minimum ${minLinePct}%`);
+    errors.push(
+      `merged line coverage ${pct.toFixed(2)}% is below the minimum ${minLinePct}%`,
+    );
   }
   return { ok: errors.length === 0, pct, found, hit, errors };
 }
@@ -100,7 +106,9 @@ if (import.meta.main) {
     process.exit(1);
   }
   const r = checkCoverageMin(coverageDir, min);
-  console.log(`merged line coverage: ${r.pct.toFixed(2)}% (${r.hit}/${r.found}), minimum ${min}%`);
+  console.log(
+    `merged line coverage: ${r.pct.toFixed(2)}% (${r.hit}/${r.found}), minimum ${min}%`,
+  );
   for (const e of r.errors) console.error(`::error::${e}`);
   process.exit(r.ok ? 0 : 1);
 }

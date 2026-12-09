@@ -15,11 +15,11 @@ import type { PrismaClient } from "../prisma/client/client.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 import { BadRequestError } from "./errors.ts";
 
-// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
+// biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const GITHUB_REPO_APP_KINDS = ["lookup", "agent"] as const;
 export type GitHubRepoAppKind = (typeof GITHUB_REPO_APP_KINDS)[number];
 
-// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
+// biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const GITHUB_ACCESS_STATUSES = ["ok", "error", "terminal"] as const;
 export type GitHubAccessStatus = (typeof GITHUB_ACCESS_STATUSES)[number];
 

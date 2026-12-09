@@ -37,17 +37,27 @@ import { dirname, join, posix } from "node:path";
 export type Classification = "clean" | "breaking" | "failed";
 
 /** Pinned EXACTLY: 0.6.0 pins API Extractor 7.58.7. Bump deliberately. */
-export const BREAK_CHECK_PACKAGE = "@clerk/break-check@0.6.0";
+export const BREAK_CHECK_PACKAGE: string = "@clerk/break-check@0.6.0";
 
 /** Workspace packages whose exported TS surface is classified. */
-export const EXPORT_PACKAGES = [
+/** A workspace package and its directory beneath the repo root. */
+export interface ExportPackage {
+  name: string;
+  dir: string;
+}
+
+export const EXPORT_PACKAGES: readonly ExportPackage[] = [
   { name: "@app-vitals/agent-lib", dir: "lib" },
   { name: "@app-vitals/agent-runtime", dir: "runtime" },
   { name: "@app-vitals/agent-admin", dir: "admin" },
-] as const;
+];
 
 /** Source directories (beneath the repo root) whose .ts files feed the classifier. */
-export const EXPORT_SOURCE_DIRS = ["lib", "runtime", "admin/src"] as const;
+export const EXPORT_SOURCE_DIRS: readonly string[] = [
+  "lib",
+  "runtime",
+  "admin/src",
+];
 
 /** package.json files that carry the `exports` map; a change there can add or remove subpaths. */
 export const EXPORT_MANIFESTS = EXPORT_PACKAGES.map(
@@ -93,7 +103,7 @@ export function isIgnorableUnderExportDirs(file: string): boolean {
  * change to the exported file itself is classified by its own contract path
  * (OpenAPI classifier, Prisma rule) or, with no classifier, needs pairing.
  */
-export const NON_TS_EXCLUSION_REASON =
+export const NON_TS_EXCLUSION_REASON: string =
   "non-TypeScript export (JSON, OpenAPI, Prisma or asset): no declaration surface; removing or retargeting it is breaking, and its file changes are classified by their own contract path or need pairing";
 
 /**
@@ -107,7 +117,7 @@ export const GENERATED_SUBPATHS: Record<string, readonly string[]> = {
   lib: ["./admin-types"],
 };
 
-export const GENERATED_EXCLUSION_REASON =
+export const GENERATED_EXCLUSION_REASON: string =
   "generated from an OpenAPI spec (admin/openapi.platform.json): its changes are classified by the OpenAPI classifier; removing or retargeting the export is breaking";
 
 /** Generated source files that never feed the exported-surface check. */
