@@ -355,6 +355,11 @@ export interface KubernetesAgentProvisionerConfig {
    * means the value is never rendered, even if set in the DB.
    */
   podServiceAccount?: PodServiceAccountConfig;
+  /**
+   * Run agent containers with a read-only root filesystem (emptyDir /tmp and
+   * $HOME). Off when unset. Sourced from SHIPWRIGHT_K8S_AGENT_READ_ONLY_ROOTFS.
+   */
+  readOnlyRootFilesystem?: boolean;
 }
 
 // ─── perAgent identity ──────────────────────────────────────────────────────
@@ -987,6 +992,9 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
       replicas: this.config.replicas,
       resources: this.config.resources,
       podLabels: this.config.podLabels,
+      ...(this.config.readOnlyRootFilesystem
+        ? { readOnlyRootFilesystem: true }
+        : {}),
       voice: this.config.voice,
       serviceIntegrations: provisionableIntegrations(
         this.config.serviceIntegrations,
