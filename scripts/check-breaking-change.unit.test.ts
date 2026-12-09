@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { Diagnostics } from "./check-breaking-change-diag.ts";
+import {
+  breakDetailLines,
+  Diagnostics,
+  parseBreakReport,
+  unclassifiedLines,
+  verdictLine,
+} from "./check-breaking-change-diag.ts";
 import {
   type ConsumersClient,
   createConsumersClient,
@@ -1515,5 +1521,187 @@ describe("Diagnostics.fail message", () => {
     expect(d.failureLines().join("\n")).toContain(
       "oasdiff failed: spawn oasdiff ENOENT",
     );
+  });
+});
+
+describe("per-surface verdicts and break detail", () => {
+  const env = {
+    GITHUB_EVENT_NAME: "pull_request",
+    PR_BASE_SHA: "base",
+    PR_HEAD_SHA: "head",
+    PR_NUMBER: "7",
+    GITHUB_REPOSITORY: REPO,
+    SHIPWRIGHT_TASK_STORE_URL: "https://ts",
+    SHIPWRIGHT_TASK_STORE_TOKEN: "t",
+    DOWNSTREAM_CONSUMERS_URL: "https://c",
+  };
+  const REPORT = JSON.stringify({
+    hasBreakingChanges: true,
+    packages: [
+      {
+        packageName: "@app-vitals/agent-lib",
+        changes: [
+          {
+            type: "breaking",
+            subpath: "./http",
+            name: "fetchJson",
+            description: "Parameter 'opts' became required",
+          },
+          { type: "addition", subpath: ".", name: "extra", description: "x" },
+          {
+            type: "breaking",
+            name: "Gone",
+            description: "removed\nsee https://secret-host/x",
+          },
+        ],
+      },
+    ],
+  });
+  const mk = (
+    files: string[],
+    o: {
+      exports?: "clean" | "breaking" | "failed";
+      oasdiffStatus?: number;
+      report?: string | null;
+    } = {},
+  ) => ({
+    contractPaths: [
+      "lib",
+      "chat/openapi.json",
+      "chat/prisma/migrations",
+      "admin/src",
+      "runtime",
+    ],
+    changedFiles: () => files,
+    mergeBase: () => "mb",
+    readSpec: () => "{}",
+    oasdiff: () => ({ status: o.oasdiffStatus ?? 0 }),
+    exportsClassifier: () => o.exports ?? "clean",
+    readReport: () => (o.report === undefined ? null : o.report),
+    makeClients: () => fakes({ pr: [] }),
+  });
+
+  test("verdictLine names the surface and verdict", () => {
+    expect(verdictLine("exports", "breaking")).toBe(
+      "breaking-change gate: verdict exports: breaking",
+    );
+  });
+
+  test("each classified surface prints exactly one verdict line", async () => {
+    const r = await run(
+      env,
+      mk(["lib/http.ts", "chat/openapi.json"], { oasdiffStatus: 1 }),
+    );
+    const out = r.messages.filter((m) => m.includes("verdict "));
+    expect(out).toEqual([
+      "breaking-change gate: verdict OpenAPI: breaking",
+      "breaking-change gate: verdict exports: clean",
+    ]);
+  });
+
+  test("breaking is distinguishable from failed", async () => {
+    const b = await run(env, mk(["lib/http.ts"], { exports: "breaking" }));
+    const f = await run(env, mk(["lib/http.ts"], { exports: "failed" }));
+    expect(b.messages.join("\n")).toContain("verdict exports: breaking");
+    expect(f.messages.join("\n")).toContain("verdict exports: failed");
+    expect(f.messages.join("\n")).not.toContain("verdict exports: breaking");
+    expect(f.messages.join("\n")).toContain("failing closed");
+  });
+
+  test("a clean run prints clean verdicts and passes", async () => {
+    const r = await run(env, mk(["lib/http.ts"]));
+    expect(r.code).toBe(0);
+    expect(r.messages).toContain(verdictLine("exports", "clean"));
+  });
+
+  test("a breaking exports verdict lists every break with subpath, symbol, description", async () => {
+    const r = await run(
+      env,
+      mk(["lib/http.ts"], { exports: "breaking", report: REPORT }),
+    );
+    const out = r.messages.join("\n");
+    expect(out).toContain("2 breaking export change(s)");
+    expect(out).toContain("./http fetchJson: Parameter 'opts' became required");
+    expect(out).toContain(". Gone: removed see <url>");
+    expect(out).not.toContain("extra");
+    expect(out).not.toContain("secret-host");
+  });
+
+  test("an absent or malformed report prints a note instead of crashing", async () => {
+    for (const report of [null, "{not json", "[]"]) {
+      const r = await run(
+        env,
+        mk(["lib/http.ts"], { exports: "breaking", report }),
+      );
+      expect(r.messages.join("\n")).toContain("note:");
+      expect(r.messages.join("\n")).toContain("verdict exports: breaking");
+    }
+    const throwing = mk(["lib/http.ts"], { exports: "breaking" });
+    throwing.readReport = () => {
+      throw new Error("disk");
+    };
+    expect((await run(env, throwing)).messages.join("\n")).toContain("note:");
+  });
+
+  test("unclassified files forcing pairing are listed by path", async () => {
+    const r = await run(env, mk(["runtime/Dockerfile", "lib/http.ts"]));
+    expect(r.code).toBe(1);
+    const out = r.messages.join("\n");
+    expect(out).toContain("1 unclassified file(s) force pairing:");
+    expect(out).toContain("  runtime/Dockerfile");
+    expect(out).not.toContain("  lib/http.ts");
+    expect(out).toContain("no task is linked");
+  });
+
+  test("the missing-downstream line is unchanged and no repo name leaks", async () => {
+    const r = await run(env, {
+      ...mk(["lib/http.ts"], { exports: "breaking", report: REPORT }),
+      makeClients: () => fakes({ pr: [{ id: "T-1", status: "done" } as Task] }),
+    });
+    const out = r.messages.join("\n");
+    expect(out).toContain(
+      "breaking-change gate: 2 downstream task(s) missing. Plan a task for each downstream consumer that depends on this PR's task @released.",
+    );
+    for (const name of SECRET_REPOS) expect(out).not.toContain(name);
+  });
+
+  describe("report parsing", () => {
+    test("breaking, empty and malformed", () => {
+      expect(parseBreakReport(REPORT)).toEqual({
+        kind: "ok",
+        breaks: [
+          {
+            subpath: "./http",
+            symbol: "fetchJson",
+            description: "Parameter 'opts' became required",
+          },
+          {
+            subpath: ".",
+            symbol: "Gone",
+            description: "removed\nsee https://secret-host/x",
+          },
+        ],
+      });
+      expect(parseBreakReport('{"packages":[]}')).toEqual({
+        kind: "ok",
+        breaks: [],
+      });
+      expect(parseBreakReport("nope")).toEqual({ kind: "unreadable" });
+      expect(parseBreakReport("{}")).toEqual({ kind: "unreadable" });
+      expect(parseBreakReport(null)).toEqual({ kind: "absent" });
+      expect(breakDetailLines({ kind: "ok", breaks: [] })[0]).toContain(
+        "lists no breaking changes",
+      );
+    });
+    test("long descriptions are bounded", () => {
+      const lines = breakDetailLines({
+        kind: "ok",
+        breaks: [{ subpath: ".", symbol: "A", description: "x".repeat(5000) }],
+      });
+      expect((lines[1] ?? "").length).toBeLessThan(400);
+    });
+    test("unclassifiedLines is empty for no files", () => {
+      expect(unclassifiedLines([])).toEqual([]);
+    });
   });
 });

@@ -229,3 +229,86 @@ export class Diagnostics {
     return lines;
   }
 }
+
+/** Most characters of one break description printed. */
+export const MAX_DESCRIPTION_CHARS: number = 300;
+
+export interface BreakEntry {
+  subpath: string;
+  symbol: string;
+  description: string;
+}
+
+/** Parsed break-check report.json: its breaking changes, or why it could not be read. */
+export type BreakReport =
+  | { kind: "ok"; breaks: BreakEntry[] }
+  | { kind: "absent" }
+  | { kind: "unreadable" };
+
+/** `breaking-change gate: <surface>: <verdict>`, one per classified surface. */
+export function verdictLine(surface: string, verdict: string): string {
+  return `breaking-change gate: verdict ${surface}: ${verdict}`;
+}
+
+const str = (v: unknown): string => (typeof v === "string" ? v : "");
+
+/** Reads break-check's JSON report (`packages[].changes[]` with `type: "breaking"`). */
+export function parseBreakReport(text: string | null | undefined): BreakReport {
+  if (text === null || text === undefined) return { kind: "absent" };
+  try {
+    const r = JSON.parse(text) as { packages?: unknown };
+    if (!Array.isArray(r.packages)) return { kind: "unreadable" };
+    const breaks: BreakEntry[] = [];
+    for (const p of r.packages as { changes?: unknown }[]) {
+      if (!p || !Array.isArray(p.changes)) continue;
+      for (const c of p.changes as Record<string, unknown>[]) {
+        if (!c || c.type !== "breaking") continue;
+        breaks.push({
+          subpath: str(c.subpath) || ".",
+          symbol: str(c.name),
+          description: str(c.description),
+        });
+      }
+    }
+    return { kind: "ok", breaks };
+  } catch {
+    return { kind: "unreadable" };
+  }
+}
+
+/** Lines naming each break (subpath, symbol, description), or a note when the report is unusable. */
+export function breakDetailLines(
+  report: BreakReport,
+  sanitize: (s: string) => string = (s) => s,
+): string[] {
+  const p = "breaking-change gate:";
+  if (report.kind === "absent") {
+    return [
+      `${p} note: no break-check report.json to read; the exports verdict did not come from a break-check detect run (a removed or retargeted export, or a removed *Schema export).`,
+    ];
+  }
+  if (report.kind === "unreadable") {
+    return [
+      `${p} note: break-check report.json is unreadable; the individual breaks cannot be listed.`,
+    ];
+  }
+  if (report.breaks.length === 0) {
+    return [`${p} note: break-check report.json lists no breaking changes.`];
+  }
+  return [
+    `${p} ${report.breaks.length} breaking export change(s):`,
+    ...report.breaks.map(
+      (b) =>
+        `  ${sanitize(b.subpath)} ${sanitize(b.symbol)}: ${boundedTail(sanitize(b.description).replace(/\s+/g, " "), MAX_DESCRIPTION_CHARS)}`,
+    ),
+  ];
+}
+
+/** One line per file that forces pairing because no classifier covers it. */
+export function unclassifiedLines(files: string[]): string[] {
+  if (files.length === 0) return [];
+  return [
+    `breaking-change gate: ${files.length} unclassified file(s) force pairing:`,
+    ...files.map((f) => `  ${f}`),
+  ];
+}

@@ -27,6 +27,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  copyFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -282,6 +283,9 @@ export function scrubbedBreakCheckEnv(
   return out;
 }
 
+/** File name of break-check's JSON report. */
+export const REPORT_FILE: string = "report.json";
+
 export type ToolOutcome = ChildOutcome;
 
 export type ExportsDeps = {
@@ -307,6 +311,8 @@ export type ExportsDeps = {
   checkAll?: boolean;
   /** Where to put scratch files; defaults to the OS temp dir. */
   tmpRoot?: string;
+  /** Copy break-check's report.json here after detect (the CI artifact dir). */
+  reportDir?: string;
   /** Debugging: leave the scratch dir in place. */
   keepScratch?: boolean;
   /** Collects per-phase timing and the cause of a failed verdict. */
@@ -705,7 +711,7 @@ export function classifyExportedTs(
       deps.diag?.fail("snapshot", snap, "break-check snapshot failed");
       return "failed";
     }
-    const reportPath = join(scratch, "report.json");
+    const reportPath = join(scratch, REPORT_FILE);
     const detect = run("detect", () =>
       deps.breakCheck(
         [
@@ -726,6 +732,13 @@ export function classifyExportedTs(
         env,
       ),
     );
+    if (deps.reportDir && existsSync(reportPath)) {
+      try {
+        copyFileSync(reportPath, join(deps.reportDir, REPORT_FILE));
+      } catch {
+        // best effort: the copy is for the CI artifact only
+      }
+    }
     if (detect.error) {
       deps.diag?.fail("detect", detect, "break-check detect failed");
       return "failed";

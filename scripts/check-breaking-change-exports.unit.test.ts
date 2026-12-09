@@ -379,6 +379,30 @@ describe("classifyExportedTs with injected tools", () => {
     expect(classifyExportedTs("mb", "head", deps)).toBe("breaking");
   });
 
+  test("reportDir receives report.json after detect, even though scratch is removed", () => {
+    const out = scratchRoot();
+    const { deps } = fakeDeps({
+      bc: (args) =>
+        args[0] === "detect"
+          ? { status: 1, report: { hasBreakingChanges: true, packages: [] } }
+          : { status: 0 },
+    });
+    deps.reportDir = out;
+    expect(classifyExportedTs("mb", "head", deps)).toBe("breaking");
+    expect(JSON.parse(readFileSync(join(out, "report.json"), "utf8"))).toEqual({
+      hasBreakingChanges: true,
+      packages: [],
+    });
+  });
+
+  test("reportDir is left empty when detect wrote no report", () => {
+    const out = scratchRoot();
+    const { deps } = fakeDeps({ bc: () => ({ status: 0 }) });
+    deps.reportDir = out;
+    expect(classifyExportedTs("mb", "head", deps)).toBe("clean");
+    expect(existsSync(join(out, "report.json"))).toBe(false);
+  });
+
   test("skipped subpath: exit 1 without a breaking report fails closed", () => {
     const { deps } = fakeDeps({
       bc: (args) =>

@@ -173,7 +173,19 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # The gate writes break-check's report.json and its log here, and
+          # mirrors its output to $GITHUB_STEP_SUMMARY (counts only).
+          BREAKING_CHANGE_ARTIFACT_DIR: ${{ runner.temp }}/breaking-change
         run: bun run check:breaking-change
+
+      - name: Upload breaking-change gate report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: breaking-change-gate
+          path: ${{ runner.temp }}/breaking-change
+          if-no-files-found: ignore
+          retention-days: 14
 
       # lib/admin-types.ts is generated from admin/openapi.platform.json by a
       # pinned bunx openapi-typescript (needs network; not a dependency). A
