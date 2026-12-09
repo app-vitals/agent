@@ -12,13 +12,14 @@
  * runtime-only resolved endpoint. Validation messages name fields, never
  * values.
  *
- * Platform routes (CREDENTIAL-HIDING-10.1): when the service is given the
- * platform upstream URLs, list() and listResolved() also return the routes
- * of every platform group switched on for the agent (an
+ * Platform routes (CREDENTIAL-HIDING-10.1): list() and listResolved() also
+ * return the routes of every platform group switched on for the agent (an
  * AgentCredentialRouteGroup row; off by default), generated from code by
  * generatePlatformCredentialRoutes (default-credential-routes.ts). They have
  * no stored row: their id is `platform:<name>`, so update and delete answer
- * 404, and createdAt/updatedAt are when the group was switched on.
+ * 404, and createdAt/updatedAt are when the group was switched on. The `api`
+ * group's routes need the platform upstream URLs (a route with no URL is left
+ * out); the `git` group's upstream is fixed, so it needs none.
  *
  * Collision rule: a generated route wins over a stored route of the same
  * name. While the group is on, the stored row is left out of both views
@@ -182,7 +183,7 @@ export interface AgentCredentialRouteResolved {
   credential: ResolvedCredential;
 }
 
-/** Turns on generated platform routes (see the module comment). */
+/** Upstreams of the generated `api` group routes (see the module comment). */
 export interface AgentCredentialRoutePlatformOptions {
   /** Upstreams of the generated routes: the URLs the agent pods receive. */
   urls: PlatformCredentialRouteUrls;
@@ -592,14 +593,14 @@ export class AgentCredentialRouteService {
   }
 
   /**
-   * The generated routes of the agent's switched-on groups, as read views
-   * (only when the platform URLs are configured). A route whose definition
-   * does not validate (e.g. a malformed URL) is left out.
+   * The generated routes of the agent's switched-on groups, as read views.
+   * Without platform URLs the `api` group generates nothing, while the
+   * `git` group (fixed upstream) is still generated. A route whose
+   * definition does not validate (e.g. a malformed URL) is left out.
    */
   private async platformViews(
     agentId: string,
   ): Promise<AgentCredentialRouteView[]> {
-    if (!this.platform) return [];
     const groups = await this.prisma.agentCredentialRouteGroup.findMany({
       where: { agentId },
       orderBy: { name: "asc" },
@@ -614,7 +615,7 @@ export class AgentCredentialRouteService {
       const inputs = generatePlatformCredentialRoutes({
         agentId,
         groups: [group.name],
-        urls: this.platform.urls,
+        urls: this.platform?.urls ?? {},
         ...(git ? { git } : {}),
       });
       for (const input of inputs) {

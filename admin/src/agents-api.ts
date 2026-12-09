@@ -1437,7 +1437,7 @@ const setCredentialRouteGroupRoute = createRoute({
   path: "/agents/{id}/credential-route-groups/{group}",
   summary: "Switch a platform credential route group on or off",
   description:
-    "Temporary migration tooling (removed with the credential-hiding rollout). Switches one platform route group (`api`) on or off for the agent and returns the groups now on; the agent's generated routes follow on its next sync, and switching off restores direct access. Idempotent. Only an admin or a `platform.ops` key may call this: agent tokens (runtime and tools), `platform.read` keys and non-admin session members get 403. 422 on an unknown group or agent.",
+    "Temporary migration tooling (removed with the credential-hiding rollout). Switches one platform route group (`api` or `git`) on or off for the agent and returns the groups now on; the agent's generated routes follow on its next sync, and switching off restores direct access. Idempotent. Only an admin or a `platform.ops` key may call this: agent tokens (runtime and tools), `platform.read` keys and non-admin session members get 403. 422 on an unknown group or agent.",
   request: {
     params: AgentCredentialRouteGroupParamSchema,
     body: {
