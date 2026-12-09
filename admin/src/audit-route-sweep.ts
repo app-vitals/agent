@@ -4,8 +4,9 @@
  * mutating route (POST, PUT, PATCH, DELETE) of the admin API and console apps
  * must be in the audit action map or on the exempt list with a reason.
  *
- * A route that is neither mapped nor exempt fails. A map or exempt entry that matches no route fails as stale too, and a map
- * entry naming a path parameter its path does not have fails as invalid.
+ * A route that is neither mapped nor exempt fails. A map or exempt entry
+ * that matches no route fails as stale too, and a map entry naming a path
+ * parameter its path does not have fails as invalid.
  */
 
 import {
