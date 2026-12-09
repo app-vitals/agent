@@ -389,19 +389,11 @@ export function serveGhSocket(options: ServeGhSocketOptions): GhSocketServer {
     process.umask(previous);
   }
   chmodSync(options.path, 0o600);
-  const ino = lstatSync(options.path).ino;
   return {
     path: options.path,
     async stop() {
+      // Bun removes the socket file when the server stops.
       await server.stop(true);
-      const st = lstatOrNull(options.path);
-      if (st?.isSocket() && st.ino === ino) {
-        try {
-          unlinkSync(options.path);
-        } catch {
-          // Already gone.
-        }
-      }
     },
   };
 }
