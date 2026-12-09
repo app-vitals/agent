@@ -14,7 +14,14 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -143,6 +150,28 @@ export function runLocal(argv: string[], deps: LocalDeps): number {
   return bad ? 1 : 0;
 }
 
+/**
+ * Writes the base and head specs to a fresh temp dir (synchronously, so they
+ * are on disk before `run` starts), calls `run` with their paths, and removes
+ * the dir afterwards, also when `run` throws.
+ */
+export function withSpecFiles<T>(
+  base: string,
+  head: string,
+  run: (basePath: string, headPath: string) => T,
+): T {
+  const dir = mkdtempSync(join(tmpdir(), "oasdiff-local-"));
+  try {
+    const basePath = join(dir, "base.json");
+    const headPath = join(dir, "head.json");
+    writeFileSync(basePath, base);
+    writeFileSync(headPath, head);
+    return run(basePath, headPath);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 function realDeps(): LocalDeps {
   const env = process.env;
   const repoRoot = process.cwd();
@@ -195,24 +224,16 @@ function realDeps(): LocalDeps {
           });
           return r.status === 0 ? r.stdout : null;
         },
-        oasdiff: (a, b): OasdiffOutcome => {
-          const dir = mkdtempSync(join(tmpdir(), "oasdiff-local-"));
-          Bun.write(join(dir, "base.json"), a);
-          Bun.write(join(dir, "head.json"), b);
-          return describeSpawn(
-            spawnSync(
-              "oasdiff",
-              [
-                "breaking",
-                join(dir, "base.json"),
-                join(dir, "head.json"),
-                "--fail-on",
-                "ERR",
-              ],
-              { ...child, maxBuffer: 64 * 1024 * 1024 },
+        oasdiff: (a, b): OasdiffOutcome =>
+          withSpecFiles(a, b, (basePath, headPath) =>
+            describeSpawn(
+              spawnSync(
+                "oasdiff",
+                ["breaking", basePath, headPath, "--fail-on", "ERR"],
+                { ...child, maxBuffer: 64 * 1024 * 1024 },
+              ),
             ),
-          );
-        },
+          ),
       }),
     classifyExports: (mb, head, scratchRoot) => {
       // realExportsDeps is async; the caller awaits via the sync bridge below.

@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { Diagnostics } from "./check-breaking-change-diag.ts";
 import {
   type LocalDeps,
   parseArgs,
   runLocal,
+  withSpecFiles,
 } from "./check-breaking-change-local.ts";
 
 describe("parseArgs", () => {
@@ -89,5 +92,29 @@ describe("runLocal", () => {
     });
     runLocal(["42"], d);
     expect(asked).toBe(42);
+  });
+});
+
+describe("withSpecFiles", () => {
+  test("specs are on disk when run starts and the dir is removed after", () => {
+    let dir = "";
+    const out = withSpecFiles("BASE", "HEAD", (b, h) => {
+      dir = dirname(b);
+      expect(readFileSync(b, "utf8")).toBe("BASE");
+      expect(readFileSync(h, "utf8")).toBe("HEAD");
+      return 7;
+    });
+    expect(out).toBe(7);
+    expect(existsSync(dir)).toBe(false);
+  });
+  test("removes the dir when run throws", () => {
+    let dir = "";
+    expect(() =>
+      withSpecFiles("a", "b", (b) => {
+        dir = dirname(b);
+        throw new Error("boom");
+      }),
+    ).toThrow("boom");
+    expect(existsSync(dir)).toBe(false);
   });
 });
