@@ -162,7 +162,9 @@ export class Diagnostics {
       status: outcome?.status,
       signal: outcome?.signal,
       timedOut: outcome?.timedOut,
-      message: message ?? outcome?.errorMessage,
+      message:
+        [message, outcome?.errorMessage].filter(Boolean).join(": ") ||
+        undefined,
       output: outcome?.output,
     };
   }

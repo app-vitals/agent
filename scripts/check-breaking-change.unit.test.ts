@@ -1502,3 +1502,18 @@ describe("failure diagnostics and phase timing", () => {
     expect(r.messages.join("\n")).not.toContain("total:");
   });
 });
+
+describe("Diagnostics.fail message", () => {
+  test("includes the underlying spawn error message", async () => {
+    const { Diagnostics } = await import("./check-breaking-change-diag.ts");
+    const d = new Diagnostics();
+    d.fail(
+      "oasdiff",
+      { status: null, error: true, errorMessage: "spawn oasdiff ENOENT" },
+      "oasdiff failed",
+    );
+    expect(d.failureLines().join("\n")).toContain(
+      "oasdiff failed: spawn oasdiff ENOENT",
+    );
+  });
+});
