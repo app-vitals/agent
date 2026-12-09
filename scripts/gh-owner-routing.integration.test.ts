@@ -270,6 +270,81 @@ describe("gh wrapper — brokered forwarding", () => {
   });
 });
 
+describe("gh wrapper — socket-routed repo inference", () => {
+  const ENV = { GH_TOKEN: "broker-managed", GH_CONFIG_DIR: "/cfg" };
+
+  /** A checkout whose remotes are `remotes`, with github.com rewritten to a loopback URL. */
+  function checkout(remotes: Record<string, string>): string {
+    const dir = join(root, "checkout");
+    mkdirSync(dir);
+    const git = (...args: string[]) =>
+      spawnSync("git", args, {
+        cwd: dir,
+        env: { PATH: "/usr/bin:/bin", HOME: home },
+      });
+    git("init", "-q");
+    for (const [name, url] of Object.entries(remotes)) {
+      git("remote", "add", name, url);
+    }
+    git(
+      "config",
+      "url.http://127.0.0.1:1/git/.insteadOf",
+      "https://github.com/",
+    );
+    return dir;
+  }
+
+  function run(cwd: string, env: Record<string, string>) {
+    writeExec(
+      join(stubDir, "gh"),
+      '#!/usr/bin/env bash\necho "REPO=${GH_REPO:-} TOKEN=${GH_TOKEN:-}"\n',
+    );
+    return spawnSync(GH_WRAPPER, ["pr", "list"], {
+      cwd,
+      encoding: "utf8",
+      env: {
+        PATH: [stubDir, "/usr/bin", "/bin"].join(":"),
+        HOME: home,
+        ...env,
+      },
+    });
+  }
+
+  test("takes the repo from the raw remote URL even when git rewrites it", () => {
+    const dir = checkout({ origin: "https://github.com/acme/app.git" });
+    expect(run(dir, ENV).stdout).toBe("REPO=acme/app TOKEN=broker-managed\n");
+  });
+
+  test("prefers upstream over origin and accepts an org-named placeholder", () => {
+    const dir = checkout({
+      origin: "git@github.com:fork/app.git",
+      upstream: "https://github.com/acme/app",
+    });
+    const r = run(dir, { ...ENV, GH_TOKEN: "broker-managed:acme" });
+    expect(r.stdout).toBe("REPO=acme/app TOKEN=broker-managed:acme\n");
+  });
+
+  test("keeps a caller's GH_REPO, and does nothing outside a routed checkout", () => {
+    const dir = checkout({ origin: "https://github.com/acme/app.git" });
+    expect(run(dir, { ...ENV, GH_REPO: "other/repo" }).stdout).toContain(
+      "REPO=other/repo",
+    );
+    // Not routed: no placeholder token, no config dir.
+    expect(run(dir, { GH_TOKEN: "real" }).stdout).toBe("REPO= TOKEN=real\n");
+    // Routed but not in a repo, or no GitHub remote.
+    expect(run(root, ENV).stdout).toBe("REPO= TOKEN=broker-managed\n");
+    const other = join(root, "other");
+    mkdirSync(other);
+    spawnSync("git", ["init", "-q"], { cwd: other });
+    spawnSync(
+      "git",
+      ["remote", "add", "origin", "https://example.com/a/b.git"],
+      { cwd: other },
+    );
+    expect(run(other, ENV).stdout).toBe("REPO= TOKEN=broker-managed\n");
+  });
+});
+
 describe("git credential helper — filtered plugin env", () => {
   test("returns the owner's token under the env pluginEnv produces", async () => {
     const { RUNTIME_ONLY_ENV_VARS } = await import(

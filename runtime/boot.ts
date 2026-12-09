@@ -73,6 +73,7 @@ import {
   probeEnabledCredentialRoutes,
   refreshChildEnvRouting,
 } from "./credential-broker-routes.ts";
+import { applyGhRouting } from "./gh-routing.ts";
 import {
   CredentialBrokerSupervisor,
   resolveCredentialBrokerPort,
@@ -773,12 +774,17 @@ export async function startAgent(
       agentId,
       apiKey: config.shipwright.apiKey ?? "",
     };
+    // The broker's gh socket and the gh config the model's (and the runtime's
+    // own) gh reads; both outside the workspace, in the agent's home.
+    const ghSocketPath = join(agentHome, ".shipwright", "gh-broker", "gh.sock");
+    const ghConfigDir = join(agentHome, ".shipwright", "gh-config");
     credentialBroker = new CredentialBrokerSupervisor({
       ...brokerOptions,
       port: resolveCredentialBrokerPort(
         process.env.SHIPWRIGHT_CREDENTIAL_BROKER_PORT,
       ),
       workspaceDir: config.paths.workspace,
+      ghSocketPath,
       shouldRun: () => hasEnabledCredentialRoutes(brokerOptions),
     });
     const broker = credentialBroker;
@@ -810,15 +816,26 @@ export async function startAgent(
           port === null ? null : await fetchCredentialedRouteNames(port);
         // Unknown answer: keep the current rewrite rather than flip it.
         if (port !== null && credentialed === null) return;
-        const gitRoute =
+        const enabled =
           port === null || credentialed === null
+            ? []
+            : await listEnabledCredentialRoutes(brokerOptions);
+        const servedRoute = (kind: string) =>
+          credentialed === null
             ? undefined
             : keepCredentialedRoutes(
-                (await listEnabledCredentialRoutes(brokerOptions)).filter(
-                  (r) => r.kind === "git",
-                ),
+                enabled.filter((r) => r.kind === kind),
                 credentialed,
               )[0];
+        const gitRoute = servedRoute("git");
+        // gh follows the same rule as git: only a route the broker holds a
+        // credential for is routed, so an unserved gh route stays direct.
+        applyGhRouting({
+          routeName: servedRoute("gh")?.name ?? null,
+          port,
+          configDir: ghConfigDir,
+          socketPath: ghSocketPath,
+        });
         applyGitBrokerRewrite({
           routeName: gitRoute?.name ?? null,
           port,

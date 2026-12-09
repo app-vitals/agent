@@ -6,13 +6,17 @@
  * knowledge. check-helpers.ts re-exports these for existing importers.
  */
 
+import { buildRuntimeGhEnv } from "@app-vitals/agent-lib/child-env";
+
 /**
  * Spawn env for a gh call. The agent process has no ambient org, so every
  * helper requires `owner` (the org of the task or PR being handled) and
- * passes it to the `gh` wrapper via SHIPWRIGHT_GH_OWNER.
+ * passes it to the `gh` wrapper via SHIPWRIGHT_GH_OWNER. While gh goes
+ * through the broker socket the call names the org in its own placeholder
+ * token and needs no token file (buildRuntimeGhEnv).
  */
 function ghEnv(owner: string): Record<string, string | undefined> {
-  return { ...process.env, SHIPWRIGHT_GH_OWNER: owner };
+  return buildRuntimeGhEnv(process.env, owner);
 }
 
 /**
