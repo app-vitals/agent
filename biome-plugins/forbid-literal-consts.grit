@@ -14,7 +14,7 @@ language js(typescript)
 // from the const, and exempt that declaration with a `biome-ignore` comment
 // that gives the reason.
 JsExport(export_clause=JsVariableDeclarationClause(declaration=JsVariableDeclaration(declarators=$decls))) where {
-  $decls <: some bubble JsVariableDeclarator(initializer=JsInitializerClause(expression=$init)) as $decl where {
+  $decls <: some bubble JsVariableDeclarator(variable_annotation=$ann, initializer=JsInitializerClause(expression=$init)) as $decl where {
     $init <: or {
       or {
         JsStringLiteralExpression(),
@@ -44,7 +44,7 @@ JsExport(export_clause=JsVariableDeclarationClause(declaration=JsVariableDeclara
         JsUnaryExpression(argument=JsNumberLiteralExpression())
       })
     },
-    $decl <: not contains TsTypeAnnotation(),
+    $ann <: not TsTypeAnnotation(),
     register_diagnostic(span=$decl, message="An exported const's declared type is its contract; annotate it with a wide type (`export const A: number = 1`). Keep a literal type only when a type is derived from it, with a biome-ignore giving the reason.", severity="error")
   }
 }
