@@ -264,7 +264,7 @@ describeOrSkip("/templates (integration)", () => {
       expect(res.status).toBe(422);
     });
 
-    it("403 for an account caller writing another account or the deployment template", async () => {
+    it("403 for an account caller writing another account (or naming none)", async () => {
       const b = await cookie("b@example.com");
       const items = [mkt("m", { source: "o/r" })];
       expect(
@@ -402,8 +402,8 @@ describeOrSkip("/templates (integration)", () => {
       expect(replaced.items.map((i) => i.kind)).toEqual(["cron", "plugin"]);
       expect(await prisma.agentTemplate.count()).toBe(1);
 
-      // A deployment-wide row that predates the second account.
-      await prisma.agentTemplate.create({ data: { accountId: null } });
+      // Another account's template.
+      await prisma.agentTemplate.create({ data: { accountId: accountB } });
       const all = (await (await call("GET", "/templates", admin)).json()) as {
         templates: unknown[];
       };
@@ -463,20 +463,20 @@ describeOrSkip("/templates (integration)", () => {
       expect(list.templates).toHaveLength(1);
     });
 
-    it("cross-account and deployment-wide access is refused", async () => {
+    it("cross-account access is refused", async () => {
       const aTemplate = (await (
         await call("PUT", "/templates", admin, {
           accountId: accountA,
           items: [],
         })
       ).json()) as { id: string };
-      const global = await prisma.agentTemplate.create({
-        data: { accountId: null },
+      const aSpecialty = await prisma.agentTemplate.create({
+        data: { accountId: accountA, specialty: "specialist" },
       });
       const b = await cookie("b@example.com");
 
-      // Reading/changing another account's or a global template: 404 (no leak).
-      for (const id of [aTemplate.id, global.id]) {
+      // Reading/changing another account's template: 404 (no leak).
+      for (const id of [aTemplate.id, aSpecialty.id]) {
         expect((await call("GET", `/templates/${id}`, b)).status).toBe(404);
         expect((await call("DELETE", `/templates/${id}`, b)).status).toBe(404);
         expect(
@@ -494,7 +494,7 @@ describeOrSkip("/templates (integration)", () => {
       }
       expect(await prisma.agentTemplate.count()).toBe(2);
 
-      // Naming another account or the deployment scope: 403.
+      // Naming another account, or explicitly no account: 403.
       expect(
         (await call("PUT", "/templates", b, { accountId: accountA, items: [] }))
           .status,
@@ -526,12 +526,22 @@ describeOrSkip("/templates (integration)", () => {
       expect((await call("GET", "/templates", {})).status).toBe(401);
     });
 
-    it("an admin session manages deployment-wide templates while there is one account", async () => {
+    it("an admin must name an account: no deployment-wide template, even with one account", async () => {
       await prisma.account.delete({ where: { id: accountB } });
       const h = await cookie("root@example.com", true);
-      const res = await call("PUT", "/templates", h, { items: [] });
-      expect(res.status).toBe(201);
-      expect(((await res.json()) as { accountId: null }).accountId).toBeNull();
+      for (const body of [{ items: [] }, { accountId: null, items: [] }]) {
+        const res = await call("PUT", "/templates", h, body);
+        expect(res.status).toBe(422);
+        expect(((await res.json()) as { error: string }).error).toContain(
+          "per account",
+        );
+      }
+      expect(await prisma.agentTemplate.count()).toBe(0);
+      const own = await call("PUT", "/templates", h, {
+        accountId: accountA,
+        items: [],
+      });
+      expect(own.status).toBe(201);
     });
   });
 

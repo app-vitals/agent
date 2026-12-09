@@ -27,7 +27,6 @@ import { UnprocessableEntityError } from "./errors.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import type { SpecialtyType } from "./specialty-types.ts";
 import { makeStrictTokenCrypto } from "./token-crypto.ts";
-import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -51,6 +50,8 @@ describeOrSkip("template setting items (integration)", () => {
   let engine: AgentTemplateReconcileService;
   let templates: AgentTemplateService;
   let app: ReturnType<typeof createAdminApp>;
+  /** Templates are per account; agents and templates default to this one. */
+  let home: string;
   const crypto = makeStrictTokenCrypto("ab".repeat(32));
   if (!crypto) throw new Error("test crypto");
 
@@ -69,6 +70,11 @@ describeOrSkip("template setting items (integration)", () => {
     await prisma.accountInvite.deleteMany();
     await prisma.accountMember.deleteMany();
     await prisma.account.deleteMany();
+    home = (
+      await prisma.account.create({
+        data: { name: "Home", status: "active", maxAgents: 20 },
+      })
+    ).id;
     engine = new AgentTemplateReconcileService(prisma, crypto, registry);
     templates = new AgentTemplateService(prisma, crypto, registry, engine);
     app = createAdminApp({
@@ -101,7 +107,7 @@ describeOrSkip("template setting items (integration)", () => {
       },
       body: JSON.stringify({
         specialty: "specialist",
-        accountId: await defaultAccountId(prisma),
+        accountId: home,
         ...body,
       }),
     });
@@ -115,18 +121,18 @@ describeOrSkip("template setting items (integration)", () => {
       scope.accountId
         ? { kind: "account", accountId: scope.accountId }
         : { kind: "admin" },
-      {},
+      scope.accountId ? {} : { accountId: home },
       [{ kind: "setting", key: SETTING, payload: { value } }],
     );
 
   it("rejects an unknown key and a wrong payload type with 422", async () => {
     await expect(
-      templates.replace({ kind: "admin" }, {}, [
+      templates.replace({ kind: "admin" }, { accountId: home }, [
         { kind: "setting", key: "selfHosted", payload: { value: true } },
       ]),
     ).rejects.toBeInstanceOf(UnprocessableEntityError);
     await expect(
-      templates.replace({ kind: "admin" }, {}, [
+      templates.replace({ kind: "admin" }, { accountId: home }, [
         { kind: "setting", key: SETTING, payload: { value: "yes" } },
       ]),
     ).rejects.toBeInstanceOf(UnprocessableEntityError);
@@ -139,14 +145,17 @@ describeOrSkip("template setting items (integration)", () => {
     ).toBe(true);
   });
 
-  it("an account template wins over the deployment template", async () => {
+  it("another account's template never applies; the agent's own account's does", async () => {
     const acct = await prisma.account.create({
       data: { name: "A", status: "active", maxAgents: 5 },
     });
-    await setSetting(true);
-    await setSetting(false, { accountId: acct.id });
-    const agent = await create({ name: "acct-agent", accountId: acct.id });
-    expect(agent.restrictSlackToMembers).toBe(false);
+    await setSetting(true); // home only
+    const before = await create({ name: "acct-agent", accountId: acct.id });
+    expect(before.restrictSlackToMembers).toBe(false);
+
+    await setSetting(true, { accountId: acct.id });
+    const after = await create({ name: "acct-agent-2", accountId: acct.id });
+    expect(after.restrictSlackToMembers).toBe(true);
   });
 
   it("an explicit value on the create request wins over the template", async () => {

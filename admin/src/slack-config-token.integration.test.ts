@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import type { Clock } from "./clock.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { SettingAccountRequiredError } from "./account-scoped-settings.ts";
 import {
   isSlackConfigTokenRevokedError,
   SlackConfigRefreshTokenInvalidError,
@@ -97,58 +98,32 @@ describeOrSkip("SlackConfigTokenService (integration)", () => {
     await service.clear(acctA); // no-op
   });
 
-  /** A deployment-wide row that predates the second account. */
-  const seedDefault = async () => {
-    const row = await prisma.slackConfigToken.create({
-      data: {
-        accountId: null,
-        refreshTokenEncrypted: (
-          makeStrictTokenCrypto(KEY) as TokenCrypto
-        ).encrypt(REFRESH),
-      },
-    });
-    return row;
-  };
-
   it("allows a token with no access token", async () => {
-    await prisma.account.deleteMany();
-    const saved = await service.save(null, { refreshToken: REFRESH });
+    const saved = await service.save(acctA, { refreshToken: REFRESH });
     expect(saved.accessTokenSet).toBe(false);
   });
 
-  it("upserts one row per scope, including two NULL-scope saves", async () => {
-    await prisma.account.deleteMany();
-    const first = await service.save(null, { refreshToken: REFRESH });
-    const second = await service.save(null, {
+  it("upserts one row per account", async () => {
+    const a1 = await service.save(acctA, { refreshToken: REFRESH });
+    const a2 = await service.save(acctA, {
       refreshToken: "test-refresh-OTHER",
       slackTeamId: "T2",
     });
-    expect(second.id).toBe(first.id);
-    expect(second.slackTeamId).toBe("T2");
-    expect(
-      await prisma.slackConfigToken.count({ where: { accountId: null } }),
-    ).toBe(1);
-
-    acctA = (await prisma.account.create({ data: { name: "A" } })).id;
-    acctB = (await prisma.account.create({ data: { name: "B" } })).id;
-    const a1 = await service.save(acctA, { refreshToken: REFRESH });
-    const a2 = await service.save(acctA, { refreshToken: REFRESH });
     expect(a2.id).toBe(a1.id);
+    expect(a2.slackTeamId).toBe("T2");
     await service.save(acctB, { refreshToken: REFRESH });
-    expect(await prisma.slackConfigToken.count()).toBe(3);
+    expect(await prisma.slackConfigToken.count()).toBe(2);
   });
 
-  it("enforces both partial unique indexes at the database", async () => {
-    const base = { refreshTokenEncrypted: "x" };
-    await prisma.slackConfigToken.create({
-      data: { ...base, accountId: null },
-    });
+  it("refuses to save without an account, writing nothing", async () => {
     await expect(
-      (async () =>
-        prisma.slackConfigToken.create({
-          data: { ...base, accountId: null },
-        }))(),
-    ).rejects.toThrow();
+      service.save(null, { refreshToken: REFRESH }),
+    ).rejects.toBeInstanceOf(SettingAccountRequiredError);
+    expect(await prisma.slackConfigToken.count()).toBe(0);
+  });
+
+  it("enforces one token per account and a required account at the database", async () => {
+    const base = { refreshTokenEncrypted: "x" };
     await prisma.slackConfigToken.create({
       data: { ...base, accountId: acctA },
     });
@@ -158,25 +133,31 @@ describeOrSkip("SlackConfigTokenService (integration)", () => {
           data: { ...base, accountId: acctA },
         }))(),
     ).rejects.toThrow();
+    await expect(
+      (async () =>
+        prisma.$executeRaw`INSERT INTO "SlackConfigToken" ("id","refreshTokenEncrypted","updatedAt") VALUES ('no-account','x',now())`)(),
+    ).rejects.toThrow(/null value|accountId/);
+    await prisma.slackConfigToken.create({
+      data: { ...base, accountId: acctB },
+    });
   });
 
-  it("resolveForAccount prefers the account row, then default, then null", async () => {
+  it("resolveForAccount returns only the account's own row (no inheritance)", async () => {
     expect(await service.resolveForAccount(acctA)).toBeNull();
-    const def = await seedDefault();
-    expect((await service.resolveForAccount(acctA))?.id).toBe(def.id);
     const own = await service.save(acctA, { refreshToken: REFRESH });
     expect((await service.resolveForAccount(acctA))?.id).toBe(own.id);
-    expect((await service.resolveForAccount(acctB))?.id).toBe(def.id);
-    await service.clear(null);
+    expect(await service.resolveForAccount(acctB)).toBeNull();
+    expect(await service.get(null)).toBeNull();
     await service.clear(acctA);
     expect(await service.resolveForAccount(acctA)).toBeNull();
   });
 
-  it("clears only the targeted scope", async () => {
-    await seedDefault();
+  it("clears only the targeted account", async () => {
     await service.save(acctA, { refreshToken: REFRESH });
+    await service.save(acctB, { refreshToken: REFRESH });
     await service.clear(acctA);
-    expect(await service.get(null)).not.toBeNull();
+    await service.clear(null); // no account: no-op
+    expect(await service.get(acctB)).not.toBeNull();
     expect(await service.get(acctA)).toBeNull();
   });
 
@@ -189,7 +170,7 @@ describeOrSkip("SlackConfigTokenService (integration)", () => {
   it("refuses to save without an encryption key", async () => {
     const noKey = new SlackConfigTokenService(prisma, null);
     await expect(
-      noKey.save(null, { refreshToken: REFRESH }),
+      noKey.save(acctA, { refreshToken: REFRESH }),
     ).rejects.toBeInstanceOf(SlackConfigTokenEncryptionUnavailableError);
     expect(await prisma.slackConfigToken.count()).toBe(0);
   });
@@ -200,7 +181,7 @@ describe("toSlackConfigTokenMetadata", () => {
     const now = new Date();
     const out = toSlackConfigTokenMetadata({
       id: "i",
-      accountId: null,
+      accountId: "acct",
       refreshTokenEncrypted: "SECRETREFRESHCIPHER",
       accessTokenEncrypted: "SECRETACCESSCIPHER",
       accessTokenExpiresAt: now,
@@ -281,7 +262,7 @@ describeOrSkip("SlackConfigTokenService.getAccessToken (integration)", () => {
   let service: SlackConfigTokenService;
   let acctA: string;
 
-  const row = (accountId: string | null) =>
+  const row = (accountId: string) =>
     prisma.slackConfigToken.findFirstOrThrow({ where: { accountId } });
 
   beforeEach(async () => {
@@ -316,17 +297,17 @@ describeOrSkip("SlackConfigTokenService.getAccessToken (integration)", () => {
   });
 
   it("rotates when the cached token has 10 minutes or less left, persisting the new pair", async () => {
-    await service.save(null, {
+    await service.save(acctA, {
       refreshToken: REFRESH,
       accessToken: ACCESS,
       accessTokenExpiresAt: new Date(clock.now().getTime() + 10 * MIN),
     });
     clock.advance(MIN);
-    const token = await service.getAccessToken(null);
+    const token = await service.getAccessToken(acctA);
     expect(token).toBe("rotated-access-1-SUPERSECRET");
     expect(rotate.calls).toEqual([REFRESH]);
 
-    const r = await row(null);
+    const r = await row(acctA);
     expect(crypto.decrypt(r.refreshTokenEncrypted)).toBe(
       "rotated-refresh-1-SUPERSECRET",
     );
@@ -340,7 +321,7 @@ describeOrSkip("SlackConfigTokenService.getAccessToken (integration)", () => {
     expect(r.lastError).toBeNull();
 
     // The persisted token is now a cache hit.
-    expect(await service.getAccessToken(null)).toBe(token);
+    expect(await service.getAccessToken(acctA)).toBe(token);
     expect(rotate.calls.length).toBe(1);
   });
 
@@ -352,9 +333,13 @@ describeOrSkip("SlackConfigTokenService.getAccessToken (integration)", () => {
     expect(rotate.calls).toEqual([REFRESH]);
   });
 
-  it("uses the exact scope row only", async () => {
-    await service.save(null, { refreshToken: REFRESH });
+  it("uses the account's own row only (no inheritance)", async () => {
+    const other = (await prisma.account.create({ data: { name: "Other" } })).id;
+    await service.save(other, { refreshToken: REFRESH });
     await expect(service.getAccessToken(acctA)).rejects.toBeInstanceOf(
+      SlackConfigTokenNotConfiguredError,
+    );
+    await expect(service.getAccessToken(null)).rejects.toBeInstanceOf(
       SlackConfigTokenNotConfiguredError,
     );
     expect(rotate.calls).toEqual([]);
@@ -450,25 +435,25 @@ describeOrSkip("SlackConfigTokenService.getAccessToken (integration)", () => {
   });
 
   it("other rotate errors record the code without touching tokens", async () => {
-    await service.save(null, { refreshToken: REFRESH });
-    const before = await row(null);
+    await service.save(acctA, { refreshToken: REFRESH });
+    const before = await row(acctA);
     rotate.failWith = new SlackConfigTokenError(
       "http_error",
       "Slack tooling.tokens.rotate HTTP error: 503 Service Unavailable",
     );
-    await expect(service.getAccessToken(null)).rejects.toThrow(/http_error/);
-    const after = await row(null);
+    await expect(service.getAccessToken(acctA)).rejects.toThrow(/http_error/);
+    const after = await row(acctA);
     expect(after.lastError).toContain("http_error");
     expect(after.refreshTokenEncrypted).toBe(before.refreshTokenEncrypted);
   });
 
   it("a successful rotate clears a previous lastError", async () => {
-    await service.save(null, { refreshToken: REFRESH });
+    await service.save(acctA, { refreshToken: REFRESH });
     rotate.failWith = new SlackConfigTokenError("http_error", "boom");
-    await expect(service.getAccessToken(null)).rejects.toThrow();
+    await expect(service.getAccessToken(acctA)).rejects.toThrow();
     rotate.failWith = null;
-    await service.getAccessToken(null);
-    expect((await row(null)).lastError).toBeNull();
+    await service.getAccessToken(acctA);
+    expect((await row(acctA)).lastError).toBeNull();
   });
 
   it("forceRotate rotates even with a valid cached token", async () => {

@@ -56,7 +56,7 @@ Calling a template with the bare root context (`{{ include "agent-platform.httpr
 
 ## Template seed values
 
-`admin.templateSeed` lets GitOps operators declare default marketplaces and plugins for every agent in values. When it has a `marketplaces` or `plugins` key (checked with `hasKey`, so an explicit empty list still renders and clears that kind), `agent-platform.admin.deployment` renders it as the JSON string env var `SHIPWRIGHT_TEMPLATE_SEED` on the admin container; the admin applies it on each boot (see [agent-ops.md](agent-ops.md#seeding-the-deployment-wide-template-from-helm-values)). Unset renders no env var. Rendering fails with an error naming the entry (for example `admin.templateSeed.marketplaces[0] (example-plugins) requires a non-empty string source.`) when a marketplace entry lacks `name` or `source`, or a `plugins` entry is not a string.
+`admin.templateSeed` lets GitOps operators declare default marketplaces and plugins for the bootstrap (`default`) account's agents in values. When it has a `marketplaces` or `plugins` key (checked with `hasKey`, so an explicit empty list still renders and clears that kind), `agent-platform.admin.deployment` renders it as the JSON string env var `SHIPWRIGHT_TEMPLATE_SEED` on the admin container; the admin applies it on each boot (see [agent-ops.md](agent-ops.md#seeding-the-bootstrap-accounts-template-from-helm-values)). Unset renders no env var. Rendering fails with an error naming the entry (for example `admin.templateSeed.marketplaces[0] (example-plugins) requires a non-empty string source.`) when a marketplace entry lacks `name` or `source`, or a `plugins` entry is not a string.
 
 ```yaml
 admin:

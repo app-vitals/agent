@@ -40,7 +40,7 @@ describeOrSkip("AgentTemplate schema (integration)", () => {
 
   /** Inserting a second template with the same scope must fail. */
   async function expectDuplicateRejected(
-    accountId: string | null,
+    accountId: string,
     specialty: string | null,
   ): Promise<void> {
     await prisma.agentTemplate.create({ data: { accountId, specialty } });
@@ -54,12 +54,11 @@ describeOrSkip("AgentTemplate schema (integration)", () => {
   }
 
   describe("(accountId, specialty) uniqueness", () => {
-    it("rejects a second deployment-wide template for every specialty (both NULL)", async () => {
-      await expectDuplicateRejected(null, null);
-    });
-
-    it("rejects a second deployment-wide template for one specialty (accountId NULL)", async () => {
-      await expectDuplicateRejected(null, "specialist");
+    it("requires an account (no deployment-wide template)", async () => {
+      await expect(
+        (async () =>
+          prisma.$executeRaw`INSERT INTO "AgentTemplate" ("id","updatedAt") VALUES ('no-account', now())`)(),
+      ).rejects.toThrow(/null value|accountId/);
     });
 
     it("rejects a second account template for every specialty (specialty NULL)", async () => {
@@ -75,11 +74,9 @@ describeOrSkip("AgentTemplate schema (integration)", () => {
     it("allows one template per distinct scope", async () => {
       const a = await prisma.account.create({ data: { name: "A" } });
       const b = await prisma.account.create({ data: { name: "B" } });
-      const scopes: Array<[string | null, string | null]> = [
-        [null, null],
-        [null, "specialist"],
-        [null, "coder"],
+      const scopes: Array<[string, string | null]> = [
         [a.id, null],
+        [a.id, "coder"],
         [a.id, "specialist"],
         [b.id, null],
         [b.id, "specialist"],
@@ -91,7 +88,10 @@ describeOrSkip("AgentTemplate schema (integration)", () => {
     });
 
     it("rejects a duplicate (templateId, kind, key) item but allows the key under another kind", async () => {
-      const t = await prisma.agentTemplate.create({ data: {} });
+      const a = await prisma.account.create({ data: { name: "A" } });
+      const t = await prisma.agentTemplate.create({
+        data: { accountId: a.id },
+      });
       await prisma.agentTemplateItem.create({
         data: { templateId: t.id, kind: "tool", key: "Read" },
       });
@@ -170,7 +170,10 @@ describeOrSkip("AgentTemplate schema (integration)", () => {
     it("stores an env item's value AES-256-GCM encrypted and reads it back", async () => {
       const crypto = makeStrictTokenCrypto("cd".repeat(32));
       if (!crypto) throw new Error("test key rejected");
-      const t = await prisma.agentTemplate.create({ data: {} });
+      const a = await prisma.account.create({ data: { name: "A" } });
+      const t = await prisma.agentTemplate.create({
+        data: { accountId: a.id },
+      });
       const item = await prisma.agentTemplateItem.create({
         data: {
           templateId: t.id,

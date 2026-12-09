@@ -71,6 +71,8 @@ function replay(routes: Record<string, string>): typeof fetch {
 describeOrSkip("github-enterprise API (integration)", () => {
   let prisma: PrismaClient;
   let appService: GitHubEnterpriseAppService;
+  /** Apps are per account (account-consistency-6.3); every call names it. */
+  let acct: string;
 
   const build = (routes: Record<string, string> = {}) =>
     createGithubEnterpriseApp({
@@ -90,7 +92,7 @@ describeOrSkip("github-enterprise API (integration)", () => {
     });
 
   const put = (app: ReturnType<typeof build>) =>
-    app.request("/github-enterprise/apps/installer", {
+    app.request(`/github-enterprise/apps/installer?accountId=${acct}`, {
       method: "PUT",
       headers: { ...ADMIN, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -109,10 +111,10 @@ describeOrSkip("github-enterprise API (integration)", () => {
     await prisma.agentCronJob.deleteMany();
     await prisma.agentTool.deleteMany();
     await prisma.agent.deleteMany();
-    // Deployment-wide Apps cannot be saved while there are several accounts.
     await prisma.accountInvite.deleteMany();
     await prisma.accountMember.deleteMany();
     await prisma.account.deleteMany();
+    acct = (await prisma.account.create({ data: { name: "GHE" } })).id;
     appService = new GitHubEnterpriseAppService(
       prisma,
       makeStrictTokenCrypto(ENC_KEY),
@@ -125,7 +127,7 @@ describeOrSkip("github-enterprise API (integration)", () => {
 
   it("unconfigured: status is empty and nothing is written", async () => {
     const app = build();
-    const res = await app.request("/github-enterprise/apps", {
+    const res = await app.request(`/github-enterprise/apps?accountId=${acct}`, {
       headers: ADMIN,
     });
     expect(await res.json()).toEqual({
@@ -152,7 +154,7 @@ describeOrSkip("github-enterprise API (integration)", () => {
           headers: { ...(init?.headers ?? {}), ...ADMIN },
         }),
     });
-    const base = "/admin/settings/github-enterprise/apps/lookup";
+    const base = `/admin/settings/github-enterprise/apps/lookup?accountId=${acct}`;
     const fields = { appId: "777", slug: "example-lookup" };
     const snapshot = async () => {
       const row = await prisma.gitHubEnterpriseApp.findFirst({
@@ -162,7 +164,7 @@ describeOrSkip("github-enterprise API (integration)", () => {
         appId: row?.appId,
         slug: row?.slug,
         enterpriseSlug: row?.enterpriseSlug,
-        key: await appService.getPrivateKey("lookup"),
+        key: await appService.getPrivateKey("lookup", acct),
       };
     };
 
@@ -192,7 +194,7 @@ describeOrSkip("github-enterprise API (integration)", () => {
     expect(await saved.text()).not.toContain(PEM_BODY);
 
     const res = await app.request(
-      "/github-enterprise/apps/installer/validate",
+      `/github-enterprise/apps/installer/validate?accountId=${acct}`,
       {
         method: "POST",
         headers: ADMIN,
@@ -211,9 +213,12 @@ describeOrSkip("github-enterprise API (integration)", () => {
     expect(row?.lastValidatedAt).toBeInstanceOf(Date);
     expect(row?.privateKeyEncrypted).not.toContain(PEM_BODY);
 
-    const status = await app.request("/github-enterprise/apps", {
-      headers: ADMIN,
-    });
+    const status = await app.request(
+      `/github-enterprise/apps?accountId=${acct}`,
+      {
+        headers: ADMIN,
+      },
+    );
     const st = await status.text();
     expect(st).not.toContain(PEM_BODY);
     expect(st).not.toContain(row?.privateKeyEncrypted as string);
@@ -226,7 +231,7 @@ describeOrSkip("github-enterprise API (integration)", () => {
     });
     await put(app);
     const res = await app.request(
-      "/github-enterprise/apps/installer/validate",
+      `/github-enterprise/apps/installer/validate?accountId=${acct}`,
       {
         method: "POST",
         headers: ADMIN,
@@ -265,11 +270,14 @@ describeOrSkip("github-enterprise API (integration)", () => {
         "install_created",
     });
     await put(app);
-    const res = await app.request("/github-enterprise/orgs/org-1/install", {
-      method: "POST",
-      headers: { ...ADMIN, "Content-Type": "application/json" },
-      body: JSON.stringify({ agentId: agent.id }),
-    });
+    const res = await app.request(
+      `/github-enterprise/orgs/org-1/install?accountId=${acct}`,
+      {
+        method: "POST",
+        headers: { ...ADMIN, "Content-Type": "application/json" },
+        body: JSON.stringify({ agentId: agent.id }),
+      },
+    );
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ created: true, org: "org-1" });
   });
@@ -290,11 +298,14 @@ describeOrSkip("github-enterprise API (integration)", () => {
         "install_created",
     });
     await put(app);
-    const res = await app.request("/github-enterprise/orgs/org-1/install", {
-      method: "POST",
-      headers: { ...ADMIN, "Content-Type": "application/json" },
-      body: JSON.stringify({ agentId: agent.id }),
-    });
+    const res = await app.request(
+      `/github-enterprise/orgs/org-1/install?accountId=${acct}`,
+      {
+        method: "POST",
+        headers: { ...ADMIN, "Content-Type": "application/json" },
+        body: JSON.stringify({ agentId: agent.id }),
+      },
+    );
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ created: true, org: "org-1" });
   });
@@ -312,11 +323,14 @@ describeOrSkip("github-enterprise API (integration)", () => {
       "GET /apps/example-agent-app": "public_app_private_404",
     });
     await put(app);
-    const res = await app.request("/github-enterprise/orgs/org-1/install", {
-      method: "POST",
-      headers: { ...ADMIN, "Content-Type": "application/json" },
-      body: JSON.stringify({ agentId: agent.id }),
-    });
+    const res = await app.request(
+      `/github-enterprise/orgs/org-1/install?accountId=${acct}`,
+      {
+        method: "POST",
+        headers: { ...ADMIN, "Content-Type": "application/json" },
+        body: JSON.stringify({ agentId: agent.id }),
+      },
+    );
     expect(res.status).toBe(422);
     expect(((await res.json()) as { error: string }).error).toMatch(/private/i);
   });
@@ -354,7 +368,7 @@ describeOrSkip("github-enterprise API (integration)", () => {
     });
     await put(app as never);
     const post = (body: object) =>
-      app.request("/github-enterprise/orgs/org-1/install", {
+      app.request(`/github-enterprise/orgs/org-1/install?accountId=${acct}`, {
         method: "POST",
         headers: { ...ADMIN, "Content-Type": "application/json" },
         body: JSON.stringify({ agentId: agent.id, ...body }),
@@ -422,15 +436,19 @@ describeOrSkip("github-enterprise API (integration)", () => {
       adminApiKeys: parseAdminApiKeys(`agent-key:agent-tok:${agent.id}`),
       agentTokenService: { validate: async () => null },
     });
-    const denied = await app.request("/github-enterprise/apps", {
-      headers: { Authorization: "Bearer agent-tok" },
-    });
+    const denied = await app.request(
+      `/github-enterprise/apps?accountId=${acct}`,
+      {
+        headers: { Authorization: "Bearer agent-tok" },
+      },
+    );
     expect(denied.status).toBe(403);
   });
 });
 
 describeOrSkip("DELETE /orgs/{org}/install (integration)", () => {
   let prisma: PrismaClient;
+  let acct: string;
 
   beforeEach(async () => {
     prisma = createAdminPrismaClient(TEST_DB as string);
@@ -444,6 +462,7 @@ describeOrSkip("DELETE /orgs/{org}/install (integration)", () => {
     await prisma.accountInvite.deleteMany();
     await prisma.accountMember.deleteMany();
     await prisma.account.deleteMany();
+    acct = (await prisma.account.create({ data: { name: "GHE" } })).id;
   });
 
   afterEach(async () => {
@@ -456,6 +475,7 @@ describeOrSkip("DELETE /orgs/{org}/install (integration)", () => {
       makeStrictTokenCrypto(ENC_KEY),
     );
     await appService.save({
+      accountId: acct,
       role: "installer",
       appId: "12345",
       slug: "example-installer",
@@ -518,7 +538,7 @@ describeOrSkip("DELETE /orgs/{org}/install (integration)", () => {
     });
     const del = () =>
       app.request(
-        `/github-enterprise/orgs/acme-eng/install?agentId=${agent.id}`,
+        `/github-enterprise/orgs/acme-eng/install?agentId=${agent.id}&accountId=${acct}`,
         { method: "DELETE", headers: ADMIN },
       );
     return { agent, del, blocked };
@@ -530,6 +550,7 @@ describeOrSkip("DELETE /orgs/{org}/install (integration)", () => {
       makeStrictTokenCrypto(ENC_KEY),
     );
     await appService.save({
+      accountId: acct,
       role: "installer",
       appId: "12345",
       slug: "example-installer",
@@ -617,7 +638,7 @@ describeOrSkip("DELETE /orgs/{org}/install (integration)", () => {
     const { agent, app, deleted } = await setupTwoApps();
     const q = (extra: string) =>
       app.request(
-        `/github-enterprise/orgs/acme-eng/install?agentId=${agent.id}${extra}`,
+        `/github-enterprise/orgs/acme-eng/install?agentId=${agent.id}&accountId=${acct}${extra}`,
         { method: "DELETE", headers: ADMIN },
       );
     expect((await q("")).status).toBe(422);

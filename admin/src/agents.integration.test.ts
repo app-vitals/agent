@@ -394,8 +394,18 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
     ).not.toBeNull();
   });
   describe("agent template at provisioning (ATP-2.2)", () => {
+    /** Templates are per account; the agents under test belong to this one. */
+    let tplAccount: string;
+    beforeEach(async () => {
+      tplAccount = (
+        await prisma.account.create({
+          data: { name: "Templates", status: "active", maxAgents: 5 },
+        })
+      ).id;
+    });
+
     async function seedTemplate(
-      accountId: string | null,
+      accountId: string,
       specialty: string | null,
       items: {
         kind: "env" | "tool" | "plugin" | "cron";
@@ -434,9 +444,12 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
     ] as const;
 
     it("a new agent receives the merged template (env, tools, plugins, crons) as template-sourced rows, plus the built-in specialty defaults", async () => {
-      await seedTemplate(null, null, [...TEMPLATE_ITEMS]);
+      await seedTemplate(tplAccount, null, [...TEMPLATE_ITEMS]);
 
-      const result = await createAgent(deps(), baseInput());
+      const result = await createAgent(
+        deps(),
+        baseInput({ accountId: tplAccount }),
+      );
       if (!result.ok) throw new Error("expected success");
       const agentId = result.agent.id;
 
@@ -472,11 +485,14 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
     });
 
     it("an explicit env value in the request wins per key, is written custom, and survives later reconciles", async () => {
-      await seedTemplate(null, null, [...TEMPLATE_ITEMS]);
+      await seedTemplate(tplAccount, null, [...TEMPLATE_ITEMS]);
 
       const result = await createAgent(
         deps(),
-        baseInput({ env: { TEAM_FLAG: "mine", EXTRA: "x" } }),
+        baseInput({
+          accountId: tplAccount,
+          env: { TEAM_FLAG: "mine", EXTRA: "x" },
+        }),
       );
       if (!result.ok) throw new Error("expected success");
       const agentId = result.agent.id;
@@ -510,7 +526,7 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
       });
     });
 
-    it("an account-scoped template applies only to agents of that account", async () => {
+    it("an account-scoped template applies only to agents of that account (no inheritance)", async () => {
       const a = await prisma.account.create({
         data: { name: "A", status: "active", maxAgents: 5 },
       });
@@ -539,11 +555,11 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
     });
 
     it("templateDetached:true yields only the built-in specialty defaults and ignores later template writes", async () => {
-      await seedTemplate(null, null, [...TEMPLATE_ITEMS]);
+      await seedTemplate(tplAccount, null, [...TEMPLATE_ITEMS]);
 
       const result = await createAgent(
         deps(),
-        baseInput({ templateDetached: true }),
+        baseInput({ accountId: tplAccount, templateDetached: true }),
       );
       if (!result.ok) throw new Error("expected success");
       const agentId = result.agent.id;

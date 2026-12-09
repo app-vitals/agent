@@ -35,9 +35,9 @@ function fakeAppService() {
     pem: _p,
     ...m
   }: GitHubEnterpriseAppMetadata & { pem: string }) => m;
-  // Account row wins, else the deployment-wide row.
+  // The account's own row only (no deployment-wide fallback).
   const resolve = (role: string, accountId?: string | null) =>
-    rows.get(key(role, accountId)) ?? rows.get(key(role));
+    rows.get(key(role, accountId));
   return {
     async list(accountId?: string | null) {
       return [...rows.values()]

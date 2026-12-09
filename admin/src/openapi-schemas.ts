@@ -210,7 +210,7 @@ export const CreateAgentBodySchema = z
 /**
  * DELETE /agents/:id request body. Entirely optional — omit it (or the
  * xoxpToken field) to use the stored Slack config token when one resolves for
- * the agent's account (else the deployment default). With neither a pasted nor
+ * the agent's account (tokens are per account; nothing is inherited). With neither a pasted nor
  * a stored token, a present Slack app becomes a manual checklist entry instead
  * of a hard failure. A pasted xoxpToken wins over the stored token.
  */
@@ -1264,6 +1264,13 @@ export const CredentialRoutePolicySchema = z
         "Allowed path patterns: start with `/`; `*` is one whole segment; `**` is only allowed as the last segment.",
       example: ["/v1/**"],
     }),
+    rules: z
+      .array(z.object({ method: z.string(), path: z.string() }))
+      .optional()
+      .openapi({
+        description:
+          "Additive method/path pairs allowed on top of `methods x paths`. When given, `methods` and `paths` may be empty.",
+      }),
   })
   .openapi("CredentialRoutePolicy");
 
@@ -2065,7 +2072,7 @@ export const PutTemplateBodySchema = z
   .object({
     accountId: z.string().nullable().optional().openapi({
       description:
-        "Owning account; null or omitted = deployment-wide (platform admins only). Account callers may omit it or send their own account.",
+        "Owning account. Templates are per account with no deployment-wide scope: platform admins must name one (422 when null or omitted). Account callers may omit it or send their own account.",
     }),
     specialty: z.string().nullable().optional().openapi({
       description: "Specialty the template applies to; null = every specialty.",

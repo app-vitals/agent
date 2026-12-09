@@ -69,7 +69,13 @@ export function toBrokerRoutes(
     name: r.name,
     ...(r.kind === "git" || r.kind === "gh" ? { kind: r.kind } : {}),
     upstream: r.upstream,
-    policy: { methods: [...r.policy.methods], paths: [...r.policy.paths] },
+    policy: {
+      methods: [...r.policy.methods],
+      paths: [...r.policy.paths],
+      ...(r.policy.rules
+        ? { rules: r.policy.rules.map((x) => ({ ...x })) }
+        : {}),
+    },
     credential: credentialFor(r, runtimeEnv),
     ...(r.credential.source === "github-app"
       ? { credentialSource: "github-app" as const }
@@ -79,6 +85,19 @@ export function toBrokerRoutes(
 
 function isStringArray(v: unknown): v is string[] {
   return Array.isArray(v) && v.every((x) => typeof x === "string");
+}
+
+function isRuleArray(v: unknown): boolean {
+  return (
+    Array.isArray(v) &&
+    v.every(
+      (x) =>
+        typeof x === "object" &&
+        x !== null &&
+        typeof (x as Record<string, unknown>).method === "string" &&
+        typeof (x as Record<string, unknown>).path === "string",
+    )
+  );
 }
 
 function isResolvedRoute(v: unknown): v is ResolvedCredentialRoute {
@@ -94,6 +113,7 @@ function isResolvedRoute(v: unknown): v is ResolvedCredentialRoute {
     policy !== null &&
     isStringArray(policy.methods) &&
     isStringArray(policy.paths) &&
+    (policy.rules === undefined || isRuleArray(policy.rules)) &&
     typeof cred === "object" &&
     cred !== null &&
     typeof cred.source === "string" &&

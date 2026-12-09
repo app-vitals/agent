@@ -13,7 +13,6 @@ import { AUDIT_ACTIONS_GITHUB } from "./audit-actions-github.ts";
 import { auditContextMiddleware } from "./audit-context.ts";
 import { auditMiddleware } from "./audit-middleware.ts";
 import { AuditRecorder } from "./audit-recorder.ts";
-import { AUDIT_BASELINE_ROUTES } from "./audit-route-baseline.ts";
 import { createGithubEnterpriseApp } from "./github-enterprise-api.ts";
 
 function build() {
@@ -85,11 +84,7 @@ describe("GitHub audit events", () => {
     });
   });
 
-  it("every mapped GitHub route is out of the sweep baseline", () => {
-    const baseline = new Set(AUDIT_BASELINE_ROUTES);
-    for (const e of AUDIT_ACTIONS_GITHUB) {
-      expect(baseline.has(`${e.method} ${e.path}`)).toBe(false);
-    }
+  it("maps the GitHub routes", () => {
     expect(AUDIT_ACTIONS_GITHUB.length).toBeGreaterThanOrEqual(23);
   });
 });

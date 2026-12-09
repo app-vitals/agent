@@ -327,8 +327,9 @@ describeOrSkip("deleteAgentFully (integration)", () => {
   describe("Slack workspace mismatch (SWI-18.3)", () => {
     const resolverFor = (slackTeamId: string) =>
       ({
-        get: async () => ({ accountId: null, slackTeamId }),
-        resolveForAccount: async () => ({ accountId: null, slackTeamId }),
+        get: async (a: string | null) =>
+          a ? { accountId: a, slackTeamId } : null,
+        resolveForAccount: async (a: string) => ({ accountId: a, slackTeamId }),
         withSlackConfigAccessToken: async <T>(
           _scope: string | null,
           fn: (t: string) => Promise<T>,
@@ -336,11 +337,15 @@ describeOrSkip("deleteAgentFully (integration)", () => {
       }) as unknown as DeleteAgentFullyDeps["slackConfigTokens"];
 
     async function seed(): Promise<string> {
+      // Stored tokens are per account: the agent needs one to use it.
+      const account = await prisma.account.create({
+        data: { name: "Mismatch Account" },
+      });
       const agent = await prisma.agent.create({
         data: {
-          accountId: await defaultAccountId(prisma),
           name: "Mismatch Agent",
           slackTeamId: "T-app",
+          accountId: account.id,
         },
       });
       await prisma.agentEnv.create({

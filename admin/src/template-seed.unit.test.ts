@@ -7,6 +7,7 @@
 import { describe, expect, it } from "bun:test";
 import type { TemplateItemInput } from "./agent-templates.ts";
 import {
+  BOOTSTRAP_ACCOUNT_ID,
   parseTemplateSeed,
   runTemplateSeed,
   TEMPLATE_SEED_MANAGER,
@@ -185,6 +186,7 @@ describe("runTemplateSeed", () => {
       managedBy: string;
       kinds: readonly string[];
       items: TemplateItemInput[];
+      accountId: string;
     }[] = [];
     const logs: string[] = [];
     const errors: string[] = [];
@@ -193,8 +195,9 @@ describe("runTemplateSeed", () => {
         managedBy: string,
         kinds: readonly ("marketplace" | "plugin")[],
         items: TemplateItemInput[],
+        accountId: string,
       ) {
-        calls.push({ managedBy, kinds, items });
+        calls.push({ managedBy, kinds, items, accountId });
         if (apply) await apply();
         return {
           templateId: "t1",
@@ -240,6 +243,29 @@ describe("runTemplateSeed", () => {
     expect(h.calls[0]?.kinds).toEqual(["marketplace", "plugin"]);
     expect(h.calls[0]?.items).toHaveLength(4);
     expect(h.logs.join("\n")).toContain("[template-seed]");
+  });
+
+  it("writes to the bootstrap account, never deployment-wide", async () => {
+    const h = harness();
+    await runTemplateSeed({
+      raw: VALID,
+      templateService: h.templateService as never,
+      logger: h.logger,
+    });
+    expect(BOOTSTRAP_ACCOUNT_ID).toBe("default");
+    expect(h.calls[0]?.accountId).toBe(BOOTSTRAP_ACCOUNT_ID);
+    expect(h.logs.join("\n")).toContain(`account=${BOOTSTRAP_ACCOUNT_ID}`);
+  });
+
+  it("writes to an explicitly given account", async () => {
+    const h = harness();
+    await runTemplateSeed({
+      raw: VALID,
+      accountId: "acct-x",
+      templateService: h.templateService as never,
+      logger: h.logger,
+    });
+    expect(h.calls[0]?.accountId).toBe("acct-x");
   });
 
   it("logs exactly one error naming the bad entry and applies nothing for an invalid seed", async () => {

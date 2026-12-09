@@ -9,7 +9,7 @@
 
 export type GithubAppsState = "both" | "lookup_only" | "lookup_missing";
 
-/** Resolves the state for an account; undefined account = deployment-wide. */
+/** Resolves the state for an account's own Apps; undefined account = none configured. */
 export type GithubAppsStateFn = (
   accountId?: string | null,
 ) => Promise<GithubAppsState>;

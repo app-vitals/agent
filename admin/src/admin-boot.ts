@@ -60,6 +60,7 @@ import {
   DEFAULT_PORT,
   DEFAULT_TRIAL_EXPIRY_WARNING_SWEEP_INTERVAL_MS,
   isAnthropicFederationEnabled,
+  platformCredentialRouteUrls,
   resolveTrialExpiryWarningDays,
   runMigrations,
 } from "./admin-boot-config.ts";
@@ -79,6 +80,7 @@ import { createAdminUIApp } from "./admin-ui.ts";
 import { AgentAskService } from "./agent-ask.ts";
 import { parseAgentAskConfig } from "./agent-ask-config.ts";
 import { AgentChatTokenService } from "./agent-chat-tokens.ts";
+import { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import { AgentCronJobService } from "./agent-cron-jobs.ts";
 import { AgentCronRunStatsService } from "./agent-cron-run-stats.ts";
 import { AgentCronRunService } from "./agent-cron-runs.ts";
@@ -90,7 +92,6 @@ import {
 } from "./agent-github-apps.ts";
 import { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
-import { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import { AgentMcpServerService } from "./agent-mcp-servers.ts";
 import { AgentMemberService } from "./agent-members.ts";
 import { AgentPluginService } from "./agent-plugins.ts";
@@ -264,12 +265,6 @@ export async function startAdmin(
     SystemClock(),
     mcpOAuthTokenResolver,
   );
-  const agentCredentialRouteService = new AgentCredentialRouteService(
-    prisma,
-    crypto,
-    SystemClock(),
-    agentEnvService,
-  );
   // Extension-supplied specialty defaults (crons/tools/plugins), consulted by
   // the cron reconcile and create-time seeding before the built-in type.
   const specialtyDefaults = collectSpecialtyDefaults(extensions);
@@ -321,6 +316,17 @@ export async function startAdmin(
   const serviceIntegrations = collectServiceIntegrations(
     extensions,
     process.env,
+  );
+
+  // Credential routes. Platform routes (task-store, admin, chat) are generated
+  // per agent while its group is switched on, pointing at the same URLs the
+  // provisioner gives the agent pods.
+  const agentCredentialRouteService = new AgentCredentialRouteService(
+    prisma,
+    crypto,
+    SystemClock(),
+    agentEnvService,
+    { urls: platformCredentialRouteUrls(process.env, serviceIntegrations) },
   );
 
   // Real K8s provisioner when SHIPWRIGHT_K8S_PROVISIONING=enabled, else Noop.
@@ -1091,8 +1097,8 @@ export async function startAdmin(
   console.log(`[admin] admin service listening on port ${port}`);
 
   // Template seed (TMK-3.2): apply SHIPWRIGHT_TEMPLATE_SEED (Helm
-  // admin.templateSeed) to the deployment-wide template through the template
-  // service, whose fan-out reconciles the agents. Migrations already ran
+  // admin.templateSeed) to the bootstrap account's template through the
+  // template service, whose fan-out reconciles the agents. Migrations already ran
   // above. Fire-and-forget: it never throws (an invalid seed logs one error
   // and writes nothing) and must not delay serving.
   void runTemplateSeed({

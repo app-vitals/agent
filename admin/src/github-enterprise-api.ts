@@ -164,14 +164,14 @@ const AccountQuerySchema = z.object({
     .openapi({
       param: { name: "accountId", in: "query" },
       description:
-        "Account whose App pair to read/write. Omit for the deployment-wide pair.",
+        "Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422).",
     }),
 });
 
 const AppMetadataSchema = z
   .object({
     accountId: z.string().nullable().optional().openapi({
-      description: "Null for the deployment-wide App.",
+      description: "The owning account. Apps are per account.",
     }),
     role: z.string().openapi({ example: "installer" }),
     appId: z.string().openapi({ example: "12345" }),
@@ -1024,8 +1024,7 @@ export function createGithubEnterpriseApp(
       }
     }
 
-    // Record against the row that was validated (the deployment-wide row when
-    // the account has none of its own).
+    // Record against the row that was validated (the account's own row).
     await appService.recordValidation(
       role,
       { status, error },

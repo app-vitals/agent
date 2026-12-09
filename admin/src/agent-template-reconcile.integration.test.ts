@@ -19,7 +19,6 @@ import { createAdminPrismaClient } from "./prisma-client.ts";
 import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
 import { SPECIALIST_TYPE } from "./specialty-types.ts";
 import { makeStrictTokenCrypto, type TokenCrypto } from "./token-crypto.ts";
-import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -57,6 +56,8 @@ type Item = {
 describeOrSkip("AgentTemplateReconcileService (integration)", () => {
   let prisma: PrismaClient;
   let service: AgentTemplateReconcileService;
+  /** The account agents and templates belong to unless a test says otherwise. */
+  let home: string;
   const realCrypto = makeStrictTokenCrypto(KEY);
   if (!realCrypto) throw new Error("test crypto");
   const crypto: TokenCrypto = realCrypto;
@@ -75,6 +76,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
     await prisma.accountInvite.deleteMany();
     await prisma.accountMember.deleteMany();
     await prisma.account.deleteMany();
+    home = (await prisma.account.create({ data: { name: "Home" } })).id;
     service = new AgentTemplateReconcileService(
       prisma,
       crypto,
@@ -90,7 +92,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
   // ─── helpers ──────────────────────────────────────────────────────────────
 
   async function template(
-    accountId: string | null,
+    accountId: string,
     specialty: string | null,
     items: Item[],
   ): Promise<string> {
@@ -118,7 +120,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
   async function agent(
     opts: {
       specialty?: string;
-      accountId?: string | null;
+      accountId?: string;
       templateDetached?: boolean;
     } = {},
   ): Promise<string> {
@@ -126,7 +128,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
       data: {
         name: `agent-${Math.random().toString(36).slice(2)}`,
         specialty: opts.specialty ?? FIXTURE,
-        accountId: opts.accountId ?? (await defaultAccountId(prisma)),
+        accountId: opts.accountId ?? home,
         templateDetached: opts.templateDetached ?? false,
       },
     });
@@ -171,20 +173,12 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
 
   // ─── precedence ───────────────────────────────────────────────────────────
 
-  it("the most specific of all five layers wins for a key defined in several", async () => {
+  it("the account's most specific layer wins; nothing is inherited from another scope", async () => {
     const acct = await account();
     const other = await account("Other");
     const agentId = await agent({ accountId: acct });
     // "fx@m" is a built-in default of FIXTURE (layer 0, version null).
     const layerIds = {
-      deployment: await template(null, null, [
-        { kind: "plugin", key: "fx@m", payload: { version: "1" } },
-        { kind: "env", key: "LEVEL", payload: { value: "deployment" } },
-      ]),
-      deploymentType: await template(null, FIXTURE, [
-        { kind: "plugin", key: "fx@m", payload: { version: "2" } },
-        { kind: "env", key: "LEVEL", payload: { value: "deployment-type" } },
-      ]),
       account: await template(acct, null, [
         { kind: "plugin", key: "fx@m", payload: { version: "3" } },
         { kind: "env", key: "LEVEL", payload: { value: "account" } },
@@ -194,45 +188,44 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
         { kind: "env", key: "LEVEL", payload: { value: "account-type" } },
       ]),
     };
-    // Templates outside the agent's scope never apply.
+    // Templates outside the agent's scope never apply: another account's
+    // (any specialty or the agent's) and the agent's account for another type.
+    await template(other, null, [
+      { kind: "plugin", key: "fx@m", payload: { version: "other-account" } },
+      { kind: "env", key: "OTHER", payload: { value: "x" } },
+    ]);
     await template(other, FIXTURE, [
       { kind: "plugin", key: "fx@m", payload: { version: "other-account" } },
     ]);
-    await template(null, "specialist", [
+    await template(acct, "specialist", [
       { kind: "plugin", key: "fx@m", payload: { version: "other-type" } },
     ]);
 
     await service.reconcile(agentId);
     expect((await plugin(agentId, "fx@m"))?.version).toBe("4");
     expect((await env(agentId)).LEVEL).toBe("account-type|template");
+    expect((await env(agentId)).OTHER).toBeUndefined();
 
-    const expected = [
-      [layerIds.accountType, "3", "account"],
-      [layerIds.account, "2", "deployment-type"],
-      [layerIds.deploymentType, "1", "deployment"],
-    ] as const;
-    for (const [drop, version, level] of expected) {
-      await prisma.agentTemplate.delete({ where: { id: drop } });
-      await service.reconcile(agentId);
-      const row = await plugin(agentId, "fx@m");
-      expect(row?.version).toBe(version);
-      expect(row?.source).toBe("template");
-      expect((await env(agentId)).LEVEL).toBe(`${level}|template`);
-    }
+    await prisma.agentTemplate.delete({ where: { id: layerIds.accountType } });
+    await service.reconcile(agentId);
+    expect((await plugin(agentId, "fx@m"))?.version).toBe("3");
+    expect((await env(agentId)).LEVEL).toBe("account|template");
 
-    // Only the specialty default is left: the plugin stays (version null),
-    // the env key, defined by no layer any more, is removed.
-    await prisma.agentTemplate.delete({ where: { id: layerIds.deployment } });
+    // Only the specialty default is left: another account's templates are not
+    // a fallback, so the plugin stays (version null) and the env key, defined
+    // by no layer of this account any more, is removed.
+    await prisma.agentTemplate.delete({ where: { id: layerIds.account } });
     await service.reconcile(agentId);
     expect((await plugin(agentId, "fx@m"))?.version).toBeNull();
     expect((await env(agentId)).LEVEL).toBeUndefined();
+    expect((await env(agentId)).OTHER).toBeUndefined();
   });
 
   // ─── add / track / remove ─────────────────────────────────────────────────
 
   it("adds every missing item, including the specialty defaults, as template rows", async () => {
     const agentId = await agent();
-    await template(null, null, [
+    await template(home, null, [
       { kind: "env", key: "SENTRY_DSN", payload: { value: "dsn" } },
       { kind: "env", key: "API_SECRET", payload: { value: "s", secret: true } },
       { kind: "tool", key: "Write" },
@@ -293,7 +286,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
 
   it("template rows track edits in place and are removed when the template drops them", async () => {
     const agentId = await agent();
-    const t = await template(null, null, [
+    const t = await template(home, null, [
       { kind: "env", key: "A", payload: { value: "1" } },
       { kind: "tool", key: "Write" },
       { kind: "plugin", key: "x@y", payload: { version: "1" } },
@@ -365,7 +358,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
     await prisma.agentCronJob.create({
       data: { agentId, schedule: "0 1 * * *", prompt: "mine", silent: true },
     });
-    await template(null, null, [
+    await template(home, null, [
       { kind: "env", key: "A", payload: { value: "template" } },
       { kind: "plugin", key: "x@y", payload: { version: "template" } },
     ]);
@@ -414,7 +407,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
         enabled: false,
       },
     });
-    await template(null, null, [
+    await template(home, null, [
       { kind: "env", key: "A", payload: { value: "v" } },
       { kind: "tool", key: "Write" },
       { kind: "plugin", key: "x@y" },
@@ -453,7 +446,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
         source: "template",
       },
     });
-    await template(null, null, [
+    await template(home, null, [
       { kind: "env", key: "A", payload: { value: "v" } },
       { kind: "tool", key: "Write" },
     ]);
@@ -481,7 +474,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
     const pluginRow = await prisma.agentPlugin.create({
       data: { agentId, name: "x@y", version: "1" },
     });
-    await template(null, null, [
+    await template(home, null, [
       { kind: "env", key: "A", payload: { value: "v" } },
       { kind: "env", key: "B", payload: { value: "template" } },
       { kind: "plugin", key: "x@y", payload: { version: "1" } },
@@ -527,7 +520,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
         channel: "C-mine",
       },
     });
-    await template(null, null, [
+    await template(home, null, [
       {
         kind: "cron",
         key: "same",
@@ -565,7 +558,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
 
   it("never reduces allowedTools to empty", async () => {
     const agentId = await agent({ specialty: TOOLLESS });
-    const t = await template(null, null, [{ kind: "tool", key: "Write" }]);
+    const t = await template(home, null, [{ kind: "tool", key: "Write" }]);
     await service.reconcile(agentId);
     expect(
       (await prisma.agentTool.findMany({ where: { agentId } })).map(
@@ -603,10 +596,10 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
 
   it("re-resolves when the agent's specialty changed", async () => {
     const agentId = await agent({ specialty: FIXTURE });
-    await template(null, FIXTURE, [
+    await template(home, FIXTURE, [
       { kind: "env", key: "FIXTURE_ONLY", payload: { value: "f" } },
     ]);
-    await template(null, "specialist", [
+    await template(home, "specialist", [
       { kind: "env", key: "SPECIALIST_ONLY", payload: { value: "s" } },
     ]);
     await service.reconcile(agentId);
@@ -674,7 +667,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
       where: { agentId, name: "fx-loop" },
     });
 
-    await template(null, null, [
+    await template(home, null, [
       {
         kind: "cron",
         key: "fx-loop",
@@ -699,7 +692,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
       where: { agentId, name: "fx-loop" },
     });
 
-    await template(null, null, [
+    await template(home, null, [
       {
         kind: "cron",
         key: "fx-loop",
@@ -725,7 +718,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
   it("is idempotent: a second reconcile writes nothing", async () => {
     const acct = await account();
     const agentId = await agent({ accountId: acct });
-    await template(null, null, [
+    await template(acct, null, [
       { kind: "env", key: "A", payload: { value: "1", secret: true } },
       { kind: "tool", key: "Write" },
       { kind: "plugin", key: "x@y", payload: { version: "1" } },
@@ -765,7 +758,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
       data: { agentId, pattern: "Stale", source: "template" },
     });
     await prisma.agentTool.create({ data: { agentId, pattern: "Custom" } });
-    await template(null, null, [
+    await template(home, null, [
       { kind: "tool", key: "Write" },
       { kind: "plugin", key: "x@y" },
       {
@@ -801,7 +794,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
     await prisma.agentTool.create({
       data: { agentId, pattern: "Read", source: "template" },
     });
-    await template(null, null, [{ kind: "tool", key: "Write" }]);
+    await template(home, null, [{ kind: "tool", key: "Write" }]);
     const before = await snapshot(agentId);
 
     const result = await service.reconcile(agentId);
@@ -812,7 +805,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
   it("skips and reports a per-agent credential key that reached a template", async () => {
     const agentId = await agent();
     // Bypasses the service-layer denylist (ATP-1.3) on purpose.
-    await template(null, null, [
+    await template(home, null, [
       { kind: "env", key: "GH_TOKEN", payload: { value: "leak" } },
     ]);
     const result = await service.reconcile(agentId);
@@ -832,7 +825,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
 
     it("creates a missing template marketplace", async () => {
       const agentId = await agent();
-      await template(null, null, [
+      await template(home, null, [
         {
           kind: "marketplace",
           key: "mk",
@@ -856,7 +849,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
 
     it("updates a changed ref in place, keeping the row id", async () => {
       const agentId = await agent();
-      const tid = await template(null, null, [
+      const tid = await template(home, null, [
         {
           kind: "marketplace",
           key: "mk",
@@ -884,7 +877,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
       const row = await prisma.agentMarketplace.create({
         data: { agentId, name: "mk", source: "example-org/plugins" },
       });
-      await template(null, null, [
+      await template(home, null, [
         {
           kind: "marketplace",
           key: "mk",
@@ -904,7 +897,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
       await prisma.agentMarketplace.create({
         data: { agentId, name: "mk", source: "someone/else" },
       });
-      await template(null, null, [
+      await template(home, null, [
         {
           kind: "marketplace",
           key: "mk",
@@ -921,7 +914,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
 
     it("deletes an orphaned template row but never a custom row", async () => {
       const agentId = await agent();
-      const tid = await template(null, null, [
+      const tid = await template(home, null, [
         {
           kind: "marketplace",
           key: "mk",
@@ -950,7 +943,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
           enabled: false,
         },
       });
-      await template(null, null, [
+      await template(home, null, [
         {
           kind: "marketplace",
           key: "mk",
@@ -971,7 +964,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
 
     it("reset drops custom rows and tombstones for template keys and re-creates them", async () => {
       const agentId = await agent();
-      await template(null, null, [
+      await template(home, null, [
         {
           kind: "marketplace",
           key: "mk",
@@ -1024,7 +1017,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
           rowSource: "template",
         },
       });
-      await template(null, null, [
+      await template(home, null, [
         {
           kind: "marketplace",
           key: "mk",

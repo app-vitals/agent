@@ -16,6 +16,6 @@ export type GithubAccessPreview =
 
 export type GithubAccessPreviewFn = (
   username: string,
-  /** The agent's account: its App pair, else the deployment-wide pair. */
+  /** The agent's account: its own App pair (no fallback). */
   accountId?: string | null,
 ) => Promise<GithubAccessPreview>;
