@@ -569,3 +569,96 @@ describe("signedPush", () => {
     expect(existsSync(marker)).toBe(false);
   });
 });
+
+describe("signedPush — org from the push remote", () => {
+  const asRepo = (fetchFn: typeof fetch): typeof fetch =>
+    ((url: string, init: RequestInit) =>
+      fetchFn(
+        url.replace("/repos/beta/widgets", "/repos/acme/widgets"),
+        init,
+      )) as typeof fetch;
+
+  beforeEach(() => {
+    writeFileSync(join(root, "gh-token.d", "beta"), "beta-token\n");
+    writeFileSync(join(work, "a.txt"), "one\n");
+    git(work, ["add", "."]);
+    git(work, ["commit", "-m", "feat: first"]);
+  });
+
+  const noHint = () => ({ GH_TOKEN_FILE: tokenFile });
+
+  test("with no hint, the remote's org token signs the push", async () => {
+    git(work, [
+      "remote",
+      "set-url",
+      "origin",
+      "https://github.com/beta/widgets",
+    ]);
+    const gh = fakeGitHub(bare);
+    // The remote is a github.com URL with no server behind it, so only the
+    // trailing `git fetch` fails; the signed ref move has already happened.
+    const err = await signedPush({
+      argv: ["origin", "feat/x"],
+      env: noHint(),
+      cwd: work,
+      fetch: asRepo(gh.fetch),
+    }).catch((e) => e as Error);
+    expect(String((err as Error).message)).toContain("git fetch origin failed");
+    expect(
+      git(bare, ["rev-parse", "--verify", "refs/heads/feat/x"]),
+    ).toBeTruthy();
+    expect(gh.requests.length).toBeGreaterThan(0);
+    expect(gh.requests.every((q) => q.auth === "Bearer beta-token")).toBe(true);
+  });
+
+  test("a hint that disagrees with the remote's org refuses before any request", async () => {
+    git(work, [
+      "remote",
+      "set-url",
+      "origin",
+      "https://github.com/beta/widgets",
+    ]);
+    const gh = fakeGitHub(bare);
+    await expect(
+      signedPush({
+        argv: ["origin", "feat/x"],
+        env: { ...noHint(), SHIPWRIGHT_GH_OWNER: "acme" },
+        cwd: work,
+        fetch: asRepo(gh.fetch),
+      }),
+    ).rejects.toThrow(/in org 'beta', not 'acme'/);
+    expect(gh.requests).toHaveLength(0);
+  });
+
+  test("a non-GitHub remote refuses clearly", async () => {
+    const gh = fakeGitHub(bare);
+    await expect(
+      signedPush({
+        argv: ["origin", "feat/x"],
+        env: noHint(),
+        cwd: work,
+        fetch: gh.fetch,
+      }),
+    ).rejects.toThrow(/not a github\.com URL/);
+    expect(gh.requests).toHaveLength(0);
+  });
+
+  test("a remote org with no token refuses clearly", async () => {
+    git(work, [
+      "remote",
+      "set-url",
+      "origin",
+      "https://github.com/gamma/widgets",
+    ]);
+    const gh = fakeGitHub(bare);
+    await expect(
+      signedPush({
+        argv: ["origin", "feat/x"],
+        env: noHint(),
+        cwd: work,
+        fetch: gh.fetch,
+      }),
+    ).rejects.toThrow(/no GitHub App installation token for org 'gamma'/);
+    expect(gh.requests).toHaveLength(0);
+  });
+});

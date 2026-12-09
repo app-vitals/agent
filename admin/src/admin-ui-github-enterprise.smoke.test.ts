@@ -35,9 +35,9 @@ function fakeAppService() {
     pem: _p,
     ...m
   }: GitHubEnterpriseAppMetadata & { pem: string }) => m;
-  // Account row wins, else the deployment-wide row.
+  // The account's own row only.
   const resolve = (role: string, accountId?: string | null) =>
-    rows.get(key(role, accountId)) ?? rows.get(key(role));
+    rows.get(key(role, accountId));
   return {
     async list(accountId?: string | null) {
       return [...rows.values()]
@@ -257,18 +257,8 @@ describe("account selector", () => {
     );
   });
 
-  it("still opens the deployment-wide pair when asked for it explicitly", async () => {
-    const { app } = setup({ accounts: true });
-    const res = await app.request(`${BASE}?accountId=`);
-    expect(res.status).toBe(200);
-    const html = await res.text();
-    expect(html).toContain("Deployment-wide default");
-    expect(html).toContain("cannot be created or replaced");
-  });
-
-  it("saves under the chosen account and marks own vs fallback", async () => {
+  it("saves under the chosen account and keeps each account's pair separate", async () => {
     const { app, appService } = setup({ accounts: true });
-    await app.request(`${BASE}/apps/lookup`, saveForm("7", "shared-lookup"));
     const res = await app.request(
       `${BASE}/apps/lookup?accountId=acct-1`,
       saveForm("8", "acme-lookup"),
@@ -278,16 +268,13 @@ describe("account selector", () => {
       `${BASE}?notice=saved&accountId=acct-1`,
     );
     expect((await appService.list("acct-1"))[0]?.slug).toBe("acme-lookup");
-    expect((await appService.list())[0]?.slug).toBe("shared-lookup");
 
     const own = await (await app.request(`${BASE}?accountId=acct-1`)).text();
-    expect(own).toContain("Account's own App");
-    const fallback = await (
-      await app.request(`${BASE}?accountId=acct-2`)
-    ).text();
-    expect(fallback).toContain("Deployment-wide fallback");
-    expect(fallback).toContain("shared-lookup");
-    expect(fallback).toContain(`action="${BASE}/apps/lookup?accountId=acct-2"`);
+    expect(own).toContain("acme-lookup");
+    const other = await (await app.request(`${BASE}?accountId=acct-2`)).text();
+    expect(other).not.toContain("acme-lookup");
+    expect(other).not.toContain("Deployment-wide");
+    expect(other).toContain(`action="${BASE}/apps/lookup?accountId=acct-2"`);
   });
 
   it("validates and deletes against the chosen account", async () => {

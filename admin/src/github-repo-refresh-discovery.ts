@@ -4,11 +4,9 @@
  * keep current, from the stored GitHub Apps, the installer App's orgs and the
  * agents.
  *
- * Scopes are the deployment-wide App pair plus every account with Apps of its
- * own. Per scope, the resolved lookup App (the account's, else the
- * deployment-wide one, as listRepositories resolves it) gets one lookup target
- * per org, keyed by the scope that owns the lookup App (accountId, or
- * DEPLOYMENT_WIDE_ACCOUNT_KEY). Orgs come from the resolved installer App when
+ * Scopes are the accounts with Apps of their own (there is no deployment-wide
+ * App pair). Per scope, the account's lookup App gets one lookup target per
+ * org, keyed by that account. Orgs come from the resolved installer App when
  * it has an enterprise slug, else from the lookup App's own installations.
  * Agents with at least one App and a GitHub username whose account resolves
  * to that lookup App supply the access-backfill users; every App of theirs
@@ -28,7 +26,6 @@ import type { AccessProbe, BackfillUser } from "./github-access-backfill.ts";
 import {
   type AgentInstallationClient,
   crawlAgentInstallation,
-  DEPLOYMENT_WIDE_ACCOUNT_KEY,
 } from "./github-agent-installation-crawler.ts";
 import { GithubEnterpriseError } from "./github-enterprise-client.ts";
 import type { GithubLookupClient } from "./github-lookup-client.ts";
@@ -59,8 +56,8 @@ export type LookupAppClient = AccessProbe &
   >;
 
 export interface ResolvedLookupApp {
-  /** The scope that owns the App row (null: deployment-wide). */
-  accountId: string | null;
+  /** The account that owns the App row. */
+  accountId: string;
   appId: string;
   client: LookupAppClient;
 }
@@ -99,9 +96,6 @@ export function notFoundAsEmpty(source: PageSource): PageSource {
   };
 }
 
-const scopeKeyOf = (accountId: string | null | undefined): string =>
-  accountId || DEPLOYMENT_WIDE_ACCOUNT_KEY;
-
 /** Repo names (without org) in `org` from an agent's owner/repo list. */
 function reposInOrg(repos: readonly string[], org: string): string[] {
   const prefix = `${org.toLowerCase()}/`;
@@ -139,7 +133,7 @@ export function createRefreshDiscovery(
         return p;
       };
 
-      const scopes = [...new Set([null, ...(await ports.listAppScopes())])];
+      const scopes = await ports.listAppScopes();
       const agents = await ports.listAgents();
       const targets = new Map<string, RefreshTarget>();
       const add = (t: RefreshTarget) => {
@@ -150,11 +144,12 @@ export function createRefreshDiscovery(
       // Access users per lookup scope key: agents with an App and a user.
       const usersByScope = new Map<string, InstallationAgentRecord[]>();
       for (const a of agents) {
-        if (agentApps(a).length === 0 || !a.githubUsername?.trim()) continue;
+        if (!a.accountId || agentApps(a).length === 0) continue;
+        if (!a.githubUsername?.trim()) continue;
         try {
-          const lookup = await lookupFor(a.accountId ?? null);
+          const lookup = await lookupFor(a.accountId);
           if (!lookup) continue;
-          const k = scopeKeyOf(lookup.accountId);
+          const k = lookup.accountId;
           usersByScope.set(k, [...(usersByScope.get(k) ?? []), a]);
         } catch {
           // The scope loop below logs the same failure once.
@@ -168,7 +163,7 @@ export function createRefreshDiscovery(
           const orgs =
             (await installerOrgsFor(scope)) ??
             (await lookup.client.listInstallations()).map((i) => i.login);
-          const accountId = scopeKeyOf(lookup.accountId);
+          const accountId = lookup.accountId;
           const bound = usersByScope.get(accountId) ?? [];
           for (const org of orgs) {
             const key: SnapshotKey = {
@@ -202,7 +197,7 @@ export function createRefreshDiscovery(
                       installationKeys: bound.flatMap((a) =>
                         agentApps(a).map(
                           (app): SnapshotKey => ({
-                            accountId: scopeKeyOf(a.accountId),
+                            accountId,
                             appKind: "agent",
                             appRef: String(app.appId),
                             org,
@@ -216,22 +211,22 @@ export function createRefreshDiscovery(
           }
         } catch (err) {
           log(
-            `[github-repo-refresher] discovery for scope ${scopeKeyOf(scope)} failed: ${messageOf(err)}`,
+            `[github-repo-refresher] discovery for scope ${scope} failed: ${messageOf(err)}`,
           );
         }
       }
 
       for (const a of agents) {
         const apps = agentApps(a);
-        if (apps.length === 0) continue;
+        if (!a.accountId || apps.length === 0) continue;
         try {
-          const orgs = await installerOrgsFor(a.accountId ?? null);
+          const orgs = await installerOrgsFor(a.accountId);
           if (!orgs) continue;
           for (const org of orgs) {
             for (const app of apps) {
               add({
                 key: {
-                  accountId: scopeKeyOf(a.accountId),
+                  accountId: a.accountId,
                   appKind: "agent",
                   appRef: String(app.appId),
                   org,

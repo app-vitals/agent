@@ -24,6 +24,7 @@ import { createAgentRuntimeApp } from "./api.ts";
 import { NoopChatServiceProvisioningClient } from "./chat-service-provisioning-client.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { makeTokenCrypto } from "./token-crypto.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -57,8 +58,14 @@ describeOrSkip("tools-kind token policy (integration)", () => {
     ] as const) {
       await (prisma[model] as { deleteMany(): Promise<unknown> }).deleteMany();
     }
-    agentId = (await prisma.agent.create({ data: { name: "Policy Agent" } }))
-      .id;
+    agentId = (
+      await prisma.agent.create({
+        data: {
+          accountId: await defaultAccountId(prisma),
+          name: "Policy Agent",
+        },
+      })
+    ).id;
 
     const saved = process.env.SHIPWRIGHT_ENCRYPTION_KEY;
     process.env.SHIPWRIGHT_ENCRYPTION_KEY = REAL_KEY;

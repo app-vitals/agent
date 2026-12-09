@@ -237,8 +237,3 @@ Shown only for accounts in a trial.
 
 Whether the audited action succeeded, was denied by an access check, or failed with an error.
 
-<h4 id="deployment-wide-fallback">Deployment-wide fallback</h4>
-
-This value is not set for the account, so the deployment's default is used instead.
-
-Set a value on the account to override the default.

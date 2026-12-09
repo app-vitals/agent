@@ -13,6 +13,11 @@
 import { PROGRESS_LABELS } from "@app-vitals/agent-lib/progress-phases";
 import { getOwnerAgentSpecialty } from "./account-agent-create.ts";
 import {
+  type CredentialRouteItem,
+  type CredentialRoutesCardOptions,
+  renderCredentialRoutesCard,
+} from "./admin-ui-credential-routes.ts";
+import {
   type GithubAppCardApp,
   type GithubAppCardInstallation,
   renderGithubAppsCard,
@@ -1283,6 +1288,7 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/template/reset": "configuration",
   "/template/apply-settings": "configuration",
   "/envs/delete": "configuration",
+  "/credential-route-groups/:group": "configuration",
   "/repos/add": "configuration",
   "/repos/delete": "configuration",
   "/review-author-allowlist/add": "access",
@@ -1413,6 +1419,10 @@ export interface RenderAgentDetailPageOptions {
   marketplaces?: MarketplaceItem[];
   /** The agent's MCP servers (masked); absent hides the MCP Servers card. */
   mcpServers?: McpServerItem[];
+  /** The agent's credential routes; absent hides the Credential routes card. */
+  credentialRoutes?: CredentialRouteItem[];
+  /** Options of the Credential routes card (the temporary group switch). */
+  credentialRoutesCard?: CredentialRoutesCardOptions;
   /** OAuth probe/connect options for the MCP Servers card. */
   mcpCard?: McpCardOptions;
   /**
@@ -2707,7 +2717,15 @@ export function renderAgentDetailPage(
 
     ${dangerZoneSection}`,
     automation: cronJobsSection,
-    configuration: `${templateCard}${envVarsSection}${reposSection}${(opts?.configurationCardsHtml ?? []).join("")}${agentPolicySection}`,
+    configuration: `${templateCard}${envVarsSection}${
+      opts?.credentialRoutes
+        ? renderCredentialRoutesCard(
+            agent.id,
+            opts.credentialRoutes,
+            opts.credentialRoutesCard,
+          )
+        : ""
+    }${reposSection}${(opts?.configurationCardsHtml ?? []).join("")}${agentPolicySection}`,
     access: `${identitySection}${canManage ? membersSection : ""}${authorAllowlistReviewSection}${authorAllowlistPatchSection}${slackSection}${githubSection}${tokensSection}`,
     extensions: `${toolsSection}${pluginsSection}${marketplacesSection}${
       opts?.mcpServers

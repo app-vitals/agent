@@ -11,7 +11,6 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
-import { DEPLOYMENT_WIDE_ACCOUNT_KEY } from "./github-agent-installation-crawler.ts";
 import { GitHubRepoCacheService } from "./github-repo-cache.ts";
 import { GithubSyncService } from "./github-sync.ts";
 import { PrismaInstallationAudit } from "./installation-ports.ts";
@@ -50,6 +49,9 @@ function recordingPort(failOn: string[] = []) {
   return { port, blocked };
 }
 
+/** The agent's account; the cache keys its App snapshots and access rows by it. */
+const ACCOUNT = "acct-test";
+
 describeOrSkip("reconcile-open-work (integration)", () => {
   let prisma: PrismaClient;
   let cache: GitHubRepoCacheService;
@@ -60,7 +62,7 @@ describeOrSkip("reconcile-open-work (integration)", () => {
       where: { agentId: AGENT_ID },
     });
     await prisma.gitHubRepoAccess.deleteMany({
-      where: { accountId: DEPLOYMENT_WIDE_ACCOUNT_KEY, org: ORG },
+      where: { accountId: ACCOUNT, org: ORG },
     });
     await prisma.gitHubCachedRepo.deleteMany();
     await prisma.gitHubRepoSnapshot.deleteMany();
@@ -69,7 +71,7 @@ describeOrSkip("reconcile-open-work (integration)", () => {
   async function seed() {
     const snap = await cache.upsertSnapshot(
       {
-        accountId: DEPLOYMENT_WIDE_ACCOUNT_KEY,
+        accountId: ACCOUNT,
         appKind: "agent" as const,
         appRef: String(APP_ID),
         org: ORG,
@@ -90,7 +92,7 @@ describeOrSkip("reconcile-open-work (integration)", () => {
       const canPush = full === KEEP;
       await prisma.gitHubRepoAccess.create({
         data: {
-          accountId: DEPLOYMENT_WIDE_ACCOUNT_KEY,
+          accountId: ACCOUNT,
           org: ORG,
           repo: full.split("/")[1] as string,
           username: "dev",
@@ -110,6 +112,7 @@ describeOrSkip("reconcile-open-work (integration)", () => {
       agents: {
         get: async () => ({
           id: AGENT_ID,
+          accountId: ACCOUNT,
           githubUsername: "dev",
           appId: APP_ID,
           repos,

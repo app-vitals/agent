@@ -32,9 +32,16 @@ import {
   HttpChatServiceProvisioningClient,
   NoopChatServiceProvisioningClient,
 } from "./chat-service-provisioning-client.ts";
+import {
+  DEFAULT_CREDENTIAL_ROUTE_URL_ENV,
+  type PlatformCredentialRouteUrls,
+} from "./default-credential-routes.ts";
 import { HttpKubernetesClient } from "./kubernetes-client.ts";
 import { parsePodServiceAccountConfig } from "./pod-service-account-config.ts";
-import type { ServiceIntegration } from "./service-integration.ts";
+import {
+  provisionableIntegrations,
+  type ServiceIntegration,
+} from "./service-integration.ts";
 
 // ─── Migration preflight ──────────────────────────────────────────────────────
 
@@ -241,6 +248,35 @@ export function buildProvisioner(
     // provision and inject it into the agent Secret + Deployment.
     ...(chatService ? { chatService, chatServiceUrl } : {}),
   });
+}
+
+/**
+ * Upstream URLs of the generated platform credential routes
+ * (CREDENTIAL-HIDING-10.1): exactly the values buildProvisioner hands the
+ * agent pods, so the child-env redirection (which matches a route upstream
+ * against the pod's URL var) applies. The admin URL is SHIPWRIGHT_API_URL,
+ * the task-store URL is the configured integration injected as
+ * SHIPWRIGHT_TASK_STORE_URL, and the chat URL is SHIPWRIGHT_CHAT_SERVICE_URL
+ * only when SHIPWRIGHT_CHAT_SERVICE_ADMIN_TOKEN is also set (otherwise pods
+ * get no chat env). A URL the pods do not receive is left out.
+ */
+export function platformCredentialRouteUrls(
+  env: NodeJS.ProcessEnv,
+  serviceIntegrations: readonly ServiceIntegration[] = [],
+): PlatformCredentialRouteUrls {
+  const adminUrl = env.SHIPWRIGHT_API_URL;
+  const taskStoreUrl = provisionableIntegrations(serviceIntegrations).find(
+    (i) => i.urlEnv === DEFAULT_CREDENTIAL_ROUTE_URL_ENV["task-store"],
+  )?.url;
+  const chatUrl =
+    env.SHIPWRIGHT_CHAT_SERVICE_URL && env.SHIPWRIGHT_CHAT_SERVICE_ADMIN_TOKEN
+      ? env.SHIPWRIGHT_CHAT_SERVICE_URL
+      : undefined;
+  return {
+    ...(taskStoreUrl ? { taskStoreUrl } : {}),
+    ...(adminUrl ? { adminUrl } : {}),
+    ...(chatUrl ? { chatUrl } : {}),
+  };
 }
 
 /**

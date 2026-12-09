@@ -64,8 +64,10 @@ import {
   type GitRewriteState,
 } from "./credential-broker-git.ts";
 import {
+  fetchCredentialedRouteNames,
   hasEnabledCredentialRoutes,
   hasGitHubAppRoute,
+  keepCredentialedRoutes,
   listEnabledCredentialRoutes,
   probeEnabledCredentialRoutes,
   refreshChildEnvRouting,
@@ -799,12 +801,19 @@ export async function startAgent(
         // Re-asserted every sync; unrouted agents (no running broker) are
         // left on the credential helper.
         const port = broker.port;
+        const credentialed =
+          port === null ? null : await fetchCredentialedRouteNames(port);
+        // Unknown answer: keep the current rewrite rather than flip it.
+        if (port !== null && credentialed === null) return;
         const gitRoute =
-          port === null
+          port === null || credentialed === null
             ? undefined
-            : (await listEnabledCredentialRoutes(brokerOptions)).find(
-                (r) => r.kind === "git",
-              );
+            : keepCredentialedRoutes(
+                (await listEnabledCredentialRoutes(brokerOptions)).filter(
+                  (r) => r.kind === "git",
+                ),
+                credentialed,
+              )[0];
         applyGitBrokerRewrite({
           routeName: gitRoute?.name ?? null,
           port,

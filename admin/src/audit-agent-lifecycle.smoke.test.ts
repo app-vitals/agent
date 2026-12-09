@@ -23,6 +23,7 @@ import { auditContextMiddleware } from "./audit-context.ts";
 import { auditMiddleware } from "./audit-middleware.ts";
 import { AuditRecorder } from "./audit-recorder.ts";
 import { resolveDefaultSpecialtyName } from "./specialty-types.ts";
+import { singleAccountTx } from "./test-support/single-account-tx.ts";
 
 const d = new Date("2024-01-01");
 const baseAgent = {
@@ -90,7 +91,7 @@ function makeRoot(): { root: Hono; rows: Row[]; calls: string[] } {
       ...input,
     }),
     runTransaction: async <T>(fn: (tx: never) => Promise<T>) =>
-      fn(undefined as never),
+      fn(singleAccountTx()),
     delete: async () => {},
     getSummary: async () => ({ ...baseAgent, selfHosted: true }),
     updateSelfHosted: async (_id: string, input: Row) =>

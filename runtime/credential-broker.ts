@@ -30,12 +30,12 @@ import {
   isSafeRoutePath,
   policyAllows,
 } from "./credential-broker-policy.ts";
+import { createRedactor } from "./credential-broker-redact.ts";
 import {
+  handleSignedPush,
   SIGNED_PUSH_PATH,
   type SignedPushRunner,
-  handleSignedPush,
 } from "./credential-broker-signed-push.ts";
-import { createRedactor } from "./credential-broker-redact.ts";
 import { assertLoopbackHost, loopbackHostHeaders } from "./hardened-child.ts";
 
 /** Default broker port; distinct from the health server (3459). */
@@ -144,6 +144,9 @@ const DROP_RESPONSE_HEADERS = new Set([
 
 const MAX_AUDIT_PATH = 512;
 
+/** `GET` path listing the routes that currently hold a credential. */
+export const BROKER_STATUS_PATH: string = "/_status";
+
 function jsonError(status: number, error: string): Response {
   return Response.json({ error }, { status });
 }
@@ -211,6 +214,19 @@ export function createCredentialBrokerHandler(
     ) {
       finish("denied", 403, null);
       return jsonError(403, "host not allowed");
+    }
+
+    if (method === "GET" && url.pathname === BROKER_STATUS_PATH) {
+      // Route names only, never a credential: lets the runtime redirect a
+      // child to a route only when the broker can serve it.
+      const tokensHeld = !(options.appTokens?.isEmpty ?? true);
+      const names = routes
+        .filter((r) =>
+          r.credentialSource === "github-app" ? tokensHeld : !!r.credential,
+        )
+        .map((r) => r.name);
+      finish("allowed", 200, null);
+      return Response.json({ credentialed: names });
     }
 
     if (

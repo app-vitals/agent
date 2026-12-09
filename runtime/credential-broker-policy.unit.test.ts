@@ -79,3 +79,26 @@ describe("isSafeRoutePath", () => {
     expect(isSafeRoutePath("relative")).toBe(false);
   });
 });
+
+describe("policy rules (additive pairs)", () => {
+  const policy = {
+    methods: ["GET"],
+    paths: ["/a"],
+    rules: [{ method: "post", path: "/b/*" }],
+  };
+  it("allows the grid and the pairs, nothing else", () => {
+    expect(policyAllows(policy, "GET", "/a")).toBe(true);
+    expect(policyAllows(policy, "POST", "/b/x")).toBe(true);
+    expect(policyAllows(policy, "GET", "/b/x")).toBe(false);
+    expect(policyAllows(policy, "POST", "/a")).toBe(false);
+  });
+  it("works with an empty grid", () => {
+    expect(
+      policyAllows(
+        { methods: [], paths: [], rules: policy.rules },
+        "POST",
+        "/b/x",
+      ),
+    ).toBe(true);
+  });
+});

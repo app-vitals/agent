@@ -90,15 +90,11 @@ export const PatchAgentBodySchema = z
       .openapi({ example: ["octocat"] }),
     restrictSlackToMembers: z.boolean().optional().openapi({ example: false }),
     /**
-     * SSP-5.3: assign the agent to an account (or null to clear). Platform
-     * admin only. Does not move historical task-store rows.
+     * SSP-5.3: reassign the agent to another account (an agent always has
+     * one, so it cannot be cleared). Platform admin only. Does not move
+     * historical task-store rows.
      */
-    accountId: z
-      .string()
-      .min(1)
-      .nullable()
-      .optional()
-      .openapi({ example: "acct_123" }),
+    accountId: z.string().min(1).optional().openapi({ example: "acct_123" }),
     /**
      * COS-49.1: the Kubernetes ServiceAccount the agent's pod runs as
      * (RFC 1123 label). Platform admin only; `null` clears it. Rejected 409
@@ -214,7 +210,7 @@ export const CreateAgentBodySchema = z
 /**
  * DELETE /agents/:id request body. Entirely optional — omit it (or the
  * xoxpToken field) to use the stored Slack config token when one resolves for
- * the agent's account (else the deployment default). With neither a pasted nor
+ * the agent's account (tokens are per account; nothing is inherited). With neither a pasted nor
  * a stored token, a present Slack app becomes a manual checklist entry instead
  * of a hard failure. A pasted xoxpToken wins over the stored token.
  */
@@ -1268,6 +1264,13 @@ export const CredentialRoutePolicySchema = z
         "Allowed path patterns: start with `/`; `*` is one whole segment; `**` is only allowed as the last segment.",
       example: ["/v1/**"],
     }),
+    rules: z
+      .array(z.object({ method: z.string(), path: z.string() }))
+      .optional()
+      .openapi({
+        description:
+          "Additive method/path pairs allowed on top of `methods x paths`. When given, `methods` and `paths` may be empty.",
+      }),
   })
   .openapi("CredentialRoutePolicy");
 
@@ -1350,6 +1353,19 @@ export const AgentCredentialRouteIdParamSchema = z.object({
   id: z.string().openapi({ example: "clx1234567890" }),
   routeId: z.string().openapi({ example: "clx0987654321" }),
 });
+
+export const AgentCredentialRouteGroupParamSchema = z.object({
+  id: z.string().openapi({ example: "clx1234567890" }),
+  group: z.string().openapi({ example: "api" }),
+});
+
+export const SetCredentialRouteGroupBodySchema = z
+  .object({ enabled: z.boolean() })
+  .openapi("SetCredentialRouteGroupBody");
+
+export const CredentialRouteGroupsWrapperSchema = z
+  .object({ groups: z.array(z.string()) })
+  .openapi("CredentialRouteGroupsWrapper");
 
 /** One route with its decrypted credential: runtime-kind agent token only. */
 export const AgentCredentialRouteResolvedSchema = z
@@ -2069,7 +2085,7 @@ export const PutTemplateBodySchema = z
   .object({
     accountId: z.string().nullable().optional().openapi({
       description:
-        "Owning account; null or omitted = deployment-wide (platform admins only). Account callers may omit it or send their own account.",
+        "Owning account. Templates are per account with no deployment-wide scope: platform admins must name one (422 when null or omitted). Account callers may omit it or send their own account.",
     }),
     specialty: z.string().nullable().optional().openapi({
       description: "Specialty the template applies to; null = every specialty.",

@@ -17,6 +17,7 @@ import { AgentService } from "./agents.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { makeTokenCrypto } from "./token-crypto.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -56,9 +57,16 @@ describeOrSkip("agent credential routes", () => {
     const crypto = makeTokenCrypto(KEY);
     const tokens = new AgentTokenService(prisma);
     const envs = new AgentEnvService(prisma, crypto);
-    agentId = (await prisma.agent.create({ data: { name: "Route A" } })).id;
-    otherAgentId = (await prisma.agent.create({ data: { name: "Route B" } }))
-      .id;
+    agentId = (
+      await prisma.agent.create({
+        data: { accountId: await defaultAccountId(prisma), name: "Route A" },
+      })
+    ).id;
+    otherAgentId = (
+      await prisma.agent.create({
+        data: { accountId: await defaultAccountId(prisma), name: "Route B" },
+      })
+    ).id;
     runtimeKey = (await tokens.create(agentId, "rt", "runtime")).rawToken;
     toolsKey = (await tokens.create(agentId, "tl", "tools")).rawToken;
     otherRuntimeKey = (await tokens.create(otherAgentId, "rt", "runtime"))

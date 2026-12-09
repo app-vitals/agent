@@ -1123,7 +1123,7 @@ describe("account-scoped routes", () => {
     expect(h.seen.get?.[0]).toBe("acct-1");
   });
 
-  it("omitting accountId targets the deployment-wide pair", async () => {
+  it("omitting accountId passes no account through (the service then finds nothing)", async () => {
     const h = spied();
     await h.app.request("/github-enterprise/apps", { headers: ADMIN });
     await h.app.request("/github-enterprise/orgs", { headers: ADMIN });

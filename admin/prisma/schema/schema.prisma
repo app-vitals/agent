@@ -1,5 +1,6 @@
 // Shipwright — Admin Service Schema
-// Owns: Agent, AgentEnv, AgentGitHubApp, AgentMcpServer, AgentCredentialRoute, McpOAuthConnection,
+// Owns: Agent, AgentEnv, AgentGitHubApp, AgentMcpServer, AgentCredentialRoute,
+// AgentCredentialRouteGroup, McpOAuthConnection,
 // McpOAuthRequest, AgentCronJob, AgentTool, AgentToken,
 // AgentPlugin, AgentMarketplace, AgentTemplate, AgentTemplateItem, SlackConfigToken,
 // plus the coding-owned models in coding.prisma (AgentWorkQueueSnapshot,
@@ -49,8 +50,8 @@ model Agent {
   // dropped the legacy typeName column.
   specialty              String   @default("specialist")
   // SSP-1.2: owning account. Nullable/additive — existing agents keep NULL.
-  accountId              String?
-  account                Account? @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  accountId              String
+  account                Account  @relation(fields: [accountId], references: [id], onDelete: Restrict)
   // ATE-1.1: trial expiry tracking. Both nullable/additive — null means "no
   // trial configured" / "no warning sent yet". trialExpiresAt is settable via
   // PATCH /agents/:id like other nullable scalar fields; trialExpiryWarnedAt
@@ -101,6 +102,7 @@ model Agent {
   githubApps       AgentGitHubApp[]
   mcpServers       AgentMcpServer[]
   credentialRoutes AgentCredentialRoute[]
+  credentialRouteGroups AgentCredentialRouteGroup[]
   cronJobs         AgentCronJob[]
   tools            AgentTool[]
   tokens           AgentToken[]
@@ -236,6 +238,22 @@ model AgentCredentialRoute {
   @@index([agentId])
 }
 
+// CREDENTIAL-HIDING-10.1: which platform route groups are switched on for an
+// agent. The platform routes themselves (task-store, admin, chat for the
+// `api` group) are generated in code (admin/src/default-credential-routes.ts)
+// on every list/resolve and never stored. Off by default: no row, no routes.
+// `name` is a group name ('api').
+
+model AgentCredentialRouteGroup {
+  id        String   @id @default(cuid())
+  agentId   String
+  agent     Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  name      String
+  createdAt DateTime @default(now())
+
+  @@unique([agentId, name])
+}
+
 // ─── MCP OAuth ────────────────────────────────────────────────────────────────
 // MCP-OAUTH-1.1: the OAuth connection for an AgentMcpServer with
 // authType = 'oauth', one per server. The client secret and tokens are
@@ -288,21 +306,15 @@ model McpOAuthRequest {
 
 // ─── GitHub Enterprise Apps ───────────────────────────────────────────────────
 // Optional admin-level GitHub Apps, one per (accountId, role) where role is
-// 'installer' | 'lookup'. accountId null = the deployment-wide pair (at most two
-// rows); an account row overrides it for that account. No rows means the feature
-// is off. Deliberately NOT in AgentEnv so the private key can never reach the
-// agent config bundle.
-//
-// UNIQUENESS: NULLs compare distinct in a plain unique index, so the
-// deployment-wide (accountId NULL) uniqueness is a partial unique index
-// hand-written in 20261116000000_github_enterprise_app_account_id/migration.sql:
-//   GitHubEnterpriseApp_role_global_key  (accountId NULL)
-// Prisma's schema diff does not see it; keep it when editing this model.
+// 'installer' | 'lookup'. accountId is required (account-consistency-6.3):
+// there is no deployment-wide pair and no fallback, so an account with no App
+// of its own has none. No rows means the feature is off. Deliberately NOT in
+// AgentEnv so the private key can never reach the agent config bundle.
 
 model GitHubEnterpriseApp {
   id                    String    @id @default(cuid())
-  accountId             String?
-  account               Account?  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  accountId             String
+  account               Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
   role                  String    // 'installer' | 'lookup'
   appId                 String
   slug                  String
@@ -461,24 +473,25 @@ model Account {
 
 // ─── Agent Templates ──────────────────────────────────────────────────────────
 // ATP-1.1: a template is the default env/tool/plugin/cron set for agents of a
-// given scope. accountId null = deployment-wide; specialty null = every
+// given scope. accountId is required (account-consistency-6.3: no
+// deployment-wide template, no inheritance); specialty null = every
 // specialty. Rows copied from a template onto an agent carry source="template"
 // on AgentEnv/AgentTool/AgentPlugin/AgentCronJob; hand-made rows are "custom".
 //
-// UNIQUENESS: at most one template per (accountId, specialty), with NULL
-// treated as a value. Prisma cannot express partial unique indexes, so they
-// are hand-written in 20261113000000_add_agent_templates/migration.sql:
-//   AgentTemplate_accountId_specialty_key  (both set)
-//   AgentTemplate_specialty_global_key     (accountId NULL)
+// UNIQUENESS: at most one template per (accountId, specialty), with a NULL
+// specialty treated as a value. Prisma cannot express partial unique indexes,
+// so they are hand-written in 20261113000000_add_agent_templates/migration.sql
+// (the two deployment-wide ones were dropped in
+// 20261208000100_require_agent_template_account):
+//   AgentTemplate_accountId_specialty_key  (specialty set)
 //   AgentTemplate_accountId_any_key        (specialty NULL)
-//   AgentTemplate_global_any_key           (both NULL)
 // Prisma's schema diff does not see them, so keep them when editing this
 // model and re-create them by hand if the table is ever rebuilt.
 
 model AgentTemplate {
   id        String   @id @default(cuid())
-  accountId String?
-  account   Account? @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  accountId String
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
   specialty String? // Specialty name (manifest key); null = any specialty
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -512,22 +525,15 @@ model AgentTemplateItem {
 
 // ─── Slack Config Token ───────────────────────────────────────────────────────
 // Slack app-configuration token pair (refresh + short-lived access token) used
-// to manage Slack apps. accountId null = deployment-wide default; an account
-// row overrides the default for that account. Tokens are AES-256-GCM encrypted
-// at the service layer (admin/src/slack-config-token.ts) and never read back.
-//
-// UNIQUENESS: at most one row per scope, with NULL treated as a value. Prisma
-// cannot express partial unique indexes, so they are hand-written in
-// 20261115000000_add_slack_config_token/migration.sql:
-//   SlackConfigToken_accountId_key   (accountId set)
-//   SlackConfigToken_global_key      (accountId NULL)
-// Prisma's schema diff does not see them, so keep them when editing this
-// model and re-create them by hand if the table is ever rebuilt.
+// to manage Slack apps, one row per account. accountId is required
+// (account-consistency-6.3): there is no deployment-wide default and no
+// fallback. Tokens are AES-256-GCM encrypted at the service layer
+// (admin/src/slack-config-token.ts) and never read back.
 
 model SlackConfigToken {
   id                     String    @id @default(cuid())
-  accountId              String?
-  account                Account?  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  accountId              String    @unique
+  account                Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
   refreshTokenEncrypted  String
   accessTokenEncrypted   String?
   accessTokenExpiresAt   DateTime?
@@ -537,8 +543,6 @@ model SlackConfigToken {
   lastError              String?
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
-
-  @@index([accountId])
 }
 
 model AccountMember {

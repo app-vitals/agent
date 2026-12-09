@@ -19,6 +19,7 @@ import { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
 import { McpOAuthStore } from "./mcp-oauth-store.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { makeTokenCrypto } from "./token-crypto.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -119,8 +120,14 @@ describeOrSkip("MCP OAuth connect routes", () => {
     prisma = createAdminPrismaClient(TEST_DB as string);
     const crypto = makeTokenCrypto(KEY);
     as = makeFakeAs();
-    agentId = (await prisma.agent.create({ data: { name: "OAuth Routes" } }))
-      .id;
+    agentId = (
+      await prisma.agent.create({
+        data: {
+          accountId: await defaultAccountId(prisma),
+          name: "OAuth Routes",
+        },
+      })
+    ).id;
     const servers = new AgentMcpServerService(prisma, crypto);
     serverId = (
       await servers.create(agentId, {

@@ -23,7 +23,7 @@
 import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { CredentialRoutePolicy } from "./credential-broker-policy.ts";
-import { validateOwner } from "./gh-token-files.ts";
+import { ownerFromRemoteUrl, validateOwner } from "./gh-token-files.ts";
 
 export const SIGNED_PUSH_PATH: string = "/_signed-push";
 
@@ -141,11 +141,42 @@ export async function isGitRepoDir(cwd: string): Promise<boolean> {
   }
 }
 
+/**
+ * The org of the push's remote (first positional argument, else `origin`), or
+ * null when the remote is missing or not an https://github.com URL. The worker's
+ * guard re-checks the remote authoritatively.
+ */
+export async function pushRemoteOwner(
+  cwd: string,
+  args: string[],
+): Promise<string | null> {
+  const remote = args.find((a) => !a.startsWith("-")) ?? "origin";
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(remote)) return null;
+  try {
+    const proc = Bun.spawn(["git", "remote", "get-url", remote], {
+      cwd,
+      stdout: "pipe",
+      stderr: "ignore",
+      env: {
+        PATH: process.env.PATH ?? "",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+      },
+    });
+    const out = await new Response(proc.stdout).text();
+    return (await proc.exited) === 0 ? ownerFromRemoteUrl(out) : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface SignedPushHandlerOptions {
   appTokens: SignedPushTokens;
   run: SignedPushRunner;
   /** Defaults to isGitRepoDir. */
   isRepo?: (cwd: string) => Promise<boolean>;
+  /** Org of the push remote, used when the request carries no owner hint. Defaults to pushRemoteOwner. */
+  remoteOwner?: (cwd: string, args: string[]) => Promise<string | null>;
   redact: (s: string) => string;
   /** The agent's GitHub App git routes. Defaults to none (every push refused by the worker guard). */
   routes?: readonly SignedPushRoute[];
@@ -197,7 +228,25 @@ export async function handleSignedPush(
       stderr: options.redact(stderr),
     });
 
-  const token = options.appTokens.tokenFor(parsed.owner);
+  if (parsed.owner === null && options.appTokens.isEmpty) {
+    return reply(200, { exitCode: 0, stdout: "", stderr: "", fallback: true });
+  }
+  // The push remote names the org; a hint that disagrees is refused by the guard.
+  let owner = parsed.owner;
+  if (owner === null) {
+    owner = await (options.remoteOwner ?? pushRemoteOwner)(
+      parsed.cwd,
+      parsed.args,
+    );
+    if (owner === null) {
+      return out(
+        1,
+        "",
+        "signed-push: the push remote is not an https://github.com URL\n",
+      );
+    }
+  }
+  const token = options.appTokens.tokenFor(owner);
   if (token === null) {
     if (options.appTokens.isEmpty) {
       return reply(200, {
@@ -210,14 +259,13 @@ export async function handleSignedPush(
     return out(
       1,
       "",
-      parsed.owner === null
-        ? "signed-push: SHIPWRIGHT_GH_OWNER is not set; prefix the command with SHIPWRIGHT_GH_OWNER=<org>."
-        : `signed-push: no GitHub App installation token for org '${parsed.owner}' held by the credential broker.`,
+      `signed-push: no GitHub App installation token for org '${owner}' held by the credential broker.`,
     );
   }
   try {
     const { message } = await options.run({
       ...parsed,
+      owner,
       token,
       routes: [...(options.routes ?? [])],
       brokerOrigin: options.brokerOrigin ?? new URL(req.url).origin,

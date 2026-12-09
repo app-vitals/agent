@@ -39,6 +39,7 @@ import {
 } from "./repo-removal-open-work.ts";
 import type { SpecialtyType } from "./specialty-types.ts";
 import { identityCrypto } from "./token-crypto.ts";
+import { singleAccountTx } from "./test-support/single-account-tx.ts";
 
 // ─── Fake SpecialtyTypeResolver ────────────────────────────────────────
 //
@@ -294,7 +295,7 @@ function makeMockDeps(): AdminDeps {
         id: string,
         input: {
           selfHosted?: boolean;
-          accountId?: string | null;
+          accountId?: string;
           repos?: string[];
           restrictSlackToMembers?: boolean;
           slackId?: string | null;
@@ -355,7 +356,7 @@ function makeMockDeps(): AdminDeps {
       // AgentService.runTransaction contract closely enough for smoke tests
       // that never need real rollback-on-error semantics.
       runTransaction: async <T>(fn: (tx: never) => Promise<T>) =>
-        fn(undefined as never),
+        fn(singleAccountTx()),
     },
     agentEnvService: {
       upsert: async () => {},
@@ -2333,11 +2334,13 @@ describe("admin API — delete agent", () => {
       const slackCalls: Array<{ token: string; appId: string }> = [];
       const mintedFor: Array<string | null> = [];
       let n = 0;
+      // Only acct-1 has a stored token; tokens are per account with no
+      // deployment-wide default (account-consistency-6.3).
       const slackConfigTokens = {
         get: async (a: string | null) =>
-          a === null ? { accountId: null } : null,
+          a === "acct-1" ? { accountId: "acct-1" } : null,
         resolveForAccount: async (a: string) =>
-          a === "acct-1" ? { accountId: "acct-1" } : { accountId: null },
+          a === "acct-1" ? { accountId: "acct-1" } : null,
         withSlackConfigAccessToken: async <T>(
           scope: string | null,
           fn: (t: string) => Promise<T>,
@@ -2362,7 +2365,8 @@ describe("admin API — delete agent", () => {
             findUnique: async () => ({
               id: AGENT_ID,
               name: "Test Agent",
-              accountId: opts.accountId ?? null,
+              accountId:
+                opts.accountId === undefined ? "acct-1" : opts.accountId,
             }),
           },
           agentEnv: {
@@ -2410,10 +2414,20 @@ describe("admin API — delete agent", () => {
       expect(slackCalls).toEqual([{ token: "minted-1", appId: "A123" }]);
     });
 
-    it("the agent's account row is used (not the default)", async () => {
+    it("the agent's account row is used", async () => {
       const { app, mintedFor } = setup({ accountId: "acct-1" });
       await del(app);
       expect(mintedFor).toEqual(["acct-1"]);
+    });
+
+    it("another account's row never applies: the Slack app is a manual step", async () => {
+      const { app, slackCalls, mintedFor } = setup({ accountId: "acct-2" });
+      const body = await (await del(app)).json();
+      expect(mintedFor).toEqual([]);
+      expect(slackCalls).toEqual([]);
+      expect(
+        (body.manualStepsRequired as { key: string }[]).map((s) => s.key),
+      ).toContain("SLACK_APP_ID");
     });
 
     it("a pasted xoxpToken wins over the stored token", async () => {
@@ -3497,27 +3511,27 @@ describe("admin API — specialty field", () => {
     expect(body.specialty).toBe("coding");
   });
 
-  it.each([
-    ["maps an unassigned agent to accountId null", undefined, null],
-    ["exposes the owning accountId", "acct-a", "acct-a"],
-  ])("GET /agents/:id %s", async (_name, stored, expected) => {
-    const base = makeMockDeps();
-    const deps: AdminDeps = {
-      ...base,
-      agentService: {
-        ...base.agentService,
-        getDetail: async (id: string) => ({
-          ...(await base.agentService.getDetail(id))!,
-          ...(stored !== undefined ? { accountId: stored } : {}),
-        }),
-      },
-    };
-    const res = await createAdminApp(deps).request(`/agents/${AGENT_ID}`, {
-      headers: { Cookie: `admin_session=${cookie}` },
-    });
-    expect(res.status).toBe(200);
-    expect((await res.json()).accountId).toBe(expected);
-  });
+  it.each([["exposes the owning accountId", "acct-a", "acct-a"]])(
+    "GET /agents/:id %s",
+    async (_name, stored, expected) => {
+      const base = makeMockDeps();
+      const deps: AdminDeps = {
+        ...base,
+        agentService: {
+          ...base.agentService,
+          getDetail: async (id: string) => ({
+            ...(await base.agentService.getDetail(id))!,
+            ...(stored !== undefined ? { accountId: stored } : {}),
+          }),
+        },
+      };
+      const res = await createAdminApp(deps).request(`/agents/${AGENT_ID}`, {
+        headers: { Cookie: `admin_session=${cookie}` },
+      });
+      expect(res.status).toBe(200);
+      expect((await res.json()).accountId).toBe(expected);
+    },
+  );
 });
 
 // ─── missingRequiredEnv field smoke tests (ATS-4.2) ────────────────────────────
@@ -5648,15 +5662,15 @@ describe("admin API — account users create and delete agents (SSP-4.2)", () =>
     return made;
   }
 
-  it("platform admin create with no accounts stays unassigned", async () => {
+  it("platform admin create with no accounts is rejected: an agent needs an account", async () => {
     const { deps, created } = depsWithAccounts([]);
     const res = await post(
       createAdminApp(deps),
       { name: "Admin Made", specialty: "coding" },
       await makeSessionCookie(),
     );
-    expect(res.status).toBe(200);
-    expect(created[0]?.accountId).toBeUndefined();
+    expect(res.status).toBe(400);
+    expect(created).toEqual([]);
   });
 
   it("platform admin create with one account assigns it without asking", async () => {
@@ -5753,7 +5767,7 @@ describe("admin API — account users create and delete agents (SSP-4.2)", () =>
   // agent's own account; members and owners of other accounts are 403.
   const deleteAs = async (
     role: "owner" | "member",
-    agentAccountId: string | null,
+    agentAccountId: string,
     callerAccountId = "acct-a",
   ) => {
     const { deps } = makeAccountDeps(callerAccountId, role);
@@ -5799,10 +5813,6 @@ describe("admin API — account users create and delete agents (SSP-4.2)", () =>
 
   it("owner of another account gets 403 even when they hold access to the agent", async () => {
     expect((await deleteAs("owner", "acct-b")).status).toBe(403);
-  });
-
-  it("owner gets 403 when the agent has no account", async () => {
-    expect((await deleteAs("owner", null)).status).toBe(403);
   });
 
   it("account member can still read the agent (GET) in their account scope", async () => {
@@ -5877,7 +5887,7 @@ describe("admin API — PATCH /agents/:id accountId (SSP-5.3)", () => {
     ]);
   });
 
-  it("admin clears accountId with null and reconciles", async () => {
+  it("rejects clearing accountId with null: an agent always has an account", async () => {
     const provisioner = new RecordingProvisioner();
     const app = createAdminApp({ ...makeMockDeps(), provisioner });
     const cookie = await makeSessionCookie();
@@ -5886,16 +5896,8 @@ describe("admin API — PATCH /agents/:id accountId (SSP-5.3)", () => {
       { accountId: null },
       { Cookie: `admin_session=${cookie}` },
     );
-    expect(res.status).toBe(200);
-    expect(((await res.json()) as { accountId: unknown }).accountId).toBeNull();
-    expect(provisioner.reconciled).toEqual([
-      {
-        id: AGENT_ID,
-        slug: "Existing Agent",
-        accountId: null,
-        specialty: "coding",
-      },
-    ]);
+    expect(res.status).toBe(400);
+    expect(provisioner.reconciled).toEqual([]);
   });
 
   it("skips reconcile for a self-hosted agent", async () => {
@@ -7729,6 +7731,7 @@ describe("admin API — agent App installation repos and GitHub Sync (IRM-1.2, I
             ? null
             : {
                 id: AGENT_ID,
+                accountId: "acct-1",
                 repos: [...state.repos],
                 githubUsername:
                   opts.username === undefined ? "dev" : opts.username,

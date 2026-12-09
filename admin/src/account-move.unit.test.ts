@@ -85,7 +85,7 @@ describe("parseReceipt", () => {
           type: "moveAgent",
           agentId: "a1",
           name: "example-agent",
-          from: null,
+          from: "example-b",
           to: "example-a",
         },
       ],

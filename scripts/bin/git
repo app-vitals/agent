@@ -19,8 +19,8 @@
 # holds no App token, the paths below are unchanged.
 #
 # GitHub App auth ($GH_TOKEN_FILE points at an existing file): an intercepted
-# push needs $SHIPWRIGHT_GH_OWNER to pick the org token; an unset hint fails
-# with a teaching error. PAT auth (no $GH_TOKEN_FILE, or the file is missing)
+# push takes the org token from the push remote's org; $SHIPWRIGHT_GH_OWNER is
+# optional and a hint that disagrees with the remote refuses. PAT auth (no $GH_TOKEN_FILE, or the file is missing)
 # has no signing path, so push passes through to the real git.
 #
 # This script's own directory is stripped from PATH before exec'ing git or the
@@ -111,38 +111,20 @@ fi
 if [[ -n "$broker_url" ]] && command -v bun >/dev/null 2>&1; then
   # The broker runs the push with its in-memory token. Exit 64: it holds no
   # App token (PAT auth), so fall through to the usual paths below.
-  if [[ -z "${SHIPWRIGHT_GH_OWNER:-}" && -n "${GH_TOKEN_FILE:-}" && -f "$GH_TOKEN_FILE" ]]; then
-    :  # the owner hint error below applies
-  else
-    rc=0
-    (
-      apply_globals
-      SHIPWRIGHT_SIGNED_PUSH_BROKER_URL="$broker_url" \
-        exec bun "$(dirname "$self_dir")/signed-push-client.ts" "${rest[@]:i+1}"
-    ) || rc=$?
-    if (( rc != 64 )); then
-      exit "$rc"
-    fi
+  rc=0
+  (
+    apply_globals
+    SHIPWRIGHT_SIGNED_PUSH_BROKER_URL="$broker_url" \
+      exec bun "$(dirname "$self_dir")/signed-push-client.ts" "${rest[@]:i+1}"
+  ) || rc=$?
+  if (( rc != 64 )); then
+    exit "$rc"
   fi
 fi
 
 # PAT auth: nothing to sign with, push as usual.
 if [[ -z "${GH_TOKEN_FILE:-}" || ! -f "$GH_TOKEN_FILE" ]]; then
   exec git "$@"
-fi
-
-if [[ -z "${SHIPWRIGHT_GH_OWNER:-}" ]]; then
-  cat >&2 <<'MSG'
-git wrapper: SHIPWRIGHT_GH_OWNER is not set.
-This agent serves several GitHub orgs and each org has its own token, so every
-git push must say which org it targets via SHIPWRIGHT_GH_OWNER (the org that
-owns the repo, e.g. app-vitals).
-Retry with: SHIPWRIGHT_GH_OWNER=<org> git ...
-Prefix each command with it, because shell state does not persist between
-commands.
-To push this once without signing: SHIPWRIGHT_SIGNED_COMMITS=off git ...
-MSG
-  exit 1
 fi
 
 if ! command -v bun >/dev/null 2>&1; then

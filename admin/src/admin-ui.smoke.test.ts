@@ -8097,7 +8097,7 @@ describe("admin UI — agent management is limited to admins and account owners"
   });
   const makeApp = (
     scope: ReturnType<typeof scopeOf>,
-    agentAccountId: string | null = "acct-a",
+    agentAccountId = "acct-a",
   ) => {
     const base = makeMockDeps();
     return createAdminUIApp(

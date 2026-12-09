@@ -170,16 +170,19 @@ A `marketplace` template item (key = marketplace name, payload `{source, ref?}`)
 
 Reset-to-template for kind `marketplace` drops the agent's custom rows and tombstones for template-defined names, then re-creates them from the template. Detached agents and unknown specialties are untouched. The reconcile result gains an optional `counts.marketplace` (`created`, `updated`, `adopted`, `deleted`).
 
-### Seeding the deployment-wide template from Helm values
+### Seeding the bootstrap account's template from Helm values
 
-Operators can declare default marketplaces and plugins for every agent in the chart's `admin.templateSeed` values. The chart renders them as the `SHIPWRIGHT_TEMPLATE_SEED` JSON env var on the admin Deployment ([configuration-agent.md](configuration-agent.md)):
+Operators can declare default marketplaces and plugins for the bootstrap account's agents in the chart's `admin.templateSeed` values. The chart renders them as the `SHIPWRIGHT_TEMPLATE_SEED` JSON env var on the admin Deployment ([configuration-agent.md](configuration-agent.md)):
 
 ```json
 {"marketplaces":[{"name":"example-plugins","source":"example-org/plugins","ref":"v1.2.0"}],
  "plugins":["some-plugin@example-plugins"]}
 ```
 
-On every boot, after migrations and once it is serving, the admin (`admin/src/template-seed.ts`) validates the seed with the same rules as the `/templates` API and applies it to the deployment-wide, all-specialties template through `AgentTemplateService.applyManagedItems()`:
+On every boot, after migrations and once it is serving, the admin (`admin/src/template-seed.ts`) validates the seed with the same rules as the `/templates` API and applies it to the all-specialties template of the bootstrap account (`BOOTSTRAP_ACCOUNT_ID`, the account with id `default`) through `AgentTemplateService.applyManagedItems()`:
+
+- Templates are per account with no inheritance, so the seed reaches only the bootstrap account's agents. Other accounts start with no template and configure their own.
+- If the bootstrap account does not exist, the apply fails: one `[template-seed] apply failed` error names the account and nothing is written. Create the account (local and self-host installs create it at bootstrap) and restart the admin.
 
 - Each entry becomes a template item with `managedBy = "helm"`, created or updated in place. The template is created when absent.
 - A listed kind (`marketplaces` or `plugins` present, even as `[]`) is replaced: seeded items of that kind that are no longer listed are deleted, so an empty list clears them. A kind whose key is absent keeps its seeded items.
@@ -190,6 +193,17 @@ On every boot, after migrations and once it is serving, the admin (`admin/src/te
 - The template fan-out then reconciles every attached agent, on every boot, so a fan-out cut short by a restart is completed next time. Removing a seeded item removes its `template`-sourced agent rows.
 
 Seeded items are not read-only. The template editor shows them with a "from Helm values" badge and they can be edited or removed in the UI or API, but the next admin boot overwrites the edit (or re-adds the item). To change them permanently, change the Helm values. The `/templates` API returns `managedBy: "helm"` on seeded items.
+
+### Migration notes: per-account templates, Slack config token and GitHub Apps
+
+Agent templates (`AgentTemplate`), the Slack config token (`SlackConfigToken`) and the enterprise GitHub Apps (`GitHubEnterpriseApp`) belong to exactly one account. There is no deployment-wide (account-less) row any more and nothing falls back to one:
+
+- Three migrations make `accountId` required: `20261208000100_require_agent_template_account`, `20261208000200_require_slack_config_token_account` and `20261208000300_require_github_enterprise_app_account`. They drop the partial unique indexes for account-less rows and keep one row per account and specialty (templates; a `NULL` specialty still means every specialty), per account (Slack config token, now a plain unique index on `accountId`) and per account and role (GitHub Apps).
+- Each migration fails closed: if any row of its table still has a `NULL` `accountId`, it aborts with `account-consistency-6.3 aborted: N <Table> row(s) have a NULL accountId` and changes nothing. Before upgrading, move every account-less row to an account (the former deployment-wide rows go to the `default` account) or delete it, then re-run the migration.
+- An account with no row of its own has none. It does not inherit another account's row, so accounts other than `default` start with no template, no Slack config token and no GitHub Apps, and configure their own. `GitHubEnterpriseAppService.get()`, `SlackConfigTokenService.resolveForAccount()` and the template reconcile read only the account's own rows; a call without an account finds nothing.
+- Writes without an account are refused with 422 (`SettingAccountRequiredError`): `PUT /templates` from a platform admin must name an `accountId`, and the GitHub Apps and Slack config token services refuse an account-less save. The former guard (`deployment-wide-settings.ts`) is gone.
+- The Helm template seed writes to the bootstrap account (see above).
+- `move-accounts` mappings no longer have deployment-wide settings to move: a `settings` entry is a no-op when the target account already has its own row and is refused otherwise, and a reverse never moves a setting back to deployment-wide ([account-move.md](account-move.md)).
 
 ### Plugin versions and `ref`
 

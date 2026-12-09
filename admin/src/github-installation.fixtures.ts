@@ -104,6 +104,7 @@ export function fakePrisma(
         id: "a1",
         repos: state.repos,
         githubUsername: "dev",
+        accountId: "acct-1",
       }),
       update: async (args: { data: { repos: string[] } }) => {
         state.repos = args.data.repos;
