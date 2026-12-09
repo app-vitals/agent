@@ -5989,8 +5989,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           await accountServices.accounts.listWithCounts(),
           deps.accountCookieName,
         );
-        const selected = selectedAccountId;
-        if (selected) agents = agents.filter((a) => a.accountId === selected);
+        if (selectedAccountId) {
+          agents = agents.filter((a) => a.accountId === selectedAccountId);
+        }
       }
     } else {
       agents = (await resolveAccessibleAgents(c.var.userEmail, false)).map(
