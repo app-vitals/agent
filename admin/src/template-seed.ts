@@ -50,7 +50,7 @@ export const TEMPLATE_SEED_MANAGER: string = "helm";
  * the former deployment-wide settings were backfilled to (account-consistency
  * 6.1). The template seed writes to it.
  */
-export const BOOTSTRAP_ACCOUNT_ID = "default";
+export const BOOTSTRAP_ACCOUNT_ID: string = "default";
 
 type SeedKind = Extract<AgentTemplateItemKind, "marketplace" | "plugin">;
 
