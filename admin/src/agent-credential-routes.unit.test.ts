@@ -282,8 +282,13 @@ function fakePrisma() {
   const rows: Record<string, unknown>[] = [];
   const groups: Array<{ agentId: string; name: string; createdAt: Date }> = [];
   const groupQueries: string[] = [];
+  const agentState: { repos: string[]; apps: number } = { repos: [], apps: 0 };
   let seq = 0;
   return {
+    agentState,
+    agentGitHubApp: {
+      count: async () => agentState.apps,
+    },
     rows,
     groups,
     groupQueries,
@@ -322,7 +327,7 @@ function fakePrisma() {
     },
     agent: {
       findUnique: async ({ where }: { where: { id: string } }) =>
-        where.id === "a1" ? { id: "a1" } : null,
+        where.id === "a1" ? { id: "a1", repos: agentState.repos } : null,
     },
     agentCredentialRoute: {
       create: async ({ data }: { data: Record<string, unknown> }) => {
@@ -539,7 +544,7 @@ describe("AgentCredentialRouteService platform routes", () => {
     expect(await svc.listPlatformGroups("a1")).toEqual([]);
   });
 
-  it("without platform config the group table is never read", async () => {
+  it("without platform config the api group generates nothing", async () => {
     const { prisma, svc } = make(false);
     prisma.groups.push({ agentId: "a1", name: "api", createdAt: new Date() });
     await svc.create("a1", httpRoute);
@@ -547,7 +552,28 @@ describe("AgentCredentialRouteService platform routes", () => {
     expect((await svc.listResolved("a1")).map((r) => r.name)).toEqual([
       "widgets-api",
     ]);
-    expect(prisma.groupQueries).toEqual([]);
+  });
+
+  it("git group: generated without platform config or platform URLs", async () => {
+    for (const platform of [undefined, { urls: {} }]) {
+      const prisma = fakePrisma();
+      const svc = new AgentCredentialRouteService(
+        prisma as never,
+        makeTokenCrypto(KEY),
+        undefined,
+        undefined,
+        platform,
+      );
+      prisma.agentState.repos = ["acme/app"];
+      await svc.setPlatformGroup("a1", "api", true);
+      await svc.setPlatformGroup("a1", "git", true);
+      expect((await svc.list("a1")).map((r) => [r.id, r.policy.paths])).toEqual(
+        [["platform:git", ["/acme/app"]]],
+      );
+      expect((await svc.listResolved("a1")).map((r) => r.id)).toEqual([
+        "platform:git",
+      ]);
+    }
   });
 
   it("api group on: masked view adds the three generated routes, sorted by name", async () => {
@@ -652,6 +678,44 @@ describe("AgentCredentialRouteService platform routes", () => {
       "admin",
       "task-store",
     ]);
+  });
+
+  it("git group: generated at read time from the agent's repos and auth", async () => {
+    const { prisma, svc } = make();
+    prisma.agentState.repos = ["acme/app", "globex/tools"];
+    await svc.setPlatformGroup("a1", "git", true);
+    expect(prisma.rows).toHaveLength(0);
+    const [route] = await svc.list("a1");
+    expect(route).toMatchObject({
+      id: "platform:git",
+      name: "git",
+      kind: "git",
+      upstream: "https://github.com",
+      credentialSource: "agent-env:GH_TOKEN",
+      policy: {
+        methods: ["GET", "POST"],
+        paths: ["/acme/app", "/globex/tools"],
+      },
+    });
+    // A list change shows on the next read; an App flips the source.
+    prisma.agentState.repos = ["initech/site"];
+    prisma.agentState.apps = 1;
+    const resolved = await svc.listResolved("a1");
+    expect(resolved).toHaveLength(1);
+    expect(resolved[0]?.policy.paths).toEqual(["/initech/site"]);
+    expect(resolved[0]?.credential).toEqual({
+      source: "github-app",
+      value: null,
+    });
+  });
+
+  it("git group: no repos means no route; group off means no change", async () => {
+    const { prisma, svc } = make();
+    await svc.setPlatformGroup("a1", "git", true);
+    expect(await svc.list("a1")).toEqual([]);
+    await svc.setPlatformGroup("a1", "git", false);
+    prisma.agentState.repos = ["acme/app"];
+    expect(await svc.list("a1")).toEqual([]);
   });
 
   it("422s an unknown group or agent", async () => {

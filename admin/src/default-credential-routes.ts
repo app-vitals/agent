@@ -272,16 +272,97 @@ export function buildDefaultCredentialRoutes(
 // ─── Generated platform routes ───────────────────────────────────────────────
 
 // biome-ignore lint/plugin: literal type kept on purpose: PlatformCredentialRouteGroup derives from it (typeof).
-export const PLATFORM_CREDENTIAL_ROUTE_GROUPS = ["api"] as const;
+export const PLATFORM_CREDENTIAL_ROUTE_GROUPS = ["api", "git"] as const;
 export type PlatformCredentialRouteGroup =
   (typeof PLATFORM_CREDENTIAL_ROUTE_GROUPS)[number];
 
-/** The routes each platform group generates, in order. */
+/**
+ * The default http routes each platform group generates, in order. The `git`
+ * group generates one `git` route from the agent's repos instead
+ * (`generateGitCredentialRoute`), so it lists none here.
+ */
 export const PLATFORM_CREDENTIAL_ROUTE_GROUP_ROUTES: Readonly<
   Record<PlatformCredentialRouteGroup, readonly DefaultCredentialRouteName[]>
 > = {
   api: DEFAULT_CREDENTIAL_ROUTE_NAMES,
+  git: [],
 };
+
+// ─── Generated git route ─────────────────────────────────────────────────────
+
+/** Name of the route the `git` group generates. */
+export const GIT_CREDENTIAL_ROUTE_NAME: string = "git";
+
+/** Upstream of the generated git route. */
+export const GIT_CREDENTIAL_ROUTE_UPSTREAM: string = "https://github.com";
+
+/** Credential source of an agent that authenticates with a GitHub App. */
+export const GIT_APP_CREDENTIAL_SOURCE: string = "github-app";
+
+/** Credential source of an agent that authenticates with a personal token. */
+export const GIT_PAT_CREDENTIAL_SOURCE: string = "agent-env:GH_TOKEN";
+
+/** What the generated git route is built from. */
+export interface PlatformGitRouteOptions {
+  /** The agent's repo list (`Agent.repos`), as stored. */
+  repos: readonly string[];
+  /** True when the agent has at least one GitHub App registered. */
+  hasGitHubApp: boolean;
+}
+
+const GIT_NAME_RE = /^[A-Za-z0-9_.-]+$/;
+
+/** `owner/repo` from `owner/repo` or a github.com URL; null when malformed. */
+function parseRepoEntry(entry: string): string | null {
+  let s = entry.trim();
+  s = s.replace(/^https:\/\/(www\.)?github\.com\//i, "");
+  s = s.replace(/\/+$/, "").replace(/\.git$/i, "");
+  const parts = s.split("/");
+  if (parts.length !== 2) return null;
+  const [owner, repo] = parts as [string, string];
+  if (!GIT_NAME_RE.test(owner) || !GIT_NAME_RE.test(repo)) return null;
+  if (owner === "." || owner === ".." || repo === "." || repo === "..") {
+    return null;
+  }
+  return `/${owner.toLowerCase()}/${repo.toLowerCase()}`;
+}
+
+/**
+ * The git route's repo patterns (`/<owner>/<repo>`, lowercased, deduped, in
+ * list order) for an agent's repo list. Malformed entries are skipped, so the
+ * scope is never wider than the list.
+ */
+export function buildGitRepoScope(repos: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const entry of repos) {
+    const path = parseRepoEntry(entry);
+    if (path !== null && !out.includes(path)) out.push(path);
+  }
+  return out;
+}
+
+/** `github-app` for an agent with a GitHub App, else the `GH_TOKEN` env value. */
+export function selectGitCredentialSource(hasGitHubApp: boolean): string {
+  return hasGitHubApp ? GIT_APP_CREDENTIAL_SOURCE : GIT_PAT_CREDENTIAL_SOURCE;
+}
+
+/**
+ * The agent's `git` route, or null with no valid repo (fail closed: an empty
+ * policy would not validate, and a missing route allows nothing).
+ */
+export function generateGitCredentialRoute(
+  opts: PlatformGitRouteOptions,
+): CreateAgentCredentialRouteInput | null {
+  const paths = buildGitRepoScope(opts.repos);
+  if (paths.length === 0) return null;
+  return {
+    name: GIT_CREDENTIAL_ROUTE_NAME,
+    kind: "git",
+    upstream: GIT_CREDENTIAL_ROUTE_UPSTREAM,
+    credentialSource: selectGitCredentialSource(opts.hasGitHubApp),
+    policy: { methods: ["GET", "POST"], paths },
+  };
+}
 
 /**
  * Id of a generated route in the masked and resolved views. Generated routes
@@ -304,6 +385,8 @@ export interface GeneratePlatformCredentialRoutesOptions {
   /** Group names switched on for the agent; unknown names are ignored. */
   groups: readonly string[];
   urls: PlatformCredentialRouteUrls;
+  /** Inputs of the `git` group; without them that group generates nothing. */
+  git?: PlatformGitRouteOptions;
 }
 
 function isPlatformGroup(name: string): name is PlatformCredentialRouteGroup {
@@ -335,14 +418,21 @@ export function generatePlatformCredentialRoutes(
       names.add(name);
     }
   }
-  if (names.size === 0) return [];
-  return buildDefaultCredentialRoutes({
-    agentId: opts.agentId,
-    taskStoreUrl: urls["task-store"],
-    adminUrl: urls.admin,
-    chatUrl: urls.chat,
-    names: [...names],
-  });
+  const routes =
+    names.size === 0
+      ? []
+      : buildDefaultCredentialRoutes({
+          agentId: opts.agentId,
+          taskStoreUrl: urls["task-store"],
+          adminUrl: urls.admin,
+          chatUrl: urls.chat,
+          names: [...names],
+        });
+  if (opts.groups.includes("git") && opts.git) {
+    const git = generateGitCredentialRoute(opts.git);
+    if (git) routes.push(git);
+  }
+  return routes;
 }
 
 // ─── Policy decisions (used by tests and operators) ──────────────────────────
