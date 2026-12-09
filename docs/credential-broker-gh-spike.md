@@ -19,7 +19,7 @@ A throwaway proxy listening on a unix socket, with `gh` 2.102.0 on macOS configu
 - Requests arrive as plain HTTP with the real host in `Host`. The client only ever sent the placeholder.
 - Reads succeeded: `pr view`, `pr list`, `pr checks`, `pr diff`, `repo view`, `run list`, `run view --log`, `search prs`, `api` (REST and GraphQL).
 - `run view --log` is redirected to a log storage host. `gh` sent no credential there and the proxy added none. **A broker must attach the token only for `api.github.com` and `uploads.github.com`.**
-- `-R` is not needed: inside a checkout `gh` resolves the repo itself and sends it.
+- `-R` is not needed: inside a checkout `gh` resolves the repo itself and sends it. `pr create --fill` from a pushed branch, with no `-R` or `--head`, built the right `createPullRequest` request.
 - stdin works (`pr comment --body-file -`).
 - Writes were captured as follows. Their success against GitHub was not tested.
 
