@@ -7373,10 +7373,10 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "description": "Account whose App pair to read/write. Omit for the deployment-wide pair."
+              "description": "Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422)."
             },
             "required": false,
-            "description": "Account whose App pair to read/write. Omit for the deployment-wide pair.",
+            "description": "Account whose App pair to read/write. Apps are per account with no deployment-wide pair: without it reads find nothing and writes are refused (422).",
             "name": "accountId",
             "in": "query"
           },

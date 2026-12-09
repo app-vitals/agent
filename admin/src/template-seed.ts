@@ -1,6 +1,6 @@
 /**
  * admin/src/template-seed.ts
- * TMK-3.2: seed the deployment-wide, all-specialties agent template from
+ * TMK-3.2: seed the bootstrap account's all-specialties agent template from
  * SHIPWRIGHT_TEMPLATE_SEED, the JSON the agent-platform chart renders from
  * `admin.templateSeed` Helm values:
  *
@@ -8,7 +8,11 @@
  *    "plugins":["some-plugin@example-plugins"]}
  *
  * Only marketplaces and plugins can be seeded. Run once per admin boot, after
- * migrations (admin-boot.ts):
+ * migrations (admin-boot.ts). Templates are per account with no inheritance
+ * (account-consistency-6.3), so the seed reaches only the bootstrap account
+ * (BOOTSTRAP_ACCOUNT_ID, "default") and its agents; other accounts configure
+ * their own templates. If the bootstrap account does not exist the apply
+ * fails, is logged once and writes nothing.
  *
  * - Unset or blank: nothing happens; previously seeded items stay.
  * - A listed kind (`marketplaces` / `plugins` present, even as `[]`) is
@@ -40,6 +44,13 @@ export const TEMPLATE_SEED_ENV: string = "SHIPWRIGHT_TEMPLATE_SEED";
 
 /** AgentTemplateItem.managedBy for seeded items. */
 export const TEMPLATE_SEED_MANAGER: string = "helm";
+
+/**
+ * The account local and self-host installs create at bootstrap, and the one
+ * the former deployment-wide settings were backfilled to (account-consistency
+ * 6.1). The template seed writes to it.
+ */
+export const BOOTSTRAP_ACCOUNT_ID: string = "default";
 
 type SeedKind = Extract<AgentTemplateItemKind, "marketplace" | "plugin">;
 
@@ -181,6 +192,8 @@ export interface TemplateSeedDeps {
   raw: string | undefined;
   templateService: Pick<AgentTemplateService, "applyManagedItems">;
   logger: Pick<Console, "log" | "error">;
+  /** The account whose template is seeded. Default: BOOTSTRAP_ACCOUNT_ID. */
+  accountId?: string;
 }
 
 export type TemplateSeedOutcome =
@@ -194,6 +207,7 @@ export async function runTemplateSeed({
   raw,
   templateService,
   logger,
+  accountId = BOOTSTRAP_ACCOUNT_ID,
 }: TemplateSeedDeps): Promise<TemplateSeedOutcome> {
   const parsed = parseTemplateSeed(raw);
   if (parsed.status === "unset") return parsed;
@@ -208,10 +222,11 @@ export async function runTemplateSeed({
       TEMPLATE_SEED_MANAGER,
       parsed.seed.kinds,
       parsed.seed.items,
+      accountId,
     );
     const skipped = result.skipped.map((s) => `${s.kind}:${s.key}`).join(",");
     logger.log(
-      `[template-seed] kinds=${parsed.seed.kinds.join(",") || "none"} created=${result.created} updated=${result.updated} unchanged=${result.unchanged} deleted=${result.deleted}${skipped ? ` skipped(hand-added)=${skipped}` : ""}`,
+      `[template-seed] account=${accountId} kinds=${parsed.seed.kinds.join(",") || "none"} created=${result.created} updated=${result.updated} unchanged=${result.unchanged} deleted=${result.deleted}${skipped ? ` skipped(hand-added)=${skipped}` : ""}`,
     );
     return { status: "applied", result };
   } catch (err) {

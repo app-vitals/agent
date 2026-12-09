@@ -2333,11 +2333,13 @@ describe("admin API — delete agent", () => {
       const slackCalls: Array<{ token: string; appId: string }> = [];
       const mintedFor: Array<string | null> = [];
       let n = 0;
+      // Only acct-1 has a stored token; tokens are per account with no
+      // deployment-wide default (account-consistency-6.3).
       const slackConfigTokens = {
         get: async (a: string | null) =>
-          a === null ? { accountId: null } : null,
+          a === "acct-1" ? { accountId: "acct-1" } : null,
         resolveForAccount: async (a: string) =>
-          a === "acct-1" ? { accountId: "acct-1" } : { accountId: null },
+          a === "acct-1" ? { accountId: "acct-1" } : null,
         withSlackConfigAccessToken: async <T>(
           scope: string | null,
           fn: (t: string) => Promise<T>,
@@ -2362,7 +2364,8 @@ describe("admin API — delete agent", () => {
             findUnique: async () => ({
               id: AGENT_ID,
               name: "Test Agent",
-              accountId: opts.accountId ?? null,
+              accountId:
+                opts.accountId === undefined ? "acct-1" : opts.accountId,
             }),
           },
           agentEnv: {
@@ -2410,10 +2413,20 @@ describe("admin API — delete agent", () => {
       expect(slackCalls).toEqual([{ token: "minted-1", appId: "A123" }]);
     });
 
-    it("the agent's account row is used (not the default)", async () => {
+    it("the agent's account row is used", async () => {
       const { app, mintedFor } = setup({ accountId: "acct-1" });
       await del(app);
       expect(mintedFor).toEqual(["acct-1"]);
+    });
+
+    it("another account's row never applies: the Slack app is a manual step", async () => {
+      const { app, slackCalls, mintedFor } = setup({ accountId: "acct-2" });
+      const body = await (await del(app)).json();
+      expect(mintedFor).toEqual([]);
+      expect(slackCalls).toEqual([]);
+      expect(
+        (body.manualStepsRequired as { key: string }[]).map((s) => s.key),
+      ).toContain("SLACK_APP_ID");
     });
 
     it("a pasted xoxpToken wins over the stored token", async () => {

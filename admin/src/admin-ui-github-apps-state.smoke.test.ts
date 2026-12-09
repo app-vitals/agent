@@ -1,9 +1,10 @@
 /**
  * admin/src/admin-ui-github-apps-state.smoke.test.ts
  * Smoke tests (app.request()) for per-account GitHub Apps state on the agent
- * page: the real fallback-aware probe over a fake App service, the agent's
- * accountId passed through, an account's own App winning over the
- * deployment-wide one. No DB, no network.
+ * page: the real probe over a fake App service, the agent's accountId passed
+ * through, and only the account's own Apps counting (Apps are per account
+ * with no deployment-wide fallback, account-consistency-6.3). No DB, no
+ * network.
  */
 
 import { beforeAll, describe, expect, it } from "bun:test";
@@ -23,15 +24,13 @@ const json = (b: unknown, status = 200) =>
   });
 
 type Role = "lookup" | "installer";
-/** key: `${role}:${accountId | "deployment"}` */
+/** key: `${role}:${accountId}` */
 type Rows = Partial<Record<`${Role}:${string}`, true>>;
 
-/** Fake App service with the real get() semantics: own row, else deployment-wide. */
+/** Fake App service with the real get() semantics: the account's own row only. */
 function fakeAppService(rows: Rows) {
   const find = (role: Role, accountId?: string | null): boolean =>
-    Boolean(
-      (accountId && rows[`${role}:${accountId}`]) || rows[`${role}:deployment`],
-    );
+    Boolean(accountId && rows[`${role}:${accountId}`]);
   return {
     get: async (role: Role, accountId?: string | null) =>
       find(role, accountId) ? { enterpriseSlug: "ent" } : null,
@@ -109,7 +108,7 @@ describe("admin UI — GitHub Apps state per account", () => {
       headers: { Cookie: `admin_session=${cookie}` },
     });
 
-  it("regression: lookup App only on the viewing account, nothing deployment-wide, still renders Apps and Sync cards", async () => {
+  it("regression: lookup App only on the viewing account still renders Apps and Sync cards", async () => {
     const res = await get(setup({ "lookup:acct-1": true }), admin);
     expect(res.status).toBe(200);
     const html = await res.text();
@@ -126,9 +125,9 @@ describe("admin UI — GitHub Apps state per account", () => {
     );
   });
 
-  it("an account's own installer App plus deployment-wide lookup resolves per role to both", async () => {
+  it("an account's own installer and lookup Apps resolve to both", async () => {
     const res = await get(
-      setup({ "lookup:deployment": true, "installer:acct-1": true }),
+      setup({ "lookup:acct-1": true, "installer:acct-1": true }),
       admin,
     );
     const html = await res.text();
@@ -136,14 +135,14 @@ describe("admin UI — GitHub Apps state per account", () => {
     expect(html).not.toContain('data-reason="lookup-only"');
   });
 
-  it("falls back to the deployment-wide Apps when the account has none", async () => {
+  it("another account's installer never completes this account's pair (no inheritance)", async () => {
     const res = await get(
-      setup({ "lookup:deployment": true, "installer:deployment": true }),
+      setup({ "lookup:acct-1": true, "installer:acct-2": true }),
       admin,
     );
     const html = await res.text();
-    expect(html).toContain('id="github-installation-card"');
-    expect(html).toContain('id="github-sync-btn"');
+    expect(html).toContain('data-reason="lookup-only"');
+    expect(html).not.toContain('id="github-sync-btn"');
   });
 
   it("no Apps configured anywhere: an admin still gets lookup_missing, not hidden cards", async () => {
@@ -208,7 +207,7 @@ describe("admin UI — enterprise org calls carry the agent's account", () => {
     ]);
   });
 
-  it("an agent with no account keeps the deployment-wide calls", async () => {
+  it("an agent with no account sends no accountId", async () => {
     expect(await drive(null)).toEqual([
       `/github-enterprise/orgs?agentId=${AGENT_ID}&appId=7`,
       "/github-enterprise/orgs/acme/install",

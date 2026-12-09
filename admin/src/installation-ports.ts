@@ -41,7 +41,7 @@ export interface AgentAppRef {
 
 export interface InstallationAgentRecord {
   id: string;
-  /** The agent's account; selects that account's GitHub App pair (null/absent: deployment-wide). */
+  /** The agent's account; selects that account's GitHub App pair (null/absent: none). */
   accountId?: string | null;
   repos: string[];
   githubUsername: string | null;
@@ -85,7 +85,7 @@ export function agentApps(
 export interface AppIdentity {
   clientId?: string;
   slug?: string;
-  /** Account whose installer App makes the calls (null/absent: deployment-wide pair). */
+  /** Account whose installer App makes the calls (null/absent: none, Apps are per account). */
   accountId?: string | null;
 }
 

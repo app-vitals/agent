@@ -3,7 +3,11 @@
  *
  * multi-account-2.6: moves agents, members and deployment-wide settings
  * between accounts in the admin database, driven by a mapping file kept
- * outside the repo. Members move in place (same AccountMember.id), so every
+ * outside the repo. Since account-consistency-6.3 every setting (GitHub Apps,
+ * Slack config token, agent templates) belongs to an account and there are no
+ * deployment-wide rows left: a `settings` entry is a no-op when the target
+ * account already has its own row and is refused otherwise, and a reverse
+ * never moves a setting back to deployment-wide (it is skipped). Members move in place (same AccountMember.id), so every
  * row keyed by the member id (AgentMember, ChatThreadWatch, PushSubscription,
  * UserPrefs) keeps pointing at them.
  *
@@ -238,13 +242,14 @@ interface SettingRow {
   accountId: string | null;
 }
 
-/** The setting row for `scope` (null = deployment-wide), if any. */
+/** The account's setting row, if any. A null (deployment-wide) scope has none. */
 async function findSetting(
   db: Db,
   kind: SettingKind,
   specialty: string | null,
   accountId: string | null,
 ): Promise<SettingRow | null> {
+  if (accountId === null) return null;
   const select = { id: true, accountId: true } as const;
   switch (kind) {
     case "githubLookupApp":
@@ -590,6 +595,12 @@ export async function planReverse(
           skipped.push(`${label} ${c.rowId}: no longer in ${scopeLabel(c.to)}`);
           break;
         }
+        if (c.from === null) {
+          skipped.push(
+            `${label} ${c.rowId}: stays in ${scopeLabel(c.to)} (settings are per account; there is no deployment-wide scope to move it back to)`,
+          );
+          break;
+        }
         if (!(await accountExists(c.from))) {
           reasons.push(`${label} ${c.rowId}: account "${c.from}" is gone`);
           break;
@@ -757,6 +768,11 @@ async function writeChange(tx: Db, c: Change): Promise<void> {
       });
       return;
     case "moveSetting": {
+      if (c.to === null) {
+        throw new Error(
+          `cannot move ${settingLabel(c.setting, c.specialty)} ${c.rowId} to deployment-wide: settings are per account`,
+        );
+      }
       const data = { accountId: c.to };
       switch (c.setting) {
         case "githubLookupApp":

@@ -1097,8 +1097,8 @@ export async function startAdmin(
   console.log(`[admin] admin service listening on port ${port}`);
 
   // Template seed (TMK-3.2): apply SHIPWRIGHT_TEMPLATE_SEED (Helm
-  // admin.templateSeed) to the deployment-wide template through the template
-  // service, whose fan-out reconciles the agents. Migrations already ran
+  // admin.templateSeed) to the bootstrap account's template through the
+  // template service, whose fan-out reconciles the agents. Migrations already ran
   // above. Fire-and-forget: it never throws (an invalid seed logs one error
   // and writes nothing) and must not delay serving.
   void runTemplateSeed({
