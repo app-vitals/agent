@@ -64,9 +64,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type ChildOutcome,
-  Diagnostics,
   breakDetailLines,
   childTimeoutMs,
+  Diagnostics,
   describeSpawn,
   parseBreakReport,
   summarizeOutcome,
@@ -484,16 +484,18 @@ export function createConsumersClient(
   };
 }
 
-function classifyOpenApi(
+export interface OpenApiDeps {
+  mergeBase?: (base: string, head: string) => string;
+  readSpec?: (rev: string, path: string) => string | null;
+  oasdiff?: (baseSpec: string, headSpec: string) => OasdiffOutcome;
+  diag?: Diagnostics;
+}
+
+export function classifyOpenApi(
   specs: string[],
   base: string,
   head: string,
-  deps: {
-    mergeBase?: (base: string, head: string) => string;
-    readSpec?: (rev: string, path: string) => string | null;
-    oasdiff?: (baseSpec: string, headSpec: string) => OasdiffOutcome;
-    diag?: Diagnostics;
-  },
+  deps: OpenApiDeps,
 ): Classification {
   const { mergeBase, readSpec, oasdiff, diag } = deps;
   if (!mergeBase || !readSpec || !oasdiff) {

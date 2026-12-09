@@ -42,6 +42,16 @@ The gate captures bounded stdout/stderr from every child it runs (git, tsc, pris
 
 Any other contract path has no classifier. A PR that changes one, or a breaking OpenAPI, migration or TypeScript change, fails the `gates` CI job until the change was planned: plan it via the shipwright plan-session so a task is linked to the PR, and every downstream consumer has a task depending on `<task id>@released`. When a PR changes several kinds of path, every classifier must be clean to skip the pairing. The check reports only how many downstream tasks are missing, never which repos. There is no override label. PRs that touch no contract path (test files under `lib`, `runtime` and `admin/src` do not count), and push events, are unaffected. Fork PRs receive no secrets, so if they change a contract path the gate fails closed; a maintainer re-runs it from a branch in this repository.
 
+### Reproduce the gate locally
+
+`bun scripts/check-breaking-change-local.ts <pr-number | base..head>` runs the exported-TypeScript classifier (and the OpenAPI classifier when `oasdiff` is installed) against a PR or a revision range without checking anything out in your working tree. It prints the exports verdict, per-phase timing and the break report, and keeps the scratch directory, printing its path, so a failure can be inspected.
+
+- **Prisma clients:** the wrapper runs `db:generate` for `admin` and `chat` first. The generated clients are gitignored, and a stale `admin/prisma/client` makes the head `tsc` emit fail, which the gate reports as `failed`.
+- **Check out the head first:** `db:generate` runs in your checkout and the head side uses its Prisma clients, so for a head that changes `admin/prisma/schema` or `chat/prisma/schema.prisma` the verdict is only faithful when your checkout is at that head. The wrapper warns (and continues) when your checkout's HEAD differs from the resolved head.
+- **Runtime:** several minutes (declaration emit for both sides, then a pinned `npx @clerk/break-check`). Raise `BREAKING_CHANGE_CHILD_TIMEOUT_MS` if a child times out.
+- **`BREAK_CHECK_ALL=1`:** snapshot every exported subpath instead of only the affected ones (much slower).
+- **`oasdiff`:** needed for the OpenAPI surface. When it is not on `PATH` the wrapper prints a skip message and does not check OpenAPI; it never reports that surface as clean.
+
 ### Running integration and smoke locally
 
 The integration and smoke layers need Postgres. CI uses a `postgres:18` service container (user `agent`, password `agent`, database `agent_admin_test`, port 5432); mirror that locally with a Postgres 18 install, driven by `pg_ctl`. The repo has no `mise.toml`, so install Postgres explicitly with `mise use -g postgres@18` (or your system package, e.g. `postgresql-18`, making sure its `bin/` with `initdb` and `pg_ctl` is on `PATH`):
