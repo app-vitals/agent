@@ -510,6 +510,21 @@ describe("/admin/settings/templates with several accounts", () => {
     expect(rows[0]?.accountId).toBe("acct-2");
   });
 
+  it("a stale form naming a deleted account 404s and writes nothing", async () => {
+    const { app, rows } = setup();
+    const res = await app.request(
+      `${BASE}/items`,
+      form({
+        accountId: "acct-gone",
+        specialty: "",
+        kind: "tool",
+        key: "Bash",
+      }),
+    );
+    expect(res.status).toBe(404);
+    expect(rows).toEqual([]);
+  });
+
   it("edits one account at a time and keeps the other untouched", async () => {
     const { app, rows } = setup();
     await app.request(

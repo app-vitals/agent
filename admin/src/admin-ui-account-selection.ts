@@ -49,6 +49,18 @@ export function resolveSingleAdminAccountId(
   return sorted[0]?.id;
 }
 
+/**
+ * True when a non-empty explicit id names no known account. Write routes
+ * reject this (e.g. a stale form whose account was deleted) instead of
+ * falling back to the first account; reads keep the fallback.
+ */
+export function isUnknownAccountId(
+  accounts: readonly { id: string }[],
+  id: string | undefined,
+): boolean {
+  return !!id && !accounts.some((a) => a.id === id);
+}
+
 /** Request wrapper over {@link resolveSingleAdminAccountId} (query + cookie). */
 export function selectedSingleAdminAccountId(
   c: Context,

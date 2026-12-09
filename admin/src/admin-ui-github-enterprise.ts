@@ -9,7 +9,10 @@
 
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import type { AdminUIEnv } from "./admin-ui.ts";
-import { selectedSingleAdminAccountId } from "./admin-ui-account-selection.ts";
+import {
+  isUnknownAccountId,
+  selectedSingleAdminAccountId,
+} from "./admin-ui-account-selection.ts";
 import {
   ADMIN_GITHUB_ENTERPRISE_PATH as BASE,
   type GheOrgs,
@@ -108,18 +111,25 @@ export function registerAdminGithubEnterpriseRoutes(
    */
   const scopeOf = async (c: Context<AdminUIEnv>, form?: FormData) => {
     let accountId: string | undefined;
+    let unknown = false;
     if (deps.accounts) {
       const accounts = await deps.accounts.listWithCounts().catch(() => []);
+      const explicit = (form ? field(form, "accountId") : "") || undefined;
+      // A form naming a vanished account (stale tab) must not write to
+      // another one; POST routes turn this into a 404.
+      unknown = isUnknownAccountId(accounts, explicit);
       accountId = selectedSingleAdminAccountId(
         c,
         accounts,
         deps.accountCookieName,
-        (form ? field(form, "accountId") : "") || undefined,
+        explicit,
       );
     }
     const q = accountId ? `accountId=${encodeURIComponent(accountId)}` : "";
-    return { accountId, q };
+    return { accountId, q, unknown };
   };
+  const accountNotFound = () =>
+    new Response("Account not found", { status: 404 });
   const withQuery = (path: string, q: string) =>
     q ? `${path}${path.includes("?") ? "&" : "?"}${q}` : path;
 
@@ -204,12 +214,13 @@ export function registerAdminGithubEnterpriseRoutes(
     const role = c.req.param("role");
     if (!isRole(role)) return new Response("Not Found", { status: 404 });
     const form = await readForm(c);
+    const { q, unknown } = await scopeOf(c, form);
+    if (unknown) return accountNotFound();
     const enterpriseSlug = field(form, "enterpriseSlug");
     const key = await readPrivateKeyField(form);
     if (!key.ok) {
       return renderPage(c, { error: key.error, status: 400 }, form);
     }
-    const { q } = await scopeOf(c, form);
     const r = await call(
       c,
       "PUT",
@@ -233,7 +244,8 @@ export function registerAdminGithubEnterpriseRoutes(
       const role = c.req.param("role");
       if (!isRole(role)) return new Response("Not Found", { status: 404 });
       const form = await readForm(c);
-      const { q } = await scopeOf(c, form);
+      const { q, unknown } = await scopeOf(c, form);
+      if (unknown) return accountNotFound();
       const r = await call<{ warnings?: string[] }>(
         c,
         "POST",
@@ -259,7 +271,8 @@ export function registerAdminGithubEnterpriseRoutes(
       const role = c.req.param("role");
       if (!isRole(role)) return new Response("Not Found", { status: 404 });
       const form = await readForm(c);
-      const { q } = await scopeOf(c, form);
+      const { q, unknown } = await scopeOf(c, form);
+      if (unknown) return accountNotFound();
       const r = await call(
         c,
         "DELETE",

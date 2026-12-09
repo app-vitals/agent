@@ -311,6 +311,30 @@ describe("navbar account selection", () => {
     );
     expect(await appService.list("acct-1")).toEqual([]);
   });
+
+  it("a stale form naming a deleted account 404s and touches no account", async () => {
+    const { app, appService } = setup({ accounts: true });
+    await app.request(
+      `${BASE}/apps/installer`,
+      saveForm("1", "inst", { enterpriseSlug: "ent", accountId: "acct-1" }),
+    );
+    const stale = { accountId: "acct-gone" };
+
+    const put = await app.request(
+      `${BASE}/apps/lookup`,
+      saveForm("8", "stale-lookup", stale),
+    );
+    expect(put.status).toBe(404);
+    const v = await app.request(`${BASE}/apps/installer/validate`, form(stale));
+    expect(v.status).toBe(404);
+    const d = await app.request(`${BASE}/apps/installer/delete`, form(stale));
+    expect(d.status).toBe(404);
+
+    const acct1 = await appService.list("acct-1");
+    expect(acct1.map((r) => r.slug)).toEqual(["inst"]);
+    expect(acct1[0]?.lastValidationStatus).not.toBe("valid");
+    expect(await appService.list("acct-2")).toEqual([]);
+  });
 });
 
 const upload = (fields: Record<string, string>, file?: File) => {

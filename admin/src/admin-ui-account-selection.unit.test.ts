@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from "bun:test";
 import {
+  isUnknownAccountId,
   resolveAdminAccountId,
   resolveSingleAdminAccountId,
 } from "./admin-ui-account-selection.ts";
@@ -111,5 +112,14 @@ describe("resolveSingleAdminAccountId", () => {
 
   it("is undefined with no accounts", () => {
     expect(resolveSingleAdminAccountId({ accounts: [] })).toBeUndefined();
+  });
+});
+
+describe("isUnknownAccountId", () => {
+  it("flags only a non-empty id that matches no account", () => {
+    expect(isUnknownAccountId(ACCOUNTS, "nope")).toBe(true);
+    expect(isUnknownAccountId(ACCOUNTS, "a1")).toBe(false);
+    expect(isUnknownAccountId(ACCOUNTS, "")).toBe(false);
+    expect(isUnknownAccountId(ACCOUNTS, undefined)).toBe(false);
   });
 });

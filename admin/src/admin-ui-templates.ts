@@ -13,7 +13,10 @@ import { accountIdFromScope } from "./account-agent-create.ts";
 import type { AccountMemberService } from "./account-members.ts";
 import type { AccountService } from "./accounts.ts";
 import type { AdminUIEnv } from "./admin-ui.ts";
-import { selectedSingleAdminAccountId } from "./admin-ui-account-selection.ts";
+import {
+  isUnknownAccountId,
+  selectedSingleAdminAccountId,
+} from "./admin-ui-account-selection.ts";
 import type { SettingsNav } from "./admin-ui-settings-layout.ts";
 import {
   ADMIN_TEMPLATES_PATH as BASE,
@@ -33,7 +36,7 @@ import type {
 } from "./agent-templates.ts";
 import { stageConfigAudit } from "./audit-config-detail.ts";
 import type { CallerScopeResolver } from "./caller-scope.ts";
-import { ApiError, ForbiddenError } from "./errors.ts";
+import { ApiError, ForbiddenError, NotFoundError } from "./errors.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 
 export interface AdminTemplatesRouteDeps {
@@ -128,10 +131,15 @@ export function registerAdminTemplatesRoutes(
     c: Context<AdminUIEnv>,
     actor: TemplateActor,
     requested: string | undefined,
+    /** Writes: an unknown named account is a 404, not the first account. */
+    strict = false,
   ): Promise<string> {
     if (actor.kind === "account") return requested ?? "";
     if (!deps.accounts) return requested ?? "";
     const accounts = await deps.accounts.listWithCounts();
+    if (strict && isUnknownAccountId(accounts, requested)) {
+      throw new NotFoundError("account not found");
+    }
     return (
       selectedSingleAdminAccountId(
         c,
@@ -276,10 +284,13 @@ export function registerAdminTemplatesRoutes(
     try {
       scope = resolveScope(
         actor,
-        await defaultedAccount(c, actor, requested.accountId),
+        await defaultedAccount(c, actor, requested.accountId, true),
         requested.specialty,
       );
-    } catch {
+    } catch (err) {
+      if (err instanceof NotFoundError) {
+        return new Response("Account not found", { status: 404 });
+      }
       return new Response("Forbidden", { status: 403 });
     }
     try {
