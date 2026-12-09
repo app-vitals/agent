@@ -24,6 +24,7 @@
     "./platform-routes": "./src/platform-routes.ts",
     "./prisma-client": "./src/prisma-client.ts",
     "./specialty-types": "./src/specialty-types.ts",
+    "./default-credential-routes": "./src/default-credential-routes.ts",
     "./brand-tokens.json": "./src/brand-tokens.json",
     "./theme-tokens.json": "./src/theme-tokens.json",
     "./*": "./src/*.ts",

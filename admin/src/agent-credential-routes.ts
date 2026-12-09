@@ -36,6 +36,7 @@ import {
   PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX,
   type PlatformCredentialRouteGroup,
   type PlatformCredentialRouteUrls,
+  type PlatformGitRouteOptions,
 } from "./default-credential-routes.ts";
 import {
   ApiError,
@@ -576,6 +577,20 @@ export class AgentCredentialRouteService {
     return this.listPlatformGroups(agentId);
   }
 
+  /** The agent's repos and whether it has a GitHub App, for the git group. */
+  private async gitRouteOptions(
+    agentId: string,
+  ): Promise<PlatformGitRouteOptions> {
+    const [agent, apps] = await Promise.all([
+      this.prisma.agent.findUnique({
+        where: { id: agentId },
+        select: { repos: true },
+      }),
+      this.prisma.agentGitHubApp.count({ where: { agentId } }),
+    ]);
+    return { repos: agent?.repos ?? [], hasGitHubApp: apps > 0 };
+  }
+
   /**
    * The generated routes of the agent's switched-on groups, as read views
    * (only when the platform URLs are configured). A route whose definition
@@ -590,11 +605,17 @@ export class AgentCredentialRouteService {
       orderBy: { name: "asc" },
     });
     const views: AgentCredentialRouteView[] = [];
+    // The git group is built from the agent's repo list and how it
+    // authenticates, read now so a list change shows on the next read.
+    const git = groups.some((g) => g.name === "git")
+      ? await this.gitRouteOptions(agentId)
+      : undefined;
     for (const group of groups) {
       const inputs = generatePlatformCredentialRoutes({
         agentId,
         groups: [group.name],
         urls: this.platform.urls,
+        ...(git ? { git } : {}),
       });
       for (const input of inputs) {
         if (views.some((v) => v.name === input.name)) continue;

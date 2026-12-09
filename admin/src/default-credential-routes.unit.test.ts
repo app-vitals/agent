@@ -7,10 +7,13 @@ import {
   CHAT_POLICY,
   DEFAULT_CREDENTIAL_ROUTE_URL_ENV,
   type DefaultCredentialRoutesOptions,
+  buildGitRepoScope,
   deriveAdminPolicy,
+  generateGitCredentialRoute,
   generatePlatformCredentialRoutes,
   PLATFORM_CREDENTIAL_ROUTE_GROUP_ROUTES,
   PLATFORM_CREDENTIAL_ROUTE_GROUPS,
+  selectGitCredentialSource,
   TASK_STORE_POLICY,
 } from "./default-credential-routes.ts";
 import { ConflictError } from "./errors.ts";
@@ -276,8 +279,9 @@ describe("generatePlatformCredentialRoutes", () => {
     chatUrl: OPTS.chatUrl,
   };
 
-  it("has one group today, api, covering the three default routes", () => {
-    expect([...PLATFORM_CREDENTIAL_ROUTE_GROUPS]).toEqual(["api"]);
+  it("has the api group (three default routes) and the git group (generated from repos)", () => {
+    expect([...PLATFORM_CREDENTIAL_ROUTE_GROUPS]).toEqual(["api", "git"]);
+    expect([...PLATFORM_CREDENTIAL_ROUTE_GROUP_ROUTES.git]).toEqual([]);
     expect([...PLATFORM_CREDENTIAL_ROUTE_GROUP_ROUTES.api]).toEqual([
       "task-store",
       "admin",
@@ -369,5 +373,89 @@ describe("generatePlatformCredentialRoutes", () => {
       admin: "SHIPWRIGHT_API_URL",
       chat: "SHIPWRIGHT_CHAT_SERVICE_URL",
     });
+  });
+});
+
+describe("git route generation", () => {
+  it("scopes to every repo across several owners, deduped and lowercased", () => {
+    expect(
+      buildGitRepoScope([
+        "acme/app",
+        "Globex/Tools",
+        "https://github.com/initech/site.git",
+        "ACME/app",
+        "acme/lib",
+      ]),
+    ).toEqual(["/acme/app", "/globex/tools", "/initech/site", "/acme/lib"]);
+  });
+
+  it("skips malformed entries", () => {
+    expect(
+      buildGitRepoScope(["", "acme", "acme/", "/x", "a/b/c", "a b/c", "../x"]),
+    ).toEqual([]);
+  });
+
+  it("selects github-app for App agents and agent-env:GH_TOKEN for PAT agents", () => {
+    expect(selectGitCredentialSource(true)).toBe("github-app");
+    expect(selectGitCredentialSource(false)).toBe("agent-env:GH_TOKEN");
+  });
+
+  it("builds a valid git route on github.com", () => {
+    const route = generateGitCredentialRoute({
+      repos: ["acme/app", "globex/tools"],
+      hasGitHubApp: true,
+    });
+    expect(route).toEqual({
+      name: "git",
+      kind: "git",
+      upstream: "https://github.com",
+      credentialSource: "github-app",
+      policy: {
+        methods: ["GET", "POST"],
+        paths: ["/acme/app", "/globex/tools"],
+      },
+    });
+    expect(() => validateCredentialRouteInput(route as never)).not.toThrow();
+  });
+
+  it("generates no route with no valid repo (fail closed)", () => {
+    expect(
+      generateGitCredentialRoute({ repos: ["nope"], hasGitHubApp: false }),
+    ).toBeNull();
+    expect(
+      generatePlatformCredentialRoutes({
+        agentId: AGENT,
+        groups: ["git"],
+        urls: {},
+        git: { repos: [], hasGitHubApp: false },
+      }),
+    ).toEqual([]);
+  });
+
+  it("generates the git group only when it is on and given inputs", () => {
+    const git = { repos: ["acme/app"], hasGitHubApp: false };
+    const on = generatePlatformCredentialRoutes({
+      agentId: AGENT,
+      groups: ["git"],
+      urls: {},
+      git,
+    });
+    expect(on.map((r) => r.name)).toEqual(["git"]);
+    expect(on[0]?.credentialSource).toBe("agent-env:GH_TOKEN");
+    expect(
+      generatePlatformCredentialRoutes({
+        agentId: AGENT,
+        groups: ["api"],
+        urls: {},
+        git,
+      }),
+    ).toEqual([]);
+    expect(
+      generatePlatformCredentialRoutes({
+        agentId: AGENT,
+        groups: ["git"],
+        urls: {},
+      }),
+    ).toEqual([]);
   });
 });
