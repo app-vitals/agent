@@ -37,6 +37,8 @@ export interface AuditEventsPageOptions {
   filters: AuditEventsFilterValues;
   nextCursor: string | null;
   error?: string;
+  /** The URL explicitly asked for all accounts; paging keeps that choice. */
+  allAccounts?: boolean;
   /** Settings sidebar nav; defaults to the audit-events-only nav. */
   nav?: SettingsNav;
 }
@@ -58,12 +60,17 @@ function utcStamp(d: Date): string {
   return new Date(d).toISOString().slice(0, 19).replace("T", " ");
 }
 
-function olderHref(filters: AuditEventsFilterValues, cursor: string): string {
+function olderHref(
+  filters: AuditEventsFilterValues,
+  cursor: string,
+  allAccounts = false,
+): string {
   const params = new URLSearchParams();
   for (const k of FILTER_KEYS) {
     const v = filters[k];
     if (v) params.set(k, v);
   }
+  if (allAccounts && !filters.accountId) params.set("accountId", "");
   params.set("cursor", cursor);
   return `${ADMIN_AUDIT_EVENTS_PATH}?${params.toString()}`;
 }
@@ -77,7 +84,10 @@ function textInput(
   return `<label>${escapeHtml(label)} <input name="${name}" type="${type}" class="form-input" value="${escapeHtml(filters[name] ?? "")}" /></label>`;
 }
 
-function renderFilterForm(filters: AuditEventsFilterValues): string {
+function renderFilterForm(
+  filters: AuditEventsFilterValues,
+  allAccounts = false,
+): string {
   const options = ["", ...OUTCOMES]
     .map(
       (o) =>
@@ -86,7 +96,7 @@ function renderFilterForm(filters: AuditEventsFilterValues): string {
     .join("");
   return `<form method="GET" action="${ADMIN_AUDIT_EVENTS_PATH}" class="card" style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-bottom:12px">
     ${textInput("agentId", "Agent ID", filters)}
-    ${textInput("accountId", "Account ID", filters)}
+    ${filters.accountId || allAccounts ? `<input type="hidden" name="accountId" value="${escapeHtml(filters.accountId ?? "")}" />` : ""}
     ${textInput("actorName", "Actor", filters)}
     ${textInput("action", "Action", filters)}
     <label>Outcome <select name="outcome" class="form-input">${options}</select></label>
@@ -145,7 +155,7 @@ export function renderAuditEventsPage(opts: AuditEventsPageOptions): string {
     ? `<div class="alert alert-error">${escapeHtml(opts.error)}</div>`
     : "";
   const older = opts.nextCursor
-    ? `<p><a class="btn btn-secondary" href="${escapeHtml(olderHref(opts.filters, opts.nextCursor))}">Older</a></p>`
+    ? `<p><a class="btn btn-secondary" href="${escapeHtml(olderHref(opts.filters, opts.nextCursor, opts.allAccounts))}">Older</a></p>`
     : "";
 
   return renderAdminPage({
@@ -157,7 +167,7 @@ export function renderAuditEventsPage(opts: AuditEventsPageOptions): string {
       active: ADMIN_AUDIT_EVENTS_PATH,
       toolbarPath: "/admin/settings",
       isAdmin: true,
-      body: `${error}${renderFilterForm(opts.filters)}<div class="card">
+      body: `${error}${renderFilterForm(opts.filters, opts.allAccounts)}<div class="card">
       <table class="data-table">
         <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Outcome${renderHelpTip("audit-event-outcome", "Outcome")}</th><th>IP</th><th>Request ID</th></tr></thead>
         <tbody>${rows}</tbody>
