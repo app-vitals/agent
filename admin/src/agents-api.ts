@@ -1330,7 +1330,7 @@ const listCredentialRoutesRoute = createRoute({
   path: "/agents/{id}/credential-routes",
   summary: "List credential routes",
   description:
-    "Returns the agent's credential routes by name. A literal credential is shown as `***`; its value is never returned. While a platform route group is switched on for the agent, the group's routes (`api`: `task-store`, `admin`, `chat`) are generated from code and listed with the id `platform:<name>`; they have no stored row (update and delete answer 404), and a stored route of the same name is left out until the group is switched off.",
+    "Returns the agent's credential routes by name. A literal credential is shown as `***`; its value is never returned. While a platform route group is switched on for the agent, the group's routes (`api`: `task-store`, `admin`, `chat`; `git`: `git`, scoped to the agent's repos) are generated from code and listed with the id `platform:<name>`; they have no stored row (update and delete answer 404), and a stored route of the same name is left out until the group is switched off.",
   request: { params: AgentIdParamSchema },
   responses: {
     200: {
@@ -1437,7 +1437,7 @@ const setCredentialRouteGroupRoute = createRoute({
   path: "/agents/{id}/credential-route-groups/{group}",
   summary: "Switch a platform credential route group on or off",
   description:
-    "Temporary migration tooling (removed with the credential-hiding rollout). Switches one platform route group (`api`) on or off for the agent and returns the groups now on; the agent's generated routes follow on its next sync, and switching off restores direct access. Idempotent. Only an admin or a `platform.ops` key may call this: agent tokens (runtime and tools), `platform.read` keys and non-admin session members get 403. 422 on an unknown group or agent.",
+    "Temporary migration tooling (removed with the credential-hiding rollout). Switches one platform route group (`api` or `git`) on or off for the agent and returns the groups now on; the agent's generated routes follow on its next sync, and switching off restores direct access. Idempotent. Only an admin or a `platform.ops` key may call this: agent tokens (runtime and tools), `platform.read` keys and non-admin session members get 403. 422 on an unknown group or agent.",
   request: {
     params: AgentCredentialRouteGroupParamSchema,
     body: {
