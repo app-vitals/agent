@@ -25,8 +25,12 @@
  * - Socket: created in a directory owned by this uid with no group/other
  *   access, and itself mode 0600, so only the agent's user can connect.
  *
- * Which token a request gets is the injected GhSocketCredentialSource;
- * appTokenGhCredentialSource is the conservative default over the App tokens.
+ * Which token a request gets is the injected GhSocketCredentialSource. It sees
+ * the method, path and query, the body of a GraphQL request (read here, up to
+ * GH_SOCKET_MAX_GRAPHQL_BODY, and forwarded unchanged) and the org of a
+ * `GH_TOKEN=broker-managed:<org>` placeholder override; it may refuse with a
+ * message for gh (403). appTokenGhCredentialSource picks the org's token over
+ * the App tokens (credential-broker-gh-owner.ts).
  * Runs inside the non-dumpable broker child (credential-broker-child.ts).
  */
 
@@ -42,10 +46,15 @@ import {
   BROKER_DROP_REQUEST_HEADERS,
   BROKER_DROP_RESPONSE_HEADERS,
 } from "./credential-broker.ts";
+import type { AppTokenStore } from "./credential-broker-app-tokens.ts";
 import {
-  type AppTokenStore,
-  ownerFromRequest,
-} from "./credential-broker-app-tokens.ts";
+  GH_OVERRIDE_HINT,
+  GhNodeOwnerResolver,
+  type GhNodeOwnerResolverOptions,
+  type GhSocketRefusal,
+  parseGhPlaceholder,
+  selectGhOrgToken,
+} from "./credential-broker-gh-owner.ts";
 import { createRedactor } from "./credential-broker-redact.ts";
 
 /** The only hosts a credential is ever added for. */
@@ -63,12 +72,25 @@ export interface GhSocketCredentialRequest {
   path: string;
   /** The query, with its leading `?`, or empty. */
   search: string;
+  /** The body of a `POST /graphql` request; absent for any other request. */
+  body?: string;
+  /**
+   * The lowercase org of a `GH_TOKEN=broker-managed:<org>` placeholder;
+   * absent without one.
+   */
+  override?: string;
 }
+
+export type { GhSocketRefusal } from "./credential-broker-gh-owner.ts";
+
+/** A source's answer: the token, null (none available, 503) or a refusal (403). */
+export type GhSocketCredential = string | null | GhSocketRefusal;
 
 /** Supplies the token for each API request. Its values are secrets. */
 export interface GhSocketCredentialSource {
-  /** The token to add, or null to refuse the request (503). */
-  tokenFor(request: GhSocketCredentialRequest): string | null;
+  tokenFor(
+    request: GhSocketCredentialRequest,
+  ): GhSocketCredential | Promise<GhSocketCredential>;
   /** Every token the source may hand out, for redaction. */
   secrets(): readonly string[];
 }
@@ -109,6 +131,34 @@ export interface CreateGhSocketHandlerOptions {
 }
 
 const MAX_AUDIT_PATH = 512;
+
+/** Largest GraphQL body read for org selection (gh's are a few KB). */
+export const GH_SOCKET_MAX_GRAPHQL_BODY: number = 1024 * 1024;
+
+/** The body when it fits in `max` bytes; null when it does not. */
+async function readCappedBody(
+  req: Request,
+  max: number,
+): Promise<Uint8Array | null> {
+  const declared = Number(req.headers.get("content-length") ?? "0");
+  if (declared > max) return null;
+  if (!req.body) return new Uint8Array();
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
+
 const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 const HOSTNAME = new RegExp(`^(${LABEL}(?:\\.${LABEL})+)(?::(\\d{1,5}))?$`);
 const IPV4 = /^\d+(?:\.\d+){3}$/;
@@ -206,20 +256,56 @@ export function createGhSocketHandler(
       }
     });
 
+    let forwardBody: BodyInit | null | undefined = req.body;
     if (GH_SOCKET_API_HOSTS.includes(host)) {
-      let token: string | null;
+      const placeholder = parseGhPlaceholder(req.headers.get("authorization"));
+      if (placeholder.kind === "invalid") {
+        finish("denied", 400);
+        return message(
+          400,
+          `credential broker: the GH_TOKEN override must be a GitHub org name: ${GH_OVERRIDE_HINT}`,
+        );
+      }
+      let body: string | undefined;
+      if (method === "POST" && url.pathname === "/graphql") {
+        let bytes: Uint8Array | null;
+        try {
+          bytes = await readCappedBody(req, GH_SOCKET_MAX_GRAPHQL_BODY);
+        } catch {
+          finish("error", 400);
+          return message(400, "credential broker: could not read the request");
+        }
+        if (bytes === null) {
+          finish("denied", 413);
+          return message(413, "credential broker: GraphQL request too large");
+        }
+        // The source reads the text; upstream gets the bytes unchanged.
+        body = new TextDecoder().decode(bytes);
+        forwardBody = bytes as Uint8Array<ArrayBuffer>;
+        headers.delete("content-length");
+      }
+      let answer: GhSocketCredential;
       try {
-        token = options.credentials.tokenFor({
+        answer = await options.credentials.tokenFor({
           host,
           method,
           path: url.pathname,
           search: url.search,
+          ...(body !== undefined ? { body } : {}),
+          ...(placeholder.kind === "override"
+            ? { override: placeholder.org }
+            : {}),
         });
       } catch {
         // The error text may hold a credential.
         finish("error", 502);
         return message(502, "credential broker: credential lookup failed");
       }
+      if (answer !== null && typeof answer === "object") {
+        finish("denied", 403);
+        return message(403, redactor.text(String(answer.refused)));
+      }
+      const token = answer;
       if (!token) {
         finish("unavailable", 503);
         return message(
@@ -244,7 +330,7 @@ export function createGhSocketHandler(
       upstream = await fetchFn(base.toString(), {
         method,
         headers,
-        body: hasBody ? req.body : undefined,
+        body: hasBody ? forwardBody : undefined,
         redirect: "manual",
         ...(hasBody ? { duplex: "half" } : {}),
       } as RequestInit);
@@ -275,31 +361,48 @@ export function createGhSocketHandler(
 
 // ─── App-token source ─────────────────────────────────────────────────────────
 
+export interface AppTokenGhCredentialOptions
+  extends GhNodeOwnerResolverOptions {
+  /** Shared resolver (and its ID cache); built from the options when absent. */
+  resolver?: GhNodeOwnerResolver;
+}
+
 /**
- * The conservative source over the broker's App tokens: the owner named in a
- * REST path (`/repos/<owner>/...`, `/orgs/<owner>`, `/users/<owner>`) gets its
- * token; a request naming no owner gets the default token only while no
- * per-owner tokens are held (a single installation), and is refused
- * otherwise. Never another owner's token.
+ * The source over the broker's App tokens:
+ * - No per-owner tokens (a pinned installation, or a default-only store such
+ *   as a PAT): the default token for every request; nothing is parsed.
+ * - One org: that org's token for every request (GitHub enforces the token's
+ *   scope); an override naming another org is refused.
+ * - Several orgs: the org the request names, else the org owning its node
+ *   IDs, else the override; refused otherwise, and when it names two orgs
+ *   (selectGhOrgToken). Never the default token, never another org's.
  */
 export function appTokenGhCredentialSource(
   store: Pick<AppTokenStore, "tokenFor" | "secrets" | "snapshot">,
+  options: AppTokenGhCredentialOptions = {},
 ): GhSocketCredentialSource {
+  const resolver = options.resolver ?? new GhNodeOwnerResolver(options);
   return {
-    tokenFor(request) {
-      const owner = ownerFromRequest(
-        "http",
-        request.method,
-        request.path,
-        request.search,
-      );
-      if (
-        owner === null &&
-        Object.keys(store.snapshot().ownerTokens).length > 0
-      ) {
-        return null;
+    async tokenFor(request) {
+      const snapshot = store.snapshot();
+      const owners = new Map(Object.entries(snapshot.ownerTokens));
+      if (owners.size === 0) return store.tokenFor(null);
+      const override = request.override ?? null;
+      if (owners.size === 1) {
+        const [org, token] = [...owners][0] as [string, string];
+        if (override !== null && override !== org) {
+          return {
+            refused: `credential broker: no GitHub token for org '${override}' (held: ${org})`,
+          };
+        }
+        return token;
       }
-      return store.tokenFor(owner);
+      return selectGhOrgToken({
+        request,
+        override,
+        held: { owners, defaultToken: snapshot.defaultToken ?? null },
+        resolver,
+      });
     },
     secrets: () => store.secrets(),
   };

@@ -6,6 +6,7 @@ import {
   type GhSocketCredentialRequest,
   type GhSocketCredentialSource,
   GH_SOCKET_API_HOSTS,
+  GH_SOCKET_MAX_GRAPHQL_BODY,
   isGhApiHost,
   parseGhSocketHost,
 } from "./credential-broker-gh-socket.ts";
@@ -257,6 +258,104 @@ describe("gh socket handler: credential", () => {
   });
 });
 
+describe("gh socket handler: org selection inputs", () => {
+  it("hands the source a GraphQL body and forwards the same bytes", async () => {
+    const source = staticSource(TOKEN);
+    const h = harness({ source });
+    const body = JSON.stringify({
+      query: 'query($o:String!){repository(owner:$o,name:"a"){id}}',
+      variables: { o: "acme" },
+    });
+    const res = await h.call("api.github.com", "/graphql", {
+      method: "POST",
+      body,
+    });
+    expect(res.status).toBe(200);
+    expect(source.asked[0]?.body).toBe(body);
+    expect(h.seen[0]?.body).toBe(body);
+  });
+
+  it("does not read the body of a REST request for the source", async () => {
+    const source = staticSource(TOKEN);
+    const h = harness({ source });
+    await h.call("api.github.com", "/repos/acme/app/issues", {
+      method: "POST",
+      body: "{}",
+    });
+    expect(source.asked[0]?.body).toBeUndefined();
+    expect(h.seen[0]?.body).toBe("{}");
+  });
+
+  it("refuses a GraphQL body over the cap without asking the source", async () => {
+    const source = staticSource(TOKEN);
+    const h = harness({ source });
+    const res = await h.call("api.github.com", "/graphql", {
+      method: "POST",
+      body: "x".repeat(GH_SOCKET_MAX_GRAPHQL_BODY + 1),
+    });
+    expect(res.status).toBe(413);
+    expect(source.asked).toEqual([]);
+    expect(h.seen).toEqual([]);
+  });
+
+  it("passes the org of a broker-managed:<org> placeholder, never the header", async () => {
+    const source = staticSource(TOKEN);
+    const h = harness({ source });
+    await h.call("api.github.com", "/user", {
+      headers: { authorization: "token broker-managed:Widgets" },
+    });
+    await h.call("api.github.com", "/user", {
+      headers: { authorization: "token broker-managed" },
+    });
+    expect(source.asked[0]?.override).toBe("widgets");
+    expect(source.asked[1]?.override).toBeUndefined();
+    expect(h.seen[0]?.headers.get("authorization")).toBe(`token ${TOKEN}`);
+  });
+
+  it("refuses an override that is not an org name", async () => {
+    const source = staticSource(TOKEN);
+    const h = harness({ source });
+    const res = await h.call("api.github.com", "/user", {
+      headers: { authorization: "token broker-managed:a/b" },
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { message: string }).message).toContain(
+      "broker-managed:<org>",
+    );
+    expect(source.asked).toEqual([]);
+  });
+
+  it("returns a source refusal to gh as a 403 with its message", async () => {
+    const h = harness({
+      source: {
+        tokenFor: async () => ({
+          refused: "pick an org, GH_TOKEN=broker-managed:<org>",
+        }),
+        secrets: () => [TOKEN],
+      },
+    });
+    const res = await h.call("api.github.com", "/graphql", {
+      method: "POST",
+      body: "{}",
+    });
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { message: string }).message).toBe(
+      "pick an org, GH_TOKEN=broker-managed:<org>",
+    );
+    expect(h.seen).toEqual([]);
+    expect(h.audit[0]).toMatchObject({ decision: "denied", status: 403 });
+  });
+
+  it("awaits an async source", async () => {
+    const h = harness({
+      source: { tokenFor: async () => TOKEN, secrets: () => [TOKEN] },
+    });
+    const res = await h.call("api.github.com", "/user");
+    expect(res.status).toBe(200);
+    expect(h.seen[0]?.headers.get("authorization")).toBe(`token ${TOKEN}`);
+  });
+});
+
 describe("gh socket handler: forwarding", () => {
   it("streams the request body through, keeping its length", async () => {
     const h = harness();
@@ -406,41 +505,46 @@ describe("appTokenGhCredentialSource", () => {
     search: "",
   });
 
-  it("uses the default token when only one installation is held", () => {
+  it("uses the default token when only one installation is held", async () => {
     const src = appTokenGhCredentialSource(
       new AppTokenStore({ defaultToken: "d-tok", ownerTokens: {} }),
     );
-    expect(src.tokenFor(req("/graphql"))).toBe("d-tok");
-    expect(src.tokenFor(req("/repos/acme/app"))).toBe("d-tok");
+    expect(await src.tokenFor(req("/graphql"))).toBe("d-tok");
+    expect(await src.tokenFor(req("/repos/acme/app"))).toBe("d-tok");
     expect(src.secrets()).toEqual(["d-tok"]);
   });
 
-  it("uses the owner's token named in a REST path", () => {
+  it("uses the owner's token named in a REST path", async () => {
     const src = appTokenGhCredentialSource(
       new AppTokenStore({
         defaultToken: "d-tok",
         ownerTokens: { acme: "a-tok", widgets: "w-tok" },
       }),
     );
-    expect(src.tokenFor(req("/repos/Acme/app/pulls"))).toBe("a-tok");
-    expect(src.tokenFor(req("/orgs/widgets"))).toBe("w-tok");
-    expect(src.tokenFor(req("/repos/other/app"))).toBeNull();
+    expect(await src.tokenFor(req("/repos/Acme/app/pulls"))).toBe("a-tok");
+    expect(await src.tokenFor(req("/orgs/widgets"))).toBe("w-tok");
+    expect(await src.tokenFor(req("/repos/other/app"))).toMatchObject({
+      refused: expect.stringContaining("other"),
+    });
   });
 
-  it("refuses rather than defaults when per-owner tokens are held and none is named", () => {
+  it("refuses rather than defaults when per-owner tokens are held and none is named", async () => {
     const src = appTokenGhCredentialSource(
       new AppTokenStore({
         defaultToken: "d-tok",
-        ownerTokens: { acme: "a-tok" },
+        ownerTokens: { acme: "a-tok", widgets: "w-tok" },
       }),
     );
-    expect(src.tokenFor(req("/graphql"))).toBeNull();
-    expect(src.tokenFor(req("/user"))).toBeNull();
+    for (const path of ["/graphql", "/user"]) {
+      const got = await src.tokenFor(req(path));
+      expect(got).not.toBe("d-tok");
+      expect(typeof (got as { refused?: unknown }).refused).toBe("string");
+    }
   });
 
-  it("has no token when the store is empty", () => {
+  it("has no token when the store is empty", async () => {
     const src = appTokenGhCredentialSource(new AppTokenStore());
-    expect(src.tokenFor(req("/user"))).toBeNull();
+    expect(await src.tokenFor(req("/user"))).toBeNull();
     expect(src.secrets()).toEqual([]);
   });
 });
