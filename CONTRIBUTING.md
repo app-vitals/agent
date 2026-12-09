@@ -96,6 +96,8 @@ Exported consts carry a declared type, since a const's declared type is its cont
 
 A pre-commit hook (`.githooks/pre-commit`, enabled automatically by `bun install` via `core.hooksPath`) runs `biome lint` and `biome format` on staged files, then a `gitleaks` secret scan of the staged changes (using `.gitleaks.toml`; skipped with a notice if `gitleaks` is not installed). Bypass it in an emergency with `git commit --no-verify`; the `gates` CI job runs the same pinned, checksum-verified `gitleaks` scan with `.gitleaks.toml` over each pull request's commit range, so a bypassed or skipped hook is still caught.
 
+Hook/CI parity: a pre-commit hook is a fast local subset of CI. Every check a hook runs must also run in CI (except the local-only gitleaks secret scan), so hooks fail only on a contributor's own change. For example, CI runs `bun run format:check` in the `gates` job to match the hook's `biome format`.
+
 ## Release process
 
 Releases are driven by semantic-release through the `Release` workflow, on demand or automatically on merge to main.

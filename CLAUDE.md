@@ -16,6 +16,7 @@ Guidance for AI coding agents working in this repository.
 ```bash
 bun install
 bun run lint            # bunx biome lint .
+bun run format:check    # bunx biome format . (CI gates job; `bun run format` fixes)
 bun run typecheck       # tsc --noEmit
 bun run check:boundary  # import-boundary gate + coding-vs-platform gate (scripts/coding-boundary-allowlist.txt may only shrink)
 bun run check:config-docs  # every runtime/admin env var documented
@@ -33,6 +34,7 @@ Post-release consumer smoke (`.github/workflows/consumer-smoke.yml`, a reusable 
 ## Conventions
 
 - Conventional Commits for commits and PR titles (squash merge; semantic-release reads the title).
+- Hook/CI parity: a pre-commit hook is a fast local subset of CI. Every check a hook runs must also run in CI (except the local-only gitleaks secret scan), so a hook fails only on a contributor's own change, never on drift already on the default branch.
 - Tests land with the code: `*.unit.test.ts`, `*.integration.test.ts`, `*.smoke.test.ts`.
 - Imports must stay inside this repository. Use `@app-vitals/agent-runtime/*`, `@app-vitals/agent-lib/*` and `@app-vitals/agent-admin` for cross-package imports.
 - The generated Prisma client (`admin/prisma/client`) is never committed; `bunx prisma generate --schema=prisma/schema` in `admin/` creates it.
