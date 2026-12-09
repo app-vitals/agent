@@ -90,7 +90,9 @@ describe("runLocal", () => {
     expect(runLocal(["a..b"], d)).toBe(0);
     expect(askedFor).toBe("b");
     const out = lines.join("\n");
-    expect(out).toContain("WARNING: this checkout's HEAD is not the head revision (b)");
+    expect(out).toContain(
+      "WARNING: this checkout's HEAD is not the head revision (b)",
+    );
     expect(out).toContain("exports verdict: clean");
   });
   test("no checkout warning when HEAD is the head", () => {
