@@ -22,6 +22,7 @@ import {
   renderSlackConfigTokenPage,
   type SlackConfigTokenScopeOption,
 } from "./admin-ui-slack-config-token-pages.ts";
+import { auditTarget } from "./audit-middleware.ts";
 import type { CallerScopeResolver } from "./caller-scope.ts";
 import {
   ApiError,
@@ -212,6 +213,9 @@ export function registerAdminSlackConfigTokenRoutes(
     } catch {
       return new Response("Forbidden", { status: 403 });
     }
+    // The route path carries no account, so stage it for the audit event.
+    // The deployment-wide row (null) has no account to record.
+    if (accountId !== null) auditTarget(c, { accountId });
     try {
       await run(accountId, form);
     } catch (err) {
