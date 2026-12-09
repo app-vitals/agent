@@ -34,7 +34,7 @@ Post-release consumer smoke (`.github/workflows/consumer-smoke.yml`, a reusable 
 ## Conventions
 
 - Conventional Commits for commits and PR titles (squash merge; semantic-release reads the title).
-- Hook/CI parity: a pre-commit hook is a fast local subset of CI. Every check a hook runs must also run in CI, so a hook fails only on a contributor's own change, never on drift already on the default branch.
+- Hook/CI parity: a pre-commit hook is a fast local subset of CI. Every check a hook runs must also run in CI (except the local-only gitleaks secret scan), so a hook fails only on a contributor's own change, never on drift already on the default branch.
 - Tests land with the code: `*.unit.test.ts`, `*.integration.test.ts`, `*.smoke.test.ts`.
 - Imports must stay inside this repository. Use `@app-vitals/agent-runtime/*`, `@app-vitals/agent-lib/*` and `@app-vitals/agent-admin` for cross-package imports.
 - The generated Prisma client (`admin/prisma/client`) is never committed; `bunx prisma generate --schema=prisma/schema` in `admin/` creates it.
