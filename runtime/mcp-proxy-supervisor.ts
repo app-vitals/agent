@@ -17,7 +17,9 @@
  *   child to re-fetch its registry and waits for the acknowledgement, re-asserts
  *   the ~/.claude.json entry, and restarts a child that died.
  *
- * The protocol is in mcp-proxy-protocol.ts.
+ * The protocol is in mcp-proxy-protocol.ts; the spawn/lockdown/handoff/
+ * refresh lifecycle is shared with the credential broker
+ * (hardened-child-supervisor.ts).
  */
 
 import {
@@ -29,18 +31,15 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { stripNonProxyMcpEntries } from "./mcp-proxy-namespace.ts";
 import {
-  type ChildEvent,
-  encodeHandoff,
-  parseChildEvent,
-  REFRESH_COMMAND,
-  readLines,
-} from "./mcp-proxy-protocol.ts";
-import { isProcessLockedDown } from "./process-hardening.ts";
+  buildHardenedChildEnv,
+  HardenedChildSupervisor,
+} from "./hardened-child-supervisor.ts";
+import { stripNonProxyMcpEntries } from "./mcp-proxy-namespace.ts";
+import { encodeHandoff } from "./mcp-proxy-protocol.ts";
 
 /** The single MCP entry name Claude sees; tools are `mcp__proxy__{backend}__{tool}`. */
-export const MCP_PROXY_ENTRY_NAME = "proxy";
+export const MCP_PROXY_ENTRY_NAME: string = "proxy";
 
 // ─── ~/.claude.json ───────────────────────────────────────────────────────────
 
@@ -128,39 +127,13 @@ export function writeProxyMcpEntry(
 // ─── Child env ────────────────────────────────────────────────────────────────
 
 /**
- * Env vars the proxy child may inherit: enough to run bun, spawn stdio
- * backends and reach the network. No credential is ever on this list.
+ * Env the proxy child may inherit: enough to run bun, spawn stdio backends and
+ * reach the network. No credential is ever on the allowlist.
  */
-const CHILD_ENV_ALLOWLIST = [
-  "PATH",
-  "HOME",
-  "USER",
-  "LOGNAME",
-  "SHELL",
-  "TERM",
-  "LANG",
-  "TZ",
-  "TMPDIR",
-  "SSL_CERT_FILE",
-  "SSL_CERT_DIR",
-  "NODE_EXTRA_CA_CERTS",
-  "HTTP_PROXY",
-  "HTTPS_PROXY",
-  "NO_PROXY",
-  "http_proxy",
-  "https_proxy",
-  "no_proxy",
-] as const;
-
 export function buildProxyChildEnv(
   parentEnv: Record<string, string | undefined>,
 ): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const key of CHILD_ENV_ALLOWLIST) {
-    const v = parentEnv[key];
-    if (v !== undefined) env[key] = v;
-  }
-  return env;
+  return buildHardenedChildEnv(parentEnv);
 }
 
 // ─── Supervisor ───────────────────────────────────────────────────────────────
@@ -188,33 +161,6 @@ const DEFAULT_ENTRY_SCRIPT = fileURLToPath(
   new URL("./mcp-proxy-main.ts", import.meta.url),
 );
 
-function defaultSpawn(
-  cmd: string[],
-  env: Record<string, string>,
-): ProxyChildProcess {
-  const proc = Bun.spawn(cmd, {
-    env,
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "inherit",
-  });
-  return {
-    pid: proc.pid,
-    stdin: {
-      write: (data) => {
-        proc.stdin.write(data);
-        void proc.stdin.flush();
-      },
-      end: () => {
-        void proc.stdin.end();
-      },
-    },
-    stdout: proc.stdout,
-    exited: proc.exited,
-    kill: () => proc.kill(),
-  };
-}
-
 export interface McpProxySupervisorOptions {
   apiUrl: string;
   agentId: string;
@@ -238,46 +184,48 @@ export interface McpProxySupervisorOptions {
   log?: (message: string) => void;
 }
 
-interface Running {
-  child: ProxyChildProcess;
-  port: number;
-  alive: boolean;
-  /** Waiters for the next `refreshed` event, in order; failed on exit. */
-  refreshWaiters: Array<(err?: Error) => void>;
-}
-
 export class McpProxySupervisor {
   private readonly options: McpProxySupervisorOptions;
   private readonly log: (message: string) => void;
-  private readonly timeoutMs: number;
-  private running: Running | null = null;
-  private starting: Promise<void> | null = null;
-  private stopped = false;
+  private readonly child: HardenedChildSupervisor;
 
   constructor(options: McpProxySupervisorOptions) {
     this.options = options;
     this.log = options.log ?? ((m) => console.log(m));
-    this.timeoutMs = options.timeoutMs ?? 30_000;
+    this.child = new HardenedChildSupervisor({
+      label: "mcp-proxy",
+      logSubject: "[mcp-proxy] proxy",
+      entryScript: options.entryScript ?? DEFAULT_ENTRY_SCRIPT,
+      handoff: () =>
+        encodeHandoff({
+          apiUrl: options.apiUrl,
+          agentId: options.agentId,
+          apiKey: options.apiKey,
+          slackBotToken: options.slackBotToken?.() || undefined,
+        }),
+      onReady: (port) => this.register(port),
+      parentEnv: options.parentEnv,
+      spawn: options.spawn,
+      isLockedDown: options.isLockedDown,
+      bunPath: options.bunPath,
+      timeoutMs: options.timeoutMs,
+      log: this.log,
+    });
   }
 
   /** Loopback port of the running proxy, or null when it is not running. */
   get port(): number | null {
-    return this.running?.alive ? this.running.port : null;
+    return this.child.port;
   }
 
   /** Pid of the running proxy child, or null when it is not running. */
   get pid(): number | null {
-    return this.running?.alive ? this.running.child.pid : null;
+    return this.child.pid;
   }
 
   /** Starts the child and registers it. Rejects (child killed) on failure. */
   start(): Promise<void> {
-    if (this.stopped) return Promise.resolve();
-    if (this.running?.alive) return Promise.resolve();
-    this.starting ??= this.spawnChild().finally(() => {
-      this.starting = null;
-    });
-    return this.starting;
+    return this.child.start();
   }
 
   /**
@@ -285,43 +233,13 @@ export class McpProxySupervisor {
    * re-fetch its registry and waits for it, and re-asserts the
    * ~/.claude.json entry.
    */
-  async refresh(): Promise<void> {
-    if (this.stopped) return;
-    if (!this.running?.alive) {
-      await this.start();
-      return;
-    }
-    const running = this.running;
-    await new Promise<void>((resolveRefresh, reject) => {
-      const timer = setTimeout(() => {
-        const i = running.refreshWaiters.indexOf(done);
-        if (i >= 0) running.refreshWaiters.splice(i, 1);
-        reject(new Error("mcp-proxy: refresh timed out"));
-      }, this.timeoutMs);
-      const done = (err?: Error) => {
-        clearTimeout(timer);
-        if (err) reject(err);
-        else resolveRefresh();
-      };
-      // Registered before the write: the ack may arrive immediately.
-      running.refreshWaiters.push(done);
-      running.child.stdin.write(`${REFRESH_COMMAND}\n`);
-    });
-    this.register(running.port);
+  refresh(): Promise<void> {
+    return this.child.refresh();
   }
 
   /** Stops the child for good. */
-  async stop(): Promise<void> {
-    this.stopped = true;
-    const running = this.running;
-    this.running = null;
-    if (!running) return;
-    running.alive = false;
-    try {
-      running.child.stdin.end();
-    } catch {}
-    running.child.kill();
-    await running.child.exited.catch(() => {});
+  stop(): Promise<void> {
+    return this.child.stop();
   }
 
   private register(port: number): void {
@@ -330,103 +248,5 @@ export class McpProxySupervisor {
       this.log(`[mcp-proxy] registered in Claude config: ${url}`);
     }
     stripNonProxyMcpEntries(this.options.claudeJsonPath, this.log);
-  }
-
-  private async spawnChild(): Promise<void> {
-    const cmd = [
-      this.options.bunPath ?? process.execPath,
-      this.options.entryScript ?? DEFAULT_ENTRY_SCRIPT,
-    ];
-    const env = buildProxyChildEnv(this.options.parentEnv ?? process.env);
-    const child = (this.options.spawn ?? defaultSpawn)(cmd, env);
-    const isLockedDown =
-      this.options.isLockedDown ?? ((pid: number) => isProcessLockedDown(pid));
-
-    const running: Running = {
-      child,
-      port: 0,
-      alive: true,
-      refreshWaiters: [],
-    };
-
-    let settle: ((err?: Error) => void) | null = null;
-    const ready = new Promise<void>((resolveReady, rejectReady) => {
-      settle = (err) => {
-        settle = null;
-        if (err) rejectReady(err);
-        else resolveReady();
-      };
-    });
-    const fail = (message: string) => settle?.(new Error(message));
-
-    const onEvent = (event: ChildEvent) => {
-      if (event.type === "locked") {
-        if (!settle) return;
-        if (!isLockedDown(child.pid)) {
-          fail(
-            "mcp-proxy: child is not locked down; refusing to hand over the key",
-          );
-          return;
-        }
-        child.stdin.write(
-          encodeHandoff({
-            apiUrl: this.options.apiUrl,
-            agentId: this.options.agentId,
-            apiKey: this.options.apiKey,
-            slackBotToken: this.options.slackBotToken?.() || undefined,
-          }),
-        );
-      } else if (event.type === "ready") {
-        running.port = event.port;
-        settle?.();
-      } else {
-        running.refreshWaiters.shift()?.();
-      }
-    };
-
-    void (async () => {
-      try {
-        for await (const line of readLines(child.stdout)) {
-          const event = parseChildEvent(line);
-          if (event) onEvent(event);
-        }
-      } catch {
-        // stdout broke: the exit handler below reports it.
-      }
-    })();
-
-    void child.exited.then((code) => {
-      running.alive = false;
-      fail(`mcp-proxy: child exited (${code}) before it was ready`);
-      for (const waiter of running.refreshWaiters.splice(0)) {
-        waiter(new Error(`mcp-proxy: child exited (${code}) during refresh`));
-      }
-      if (this.running === running && !this.stopped) {
-        this.log(`[mcp-proxy] proxy exited (${code}); restarting on next sync`);
-      }
-    });
-
-    const timer = setTimeout(
-      () => fail("mcp-proxy: child start timed out"),
-      this.timeoutMs,
-    );
-    try {
-      await ready;
-    } catch (err) {
-      running.alive = false;
-      child.kill();
-      throw err;
-    } finally {
-      clearTimeout(timer);
-    }
-
-    if (this.stopped) {
-      running.alive = false;
-      child.kill();
-      return;
-    }
-    this.running = running;
-    this.log(`[mcp-proxy] proxy started on 127.0.0.1:${running.port}`);
-    this.register(running.port);
   }
 }

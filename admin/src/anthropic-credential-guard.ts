@@ -10,13 +10,14 @@
 
 import { BadRequestError } from "./errors.ts";
 
-export const ANTHROPIC_CREDENTIAL_KEYS = [
+export const ANTHROPIC_CREDENTIAL_KEYS: readonly string[] = [
   "CLAUDE_CODE_OAUTH_TOKEN",
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
-] as const;
+];
 
 /** Stable machine-readable code for API/UI callers. */
+// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const ANTHROPIC_CREDENTIALS_BLOCKED_CODE =
   "anthropic_credentials_blocked_federation";
 

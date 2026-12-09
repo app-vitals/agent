@@ -270,7 +270,8 @@ function identityCell(s: McpServerItem): string {
 /** Settings panel of the built-in Slack entry (add and edit share it). */
 function builtinSlackFields(s?: McpServerItem): string {
   const settings = s?.settings;
-  const allowed = new Set(s?.toolAllowlist ?? []);
+  // A new entry starts with every tool checked; an existing one shows its own.
+  const allowed = new Set(s ? s.toolAllowlist : SLACK_BUILTIN_TOOLS);
   const tools = SLACK_BUILTIN_TOOLS.map(
     (t) =>
       `<label style="font-size:12px;display:block"><input type="checkbox" name="toolAllowlist" value="${t}"${allowed.has(t) ? " checked" : ""} /> <span class="mono">${t}</span></label>`,
@@ -280,7 +281,7 @@ function builtinSlackFields(s?: McpServerItem): string {
             <textarea name="denyChannels" class="form-input mono" rows="2" placeholder="denied channel ids, one per line">${escapeHtml((settings?.denyChannels ?? []).join("\n"))}</textarea>
             <label style="font-size:12px"><input type="checkbox" name="allowBroadcast"${settings?.allowBroadcast ? " checked" : ""} /> allow broadcast mentions (channel, here, everyone, user groups)</label>
             <input name="rateLimitPerMin" type="number" min="1" step="1" class="form-input" placeholder="rate limit per minute (blank = default)" value="${settings?.rateLimitPerMin ?? ""}" />
-            <fieldset style="border:0;padding:0;margin:0"><legend style="font-size:12px;color:var(--vos-text-muted)">Tools (none checked = all tools)</legend>${tools}</fieldset>
+            <fieldset style="border:0;padding:0;margin:0"><legend style="font-size:12px;color:var(--vos-text-muted)">Tools (at least one required; unchecked tools are not exposed)</legend>${tools}</fieldset>
             <input name="identityLabel" type="text" class="form-input" placeholder="connected as (optional)" value="${escapeHtml(s?.identityLabel ?? "")}" />
             <p style="font-size:12px;color:var(--vos-text-muted);margin:0">Non-secret settings only. The built-in Slack entry stores no credential.</p>
           </div>`;
@@ -355,7 +356,7 @@ function renderRow(
       <td>${badge(builtin ? `built-in ${s.builtin ?? ""}`.trim() : s.transport, "gray")}</td>
       <td class="mono">${escapeHtml(target ?? "")}</td>
       <td class="mono">${s.args.map((a) => escapeHtml(a)).join(" ")}</td>
-      <td class="mono">${s.toolAllowlist.length === 0 ? `<span style="color:var(--vos-text-muted)">all tools</span>` : s.toolAllowlist.map((t) => escapeHtml(t)).join(", ")}</td>
+      <td class="mono">${s.toolAllowlist.length === 0 ? (builtin ? `<span data-builtin-inert style="color:var(--vos-text-muted)">inert: no tools allowed</span>` : `<span style="color:var(--vos-text-muted)">all tools</span>`) : s.toolAllowlist.map((t) => escapeHtml(t)).join(", ")}</td>
       <td>${credentialsCell(s.credentials)}</td>
       <td>${identityCell(s)}</td>
       <td>${s.enabled ? badge("enabled", "green") : badge("disabled", "gray")}</td>

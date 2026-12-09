@@ -28,13 +28,15 @@ const CODING_COLUMNS = [
   "maxFindings",
 ];
 
-/** Agents API plumbing and the extension seam that may carry coding columns. */
+/** Agents API plumbing, audit settings detail and the extension seam that may carry coding columns. */
 const COLUMN_ALLOWLIST = new Set([
   "admin/src/admin-ui-pages.ts",
   "admin/src/admin-ui.ts",
   "admin/src/agents-api.ts",
   "admin/src/agents.ts",
   "admin/src/api.ts",
+  "admin/src/audit-detail.ts",
+  "admin/src/audit-settings-diff.ts",
   "admin/src/openapi-schemas.ts",
   "lib/admin-types.ts",
 ]);

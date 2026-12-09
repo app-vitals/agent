@@ -25,7 +25,7 @@ import {
 // ─── Names ────────────────────────────────────────────────────────────────────
 
 /** Separator between the backend name and the backend's own tool name. */
-export const TOOL_NAMESPACE_SEPARATOR = "__";
+export const TOOL_NAMESPACE_SEPARATOR: string = "__";
 
 /**
  * Backend names are alphanumeric runs joined by single `-` or `_`, so a name
@@ -284,6 +284,9 @@ export class McpProxy {
       for (const tool of await client.listTools()) {
         if (allowed.has(tool.name)) tools.set(tool.name, tool);
       }
+      if (tools.size === 0) {
+        this.log(`mcp-proxy: backend "${config.name}" exposes zero tools`);
+      }
       return { config, key: configKey(config), client, tools };
     } catch {
       this.log(`mcp-proxy: backend "${config.name}" failed to list tools`);
@@ -495,19 +498,11 @@ export class McpProxy {
 // ─── Loopback guard ───────────────────────────────────────────────────────────
 
 /** Default bind address for any proxy listener. */
-export const MCP_PROXY_DEFAULT_HOST = "127.0.0.1";
-
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
+export const MCP_PROXY_DEFAULT_HOST: string = "127.0.0.1";
 
 /**
  * Returns `host` when it is a loopback address and throws otherwise. The proxy
  * holds backend credentials, so a listener must never be reachable off-box.
+ * Shared with the credential broker (hardened-child.ts).
  */
-export function assertLoopbackHost(host: string): string {
-  if (!LOOPBACK_HOSTS.has(host)) {
-    throw new Error(
-      `mcp-proxy: refusing to bind non-loopback host ${JSON.stringify(host)}`,
-    );
-  }
-  return host;
-}
+export { assertLoopbackHost } from "./hardened-child.ts";

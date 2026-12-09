@@ -20,7 +20,7 @@ Three auth paths are checked in order:
 
 If an `Authorization` header is present but the token is invalid in both token paths, the request is rejected with `401` (no fallthrough to cookie). Missing auth returns `401`. Cross-agent access with a per-agent token returns `403`.
 
-Routes marked **admin-only** in the OpenAPI spec require `isAdmin=true`. Per-agent bearer tokens cannot call these routes.
+Routes marked **admin-only** in the OpenAPI spec require `isAdmin=true` (except the lookup and account-read routes whose description names `platform.read`). Per-agent bearer tokens cannot call these routes.
 
 Minting a `runtime`-kind token (the kind that reads the full config bundle) is limited to admins and callers on self-hosted agents; other callers get a `tools` token, or `403` when they ask for `runtime` (see [API tokens](./agent-api-resources.md#api-tokens)). Because of this, only a platform admin may change an agent's `selfHosted` flag through `PATCH /agents/{id}`; a non-admin caller gets `403` (sending the current value is a no-op).
 
@@ -39,9 +39,13 @@ entries. The middleware exposes the result as `scope: {kind, agentId?}` beside
 |---|---|---|---|
 | `*` | `admin` | true | Everything. |
 | `<agentId>` (or a DB agent token) | `agent` | false | Routes of that one agent. |
-| `platform.read` | `platform-read` | false | Every `GET`/`HEAD`; every mutating method is 403. |
+| `platform.read` | `platform-read` | false | Every `GET`/`HEAD`, plus the read-only `POST` routes on `PLATFORM_READ_POST_ROUTES` (`POST /principals/lookup`, `POST /account-lookup/by-repos`; they only read and use `POST` to carry a list). Every other mutating method is 403. |
 | `platform.ops` | `platform-ops` | false | Everything `platform.read` has, plus the mutating routes in `PLATFORM_OPS_ROUTES`. |
 | _(none, session cookie)_ | _(no `scope`)_ | per the JWT's `isAdmin` claim | Not a key scope: a cookie sets `caller.scope` to `session` for logging only. See [Session cookies](#session-cookies). |
+
+`GET /audit-events` is platform-admin only: `*` key or admin session. `platform.read`, `platform.ops`, agent keys, tokens and member sessions get `403`, no credentials `401`. Filters: `agentId`, `accountId`, `actorName`, `action`, `outcome`, `from`, `to`; newest first; `limit` (default 50, max 200) and `cursor` (the previous page's `nextCursor`). Unknown parameters are `400`.
+
+The admin-only handlers for `GET /principals/by-email`, `GET /accounts` and `GET /accounts/{id}` also accept `platform.read` and `platform.ops`, so a narrow key can replace a full-admin key for lookups. `POST /accounts`, `PATCH /accounts/{id}` and every other admin-only route stay `403` for them.
 
 `PLATFORM_OPS_ROUTES` (exported from `api-auth.ts`) is the complete list of
 mutating routes a `platform.ops` key may call:

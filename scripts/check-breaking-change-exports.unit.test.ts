@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -19,6 +21,7 @@ import {
   declarationTarget,
   isExportedSurfaceInput,
   isIgnorableUnderExportDirs,
+  makeLinkIntoCheckout,
   planSubpaths,
   GENERATED_EXCLUSION_REASON,
   GENERATED_SUBPATHS,
@@ -722,9 +725,9 @@ describe("Zod schema constants", () => {
     expect(
       removedSchemaExports(base, new Set([...base, "a.d.ts#NewSchema"])),
     ).toEqual([]);
-    expect(
-      removedSchemaExports(base, new Set(["a.d.ts#BarSchema"])),
-    ).toEqual(["a.d.ts#FooSchema"]);
+    expect(removedSchemaExports(base, new Set(["a.d.ts#BarSchema"]))).toEqual([
+      "a.d.ts#FooSchema",
+    ]);
     expect(
       removedSchemaExports(
         base,
@@ -732,7 +735,10 @@ describe("Zod schema constants", () => {
       ),
     ).toEqual(["a.d.ts#FooSchema"]);
     expect(
-      removedSchemaExports(base, new Set(["b.d.ts#FooSchema", "a.d.ts#BarSchema"])),
+      removedSchemaExports(
+        base,
+        new Set(["b.d.ts#FooSchema", "a.d.ts#BarSchema"]),
+      ),
     ).toEqual(["a.d.ts#FooSchema"]);
   });
 
@@ -797,7 +803,10 @@ describe("Zod schema constants", () => {
         return { status: 1 };
       },
     };
-    return { result: classifyExportedTs("mb", "head", deps), detects: () => detects };
+    return {
+      result: classifyExportedTs("mb", "head", deps),
+      detects: () => detects,
+    };
   };
 
   const schema = (fields: string, name = "FooSchema") =>
@@ -817,12 +826,18 @@ describe("Zod schema constants", () => {
 
   test("removing a field or changing its kind on an existing schema is accepted (documented gap)", () => {
     expect(
-      run({ base: schema("a: string; b: string"), head: schema("a: string"), change: "FooSchema" })
-        .result,
+      run({
+        base: schema("a: string; b: string"),
+        head: schema("a: string"),
+        change: "FooSchema",
+      }).result,
     ).toBe("clean");
     expect(
-      run({ base: schema("a: string"), head: schema("a: number"), change: "FooSchema" })
-        .result,
+      run({
+        base: schema("a: string"),
+        head: schema("a: number"),
+        change: "FooSchema",
+      }).result,
     ).toBe("clean");
   });
 
@@ -871,12 +886,85 @@ describe("Zod schema constants", () => {
           : [],
       );
     expect(
-      run({ base: "// OLD", head: "// NEW", change: "x", listSchemaNames: names })
-        .result,
+      run({
+        base: "// OLD",
+        head: "// NEW",
+        change: "x",
+        listSchemaNames: names,
+      }).result,
     ).toBe("breaking");
     expect(
-      run({ base: "// NEW", head: "// OLD", change: "xSchema", listSchemaNames: names })
-        .result,
+      run({
+        base: "// NEW",
+        head: "// OLD",
+        change: "xSchema",
+        listSchemaNames: names,
+      }).result,
     ).toBe("clean");
   });
+});
+
+describe("makeLinkIntoCheckout", () => {
+  const setup = () => {
+    const repoRoot = scratchRoot();
+    for (const rel of [
+      "node_modules",
+      "admin/prisma/client",
+      "chat/prisma/client",
+    ]) {
+      mkdirSync(join(repoRoot, rel), { recursive: true });
+    }
+    const dest = scratchRoot();
+    for (const rel of ["admin/prisma/schema", "chat/prisma"]) {
+      mkdirSync(join(dest, rel), { recursive: true });
+    }
+    writeFileSync(join(dest, "chat/prisma/schema.prisma"), "");
+    return { repoRoot, dest };
+  };
+
+  test("head symlinks the working tree's Prisma clients and never generates", () => {
+    const { repoRoot, dest } = setup();
+    const generated: string[] = [];
+    makeLinkIntoCheckout(repoRoot, (...a) => generated.push(a.join("|")))(
+      dest,
+      "head",
+    );
+    expect(generated).toEqual([]);
+    for (const rel of ["admin/prisma/client", "chat/prisma/client"]) {
+      expect(lstatSync(join(dest, rel)).isSymbolicLink()).toBe(true);
+    }
+    expect(lstatSync(join(dest, "node_modules")).isSymbolicLink()).toBe(true);
+  });
+
+  test("base generates each client from its own schema and links no client", () => {
+    const { repoRoot, dest } = setup();
+    const generated: string[][] = [];
+    makeLinkIntoCheckout(repoRoot, (...a) => generated.push(a))(dest, "base");
+    expect(generated).toEqual([
+      [dest, "admin", "prisma/schema"],
+      [dest, "chat", "prisma/schema.prisma"],
+    ]);
+    for (const rel of ["admin/prisma/client", "chat/prisma/client"]) {
+      expect(existsSync(join(dest, rel))).toBe(false);
+    }
+    expect(lstatSync(join(dest, "node_modules")).isSymbolicLink()).toBe(true);
+  });
+
+  test("a generate failure propagates (fail closed, no fallback to the head client)", () => {
+    const { repoRoot, dest } = setup();
+    const link = makeLinkIntoCheckout(repoRoot, () => {
+      throw new Error("prisma generate");
+    });
+    expect(() => link(dest, "base")).toThrow("prisma generate");
+    expect(existsSync(join(dest, "admin/prisma/client"))).toBe(false);
+  });
+});
+
+test("makeLinkIntoCheckout skips generation when the base has no schema", () => {
+  const generated: string[] = [];
+  makeLinkIntoCheckout(scratchRoot(), (...a) => generated.push(a.join("|")))(
+    scratchRoot(),
+    "base",
+  );
+  expect(generated).toEqual([]);
 });

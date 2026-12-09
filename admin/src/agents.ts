@@ -891,16 +891,11 @@ export function describeRepoNameCollision(repos: string[]): string | null {
  * the methods this function calls.
  */
 /** The template engine createAgent() uses; resolveSettings is optional (additive). */
-export type TemplateReconcileDep = Pick<
-  AgentTemplateReconcileService,
-  "reconcile"
-> &
-  Partial<
-    Pick<
-      AgentTemplateReconcileService,
-      "resolveSettings" | "resolveProvisioningSettings"
-    >
-  >;
+export interface TemplateReconcileDep {
+  reconcile: AgentTemplateReconcileService["reconcile"];
+  resolveSettings?: AgentTemplateReconcileService["resolveSettings"];
+  resolveProvisioningSettings?: AgentTemplateReconcileService["resolveProvisioningSettings"];
+}
 
 export interface CreateAgentDeps {
   agentService: Pick<
@@ -978,7 +973,7 @@ async function checkAccountQuota(
 }
 
 /** Shown when an admin creates an agent without an account and several exist. */
-export const ACCOUNT_REQUIRED_MESSAGE =
+export const ACCOUNT_REQUIRED_MESSAGE: string =
   "More than one account exists. Choose the account for this agent.";
 
 /** Thrown inside the create transaction so a member failure rolls everything back. */

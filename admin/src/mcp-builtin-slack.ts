@@ -9,17 +9,18 @@
 import { UnprocessableEntityError } from "./errors.ts";
 
 /** The only built-in kind today. */
+// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const MCP_BUILTIN_KINDS = ["slack"] as const;
 export type McpBuiltinKind = (typeof MCP_BUILTIN_KINDS)[number];
 
 /** Fixed entry name: one built-in Slack entry per agent (names are unique). */
-export const SLACK_BUILTIN_NAME = "slack";
+export const SLACK_BUILTIN_NAME: string = "slack";
 
 /**
  * Tool names the built-in Slack backend exposes. Kept equal to the keys of
  * SLACK_TOOL_METHODS in runtime/slack-mcp-tools.ts (a unit test pins this).
  */
-export const SLACK_BUILTIN_TOOLS = [
+export const SLACK_BUILTIN_TOOLS: readonly string[] = [
   "post_message",
   "read_thread",
   "read_channel",
@@ -29,7 +30,7 @@ export const SLACK_BUILTIN_TOOLS = [
   "list_channels",
   "upload_file",
   "open_dm",
-] as const;
+];
 
 /** Non-secret policy settings of the built-in Slack entry. */
 export interface SlackBuiltinSettings {
@@ -109,8 +110,19 @@ export function validateSlackSettings(value: unknown): SlackBuiltinSettings {
   return out;
 }
 
-/** Tool allowlist for the built-in Slack entry: known tool names, deduped. */
-export function validateSlackToolAllowlist(list: readonly string[]): string[] {
+/**
+ * Tool allowlist for the built-in Slack entry: known tool names. The proxy
+ * keeps only allowlisted tools, so an empty list exposes nothing; it is
+ * rejected unless `allowEmpty` (an update that leaves an existing inert
+ * entry's allowlist untouched).
+ */
+export function validateSlackToolAllowlist(
+  list: readonly string[],
+  allowEmpty = false,
+): string[] {
+  if (list.length === 0 && !allowEmpty) {
+    fail("toolAllowlist must name at least one Slack tool");
+  }
   for (const t of list) {
     if (!(SLACK_BUILTIN_TOOLS as readonly string[]).includes(t)) {
       fail("toolAllowlist entries must be known Slack tool names");

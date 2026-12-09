@@ -66,6 +66,8 @@ export interface SlackFile {
   mimetype: string;
   size: number;
   url_private?: string;
+  /** Preferred over url_private when present: avoids the sandboxed-origin redirect Slack uses for some types (e.g. PDFs). */
+  url_private_download?: string;
 }
 
 /** Hosts allowed to receive the bot token (exact match, https only). */
@@ -112,7 +114,7 @@ export async function downloadFile(
     );
     return null;
   }
-  const rawUrl = file.url_private;
+  const rawUrl = file.url_private_download ?? file.url_private;
   if (!rawUrl) return null;
 
   let current = rawUrl;
@@ -314,7 +316,7 @@ export function isTrialExpired(
  * The message posted (once per inbound event) when isAccountPaused() rejects a
  * Slack message/mention/reaction — SSP-8.3.
  */
-export const ACCOUNT_PAUSED_NOTICE =
+export const ACCOUNT_PAUSED_NOTICE: string =
   "This agent is paused because its account is not active — contact us to resume.";
 
 /**
@@ -627,6 +629,11 @@ const defaultConversationsRepliesFn: ConversationsRepliesFn = async (
   ts,
 ) => client.conversations.replies({ channel, ts, limit: 200 });
 
+/** Prompt line telling the agent an attachment could not be downloaded. */
+function unfetchedNotice(file: SlackFile): string {
+  return `[attachment not fetched: ${safeFilename(file.name)}]`;
+}
+
 async function buildPromptWithFiles(
   text: string,
   files: SlackFile[] | undefined,
@@ -656,9 +663,12 @@ async function buildPromptWithFiles(
         } else {
           fileParts.push(`[file: ${filePath}]`);
         }
+      } else {
+        fileParts.push(unfetchedNotice(file));
       }
     } catch (err) {
       console.warn(`[slack] file download error for ${file.name}:`, err);
+      fileParts.push(unfetchedNotice(file));
     }
   }
   return fileParts.length ? `${fileParts.join("\n")}\n${text}`.trim() : text;

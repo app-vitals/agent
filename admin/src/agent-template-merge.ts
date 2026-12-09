@@ -23,6 +23,7 @@ import type {
 } from "./specialty-defaults.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 
+// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const TEMPLATE_LAYERS = [
   "specialty-default",
   "deployment",

@@ -11,7 +11,7 @@
 
 The admin service owns the platform's Postgres database
 (`DATABASE_URL_SHIPWRIGHT_ADMIN`, schema in `admin/prisma/schema/`). The platform
-schema (`schema.prisma`) defines 31 models, among them: `Agent` and its `AgentEnv`,
+schema (`schema.prisma`) defines 34 models, among them: `Agent` and its `AgentEnv`,
 `AgentCronJob`, `AgentTool`, `AgentToken`, `AgentPlugin`, `AgentMarketplace`, `AgentMcpServer` and `AgentMember` children;
 `AgentCronRun` with its `AgentCronRunModelBreakdown` and `AgentCronRunSkillUsage`
 children; `AgentChatTokenUsageDailyByModel` (daily chat-token rollups);
@@ -187,5 +187,6 @@ Prisma mocking. Smoke tests drive the Hono apps through `app.request()`, except
 - [configuration-agent.md](configuration-agent.md): agent runtime environment variable reference.
 - [library-chart.md](library-chart.md): the `agent-platform` Helm library chart, its extension-list contract, versioning and stable names.
 - [observability.md](observability.md): optional Sentry reporting for the admin and runtime services.
+- [audit-trail.md](audit-trail.md): the admin audit trail, its retention, client IP handling and how to audit a new route.
 - [anthropic-usage-by-agent.md](anthropic-usage-by-agent.md): splitting Anthropic usage by per-agent service account.
 - `CLAUDE.md` section "Database env vars": the per-service `DATABASE_URL_*` convention.

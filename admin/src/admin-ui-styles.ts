@@ -16,8 +16,8 @@ export { escapeHtml };
  * can assert against the actual numeric constant instead of grepping for a
  * hardcoded literal like "640px" in the rendered HTML string.
  */
-export const BREAKPOINT_MOBILE_MAX = 640;
-export const BREAKPOINT_TABLET_MAX = 960;
+export const BREAKPOINT_MOBILE_MAX: number = 640;
+export const BREAKPOINT_TABLET_MAX: number = 960;
 
 export function baseStyles(): string {
   return `${toolbarBaseStyles()}
@@ -633,6 +633,11 @@ export function baseStyles(): string {
     }
     .settings-nav-mobile { display: none; }
     .settings-nav-section { margin-bottom: 16px; }
+    .settings-nav-help {
+      font-size: 13px;
+      color: var(--vos-text-muted);
+      padding: 0 12px 12px;
+    }
     .settings-nav-label {
       font-size: 12px;
       font-weight: 600;
@@ -735,5 +740,6 @@ export function renderAdminToolbar(userName: string, activePath = ""): string {
     metricsUrl: process.env.METRICS_DASHBOARD_URL ?? "/dashboard",
     audience: viewer?.audience ?? "member",
     logoUrl: currentHeaderLogoUrl(),
+    ...(viewer?.slotHtml ? { slotHtml: viewer.slotHtml } : {}),
   });
 }

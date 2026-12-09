@@ -417,3 +417,42 @@ describe("theme toggle", () => {
     expect(() => new Function(body)).not.toThrow();
   });
 });
+
+describe("renderShipwrightToolbar slotHtml", () => {
+  const base = {
+    userName: "a@x.com",
+    activePath: "/admin/agents",
+    logoutAction: "/admin/logout",
+  };
+  const slot = '<select id="acct"></select>';
+
+  test("renders the slot inside the navbar for admin and member", () => {
+    for (const audience of ["admin", "member"] as const) {
+      const html = renderShipwrightToolbar({
+        ...base,
+        audience,
+        slotHtml: slot,
+      });
+      expect(html).toContain(`<div class="vos-toolbar-slot">${slot}</div>`);
+      expect(html.indexOf(slot)).toBeLessThan(html.indexOf("</nav>"));
+      expect(html.indexOf(slot)).toBeLessThan(html.indexOf("vos-user"));
+    }
+  });
+  test("absent or empty slot is byte-identical to no slot", () => {
+    for (const audience of ["admin", "member", "public"] as const) {
+      const plain = renderShipwrightToolbar({ ...base, audience });
+      expect(renderShipwrightToolbar({ ...base, audience, slotHtml: "" })).toBe(
+        plain,
+      );
+      expect(plain).not.toContain("vos-toolbar-slot");
+    }
+  });
+  test("public audience ignores the slot", () => {
+    const html = renderShipwrightToolbar({
+      ...base,
+      audience: "public",
+      slotHtml: slot,
+    });
+    expect(html).not.toContain(slot);
+  });
+});

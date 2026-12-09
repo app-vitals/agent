@@ -78,6 +78,10 @@ function setup(opts: {
               },
       );
     },
+    githubAppsState: async () =>
+      opts.configured === false || opts.configured === "installer-only"
+        ? "lookup_missing"
+        : "both",
     agentsApi: (path: string, init?: RequestInit) => {
       calls.push({ path, init });
       return opts.agentsApi ? opts.agentsApi(path, init) : json({});
@@ -124,17 +128,21 @@ describe("admin UI — GitHub identity (GHE-2.5)", () => {
     expect(html).not.toContain("github-access-btn");
   });
 
-  it("hides both when not configured", async () => {
+  it("shows the username row disabled with the reason when not configured", async () => {
     const { app } = setup({ configured: false });
     const html = await (await get(app, admin)).text();
-    expect(html).not.toContain("GitHub username");
+    expect(html).toContain("GitHub username");
+    expect(html).toContain('data-reason="github-username-disabled"');
+    expect(html).toContain('id="github-apps-add"');
     expect(html).not.toContain("github-access-btn");
   });
 
-  it("hides both when only one App role is configured", async () => {
+  it("shows the username row disabled with the reason when only one App role is configured", async () => {
     const { app } = setup({ configured: "installer-only" });
     const html = await (await get(app, admin)).text();
-    expect(html).not.toContain("GitHub username");
+    expect(html).toContain("GitHub username");
+    expect(html).toContain('data-reason="github-username-disabled"');
+    expect(html).toContain('id="github-apps-add"');
     expect(html).not.toContain("github-access-btn");
   });
 
@@ -329,8 +337,11 @@ describe("admin UI — GitHub identity (GHE-2.5)", () => {
       });
       const html = await (await app.request(orgsUrl, opts(admin))).text();
       expect(calls2).toEqual(["acme"]);
-      expect(html).toContain('name="repositories" value="api" checked');
+      // Cached repos are offered but none is pre-ticked (Install stays disabled until one is picked).
+      expect(html).toContain('name="repositories" value="api">');
+      expect(html).not.toContain('name="repositories" value="api" checked');
       expect(html).toContain('value="selected" checked');
+      expect(html).toContain("0 of 50 selected");
     });
 
     it("install: already installed", async () => {

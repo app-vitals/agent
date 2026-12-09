@@ -215,6 +215,25 @@ describe("built-in Slack settings panel", () => {
     expect(edit).not.toContain('name="command"');
   });
 
+  test("the add form pre-checks every tool and the legend drops 'all tools'", () => {
+    const html = renderMcpServersCard("a1", [], true);
+    const form = html.slice(html.indexOf("add-mcp-builtin-slack-form"));
+    for (const t of ["post_message", "open_dm", "list_channels"]) {
+      expect(form).toContain(`value="${t}" checked`);
+    }
+    expect(form).not.toContain("none checked = all tools");
+  });
+
+  test("an existing built-in entry with an empty allowlist is flagged inert", () => {
+    const empty = { ...slack, toolAllowlist: [] };
+    expect(renderMcpServersCard("a1", [empty], true)).toContain(
+      "inert: no tools allowed",
+    );
+    expect(renderMcpServersCard("a1", [slack], true)).not.toContain(
+      "inert: no tools allowed",
+    );
+  });
+
   test("hides the edit panel without manage rights", () => {
     const html = renderMcpServersCard("a1", [slack], false);
     expect(html).not.toContain("data-builtin-settings");

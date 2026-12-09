@@ -477,8 +477,12 @@ interface CreatedCommit {
 // Orchestration
 // ---------------------------------------------------------------------------
 
-function runGit(cwd: string, args: string[]) {
-  const p = Bun.spawnSync(["git", ...args], { cwd });
+function runGit(
+  cwd: string,
+  args: string[],
+  env?: Record<string, string | undefined>,
+) {
+  const p = Bun.spawnSync(["git", ...args], env ? { cwd, env } : { cwd });
   return {
     code: p.exitCode,
     stdout: p.stdout as Buffer,
@@ -488,13 +492,22 @@ function runGit(cwd: string, args: string[]) {
 }
 
 /** Blob sha of `path` in commit `rev`, if it exists there. */
-function blobAt(cwd: string, rev: string, path: string): string | undefined {
-  const r = runGit(cwd, ["rev-parse", "--verify", "-q", `${rev}:${path}`]);
+function blobAt(
+  cwd: string,
+  rev: string,
+  path: string,
+  env?: Record<string, string | undefined>,
+): string | undefined {
+  const r = runGit(cwd, ["rev-parse", "--verify", "-q", `${rev}:${path}`], env);
   return r.code === 0 ? r.text : undefined;
 }
 
-function gitOk(cwd: string, args: string[]): string {
-  const r = runGit(cwd, args);
+function gitOk(
+  cwd: string,
+  args: string[],
+  env?: Record<string, string | undefined>,
+): string {
+  const r = runGit(cwd, args, env);
   if (r.code !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.err}`);
   return r.text;
 }
@@ -526,6 +539,22 @@ export interface SignedPushOptions {
   fetch: typeof fetch;
   /** `owner/repo`; derived from the remote URL when omitted. */
   repo?: string;
+  /**
+   * The installation token, when the caller already holds it (the credential
+   * broker's in-memory store). Omitted: read from the token files via env.
+   */
+  token?: string;
+  /**
+   * The env every git call runs with (the credential broker's hardened one,
+   * scripts/signed-push-guard.ts). Omitted: git inherits process.env.
+   */
+  gitEnv?: Record<string, string | undefined>;
+  /**
+   * Runs before every git call and throws to abort the push (the credential
+   * broker re-checks the repo config here, since the child can edit it while
+   * the replay runs).
+   */
+  beforeGit?: () => void;
   /** Test hooks for the request client (concurrency, retries, sleep). */
   client?: Partial<Parameters<typeof createApiClient>[0]>;
 }
@@ -554,7 +583,10 @@ export async function signedPush(
   } catch (err) {
     if (!(err instanceof RateLimitError)) throw err;
     const remote = parseArgs(opts.argv).remote ?? "origin";
-    const url = runGit(opts.cwd, ["remote", "get-url", remote]).text || remote;
+    opts.beforeGit?.();
+    const url =
+      runGit(opts.cwd, ["remote", "get-url", remote], opts.gitEnv).text ||
+      remote;
     const wait =
       err.retryAfter === undefined
         ? ""
@@ -571,20 +603,29 @@ export async function signedPush(
 async function replayPush(
   opts: SignedPushOptions,
 ): Promise<{ message: string }> {
-  const { cwd, env } = opts;
+  const { cwd, env, gitEnv } = opts;
+  const before = opts.beforeGit ?? (() => {});
+  const run = (a: string[]) => {
+    before();
+    return runGit(cwd, a, gitEnv);
+  };
+  const ok = (a: string[]) => {
+    before();
+    return gitOk(cwd, a, gitEnv);
+  };
   const args = parseArgs(opts.argv);
   assertReplayable(args);
   const refuse = (why: string): never => {
     throw new Refusal(refusalMessage(why, args.raw));
   };
 
-  const current = runGit(cwd, ["symbolic-ref", "--short", "-q", "HEAD"]).text;
+  const current = run(["symbolic-ref", "--short", "-q", "HEAD"]).text;
   const branch = resolveBranch(args, current || undefined);
   const remote = args.remote ?? "origin";
-  const token = readOwnerToken(env);
+  const token = opts.token ?? readOwnerToken(env);
   const maxBytes = readMaxBytes(env);
 
-  const remoteUrl = gitOk(cwd, ["remote", "get-url", remote]);
+  const remoteUrl = ok(["remote", "get-url", remote]);
   const repo = opts.repo ?? parseRepoSlug(remoteUrl);
   if (!repo) {
     throw new Error(`signed-push: remote '${remote}' is not a github.com URL`);
@@ -614,9 +655,9 @@ async function replayPush(
   };
 
   const hasObject = (oid: string) =>
-    runGit(cwd, ["cat-file", "-e", `${oid}^{commit}`]).code === 0;
+    run(["cat-file", "-e", `${oid}^{commit}`]).code === 0;
   const ensureObject = (oid: string) => {
-    if (!hasObject(oid)) runGit(cwd, ["fetch", remote]);
+    if (!hasObject(oid)) run(["fetch", remote]);
     return hasObject(oid);
   };
 
@@ -628,10 +669,7 @@ async function replayPush(
   const defaultHead = await readRef(repoInfo.default_branch);
   if (remoteHead) {
     if (!ensureObject(remoteHead)) rejected();
-    if (
-      runGit(cwd, ["merge-base", "--is-ancestor", remoteHead, "HEAD"]).code !==
-      0
-    )
+    if (run(["merge-base", "--is-ancestor", remoteHead, "HEAD"]).code !== 0)
       rejected();
     exclude.push(remoteHead);
   } else {
@@ -643,7 +681,7 @@ async function replayPush(
   }
   if (defaultHead && ensureObject(defaultHead)) exclude.push(defaultHead);
 
-  const lines = gitOk(cwd, [
+  const lines = ok([
     "rev-list",
     "--reverse",
     "--topo-order",
@@ -659,7 +697,7 @@ async function replayPush(
   }
 
   // Validate every commit before any API call so a refusal changes nothing.
-  const emptyTree = gitOk(cwd, ["hash-object", "-t", "tree", "/dev/null"]);
+  const emptyTree = ok(["hash-object", "-t", "tree", "/dev/null"]);
   const replayed = new Set(lines.map((l) => l.split(" ")[0] as string));
   const plans: Plan[] = lines.map((line) => {
     const [sha, ...parents] = line.split(" ") as [string, ...string[]];
@@ -668,7 +706,7 @@ async function replayPush(
     const remoteParents = parents.filter((p) => !replayed.has(p));
     // Diff against the first parent (or the empty tree for a root commit): the
     // tree entries are relative to the first parent's tree.
-    const diff = runGit(cwd, [
+    const diff = run([
       "diff-tree",
       "-r",
       "-z",
@@ -683,10 +721,15 @@ async function replayPush(
       if (entryType(a.mode) === "commit") {
         return { path: a.path, mode: a.mode, commit: a.sha };
       }
-      if (remoteParents.some((p) => blobAt(cwd, p, a.path) === a.sha)) {
+      if (
+        remoteParents.some((p) => {
+          before();
+          return blobAt(cwd, p, a.path, gitEnv) === a.sha;
+        })
+      ) {
         return { path: a.path, mode: a.mode, remoteSha: a.sha };
       }
-      const contents = runGit(cwd, ["cat-file", "blob", a.sha]).stdout;
+      const contents = run(["cat-file", "blob", a.sha]).stdout;
       bytes += Math.ceil((contents.length * 4) / 3);
       if (bytes > maxBytes) {
         refuse(
@@ -695,23 +738,29 @@ async function replayPush(
       }
       return { path: a.path, mode: a.mode, contents };
     });
-    const message = gitOk(cwd, ["log", "-1", "--format=%B", sha]);
+    // --no-show-signature: verifying a signature would run gpg.program.
+    const message = ok([
+      "log",
+      "-1",
+      "--no-show-signature",
+      "--format=%B",
+      sha,
+    ]);
     return { sha, parents, message, additions, deletions: c.deletions };
   });
 
   const bypass = `SHIPWRIGHT_SIGNED_COMMITS=off ${["git", "push", ...args.raw].join(" ")}`;
   const newSha = new Map<string, string>();
   const newTree = new Map<string, string>();
-  let head = gitOk(cwd, ["rev-parse", "HEAD"]);
-  let headTree = gitOk(cwd, ["rev-parse", "HEAD^{tree}"]);
+  let head = ok(["rev-parse", "HEAD"]);
+  let headTree = ok(["rev-parse", "HEAD^{tree}"]);
   for (const [i, plan] of plans.entries()) {
     // A parent outside the replay is already on the remote: use it as-is.
     const parent = plan.parents[0];
     const baseTree =
       parent === undefined
         ? undefined
-        : (newTree.get(parent) ??
-          gitOk(cwd, ["rev-parse", `${parent}^{tree}`]));
+        : (newTree.get(parent) ?? ok(["rev-parse", `${parent}^{tree}`]));
     // Binary files need a blob request; the client caps how many run at once.
     const entries: Record<string, unknown>[] = await Promise.all(
       plan.additions.map(async (a) => {
@@ -760,7 +809,7 @@ async function replayPush(
     headTree = commit.tree.sha;
   }
 
-  const localTree = gitOk(cwd, ["rev-parse", "HEAD^{tree}"]);
+  const localTree = ok(["rev-parse", "HEAD^{tree}"]);
   if (headTree !== localTree) {
     throw new Error(
       `error: tree mismatch after replay: ${head} has tree ${headTree}, local HEAD has ${localTree}. ` +
@@ -793,14 +842,11 @@ async function replayPush(
     throw err;
   }
 
-  gitOk(cwd, ["fetch", remote]);
-  gitOk(cwd, ["reset", "--mixed", head]);
+  ok(["fetch", remote]);
+  // --no-refresh: refreshing the index can run clean filters.
+  ok(["reset", "--mixed", "-q", "--no-refresh", head]);
   if (args.setUpstream) {
-    gitOk(cwd, [
-      "branch",
-      `--set-upstream-to=${remote}/${branch}`,
-      current || branch,
-    ]);
+    ok(["branch", `--set-upstream-to=${remote}/${branch}`, current || branch]);
   }
   return {
     message:

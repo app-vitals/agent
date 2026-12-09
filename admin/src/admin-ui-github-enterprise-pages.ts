@@ -20,7 +20,8 @@ import {
   type GheWarningCode,
 } from "./github-enterprise-warnings.ts";
 
-export const ADMIN_GITHUB_ENTERPRISE_PATH = "/admin/settings/github-enterprise";
+export const ADMIN_GITHUB_ENTERPRISE_PATH: string =
+  "/admin/settings/github-enterprise";
 
 /** GithubEnterpriseApp shape returned by GET /github-enterprise/apps. */
 export interface GheApp {

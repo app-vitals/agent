@@ -15,7 +15,7 @@ import {
 } from "./admin-ui-settings-layout.ts";
 import { escapeHtml } from "./admin-ui-styles.ts";
 
-export const ACCOUNT_PATH = "/admin/account";
+export const ACCOUNT_PATH: string = "/admin/account";
 
 interface AccountPageOpts {
   userEmail: string;
@@ -32,7 +32,7 @@ interface AccountPageOpts {
   isAdmin?: boolean;
 }
 
-export const REMOVE_MEMBER_CONFIRM =
+export const REMOVE_MEMBER_CONFIRM: string =
   "Remove this member? Their agent access and notification settings are removed too.";
 
 function emailForm(

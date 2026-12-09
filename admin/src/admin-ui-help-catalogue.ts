@@ -15,7 +15,18 @@ export interface HelpEntry {
   anchor: string;
 }
 
-export const HELP_CATALOGUE = {
+/**
+ * Keeps ids and anchors as literal types but widens `summary` to `string`, so
+ * the emitted declaration carries no summary text and a copy edit is not seen
+ * as a public API change by the breaking-change gate.
+ */
+function defineHelp<const T extends Record<string, HelpEntry>>(
+  catalogue: T,
+): { [K in keyof T]: { summary: string; anchor: T[K]["anchor"] } } {
+  return catalogue;
+}
+
+export const HELP_CATALOGUE = defineHelp({
   specialty: {
     summary:
       "What the agent is meant to be good at. The specialty is added to the agent's instructions.",
@@ -65,6 +76,11 @@ export const HELP_CATALOGUE = {
     summary:
       "The date when an account's trial ends. After this date the status becomes trial_expired and the account's agent crons are disabled until the trial is extended or cleared and the account is reactivated.",
     anchor: "account-trial-expires",
+  },
+  "audit-event-outcome": {
+    summary:
+      "Whether the audited action succeeded, was denied by an access check, or failed with an error.",
+    anchor: "audit-event-outcome",
   },
   "deployment-wide-fallback": {
     summary:
@@ -132,7 +148,7 @@ export const HELP_CATALOGUE = {
   },
   "tools-pattern": {
     summary:
-      "A permission rule for a tool the agent may run without asking, such as Bash(git:*). The part in brackets narrows what is allowed.",
+      "A permission rule for a tool the agent may run, such as Bash(git:*); the brackets narrow it. Unscoped Bash and the web tools (WebSearch, WebFetch) are powerful: in sensitive setups scope them (agent templates can override the tool list).",
     anchor: "tools-pattern",
   },
   plugins: {
@@ -142,7 +158,7 @@ export const HELP_CATALOGUE = {
   },
   "marketplace-ref": {
     summary:
-      "The branch, tag or commit of the marketplace to install from. Blank uses the repository's default branch.",
+      "The tag or commit of the marketplace to install from. Pin a tag or commit sha: a branch, or a blank ref (the default branch), follows the branch tip, so changes reach the agent without review.",
     anchor: "marketplace-ref",
   },
   "marketplace-origin": {
@@ -170,7 +186,7 @@ export const HELP_CATALOGUE = {
       "from Helm values: an item with this badge is set by admin.templateSeed in the Helm values, and edits to it are overwritten on the next admin restart. Items without the badge are not affected.",
     anchor: "template-managed-by",
   },
-} as const satisfies Record<string, HelpEntry>;
+});
 
 export type HelpId = keyof typeof HELP_CATALOGUE;
 

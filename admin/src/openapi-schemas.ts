@@ -1249,6 +1249,128 @@ export const AgentMcpServerResolvedSchema = z
   })
   .openapi("AgentMcpServerResolved");
 
+// ─── AgentCredentialRoute ─────────────────────────────────────────────────────
+
+const CredentialRouteKindSchema = z.enum(["http", "git", "gh"]).openapi({
+  description:
+    "`http` routes plain HTTP(S) calls, `git` git-over-https, `gh` GitHub API calls. `git` and `gh` upstreams must be https.",
+});
+
+export const CredentialRoutePolicySchema = z
+  .object({
+    methods: z.array(z.string()).openapi({
+      description:
+        'Allowed HTTP methods (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS), or `["*"]` for all. Upper-cased and de-duplicated.',
+      example: ["GET"],
+    }),
+    paths: z.array(z.string()).openapi({
+      description:
+        "Allowed path patterns: start with `/`; `*` is one whole segment; `**` is only allowed as the last segment.",
+      example: ["/v1/**"],
+    }),
+  })
+  .openapi("CredentialRoutePolicy");
+
+const credentialSourceDescription =
+  "`agent-env:KEY` (an agent env var), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`).";
+
+/** Read shape: a literal credential is masked as `***`, never returned. */
+export const AgentCredentialRouteSchema = z
+  .object({
+    id: z.string().openapi({ example: "clx1234567890" }),
+    agentId: z.string().openapi({ example: "clx1234567890" }),
+    name: z.string().openapi({ example: "widgets-api" }),
+    kind: CredentialRouteKindSchema,
+    upstream: z.string().openapi({ example: "https://api.example.com/" }),
+    credentialSource: z.string().openapi({
+      description: credentialSourceDescription,
+      example: "agent-env:WIDGETS_KEY",
+    }),
+    credentialValue: z.string().nullable().openapi({
+      description: "`***` for a literal source; null otherwise.",
+      example: "***",
+    }),
+    policy: CredentialRoutePolicySchema,
+    enabled: z.boolean(),
+    createdAt: z
+      .string()
+      .datetime()
+      .openapi({ example: "2026-01-01T00:00:00.000Z" }),
+    updatedAt: z
+      .string()
+      .datetime()
+      .openapi({ example: "2026-01-01T00:00:00.000Z" }),
+  })
+  .openapi("AgentCredentialRoute");
+
+/**
+ * Loose on purpose: unknown fields pass the schema and are rejected by
+ * AgentCredentialRouteService with 422; field rules are validated there too.
+ */
+export const CreateAgentCredentialRouteBodySchema = z
+  .looseObject({
+    name: z.string().openapi({ example: "widgets-api" }),
+    kind: CredentialRouteKindSchema,
+    upstream: z.string().openapi({ example: "https://api.example.com" }),
+    credentialSource: z
+      .string()
+      .openapi({ description: credentialSourceDescription }),
+    credentialValue: z.string().optional().openapi({
+      description:
+        "Required with (and only allowed for) a `literal` source. Write-only: encrypted at rest, shown as `***`.",
+    }),
+    policy: CredentialRoutePolicySchema,
+    enabled: z.boolean().optional(),
+  })
+  .openapi("CreateAgentCredentialRouteBody", {
+    description: "Unknown fields are rejected with 422.",
+  });
+
+export const UpdateAgentCredentialRouteBodySchema = z
+  .looseObject({
+    name: z.string().optional(),
+    kind: CredentialRouteKindSchema.optional(),
+    upstream: z.string().optional(),
+    credentialSource: z
+      .string()
+      .optional()
+      .openapi({ description: credentialSourceDescription }),
+    credentialValue: z.string().optional().openapi({
+      description:
+        "Rotates a stored literal. Write-only. Changing `credentialSource` away from `literal` clears the stored value.",
+    }),
+    policy: CredentialRoutePolicySchema.optional(),
+    enabled: z.boolean().optional(),
+  })
+  .openapi("UpdateAgentCredentialRouteBody", {
+    description: "Partial update. Unknown fields are rejected with 422.",
+  });
+
+export const AgentCredentialRouteIdParamSchema = z.object({
+  id: z.string().openapi({ example: "clx1234567890" }),
+  routeId: z.string().openapi({ example: "clx0987654321" }),
+});
+
+/** One route with its decrypted credential: runtime-kind agent token only. */
+export const AgentCredentialRouteResolvedSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    kind: CredentialRouteKindSchema,
+    upstream: z.string(),
+    policy: CredentialRoutePolicySchema,
+    credential: z
+      .object({
+        source: z.string(),
+        value: z.string().nullable().openapi({
+          description:
+            "Decrypted value. Never log. Null for `github-app` or an agent-env key that is not set.",
+        }),
+      })
+      .openapi("AgentCredentialRouteResolvedCredential"),
+  })
+  .openapi("AgentCredentialRouteResolved");
+
 // ─── Pipeline phases ────────────────────────────────────────────────────────────
 //
 // The six pipeline phases a methodology override can target — the keys of the
@@ -1258,14 +1380,14 @@ export const AgentMcpServerResolvedSchema = z
 // shipwright-loop cron can dispatch (PDR-4.1 added "plan-session"/"prd" to the
 // wider pipeline) — see PMC-1.1.
 
-export const AGENT_PHASES = [
+export const AGENT_PHASES: readonly string[] = [
   "prd",
   "plan-session",
   "review",
   "patch",
   "deploy",
   "dev-task",
-] as const;
+];
 
 // ─── AgentEnv ─────────────────────────────────────────────────────────────────
 
@@ -2026,3 +2148,79 @@ export const AccountRepoLookupResponseSchema = z
       .openapi({ description: "Set only when singleAccount is true" }),
   })
   .openapi("AccountRepoLookupResponse");
+
+// ─── Audit events (read API) ──────────────────────────────────────────────────
+
+/**
+ * Strict: an unknown query parameter is a 400, not silently ignored (a
+ * misspelled filter would otherwise return the unfiltered trail).
+ */
+export const ListAuditEventsQuerySchema = z
+  .object({
+    agentId: z.string().min(1).optional(),
+    accountId: z.string().min(1).optional(),
+    actorName: z.string().min(1).optional(),
+    action: z.string().min(1).optional().openapi({ example: "agent.env.set" }),
+    outcome: z.enum(["success", "denied", "failed"]).optional(),
+    from: z.string().datetime().optional().openapi({
+      description: "Inclusive lower bound on createdAt",
+      example: "2026-01-01T00:00:00Z",
+    }),
+    to: z.string().datetime().optional().openapi({
+      description: "Exclusive upper bound on createdAt",
+      example: "2026-02-01T00:00:00Z",
+    }),
+    limit: z.coerce.number().int().min(1).max(200).default(50).openapi({
+      description: "Page size (max 200)",
+      example: 50,
+    }),
+    cursor: z.string().min(1).optional().openapi({
+      description: "nextCursor from the previous page",
+    }),
+  })
+  .strict()
+  .openapi("ListAuditEventsQuery");
+
+export const AuditEventSchema = z
+  .object({
+    id: z.string(),
+    createdAt: z.string().datetime(),
+    actorKind: z.enum([
+      "admin",
+      "platform-read",
+      "platform-ops",
+      "agent",
+      "session",
+      "system",
+    ]),
+    actorName: z.string(),
+    actorEmail: z.string().nullable(),
+    actorScope: z.string(),
+    action: z.string(),
+    targetType: z.string(),
+    targetId: z.string().nullable(),
+    agentId: z.string().nullable(),
+    accountId: z.string().nullable(),
+    outcome: z.enum(["success", "denied", "failed"]),
+    statusCode: z.number().int(),
+    ip: z.string(),
+    forwardedFor: z
+      .string()
+      .nullable()
+      .openapi({ description: "Unverified client-supplied chain" }),
+    userAgent: z.string(),
+    requestId: z.string(),
+    detail: z.unknown().openapi({
+      description: "Typed detail: key names and ids only, never secret values",
+    }),
+  })
+  .openapi("AuditEvent");
+
+export const AuditEventsListResponseSchema = z
+  .object({
+    events: z.array(AuditEventSchema),
+    nextCursor: z.string().nullable().openapi({
+      description: "Pass as `cursor` for the next page; null on the last page",
+    }),
+  })
+  .openapi("AuditEventsListResponse");

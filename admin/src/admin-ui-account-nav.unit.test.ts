@@ -24,6 +24,30 @@ describe("toolbar audience context", () => {
   });
 });
 
+describe("toolbar slot context", () => {
+  test("carries slot html alongside the audience", () => {
+    runWithToolbarAudience(
+      "admin",
+      () => {
+        expect(currentToolbarViewer()).toEqual({
+          audience: "admin",
+          slotHtml: "<b>x</b>",
+        });
+      },
+      "<b>x</b>",
+    );
+  });
+  test("renderAdminToolbar renders the slot only inside the context", () => {
+    const withSlot = runWithToolbarAudience(
+      "admin",
+      () => renderAdminToolbar("a@x.com"),
+      "<i id=sel></i>",
+    );
+    expect(withSlot).toContain("<i id=sel></i>");
+    expect(renderAdminToolbar("a@x.com")).not.toContain("vos-toolbar-slot");
+  });
+});
+
 describe("renderAdminToolbar audience mapping", () => {
   const settings = 'href="/admin/settings"';
   test("outside a context: renders the member audience", () => {

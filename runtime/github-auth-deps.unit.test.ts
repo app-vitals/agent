@@ -1,9 +1,17 @@
 import { describe, expect, it } from "bun:test";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   type AgentConfigGitHubApp,
   createAgentGitHubAppsRef,
 } from "./agent-github-apps-ref.ts";
-import { createManagedAppsProvider } from "./github-auth-deps.ts";
+import { writeTokenFiles } from "./gh-token-files.ts";
+import {
+  buildGitHubAuthDeps,
+  createManagedAppsProvider,
+  createTokenWriter,
+} from "./github-auth-deps.ts";
 
 const app = (
   over: Partial<AgentConfigGitHubApp> = {},
@@ -53,5 +61,92 @@ describe("createManagedAppsProvider", () => {
     ref.set([app({ privateKey: "key-two" })]);
     expect(provide()[0].auth).not.toBe(first);
     expect(made).toEqual(["100:key-one", "100:key-two"]);
+  });
+});
+
+describe("createTokenWriter", () => {
+  const input = {
+    defaultToken: "unit-default-tok",
+    ownerTokens: { acme: "unit-acme-tok" },
+  };
+  const files = (home: string) => readdirSync(home);
+
+  it("writes the token files for an unrouted agent (no sink or not routed)", () => {
+    const home = mkdtempSync(join(tmpdir(), "tw-"));
+    try {
+      createTokenWriter(home)(input);
+      expect(readFileSync(join(home, "gh-token"), "utf8")).toBe(
+        "unit-default-tok",
+      );
+      expect(readFileSync(join(home, "gh-token.d", "acme"), "utf8")).toBe(
+        "unit-acme-tok",
+      );
+      const published: unknown[] = [];
+      createTokenWriter(home, {
+        isRouted: () => false,
+        publish: (i) => published.push(i),
+      })(input);
+      expect(published).toEqual([]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("publishes to the sink and removes earlier files for a routed agent", () => {
+    const home = mkdtempSync(join(tmpdir(), "tw-"));
+    try {
+      createTokenWriter(home)(input);
+      const published: unknown[] = [];
+      createTokenWriter(home, {
+        isRouted: () => true,
+        publish: (i) => published.push(i),
+      })(input);
+      expect(published).toEqual([input]);
+      expect(files(home)).toEqual([]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("buildGitHubAuthDeps writeToken (pinned single installation)", () => {
+  it("writes gh-token for an unrouted agent", () => {
+    const home = mkdtempSync(join(tmpdir(), "wt-"));
+    try {
+      const published: unknown[] = [];
+      buildGitHubAuthDeps(home, "/unit/bin", {
+        appTokenSink: {
+          isRouted: () => false,
+          publish: (i) => published.push(i),
+        },
+      }).writeToken("unit-pinned-tok");
+      expect(readFileSync(join(home, "gh-token"), "utf8")).toBe(
+        "unit-pinned-tok",
+      );
+      expect(published).toEqual([]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("publishes the default token and removes earlier files for a routed agent", () => {
+    const home = mkdtempSync(join(tmpdir(), "wt-"));
+    try {
+      writeTokenFiles(home, {
+        defaultToken: "unit-old-default",
+        ownerTokens: { acme: "unit-old-acme" },
+      });
+      const published: unknown[] = [];
+      buildGitHubAuthDeps(home, "/unit/bin", {
+        appTokenSink: {
+          isRouted: () => true,
+          publish: (i) => published.push(i),
+        },
+      }).writeToken("unit-pinned-tok");
+      expect(published).toEqual([{ defaultToken: "unit-pinned-tok" }]);
+      expect(readdirSync(home)).toEqual([]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

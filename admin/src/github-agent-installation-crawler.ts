@@ -33,7 +33,7 @@ import { identityOf } from "./installation-repos-service.ts";
  * SnapshotKey.accountId for an agent with no account (the deployment-wide
  * installer/App pair). The cache requires a non-empty accountId.
  */
-export const DEPLOYMENT_WIDE_ACCOUNT_KEY = "deployment";
+export const DEPLOYMENT_WIDE_ACCOUNT_KEY: string = "deployment";
 
 /**
  * The SnapshotKey.accountId values a lookup reads for an agent: its own
@@ -112,11 +112,12 @@ export async function getAccessRowsAcrossKeys<R extends { repo: string }>(
 }
 
 /** The slice of the installer client the crawl needs. */
-export type AgentInstallationClient = Pick<
-  InstallationRepoClient,
-  "listOrgInstallations"
-> &
-  Required<Pick<InstallationRepoClient, "listInstallationRepositoriesPage">>;
+export interface AgentInstallationClient {
+  listOrgInstallations: InstallationRepoClient["listOrgInstallations"];
+  listInstallationRepositoriesPage: NonNullable<
+    InstallationRepoClient["listInstallationRepositoriesPage"]
+  >;
+}
 
 export interface AgentInstallationPageSource extends PageSource {
   /** The agent App's installation id on the org; throws AppNotInstalledError. Cached. */
@@ -280,8 +281,14 @@ export async function crawlAgentInstallation(
   }
 }
 
-export interface CrawlAgentInstallationsOptions
-  extends Omit<CrawlAgentInstallationOptions, "agent"> {
+export interface CrawlAgentInstallationsOptions {
+  org: CrawlAgentInstallationOptions["org"];
+  client: CrawlAgentInstallationOptions["client"];
+  store: CrawlAgentInstallationOptions["store"];
+  clock: CrawlAgentInstallationOptions["clock"];
+  maxPages?: CrawlAgentInstallationOptions["maxPages"];
+  backoffMs?: CrawlAgentInstallationOptions["backoffMs"];
+  shouldStop?: CrawlAgentInstallationOptions["shouldStop"];
   agent: Pick<
     InstallationAgentRecord,
     "accountId" | "appId" | "clientId" | "slug" | "apps"

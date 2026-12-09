@@ -29,7 +29,7 @@ export type ChildEvent =
   | { type: "refreshed" };
 
 /** The stdin line asking the child to re-fetch its registry. */
-export const REFRESH_COMMAND = "refresh";
+export const REFRESH_COMMAND: string = "refresh";
 
 export function encodeHandoff(handoff: ProxyHandoff): string {
   return `${JSON.stringify({

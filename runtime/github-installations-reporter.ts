@@ -45,7 +45,8 @@ const REASON_TEXT: Record<NonNullable<InstallationState["reason"]>, string> = {
 };
 
 /** Constant on purpose: the helper path and raw check reason stay off the wire. */
-export const CREDENTIAL_HELPER_BROKEN_TEXT = "git credential helper not found";
+export const CREDENTIAL_HELPER_BROKEN_TEXT: string =
+  "git credential helper not found";
 
 function toReported(
   i: InstallationState,

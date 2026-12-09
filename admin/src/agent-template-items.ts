@@ -20,6 +20,7 @@ import { ANTHROPIC_CREDENTIAL_KEYS } from "./anthropic-credential-guard.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 
+// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const AGENT_TEMPLATE_ITEM_KINDS = [
   "env",
   "tool",
@@ -37,6 +38,7 @@ export type AgentTemplateItemKind = (typeof AGENT_TEMPLATE_ITEM_KINDS)[number];
  * reconcile and template-write fan-out skip it). Extend this allowlist to
  * expose another boolean agent field.
  */
+// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const TEMPLATE_SETTING_KEYS = ["restrictSlackToMembers"] as const;
 export type TemplateSettingKey = (typeof TEMPLATE_SETTING_KEYS)[number];
 
@@ -67,6 +69,7 @@ export function isTemplateProvisioningSettingKey(
 }
 
 /** `source` on AgentEnv / AgentTool / AgentPlugin / AgentCronJob. */
+// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const ROW_SOURCES = ["template", "custom"] as const;
 export type RowSource = (typeof ROW_SOURCES)[number];
 

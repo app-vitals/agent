@@ -89,6 +89,13 @@ describe("validateSlackSettings", () => {
 });
 
 describe("validateSlackToolAllowlist", () => {
+  it("rejects an empty list unless explicitly kept", () => {
+    expect(() => validateSlackToolAllowlist([])).toThrow(
+      UnprocessableEntityError,
+    );
+    expect(validateSlackToolAllowlist([], true)).toEqual([]);
+  });
+
   it("accepts known tools and rejects unknown ones", () => {
     expect(validateSlackToolAllowlist(["post_message", "open_dm"])).toEqual([
       "post_message",
@@ -102,7 +109,10 @@ describe("validateSlackToolAllowlist", () => {
 
 describe("validateMcpServerInput builtin", () => {
   it("accepts the built-in Slack entry with defaults and no credential", () => {
-    const v = validateMcpServerInput(builtin);
+    const v = validateMcpServerInput({
+      ...builtin,
+      toolAllowlist: ["post_message"],
+    });
     expect(v).toMatchObject({
       name: "slack",
       transport: "builtin",
@@ -111,7 +121,7 @@ describe("validateMcpServerInput builtin", () => {
       url: null,
       args: [],
       credentials: {},
-      toolAllowlist: [],
+      toolAllowlist: ["post_message"],
       enabled: true,
     });
     expect(v.settings?.allowBroadcast).toBe(false);
@@ -138,6 +148,8 @@ describe("validateMcpServerInput builtin", () => {
     ["another name", { name: "other" }],
     ["no kind", { builtin: undefined }],
     ["an unknown tool", { toolAllowlist: ["nope"] }],
+    ["an empty allowlist", { toolAllowlist: [] }],
+    ["an omitted allowlist", { toolAllowlist: undefined }],
     ["a bad channel", { settings: { allowChannels: ["nope"] } }],
   ])("rejects %s", (_l, patch) => {
     expect(() =>
