@@ -61,6 +61,7 @@ import {
   DEFAULT_TRIAL_EXPIRY_WARNING_SWEEP_INTERVAL_MS,
   isAnthropicFederationEnabled,
   platformCredentialRouteUrls,
+  resolveStartupReconcileMode,
   resolveTrialExpiryWarningDays,
   runMigrations,
 } from "./admin-boot-config.ts";
@@ -336,6 +337,8 @@ export async function startAdmin(
     prisma,
     serviceIntegrations,
   );
+  // Resolved here so an invalid value fails boot like other provisioner config.
+  const startupReconcileMode = resolveStartupReconcileMode(process.env);
 
   // Read config values at call time (no module-level env reads)
   const sessionSecret = process.env.SHIPWRIGHT_SESSION_SECRET ?? "";
@@ -1148,11 +1151,14 @@ export async function startAdmin(
   // Policy-only reconcile (ACP-1.3): a Claude policy change restarts admin via
   // the chart's policy-hash env var, so rolling only the agents whose policy
   // wiring drifted happens here. Runs even with no policy configured so agents
-  // lose the mount once it is disabled. Fire-and-forget: it never throws and
-  // must not delay serving.
+  // lose the mount once it is disabled. With
+  // SHIPWRIGHT_K8S_AGENT_STARTUP_RECONCILE=full it also moves drifted agents
+  // onto the configured image, env, resources and probes. Fire-and-forget: it
+  // never throws and must not delay serving.
   void runStartupPolicyReconcile({
     agentService,
     provisioner,
     logger: console,
+    mode: startupReconcileMode,
   });
 }

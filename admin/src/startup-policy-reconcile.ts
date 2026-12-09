@@ -15,6 +15,14 @@
  * reconciled, preserving selectors and labels owned by other actors; changing
  * a configured label rolls the affected agent through its Recreate strategy.
  *
+ * With `mode: "full"` (SHIPWRIGHT_K8S_AGENT_STARTUP_RECONCILE=full) the pass
+ * runs `provisioner.reconcile(..., { policyOnly: false })` instead, which also
+ * applies the image, env, resources and probes, like POST /agents/reconcile.
+ * An upgrade that changes the agent image restarts admin, so the new admin
+ * moves every drifted agent onto the new image; agents already current are not
+ * touched. resolveStartupReconcileMode only allows "full" in shared identity
+ * mode, because in perAgent mode a full pass also creates identities.
+ *
  * The startup pass never moves agents onto their own per-agent identity: that
  * creates Anthropic and Kubernetes resources, which should not happen as a side
  * effect of a boot. Operators run POST /agents/reconcile (with dryRun=true
@@ -24,6 +32,7 @@
  * serving. Called once from main.ts after Bun.serve.
  */
 
+import type { StartupReconcileMode } from "./admin-boot-config.ts";
 import type { AgentProvisioner, ReconcileTarget } from "./agent-provisioner.ts";
 import type { AgentService, AgentSummary } from "./agents.ts";
 
@@ -31,6 +40,8 @@ interface StartupPolicyReconcileDeps {
   agentService: Pick<AgentService, "list">;
   provisioner: Pick<AgentProvisioner, "canProvision" | "reconcile">;
   logger: Pick<Console, "log" | "error">;
+  /** Defaults to "policy"; see resolveStartupReconcileMode. */
+  mode?: StartupReconcileMode;
 }
 
 /**
@@ -61,14 +72,17 @@ export async function runStartupPolicyReconcile({
   agentService,
   provisioner,
   logger,
+  mode = "policy",
 }: StartupPolicyReconcileDeps): Promise<void> {
   if (!provisioner.canProvision) return;
 
   try {
     const targets = managedReconcileTargets(await agentService.list());
-    const result = await provisioner.reconcile(targets, { policyOnly: true });
+    const result = await provisioner.reconcile(targets, {
+      policyOnly: mode !== "full",
+    });
     logger.log(
-      `[startup-policy-reconcile] agents=${targets.length} updated=${result.updated.length} recreated=${result.recreated.length} orphans=${result.orphans.length} failed=${result.failed.length} noOwner=${result.noOwner.length}`,
+      `[startup-policy-reconcile] agents=${targets.length} updated=${result.updated.length} recreated=${result.recreated.length} orphans=${result.orphans.length} failed=${result.failed.length} noOwner=${result.noOwner.length} mode=${mode}`,
     );
     for (const { agentId, error } of result.failed) {
       logger.error(

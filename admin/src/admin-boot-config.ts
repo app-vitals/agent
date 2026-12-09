@@ -370,6 +370,40 @@ export function isAnthropicFederationEnabled(env: NodeJS.ProcessEnv): boolean {
   );
 }
 
+/**
+ * What admin's one-shot startup reconcile patches on existing agent
+ * Deployments: "policy" (the default) patches only policy, federation, pod
+ * identity and configured labels; "full" also applies the image, env,
+ * resources and probes, like POST /agents/reconcile, so agents move to a new
+ * agent image when admin restarts after an upgrade.
+ */
+export type StartupReconcileMode = "policy" | "full";
+
+const STARTUP_RECONCILE_ENV = "SHIPWRIGHT_K8S_AGENT_STARTUP_RECONCILE";
+
+/**
+ * Resolve SHIPWRIGHT_K8S_AGENT_STARTUP_RECONCILE (default "policy"). Throws on
+ * an unknown value, and on "full" in perAgent identity mode: there a full pass
+ * also creates per-agent Anthropic and Kubernetes identities, which must never
+ * happen as a side effect of a boot (run POST /agents/reconcile instead).
+ */
+export function resolveStartupReconcileMode(
+  env: NodeJS.ProcessEnv,
+): StartupReconcileMode {
+  const mode = env[STARTUP_RECONCILE_ENV] || "policy";
+  if (mode !== "policy" && mode !== "full") {
+    throw new Error(
+      `${STARTUP_RECONCILE_ENV} must be "policy" or "full", got "${mode}".`,
+    );
+  }
+  if (mode === "full" && resolveFederationIdentityMode(env) === "perAgent") {
+    throw new Error(
+      `${STARTUP_RECONCILE_ENV}=full is not supported with ${FEDERATION_ENV_PREFIX}IDENTITY_MODE=perAgent: a full pass would create per-agent identities at boot. Use POST /agents/reconcile instead.`,
+    );
+  }
+  return mode;
+}
+
 /** Kubernetes rejects projected service-account tokens shorter than this. */
 const MIN_FEDERATION_TOKEN_EXPIRATION_SECONDS = 600;
 
