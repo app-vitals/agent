@@ -56,6 +56,11 @@ import {
 import { renderZeroQuotaNotice } from "./admin-ui-account-pages.ts";
 import { registerAdminAccountsRoutes } from "./admin-ui-accounts.ts";
 import { registerAdminAuditEventsRoutes } from "./admin-ui-audit-events.ts";
+import {
+  type CredentialRouteGroupItem,
+  type CredentialRoutesCardOptions,
+  toCredentialRouteItem,
+} from "./admin-ui-credential-routes.ts";
 import type {
   GithubAppCardApp,
   GithubAppCardInstallation,
@@ -131,6 +136,7 @@ import {
   registerAdminSlackConfigTokenRoutes,
 } from "./admin-ui-slack-config-token.ts";
 import { registerAdminTemplatesRoutes } from "./admin-ui-templates.ts";
+import type { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import type { AgentCronJobService } from "./agent-cron-jobs.ts";
 import type { DeleteAgentFullyDeps } from "./agent-deletion.ts";
 import { deleteAgentFully } from "./agent-deletion.ts";
@@ -196,6 +202,7 @@ import {
   type ViewerRole,
 } from "./caller-scope.ts";
 import { buildCronHelpLookup } from "./cron-help.ts";
+import { PLATFORM_CREDENTIAL_ROUTE_GROUPS } from "./default-credential-routes.ts";
 import {
   creatorFromScope,
   type EnsureAccountMemberResult,
@@ -513,6 +520,16 @@ export interface AdminUIDeps {
   agentMcpServerService?: Pick<
     AgentMcpServerService,
     "list" | "create" | "update" | "delete"
+  >;
+  /**
+   * Credential routes card on the Configuration section. Optional (additive
+   * to the exported AdminUIDeps); absent hides the card and 404s the group
+   * switch. `listPlatformGroups` and `setPlatformGroup` serve the TEMPORARY
+   * group switch (task 11.2 removes them).
+   */
+  agentCredentialRouteService?: Pick<
+    AgentCredentialRouteService,
+    "list" | "listPlatformGroups" | "setPlatformGroup"
   >;
   /** Records who completed an OAuth sign-in. Optional (additive). */
   mcpServerAuthorizer?: Pick<AgentMcpServerService, "markAuthorized">;
@@ -1147,6 +1164,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     agentPluginService,
     agentMarketplaceService,
     agentMcpServerService,
+    agentCredentialRouteService,
     mcpServerAuthorizer,
     mcpOAuthConnectService,
     mcpOAuthStore,
@@ -1391,6 +1409,35 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   };
 
   const html = createHtmlResponder(appBaseUrl);
+
+  // The Credential routes card's data: routes with availability (never a
+  // value). `groups` feeds the TEMPORARY switch and is admin-only.
+  async function credentialRoutesView(
+    service: NonNullable<typeof agentCredentialRouteService>,
+    agentId: string,
+    envResult: { env: Record<string, unknown> },
+    hasGithubApp: boolean,
+    isAdmin: boolean,
+  ): Promise<{
+    credentialRoutes: ReturnType<typeof toCredentialRouteItem>[];
+    credentialRoutesCard?: CredentialRoutesCardOptions;
+  }> {
+    const input = {
+      envKeys: new Set(Object.keys(envResult.env)),
+      hasGithubApp,
+    };
+    const routes = (await service.list(agentId)).map((v) =>
+      toCredentialRouteItem(v, input),
+    );
+    if (!isAdmin) return { credentialRoutes: routes };
+    const on = new Set<string>(await service.listPlatformGroups(agentId));
+    const groups: CredentialRouteGroupItem[] =
+      PLATFORM_CREDENTIAL_ROUTE_GROUPS.map((name) => ({
+        name,
+        enabled: on.has(name),
+      }));
+    return { credentialRoutes: routes, credentialRoutesCard: { groups } };
+  }
 
   // ─── Login / OAuth / Logout ───────────────────────────────────────────────
 
@@ -3224,7 +3271,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                                 ? "MCP server disconnected."
                                 : successParam === "template_settings_applied"
                                   ? "Template settings applied."
-                                  : undefined;
+                                  : successParam === "credential_group_on"
+                                    ? "Platform route group switched on."
+                                    : successParam === "credential_group_off"
+                                      ? "Platform route group switched off."
+                                      : undefined;
     const warningParam = c.req.query("warning");
     const warning =
       warningParam === "restrict_slack_no_members"
@@ -3364,6 +3415,15 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           ),
           pageHelp: deps.pageHelp?.("agent-detail"),
           marketplaces,
+          ...(agentCredentialRouteService
+            ? await credentialRoutesView(
+                agentCredentialRouteService,
+                agentId,
+                envResult,
+                githubApp !== null,
+                c.var.isAdmin,
+              )
+            : {}),
           ...(agentMcpServerService
             ? {
                 mcpServers: await Promise.all(
@@ -4465,6 +4525,61 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
     return c.redirect(mcpBack(agentId), 302);
   }
+
+  // ─── Platform route group switch (TEMPORARY, task 11.2 removes it) ─────────
+  // Operator-only (admin session), unlike the other card routes: a
+  // non-admin account owner may see the card but not switch a group. The
+  // change is audited with the group name as target (no values involved).
+  app.post(
+    "/admin/agents/:id/credential-route-groups/:group",
+    requireAuth,
+    async (c) => {
+      const agentId = c.req.param("id") ?? "";
+      const group = c.req.param("group") ?? "";
+      if (c.var.isAdmin !== true) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      if (!agentCredentialRouteService) {
+        return new Response("Not found", { status: 404 });
+      }
+      const back = (query: Record<string, string>) =>
+        c.redirect(agentSectionPath(agentId, "configuration", query), 302);
+      if (
+        !(PLATFORM_CREDENTIAL_ROUTE_GROUPS as readonly string[]).includes(group)
+      ) {
+        return back({ error: "unknown route group" });
+      }
+      let enabled: boolean;
+      try {
+        const flag = (await c.req.formData()).get("enabled")?.toString();
+        if (flag !== "true" && flag !== "false") {
+          return back({ error: "enabled must be true or false" });
+        }
+        enabled = flag === "true";
+      } catch {
+        return back({ error: "enabled must be true or false" });
+      }
+      try {
+        await agentCredentialRouteService.setPlatformGroup(
+          agentId,
+          group,
+          enabled,
+        );
+      } catch (err) {
+        if (
+          err instanceof UnprocessableEntityError ||
+          err instanceof NotFoundError
+        ) {
+          return back({ error: err.message });
+        }
+        throw err;
+      }
+      stageConfigAudit(c, { keys: [group], changed: { enabled } });
+      return back({
+        success: enabled ? "credential_group_on" : "credential_group_off",
+      });
+    },
+  );
 
   app.post("/admin/agents/:id/mcp-servers", requireAuth, (c) =>
     mcpServerRoute(c, async (agentId, service, form) => {

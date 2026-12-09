@@ -835,6 +835,7 @@ export async function startAdmin(
     agentPluginService,
     agentMarketplaceService,
     agentMcpServerService,
+    agentCredentialRouteService,
     ...(mcpOAuthConnectService && mcpOAuthStore
       ? {
           mcpOAuthConnectService,
