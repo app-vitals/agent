@@ -1364,6 +1364,17 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     sessionSecret,
     appBaseUrl,
     secretEnvVars: new Set(SECRET_ENV_VARS),
+    // Called lazily: nothing on the reconcile service runs while routes are built.
+    ...(templateReconcile?.resolveProvisioningSettings
+      ? {
+          resolveProvisioningSettings: async (scope: {
+            accountId: string | null;
+            specialty: string;
+          }) =>
+            (await templateReconcile.resolveProvisioningSettings?.(scope)) ??
+            {},
+        }
+      : {}),
   });
 
   /**

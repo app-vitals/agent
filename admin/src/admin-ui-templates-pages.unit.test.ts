@@ -141,3 +141,40 @@ describe("renderTemplatesPage setting items", () => {
     expect(html).not.toMatch(/name="value"[^>]*value="true"[^>]* checked/);
   });
 });
+
+describe("renderTemplatesPage GitHub App permissions group", () => {
+  const HEADING =
+    "GitHub App permissions (used when a GitHub App is created for an agent)";
+
+  it("renders its own heading and checkbox label, apart from agent settings", () => {
+    const html = renderTemplatesPage(base);
+    expect(html).toContain(HEADING);
+    expect(html).toContain("Agent settings (applied at creation");
+    expect(html).toContain('id="template-github-app-permissions"');
+  });
+
+  it("shows the key under its group and not under agent settings", () => {
+    const html = renderTemplatesPage({
+      ...base,
+      templateExists: true,
+      items: [
+        {
+          kind: "setting",
+          key: "githubAppWorkflows",
+          payload: { value: true },
+        },
+        {
+          kind: "setting",
+          key: "restrictSlackToMembers",
+          payload: { value: false },
+        },
+      ],
+    });
+    const [agentPart, appPart] = html.split('id="template-github-app-');
+    expect(agentPart).toContain('data-key="restrictSlackToMembers"');
+    expect(agentPart).not.toContain('data-key="githubAppWorkflows"');
+    expect(appPart).toContain('data-key="githubAppWorkflows"');
+    expect(appPart).toContain("Allow the GitHub App to edit workflow files");
+    expect(appPart).not.toContain('data-key="restrictSlackToMembers"');
+  });
+});
