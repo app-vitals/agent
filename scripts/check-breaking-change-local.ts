@@ -11,6 +11,11 @@
  *        BREAKING_CHANGE_CHILD_TIMEOUT_MS overrides the per-child timeout.
  * Expect several minutes. The OpenAPI surface needs `oasdiff` on PATH and is
  * skipped with a message when it is missing.
+ *
+ * Run it from a checkout at the head revision: db:generate runs here, and the
+ * head side links this checkout's Prisma clients, so a head that changes a
+ * Prisma schema is otherwise type-checked against the wrong client. It warns
+ * (and continues) when the checkout HEAD differs from the resolved head.
  */
 
 import { spawnSync } from "node:child_process";
@@ -70,6 +75,8 @@ export interface LocalDeps {
   /** Resolves a PR number to base and head revisions. */
   resolvePr: (pr: number) => { base: string; head: string };
   mergeBase: (base: string, head: string) => string;
+  /** True when the working-tree HEAD is the same commit as `head`. */
+  checkoutAt: (head: string) => boolean;
   /** Runs `bun run db:generate` in a package dir; returns true on success. */
   generate: (pkgDir: string) => boolean;
   hasOasdiff: () => boolean;
@@ -106,6 +113,12 @@ export function runLocal(argv: string[], deps: LocalDeps): number {
     for (const l of diag.failureLines()) log(l);
     log("verdict: failed");
     return 1;
+  }
+
+  if (!deps.checkoutAt(head)) {
+    log(
+      `WARNING: this checkout's HEAD is not the head revision (${head}). db:generate runs here and the head side uses these Prisma clients, so a head that changes a Prisma schema can get a wrong verdict. Check out the head first for a faithful result.`,
+    );
   }
 
   log(
@@ -207,6 +220,13 @@ function realDeps(): LocalDeps {
       return { base: `origin/${j.baseRefName}`, head: j.headRefOid };
     },
     mergeBase: (b, h) => git("merge-base", b, h),
+    checkoutAt: (h) => {
+      try {
+        return git("rev-parse", "HEAD") === git("rev-parse", `${h}^{commit}`);
+      } catch {
+        return false;
+      }
+    },
     generate: (pkg) =>
       spawnSync("bun", ["run", "db:generate"], {
         ...child,

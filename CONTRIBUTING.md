@@ -47,6 +47,7 @@ Any other contract path has no classifier. A PR that changes one, or a breaking 
 `bun scripts/check-breaking-change-local.ts <pr-number | base..head>` runs the exported-TypeScript classifier (and the OpenAPI classifier when `oasdiff` is installed) against a PR or a revision range without checking anything out in your working tree. It prints the exports verdict, per-phase timing and the break report, and keeps the scratch directory, printing its path, so a failure can be inspected.
 
 - **Prisma clients:** the wrapper runs `db:generate` for `admin` and `chat` first. The generated clients are gitignored, and a stale `admin/prisma/client` makes the head `tsc` emit fail, which the gate reports as `failed`.
+- **Check out the head first:** `db:generate` runs in your checkout and the head side uses its Prisma clients, so for a head that changes `admin/prisma/schema` or `chat/prisma/schema.prisma` the verdict is only faithful when your checkout is at that head. The wrapper warns (and continues) when your checkout's HEAD differs from the resolved head.
 - **Runtime:** several minutes (declaration emit for both sides, then a pinned `npx @clerk/break-check`). Raise `BREAKING_CHANGE_CHILD_TIMEOUT_MS` if a child times out.
 - **`BREAK_CHECK_ALL=1`:** snapshot every exported subpath instead of only the affected ones (much slower).
 - **`oasdiff`:** needed for the OpenAPI surface. When it is not on `PATH` the wrapper prints a skip message and does not check OpenAPI; it never reports that surface as clean.

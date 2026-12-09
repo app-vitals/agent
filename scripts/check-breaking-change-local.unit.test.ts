@@ -36,6 +36,7 @@ function deps(over: Partial<LocalDeps> = {}) {
     env: {},
     resolvePr: () => ({ base: "b", head: "h" }),
     mergeBase: () => "mb",
+    checkoutAt: () => true,
     generate: (p) => {
       generated.push(p);
       return true;
@@ -77,6 +78,25 @@ describe("runLocal", () => {
     const { d, lines } = deps({ generate: () => false });
     expect(runLocal(["a..b"], d)).toBe(1);
     expect(lines.join("\n")).toContain("exports verdict: failed");
+  });
+  test("warns but continues when the checkout is not at the head", () => {
+    let askedFor = "";
+    const { d, lines } = deps({
+      checkoutAt: (h) => {
+        askedFor = h;
+        return false;
+      },
+    });
+    expect(runLocal(["a..b"], d)).toBe(0);
+    expect(askedFor).toBe("b");
+    const out = lines.join("\n");
+    expect(out).toContain("WARNING: this checkout's HEAD is not the head revision (b)");
+    expect(out).toContain("exports verdict: clean");
+  });
+  test("no checkout warning when HEAD is the head", () => {
+    const { d, lines } = deps();
+    runLocal(["a..b"], d);
+    expect(lines.join("\n")).not.toContain("WARNING");
   });
   test("usage error exits 2", () => {
     const { d } = deps();
