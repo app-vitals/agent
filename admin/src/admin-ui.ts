@@ -41,7 +41,6 @@ import type { AccountLifecycle } from "./account-lifecycle.ts";
 import type { AccountMemberService } from "./account-members.ts";
 import type { AccountOnboardingService } from "./account-onboarding.ts";
 import type { AccountService } from "./accounts.ts";
-import { resolveAdminAccountId } from "./admin-ui-account-selection.ts";
 import {
   type AgentDetailCardSlot,
   renderAgentDetailCardSlots,
@@ -55,6 +54,7 @@ import {
   runWithToolbarAudience,
 } from "./admin-ui-account-nav.ts";
 import { renderZeroQuotaNotice } from "./admin-ui-account-pages.ts";
+import { resolveAdminAccountId } from "./admin-ui-account-selection.ts";
 import { registerAdminAccountsRoutes } from "./admin-ui-accounts.ts";
 import { registerAdminAuditEventsRoutes } from "./admin-ui-audit-events.ts";
 import {
@@ -5955,6 +5955,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       settingsNav,
       api: githubEnterpriseApi,
       ...(accountServices ? { accounts: accountServices.accounts } : {}),
+      accountCookieName: deps.accountCookieName,
       html,
     });
   }
@@ -5973,6 +5974,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             members: accountServices.members,
           }
         : {}),
+      accountCookieName: deps.accountCookieName,
       specialtyRegistry,
       html,
     });

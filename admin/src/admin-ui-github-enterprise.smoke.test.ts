@@ -138,6 +138,7 @@ function setup(
               { id: "acct-2", name: "Globex" },
             ],
           },
+          accountCookieName: "admin_account",
         }
       : {}),
     html: (content, o) =>
@@ -230,38 +231,48 @@ describe("lookup card without an installer", () => {
   });
 });
 
-describe("account selector", () => {
-  it("is hidden without an accounts dependency", async () => {
-    const { app } = setup();
-    expect(await (await app.request(BASE)).text()).not.toContain(
-      "gh-ent-account-selector",
-    );
+describe("navbar account selection", () => {
+  const hidden = (id: string) =>
+    `<input type="hidden" name="accountId" value="${id}" />`;
+  const withCookie = (v: string) => ({
+    headers: { Cookie: `admin_account=${v}` },
   });
 
-  it("renders on both cards with the default and each account", async () => {
+  it("has no inline account dropdown and no deployment-wide option", async () => {
     const { app } = setup({ accounts: true });
-    const html = await (await app.request(`${BASE}?accountId=acct-2`)).text();
-    expect(html.match(/gh-ent-account-selector/g)?.length).toBe(2);
-    // With several accounts the deployment-wide scope is not offered.
-    expect(html).not.toContain("Deployment-wide default");
-    expect(html).toContain('<option value="acct-1">Acme</option>');
-    expect(html).toContain('<option value="acct-2" selected>Globex</option>');
+    const html = await (await app.request(BASE)).text();
+    expect(html).not.toContain("gh-ent-account-selector");
+    expect(html).not.toContain('<select name="accountId"');
+    expect(html).not.toContain("Deployment-wide");
   });
 
-  it("defaults to the first account when several exist and none is named", async () => {
+  it("follows the cookie account", async () => {
     const { app } = setup({ accounts: true });
-    const res = await app.request(`${BASE}?notice=saved`);
-    expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toBe(
-      `${BASE}?notice=saved&accountId=acct-1`,
-    );
+    const html = await (await app.request(BASE, withCookie("acct-2"))).text();
+    expect(html).toContain(hidden("acct-2"));
+    expect(html).not.toContain(hidden("acct-1"));
+  });
+
+  it("an explicit accountId overrides the cookie", async () => {
+    const { app } = setup({ accounts: true });
+    const html = await (
+      await app.request(`${BASE}?accountId=acct-1`, withCookie("acct-2"))
+    ).text();
+    expect(html).toContain(hidden("acct-1"));
+    expect(html).not.toContain(hidden("acct-2"));
+  });
+
+  it("all accounts falls back to the first account by name", async () => {
+    const { app } = setup({ accounts: true });
+    const html = await (await app.request(BASE)).text();
+    expect(html).toContain(hidden("acct-1"));
   });
 
   it("saves under the chosen account and keeps each account's pair separate", async () => {
     const { app, appService } = setup({ accounts: true });
     const res = await app.request(
-      `${BASE}/apps/lookup?accountId=acct-1`,
-      saveForm("8", "acme-lookup"),
+      `${BASE}/apps/lookup`,
+      saveForm("8", "acme-lookup", { accountId: "acct-1" }),
     );
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe(
@@ -274,27 +285,55 @@ describe("account selector", () => {
     const other = await (await app.request(`${BASE}?accountId=acct-2`)).text();
     expect(other).not.toContain("acme-lookup");
     expect(other).not.toContain("Deployment-wide");
-    expect(other).toContain(`action="${BASE}/apps/lookup?accountId=acct-2"`);
+    expect(other).toContain(`action="${BASE}/apps/lookup"`);
+    expect(other).toContain(
+      '<input type="hidden" name="accountId" value="acct-2" />',
+    );
   });
 
   it("validates and deletes against the chosen account", async () => {
     const { app, appService } = setup({ accounts: true });
     await app.request(
-      `${BASE}/apps/installer?accountId=acct-1`,
-      saveForm("1", "inst", { enterpriseSlug: "ent" }),
+      `${BASE}/apps/installer`,
+      saveForm("1", "inst", { enterpriseSlug: "ent", accountId: "acct-1" }),
     );
     const v = await app.request(
-      `${BASE}/apps/installer/validate?accountId=acct-1`,
-      { method: "POST" },
+      `${BASE}/apps/installer/validate`,
+      form({ accountId: "acct-1" }),
     );
     expect(v.headers.get("location")).toContain("accountId=acct-1");
     expect((await appService.list("acct-1"))[0]?.lastValidationStatus).toBe(
       "valid",
     );
-    await app.request(`${BASE}/apps/installer/delete?accountId=acct-1`, {
-      method: "POST",
-    });
+    await app.request(
+      `${BASE}/apps/installer/delete`,
+      form({ accountId: "acct-1" }),
+    );
     expect(await appService.list("acct-1")).toEqual([]);
+  });
+
+  it("a stale form naming a deleted account 404s and touches no account", async () => {
+    const { app, appService } = setup({ accounts: true });
+    await app.request(
+      `${BASE}/apps/installer`,
+      saveForm("1", "inst", { enterpriseSlug: "ent", accountId: "acct-1" }),
+    );
+    const stale = { accountId: "acct-gone" };
+
+    const put = await app.request(
+      `${BASE}/apps/lookup`,
+      saveForm("8", "stale-lookup", stale),
+    );
+    expect(put.status).toBe(404);
+    const v = await app.request(`${BASE}/apps/installer/validate`, form(stale));
+    expect(v.status).toBe(404);
+    const d = await app.request(`${BASE}/apps/installer/delete`, form(stale));
+    expect(d.status).toBe(404);
+
+    const acct1 = await appService.list("acct-1");
+    expect(acct1.map((r) => r.slug)).toEqual(["inst"]);
+    expect(acct1[0]?.lastValidationStatus).not.toBe("valid");
+    expect(await appService.list("acct-2")).toEqual([]);
   });
 });
 

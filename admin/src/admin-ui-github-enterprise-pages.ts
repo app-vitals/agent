@@ -66,8 +66,6 @@ export interface GithubEnterpriseSettingsPageOpts {
   status: GheStatus;
   /** Account whose pair is shown. */
   accountId?: string;
-  /** Accounts offered by the selector; omitted hides it. */
-  accounts?: { id: string; name: string }[];
   /** Present when the installer App is configured and the org list loaded. */
   orgs?: GheOrgs;
   /** Readable message when the org list could not be loaded. */
@@ -164,9 +162,10 @@ function statusLine(app: GheApp): string {
 function postButton(
   action: string,
   label: string,
+  hidden: string,
   cls = "btn-secondary",
 ): string {
-  return `<form method="POST" action="${action}" style="display:inline;margin:0"><button type="submit" class="btn ${cls}" style="font-size:12px;padding:4px 10px">${label}</button></form>`;
+  return `<form method="POST" action="${action}" style="display:inline;margin:0">${hidden}<button type="submit" class="btn ${cls}" style="font-size:12px;padding:4px 10px">${label}</button></form>`;
 }
 
 function warningsBlock(
@@ -184,23 +183,11 @@ function warningsBlock(
     .join("");
 }
 
-/** Query suffix carrying the selected account. */
-function scopeQuery(accountId: string | undefined): string {
-  return accountId ? `?accountId=${encodeURIComponent(accountId)}` : "";
-}
-
-function accountSelector(opts: GithubEnterpriseSettingsPageOpts): string {
-  if (!opts.accounts) return "";
-  const options = [
-    ...opts.accounts.map(
-      (a) =>
-        `<option value="${escapeHtml(a.id)}"${a.id === opts.accountId ? " selected" : ""}>${escapeHtml(a.name)}</option>`,
-    ),
-  ].join("");
-  return `<form method="GET" action="${BASE}" class="gh-ent-account-selector" style="display:flex;gap:8px;align-items:center;margin:8px 0">
-        <label>Account <select name="accountId" class="form-input">${options}</select></label>
-        <button type="submit" class="btn btn-secondary" style="font-size:12px;padding:4px 10px">Switch</button>
-      </form>`;
+/** Hidden field carrying the resolved account on every form post. */
+function accountField(accountId: string | undefined): string {
+  return accountId
+    ? `<input type="hidden" name="accountId" value="${escapeHtml(accountId)}" />`
+    : "";
 }
 
 function appCard(
@@ -211,14 +198,13 @@ function appCard(
 ): string {
   const warnings = opts.warnings;
   const copy = ROLE_COPY[role];
-  const scope = scopeQuery(opts.accountId);
-  const action = `${BASE}/apps/${role}${scope}`;
-  const actionFor = (suffix: string) =>
-    `${BASE}/apps/${role}/${suffix}${scope}`;
+  const hidden = accountField(opts.accountId);
+  const action = `${BASE}/apps/${role}`;
+  const actionFor = (suffix: string) => `${BASE}/apps/${role}/${suffix}`;
   const summary = app
     ? `<p style="margin:8px 0">App ID <strong>${escapeHtml(app.appId)}</strong> &middot; slug <strong>${escapeHtml(app.slug)}</strong>${app.enterpriseSlug ? ` &middot; enterprise <strong>${escapeHtml(app.enterpriseSlug)}</strong>` : ""}</p>
     ${statusLine(app)}${warningsBlock(role, warnings)}
-    <div style="display:flex;gap:8px;margin:12px 0">${postButton(actionFor("validate"), "Validate")}${postButton(actionFor("delete"), "Delete", "btn-danger")}</div>`
+    <div style="display:flex;gap:8px;margin:12px 0">${postButton(actionFor("validate"), "Validate", hidden)}${postButton(actionFor("delete"), "Delete", hidden, "btn-danger")}</div>`
     : `<p class="help-text" style="font-size:12px;margin:8px 0">Not configured.</p>`;
   const enterprise =
     role === "installer"
@@ -227,10 +213,10 @@ function appCard(
   return `<div class="card">
       <div class="card-title">${copy.title}</div>
       <p class="help-text" style="font-size:12px">${copy.descriptor}</p>
-      ${accountSelector(opts)}
       ${guidance(role, lookupOnly)}
       ${summary}
       <form method="POST" action="${action}" enctype="multipart/form-data" style="display:grid;gap:8px;max-width:480px">
+        ${hidden}
         <label>App ID <input name="appId" class="form-input" required inputmode="numeric" pattern="[0-9]+" /></label>
         <label>App slug <input name="slug" class="form-input" required /></label>
         ${enterprise}
