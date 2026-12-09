@@ -310,6 +310,7 @@ describe.skipIf(process.platform !== "linux" || realGh === null)(
         const r = await gh(["api", "graphql", "-f", query], placeholder);
         expect(r.status).not.toBe(0);
         expect(r.err).toContain("more than one GitHub org");
+        expect(r.err).toContain("GH_TOKEN=broker-managed:<org>");
         expect(r.seen).toEqual([]);
       }
     });

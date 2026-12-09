@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import { AppTokenStore } from "./credential-broker-app-tokens.ts";
+import { RECORDED_GH_REQUESTS } from "./credential-broker-gh-owner.fixtures.ts";
 import {
   GhNodeOwnerResolver,
   ghRequestTargets,
   parseGhPlaceholder,
 } from "./credential-broker-gh-owner.ts";
-import { RECORDED_GH_REQUESTS } from "./credential-broker-gh-owner.fixtures.ts";
 import {
   appTokenGhCredentialSource,
   type GhSocketCredentialRequest,

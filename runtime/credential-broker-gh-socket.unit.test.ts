@@ -3,10 +3,10 @@ import { AppTokenStore } from "./credential-broker-app-tokens.ts";
 import {
   appTokenGhCredentialSource,
   createGhSocketHandler,
-  type GhSocketCredentialRequest,
-  type GhSocketCredentialSource,
   GH_SOCKET_API_HOSTS,
   GH_SOCKET_MAX_GRAPHQL_BODY,
+  type GhSocketCredentialRequest,
+  type GhSocketCredentialSource,
   isGhApiHost,
   parseGhSocketHost,
 } from "./credential-broker-gh-socket.ts";

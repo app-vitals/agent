@@ -488,19 +488,19 @@ function tokenForOrg(
 ): string | GhSocketRefusal {
   if (override !== null && override !== org) {
     return {
-      refused: `credential broker: the request names GitHub org '${org}' but GH_TOKEN names '${override}'; drop the override or make them match`,
+      refused: `credential broker: the request names GitHub org '${org}' but GH_TOKEN names '${override}'; drop the override or make them match (override form: ${GH_OVERRIDE_HINT})`,
     };
   }
   return (
     held.owners.get(org) ?? {
-      refused: `credential broker: no GitHub token for org '${org}' (held: ${orgList(held)}); check the agent's GitHub installations`,
+      refused: `credential broker: no GitHub token for org '${org}' (held: ${orgList(held)}); check the agent's GitHub installations, or name an org with ${GH_OVERRIDE_HINT}`,
     }
   );
 }
 
 function twoOrgs(orgs: readonly string[]): GhSocketRefusal {
   return {
-    refused: `credential broker: the request names more than one GitHub org (${orgs.join(", ")}); send one request per org`,
+    refused: `credential broker: the request names more than one GitHub org (${orgs.join(", ")}); send one request per org, each with ${GH_OVERRIDE_HINT}`,
   };
 }
 
