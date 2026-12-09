@@ -61,6 +61,18 @@ describe("AppTokenStore", () => {
     expect(s.tokenFor("beta")).toBe("unit-pinned-refresh");
   });
 
+  it("drops the default token on clearDefault (a refused default owner)", () => {
+    const s = new AppTokenStore();
+    s.apply({ defaultToken: DEFAULT, ownerTokens: { acme: ACME } });
+    s.apply({ ownerTokens: {}, clearDefault: true });
+    expect(s.isEmpty).toBe(true);
+    expect(s.tokenFor("acme")).toBeNull();
+    expect(s.tokenFor(null)).toBeNull();
+    // A minted default wins over clearDefault.
+    s.apply({ defaultToken: DEFAULT, clearDefault: true });
+    expect(s.tokenFor(null)).toBe(DEFAULT);
+  });
+
   it("rejects an invalid owner name", () => {
     expect(() =>
       new AppTokenStore().apply({ ownerTokens: { "../etc": "x" } }),

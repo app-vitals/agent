@@ -67,6 +67,21 @@ describe("setupGitHubAuth with a repo limit", () => {
     expect(last?.failedOwners ?? []).toEqual([]);
   });
 
+  it("publishes an empty update that clears the default when every owner is refused", async () => {
+    let calls = 0;
+    const written = await run(async (id) => {
+      if (++calls > 2) throw new RepoLimitError("x", "no_repos", "none");
+      return `tok${id}`;
+    });
+    expect(written).toHaveLength(2);
+    expect(written.at(-1)).toEqual({
+      defaultToken: undefined,
+      ownerTokens: {},
+      failedOwners: [],
+      clearDefault: true,
+    });
+  });
+
   it("still treats an ordinary mint failure as transient", async () => {
     let calls = 0;
     const written = await run(async (id) => {

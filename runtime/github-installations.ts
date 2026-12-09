@@ -263,6 +263,11 @@ export type InstallationEvent =
       statusClass: MintFailureClass;
       status: number | null;
       broken: boolean;
+      /**
+       * Set (true) on the first repo-limit refusal after the installation
+       * held a token: the published token must be dropped, not kept.
+       */
+      revoked?: boolean;
     }
   | { type: "discovery_failed" };
 
@@ -349,6 +354,8 @@ interface Tracked {
   auth: ManagerAuthFn;
   tokens: GitHubTokenManager;
   lastToken: string | null;
+  /** True while the repo limit refuses this installation's mint. */
+  refused: boolean;
 }
 
 /**
@@ -534,6 +541,7 @@ export class GitHubInstallationsManager {
             state,
             auth,
             lastToken: null,
+            refused: false,
             tokens: new GitHubTokenManager({
               auth,
               installationId: sel.id,
@@ -618,11 +626,21 @@ export class GitHubInstallationsManager {
     try {
       const token = await t.tokens.getToken();
       t.state.health = "ok";
+      t.refused = false;
       if (token !== t.lastToken) {
         t.lastToken = token;
         this.emit({ type: "minted", installationId: id });
       }
     } catch (err) {
+      // A repo-limit refusal (list narrowed or emptied) revokes the token
+      // already published, once per refusal spell, so writers drop it now
+      // instead of serving it until it expires.
+      const refused = err instanceof RepoLimitError;
+      const revoked = refused && !t.refused;
+      if (refused) {
+        t.refused = true;
+        t.lastToken = null;
+      }
       const status = statusOf(err);
       const broken = status !== null && BROKEN_STATUSES.has(status);
       if (broken) {
@@ -636,6 +654,7 @@ export class GitHubInstallationsManager {
         statusClass: failureClass(status),
         status,
         broken,
+        ...(revoked ? { revoked: true } : {}),
       });
     }
   }

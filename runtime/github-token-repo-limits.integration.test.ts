@@ -5,18 +5,20 @@
  * served by a stubbed global fetch; nothing touches the network.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { createAppAuth } from "@octokit/auth-app";
 import fixtures from "./fixtures/github-installations/access-tokens.json" with {
   type: "json",
 };
+import { AppTokenStore } from "./credential-broker-app-tokens.ts";
 import { GitHubInstallationsManager } from "./github-installations.ts";
 import {
   buildRepoLimits,
   MAX_RESTRICTED_REPOS,
   type RepoLimits,
 } from "./github-token-repo-limits.ts";
+import { type GitHubAuthDeps, setupGitHubAuth } from "./setup-github-auth.ts";
 
 const { privateKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,
@@ -61,7 +63,11 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-function makeManager(getRepoLimits?: () => RepoLimits | null) {
+function makeManager(
+  getRepoLimits?: () => RepoLimits | null,
+  onTokensChanged?: () => void,
+  owners: string[] = ["acme", "vendor"],
+) {
   const appAuth = createAppAuth({ appId: "123", privateKey });
   const auth = (async (params) =>
     appAuth(params as Parameters<typeof appAuth>[0])) as ConstructorParameters<
@@ -70,12 +76,22 @@ function makeManager(getRepoLimits?: () => RepoLimits | null) {
   const installs = [
     { id: 11, account: { login: "acme" }, suspended_at: null },
     { id: 22, account: { login: "vendor" }, suspended_at: null },
-  ];
+  ].filter((i) => owners.includes(i.account.login));
   return new GitHubInstallationsManager({
     auth,
     fetchFn: (async () =>
       new Response(JSON.stringify(installs))) as unknown as typeof fetch,
     getRepoLimits,
+    // Same publish triggers as github-auth-deps.ts's production manager.
+    onEvent: (event) => {
+      if (
+        event.type === "minted" ||
+        (event.type === "mint_failed" && event.revoked === true)
+      ) {
+        onTokensChanged?.();
+      }
+    },
+    onChange: () => onTokensChanged?.(),
   });
 }
 
@@ -142,5 +158,94 @@ describe("routed repo limit against the token endpoint", () => {
     await manager.reconcile(["acme"]);
     await manager.getToken(11);
     expect(requests[0]?.body).toBeNull();
+  });
+});
+
+/**
+ * Boots setupGitHubAuth on a real manager whose tokens go to an AppTokenStore
+ * (the broker's store), as a routed agent's do, then runs one refresh tick so
+ * the manager has seen every token before the list changes.
+ */
+async function bootRouted(
+  getLimits: () => RepoLimits,
+  owners: string[],
+): Promise<{ store: AppTokenStore; manager: GitHubInstallationsManager }> {
+  const store = new AppTokenStore();
+  let built: GitHubInstallationsManager | null = null;
+  const deps = {
+    env: {},
+    getApps: () => [{ appId: "123", priority: 1, privateKey, pinnedId: null }],
+    getBotIdentity: async () => ({ slug: "bot", name: "bot", userId: 9 }),
+    spawnSync: () => ({ status: 0 }),
+    tokenPath: "/nonexistent/gh-token",
+    credentialHelperPath: "/nonexistent/helper",
+    logger: { error: () => {} },
+    installations: {
+      createManager: (onTokensChanged: () => void) => {
+        built = makeManager(getLimits, onTokensChanged, owners);
+        return built;
+      },
+      getScopeOwners: () => owners,
+      writeTokenFiles: (input: Parameters<AppTokenStore["apply"]>[0]) =>
+        store.apply(input),
+    },
+  } as unknown as GitHubAuthDeps;
+  expect(await setupGitHubAuth(deps)).toBe(true);
+  const manager = built as unknown as GitHubInstallationsManager;
+  manager.stop();
+  await manager.refresh();
+  await settle();
+  return { store, manager };
+}
+
+/** Lets the queued token writes run. */
+async function settle(): Promise<void> {
+  await new Promise((r) => setTimeout(r, 50));
+}
+
+describe("a repo-limit refusal after boot revokes the published token", () => {
+  let logs: Array<{ mockRestore: () => void }> = [];
+  beforeEach(() => {
+    logs = [
+      spyOn(console, "log").mockImplementation(() => {}),
+      spyOn(console, "error").mockImplementation(() => {}),
+    ];
+  });
+  afterEach(() => {
+    for (const l of logs) l.mockRestore();
+  });
+
+  it("drops an owner's token when its repos leave the list", async () => {
+    let repos = ["acme/api", "vendor/lib"];
+    const { store, manager } = await bootRouted(
+      () => buildRepoLimits(repos, []),
+      ["acme", "vendor"],
+    );
+    expect(store.tokenFor("vendor")).toBe("ghs_FIXTURE_RESTRICTED_TOKEN");
+
+    repos = ["acme/api"];
+    await manager.refresh();
+    await settle();
+
+    expect(store.tokenFor("vendor")).toBeNull();
+    expect(store.tokenFor("acme")).toBe("ghs_FIXTURE_RESTRICTED_TOKEN");
+  });
+
+  it("drops every token, default included, when a single owner's list is emptied", async () => {
+    let repos = ["acme/api"];
+    const { store, manager } = await bootRouted(
+      () => buildRepoLimits(repos, []),
+      ["acme"],
+    );
+    expect(store.tokenFor("acme")).toBe("ghs_FIXTURE_RESTRICTED_TOKEN");
+    expect(store.tokenFor(null)).toBe("ghs_FIXTURE_RESTRICTED_TOKEN");
+
+    repos = [];
+    await manager.refresh();
+    await settle();
+
+    expect(store.isEmpty).toBe(true);
+    expect(store.tokenFor("acme")).toBeNull();
+    expect(store.tokenFor(null)).toBeNull();
   });
 });

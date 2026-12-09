@@ -302,6 +302,7 @@ async function writeInstallationTokens(
     const ownerTokens: Record<string, string> = {};
     const tokenById = new Map<number, string>();
     const failedOwners: string[] = [];
+    const refusedIds = new Set<number>();
     for (const i of installations) {
       if (i.health === "broken" || i.shadowed) continue;
       try {
@@ -314,6 +315,7 @@ async function writeInstallationTokens(
         // token must not be kept for it.
         if (err instanceof RepoLimitError) {
           (deps.logger ?? console).error(`[github-auth] ${err.message}`);
+          refusedIds.add(i.id);
           continue;
         }
         // a failed mint never blocks the others; refresh keeps its last good file
@@ -332,13 +334,30 @@ async function writeInstallationTokens(
       inst.writeTokenFiles({ defaultToken, ownerTokens });
       return true;
     }
-    if (defaultToken === undefined && tokenById.size === 0) return false;
+    // A refusal still publishes (even with nothing minted) so the refused
+    // owner's token, and the default when its owner is refused, is dropped.
+    const clearDefault =
+      defaultToken === undefined &&
+      defaultId !== null &&
+      refusedIds.has(defaultId);
+    if (
+      defaultToken === undefined &&
+      tokenById.size === 0 &&
+      refusedIds.size === 0
+    ) {
+      return false;
+    }
     for (const owner of failedOwners) {
       console.log(
         `[github-auth] mint failed for ${owner} — keeping last good token file`,
       );
     }
-    inst.writeTokenFiles({ defaultToken, ownerTokens, failedOwners });
+    inst.writeTokenFiles({
+      defaultToken,
+      ownerTokens,
+      failedOwners,
+      ...(clearDefault ? { clearDefault: true } : {}),
+    });
     return true;
   } catch (err) {
     if (throwOnError) throw err;

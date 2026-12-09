@@ -112,7 +112,12 @@ function createInstallationsManager(
     getApps: createManagedAppsProvider(agentGitHubAppsRef),
     getRepoLimits,
     onEvent: (event) => {
-      if (event.type === "minted") onTokensChanged();
+      if (
+        event.type === "minted" ||
+        (event.type === "mint_failed" && event.revoked === true)
+      ) {
+        onTokensChanged();
+      }
     },
     onChange: (state) => {
       onTokensChanged();

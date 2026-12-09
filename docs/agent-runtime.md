@@ -162,7 +162,8 @@ import a specialty module; only `index.ts` wires one in.
 - `github-app-auth.ts` caches installation tokens and refreshes them early.
   For routed agents, `github-token-repo-limits.ts` restricts each owner's
   token to that owner's repos (fail-closed: no token when the list is empty
-  or over GitHub's 500-name cap). `github-installations.ts` tracks the
+  or over GitHub's 500-name cap; a later refusal drops the
+  token already published). `github-installations.ts` tracks the
   installations, and
   `github-installations-reporter.ts` reports them to the admin API.
 - `gh-token-files.ts` writes the token to a file that
