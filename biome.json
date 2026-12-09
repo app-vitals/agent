@@ -37,7 +37,11 @@
         "!**/e2e/**",
         "!lib/admin-types.ts"
       ],
-      "plugins": ["./biome-plugins/named-option-types.grit"]
+      "plugins": [
+        "./biome-plugins/named-option-types.grit",
+        "./biome-plugins/forbid-pick-omit-lists.grit",
+        "./biome-plugins/forbid-literal-consts.grit"
+      ]
     }
   ]
 }

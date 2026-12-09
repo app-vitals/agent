@@ -19,6 +19,7 @@ import type { PrismaClient } from "../prisma/client/client.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 
 /** The narrow slice of the adminAuditEvent delegate this sweeper touches. */
+// biome-ignore lint/plugin: deliberately narrow slice of a Prisma delegate, listing keys is the intent
 export type AuditRetentionPrisma = Pick<
   PrismaClient["adminAuditEvent"],
   "findMany" | "deleteMany"

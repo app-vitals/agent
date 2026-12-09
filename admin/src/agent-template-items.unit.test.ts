@@ -8,9 +8,11 @@ import {
   AGENT_TEMPLATE_ITEM_KINDS,
   assertMarketplaceTemplateItem,
   assertTemplateEnvKeyAllowed,
+  isTemplateProvisioningSettingKey,
   isTemplateSettingKey,
   openTemplateItemPayload,
   sealTemplateItemPayload,
+  TEMPLATE_PROVISIONING_SETTING_KEYS,
   TEMPLATE_SETTING_KEYS,
 } from "./agent-template-items.ts";
 import { normalizeTemplateItem } from "./agent-templates.ts";
@@ -173,5 +175,50 @@ describe("setting template items", () => {
         }),
       ).toThrow(UnprocessableEntityError);
     }
+  });
+});
+
+describe("provisioning setting template items", () => {
+  it("keeps agent keys separate from the provisioning allowlist", () => {
+    expect(TEMPLATE_SETTING_KEYS).not.toContain("githubAppWorkflows");
+    expect(TEMPLATE_PROVISIONING_SETTING_KEYS).toEqual(["githubAppWorkflows"]);
+    expect(isTemplateProvisioningSettingKey("githubAppWorkflows")).toBe(true);
+    expect(isTemplateProvisioningSettingKey("restrictSlackToMembers")).toBe(
+      false,
+    );
+  });
+
+  it("accepts the key with a boolean value", () => {
+    expect(
+      normalizeTemplateItem({
+        kind: "setting",
+        key: "githubAppWorkflows",
+        payload: { value: false },
+      }),
+    ).toEqual({
+      kind: "setting",
+      key: "githubAppWorkflows",
+      payload: { value: false },
+    });
+  });
+
+  it("rejects a non-boolean value", () => {
+    expect(() =>
+      normalizeTemplateItem({
+        kind: "setting",
+        key: "githubAppWorkflows",
+        payload: { value: "yes" },
+      }),
+    ).toThrow(UnprocessableEntityError);
+  });
+
+  it("lists both allowed keys in the unknown-key error", () => {
+    expect(() =>
+      normalizeTemplateItem({
+        kind: "setting",
+        key: "nope",
+        payload: { value: true },
+      }),
+    ).toThrow("allowed: restrictSlackToMembers, githubAppWorkflows");
   });
 });

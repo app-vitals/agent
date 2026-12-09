@@ -233,3 +233,106 @@ describe("GithubProvisioningService App writes", () => {
     expect(result.ok).toBe(false);
   });
 });
+
+describe("GithubProvisioningService.startAppAutoConnect workflows setting", () => {
+  type Resolver = (scope: {
+    accountId: string | null;
+    specialty: string;
+  }) => Promise<{ githubAppWorkflows?: boolean }>;
+
+  function make(opts: {
+    resolver?: Resolver;
+    detached?: boolean;
+    noResolver?: boolean;
+  }) {
+    const service = new GithubProvisioningService({
+      githubAppClient: {} as never,
+      agentService: {
+        getDetail: async () => ({
+          id: AGENT_ID,
+          name: "Agent",
+          accountId: "acct-1",
+          specialty: "specialist",
+          templateDetached: opts.detached === true,
+        }),
+      } as never,
+      agentEnvService: {} as never,
+      agentGitHubAppService: {} as never,
+      agentCronJobService: {} as never,
+      sessionSecret: SESSION_SECRET,
+      appBaseUrl: "https://example.com",
+      secretEnvVars: new Set(),
+      ...(opts.noResolver || !opts.resolver
+        ? {}
+        : { resolveProvisioningSettings: opts.resolver }),
+    });
+    return service;
+  }
+  const urls = { redirectUri: "https://x/cb", setupUrl: "https://x/s" };
+
+  async function permissions(service: GithubProvisioningService) {
+    const res = await service.startAppAutoConnect(AGENT_ID, "my-org", urls);
+    if (!res.ok) throw new Error("expected ok");
+    return res.manifest.default_permissions;
+  }
+
+  it("omits workflows by default (no resolver, or setting unset)", async () => {
+    expect(await permissions(make({ noResolver: true }))).not.toHaveProperty(
+      "workflows",
+    );
+    expect(
+      await permissions(make({ resolver: async () => ({}) })),
+    ).not.toHaveProperty("workflows");
+  });
+
+  it("requests workflows write when the resolved setting is true, for the agent's scope", async () => {
+    const scopes: unknown[] = [];
+    const p = await permissions(
+      make({
+        resolver: async (scope) => {
+          scopes.push(scope);
+          return { githubAppWorkflows: true };
+        },
+      }),
+    );
+    expect(p).toMatchObject({ workflows: "write" });
+    expect(scopes).toEqual([{ accountId: "acct-1", specialty: "specialist" }]);
+  });
+
+  it("omits workflows for a detached agent without calling the resolver", async () => {
+    let called = false;
+    const p = await permissions(
+      make({
+        detached: true,
+        resolver: async () => {
+          called = true;
+          return { githubAppWorkflows: true };
+        },
+      }),
+    );
+    expect(p).not.toHaveProperty("workflows");
+    expect(called).toBe(false);
+  });
+
+  it("falls back to omitted on a resolver error and logs without values", async () => {
+    const logged: unknown[][] = [];
+    const orig = console.error;
+    console.error = (...a: unknown[]) => {
+      logged.push(a);
+    };
+    try {
+      const p = await permissions(
+        make({
+          resolver: async () => {
+            throw new Error("secret-detail-xyz");
+          },
+        }),
+      );
+      expect(p).not.toHaveProperty("workflows");
+    } finally {
+      console.error = orig;
+    }
+    expect(logged.length).toBeGreaterThan(0);
+    expect(JSON.stringify(logged)).not.toContain("secret-detail-xyz");
+  });
+});

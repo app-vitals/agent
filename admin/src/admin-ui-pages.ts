@@ -1211,7 +1211,7 @@ export function renderAgentSetupPage(
   });
 }
 
-// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
+// biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const AGENT_SECTIONS = [
   "general",
   "automation",

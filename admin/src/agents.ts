@@ -894,6 +894,7 @@ export function describeRepoNameCollision(repos: string[]): string | null {
 export interface TemplateReconcileDep {
   reconcile: AgentTemplateReconcileService["reconcile"];
   resolveSettings?: AgentTemplateReconcileService["resolveSettings"];
+  resolveProvisioningSettings?: AgentTemplateReconcileService["resolveProvisioningSettings"];
 }
 
 export interface CreateAgentDeps {

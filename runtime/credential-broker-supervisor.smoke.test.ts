@@ -11,6 +11,8 @@ import { CredentialBrokerSupervisor } from "./credential-broker-supervisor.ts";
 
 const KEY = "smoke-fake-runtime-key-8e21";
 const SECRET = "smoke-fake-route-secret-5a90";
+const RUNTIME_TS_TOKEN = "smoke-fake-task-store-token-6b11";
+const RUNTIME_CHAT_TOKEN = "smoke-fake-chat-token-7c22";
 
 describe.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(
   "credential broker child isolation",
@@ -43,6 +45,10 @@ describe.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(
         agentId: "smoke-agent",
         apiKey: KEY,
         port: 0,
+        runtimeEnv: {
+          SHIPWRIGHT_TASK_STORE_TOKEN: RUNTIME_TS_TOKEN,
+          SHIPWRIGHT_CHAT_SERVICE_TOKEN: RUNTIME_CHAT_TOKEN,
+        },
         // The runtime's own env holds the key; the child must not inherit it.
         parentEnv: {
           ...process.env,
@@ -116,6 +122,31 @@ describe.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(
       expect(cmdline).toContain("credential-broker-main.ts");
       expect(cmdline).not.toContain(KEY);
       expect(cmdline).not.toContain(SECRET);
+    });
+
+    test("the runtime-supplied tokens are not readable by a same-uid child", async () => {
+      const pid = sup.pid as number;
+      const probe = Bun.spawnSync([
+        "bun",
+        "-e",
+        `
+        const fs = require("node:fs");
+        const t = (f) => { try { f(); return "ok"; } catch (e) { return e.code; } };
+        console.log(JSON.stringify({
+          environ: t(() => fs.readFileSync("/proc/${pid}/environ")),
+          mem: t(() => fs.openSync("/proc/${pid}/mem", "r")),
+        }));
+        `,
+      ]);
+      expect(JSON.parse(probe.stdout.toString().trim())).toEqual({
+        environ: "EACCES",
+        mem: "EACCES",
+      });
+      const cmdline = readFileSync(`/proc/${pid}/cmdline`, "utf8");
+      const text = `${logs.join("\n")}\n${childStderr}\n${cmdline}`;
+      for (const v of [RUNTIME_TS_TOKEN, RUNTIME_CHAT_TOKEN]) {
+        expect(text).not.toContain(v);
+      }
     });
 
     test("no log or audit line holds the key or the credential", async () => {

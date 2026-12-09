@@ -26,8 +26,8 @@ import {
   GhFrameDecoder,
 } from "../runtime/credential-broker-gh-frames.ts";
 
-export const GH_DENIED_EXIT = 126;
-export const GH_BROKER_FAILURE_EXIT = 125;
+export const GH_DENIED_EXIT: number = 126;
+export const GH_BROKER_FAILURE_EXIT: number = 125;
 
 function write(stream: NodeJS.WriteStream, data: Uint8Array): Promise<void> {
   return new Promise((done) => {

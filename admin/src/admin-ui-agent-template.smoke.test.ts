@@ -560,7 +560,11 @@ describe("apply template settings (manual sync)", () => {
           resolveCalls.push(scope);
           return tv === null
             ? {}
-            : { restrictSlackToMembers: tv, selfHosted: true };
+            : {
+                restrictSlackToMembers: tv,
+                selfHosted: true,
+                githubAppWorkflows: true,
+              };
         },
       } as never,
     } as never);
@@ -574,6 +578,9 @@ describe("apply template settings (manual sync)", () => {
     ).text();
     expect(html).toContain("template-setting-drift");
     expect(html).toContain(APPLY);
+    // The provisioning-only key is not an agent field: never listed as drift.
+    expect(html).not.toContain("githubAppWorkflows");
+    expect(html).not.toContain("edit workflow files");
   });
 
   it("page hides them when values match", async () => {

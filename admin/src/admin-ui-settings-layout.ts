@@ -256,7 +256,7 @@ export function filterSettingsNavForRole(
 }
 
 /** Request-context key under which the viewer-resolved nav is stored. */
-// Literal type kept on purpose: hono's typed c.set/c.get key must stay the literal.
+// biome-ignore lint/plugin: literal type kept on purpose: hono's typed c.set/c.get key must stay the literal.
 export const SETTINGS_NAV_CONTEXT_KEY = "settingsNav";
 
 export interface GetSettingsNavOptions {
