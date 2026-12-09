@@ -3328,6 +3328,25 @@
             "example": [
               "/v1/**"
             ]
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "method": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "method",
+                "path"
+              ]
+            },
+            "description": "Additive method/path pairs allowed on top of `methods x paths`. When given, `methods` and `paths` may be empty."
           }
         },
         "required": [

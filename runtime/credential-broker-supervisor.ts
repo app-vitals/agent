@@ -22,6 +22,7 @@ import {
 import {
   encodeBrokerHandoff,
   encodeTokensCommand,
+  pickBrokerRuntimeEnv,
 } from "./credential-broker-protocol.ts";
 import {
   HardenedChildSupervisor,
@@ -57,6 +58,12 @@ export interface CredentialBrokerSupervisorOptions {
   workspaceDir?: string;
   /** Gate for starting a broker that is not running (opt-in rollout). */
   shouldRun?: () => Promise<boolean>;
+  /**
+   * Source of the values handed to the broker for `agent-env:` routes admin
+   * resolves empty (only BROKER_RUNTIME_ENV_NAMES are taken); read at each
+   * (re)start. Defaults to process.env.
+   */
+  runtimeEnv?: Record<string, string | undefined>;
   /** Source of the allowlisted child env; defaults to process.env. */
   parentEnv?: Record<string, string | undefined>;
   spawn?: SpawnHardenedChild;
@@ -90,6 +97,7 @@ export class CredentialBrokerSupervisor {
           ...(options.workspaceDir
             ? { workspaceDir: options.workspaceDir }
             : {}),
+          runtimeEnv: pickBrokerRuntimeEnv(options.runtimeEnv ?? process.env),
           ...(this.appTokens.isEmpty
             ? {}
             : { appTokens: this.appTokens.snapshot() }),

@@ -19,17 +19,13 @@
  * switch existed; it is removed with the switch at the end of the migration.
  *
  * The admin route's method/path policy is derived from TOOLS_TOKEN_POLICY
- * (tools-token-policy.ts), never copied: every allow rule becomes broker
- * methods/paths scoped to the agent itself (`{id}` becomes the literal agent
- * id, any other `{x}` becomes `*`, `subpaths` becomes a trailing `/**`).
- * A broker policy is `methods x paths`, so it cannot say "GET here, POST
- * there". To keep deny-wins intact, an allow path is dropped (narrowed) when
- * any explicit deny rule would match it under one of the policy's methods;
- * e.g. `GET /agents/{id}/envs` is dropped because `POST /agents/{id}/envs`
- * is denied. Within the remaining product the broker may allow a method the
- * table does not list on a path (e.g. DELETE on a GET-only path); the admin
- * still enforces the exact table on the tools-kind key, so the broker is the
- * narrower outer layer. Unlisted routes are denied (allowlist).
+ * (tools-token-policy.ts), never copied: every allow rule becomes one broker
+ * method/path pair (`policy.rules`) scoped to the agent itself (`{id}`
+ * becomes the literal agent id, any other `{x}` becomes `*`, `subpaths`
+ * becomes a trailing `/**`). Pairs are additive and exact, so the broker
+ * allows no method on a path the table does not list it for. Deny-wins stays
+ * intact: an allow is dropped (narrowed) only when an explicit deny rule for
+ * the same method overlaps its path. Unlisted routes are denied (allowlist).
  *
  * The task-store and chat services live outside this repo, so their policies
  * are small explicit allowlists, built from the calls the shipped skills make
@@ -44,6 +40,7 @@ import { ruleMatches } from "@app-vitals/agent-lib/route-policy";
 import type {
   CreateAgentCredentialRouteInput,
   CredentialRoutePolicy,
+  CredentialRouteRule,
 } from "./agent-credential-routes.ts";
 import { ConflictError } from "./errors.ts";
 import {
@@ -51,7 +48,7 @@ import {
   type ToolsTokenPolicyRule,
 } from "./tools-token-policy.ts";
 
-// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
+// biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const DEFAULT_CREDENTIAL_ROUTE_NAMES = [
   "task-store",
   "admin",
@@ -151,18 +148,18 @@ export function deriveAdminPolicy(
   }
   const allows = table.filter((r) => r.decision === "allow");
   const denies = table.filter((r) => r.decision === "deny");
-  const methods = [...new Set(allows.map((r) => r.method.toUpperCase()))];
   const narrowed: NarrowedRule[] = [];
-  const paths: string[] = [];
+  const rules: CredentialRouteRule[] = [];
   for (const rule of allows) {
+    const method = rule.method.toUpperCase();
     const mine = {
       path: concretize(rule.path, agentId),
       subpaths: rule.subpaths,
     };
-    // The route allows `methods x paths`: check this path under every method.
+    // Pairs are exact, so only a deny on the same method can collide (deny wins).
     const conflict = denies.find(
       (d) =>
-        methods.includes(d.method.toUpperCase()) &&
+        d.method.toUpperCase() === method &&
         templatesOverlap(mine, {
           path: concretize(d.path, agentId),
           subpaths: d.subpaths,
@@ -172,10 +169,14 @@ export function deriveAdminPolicy(
       narrowed.push({ rule, conflictsWith: conflict });
       continue;
     }
-    const pattern = toBrokerPattern(rule, agentId);
-    if (!paths.includes(pattern)) paths.push(pattern);
+    const path = toBrokerPattern(rule, agentId);
+    if (!rules.some((r) => r.method === method && r.path === path)) {
+      rules.push({ method, path });
+    }
   }
-  return { policy: { methods, paths }, narrowed };
+  // Pairs only: the methods x paths grid stays empty so nothing is allowed
+  // on a path the table does not list under that method.
+  return { policy: { methods: [], paths: [], rules }, narrowed };
 }
 
 // ─── Task-store and chat allowlists ──────────────────────────────────────────
@@ -270,7 +271,7 @@ export function buildDefaultCredentialRoutes(
 
 // ─── Generated platform routes ───────────────────────────────────────────────
 
-// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
+// biome-ignore lint/plugin: literal type kept on purpose: PlatformCredentialRouteGroup derives from it (typeof).
 export const PLATFORM_CREDENTIAL_ROUTE_GROUPS = ["api"] as const;
 export type PlatformCredentialRouteGroup =
   (typeof PLATFORM_CREDENTIAL_ROUTE_GROUPS)[number];
@@ -286,7 +287,7 @@ export const PLATFORM_CREDENTIAL_ROUTE_GROUP_ROUTES: Readonly<
  * Id of a generated route in the masked and resolved views. Generated routes
  * have no stored row, so update and delete answer 404 for these ids.
  */
-export const PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX = "platform:";
+export const PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX: string = "platform:";
 
 /** Upstream URLs of the platform routes; an absent or blank URL omits the route. */
 export interface PlatformCredentialRouteUrls {
@@ -362,10 +363,8 @@ function policyAllowsLocal(
   path: string,
 ): boolean {
   const upper = method.toUpperCase();
-  if (!policy.methods.includes("*") && !policy.methods.includes(upper)) {
-    return false;
-  }
-  return policy.paths.some((p) => {
+  const matches = (p: string, m: string): boolean => {
+    if (m !== "*" && m.toUpperCase() !== upper) return false;
     const subpaths = p.endsWith("/**");
     const base = subpaths ? p.slice(0, -3) : p;
     const template = base
@@ -377,7 +376,11 @@ function policyAllowsLocal(
       upper,
       path,
     );
-  });
+  };
+  return (
+    policy.paths.some((p) => policy.methods.some((m) => matches(p, m))) ||
+    (policy.rules ?? []).some((r) => matches(r.path, r.method))
+  );
 }
 
 // ─── Apply ───────────────────────────────────────────────────────────────────

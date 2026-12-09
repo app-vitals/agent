@@ -372,3 +372,69 @@ describe("refreshChildEnvRouting", () => {
     expect(f.calls).toHaveLength(0);
   });
 });
+
+describe("toBrokerRoutes runtime env fallback", () => {
+  const taskStore = (value: string | null): ResolvedCredentialRoute => ({
+    ...HTTP_ENV,
+    name: "task-store",
+    credential: { source: "agent-env:SHIPWRIGHT_TASK_STORE_TOKEN", value },
+  });
+  const runtimeEnv = {
+    SHIPWRIGHT_TASK_STORE_TOKEN: "runtime-ts-token",
+    SHIPWRIGHT_CHAT_SERVICE_TOKEN: "runtime-chat-token",
+  };
+
+  it("fills an empty allowlisted agent-env value from the runtime env", () => {
+    expect(toBrokerRoutes([taskStore(null)], runtimeEnv)[0]?.credential).toBe(
+      "runtime-ts-token",
+    );
+    expect(toBrokerRoutes([taskStore("")], runtimeEnv)[0]?.credential).toBe(
+      "runtime-ts-token",
+    );
+  });
+
+  it("lets an admin-resolved value win", () => {
+    expect(
+      toBrokerRoutes([taskStore("admin-value")], runtimeEnv)[0]?.credential,
+    ).toBe("admin-value");
+  });
+
+  it("stays empty without a runtime env", () => {
+    expect(toBrokerRoutes([taskStore(null)])[0]?.credential).toBeNull();
+    expect(toBrokerRoutes([taskStore(null)], {})[0]?.credential).toBeNull();
+  });
+
+  it("never supplies any other name, even if the map holds it", () => {
+    const sneaky = { ...runtimeEnv, SHIPWRIGHT_AGENT_API_KEY: "agent-key" };
+    const route: ResolvedCredentialRoute = {
+      ...HTTP_ENV,
+      credential: { source: "agent-env:SHIPWRIGHT_AGENT_API_KEY", value: null },
+    };
+    expect(toBrokerRoutes([route], sneaky)[0]?.credential).toBeNull();
+  });
+
+  it("does not apply to literal sources", () => {
+    const lit: ResolvedCredentialRoute = {
+      ...HTTP_ENV,
+      credential: { source: "literal", value: null },
+    };
+    expect(toBrokerRoutes([lit], runtimeEnv)[0]?.credential).toBeNull();
+  });
+
+  it("applies through the registry", async () => {
+    const reg = new AdminCredentialRouteRegistry({
+      apiUrl: "http://admin.test",
+      agentId: "a1",
+      apiKey: KEY,
+      runtimeEnv,
+      fetch: (async () =>
+        Response.json({
+          routes: [taskStore(null)],
+        })) as unknown as typeof fetch,
+      log: () => {},
+    });
+    await reg.refresh();
+    expect(reg.routes()[0]?.credential).toBe("runtime-ts-token");
+    expect(reg.secrets()).toEqual(["runtime-ts-token"]);
+  });
+});

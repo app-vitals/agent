@@ -81,7 +81,7 @@ export interface ConsumersClient {
 }
 
 /** Contract paths that have an oasdiff classifier. */
-export const OPENAPI_SPECS = [
+export const OPENAPI_SPECS: readonly string[] = [
   "admin/openapi.json",
   "admin/openapi.platform.json",
   "chat/openapi.json",
@@ -128,7 +128,7 @@ export const SQUAWK_BREAKING_RULES: readonly string[] = [
  * `require-concurrent-index-creation` (which also flags non-unique indexes),
  * never as `disallowed-unique-constraint`, so the gate checks it directly.
  */
-export const UNIQUE_INDEX_RULE = "create-unique-index";
+export const UNIQUE_INDEX_RULE: string = "create-unique-index";
 
 /**
  * Removes `--` line comments and (nested) block comments, leaving quoted
@@ -505,7 +505,8 @@ function classifyOpenApi(
 }
 
 /** Help-tooltip catalogue whose anchors docs consumers link to. */
-export const HELP_CATALOGUE_PATH = "admin/src/admin-ui-help-catalogue.ts";
+export const HELP_CATALOGUE_PATH: string =
+  "admin/src/admin-ui-help-catalogue.ts";
 
 /**
  * Anchor values inside the HELP_CATALOGUE object literal, or null when the

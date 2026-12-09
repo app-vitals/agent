@@ -12,7 +12,7 @@
  *        bun scripts/signed-push-client.ts [git push args...]
  */
 
-export const BROKER_FALLBACK_EXIT = 64;
+export const BROKER_FALLBACK_EXIT: number = 64;
 const PATH = "/_signed-push";
 
 export interface BrokerPushOptions {

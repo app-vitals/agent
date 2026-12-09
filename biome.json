@@ -39,7 +39,8 @@
       ],
       "plugins": [
         "./biome-plugins/named-option-types.grit",
-        "./biome-plugins/forbid-pick-omit-lists.grit"
+        "./biome-plugins/forbid-pick-omit-lists.grit",
+        "./biome-plugins/forbid-literal-consts.grit"
       ]
     }
   ]

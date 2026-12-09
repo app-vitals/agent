@@ -17,7 +17,7 @@ export const ANTHROPIC_CREDENTIAL_KEYS: readonly string[] = [
 ];
 
 /** Stable machine-readable code for API/UI callers. */
-// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
+// biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const ANTHROPIC_CREDENTIALS_BLOCKED_CODE =
   "anthropic_credentials_blocked_federation";
 

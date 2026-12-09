@@ -15,6 +15,7 @@ import {
 } from "./default-credential-routes.ts";
 import { ConflictError } from "./errors.ts";
 import {
+  ruleMatches,
   TOOLS_TOKEN_POLICY,
   toolsTokenDecision,
 } from "./tools-token-policy.ts";
@@ -42,28 +43,58 @@ describe("deriveAdminPolicy", () => {
     const v = validateCredentialRouteInput(
       buildDefaultCredentialRoutes(OPTS).find((r) => r.name === "admin"),
     );
-    expect(v.policy.paths.length).toBeGreaterThan(0);
+    expect(v.policy.rules?.length).toBeGreaterThan(0);
   });
 
   it("every tools-token rule has a broker decision equal to its tools decision", () => {
-    const narrowedRules = new Set(narrowed.map((n) => n.rule));
+    expect(narrowed).toEqual([]);
     for (const rule of TOOLS_TOKEN_POLICY) {
       const paths = [sample(rule.path)];
       if (rule.subpaths) paths.push(`${sample(rule.path)}/deeper/x`);
       for (const path of paths) {
         const want = toolsTokenDecision(rule.method, path);
         const got = brokerDecision(policy, rule.method, path);
-        if (narrowedRules.has(rule)) {
-          // Deliberately narrower: allowed by tools, denied by the broker.
-          expect(got).toBe("deny");
-          expect(want).toBe("allow");
-        } else {
-          expect(`${rule.method} ${path} ${got}`).toBe(
-            `${rule.method} ${path} ${want}`,
-          );
-        }
+        expect(`${rule.method} ${path} ${got}`).toBe(
+          `${rule.method} ${path} ${want}`,
+        );
       }
     }
+  });
+
+  it("allows no method on a path the table does not list for it", () => {
+    // HEAD is treated as GET by the tools-token check; the broker is stricter.
+    const methods = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+    for (const rule of TOOLS_TOKEN_POLICY) {
+      const path = sample(rule.path);
+      for (const m of methods) {
+        const listed = TOOLS_TOKEN_POLICY.some(
+          (r) =>
+            r.decision === "allow" &&
+            ruleMatches(r, m, path) &&
+            toolsTokenDecision(m, path) === "allow",
+        );
+        expect(`${m} ${path} ${brokerDecision(policy, m, path)}`).toBe(
+          `${m} ${path} ${listed ? "allow" : "deny"}`,
+        );
+      }
+    }
+  });
+
+  it("brokers the reads the old methods x paths product dropped", () => {
+    for (const p of [
+      "envs",
+      "tools",
+      "plugins",
+      "marketplaces",
+      "mcp-servers",
+    ]) {
+      expect(brokerDecision(policy, "GET", `/agents/${AGENT}/${p}`)).toBe(
+        "allow",
+      );
+    }
+    expect(brokerDecision(policy, "POST", `/agents/${AGENT}/envs`)).toBe(
+      "deny",
+    );
   });
 
   it("fails loudly when a rule would lack a decision (derivation is table-driven)", () => {
@@ -129,12 +160,26 @@ describe("deriveAdminPolicy", () => {
     expect(brokerDecision(policy, "GET", "/health")).toBe("deny");
   });
 
-  it("records why an allow rule was narrowed", () => {
-    const envRead = narrowed.find(
-      (n) => n.rule.method === "GET" && n.rule.path === "/agents/{id}/envs",
+  it("emits additive pairs only, with an empty methods x paths grid", () => {
+    expect(policy.methods).toEqual([]);
+    expect(policy.paths).toEqual([]);
+    expect(policy.rules?.length).toBeGreaterThan(0);
+  });
+
+  it("still narrows an allow that a same-method deny overlaps", () => {
+    const d = deriveAdminPolicy(AGENT, [
+      {
+        method: "GET",
+        path: "/agents/{id}/x",
+        decision: "allow",
+        subpaths: true,
+      },
+      { method: "GET", path: "/agents/{id}/x/secret", decision: "deny" },
+    ]);
+    expect(d.narrowed).toHaveLength(1);
+    expect(brokerDecision(d.policy, "GET", `/agents/${AGENT}/x/secret`)).toBe(
+      "deny",
     );
-    expect(envRead?.conflictsWith.decision).toBe("deny");
-    expect(policy.paths).not.toContain(`/agents/${AGENT}/envs`);
   });
 
   it("rejects an agent id that is not a plain path segment", () => {

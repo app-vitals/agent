@@ -104,3 +104,129 @@ This pass adds one bump task per consumer returned by the downstream lookup, on 
 - Keep `ToolsTokenPolicyRule` declared in place instead of deleting it or extending the lib type: a consumer uses it, it carries the guard-specific `decision`, and an `extends` clause is misread by the classifier.
 - Edges use the `@released` form: the gate requires it and `@released` is reached in both downstream repos.
 - Consumer repos and branches follow the existing consumer bump convention in `planning/mcp-proxy/PLAN.md` and `planning/multi-github-apps/PLAN.md` (shipwright `chore/platform-release`, specialists `chore/agent-base-tag`), never invented. Pass 1's tables carry no Branch column.
+
+## Pass 3 — 2026-12-08 — specs none (cutover gaps)
+
+### What passes 1 and 2 missed
+
+- Task-store and chat tokens of in-cluster agents are not in the agent env bundle, so the `agent-env:` routes from 2.1 have no credential. The 2.1 integration test supplied all tokens from a fixture.
+- Child env is redirected to the broker even when a route has no credential.
+- The cutover tasks assume a Credential routes card and apply action that no task built.
+- A `git` route with the `github-app` source removes token files `gh` still reads, so cutting git over before gh breaks gh.
+- The runtime never sets `SHIPWRIGHT_GH_BROKER_URL`; the command broker leaves the token in a `gh` process the model may read, and requires `-R`.
+- Nothing creates routes for new agents before 5.1 removes the real tokens.
+
+These come from reading the code and configuration; the 503 was not reproduced.
+
+### Design
+
+- **Tokens.** The runtime passes the task-store and chat tokens from its own env to the broker, limited to those two names.
+- **Missing credential.** Fall back to direct access and warn. Temporary; removed at the end.
+- **Platform routes.** Defined once in code and generated per agent by admin. Stored rows are for custom routes only. During migration a per-agent switch per group (endpoint and card); in the end state every agent has them with no operator step.
+- **Admin route.** Method and path pairs, so it matches the tools-token table.
+- **Cutovers.** API group first (2.2). git and gh are cut over together (3.4 now covers both; 4.2 is cancelled).
+- **gh and `SHIPWRIGHT_GH_OWNER`.** Spike first (8.1): real `gh` through a broker socket versus the command broker. The code tasks, owner handling and token exposure are planned in the next pass of this session from the spike result. **3.4 must not be run before that pass has added its tasks as dependencies.**
+
+### Test reasoning
+
+Each fix is tested starting from how a real agent is provisioned (where tokens and URLs actually live), not from a fixture that supplies them. unit: allowlists, generation, policy table. integration: real broker child, real admin DB, real git. smoke: authorization matrix, same-uid reads.
+
+### Tasks
+
+| ID | Title | Repo | Branch | Deps | Cx / Model |
+|----|-------|------|--------|------|-----------|
+| credential-hiding-8.1 | docs: spike gh through a credential broker socket | agent | docs/credential-hiding-8-1-gh-socket-spike | — | 4 / sonnet |
+| credential-hiding-9.1 | fix: supply task-store and chat tokens to the broker from the runtime | agent | fix/credential-hiding-9-1-runtime-tokens | — | 4 / sonnet |
+| credential-hiding-9.2 | fix: keep direct access when a broker route has no credential | agent | fix/credential-hiding-9-2-route-fallback | 9.1 | 4 / sonnet |
+| credential-hiding-9.3 | fix: keep the tools-token reads in the admin broker route | agent | fix/credential-hiding-9-3-admin-route-reads | — | 3 / sonnet |
+| credential-hiding-10.1 | feat: generate platform API routes from code with a per-agent switch | agent | feat/credential-hiding-10-1-generated-api-routes | — | 5 / opus |
+| credential-hiding-10.2 | feat: add endpoint to switch platform route groups on and off | agent | feat/credential-hiding-10-2-route-switch-endpoint | 10.1 | 3 / sonnet |
+| credential-hiding-10.3 | feat: add Credential routes card to the agent page | agent | feat/credential-hiding-10-3-routes-card | 10.2 | 3 / sonnet |
+| credential-hiding-10.4 | feat: generate the git route from the agent's repos | agent | feat/credential-hiding-10-4-generated-git-route | 10.1 | 4 / sonnet |
+| credential-hiding-11.1 | feat: turn platform route groups on for every agent | agent | feat/credential-hiding-11-1-routes-default-on | 2.2, 3.4 | 4 / sonnet |
+| credential-hiding-11.2 | refactor: remove the route switch, fallback and apply function | agent | refactor/credential-hiding-11-2-remove-scaffolding | 5.1 | 3 / sonnet |
+| credential-hiding-11.3 | chore: adopt the credential route scaffolding removal | shipwright | chore/platform-release | 11.2@released | 3 / sonnet |
+| credential-hiding-11.4 | chore: adopt the credential route scaffolding removal | specialists | chore/agent-base-tag | 11.2@released | 1 / haiku |
+
+Changes to earlier tasks: 2.2 also depends on 9.1, 9.2, 9.3, 10.3. 3.4 becomes the combined git and gh cutover and also depends on 8.1, 9.2, 10.3, 10.4. 4.2 is cancelled. 5.1 depends on 2.2, 3.4, 11.1.
+
+### Dependency Map
+
+```
+[START]
+  ├─ 8.1 spike ───────────────────────────────> 3.4
+  ├─ 9.1 ─> 9.2 ─────────────────────────────> 2.2, 3.4 (9.2)
+  ├─ 9.3 ─────────────────────────────────────> 2.2
+  └─ 10.1 ─> 10.2 ─> 10.3 ────────────────────> 2.2, 3.4
+        └─> 10.4 ─────────────────────────────> 3.4
+
+2.2 (HITL) + 3.4 (HITL) ─> 11.1 ─> 5.1 (also needs 2.2, 3.4)
+5.1 ─> 5.2, 6.1/6.2 (@released)
+5.1 ─> 11.2 ─> 11.3, 11.4 (@released)
+```
+
+### Breaking Change Safety
+
+8.1 to 11.1 are additive or opt-in and safe to deploy standalone, except that 11.1 changes the default and therefore follows both cutovers. 5.1 stays paired with 6.1/6.2. 11.2 removes an endpoint, exports and a table: breaking, paired with 11.3/11.4 on `11.2@released`.
+
+### Decision Log
+
+- Runtime-supplied tokens over duplicating them in admin or a new source type: no second copy, no schema change.
+- Fall back and warn, on condition that a task removes the fallback at the end (11.2).
+- Platform routes generated, not stored per agent: keep it simple and do the expected thing.
+- Endpoint and card for switching, both temporary controls; the card remains as a status view.
+- One combined GitHub cutover.
+- gh and owner handling are in scope for the session but planned after the spike; no separate planning task.
+- Consumer repos and branches for 11.3/11.4 follow the convention of earlier passes.
+
+## Pass 4 — 2026-12-08 — specs none (gh and owner handling, after the 8.1 spike)
+
+### Design
+
+The spike (`docs/credential-broker-gh-spike.md`, agent PR 648) found that the real `gh` works through a broker unix socket. Writes name their target only by node ID. Writes were recorded and refused, not executed; installation tokens, two orgs and Linux are untested.
+
+- **Socket.** The broker adds the credential for GitHub API hosts only; the runtime writes the `gh` config and placeholder token. This replaces the command broker from 4.1.
+- **Repo limit.** Installation tokens of routed agents are restricted to the agent's repos and plugin marketplace repos. PAT agents are limited by the PAT's own grants.
+- **No request policy for gh.** Whatever the token permits is allowed.
+- **Org selection.** From the request or by resolving the ID; otherwise refuse, with an explicit override in the placeholder. Never a default org.
+- **Cutover.** 3.4 stays the single git and gh cutover and includes the two-org check on a live agent.
+- **Cleanup.** After 5.1, remove the command broker, wrapper, token files and `SHIPWRIGHT_GH_OWNER`. The git wrapper stays for signed commits.
+
+### Test reasoning
+
+unit: host and owner selection over recorded request bodies. integration: real `gh` on Linux against a fake upstream, two owners, production-shaped provisioning. smoke: the token is unreadable by a same-uid child. Live GitHub behavior with two installations is checked in 3.4.
+
+### Tasks
+
+| ID | Title | Repo | Branch | Deps | Cx / Model |
+|----|-------|------|--------|------|-----------|
+| credential-hiding-12.1 | feat: add a gh socket listener to the credential broker | agent | feat/credential-hiding-12-1-gh-socket | 8.1 | 5 / opus |
+| credential-hiding-12.2 | feat: restrict App tokens to the agent's repos for routed agents | agent | feat/credential-hiding-12-2-restricted-tokens | 10.4 | 4 / sonnet |
+| credential-hiding-12.3 | feat: choose the org token for each gh request | agent | feat/credential-hiding-12-3-gh-owner-selection | 12.1 | 5 / opus |
+| credential-hiding-12.4 | feat: generate the gh route and configure gh for routed agents | agent | feat/credential-hiding-12-4-gh-route-config | 10.4, 12.3 | 4 / sonnet |
+| credential-hiding-12.5 | fix: take the signed-push org from the push remote | agent | fix/credential-hiding-12-5-signed-push-owner | — | 3 / sonnet |
+| credential-hiding-13.1 | refactor: remove the gh command broker, token files and owner hint | agent | refactor/credential-hiding-13-1-remove-gh-legacy | 5.1 | 4 / sonnet |
+| credential-hiding-13.2 | chore: adopt the gh legacy removal | shipwright | chore/platform-release | 13.1@released | 3 / sonnet |
+| credential-hiding-13.3 | chore: adopt the gh legacy removal | specialists | chore/agent-base-tag | 13.1@released | 1 / haiku |
+
+Change to an earlier task: 3.4 also depends on 12.2, 12.3, 12.4, 12.5; the pass 3 instruction not to run it before this pass is satisfied.
+
+### Dependency Map
+
+```
+8.1 ─> 12.1 ─> 12.3 ─> 12.4 ─┐
+10.4 ─> 12.2, 12.4           ├─> 3.4 (HITL) ─> 11.1 ─> 5.1 ─> 13.1 ─> 13.2, 13.3 (@released)
+12.2, 12.5 ──────────────────┘
+```
+
+### Breaking Change Safety
+
+12.1 to 12.5 are additive or apply only to routed agents: safe to deploy standalone. 13.1 removes exports, scripts and an env var: breaking, paired with 13.2/13.3 on `13.1@released`.
+
+### Decision Log
+
+- Socket over command broker: no wrapper or `-R`, stdin works, token stays in the broker.
+- Repo limit enforced by the token, not by parsing requests.
+- Unnamed org: refuse with an explicit override.
+- No gh write allowlist: whatever the token permits (a deliberate loosening of the 4.1 allowlist).
+- One cleanup task after 5.1 for the command broker, token files and owner hint, to pair consumers once.

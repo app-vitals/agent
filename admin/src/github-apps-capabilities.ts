@@ -10,7 +10,7 @@ import {
   LOOKUP_ONLY_REASON,
 } from "./github-apps-state";
 
-// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
+// biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const GITHUB_CAPABILITY_IDS = {
   appsList: "apps-list",
   appCreateManifest: "app-create-manifest",
@@ -167,7 +167,7 @@ export function githubCapabilityRefusal(
  */
 export const INSTALLER_APP_NOT_CONFIGURED_REASON: string =
   "the installer App is not configured";
-// Literal type kept on purpose: other types and callers derive from it (typeof/keyof).
+// biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const INSTALLER_REFUSAL_CAPABILITIES = [
   GITHUB_CAPABILITY_IDS.installOnOrg,
   GITHUB_CAPABILITY_IDS.uninstallFromOrg,

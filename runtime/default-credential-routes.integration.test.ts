@@ -15,6 +15,11 @@ import {
   type BrokerRoute,
   createCredentialBrokerHandler,
 } from "./credential-broker.ts";
+import { pickBrokerRuntimeEnv } from "./credential-broker-protocol.ts";
+import {
+  type ResolvedCredentialRoute,
+  toBrokerRoutes,
+} from "./credential-broker-routes.ts";
 
 const AGENT = "agent-abc123";
 const HOST = "127.0.0.1:3462";
@@ -22,6 +27,16 @@ const SECRETS: Record<string, string> = {
   SHIPWRIGHT_TASK_STORE_TOKEN: "ts-secret-value-1",
   SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-secret-value-2",
   SHIPWRIGHT_CHAT_SERVICE_TOKEN: "chat-secret-value-3",
+};
+// Production shape: admin's env bundle holds only the tools key; the
+// task-store and chat tokens live in the runtime's own env.
+const ENV_BUNDLE: Record<string, string> = {
+  SHIPWRIGHT_AGENT_TOOLS_API_KEY: SECRETS.SHIPWRIGHT_AGENT_TOOLS_API_KEY ?? "",
+};
+const RUNTIME_ENV: Record<string, string> = {
+  SHIPWRIGHT_TASK_STORE_TOKEN: SECRETS.SHIPWRIGHT_TASK_STORE_TOKEN ?? "",
+  SHIPWRIGHT_CHAT_SERVICE_TOKEN: SECRETS.SHIPWRIGHT_CHAT_SERVICE_TOKEN ?? "",
+  SHIPWRIGHT_AGENT_API_KEY: "runtime-agent-key-never-supplied",
 };
 const URLS: Omit<DefaultCredentialRoutesOptions, "agentId"> = {
   taskStoreUrl: "https://tasks.upstream.test",
@@ -31,23 +46,32 @@ const URLS: Omit<DefaultCredentialRoutesOptions, "agentId"> = {
 
 async function setup() {
   // Apply through a writer that validates and stores like the service does.
-  const stored: BrokerRoute[] = [];
+  const resolved: ResolvedCredentialRoute[] = [];
   await applyDefaultCredentialRoutes(
     {
       async create(_id, input) {
         const v = validateCredentialRouteInput(input);
         const key = (v.sourceRef ?? "") as string;
-        stored.push({
+        resolved.push({
+          id: v.name,
           name: v.name,
+          kind: "http",
           upstream: v.upstream,
           policy: v.policy,
-          credential: SECRETS[key] ?? null,
+          credential: {
+            source: `agent-env:${key}`,
+            value: ENV_BUNDLE[key] ?? null,
+          },
         });
         return {};
       },
     },
     AGENT,
     URLS,
+  );
+  const stored: BrokerRoute[] = toBrokerRoutes(
+    resolved,
+    pickBrokerRuntimeEnv(RUNTIME_ENV),
   );
   const seen: Array<{ url: string; method: string; auth: string | null }> = [];
   const handler = createCredentialBrokerHandler({
