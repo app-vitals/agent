@@ -135,6 +135,8 @@ function itemFields(
         <input type="hidden" name="value" value="false" />
         <label class="form-label" for="${escapeHtml(`setting-${key || "new"}`)}" style="margin-bottom:0">${escapeHtml(settingLabel(key))}</label>
       </div>`;
+    case "phaseMethodology":
+      return `<label>Subagent type <input name="subagentType" class="form-input" value="${escapeHtml(str(p.subagentType))}" /></label>`;
     case "cron":
       return `<label>Schedule <input name="schedule" class="form-input" value="${escapeHtml(str(p.schedule))}" placeholder="0 9 * * 1-5" /></label>
         <label>Prompt <textarea name="prompt" class="form-input" rows="2">${escapeHtml(str(p.prompt))}</textarea></label>
@@ -157,6 +159,11 @@ const KIND_COPY = {
       "Agent settings (applied at creation; agents can apply them manually)",
     key: "Setting",
     ph: "restrictSlackToMembers",
+  },
+  phaseMethodology: {
+    title: "Phase methodology (subagent type per phase)",
+    key: "Phase",
+    ph: "review",
   },
 } as const;
 

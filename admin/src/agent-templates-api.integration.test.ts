@@ -9,6 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { sign } from "hono/jwt";
 import type { PrismaClient } from "../prisma/client/client.ts";
+import type { AgentPhaseMethodologyServiceLike } from "./api.ts";
 import { AgentTemplateService } from "./agent-templates.ts";
 import { createAgentTemplatesApp } from "./agent-templates-api.ts";
 import { parseAdminApiKeys } from "./api-auth.ts";
@@ -554,5 +555,128 @@ describeOrSkip("/templates (integration)", () => {
     });
     expect(put.status).toBe(403);
     expect(await prisma.agentTemplate.count()).toBe(0);
+  });
+});
+
+describeOrSkip("/templates phaseMethodology items (integration)", () => {
+  let prisma: PrismaClient;
+  let app: ReturnType<typeof createAgentTemplatesApp>;
+  let accountId: string;
+  const crypto = makeStrictTokenCrypto(KEY);
+  if (!crypto) throw new Error("test crypto");
+  const PHASES = [
+    "dev-task",
+    "review",
+    "patch",
+    "deploy",
+    "plan",
+    "merge",
+  ] as const;
+  const validated: Array<[string, string]> = [];
+
+  function build(port?: AgentPhaseMethodologyServiceLike) {
+    return createAgentTemplatesApp({
+      templateService: new AgentTemplateService(
+        prisma,
+        crypto as NonNullable<typeof crypto>,
+        new SpecialtyTypes({ defaultTypeName: "specialist" }),
+        undefined,
+        port,
+      ),
+      callerScopeResolver: async () => ({ kind: "all" }),
+      sessionSecret: SECRET,
+      adminApiKeys: parseAdminApiKeys("root:tok-admin:*"),
+      agentTokenService: { validate: async () => null },
+    });
+  }
+
+  const put = (items: unknown[]) =>
+    app.request("/templates", {
+      method: "PUT",
+      headers: {
+        Authorization: "Bearer tok-admin",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ accountId, items }),
+    });
+
+  beforeEach(async () => {
+    prisma = createAdminPrismaClient(TEST_DB as string);
+    await prisma.agentTemplateItem.deleteMany();
+    await prisma.agentTemplate.deleteMany();
+    await prisma.agent.deleteMany();
+    await prisma.accountInvite.deleteMany();
+    await prisma.accountMember.deleteMany();
+    await prisma.account.deleteMany();
+    accountId = (
+      await prisma.account.create({ data: { name: "A", maxAgents: 5 } })
+    ).id;
+    validated.length = 0;
+    app = build({
+      list: async () => [],
+      validate: (phase, value) => {
+        validated.push([phase, value]);
+        if (!(PHASES as readonly string[]).includes(phase)) {
+          throw new Error(`unknown phase ${phase}`);
+        }
+        if (value === "bad") throw new Error("invalid subagent type bad");
+      },
+    });
+  });
+
+  afterEach(async () => {
+    await prisma.$disconnect();
+  });
+
+  it("accepts an item for each of the six phases", async () => {
+    const res = await put(
+      PHASES.map((key) => ({
+        kind: "phaseMethodology",
+        key,
+        payload: { subagentType: "reviewer" },
+      })),
+    );
+    expect(res.status).toBe(200);
+    expect(validated.map(([p]) => p)).toEqual([...PHASES]);
+    expect(await prisma.agentTemplateItem.count()).toBe(6);
+  });
+
+  it("422 with the extension message for an unknown phase", async () => {
+    const res = await put([
+      {
+        kind: "phaseMethodology",
+        key: "nope",
+        payload: { subagentType: "reviewer" },
+      },
+    ]);
+    expect(res.status).toBe(422);
+    expect(JSON.stringify(await res.json())).toContain("unknown phase nope");
+    expect(await prisma.agentTemplate.count()).toBe(0);
+  });
+
+  it("422 with the extension message for an invalid value", async () => {
+    const res = await put([
+      {
+        kind: "phaseMethodology",
+        key: "review",
+        payload: { subagentType: "bad" },
+      },
+    ]);
+    expect(res.status).toBe(422);
+    expect(JSON.stringify(await res.json())).toContain(
+      "invalid subagent type bad",
+    );
+  });
+
+  it("accepts the kind when the port supplies no validate", async () => {
+    app = build({ list: async () => [] });
+    const res = await put([
+      {
+        kind: "phaseMethodology",
+        key: "anything",
+        payload: { subagentType: "x" },
+      },
+    ]);
+    expect(res.status).toBe(200);
   });
 });

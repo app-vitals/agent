@@ -6572,7 +6572,7 @@ export interface components {
             };
             conflicts: {
                 /** @enum {string} */
-                kind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting";
+                kind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology";
                 key: string;
                 /** @enum {string} */
                 reason: "cron_name_conflict" | "invalid_cron_schedule" | "denylisted_env_key" | "marketplace_conflict";
@@ -6584,7 +6584,7 @@ export interface components {
         };
         ResetTemplateBody: {
             /** @enum {string} */
-            kind?: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting";
+            kind?: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology";
             key?: string;
         };
         ReconcileCronResult: {
@@ -8275,7 +8275,7 @@ export interface components {
             managedBy?: string;
         };
         /** @enum {string} */
-        TemplateItemKind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting";
+        TemplateItemKind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology";
         PutTemplateBody: {
             /** @description Owning account. Templates are per account with no deployment-wide scope: platform admins must name one (422 when null or omitted). Account callers may omit it or send their own account. */
             accountId?: string | null;
@@ -8291,7 +8291,7 @@ export interface components {
              */
             key: string;
             /**
-             * @description Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents).
+             * @description Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents); phaseMethodology: {subagentType: string} (key = phase name; validated by the coding extension when installed, 422 for an unknown phase or invalid value).
              * @example {
              *       "value": "lin_abc",
              *       "secret": true

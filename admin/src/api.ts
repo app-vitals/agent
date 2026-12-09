@@ -200,10 +200,32 @@ interface AgentMarketplaceServiceLike {
   >;
 }
 
+/** One desired phase-methodology entry of a template. */
+export interface PhaseMethodologyTemplateEntry {
+  phase: string;
+  subagentType: string;
+}
+
 export interface AgentPhaseMethodologyServiceLike {
   list(
     agentId: string,
   ): Promise<Array<{ phase: string; subagentType: string | null }>>;
+  /**
+   * Optional (additive). Throws an Error (its message is returned to the
+   * caller as a 422) for an unknown phase or an invalid subagent type. Absent
+   * means every phaseMethodology template item is accepted unchecked.
+   */
+  validate?(phase: string, value: string): void;
+  /** Optional (additive). Applies a template's entries to an agent. */
+  applyTemplate?(
+    agentId: string,
+    desired: PhaseMethodologyTemplateEntry[],
+  ): Promise<void>;
+  /** Optional (additive). Resets an agent's entries to a template's. */
+  resetTemplate?(
+    agentId: string,
+    desired: PhaseMethodologyTemplateEntry[],
+  ): Promise<void>;
 }
 
 export interface AgentRuntimeDeps {
