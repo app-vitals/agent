@@ -1,7 +1,7 @@
 /**
  * admin/src/user-prefs.integration.test.ts (ACM-4.1)
  * UserPrefs reads and writes by memberId; memberId is the primary key;
- * email is resolved through the AccountMember lookup. Rows whose member no longer resolves are skipped.
+ * upserts only write for members that resolve to a user.
  *
  * Requires DATABASE_URL_ADMIN_TEST; skips otherwise.
  */
@@ -19,13 +19,11 @@ describeOrSkip("UserPrefsService by memberId (integration)", () => {
   let prisma: PrismaClient;
   let service: UserPrefsService;
   let aliceId: string;
-  let bobId: string;
 
   beforeEach(async () => {
     prisma = createAdminPrismaClient(TEST_DB as string);
     const f = await resetMemberIdFixture(prisma);
     aliceId = f.alice.id;
-    bobId = f.bob.id;
     service = new UserPrefsService(prisma);
   });
 
@@ -39,36 +37,25 @@ describeOrSkip("UserPrefsService by memberId (integration)", () => {
 
   it("upsert creates the row keyed on memberId", async () => {
     const row = await service.upsertByMemberId(aliceId, {
-      reminderHourLocal: 7,
+      timezone: "Europe/Paris",
     });
     expect(row?.memberId).toBe(aliceId);
-    expect(row?.reminderHourLocal).toBe(7);
-    expect((await service.getByMemberId(aliceId))?.reminderHourLocal).toBe(7);
+    expect(row?.timezone).toBe("Europe/Paris");
+    expect((await service.getByMemberId(aliceId))?.timezone).toBe(
+      "Europe/Paris",
+    );
   });
 
   it("upsert updates the existing row instead of duplicating", async () => {
-    await service.upsertByMemberId(aliceId, { reminderHourLocal: 7 });
-    await service.upsertByMemberId(aliceId, { autoFollowSessions: false });
+    await service.upsertByMemberId(aliceId, { timezone: "Europe/Paris" });
+    await service.upsertByMemberId(aliceId, { timezone: "Asia/Tokyo" });
     expect(await prisma.userPrefs.count()).toBe(1);
-    const row = await service.getByMemberId(aliceId);
-    expect(row?.autoFollowSessions).toBe(false);
-    expect(row?.reminderHourLocal).toBe(7);
+    expect((await service.getByMemberId(aliceId))?.timezone).toBe("Asia/Tokyo");
   });
 
   it("upsert for an unknown member id returns null and writes nothing", async () => {
     expect(await service.upsertByMemberId("nope", {})).toBeNull();
     expect(await prisma.userPrefs.count()).toBe(0);
-  });
-
-  it("listAutoFollowers skips unresolvable members and resolves email via the lookup", async () => {
-    await service.upsertByMemberId(aliceId, {});
-    await service.upsertByMemberId(bobId, { autoFollowSessions: false });
-    await prisma.userPrefs.create({
-      data: { memberId: "gone-member" },
-    });
-    const followers = await service.listAutoFollowers();
-    expect(followers.map((f) => f.email)).toEqual(["alice@acme.com"]);
-    expect(followers[0]?.memberId).toBe(aliceId);
   });
 
   it("reads and writes timezone by memberId", async () => {

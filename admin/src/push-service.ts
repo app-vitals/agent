@@ -17,11 +17,9 @@
 import { PrincipalLookupService } from "./principal-lookup.ts";
 import {
   buildNotificationPayload,
-  buildSessionNotificationPayload,
   type NotificationThread,
   type PushDetailLevel,
   resolveDetailLevel,
-  type SessionNotificationKind,
 } from "./push-content.ts";
 import {
   PushSender,
@@ -84,23 +82,6 @@ type PushSubscribeResult =
 type PushUnsubscribeResult =
   | { ok: true }
   | { ok: false; reason: "unavailable" };
-
-/**
- * A minimal carrier of "who to notify" for a session-based notification.
- * There is no real Session/SessionFollow Prisma model yet (that lands with
- * sibling tasks SES-1.1/SES-6.1) — notifySession only needs the resolved
- * list of emails to notify plus enough identifying info for the payload, not
- * a Prisma-backed lookup. Callers resolve `emails` themselves. `title` is
- * optional so a caller that hasn't resolved it yet still satisfies this type;
- * it structurally matches push-content.ts's `NotificationSession` (which
- * `buildSessionNotificationPayload` consumes), minus that type's `reason`
- * field — no caller here has one to offer yet.
- */
-export interface NotificationSession {
-  slug: string;
-  emails: string[];
-  title?: string | null;
-}
 
 /** The slice of PrincipalLookupService PushService needs (email -> member id). */
 export interface MemberIdLookup {
@@ -170,7 +151,7 @@ export class PushService {
    * level (min(operator ceiling, each subscription's opt-in)), builds one
    * payload per group via `buildPayload`, sends, then prunes any endpoints
    * the sender reports gone. Does NOT swallow errors itself — that's each
-   * public entry point's job (notifyThreadReply, notifySession), so the
+   * public entry point's job (e.g. notifyThreadReply), so the
    * "never throws" contract lives at exactly one place per caller instead of
    * being duplicated or accidentally omitted here.
    */
@@ -245,43 +226,6 @@ export class PushService {
       // Push is a convenience layer over polling, never a replacement — a
       // failure here must never surface to the reply flow.
       console.error("[push] notifyThreadReply failed:", err);
-      return { delivered: 0, pruned: 0 };
-    }
-  }
-
-  /**
-   * Sends a session-lifecycle notification (SESH-7.1) to every email on
-   * `session.emails`, then prunes any endpoints the sender reports gone.
-   * Never throws into the caller — same convenience-layer contract as
-   * notifyThreadReply. The payload content is built by
-   * `buildSessionNotificationPayload` (push-content.ts's session policy),
-   * mirroring exactly how notifyThreadReply builds its own via
-   * `buildNotificationPayload`. The detail level honors the same privacy
-   * invariant notifyThreadReply does: `level` is the caller's per-call
-   * ceiling, and the effective level of each subscription's payload is
-   * min(caller ceiling, operator ceiling, that subscription's opt-in). A
-   * caller can ask for less detail, never more.
-   */
-  async notifySession(
-    session: NotificationSession,
-    level: PushDetailLevel,
-    kind: SessionNotificationKind,
-  ): Promise<{ delivered: number; pruned: number }> {
-    try {
-      if (session.emails.length === 0) return { delivered: 0, pruned: 0 };
-      // `subLevel` already is min(this.maxDetail, subscription opt-in);
-      // resolveDetailLevel caps it once more against the caller's request.
-      return await this.sendToUsers(session.emails, (subLevel) =>
-        JSON.stringify(
-          buildSessionNotificationPayload(
-            resolveDetailLevel(level, subLevel),
-            kind,
-            session,
-          ),
-        ),
-      );
-    } catch (err) {
-      console.error("[push] notifySession failed:", err);
       return { delivered: 0, pruned: 0 };
     }
   }

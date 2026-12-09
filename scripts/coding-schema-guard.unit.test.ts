@@ -13,12 +13,7 @@ const ROOT = resolve(import.meta.dir, "..");
 const PLATFORM_DIRS = ["runtime", "admin", "lib", "chat"];
 const NON_PRODUCTION = /\.(?:unit|integration|smoke|e2e)\.test\.|\.fixtures\./;
 
-const CODING_MODELS = [
-  "AgentWorkQueueSnapshot",
-  "AgentPhaseMethodology",
-  "SessionFollow",
-  "SessionAlertState",
-];
+const CODING_MODELS = ["AgentWorkQueueSnapshot", "AgentPhaseMethodology"];
 const CODING_COLUMNS = [
   "reviewAuthorAllowlist",
   "patchAuthorAllowlist",

@@ -603,39 +603,9 @@ export function resolvePublicRepo(
   return env.SHIPWRIGHT_ADMIN_PUBLIC_REPO?.trim() || undefined;
 }
 
-/** Default cadence of the session-alert sweeper — matches chat's stall reaper. */
-export const DEFAULT_SESSION_ALERT_INTERVAL_MS: number = 60_000;
-
 /**
- * Hard timeout on the sweeper's task-store `GET /sessions` calls. Longer than
- * the repo's usual 5s auth-lookup timeout because this fetches up to 500
- * sessions, but still well inside the default 60s tick so a stalled
- * task-store can't wedge the sweep loop behind its in-flight guard.
- */
-export const SESSION_ALERT_FETCH_TIMEOUT_MS: number = 10_000;
-
-/**
- * Resolve the session-alert sweeper's tick interval from the environment.
- * Reads SHIPWRIGHT_ADMIN_SESSION_ALERT_INTERVAL_MS; anything unset, blank,
- * non-numeric, or non-positive falls back to the default rather than
- * producing a setInterval that spins (0/NaN) or never fires.
- */
-export function resolveSessionAlertIntervalMs(
-  env: Record<string, string | undefined>,
-): number {
-  const raw = env.SHIPWRIGHT_ADMIN_SESSION_ALERT_INTERVAL_MS?.trim();
-  if (!raw) return DEFAULT_SESSION_ALERT_INTERVAL_MS;
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    return DEFAULT_SESSION_ALERT_INTERVAL_MS;
-  }
-  return parsed;
-}
-
-/**
- * Cadence of the trial-expiry *warning* sweeper (ATE-2.1). Coarser than the
- * session-alert sweeper's 60s default: a trial-expiry warning window is
- * measured in days, not seconds, so hourly polling still leaves enormous
+ * Cadence of the trial-expiry *warning* sweeper (ATE-2.1). A trial-expiry
+ * warning window is measured in days, not seconds, so hourly polling still leaves enormous
  * margin against ever missing the window.
  *
  * Distinct from trial-expiry-sweeper.ts's own
