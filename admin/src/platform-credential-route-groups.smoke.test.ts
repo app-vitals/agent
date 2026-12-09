@@ -50,7 +50,7 @@ function build(opts: { configured?: boolean } = {}) {
     log: () => {},
     logError: () => {},
   });
-  const agentCredentialRouteService = {
+  const agentCredentialRouteGroupService = {
     setPlatformGroup: async (id: string, group: string, enabled: boolean) => {
       calls.push([id, group, enabled]);
       if (group !== "api") throw new ApiError(422, "unknown group");
@@ -104,7 +104,9 @@ function build(opts: { configured?: boolean } = {}) {
               ]
             : [],
       },
-      ...(opts.configured === false ? {} : { agentCredentialRouteService }),
+      ...(opts.configured === false
+        ? {}
+        : { agentCredentialRouteGroupService }),
       sessionSecret: SECRET,
       adminApiKeys: parseAdminApiKeys(
         `admin:${ADMIN}:*,ops:${OPS}:platform.ops,read:${READ}:platform.read`,

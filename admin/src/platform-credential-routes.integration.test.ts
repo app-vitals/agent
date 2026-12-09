@@ -111,6 +111,7 @@ describeOrSkip("platform credential routes (real DB)", () => {
       agentEnvService: envs,
       agentTokenService: tokens,
       agentCredentialRouteService: service,
+      agentCredentialRouteGroupService: service,
       sessionSecret: SESSION_SECRET,
       adminApiKeys: parseAdminApiKeys(
         `admin:${ADMIN_KEY}:*,ops:${OPS_KEY}:platform.ops,read:${READ_KEY}:platform.read`,

@@ -330,9 +330,16 @@ export interface AdminDeps {
   agentCredentialRouteService?: Pick<
     AgentCredentialRouteService,
     "list" | "create" | "update" | "delete" | "listResolved"
-  > &
-    /** Optional (additive): absent means the group switch answers 503. */
-    Partial<Pick<AgentCredentialRouteService, "setPlatformGroup">>;
+  >;
+  /**
+   * Platform route group switch (temporary migration tooling). Optional
+   * (additive); absent means PUT /agents/{id}/credential-route-groups/{group}
+   * answers 503.
+   */
+  agentCredentialRouteGroupService?: Pick<
+    AgentCredentialRouteService,
+    "setPlatformGroup"
+  >;
   /**
    * MCP OAuth connect flow. Optional (additive); absent means the
    * /agents/{id}/mcp-oauth and .../mcp-servers/{serverId}/oauth routes answer 503.
@@ -4258,11 +4265,14 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       throw new ForbiddenError("Admin or platform.ops access required");
     }
     const { enabled } = c.req.valid("json");
-    const service = credentialRouteService();
-    if (!service.setPlatformGroup) {
+    if (!deps.agentCredentialRouteGroupService) {
       throw new ApiError(503, "Credential route groups are not configured");
     }
-    const groups = await service.setPlatformGroup(agentId, group, enabled);
+    const groups = await deps.agentCredentialRouteGroupService.setPlatformGroup(
+      agentId,
+      group,
+      enabled,
+    );
     stageConfigAudit(c, { keys: [group], changed: { enabled } });
     return c.json({ groups }, 200);
   });
