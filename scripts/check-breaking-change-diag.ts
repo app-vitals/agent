@@ -262,7 +262,7 @@ export function parseBreakReport(text: string | null | undefined): BreakReport {
     for (const p of r.packages as { changes?: unknown }[]) {
       if (!p || !Array.isArray(p.changes)) continue;
       for (const c of p.changes as Record<string, unknown>[]) {
-        if (!c || c.type !== "breaking") continue;
+        if (c?.type !== "breaking") continue;
         breaks.push({
           subpath: str(c.subpath) || ".",
           symbol: str(c.name),
