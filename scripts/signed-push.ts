@@ -27,8 +27,9 @@
  *
  * Reads (default branch, remote head) use REST too, so there is one client.
  *
- * Token: `SHIPWRIGHT_GH_OWNER` selects `gh-token.d/<owner>`, a directory next
- * to the file at `$GH_TOKEN_FILE` (same convention as
+ * Token: the push remote's org selects `gh-token.d/<owner>`, a directory next
+ * to the file at `$GH_TOKEN_FILE`; a `SHIPWRIGHT_GH_OWNER` hint is optional and
+ * refuses when it disagrees with the remote (same convention as
  * scripts/bin/git-credential-shipwright.sh; owner validation shared with
  * runtime/gh-token-files.ts).
  *
@@ -57,7 +58,10 @@
 
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { validateOwner } from "../runtime/gh-token-files.ts";
+import {
+  ownerFromRemoteUrl,
+  validateOwner,
+} from "../runtime/gh-token-files.ts";
 
 export const DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
 
@@ -512,13 +516,11 @@ function gitOk(
   return r.text;
 }
 
-export function readOwnerToken(env: Record<string, string | undefined>) {
-  const owner = env.SHIPWRIGHT_GH_OWNER;
-  if (!owner) {
-    throw new Error(
-      "signed-push: SHIPWRIGHT_GH_OWNER is not set; prefix the command with SHIPWRIGHT_GH_OWNER=<org>.",
-    );
-  }
+/** The org's installation token from `gh-token.d/<owner>` beside `$GH_TOKEN_FILE`. */
+export function readOwnerToken(
+  env: Record<string, string | undefined>,
+  owner: string,
+) {
   if (!env.GH_TOKEN_FILE)
     throw new Error("signed-push: GH_TOKEN_FILE is not set");
   const name = validateOwner(owner);
@@ -622,13 +624,31 @@ async function replayPush(
   const current = run(["symbolic-ref", "--short", "-q", "HEAD"]).text;
   const branch = resolveBranch(args, current || undefined);
   const remote = args.remote ?? "origin";
-  const token = opts.token ?? readOwnerToken(env);
   const maxBytes = readMaxBytes(env);
 
   const remoteUrl = ok(["remote", "get-url", remote]);
   const repo = opts.repo ?? parseRepoSlug(remoteUrl);
   if (!repo) {
     throw new Error(`signed-push: remote '${remote}' is not a github.com URL`);
+  }
+  let token = opts.token;
+  if (token === undefined) {
+    // The remote names the org; a hint that disagrees with it refuses.
+    const remoteOwner = opts.repo
+      ? validateOwner(opts.repo.split("/")[0] as string)
+      : ownerFromRemoteUrl(remoteUrl);
+    if (!remoteOwner) {
+      throw new Error(
+        `signed-push: remote '${remote}' is not an https://github.com URL`,
+      );
+    }
+    const hint = env.SHIPWRIGHT_GH_OWNER;
+    if (hint && validateOwner(hint) !== remoteOwner) {
+      throw new Error(
+        `signed-push: remote '${remote}' is in org '${remoteOwner}', not '${hint}' (SHIPWRIGHT_GH_OWNER).`,
+      );
+    }
+    token = readOwnerToken(env, remoteOwner);
   }
   const api = createApiClient({ fetch: opts.fetch, token, ...opts.client });
   const repoPath = `/repos/${repo}`;
