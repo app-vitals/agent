@@ -303,4 +303,19 @@ describe("reconcileGitHubInstallations", () => {
 
     expect(seen).toEqual([null, ["acme"]]);
   });
+
+  it("refreshes the manager after reconciling so a changed repo limit re-mints", async () => {
+    const managerRef = createGitHubInstallationsManagerRef();
+    const order: string[] = [];
+    managerRef.set({
+      reconcile: async () => {
+        order.push("reconcile");
+      },
+      refresh: async () => {
+        order.push("refresh");
+      },
+    });
+    await reconcileGitHubInstallations(managerRef, createAgentReposRef());
+    expect(order).toEqual(["reconcile", "refresh"]);
+  });
 });

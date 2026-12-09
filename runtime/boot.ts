@@ -35,6 +35,7 @@ import {
 } from "./agent-extension.ts";
 import { agentFeaturesRef } from "./agent-features-ref.ts";
 import { agentGitHubAppsRef } from "./agent-github-apps-ref.ts";
+import { agentMarketplaceSourcesRef } from "./agent-marketplace-sources-ref.ts";
 import { agentReposRef } from "./agent-repos-ref.ts";
 import {
   agentSlackMembershipRef,
@@ -614,6 +615,10 @@ export async function startAgent(
 
         // Sync the agent's scoped repos live ref
         agentReposRef.set(bundle.repos);
+        // Marketplace repos join the repos in a routed agent's token limit.
+        agentMarketplaceSourcesRef.set(
+          (bundle.marketplaces ?? []).map((m) => m.source),
+        );
         // The agent's GitHub Apps (multi-github-apps): read by the
         // installations manager on the reconcile below.
         agentGitHubAppsRef.set(bundle.apps);

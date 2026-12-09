@@ -10,6 +10,11 @@
 
 import { type Clock, SystemClock } from "./clock.ts";
 import { type FetchFn, GitHubTokenManager } from "./github-app-auth.ts";
+import {
+  RepoLimitError,
+  type RepoLimits,
+  repositoryNamesFor,
+} from "./github-token-repo-limits.ts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -314,6 +319,12 @@ interface GitHubInstallationsManagerOptions {
   refreshIntervalMs?: number;
   onEvent?: (event: InstallationEvent) => void;
   onChange?: (state: InstallationsSnapshot) => void;
+  /**
+   * Read on every mint. Non-null restricts each installation's token to the
+   * repos listed for its owner (github-token-repo-limits.ts); an owner with no
+   * listing, or too many repos, gets no token. Null/absent: unrestricted.
+   */
+  getRepoLimits?: () => RepoLimits | null;
 }
 
 // Shorter than GitHubTokenManager's REFRESH_BUFFER_MS so a tick always lands
@@ -378,6 +389,21 @@ export class GitHubInstallationsManager {
       ].sort((a, b) => a.id - b.id),
       defaultId: this.defaultId,
     };
+  }
+
+  /** The repo limit for an installation's owner, or undefined when unrestricted. */
+  private repositoryNamesFor(installationId: number): string[] | undefined {
+    const limits = this.opts.getRepoLimits?.() ?? null;
+    if (limits === null) return undefined;
+    const owner = this.tracked.get(installationId)?.state.owner ?? null;
+    try {
+      return repositoryNamesFor(limits, owner);
+    } catch (err) {
+      if (err instanceof RepoLimitError) {
+        console.error(`[github-installations] ${err.message}`);
+      }
+      throw err;
+    }
   }
 
   /** Returns a fresh installation token; throws if the installation is unknown or broken. */
@@ -512,6 +538,7 @@ export class GitHubInstallationsManager {
               auth,
               installationId: sel.id,
               clock: this.clock,
+              getRepositoryNames: () => this.repositoryNamesFor(sel.id),
             }),
           });
           if (!existing) {

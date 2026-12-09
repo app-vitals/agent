@@ -23,6 +23,7 @@ import type { TokenFilesInput } from "./gh-token-files.ts";
 import type { GitHubAppSource } from "./agent-github-apps-ref.ts";
 import type { BotIdentity } from "./github-app-auth.ts";
 import type { InstallationsSnapshot } from "./github-installations.ts";
+import { RepoLimitError } from "./github-token-repo-limits.ts";
 
 interface TokenManagerLike {
   getToken(): Promise<string>;
@@ -307,7 +308,11 @@ async function writeInstallationTokens(
         const token = await manager.getToken(i.id);
         tokenById.set(i.id, token);
         if (i.owner) ownerTokens[i.owner] = token;
-      } catch {
+      } catch (err) {
+        // A repo-limit refusal is a deliberate "no token" for this owner: it
+        // is not a transient failure, so the last good (wider or stale)
+        // token must not be kept for it.
+        if (err instanceof RepoLimitError) continue;
         // a failed mint never blocks the others; refresh keeps its last good file
         if (i.owner) failedOwners.push(i.owner);
       }

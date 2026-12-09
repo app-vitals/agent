@@ -64,6 +64,8 @@ export function hasGitHubAppCredentials(
 /** The slice of GitHubInstallationsManager the config-sync tick needs. */
 interface ReconcilableInstallations {
   reconcile(scopeOwners: string[] | null): Promise<void>;
+  /** Re-mints tokens whose repo limit changed (the real manager has it). */
+  refresh?(): Promise<void>;
   /** Current installations (the real manager has it); used for the default owner. */
   getState?(): InstallationsSnapshot;
 }
@@ -117,6 +119,10 @@ export async function reconcileGitHubInstallations(
   const manager = managerRef.get();
   if (!manager) return false;
   await manager.reconcile(scopeOwnersOf(reposRef));
+  // A routed agent's tokens follow the repo and marketplace lists: a changed
+  // limit re-mints now rather than at the next timer tick (unchanged tokens
+  // stay cached, so this makes no GitHub calls then).
+  await manager.refresh?.();
   return true;
 }
 
