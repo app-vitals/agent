@@ -178,3 +178,55 @@ Changes to earlier tasks: 2.2 also depends on 9.1, 9.2, 9.3, 10.3. 3.4 becomes t
 - One combined GitHub cutover.
 - gh and owner handling are in scope for the session but planned after the spike; no separate planning task.
 - Consumer repos and branches for 11.3/11.4 follow the convention of earlier passes.
+
+## Pass 4 — 2026-12-08 — specs none (gh and owner handling, after the 8.1 spike)
+
+### Design
+
+The spike (`docs/credential-broker-gh-spike.md`, agent PR 648) found that the real `gh` works through a broker unix socket. Writes name their target only by node ID. Writes were recorded and refused, not executed; installation tokens, two orgs and Linux are untested.
+
+- **Socket.** The broker adds the credential for GitHub API hosts only; the runtime writes the `gh` config and placeholder token. This replaces the command broker from 4.1.
+- **Repo limit.** Installation tokens of routed agents are restricted to the agent's repos and plugin marketplace repos. PAT agents are limited by the PAT's own grants.
+- **No request policy for gh.** Whatever the token permits is allowed.
+- **Org selection.** From the request or by resolving the ID; otherwise refuse, with an explicit override in the placeholder. Never a default org.
+- **Cutover.** 3.4 stays the single git and gh cutover and includes the two-org check on a live agent.
+- **Cleanup.** After 5.1, remove the command broker, wrapper, token files and `SHIPWRIGHT_GH_OWNER`. The git wrapper stays for signed commits.
+
+### Test reasoning
+
+unit: host and owner selection over recorded request bodies. integration: real `gh` on Linux against a fake upstream, two owners, production-shaped provisioning. smoke: the token is unreadable by a same-uid child. Live GitHub behavior with two installations is checked in 3.4.
+
+### Tasks
+
+| ID | Title | Repo | Branch | Deps | Cx / Model |
+|----|-------|------|--------|------|-----------|
+| credential-hiding-12.1 | feat: add a gh socket listener to the credential broker | agent | feat/credential-hiding-12-1-gh-socket | 8.1 | 5 / opus |
+| credential-hiding-12.2 | feat: restrict App tokens to the agent's repos for routed agents | agent | feat/credential-hiding-12-2-restricted-tokens | 10.4 | 4 / sonnet |
+| credential-hiding-12.3 | feat: choose the org token for each gh request | agent | feat/credential-hiding-12-3-gh-owner-selection | 12.1 | 5 / opus |
+| credential-hiding-12.4 | feat: generate the gh route and configure gh for routed agents | agent | feat/credential-hiding-12-4-gh-route-config | 10.4, 12.3 | 4 / sonnet |
+| credential-hiding-12.5 | fix: take the signed-push org from the push remote | agent | fix/credential-hiding-12-5-signed-push-owner | — | 3 / sonnet |
+| credential-hiding-13.1 | refactor: remove the gh command broker, token files and owner hint | agent | refactor/credential-hiding-13-1-remove-gh-legacy | 5.1 | 4 / sonnet |
+| credential-hiding-13.2 | chore: adopt the gh legacy removal | shipwright | chore/platform-release | 13.1@released | 3 / sonnet |
+| credential-hiding-13.3 | chore: adopt the gh legacy removal | specialists | chore/agent-base-tag | 13.1@released | 1 / haiku |
+
+Change to an earlier task: 3.4 also depends on 12.2, 12.3, 12.4, 12.5; the pass 3 instruction not to run it before this pass is satisfied.
+
+### Dependency Map
+
+```
+8.1 ─> 12.1 ─> 12.3 ─> 12.4 ─┐
+10.4 ─> 12.2, 12.4           ├─> 3.4 (HITL) ─> 11.1 ─> 5.1 ─> 13.1 ─> 13.2, 13.3 (@released)
+12.2, 12.5 ──────────────────┘
+```
+
+### Breaking Change Safety
+
+12.1 to 12.5 are additive or apply only to routed agents: safe to deploy standalone. 13.1 removes exports, scripts and an env var: breaking, paired with 13.2/13.3 on `13.1@released`.
+
+### Decision Log
+
+- Socket over command broker: no wrapper or `-R`, stdin works, token stays in the broker.
+- Repo limit enforced by the token, not by parsing requests.
+- Unnamed org: refuse with an explicit override.
+- No gh write allowlist: whatever the token permits (a deliberate loosening of the 4.1 allowlist).
+- One cleanup task after 5.1 for the command broker, token files and owner hint, to pair consumers once.
