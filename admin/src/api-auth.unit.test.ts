@@ -972,6 +972,9 @@ describe("createAdminAuthMiddleware — platform scopes", () => {
     expect(PLATFORM_OPS_ROUTES.map((r) => `${r.method} ${r.path}`)).toContain(
       "PATCH /agents/{id}",
     );
+    expect(PLATFORM_OPS_ROUTES.map((r) => `${r.method} ${r.path}`)).toContain(
+      "PUT /agents/{id}/credential-route-groups/{group}",
+    );
   });
 });
 

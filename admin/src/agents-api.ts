@@ -52,6 +52,10 @@ import {
   registerAgentAskRoutes,
 } from "./agent-ask.ts";
 import type { AgentChatTokenService } from "./agent-chat-tokens.ts";
+import {
+  type AgentCredentialRouteService,
+  serializeAgentCredentialRoute,
+} from "./agent-credential-routes.ts";
 import type {
   AgentCronJobService,
   AgentCronJobWithRunSummary,
@@ -67,10 +71,6 @@ import {
 } from "./agent-github-apps.ts";
 import type { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
-import {
-  type AgentCredentialRouteService,
-  serializeAgentCredentialRoute,
-} from "./agent-credential-routes.ts";
 import {
   type AgentMcpServerService,
   serializeAgentMcpServer,
@@ -154,6 +154,10 @@ import type { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
 import {
   AddAgentReposBodySchema,
   AgentChatTokenUsageDailySchema,
+  AgentCredentialRouteGroupParamSchema,
+  AgentCredentialRouteIdParamSchema,
+  AgentCredentialRouteResolvedSchema,
+  AgentCredentialRouteSchema,
   AgentCronJobSchema,
   AgentCronRunSchema,
   AgentEnvBodySchema,
@@ -164,9 +168,6 @@ import {
   AgentGitHubInstallationsSnapshotSchema,
   AgentIdParamSchema,
   AgentMarketplaceSchema,
-  AgentCredentialRouteIdParamSchema,
-  AgentCredentialRouteResolvedSchema,
-  AgentCredentialRouteSchema,
   AgentMcpServerIdParamSchema,
   AgentMcpServerResolvedSchema,
   AgentMcpServerSchema,
@@ -179,10 +180,10 @@ import {
   ChatCredentialsWrapperSchema,
   ChatTokenStatsSchema,
   CreateAgentBodySchema,
+  CreateAgentCredentialRouteBodySchema,
   CreateAgentCronJobBodySchema,
   CreateAgentCronRunBodySchema,
   CreateAgentGitHubAppBodySchema,
-  CreateAgentCredentialRouteBodySchema,
   CreateAgentMcpServerBodySchema,
   CreateAgentPluginBodySchema,
   CreateAgentTokenBodySchema,
@@ -190,6 +191,7 @@ import {
   CreateAgentToolBodySchema,
   CreateChatCredentialBodySchema,
   CreateChatCredentialResponseSchema,
+  CredentialRouteGroupsWrapperSchema,
   CronIdParamSchema,
   CronRunIdParamSchema,
   CronRunOutcomesSchema,
@@ -219,10 +221,11 @@ import {
   PluginNameQuerySchema,
   PutBakedMarketplacesBodySchema,
   PutGitHubInstallationsBodySchema,
+  SetCredentialRouteGroupBodySchema,
   TokenIdParamSchema,
   ToolIdParamSchema,
-  UpdateAgentGitHubAppBodySchema,
   UpdateAgentCredentialRouteBodySchema,
+  UpdateAgentGitHubAppBodySchema,
   UpdateAgentMcpServerBodySchema,
   UpsertAgentMarketplaceBodySchema,
   UpsertChatTokenDailyBodySchema,
@@ -327,6 +330,15 @@ export interface AdminDeps {
   agentCredentialRouteService?: Pick<
     AgentCredentialRouteService,
     "list" | "create" | "update" | "delete" | "listResolved"
+  >;
+  /**
+   * Platform route group switch (temporary migration tooling). Optional
+   * (additive); absent means PUT /agents/{id}/credential-route-groups/{group}
+   * answers 503.
+   */
+  agentCredentialRouteGroupService?: Pick<
+    AgentCredentialRouteService,
+    "setPlatformGroup"
   >;
   /**
    * MCP OAuth connect flow. Optional (additive); absent means the
@@ -1415,6 +1427,35 @@ const deleteCredentialRouteRoute = createRoute({
     204: { description: "Credential route removed" },
     403: { description: "Only the agent owner or an admin", ...jsonError },
     404: { description: "Credential route not found", ...jsonError },
+    503: { description: "Credential routes not configured", ...jsonError },
+  },
+});
+
+const setCredentialRouteGroupRoute = createRoute({
+  method: "put",
+  path: "/agents/{id}/credential-route-groups/{group}",
+  summary: "Switch a platform credential route group on or off",
+  description:
+    "Temporary migration tooling (removed with the credential-hiding rollout). Switches one platform route group (`api`) on or off for the agent and returns the groups now on; the agent's generated routes follow on its next sync, and switching off restores direct access. Idempotent. Only an admin or a `platform.ops` key may call this: agent tokens (runtime and tools), `platform.read` keys and non-admin session members get 403. 422 on an unknown group or agent.",
+  request: {
+    params: AgentCredentialRouteGroupParamSchema,
+    body: {
+      content: {
+        "application/json": { schema: SetCredentialRouteGroupBodySchema },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "Platform groups now switched on for the agent",
+      content: {
+        "application/json": { schema: CredentialRouteGroupsWrapperSchema },
+      },
+    },
+    400: { description: "Bad request", ...jsonError },
+    403: { description: "Admin or platform.ops key required", ...jsonError },
+    404: { description: "Agent not found", ...jsonError },
+    422: { description: "Unknown group or agent", ...jsonError },
     503: { description: "Credential routes not configured", ...jsonError },
   },
 });
@@ -4215,6 +4256,25 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       throw new NotFoundError("Credential route not found");
     }
     return c.body(null, 204);
+  });
+
+  app.openapi(setCredentialRouteGroupRoute, async (c) => {
+    const { id: agentId, group } = c.req.valid("param");
+    const scope = c.get("scope");
+    if (c.get("isAdmin") !== true && scope?.kind !== "platform-ops") {
+      throw new ForbiddenError("Admin or platform.ops access required");
+    }
+    const { enabled } = c.req.valid("json");
+    if (!deps.agentCredentialRouteGroupService) {
+      throw new ApiError(503, "Credential route groups are not configured");
+    }
+    const groups = await deps.agentCredentialRouteGroupService.setPlatformGroup(
+      agentId,
+      group,
+      enabled,
+    );
+    stageConfigAudit(c, { keys: [group], changed: { enabled } });
+    return c.json({ groups }, 200);
   });
 
   // ─── MCP OAuth connect ────────────────────────────────────────────────────

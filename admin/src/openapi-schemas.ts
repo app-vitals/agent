@@ -1354,6 +1354,19 @@ export const AgentCredentialRouteIdParamSchema = z.object({
   routeId: z.string().openapi({ example: "clx0987654321" }),
 });
 
+export const AgentCredentialRouteGroupParamSchema = z.object({
+  id: z.string().openapi({ example: "clx1234567890" }),
+  group: z.string().openapi({ example: "api" }),
+});
+
+export const SetCredentialRouteGroupBodySchema = z
+  .object({ enabled: z.boolean() })
+  .openapi("SetCredentialRouteGroupBody");
+
+export const CredentialRouteGroupsWrapperSchema = z
+  .object({ groups: z.array(z.string()) })
+  .openapi("CredentialRouteGroupsWrapper");
+
 /** One route with its decrypted credential: runtime-kind agent token only. */
 export const AgentCredentialRouteResolvedSchema = z
   .object({
