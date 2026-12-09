@@ -3,14 +3,13 @@
  * GET/POST /admin/settings/templates — the Settings > Templates editor
  * (ATP-2.3). A thin UI over AgentTemplateService (the same service behind the
  * ATP-1.3 /templates API), called directly with the same actor rules: platform
- * admins edit every scope (including deployment-wide); an account member sees
+ * admins edit any account's scopes; an account member sees
  * and edits only their own account's scopes; everyone else gets 403. Service
  * errors (denylisted env key, unknown specialty, bad payload) are shown inline.
  */
 
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { accountIdFromScope } from "./account-agent-create.ts";
-import { stageConfigAudit } from "./audit-config-detail.ts";
 import type { AccountMemberService } from "./account-members.ts";
 import type { AccountService } from "./accounts.ts";
 import type { AdminUIEnv } from "./admin-ui.ts";
@@ -31,6 +30,7 @@ import type {
   TemplateItemInput,
   TemplateView,
 } from "./agent-templates.ts";
+import { stageConfigAudit } from "./audit-config-detail.ts";
 import type { CallerScopeResolver } from "./caller-scope.ts";
 import { ApiError, ForbiddenError } from "./errors.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
@@ -46,7 +46,7 @@ export interface AdminTemplatesRouteDeps {
   members?: Pick<AccountMemberService, "getByEmail">;
   /** Settings sidebar nav (SGL-2.2). */
   settingsNav?: SettingsNav;
-  /** Optional: without it admins can only pick deployment-wide. */
+  /** Optional: without it admins have no account to pick. */
   accounts?: Pick<AccountService, "listWithCounts" | "getWithCounts">;
   specialtyRegistry: Pick<SpecialtyTypeResolver, "listTypes">;
   html: (content: string, opts?: { status?: number }) => Response;
@@ -62,7 +62,7 @@ const isKind = (v: string): v is AgentTemplateItemKind =>
   (AGENT_TEMPLATE_ITEM_KINDS as readonly string[]).includes(v);
 
 interface Scope {
-  /** "" = deployment-wide. */
+  /** The account being edited. */
   accountId: string;
   /** "" = every agent type. */
   specialty: string;
@@ -95,9 +95,7 @@ export function registerAdminTemplatesRoutes(
   ): Scope {
     if (actor.kind === "account") {
       if (accountId !== "" && accountId !== actor.accountId) {
-        throw new ForbiddenError(
-          "cannot manage another account's or deployment-wide templates",
-        );
+        throw new ForbiddenError("cannot manage another account's templates");
       }
       return { accountId: actor.accountId, specialty };
     }
@@ -119,50 +117,25 @@ export function registerAdminTemplatesRoutes(
     );
   }
 
-  /**
-   * With several accounts a deployment-wide template cannot be created or
-   * changed, so an admin who did not name an account lands on the first one.
-   * An explicit empty accountId still opens the deployment-wide scope (its
-   * templates stay readable and removable).
-   */
+  /** An admin who did not name an account lands on the first one. */
   async function defaultedAccount(
     actor: TemplateActor,
     requested: string | undefined,
   ): Promise<string> {
-    if (requested !== undefined || actor.kind === "account") {
-      return requested ?? "";
-    }
+    if (requested || actor.kind === "account") return requested ?? "";
     const accounts = (await deps.accounts?.listWithCounts()) ?? [];
-    return accounts.length > 1 ? (accounts[0]?.id ?? "") : "";
+    return accounts[0]?.id ?? "";
   }
 
   async function accountOptions(
     actor: TemplateActor,
-    selected: string,
-  ): Promise<{
-    options: TemplateScopeOption[];
-    deploymentWideBlocked: boolean;
-  }> {
+  ): Promise<TemplateScopeOption[]> {
     if (actor.kind === "account") {
       const acct = await deps.accounts?.getWithCounts(actor.accountId);
-      return {
-        options: [
-          { value: actor.accountId, label: acct?.name ?? actor.accountId },
-        ],
-        deploymentWideBlocked: false,
-      };
+      return [{ value: actor.accountId, label: acct?.name ?? actor.accountId }];
     }
     const accounts = (await deps.accounts?.listWithCounts()) ?? [];
-    const blocked = accounts.length > 1;
-    return {
-      options: [
-        ...(!blocked || selected === ""
-          ? [{ value: "", label: "Deployment-wide (all accounts)" }]
-          : []),
-        ...accounts.map((a) => ({ value: a.id, label: a.name })),
-      ],
-      deploymentWideBlocked: blocked,
-    };
+    return accounts.map((a) => ({ value: a.id, label: a.name }));
   }
 
   function specialtyOptions(): TemplateScopeOption[] {
@@ -181,15 +154,12 @@ export function registerAdminTemplatesRoutes(
     flash: { error?: string; notice?: string; status?: number } = {},
   ): Promise<Response> {
     const template = await findTemplate(actor, scope);
-    const scopes = await accountOptions(actor, scope.accountId);
     return deps.html(
       renderTemplatesPage({
         userEmail: c.var.userEmail,
         isAdmin: c.var.isAdmin === true,
         ...(deps.settingsNav ? { nav: deps.settingsNav } : {}),
-        accountOptions: scopes.options,
-        deploymentWideBlocked:
-          scopes.deploymentWideBlocked && scope.accountId === "",
+        accountOptions: await accountOptions(actor),
         specialtyOptions: specialtyOptions(),
         accountId: scope.accountId,
         specialty: scope.specialty,

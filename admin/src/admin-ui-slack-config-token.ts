@@ -2,8 +2,8 @@
  * admin/src/admin-ui-slack-config-token.ts
  * GET/POST /admin/settings/slack-config-token — Settings > Slack config token
  * (SCT-3.1). A thin UI over SlackConfigTokenService, scoped like the Templates
- * editor: platform admins manage the deployment-wide row and any account's row
- * (?accountId=); account owners manage only their own account's row; plain
+ * editor: platform admins manage any account's row
+ * (?accountId=; the first account when none is named); account owners manage only their own account's row; plain
  * members, ownerless callers and other accounts get 403.
  *
  * Neither the rendered HTML nor any redirect URL carries token material: the
@@ -79,86 +79,56 @@ export function registerAdminSlackConfigTokenRoutes(
     return { kind: "account", accountId };
   }
 
-  /** Returns the account id to act on (null = deployment-wide); 403 otherwise. */
-  function resolveScope(actor: Actor, requested: string): string | null {
+  /** Returns the account id to act on; 403 when an owner asks for another. */
+  function resolveScope(actor: Actor, requested: string): string {
     if (actor.kind === "account") {
       if (requested !== "" && requested !== actor.accountId) {
         throw new ForbiddenError(
-          "cannot manage another account's or the deployment-wide Slack config token",
+          "cannot manage another account's Slack config token",
         );
       }
       return actor.accountId;
     }
-    return requested === "" ? null : requested;
+    return requested;
   }
 
   async function allAccounts(): Promise<{ id: string; name: string }[]> {
     return (await deps.accounts?.listWithCounts()) ?? [];
   }
 
-  /**
-   * With several accounts a deployment-wide token cannot be created or
-   * changed, so an admin who did not name a scope lands on the first account.
-   * An explicit empty accountId still opens the deployment-wide row (it stays
-   * readable and removable).
-   */
+  /** An admin who did not name an account lands on the first one. */
   async function defaultedScope(
     actor: Actor,
     requested: string | undefined,
   ): Promise<string> {
-    if (requested !== undefined || actor.kind === "account") {
-      return requested ?? "";
-    }
-    const accounts = await allAccounts();
-    return accounts.length > 1 ? (accounts[0]?.id ?? "") : "";
+    if (requested || actor.kind === "account") return requested ?? "";
+    return (await allAccounts())[0]?.id ?? "";
   }
 
   async function accountOptions(
     actor: Actor,
-    selected: string | null,
-  ): Promise<{
-    options: SlackConfigTokenScopeOption[];
-    deploymentWideBlocked: boolean;
-  }> {
+  ): Promise<SlackConfigTokenScopeOption[]> {
     if (actor.kind === "account") {
       const acct = await deps.accounts?.getWithCounts(actor.accountId);
-      return {
-        options: [
-          { value: actor.accountId, label: acct?.name ?? actor.accountId },
-        ],
-        deploymentWideBlocked: false,
-      };
+      return [{ value: actor.accountId, label: acct?.name ?? actor.accountId }];
     }
-    const accounts = await allAccounts();
-    const blocked = accounts.length > 1;
-    return {
-      options: [
-        ...(!blocked || selected === null
-          ? [{ value: "", label: "Deployment-wide (all accounts)" }]
-          : []),
-        ...accounts.map((a) => ({ value: a.id, label: a.name })),
-      ],
-      deploymentWideBlocked: blocked,
-    };
+    return (await allAccounts()).map((a) => ({ value: a.id, label: a.name }));
   }
 
   async function renderPage(
     c: Context<AdminUIEnv>,
     actor: Actor,
-    accountId: string | null,
+    accountId: string,
     flash: { error?: string; notice?: string; status?: number } = {},
   ): Promise<Response> {
     const row = await deps.tokens.get(accountId);
-    const scopes = await accountOptions(actor, accountId);
     return deps.html(
       renderSlackConfigTokenPage({
         userEmail: c.var.userEmail,
         isAdmin: c.var.isAdmin === true,
         ...(deps.settingsNav ? { nav: deps.settingsNav } : {}),
-        accountOptions: scopes.options,
-        deploymentWideBlocked:
-          scopes.deploymentWideBlocked && accountId === null,
-        accountId: accountId ?? "",
+        accountOptions: await accountOptions(actor),
+        accountId,
         status: row
           ? {
               lastRotatedAt: row.lastRotatedAt,
@@ -190,7 +160,7 @@ export function registerAdminSlackConfigTokenRoutes(
   async function mutate(
     c: Context<AdminUIEnv>,
     notice: string,
-    run: (accountId: string | null, form: FormData) => Promise<void>,
+    run: (accountId: string, form: FormData) => Promise<void>,
   ): Promise<Response> {
     let actor: Actor;
     try {
@@ -204,7 +174,7 @@ export function registerAdminSlackConfigTokenRoutes(
     } catch {
       form = new FormData();
     }
-    let accountId: string | null;
+    let accountId: string;
     try {
       accountId = resolveScope(
         actor,
@@ -214,8 +184,7 @@ export function registerAdminSlackConfigTokenRoutes(
       return new Response("Forbidden", { status: 403 });
     }
     // The route path carries no account, so stage it for the audit event.
-    // The deployment-wide row (null) has no account to record.
-    if (accountId !== null) auditTarget(c, { accountId });
+    if (accountId) auditTarget(c, { accountId });
     try {
       await run(accountId, form);
     } catch (err) {
@@ -228,7 +197,7 @@ export function registerAdminSlackConfigTokenRoutes(
       throw err;
     }
     const qs = new URLSearchParams({
-      ...(accountId !== null ? { accountId } : {}),
+      accountId,
       notice,
     });
     return c.redirect(`${BASE}?${qs}`, 302);
@@ -236,7 +205,7 @@ export function registerAdminSlackConfigTokenRoutes(
 
   app.get(BASE, deps.requireAuth, async (c) => {
     let actor: Actor;
-    let accountId: string | null;
+    let accountId: string;
     try {
       actor = await resolveActor(c);
       accountId = resolveScope(

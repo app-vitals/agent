@@ -59,17 +59,15 @@ export interface TemplatesPageOpts {
   isAdmin?: boolean;
   /** Settings sidebar nav; defaults to the base Platform nav. */
   nav?: SettingsNav;
-  /** Accounts the caller may pick; the deployment-wide option is included only for admins. */
+  /** Accounts the caller may pick. */
   accountOptions: TemplateScopeOption[];
   specialtyOptions: TemplateScopeOption[];
-  /** Selected scope ("" = deployment-wide / all types). */
+  /** The account being edited (specialty "" = all agent types). */
   accountId: string;
   specialty: string;
   /** Items of the template at the selected scope (empty when none exists yet). */
   items: TemplateItemRow[];
   templateExists: boolean;
-  /** Deployment-wide scope selected while several accounts exist (read/remove only). */
-  deploymentWideBlocked?: boolean;
   error?: string;
   notice?: string;
 }
@@ -220,10 +218,6 @@ export function renderTemplatesPage(o: TemplatesPageOpts): string {
   const del = o.templateExists
     ? `<form method="POST" action="${BASE}/delete" style="margin:8px 0">${scopeFields(o)}<button type="submit" class="btn btn-danger">Delete this template</button></form>`
     : `<p class="help-text">No template exists for this scope yet. Adding an item creates it.</p>`;
-  const blocked =
-    o.deploymentWideBlocked === true
-      ? `<div class="alert alert-error">There is more than one account, so a deployment-wide template cannot be created or changed. Choose an account above. An existing deployment-wide template can still be removed.</div>`
-      : "";
   return renderAdminPage({
     title: "Templates — Settings — Shipwright Admin",
     body: renderSettingsLayout({
@@ -234,7 +228,7 @@ export function renderTemplatesPage(o: TemplatesPageOpts): string {
       active: BASE,
       isAdmin: o.isAdmin ?? false,
       isOwner: true,
-      body: `${error}${notice}${blocked}
+      body: `${error}${notice}
     <div class="card">
       <p class="help-text">Default env vars, tools, plugins, crons, plugin marketplaces and agent settings for new agents in a scope. Secret values are masked after saving; leave <code>***</code> to keep the stored value.</p>
       <p class="help-text">Items marked "from Helm values"${renderHelpTip("badge-from-helm-values", "from Helm values")} are set by the deployment.</p>

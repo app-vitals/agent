@@ -59,9 +59,9 @@ describe("settings page help tooltips", () => {
   test("templates page renders the Helm badge tip once and no badge title", () => {
     const base: TemplatesPageOpts = {
       userEmail: "a@x.com",
-      accountOptions: [{ value: "", label: "Deployment-wide" }],
+      accountOptions: [{ value: "a1", label: "Account one" }],
       specialtyOptions: [{ value: "", label: "All agent types" }],
-      accountId: "",
+      accountId: "a1",
       specialty: "",
       items: [
         { kind: "env", key: "A", payload: {}, managedBy: "helm" },
@@ -74,29 +74,6 @@ describe("settings page help tooltips", () => {
     expect(count(html, "from Helm values</span>")).toBe(2);
     expect(html).not.toContain("edits are overwritten on the next admin");
     expect(managedByBadge({ managedBy: "helm" })).not.toContain("title=");
-  });
-
-  test("GitHub enterprise page renders the fallback tip once across both cards", () => {
-    const html = renderGithubEnterpriseSettingsPage({
-      userEmail: "a@x.com",
-      accountId: "a1",
-      status: { configured: false, installer: null, lookup: null },
-      defaultStatus: {
-        configured: true,
-        installer: app("installer"),
-        lookup: app("lookup"),
-      },
-    });
-    expect(count(html, "Deployment-wide fallback</span>")).toBe(2);
-    expect(tipCount(html, "deployment-wide-fallback")).toBe(1);
-  });
-
-  test("GitHub enterprise page omits the fallback tip without a fallback badge", () => {
-    const html = renderGithubEnterpriseSettingsPage({
-      userEmail: "a@x.com",
-      status: { configured: false, installer: null, lookup: null },
-    });
-    expect(tipCount(html, "deployment-wide-fallback")).toBe(0);
   });
 
   test("installation repos render push tips once across orgs and no row titles", () => {
@@ -121,7 +98,6 @@ describe("settings page help tooltips", () => {
     for (const id of [
       "account-status",
       "account-trial-expires",
-      "deployment-wide-fallback",
       "badge-from-helm-values",
       "badge-user-can-push",
       "badge-user-cannot-push",
