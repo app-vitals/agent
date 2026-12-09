@@ -426,7 +426,51 @@ export function renderLoginPage(opts?: RenderLoginPageOptions): string {
   });
 }
 
+// ─── Admin account filter ─────────────────────────────────────────────────────
+// Deprecated: the admin UI now follows the navbar account selection and no
+// longer renders this in-page filter. Kept, with the `accountFilter` options
+// below, because the exported surface is additive-only (see CLAUDE.md).
+
+export interface RenderAccountFilterOptions {
+  action: string;
+  accounts: { id: string; name: string }[];
+  accountId?: string;
+  hidden?: Record<string, string | undefined>;
+}
+
+/**
+ * @deprecated The admin UI uses the navbar account selection instead.
+ * Account selector shown to platform admins on the Agents and Chat pages.
+ * A GET form: "All accounts" (empty value) is the default. `hidden` carries
+ * other query params (e.g. the selected chat agent) across the switch.
+ */
+export function renderAccountFilter(opts: RenderAccountFilterOptions): string {
+  const options = [
+    `<option value=""${opts.accountId ? "" : " selected"}>All accounts</option>`,
+    ...opts.accounts.map(
+      (a) =>
+        `<option value="${escapeHtml(a.id)}"${a.id === opts.accountId ? " selected" : ""}>${escapeHtml(a.name)}</option>`,
+    ),
+  ].join("");
+  const hidden = Object.entries(opts.hidden ?? {})
+    .filter(([, v]) => v)
+    .map(
+      ([k, v]) =>
+        `<input type="hidden" name="${escapeHtml(k)}" value="${escapeHtml(v as string)}">`,
+    )
+    .join("");
+  return `<form method="GET" action="${escapeHtml(opts.action)}" class="account-filter" style="display:flex;gap:8px;align-items:center;margin:0 0 16px">
+      ${hidden}<label>Account <select name="accountId" class="form-input" onchange="this.form.submit()">${options}</select></label>
+      <noscript><button type="submit" class="btn btn-secondary" style="font-size:12px;padding:4px 10px">Filter</button></noscript>
+    </form>`;
+}
+
 // ─── Agents list page ─────────────────────────────────────────────────────────
+
+export interface RenderAgentsPageOptionsAccountFilter {
+  accounts: { id: string; name: string }[];
+  accountId?: string;
+}
 
 export interface RenderAgentsPageOptions {
   successMsg?: string;
@@ -443,6 +487,11 @@ export interface RenderAgentsPageOptions {
    * mounts /admin/agents/:id/queue-activity; absent/false omits the link.
    */
   queueActivityLinks?: boolean;
+  /**
+   * @deprecated The admin UI uses the navbar account selection instead.
+   * Admin-only account filter (Account selector above the table).
+   */
+  accountFilter?: RenderAgentsPageOptionsAccountFilter;
 }
 
 export function renderAgentsPage(
@@ -452,6 +501,13 @@ export function renderAgentsPage(
   timezone: string,
   opts?: RenderAgentsPageOptions,
 ): string {
+  const accountFilterHtml =
+    isAdmin && opts?.accountFilter
+      ? renderAccountFilter({
+          action: "/admin/agents",
+          ...opts.accountFilter,
+        })
+      : "";
   const showAccount = isAdmin && opts?.accountNames !== undefined;
   const accountCell = (a: AgentListItem): string => {
     if (!showAccount) return "";
@@ -514,6 +570,7 @@ export function renderAgentsPage(
     </div>
     ${successHtml}
     ${manualStepsHtml}
+    ${accountFilterHtml}
     <div class="card">
       <table class="data-table">
         <thead>
@@ -3375,14 +3432,27 @@ const chatThreadStyles = `
     .chat-drawer-hamburger:hover { color:var(--vos-brand) }
     .chat-drawer-scrim { display:none }`;
 
+export interface RenderChatPageOptions {
+  accounts: { id: string; name: string }[];
+  accountId?: string;
+}
+
 export function renderChatPage(
   agents: AgentOption[],
   selectedAgentId: string | undefined,
   threads: ChatThread[] | null,
   userName: string,
   q?: string,
+  accountFilter?: RenderChatPageOptions,
 ): string {
   const activePath = "/admin/chat";
+  const accountId = accountFilter?.accountId;
+  const accountFilterHtml = accountFilter
+    ? renderAccountFilter({
+        action: "/admin/chat",
+        ...accountFilter,
+      })
+    : "";
 
   const agentOptions = agents
     .map(
@@ -3393,6 +3463,7 @@ export function renderChatPage(
 
   const agentSelector = `
     <form method="GET" action="/admin/chat" class="form-row" style="margin-bottom:24px">
+      ${accountId ? `<input type="hidden" name="accountId" value="${escapeHtml(accountId)}">` : ""}
       <div class="form-group" style="max-width:320px">
         <label class="form-label" for="agentId">Agent</label>
         <select name="agentId" id="agentId" class="form-input" onchange="this.form.submit()">
@@ -3422,6 +3493,7 @@ export function renderChatPage(
     const searchForm = `
       <form method="GET" action="/admin/chat" class="form-row" style="margin-bottom:16px">
         <input type="hidden" name="agentId" value="${escapeHtml(selectedAgentId)}">
+        ${accountId ? `<input type="hidden" name="accountId" value="${escapeHtml(accountId)}">` : ""}
         <div class="form-group" style="max-width:320px">
           <input type="text" name="q" class="form-input" placeholder="Search threads…" value="${escapeHtml(q ?? "")}">
         </div>
@@ -3475,6 +3547,7 @@ export function renderChatPage(
     <div class="page-header">
       <h1 class="page-title">Chat</h1>
     </div>
+    ${accountFilterHtml}
     ${agentSelector}
     ${content}
   </div>`,
