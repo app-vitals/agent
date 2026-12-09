@@ -39,6 +39,7 @@ import {
 } from "./repo-removal-open-work.ts";
 import type { SpecialtyType } from "./specialty-types.ts";
 import { identityCrypto } from "./token-crypto.ts";
+import { singleAccountTx } from "./test-support/single-account-tx.ts";
 
 // ─── Fake SpecialtyTypeResolver ────────────────────────────────────────
 //
@@ -294,7 +295,7 @@ function makeMockDeps(): AdminDeps {
         id: string,
         input: {
           selfHosted?: boolean;
-          accountId?: string | null;
+          accountId?: string;
           repos?: string[];
           restrictSlackToMembers?: boolean;
           slackId?: string | null;
@@ -355,7 +356,7 @@ function makeMockDeps(): AdminDeps {
       // AgentService.runTransaction contract closely enough for smoke tests
       // that never need real rollback-on-error semantics.
       runTransaction: async <T>(fn: (tx: never) => Promise<T>) =>
-        fn(undefined as never),
+        fn(singleAccountTx()),
     },
     agentEnvService: {
       upsert: async () => {},
@@ -3510,27 +3511,27 @@ describe("admin API — specialty field", () => {
     expect(body.specialty).toBe("coding");
   });
 
-  it.each([
-    ["maps an unassigned agent to accountId null", undefined, null],
-    ["exposes the owning accountId", "acct-a", "acct-a"],
-  ])("GET /agents/:id %s", async (_name, stored, expected) => {
-    const base = makeMockDeps();
-    const deps: AdminDeps = {
-      ...base,
-      agentService: {
-        ...base.agentService,
-        getDetail: async (id: string) => ({
-          ...(await base.agentService.getDetail(id))!,
-          ...(stored !== undefined ? { accountId: stored } : {}),
-        }),
-      },
-    };
-    const res = await createAdminApp(deps).request(`/agents/${AGENT_ID}`, {
-      headers: { Cookie: `admin_session=${cookie}` },
-    });
-    expect(res.status).toBe(200);
-    expect((await res.json()).accountId).toBe(expected);
-  });
+  it.each([["exposes the owning accountId", "acct-a", "acct-a"]])(
+    "GET /agents/:id %s",
+    async (_name, stored, expected) => {
+      const base = makeMockDeps();
+      const deps: AdminDeps = {
+        ...base,
+        agentService: {
+          ...base.agentService,
+          getDetail: async (id: string) => ({
+            ...(await base.agentService.getDetail(id))!,
+            ...(stored !== undefined ? { accountId: stored } : {}),
+          }),
+        },
+      };
+      const res = await createAdminApp(deps).request(`/agents/${AGENT_ID}`, {
+        headers: { Cookie: `admin_session=${cookie}` },
+      });
+      expect(res.status).toBe(200);
+      expect((await res.json()).accountId).toBe(expected);
+    },
+  );
 });
 
 // ─── missingRequiredEnv field smoke tests (ATS-4.2) ────────────────────────────
@@ -5661,15 +5662,15 @@ describe("admin API — account users create and delete agents (SSP-4.2)", () =>
     return made;
   }
 
-  it("platform admin create with no accounts stays unassigned", async () => {
+  it("platform admin create with no accounts is rejected: an agent needs an account", async () => {
     const { deps, created } = depsWithAccounts([]);
     const res = await post(
       createAdminApp(deps),
       { name: "Admin Made", specialty: "coding" },
       await makeSessionCookie(),
     );
-    expect(res.status).toBe(200);
-    expect(created[0]?.accountId).toBeUndefined();
+    expect(res.status).toBe(400);
+    expect(created).toEqual([]);
   });
 
   it("platform admin create with one account assigns it without asking", async () => {
@@ -5766,7 +5767,7 @@ describe("admin API — account users create and delete agents (SSP-4.2)", () =>
   // agent's own account; members and owners of other accounts are 403.
   const deleteAs = async (
     role: "owner" | "member",
-    agentAccountId: string | null,
+    agentAccountId: string,
     callerAccountId = "acct-a",
   ) => {
     const { deps } = makeAccountDeps(callerAccountId, role);
@@ -5812,10 +5813,6 @@ describe("admin API — account users create and delete agents (SSP-4.2)", () =>
 
   it("owner of another account gets 403 even when they hold access to the agent", async () => {
     expect((await deleteAs("owner", "acct-b")).status).toBe(403);
-  });
-
-  it("owner gets 403 when the agent has no account", async () => {
-    expect((await deleteAs("owner", null)).status).toBe(403);
   });
 
   it("account member can still read the agent (GET) in their account scope", async () => {
@@ -5890,7 +5887,7 @@ describe("admin API — PATCH /agents/:id accountId (SSP-5.3)", () => {
     ]);
   });
 
-  it("admin clears accountId with null and reconciles", async () => {
+  it("rejects clearing accountId with null: an agent always has an account", async () => {
     const provisioner = new RecordingProvisioner();
     const app = createAdminApp({ ...makeMockDeps(), provisioner });
     const cookie = await makeSessionCookie();
@@ -5899,16 +5896,8 @@ describe("admin API — PATCH /agents/:id accountId (SSP-5.3)", () => {
       { accountId: null },
       { Cookie: `admin_session=${cookie}` },
     );
-    expect(res.status).toBe(200);
-    expect(((await res.json()) as { accountId: unknown }).accountId).toBeNull();
-    expect(provisioner.reconciled).toEqual([
-      {
-        id: AGENT_ID,
-        slug: "Existing Agent",
-        accountId: null,
-        specialty: "coding",
-      },
-    ]);
+    expect(res.status).toBe(400);
+    expect(provisioner.reconciled).toEqual([]);
   });
 
   it("skips reconcile for a self-hosted agent", async () => {
@@ -6898,6 +6887,70 @@ describe("platform.read / platform.ops keys over the real route table", () => {
     ).toBe(403);
   });
 
+  describe("fleet-wide stats routes", () => {
+    const AGENT_KEY = "agent-scoped-token";
+    const MEMBER_EMAIL = "member@example.com";
+    const ROUTES = [
+      "/agents/all/cron-runs/stats",
+      "/agents/all/cron-runs/outcomes",
+      "/agents/chat-tokens/daily/stats",
+    ];
+    const statsApp = () => {
+      const base = makeMockDeps();
+      return createAdminApp({
+        ...base,
+        agentTokenService: {
+          ...base.agentTokenService,
+          validate: async (t: string) =>
+            t === AGENT_KEY
+              ? { agentId: AGENT_ID, kind: "runtime" as const }
+              : null,
+        },
+        adminApiKeys: parseAdminApiKeys(
+          `root:root-token:*,reader:${READ}:platform.read,operator:${OPS}:platform.ops`,
+        ),
+      });
+    };
+    const memberCookie = () =>
+      sign(
+        {
+          isAdmin: false,
+          userId: "user-m",
+          email: MEMBER_EMAIL,
+          iat: Math.floor(Date.now() / 1000),
+          exp: Math.floor(Date.now() / 1000) + 3600,
+        },
+        SESSION_SECRET,
+        "HS256",
+      );
+
+    for (const path of ROUTES) {
+      it(`${path}: admin, platform.read and platform.ops get 200; others keep 403/401`, async () => {
+        const app = statsApp();
+        for (const token of ["root-token", READ, OPS]) {
+          expect((await send(app, token, "GET", path)).status).toBe(200);
+        }
+        expect((await send(app, AGENT_KEY, "GET", path)).status).toBe(403);
+        const member = await app.request(path, {
+          headers: { Cookie: `admin_session=${await memberCookie()}` },
+        });
+        expect(member.status).toBe(403);
+        expect((await app.request(path)).status).toBe(401);
+      });
+    }
+
+    it("platform.read still cannot mutate accounts or agents", async () => {
+      const app = statsApp();
+      expect(
+        (await send(app, READ, "POST", "/agents", { name: "x" })).status,
+      ).toBe(403);
+      expect(
+        (await send(app, READ, "PATCH", `/agents/${AGENT_ID}`, { repos: [] }))
+          .status,
+      ).toBe(403);
+    });
+  });
+
   it("platform.ops can patch repos but not accountId, envs, or delete", async () => {
     const app = makeApp();
     expect(
@@ -7742,6 +7795,7 @@ describe("admin API — agent App installation repos and GitHub Sync (IRM-1.2, I
             ? null
             : {
                 id: AGENT_ID,
+                accountId: "acct-1",
                 repos: [...state.repos],
                 githubUsername:
                   opts.username === undefined ? "dev" : opts.username,

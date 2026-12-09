@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { AnthropicIdentityNameAllocator } from "./anthropic-identity-name.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 
@@ -41,8 +42,12 @@ describeOrSkip("AnthropicIdentityNameAllocator (integration)", () => {
   });
 
   it("allocates a1 then a2 for the same owner and persists them", async () => {
-    const a = await prisma.agent.create({ data: { name: "A" } });
-    const b = await prisma.agent.create({ data: { name: "B" } });
+    const a = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "A" },
+    });
+    const b = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "B" },
+    });
     expect(await allocator.allocate(a.id, email)).toBe("jane-doe-a1");
     expect(await allocator.allocate(b.id, email)).toBe("jane-doe-a2");
     const row = await prisma.agent.findUnique({ where: { id: b.id } });
@@ -50,7 +55,9 @@ describeOrSkip("AnthropicIdentityNameAllocator (integration)", () => {
   });
 
   it("applies the configured suffix", async () => {
-    const a = await prisma.agent.create({ data: { name: "A" } });
+    const a = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "A" },
+    });
     const suffixed = new AnthropicIdentityNameAllocator(prisma, {
       suffix: "dev",
     });
@@ -59,8 +66,10 @@ describeOrSkip("AnthropicIdentityNameAllocator (integration)", () => {
 
   it("gives concurrent allocations different names", async () => {
     const agents = await Promise.all(
-      ["A", "B", "C", "D"].map((name) =>
-        prisma.agent.create({ data: { name } }),
+      ["A", "B", "C", "D"].map(async (name) =>
+        prisma.agent.create({
+          data: { accountId: await defaultAccountId(prisma), name },
+        }),
       ),
     );
     const names = await Promise.all(
@@ -71,7 +80,9 @@ describeOrSkip("AnthropicIdentityNameAllocator (integration)", () => {
   });
 
   it("concurrent allocations for the same agent agree on one name", async () => {
-    const a = await prisma.agent.create({ data: { name: "A" } });
+    const a = await prisma.agent.create({
+      data: { accountId: await defaultAccountId(prisma), name: "A" },
+    });
     const names = await Promise.all([
       allocator.allocate(a.id, email),
       allocator.allocate(a.id, email),

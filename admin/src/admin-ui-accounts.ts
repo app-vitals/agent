@@ -52,11 +52,16 @@ export interface AdminAccountsRouteDeps {
     "listByAccount" | "getByEmail" | "add" | "remove" | "promote" | "demote"
   >;
   invites: Pick<AccountInviteService, "listPending">;
-  /** SSP-5.3: assign/unassign agents (admin only). */
+  /** SSP-5.3: assign agents (admin only). */
   agents: Pick<AgentService, "getDetail" | "updateFields">;
   provisioner: Pick<AgentProvisioner, "reconcile">;
   /** Settings sidebar nav (SGL-2.3). */
   settingsNav?: SettingsNav;
+  /** Navbar account selection (undefined = all accounts). */
+  selectedAccountId?: (
+    c: Context<AdminUIEnv>,
+    accounts: readonly { id: string }[],
+  ) => string | undefined;
   html: (content: string, opts?: { status?: number }) => Response;
 }
 
@@ -85,11 +90,13 @@ export function registerAdminAccountsRoutes(
         );
       }),
     );
+    const selectedAccountId = deps.selectedAccountId?.(c, accounts);
     return deps.html(
       renderAccountsListPage({
         userEmail: c.var.userEmail,
         accounts,
         owners,
+        ...(selectedAccountId ? { selectedAccountId } : {}),
         ...(deps.settingsNav ? { nav: deps.settingsNav } : {}),
       }),
     );
@@ -233,10 +240,10 @@ export function registerAdminAccountsRoutes(
     return undefined;
   });
 
-  /** SSP-5.3: set (accountId) or clear (null) Agent.accountId, then reconcile. */
+  /** SSP-5.3: set Agent.accountId, then reconcile. */
   async function setAgentAccount(
     agentId: string,
-    accountId: string | null,
+    accountId: string,
   ): Promise<undefined> {
     const updated = await deps.agents.updateFields(agentId, { accountId });
     // The change is committed; a reconcile failure is logged, not surfaced as
@@ -257,16 +264,6 @@ export function registerAdminAccountsRoutes(
     }
     auditDetail(c, { ids: [agentId] });
     return setAgentAccount(agentId, id);
-  });
-
-  action("agents/unassign", async ({ c, id, form }) => {
-    const agentId = field(form, "agentId");
-    const agent = await deps.agents.getDetail(agentId);
-    if (!agent || agent.accountId !== id) {
-      return "Agent is not assigned to this account.";
-    }
-    auditDetail(c, { ids: [agentId] });
-    return setAgentAccount(agentId, null);
   });
 
   action("members/add", async ({ c, id, form }) => {

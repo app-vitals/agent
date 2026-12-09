@@ -114,7 +114,7 @@ export interface CreateCredentialBrokerHandlerOptions {
 }
 
 /** Request headers never forwarded: hop-by-hop, auth, host and method-override. */
-const DROP_REQUEST_HEADERS = new Set([
+export const BROKER_DROP_REQUEST_HEADERS: ReadonlySet<string> = new Set([
   "authorization",
   "proxy-authorization",
   "host",
@@ -134,7 +134,7 @@ const DROP_REQUEST_HEADERS = new Set([
 ]);
 
 /** Response headers dropped: the body is decoded and may change length. */
-const DROP_RESPONSE_HEADERS = new Set([
+export const BROKER_DROP_RESPONSE_HEADERS: ReadonlySet<string> = new Set([
   "connection",
   "keep-alive",
   "transfer-encoding",
@@ -290,7 +290,7 @@ export function createCredentialBrokerHandler(
 
     const headers = new Headers();
     req.headers.forEach((value, key) => {
-      if (!DROP_REQUEST_HEADERS.has(key.toLowerCase())) {
+      if (!BROKER_DROP_REQUEST_HEADERS.has(key.toLowerCase())) {
         headers.set(key, value);
       }
     });
@@ -318,7 +318,7 @@ export function createCredentialBrokerHandler(
 
     const outHeaders = new Headers();
     upstream.headers.forEach((value, key) => {
-      if (!DROP_RESPONSE_HEADERS.has(key.toLowerCase())) {
+      if (!BROKER_DROP_RESPONSE_HEADERS.has(key.toLowerCase())) {
         outHeaders.append(key, redactor.text(value));
       }
     });

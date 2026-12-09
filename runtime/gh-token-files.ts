@@ -30,6 +30,23 @@ export function validateOwner(owner: string): string {
   return owner.toLowerCase();
 }
 
+const GITHUB_HTTPS_REMOTE =
+  /^https:\/\/github\.com\/([^/\s]+)\/[^/\s]+?(?:\.git)?\/?$/;
+
+/**
+ * The lowercase org of an `https://github.com/<owner>/<repo>[.git]` remote URL,
+ * or null for any other URL (ssh, other hosts) or an invalid owner.
+ */
+export function ownerFromRemoteUrl(url: string): string | null {
+  const m = url.trim().match(GITHUB_HTTPS_REMOTE);
+  if (!m) return null;
+  try {
+    return validateOwner(m[1] as string);
+  } catch {
+    return null;
+  }
+}
+
 /** Write via a unique temp file in the same directory, then rename over the target (mode 0600). */
 export function writeFileAtomic(path: string, content: string): void {
   const tmp = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`;

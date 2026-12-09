@@ -38,7 +38,6 @@ import {
   UnprocessableEntityError,
 } from "./errors.ts";
 import type { GithubAccessPreviewFn } from "./github-access-preview.ts";
-import { lookupKeysForApp } from "./github-agent-installation-crawler.ts";
 import { fetchAuthenticatedApp, fetchPublicApp } from "./github-app-api.ts";
 import { INSTALLER_APP_NOT_CONFIGURED_REASON } from "./github-apps-capabilities.ts";
 import {
@@ -686,6 +685,8 @@ export function createGithubLookupService(
 ): GithubLookupService {
   return {
     async listRepositories(accountId) {
+      // Apps are per account: without one there is no lookup App and no data.
+      if (!accountId) return { configured: false, repos: [] };
       const [installer, lookup] = await Promise.all([
         deps.appService.get("installer", accountId),
         deps.appService.get("lookup", accountId),
@@ -701,11 +702,7 @@ export function createGithubLookupService(
         return { configured: false, repos: [] };
       }
       const snapshots = await deps.cache.listLookupSnapshots(
-        await lookupKeysForApp(
-          lookup,
-          accountId,
-          async () => (await deps.appService.get("lookup", null)) !== null,
-        ),
+        [accountId],
         lookup.appId,
       );
       return summarizeLookupSnapshots(

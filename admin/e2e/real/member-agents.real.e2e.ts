@@ -169,7 +169,9 @@ test.describe("member, self-serve off: settings and account", () => {
     expect(landing?.status()).toBe(200);
     await expect(page.locator("nav.settings-sidebar a")).toHaveCount(1);
     await expect(
-      page.locator('nav.settings-sidebar a[href^="/admin/settings/preferences"]'),
+      page.locator(
+        'nav.settings-sidebar a[href^="/admin/settings/preferences"]',
+      ),
     ).toHaveCount(1);
 
     // A page the member can reach links to none of the admin-only or

@@ -172,7 +172,7 @@ describe("admin UI — GitHub sync card (IRM-3.2)", () => {
       expect(html).toContain('id="github-sync-btn"');
       expect(html).toContain('id="github-installation-body"');
       expect(html).toContain(
-        'data-url="/admin/agents/' + AGENT_ID + '/github-orgs"',
+        `data-url="/admin/agents/${AGENT_ID}/github-orgs"`,
       );
       expect(html).not.toContain('data-reason="lookup-only"');
       expect(html).not.toContain('data-reason="lookup-missing"');

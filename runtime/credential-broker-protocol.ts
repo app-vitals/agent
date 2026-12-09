@@ -45,6 +45,11 @@ export interface BrokerHandoff {
   workspaceDir?: string;
   /** Allowlisted runtime env values (secrets); see BROKER_RUNTIME_ENV_NAMES. */
   runtimeEnv?: Record<string, string>;
+  /**
+   * Absolute path of the unix socket the real `gh` sends requests to
+   * (credential-broker-gh-socket.ts); absent: no socket is served.
+   */
+  ghSocketPath?: string;
 }
 
 /** Prefix of the stdin line carrying the full GitHub App token snapshot. */
@@ -94,6 +99,7 @@ export function encodeBrokerHandoff(handoff: BrokerHandoff): string {
     ...(handoff.appTokens ? { appTokens: handoff.appTokens } : {}),
     ...(handoff.workspaceDir ? { workspaceDir: handoff.workspaceDir } : {}),
     ...(hasKeys(runtimeEnv) ? { runtimeEnv } : {}),
+    ...(handoff.ghSocketPath ? { ghSocketPath: handoff.ghSocketPath } : {}),
   })}\n`;
 }
 
@@ -136,6 +142,14 @@ export function parseBrokerHandoff(line: string): BrokerHandoff {
       "credential-broker: handoff.workspaceDir must be an absolute path",
     );
   }
+  if (
+    v.ghSocketPath !== undefined &&
+    (typeof v.ghSocketPath !== "string" || !v.ghSocketPath.startsWith("/"))
+  ) {
+    throw new Error(
+      "credential-broker: handoff.ghSocketPath must be an absolute path",
+    );
+  }
   let runtimeEnv: Record<string, string> = {};
   if (v.runtimeEnv !== undefined) {
     const e = v.runtimeEnv;
@@ -158,5 +172,6 @@ export function parseBrokerHandoff(line: string): BrokerHandoff {
     ...(v.appTokens ? { appTokens: v.appTokens as AppTokenSnapshot } : {}),
     ...(v.workspaceDir ? { workspaceDir: v.workspaceDir as string } : {}),
     ...(hasKeys(runtimeEnv) ? { runtimeEnv } : {}),
+    ...(v.ghSocketPath ? { ghSocketPath: v.ghSocketPath as string } : {}),
   };
 }

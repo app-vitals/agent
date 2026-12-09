@@ -90,15 +90,11 @@ export const PatchAgentBodySchema = z
       .openapi({ example: ["octocat"] }),
     restrictSlackToMembers: z.boolean().optional().openapi({ example: false }),
     /**
-     * SSP-5.3: assign the agent to an account (or null to clear). Platform
-     * admin only. Does not move historical task-store rows.
+     * SSP-5.3: reassign the agent to another account (an agent always has
+     * one, so it cannot be cleared). Platform admin only. Does not move
+     * historical task-store rows.
      */
-    accountId: z
-      .string()
-      .min(1)
-      .nullable()
-      .optional()
-      .openapi({ example: "acct_123" }),
+    accountId: z.string().min(1).optional().openapi({ example: "acct_123" }),
     /**
      * COS-49.1: the Kubernetes ServiceAccount the agent's pod runs as
      * (RFC 1123 label). Platform admin only; `null` clears it. Rejected 409
@@ -1357,6 +1353,19 @@ export const AgentCredentialRouteIdParamSchema = z.object({
   id: z.string().openapi({ example: "clx1234567890" }),
   routeId: z.string().openapi({ example: "clx0987654321" }),
 });
+
+export const AgentCredentialRouteGroupParamSchema = z.object({
+  id: z.string().openapi({ example: "clx1234567890" }),
+  group: z.string().openapi({ example: "api" }),
+});
+
+export const SetCredentialRouteGroupBodySchema = z
+  .object({ enabled: z.boolean() })
+  .openapi("SetCredentialRouteGroupBody");
+
+export const CredentialRouteGroupsWrapperSchema = z
+  .object({ groups: z.array(z.string()) })
+  .openapi("CredentialRouteGroupsWrapper");
 
 /** One route with its decrypted credential: runtime-kind agent token only. */
 export const AgentCredentialRouteResolvedSchema = z

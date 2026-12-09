@@ -373,6 +373,7 @@ describeOrSkip("agent template triggers (integration)", () => {
       const res = await post("/agents", {
         name: "viaapi",
         specialty: "specialist",
+        accountId: home,
         templateDetached: true,
         env: { MINE: "1" },
       });

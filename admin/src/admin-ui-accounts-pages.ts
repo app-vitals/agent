@@ -43,6 +43,8 @@ interface AccountsListPageOpts {
   accounts: AccountWithCounts[];
   /** accountId -> owner emails. */
   owners: Map<string, string[]>;
+  /** Account selected in the navbar; its row is marked. */
+  selectedAccountId?: string;
   /** Settings sidebar nav; defaults to the base Account/Accounts nav. */
   nav?: SettingsNav;
 }
@@ -54,8 +56,9 @@ export function renderAccountsListPage(opts: AccountsListPageOpts): string {
       : opts.accounts
           .map((a) => {
             const owners = opts.owners.get(a.id) ?? [];
-            return `<tr>
-    <td><a href="${ADMIN_ACCOUNTS_PATH}/${escapeHtml(a.id)}" class="agent-link">${escapeHtml(a.name)}</a></td>
+            const selected = a.id === opts.selectedAccountId;
+            return `<tr${selected ? ' class="selected-account" aria-current="true"' : ""}>
+    <td><a href="${ADMIN_ACCOUNTS_PATH}/${escapeHtml(a.id)}" class="agent-link">${escapeHtml(a.name)}</a>${selected ? ' <span class="badge badge-green">Selected</span>' : ""}</td>
     <td>${owners.length ? owners.map(escapeHtml).join(", ") : "—"}</td>
     <td>${a.memberCount}</td>
     <td>${a.agentCount} / ${a.maxAgents}</td>
@@ -160,11 +163,11 @@ export function renderAccountDetailPage(opts: AccountDetailPageOpts): string {
 
   const agentRows =
     opts.agents.length === 0
-      ? `<tr><td colspan="2" class="empty-state">No agents.</td></tr>`
+      ? `<tr><td colspan="1" class="empty-state">No agents.</td></tr>`
       : opts.agents
           .map(
             (a) =>
-              `<tr><td><a href="/admin/agents/${escapeHtml(a.id)}" class="agent-link">${escapeHtml(a.name)}</a></td><td style="text-align:right">${postForm(id, "agents/unassign", { agentId: a.id }, "Unassign", true)}</td></tr>`,
+              `<tr><td><a href="/admin/agents/${escapeHtml(a.id)}" class="agent-link">${escapeHtml(a.name)}</a></td></tr>`,
           )
           .join("\n");
 
@@ -208,7 +211,7 @@ export function renderAccountDetailPage(opts: AccountDetailPageOpts): string {
         <input name="agentId" class="form-input" required placeholder="Agent ID" style="max-width:280px" />
         <button type="submit" class="btn btn-primary">Assign agent</button>
       </form>
-      <p class="help-text" style="font-size:12px;margin-top:8px">Assigning or unassigning an agent updates its scope immediately and re-applies its tenant pod settings. Historical task-store rows (tasks, PRs) are not moved to the new account.</p>
+      <p class="help-text" style="font-size:12px;margin-top:8px">Assigning an agent to this account moves it from its current account, updates its scope immediately and re-applies its tenant pod settings. Historical task-store rows (tasks, PRs) are not moved to the new account.</p>
     </div>
     <div class="card">
       <div class="card-title">Members</div>

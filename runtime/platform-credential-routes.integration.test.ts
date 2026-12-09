@@ -31,6 +31,7 @@ import { AgentTokenService } from "@app-vitals/agent-admin/agent-tokens";
 import { RecordedKubernetesClient } from "@app-vitals/agent-admin/kubernetes-client";
 import { createAdminPrismaClient } from "@app-vitals/agent-admin/prisma-client";
 import type { ServiceIntegration } from "@app-vitals/agent-admin/service-integration";
+import { defaultAccountId } from "@app-vitals/agent-admin/test-support/fixture-account";
 import { makeTokenCrypto } from "@app-vitals/agent-admin/token-crypto";
 import {
   BROKER_PLACEHOLDER_TOKEN,
@@ -77,8 +78,14 @@ describeOrSkip("generated platform routes vs the provisioned pod env", () => {
   let agentId: string;
 
   beforeEach(async () => {
-    agentId = (await prisma.agent.create({ data: { name: "Pod Env Agent" } }))
-      .id;
+    agentId = (
+      await prisma.agent.create({
+        data: {
+          name: "Pod Env Agent",
+          accountId: await defaultAccountId(prisma),
+        },
+      })
+    ).id;
   });
 
   afterEach(async () => {

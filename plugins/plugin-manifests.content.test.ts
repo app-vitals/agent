@@ -53,9 +53,9 @@ describe("baked marketplace manifests", () => {
       true,
     );
     expect(existsSync(join(root, "scripts", "slack-say.ts"))).toBe(false);
-    expect(
-      existsSync(join(root, "scripts", "slack-say.unit.test.ts")),
-    ).toBe(false);
+    expect(existsSync(join(root, "scripts", "slack-say.unit.test.ts"))).toBe(
+      false,
+    );
   });
 
   test("Dockerfile copies the plugins dir from build into the marketplace root", () => {

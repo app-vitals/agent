@@ -33,6 +33,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
+import {
+  type ChildOutcome,
+  type Diagnostics,
+  childTimeoutMs,
+  describeSpawn,
+} from "./check-breaking-change-diag.ts";
 
 export type Classification = "clean" | "breaking" | "failed";
 
@@ -276,7 +282,7 @@ export function scrubbedBreakCheckEnv(
   return out;
 }
 
-export type ToolOutcome = { status: number | null; error?: boolean };
+export type ToolOutcome = ChildOutcome;
 
 export type ExportsDeps = {
   /** Writes the tree of `rev` into `dest` (e.g. `git archive`); throws on failure. */
@@ -303,6 +309,8 @@ export type ExportsDeps = {
   tmpRoot?: string;
   /** Debugging: leave the scratch dir in place. */
   keepScratch?: boolean;
+  /** Collects per-phase timing and the cause of a failed verdict. */
+  diag?: Diagnostics;
 };
 
 function readManifest(srcRoot: string, dir: string): PackageManifest {
@@ -387,7 +395,11 @@ function emitSide(
   const declRoot = join(scratch, `${label}-decl`);
   mkdirSync(srcRoot, { recursive: true });
   mkdirSync(declRoot, { recursive: true });
-  deps.checkout(rev, srcRoot);
+  const diag = deps.diag;
+  const timed = <T>(phase: string, fn: () => T): T =>
+    diag ? diag.time(phase, fn) : fn();
+  timed("checkout", () => deps.checkout(rev, srcRoot));
+  // Prisma generate is timed on its own inside makeLinkIntoCheckout.
   deps.linkIntoCheckout?.(srcRoot, label);
 
   const plans = EXPORT_PACKAGES.map((p) => {
@@ -416,8 +428,10 @@ function emitSide(
       paths: workspacePaths(srcRoot, plans),
     }),
   );
-  const emitted = deps.emit(tsconfigPath);
+  const emitPhase = `emit ${label}`;
+  const emitted = timed(emitPhase, () => deps.emit(tsconfigPath));
   if (emitted.error || emitted.status !== 0) {
+    diag?.fail(emitPhase, emitted, "declaration emit failed");
     throw new Error("declaration emit failed");
   }
   for (const p of plans) {
@@ -671,44 +685,66 @@ export function classifyExportedTs(
     const headConfig = writeSide(cur, selected, deps, headSurface.decls);
     const env = scrubbedBreakCheckEnv(deps.env);
     const baselineDir = join(scratch, "baseline");
-    const snap = deps.breakCheck(
-      [
-        "snapshot",
-        "--config",
-        baseConfig,
-        "--output",
-        baselineDir,
-        "--fail-on-skipped",
-      ],
-      base.declRoot,
-      env,
+    const run = <T>(phase: string, fn: () => T): T =>
+      deps.diag ? deps.diag.time(phase, fn) : fn();
+    const snap = run("snapshot", () =>
+      deps.breakCheck(
+        [
+          "snapshot",
+          "--config",
+          baseConfig,
+          "--output",
+          baselineDir,
+          "--fail-on-skipped",
+        ],
+        base.declRoot,
+        env,
+      ),
     );
-    if (snap.error || snap.status !== 0) return "failed";
+    if (snap.error || snap.status !== 0) {
+      deps.diag?.fail("snapshot", snap, "break-check snapshot failed");
+      return "failed";
+    }
     const reportPath = join(scratch, "report.json");
-    const detect = deps.breakCheck(
-      [
-        "detect",
-        "--config",
-        headConfig,
-        "--baseline",
-        baselineDir,
-        "--format",
-        "json",
-        "--output",
-        reportPath,
-        "--fail-on-breaking",
-        "--fail-on-skipped",
-        "--no-ai",
-      ],
-      cur.declRoot,
-      env,
+    const detect = run("detect", () =>
+      deps.breakCheck(
+        [
+          "detect",
+          "--config",
+          headConfig,
+          "--baseline",
+          baselineDir,
+          "--format",
+          "json",
+          "--output",
+          reportPath,
+          "--fail-on-breaking",
+          "--fail-on-skipped",
+          "--no-ai",
+        ],
+        cur.declRoot,
+        env,
+      ),
     );
-    if (detect.error) return "failed";
+    if (detect.error) {
+      deps.diag?.fail("detect", detect, "break-check detect failed");
+      return "failed";
+    }
     if (detect.status === 0) return "clean";
-    if (detect.status !== 1) return "failed";
+    if (detect.status !== 1) {
+      deps.diag?.fail("detect", detect, "break-check detect failed");
+      return "failed";
+    }
     // Exit 1 is both "breaking" and "skipped subpath": the report tells them apart.
-    return reportSaysBreaking(reportPath) ? "breaking" : "failed";
-  } catch {
+    if (reportSaysBreaking(reportPath)) return "breaking";
+    deps.diag?.fail(
+      "detect",
+      detect,
+      "break-check exited 1 without a breaking report (skipped subpath or internal error)",
+    );
+    return "failed";
+  } catch (err) {
+    deps.diag?.failWith(err);
     return "failed";
   } finally {
     if (scratch && !deps.keepScratch) {
@@ -758,6 +794,7 @@ export type PrismaGenerate = (
 export function makeLinkIntoCheckout(
   repoRoot: string,
   generate: PrismaGenerate,
+  diag?: Diagnostics,
 ): (dest: string, side: "base" | "head") => void {
   const link = (dest: string, rel: string) => {
     const target = join(repoRoot, rel);
@@ -777,66 +814,99 @@ export function makeLinkIntoCheckout(
     for (const [dir, schema] of PRISMA_CLIENTS) {
       if (side === "head") link(dest, `${dir}/prisma/client`);
       // A base without the schema has no client to generate (nothing imports it).
-      else if (existsSync(join(dest, dir, schema))) generate(dest, dir, schema);
+      else if (existsSync(join(dest, dir, schema))) {
+        if (diag)
+          diag.time("prisma generate", () => generate(dest, dir, schema));
+        else generate(dest, dir, schema);
+      }
     }
   };
 }
 
-/** Real tools: `git archive`, the repo's tsc, and a pinned `npx @clerk/break-check`. */
+/** Real tools: `git archive`, the repo's tsc, and a pinned `npx @clerk/break-check`. Every child has a timeout and bounded captured output. */
 export async function realExportsDeps(
   repoRoot: string,
   env: Record<string, string | undefined>,
+  diag?: Diagnostics,
 ): Promise<ExportsDeps> {
   const { spawnSync } = await import("node:child_process");
-  const outcome = (r: ReturnType<typeof spawnSync>): ToolOutcome => ({
-    status: r.signal ? null : r.status,
-    error: !!r.error,
-  });
+  const timeout = childTimeoutMs(env);
+  const MAX_BUFFER = 64 * 1024 * 1024;
   const generatePrismaClient: PrismaGenerate = (checkout, pkgDir, schema) => {
     const r = spawnSync(
       join(repoRoot, "node_modules/.bin/prisma"),
       ["generate", `--schema=${schema}`],
       {
         cwd: join(checkout, pkgDir),
-        stdio: "ignore",
+        encoding: "utf8",
+        timeout,
+        killSignal: "SIGKILL",
+        maxBuffer: MAX_BUFFER,
         env: { ...env } as NodeJS.ProcessEnv,
       },
     );
-    if (r.status !== 0 || r.error) throw new Error("prisma generate");
+    if (r.status !== 0 || r.error) {
+      const o = describeSpawn(r);
+      diag?.fail("prisma generate", o, "prisma generate failed");
+      throw new Error("prisma generate failed");
+    }
   };
   return {
     env,
+    diag,
     checkout: (rev, dest) => {
       const archive = spawnSync("git", ["archive", "--format=tar", rev], {
         cwd: repoRoot,
         maxBuffer: 1024 * 1024 * 1024,
+        timeout,
+        killSignal: "SIGKILL",
       });
-      if (archive.status !== 0 || archive.error) throw new Error("git archive");
+      if (archive.status !== 0 || archive.error) {
+        diag?.fail("checkout", describeSpawn(archive), "git archive failed");
+        throw new Error("git archive failed");
+      }
       const tar = spawnSync("tar", ["-x", "-C", dest], {
         input: archive.stdout,
+        timeout,
+        killSignal: "SIGKILL",
       });
-      if (tar.status !== 0 || tar.error) throw new Error("tar");
+      if (tar.status !== 0 || tar.error) {
+        diag?.fail("checkout", describeSpawn(tar), "tar failed");
+        throw new Error("tar failed");
+      }
     },
-    linkIntoCheckout: makeLinkIntoCheckout(repoRoot, generatePrismaClient),
+    linkIntoCheckout: makeLinkIntoCheckout(
+      repoRoot,
+      generatePrismaClient,
+      diag,
+    ),
     linkIntoDecl: (dest) => {
       const target = join(repoRoot, "node_modules");
       const link = join(dest, "node_modules");
       if (existsSync(target) && !existsSync(link)) symlinkSync(target, link);
     },
     emit: (tsconfigPath) =>
-      outcome(
+      describeSpawn(
         spawnSync(
           join(repoRoot, "node_modules/.bin/tsc"),
           ["-p", tsconfigPath],
-          { stdio: "ignore" },
+          {
+            encoding: "utf8",
+            timeout,
+            killSignal: "SIGKILL",
+            maxBuffer: MAX_BUFFER,
+          },
         ),
       ),
     breakCheck: (args, cwd, childEnv) =>
-      outcome(
+      describeSpawn(
         spawnSync("npx", ["--yes", BREAK_CHECK_PACKAGE, ...args], {
           cwd,
           env: childEnv,
-          stdio: "ignore",
+          encoding: "utf8",
+          timeout,
+          killSignal: "SIGKILL",
+          maxBuffer: MAX_BUFFER,
         }),
       ),
   };

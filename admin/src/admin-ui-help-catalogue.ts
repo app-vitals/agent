@@ -82,11 +82,6 @@ export const HELP_CATALOGUE = defineHelp({
       "Whether the audited action succeeded, was denied by an access check, or failed with an error.",
     anchor: "audit-event-outcome",
   },
-  "deployment-wide-fallback": {
-    summary:
-      "This value is not set for the account, so the deployment's default is used instead. Set a value on the account to override the default.",
-    anchor: "deployment-wide-fallback",
-  },
   "badge-from-helm-values": {
     summary:
       "The value comes from the deployment's Helm chart values, not from the console. Edits made here are overwritten on the next admin restart.",

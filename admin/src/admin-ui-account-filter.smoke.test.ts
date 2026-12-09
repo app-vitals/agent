@@ -1,8 +1,8 @@
 /**
  * admin/src/admin-ui-account-filter.smoke.test.ts
- * Admin account filter on the Agents and Chat pages: two accounts; admin sees
- * all or one account's agents, owners and members are pinned and see no
- * selector. Chat thread/message/upload routes keep their access check
+ * Navbar account selection on the Agents and Chat pages: two accounts; admin
+ * sees all or one account's agents (cookie default, ?account=/?accountId=
+ * override), owners and members are pinned. Chat thread/message/upload routes keep their access check
  * regardless of the selection.
  */
 
@@ -11,6 +11,7 @@ import { makeMockDeps, makeSessionCookie } from "./admin-ui.fixtures.ts";
 import { type AdminUIDeps, createAdminUIApp } from "./admin-ui.ts";
 import type { ChatClient, ChatThread } from "./http-chat-client.ts";
 
+const ACCOUNT_COOKIE = "admin_account";
 const SECRET = "test-admin-session-secret-32-bytes!";
 const ACCOUNTS = [
   { id: "acct-one", name: "Account One" },
@@ -86,6 +87,7 @@ function deps(): AdminUIDeps {
   } as ChatClient;
   return makeMockDeps({
     sessionSecret: SECRET,
+    accountCookieName: ACCOUNT_COOKIE,
     chatClient,
     accountServices: {
       accounts: {
@@ -119,96 +121,82 @@ function deps(): AdminUIDeps {
   });
 }
 
-async function get(role: Role, path: string): Promise<string> {
+async function get(
+  role: Role,
+  path: string,
+  accountCookie?: string,
+): Promise<string> {
+  const cookie = `admin_session=${cookies[role]}${
+    accountCookie ? `; ${ACCOUNT_COOKIE}=${accountCookie}` : ""
+  }`;
   const res = await createAdminUIApp(deps()).request(path, {
-    headers: { Cookie: `admin_session=${cookies[role]}` },
+    headers: { Cookie: cookie },
   });
   expect(res.status).toBe(200);
   return res.text();
 }
 
-describe("Agents page account filter", () => {
-  it("admin: all accounts by default, with the selector", async () => {
-    const html = await get("admin", "/admin/agents");
-    expect(html).toContain("Alpha Agent");
-    expect(html).toContain("Bravo Agent");
-    expect(html).toContain('class="account-filter"');
-    expect(html).toContain("All accounts");
-  });
-
-  for (const [id, shown, hidden] of [
-    ["acct-one", "Alpha Agent", "Bravo Agent"],
-    ["acct-two", "Bravo Agent", "Alpha Agent"],
-  ] as const) {
-    it(`admin: ${id} shows only its agents`, async () => {
-      const html = await get("admin", `/admin/agents?accountId=${id}`);
-      expect(html).toContain(shown);
-      expect(html).not.toContain(hidden);
-      expect(html).toContain(`<option value="${id}" selected>`);
-    });
-  }
-
-  it("admin: an unknown account falls back to all accounts", async () => {
-    const html = await get("admin", "/admin/agents?accountId=nope");
-    expect(html).toContain("Alpha Agent");
-    expect(html).toContain("Bravo Agent");
-  });
-
-  for (const role of ["owner", "member"] as Role[]) {
-    it(`${role}: pinned, no selector, accountId ignored`, async () => {
-      const html = await get(role, "/admin/agents?accountId=acct-two");
+describe.each(["/admin/agents", "/admin/chat"] as const)(
+  "%s account selection",
+  (path) => {
+    it("admin: all accounts by default, no inline picker", async () => {
+      const html = await get("admin", path);
       expect(html).toContain("Alpha Agent");
-      expect(html).not.toContain("Bravo Agent");
+      expect(html).toContain("Bravo Agent");
       expect(html).not.toContain('class="account-filter"');
     });
-  }
-});
 
-describe("Chat page account filter", () => {
-  it("admin: all agents by default, with the selector", async () => {
-    const html = await get("admin", "/admin/chat");
-    expect(html).toContain("Alpha Agent");
-    expect(html).toContain("Bravo Agent");
-    expect(html).toContain('class="account-filter"');
-  });
-
-  for (const [id, shown, hidden] of [
-    ["acct-one", "Alpha Agent", "Bravo Agent"],
-    ["acct-two", "Bravo Agent", "Alpha Agent"],
-  ] as const) {
-    it(`admin: ${id} narrows the agent picker`, async () => {
-      const html = await get("admin", `/admin/chat?accountId=${id}`);
-      expect(html).toContain(shown);
-      expect(html).not.toContain(hidden);
+    it("admin: the cookie selects the account", async () => {
+      const html = await get("admin", path, "acct-two");
+      expect(html).toContain("Bravo Agent");
+      expect(html).not.toContain("Alpha Agent");
     });
-  }
 
-  it("admin: the selection is carried by the picker and search forms", async () => {
-    const html = await get(
-      "admin",
-      "/admin/chat?accountId=acct-one&agentId=agent-one",
-    );
-    expect(html).toContain('name="accountId" value="acct-one"');
-  });
+    for (const param of ["account", "accountId"]) {
+      it(`admin: ?${param}= overrides the cookie`, async () => {
+        const html = await get(
+          "admin",
+          `${path}?${param}=acct-one`,
+          "acct-two",
+        );
+        expect(html).toContain("Alpha Agent");
+        expect(html).not.toContain("Bravo Agent");
+      });
 
+      it(`admin: unknown ?${param}= falls back to all accounts`, async () => {
+        const html = await get("admin", `${path}?${param}=nope`, "acct-two");
+        expect(html).toContain("Alpha Agent");
+        expect(html).toContain("Bravo Agent");
+      });
+    }
+
+    it("admin: an unknown cookie falls back to all accounts", async () => {
+      const html = await get("admin", path, "nope");
+      expect(html).toContain("Alpha Agent");
+      expect(html).toContain("Bravo Agent");
+    });
+
+    for (const role of ["owner", "member"] as Role[]) {
+      it(`${role}: pinned, selection ignored`, async () => {
+        const html = await get(role, `${path}?account=acct-two`, "acct-two");
+        expect(html).toContain("Alpha Agent");
+        expect(html).not.toContain("Bravo Agent");
+      });
+    }
+  },
+);
+
+describe("Chat page account selection", () => {
   it("admin: an agent outside the selected account is ignored", async () => {
     const html = await get(
       "admin",
-      "/admin/chat?accountId=acct-one&agentId=agent-two",
+      "/admin/chat?agentId=agent-two",
+      "acct-one",
     );
     expect(html).toContain("Alpha Agent");
     expect(html).not.toContain("Bravo Agent");
     expect(html).not.toContain('name="q"');
   });
-
-  for (const role of ["owner", "member"] as Role[]) {
-    it(`${role}: pinned, no selector`, async () => {
-      const html = await get(role, "/admin/chat?accountId=acct-two");
-      expect(html).toContain("Alpha Agent");
-      expect(html).not.toContain("Bravo Agent");
-      expect(html).not.toContain('class="account-filter"');
-    });
-  }
 
   it("access checks are unchanged by the selection", async () => {
     const app = createAdminUIApp(deps());

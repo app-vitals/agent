@@ -12,6 +12,7 @@ import { AnthropicCredentialsBlockedError } from "./anthropic-credential-guard.t
 import { UnprocessableEntityError } from "./errors.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { identityCrypto } from "./token-crypto.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 
@@ -26,7 +27,9 @@ async function createAgent(
   prisma: PrismaClient,
   name = "Test Agent",
 ): Promise<string> {
-  const agent = await prisma.agent.create({ data: { name } });
+  const agent = await prisma.agent.create({
+    data: { accountId: await defaultAccountId(prisma), name },
+  });
   return agent.id;
 }
 
@@ -312,7 +315,11 @@ describeOrSkip(
 
     async function createAgentWith(selfHosted: boolean): Promise<string> {
       const agent = await prisma.agent.create({
-        data: { name: "Guard Agent", selfHosted },
+        data: {
+          accountId: await defaultAccountId(prisma),
+          name: "Guard Agent",
+          selfHosted,
+        },
       });
       return agent.id;
     }

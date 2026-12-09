@@ -139,22 +139,22 @@ describe("/admin/settings/slack-config-token smoke", () => {
     const res = await app.request(BASE);
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).toContain("Deployment-wide");
+    expect(html).not.toContain("Deployment-wide");
     expect(html).toContain("Acme");
     expect(html).toContain("Not configured");
   });
 
-  it("admin saves the default row: validates by rotating, stores the rotated pair, no secrets in redirect or page", async () => {
+  it("admin saves the first account's row: validates by rotating, stores the rotated pair, no secrets in redirect or page", async () => {
     const { app, saved, rotateCalls } = setup({ accounts: 1 });
     const res = await app.request(
       `${BASE}/save`,
-      form({ accountId: "", refreshToken: PASTED }),
+      form({ accountId: "acct-1", refreshToken: PASTED }),
     );
     expect(res.status).toBe(302);
     const loc = res.headers.get("location") as string;
     expectNoSecrets(loc);
     expect(rotateCalls).toEqual([PASTED]);
-    expect(saved).toEqual([{ accountId: null, refreshToken: NEW_REFRESH }]);
+    expect(saved).toEqual([{ accountId: "acct-1", refreshToken: NEW_REFRESH }]);
     const html = await (await app.request(loc)).text();
     expectNoSecrets(html);
     expect(html).toContain("validated and saved");
@@ -178,7 +178,7 @@ describe("/admin/settings/slack-config-token smoke", () => {
     });
     const res = await app.request(
       `${BASE}/save`,
-      form({ accountId: "", refreshToken: PASTED }),
+      form({ accountId: "acct-1", refreshToken: PASTED }),
     );
     expect(res.status).toBe(422);
     const html = await res.text();
@@ -192,7 +192,7 @@ describe("/admin/settings/slack-config-token smoke", () => {
     const { app, saved, rotateCalls } = setup();
     const res = await app.request(
       `${BASE}/save`,
-      form({ accountId: "", refreshToken: "xoxb-not-a-config-token" }),
+      form({ accountId: "acct-1", refreshToken: "xoxb-not-a-config-token" }),
     );
     expect(res.status).toBe(422);
     expect(await res.text()).toContain("xoxe-1-");
@@ -204,7 +204,7 @@ describe("/admin/settings/slack-config-token smoke", () => {
     const { app, saved, rotateCalls } = setup({ encryption: false });
     const res = await app.request(
       `${BASE}/save`,
-      form({ accountId: "", refreshToken: PASTED }),
+      form({ accountId: "acct-1", refreshToken: PASTED }),
     );
     expect(res.status).toBe(422);
     expect(await res.text()).toContain("SHIPWRIGHT_ENCRYPTION_KEY");
@@ -216,12 +216,15 @@ describe("/admin/settings/slack-config-token smoke", () => {
     const { app, rows } = setup();
     await app.request(
       `${BASE}/save`,
-      form({ accountId: "", refreshToken: PASTED }),
+      form({ accountId: "acct-1", refreshToken: PASTED }),
     );
-    expect(rows.has(null)).toBe(true);
-    const res = await app.request(`${BASE}/clear`, form({ accountId: "" }));
+    expect(rows.has("acct-1")).toBe(true);
+    const res = await app.request(
+      `${BASE}/clear`,
+      form({ accountId: "acct-1" }),
+    );
     expect(res.status).toBe(302);
-    expect(rows.has(null)).toBe(false);
+    expect(rows.has("acct-1")).toBe(false);
   });
 
   it("rotate now forces a rotation and never exposes the access token", async () => {
@@ -301,28 +304,19 @@ describe("/admin/settings/slack-config-token with several accounts", () => {
     expect(html).not.toContain("cannot be created or replaced");
   });
 
-  it("still opens the deployment-wide row on request, with a notice and no save", async () => {
+  it("saves and clears one account without touching the other", async () => {
     const { app, rows } = setup();
-    rows.set(null, {
-      id: "id-null",
-      accountId: null,
-      refreshTokenSet: true,
-      accessTokenSet: true,
-      accessTokenExpiresAt: null,
-      slackTeamId: "T1",
-      slackUserId: "U1",
-      lastRotatedAt: now,
-      lastError: null,
-      createdAt: now,
-      updatedAt: now,
-    });
-    const html = await (await app.request(`${BASE}?accountId=`)).text();
-    expect(html).toContain("Deployment-wide (all accounts)");
-    expect(html).toContain("cannot be created or replaced");
-    expect(html).toContain("Clear token");
-    expect(html).toMatch(
-      /<button type="submit" class="btn btn-primary" disabled>/,
+    await app.request(
+      `${BASE}/save`,
+      form({ accountId: "acct-2", refreshToken: PASTED }),
     );
+    expect(rows.has("acct-2")).toBe(true);
+    expect(rows.has("acct-1")).toBe(false);
+    const two = await (await app.request(`${BASE}?accountId=acct-2`)).text();
+    const one = await (await app.request(`${BASE}?accountId=acct-1`)).text();
+    expect(two).toContain("Clear token");
+    expect(one).not.toContain("Clear token");
+    expect(two).not.toContain("Deployment-wide");
   });
 });
 
@@ -378,13 +372,5 @@ describe("/admin/settings/slack-config-token audit", () => {
     const res = await root.request(`${BASE}/clear`, form({ accountId: "" }));
     expect(res.status).toBe(302);
     expect(rows[0]?.accountId).toBe("acct-1");
-  });
-
-  it("records no account for the deployment-wide row", async () => {
-    const { root, rows } = audited({ accounts: 1 });
-    const res = await root.request(`${BASE}/clear`, form({ accountId: "" }));
-    expect(res.status).toBe(302);
-    expect(rows[0]?.action).toBe("settings.slack-config-token.clear");
-    expect(rows[0]?.accountId).toBeNull();
   });
 });

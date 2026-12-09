@@ -26,6 +26,7 @@ import type { AgentProvisioner, ProvisionResult } from "./agent-provisioner.ts";
 import type { AdminDeps } from "./agents-api.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
 import { BadGatewayError, NotFoundError } from "./errors.ts";
+import { singleAccountTx } from "./test-support/single-account-tx.ts";
 
 /** Sentry double that records scope tags/contexts set inside withScope. */
 function fakeScopedSentryClient() {
@@ -180,7 +181,7 @@ function makeBaseDeps(
       updateFields: async () => {
         throw new Error("not implemented");
       },
-      runTransaction: async (fn) => fn(undefined as never),
+      runTransaction: async (fn) => fn(singleAccountTx()),
     },
     agentEnvService,
     agentCronJobService: {

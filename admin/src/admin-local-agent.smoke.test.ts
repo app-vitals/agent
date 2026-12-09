@@ -25,6 +25,7 @@ import {
   resolveDefaultSpecialtyName,
   SpecialtyTypes,
 } from "./specialty-types.ts";
+import { singleAccountTx } from "./test-support/single-account-tx.ts";
 
 // The configured default specialty (the fixture under the platform test run,
 // "coding" in the monorepo).
@@ -247,6 +248,7 @@ function makeMockDeps(overrides?: Partial<AdminUIDeps>): AdminUIDeps {
       listByAgentId: async () => [],
     },
     agentService: {
+      runTransaction: async (fn) => fn(singleAccountTx()),
       listAll: async () => [],
       listByIds: async () => [],
       searchByName: async () => [],

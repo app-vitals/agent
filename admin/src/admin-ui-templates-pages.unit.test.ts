@@ -20,9 +20,9 @@ describe("managedByBadge (TMK-3.2)", () => {
 
 const base: TemplatesPageOpts = {
   userEmail: "a@x.com",
-  accountOptions: [{ value: "", label: "Deployment-wide" }],
+  accountOptions: [{ value: "acct-1", label: "Acme" }],
   specialtyOptions: [{ value: "", label: "All agent types" }],
-  accountId: "",
+  accountId: "acct-1",
   specialty: "",
   items: [],
   templateExists: false,

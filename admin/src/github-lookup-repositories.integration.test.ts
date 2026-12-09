@@ -84,7 +84,7 @@ describeOrSkip("githubLookup.listRepositories (cache, integration)", () => {
     expect(done.fetchedAt).toEqual(NOW);
   });
 
-  it("null-account lookup reads a deployment-wide snapshot filed under 'deployment'", async () => {
+  it("a call without an account reads nothing, even a snapshot left under the old 'deployment' key", async () => {
     const snap = await cache.upsertSnapshot(
       { ...key("acme"), accountId: "deployment" },
       { crawlPage: 1, crawlStartedAt: NOW, totalCount: 1 },
@@ -94,9 +94,9 @@ describeOrSkip("githubLookup.listRepositories (cache, integration)", () => {
       { ...key("acme"), accountId: "deployment" },
       { completedAt: NOW },
     );
-    const r = await svc().listRepositories(null);
-    expect(r.configured).toBe(true);
-    expect(r.syncState).toBe("ready");
-    expect(r.repos).toEqual([{ fullName: "acme/c", archived: false }]);
+    expect(await svc().listRepositories(null)).toEqual({
+      configured: false,
+      repos: [],
+    });
   });
 });

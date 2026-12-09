@@ -11,11 +11,7 @@
 import type { PrismaClient } from "../prisma/client/client.ts";
 import type { Clock } from "./clock.ts";
 import type { GithubAccessPreviewFn } from "./github-access-preview.ts";
-import {
-  crawlAgentInstallations,
-  DEPLOYMENT_WIDE_ACCOUNT_KEY,
-  lookupKeysForApp,
-} from "./github-agent-installation-crawler.ts";
+import { crawlAgentInstallations } from "./github-agent-installation-crawler.ts";
 import type {
   GithubAppsState,
   GithubAppsStateFn,
@@ -128,24 +124,6 @@ function appsStateDep(
     : { appsState: githubAppsStateProbe(deps) };
 }
 
-/**
- * The repo cache for the access-row reads. Rows filed under the deployment key
- * belong to the deployment-wide lookup App; once that App is gone they are
- * stale and must not reach any account.
- */
-export function accessCache(
-  deps: Pick<InstallationReposWiringDeps, "prisma" | "appService">,
-): GitHubRepoCacheService {
-  const cache = new GitHubRepoCacheService(deps.prisma);
-  const read = cache.getAccessRows.bind(cache);
-  cache.getAccessRows = async (query) =>
-    query.accountId === DEPLOYMENT_WIDE_ACCOUNT_KEY &&
-    (await deps.appService.get("lookup", null)) === null
-      ? []
-      : read(query);
-  return cache;
-}
-
 export interface InstallationReposWiringDeps
   extends GithubInstallationWiringDeps {
   /** Test seam: replaces the installer-App-backed port. */
@@ -168,7 +146,7 @@ export function createGithubInstallationRepos(
     installation:
       deps.installationRepos ??
       createInstallationReposPort(createInstallationPort(client), client),
-    cache: accessCache(deps),
+    cache: new GitHubRepoCacheService(deps.prisma),
     ...appsStateDep(deps),
   });
 }
@@ -183,10 +161,10 @@ export function createGithubSync(
   deps: InstallationReposWiringDeps,
 ): GithubSyncService {
   const client = lazyInstallerClient(deps);
-  const cache = accessCache(deps);
+  const cache = new GitHubRepoCacheService(deps.prisma);
   const lookupClients = new Map<string, GithubLookupClient>();
   // The lookup client per App (and key version), reused with its installation tokens.
-  const lookupClient = async (accountId?: string | null) => {
+  const lookupClient = async (accountId: string) => {
     const meta = await deps.appService.get("lookup", accountId);
     if (!meta) return null;
     const privateKey = await deps.appService.getPrivateKey("lookup", accountId);
@@ -203,15 +181,7 @@ export function createGithubSync(
       });
       lookupClients.set(cacheKey, c);
     }
-    return {
-      client: c,
-      appId: meta.appId,
-      keys: await lookupKeysForApp(
-        meta,
-        accountId,
-        async () => (await deps.appService.get("lookup", null)) !== null,
-      ),
-    };
+    return { client: c, appId: meta.appId };
   };
   return new GithubSyncService({
     agents: new PrismaInstallationAgents(deps.prisma),
@@ -219,10 +189,11 @@ export function createGithubSync(
     cache,
     ...(deps.now ? { now: deps.now } : {}),
     lookupRepos: async (accountId) => {
+      if (!accountId) return [];
       const lookup = await lookupClient(accountId);
       if (!lookup) return [];
       const snapshots = await cache.listLookupOrgSnapshots(
-        lookup.keys,
+        [accountId],
         lookup.appId,
       );
       return snapshots.map((s) => ({
@@ -239,6 +210,7 @@ export function createGithubSync(
     // One permission call per removal candidate; undefined on any failure.
     verifyPush: async (username, repo, accountId) => {
       try {
+        if (!accountId) return undefined;
         const lookup = await lookupClient(accountId);
         if (!lookup) return undefined;
         const [owner, name] = repo.split("/");
@@ -316,7 +288,7 @@ export function createStoredAppRefreshDiscovery(
     },
     async lookupApp(scope) {
       const meta = await appService.get("lookup", scope);
-      if (!meta) return null;
+      if (!meta?.accountId) return null;
       const privateKey = await appService.getPrivateKey("lookup", scope);
       if (!privateKey) return null;
       const cacheKey = `${meta.accountId ?? ""}|${meta.appId}|${meta.updatedAt.getTime()}`;
@@ -331,7 +303,7 @@ export function createStoredAppRefreshDiscovery(
         });
         lookupClients.set(cacheKey, client);
       }
-      return { accountId: meta.accountId ?? null, appId: meta.appId, client };
+      return { accountId: meta.accountId, appId: meta.appId, client };
     },
     async installerOrgs(scope) {
       const meta = await appService.get("installer", scope);

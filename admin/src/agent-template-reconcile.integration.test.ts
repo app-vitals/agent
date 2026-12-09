@@ -120,7 +120,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
   async function agent(
     opts: {
       specialty?: string;
-      accountId?: string | null;
+      accountId?: string;
       templateDetached?: boolean;
     } = {},
   ): Promise<string> {
@@ -128,7 +128,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
       data: {
         name: `agent-${Math.random().toString(36).slice(2)}`,
         specialty: opts.specialty ?? FIXTURE,
-        accountId: opts.accountId === undefined ? home : opts.accountId,
+        accountId: opts.accountId ?? home,
         templateDetached: opts.templateDetached ?? false,
       },
     });

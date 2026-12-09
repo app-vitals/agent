@@ -128,6 +128,7 @@ export const PLATFORM_OPS_ROUTES: readonly PlatformOpsRoute[] = [
   { method: "POST", path: "/agents/{id}/crons/{cronId}/run-now" },
   { method: "POST", path: "/agents/{id}/chat-credentials", subpaths: true },
   { method: "DELETE", path: "/agents/{id}/chat-credentials", subpaths: true },
+  { method: "PUT", path: "/agents/{id}/credential-route-groups/{group}" },
 ];
 
 /**

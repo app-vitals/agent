@@ -148,9 +148,10 @@ and disappear when the session ends.
 ### GitHub Owner Hint
 
 When `SHIPWRIGHT_GH_OWNER` is not set (for example in a Slack DM), `gh` and
-`git` need `SHIPWRIGHT_GH_OWNER=<org>` prefixed on each command, e.g.
-`SHIPWRIGHT_GH_OWNER=acme gh pr list -R acme/api`. Loop and cron runs already
-have it set.
+other `git` commands that reach GitHub need `SHIPWRIGHT_GH_OWNER=<org>`
+prefixed on each command, e.g. `SHIPWRIGHT_GH_OWNER=acme gh pr list -R acme/api`.
+Signed `git push` needs no hint: it uses the push remote's org. Loop and cron
+runs already have it set.
 
 ### Signed Commits
 

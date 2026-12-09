@@ -41,6 +41,7 @@ import type { AccountLifecycle } from "./account-lifecycle.ts";
 import type { AccountMemberService } from "./account-members.ts";
 import type { AccountOnboardingService } from "./account-onboarding.ts";
 import type { AccountService } from "./accounts.ts";
+import { resolveAdminAccountId } from "./admin-ui-account-selection.ts";
 import {
   type AgentDetailCardSlot,
   renderAgentDetailCardSlots,
@@ -56,6 +57,11 @@ import {
 import { renderZeroQuotaNotice } from "./admin-ui-account-pages.ts";
 import { registerAdminAccountsRoutes } from "./admin-ui-accounts.ts";
 import { registerAdminAuditEventsRoutes } from "./admin-ui-audit-events.ts";
+import {
+  type CredentialRouteGroupItem,
+  type CredentialRoutesCardOptions,
+  toCredentialRouteItem,
+} from "./admin-ui-credential-routes.ts";
 import type {
   GithubAppCardApp,
   GithubAppCardInstallation,
@@ -131,6 +137,7 @@ import {
   registerAdminSlackConfigTokenRoutes,
 } from "./admin-ui-slack-config-token.ts";
 import { registerAdminTemplatesRoutes } from "./admin-ui-templates.ts";
+import type { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import type { AgentCronJobService } from "./agent-cron-jobs.ts";
 import type { DeleteAgentFullyDeps } from "./agent-deletion.ts";
 import { deleteAgentFully } from "./agent-deletion.ts";
@@ -196,6 +203,7 @@ import {
   type ViewerRole,
 } from "./caller-scope.ts";
 import { buildCronHelpLookup } from "./cron-help.ts";
+import { PLATFORM_CREDENTIAL_ROUTE_GROUPS } from "./default-credential-routes.ts";
 import {
   creatorFromScope,
   type EnsureAccountMemberResult,
@@ -486,6 +494,12 @@ export interface AdminUIDeps {
    * Activity / Logs links only then. Absent renders none.
    */
   queueActivityLinks?: boolean;
+  /**
+   * Name of the cookie that persists the navbar account selection. When set,
+   * a platform admin's Agents and Chat pages default to that account; an
+   * explicit ?account= (alias ?accountId=) overrides it. Absent: all accounts.
+   */
+  accountCookieName?: string;
   agentToolService: Pick<
     AgentToolService,
     "list" | "add" | "toggle" | "remove"
@@ -513,6 +527,16 @@ export interface AdminUIDeps {
   agentMcpServerService?: Pick<
     AgentMcpServerService,
     "list" | "create" | "update" | "delete"
+  >;
+  /**
+   * Credential routes card on the Configuration section. Optional (additive
+   * to the exported AdminUIDeps); absent hides the card and 404s the group
+   * switch. `listPlatformGroups` and `setPlatformGroup` serve the TEMPORARY
+   * group switch (task 11.2 removes them).
+   */
+  agentCredentialRouteService?: Pick<
+    AgentCredentialRouteService,
+    "list" | "listPlatformGroups" | "setPlatformGroup"
   >;
   /** Records who completed an OAuth sign-in. Optional (additive). */
   mcpServerAuthorizer?: Pick<AgentMcpServerService, "markAuthorized">;
@@ -1120,21 +1144,18 @@ function normalizePluginSpec(spec: string): string {
   return spec.includes("@") ? spec : `${spec}@${DEFAULT_PLUGIN_MARKETPLACE}`;
 }
 
-interface AccountFilter {
-  accounts: { id: string; name: string }[];
-  accountId?: string;
-}
-
-/** Admin account filter state; an unknown accountId falls back to all accounts. */
-function adminAccountFilter(
-  accounts: { id: string; name: string }[],
-  requested: string | undefined,
-): AccountFilter {
-  const list = accounts.map((a) => ({ id: a.id, name: a.name }));
-  const accountId = list.some((a) => a.id === requested)
-    ? requested
-    : undefined;
-  return { accounts: list, accountId };
+/** Account selected in the navbar: ?account= / ?accountId= > cookie > all. */
+function selectedAdminAccountId(
+  c: Context<AdminUIEnv>,
+  accounts: readonly { id: string }[],
+  cookieName: string | undefined,
+): string | undefined {
+  return resolveAdminAccountId({
+    accounts,
+    account: c.req.query("account"),
+    accountId: c.req.query("accountId"),
+    cookie: cookieName ? getCookie(c, cookieName) : undefined,
+  });
 }
 
 export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
@@ -1147,6 +1168,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     agentPluginService,
     agentMarketplaceService,
     agentMcpServerService,
+    agentCredentialRouteService,
     mcpServerAuthorizer,
     mcpOAuthConnectService,
     mcpOAuthStore,
@@ -1391,6 +1413,35 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   };
 
   const html = createHtmlResponder(appBaseUrl);
+
+  // The Credential routes card's data: routes with availability (never a
+  // value). `groups` feeds the TEMPORARY switch and is admin-only.
+  async function credentialRoutesView(
+    service: NonNullable<typeof agentCredentialRouteService>,
+    agentId: string,
+    envResult: { env: Record<string, unknown> },
+    hasGithubApp: boolean,
+    isAdmin: boolean,
+  ): Promise<{
+    credentialRoutes: ReturnType<typeof toCredentialRouteItem>[];
+    credentialRoutesCard?: CredentialRoutesCardOptions;
+  }> {
+    const input = {
+      envKeys: new Set(Object.keys(envResult.env)),
+      hasGithubApp,
+    };
+    const routes = (await service.list(agentId)).map((v) =>
+      toCredentialRouteItem(v, input),
+    );
+    if (!isAdmin) return { credentialRoutes: routes };
+    const on = new Set<string>(await service.listPlatformGroups(agentId));
+    const groups: CredentialRouteGroupItem[] =
+      PLATFORM_CREDENTIAL_ROUTE_GROUPS.map((name) => ({
+        name,
+        enabled: on.has(name),
+      }));
+    return { credentialRoutes: routes, credentialRoutesCard: { groups } };
+  }
 
   // ─── Login / OAuth / Logout ───────────────────────────────────────────────
 
@@ -1884,13 +1935,15 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
     // SSP-5.2: admins get an Account column.
     let accountNames: Map<string, string> | undefined;
-    let accountFilter: AccountFilter | undefined;
     let visibleAgents = agents;
     if (c.var.isAdmin && accountServices) {
       const accountList = await accountServices.accounts.listWithCounts();
       accountNames = new Map(accountList.map((a) => [a.id, a.name]));
-      accountFilter = adminAccountFilter(accountList, c.req.query("accountId"));
-      const selected = accountFilter.accountId;
+      const selected = selectedAdminAccountId(
+        c,
+        accountList,
+        deps.accountCookieName,
+      );
       if (selected) {
         visibleAgents = agents.filter((a) => a.accountId === selected);
       }
@@ -1898,7 +1951,6 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     return html(
       renderAgentsPage(visibleAgents, c.var.userEmail, c.var.isAdmin, tzOf(c), {
         accountNames,
-        accountFilter,
         queueActivityLinks: deps.queueActivityLinks,
         successMsg,
         manualSteps,
@@ -3224,7 +3276,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                                 ? "MCP server disconnected."
                                 : successParam === "template_settings_applied"
                                   ? "Template settings applied."
-                                  : undefined;
+                                  : successParam === "credential_group_on"
+                                    ? "Platform route group switched on."
+                                    : successParam === "credential_group_off"
+                                      ? "Platform route group switched off."
+                                      : undefined;
     const warningParam = c.req.query("warning");
     const warning =
       warningParam === "restrict_slack_no_members"
@@ -3364,6 +3420,15 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           ),
           pageHelp: deps.pageHelp?.("agent-detail"),
           marketplaces,
+          ...(agentCredentialRouteService
+            ? await credentialRoutesView(
+                agentCredentialRouteService,
+                agentId,
+                envResult,
+                githubApp !== null,
+                c.var.isAdmin,
+              )
+            : {}),
           ...(agentMcpServerService
             ? {
                 mcpServers: await Promise.all(
@@ -4465,6 +4530,61 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
     return c.redirect(mcpBack(agentId), 302);
   }
+
+  // ─── Platform route group switch (TEMPORARY, task 11.2 removes it) ─────────
+  // Operator-only (admin session), unlike the other card routes: a
+  // non-admin account owner may see the card but not switch a group. The
+  // change is audited with the group name as target (no values involved).
+  app.post(
+    "/admin/agents/:id/credential-route-groups/:group",
+    requireAuth,
+    async (c) => {
+      const agentId = c.req.param("id") ?? "";
+      const group = c.req.param("group") ?? "";
+      if (c.var.isAdmin !== true) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      if (!agentCredentialRouteService) {
+        return new Response("Not found", { status: 404 });
+      }
+      const back = (query: Record<string, string>) =>
+        c.redirect(agentSectionPath(agentId, "configuration", query), 302);
+      if (
+        !(PLATFORM_CREDENTIAL_ROUTE_GROUPS as readonly string[]).includes(group)
+      ) {
+        return back({ error: "unknown route group" });
+      }
+      let enabled: boolean;
+      try {
+        const flag = (await c.req.formData()).get("enabled")?.toString();
+        if (flag !== "true" && flag !== "false") {
+          return back({ error: "enabled must be true or false" });
+        }
+        enabled = flag === "true";
+      } catch {
+        return back({ error: "enabled must be true or false" });
+      }
+      try {
+        await agentCredentialRouteService.setPlatformGroup(
+          agentId,
+          group,
+          enabled,
+        );
+      } catch (err) {
+        if (
+          err instanceof UnprocessableEntityError ||
+          err instanceof NotFoundError
+        ) {
+          return back({ error: err.message });
+        }
+        throw err;
+      }
+      stageConfigAudit(c, { keys: [group], changed: { enabled } });
+      return back({
+        success: enabled ? "credential_group_on" : "credential_group_off",
+      });
+    },
+  );
 
   app.post("/admin/agents/:id/mcp-servers", requireAuth, (c) =>
     mcpServerRoute(c, async (agentId, service, form) => {
@@ -5904,6 +6024,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       ...accountServices,
       agents: agentService,
       provisioner,
+      selectedAccountId: (c, accounts) =>
+        selectedAdminAccountId(c, accounts, deps.accountCookieName),
       html,
     });
   }
@@ -5914,6 +6036,16 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     registerAdminAuditEventsRoutes(app, {
       requireAuth,
       reader: deps.auditEvents,
+      ...(accountServices
+        ? {
+            defaultAccountId: async (c: Context<AdminUIEnv>) =>
+              selectedAdminAccountId(
+                c,
+                await accountServices.accounts.listWithCounts(),
+                deps.accountCookieName,
+              ),
+          }
+        : {}),
       settingsNav,
       html,
     });
@@ -5972,19 +6104,21 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   app.get("/admin/chat", requireAuth, async (c) => {
     const requestedAgentId = c.req.query("agentId") || undefined;
     const q = c.req.query("q") || undefined;
-    // Admin account filter: narrows the agent picker only. Every thread,
-    // message and upload route still goes through canAccessChat.
-    let accountFilter: AccountFilter | undefined;
+    // The navbar account selection narrows the agent picker only. Every
+    // thread, message and upload route still goes through canAccessChat.
+    let selectedAccountId: string | undefined;
     let agents: AgentOption[];
     if (c.var.isAdmin) {
       agents = await agentService.listOptions();
       if (accountServices) {
-        accountFilter = adminAccountFilter(
+        selectedAccountId = selectedAdminAccountId(
+          c,
           await accountServices.accounts.listWithCounts(),
-          c.req.query("accountId"),
+          deps.accountCookieName,
         );
-        const selected = accountFilter.accountId;
-        if (selected) agents = agents.filter((a) => a.accountId === selected);
+        if (selectedAccountId) {
+          agents = agents.filter((a) => a.accountId === selectedAccountId);
+        }
       }
     } else {
       agents = (await resolveAccessibleAgents(c.var.userEmail, false)).map(
@@ -6000,18 +6134,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
     // An admin's stale agent from outside the selected account is ignored.
     const selectedAgentId =
-      accountFilter?.accountId && !inList ? undefined : requestedAgentId;
+      selectedAccountId && !inList ? undefined : requestedAgentId;
 
     if (!chatClient) {
       return html(
-        renderChatPage(
-          agents,
-          selectedAgentId,
-          null,
-          c.var.userEmail,
-          q,
-          accountFilter,
-        ),
+        renderChatPage(agents, selectedAgentId, null, c.var.userEmail, q),
       );
     }
 
@@ -6033,14 +6160,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
 
     return html(
-      renderChatPage(
-        agents,
-        selectedAgentId,
-        threads,
-        c.var.userEmail,
-        q,
-        accountFilter,
-      ),
+      renderChatPage(agents, selectedAgentId, threads, c.var.userEmail, q),
     );
   });
 

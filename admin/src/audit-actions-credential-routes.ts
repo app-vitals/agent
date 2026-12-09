@@ -31,4 +31,23 @@ export const AUDIT_ACTIONS_CREDENTIAL_ROUTES: readonly AuditActionEntry[] = [
     targetParam: "routeId",
     agentParam: "id",
   },
+  // Temporary migration tooling (CREDENTIAL-HIDING-10.2): the handler stages
+  // only the group name and the enabled flag.
+  {
+    method: "PUT",
+    path: "/agents/:id/credential-route-groups/:group",
+    action: "agent.credential-route-group.update",
+    targetType: "credential-route-group",
+    targetParam: "group",
+    agentParam: "id",
+  },
+  // The Credential routes card form (admin UI) for the same switch.
+  {
+    method: "POST",
+    path: "/admin/agents/:id/credential-route-groups/:group",
+    action: "agent.credential-route-group.update",
+    targetType: "credential-route-group",
+    targetParam: "group",
+    agentParam: "id",
+  },
 ];

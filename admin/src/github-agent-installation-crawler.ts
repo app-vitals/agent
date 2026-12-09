@@ -29,88 +29,6 @@ import {
 } from "./installation-ports.ts";
 import { identityOf } from "./installation-repos-service.ts";
 
-/**
- * SnapshotKey.accountId for an agent with no account (the deployment-wide
- * installer/App pair). The cache requires a non-empty accountId.
- */
-export const DEPLOYMENT_WIDE_ACCOUNT_KEY: string = "deployment";
-
-/**
- * The SnapshotKey.accountId values a lookup reads for an agent: its own
- * account (when it has one) plus DEPLOYMENT_WIDE_ACCOUNT_KEY, where the
- * crawler files deployment-wide App snapshots. A null/empty account reads only
- * the deployment key. Note: a real account literally named "deployment" would
- * collide with this fallback key; that is known and deliberately not fixed.
- */
-export function lookupAccountKeys(accountId?: string | null): string[] {
-  return accountId
-    ? [accountId, DEPLOYMENT_WIDE_ACCOUNT_KEY]
-    : [DEPLOYMENT_WIDE_ACCOUNT_KEY];
-}
-
-export interface LookupKeysForAppOptions {
-  accountId?: string | null;
-}
-
-/**
- * lookupAccountKeys for an agent whose lookup App resolved to `app`. The
- * deployment key holds snapshots of the deployment-wide App only, so it is
- * left out when the agent uses its own account's App and no deployment-wide
- * lookup App exists any more (a removed App's cache must not leak to accounts).
- * `hasDeploymentApp` is asked only in that case.
- */
-export async function lookupKeysForApp(
-  app: LookupKeysForAppOptions,
-  accountId: string | null | undefined,
-  hasDeploymentApp: () => Promise<boolean>,
-): Promise<string[]> {
-  if (app.accountId && !(await hasDeploymentApp())) return [app.accountId];
-  return lookupAccountKeys(accountId);
-}
-
-export interface GetAccessRowsAcrossKeysQuery {
-  accountId?: string | null;
-  org: string;
-  username: string;
-  repos: string[];
-}
-
-export interface GetAccessRowsAcrossKeysStore<R> {
-  getAccessRows(query: {
-    accountId: string;
-    org: string;
-    username: string;
-    repos: string[];
-  }): Promise<R[]>;
-}
-
-/**
- * Reads per-user access rows under every key in lookupAccountKeys(accountId)
- * and merges them. The writer files rows under the resolved lookup App's scope
- * key, which is DEPLOYMENT_WIDE_ACCOUNT_KEY when an account's agent falls back
- * to a deployment-wide lookup App, so a single-key read under the agent's own
- * account finds nothing. For the same repo the agent's own account row wins
- * over the deployment row. Read-side only; the store keeps its single-key shape.
- */
-export async function getAccessRowsAcrossKeys<R extends { repo: string }>(
-  store: GetAccessRowsAcrossKeysStore<R>,
-  query: GetAccessRowsAcrossKeysQuery,
-): Promise<R[]> {
-  const merged = new Map<string, R>();
-  for (const accountId of lookupAccountKeys(query.accountId)) {
-    const rows = await store.getAccessRows({
-      accountId,
-      org: query.org,
-      username: query.username,
-      repos: query.repos,
-    });
-    for (const row of rows) {
-      if (!merged.has(row.repo)) merged.set(row.repo, row);
-    }
-  }
-  return [...merged.values()];
-}
-
 /** The slice of the installer client the crawl needs. */
 export interface AgentInstallationClient {
   listOrgInstallations: InstallationRepoClient["listOrgInstallations"];
@@ -201,7 +119,9 @@ export type AgentInstallationCrawlResult =
   /** The agent App has no installation on the org; recorded as an empty, complete snapshot. */
   | { outcome: "not_installed"; pagesFetched: 0; swept: number }
   /** The agent has no GitHub App; nothing was read or written. */
-  | { outcome: "skipped_no_app_id"; pagesFetched: 0 };
+  | { outcome: "skipped_no_app_id"; pagesFetched: 0 }
+  /** The agent has no account, so its App snapshots have no key: nothing was read or written. */
+  | { outcome: "skipped_no_account"; pagesFetched: 0 };
 
 export interface CrawlAgentInstallationOptions {
   agent: Pick<
@@ -226,8 +146,11 @@ export async function crawlAgentInstallation(
   if (agent.appId === undefined) {
     return { outcome: "skipped_no_app_id", pagesFetched: 0 };
   }
+  if (!agent.accountId) {
+    return { outcome: "skipped_no_account", pagesFetched: 0 };
+  }
   const key: SnapshotKey = {
-    accountId: agent.accountId || DEPLOYMENT_WIDE_ACCOUNT_KEY,
+    accountId: agent.accountId,
     appKind: "agent",
     appRef: String(agent.appId),
     org,

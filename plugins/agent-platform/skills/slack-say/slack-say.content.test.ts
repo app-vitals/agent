@@ -21,7 +21,9 @@ describe("slack-say skill", () => {
   });
 
   test("states the no-channel behavior", () => {
-    expect(SKILL).toMatch(/`SLACK_CHANNEL_ID` empty or unset[^\n]*skip the post/);
+    expect(SKILL).toMatch(
+      /`SLACK_CHANNEL_ID` empty or unset[^\n]*skip the post/,
+    );
   });
 
   test("documents the allowedTools requirement", () => {
