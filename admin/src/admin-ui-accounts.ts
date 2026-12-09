@@ -57,6 +57,11 @@ export interface AdminAccountsRouteDeps {
   provisioner: Pick<AgentProvisioner, "reconcile">;
   /** Settings sidebar nav (SGL-2.3). */
   settingsNav?: SettingsNav;
+  /** Navbar account selection (undefined = all accounts). */
+  selectedAccountId?: (
+    c: Context<AdminUIEnv>,
+    accounts: readonly { id: string }[],
+  ) => string | undefined;
   html: (content: string, opts?: { status?: number }) => Response;
 }
 
@@ -85,11 +90,13 @@ export function registerAdminAccountsRoutes(
         );
       }),
     );
+    const selectedAccountId = deps.selectedAccountId?.(c, accounts);
     return deps.html(
       renderAccountsListPage({
         userEmail: c.var.userEmail,
         accounts,
         owners,
+        ...(selectedAccountId ? { selectedAccountId } : {}),
         ...(deps.settingsNav ? { nav: deps.settingsNav } : {}),
       }),
     );

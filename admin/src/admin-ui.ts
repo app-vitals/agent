@@ -6024,6 +6024,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       ...accountServices,
       agents: agentService,
       provisioner,
+      selectedAccountId: (c, accounts) =>
+        selectedAdminAccountId(c, accounts, deps.accountCookieName),
       html,
     });
   }
@@ -6034,6 +6036,16 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     registerAdminAuditEventsRoutes(app, {
       requireAuth,
       reader: deps.auditEvents,
+      ...(accountServices
+        ? {
+            defaultAccountId: async (c: Context<AdminUIEnv>) =>
+              selectedAdminAccountId(
+                c,
+                await accountServices.accounts.listWithCounts(),
+                deps.accountCookieName,
+              ),
+          }
+        : {}),
       settingsNav,
       html,
     });

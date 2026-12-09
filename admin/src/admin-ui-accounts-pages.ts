@@ -43,6 +43,8 @@ interface AccountsListPageOpts {
   accounts: AccountWithCounts[];
   /** accountId -> owner emails. */
   owners: Map<string, string[]>;
+  /** Account selected in the navbar; its row is marked. */
+  selectedAccountId?: string;
   /** Settings sidebar nav; defaults to the base Account/Accounts nav. */
   nav?: SettingsNav;
 }
@@ -54,8 +56,9 @@ export function renderAccountsListPage(opts: AccountsListPageOpts): string {
       : opts.accounts
           .map((a) => {
             const owners = opts.owners.get(a.id) ?? [];
-            return `<tr>
-    <td><a href="${ADMIN_ACCOUNTS_PATH}/${escapeHtml(a.id)}" class="agent-link">${escapeHtml(a.name)}</a></td>
+            const selected = a.id === opts.selectedAccountId;
+            return `<tr${selected ? ' class="selected-account" aria-current="true"' : ""}>
+    <td><a href="${ADMIN_ACCOUNTS_PATH}/${escapeHtml(a.id)}" class="agent-link">${escapeHtml(a.name)}</a>${selected ? ' <span class="badge badge-green">Selected</span>' : ""}</td>
     <td>${owners.length ? owners.map(escapeHtml).join(", ") : "—"}</td>
     <td>${a.memberCount}</td>
     <td>${a.agentCount} / ${a.maxAgents}</td>
