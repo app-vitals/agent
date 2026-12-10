@@ -6,8 +6,10 @@
  * audience, expiry, not-before and nonce. Discovery documents and key sets
  * are cached in memory; an unknown key id triggers one key-set refetch
  * (key rotation), at most once per URL per cooldown window, and concurrent
- * fetches of one URL share a single request. The fetch function is
- * injectable. Error messages never include the token.
+ * fetches of one URL share a single request. Each fetch is bounded by a
+ * timeout so a hung request cannot pin the shared in-flight promise. The
+ * fetch function is injectable. Network, timeout and parse failures surface
+ * as OidcIdTokenError. Error messages never include the token.
  */
 
 import { decodeHeader, verifyWithJwks } from "hono/utils/jwt/jwt";
@@ -20,6 +22,7 @@ export const GOOGLE_JWKS_URL: string =
   "https://www.googleapis.com/oauth2/v3/certs";
 const CACHE_TTL_MS = 60 * 60 * 1000;
 const REFRESH_COOLDOWN_MS = 30 * 1000;
+const FETCH_TIMEOUT_MS = 5 * 1000;
 const CLOCK_TOLERANCE_SECONDS = 60;
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -56,6 +59,8 @@ export interface OidcKeyCacheOptions {
   ttlMs?: number;
   /** Minimum interval between forced (unknown key id) refetches of one URL. */
   refreshCooldownMs?: number;
+  /** Abort a discovery or key set fetch after this many milliseconds. */
+  fetchTimeoutMs?: number;
 }
 
 export class OidcIdTokenError extends Error {
@@ -82,6 +87,7 @@ export class OidcKeyCache {
   private readonly now: () => number;
   private readonly ttlMs: number;
   private readonly refreshCooldownMs: number;
+  private readonly fetchTimeoutMs: number;
   private readonly entries = new Map<string, CachedKeys>();
   private readonly lastForcedAt = new Map<string, number>();
   private readonly inFlight = new Map<string, Promise<HonoJsonWebKey[]>>();
@@ -91,14 +97,31 @@ export class OidcKeyCache {
     this.now = opts?.now ?? Date.now;
     this.ttlMs = opts?.ttlMs ?? CACHE_TTL_MS;
     this.refreshCooldownMs = opts?.refreshCooldownMs ?? REFRESH_COOLDOWN_MS;
+    this.fetchTimeoutMs = opts?.fetchTimeoutMs ?? FETCH_TIMEOUT_MS;
   }
 
+  /**
+   * Fetches and parses a JSON document. The timeout covers the response
+   * body too; network, timeout and parse failures become OidcIdTokenError
+   * without the underlying cause.
+   */
   async getJson(url: string): Promise<unknown> {
-    const res = await this.fetchFn(url);
+    let res: Response;
+    try {
+      res = await this.fetchFn(url, {
+        signal: AbortSignal.timeout(this.fetchTimeoutMs),
+      });
+    } catch {
+      throw new OidcIdTokenError(`Fetching ${url} failed`);
+    }
     if (!res.ok) {
       throw new OidcIdTokenError(`Fetching ${url} failed (${res.status})`);
     }
-    return res.json();
+    try {
+      return await res.json();
+    } catch {
+      throw new OidcIdTokenError(`Fetching ${url} failed (invalid JSON)`);
+    }
   }
 
   async getKeys(url: string, forceRefresh = false): Promise<HonoJsonWebKey[]> {
@@ -157,7 +180,8 @@ export function oktaKeySource(
       if (!doc || typeof doc.jwks_uri !== "string") {
         throw new OidcIdTokenError("Discovery document has no jwks_uri");
       }
-      if (doc.issuer !== undefined && doc.issuer !== issuer) {
+      // OIDC Discovery 1.0 §4.3: issuer is required and must match exactly.
+      if (doc.issuer !== issuer) {
         throw new OidcIdTokenError("Discovery document issuer mismatch");
       }
       cached = { url: doc.jwks_uri, at: now() };
@@ -199,13 +223,19 @@ export async function validateIdToken(
   if (header.alg !== "RS256") fail("algorithm not allowed");
   if (typeof header.kid !== "string" || !header.kid) fail("missing key id");
 
-  const jwksUrl = await keySource.getJwksUrl();
-  let keys = await cache.getKeys(jwksUrl);
-  if (!keys.some((k) => k.kid === header.kid)) {
-    // Key rotation: refetch once (rate limited per URL by the cache).
-    keys = await cache.getKeys(jwksUrl, true);
-    if (!keys.some((k) => k.kid === header.kid)) fail("unknown key id");
+  let keys: HonoJsonWebKey[];
+  try {
+    const jwksUrl = await keySource.getJwksUrl();
+    keys = await cache.getKeys(jwksUrl);
+    if (!keys.some((k) => k.kid === header.kid)) {
+      // Key rotation: refetch once (rate limited per URL by the cache).
+      keys = await cache.getKeys(jwksUrl, true);
+    }
+  } catch (err) {
+    if (err instanceof OidcIdTokenError) throw err;
+    return fail("signing keys unavailable");
   }
+  if (!keys.some((k) => k.kid === header.kid)) fail("unknown key id");
 
   let payload: Record<string, unknown>;
   try {

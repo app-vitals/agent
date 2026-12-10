@@ -357,6 +357,108 @@ describe("OidcKeyCache forced refetch", () => {
   });
 });
 
+describe("OidcKeyCache fetch failures", () => {
+  const SECRET_CAUSE = "getaddrinfo ENOTFOUND internal-host-xyz";
+
+  async function rejection(p: Promise<unknown>): Promise<Error> {
+    let err: unknown;
+    try {
+      await p;
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(OidcIdTokenError);
+    return err as Error;
+  }
+
+  test("a hung fetch times out and clears the in-flight entry", async () => {
+    const calls: string[] = [];
+    let hang = true;
+    const fetchFn = ((url: string, init?: RequestInit) => {
+      calls.push(String(url));
+      if (!hang) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ keys: [keyA.jwk] }), { status: 200 }),
+        );
+      }
+      // Never settles on its own; only the abort signal ends it.
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () =>
+          reject(init.signal?.reason),
+        );
+      });
+    }) as unknown as typeof fetch;
+    const cache = new OidcKeyCache({ fetchFn, fetchTimeoutMs: 20 });
+    const first = cache.getKeys(JWKS_URL);
+    const shared = cache.getKeys(JWKS_URL, true);
+    await rejection(first);
+    await rejection(shared);
+    expect(calls).toHaveLength(1);
+    hang = false;
+    const keys = await cache.getKeys(JWKS_URL);
+    expect(keys[0]?.kid).toBe("kid-a");
+    expect(calls).toHaveLength(2);
+  });
+
+  test("a rejecting fetch surfaces as OidcIdTokenError without the cause", async () => {
+    const fetchFn = (async () => {
+      throw new TypeError(SECRET_CAUSE);
+    }) as unknown as typeof fetch;
+    const cache = new OidcKeyCache({ fetchFn });
+    const err = await rejection(cache.getKeys(JWKS_URL));
+    expect(err.message).not.toContain(SECRET_CAUSE);
+  });
+
+  test("an invalid JSON body surfaces as OidcIdTokenError", async () => {
+    const fetchFn = (async () =>
+      new Response("<html>not json", {
+        status: 200,
+      })) as unknown as typeof fetch;
+    const cache = new OidcKeyCache({ fetchFn });
+    const err = await rejection(cache.getKeys(JWKS_URL));
+    expect(err.message).not.toContain("<html>");
+  });
+
+  test("validateIdToken maps a rejecting fetch to OidcIdTokenError", async () => {
+    const fetchFn = (async () => {
+      throw new TypeError(SECRET_CAUSE);
+    }) as unknown as typeof fetch;
+    const t = await sign(keyA, goodClaims());
+    const p = validateIdToken({
+      token: t,
+      issuers: [ISSUER],
+      clientId: CLIENT,
+      expectedNonce: NONCE,
+      keySource: { getJwksUrl: async () => JWKS_URL },
+      keyCache: new OidcKeyCache({ fetchFn }),
+      now: () => NOW * 1000,
+    });
+    await rejects(p, t);
+    const err = await rejection(p);
+    expect(err.message).not.toContain(SECRET_CAUSE);
+  });
+
+  test("validateIdToken wraps a key source that throws a non-OIDC error", async () => {
+    const t = await sign(keyA, goodClaims());
+    const p = validateIdToken({
+      token: t,
+      issuers: [ISSUER],
+      clientId: CLIENT,
+      expectedNonce: NONCE,
+      keySource: {
+        getJwksUrl: async () => {
+          throw new SyntaxError(SECRET_CAUSE);
+        },
+      },
+      keyCache: new OidcKeyCache(),
+      now: () => NOW * 1000,
+    });
+    const err = await rejection(p);
+    expect(err.message).toContain("signing keys unavailable");
+    expect(err.message).not.toContain(SECRET_CAUSE);
+  });
+});
+
 describe("key sources", () => {
   test("okta resolves the JWKS URL from discovery and caches it", async () => {
     const calls: string[] = [];
@@ -400,6 +502,15 @@ describe("key sources", () => {
           status: 200,
         },
       )) as unknown as typeof fetch;
+    const src = oktaKeySource(ISSUER, new OidcKeyCache({ fetchFn }));
+    await expect(src.getJwksUrl()).rejects.toBeInstanceOf(OidcIdTokenError);
+  });
+
+  test("okta rejects a discovery document without an issuer", async () => {
+    const fetchFn = (async () =>
+      new Response(JSON.stringify({ jwks_uri: JWKS_URL }), {
+        status: 200,
+      })) as unknown as typeof fetch;
     const src = oktaKeySource(ISSUER, new OidcKeyCache({ fetchFn }));
     await expect(src.getJwksUrl()).rejects.toBeInstanceOf(OidcIdTokenError);
   });
