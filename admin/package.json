@@ -12,7 +12,7 @@
   },
   "type": "module",
   "main": "src/server.ts",
-  "description": "Shipwright admin service \u2014 CRUD API + UI for agents, env vars, cron jobs, tokens, tools, and plugins",
+  "description": "Shipwright admin service — CRUD API + UI for agents, env vars, cron jobs, tokens, tools, and plugins",
   "exports": {
     ".": "./src/server.ts",
     "./brand-tokens.json": "./src/brand-tokens.json",
