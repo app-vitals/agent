@@ -186,7 +186,7 @@ interface RawRow {
 
 interface StoreDelegate {
   findMany(args: Record<string, unknown>): Promise<RawRow[]>;
-  update(args: Record<string, unknown>): Promise<unknown>;
+  updateMany(args: Record<string, unknown>): Promise<{ count: number }>;
 }
 
 interface StoreAccess {
@@ -380,10 +380,16 @@ export async function applySecretReencrypt(
               row[entry.column],
               encrypt(plain, keyHex),
             );
-            await delegate.update({
-              where: { id: row.id },
+            // Compare-and-set: only write if the row is unchanged since the scan.
+            const { count } = await delegate.updateMany({
+              where: {
+                id: row.id,
+                [entry.column]: { equals: row[entry.column] },
+              },
               data: { [entry.column]: data },
             });
+            if (count !== 1)
+              throw new Error(`row changed during apply: ${label}`);
             await options.hooks?.afterWrite?.(label);
             const back = (
               await delegate.findMany({
