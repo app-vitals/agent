@@ -8859,8 +8859,21 @@ describe("admin API — review request and retention settings", () => {
     }
   });
 
-  it("POST /agents accepts both fields and still returns defaults for unset ones", async () => {
-    const app = createAdminApp(makeMockDeps());
+  it("POST /agents forwards both fields to the service and omits them when unset", async () => {
+    const base = makeMockDeps();
+    const seen: Array<Record<string, unknown>> = [];
+    const app = createAdminApp({
+      ...base,
+      agentService: {
+        ...base.agentService,
+        create: async (...args) => {
+          seen.push(args[0] as unknown as Record<string, unknown>);
+          return base.agentService.create(
+            ...(args as Parameters<typeof base.agentService.create>),
+          );
+        },
+      },
+    });
     const res = await app.request("/agents", {
       method: "POST",
       body: JSON.stringify({
@@ -8875,5 +8888,19 @@ describe("admin API — review request and retention settings", () => {
       },
     });
     expect(res.status).toBe(200);
+    expect(seen[0]?.reviewOnRequest).toBe(false);
+    expect(seen[0]?.reviewRetentionDays).toBe(7);
+
+    const res2 = await app.request("/agents", {
+      method: "POST",
+      body: JSON.stringify({ name: "Other Agent", specialty: "coding" }),
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `admin_session=${cookie}`,
+      },
+    });
+    expect(res2.status).toBe(200);
+    expect(seen[1]).not.toHaveProperty("reviewOnRequest");
+    expect(seen[1]).not.toHaveProperty("reviewRetentionDays");
   });
 });
