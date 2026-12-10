@@ -234,6 +234,129 @@ describe("validateIdToken", () => {
   });
 });
 
+describe("OidcKeyCache forced refetch", () => {
+  function cacheSetup(fail: () => boolean = () => false) {
+    const calls: string[] = [];
+    let clock = NOW * 1000;
+    let release: (() => void) | undefined;
+    let gate: Promise<void> | undefined;
+    const fetchFn = (async (url: string) => {
+      calls.push(String(url));
+      if (gate) await gate;
+      if (fail()) return new Response("down", { status: 503 });
+      return new Response(JSON.stringify({ keys: [keyA.jwk] }), {
+        status: 200,
+      });
+    }) as unknown as typeof fetch;
+    const cache = new OidcKeyCache({
+      fetchFn,
+      now: () => clock,
+      refreshCooldownMs: 30_000,
+    });
+    return {
+      cache,
+      calls,
+      advance: (ms: number) => {
+        clock += ms;
+      },
+      hold: () => {
+        gate = new Promise((r) => {
+          release = r;
+        });
+      },
+      release: () => {
+        gate = undefined;
+        release?.();
+      },
+    };
+  }
+
+  const unknownKid = () => sign(keyB, goodClaims());
+  const validateWith = (cache: OidcKeyCache, token: string) =>
+    validateIdToken({
+      token,
+      issuers: [ISSUER],
+      clientId: CLIENT,
+      expectedNonce: NONCE,
+      keySource: { getJwksUrl: async () => JWKS_URL },
+      keyCache: cache,
+      now: () => NOW * 1000,
+    });
+
+  test("cooldown suppresses repeated refetches for unknown key ids", async () => {
+    const { cache, calls } = cacheSetup();
+    const t = await unknownKid();
+    await rejects(validateWith(cache, t), t);
+    expect(calls).toHaveLength(2);
+    for (let i = 0; i < 5; i++) {
+      let err: unknown;
+      try {
+        await validateWith(cache, t);
+      } catch (e) {
+        err = e;
+      }
+      expect((err as Error).message).toContain("unknown key id");
+    }
+    expect(calls).toHaveLength(2);
+  });
+
+  test("allows a forced refetch again after the cooldown elapses", async () => {
+    const { cache, calls, advance } = cacheSetup();
+    await cache.getKeys(JWKS_URL);
+    await cache.getKeys(JWKS_URL, true);
+    await cache.getKeys(JWKS_URL, true);
+    expect(calls).toHaveLength(2);
+    advance(29_999);
+    await cache.getKeys(JWKS_URL, true);
+    expect(calls).toHaveLength(2);
+    advance(1);
+    await cache.getKeys(JWKS_URL, true);
+    expect(calls).toHaveLength(3);
+  });
+
+  test("concurrent callers share one in-flight fetch", async () => {
+    const { cache, calls, hold, release } = cacheSetup();
+    hold();
+    const all = Promise.all([
+      cache.getKeys(JWKS_URL),
+      cache.getKeys(JWKS_URL, true),
+      cache.getKeys(JWKS_URL),
+    ]);
+    release();
+    const results = await all;
+    expect(calls).toHaveLength(1);
+    for (const keys of results) expect(keys[0]?.kid).toBe("kid-a");
+  });
+
+  test("a failed fetch does not stick", async () => {
+    let down = true;
+    const { cache, calls } = cacheSetup(() => down);
+    await expect(cache.getKeys(JWKS_URL)).rejects.toBeInstanceOf(
+      OidcIdTokenError,
+    );
+    down = false;
+    const keys = await cache.getKeys(JWKS_URL);
+    expect(keys[0]?.kid).toBe("kid-a");
+    expect(calls).toHaveLength(2);
+  });
+
+  test("a failed forced refetch keeps the cached keys and retries after cooldown", async () => {
+    let down = false;
+    const { cache, calls, advance } = cacheSetup(() => down);
+    await cache.getKeys(JWKS_URL);
+    down = true;
+    await expect(cache.getKeys(JWKS_URL, true)).rejects.toBeInstanceOf(
+      OidcIdTokenError,
+    );
+    expect((await cache.getKeys(JWKS_URL, true))[0]?.kid).toBe("kid-a");
+    expect(calls).toHaveLength(2);
+    down = false;
+    advance(30_000);
+    expect((await cache.getKeys(JWKS_URL, true))[0]?.kid).toBe("kid-a");
+    expect(calls).toHaveLength(3);
+  });
+});
+
 describe("key sources", () => {
   test("okta resolves the JWKS URL from discovery and caches it", async () => {
     const calls: string[] = [];

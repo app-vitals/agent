@@ -5,8 +5,9 @@
  * Accepts RS256 only, requires a key id, and checks signature, issuer,
  * audience, expiry, not-before and nonce. Discovery documents and key sets
  * are cached in memory; an unknown key id triggers one key-set refetch
- * (key rotation). The fetch function is injectable. Error messages never
- * include the token.
+ * (key rotation), at most once per URL per cooldown window, and concurrent
+ * fetches of one URL share a single request. The fetch function is
+ * injectable. Error messages never include the token.
  */
 
 import { decodeHeader, verifyWithJwks } from "hono/utils/jwt/jwt";
@@ -18,6 +19,7 @@ export const GOOGLE_ISSUER: string = "https://accounts.google.com";
 export const GOOGLE_JWKS_URL: string =
   "https://www.googleapis.com/oauth2/v3/certs";
 const CACHE_TTL_MS = 60 * 60 * 1000;
+const REFRESH_COOLDOWN_MS = 30 * 1000;
 const CLOCK_TOLERANCE_SECONDS = 60;
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -52,6 +54,8 @@ export interface OidcKeyCacheOptions {
   fetchFn?: typeof fetch;
   now?: () => number;
   ttlMs?: number;
+  /** Minimum interval between forced (unknown key id) refetches of one URL. */
+  refreshCooldownMs?: number;
 }
 
 export class OidcIdTokenError extends Error {
@@ -68,17 +72,25 @@ interface CachedKeys {
   fetchedAt: number;
 }
 
-/** In-memory JWKS cache with an injectable fetch function. */
+/**
+ * In-memory JWKS cache with an injectable fetch function. Forced refetches
+ * are rate limited per URL (the key id is checked before the signature, so
+ * any token can request one) and concurrent fetches share one request.
+ */
 export class OidcKeyCache {
   private readonly fetchFn: typeof fetch;
   private readonly now: () => number;
   private readonly ttlMs: number;
+  private readonly refreshCooldownMs: number;
   private readonly entries = new Map<string, CachedKeys>();
+  private readonly lastForcedAt = new Map<string, number>();
+  private readonly inFlight = new Map<string, Promise<HonoJsonWebKey[]>>();
 
   constructor(opts?: OidcKeyCacheOptions) {
     this.fetchFn = opts?.fetchFn ?? fetch;
     this.now = opts?.now ?? Date.now;
     this.ttlMs = opts?.ttlMs ?? CACHE_TTL_MS;
+    this.refreshCooldownMs = opts?.refreshCooldownMs ?? REFRESH_COOLDOWN_MS;
   }
 
   async getJson(url: string): Promise<unknown> {
@@ -90,10 +102,31 @@ export class OidcKeyCache {
   }
 
   async getKeys(url: string, forceRefresh = false): Promise<HonoJsonWebKey[]> {
+    const pending = this.inFlight.get(url);
+    if (pending) return pending;
     const hit = this.entries.get(url);
-    if (!forceRefresh && hit && this.now() - hit.fetchedAt < this.ttlMs) {
-      return hit.keys;
+    if (hit) {
+      const fresh = this.now() - hit.fetchedAt < this.ttlMs;
+      if (!forceRefresh && fresh) return hit.keys;
+      const last = this.lastForcedAt.get(url);
+      if (
+        forceRefresh &&
+        fresh &&
+        last !== undefined &&
+        this.now() - last < this.refreshCooldownMs
+      ) {
+        return hit.keys; // cooling down: serve the cached set
+      }
     }
+    if (forceRefresh) this.lastForcedAt.set(url, this.now());
+    const request = this.fetchKeys(url).finally(() => {
+      this.inFlight.delete(url);
+    });
+    this.inFlight.set(url, request);
+    return request;
+  }
+
+  private async fetchKeys(url: string): Promise<HonoJsonWebKey[]> {
     const body = (await this.getJson(url)) as { keys?: unknown } | null;
     if (!body || !Array.isArray(body.keys)) {
       throw new OidcIdTokenError("Invalid JWKS response");
@@ -169,7 +202,8 @@ export async function validateIdToken(
   const jwksUrl = await keySource.getJwksUrl();
   let keys = await cache.getKeys(jwksUrl);
   if (!keys.some((k) => k.kid === header.kid)) {
-    keys = await cache.getKeys(jwksUrl, true); // key rotation: refetch once
+    // Key rotation: refetch once (rate limited per URL by the cache).
+    keys = await cache.getKeys(jwksUrl, true);
     if (!keys.some((k) => k.kid === header.kid)) fail("unknown key id");
   }
 
