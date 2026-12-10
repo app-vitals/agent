@@ -30,14 +30,17 @@ export interface GoogleUserInfo {
 
 // ─── Interface ──────────────────────────────────────────────────────────────
 
+export interface GoogleExchangeCodeParams {
+  code: string;
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+  /** PKCE code verifier matching the challenge sent at login start. */
+  codeVerifier?: string;
+}
+
 export interface GoogleAuthClient {
-  exchangeCode(params: {
-    code: string;
-    clientId: string;
-    clientSecret: string;
-    redirectUri: string;
-    codeVerifier?: string;
-  }): Promise<GoogleTokenResponse>;
+  exchangeCode(params: GoogleExchangeCodeParams): Promise<GoogleTokenResponse>;
 
   getUserInfo(accessToken: string): Promise<GoogleUserInfo>;
 }
@@ -63,13 +66,9 @@ export class HttpGoogleAuthClient implements GoogleAuthClient {
     this.fetchFn = opts?.fetchFn ?? fetch;
   }
 
-  async exchangeCode(params: {
-    code: string;
-    clientId: string;
-    clientSecret: string;
-    redirectUri: string;
-    codeVerifier?: string;
-  }): Promise<GoogleTokenResponse> {
+  async exchangeCode(
+    params: GoogleExchangeCodeParams,
+  ): Promise<GoogleTokenResponse> {
     const body = new URLSearchParams({
       code: params.code,
       client_id: params.clientId,

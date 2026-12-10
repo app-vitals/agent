@@ -31,23 +31,30 @@ export interface OktaUserInfo {
 
 // ─── Interface ──────────────────────────────────────────────────────────────
 
-export interface OktaAuthClient {
-  getAuthorizationUrl(params: {
-    clientId: string;
-    redirectUri: string;
-    state: string;
-    scope?: string;
-    codeChallenge?: string;
-    nonce?: string;
-  }): string;
+export interface OktaAuthorizationUrlParams {
+  clientId: string;
+  redirectUri: string;
+  state: string;
+  scope?: string;
+  /** PKCE S256 code challenge. */
+  codeChallenge?: string;
+  /** OIDC nonce. */
+  nonce?: string;
+}
 
-  exchangeCode(params: {
-    code: string;
-    clientId: string;
-    clientSecret: string;
-    redirectUri: string;
-    codeVerifier?: string;
-  }): Promise<OktaTokenResponse>;
+export interface OktaExchangeCodeParams {
+  code: string;
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+  /** PKCE code verifier matching the challenge sent at login start. */
+  codeVerifier?: string;
+}
+
+export interface OktaAuthClient {
+  getAuthorizationUrl(params: OktaAuthorizationUrlParams): string;
+
+  exchangeCode(params: OktaExchangeCodeParams): Promise<OktaTokenResponse>;
 
   getUserInfo(accessToken: string): Promise<OktaUserInfo>;
 }
@@ -79,14 +86,7 @@ export class HttpOktaAuthClient implements OktaAuthClient {
     this.fetchFn = opts.fetchFn ?? fetch;
   }
 
-  getAuthorizationUrl(params: {
-    clientId: string;
-    redirectUri: string;
-    state: string;
-    scope?: string;
-    codeChallenge?: string;
-    nonce?: string;
-  }): string {
+  getAuthorizationUrl(params: OktaAuthorizationUrlParams): string {
     const query = new URLSearchParams({
       client_id: params.clientId,
       redirect_uri: params.redirectUri,
@@ -103,13 +103,9 @@ export class HttpOktaAuthClient implements OktaAuthClient {
     return `${this.issuer}/v1/authorize?${query.toString()}`;
   }
 
-  async exchangeCode(params: {
-    code: string;
-    clientId: string;
-    clientSecret: string;
-    redirectUri: string;
-    codeVerifier?: string;
-  }): Promise<OktaTokenResponse> {
+  async exchangeCode(
+    params: OktaExchangeCodeParams,
+  ): Promise<OktaTokenResponse> {
     const body = new URLSearchParams({
       code: params.code,
       client_id: params.clientId,
