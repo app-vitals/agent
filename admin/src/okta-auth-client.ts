@@ -37,6 +37,8 @@ export interface OktaAuthClient {
     redirectUri: string;
     state: string;
     scope?: string;
+    codeChallenge?: string;
+    nonce?: string;
   }): string;
 
   exchangeCode(params: {
@@ -44,6 +46,7 @@ export interface OktaAuthClient {
     clientId: string;
     clientSecret: string;
     redirectUri: string;
+    codeVerifier?: string;
   }): Promise<OktaTokenResponse>;
 
   getUserInfo(accessToken: string): Promise<OktaUserInfo>;
@@ -81,6 +84,8 @@ export class HttpOktaAuthClient implements OktaAuthClient {
     redirectUri: string;
     state: string;
     scope?: string;
+    codeChallenge?: string;
+    nonce?: string;
   }): string {
     const query = new URLSearchParams({
       client_id: params.clientId,
@@ -89,6 +94,11 @@ export class HttpOktaAuthClient implements OktaAuthClient {
       scope: params.scope ?? DEFAULT_SCOPE,
       state: params.state,
     });
+    if (params.codeChallenge) {
+      query.set("code_challenge", params.codeChallenge);
+      query.set("code_challenge_method", "S256");
+    }
+    if (params.nonce) query.set("nonce", params.nonce);
 
     return `${this.issuer}/v1/authorize?${query.toString()}`;
   }
@@ -98,23 +108,26 @@ export class HttpOktaAuthClient implements OktaAuthClient {
     clientId: string;
     clientSecret: string;
     redirectUri: string;
+    codeVerifier?: string;
   }): Promise<OktaTokenResponse> {
+    const body = new URLSearchParams({
+      code: params.code,
+      client_id: params.clientId,
+      client_secret: params.clientSecret,
+      redirect_uri: params.redirectUri,
+      grant_type: "authorization_code",
+    });
+    if (params.codeVerifier) body.set("code_verifier", params.codeVerifier);
     const res = await this.fetchFn(`${this.issuer}/v1/token`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        code: params.code,
-        client_id: params.clientId,
-        client_secret: params.clientSecret,
-        redirect_uri: params.redirectUri,
-        grant_type: "authorization_code",
-      }),
+      body,
     });
 
     if (!res.ok) {
-      const body = await res.text();
+      const errBody = await res.text();
       throw new OktaAuthClientError(
-        `Token exchange failed: ${res.status} ${body}`,
+        `Token exchange failed: ${res.status} ${errBody}`,
         res.status,
       );
     }

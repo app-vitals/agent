@@ -45,6 +45,13 @@ const TYPE_RECORD = new SpecialtyTypes()
   .listTypes()
   .find((t) => t.name === TYPE) as { name: string; displayName: string };
 
+// Verifier + OIDC nonce carried by the oauth_state cookie of a login started
+// after PKCE was introduced; cookies without them are rejected.
+const PKCE_COOKIE_FIELDS = {
+  codeVerifier: "test-code-verifier",
+  oidcNonce: "test-oidc-nonce",
+};
+
 // ─── Auth redirect tests ──────────────────────────────────────────────────────
 
 /** AgentGitHubApp service double: optional primary row, records patches. */
@@ -204,7 +211,9 @@ describe("admin UI — sliding 7-day session renewal (ASX-2.1)", () => {
   it("new Google login session has a 7-day exp and cookie Max-Age", async () => {
     const nonce = "n1";
     const app = createAdminUIApp(makeMockDeps());
-    const oauthState = encodeURIComponent(JSON.stringify({ nonce }));
+    const oauthState = encodeURIComponent(
+      JSON.stringify({ nonce, ...PKCE_COOKIE_FIELDS }),
+    );
     const res = await app.request(
       `https://example.com/admin/auth/callback?state=${nonce}&code=c`,
       { headers: { Cookie: `oauth_state=${oauthState}` } },
@@ -453,7 +462,9 @@ describe("admin UI — GET /admin/auth/callback", () => {
       code: "auth-code-123",
       ...queryOverrides,
     });
-    const oauthState = encodeURIComponent(JSON.stringify({ nonce, returnTo }));
+    const oauthState = encodeURIComponent(
+      JSON.stringify({ nonce, ...PKCE_COOKIE_FIELDS, returnTo }),
+    );
     return new Request(
       `https://example.com/admin/auth/callback?${params.toString()}`,
       {
@@ -488,7 +499,7 @@ describe("admin UI — GET /admin/auth/callback", () => {
   it("state mismatch → redirects to /admin/login?error=invalid_state", async () => {
     const app = createAdminUIApp(makeMockDeps());
     const oauthState = encodeURIComponent(
-      JSON.stringify({ nonce: "stored-nonce" }),
+      JSON.stringify({ nonce: "stored-nonce", ...PKCE_COOKIE_FIELDS }),
     );
     const res = await app.request(
       new Request(
@@ -524,7 +535,9 @@ describe("admin UI — GET /admin/auth/callback", () => {
   it("access_denied param → redirects to /admin/login?error=access_denied", async () => {
     const nonce = "test-nonce-abc";
     const app = createAdminUIApp(makeMockDeps());
-    const oauthState = encodeURIComponent(JSON.stringify({ nonce }));
+    const oauthState = encodeURIComponent(
+      JSON.stringify({ nonce, ...PKCE_COOKIE_FIELDS }),
+    );
     const res = await app.request(
       new Request(
         `https://example.com/admin/auth/callback?error=access_denied&state=${nonce}`,
@@ -593,7 +606,7 @@ describe("admin UI — Google callback self-serve signup (SSP-3.1)", () => {
       `https://example.com/admin/auth/callback?state=${n}&code=auth-code-123`,
       {
         headers: {
-          Cookie: `oauth_state=${encodeURIComponent(JSON.stringify({ nonce: n }))}`,
+          Cookie: `oauth_state=${encodeURIComponent(JSON.stringify({ nonce: n, ...PKCE_COOKIE_FIELDS }))}`,
         },
       },
     );
@@ -815,7 +828,9 @@ describe("admin UI — Google callback self-serve signup (SSP-3.1)", () => {
 
   it("flag on: Okta callback never auto-provisions (403 for unknown email)", async () => {
     let called = false;
-    const oauthState = encodeURIComponent(JSON.stringify({ nonce }));
+    const oauthState = encodeURIComponent(
+      JSON.stringify({ nonce, ...PKCE_COOKIE_FIELDS }),
+    );
     const app = createAdminUIApp(
       makeMockDeps({
         selfServe: enabled,
@@ -908,7 +923,9 @@ describe("admin UI — GET /admin/auth/okta/callback", () => {
       code: "auth-code-123",
       ...queryOverrides,
     });
-    const oauthState = encodeURIComponent(JSON.stringify({ nonce, returnTo }));
+    const oauthState = encodeURIComponent(
+      JSON.stringify({ nonce, ...PKCE_COOKIE_FIELDS, returnTo }),
+    );
     return new Request(
       `https://example.com/admin/auth/okta/callback?${params.toString()}`,
       {
@@ -952,7 +969,7 @@ describe("admin UI — GET /admin/auth/okta/callback", () => {
   it("state mismatch → redirects to /admin/login?error=invalid_state", async () => {
     const app = createAdminUIApp(makeMockDeps());
     const oauthState = encodeURIComponent(
-      JSON.stringify({ nonce: "stored-nonce" }),
+      JSON.stringify({ nonce: "stored-nonce", ...PKCE_COOKIE_FIELDS }),
     );
     const res = await app.request(
       new Request(
@@ -996,7 +1013,9 @@ describe("admin UI — GET /admin/auth/okta/callback", () => {
   it("access_denied param → redirects to /admin/login?error=access_denied", async () => {
     const nonce = "test-okta-nonce-abc";
     const app = createAdminUIApp(makeMockDeps());
-    const oauthState = encodeURIComponent(JSON.stringify({ nonce }));
+    const oauthState = encodeURIComponent(
+      JSON.stringify({ nonce, ...PKCE_COOKIE_FIELDS }),
+    );
     const res = await app.request(
       new Request(
         `https://example.com/admin/auth/okta/callback?error=access_denied&state=${nonce}`,
@@ -3302,7 +3321,9 @@ describe("admin UI — member access control", () => {
       state: nonce,
       code: "auth-code-member",
     });
-    const oauthState = encodeURIComponent(JSON.stringify({ nonce }));
+    const oauthState = encodeURIComponent(
+      JSON.stringify({ nonce, ...PKCE_COOKIE_FIELDS }),
+    );
     const deps = makeMockDeps({
       googleClient: makeGoogleClient({
         getUserInfo: () =>
@@ -3406,7 +3427,9 @@ describe("admin UI — member access control", () => {
       state: nonce,
       code: "auth-code-outsider",
     });
-    const oauthState = encodeURIComponent(JSON.stringify({ nonce }));
+    const oauthState = encodeURIComponent(
+      JSON.stringify({ nonce, ...PKCE_COOKIE_FIELDS }),
+    );
     const app = createAdminUIApp(
       makeMockDeps({
         googleClient: makeGoogleClient({
@@ -7351,7 +7374,9 @@ describe("admin UI — Okta-authenticated access control", () => {
     // exchangeCode() + getUserInfo() via the makeOktaClient mock, allowlist
     // check, then completeLogin() mints the session cookie.
     const nonce = "test-okta-nonce-real-callback";
-    const oauthState = encodeURIComponent(JSON.stringify({ nonce }));
+    const oauthState = encodeURIComponent(
+      JSON.stringify({ nonce, ...PKCE_COOKIE_FIELDS }),
+    );
     const params = new URLSearchParams({ state: nonce, code: "auth-code-123" });
     const callbackApp = createAdminUIApp(
       makeMockDeps({
@@ -8378,14 +8403,18 @@ describe("admin UI — admin sign-in ensures an AccountMember", () => {
   >["ensureAccountMember"];
 
   function googleCb(nonce = "n1"): Request {
-    const oauthState = encodeURIComponent(JSON.stringify({ nonce }));
+    const oauthState = encodeURIComponent(
+      JSON.stringify({ nonce, ...PKCE_COOKIE_FIELDS }),
+    );
     return new Request(
       `https://example.com/admin/auth/callback?state=${nonce}&code=c`,
       { headers: { Cookie: `oauth_state=${oauthState}` } },
     );
   }
   function oktaCb(nonce = "n1"): Request {
-    const oauthState = encodeURIComponent(JSON.stringify({ nonce }));
+    const oauthState = encodeURIComponent(
+      JSON.stringify({ nonce, ...PKCE_COOKIE_FIELDS }),
+    );
     return new Request(
       `https://example.com/admin/auth/okta/callback?state=${nonce}&code=c`,
       { headers: { Cookie: `oauth_state=${oauthState}` } },
@@ -8669,4 +8698,122 @@ describe("admin UI — token form mint kind", () => {
       kinds: ["runtime"],
     });
   });
+});
+
+// ─── PKCE + nonce at login start and code exchange ────────────────────────────
+
+describe("admin UI — OIDC PKCE and nonce", () => {
+  function storedCookie(res: Response): Record<string, string> {
+    const raw = res.headers.get("Set-Cookie") ?? "";
+    const m = raw.match(/oauth_state=([^;]+)/);
+    return JSON.parse(decodeURIComponent((m as RegExpMatchArray)[1] as string));
+  }
+
+  async function s256(v: string): Promise<string> {
+    const { createHash } = await import("node:crypto");
+    return createHash("sha256").update(v).digest("base64url");
+  }
+
+  it("Google start sends challenge + nonce and stores verifier + nonce in the cookie", async () => {
+    const app = createAdminUIApp(makeMockDeps());
+    const res = await app.request("/admin/auth/google?returnTo=/admin/agents");
+    const url = new URL(res.headers.get("Location") ?? "");
+    const cookie = storedCookie(res);
+    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(url.searchParams.get("code_challenge")).toBe(
+      await s256(cookie.codeVerifier as string),
+    );
+    expect(url.searchParams.get("nonce")).toBe(cookie.oidcNonce as string);
+    expect(url.searchParams.get("state")).toBe(cookie.nonce as string);
+    expect(cookie.oidcNonce).not.toBe(cookie.nonce);
+    expect(cookie.returnTo).toBe("/admin/agents");
+    const raw = res.headers.get("Set-Cookie") ?? "";
+    expect(raw).toContain("HttpOnly");
+    expect(raw).toContain("Max-Age=600");
+    expect(raw).toContain("Path=/admin/auth");
+    expect(raw).toContain("SameSite=Lax");
+  });
+
+  it("Okta start sends challenge + nonce and stores verifier + nonce in the cookie", async () => {
+    const app = createAdminUIApp(makeMockDeps());
+    const res = await app.request("/admin/auth/okta");
+    const url = new URL(res.headers.get("Location") ?? "");
+    const cookie = storedCookie(res);
+    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(url.searchParams.get("code_challenge")).toBe(
+      await s256(cookie.codeVerifier as string),
+    );
+    expect(url.searchParams.get("nonce")).toBe(cookie.oidcNonce as string);
+    expect(url.searchParams.get("state")).toBe(cookie.nonce as string);
+    const raw = res.headers.get("Set-Cookie") ?? "";
+    expect(raw).toContain("HttpOnly");
+    expect(raw).toContain("Max-Age=600");
+    expect(raw).toContain("Path=/admin/auth");
+  });
+
+  const cases = [
+    ["Google", "/admin/auth/callback"],
+    ["Okta", "/admin/auth/okta/callback"],
+  ] as const;
+
+  for (const [name, path] of cases) {
+    const clientKey = name === "Google" ? "googleClient" : "oktaClient";
+    const makeClient = name === "Google" ? makeGoogleClient : makeOktaClient;
+
+    it(`${name} callback sends the stored verifier on code exchange`, async () => {
+      const seen: unknown[] = [];
+      const app = createAdminUIApp(
+        makeMockDeps({
+          [clientKey]: makeClient({
+            exchangeCode: (p: unknown) => {
+              seen.push(p);
+              return Promise.resolve({ accessToken: "t", expiresIn: 3600 });
+            },
+          }),
+        }),
+      );
+      const oauthState = encodeURIComponent(
+        JSON.stringify({ nonce: "n1", ...PKCE_COOKIE_FIELDS }),
+      );
+      const res = await app.request(
+        `https://example.com${path}?state=n1&code=c`,
+        { headers: { Cookie: `oauth_state=${oauthState}` } },
+      );
+      expect(res.status).toBe(302);
+      expect(seen).toHaveLength(1);
+      expect((seen[0] as { codeVerifier?: string }).codeVerifier).toBe(
+        PKCE_COOKIE_FIELDS.codeVerifier,
+      );
+    });
+
+    for (const missing of ["codeVerifier", "oidcNonce"] as const) {
+      it(`${name} callback rejects an old-style cookie without ${missing}`, async () => {
+        const seen: unknown[] = [];
+        const app = createAdminUIApp(
+          makeMockDeps({
+            [clientKey]: makeClient({
+              exchangeCode: (p: unknown) => {
+                seen.push(p);
+                return Promise.resolve({ accessToken: "t", expiresIn: 3600 });
+              },
+            }),
+          }),
+        );
+        const fields: Record<string, string> = { ...PKCE_COOKIE_FIELDS };
+        delete fields[missing];
+        const oauthState = encodeURIComponent(
+          JSON.stringify({ nonce: "n1", ...fields }),
+        );
+        const res = await app.request(
+          `https://example.com${path}?state=n1&code=c`,
+          { headers: { Cookie: `oauth_state=${oauthState}` } },
+        );
+        expect(res.status).toBe(302);
+        expect(res.headers.get("Location")).toBe(
+          "/admin/login?error=invalid_state",
+        );
+        expect(seen).toHaveLength(0);
+      });
+    }
+  }
 });

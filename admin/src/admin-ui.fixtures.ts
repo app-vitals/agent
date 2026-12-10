@@ -152,6 +152,8 @@ export function makeOktaClient(
         redirectUri: string;
         state: string;
         scope?: string;
+        codeChallenge?: string;
+        nonce?: string;
       }) => {
         const query = new URLSearchParams({
           client_id: params.clientId,
@@ -160,6 +162,11 @@ export function makeOktaClient(
           scope: params.scope ?? "openid profile email",
           state: params.state,
         });
+        if (params.codeChallenge) {
+          query.set("code_challenge", params.codeChallenge);
+          query.set("code_challenge_method", "S256");
+        }
+        if (params.nonce) query.set("nonce", params.nonce);
         return `${OKTA_ISSUER}/v1/authorize?${query.toString()}`;
       }),
     exchangeCode:
