@@ -16,7 +16,6 @@ import {
   renderSettingsLayout,
   type SettingsNav,
 } from "./admin-ui-settings-layout.ts";
-import { AGENT_PHASES } from "./openapi-schemas.ts";
 import { escapeHtml } from "./admin-ui-styles.ts";
 import {
   AGENT_TEMPLATE_ITEM_KINDS,
@@ -24,6 +23,7 @@ import {
   isTemplateProvisioningSettingKey,
   isTemplateSettingKey,
 } from "./agent-template-items.ts";
+import { AGENT_PHASES } from "./openapi-schemas.ts";
 
 export const ADMIN_TEMPLATES_PATH: string = "/admin/settings/templates";
 
