@@ -1706,6 +1706,10 @@ const TemplateReconcileResultSchema = z
       plugin: TemplateReconcileCountsSchema,
       cron: TemplateReconcileCountsSchema,
       marketplace: TemplateReconcileCountsSchema.optional(),
+      phaseMethodology: TemplateReconcileCountsSchema.extend({
+        failed: z.string().optional(),
+        noop: z.boolean().optional(),
+      }).optional(),
     }),
     systemCrons: z.object({
       created: z.number().int(),
@@ -1721,6 +1725,7 @@ const TemplateReconcileResultSchema = z
           "invalid_cron_schedule",
           "denylisted_env_key",
           "marketplace_conflict",
+          "phase_methodology_conflict",
         ]),
       }),
     ),

@@ -206,6 +206,20 @@ export interface PhaseMethodologyTemplateEntry {
   subagentType: string;
 }
 
+/**
+ * What a template apply/reset did to the agent's template-tracked phase rows.
+ * Optional return of applyTemplate/resetTemplate: a port that returns void
+ * reports zero counts.
+ */
+export interface PhaseMethodologyApplyResult {
+  created?: number;
+  updated?: number;
+  adopted?: number;
+  deleted?: number;
+  /** Phases left alone because a custom row differs from the template. */
+  conflicts?: string[];
+}
+
 export interface AgentPhaseMethodologyServiceLike {
   list(
     agentId: string,
@@ -220,12 +234,17 @@ export interface AgentPhaseMethodologyServiceLike {
   applyTemplate?(
     agentId: string,
     desired: PhaseMethodologyTemplateEntry[],
-  ): Promise<void>;
-  /** Optional (additive). Resets an agent's entries to a template's. */
+  ): Promise<void | PhaseMethodologyApplyResult>;
+  /**
+   * Optional (additive). Resets an agent's entries to a template's. `desired`
+   * is always the full merged template list; `only` (optional, additive)
+   * narrows the custom-row drop to that one phase.
+   */
   resetTemplate?(
     agentId: string,
     desired: PhaseMethodologyTemplateEntry[],
-  ): Promise<void>;
+    only?: string,
+  ): Promise<void | PhaseMethodologyApplyResult>;
 }
 
 export interface AgentRuntimeDeps {

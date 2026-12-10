@@ -535,6 +535,9 @@ export async function startAdmin(
     extensions,
     extensionContext,
   );
+  templateReconcileService.setPhaseMethodologyPort(
+    resolvedExtensions.agentPhaseMethodologyService,
+  );
 
   // Reassigned below, after Bun.serve() + registerGracefulShutdown() run —
   // the /health/ready handler only calls this at request time (well after

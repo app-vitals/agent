@@ -14,6 +14,11 @@ import {
   type TemplateItemPayload,
 } from "./agent-template-items.ts";
 import { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
+import type {
+  AgentPhaseMethodologyServiceLike,
+  PhaseMethodologyApplyResult,
+  PhaseMethodologyTemplateEntry,
+} from "./api.ts";
 import { NotFoundError } from "./errors.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
@@ -46,6 +51,78 @@ const registry = {
   tryGetType: (s: string) =>
     s === SPECIALIST_TYPE.name ? SPECIALIST_TYPE : undefined,
 };
+
+type PhaseRow = { subagentType: string; source: "template" | "custom" };
+
+/** An in-memory phase-methodology port with the template/custom row rules. */
+function phasePortDouble() {
+  const rows = new Map<string, Map<string, PhaseRow>>();
+  const calls: Array<{
+    method: "applyTemplate" | "resetTemplate";
+    agentId: string;
+    desired: PhaseMethodologyTemplateEntry[];
+    only?: string;
+  }> = [];
+  const state = { fail: false };
+  const of = (agentId: string) => {
+    const m = rows.get(agentId) ?? new Map<string, PhaseRow>();
+    rows.set(agentId, m);
+    return m;
+  };
+  const apply = (
+    agentId: string,
+    desired: PhaseMethodologyTemplateEntry[],
+  ): PhaseMethodologyApplyResult => {
+    const mine = of(agentId);
+    const r = { created: 0, updated: 0, adopted: 0, deleted: 0 };
+    const conflicts: string[] = [];
+    const wanted = new Set(desired.map((d) => d.phase));
+    for (const d of desired) {
+      const row = mine.get(d.phase);
+      if (!row) {
+        mine.set(d.phase, { subagentType: d.subagentType, source: "template" });
+        r.created++;
+      } else if (row.source === "template") {
+        if (row.subagentType !== d.subagentType) {
+          row.subagentType = d.subagentType;
+          r.updated++;
+        }
+      } else if (row.subagentType === d.subagentType) {
+        row.source = "template";
+        r.adopted++;
+      } else conflicts.push(d.phase);
+    }
+    for (const [phase, row] of mine) {
+      if (row.source === "template" && !wanted.has(phase)) {
+        mine.delete(phase);
+        r.deleted++;
+      }
+    }
+    return { ...r, conflicts };
+  };
+  const port: AgentPhaseMethodologyServiceLike = {
+    list: async (agentId) =>
+      [...of(agentId)].map(([phase, v]) => ({
+        phase,
+        subagentType: v.subagentType,
+      })),
+    applyTemplate: async (agentId, desired) => {
+      calls.push({ method: "applyTemplate", agentId, desired });
+      if (state.fail) throw new Error("port down");
+      return apply(agentId, desired);
+    },
+    resetTemplate: async (agentId, desired, only) => {
+      calls.push({ method: "resetTemplate", agentId, desired, only });
+      const mine = of(agentId);
+      // drop custom overrides (just `only`'s when narrowed)
+      for (const d of desired) {
+        if (only === undefined || d.phase === only) mine.delete(d.phase);
+      }
+      return apply(agentId, desired);
+    },
+  };
+  return { port, rows, of, calls, state };
+}
 
 type Item = {
   kind: AgentTemplateItemKind;
@@ -1028,6 +1105,157 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
       expect(result.status).toBe("detached");
       expect(await mkt(agentId, "mk")).toBeNull();
       expect(await mkt(agentId, "old")).not.toBeNull();
+    });
+  });
+
+  describe("phaseMethodology (port)", () => {
+    let fx: ReturnType<typeof phasePortDouble>;
+    beforeEach(() => {
+      fx = phasePortDouble();
+      service.setPhaseMethodologyPort(fx.port);
+    });
+    const phase = (key: string, subagentType: string): Item => ({
+      kind: "phaseMethodology",
+      key,
+      payload: { subagentType },
+    });
+
+    it("creates, updates in place, adopts, conflicts and deletes via applyTemplate", async () => {
+      const agentId = await agent();
+      fx.of(agentId).set("review", { subagentType: "x", source: "custom" });
+      fx.of(agentId).set("plan", { subagentType: "keep", source: "custom" });
+      fx.of(agentId).set("old", { subagentType: "o", source: "template" });
+      const t = await template(home, null, [
+        phase("dev-task", "dev"),
+        phase("review", "x"),
+        phase("plan", "other"),
+      ]);
+
+      const first = await service.reconcile(agentId);
+      expect(fx.calls.at(-1)?.desired).toEqual([
+        { phase: "dev-task", subagentType: "dev" },
+        { phase: "review", subagentType: "x" },
+        { phase: "plan", subagentType: "other" },
+      ]);
+      expect(first.counts.phaseMethodology).toEqual({
+        created: 1,
+        updated: 0,
+        adopted: 1,
+        deleted: 1,
+      });
+      expect(first.conflicts).toContainEqual({
+        kind: "phaseMethodology",
+        key: "plan",
+        reason: "phase_methodology_conflict",
+      });
+      expect(fx.of(agentId).get("plan")?.subagentType).toBe("keep");
+      expect(fx.of(agentId).get("review")?.source).toBe("template");
+
+      await setItems(t, [phase("dev-task", "dev2")]);
+      const second = await service.reconcile(agentId);
+      expect(second.counts.phaseMethodology).toMatchObject({
+        updated: 1,
+        deleted: 1,
+      });
+      expect(fx.of(agentId).get("dev-task")?.subagentType).toBe("dev2");
+      // custom rows are never deleted by the template side
+      expect(fx.of(agentId).get("plan")?.source).toBe("custom");
+    });
+
+    it("is idempotent on a second reconcile", async () => {
+      const agentId = await agent();
+      await template(home, null, [phase("dev-task", "dev")]);
+      await service.reconcile(agentId);
+      const again = await service.reconcile(agentId);
+      expect(again.counts.phaseMethodology).toEqual({
+        created: 0,
+        updated: 0,
+        adopted: 0,
+        deleted: 0,
+      });
+    });
+
+    it("leaves detached agents and unknown specialties untouched", async () => {
+      const detached = await agent({ templateDetached: true });
+      const unknown = await agent({ specialty: "nope" });
+      await template(home, null, [phase("dev-task", "dev")]);
+      await service.reconcile(detached);
+      await service.reconcile(unknown);
+      expect(fx.calls).toHaveLength(0);
+    });
+
+    it("reports a port failure without failing the other kinds, then retries", async () => {
+      const agentId = await agent();
+      await template(home, null, [
+        phase("dev-task", "dev"),
+        { kind: "plugin", key: "tpl@m" },
+      ]);
+      fx.state.fail = true;
+      const failed = await service.reconcile(agentId);
+      expect(failed.counts.phaseMethodology?.failed).toBe("port down");
+      expect((await plugin(agentId, "tpl@m"))?.source).toBe("template");
+      fx.state.fail = false;
+      const retried = await service.reconcile(agentId);
+      expect(retried.counts.phaseMethodology?.created).toBe(1);
+    });
+
+    it("reports a no-op when the port lacks the methods", async () => {
+      service.setPhaseMethodologyPort({ list: async () => [] });
+      const agentId = await agent();
+      await template(home, null, [phase("dev-task", "dev")]);
+      const r = await service.reconcile(agentId);
+      expect(r.counts.phaseMethodology?.noop).toBe(true);
+    });
+
+    it("reset calls resetTemplate with the template-defined phases", async () => {
+      const agentId = await agent();
+      await template(home, null, [
+        phase("dev-task", "dev"),
+        phase("review", "rev"),
+      ]);
+      fx.of(agentId).set("review", { subagentType: "mine", source: "custom" });
+      await service.reset(agentId);
+      const call = fx.calls.at(-1);
+      expect(call?.method).toBe("resetTemplate");
+      expect(call?.desired.map((d) => d.phase).sort()).toEqual([
+        "dev-task",
+        "review",
+      ]);
+      expect(fx.of(agentId).get("review")).toEqual({
+        subagentType: "rev",
+        source: "template",
+      });
+      // A narrowed reset still hands the port the full list, plus `only`,
+      // so the other template phases and their custom rows survive.
+      fx.of(agentId).set("review", { subagentType: "mine", source: "custom" });
+      fx.of(agentId).set("dev-task", { subagentType: "own", source: "custom" });
+      await service.reset(agentId, { kind: "phaseMethodology", key: "review" });
+      const narrowed = fx.calls.at(-1);
+      expect(narrowed?.only).toBe("review");
+      expect(narrowed?.desired.map((d) => d.phase).sort()).toEqual([
+        "dev-task",
+        "review",
+      ]);
+      expect(fx.of(agentId).get("review")).toEqual({
+        subagentType: "rev",
+        source: "template",
+      });
+      expect(fx.of(agentId).get("dev-task")).toEqual({
+        subagentType: "own",
+        source: "custom",
+      });
+      fx.of(agentId).set("dev-task", {
+        subagentType: "dev",
+        source: "template",
+      });
+      // An unknown key deletes no template rows.
+      await service.reset(agentId, { kind: "phaseMethodology", key: "nope" });
+      expect(fx.calls.at(-1)?.desired).toHaveLength(2);
+      expect(fx.of(agentId).get("dev-task")?.source).toBe("template");
+      expect(fx.of(agentId).get("review")?.source).toBe("template");
+      const n = fx.calls.length;
+      await service.reset(agentId, { kind: "env", key: "X" });
+      expect(fx.calls).toHaveLength(n);
     });
   });
 
