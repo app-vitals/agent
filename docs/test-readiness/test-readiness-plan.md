@@ -23,8 +23,8 @@ The READY verdict is against the 90% line-coverage target; merged line coverage 
 
 | Layer | Existing tests | Inventory items | Coverage gap |
 |---|---|---|---|
-| Unit | ~308 files (+15 docs content tests) | ~15 logic families | a handful of modules without a direct test (see test-migration.md Promote / deepen) |
-| Integration | 156 files | ~18 boundary families | the shared hardened-child and credential-broker entry modules without a direct test (exercised through the supervisor tests) |
+| Unit | ~328 files (+15 docs content tests) | ~15 logic families | a handful of modules without a direct test (see test-migration.md Promote / deepen) |
+| Integration | 159 files | ~18 boundary families | the shared hardened-child and credential-broker entry modules without a direct test (exercised through the supervisor tests) |
 | Smoke | 88 files | 2 apps (admin, chat) plus runtime container contract | composition-root boot for chat (runtime entrypoint boot and chat route 401/403/404 paths are already covered) |
 | E2E | 18 Playwright files | 2 journey groups (mocked, real-stack) | none identified |
 
@@ -45,7 +45,7 @@ The READY verdict is against the 90% line-coverage target; merged line coverage 
 
 | Aggregate wall-clock | Budget | Ratio |
 |---|---|---|
-| about 4.6 min | <15 min (Full PR pipeline) | 0.31 |
+| about 4.5 min | <15 min (Full PR pipeline) | 0.31 |
 
 **Tier 2 triggered:** no (yes/no — per speed-budgets' escalation formula)
 
@@ -77,7 +77,7 @@ The suite matches the blueprint: naming convention, per-layer runner configs, ca
 
 | Aggregate wall-clock | Budget | Ratio / time-to-close |
 |---|---|---|
-| about 4.6 min | <15 min (Full PR pipeline) | 0.31; about 10.4 min of headroom |
+| about 4.5 min | <15 min (Full PR pipeline) | 0.31; about 10.4 min of headroom |
 
 **Tier 2 triggered:** no (yes/no)
 
