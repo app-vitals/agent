@@ -17,22 +17,22 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
   buildProvisioner,
   platformCredentialRouteUrls,
-} from "@app-vitals/agent-admin/admin-boot-config";
+} from "../admin/src/admin-boot-config.ts";
 import {
   AgentCredentialRouteService,
   serializeAgentCredentialRoute,
-} from "@app-vitals/agent-admin/agent-credential-routes";
-import { sanitizeAgentName } from "@app-vitals/agent-admin/agent-manifest";
+} from "../admin/src/agent-credential-routes.ts";
+import { sanitizeAgentName } from "../admin/src/agent-manifest.ts";
 import {
   KubernetesAgentProvisioner,
   type KubernetesAgentProvisionerConfig,
-} from "@app-vitals/agent-admin/agent-provisioner";
-import { AgentTokenService } from "@app-vitals/agent-admin/agent-tokens";
-import { RecordedKubernetesClient } from "@app-vitals/agent-admin/kubernetes-client";
-import { createAdminPrismaClient } from "@app-vitals/agent-admin/prisma-client";
-import type { ServiceIntegration } from "@app-vitals/agent-admin/service-integration";
-import { defaultAccountId } from "@app-vitals/agent-admin/test-support/fixture-account";
-import { makeTokenCrypto } from "@app-vitals/agent-admin/token-crypto";
+} from "../admin/src/agent-provisioner.ts";
+import { AgentTokenService } from "../admin/src/agent-tokens.ts";
+import { RecordedKubernetesClient } from "../admin/src/kubernetes-client.ts";
+import { createAdminPrismaClient } from "../admin/src/prisma-client.ts";
+import type { ServiceIntegration } from "../admin/src/service-integration.ts";
+import { defaultAccountId } from "../admin/src/test-support/fixture-account.ts";
+import { makeTokenCrypto } from "../admin/src/token-crypto.ts";
 import {
   BROKER_PLACEHOLDER_TOKEN,
   BROKER_ROUTABLE_URL_VARS,

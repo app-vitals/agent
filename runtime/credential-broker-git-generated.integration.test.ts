@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { generateGitCredentialRoute } from "@app-vitals/agent-admin/default-credential-routes";
+import { generateGitCredentialRoute } from "../admin/src/default-credential-routes.ts";
 import {
   type BrokerRoute,
   createCredentialBrokerHandler,

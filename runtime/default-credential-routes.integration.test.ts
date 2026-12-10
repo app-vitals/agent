@@ -6,11 +6,11 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { validateCredentialRouteInput } from "@app-vitals/agent-admin/agent-credential-routes";
+import { validateCredentialRouteInput } from "../admin/src/agent-credential-routes.ts";
 import {
   applyDefaultCredentialRoutes,
   type DefaultCredentialRoutesOptions,
-} from "@app-vitals/agent-admin/default-credential-routes";
+} from "../admin/src/default-credential-routes.ts";
 import {
   type BrokerRoute,
   createCredentialBrokerHandler,

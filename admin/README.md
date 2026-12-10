@@ -35,6 +35,24 @@ The service listens on `http://localhost:3000` by default. Visit `/admin` for th
 | `SHIPWRIGHT_ENCRYPTION_KEY` | Recommended | 64-char hex key for AES-256-GCM encryption of stored secrets |
 | `PORT` | No | HTTP server port (defaults to `3000`) |
 
+## Package exports
+
+`@app-vitals/agent-admin` publishes an explicit `exports` map. There is no `./*` wildcard and no file-level
+subpath (`./admin-boot`, `./main`, `./openapi-schemas`, ... are gone); everything public goes through an entrypoint.
+
+| Subpath | Target |
+|---|---|
+| `.` | `./src/server.ts` |
+| `./boot`, `./ui`, `./auth`, `./services`, `./openapi`, `./testing` | `./src/entrypoints/<name>.ts` (curated; surface pinned by `expected-surface.ts`) |
+| `./prisma/client/*` | generated Prisma client (not committed) |
+| `./prisma/schema/*`, `./prisma/migrations/*` | Prisma schema and migrations |
+| `./openapi.json`, `./openapi.platform.json` | generated OpenAPI specs |
+| `./prisma.config` | Prisma CLI config |
+| `./package.json` | package manifest |
+| `./brand-tokens.json`, `./theme-tokens.json` | design tokens |
+
+`src/package-exports.unit.test.ts` fails when an export target does not exist.
+
 ## Database
 
 The admin service uses its own PostgreSQL database. Run migrations before starting:

@@ -41,6 +41,24 @@ const REPO_SCAN_FIXTURE_FILES = new Set([
   join(REPO_ROOT, "scripts", "platform-gate.unit.test.ts"),
 ]);
 
+// Tests outside admin/ that exercise admin-internal modules which have no
+// entrypoint (the exports map is curated; there is no file-level wildcard).
+// They are never published, so a relative import is the only way in. Keep
+// this list from growing: prefer an entrypoint for anything a consumer needs.
+const RELATIVE_ADMIN_TEST_FILES = new Set([
+  join(REPO_ROOT, "docs", "admin-console-glossary.content.test.ts"),
+  join(REPO_ROOT, "docs", "github-enterprise-apps.content.test.ts"),
+  join(
+    REPO_ROOT,
+    "runtime",
+    "credential-broker-git-generated.integration.test.ts",
+  ),
+  join(REPO_ROOT, "runtime", "default-credential-routes.integration.test.ts"),
+  join(REPO_ROOT, "runtime", "default-credential-routes.unit.test.ts"),
+  join(REPO_ROOT, "runtime", "default-specialty.shipped.integration.test.ts"),
+  join(REPO_ROOT, "runtime", "platform-credential-routes.integration.test.ts"),
+]);
+
 // The retired workspace name, in any module specifier.
 const RETIRED_SPECIFIER = /["'](@shipwright\/admin(?:\/[^"']*)?)["']/g;
 
@@ -189,11 +207,13 @@ describe("admin package boundary (@app-vitals/agent-admin only)", () => {
   const repoRel = (file: string) => file.slice(REPO_ROOT.length + 1);
 
   it("no file outside admin/ relatively imports an admin file", () => {
-    const violations = outsideFiles.flatMap((file) =>
-      findImportsInto(file, readFileSync(file, "utf8"), ADMIN_DIR).map(
-        (spec) => `${repoRel(file)} -> ${spec}`,
-      ),
-    );
+    const violations = outsideFiles
+      .filter((file) => !RELATIVE_ADMIN_TEST_FILES.has(file))
+      .flatMap((file) =>
+        findImportsInto(file, readFileSync(file, "utf8"), ADMIN_DIR).map(
+          (spec) => `${repoRel(file)} -> ${spec}`,
+        ),
+      );
     expect(violations).toEqual([]);
   });
 
