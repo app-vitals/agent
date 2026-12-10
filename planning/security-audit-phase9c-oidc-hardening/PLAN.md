@@ -45,3 +45,34 @@ Breaking change safety: stricter login only, plus optional interface members. Sa
 HITL scan: no task requires human steps; no new secrets or variables.
 
 Not carried: moving identity to ID token claims; refresh-token or session changes (session revocation stays tracked separately).
+
+## Pass 2 — 2026-12-10 — downstream consumer pairing for 1.2
+
+The breaking-change gate flagged task 1.2 (the PKCE and nonce change) even though its interface additions are optional: `GoogleAuthClient.exchangeCode` (also `HttpGoogleAuthClient` and the `./boot` export) now takes a named params interface instead of an inline literal, and the classifier reports that as a parameter type change. The pass-1 note "no downstream pairing" was wrong for that reason. The decision is to keep the gate as is and pair the change with the downstream consumer tasks the contract lookup returns, rather than patch the classifier.
+
+### Design
+
+- The lookup for this repo returned two downstream consumers. Each gets one task that bumps its dependency on this repo's release and checks that nothing in the consumer relies on the old inline parameter shape. The change is additive, so the expected result is a bump with no code change.
+- Each task depends on 1.2 with an `@released` gate. The gate was verified as reachable: task 1.1 in this repo carries a non-null `releasedAt`.
+- Task 1.3 (callback validation) is the behavior change. It stays dependent on 1.1 and 1.2 only; the consumer tasks do not gate it, and the merge of 1.2 still needs the gate to see these tasks in the store.
+
+### Tasks
+
+| Task | Title | Depends on |
+|---|---|---|
+| 2.1 | chore: adopt the OIDC PKCE release in consumer A | 1.2@released |
+| 2.2 | chore: adopt the OIDC PKCE release in consumer B | 1.2@released |
+
+```
+[START]
+  └─ 1.2 ─(released)─┬─ 2.1
+                     └─ 2.2
+```
+
+Breaking change safety: the classifier flags the exchange method's parameter type; structurally the change only adds one optional field, so existing callers and implementers compile unchanged. Safe to deploy standalone: yes for 2.1 and 2.2.
+
+HITL scan: no task requires human steps.
+
+Decision log:
+- Gate handling: defaulted to pairing consumer tasks (owner decision), not patching the classifier.
+- Edge gate: `@released` kept because a task in this repo has reached released.
