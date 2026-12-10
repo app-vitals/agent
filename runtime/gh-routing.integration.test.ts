@@ -26,15 +26,14 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  generateGhCredentialRoute,
-  generateGitCredentialRoute,
-} from "@app-vitals/agent-admin/default-credential-routes";
-import {
   BROKER_PLACEHOLDER_TOKEN,
   setChildEnvGhRouting,
 } from "@app-vitals/agent-lib/child-env";
+import {
+  generateGhCredentialRoute,
+  generateGitCredentialRoute,
+} from "../admin/src/default-credential-routes.ts";
 import { createRunClaude } from "./claude.ts";
-import { handleCronRequest } from "./cron-handler.ts";
 import { startBroker } from "./credential-broker-child.ts";
 import { resolveGhBinary } from "./credential-broker-gh.ts";
 import {
@@ -46,6 +45,7 @@ import {
   keepCredentialedRoutes,
   listEnabledCredentialRoutes,
 } from "./credential-broker-routes.ts";
+import { handleCronRequest } from "./cron-handler.ts";
 import { ghGraphql, ghJson } from "./gh-helpers.ts";
 import { applyGhRouting, GH_CONFIG_FILE } from "./gh-routing.ts";
 import { makeCloneRepo } from "./sync-config-clone.ts";
