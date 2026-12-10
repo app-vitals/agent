@@ -222,3 +222,54 @@ describe("provisioning setting template items", () => {
     ).toThrow("allowed: restrictSlackToMembers, githubAppWorkflows");
   });
 });
+
+describe("phaseMethodology template items", () => {
+  const item = {
+    kind: "phaseMethodology" as const,
+    key: "dev-task",
+    payload: { subagentType: "reviewer" },
+  };
+
+  it("lists phaseMethodology as an item kind", () => {
+    expect(AGENT_TEMPLATE_ITEM_KINDS).toContain("phaseMethodology");
+  });
+
+  it("is accepted with no validate method supplied", () => {
+    expect(normalizeTemplateItem(item)).toEqual(item);
+    expect(normalizeTemplateItem(item, {})).toEqual(item);
+    expect(normalizeTemplateItem(item, { validate: undefined })).toEqual(item);
+  });
+
+  it("calls the extension's validate with the phase and subagent type", () => {
+    const calls: Array<[string, string]> = [];
+    normalizeTemplateItem(item, {
+      validate: (phase, value) => {
+        calls.push([phase, value]);
+      },
+    });
+    expect(calls).toEqual([["dev-task", "reviewer"]]);
+  });
+
+  it("turns a validate failure into a 422 with the extension's message", () => {
+    const port = {
+      validate: () => {
+        throw new Error("unknown phase dev-task");
+      },
+    };
+    expect(() => normalizeTemplateItem(item, port)).toThrow(
+      UnprocessableEntityError,
+    );
+    expect(() => normalizeTemplateItem(item, port)).toThrow(
+      "unknown phase dev-task",
+    );
+  });
+
+  it("rejects a payload without a string subagentType", () => {
+    expect(() =>
+      normalizeTemplateItem({ ...item, payload: { subagentType: 3 } }),
+    ).toThrow(UnprocessableEntityError);
+    expect(() => normalizeTemplateItem({ ...item, payload: {} })).toThrow(
+      UnprocessableEntityError,
+    );
+  });
+});

@@ -102,6 +102,14 @@ describe("parseTemplateSeed", () => {
     expect(error).toContain("marketplaces and plugins");
   });
 
+  it("rejects a phaseMethodology key", () => {
+    const error = invalid(
+      JSON.stringify({ phaseMethodology: { "dev-task": "reviewer" } }),
+    );
+    expect(error).toContain("phaseMethodology");
+    expect(error).toContain("marketplaces and plugins");
+  });
+
   it("rejects a marketplaces value that is not a list", () => {
     expect(invalid(JSON.stringify({ marketplaces: {} }))).toContain(
       "marketplaces must be a list",

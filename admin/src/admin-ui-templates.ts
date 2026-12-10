@@ -241,6 +241,12 @@ export function registerAdminTemplatesRoutes(
           key,
           payload: { value: form.get("value")?.toString() === "true" },
         };
+      case "phaseMethodology":
+        return {
+          kind,
+          key,
+          payload: { subagentType: field(form, "subagentType") },
+        };
       case "cron":
         return {
           kind,

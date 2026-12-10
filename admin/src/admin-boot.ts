@@ -635,6 +635,7 @@ export async function startAdmin(
     crypto,
     specialtyRegistry,
     templateReconcileService,
+    resolvedExtensions.agentPhaseMethodologyService,
   );
   // GLC-2.4: the github-enterprise Refresh action marks the cache stale (DB
   // only). It asks the refresher (created further down) to re-discover through

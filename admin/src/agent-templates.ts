@@ -40,6 +40,7 @@ import {
   NotFoundError,
   UnprocessableEntityError,
 } from "./errors.ts";
+import type { AgentPhaseMethodologyServiceLike } from "./api.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 
@@ -146,11 +147,13 @@ const PAYLOAD_SCHEMAS = {
     ref: z.string().nullable().optional(),
   }),
   setting: z.object({ value: z.boolean() }).strict(),
+  phaseMethodology: z.object({ subagentType: z.string().min(1) }).strict(),
 } satisfies Record<AgentTemplateItemKind, z.ZodType>;
 
 /** Validates one item and returns its normalized (still plaintext) payload. */
 export function normalizeTemplateItem(
   item: TemplateItemInput,
+  phaseMethodology?: Pick<AgentPhaseMethodologyServiceLike, "validate">,
 ): TemplateItemInput & { payload: Record<string, unknown> } {
   if (!AGENT_TEMPLATE_ITEM_KINDS.includes(item.kind)) {
     throw new UnprocessableEntityError(`unknown item kind ${item.kind}`);
@@ -201,6 +204,18 @@ export function normalizeTemplateItem(
       parsed.data as { source: string; ref?: string | null },
     );
   }
+  if (item.kind === "phaseMethodology" && phaseMethodology?.validate) {
+    try {
+      phaseMethodology.validate(
+        key,
+        (parsed.data as { subagentType: string }).subagentType,
+      );
+    } catch (err) {
+      throw new UnprocessableEntityError(
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
   return { kind: item.kind, key, payload: parsed.data };
 }
 
@@ -236,6 +251,14 @@ export class AgentTemplateService {
         specialty: string | null;
       }): Promise<unknown>;
     },
+    /**
+     * Optional (additive): the extension's phase-methodology port, used to
+     * validate phaseMethodology items. Absent means they are accepted.
+     */
+    private phaseMethodology?: Pick<
+      AgentPhaseMethodologyServiceLike,
+      "validate"
+    >,
   ) {}
 
   /** Best-effort fan-out: the template write already committed. */
@@ -417,7 +440,7 @@ export class AgentTemplateService {
 
     const seen = new Set<string>();
     const items = itemsInput.map((raw) => {
-      const item = normalizeTemplateItem(raw);
+      const item = normalizeTemplateItem(raw, this.phaseMethodology);
       const id = `${item.kind}:${item.key}`;
       if (seen.has(id)) {
         throw new UnprocessableEntityError(
@@ -493,7 +516,7 @@ export class AgentTemplateService {
     input: TemplateItemInput,
   ): Promise<TemplateView> {
     const existing = await this.load(actor, templateId);
-    const item = normalizeTemplateItem(input);
+    const item = normalizeTemplateItem(input, this.phaseMethodology);
     const prior = existing.items.find(
       (it) => it.kind === item.kind && it.key === item.key,
     );
@@ -566,7 +589,7 @@ export class AgentTemplateService {
   ): Promise<ManagedItemsResult> {
     const seen = new Set<string>();
     const items = itemsInput.map((raw) => {
-      const item = normalizeTemplateItem(raw);
+      const item = normalizeTemplateItem(raw, this.phaseMethodology);
       if (!kinds.includes(item.kind)) {
         throw new UnprocessableEntityError(
           `${item.kind} item ${item.key} is not a managed kind`,

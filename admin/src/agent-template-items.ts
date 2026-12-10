@@ -28,7 +28,14 @@ export const AGENT_TEMPLATE_ITEM_KINDS = [
   "cron",
   "marketplace",
   "setting",
+  "phaseMethodology",
 ] as const;
+/**
+ * A `phaseMethodology` item (key = phase name, payload `{ subagentType }`)
+ * names the subagent type an agent uses for one pipeline phase. Phases and
+ * values are owned by the extension that supplies the phase-methodology port;
+ * the platform only validates through that port's optional `validate`.
+ */
 export type AgentTemplateItemKind = (typeof AGENT_TEMPLATE_ITEM_KINDS)[number];
 
 /**

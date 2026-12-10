@@ -110,7 +110,10 @@ export interface TemplateReconcileResult {
   status: "reconciled" | "detached" | "unknown_specialty";
   /** Template-tracked rows (system crons are counted in `systemCrons`). */
   counts: Record<
-    Exclude<AgentTemplateItemKind, "marketplace" | "setting">,
+    Exclude<
+      AgentTemplateItemKind,
+      "marketplace" | "setting" | "phaseMethodology"
+    >,
     TemplateReconcileCounts
   > & {
     /** TMK-2.3: optional so the exported shape stays additive for consumers. */
