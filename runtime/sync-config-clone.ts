@@ -38,6 +38,7 @@
  * missing again and retries it, with no explicit retry/backoff logic needed.
  */
 
+import { buildRuntimeGhEnv } from "@app-vitals/agent-lib/child-env";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -185,7 +186,7 @@ export function makeCloneRepo(
       // reaches `gh`. Mirrors setup.ts's defaultExec and cron-handler.ts,
       // which document the same gotcha. SHIPWRIGHT_GH_OWNER (GOR-1.3) is the
       // repo scope entry's org, layered over a fresh copy of process.env.
-      env: { ...process.env, SHIPWRIGHT_GH_OWNER: ownerOfRepo(repo) },
+      env: buildRuntimeGhEnv(process.env, ownerOfRepo(repo)),
       stdout: "inherit",
       stderr: "inherit",
     });

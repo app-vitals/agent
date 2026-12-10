@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
   BROKER_PLACEHOLDER_TOKEN,
   buildChildEnv,
+  buildRuntimeGhEnv,
   CHILD_ALLOWED_SECRET_ENV_VARS,
   MAPPED_ENV_VARS,
   RUNTIME_ONLY_ENV_VARS,
   resetChildEnvWarning,
   setChildEnvBrokerRouting,
+  setChildEnvGhRouting,
 } from "./child-env.ts";
 import { SECRET_ENV_VARS } from "./secret-env-vars.ts";
 
@@ -228,5 +230,63 @@ describe("buildChildEnv broker routing", () => {
     });
     const child = buildChildEnv(env, { SHIPWRIGHT_TASK_STORE_URL: "x" });
     expect(child.SHIPWRIGHT_TASK_STORE_URL).toBe("x");
+  });
+});
+
+describe("gh routing", () => {
+  const env = {
+    PATH: "/bin",
+    GH_TOKEN: "real-pat",
+    GH_TOKEN_FILE: "/data/gh-token",
+    SHIPWRIGHT_GH_BROKER_URL: "http://127.0.0.1:1",
+    SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools",
+  };
+  beforeEach(() => {
+    resetChildEnvWarning();
+    setChildEnvGhRouting(null);
+  });
+  afterEach(() => setChildEnvGhRouting(null));
+
+  test("unrouted child env keeps the gh vars unchanged", () => {
+    const out = buildChildEnv(env);
+    expect(out.GH_TOKEN).toBe("real-pat");
+    expect(out.GH_TOKEN_FILE).toBe("/data/gh-token");
+    expect(out.GH_CONFIG_DIR).toBeUndefined();
+  });
+
+  test("routed child env gets the config dir and only a placeholder token", () => {
+    setChildEnvGhRouting({ configDir: "/data/gh-config" });
+    const out = buildChildEnv(env);
+    expect(out.GH_CONFIG_DIR).toBe("/data/gh-config");
+    expect(out.GH_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    expect(out.GH_TOKEN_FILE).toBeUndefined();
+    expect(out.SHIPWRIGHT_GH_BROKER_URL).toBeUndefined();
+    expect(JSON.stringify(out)).not.toContain("real-pat");
+  });
+
+  test("a per-run override of the placeholder still wins", () => {
+    setChildEnvGhRouting({ configDir: "/c" });
+    expect(
+      buildChildEnv(env, { GH_TOKEN: "broker-managed:acme" }).GH_TOKEN,
+    ).toBe("broker-managed:acme");
+  });
+
+  test("buildRuntimeGhEnv: unrouted sets only the owner hint", () => {
+    expect(buildRuntimeGhEnv({ PATH: "/bin", GH_TOKEN: "x" }, "Acme")).toEqual({
+      PATH: "/bin",
+      GH_TOKEN: "x",
+      SHIPWRIGHT_GH_OWNER: "Acme",
+    });
+  });
+
+  test("buildRuntimeGhEnv: routed names the org in the placeholder, never process.env", () => {
+    setChildEnvGhRouting({ configDir: "/c" });
+    const out = buildRuntimeGhEnv(env, "Acme");
+    expect(out.GH_CONFIG_DIR).toBe("/c");
+    expect(out.GH_TOKEN).toBe("broker-managed:acme");
+    expect(out.GH_TOKEN_FILE).toBeUndefined();
+    expect(out.SHIPWRIGHT_GH_BROKER_URL).toBeUndefined();
+    expect(out.SHIPWRIGHT_GH_OWNER).toBe("Acme");
+    expect(env.GH_TOKEN).toBe("real-pat");
   });
 });

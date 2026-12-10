@@ -326,14 +326,17 @@ export async function probeEnabledCredentialRoutes(
 }
 
 /**
- * True when the agent has an enabled `git` route that uses the `github-app`
- * credential: its App tokens then live in broker memory, not in token files.
+ * True when the agent has an enabled `git` or `gh` route that uses the
+ * `github-app` credential: its App tokens then live in broker memory, not in
+ * token files.
  */
 export function hasGitHubAppRoute(
   routes: readonly EnabledCredentialRoute[],
 ): boolean {
   return routes.some(
-    (r) => r.kind === "git" && r.credentialSource === "github-app",
+    (r) =>
+      (r.kind === "git" || r.kind === "gh") &&
+      r.credentialSource === "github-app",
   );
 }
 

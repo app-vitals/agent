@@ -140,6 +140,61 @@ function applyBrokerRouting(
   }
 }
 
+/** Where the model's `gh` finds its socket config (see setChildEnvGhRouting). */
+export interface ChildEnvGhRouting {
+  /** A `GH_CONFIG_DIR` whose config sets `http_unix_socket` to the broker. */
+  configDir: string;
+}
+
+let ghRouting: ChildEnvGhRouting | null = null;
+
+/**
+ * Set by the runtime while the agent's `gh` goes through the credential
+ * broker's socket; null (the default) leaves the gh vars of every child env
+ * untouched.
+ */
+export function setChildEnvGhRouting(routing: ChildEnvGhRouting | null): void {
+  ghRouting = routing;
+}
+
+/** Points gh at the socket config and drops every real or file-based token. */
+function applyGhRouting(
+  child: Record<string, string | undefined>,
+  routing: ChildEnvGhRouting,
+  token: string,
+): void {
+  child.GH_CONFIG_DIR = routing.configDir;
+  child.GH_TOKEN = token;
+  delete child.GH_TOKEN_FILE;
+  delete child.SHIPWRIGHT_GH_BROKER_URL;
+}
+
+/**
+ * The env for a `gh` call the runtime makes itself for `owner`'s org. Always
+ * names the owner (SHIPWRIGHT_GH_OWNER). While gh is routed the call goes
+ * through the broker socket too, because the broker holds the only tokens:
+ * the placeholder is built per call and carries the org
+ * (`broker-managed:<org>`), so the runtime depends on no token file and its
+ * own process.env is not changed.
+ */
+export function buildRuntimeGhEnv(
+  env: Record<string, string | undefined>,
+  owner: string,
+): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = {
+    ...env,
+    SHIPWRIGHT_GH_OWNER: owner,
+  };
+  if (ghRouting) {
+    applyGhRouting(
+      out,
+      ghRouting,
+      `${BROKER_PLACEHOLDER_TOKEN}:${owner.toLowerCase()}`,
+    );
+  }
+  return out;
+}
+
 /** Test hook: re-arm the once-per-process missing-key error. */
 export function resetChildEnvWarning(): void {
   warnedMissingToolsKey = false;
@@ -151,7 +206,9 @@ export function resetChildEnvWarning(): void {
  * still wins.
  *
  * While broker routing is set, routed upstream URLs become broker URLs and
- * their tokens a placeholder; with none set the output is unchanged.
+ * their tokens a placeholder; with none set the output is unchanged. While gh
+ * routing is set, gh gets the socket config dir and a placeholder GH_TOKEN
+ * and no token file.
  *
  * Fails closed: with no tools token the child gets no SHIPWRIGHT_AGENT_API_KEY
  * at all (the runtime token never reaches the model's process) and one error is
@@ -177,5 +234,6 @@ export function buildChildEnv(
     }
   }
   if (brokerRouting) applyBrokerRouting(child, brokerRouting);
+  if (ghRouting) applyGhRouting(child, ghRouting, BROKER_PLACEHOLDER_TOKEN);
   return { ...child, ...extra };
 }

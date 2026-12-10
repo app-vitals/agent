@@ -5,6 +5,7 @@ import {
   fetchCredentialedRouteNames,
   fetchEnabledHttpCredentialRoutes,
   hasEnabledCredentialRoutes,
+  hasGitHubAppRoute,
   keepCredentialedRoutes,
   listEnabledCredentialRoutes,
   type ResolvedCredentialRoute,
@@ -517,5 +518,23 @@ describe("toBrokerRoutes runtime env fallback", () => {
     await reg.refresh();
     expect(reg.routes()[0]?.credential).toBe("runtime-ts-token");
     expect(reg.secrets()).toEqual(["runtime-ts-token"]);
+  });
+});
+
+describe("hasGitHubAppRoute", () => {
+  it("is true for a github-app git or gh route, false for anything else", () => {
+    const app = "github-app";
+    expect(
+      hasGitHubAppRoute([{ name: "git", kind: "git", credentialSource: app }]),
+    ).toBe(true);
+    expect(
+      hasGitHubAppRoute([{ name: "gh", kind: "gh", credentialSource: app }]),
+    ).toBe(true);
+    expect(
+      hasGitHubAppRoute([
+        { name: "gh", kind: "gh", credentialSource: "agent-env:GH_TOKEN" },
+        { name: "tasks", kind: "http", credentialSource: app },
+      ]),
+    ).toBe(false);
   });
 });

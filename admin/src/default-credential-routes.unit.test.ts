@@ -9,6 +9,7 @@ import {
   type DefaultCredentialRoutesOptions,
   buildGitRepoScope,
   deriveAdminPolicy,
+  generateGhCredentialRoute,
   generateGitCredentialRoute,
   generatePlatformCredentialRoutes,
   PLATFORM_CREDENTIAL_ROUTE_GROUP_ROUTES,
@@ -280,8 +281,9 @@ describe("generatePlatformCredentialRoutes", () => {
   };
 
   it("has the api group (three default routes) and the git group (generated from repos)", () => {
-    expect([...PLATFORM_CREDENTIAL_ROUTE_GROUPS]).toEqual(["api", "git"]);
+    expect([...PLATFORM_CREDENTIAL_ROUTE_GROUPS]).toEqual(["api", "git", "gh"]);
     expect([...PLATFORM_CREDENTIAL_ROUTE_GROUP_ROUTES.git]).toEqual([]);
+    expect([...PLATFORM_CREDENTIAL_ROUTE_GROUP_ROUTES.gh]).toEqual([]);
     expect([...PLATFORM_CREDENTIAL_ROUTE_GROUP_ROUTES.api]).toEqual([
       "task-store",
       "admin",
@@ -454,6 +456,52 @@ describe("git route generation", () => {
       generatePlatformCredentialRoutes({
         agentId: AGENT,
         groups: ["git"],
+        urls: {},
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe("gh route generation", () => {
+  it("builds a valid gh route on the GitHub API with no request policy", () => {
+    const route = generateGhCredentialRoute({ hasGitHubApp: true });
+    expect(route).toEqual({
+      name: "gh",
+      kind: "gh",
+      upstream: "https://api.github.com",
+      credentialSource: "github-app",
+      policy: { methods: ["*"], paths: ["/**"] },
+    });
+    expect(() => validateCredentialRouteInput(route as never)).not.toThrow();
+  });
+
+  it("uses agent-env:GH_TOKEN for an agent with no GitHub App", () => {
+    expect(
+      generateGhCredentialRoute({ hasGitHubApp: false })?.credentialSource,
+    ).toBe("agent-env:GH_TOKEN");
+  });
+
+  it("generates the gh group only when it is on and given inputs", () => {
+    const gh = { hasGitHubApp: true };
+    const on = generatePlatformCredentialRoutes({
+      agentId: AGENT,
+      groups: ["gh"],
+      urls: {},
+      gh,
+    });
+    expect(on.map((r) => r.name)).toEqual(["gh"]);
+    expect(
+      generatePlatformCredentialRoutes({
+        agentId: AGENT,
+        groups: ["api", "git"],
+        urls: {},
+        gh,
+      }),
+    ).toEqual([]);
+    expect(
+      generatePlatformCredentialRoutes({
+        agentId: AGENT,
+        groups: ["gh"],
         urls: {},
       }),
     ).toEqual([]);
