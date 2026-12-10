@@ -126,6 +126,9 @@ export interface AgentConfigResponse {
   maxFindings: number;
   cleanupMergedWorktrees: boolean;
   cleanupAfterDays: number;
+  /** Review request/retention settings; defaults (true, 30) when absent from the stored row; optional so older fixtures compile. */
+  reviewOnRequest?: boolean;
+  reviewRetentionDays?: number;
   /**
    * COS-43.1: feature flags the runtime acts on. Optional so fixtures built
    * before it keep compiling; the live handler always populates it.
@@ -181,6 +184,8 @@ interface AgentServiceLike {
     maxFindings: number;
     cleanupMergedWorktrees: boolean;
     cleanupAfterDays: number;
+    reviewOnRequest?: boolean;
+    reviewRetentionDays?: number;
   } | null>;
 }
 
@@ -495,6 +500,8 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
       maxFindings: agent.maxFindings,
       cleanupMergedWorktrees: agent.cleanupMergedWorktrees,
       cleanupAfterDays: agent.cleanupAfterDays,
+      reviewOnRequest: agent.reviewOnRequest ?? true,
+      reviewRetentionDays: agent.reviewRetentionDays ?? 30,
       features: {
         repoAccessCheck: deps.repoAccessCheckEnabled === true,
       },

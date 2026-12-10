@@ -87,6 +87,18 @@ describe("diffAgentSettings changed-field names", () => {
     });
   });
 
+  it("records reviewOnRequest and reviewRetentionDays with before and after values", () => {
+    const diff = diffAgentSettings(
+      { reviewOnRequest: true, reviewRetentionDays: 30 },
+      { reviewOnRequest: false, reviewRetentionDays: 0 },
+    );
+    expect(diff?.keys).toEqual(["reviewOnRequest", "reviewRetentionDays"]);
+    expect(diff?.changes).toEqual({
+      reviewOnRequest: { before: true, after: false },
+      reviewRetentionDays: { before: 30, after: 0 },
+    });
+  });
+
   it("returns undefined when nothing changed", () => {
     expect(
       diffAgentSettings(
