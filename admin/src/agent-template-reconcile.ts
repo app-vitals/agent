@@ -223,16 +223,15 @@ interface RunOutput {
   desired?: PhaseMethodologyTemplateEntry[];
 }
 
-/** The merged phaseMethodology items as port entries (`only` narrows a reset). */
+/**
+ * The merged phaseMethodology items as port entries. Always the full list,
+ * even for a narrowed reset: the port deletes template rows not in it.
+ */
 function desiredPhases(
   merged: MergedTemplate,
-  only?: { kind: AgentTemplateItemKind; key: string },
 ): PhaseMethodologyTemplateEntry[] {
   const out: PhaseMethodologyTemplateEntry[] = [];
   for (const item of merged.phaseMethodology?.values() ?? []) {
-    if (only && !(only.kind === "phaseMethodology" && only.key === item.key)) {
-      continue;
-    }
     const { subagentType } = item.payload;
     if (typeof subagentType === "string" && subagentType !== "") {
       out.push({ phase: item.key, subagentType });
@@ -281,6 +280,7 @@ export class AgentTemplateReconcileService {
   private async applyPhases(
     out: RunOutput,
     method: "applyTemplate" | "resetTemplate",
+    only?: string,
   ): Promise<void> {
     if (!out.desired) return;
     const { result } = out;
@@ -292,11 +292,14 @@ export class AgentTemplateReconcileService {
       return;
     }
     try {
-      const r = (await call.call(
-        this.phaseMethodology,
-        result.agentId,
-        out.desired,
-      )) as PhaseMethodologyApplyResult | undefined;
+      // `only` narrows a reset's custom-row drop; the list stays full.
+      const r = (await (only === undefined
+        ? call.call(this.phaseMethodology, result.agentId, out.desired)
+        : this.phaseMethodology.resetTemplate?.(
+            result.agentId,
+            out.desired,
+            only,
+          ))) as PhaseMethodologyApplyResult | undefined;
       counts.created = r?.created ?? 0;
       counts.updated = r?.updated ?? 0;
       counts.adopted = r?.adopted ?? 0;
@@ -441,7 +444,7 @@ export class AgentTemplateReconcileService {
       this.run(tx, agentId, { only }),
     );
     if (!only || only.kind === "phaseMethodology") {
-      await this.applyPhases(out, "resetTemplate");
+      await this.applyPhases(out, "resetTemplate", only?.key);
     }
     return out.result;
   }
@@ -495,7 +498,7 @@ export class AgentTemplateReconcileService {
     await this.reconcilePlugins(tx, agentId, merged, result);
     await this.reconcileCrons(tx, agentId, merged, defaults.crons, result);
     await this.reconcileEnv(tx, agentId, merged, result);
-    return { result, desired: desiredPhases(merged, reset?.only) };
+    return { result, desired: desiredPhases(merged) };
   }
 
   /** Reset step: delete custom rows (incl. tombstones) the template defines. */

@@ -61,6 +61,7 @@ function phasePortDouble() {
     method: "applyTemplate" | "resetTemplate";
     agentId: string;
     desired: PhaseMethodologyTemplateEntry[];
+    only?: string;
   }> = [];
   const state = { fail: false };
   const of = (agentId: string) => {
@@ -110,10 +111,13 @@ function phasePortDouble() {
       if (state.fail) throw new Error("port down");
       return apply(agentId, desired);
     },
-    resetTemplate: async (agentId, desired) => {
-      calls.push({ method: "resetTemplate", agentId, desired });
+    resetTemplate: async (agentId, desired, only) => {
+      calls.push({ method: "resetTemplate", agentId, desired, only });
       const mine = of(agentId);
-      for (const d of desired) mine.delete(d.phase); // drop custom overrides
+      // drop custom overrides (just `only`'s when narrowed)
+      for (const d of desired) {
+        if (only === undefined || d.phase === only) mine.delete(d.phase);
+      }
       return apply(agentId, desired);
     },
   };
@@ -1221,10 +1225,34 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
         subagentType: "rev",
         source: "template",
       });
+      // A narrowed reset still hands the port the full list, plus `only`,
+      // so the other template phases and their custom rows survive.
+      fx.of(agentId).set("review", { subagentType: "mine", source: "custom" });
+      fx.of(agentId).set("dev-task", { subagentType: "own", source: "custom" });
       await service.reset(agentId, { kind: "phaseMethodology", key: "review" });
-      expect(fx.calls.at(-1)?.desired).toEqual([
-        { phase: "review", subagentType: "rev" },
+      const narrowed = fx.calls.at(-1);
+      expect(narrowed?.only).toBe("review");
+      expect(narrowed?.desired.map((d) => d.phase).sort()).toEqual([
+        "dev-task",
+        "review",
       ]);
+      expect(fx.of(agentId).get("review")).toEqual({
+        subagentType: "rev",
+        source: "template",
+      });
+      expect(fx.of(agentId).get("dev-task")).toEqual({
+        subagentType: "own",
+        source: "custom",
+      });
+      fx.of(agentId).set("dev-task", {
+        subagentType: "dev",
+        source: "template",
+      });
+      // An unknown key deletes no template rows.
+      await service.reset(agentId, { kind: "phaseMethodology", key: "nope" });
+      expect(fx.calls.at(-1)?.desired).toHaveLength(2);
+      expect(fx.of(agentId).get("dev-task")?.source).toBe("template");
+      expect(fx.of(agentId).get("review")?.source).toBe("template");
       const n = fx.calls.length;
       await service.reset(agentId, { kind: "env", key: "X" });
       expect(fx.calls).toHaveLength(n);

@@ -235,10 +235,15 @@ export interface AgentPhaseMethodologyServiceLike {
     agentId: string,
     desired: PhaseMethodologyTemplateEntry[],
   ): Promise<void | PhaseMethodologyApplyResult>;
-  /** Optional (additive). Resets an agent's entries to a template's. */
+  /**
+   * Optional (additive). Resets an agent's entries to a template's. `desired`
+   * is always the full merged template list; `only` (optional, additive)
+   * narrows the custom-row drop to that one phase.
+   */
   resetTemplate?(
     agentId: string,
     desired: PhaseMethodologyTemplateEntry[],
+    only?: string,
   ): Promise<void | PhaseMethodologyApplyResult>;
 }
 
