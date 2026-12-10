@@ -7,7 +7,7 @@
 import { describe, expect, it } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { SpecialtyTypes } from "@app-vitals/agent-admin/specialty-types";
+import { SpecialtyTypes } from "../admin/src/specialty-types.ts";
 import {
   resolveDefaultSpecialtyName,
   SHIPPED_AGENT_TYPES_DIR,

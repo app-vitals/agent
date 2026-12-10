@@ -1,4 +1,6 @@
 import { describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import * as server from "./server.ts";
 
 describe("server.ts export surface", () => {
@@ -31,5 +33,20 @@ describe("server.ts export surface", () => {
     };
     expect(server.renderSettingsLayout(opts)).toContain("l");
     expect(ext.settingsNavItems).toBeDefined();
+  });
+
+  it("is the package root export and is the only file-level src subpath", () => {
+    const pkg = JSON.parse(
+      readFileSync(join(import.meta.dir, "../package.json"), "utf8"),
+    );
+    expect(pkg.exports["."]).toBe("./src/server.ts");
+    const fileLevel = Object.entries(pkg.exports).filter(
+      ([, target]) =>
+        typeof target === "string" &&
+        target.startsWith("./src/") &&
+        !target.startsWith("./src/entrypoints/") &&
+        !target.endsWith(".json"),
+    );
+    expect(fileLevel).toEqual([[".", "./src/server.ts"]]);
   });
 });

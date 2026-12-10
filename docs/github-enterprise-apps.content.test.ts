@@ -8,7 +8,7 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { GITHUB_CAPABILITY_IDS } from "@app-vitals/agent-admin/github-apps-capabilities";
+import { GITHUB_CAPABILITY_IDS } from "../admin/src/github-apps-capabilities.ts";
 
 const DOC = readFileSync(
   join(import.meta.dir, "github-enterprise-apps.md"),

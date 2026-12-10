@@ -46,4 +46,26 @@ describe("admin entrypoint surface", () => {
       );
     }
   });
+
+  test("package.json exports is exactly the curated list: no wildcard, no file-level subpath", () => {
+    const pkg = JSON.parse(
+      readFileSync(join(import.meta.dir, "../../package.json"), "utf8"),
+    );
+    expect(Object.keys(pkg.exports).sort()).toEqual(
+      [
+        ".",
+        ...Object.keys(EXPECTED_SURFACE).map((e) => `./${e}`),
+        "./prisma/client/*",
+        "./prisma/schema/*",
+        "./prisma/migrations/*",
+        "./openapi.json",
+        "./openapi.platform.json",
+        "./prisma.config",
+        "./package.json",
+        "./brand-tokens.json",
+        "./theme-tokens.json",
+      ].sort(),
+    );
+    expect(pkg.exports["./*"]).toBeUndefined();
+  });
 });

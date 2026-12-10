@@ -184,9 +184,6 @@ export function findUnreachableModules(
     );
 }
 
-/** Non-test modules in admin/src that are intentionally NOT exported. */
-export const PRIVATE_ADMIN_MODULES: ReadonlySet<string> = new Set<string>();
-
 /** Script run inside the scratch dir: import/resolve every entry, report all failures. */
 export function buildProbeScript(entries: Entry[]): string {
   return `import { createRequire } from "node:module";
@@ -562,15 +559,6 @@ function importProbe(repoRoot: string, scratch: string): boolean {
       join(scratch, "node_modules", name),
     ))
       failures.push(`${name}: ${f}`);
-    if (dir === "admin") {
-      const srcFiles = [...new Bun.Glob("src/**/*").scanSync({ cwd: pkgDir })];
-      for (const f of findUnreachableModules(
-        exports,
-        srcFiles,
-        PRIVATE_ADMIN_MODULES,
-      ))
-        failures.push(`${name}: ${f}`);
-    }
   }
   for (const f of failures) console.error(`  FAIL exports: ${f}`);
   if (failures.length > 0) failed = true;
@@ -583,7 +571,12 @@ function importProbe(repoRoot: string, scratch: string): boolean {
 }
 
 /** Script run inside the scratch dir: listTypes() must not throw without agent-types/. */
-export const LIST_TYPES_PROBE: string = `import { SpecialtyTypes } from "@app-vitals/agent-admin/specialty-types";
+export const LIST_TYPES_PROBE: string = `import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+// specialty-types is internal (no exports entry), so load it from the installed package dir.
+const pkgDir = dirname(createRequire(import.meta.url).resolve("@app-vitals/agent-admin/package.json"));
+const { SpecialtyTypes } = await import(pathToFileURL(join(pkgDir, "src", "specialty-types.ts")).href);
 const warn = console.warn;
 console.warn = () => {};
 const types = new SpecialtyTypes().listTypes();

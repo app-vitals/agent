@@ -10,7 +10,7 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { HELP_CATALOGUE } from "@app-vitals/agent-admin/admin-ui-help-catalogue";
+import { HELP_CATALOGUE } from "../admin/src/admin-ui-help-catalogue.ts";
 
 const doc = readFileSync(
   join(import.meta.dir, "admin-console-glossary.md"),

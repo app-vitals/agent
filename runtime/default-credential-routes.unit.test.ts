@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   brokerDecision,
   deriveAdminPolicy,
-} from "@app-vitals/agent-admin/default-credential-routes";
+} from "../admin/src/default-credential-routes.ts";
 import { policyAllows } from "./credential-broker-policy.ts";
 
 const AGENT = "agent-abc123";
