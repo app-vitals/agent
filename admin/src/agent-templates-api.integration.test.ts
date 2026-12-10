@@ -636,7 +636,7 @@ describeOrSkip("/templates phaseMethodology items (integration)", () => {
         payload: { subagentType: "reviewer" },
       })),
     );
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(201);
     expect(validated.map(([p]) => p)).toEqual([...PHASES]);
     expect(await prisma.agentTemplateItem.count()).toBe(6);
   });
@@ -677,6 +677,6 @@ describeOrSkip("/templates phaseMethodology items (integration)", () => {
         payload: { subagentType: "x" },
       },
     ]);
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(201);
   });
 });
