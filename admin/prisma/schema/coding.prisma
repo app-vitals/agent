@@ -45,6 +45,9 @@ model AgentPhaseMethodology {
   agent        Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
   phase        String
   subagentType String?
+  // Allowed values: "template" | "custom" (validated at the service layer).
+  rowSource    String   @default("custom")
+  enabled      Boolean  @default(true)
   updatedAt    DateTime @updatedAt
 
   @@unique([agentId, phase])
