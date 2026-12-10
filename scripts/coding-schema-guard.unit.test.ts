@@ -21,6 +21,8 @@ const CODING_COLUMNS = [
   "allowSelfReview",
   "minConfidence",
   "maxFindings",
+  "reviewOnRequest",
+  "reviewRetentionDays",
 ];
 
 /** Agents API plumbing, audit settings detail and the extension seam that may carry coding columns. */

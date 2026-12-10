@@ -40,6 +40,8 @@ export const AUDIT_DETAIL_SETTINGS_ALLOWLIST: readonly string[] = [
   "maxFindings",
   "cleanupMergedWorktrees",
   "cleanupAfterDays",
+  "reviewOnRequest",
+  "reviewRetentionDays",
   "repoCount",
   "reviewAuthorAllowlistCount",
   "patchAuthorAllowlistCount",

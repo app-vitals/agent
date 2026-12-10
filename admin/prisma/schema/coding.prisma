@@ -8,7 +8,8 @@
 //
 // Coding-owned columns that live on the shared Agent model (schema.prisma)
 // and are grouped/commented there: reviewAuthorAllowlist, patchAuthorAllowlist,
-// autoPostReviews, allowSelfReview, minConfidence, maxFindings.
+// autoPostReviews, allowSelfReview, minConfidence, maxFindings,
+// reviewOnRequest, reviewRetentionDays.
 
 // ─── Agent Work Queue Snapshot ────────────────────────────────────────────────
 // One row per agent, holding the agent's most recently pushed work-queue

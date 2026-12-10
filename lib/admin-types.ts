@@ -6287,6 +6287,10 @@ export interface components {
             cleanupMergedWorktrees: boolean;
             /** @example 14 */
             cleanupAfterDays: number;
+            /** @example true */
+            reviewOnRequest: boolean;
+            /** @example 30 */
+            reviewRetentionDays: number;
             /** @example jane.doe@example.com */
             ownerEmail: string | null;
             /** @example shipwright-my-agent */
@@ -6346,6 +6350,10 @@ export interface components {
             cleanupMergedWorktrees?: boolean;
             /** @example 14 */
             cleanupAfterDays?: number;
+            /** @example true */
+            reviewOnRequest?: boolean;
+            /** @example 30 */
+            reviewRetentionDays?: number;
         };
         AddAgentReposBody: {
             /**
@@ -6426,6 +6434,10 @@ export interface components {
             };
             /** @example false */
             templateDetached?: boolean;
+            /** @example true */
+            reviewOnRequest?: boolean;
+            /** @example 30 */
+            reviewRetentionDays?: number;
         };
         Ok: {
             /** @enum {boolean} */
@@ -8057,6 +8069,10 @@ export interface components {
             cleanupMergedWorktrees: boolean;
             /** @example 14 */
             cleanupAfterDays: number;
+            /** @example true */
+            reviewOnRequest?: boolean;
+            /** @example 30 */
+            reviewRetentionDays?: number;
             /** @example false */
             restrictSlackToMembers: boolean;
             /**

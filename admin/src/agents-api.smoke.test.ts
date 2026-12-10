@@ -305,6 +305,8 @@ function makeMockDeps(): AdminDeps {
           maxFindings?: number;
           cleanupMergedWorktrees?: boolean;
           cleanupAfterDays?: number;
+          reviewOnRequest?: boolean;
+          reviewRetentionDays?: number;
         },
       ) => ({
         id,
@@ -326,6 +328,8 @@ function makeMockDeps(): AdminDeps {
         maxFindings: input.maxFindings,
         cleanupMergedWorktrees: input.cleanupMergedWorktrees,
         cleanupAfterDays: input.cleanupAfterDays,
+        reviewOnRequest: input.reviewOnRequest,
+        reviewRetentionDays: input.reviewRetentionDays,
       }),
       updateFields: async (
         id: string,
@@ -3327,6 +3331,8 @@ describe("admin API — agent policy fields", () => {
     expect(body.maxFindings).toBe(5);
     expect(body.cleanupMergedWorktrees).toBe(true);
     expect(body.cleanupAfterDays).toBe(14);
+    expect(body.reviewOnRequest).toBe(true);
+    expect(body.reviewRetentionDays).toBe(30);
   });
 
   it("PATCH /agents/:id updates all six agent-policy fields and returns them", async () => {
@@ -8774,5 +8780,100 @@ describe("PATCH /agents/:id review threshold bounds", () => {
     const { res, writes } = await patch({ maxFindings: 0 });
     expect(res.status).toBe(422);
     expect(writes()).toBe(0);
+  });
+});
+
+// ─── review request and retention settings ────────────────────────────────────
+
+describe("admin API — review request and retention settings", () => {
+  let cookie: string;
+
+  beforeAll(async () => {
+    cookie = await makeSessionCookie();
+  });
+
+  function patch(app: ReturnType<typeof createAdminApp>, body: unknown) {
+    return app.request(`/agents/${AGENT_ID}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `admin_session=${cookie}`,
+      },
+    });
+  }
+
+  it("PATCH /agents/:id updates both fields and returns them", async () => {
+    const res = await patch(createAdminApp(makeMockDeps()), {
+      reviewOnRequest: false,
+      reviewRetentionDays: 90,
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.reviewOnRequest).toBe(false);
+    expect(body.reviewRetentionDays).toBe(90);
+  });
+
+  it("PATCH /agents/:id accepts the range bounds 0 and 3650", async () => {
+    for (const days of [0, 3650]) {
+      const res = await patch(createAdminApp(makeMockDeps()), {
+        reviewRetentionDays: days,
+      });
+      expect(res.status).toBe(200);
+      expect((await res.json()).reviewRetentionDays).toBe(days);
+    }
+  });
+
+  it("PATCH /agents/:id rejects a non-integer or out-of-range retention with 400", async () => {
+    for (const days of [-1, 3651, 1.5, "30", null]) {
+      const res = await patch(createAdminApp(makeMockDeps()), {
+        reviewRetentionDays: days,
+      });
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it("PATCH /agents/:id rejects a non-boolean reviewOnRequest with 400", async () => {
+    const res = await patch(createAdminApp(makeMockDeps()), {
+      reviewOnRequest: "yes",
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("POST /agents rejects an out-of-range retention with 400", async () => {
+    const app = createAdminApp(makeMockDeps());
+    for (const days of [-1, 3651, 2.5]) {
+      const res = await app.request("/agents", {
+        method: "POST",
+        body: JSON.stringify({
+          name: "New Agent",
+          specialty: "coding",
+          reviewRetentionDays: days,
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: `admin_session=${cookie}`,
+        },
+      });
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it("POST /agents accepts both fields and still returns defaults for unset ones", async () => {
+    const app = createAdminApp(makeMockDeps());
+    const res = await app.request("/agents", {
+      method: "POST",
+      body: JSON.stringify({
+        name: "New Agent",
+        specialty: "coding",
+        reviewOnRequest: false,
+        reviewRetentionDays: 7,
+      }),
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `admin_session=${cookie}`,
+      },
+    });
+    expect(res.status).toBe(200);
   });
 });

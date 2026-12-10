@@ -275,6 +275,14 @@
             "type": "integer",
             "example": 14
           },
+          "reviewOnRequest": {
+            "type": "boolean",
+            "example": true
+          },
+          "reviewRetentionDays": {
+            "type": "integer",
+            "example": 30
+          },
           "ownerEmail": {
             "type": [
               "string",
@@ -324,6 +332,8 @@
           "maxFindings",
           "cleanupMergedWorktrees",
           "cleanupAfterDays",
+          "reviewOnRequest",
+          "reviewRetentionDays",
           "ownerEmail",
           "anthropicIdentityName",
           "anthropicServiceAccountId",
@@ -432,6 +442,16 @@
           "cleanupAfterDays": {
             "type": "integer",
             "example": 14
+          },
+          "reviewOnRequest": {
+            "type": "boolean",
+            "example": true
+          },
+          "reviewRetentionDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3650,
+            "example": 30
           }
         }
       },
@@ -585,6 +605,16 @@
           },
           "anthropicApiKey": {
             "type": "string"
+          },
+          "reviewOnRequest": {
+            "type": "boolean",
+            "example": true
+          },
+          "reviewRetentionDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3650,
+            "example": 30
           }
         },
         "required": [
@@ -2873,6 +2903,14 @@
           "cleanupAfterDays": {
             "type": "integer",
             "example": 14
+          },
+          "reviewOnRequest": {
+            "type": "boolean",
+            "example": true
+          },
+          "reviewRetentionDays": {
+            "type": "integer",
+            "example": 30
           },
           "restrictSlackToMembers": {
             "type": "boolean",
