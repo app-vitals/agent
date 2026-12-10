@@ -544,3 +544,72 @@ describe("/admin/settings/templates with several accounts", () => {
     expect(two).toContain("ZedTool");
   });
 });
+
+describe("/admin/settings/templates phaseMethodology items", () => {
+  const scope = { accountId: "acct-1", specialty: "" };
+
+  it("adds, edits and removes a phaseMethodology item", async () => {
+    const { app, rows } = setup({ accounts: 1 });
+    const add = await app.request(
+      `${BASE}/items`,
+      form({
+        ...scope,
+        kind: "phaseMethodology",
+        key: "review",
+        subagentType: "base:code-reviewer",
+      }),
+    );
+    expect(add.status).toBe(302);
+    expect(rows[0]?.items[0]).toMatchObject({
+      kind: "phaseMethodology",
+      key: "review",
+      payload: { subagentType: "base:code-reviewer" },
+    });
+    let html = await (await app.request(BASE)).text();
+    expect(html).toContain('data-kind="phaseMethodology" data-key="review"');
+    expect(html).toContain('value="base:code-reviewer"');
+
+    const edit = await app.request(
+      `${BASE}/items`,
+      form({
+        ...scope,
+        kind: "phaseMethodology",
+        key: "review",
+        subagentType: "base:code-reviewer,extra:deploy-reviewer@opus",
+      }),
+    );
+    expect(edit.status).toBe(302);
+    expect(rows[0]?.items).toHaveLength(1);
+    expect(rows[0]?.items[0]?.payload).toEqual({
+      subagentType: "base:code-reviewer,extra:deploy-reviewer@opus",
+    });
+    html = await (await app.request(BASE)).text();
+    expect(html).toContain(
+      'value="base:code-reviewer,extra:deploy-reviewer@opus"',
+    );
+
+    const del = await app.request(
+      `${BASE}/items/delete`,
+      form({ ...scope, kind: "phaseMethodology", key: "review" }),
+    );
+    expect(del.status).toBe(302);
+    expect(rows[0]?.items).toHaveLength(0);
+  });
+
+  it("shows an invalid value as an inline 422 and creates nothing", async () => {
+    const { app, rows } = setup();
+    const res = await app.request(
+      `${BASE}/items`,
+      form({
+        ...scope,
+        kind: "phaseMethodology",
+        key: "review",
+        subagentType: "",
+      }),
+    );
+    expect(res.status).toBe(422);
+    const html = await res.text();
+    expect(html).toContain("alert-error");
+    expect(rows).toHaveLength(0);
+  });
+});

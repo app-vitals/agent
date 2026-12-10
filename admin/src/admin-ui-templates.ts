@@ -39,6 +39,13 @@ import type { CallerScopeResolver } from "./caller-scope.ts";
 import { ApiError, ForbiddenError, NotFoundError } from "./errors.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 
+/** Maps the phaseMethodology form fields to the item payload (pure). */
+export function phaseMethodologyPayloadFromForm(form: FormData): {
+  subagentType: string;
+} {
+  return { subagentType: (form.get("subagentType")?.toString() ?? "").trim() };
+}
+
 export interface AdminTemplatesRouteDeps {
   requireAuth: MiddlewareHandler<AdminUIEnv>;
   templateService: Pick<
@@ -245,7 +252,7 @@ export function registerAdminTemplatesRoutes(
         return {
           kind,
           key,
-          payload: { subagentType: field(form, "subagentType") },
+          payload: phaseMethodologyPayloadFromForm(form),
         };
       case "cron":
         return {

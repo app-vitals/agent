@@ -4,6 +4,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { phaseMethodologyPayloadFromForm } from "./admin-ui-templates.ts";
 import {
   managedByBadge,
   renderTemplatesPage,
@@ -179,5 +180,76 @@ describe("renderTemplatesPage GitHub App permissions group", () => {
     expect(appPart).toContain('data-key="githubAppWorkflows"');
     expect(appPart).toContain("Allow the GitHub App to edit workflow files");
     expect(appPart).not.toContain('data-key="restrictSlackToMembers"');
+  });
+});
+
+describe("renderTemplatesPage phaseMethodology kind", () => {
+  const html = renderTemplatesPage({
+    ...base,
+    templateExists: true,
+    items: [
+      {
+        kind: "phaseMethodology",
+        key: "review",
+        payload: { subagentType: "base:code-reviewer@opus" },
+      },
+    ],
+  });
+  const card = html.slice(html.indexOf('id="template-phaseMethodology"'));
+  const addForm = card.slice(card.indexOf('class="template-add"'));
+
+  it("uses a select of the six phases for the add form key", () => {
+    expect(addForm).toMatch(/<select[^>]*name="key"/);
+    for (const p of [
+      "prd",
+      "plan-session",
+      "review",
+      "patch",
+      "deploy",
+      "dev-task",
+    ]) {
+      expect(addForm).toContain(`<option value="${p}">${p}</option>`);
+    }
+    expect(addForm.slice(0, addForm.indexOf("</form>"))).not.toMatch(
+      /<input[^>]*name="key"/,
+    );
+  });
+
+  it("keeps the free-text key input for other kinds", () => {
+    const tool = html.slice(html.indexOf('id="template-tool"'));
+    expect(tool).toMatch(/<input[^>]*name="key"[^>]*required/);
+  });
+
+  it("renders an existing row with hidden key, name, labelled reviewer field, save and remove", () => {
+    const row = card.slice(0, card.indexOf('class="template-add"'));
+    expect(row).toContain('data-kind="phaseMethodology" data-key="review"');
+    expect(row).toContain('<input type="hidden" name="key" value="review" />');
+    expect(row).toContain("<strong>review");
+    expect(row).toContain(
+      "Reviewers (comma-separated, optional @model suffix)",
+    );
+    expect(row).toContain('name="subagentType"');
+    expect(row).toContain('value="base:code-reviewer@opus"');
+    expect(row).toContain(">Save<");
+    expect(row).toContain("items/delete");
+    expect(addForm).toContain(
+      'placeholder="base:code-reviewer,extra:deploy-reviewer@opus"',
+    );
+  });
+});
+
+describe("phaseMethodologyPayloadFromForm", () => {
+  it("maps and trims the reviewer list", () => {
+    const form = new FormData();
+    form.set("subagentType", "  base:code-reviewer@opus ");
+    expect(phaseMethodologyPayloadFromForm(form)).toEqual({
+      subagentType: "base:code-reviewer@opus",
+    });
+  });
+
+  it("maps a missing field to an empty string", () => {
+    expect(phaseMethodologyPayloadFromForm(new FormData())).toEqual({
+      subagentType: "",
+    });
   });
 });
