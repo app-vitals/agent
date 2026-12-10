@@ -133,3 +133,47 @@ released entrypoints). 3.1 is breaking by design; the gate needs a task per cons
 - Shipwright has no contract of its own (confirmed by Dan), so 2.x need no downstream pairing.
 - 3.2 shares the consumer bump branch `chore/platform-release` with other bump tasks; the bundle gate holds that PR until
   every sibling on the branch reaches `pr_open`.
+
+## Pass 2 — 2026-12-10 — decouple the admin UI/API graph from the generated Prisma client
+
+Trigger: 1.1 stopped at AC4. `./ui` and `./openapi` transitively load the generated Prisma client, so the
+entrypoints cannot meet "no connection wrapper / pg driver at import time".
+
+### Findings (runtime module graph, `bun build --metafile`)
+
+- `openapi-schemas`: 135 modules, no `prisma/client`. Already clean.
+- `admin-ui`, `admin-spec`, `agents-api`: the only runtime importer of `prisma/client/client.ts` is
+  `admin/src/agent-mcp-servers.ts`, through one value use, `Prisma.DbNull` (line ~516). Every other use is type-only.
+- `admin-ui.ts`, `agents-api.ts` and `admin-ui-mcp-servers.ts` use only `MASKED_CREDENTIAL` and
+  `serializeAgentMcpServer` at runtime; `AgentMcpServerService` is type-only there.
+- 1.1 counted 112 symbols against the plan's 119 (admin-boot-config drift). The drift test enumerates the real set;
+  119 was stale. 1.1 should be redirected to say so.
+
+### Design
+
+Split `agent-mcp-servers.ts` along the DB boundary.
+
+- New `admin/src/agent-mcp-server-contract.ts`: transport constants, input/view/wire/resolved types,
+  `MASKED_CREDENTIAL`, `validateMcpServerInput`, `toAgentMcpServerView`, `serializeAgentMcpServer`. No Prisma import.
+  Same pattern as the existing pure `mcp-builtin-slack.ts`.
+- `agent-mcp-servers.ts` keeps `AgentMcpServerService` and its idiomatic `Prisma.DbNull`.
+- Importers move to the right file directly. No re-exports from the service file (they would keep Prisma in the graph).
+- Rejected: injecting a null sentinel into the service (odd constructor API, ~27 test call-site changes), and a
+  dynamic `import()` (static graph still lists the client; hides the dependency).
+
+### Tasks
+
+| Task | Repo | Title | Depends on |
+|---|---|---|---|
+| admin-export-surface-4.1 | agent | refactor: split MCP server contract from the Prisma-backed service | — |
+
+Safe to deploy standalone: yes (pure move, no behavior change, no public removal; the wildcard export still serves
+every old path until 3.1).
+
+1.1 is blocked, so it is left unchanged. After 4.1 merges, redirect 1.1 (symbol-count note, reuse of branch commit
+`b0b32337` if it still exists) and retry it.
+
+### Decision Log
+
+- Split the module rather than inject or lazily import `DbNull`: Dan asked for the long-term fix that a new reader
+  would expect; the UI should not import a DB service module.
