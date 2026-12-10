@@ -177,3 +177,31 @@ every old path until 3.1).
 
 - Split the module rather than inject or lazily import `DbNull`: Dan asked for the long-term fix that a new reader
   would expect; the UI should not import a DB service module.
+
+## Pass 3 — 2026-12-10 — downstream consumer tasks for 4.1
+
+4.1 moves exported symbols out of `./agent-mcp-servers`, a published subpath while the wildcard export exists. The
+breaking-change gate classifies that as breaking and requires one downstream task per consumer, linked to the PR and
+depending on 4.1 `@released`. Verified: no consumer imports a moved symbol (shipwright, specialists, vitals-os
+grepped), so the break is a gate false positive, but the gate cannot know that.
+
+Dan chose consumer tasks over a temporary re-export shim or a gate patch. 4.1 keeps "no re-exports".
+
+Consumers and branches come from the downstream-consumers lookup (`upstream=app-vitals/agent`):
+`app-vitals/shipwright` on `chore/platform-release`, `app-vitals/specialists` on `chore/agent-base-tag`.
+
+### Tasks
+
+| Task | Repo | Title | Depends on |
+|---|---|---|---|
+| admin-export-surface-5.1 | shipwright | chore: adopt the admin MCP contract split | 4.1@released |
+| admin-export-surface-5.2 | specialists | chore: adopt the admin MCP contract split | 4.1@released |
+
+Each bumps the `@app-vitals/agent-admin` pin to the release containing 4.1 and confirms no import of the moved
+symbols. Safe to deploy standalone: yes. Both share a bump branch with 3.2 / 3.3, so the bundle gate holds those PRs
+until every sibling reaches `pr_open`; same-branch tasks serialize automatically.
+
+### Decision Log
+
+- Consumer tasks over a re-export shim: Dan's call; keeps 4.1 a clean move and the gate satisfied as designed.
+- `@released` gate on `4.1` is safe: agent tasks reach `released` (confirmed in pass 1).
