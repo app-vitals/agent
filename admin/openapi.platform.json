@@ -1009,6 +1009,35 @@
                   "adopted",
                   "deleted"
                 ]
+              },
+              "phaseMethodology": {
+                "type": "object",
+                "properties": {
+                  "created": {
+                    "type": "integer"
+                  },
+                  "updated": {
+                    "type": "integer"
+                  },
+                  "adopted": {
+                    "type": "integer"
+                  },
+                  "deleted": {
+                    "type": "integer"
+                  },
+                  "failed": {
+                    "type": "string"
+                  },
+                  "noop": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "created",
+                  "updated",
+                  "adopted",
+                  "deleted"
+                ]
               }
             },
             "required": [
@@ -1063,7 +1092,8 @@
                     "cron_name_conflict",
                     "invalid_cron_schedule",
                     "denylisted_env_key",
-                    "marketplace_conflict"
+                    "marketplace_conflict",
+                    "phase_methodology_conflict"
                   ]
                 }
               },

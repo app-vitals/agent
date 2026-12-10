@@ -72,6 +72,11 @@ import {
   type TemplateLayerInput,
   templateLayerForScope,
 } from "./agent-template-merge.ts";
+import type {
+  AgentPhaseMethodologyServiceLike,
+  PhaseMethodologyApplyResult,
+  PhaseMethodologyTemplateEntry,
+} from "./api.ts";
 import { ConflictError, NotFoundError } from "./errors.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 import type {
@@ -95,7 +100,16 @@ export interface TemplateReconcileConflict {
     | "cron_name_conflict"
     | "invalid_cron_schedule"
     | "denylisted_env_key"
-    | "marketplace_conflict";
+    | "marketplace_conflict"
+    | "phase_methodology_conflict";
+}
+
+export interface TemplateReconcilePhaseMethodology
+  extends TemplateReconcileCounts {
+  /** The port call threw; retried on the next reconcile. */
+  failed?: string;
+  /** The port lacks the method (or no port): nothing was applied. */
+  noop?: boolean;
 }
 
 export interface TemplateReconcileResultSystemCrons {
@@ -118,6 +132,8 @@ export interface TemplateReconcileResult {
   > & {
     /** TMK-2.3: optional so the exported shape stays additive for consumers. */
     marketplace?: TemplateReconcileCounts;
+    /** Optional: only set by the public reconcile()/reset() entry points. */
+    phaseMethodology?: TemplateReconcilePhaseMethodology;
   };
   systemCrons: TemplateReconcileResultSystemCrons;
   /** Template items deliberately not applied. */
@@ -200,13 +216,44 @@ function cronDiff(row: AgentCronJob, want: CronFields): CronFields {
   return diff;
 }
 
+/** run()'s result plus the phase entries to hand the port after commit. */
+interface RunOutput {
+  result: TemplateReconcileResult;
+  /** Undefined when nothing was reconciled (detached / unknown specialty). */
+  desired?: PhaseMethodologyTemplateEntry[];
+}
+
+/** The merged phaseMethodology items as port entries (`only` narrows a reset). */
+function desiredPhases(
+  merged: MergedTemplate,
+  only?: { kind: AgentTemplateItemKind; key: string },
+): PhaseMethodologyTemplateEntry[] {
+  const out: PhaseMethodologyTemplateEntry[] = [];
+  for (const item of merged.phaseMethodology?.values() ?? []) {
+    if (only && !(only.kind === "phaseMethodology" && only.key === item.key)) {
+      continue;
+    }
+    const { subagentType } = item.payload;
+    if (typeof subagentType === "string" && subagentType !== "") {
+      out.push({ phase: item.key, subagentType });
+    }
+  }
+  return out;
+}
+
 export class AgentTemplateReconcileService {
   constructor(
     private prisma: PrismaClient,
     private crypto: TokenCrypto,
     private specialtyRegistry: Pick<SpecialtyTypeResolver, "tryGetType">,
     private specialtyDefaults: SpecialtyDefaultsResolver = () => undefined,
+    private phaseMethodology?: AgentPhaseMethodologyServiceLike,
   ) {}
+
+  /** Late-bind the port: extensions resolve after this service is built. */
+  setPhaseMethodologyPort(port?: AgentPhaseMethodologyServiceLike): void {
+    this.phaseMethodology = port;
+  }
 
   /**
    * Reconcile one agent against its merged template, in one transaction.
@@ -218,8 +265,56 @@ export class AgentTemplateReconcileService {
     agentId: string,
     tx?: PrismaTransactionClient,
   ): Promise<TemplateReconcileResult> {
-    if (tx) return this.run(tx, agentId);
-    return this.prisma.$transaction((t) => this.run(t, agentId));
+    // A joined caller transaction has not committed yet, so the phase port
+    // is skipped; the next standalone reconcile applies it.
+    if (tx) return (await this.run(tx, agentId)).result;
+    const out = await this.prisma.$transaction((t) => this.run(t, agentId));
+    await this.applyPhases(out, "applyTemplate");
+    return out.result;
+  }
+
+  /**
+   * Phase-methodology step: runs AFTER the agent's own transaction commits.
+   * The port owns its rows; a throw is reported on the result and never
+   * fails or rolls back the other kinds (the next reconcile retries it).
+   */
+  private async applyPhases(
+    out: RunOutput,
+    method: "applyTemplate" | "resetTemplate",
+  ): Promise<void> {
+    if (!out.desired) return;
+    const { result } = out;
+    const counts: TemplateReconcilePhaseMethodology = zeroCounts();
+    result.counts.phaseMethodology = counts;
+    const call = this.phaseMethodology?.[method];
+    if (!this.phaseMethodology || !call) {
+      counts.noop = true;
+      return;
+    }
+    try {
+      const r = (await call.call(
+        this.phaseMethodology,
+        result.agentId,
+        out.desired,
+      )) as PhaseMethodologyApplyResult | undefined;
+      counts.created = r?.created ?? 0;
+      counts.updated = r?.updated ?? 0;
+      counts.adopted = r?.adopted ?? 0;
+      counts.deleted = r?.deleted ?? 0;
+      for (const phase of r?.conflicts ?? []) {
+        result.conflicts.push({
+          kind: "phaseMethodology",
+          key: phase,
+          reason: "phase_methodology_conflict",
+        });
+      }
+    } catch (err) {
+      counts.failed = err instanceof Error ? err.message : String(err);
+      console.error(
+        `template reconcile: phaseMethodology ${method} failed for agent ${result.agentId}:`,
+        counts.failed,
+      );
+    }
   }
 
   /**
@@ -342,14 +437,20 @@ export class AgentTemplateReconcileService {
     agentId: string,
     only?: { kind: AgentTemplateItemKind; key: string },
   ): Promise<TemplateReconcileResult> {
-    return this.prisma.$transaction((tx) => this.run(tx, agentId, { only }));
+    const out = await this.prisma.$transaction((tx) =>
+      this.run(tx, agentId, { only }),
+    );
+    if (!only || only.kind === "phaseMethodology") {
+      await this.applyPhases(out, "resetTemplate");
+    }
+    return out.result;
   }
 
   private async run(
     tx: PrismaTransactionClient,
     agentId: string,
     reset?: { only?: { kind: AgentTemplateItemKind; key: string } },
-  ): Promise<TemplateReconcileResult> {
+  ): Promise<RunOutput> {
     // Serialize concurrent reconciles of the same agent.
     await tx.$queryRaw`SELECT "id" FROM "Agent" WHERE "id" = ${agentId} FOR UPDATE`;
     const agent = await tx.agent.findUnique({
@@ -363,7 +464,7 @@ export class AgentTemplateReconcileService {
           `agent ${agentId} is detached from its template; reattach it first`,
         );
       }
-      return emptyResult(agentId, "detached");
+      return { result: emptyResult(agentId, "detached") };
     }
 
     const defaults = resolveSpecialtyDefaultSet(
@@ -375,7 +476,7 @@ export class AgentTemplateReconcileService {
       console.error(
         `template reconcile: no known type for specialty "${agent.specialty}" (agent ${agentId}) — leaving it untouched`,
       );
-      return emptyResult(agentId, "unknown_specialty");
+      return { result: emptyResult(agentId, "unknown_specialty") };
     }
 
     const merged = await this.resolve(
@@ -394,7 +495,7 @@ export class AgentTemplateReconcileService {
     await this.reconcilePlugins(tx, agentId, merged, result);
     await this.reconcileCrons(tx, agentId, merged, defaults.crons, result);
     await this.reconcileEnv(tx, agentId, merged, result);
-    return result;
+    return { result, desired: desiredPhases(merged, reset?.only) };
   }
 
   /** Reset step: delete custom rows (incl. tombstones) the template defines. */
