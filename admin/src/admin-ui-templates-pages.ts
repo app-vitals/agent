@@ -23,6 +23,7 @@ import {
   isTemplateProvisioningSettingKey,
   isTemplateSettingKey,
 } from "./agent-template-items.ts";
+import { AGENT_PHASES } from "./openapi-schemas.ts";
 
 export const ADMIN_TEMPLATES_PATH: string = "/admin/settings/templates";
 
@@ -136,7 +137,7 @@ function itemFields(
         <label class="form-label" for="${escapeHtml(`setting-${key || "new"}`)}" style="margin-bottom:0">${escapeHtml(settingLabel(key))}</label>
       </div>`;
     case "phaseMethodology":
-      return `<label>Subagent type <input name="subagentType" class="form-input" value="${escapeHtml(str(p.subagentType))}" /></label>`;
+      return `<label>Reviewers (comma-separated, optional @model suffix) <input name="subagentType" class="form-input" value="${escapeHtml(str(p.subagentType))}" placeholder="base:code-reviewer,extra:deploy-reviewer@opus" /></label>`;
     case "cron":
       return `<label>Schedule <input name="schedule" class="form-input" value="${escapeHtml(str(p.schedule))}" placeholder="0 9 * * 1-5" /></label>
         <label>Prompt <textarea name="prompt" class="form-input" rows="2">${escapeHtml(str(p.prompt))}</textarea></label>
@@ -161,7 +162,7 @@ const KIND_COPY = {
     ph: "restrictSlackToMembers",
   },
   phaseMethodology: {
-    title: "Phase methodology (subagent type per phase)",
+    title: "Phase methodology (reviewers per phase)",
     key: "Phase",
     ph: "review",
   },
@@ -175,6 +176,19 @@ const APP_PERMISSIONS_COPY = {
   key: "Setting",
   ph: "githubAppWorkflows",
 } as const;
+
+function keyField(
+  kind: TemplateItemRow["kind"],
+  copy: { key: string; ph: string },
+): string {
+  if (kind === "phaseMethodology") {
+    const options = AGENT_PHASES.map(
+      (p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`,
+    ).join("");
+    return `<label>${copy.key} <select name="key" class="form-input" required>${options}</select></label>`;
+  }
+  return `<label>${copy.key} <input name="key" class="form-input" required placeholder="${escapeHtml(copy.ph)}" /></label>`;
+}
 
 function kindCard(
   o: TemplatesPageOpts,
@@ -209,7 +223,7 @@ function kindCard(
       ${rows}${empty}
       <form method="POST" action="${BASE}/items" class="template-add" style="display:grid;gap:6px;margin-top:12px;max-width:480px">
         ${scopeFields(o)}<input type="hidden" name="kind" value="${kind}" />
-        <label>${copy.key} <input name="key" class="form-input" required placeholder="${escapeHtml(copy.ph)}" /></label>
+        ${keyField(kind, copy)}
         ${itemFields(kind, {})}
         <div><button type="submit" class="btn btn-primary">Add ${kind}</button></div>
       </form>
