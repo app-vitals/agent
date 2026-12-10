@@ -71,10 +71,8 @@ import {
 } from "./agent-github-apps.ts";
 import type { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
-import {
-  type AgentMcpServerService,
-  serializeAgentMcpServer,
-} from "./agent-mcp-servers.ts";
+import { serializeAgentMcpServer } from "./agent-mcp-server-contract.ts";
+import type { AgentMcpServerService } from "./agent-mcp-servers.ts";
 import type { AgentMemberService } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
 import {
@@ -638,6 +636,8 @@ const GetAgentResultSchema = z
     maxFindings: z.number().int().openapi({ example: 5 }),
     cleanupMergedWorktrees: z.boolean().openapi({ example: true }),
     cleanupAfterDays: z.number().int().openapi({ example: 14 }),
+    reviewOnRequest: z.boolean().openapi({ example: true }),
+    reviewRetentionDays: z.number().int().openapi({ example: 30 }),
     /**
      * PAI-2.5: owner and Anthropic identity, so Platform and IT can trace an
      * agent to its Anthropic identity. Null when unset. k8sServiceAccountName
@@ -3009,6 +3009,12 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         ...(body.cleanupAfterDays !== undefined
           ? { cleanupAfterDays: body.cleanupAfterDays }
           : {}),
+        ...(body.reviewOnRequest !== undefined
+          ? { reviewOnRequest: body.reviewOnRequest }
+          : {}),
+        ...(body.reviewRetentionDays !== undefined
+          ? { reviewRetentionDays: body.reviewRetentionDays }
+          : {}),
       })
       .catch((err: unknown) => {
         // FK violation: Agent.accountId references a nonexistent Account.
@@ -3342,6 +3348,12 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         patchAuthorAllowlistRaw: body.patchAuthorAllowlistRaw,
         memberEmailsRaw: body.memberEmailsRaw,
         restrictSlackToMembersRaw: body.restrictSlackToMembersRaw,
+        ...(body.reviewOnRequest !== undefined
+          ? { reviewOnRequest: body.reviewOnRequest }
+          : {}),
+        ...(body.reviewRetentionDays !== undefined
+          ? { reviewRetentionDays: body.reviewRetentionDays }
+          : {}),
         claudeCodeOauthToken: body.claudeCodeOauthToken,
         anthropicApiKey: body.anthropicApiKey,
         memberCreator,
@@ -4886,6 +4898,8 @@ function serializeAgent(
     maxFindings?: number;
     cleanupMergedWorktrees?: boolean;
     cleanupAfterDays?: number;
+    reviewOnRequest?: boolean;
+    reviewRetentionDays?: number;
     ownerEmail?: string | null;
     anthropicIdentityName?: string | null;
     anthropicServiceAccountId?: string | null;
@@ -4923,6 +4937,8 @@ function serializeAgent(
     maxFindings: agent.maxFindings ?? 5,
     cleanupMergedWorktrees: agent.cleanupMergedWorktrees ?? true,
     cleanupAfterDays: agent.cleanupAfterDays ?? 14,
+    reviewOnRequest: agent.reviewOnRequest ?? true,
+    reviewRetentionDays: agent.reviewRetentionDays ?? 30,
     ownerEmail: agent.ownerEmail ?? null,
     anthropicIdentityName: agent.anthropicIdentityName ?? null,
     anthropicServiceAccountId: agent.anthropicServiceAccountId ?? null,

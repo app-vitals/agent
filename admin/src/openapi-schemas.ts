@@ -11,6 +11,21 @@ import { isOrgRepo } from "@app-vitals/agent-lib/org-repo";
 import { z } from "@hono/zod-openapi";
 import { AGENT_TEMPLATE_ITEM_KINDS } from "./agent-template-items.ts";
 
+/** Retention bounds for `reviewRetentionDays` (0 keeps review files forever). */
+const REVIEW_RETENTION_DAYS_MAX = 3650;
+
+/** Whether a review is started when one is requested; default true. */
+const reviewOnRequestField = z.boolean().optional().openapi({ example: true });
+
+/** Days review files are kept; integer 0..3650, 0 keeps them forever; default 30. */
+const reviewRetentionDaysField = z
+  .number()
+  .int()
+  .min(0)
+  .max(REVIEW_RETENTION_DAYS_MAX)
+  .optional()
+  .openapi({ example: 30 });
+
 // ─── Common ───────────────────────────────────────────────────────────────────
 
 export const ErrorSchema = z
@@ -144,6 +159,8 @@ export const PatchAgentBodySchema = z
     maxFindings: z.number().int().optional().openapi({ example: 5 }),
     cleanupMergedWorktrees: z.boolean().optional().openapi({ example: true }),
     cleanupAfterDays: z.number().int().optional().openapi({ example: 14 }),
+    reviewOnRequest: reviewOnRequestField,
+    reviewRetentionDays: reviewRetentionDaysField,
   })
   .openapi("PatchAgentBody");
 
@@ -204,6 +221,8 @@ export const CreateAgentBodySchema = z
      * specialty defaults and no later template writes.
      */
     templateDetached: z.boolean().optional().openapi({ example: false }),
+    reviewOnRequest: reviewOnRequestField,
+    reviewRetentionDays: reviewRetentionDaysField,
   })
   .openapi("CreateAgentBody");
 
@@ -1887,6 +1906,8 @@ export const AgentConfigResponseSchema = z
     maxFindings: z.number().int().openapi({ example: 5 }),
     cleanupMergedWorktrees: z.boolean().openapi({ example: true }),
     cleanupAfterDays: z.number().int().openapi({ example: 14 }),
+    reviewOnRequest: z.boolean().optional().openapi({ example: true }),
+    reviewRetentionDays: z.number().int().optional().openapi({ example: 30 }),
     restrictSlackToMembers: z.boolean().openapi({ example: false }),
     memberEmails: z.array(z.string()).openapi({ example: ["dev@example.com"] }),
     /**

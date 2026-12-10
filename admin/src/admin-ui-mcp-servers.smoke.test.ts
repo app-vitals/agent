@@ -16,7 +16,7 @@ import {
   type CreateAgentMcpServerInput,
   type UpdateAgentMcpServerInput,
   validateMcpServerInput,
-} from "./agent-mcp-servers.ts";
+} from "./agent-mcp-server-contract.ts";
 import { ConflictError, NotFoundError } from "./errors.ts";
 
 const SECRET = "s3cr3t-value-do-not-render";

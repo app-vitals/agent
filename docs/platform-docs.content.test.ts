@@ -51,6 +51,8 @@ const CODING_ONLY_NAMES = [
   "allowSelfReview",
   "minConfidence",
   "maxFindings",
+  "reviewOnRequest",
+  "reviewRetentionDays",
   // loop orchestrator / reconciler / census
   "SHIPWRIGHT_AGENT_AUTONOMOUS_PLAN_SESSION_ENABLED",
   "SHIPWRIGHT_AGENT_PR_CENSUS_ENABLED",

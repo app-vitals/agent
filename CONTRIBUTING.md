@@ -29,6 +29,10 @@ Tests ship in the same PR as the change, at the right layer:
 - **smoke** (`*.smoke.test.ts`): endpoints exercised in-process, or image-level checks in CI
 - **e2e** (`admin/e2e/`): browser flows through Playwright (`*.e2e.ts`, not picked up by `bun test`; CI runs them in the `admin e2e` job)
 
+### Public API of `@app-vitals/agent-admin`
+
+New public API goes through one of the curated entrypoints in `admin/src/entrypoints/` (`./boot`, `./ui`, `./auth`, `./services`, `./openapi`, `./testing`), never through a new file-level subpath. Each symbol is exported by exactly one entrypoint. Adding or removing an export means editing the entrypoint file and `admin/src/entrypoints/expected-surface.ts` together; `entrypoints.surface.unit.test.ts` fails when they disagree, so the public surface only changes on purpose. `./ui`, `./openapi`, `./auth` and `./testing` must stay free of the generated Prisma client (`entrypoints.isolation.unit.test.ts`).
+
 ### Breaking-change gate
 
 Paths that form this repo's contract (Prisma schema and migrations, OpenAPI specs, and the exported TypeScript sources of `lib`, `runtime` and `admin/src`) are listed in `.shipwright/contract.json`. Three classifiers decide whether a change needs the pairing below:

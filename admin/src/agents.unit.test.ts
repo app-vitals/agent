@@ -43,6 +43,8 @@ interface FakeAgentRow {
   maxFindings: number;
   cleanupMergedWorktrees: boolean;
   cleanupAfterDays: number;
+  reviewOnRequest: boolean;
+  reviewRetentionDays: number;
 }
 
 /** Projects a row down to just the keys named in a Prisma-style `select` object. */
@@ -106,6 +108,8 @@ function makeFakePrisma(
         maxFindings: 5,
         cleanupMergedWorktrees: true,
         cleanupAfterDays: 14,
+        reviewOnRequest: true,
+        reviewRetentionDays: 30,
       };
       rows.set(row.id, row);
       return row;
@@ -181,6 +185,8 @@ function makeFakePrisma(
         maxFindings?: number;
         cleanupMergedWorktrees?: boolean;
         cleanupAfterDays?: number;
+        reviewOnRequest?: boolean;
+        reviewRetentionDays?: number;
       };
       select?: Partial<Record<keyof FakeAgentRow, boolean>>;
     }): Promise<FakeAgentRow> {
@@ -218,6 +224,12 @@ function makeFakePrisma(
         }),
         ...(data.cleanupAfterDays !== undefined && {
           cleanupAfterDays: data.cleanupAfterDays,
+        }),
+        ...(data.reviewOnRequest !== undefined && {
+          reviewOnRequest: data.reviewOnRequest,
+        }),
+        ...(data.reviewRetentionDays !== undefined && {
+          reviewRetentionDays: data.reviewRetentionDays,
         }),
         updatedAt: new Date("2024-01-02"),
       };
@@ -297,6 +309,8 @@ function seedRow(overrides: Partial<FakeAgentRow> = {}): FakeAgentRow {
     maxFindings: 5,
     cleanupMergedWorktrees: true,
     cleanupAfterDays: 14,
+    reviewOnRequest: true,
+    reviewRetentionDays: 30,
     ...overrides,
   };
 }
@@ -503,6 +517,8 @@ describe("AgentService.getDetail", () => {
       maxFindings: 5,
       cleanupMergedWorktrees: true,
       cleanupAfterDays: 14,
+      reviewOnRequest: true,
+      reviewRetentionDays: 30,
     });
   });
 
@@ -762,6 +778,8 @@ describe("AgentService.getById", () => {
       maxFindings: 5,
       cleanupMergedWorktrees: true,
       cleanupAfterDays: 14,
+      reviewOnRequest: true,
+      reviewRetentionDays: 30,
     });
   });
 
@@ -799,6 +817,8 @@ describe("AgentService.getById", () => {
       maxFindings: 5,
       cleanupMergedWorktrees: true,
       cleanupAfterDays: 14,
+      reviewOnRequest: true,
+      reviewRetentionDays: 30,
     });
   });
 
@@ -1073,6 +1093,8 @@ describe("AgentService.updateFields", () => {
       maxFindings: 5,
       cleanupMergedWorktrees: true,
       cleanupAfterDays: 14,
+      reviewOnRequest: true,
+      reviewRetentionDays: 30,
     });
   });
 
@@ -1906,7 +1928,7 @@ describe("review threshold validation", () => {
         const row = seedRow({ id: "a1" });
         const prisma = makeFakePrisma([row]) as unknown as FakePrisma;
         const service = new AgentService(prisma as never, fakeRegistry({}));
-        const call = (input: Record<string, number>) =>
+        const call = (input: Record<string, number | boolean>) =>
           method === "updateFields"
             ? service.updateFields("a1", input)
             : service.updateSelfHosted("a1", { selfHosted: false, ...input });
@@ -1950,6 +1972,34 @@ describe("review threshold validation", () => {
           expect(updated.maxFindings).toBe(ok);
         });
       }
+
+      for (const bad of [-1, 3651, 1.5, Number.NaN]) {
+        it(`rejects reviewRetentionDays ${bad}`, async () => {
+          const { call, row } = setup();
+          const before = row.reviewRetentionDays;
+          await expect(
+            call({ reviewRetentionDays: bad }),
+          ).rejects.toBeInstanceOf(UnprocessableEntityError);
+          expect(row.reviewRetentionDays).toBe(before);
+        });
+      }
+
+      for (const ok of [0, 1, 30, 3650]) {
+        it(`accepts reviewRetentionDays ${ok}`, async () => {
+          const { call } = setup();
+          const updated = await call({ reviewRetentionDays: ok });
+          expect(updated.reviewRetentionDays).toBe(ok);
+        });
+      }
+
+      it("updates reviewOnRequest, and leaves both review settings untouched when omitted", async () => {
+        const { call } = setup();
+        const updated = await call({ reviewOnRequest: false });
+        expect(updated.reviewOnRequest).toBe(false);
+        expect(updated.reviewRetentionDays).toBe(30);
+        const unchanged = await call({});
+        expect(unchanged.reviewOnRequest).toBe(false);
+      });
 
       it("leaves thresholds untouched when omitted", async () => {
         const { call, row } = setup();

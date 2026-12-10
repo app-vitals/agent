@@ -15,7 +15,7 @@ import {
   type AgentMcpServerView,
   type CreateAgentMcpServerInput,
   validateMcpServerInput,
-} from "./agent-mcp-servers.ts";
+} from "./agent-mcp-server-contract.ts";
 import { ApiError } from "./errors.ts";
 import type { McpProbeResult } from "./mcp-oauth-connect.ts";
 

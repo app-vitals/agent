@@ -29,7 +29,7 @@
  */
 
 import type { Prisma, PrismaClient } from "../prisma/client/client.ts";
-import { MASKED_CREDENTIAL } from "./agent-mcp-servers.ts";
+import { MASKED_CREDENTIAL } from "./agent-mcp-server-contract.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 import {
   generatePlatformCredentialRoutes,

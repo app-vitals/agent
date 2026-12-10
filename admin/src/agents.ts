@@ -55,6 +55,10 @@ interface CreateAgentInput {
   patchAuthorAllowlist?: string[];
   /** Initial restrictSlackToMembers flag. Omitted means the column default (false) applies. */
   restrictSlackToMembers?: boolean;
+  /** Initial reviewOnRequest flag. Omitted means the column default (true) applies. */
+  reviewOnRequest?: boolean;
+  /** Initial reviewRetentionDays. Omitted means the column default (30) applies. */
+  reviewRetentionDays?: number;
   /** Owning Account. Required: an agent always belongs to an account. */
   accountId: string;
   /** Owner's email (PAI-1.2). Already normalized by createAgent(); omitted means no owner. */
@@ -157,6 +161,9 @@ export interface AgentDetail extends Partial<AgentAnthropicIdentity> {
   maxFindings?: number;
   cleanupMergedWorktrees?: boolean;
   cleanupAfterDays?: number;
+  /** Review request/retention settings (coding-owned). Optional for fixture compat. */
+  reviewOnRequest?: boolean;
+  reviewRetentionDays?: number;
   /** ATP-2.4: the agent no longer follows its template. Optional for fixture compat. */
   templateDetached?: boolean;
 }
@@ -198,6 +205,8 @@ interface UpdateSelfHostedInput {
   maxFindings?: number;
   cleanupMergedWorktrees?: boolean;
   cleanupAfterDays?: number;
+  reviewOnRequest?: boolean;
+  reviewRetentionDays?: number;
 }
 
 interface AgentIdAndRepos {
@@ -242,6 +251,8 @@ interface AgentIdAndRepos {
   maxFindings: number;
   cleanupMergedWorktrees: boolean;
   cleanupAfterDays: number;
+  reviewOnRequest?: boolean;
+  reviewRetentionDays?: number;
 }
 
 export interface AgentOption {
@@ -276,6 +287,8 @@ export interface UpdateAgentFieldsInput {
   maxFindings?: number;
   cleanupMergedWorktrees?: boolean;
   cleanupAfterDays?: number;
+  reviewOnRequest?: boolean;
+  reviewRetentionDays?: number;
 }
 
 // ─── Select shapes ────────────────────────────────────────────────────────────
@@ -319,6 +332,8 @@ const DETAIL_SELECT = {
   maxFindings: true,
   cleanupMergedWorktrees: true,
   cleanupAfterDays: true,
+  reviewOnRequest: true,
+  reviewRetentionDays: true,
   // ownerEmail and the three Anthropic identity fields are returned by GET
   // /agents/:id (serializeAgent picks them explicitly). k8sServiceAccountName
   // stays out of the API response; the post-PATCH reconcile of the agent's
@@ -373,6 +388,12 @@ export class AgentService {
           : {}),
         ...(input.restrictSlackToMembers !== undefined
           ? { restrictSlackToMembers: input.restrictSlackToMembers }
+          : {}),
+        ...(input.reviewOnRequest !== undefined
+          ? { reviewOnRequest: input.reviewOnRequest }
+          : {}),
+        ...(input.reviewRetentionDays !== undefined
+          ? { reviewRetentionDays: input.reviewRetentionDays }
           : {}),
         accountId: input.accountId,
         ...(input.ownerEmail !== undefined
@@ -572,6 +593,12 @@ export class AgentService {
         ...(input.cleanupAfterDays !== undefined
           ? { cleanupAfterDays: input.cleanupAfterDays }
           : {}),
+        ...(input.reviewOnRequest !== undefined
+          ? { reviewOnRequest: input.reviewOnRequest }
+          : {}),
+        ...(input.reviewRetentionDays !== undefined
+          ? { reviewRetentionDays: input.reviewRetentionDays }
+          : {}),
       },
       select: DETAIL_SELECT,
     });
@@ -607,6 +634,8 @@ export class AgentService {
         maxFindings: true,
         cleanupMergedWorktrees: true,
         cleanupAfterDays: true,
+        reviewOnRequest: true,
+        reviewRetentionDays: true,
       },
     });
     if (!row) return null;
@@ -721,6 +750,12 @@ export class AgentService {
         ...(input.cleanupAfterDays !== undefined && {
           cleanupAfterDays: input.cleanupAfterDays,
         }),
+        ...(input.reviewOnRequest !== undefined && {
+          reviewOnRequest: input.reviewOnRequest,
+        }),
+        ...(input.reviewRetentionDays !== undefined && {
+          reviewRetentionDays: input.reviewRetentionDays,
+        }),
       },
       select: DETAIL_SELECT,
     });
@@ -736,13 +771,15 @@ export class AgentService {
 /**
  * Reject review thresholds that would silently disable review output:
  * `minConfidence` must be an integer in 0..100 and `maxFindings` an integer
- * >= 1. Omitted (undefined) values are left alone.
+ * >= 1. `reviewRetentionDays` must be an integer in 0..3650 (0 keeps review
+ * files forever). Omitted (undefined) values are left alone.
  */
 function assertReviewThresholds(input: {
   minConfidence?: number;
   maxFindings?: number;
+  reviewRetentionDays?: number;
 }): void {
-  const { minConfidence, maxFindings } = input;
+  const { minConfidence, maxFindings, reviewRetentionDays } = input;
   if (
     minConfidence !== undefined &&
     (!Number.isInteger(minConfidence) ||
@@ -759,6 +796,16 @@ function assertReviewThresholds(input: {
   ) {
     throw new UnprocessableEntityError(
       "maxFindings must be an integer of at least 1",
+    );
+  }
+  if (
+    reviewRetentionDays !== undefined &&
+    (!Number.isInteger(reviewRetentionDays) ||
+      reviewRetentionDays < 0 ||
+      reviewRetentionDays > 3650)
+  ) {
+    throw new UnprocessableEntityError(
+      "reviewRetentionDays must be an integer between 0 and 3650",
     );
   }
 }
@@ -787,6 +834,9 @@ export interface CreateAgentFormInput {
   memberEmailsRaw: string | undefined;
   /** Raw "true"/"false" form value — only the literal string "true" enables it. */
   restrictSlackToMembersRaw: string | undefined;
+  /** Optional coding review settings; omitted means the column defaults. */
+  reviewOnRequest?: boolean;
+  reviewRetentionDays?: number;
   claudeCodeOauthToken: string | undefined;
   anthropicApiKey: string | undefined;
   /**
@@ -1136,6 +1186,12 @@ export async function createAgent(
             selfHosted: !inCluster,
             specialty,
             restrictSlackToMembers,
+            ...(input.reviewOnRequest !== undefined
+              ? { reviewOnRequest: input.reviewOnRequest }
+              : {}),
+            ...(input.reviewRetentionDays !== undefined
+              ? { reviewRetentionDays: input.reviewRetentionDays }
+              : {}),
             accountId,
             ...(ownerEmail !== undefined ? { ownerEmail } : {}),
             ...(input.templateDetached ? { templateDetached: true } : {}),

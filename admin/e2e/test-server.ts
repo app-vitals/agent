@@ -26,7 +26,7 @@ import { createAdminUIApp } from "../src/admin-ui.ts";
 import {
   type AgentMcpServerView,
   validateMcpServerInput,
-} from "../src/agent-mcp-servers.ts";
+} from "../src/agent-mcp-server-contract.ts";
 import type {
   ChatClient,
   ChatMessage,
