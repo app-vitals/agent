@@ -148,10 +148,8 @@ import {
   type AgentMarketplaceService,
   isUnpinnedMarketplaceRef,
 } from "./agent-marketplaces.ts";
-import {
-  type AgentMcpServerService,
-  serializeAgentMcpServer,
-} from "./agent-mcp-servers.ts";
+import { serializeAgentMcpServer } from "./agent-mcp-server-contract.ts";
+import type { AgentMcpServerService } from "./agent-mcp-servers.ts";
 import {
   type AgentMemberService,
   NoAccountMemberError,

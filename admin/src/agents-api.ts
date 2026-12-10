@@ -71,10 +71,8 @@ import {
 } from "./agent-github-apps.ts";
 import type { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
-import {
-  type AgentMcpServerService,
-  serializeAgentMcpServer,
-} from "./agent-mcp-servers.ts";
+import { serializeAgentMcpServer } from "./agent-mcp-server-contract.ts";
+import type { AgentMcpServerService } from "./agent-mcp-servers.ts";
 import type { AgentMemberService } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
 import {
