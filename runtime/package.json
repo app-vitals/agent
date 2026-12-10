@@ -54,6 +54,6 @@
     "hono": "^4.13.1",
     "node-cron": "^4.6.0",
     "openapi-fetch": "^0.17.0",
-    "playwright": "1.65.1"
+    "playwright": "1.65.2"
   }
 }

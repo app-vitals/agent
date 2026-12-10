@@ -995,7 +995,7 @@ describe("Prisma migration classification (squawk)", () => {
       expect(ran).toBe(false);
     },
   );
-  // squawk-cli 2.74.0 output (empty config) for the SQL Prisma emits.
+  // squawk-cli 2.75.0 output (empty config) for the SQL Prisma emits.
   const uniqueSql = 'CREATE UNIQUE INDEX "a_y_key" ON "a"("y");';
   const indexSql = 'CREATE INDEX "a_z_idx" ON "a"("z");';
   const dropNotNullSql = 'ALTER TABLE "a" ALTER COLUMN "x" DROP NOT NULL;';

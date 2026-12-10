@@ -122,7 +122,7 @@ export function interpretOasdiff(o: OasdiffOutcome): Classification {
 /**
  * The ONE place that decides which squawk rules count as breaking. Widening
  * the lint later (for example adding lock rules) is a change to this list.
- * Verified against squawk-cli 2.74.0 `--reporter json` rule_name values.
+ * Verified against squawk-cli 2.75.0 `--reporter json` rule_name values.
  */
 export const SQUAWK_BREAKING_RULES: readonly string[] = [
   "ban-drop-column",
@@ -142,7 +142,7 @@ export const SQUAWK_BREAKING_RULES: readonly string[] = [
 
 /**
  * Pseudo-rule reported for `CREATE UNIQUE INDEX`, the SQL Prisma emits for
- * `@unique` / `@@unique`. squawk 2.74.0 reports that statement only as
+ * `@unique` / `@@unique`. squawk 2.75.0 reports that statement only as
  * `require-concurrent-index-creation` (which also flags non-unique indexes),
  * never as `disallowed-unique-constraint`, so the gate checks it directly.
  */
