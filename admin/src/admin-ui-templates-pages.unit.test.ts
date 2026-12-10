@@ -146,6 +146,24 @@ describe("renderTemplatesPage setting items", () => {
   });
 });
 
+describe("renderTemplatesPage reviewOnRequest setting", () => {
+  it("shows the key with its label and notes that integers are not template settings", () => {
+    const html = renderTemplatesPage({
+      ...base,
+      templateExists: true,
+      items: [
+        { kind: "setting", key: "reviewOnRequest", payload: { value: false } },
+      ],
+    });
+    expect(html).toContain('data-key="reviewOnRequest"');
+    expect(html).toContain("Review on request");
+    expect(html).toContain(
+      "reviewRetentionDays</code> cannot be set by a template",
+    );
+    expect(html).not.toMatch(/name="value"[^>]*value="true"[^>]* checked/);
+  });
+});
+
 describe("renderTemplatesPage GitHub App permissions group", () => {
   const HEADING =
     "GitHub App permissions (used when a GitHub App is created for an agent)";

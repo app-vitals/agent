@@ -130,7 +130,12 @@ describe("marketplace template items", () => {
 describe("setting template items", () => {
   it("lists setting as an item kind and allowlists restrictSlackToMembers", () => {
     expect(AGENT_TEMPLATE_ITEM_KINDS).toContain("setting");
-    expect(TEMPLATE_SETTING_KEYS).toEqual(["restrictSlackToMembers"]);
+    expect(TEMPLATE_SETTING_KEYS).toEqual([
+      "restrictSlackToMembers",
+      "reviewOnRequest",
+    ]);
+    expect(isTemplateSettingKey("reviewOnRequest")).toBe(true);
+    expect(isTemplateSettingKey("reviewRetentionDays")).toBe(false);
     expect(isTemplateSettingKey("restrictSlackToMembers")).toBe(true);
     expect(isTemplateSettingKey("name")).toBe(false);
   });
@@ -147,6 +152,27 @@ describe("setting template items", () => {
       key: "restrictSlackToMembers",
       payload: { value: true },
     });
+  });
+
+  it("accepts reviewOnRequest and rejects the integer reviewRetentionDays", () => {
+    expect(
+      normalizeTemplateItem({
+        kind: "setting",
+        key: "reviewOnRequest",
+        payload: { value: false },
+      }),
+    ).toEqual({
+      kind: "setting",
+      key: "reviewOnRequest",
+      payload: { value: false },
+    });
+    expect(() =>
+      normalizeTemplateItem({
+        kind: "setting",
+        key: "reviewRetentionDays",
+        payload: { value: 30 },
+      }),
+    ).toThrow(UnprocessableEntityError);
   });
 
   it("rejects an unknown key with 422", () => {
@@ -219,7 +245,9 @@ describe("provisioning setting template items", () => {
         key: "nope",
         payload: { value: true },
       }),
-    ).toThrow("allowed: restrictSlackToMembers, githubAppWorkflows");
+    ).toThrow(
+      "allowed: restrictSlackToMembers, reviewOnRequest, githubAppWorkflows",
+    );
   });
 });
 

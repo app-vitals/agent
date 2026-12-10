@@ -2465,6 +2465,18 @@ describe("admin UI — agent policy fields", () => {
     expect(html).toContain(
       '<input id="cleanupAfterDays" name="cleanupAfterDays" type="number" value="14"',
     );
+
+    // Review settings default to on / 30 days and explain the bypass.
+    const reviewOnRequestInput = html.match(
+      /<input[^>]*id="reviewOnRequest"[^>]*type="checkbox"[^>]*>/,
+    )?.[0] as string;
+    expect(reviewOnRequestInput).toContain("checked");
+    expect(html).toContain("anyone with write access can trigger a review");
+    expect(html).toContain(
+      '<input id="reviewRetentionDays" name="reviewRetentionDays" type="number" min="0" max="3650" step="1" value="30"',
+    );
+    expect(html).toContain("0 keeps them forever");
+    expect(html).toContain("awaiting a human post are never deleted");
   });
 
   it("GET /admin/agents/:id renders non-default Agent Policy values from the DB", async () => {
@@ -2525,6 +2537,109 @@ describe("admin UI — agent policy fields", () => {
     expect(html).toContain(
       '<input id="cleanupAfterDays" name="cleanupAfterDays" type="number" value="30"',
     );
+  });
+
+  it("GET /admin/agents/:id renders stored review settings", async () => {
+    const base = makeMockDeps();
+    const app = createAdminUIApp(
+      makeMockDeps({
+        agentService: {
+          ...base.agentService,
+          getDetail: async (id: string) => {
+            const d = await base.agentService.getDetail(id);
+            return (
+              d && { ...d, reviewOnRequest: false, reviewRetentionDays: 0 }
+            );
+          },
+        },
+      }),
+    );
+    const res = await app.request(`/admin/agents/${AGENT_ID}/configuration`, {
+      headers: { Cookie: `admin_session=${cookie}` },
+    });
+    const html = await res.text();
+    const input = html.match(
+      /<input[^>]*id="reviewOnRequest"[^>]*type="checkbox"[^>]*>/,
+    )?.[0] as string;
+    expect(input).not.toContain("checked");
+    expect(html).toContain(
+      '<input id="reviewRetentionDays" name="reviewRetentionDays" type="number" min="0" max="3650" step="1" value="0"',
+    );
+  });
+
+  it("POST /admin/agents/:id/settings saves reviewOnRequest and reviewRetentionDays", async () => {
+    let received: Record<string, unknown> | undefined;
+    const base = makeMockDeps();
+    const app = createAdminUIApp(
+      makeMockDeps({
+        agentService: {
+          ...base.agentService,
+          updateFields: async (_id: string, input: Record<string, unknown>) => {
+            received = input;
+            return (await base.agentService.getDetail(AGENT_ID)) as never;
+          },
+        },
+      }),
+    );
+    // Checkbox unchecked: only the hidden "false" is submitted.
+    const body = new URLSearchParams({
+      reviewOnRequest: "false",
+      reviewRetentionDays: "0",
+    });
+    const res = await app.request(`/admin/agents/${AGENT_ID}/settings`, {
+      method: "POST",
+      body: body.toString(),
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Cookie: `admin_session=${cookie}`,
+      },
+    });
+    expect(res.status).toBe(302);
+    expect(received).toEqual({
+      reviewOnRequest: false,
+      reviewRetentionDays: 0,
+    });
+  });
+
+  it("POST /admin/agents/:id/settings with an invalid reviewRetentionDays shows the validation error and saves nothing", async () => {
+    const updates: unknown[] = [];
+    const base = makeMockDeps();
+    const app = createAdminUIApp(
+      makeMockDeps({
+        agentService: {
+          ...base.agentService,
+          // Mirrors the real service: validate first, write only if valid.
+          updateFields: async (_id: string, input: Record<string, unknown>) => {
+            const days = input.reviewRetentionDays as number | undefined;
+            if (
+              days !== undefined &&
+              (!Number.isInteger(days) || days < 0 || days > 3650)
+            ) {
+              throw new UnprocessableEntityError(
+                "reviewRetentionDays must be an integer between 0 and 3650",
+              );
+            }
+            updates.push(input);
+            return (await base.agentService.getDetail(AGENT_ID)) as never;
+          },
+        },
+      }),
+    );
+    for (const bad of ["-1", "3651", "1.5", "abc"]) {
+      const res = await app.request(`/admin/agents/${AGENT_ID}/settings`, {
+        method: "POST",
+        body: new URLSearchParams({ reviewRetentionDays: bad }).toString(),
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          Cookie: `admin_session=${cookie}`,
+        },
+      });
+      expect(res.status).toBe(302);
+      expect(decodeURIComponent(res.headers.get("location") ?? "")).toContain(
+        "reviewRetentionDays must be an integer between 0 and 3650",
+      );
+    }
+    expect(updates).toEqual([]);
   });
 
   it("POST /admin/agents/:id/settings redirects back with the message when the service rejects a threshold", async () => {

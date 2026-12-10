@@ -1177,6 +1177,7 @@ interface CreateAgentHarnessCalls {
     specialty?: string;
     selfHosted?: boolean;
     accountId?: string;
+    reviewOnRequest?: boolean;
   }>;
   deleted: string[];
   toolsAdded: Array<{ agentId: string; pattern: string }>;
@@ -1239,6 +1240,7 @@ function makeCreateAgentHarness(
         specialty: input.specialty,
         selfHosted: input.selfHosted,
         accountId: input.accountId,
+        reviewOnRequest: input.reviewOnRequest,
       });
       return detail;
     },
@@ -1344,6 +1346,64 @@ function baseCreateAgentInput(
     ...overrides,
   };
 }
+
+describe("createAgent() reviewOnRequest template setting", () => {
+  function withTemplate(
+    harness: ReturnType<typeof makeCreateAgentHarness>,
+    settings: Record<string, boolean>,
+  ) {
+    const resolveCalls: unknown[] = [];
+    harness.deps.templateReconcile = {
+      resolveSettings: async (scope: unknown) => {
+        resolveCalls.push(scope);
+        return settings;
+      },
+      reconcile: async () => ({}),
+    } as never;
+    return resolveCalls;
+  }
+
+  it("a new agent takes the template's reviewOnRequest value", async () => {
+    const h = makeCreateAgentHarness();
+    withTemplate(h, { reviewOnRequest: false });
+    const result = await createAgent(h.deps, baseCreateAgentInput());
+    expect(result.ok).toBe(true);
+    expect(h.calls.created[0]?.reviewOnRequest).toBe(false);
+  });
+
+  it("an explicit reviewOnRequest wins over the template", async () => {
+    const h = makeCreateAgentHarness();
+    withTemplate(h, { reviewOnRequest: false });
+    await createAgent(h.deps, baseCreateAgentInput({ reviewOnRequest: true }));
+    expect(h.calls.created[0]?.reviewOnRequest).toBe(true);
+  });
+
+  it("an explicit restrictSlackToMembers is not overridden by the template", async () => {
+    const h = makeCreateAgentHarness();
+    withTemplate(h, { restrictSlackToMembers: true, reviewOnRequest: false });
+    const result = await createAgent(
+      h.deps,
+      baseCreateAgentInput({ restrictSlackToMembersRaw: "false" }),
+    );
+    if (!result.ok) throw new Error("expected success");
+    expect(result.restrictSlackToMembers).toBe(false);
+  });
+
+  it("a detached agent ignores the template", async () => {
+    const h = makeCreateAgentHarness();
+    const resolveCalls = withTemplate(h, { reviewOnRequest: false });
+    await createAgent(h.deps, baseCreateAgentInput({ templateDetached: true }));
+    expect(resolveCalls).toEqual([]);
+    expect(h.calls.created[0]?.reviewOnRequest).toBeUndefined();
+  });
+
+  it("without a template setting the column default applies (unset)", async () => {
+    const h = makeCreateAgentHarness();
+    withTemplate(h, {});
+    await createAgent(h.deps, baseCreateAgentInput());
+    expect(h.calls.created[0]?.reviewOnRequest).toBeUndefined();
+  });
+});
 
 describe("createAgent() specialtyDefaults hook", () => {
   it("seeds tools and plugins from the hook instead of the type", async () => {

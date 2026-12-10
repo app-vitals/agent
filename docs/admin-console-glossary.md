@@ -103,6 +103,10 @@ Items without the badge are not affected. See [from Helm values](#badge-from-hel
 
 The rules for what the agent may do on its own, such as whether it can post reviews, merge pull requests, or deploy. It is stored with the agent and applied on each run.
 
+Review on request: when on, anyone with write access can trigger a review of any pull request, including one by an author who is not on the allowlist, by requesting the agent as reviewer. Turn it off and the author allowlists and the self-review exclusion apply to requests too. A template can set it when an agent is created.
+
+Review retention days: how long review files are kept before cleanup. 0 keeps them forever. Review files for pull requests awaiting a human post are never deleted. It is a number, so a template cannot set it.
+
 Tighten the policy for new or untrusted agents and loosen it as trust grows.
 
 <h4 id="task-store-tokens">Task Store Tokens</h4>

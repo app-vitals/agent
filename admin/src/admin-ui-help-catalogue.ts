@@ -128,7 +128,7 @@ export const HELP_CATALOGUE = defineHelp({
   },
   "agent-policy": {
     summary:
-      "Per-agent rules for how reviews are posted, whether the agent may review its own pull requests, and how long finished work is kept.",
+      "Per-agent rules for how reviews are posted, whether the agent may review its own PRs, and how long work is kept. Review on request lets anyone with write access trigger a review, bypassing the allowlists. Retention 0 keeps review files forever.",
     anchor: "agent-policy",
   },
   "task-store-tokens": {

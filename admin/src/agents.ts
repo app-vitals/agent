@@ -1127,6 +1127,9 @@ export async function createAgent(
       ? undefined
       : input.restrictSlackToMembersRaw === "true";
   let restrictSlackToMembers = explicitRestrictSlack ?? false;
+  // Same precedence for reviewOnRequest: an explicit value wins, else the
+  // template's setting, else the column default (left unset).
+  let reviewOnRequest: boolean | undefined = input.reviewOnRequest;
   const ownerEmail = input.ownerEmail?.trim().toLowerCase() || undefined;
 
   let txResult: CreateAgentTxOutcome;
@@ -1168,7 +1171,8 @@ export async function createAgent(
         }
 
         if (
-          explicitRestrictSlack === undefined &&
+          (explicitRestrictSlack === undefined ||
+            input.reviewOnRequest === undefined) &&
           !input.templateDetached &&
           deps.templateReconcile?.resolveSettings
         ) {
@@ -1176,8 +1180,13 @@ export async function createAgent(
             { accountId, specialty },
             tx,
           );
-          restrictSlackToMembers =
-            settings.restrictSlackToMembers ?? restrictSlackToMembers;
+          if (explicitRestrictSlack === undefined) {
+            restrictSlackToMembers =
+              settings.restrictSlackToMembers ?? restrictSlackToMembers;
+          }
+          if (input.reviewOnRequest === undefined) {
+            reviewOnRequest = settings.reviewOnRequest;
+          }
         }
 
         const agent = await deps.agentService.create(
@@ -1186,9 +1195,7 @@ export async function createAgent(
             selfHosted: !inCluster,
             specialty,
             restrictSlackToMembers,
-            ...(input.reviewOnRequest !== undefined
-              ? { reviewOnRequest: input.reviewOnRequest }
-              : {}),
+            ...(reviewOnRequest !== undefined ? { reviewOnRequest } : {}),
             ...(input.reviewRetentionDays !== undefined
               ? { reviewRetentionDays: input.reviewRetentionDays }
               : {}),

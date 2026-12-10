@@ -159,7 +159,7 @@ const KIND_COPY = {
     title:
       "Agent settings (applied at creation; agents can apply them manually)",
     key: "Setting",
-    ph: "restrictSlackToMembers",
+    ph: "restrictSlackToMembers or reviewOnRequest",
   },
   phaseMethodology: {
     title: "Phase methodology (reviewers per phase)",
@@ -217,10 +217,14 @@ function kindCard(
       </form>`,
     )
     .join("");
+  const settingNote =
+    kind === "setting" && group === "default"
+      ? `<p class="help-text">On/off settings only: <code>restrictSlackToMembers</code> and <code>reviewOnRequest</code> (when on, anyone with write access can trigger a review by requesting the agent as reviewer, including for non-allowlisted authors). Number settings such as <code>reviewRetentionDays</code> cannot be set by a template; set them on the agent.</p>`
+      : "";
   const empty = rows ? "" : `<p class="help-text empty-state">None yet.</p>`;
   return `<div class="card" id="${cardId}">
       <div class="card-title">${copy.title}</div>
-      ${rows}${empty}
+      ${settingNote}${rows}${empty}
       <form method="POST" action="${BASE}/items" class="template-add" style="display:grid;gap:6px;margin-top:12px;max-width:480px">
         ${scopeFields(o)}<input type="hidden" name="kind" value="${kind}" />
         ${keyField(kind, copy)}
