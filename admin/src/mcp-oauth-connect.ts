@@ -10,7 +10,7 @@
  * method returns or logs a code, token, verifier or client secret.
  */
 
-import type { AgentMcpServerView } from "./agent-mcp-servers.ts";
+import type { AgentMcpServerView } from "./agent-mcp-server-contract.ts";
 import { ApiError, NotFoundError } from "./errors.ts";
 import {
   buildAuthorizationUrl,

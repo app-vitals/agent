@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
-import { validateMcpServerInput } from "./agent-mcp-servers.ts";
+import { validateMcpServerInput } from "./agent-mcp-server-contract.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import {
   SLACK_BUILTIN_TOOLS,
