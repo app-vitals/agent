@@ -298,18 +298,16 @@ export const GIT_CREDENTIAL_ROUTE_NAME: string = "git";
 /** Upstream of the generated git route. */
 export const GIT_CREDENTIAL_ROUTE_UPSTREAM: string = "https://github.com";
 
-/** Credential source of an agent that authenticates with a GitHub App. */
+/**
+ * Credential source of the generated git and gh routes: the token the broker
+ * holds for the agent, whether it came from a GitHub App or a personal token.
+ */
 export const GIT_APP_CREDENTIAL_SOURCE: string = "github-app";
-
-/** Credential source of an agent that authenticates with a personal token. */
-export const GIT_PAT_CREDENTIAL_SOURCE: string = "agent-env:GH_TOKEN";
 
 /** What the generated git route is built from. */
 export interface PlatformGitRouteOptions {
   /** The agent's repo list (`Agent.repos`), as stored. */
   repos: readonly string[];
-  /** True when the agent has at least one GitHub App registered. */
-  hasGitHubApp: boolean;
 }
 
 const GIT_NAME_RE = /^[A-Za-z0-9_.-]+$/;
@@ -343,11 +341,6 @@ export function buildGitRepoScope(repos: readonly string[]): string[] {
   return out;
 }
 
-/** `github-app` for an agent with a GitHub App, else the `GH_TOKEN` env value. */
-export function selectGitCredentialSource(hasGitHubApp: boolean): string {
-  return hasGitHubApp ? GIT_APP_CREDENTIAL_SOURCE : GIT_PAT_CREDENTIAL_SOURCE;
-}
-
 /**
  * The agent's `git` route, or null with no valid repo (fail closed: an empty
  * policy would not validate, and a missing route allows nothing).
@@ -361,7 +354,7 @@ export function generateGitCredentialRoute(
     name: GIT_CREDENTIAL_ROUTE_NAME,
     kind: "git",
     upstream: GIT_CREDENTIAL_ROUTE_UPSTREAM,
-    credentialSource: selectGitCredentialSource(opts.hasGitHubApp),
+    credentialSource: GIT_APP_CREDENTIAL_SOURCE,
     policy: { methods: ["GET", "POST"], paths },
   };
 }
@@ -374,25 +367,17 @@ export const GH_CREDENTIAL_ROUTE_NAME: string = "gh";
 /** Upstream of the generated gh route: the GitHub API. */
 export const GH_CREDENTIAL_ROUTE_UPSTREAM: string = "https://api.github.com";
 
-/** What the generated gh route is built from. */
-export interface PlatformGhRouteOptions {
-  /** True when the agent has at least one GitHub App registered. */
-  hasGitHubApp: boolean;
-}
-
 /**
  * The agent's `gh` route. It has no request policy (whatever the token
  * permits is allowed; the repo limit is the token's), so the policy matches
  * every method and path.
  */
-export function generateGhCredentialRoute(
-  opts: PlatformGhRouteOptions,
-): CreateAgentCredentialRouteInput {
+export function generateGhCredentialRoute(): CreateAgentCredentialRouteInput {
   return {
     name: GH_CREDENTIAL_ROUTE_NAME,
     kind: "gh",
     upstream: GH_CREDENTIAL_ROUTE_UPSTREAM,
-    credentialSource: selectGitCredentialSource(opts.hasGitHubApp),
+    credentialSource: GIT_APP_CREDENTIAL_SOURCE,
     policy: { methods: ["*"], paths: ["/**"] },
   };
 }
@@ -421,7 +406,6 @@ export interface GeneratePlatformCredentialRoutesOptions {
   /** Inputs of the `git` group; without them that group generates nothing. */
   git?: PlatformGitRouteOptions;
   /** Inputs of the `gh` group; without them that group generates nothing. */
-  gh?: PlatformGhRouteOptions;
 }
 
 function isPlatformGroup(name: string): name is PlatformCredentialRouteGroup {
@@ -467,8 +451,8 @@ export function generatePlatformCredentialRoutes(
     const git = generateGitCredentialRoute(opts.git);
     if (git) routes.push(git);
   }
-  if (opts.groups.includes("gh") && opts.gh) {
-    routes.push(generateGhCredentialRoute(opts.gh));
+  if (opts.groups.includes("gh")) {
+    routes.push(generateGhCredentialRoute());
   }
   return routes;
 }

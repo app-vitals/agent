@@ -129,7 +129,6 @@ beforeAll(async () => {
 
   const generated = generateGitCredentialRoute({
     repos: REPOS,
-    hasGitHubApp: false,
   });
   if (!generated) throw new Error("expected a generated git route");
   const route: BrokerRoute = {

@@ -690,16 +690,21 @@ describe("AgentCredentialRouteService platform routes", () => {
       name: "gh",
       kind: "gh",
       upstream: "https://api.github.com",
-      credentialSource: "agent-env:GH_TOKEN",
+      credentialSource: "github-app",
       policy: { methods: ["*"], paths: ["/**"] },
     });
-    prisma.agentState.apps = 1;
-    const resolved = await svc.listResolved("a1");
-    expect(resolved).toHaveLength(1);
-    expect(resolved[0]?.credential).toEqual({
-      source: "github-app",
-      value: null,
-    });
+    // An App agent and a PAT agent get the same route: the broker holds the token.
+    for (const apps of [0, 1]) {
+      prisma.agentState.apps = apps;
+      expect((await svc.list("a1"))[0]?.credentialSource).toBe("github-app");
+      // The resolved routes the broker reads carry the same broker-held source.
+      const resolved = await svc.listResolved("a1");
+      expect(resolved).toHaveLength(1);
+      expect(resolved[0]?.credential).toEqual({
+        source: "github-app",
+        value: null,
+      });
+    }
   });
 
   it("git group: generated at read time from the agent's repos and auth", async () => {
@@ -713,13 +718,13 @@ describe("AgentCredentialRouteService platform routes", () => {
       name: "git",
       kind: "git",
       upstream: "https://github.com",
-      credentialSource: "agent-env:GH_TOKEN",
+      credentialSource: "github-app",
       policy: {
         methods: ["GET", "POST"],
         paths: ["/acme/app", "/globex/tools"],
       },
     });
-    // A list change shows on the next read; an App flips the source.
+    // A list change shows on the next read; the source stays github-app.
     prisma.agentState.repos = ["initech/site"];
     prisma.agentState.apps = 1;
     const resolved = await svc.listResolved("a1");
