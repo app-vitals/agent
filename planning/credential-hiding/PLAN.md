@@ -230,3 +230,65 @@ Change to an earlier task: 3.4 also depends on 12.2, 12.3, 12.4, 12.5; the pass 
 - Unnamed org: refuse with an explicit override.
 - No gh write allowlist: whatever the token permits (a deliberate loosening of the 4.1 allowlist).
 - One cleanup task after 5.1 for the command broker, token files and owner hint, to pair consumers once.
+
+## Pass 5 — 2026-12-10 — specs none (git and gh cutover findings)
+
+### Findings from the 3.4 cutover (platform 2.10.0, a two-org App agent)
+
+Worked: git and gh for both orgs with the right token each, signed pushes, writes that name their target by ID, CI log download without the credential, refusal of out-of-scope repos and of requests that name no org, and real dev-task, patch and merge runs.
+
+Failed:
+- Signed push is refused when the repo config sets `core.hooksPath`; the agent unset it, disabling the repo's hooks.
+- Plain `gh pr create` and bare `gh repo view` fail: `insteadOf` makes git list the loopback URL as the remote.
+- The plugin's login lookup (`viewer { login }`) names no org and is refused on multi-org agents.
+- A session running when the groups were switched on lost gh auth (token files removed).
+- Signed push fails on an empty commit; its audit line does not name the repo.
+- Planning: 3.4 depended on releases in this repo only, not on deployment. Consumer tasks sharing a bump branch are one bundle, and any open one makes Bump Agent defer, which blocked the release 3.4 needed.
+
+### Design
+
+- **Signed push.** Allow `core.hooksPath` (the broker already overrides it), handle an empty tree list, name the repo and result in the audit line.
+- **Remotes.** The git wrapper, which outlives the cleanup, lists remotes in their `https://github.com/` form; network traffic stays rewritten. Checked locally with a shim and gh 2.102.0.
+- **Login lookup.** Add the target repository to the query so the broker picks the org. No broker change and no owner variable. Checked live on both orgs.
+- **Switching mid-session.** The gh wrapper and credential helper check before each command and use the current credentials. No retries. Removed with the switch (11.2).
+- **Self-hosted.** No separate path: where the broker cannot be hardened it runs anyway and warns.
+- **Bump branches.** All consumer tasks except the last per repo move to their own branches and bump by hand. 13.2 and 13.3 stay, so automated bumps remain deferred until the rollout ends.
+
+### Tasks
+
+| ID | Title | Repo | Branch | Deps | Cx / Model |
+|----|-------|------|--------|------|-----------|
+| credential-hiding-14.1 | fix: accept hooks config and empty commits in brokered signed push | agent | fix/credential-hiding-14-1-signed-push-gaps | — | 3 / sonnet |
+| credential-hiding-14.2 | fix: report github.com remote URLs while git is routed through the broker | agent | fix/credential-hiding-14-2-github-remote-urls | — | 3 / sonnet |
+| credential-hiding-14.3 | fix: use current GitHub credentials when routes change during a session | agent | fix/credential-hiding-14-3-mid-session-credentials | 14.2 | 3 / sonnet |
+| credential-hiding-14.4 | fix: name the repo in the GitHub login lookup | shipwright | fix/credential-hiding-14-4-login-lookup-repo | — | 3 / sonnet |
+| credential-hiding-14.5 | chore: bump the platform with the git and gh cutover fixes | shipwright | chore/credential-hiding-14-5-platform-bump | 14.1-14.3@released | 2 / haiku |
+| credential-hiding-14.6 | chore: bump the agent base tag with the git and gh cutover fixes | specialists | chore/credential-hiding-14-6-base-tag-bump | 14.1-14.3@released | 1 / haiku |
+
+Changes to earlier tasks:
+- 3.4 also depends on 14.4, 14.5, 14.6; it now starts with a deployment check and adds a review run, token refresh after an hour, marketplace sync, a PAT agent and a specialist agent.
+- 11.1: agents whose broker cannot be hardened run it with a warning.
+- 11.2: also removes the 14.3 fallback.
+- 13.1: no longer conditional on excluded self-hosted agents; plain gh must keep working without the wrapper.
+- 6.1, 6.2, 11.3, 11.4: own branches. 13.2 and 13.3 unchanged.
+
+### Dependency Map
+
+```
+14.1 ───────────┐
+14.2 ─> 14.3 ───┴─(@released)─> 14.5, 14.6 ─┐
+14.4 ───────────────────────────────────────┴─> 3.4 (HITL) ─> 11.1 ─> 5.1
+```
+
+### Breaking Change Safety
+
+14.1 to 14.4 are fixes with additive changes only and apply to routed agents (14.4 sends the same lookup with one more field): safe to deploy standalone. 14.5 and 14.6 only consume the release.
+
+### Decision Log
+
+- Bump deadlock: no code fix in this session; the deferral logic will be reconsidered separately. Bumps are done by hand meanwhile.
+- Remote URLs fixed in the git wrapper instead of extending the gh wrapper, so 13.1 can still remove the gh wrapper.
+- Login org detected from the repo in the query instead of passing an owner variable or override.
+- Mid-session switching: fall back to current credentials before running, rather than retrying after a failure.
+- Deployment is covered by ordinary bump tasks plus a first step in 3.4, not a separate HITL task.
+- Self-hosted agents: one code path over protection on hosts that cannot be hardened.
