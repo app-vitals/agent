@@ -8771,7 +8771,7 @@ describe("admin UI — OIDC PKCE and nonce", () => {
           [clientKey]: makeClient({
             exchangeCode: (p: unknown) => {
               seen.push(p);
-              return Promise.resolve({ accessToken: "t", expiresIn: 3600 });
+              return makeClient().exchangeCode(p as never);
             },
           }),
         }),
@@ -8784,6 +8784,7 @@ describe("admin UI — OIDC PKCE and nonce", () => {
         { headers: { Cookie: `oauth_state=${oauthState}` } },
       );
       expect(res.status).toBe(302);
+      expect(res.headers.get("Location")).toBe("/admin/agents");
       expect(seen).toHaveLength(1);
       expect((seen[0] as { codeVerifier?: string }).codeVerifier).toBe(
         PKCE_COOKIE_FIELDS.codeVerifier,
@@ -8957,6 +8958,21 @@ describe("admin UI — login callbacks validate the ID token", () => {
           },
         ],
         ["malformed token", { idToken: async () => "not-a-jwt" }],
+        [
+          "tampered signature",
+          {
+            idToken: async () => {
+              const t = await makeTestIdToken({
+                sub: p.sub,
+                iss: p.iss,
+                aud: p.aud,
+              });
+              const [h, b, sig] = t.split(".");
+              const flipped = (sig?.[0] === "A" ? "B" : "A") + sig?.slice(1);
+              return `${h}.${b}.${flipped}`;
+            },
+          },
+        ],
         ["userinfo subject mismatch", { userInfoSub: "someone-else" }],
       ];
 
