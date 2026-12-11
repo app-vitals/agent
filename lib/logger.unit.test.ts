@@ -125,4 +125,43 @@ describe("createLogger", () => {
     expect(line.apiKey).toBe("[REDACTED]");
     expect(line.client.access_token).toBe("[REDACTED]");
   });
+
+  test("redacts the remaining secret keys and nested paths", () => {
+    const sink = capture();
+    createLogger({ destination: sink }).info(
+      {
+        password: "p",
+        secret: "s",
+        cookie: "c",
+        user: { password: "up" },
+        res: {
+          headers: { authorization: "Bearer y", "set-cookie": "rs" },
+        },
+        config: { auth: { password: "cp" } },
+        x: { "set-cookie": "s" },
+      },
+      "res",
+    );
+    const [line] = sink.lines() as [
+      {
+        password: string;
+        secret: string;
+        cookie: string;
+        user: { password: string };
+        res: { headers: Record<string, string> };
+        config: { auth: { password: string } };
+        x: Record<string, string>;
+      },
+    ];
+    expect(line.password).toBe("[REDACTED]");
+    expect(line.secret).toBe("[REDACTED]");
+    expect(line.cookie).toBe("[REDACTED]");
+    expect(line.user.password).toBe("[REDACTED]");
+    expect(line.res.headers).toEqual({
+      authorization: "[REDACTED]",
+      "set-cookie": "[REDACTED]",
+    });
+    expect(line.config.auth.password).toBe("[REDACTED]");
+    expect(line.x["set-cookie"]).toBe("[REDACTED]");
+  });
 });
