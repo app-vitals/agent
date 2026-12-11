@@ -15,6 +15,21 @@ cmd=${1:-}
 
 case "$cmd" in
   get)
+    # TEMPORARY (credential-hiding 14.3, removed by 11.2 with the route switch):
+    # a session spawned while routed has no $GH_TOKEN_FILE and, once the groups
+    # are switched off, token files appear in the agent home its
+    # $GH_CONFIG_DIR (<home>/.shipwright/gh-config) names. Use them; the org
+    # comes from the hint or `GH_TOKEN=broker-managed:<org>`. Decided before
+    # answering, never by retrying; only that agent home's files are read.
+    if [[ -z "${GH_TOKEN_FILE:-}" && -n "${GH_CONFIG_DIR:-}" && "$GH_CONFIG_DIR" == */.shipwright/gh-config ]]; then
+      stale_home=${GH_CONFIG_DIR%/.shipwright/gh-config}
+      if [[ -f "$stale_home/gh-token" || -d "$stale_home/gh-token.d" ]]; then
+        GH_TOKEN_FILE="$stale_home/gh-token"
+        if [[ -z "${SHIPWRIGHT_GH_OWNER:-}" && "${GH_TOKEN:-}" == broker-managed:* ]]; then
+          SHIPWRIGHT_GH_OWNER=${GH_TOKEN#broker-managed:}
+        fi
+      fi
+    fi
     if [[ -z "${GH_TOKEN_FILE:-}" ]]; then
       echo "git-credential-shipwright: GH_TOKEN_FILE is not set" >&2
       exit 0
