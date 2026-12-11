@@ -12,6 +12,8 @@ import {
   evaluateChatBoot,
   findEmptyWildcards,
   findUnreachableModules,
+  PACK_BUN_ADD_ATTEMPTS,
+  PACK_BUN_ADD_RETRY_DELAY_MS,
   parseArgs,
   RESOLUTION_ERROR,
   retryBunAdd,
@@ -481,6 +483,44 @@ describe("retryBunAdd", () => {
       }),
     ).rejects.toThrow("bun add failed");
     expect(slept).toBe(0);
+  });
+
+  test("pack budget: recovers when a later attempt succeeds", async () => {
+    let calls = 0;
+    const delays: number[] = [];
+    await retryBunAdd(
+      () => {
+        calls++;
+        return { exitCode: calls < 2 ? 1 : 0, stderr: "transient" };
+      },
+      {
+        attempts: PACK_BUN_ADD_ATTEMPTS,
+        delayMs: PACK_BUN_ADD_RETRY_DELAY_MS,
+        sleep: async (ms) => {
+          delays.push(ms);
+        },
+      },
+    );
+    expect(calls).toBe(2);
+    expect(delays).toEqual([5_000]);
+  });
+
+  test("pack budget: throws after all attempts fail", async () => {
+    let calls = 0;
+    await expect(
+      retryBunAdd(
+        () => {
+          calls++;
+          return { exitCode: 1, stderr: "boom" };
+        },
+        {
+          attempts: PACK_BUN_ADD_ATTEMPTS,
+          delayMs: PACK_BUN_ADD_RETRY_DELAY_MS,
+          sleep: async () => {},
+        },
+      ),
+    ).rejects.toThrow("bun add failed");
+    expect(calls).toBe(3);
   });
 
   test("default budget covers ~10 minutes of retries", async () => {

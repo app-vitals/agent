@@ -412,11 +412,17 @@ async function install(args: Args, scratch: string): Promise<void> {
   }
   writeFileSync(join(scratch, "package.json"), JSON.stringify(pkg, null, 2));
   if (args.tarballs) {
-    // Local tarballs need no registry propagation: a single attempt.
-    if (
-      run(["bun", "add", "--no-cache", ...specs], scratch, true).exitCode !== 0
-    )
-      throw new Error("bun add failed");
+    // Local tarballs need no registry propagation, but bun add can still fail
+    // transiently: a small retry budget, with each failure's stderr logged.
+    await retryBunAdd(
+      () => run(["bun", "add", "--no-cache", ...specs], scratch, true),
+      {
+        sleep: Bun.sleep,
+        log: (m) => console.error(m),
+        attempts: PACK_BUN_ADD_ATTEMPTS,
+        delayMs: PACK_BUN_ADD_RETRY_DELAY_MS,
+      },
+    );
     return;
   }
   // npm publish can lag the release: wait for every package to be visible, then
@@ -441,6 +447,8 @@ export const REGISTRY_WAIT_MS: number = 10 * 60_000;
 export const REGISTRY_POLL_INTERVAL_MS: number = 15_000;
 export const BUN_ADD_ATTEMPTS: number = 30;
 export const BUN_ADD_RETRY_DELAY_MS: number = 20_000;
+export const PACK_BUN_ADD_ATTEMPTS: number = 3;
+export const PACK_BUN_ADD_RETRY_DELAY_MS: number = 5_000;
 
 type Sleep = (ms: number) => Promise<unknown>;
 
