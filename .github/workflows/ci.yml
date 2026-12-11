@@ -163,7 +163,10 @@ jobs:
       # and head; additive changes pass). Passes on push
       # events and when no contract path changed.
       # Fork PRs receive no secrets, so they fail closed only when a contract
-      # path changed. Output carries counts only, never repo names.
+      # path changed. A PR the gate classifies breaking must also carry a major
+      # marker (`!` after the type in the title, or a `BREAKING CHANGE:` footer
+      # in the body), read from PR_TITLE/PR_BODY; this job reruns on `edited`.
+      # Output carries counts only, never repo names.
       - name: Breaking-change gate
         env:
           SHIPWRIGHT_TASK_STORE_URL: ${{ secrets.SHIPWRIGHT_TASK_STORE_URL }}
@@ -173,6 +176,8 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
           # The gate writes break-check's report.json and its log here, and
           # mirrors its output to $GITHUB_STEP_SUMMARY (counts only).
           BREAKING_CHANGE_ARTIFACT_DIR: ${{ runner.temp }}/breaking-change

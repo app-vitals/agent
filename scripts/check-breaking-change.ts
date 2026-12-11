@@ -45,11 +45,18 @@
  * placeholder, is breaking; any other edit (wording, additions, a new file) is
  * non-breaking. An unreadable template at either revision fails closed.
  *
+ * Major marker: when any classifier verdict is "breaking" (not merely
+ * unclassified, clean or failed), the PR must also carry a major marker: a
+ * `!` after the type in the title (`feat!:`, `feat(x)!:`) or a
+ * `BREAKING CHANGE:` footer line in the body (hasMajorMarker). A missing
+ * marker fails the gate next to the pairing result; a missing PR_TITLE or
+ * PR_BODY input fails closed. Clean and non-contract PRs never read them.
+ *
  * Public repo: output only ever says HOW MANY downstream tasks are missing,
  * never which repos, and no URL or response body is ever printed.
  *
  * Env: GITHUB_EVENT_NAME, GITHUB_REPOSITORY, PR_NUMBER, PR_BASE_SHA,
- * PR_HEAD_SHA, SHIPWRIGHT_TASK_STORE_URL, SHIPWRIGHT_TASK_STORE_TOKEN,
+ * PR_HEAD_SHA, PR_TITLE, PR_BODY (read only for a breaking PR), SHIPWRIGHT_TASK_STORE_URL, SHIPWRIGHT_TASK_STORE_TOKEN,
  * DOWNSTREAM_CONSUMERS_URL, DOWNSTREAM_CONSUMERS_KEY (bearer key for the
  * conductor's /api/consumers; optional, sent when set). Fork PRs receive no secrets: when a contract path
  * changed they fail closed (a maintainer re-runs from a branch in this repo);
@@ -321,6 +328,29 @@ export function interpretSquawk(
   return hits.length > 0
     ? { kind: "breaking", rules: hits }
     : { kind: "clean" };
+}
+
+const MAJOR_TITLE = /^\w+(\([^)]*\))?!:/;
+const MAJOR_FOOTER = /^BREAKING[ -]CHANGE:/m;
+
+/** True when the title has `!` before the colon or the body has a BREAKING CHANGE footer line. */
+export function hasMajorMarker(title: string, body: string): boolean {
+  return MAJOR_TITLE.test(title) || MAJOR_FOOTER.test(body.replace(/\r/g, ""));
+}
+
+const MAJOR_FIX =
+  "add `!` after the type in the PR title (for example `feat!: ...`) or a `BREAKING CHANGE:` footer line in the PR body";
+
+/** Marker failure message for a breaking PR, or null when the marker is present. */
+function majorMarkerFailure(
+  env: Record<string, string | undefined>,
+): string | null {
+  const { PR_TITLE: title, PR_BODY: body } = env;
+  if (title === undefined || body === undefined) {
+    return `breaking-change gate: this PR is breaking but the PR title/body input was unavailable, so the major marker could not be checked; failing closed. To pass: ${MAJOR_FIX}.`;
+  }
+  if (hasMajorMarker(title, body)) return null;
+  return `breaking-change gate: this PR is breaking and needs a major marker: ${MAJOR_FIX}.`;
 }
 
 export type Result = { ok: boolean; messages: string[] };
@@ -877,6 +907,7 @@ async function runGate(
       (!isSchemaFile(f) || uncovered.includes(f)),
   );
   const lines: string[] = [];
+  let isBreaking = false;
   const failClosed = (message: string) => ({
     code: 1,
     messages: [...lines, message],
@@ -966,6 +997,7 @@ async function runGate(
         "breaking-change gate: help catalogue adds no anchors; no pairing needed.",
       );
     }
+    isBreaking = verdicts.includes("breaking");
     if (verdicts.every((v) => v === "clean")) {
       return {
         code: 0,
@@ -977,6 +1009,8 @@ async function runGate(
       };
     }
   }
+  const markerFailure = isBreaking ? majorMarkerFailure(env) : null;
+  const markerLines = markerFailure === null ? [] : [markerFailure];
   const prNumber = Number(env.PR_NUMBER);
   const {
     SHIPWRIGHT_TASK_STORE_URL: tsUrl,
@@ -993,7 +1027,7 @@ async function runGate(
     !Number.isInteger(prNumber) ||
     prNumber <= 0
   ) {
-    return { code: 1, messages: [GENERIC_LOOKUP_FAILURE] };
+    return { code: 1, messages: [GENERIC_LOOKUP_FAILURE, ...markerLines] };
   }
   const clients = deps.makeClients?.(env) ?? {
     taskStore: createTaskStoreClient(tsUrl, tsToken),
@@ -1003,11 +1037,12 @@ async function runGate(
     evaluate({ repo, prNumber, ...clients }),
   );
   return {
-    code: result.ok ? 0 : 1,
+    code: result.ok && markerFailure === null ? 0 : 1,
     messages: [
       `${touched.length} contract file(s) changed.`,
       ...lines,
       ...result.messages,
+      ...markerLines,
     ],
   };
 }

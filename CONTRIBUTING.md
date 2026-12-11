@@ -16,7 +16,7 @@ Use [Conventional Commits](https://www.conventionalcommits.org/):
 <type>[optional scope]: <description>
 ```
 
-Allowed types: `feat`, `fix`, `perf`, `revert`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`. Mark breaking changes with `!` after the type or a `BREAKING CHANGE:` footer.
+Allowed types: `feat`, `fix`, `perf`, `revert`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`. Mark breaking changes with `!` after the type or a `BREAKING CHANGE:` footer; this is required when the breaking-change gate classifies the PR as breaking (see below).
 
 Pull requests are squash-merged, so the PR title becomes the commit subject that semantic-release reads. The `pr-title-lint` workflow rejects titles that are not Conventional Commits.
 
@@ -46,6 +46,8 @@ Paths that form this repo's contract (Prisma schema and migrations, OpenAPI spec
 The gate captures bounded stdout/stderr from every child it runs (git, tsc, prisma generate, break-check, oasdiff, squawk), kills a child after `BREAKING_CHANGE_CHILD_TIMEOUT_MS` milliseconds (default 900000), and prints elapsed seconds per phase plus a total on success and failure. A failed verdict prints the failing phase, exit status or signal, whether it timed out, the caught error message and the tail of the child output; URLs and the values of secret-looking env vars are redacted, and no repo names are printed.
 
 Any other contract path has no classifier. A PR that changes one, or a breaking OpenAPI, migration or TypeScript change, fails the `gates` CI job until the change was planned: plan it via the shipwright plan-session so a task is linked to the PR, and every downstream consumer has a task depending on `<task id>@released`. When a PR changes several kinds of path, every classifier must be clean to skip the pairing. The check reports only how many downstream tasks are missing, never which repos. There is no override label. PRs that touch no contract path (test files under `lib`, `runtime` and `admin/src` do not count), and push events, are unaffected. Fork PRs receive no secrets, so if they change a contract path the gate fails closed; a maintainer re-runs it from a branch in this repository.
+
+Major marker: a PR the gate classifies breaking (any classifier verdict `breaking`; merely unclassified paths do not count) must also carry a major marker, either `!` after the type in the PR title (`feat!: ...`, `feat(scope)!: ...`) or a `BREAKING CHANGE:` footer line in the PR body (`BREAKING-CHANGE:` also works). Without one the gate fails with a message naming the fix, alongside the pairing result; if the title or body input is unavailable it fails closed. Clean PRs are unaffected. Editing the title or body reruns CI.
 
 ### Reproduce the gate locally
 
