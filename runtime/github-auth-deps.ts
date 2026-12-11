@@ -221,6 +221,64 @@ export function shouldHidePat(input: PatHiddenInput): boolean {
   return input.ghRouteEnabled ? input.ghRouted : input.gitRouted;
 }
 
+/** The broker's served routes for one sync tick (see syncBrokerPatHiding). */
+export interface BrokerRoutePlan {
+  /** The agent has an enabled gh route (served or not). */
+  ghRouteEnabled: boolean;
+  /** The gh route the broker holds a credential for; null routes gh direct. */
+  ghRouteName: string | null;
+  /** The git route the broker holds a credential for; null leaves git direct. */
+  gitRouteName: string | null;
+}
+
+export interface BrokerPatHidingOptions {
+  /**
+   * Starts/refreshes the broker and its child-env routing and resolves the
+   * served routes. Resolves null when the broker's answer is unknown: the
+   * current routing and PAT hiding are kept. Throws when the broker is down.
+   */
+  refresh: () => Promise<BrokerRoutePlan | null>;
+  /** Routes gh through the broker socket; true while gh is routed. */
+  applyGhRouting: (routeName: string | null) => boolean;
+  /** Applies git's broker rewrite; true while the rewrite is in place. */
+  applyGitRouting: (routeName: string | null) => boolean;
+  /** The PAT publisher's last result (createPatBrokerPublisher). */
+  isPatPublished: () => boolean;
+  /** setChildEnvPatHidden. */
+  setPatHidden: (hidden: boolean) => void;
+  /** Logs a failed sync; it is retried next tick. */
+  onError: (err: unknown) => void;
+}
+
+/**
+ * One credential-broker sync tick: refresh the broker, route gh then git
+ * through it, and hide the PAT from sessions only once shouldHidePat confirms
+ * the broker serves their routes. Never throws: any failure gives sessions
+ * the real PAT back until a later sync confirms the broker serves again.
+ */
+export async function syncBrokerPatHiding(
+  opts: BrokerPatHidingOptions,
+): Promise<void> {
+  try {
+    const plan = await opts.refresh();
+    if (plan === null) return;
+    const ghRouted = opts.applyGhRouting(plan.ghRouteName);
+    const gitRouted = opts.applyGitRouting(plan.gitRouteName);
+    opts.setPatHidden(
+      shouldHidePat({
+        patPublished: opts.isPatPublished(),
+        ghRouteEnabled: plan.ghRouteEnabled,
+        ghRouted,
+        gitRouted,
+      }),
+    );
+  } catch (err) {
+    // Sessions keep the real PAT until a sync confirms the broker serves.
+    opts.setPatHidden(false);
+    opts.onError(err);
+  }
+}
+
 export interface BuildGitHubAuthDepsOptions {
   /** Routes a routed agent's tokens to the broker instead of token files. */
   appTokenSink?: AppTokenSink;

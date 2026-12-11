@@ -13,6 +13,7 @@ import {
   createPatBrokerPublisher,
   createTokenWriter,
   shouldHidePat,
+  syncBrokerPatHiding,
 } from "./github-auth-deps.ts";
 
 const app = (
@@ -247,5 +248,93 @@ describe("shouldHidePat", () => {
 
   it("never hides a PAT the broker does not hold", () => {
     expect(shouldHidePat({ ...base, patPublished: false })).toBe(false);
+  });
+});
+
+describe("syncBrokerPatHiding", () => {
+  function setup() {
+    const hidden: boolean[] = [];
+    const errors: unknown[] = [];
+    const ghCalls: (string | null)[] = [];
+    const state = {
+      fail: false,
+      plan: {
+        ghRouteEnabled: true,
+        ghRouteName: "gh-route" as string | null,
+        gitRouteName: "git-route" as string | null,
+      } as {
+        ghRouteEnabled: boolean;
+        ghRouteName: string | null;
+        gitRouteName: string | null;
+      } | null,
+      patPublished: true,
+    };
+    const tick = () =>
+      syncBrokerPatHiding({
+        refresh: async () => {
+          if (state.fail) throw new Error("broker down");
+          return state.plan;
+        },
+        applyGhRouting: (name) => {
+          ghCalls.push(name);
+          return name !== null;
+        },
+        applyGitRouting: (name) => name !== null,
+        isPatPublished: () => state.patPublished,
+        setPatHidden: (h) => hidden.push(h),
+        onError: (err) => errors.push(err),
+      });
+    return { hidden, errors, ghCalls, state, tick };
+  }
+
+  it("hides the PAT after a served tick and unhides it when refresh throws", async () => {
+    const { hidden, errors, state, tick } = setup();
+    await tick();
+    expect(hidden).toEqual([true]);
+    state.fail = true;
+    await tick();
+    expect(hidden.at(-1)).toBe(false);
+    expect(errors).toHaveLength(1);
+  });
+
+  it("decides from the served gh routing, not just the enabled route", async () => {
+    const { hidden, ghCalls, state, tick } = setup();
+    state.plan = { ghRouteEnabled: true, ghRouteName: null, gitRouteName: "g" };
+    await tick();
+    expect(ghCalls).toEqual([null]);
+    expect(hidden).toEqual([false]);
+  });
+
+  it("uses git routing for an agent with no gh route", async () => {
+    const { hidden, state, tick } = setup();
+    state.plan = {
+      ghRouteEnabled: false,
+      ghRouteName: null,
+      gitRouteName: "g",
+    };
+    await tick();
+    state.plan = {
+      ghRouteEnabled: false,
+      ghRouteName: null,
+      gitRouteName: null,
+    };
+    await tick();
+    expect(hidden).toEqual([true, false]);
+  });
+
+  it("keeps the current hiding when the broker's answer is unknown", async () => {
+    const { hidden, ghCalls, state, tick } = setup();
+    await tick();
+    state.plan = null;
+    await tick();
+    expect(hidden).toEqual([true]);
+    expect(ghCalls).toHaveLength(1);
+  });
+
+  it("never hides a PAT the broker does not hold", async () => {
+    const { hidden, state, tick } = setup();
+    state.patPublished = false;
+    await tick();
+    expect(hidden).toEqual([false]);
   });
 });
