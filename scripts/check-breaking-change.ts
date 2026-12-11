@@ -39,6 +39,12 @@
  * Summary-only or no changes pass; a file unreadable or unparseable at either
  * revision fails closed.
  *
+ * Workspace templates (runtime/workspace/*.template and
+ * agent-types/<type>/templates/*) are classified by classifyTemplates: a
+ * removed or renamed template file, or a removed required `{{NAME}}`
+ * placeholder, is breaking; any other edit (wording, additions, a new file) is
+ * non-breaking. An unreadable template at either revision fails closed.
+ *
  * Public repo: output only ever says HOW MANY downstream tasks are missing,
  * never which repos, and no URL or response body is ever printed.
  *
@@ -577,6 +583,62 @@ function classifyHelpAnchors(
   }
 }
 
+/** Workspace template files: runtime/workspace/*.template, agent-types/<type>/templates/*. */
+const TEMPLATE_FILE =
+  /^(?:runtime\/workspace\/[^/]+\.template|agent-types\/[^/]+\/templates\/[^/]+)$/;
+
+export function isTemplateFile(file: string): boolean {
+  return TEMPLATE_FILE.test(file);
+}
+
+/** Required placeholders: `{{NAME}}` tokens (whitespace inside the braces ignored). */
+export function templatePlaceholders(source: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of source.matchAll(/\{\{\s*([A-Za-z_][\w.-]*)\s*\}\}/g)) {
+    out.add(m[1] as string);
+  }
+  return out;
+}
+
+/**
+ * "breaking" when a template file is gone at head (deleted or renamed: the
+ * changed-file list carries both paths) or lost a placeholder it had at the
+ * merge base; "clean" for any other edit or a new file; "failed" on error.
+ * Callers must list renames as a delete plus an add (`--no-renames`).
+ */
+export function classifyTemplates(
+  files: string[],
+  base: string,
+  head: string,
+  deps: {
+    mergeBase?: (base: string, head: string) => string;
+    readSpec?: (rev: string, path: string) => string | null;
+  },
+): Classification {
+  const { mergeBase, readSpec } = deps;
+  if (!mergeBase || !readSpec) return "failed";
+  try {
+    const mb = mergeBase(base, head);
+    let verdict: Classification = "clean";
+    for (const f of files) {
+      const before = readSpec(mb, f);
+      const after = readSpec(head, f);
+      if (before === null) continue; // new file
+      if (after === null) {
+        verdict = "breaking";
+        continue;
+      }
+      const now = templatePlaceholders(after);
+      for (const p of templatePlaceholders(before)) {
+        if (!now.has(p)) verdict = "breaking";
+      }
+    }
+    return verdict;
+  } catch {
+    return "failed";
+  }
+}
+
 function classifyExportsTs(
   base: string,
   head: string,
@@ -756,7 +818,7 @@ async function runGate(
   let touched: string[];
   try {
     // Tests, fixtures, test-support and .d.ts files beneath the exported-source
-    // dirs, and runtime/workspace/*.template files, are not contract changes.
+    // dirs, are not contract changes.
     // Other non-TS files there (JSON tokens, assets, runtime/Dockerfile) stay
     // touched and, unclassified, need pairing.
     touched = matchContractFiles(
@@ -783,6 +845,7 @@ async function runGate(
   const migrations = touched.filter(isMigrationSql);
   const schemas = touched.filter(isSchemaFile);
   const tsInputs = touched.filter(isExportedSurfaceInput);
+  const templates = touched.filter(isTemplateFile);
   // A schema change is classified by a migration in its package (deleted
   // migrations do not count: they are not applied). Without one it is
   // unclassified and needs the normal pairing rule.
@@ -799,6 +862,7 @@ async function runGate(
       !specs.includes(f) &&
       !migrations.includes(f) &&
       !isExportedSurfaceInput(f) &&
+      !templates.includes(f) &&
       (!isSchemaFile(f) || uncovered.includes(f)),
   );
   const lines: string[] = [];
@@ -863,6 +927,19 @@ async function runGate(
       verdicts.push(v);
       clean.push(
         "breaking-change gate: exported TypeScript surface change is non-breaking; no pairing needed.",
+      );
+    }
+    if (templates.length > 0) {
+      const v = classifyTemplates(templates, base, head, deps);
+      lines.push(verdictLine("templates", v));
+      if (v === "failed") {
+        return failClosed(
+          "breaking-change gate: could not read the workspace templates at the merge base or head; failing closed.",
+        );
+      }
+      verdicts.push(v);
+      clean.push(
+        "breaking-change gate: workspace template change is non-breaking; no pairing needed.",
       );
     }
     if (touched.includes(HELP_CATALOGUE_PATH)) {
@@ -1019,7 +1096,7 @@ if (import.meta.main) {
       }
     },
     changedFiles: (base, head) => {
-      const r = spawnSync("git", ["diff", "--name-only", `${base}...${head}`], {
+      const r = spawnSync("git", ["diff", "--name-only", "--no-renames", `${base}...${head}`], {
         encoding: "utf8",
         ...child,
       });

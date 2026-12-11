@@ -83,21 +83,18 @@ export function isExportedSurfaceInput(file: string): boolean {
   return EXPORT_SOURCE_DIRS.some((d) => file.startsWith(`${d}/`));
 }
 
-const WORKSPACE_TEMPLATE = /^runtime\/workspace\/[^/]+\.template$/;
-
 const IGNORABLE_DIR_SEGMENTS = ["test-support", "fixtures", "__tests__"];
 
 /**
  * Test-only files under a source dir (tests, fixtures, test-support,
- * declaration files) and the runtime workspace templates (prose/config seeds,
- * no API surface): ignored, not a contract change. An explicit list: every
+ * declaration files): ignored, not a contract change. Workspace templates are
+ * not ignored: the gate classifies them itself. An explicit list: every
  * other file there (JSON tokens, assets, runtime/Dockerfile) stays a contract
  * change and, having no classifier, needs the pairing.
  */
 export function isIgnorableUnderExportDirs(file: string): boolean {
   if (!EXPORT_SOURCE_DIRS.some((d) => file.startsWith(`${d}/`))) return false;
   if (TEST_FILE.test(file) || GENERATED_FILES.includes(file)) return true;
-  if (WORKSPACE_TEMPLATE.test(file)) return true;
   const dirs = file.split("/").slice(0, -1);
   return dirs.some((seg) => IGNORABLE_DIR_SEGMENTS.includes(seg));
 }
