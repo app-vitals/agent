@@ -33,6 +33,7 @@ const DOCS = [
   "slack-proxy.md",
   "admin-console-glossary.md",
   "audit-trail.md",
+  "encryption-at-rest.md",
 ];
 
 /** Remove fenced code blocks so links inside examples are not checked. */
