@@ -170,7 +170,10 @@ import { SpecialtyTypes } from "./specialty-types.ts";
 import { runStartupPolicyReconcile } from "./startup-policy-reconcile.ts";
 import { runTemplateSeed } from "./template-seed.ts";
 import { createTimezoneResolver } from "./timezone-resolver.ts";
-import { makeStrictTokenCrypto, makeTokenCrypto } from "./token-crypto.ts";
+import {
+  makeSecretTokenCrypto,
+  makeStrictTokenCrypto,
+} from "./token-crypto.ts";
 import { createToolsTokenGuard } from "./tools-token-policy.ts";
 import {
   resolveTrialExpirySweepIntervalMs,
@@ -242,7 +245,7 @@ export async function startAdmin(
   const githubRepoCache = new GitHubRepoCacheService(prisma);
 
   // Construct TokenCrypto — reads SHIPWRIGHT_ENCRYPTION_KEY at call time
-  const crypto = makeTokenCrypto();
+  const crypto = makeSecretTokenCrypto();
 
   // Construct all services with injected deps
   const agentService = new AgentService(prisma);

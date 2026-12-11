@@ -13,7 +13,11 @@ import {
 } from "./anthropic-credential-guard.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 import { ApiError, UnprocessableEntityError } from "./errors.ts";
-import type { TokenCrypto } from "./token-crypto.ts";
+import {
+  failSecretRead,
+  SecretDecryptError,
+  type TokenCrypto,
+} from "./token-crypto.ts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -255,14 +259,23 @@ export class AgentEnvService {
     const secretKeys: string[] = [];
     const sources: Record<string, string> = {};
 
-    for (const row of rows) {
-      sources[row.key] = row.source;
-      if (row.secret) {
-        env[row.key] = "***";
-        secretKeys.push(row.key);
-      } else {
-        env[row.key] = this.crypto.decrypt(row.value);
+    try {
+      for (const row of rows) {
+        sources[row.key] = row.source;
+        if (row.secret) {
+          env[row.key] = "***";
+          secretKeys.push(row.key);
+        } else {
+          env[row.key] = this.crypto.decrypt(row.value);
+        }
       }
+    } catch (err) {
+      failSecretRead(
+        err,
+        "AgentEnv",
+        agentId,
+        "failed to decrypt agent env vars",
+      );
     }
 
     return { env, secretKeys, sources };
@@ -302,6 +315,14 @@ export class AgentEnvService {
       // Always decrypt — secret flag only affects the admin API response
       env = this.decryptRows(rows);
     } catch (err) {
+      if (err instanceof SecretDecryptError) {
+        failSecretRead(
+          err,
+          "AgentEnv",
+          agentId,
+          "failed to decrypt agent env vars",
+        );
+      }
       console.error("[shipwright agent] failed to decrypt agent env vars", err);
       throw new ApiError(500, "failed to decrypt agent env vars");
     }
