@@ -105,14 +105,6 @@ describe("which changed files feed the classifier", () => {
       "admin/src/fixtures/k8s-cassette.json",
       "lib/test-support/a.ts",
       "lib/types.d.ts",
-      "runtime/workspace/BOOTSTRAP.md.template",
-      "runtime/workspace/IDENTITY.md.template",
-      "runtime/workspace/RUNTIME.md.template",
-      "runtime/workspace/SOUL.md.template",
-      "runtime/workspace/SPECIALTY.md.template",
-      "runtime/workspace/VOICE.md.template",
-      "runtime/workspace/mise.toml.template",
-      "runtime/workspace/requirements.txt.template",
     ]) {
       expect(isIgnorableUnderExportDirs(f)).toBe(true);
     }
@@ -123,6 +115,7 @@ describe("which changed files feed the classifier", () => {
       "admin/src/brand-tokens.json",
       "lib/web/app.js",
       "runtime/workspace/nested/x.template",
+      "runtime/workspace/RUNTIME.md.template",
     ]) {
       expect(isIgnorableUnderExportDirs(f)).toBe(false);
     }
