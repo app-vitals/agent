@@ -157,6 +157,18 @@ export function setChildEnvGhRouting(routing: ChildEnvGhRouting | null): void {
   ghRouting = routing;
 }
 
+let patHidden = false;
+
+/**
+ * Set by the runtime while a PAT agent's token is held by the credential
+ * broker: a child env then carries the placeholder instead of the PAT (when
+ * the runtime has one), whether or not gh itself is routed. False (the
+ * default) leaves GH_TOKEN untouched.
+ */
+export function setChildEnvPatHidden(hidden: boolean): void {
+  patHidden = hidden;
+}
+
 /** Points gh at the socket config and drops every real or file-based token. */
 function applyGhRouting(
   child: Record<string, string | undefined>,
@@ -208,7 +220,8 @@ export function resetChildEnvWarning(): void {
  * While broker routing is set, routed upstream URLs become broker URLs and
  * their tokens a placeholder; with none set the output is unchanged. While gh
  * routing is set, gh gets the socket config dir and a placeholder GH_TOKEN
- * and no token file.
+ * and no token file. While a PAT is hidden (setChildEnvPatHidden) a present
+ * GH_TOKEN becomes the placeholder.
  *
  * Fails closed: with no tools token the child gets no SHIPWRIGHT_AGENT_API_KEY
  * at all (the runtime token never reaches the model's process) and one error is
@@ -234,6 +247,7 @@ export function buildChildEnv(
     }
   }
   if (brokerRouting) applyBrokerRouting(child, brokerRouting);
+  if (patHidden && child.GH_TOKEN) child.GH_TOKEN = BROKER_PLACEHOLDER_TOKEN;
   if (ghRouting) applyGhRouting(child, ghRouting, BROKER_PLACEHOLDER_TOKEN);
   return { ...child, ...extra };
 }

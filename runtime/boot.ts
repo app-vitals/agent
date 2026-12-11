@@ -20,7 +20,10 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { setChildEnvBrokerRouting } from "@app-vitals/agent-lib/child-env";
+import {
+  setChildEnvBrokerRouting,
+  setChildEnvPatHidden,
+} from "@app-vitals/agent-lib/child-env";
 import { initSentry } from "@app-vitals/agent-lib/sentry";
 import * as Sentry from "@sentry/bun";
 import { WebClient } from "@slack/web-api";
@@ -88,7 +91,12 @@ import {
 } from "./cron-run-reporter.ts";
 import { reconcileCronTasks, type ScheduledEntry } from "./cron-sync.ts";
 import { markdownToSlack } from "./format.ts";
-import { type AppTokenSink, buildGitHubAuthDeps } from "./github-auth-deps.ts";
+import {
+  type AppTokenSink,
+  buildGitHubAuthDeps,
+  createPatBrokerPublisher,
+  syncBrokerPatHiding,
+} from "./github-auth-deps.ts";
 import {
   githubAuthActiveRef,
   githubInstallationsManagerRef,
@@ -469,6 +477,11 @@ export async function startAgent(
     isRouted: () => gitHubTokenRouting.routed,
     publish: (input) => gitHubTokenRouting.broker?.setAppTokens(input),
   };
+  const publishPatToBroker = createPatBrokerPublisher({
+    sink: appTokenSink,
+    env: process.env as Record<string, string | undefined>,
+    isAppActive: githubAuthActiveRef.isActive,
+  });
   const githubAuthStartDeps = {
     getApps: agentGitHubAppsRef.get,
     isActive: githubAuthActiveRef.isActive,
@@ -793,67 +806,84 @@ export async function startAgent(
     // Same contract as syncMcpProxy: independent of the bundle fetch, never
     // throws, and a no-op until the agent has credential routes.
     const gitRewriteState: GitRewriteState = { applied: null };
+    // The publisher's result this tick; the PAT is hidden from sessions only
+    // once the sync below confirms the broker serves their routes.
+    let patPublished = false;
     async function syncCredentialBroker() {
-      try {
-        await broker.refresh();
-        // Child envs point at the broker only while it is actually serving.
-        // A failed route fetch keeps the previous routing (see
-        // refreshChildEnvRouting); only a successful empty list clears it.
-        const updated = await refreshChildEnvRouting({
-          ...brokerOptions,
-          port: broker.port,
-          apply: setChildEnvBrokerRouting,
-        });
-        if (!updated) {
-          console.warn(
-            "[credential-broker] route list fetch failed; keeping current child-env routing",
-          );
-        }
-        // Re-asserted every sync; unrouted agents (no running broker) are
-        // left on the credential helper.
-        const port = broker.port;
-        const credentialed =
-          port === null ? null : await fetchCredentialedRouteNames(port);
-        // Unknown answer: keep the current rewrite rather than flip it.
-        if (port !== null && credentialed === null) return;
-        const enabled =
-          port === null || credentialed === null
-            ? []
-            : await listEnabledCredentialRoutes(brokerOptions);
-        const servedRoute = (kind: string) =>
-          credentialed === null
-            ? undefined
-            : keepCredentialedRoutes(
-                enabled.filter((r) => r.kind === kind),
-                credentialed,
-              )[0];
-        const gitRoute = servedRoute("git");
-        // gh follows the same rule as git: only a route the broker holds a
-        // credential for is routed, so an unserved gh route stays direct.
-        applyGhRouting({
-          routeName: servedRoute("gh")?.name ?? null,
-          port,
-          configDir: ghConfigDir,
-          socketPath: ghSocketPath,
-        });
-        applyGitBrokerRewrite({
-          routeName: gitRoute?.name ?? null,
-          port,
-          state: gitRewriteState,
-          spawnSync: (cmd, args) => {
-            const r = Bun.spawnSync([cmd, ...args], {
-              stdout: "pipe",
-              stderr: "ignore",
-            });
-            return { status: r.exitCode, stdout: r.stdout.toString() };
-          },
-        });
-      } catch (err) {
-        console.error(
-          "[credential-broker] start/refresh failed (non-fatal, retried next sync):",
-          err instanceof Error ? err.message : String(err),
-        );
-      }
+      // The broker port read once per tick, after the refresh.
+      let port: number | null = null;
+      await syncBrokerPatHiding({
+        refresh: async () => {
+          await broker.refresh();
+          // Child envs point at the broker only while it is actually serving.
+          // A failed route fetch keeps the previous routing (see
+          // refreshChildEnvRouting); only a successful empty list clears it.
+          const updated = await refreshChildEnvRouting({
+            ...brokerOptions,
+            port: broker.port,
+            apply: setChildEnvBrokerRouting,
+          });
+          if (!updated) {
+            console.warn(
+              "[credential-broker] route list fetch failed; keeping current child-env routing",
+            );
+          }
+          // Re-asserted every sync; unrouted agents (no running broker) are
+          // left on the credential helper.
+          port = broker.port;
+          const credentialed =
+            port === null ? null : await fetchCredentialedRouteNames(port);
+          // Unknown answer: keep the current rewrite rather than flip it.
+          if (port !== null && credentialed === null) return null;
+          const enabled =
+            port === null || credentialed === null
+              ? []
+              : await listEnabledCredentialRoutes(brokerOptions);
+          const servedRoute = (kind: string) =>
+            credentialed === null
+              ? undefined
+              : keepCredentialedRoutes(
+                  enabled.filter((r) => r.kind === kind),
+                  credentialed,
+                )[0];
+          return {
+            ghRouteEnabled: enabled.some((r) => r.kind === "gh"),
+            // gh follows the same rule as git: only a route the broker holds
+            // a credential for is routed, so an unserved gh route stays direct.
+            ghRouteName: servedRoute("gh")?.name ?? null,
+            gitRouteName: servedRoute("git")?.name ?? null,
+          };
+        },
+        applyGhRouting: (routeName) =>
+          applyGhRouting({
+            routeName,
+            port,
+            configDir: ghConfigDir,
+            socketPath: ghSocketPath,
+          }),
+        applyGitRouting: (routeName) => {
+          applyGitBrokerRewrite({
+            routeName,
+            port,
+            state: gitRewriteState,
+            spawnSync: (cmd, args) => {
+              const r = Bun.spawnSync([cmd, ...args], {
+                stdout: "pipe",
+                stderr: "ignore",
+              });
+              return { status: r.exitCode, stdout: r.stdout.toString() };
+            },
+          });
+          return gitRewriteState.applied !== null;
+        },
+        isPatPublished: () => patPublished,
+        setPatHidden: setChildEnvPatHidden,
+        onError: (err) =>
+          console.error(
+            "[credential-broker] start/refresh failed (non-fatal, retried next sync):",
+            err instanceof Error ? err.message : String(err),
+          ),
+      });
     }
 
     // Before syncConfig mints: a routed agent's tokens must never reach disk.
@@ -867,6 +897,12 @@ export async function startAgent(
     async function syncConfigAndProxy() {
       await syncTokenRouting();
       await syncConfig();
+      // After the env sync (the PAT is read from it), before the broker
+      // refresh reports which routes it holds a credential for. A PAT the
+      // broker no longer holds is unhidden at once; hiding waits for
+      // syncCredentialBroker to confirm the routes are served.
+      patPublished = publishPatToBroker();
+      if (!patPublished) setChildEnvPatHidden(false);
       await syncMcpProxy();
       await syncCredentialBroker();
     }

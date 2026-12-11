@@ -9,6 +9,7 @@ import {
   resetChildEnvWarning,
   setChildEnvBrokerRouting,
   setChildEnvGhRouting,
+  setChildEnvPatHidden,
 } from "./child-env.ts";
 import { SECRET_ENV_VARS } from "./secret-env-vars.ts";
 
@@ -288,5 +289,46 @@ describe("gh routing", () => {
     expect(out.SHIPWRIGHT_GH_BROKER_URL).toBeUndefined();
     expect(out.SHIPWRIGHT_GH_OWNER).toBe("Acme");
     expect(env.GH_TOKEN).toBe("real-pat");
+  });
+});
+
+describe("routed PAT agent", () => {
+  const env = {
+    PATH: "/bin",
+    GH_TOKEN: "real-pat",
+    SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools",
+  };
+  beforeEach(() => {
+    resetChildEnvWarning();
+    setChildEnvGhRouting(null);
+    setChildEnvPatHidden(false);
+  });
+  afterEach(() => {
+    setChildEnvGhRouting(null);
+    setChildEnvPatHidden(false);
+  });
+
+  test("the child env holds the placeholder, never the PAT", () => {
+    setChildEnvPatHidden(true);
+    const out = buildChildEnv(env);
+    expect(out.GH_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    expect(JSON.stringify(out)).not.toContain("real-pat");
+  });
+
+  test("with gh routed too, it matches the App agent env", () => {
+    setChildEnvGhRouting({ configDir: "/data/gh-config" });
+    setChildEnvPatHidden(true);
+    const out = buildChildEnv(env);
+    expect(out.GH_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    expect(out.GH_CONFIG_DIR).toBe("/data/gh-config");
+  });
+
+  test("adds no GH_TOKEN when the runtime has none", () => {
+    setChildEnvPatHidden(true);
+    expect(buildChildEnv({ PATH: "/bin" }).GH_TOKEN).toBeUndefined();
+  });
+
+  test("an unhidden PAT is passed through as before", () => {
+    expect(buildChildEnv(env).GH_TOKEN).toBe("real-pat");
   });
 });
