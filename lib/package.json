@@ -21,6 +21,7 @@
     "./github-login": "./github-login.ts",
     "./graceful-shutdown": "./graceful-shutdown.ts",
     "./http": "./http.ts",
+    "./logger": "./logger.ts",
     "./org-repo": "./org-repo.ts",
     "./pg-sslmode": "./pg-sslmode.ts",
     "./pool-observability": "./pool-observability.ts",
@@ -40,6 +41,7 @@
     "./web/*": "./web/*"
   },
   "dependencies": {
-    "@sentry/bun": "^10.63.0"
+    "@sentry/bun": "^10.63.0",
+    "pino": "^10.1.0"
   }
 }
