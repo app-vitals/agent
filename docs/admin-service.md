@@ -294,7 +294,7 @@ Both providers use the authorization-code flow with PKCE and a nonce, and the ca
 - **Callback.** The `state` query parameter must match the cookie's CSRF value, else the login redirects to `/admin/login?error=invalid_state`. The code exchange sends the code verifier.
 - **ID token.** The exchange must return an ID token (`oidc-id-token.ts`). It is accepted only when it is RS256 with a key id, the signature verifies against the provider's key set, the issuer is the provider's, the audience is the configured client id, it has not expired (60 s clock tolerance), any `nbf` is not in the future, the nonce equals the one from the cookie, and it has a subject.
 - **Subject match.** The userinfo `sub` must equal the ID token `sub`.
-- **Fail closed.** A missing ID token, any validation failure, a key set or discovery fetch failure, or a subject mismatch redirects to `/admin/login?error=auth_failed` with no session cookie. The log line (`OIDC login rejected (<provider>): <reason>`) never contains the token or claim values.
+- **Fail closed.** A missing ID token, any validation failure, a key set or discovery fetch failure, or a subject mismatch redirects to `/admin/login?error=auth_failed` with no session cookie. The admin logs `OIDC login rejected (<provider>): <reason>`, and the log line never contains the token or claim values. ID token validation reasons carry an `ID token rejected: ` prefix (for example `ID token rejected: nonce mismatch`); fetch and discovery errors do not.
 
 ### Provider notes
 
@@ -304,7 +304,14 @@ Both providers use the authorization-code flow with PKCE and a nonce, and the ca
 
 ### Troubleshooting
 
-- **`auth_failed`:** the code exchange, ID token validation, userinfo fetch or subject match failed. Check the admin log for `OIDC login rejected` and its reason (`no ID token`, `nonce mismatch`, `token expired`, `issuer not accepted`, `signature or audience invalid`, `signing keys unavailable`, `userinfo subject does not match ID token`). `no ID token` means the token response had none; `signing keys unavailable` means the discovery or key endpoint is unreachable from the admin service; `token expired` can mean clock skew beyond 60 s.
+- **`auth_failed`:** the code exchange, ID token validation, userinfo fetch or subject match failed. Check the admin log for `OIDC login rejected` and its reason. Common reasons (not an exhaustive list; see `oidc-id-token.ts` for all of them):
+  - `no ID token`: the token response had none.
+  - `ID token rejected: nonce mismatch`, `ID token rejected: token expired`, `ID token rejected: issuer not accepted`, `ID token rejected: signature or audience invalid`: the token failed validation. `token expired` can mean clock skew beyond 60 s.
+  - `ID token rejected: unknown key id`: the token's key id is not in the provider's key set, even after a refetch.
+  - `Fetching <url> failed`, optionally followed by ` (<status>)` or ` (invalid JSON)`: the discovery or key endpoint is unreachable from the admin service, returned an error status, or returned a body that is not JSON.
+  - `Discovery document has no jwks_uri`, `Discovery document issuer mismatch` (Okta): the discovery document is incomplete or its `issuer` does not equal `OKTA_ISSUER`.
+  - `Invalid JWKS response`: the key endpoint returned something other than a key set.
+  - `userinfo subject does not match ID token`: the userinfo `sub` differs from the ID token `sub`.
 - **`invalid_state`:** the `oauth_state` cookie is missing, malformed or does not match `state` (expired or reused login page, blocked cookies). A login in flight during an upgrade to this version has no verifier or nonce in its cookie, so it fails once with `invalid_state`; retrying from the login page succeeds.
 
 ## Configuration
