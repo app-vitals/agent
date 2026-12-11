@@ -2009,6 +2009,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     specialty: string;
     templateDetached?: boolean;
     restrictSlackToMembers: boolean;
+    reviewOnRequest?: boolean;
   }): Promise<TemplateSettingDrift[]> {
     if (agent.templateDetached === true) return [];
     const resolve = templateReconcile?.resolveSettings;
@@ -2021,11 +2022,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const drift: TemplateSettingDrift[] = [];
       for (const key of TEMPLATE_SETTING_KEYS) {
         const templateValue = wanted[key];
+        const agentValue = agent[key] ?? true;
         if (
           typeof templateValue === "boolean" &&
-          templateValue !== agent[key]
+          templateValue !== agentValue
         ) {
-          drift.push({ key, agentValue: agent[key], templateValue });
+          drift.push({ key, agentValue, templateValue });
         }
       }
       return drift;
@@ -3248,6 +3250,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       maxFindings: agent.maxFindings ?? 5,
       cleanupMergedWorktrees: agent.cleanupMergedWorktrees ?? true,
       cleanupAfterDays: agent.cleanupAfterDays ?? 14,
+      reviewOnRequest: agent.reviewOnRequest ?? true,
+      reviewRetentionDays: agent.reviewRetentionDays ?? 30,
       ownerEmail: agent.ownerEmail ?? null,
       githubUsername: agent.githubUsername ?? null,
       anthropicIdentityName: agent.anthropicIdentityName ?? null,
@@ -4052,6 +4056,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     const autoPostReviews = readBool("autoPostReviews");
     const allowSelfReview = readBool("allowSelfReview");
     const cleanupMergedWorktrees = readBool("cleanupMergedWorktrees");
+    const reviewOnRequest = readBool("reviewOnRequest");
+    // Unlike readInt, an invalid value is passed through (NaN included) so the
+    // service rejects it with a validation error instead of silently skipping.
+    const reviewRetentionRaw = formData.get("reviewRetentionDays")?.toString();
+    const reviewRetentionDays =
+      reviewRetentionRaw === undefined || reviewRetentionRaw.trim() === ""
+        ? undefined
+        : Number(reviewRetentionRaw);
     const minConfidence = readInt("minConfidence");
     const maxFindings = readInt("maxFindings");
     const cleanupAfterDays = readInt("cleanupAfterDays");
@@ -4079,6 +4091,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         ...(minConfidence !== undefined && { minConfidence }),
         ...(maxFindings !== undefined && { maxFindings }),
         ...(cleanupAfterDays !== undefined && { cleanupAfterDays }),
+        ...(reviewOnRequest !== undefined && { reviewOnRequest }),
+        ...(reviewRetentionDays !== undefined && { reviewRetentionDays }),
       });
     } catch (err) {
       if (err instanceof UnprocessableEntityError) {
@@ -5032,6 +5046,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       maxFindings: agent.maxFindings ?? 5,
       cleanupMergedWorktrees: agent.cleanupMergedWorktrees ?? true,
       cleanupAfterDays: agent.cleanupAfterDays ?? 14,
+      reviewOnRequest: agent.reviewOnRequest ?? true,
+      reviewRetentionDays: agent.reviewRetentionDays ?? 30,
       ownerEmail: agent.ownerEmail ?? null,
       githubUsername: agent.githubUsername ?? null,
       anthropicIdentityName: agent.anthropicIdentityName ?? null,

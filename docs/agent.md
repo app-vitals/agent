@@ -163,7 +163,7 @@ extension-schema composition.
 **Guard.** The coding-vs-platform gate (`scripts/check-coding-boundary.ts`) reads only
 TypeScript, so these schema paths are a permanent, documented exception, not part of the
 shrinking allowlist. `scripts/coding-schema-guard.unit.test.ts` fails when a platform module
-outside the agents API plumbing reads the coding columns, or any platform module touches the
+outside the agents API plumbing (including the template settings plumbing) reads the coding columns, or any platform module touches the
 `coding.prisma` models.
 
 ## Testing

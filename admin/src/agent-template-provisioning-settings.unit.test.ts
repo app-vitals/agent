@@ -116,6 +116,22 @@ describe("resolveProvisioningSettings", () => {
     });
   });
 
+  it("resolveSettings returns reviewOnRequest and ignores reviewRetentionDays", async () => {
+    const svc = make([
+      {
+        accountId: "a1",
+        specialty: null,
+        items: [
+          setting("reviewOnRequest", false),
+          setting("reviewRetentionDays", true),
+        ],
+      },
+    ]);
+    expect(
+      await svc.resolveSettings({ accountId: "a1", specialty: "specialist" }),
+    ).toEqual({ reviewOnRequest: false });
+  });
+
   it("ignores a non-boolean value", async () => {
     const svc = make([
       {

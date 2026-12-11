@@ -139,6 +139,9 @@ export interface AgentDetail {
   maxFindings: number;
   cleanupMergedWorktrees: boolean;
   cleanupAfterDays: number;
+  /** Optional so literal builds that predate the fields stay valid; absent renders the column defaults (true, 30). */
+  reviewOnRequest?: boolean;
+  reviewRetentionDays?: number;
   /**
    * PAI-2.5: owner and Anthropic identity, shown in the "Owner & Anthropic
    * identity" card. Optional so literal builds that predate the fields stay
@@ -1482,6 +1485,7 @@ export interface TemplateSettingDrift {
 /** Label shown beside a template-settable agent field (agent and templates pages). */
 export const TEMPLATE_SETTING_LABELS: Record<TemplateSettingKey, string> = {
   restrictSlackToMembers: "Restrict Slack to members",
+  reviewOnRequest: "Review on request",
 };
 
 export function renderAgentDetailPage(
@@ -2603,6 +2607,22 @@ export function renderAgentDetailPage(
         <p style="font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px">
           Remove worktrees for merged PRs each cron cycle.
         </p>
+        <div class="form-group" style="display:flex;align-items:center;gap:6px">
+          <input
+            id="reviewOnRequest"
+            name="reviewOnRequest"
+            type="checkbox"
+            value="true"
+            ${agent.reviewOnRequest !== false ? "checked" : ""}
+          />
+          <input type="hidden" name="reviewOnRequest" value="false" />
+          <label class="form-label" for="reviewOnRequest" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.reviewOnRequest}</label>
+        </div>
+        <p style="font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px">
+          When on, anyone with write access can trigger a review of any PR, including by authors who are not on the
+          allowlist, by requesting this agent as reviewer. Turn it off and the author allowlists and the self-review
+          exclusion apply to requests too. A template can set this at agent creation.
+        </p>
         <div class="form-group">
           <label class="form-label" for="minConfidence">Min confidence (0-100)</label>
           <input id="minConfidence" name="minConfidence" type="number" min="0" max="100" step="1" value="${agent.minConfidence}" class="form-input" />
@@ -2617,6 +2637,11 @@ export function renderAgentDetailPage(
           <label class="form-label" for="cleanupAfterDays">Cleanup after days</label>
           <input id="cleanupAfterDays" name="cleanupAfterDays" type="number" value="${agent.cleanupAfterDays}" class="form-input" />
           <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Remove worktrees older than N days even if the PR is still open.</p>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="reviewRetentionDays">Review retention days</label>
+          <input id="reviewRetentionDays" name="reviewRetentionDays" type="number" min="0" max="3650" step="1" value="${agent.reviewRetentionDays ?? 30}" class="form-input" />
+          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Delete review files older than N days (0 to 3650). 0 keeps them forever. Review files for PRs awaiting a human post are never deleted. Not a template setting: templates carry on/off settings only.</p>
         </div>
         ${signedCommitsHtml}
         <button type="submit" class="btn btn-primary">Save</button>
