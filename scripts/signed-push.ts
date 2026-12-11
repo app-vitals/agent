@@ -803,10 +803,15 @@ async function replayPush(
       }),
     );
     for (const d of plan.deletions) entries.push(deletionEntry(d));
-    const tree = await api<{ sha: string }>("POST", `${repoPath}/git/trees`, {
-      base_tree: baseTree,
-      tree: entries,
-    });
+    // An empty entry list is a 422 (`Invalid tree info`): a commit with no file
+    // changes keeps its parent's tree, so no tree request is needed.
+    const tree: { sha: string } =
+      entries.length === 0 && baseTree !== undefined
+        ? { sha: baseTree }
+        : await api<{ sha: string }>("POST", `${repoPath}/git/trees`, {
+            base_tree: baseTree,
+            tree: entries,
+          });
     // No author/committer: GitHub signs commits it attributes itself.
     const commit = await api<CreatedCommit>("POST", `${repoPath}/git/commits`, {
       message: plan.message,

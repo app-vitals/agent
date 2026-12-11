@@ -62,6 +62,26 @@ function commitTwo() {
 }
 
 describe("signedPush", () => {
+  test("an empty commit keeps its parent's tree and posts no empty tree", async () => {
+    git(work, ["commit", "--allow-empty", "-m", "chore: empty"]);
+    const parentTree = git(work, ["rev-parse", "HEAD~1^{tree}"]);
+    const gh = fakeGitHub(bare);
+
+    await signedPush({
+      argv: ["origin", "feat/x"],
+      env: env(),
+      cwd: work,
+      fetch: gh.fetch,
+      repo: "acme/widgets",
+    });
+
+    expect(gh.requests.some((r) => r.path.endsWith("/git/trees"))).toBe(false);
+    expect(git(bare, ["rev-parse", "feat/x^{tree}"])).toBe(parentTree);
+    expect(git(bare, ["log", "-1", "--format=%s", "feat/x"])).toBe(
+      "chore: empty",
+    );
+  });
+
   test("replays each commit, keeps messages, syncs worktree with reset --mixed", async () => {
     commitTwo();
     writeFileSync(join(work, "wip.txt"), "uncommitted\n");

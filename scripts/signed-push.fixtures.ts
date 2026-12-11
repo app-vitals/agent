@@ -98,6 +98,9 @@ export function fakeGitHub(bare: string, opts: FakeOptions = {}) {
       });
     }
     if (method === "POST" && p === "/git/trees") {
+      if (!Array.isArray(body.tree) || body.tree.length === 0) {
+        return respond(422, { message: "Invalid tree info" });
+      }
       const idx = join(bare, `fake-index-${++n}`);
       const env = { GIT_INDEX_FILE: idx };
       if (body.base_tree) git(bare, ["read-tree", body.base_tree], env);

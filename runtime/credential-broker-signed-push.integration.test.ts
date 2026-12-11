@@ -58,13 +58,14 @@ function start(
   run: SignedPushRunner,
   tokens = { acme: "broker-held-token" },
   routes: BrokerRoute[] = [],
+  write: (line: string) => void = () => {},
 ) {
   server = serveCredentialBroker({
     routes: () => routes,
     appTokens: new AppTokenStore({ ownerTokens: tokens }),
     signedPush: run,
     port: 0,
-    write: () => {},
+    write,
   });
   return `http://127.0.0.1:${server.port}`;
 }
@@ -158,6 +159,43 @@ describe("signed push via the broker", () => {
     expect(viaBroker.stderr).toBe(`${local}\n`);
     expect(local).toContain("refusing");
     expect(gh.requests).toHaveLength(0);
+  });
+
+  test("the audit line names the target repo and the outcome, with no secret", async () => {
+    git(work, [
+      "remote",
+      "set-url",
+      "origin",
+      "https://github.com/Acme/Widgets.git",
+    ]);
+    const lines: Record<string, unknown>[] = [];
+    let fail = false;
+    const url = start(
+      async () => {
+        if (fail) throw new Error("boom");
+        return { message: "ok" };
+      },
+      { acme: "broker-held-token" },
+      [],
+      (l) => lines.push(JSON.parse(l)),
+    );
+    const push = () =>
+      brokerPush({
+        url,
+        argv: ["origin", "feat/x"],
+        cwd: work,
+        env: childEnv,
+        fetch,
+      });
+    await push();
+    fail = true;
+    await push();
+    const audits = lines.filter((l) => l.target !== undefined);
+    expect(audits.map((l) => [l.target, l.outcome])).toEqual([
+      ["acme/widgets", "pushed"],
+      ["acme/widgets", "failed"],
+    ]);
+    expect(JSON.stringify(lines)).not.toContain("broker-held-token");
   });
 
   test("an oversized push is refused with the cap forwarded from the child env", async () => {

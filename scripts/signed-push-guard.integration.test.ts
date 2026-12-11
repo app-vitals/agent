@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   rmSync,
   writeFileSync,
@@ -123,6 +124,27 @@ describe("guardSignedPush", () => {
       /refusing .*'core\.sshcommand'.*'url\.https:\/\/github\.com\/acme\/widgets\.insteadof'/,
     );
     expect(existsSync(marker)).toBe(false);
+  });
+
+  test("allows core.hooksPath and never runs a hook from it", () => {
+    const hooks = join(root, "hooks");
+    const marker = join(root, "hook-ran");
+    mkdirSync(hooks);
+    for (const name of ["pre-push", "reference-transaction", "post-checkout"]) {
+      writeFileSync(join(hooks, name), `#!/bin/sh\ntouch ${marker}\n`);
+      chmodSync(join(hooks, name), 0o755);
+    }
+    git(work, ["config", "core.hooksPath", hooks]);
+    const { gitEnv } = guard();
+    Bun.spawnSync(["git", "-C", work, "status"], { env: gitEnv });
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  test("still refuses other disallowed keys next to core.hooksPath", () => {
+    git(work, ["config", "core.hooksPath", join(root, "hooks")]);
+    git(work, ["config", "core.fsmonitor", "true"]);
+    expect(() => guard()).toThrow(/'core\.fsmonitor'/);
+    expect(() => guard()).not.toThrow(/core\.hookspath/);
   });
 
   test("refuses an include, whatever it points at", () => {
