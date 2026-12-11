@@ -22,6 +22,7 @@ import type {
   OktaTokenResponse,
   OktaUserInfo,
 } from "./okta-auth-client.ts";
+import { GOOGLE_ISSUER, OidcKeyCache } from "./oidc-id-token.ts";
 import { singleAccountTx } from "./test-support/single-account-tx.ts";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -102,6 +103,98 @@ export async function makeSessionCookie(
   );
 }
 
+// ─── Test OIDC ID tokens ──────────────────────────────────────────────────────
+
+/** OIDC nonce carried by the oauth_state cookie of the callback smoke tests. */
+export const TEST_OIDC_NONCE: string = "test-oidc-nonce";
+export const TEST_OIDC_KID: string = "test-oidc-kid";
+
+interface TestOidcKeys {
+  privateKey: CryptoKey;
+  jwk: JsonWebKey & { kid: string; alg: string; use: string };
+}
+
+let testOidcKeys: Promise<TestOidcKeys> | undefined;
+
+/** One RS256 keypair per test process, generated on first use. */
+function getTestOidcKeys(): Promise<TestOidcKeys> {
+  testOidcKeys ??= (async () => {
+    const pair = await crypto.subtle.generateKey(
+      {
+        name: "RSASSA-PKCS1-v1_5",
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: "SHA-256",
+      },
+      true,
+      ["sign", "verify"],
+    );
+    const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+    return {
+      privateKey: pair.privateKey,
+      jwk: { ...jwk, kid: TEST_OIDC_KID, alg: "RS256", use: "sig" },
+    };
+  })();
+  return testOidcKeys;
+}
+
+export interface MakeTestIdTokenOptions {
+  sub: string;
+  iss: string;
+  aud: string;
+  nonce?: string;
+  /** Seconds since epoch; defaults to one hour from now. */
+  exp?: number;
+  /** Signs with this key id header instead of the served key's. */
+  kid?: string;
+}
+
+/** Signs an ID token with the shared test key (served by makeTestOidcKeyCache). */
+export async function makeTestIdToken(
+  opts: MakeTestIdTokenOptions,
+): Promise<string> {
+  const keys = await getTestOidcKeys();
+  const b64 = (v: unknown) =>
+    Buffer.from(JSON.stringify(v)).toString("base64url");
+  const now = Math.floor(Date.now() / 1000);
+  const data = `${b64({ alg: "RS256", typ: "JWT", kid: opts.kid ?? TEST_OIDC_KID })}.${b64(
+    {
+      iss: opts.iss,
+      aud: opts.aud,
+      sub: opts.sub,
+      nonce: "nonce" in opts ? opts.nonce : TEST_OIDC_NONCE,
+      iat: now,
+      exp: opts.exp ?? now + 3600,
+    },
+  )}`;
+  const sig = await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5",
+    keys.privateKey,
+    new TextEncoder().encode(data),
+  );
+  return `${data}.${Buffer.from(sig).toString("base64url")}`;
+}
+
+/**
+ * OidcKeyCache whose fetch function serves the test public key: the Okta
+ * discovery document for OKTA_ISSUER and a JWKS for every other URL (Google's
+ * pinned JWKS URL included), so no request leaves the process.
+ */
+export function makeTestOidcKeyCache(): OidcKeyCache {
+  const fetchFn = (async (url: string | URL | Request) => {
+    const u = String(url);
+    const keys = await getTestOidcKeys();
+    if (u === `${OKTA_ISSUER}/.well-known/openid-configuration`) {
+      return Response.json({
+        issuer: OKTA_ISSUER,
+        jwks_uri: `${OKTA_ISSUER}/v1/keys`,
+      });
+    }
+    return Response.json({ keys: [keys.jwk] });
+  }) as typeof fetch;
+  return new OidcKeyCache({ fetchFn });
+}
+
 // ─── Mock Google client ───────────────────────────────────────────────────────
 
 export interface MakeGoogleClientOptions {
@@ -112,24 +205,31 @@ export interface MakeGoogleClientOptions {
 export function makeGoogleClient(
   overrides?: MakeGoogleClientOptions,
 ): GoogleAuthClient {
+  const getUserInfo: (accessToken: string) => Promise<GoogleUserInfo> =
+    overrides?.getUserInfo ??
+    (() =>
+      Promise.resolve({
+        sub: "google-sub-123",
+        email: "admin@example.com",
+        email_verified: true,
+        name: "Admin User",
+      }));
   return {
     exchangeCode:
       overrides?.exchangeCode ??
-      (() =>
-        Promise.resolve({
-          accessToken: "test-access-token",
-          refreshToken: "test-refresh-token",
-          expiresIn: 3600,
-        })),
-    getUserInfo:
-      overrides?.getUserInfo ??
-      (() =>
-        Promise.resolve({
-          sub: "google-sub-123",
-          email: "admin@example.com",
-          email_verified: true,
-          name: "Admin User",
-        })),
+      (async () => ({
+        accessToken: "test-access-token",
+        refreshToken: "test-refresh-token",
+        expiresIn: 3600,
+        // Valid token for the identity getUserInfo will return, so the
+        // callback's subject-match check passes by default.
+        idToken: await makeTestIdToken({
+          sub: (await getUserInfo("test-access-token")).sub,
+          iss: GOOGLE_ISSUER,
+          aud: GOOGLE_CLIENT_ID,
+        }),
+      })),
+    getUserInfo,
   };
 }
 
@@ -144,6 +244,15 @@ export interface MakeOktaClientOptions {
 export function makeOktaClient(
   overrides?: MakeOktaClientOptions,
 ): OktaAuthClient {
+  const getUserInfo: (accessToken: string) => Promise<OktaUserInfo> =
+    overrides?.getUserInfo ??
+    (() =>
+      Promise.resolve({
+        sub: "okta-sub-123",
+        email: "admin@example.com",
+        email_verified: true,
+        name: "Admin User",
+      }));
   return {
     getAuthorizationUrl:
       overrides?.getAuthorizationUrl ??
@@ -171,21 +280,17 @@ export function makeOktaClient(
       }),
     exchangeCode:
       overrides?.exchangeCode ??
-      (() =>
-        Promise.resolve({
-          accessToken: "test-okta-access-token",
-          refreshToken: "test-okta-refresh-token",
-          expiresIn: 3600,
-        })),
-    getUserInfo:
-      overrides?.getUserInfo ??
-      (() =>
-        Promise.resolve({
-          sub: "okta-sub-123",
-          email: "admin@example.com",
-          email_verified: true,
-          name: "Admin User",
-        })),
+      (async () => ({
+        accessToken: "test-okta-access-token",
+        refreshToken: "test-okta-refresh-token",
+        expiresIn: 3600,
+        idToken: await makeTestIdToken({
+          sub: (await getUserInfo("test-okta-access-token")).sub,
+          iss: OKTA_ISSUER,
+          aud: OKTA_CLIENT_ID,
+        }),
+      })),
+    getUserInfo,
   };
 }
 
@@ -445,6 +550,7 @@ export function makeMockDeps(
     oktaClientSecret: OKTA_CLIENT_SECRET,
     oktaIssuer: OKTA_ISSUER,
     oktaClient: makeOktaClient(),
+    oidcKeyCache: makeTestOidcKeyCache(),
     slackClient: { ...BASE_SLACK_CLIENT, ...slackClientOverride },
     githubAppClient: { ...BASE_GITHUB_APP_CLIENT, ...githubAppClientOverride },
     provisioner: {

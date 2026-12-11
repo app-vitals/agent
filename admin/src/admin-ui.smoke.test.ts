@@ -6,7 +6,7 @@
  * Services are injected as in-memory test doubles.
  */
 
-import { beforeAll, describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,9 +20,13 @@ import {
   makeGoogleClient,
   makeMockDeps,
   makeOktaClient,
+  makeTestIdToken,
+  GOOGLE_CLIENT_ID,
   makeSessionCookie,
+  OKTA_CLIENT_ID,
   OKTA_ISSUER,
   SESSION_SECRET,
+  TEST_OIDC_NONCE,
   TOKEN_ID,
   TOOL_ID,
 } from "./admin-ui.fixtures.ts";
@@ -49,7 +53,7 @@ const TYPE_RECORD = new SpecialtyTypes()
 // after PKCE was introduced; cookies without them are rejected.
 const PKCE_COOKIE_FIELDS = {
   codeVerifier: "test-code-verifier",
-  oidcNonce: "test-oidc-nonce",
+  oidcNonce: TEST_OIDC_NONCE,
 };
 
 // ─── Auth redirect tests ──────────────────────────────────────────────────────
@@ -8815,5 +8819,179 @@ describe("admin UI — OIDC PKCE and nonce", () => {
         expect(seen).toHaveLength(0);
       });
     }
+  }
+});
+
+// ─── ID token validation on the login callbacks ───────────────────────────────
+
+describe("admin UI — login callbacks validate the ID token", () => {
+  const providers = [
+    {
+      name: "Google",
+      path: "/admin/auth/callback",
+      clientKey: "googleClient",
+      makeClient: makeGoogleClient,
+      iss: "https://accounts.google.com",
+      aud: GOOGLE_CLIENT_ID,
+      sub: "google-sub-123",
+    },
+    {
+      name: "Okta",
+      path: "/admin/auth/okta/callback",
+      clientKey: "oktaClient",
+      makeClient: makeOktaClient,
+      iss: OKTA_ISSUER,
+      aud: OKTA_CLIENT_ID,
+      sub: "okta-sub-123",
+    },
+  ] as const;
+
+  for (const p of providers) {
+    describe(p.name, () => {
+      async function run(opts: {
+        idToken?: (() => Promise<string>) | null;
+        userInfoSub?: string;
+      }) {
+        const idToken =
+          opts.idToken === null
+            ? undefined
+            : await (
+                opts.idToken ??
+                (() => makeTestIdToken({ sub: p.sub, iss: p.iss, aud: p.aud }))
+              )();
+        const client = p.makeClient({
+          exchangeCode: () =>
+            Promise.resolve({
+              accessToken: "t",
+              expiresIn: 3600,
+              ...(idToken ? { idToken } : {}),
+            }),
+          getUserInfo: () =>
+            Promise.resolve({
+              sub: opts.userInfoSub ?? p.sub,
+              email: "admin@example.com",
+              email_verified: true,
+              name: "Admin User",
+            }),
+        });
+        const app = createAdminUIApp(makeMockDeps({ [p.clientKey]: client }));
+        const oauthState = encodeURIComponent(
+          JSON.stringify({ nonce: "n1", ...PKCE_COOKIE_FIELDS }),
+        );
+        const warn = spyOn(console, "warn").mockImplementation(() => {});
+        try {
+          const res = await app.request(
+            `https://example.com${p.path}?state=n1&code=c`,
+            { headers: { Cookie: `oauth_state=${oauthState}` } },
+          );
+          return { res, idToken, logged: JSON.stringify(warn.mock.calls) };
+        } finally {
+          warn.mockRestore();
+        }
+      }
+
+      const hasSession = (res: Response) =>
+        res.headers.getSetCookie().some((c) => c.startsWith("admin_session="));
+
+      it("valid token and matching userinfo subject completes login", async () => {
+        const { res } = await run({});
+        expect(res.status).toBe(302);
+        expect(res.headers.get("Location")).toBe("/admin/agents");
+        expect(hasSession(res)).toBe(true);
+      });
+
+      const failures: Array<[string, Parameters<typeof run>[0]]> = [
+        ["missing ID token", { idToken: null }],
+        [
+          "wrong audience",
+          {
+            idToken: () =>
+              makeTestIdToken({ sub: p.sub, iss: p.iss, aud: "other-client" }),
+          },
+        ],
+        [
+          "wrong issuer",
+          {
+            idToken: () =>
+              makeTestIdToken({
+                sub: p.sub,
+                iss: "https://evil.example.com",
+                aud: p.aud,
+              }),
+          },
+        ],
+        [
+          "wrong nonce",
+          {
+            idToken: () =>
+              makeTestIdToken({
+                sub: p.sub,
+                iss: p.iss,
+                aud: p.aud,
+                nonce: "attacker-nonce",
+              }),
+          },
+        ],
+        [
+          "expired token",
+          {
+            idToken: () =>
+              makeTestIdToken({
+                sub: p.sub,
+                iss: p.iss,
+                aud: p.aud,
+                exp: Math.floor(Date.now() / 1000) - 3600,
+              }),
+          },
+        ],
+        [
+          "unknown signing key",
+          {
+            idToken: () =>
+              makeTestIdToken({
+                sub: p.sub,
+                iss: p.iss,
+                aud: p.aud,
+                kid: "unknown-kid",
+              }),
+          },
+        ],
+        ["malformed token", { idToken: async () => "not-a-jwt" }],
+        ["userinfo subject mismatch", { userInfoSub: "someone-else" }],
+      ];
+
+      for (const [label, opts] of failures) {
+        it(`${label} → auth_failed, no session cookie`, async () => {
+          const { res } = await run(opts);
+          expect(res.status).toBe(302);
+          expect(res.headers.get("Location")).toBe(
+            "/admin/login?error=auth_failed",
+          );
+          expect(hasSession(res)).toBe(false);
+        });
+      }
+
+      it("logs the reason without the token or claim values", async () => {
+        const { res, idToken, logged } = await run({
+          idToken: () =>
+            makeTestIdToken({
+              sub: "secret-subject-value",
+              iss: p.iss,
+              aud: "secret-audience-value",
+            }),
+        });
+        expect(res.headers.get("Location")).toBe(
+          "/admin/login?error=auth_failed",
+        );
+        expect(logged).toContain("OIDC login rejected");
+        expect(logged).toContain(p.name.toLowerCase());
+        expect(logged).not.toContain(idToken as string);
+        for (const part of (idToken as string).split(".")) {
+          expect(logged).not.toContain(part);
+        }
+        expect(logged).not.toContain("secret-subject-value");
+        expect(logged).not.toContain("secret-audience-value");
+      });
+    });
   }
 });

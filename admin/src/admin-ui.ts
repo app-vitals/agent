@@ -242,6 +242,15 @@ import {
   parseOAuthStateCookie,
 } from "./oidc-pkce.ts";
 import type { OktaAuthClient } from "./okta-auth-client.ts";
+import {
+  GOOGLE_ISSUERS,
+  googleKeySource as defaultGoogleKeySource,
+  OidcIdTokenError,
+  OidcKeyCache,
+  type OidcKeySource,
+  oktaKeySource as makeOktaKeySource,
+  validateIdToken,
+} from "./oidc-id-token.ts";
 import type { PageHelpLookup } from "./page-help.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 import type { PushService } from "./push-service.ts";
@@ -636,6 +645,17 @@ export interface AdminUIDeps {
   oktaClientId?: string;
   oktaClientSecret?: string;
   oktaIssuer?: string;
+  /**
+   * Optional OIDC signing-key cache used to validate the ID token on the
+   * Google and Okta login callbacks (additive). Defaults to a shared
+   * in-memory `OidcKeyCache` that fetches over the network; tests inject one
+   * whose fetch function serves a test key set.
+   */
+  oidcKeyCache?: OidcKeyCache;
+  /** Optional override of Google's ID-token key source (default: pinned Google JWKS). */
+  googleKeySource?: OidcKeySource;
+  /** Optional override of Okta's ID-token key source (default: discovery from `oktaIssuer`). */
+  oktaKeySource?: OidcKeySource;
   adminAllowedEmails: string[];
   slackClient: AdminUISlackClient;
   /**
@@ -1208,6 +1228,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     oktaClientId = "",
     oktaClientSecret = "",
     oktaIssuer = "",
+    oidcKeyCache = new OidcKeyCache(),
+    googleKeySource = defaultGoogleKeySource,
+    oktaKeySource = oktaIssuer
+      ? makeOktaKeySource(oktaIssuer, oidcKeyCache)
+      : undefined,
     adminAllowedEmails,
     slackClient,
     githubAppClient,
@@ -1650,6 +1675,43 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     };
   }
 
+  /**
+   * Validates the ID token returned by a login code exchange. Returns the
+   * verified `sub`, or null (after logging a token-free reason) when the token
+   * is missing or fails validation. Never logs the token or any claim value.
+   */
+  async function verifyLoginIdToken(
+    provider: "google" | "okta",
+    idToken: string | undefined,
+    params: {
+      clientId: string;
+      issuers: readonly string[];
+      keySource: OidcKeySource | undefined;
+      expectedNonce: string;
+    },
+  ): Promise<string | null> {
+    if (!idToken || !params.keySource) {
+      console.warn(`[admin-ui] OIDC login rejected (${provider}): no ID token`);
+      return null;
+    }
+    try {
+      const claims = await validateIdToken({
+        token: idToken,
+        issuers: params.issuers,
+        clientId: params.clientId,
+        expectedNonce: params.expectedNonce,
+        keySource: params.keySource,
+        keyCache: oidcKeyCache,
+      });
+      return claims.sub;
+    } catch (err) {
+      const reason =
+        err instanceof OidcIdTokenError ? err.message : "validation error";
+      console.warn(`[admin-ui] OIDC login rejected (${provider}): ${reason}`);
+      return null;
+    }
+  }
+
   // ─── PWA shell (manifest, service worker, icons, offline page) ───────────
   //
   // Deliberately unauthenticated (no requireAuth) — this is required, not a
@@ -1771,7 +1833,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     if (!validated) {
       return c.redirect("/admin/login?error=invalid_state", 302);
     }
-    const { returnTo, codeVerifier } = validated;
+    const { returnTo, codeVerifier, oidcNonce } = validated;
 
     if (!googleClientId || !googleClientSecret) {
       return c.redirect("/admin/login?error=server_error", 302);
@@ -1783,6 +1845,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
     // Exchange authorization code for tokens
     let accessToken: string;
+    let idToken: string | undefined;
     try {
       const tokens = await googleClient.exchangeCode({
         code,
@@ -1792,7 +1855,18 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         codeVerifier,
       });
       accessToken = tokens.accessToken;
+      idToken = tokens.idToken;
     } catch {
+      return c.redirect("/admin/login?error=auth_failed", 302);
+    }
+
+    const idTokenSub = await verifyLoginIdToken("google", idToken, {
+      clientId: googleClientId,
+      issuers: GOOGLE_ISSUERS,
+      keySource: googleKeySource,
+      expectedNonce: oidcNonce,
+    });
+    if (!idTokenSub) {
       return c.redirect("/admin/login?error=auth_failed", 302);
     }
 
@@ -1806,6 +1880,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     try {
       userInfo = await googleClient.getUserInfo(accessToken);
     } catch {
+      return c.redirect("/admin/login?error=auth_failed", 302);
+    }
+    if (userInfo.sub !== idTokenSub) {
+      console.warn(
+        "[admin-ui] OIDC login rejected (google): userinfo subject does not match ID token",
+      );
       return c.redirect("/admin/login?error=auth_failed", 302);
     }
 
@@ -1846,7 +1926,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     if (!validated) {
       return c.redirect("/admin/login?error=invalid_state", 302);
     }
-    const { returnTo, codeVerifier } = validated;
+    const { returnTo, codeVerifier, oidcNonce } = validated;
 
     if (!oktaClientId || !oktaClientSecret || !oktaIssuer || !oktaClient) {
       return c.redirect("/admin/login?error=server_error", 302);
@@ -1858,6 +1938,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
     // Exchange authorization code for tokens
     let accessToken: string;
+    let idToken: string | undefined;
     try {
       const tokens = await oktaClient.exchangeCode({
         code,
@@ -1867,7 +1948,18 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         codeVerifier,
       });
       accessToken = tokens.accessToken;
+      idToken = tokens.idToken;
     } catch {
+      return c.redirect("/admin/login?error=auth_failed", 302);
+    }
+
+    const idTokenSub = await verifyLoginIdToken("okta", idToken, {
+      clientId: oktaClientId,
+      issuers: [oktaIssuer],
+      keySource: oktaKeySource,
+      expectedNonce: oidcNonce,
+    });
+    if (!idTokenSub) {
       return c.redirect("/admin/login?error=auth_failed", 302);
     }
 
@@ -1882,6 +1974,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     try {
       userInfo = await oktaClient.getUserInfo(accessToken);
     } catch {
+      return c.redirect("/admin/login?error=auth_failed", 302);
+    }
+    if (userInfo.sub !== idTokenSub) {
+      console.warn(
+        "[admin-ui] OIDC login rejected (okta): userinfo subject does not match ID token",
+      );
       return c.redirect("/admin/login?error=auth_failed", 302);
     }
 
