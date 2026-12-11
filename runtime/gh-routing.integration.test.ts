@@ -267,9 +267,8 @@ describe.skipIf(process.platform !== "linux" || realGh === null)(
       // groups on; only the git upstream is pointed at the local host.
       const gitRoute = generateGitCredentialRoute({
         repos: ["acme/app"],
-        hasGitHubApp: true,
       });
-      const ghRoute = generateGhCredentialRoute({ hasGitHubApp: true });
+      const ghRoute = generateGhCredentialRoute();
       if (!gitRoute) throw new Error("expected a generated git route");
       const masked = [gitRoute, ghRoute].map((r, i) => ({
         id: `platform:${r.name}`,
