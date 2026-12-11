@@ -46,7 +46,11 @@ import {
   NotFoundError,
   UnprocessableEntityError,
 } from "./errors.ts";
-import type { TokenCrypto } from "./token-crypto.ts";
+import {
+  failSecretRead,
+  SecretDecryptError,
+  type TokenCrypto,
+} from "./token-crypto.ts";
 
 export { MASKED_CREDENTIAL };
 
@@ -833,7 +837,15 @@ export class AgentCredentialRouteService {
           },
         })),
       );
-    } catch {
+    } catch (err) {
+      if (err instanceof SecretDecryptError) {
+        failSecretRead(
+          err,
+          "AgentCredentialRoute",
+          agentId,
+          "failed to resolve credential routes",
+        );
+      }
       throw new ApiError(500, "failed to resolve credential routes");
     }
   }

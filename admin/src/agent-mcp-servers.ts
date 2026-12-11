@@ -32,7 +32,11 @@ import {
   validateSlackSettings,
 } from "./mcp-builtin-slack.ts";
 import type { McpOAuthTokenResolver } from "./mcp-oauth-token-resolver.ts";
-import type { TokenCrypto } from "./token-crypto.ts";
+import {
+  failSecretRead,
+  SecretDecryptError,
+  type TokenCrypto,
+} from "./token-crypto.ts";
 
 function isUniqueViolation(err: unknown): boolean {
   return (
@@ -259,7 +263,15 @@ export class AgentMcpServerService {
                 : {},
         })),
       );
-    } catch {
+    } catch (err) {
+      if (err instanceof SecretDecryptError) {
+        failSecretRead(
+          err,
+          "AgentMcpServer",
+          agentId,
+          "failed to decrypt MCP server credentials",
+        );
+      }
       throw new ApiError(500, "failed to decrypt MCP server credentials");
     }
   }

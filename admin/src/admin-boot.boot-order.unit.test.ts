@@ -28,7 +28,7 @@ describe("admin-boot.ts boot sequence", () => {
       'initSentry({ service: "admin" })',
       "await runMigrations();",
       "createAdminPrismaClient(",
-      "makeTokenCrypto()",
+      "makeSecretTokenCrypto()",
       "new AgentService(prisma)",
       "const provisioner = buildProvisioner(",
       "const resolvedExtensions = resolveAdminExtensions(",
@@ -57,7 +57,7 @@ describe("admin-boot.ts boot sequence", () => {
   it("backfills GitHub Apps from GH_APP_* env after migrations, non-fatal and without blocking serving (multi-github-apps 1.1)", () => {
     assertOrdered([
       "await runMigrations();",
-      "const crypto = makeTokenCrypto();",
+      "const crypto = makeSecretTokenCrypto();",
       "const server = Bun.serve(",
       "void backfillAgentGitHubAppsFromEnv(",
       "dropCoveredLegacyGitHubAppEnv(",

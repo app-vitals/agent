@@ -16,6 +16,8 @@
  */
 
 import { decrypt, encrypt, isValidKeyHex } from "./crypto.ts";
+import { ApiError } from "./errors.ts";
+import { isCiphertextShaped } from "./secret-store-classifier.ts";
 
 export interface TokenCrypto {
   encrypt(token: string): string;
@@ -31,6 +33,9 @@ export const identityCrypto: TokenCrypto = {
 /**
  * Creates a TokenCrypto backed by AES-256-GCM using SHIPWRIGHT_ENCRYPTION_KEY.
  * Falls back to identity (plain text) if the env var is not set.
+ *
+ * @deprecated Lenient: decrypt returns the stored value unchanged on any
+ * failure, hiding a wrong or lost key. Use makeSecretTokenCrypto().
  */
 export function makeTokenCrypto(
   key = process.env.SHIPWRIGHT_ENCRYPTION_KEY,
@@ -82,4 +87,120 @@ export function makeStrictTokenCrypto(
     encrypt: (token) => encrypt(token, key),
     decrypt: (encrypted) => decrypt(encrypted, key),
   };
+}
+
+/** Why a stored secret could not be read under strict decrypt. */
+export type SecretDecryptFailureClass = "plaintext" | "undecryptable";
+
+/**
+ * Thrown by the strict secret crypto when a stored value cannot be returned as
+ * a secret. The message names the failure class only, never the value.
+ */
+export class SecretDecryptError extends Error {
+  readonly failureClass: SecretDecryptFailureClass;
+
+  constructor(failureClass: SecretDecryptFailureClass) {
+    super(
+      failureClass === "plaintext"
+        ? "stored secret is not encrypted (plaintext-shaped value); re-encrypt it or set SHIPWRIGHT_ALLOW_LEGACY_PLAINTEXT_SECRETS=true"
+        : "stored secret could not be decrypted with the configured SHIPWRIGHT_ENCRYPTION_KEY (wrong key or corrupt ciphertext)",
+    );
+    this.name = "SecretDecryptError";
+    this.failureClass = failureClass;
+  }
+}
+
+export interface SecretTokenCryptoOptions {
+  /** Defaults to SHIPWRIGHT_ENCRYPTION_KEY. */
+  key?: string;
+  /** Environment to read the opt-out from; defaults to process.env. */
+  env?: Record<string, string | undefined>;
+  /** Receives the single per-process legacy plaintext warning. */
+  warn?: (message: string) => void;
+}
+
+let legacyPlaintextReads = 0;
+let legacyPlaintextWarned = false;
+
+/** Number of plaintext-shaped values passed through under the opt-out. */
+export function getLegacyPlaintextReadCount(): number {
+  return legacyPlaintextReads;
+}
+
+/** Resets the per-process legacy plaintext counter and warning latch (tests). */
+export function resetLegacyPlaintextStateForTest(): void {
+  legacyPlaintextReads = 0;
+  legacyPlaintextWarned = false;
+}
+
+/**
+ * Shared TokenCrypto for the admin secret stores, strict by default.
+ *
+ * With a key, decrypt requires a ciphertext-shaped value that decrypts; a
+ * plaintext-shaped value or any decrypt failure throws SecretDecryptError.
+ * SHIPWRIGHT_ALLOW_LEGACY_PLAINTEXT_SECRETS=true passes plaintext-shaped values
+ * through (counted, one warning per process); a ciphertext-shaped value that
+ * fails to decrypt is always an error. Empty values pass through. With no key
+ * this is the identity crypto, as before.
+ */
+export function makeSecretTokenCrypto(
+  options: SecretTokenCryptoOptions = {},
+): TokenCrypto {
+  const key = options.key ?? process.env.SHIPWRIGHT_ENCRYPTION_KEY;
+  if (!key) {
+    console.warn(
+      "[shipwright admin] SHIPWRIGHT_ENCRYPTION_KEY not set — tokens stored in plain text",
+    );
+    return identityCrypto;
+  }
+  if (!isValidKeyHex(key)) {
+    throw new Error(
+      `SHIPWRIGHT_ENCRYPTION_KEY must be a 64-character hex string (32 bytes for AES-256-GCM), but got ${key.length} character(s). Generate one with: openssl rand -hex 32`,
+    );
+  }
+  const env = options.env ?? process.env;
+  const warn = options.warn ?? ((m: string) => console.warn(m));
+  const allowLegacy = env.SHIPWRIGHT_ALLOW_LEGACY_PLAINTEXT_SECRETS === "true";
+  return {
+    encrypt: (token) => encrypt(token, key),
+    decrypt: (stored) => {
+      if (stored === "") return stored;
+      if (!isCiphertextShaped(stored)) {
+        if (!allowLegacy) throw new SecretDecryptError("plaintext");
+        legacyPlaintextReads++;
+        if (!legacyPlaintextWarned) {
+          legacyPlaintextWarned = true;
+          warn(
+            "[shipwright admin] SHIPWRIGHT_ALLOW_LEGACY_PLAINTEXT_SECRETS=true — returning plaintext-shaped stored secrets as-is; re-encrypt them and unset this variable",
+          );
+        }
+        return stored;
+      }
+      try {
+        return decrypt(stored, key);
+      } catch {
+        throw new SecretDecryptError("undecryptable");
+      }
+    },
+  };
+}
+
+/**
+ * Turns a failed secret read into a failure for the request: a
+ * SecretDecryptError is logged (store, agent id and failure class only, never a
+ * value) and becomes a 500 with `message`; any other error is rethrown as is.
+ */
+export function failSecretRead(
+  err: unknown,
+  store: string,
+  agentId: string,
+  message: string,
+): never {
+  if (err instanceof SecretDecryptError) {
+    console.error(
+      `[shipwright admin] secret decrypt failed: store=${store} agent=${agentId} class=${err.failureClass}`,
+    );
+    throw new ApiError(500, message);
+  }
+  throw err;
 }

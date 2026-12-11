@@ -13,7 +13,11 @@ import {
 } from "./anthropic-credential-guard.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 import { ApiError, UnprocessableEntityError } from "./errors.ts";
-import type { TokenCrypto } from "./token-crypto.ts";
+import {
+  failSecretRead,
+  SecretDecryptError,
+  type TokenCrypto,
+} from "./token-crypto.ts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -255,22 +259,33 @@ export class AgentEnvService {
     const secretKeys: string[] = [];
     const sources: Record<string, string> = {};
 
-    for (const row of rows) {
-      sources[row.key] = row.source;
-      if (row.secret) {
-        env[row.key] = "***";
-        secretKeys.push(row.key);
-      } else {
-        env[row.key] = this.crypto.decrypt(row.value);
+    try {
+      for (const row of rows) {
+        sources[row.key] = row.source;
+        if (row.secret) {
+          env[row.key] = "***";
+          secretKeys.push(row.key);
+        } else {
+          env[row.key] = this.crypto.decrypt(row.value);
+        }
       }
+    } catch (err) {
+      failSecretRead(
+        err,
+        "AgentEnv",
+        agentId,
+        "failed to decrypt agent env vars",
+      );
     }
 
     return { env, secretKeys, sources };
   }
 
   /**
-   * Decrypted value of one enabled env key, or null when the key is absent,
-   * disabled, or cannot be decrypted. Never logs the value.
+   * Decrypted value of one enabled env key, or null when the key is absent or
+   * disabled. A stored value that cannot be decrypted is a failure, not an
+   * absent key: a SecretDecryptError is logged (class only) and becomes a 500
+   * via failSecretRead. Never logs the value.
    */
   async getValue(agentId: string, key: string): Promise<string | null> {
     const row = await this.prisma.agentEnv.findUnique({
@@ -279,8 +294,13 @@ export class AgentEnvService {
     if (!row?.enabled) return null;
     try {
       return this.crypto.decrypt(row.value);
-    } catch {
-      return null;
+    } catch (err) {
+      failSecretRead(
+        err,
+        "AgentEnv",
+        agentId,
+        "failed to decrypt agent env var",
+      );
     }
   }
 
@@ -302,6 +322,14 @@ export class AgentEnvService {
       // Always decrypt — secret flag only affects the admin API response
       env = this.decryptRows(rows);
     } catch (err) {
+      if (err instanceof SecretDecryptError) {
+        failSecretRead(
+          err,
+          "AgentEnv",
+          agentId,
+          "failed to decrypt agent env vars",
+        );
+      }
       console.error("[shipwright agent] failed to decrypt agent env vars", err);
       throw new ApiError(500, "failed to decrypt agent env vars");
     }

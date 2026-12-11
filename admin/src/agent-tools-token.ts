@@ -6,7 +6,9 @@
  * Idempotent: a stored value that still validates as a tools-kind token for
  * the agent means nothing to do. A missing env row, a revoked token, or a
  * value that is not this agent's tools token is repaired by minting a new one.
- * The raw token is never logged.
+ * A stored value that cannot be decrypted is not repaired: the read error
+ * propagates (getValue logs the failure class) so a wrong encryption key never
+ * silently overwrites every agent's token. The raw token is never logged.
  */
 
 import { SECRET_ENV_VARS } from "@app-vitals/agent-lib/secret-env-vars";
