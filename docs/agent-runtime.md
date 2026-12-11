@@ -173,6 +173,14 @@ import a specialty module; only `index.ts` wires one in.
 - `gh-token-files.ts` writes the token to a file that
   `scripts/bin/git-credential-shipwright.sh` reads through `$GH_TOKEN_FILE`;
   a PAT (`GH_TOKEN`) is the fallback when no App is configured.
+- For a routed PAT agent (no App active), `createPatBrokerPublisher()` in
+  `github-auth-deps.ts` hands the PAT to the broker as its default token, on
+  change only, and clears it when the agent is no longer routed or an App
+  takes over. Each config-sync tick, after the env sync, `boot.ts` calls
+  `setChildEnvPatHidden()` with the publisher's result: while the broker holds
+  the PAT, `buildChildEnv()` (`lib/child-env.ts`) replaces `GH_TOKEN` in model
+  child processes with the broker placeholder, whether or not `gh` is routed.
+  The runtime keeps its own copy in env.
 - `spawn-env.ts` adds `SHIPWRIGHT_GH_OWNER` to loop and cron spawns so the `gh`
   wrapper picks the matching installation token. DM spawns get no hint.
 - `sync-config-clone.ts` clones repos that appear in the config, using
