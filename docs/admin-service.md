@@ -282,9 +282,30 @@ The GitHub repo/access cache refresher
 - **Agent create and provision:** `POST /agents` (or the UI form) writes the Agent row; `POST /agents/{id}/provision` has the provisioner mint a scoped token, create the Secret and Deployment, plus extension-integration and chat-service tokens. With `SHIPWRIGHT_K8S_PROVISIONING` not `enabled`, the provisioner is a no-op.
 - **Agent config fetch:** a running agent calls `GET /agents/:id/config` with its bearer token; the runtime app returns the decrypted env bundle, plugins, marketplaces, repos and author allowlists.
 - **Delete:** `deleteAgentFully()` as described above; a failed step leaves the row so the call can be retried.
-- **Account login (Google):** OAuth callback, verified-email and allowlist/membership check, then `AccountOnboardingService`: existing account member or pending invite signs in (`joinForEmail`); an unknown email gets a new account only with self-serve signup on (`provisionForEmail`), else 403. Session JWT cookie. Account is resolved per request, not stored in the JWT.
+- **Account login (Google):** OAuth callback, verified-email and allowlist/membership check, then `AccountOnboardingService`: existing account member or pending invite signs in (`joinForEmail`); an unknown email gets a new account only with self-serve signup on (`provisionForEmail`), else 403. Session JWT cookie. Account is resolved per request, not stored in the JWT. PKCE, nonce and ID token validation: see [Admin login hardening](#admin-login-hardening-google-and-okta).
 - **Trial expiry:** warning sweeper posts to the agent's Slack alert channel; expiry sweeper disables enabled crons (stamping `lockdownDisabledAt`); account suspend/reactivate goes through `AccountLifecycle`.
 - **Push:** chat reply, `PushService.sendToUsers` to subscriptions of thread watchers, encrypted and VAPID-signed by `PushSender`.
+
+## Admin login hardening (Google and Okta)
+
+Both providers use the authorization-code flow with PKCE and a nonce, and the callback validates the ID token. All of it is always on; there is no setting to relax it.
+
+- **Login start.** The admin generates a CSRF value, a PKCE code verifier (S256 challenge) and an OIDC nonce, and keeps them in the `oauth_state` cookie (`oidc-pkce.ts`). The authorization request carries `state`, `code_challenge` (`S256`) and `nonce`.
+- **Callback.** The `state` query parameter must match the cookie's CSRF value, else the login redirects to `/admin/login?error=invalid_state`. The code exchange sends the code verifier.
+- **ID token.** The exchange must return an ID token (`oidc-id-token.ts`). It is accepted only when it is RS256 with a key id, the signature verifies against the provider's key set, the issuer is the provider's, the audience is the configured client id, it has not expired (60 s clock tolerance), any `nbf` is not in the future, the nonce equals the one from the cookie, and it has a subject.
+- **Subject match.** The userinfo `sub` must equal the ID token `sub`.
+- **Fail closed.** A missing ID token, any validation failure, a key set or discovery fetch failure, or a subject mismatch redirects to `/admin/login?error=auth_failed` with no session cookie. The log line (`OIDC login rejected (<provider>): <reason>`) never contains the token or claim values.
+
+### Provider notes
+
+- **Google:** issuer (`https://accounts.google.com` or `accounts.google.com`) and key set URL (`https://www.googleapis.com/oauth2/v3/certs`) are pinned in code. The admin service must reach `www.googleapis.com`, a host it already calls for Google sign-in.
+- **Okta:** the key set URL comes from `{OKTA_ISSUER}/.well-known/openid-configuration` (`jwks_uri`), and the document's `issuer` must equal `OKTA_ISSUER` exactly. The admin service must reach the discovery and key endpoints on the same Okta host it already calls for the token and userinfo endpoints. The Okta application must allow PKCE.
+- Discovery documents and key sets are cached in memory for an hour. An unknown key id triggers one refetch (at most once per 30 s per URL), so key rotation needs no restart. Each fetch times out after 5 s.
+
+### Troubleshooting
+
+- **`auth_failed`:** the code exchange, ID token validation, userinfo fetch or subject match failed. Check the admin log for `OIDC login rejected` and its reason (`no ID token`, `nonce mismatch`, `token expired`, `issuer not accepted`, `signature or audience invalid`, `signing keys unavailable`, `userinfo subject does not match ID token`). `no ID token` means the token response had none; `signing keys unavailable` means the discovery or key endpoint is unreachable from the admin service; `token expired` can mean clock skew beyond 60 s.
+- **`invalid_state`:** the `oauth_state` cookie is missing, malformed or does not match `state` (expired or reused login page, blocked cookies). A login in flight during an upgrade to this version has no verifier or nonce in its cookie, so it fails once with `invalid_state`; retrying from the login page succeeds.
 
 ## Configuration
 
