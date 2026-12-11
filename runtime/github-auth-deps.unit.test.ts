@@ -10,6 +10,7 @@ import { writeTokenFiles } from "./gh-token-files.ts";
 import {
   buildGitHubAuthDeps,
   createManagedAppsProvider,
+  createPatBrokerPublisher,
   createTokenWriter,
 } from "./github-auth-deps.ts";
 
@@ -148,5 +149,66 @@ describe("buildGitHubAuthDeps writeToken (pinned single installation)", () => {
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
+  });
+});
+
+describe("createPatBrokerPublisher", () => {
+  function setup(routed: boolean, pat: string | undefined) {
+    const published: unknown[] = [];
+    const state = { routed, appActive: false };
+    const env: Record<string, string | undefined> = { GH_TOKEN: pat };
+    const sync = createPatBrokerPublisher({
+      sink: {
+        isRouted: () => state.routed,
+        publish: (i) => published.push(i),
+      },
+      env,
+      isAppActive: () => state.appActive,
+    });
+    return { published, state, env, sync };
+  }
+
+  it("publishes the PAT once as the default token and reports it hidden", () => {
+    const { published, sync } = setup(true, "unit-pat");
+    expect(sync()).toBe(true);
+    expect(sync()).toBe(true);
+    expect(published).toEqual([{ defaultToken: "unit-pat" }]);
+  });
+
+  it("publishes a rotated PAT", () => {
+    const { published, env, sync } = setup(true, "unit-pat");
+    sync();
+    env.GH_TOKEN = "unit-pat-2";
+    sync();
+    expect(published).toEqual([
+      { defaultToken: "unit-pat" },
+      { defaultToken: "unit-pat-2" },
+    ]);
+  });
+
+  it("does nothing for an unrouted agent", () => {
+    const { published, sync } = setup(false, "unit-pat");
+    expect(sync()).toBe(false);
+    expect(published).toEqual([]);
+  });
+
+  it("clears the default when routing turns off or the PAT goes away", () => {
+    const { published, state, sync } = setup(true, "unit-pat");
+    sync();
+    state.routed = false;
+    expect(sync()).toBe(false);
+    expect(published).toEqual([
+      { defaultToken: "unit-pat" },
+      { clearDefault: true },
+    ]);
+  });
+
+  it("leaves an App agent's tokens alone", () => {
+    const { published, state, sync } = setup(true, "unit-pat");
+    state.appActive = true;
+    expect(sync()).toBe(false);
+    state.routed = false;
+    expect(sync()).toBe(false);
+    expect(published).toEqual([]);
   });
 });

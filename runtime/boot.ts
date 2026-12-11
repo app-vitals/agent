@@ -20,7 +20,10 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { setChildEnvBrokerRouting } from "@app-vitals/agent-lib/child-env";
+import {
+  setChildEnvBrokerRouting,
+  setChildEnvPatHidden,
+} from "@app-vitals/agent-lib/child-env";
 import { initSentry } from "@app-vitals/agent-lib/sentry";
 import * as Sentry from "@sentry/bun";
 import { WebClient } from "@slack/web-api";
@@ -88,7 +91,11 @@ import {
 } from "./cron-run-reporter.ts";
 import { reconcileCronTasks, type ScheduledEntry } from "./cron-sync.ts";
 import { markdownToSlack } from "./format.ts";
-import { type AppTokenSink, buildGitHubAuthDeps } from "./github-auth-deps.ts";
+import {
+  type AppTokenSink,
+  buildGitHubAuthDeps,
+  createPatBrokerPublisher,
+} from "./github-auth-deps.ts";
 import {
   githubAuthActiveRef,
   githubInstallationsManagerRef,
@@ -469,6 +476,11 @@ export async function startAgent(
     isRouted: () => gitHubTokenRouting.routed,
     publish: (input) => gitHubTokenRouting.broker?.setAppTokens(input),
   };
+  const publishPatToBroker = createPatBrokerPublisher({
+    sink: appTokenSink,
+    env: process.env as Record<string, string | undefined>,
+    isAppActive: githubAuthActiveRef.isActive,
+  });
   const githubAuthStartDeps = {
     getApps: agentGitHubAppsRef.get,
     isActive: githubAuthActiveRef.isActive,
@@ -867,6 +879,9 @@ export async function startAgent(
     async function syncConfigAndProxy() {
       await syncTokenRouting();
       await syncConfig();
+      // After the env sync (the PAT is read from it), before the broker
+      // refresh reports which routes it holds a credential for.
+      setChildEnvPatHidden(publishPatToBroker());
       await syncMcpProxy();
       await syncCredentialBroker();
     }

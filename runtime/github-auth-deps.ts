@@ -157,6 +157,45 @@ export function createTokenWriter(
   };
 }
 
+export interface PatBrokerPublisherOptions {
+  sink: AppTokenSink;
+  /** The runtime's env; GH_TOKEN is the agent's PAT. Read at each call. */
+  env: Record<string, string | undefined>;
+  /** True once App auth runs: the App tokens then own the broker's store. */
+  isAppActive: () => boolean;
+}
+
+/**
+ * Publishes a routed PAT agent's token to the broker as its default token,
+ * the same sink App tokens use, so the broker serves git, gh and signed push
+ * with it for every repo the PAT covers. The runtime keeps its own copy in
+ * env. Call once per config-sync tick, after the env is applied; it publishes
+ * only on change. Returns true while the broker holds the PAT, so the caller
+ * can hide it from model sessions (setChildEnvPatHidden).
+ */
+export function createPatBrokerPublisher(
+  opts: PatBrokerPublisherOptions,
+): () => boolean {
+  let published: string | undefined;
+  return () => {
+    if (opts.isAppActive()) {
+      // The App's tokens replace the default; never clear them.
+      published = undefined;
+      return false;
+    }
+    const pat = opts.sink.isRouted()
+      ? opts.env.GH_TOKEN || undefined
+      : undefined;
+    if (pat !== published) {
+      opts.sink.publish(
+        pat === undefined ? { clearDefault: true } : { defaultToken: pat },
+      );
+      published = pat;
+    }
+    return pat !== undefined;
+  };
+}
+
 export interface BuildGitHubAuthDepsOptions {
   /** Routes a routed agent's tokens to the broker instead of token files. */
   appTokenSink?: AppTokenSink;
