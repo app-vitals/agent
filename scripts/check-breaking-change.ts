@@ -347,6 +347,15 @@ export function matchContractFiles(files: string[], paths: string[]): string[] {
   );
 }
 
+/**
+ * `git diff` args for the changed-file list. `--no-renames` is load-bearing: a
+ * renamed template must list its old path (a delete) so classifyTemplates sees
+ * it gone at head; with rename detection only the new path would be listed.
+ */
+export function changedFilesGitArgs(base: string, head: string): string[] {
+  return ["diff", "--name-only", "--no-renames", `${base}...${head}`];
+}
+
 export function parseDiffNames(output: string): string[] {
   return output
     .split("\n")
@@ -1098,14 +1107,10 @@ if (import.meta.main) {
       }
     },
     changedFiles: (base, head) => {
-      const r = spawnSync(
-        "git",
-        ["diff", "--name-only", "--no-renames", `${base}...${head}`],
-        {
-          encoding: "utf8",
-          ...child,
-        },
-      );
+      const r = spawnSync("git", changedFilesGitArgs(base, head), {
+        encoding: "utf8",
+        ...child,
+      });
       if (r.status !== 0) {
         throw new Error(
           `git diff failed (${summarizeOutcome(describeSpawn(r))})`,

@@ -1,4 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   breakDetailLines,
   Diagnostics,
@@ -7,6 +17,7 @@ import {
   verdictLine,
 } from "./check-breaking-change-diag.ts";
 import {
+  changedFilesGitArgs,
   type ConsumersClient,
   createConsumersClient,
   createTaskStoreClient,
@@ -749,6 +760,79 @@ describe("exported TypeScript classification", () => {
       expect(r.code).toBe(1);
       expect(r.messages.join("\n")).toContain("failing closed");
       expect(classifyTemplates([T], "b", "h", {})).toBe("failed");
+    });
+    test("the real contract config classifies agent-types templates", async () => {
+      const contractPaths = parseContractPaths(
+        readFileSync(
+          join(import.meta.dir, "..", ".shipwright/contract.json"),
+          "utf8",
+        ),
+      );
+      const withReal = (
+        files: string[],
+        specs: Record<string, string | null>,
+      ) => ({ ...tmpl(files, specs).deps, contractPaths });
+      const dropped = await run(
+        pairingEnv,
+        withReal([A], { [`mb:${A}`]: "{{X}} {{Y}}", [`headsha:${A}`]: "{{X}}" }),
+      );
+      expect(dropped.code).toBe(1);
+      expect(dropped.messages.join()).not.toContain("no contract paths changed");
+      const deleted = await run(pairingEnv, withReal([A], { [`mb:${A}`]: "x" }));
+      expect(deleted.code).toBe(1);
+      const reworded = await run(
+        env,
+        withReal([A], { [`mb:${A}`]: "a {{X}}", [`headsha:${A}`]: "b {{X}}" }),
+      );
+      expect(reworded.code).toBe(0);
+      expect(reworded.messages.join("\n")).toContain(
+        "workspace template change is non-breaking",
+      );
+      // Other files under agent-types are unclassified and need pairing.
+      const other = await run(
+        pairingEnv,
+        withReal(["agent-types/specialist/config.json"], {}),
+      );
+      expect(other.code).toBe(1);
+    });
+    test("changed-file git args list a rename as a delete plus an add", () => {
+      expect(changedFilesGitArgs("b", "h")).toEqual([
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "b...h",
+      ]);
+      const dir = mkdtempSync(join(tmpdir(), "bc-rename-"));
+      try {
+        const git = (...a: string[]) => {
+          const r = spawnSync(
+            "git",
+            ["-c", "user.name=t", "-c", "user.email=t@t", ...a],
+            { cwd: dir, encoding: "utf8" },
+          );
+          expect(r.status).toBe(0);
+          return r.stdout.trim();
+        };
+        git("init", "-q");
+        mkdirSync(join(dir, "runtime/workspace"), { recursive: true });
+        writeFileSync(join(dir, T), "same {{X}} body\n".repeat(20));
+        git("add", "-A");
+        git("commit", "-qm", "base");
+        const baseSha = git("rev-parse", "HEAD");
+        git("mv", T, "runtime/workspace/NEW.md.template");
+        git("commit", "-qm", "rename");
+        const r = spawnSync(
+          "git",
+          changedFilesGitArgs(baseSha, git("rev-parse", "HEAD")),
+          { cwd: dir, encoding: "utf8" },
+        );
+        expect(parseDiffNames(r.stdout).sort()).toEqual([
+          "runtime/workspace/NEW.md.template",
+          T,
+        ]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     });
     test("a template plus an unclassified path keeps touch => pairing", async () => {
       const { deps } = tmpl([T, "runtime/Dockerfile"], {

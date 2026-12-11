@@ -95,6 +95,7 @@ describe("breaking-change gate wiring", () => {
       "runtime",
       "admin/src",
       "admin/package.json",
+      "agent-types",
     ]);
   });
   test("installs an exactly pinned break-check, with Node >= 22.13, before the gate", () => {
