@@ -399,6 +399,11 @@ const SkillUsageEntrySchema = z
       description:
         "input + cacheCreation of the first usage-bearing turn after the skill's first invoke — the new context admitted when its body loaded. Null for root/agent rows.",
     }),
+    model: z.string().nullable().optional().openapi({
+      example: "haiku",
+      description:
+        "Model an Agent/Task dispatch requested via its `model` input. Null when no dispatch of this subagent type carried one, and for skill/root rows.",
+    }),
   })
   .openapi("SkillUsageEntry");
 

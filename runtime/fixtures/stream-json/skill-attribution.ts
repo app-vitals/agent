@@ -224,6 +224,7 @@ export const expectedTelemetry: RunTelemetry = {
       cacheReadTokens: 30_000,
       cacheCreationTokens: 40_000,
       invokeContextDelta: null,
+      model: null,
     },
     {
       kind: "skill",
@@ -235,6 +236,7 @@ export const expectedTelemetry: RunTelemetry = {
       cacheReadTokens: 219_200,
       cacheCreationTokens: 9_300,
       invokeContextDelta: 3 + 100,
+      model: null,
     },
     {
       kind: "agent",
@@ -246,6 +248,7 @@ export const expectedTelemetry: RunTelemetry = {
       cacheReadTokens: 0,
       cacheCreationTokens: 0,
       invokeContextDelta: null,
+      model: null,
     },
   ],
 };

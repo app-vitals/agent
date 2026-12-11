@@ -24,7 +24,9 @@
  *      most recent invoke until another skill is invoked. Turns before any
  *      invoke accrue to the `root` bucket. Sub-agent turns (events carrying
  *      `parent_tool_use_id`) are charged to an `agent:<subagent_type>`
- *      bucket and never change the current skill.
+ *      bucket and never change the current skill. An Agent/Task dispatch's
+ *      requested `model` (when its input carries one) is recorded on that
+ *      agent bucket.
  *
  * Pure accumulator — no I/O. The same event shapes appear in Claude Code's
  * transcript JSONL, so the accumulator can also replay a saved transcript.
@@ -63,6 +65,13 @@ export interface SkillUsageRow {
    * and always null for root/agent buckets.
    */
   invokeContextDelta: number | null;
+  /**
+   * The `model` an Agent/Task dispatch requested (e.g. "haiku"), from the
+   * tool_use input. Last non-empty value wins across dispatches of the same
+   * subagent type. Null when no dispatch carried one (it then inherited the
+   * parent's model), and always null for skill/root buckets.
+   */
+  model?: string | null;
 }
 
 export interface RunTelemetry {
@@ -99,6 +108,7 @@ function newBucket(kind: AttributionKind, name: string): Bucket {
     cacheReadTokens: 0,
     cacheCreationTokens: 0,
     invokeContextDelta: null,
+    model: null,
     awaitingInvokeDelta: false,
   };
 }
@@ -149,13 +159,17 @@ export class RunTelemetryAccumulator {
           this.current = key;
         }
       } else if (name === "Agent" || name === "Task") {
-        const subagent = toolUseInput(block).subagent_type;
+        const input = toolUseInput(block);
+        const subagent = input.subagent_type;
         const type =
           typeof subagent === "string" && subagent.length > 0
             ? subagent
             : "unknown";
         this.subagentByToolUseId.set(id, type);
-        this.ensureBucket("agent", type).invocations += 1;
+        const bucket = this.ensureBucket("agent", type);
+        bucket.invocations += 1;
+        if (typeof input.model === "string" && input.model.length > 0)
+          bucket.model = input.model;
       }
     }
   }

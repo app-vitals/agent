@@ -992,3 +992,78 @@ describeOrSkip("accountId filter (integration)", () => {
     expect(all.body.totals.input).toBe(510);
   });
 });
+
+// ─── PATCH run report persists skillUsage[].model ───────────────────────────
+
+describeOrSkip(
+  "PATCH /agents/:id/crons/:cronId/runs/:runId skillUsage model (integration)",
+  () => {
+    let prisma: PrismaClient;
+    let cookie: string;
+    let app: ReturnType<typeof createAdminApp>;
+
+    beforeEach(async () => {
+      prisma = makePrisma();
+      await prisma.agentCronRunSkillUsage.deleteMany();
+      await prisma.agentCronRunModelBreakdown.deleteMany();
+      await prisma.agentCronRun.deleteMany();
+      await prisma.agentCronJob.deleteMany();
+      cookie = await makeSessionCookie();
+      app = createAdminApp(makeDeps(prisma));
+    });
+
+    afterEach(async () => {
+      await prisma.$disconnect();
+    });
+
+    it("writes a reported per-dispatch model through to the row; an omitted model stays null", async () => {
+      const agentId = await createAgent(prisma, "Model Report Agent");
+      const job = await new AgentCronJobService(prisma).create(agentId, {
+        schedule: "0 9 * * *",
+        prompt: "p",
+        silent: true,
+      });
+      const run = await new AgentCronRunService(prisma).create(
+        job.id,
+        agentId,
+        {
+          startedAt: new Date("2026-01-01T08:00:00.000Z"),
+        },
+      );
+
+      const base = {
+        invocations: 1,
+        turns: 2,
+        inputTokens: 10,
+        outputTokens: 20,
+        cacheReadTokens: 0,
+        cacheCreationTokens: 0,
+        invokeContextDelta: null,
+      };
+      const res = await app.request(
+        `/agents/${agentId}/crons/${job.id}/runs/${run.id}`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Cookie: `admin_session=${cookie}`,
+          },
+          body: JSON.stringify({
+            outcome: "completed",
+            skillUsage: [
+              { ...base, kind: "agent", name: "Explore", model: "haiku" },
+              { ...base, kind: "agent", name: "Plan" },
+            ],
+          }),
+        },
+      );
+      expect(res.status).toBe(200);
+
+      const rows = await prisma.agentCronRunSkillUsage.findMany({
+        where: { cronRunId: run.id },
+      });
+      expect(rows.find((r) => r.name === "Explore")?.model).toBe("haiku");
+      expect(rows.find((r) => r.name === "Plan")?.model).toBeNull();
+    });
+  },
+);

@@ -654,7 +654,9 @@ model AgentCronRun {
 // last-wins: every turn after an invoke is charged to the most recently
 // invoked skill. invokeContextDelta is input + cacheCreation of the first
 // turn after the skill's first invoke — the new context admitted when its
-// body loaded. The unique constraint on [cronRunId, kind, name] allows upsert.
+// body loaded. model is the model an Agent/Task dispatch requested (agent rows
+// only; null when the dispatch inherited the parent's model). The unique
+// constraint on [cronRunId, kind, name] allows upsert.
 
 model AgentCronRunSkillUsage {
   id                  String       @id @default(cuid())
@@ -668,6 +670,7 @@ model AgentCronRunSkillUsage {
   cacheReadTokens     Int          @default(0)
   cacheCreationTokens Int          @default(0)
   invokeContextDelta  Int?
+  model               String?
   cronRun             AgentCronRun @relation(fields: [cronRunId], references: [id], onDelete: Cascade)
 
   @@unique([cronRunId, kind, name])
