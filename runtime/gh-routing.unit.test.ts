@@ -70,7 +70,7 @@ describe("applyGhRouting", () => {
 
   it("routes gh while the broker serves a gh route", () => {
     const { configDir, applied, run } = setup();
-    run("gh", 3462);
+    expect(run("gh", 3462)).toBe(true);
     expect(applied).toEqual([{ configDir }]);
     expect(existsSync(join(configDir, GH_CONFIG_FILE))).toBe(true);
   });
@@ -86,7 +86,7 @@ describe("applyGhRouting", () => {
 
   it("does not route gh while the socket is not listening", () => {
     const { applied, run } = setup(false);
-    run("gh", 3462);
+    expect(run("gh", 3462)).toBe(false);
     expect(applied).toEqual([null]);
   });
 

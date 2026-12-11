@@ -176,11 +176,15 @@ import a specialty module; only `index.ts` wires one in.
 - For a routed PAT agent (no App active), `createPatBrokerPublisher()` in
   `github-auth-deps.ts` hands the PAT to the broker as its default token, on
   change only, and clears it when the agent is no longer routed or an App
-  takes over. Each config-sync tick, after the env sync, `boot.ts` calls
-  `setChildEnvPatHidden()` with the publisher's result: while the broker holds
-  the PAT, `buildChildEnv()` (`lib/child-env.ts`) replaces `GH_TOKEN` in model
-  child processes with the broker placeholder, whether or not `gh` is routed.
-  The runtime keeps its own copy in env.
+  takes over. Each config-sync tick the publisher runs after the env sync;
+  once the broker sync confirms it serves the session's routes,
+  `setChildEnvPatHidden()` (decided by `shouldHidePat()`) makes
+  `buildChildEnv()` (`lib/child-env.ts`) replace `GH_TOKEN` in model child
+  processes with the broker placeholder. With a gh route that means `gh` is
+  routed through the socket; with no gh route, git's broker rewrite is in
+  place (direct `gh` then fails until the gh group is on). Until then, or
+  when the broker fails, sessions keep the real PAT. The runtime keeps its
+  own copy in env.
 - `spawn-env.ts` adds `SHIPWRIGHT_GH_OWNER` to loop and cron spawns so the `gh`
   wrapper picks the matching installation token. DM spawns get no hint.
 - `sync-config-clone.ts` clones repos that appear in the config, using

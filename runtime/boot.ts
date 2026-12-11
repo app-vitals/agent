@@ -95,6 +95,7 @@ import {
   type AppTokenSink,
   buildGitHubAuthDeps,
   createPatBrokerPublisher,
+  shouldHidePat,
 } from "./github-auth-deps.ts";
 import {
   githubAuthActiveRef,
@@ -805,6 +806,9 @@ export async function startAgent(
     // Same contract as syncMcpProxy: independent of the bundle fetch, never
     // throws, and a no-op until the agent has credential routes.
     const gitRewriteState: GitRewriteState = { applied: null };
+    // The publisher's result this tick; the PAT is hidden from sessions only
+    // once the sync below confirms the broker serves their routes.
+    let patPublished = false;
     async function syncCredentialBroker() {
       try {
         await broker.refresh();
@@ -842,7 +846,7 @@ export async function startAgent(
         const gitRoute = servedRoute("git");
         // gh follows the same rule as git: only a route the broker holds a
         // credential for is routed, so an unserved gh route stays direct.
-        applyGhRouting({
+        const ghRouted = applyGhRouting({
           routeName: servedRoute("gh")?.name ?? null,
           port,
           configDir: ghConfigDir,
@@ -860,7 +864,17 @@ export async function startAgent(
             return { status: r.exitCode, stdout: r.stdout.toString() };
           },
         });
+        setChildEnvPatHidden(
+          shouldHidePat({
+            patPublished,
+            ghRouteEnabled: enabled.some((r) => r.kind === "gh"),
+            ghRouted,
+            gitRouted: gitRewriteState.applied !== null,
+          }),
+        );
       } catch (err) {
+        // Sessions keep the real PAT until a sync confirms the broker serves.
+        setChildEnvPatHidden(false);
         console.error(
           "[credential-broker] start/refresh failed (non-fatal, retried next sync):",
           err instanceof Error ? err.message : String(err),
@@ -880,8 +894,11 @@ export async function startAgent(
       await syncTokenRouting();
       await syncConfig();
       // After the env sync (the PAT is read from it), before the broker
-      // refresh reports which routes it holds a credential for.
-      setChildEnvPatHidden(publishPatToBroker());
+      // refresh reports which routes it holds a credential for. A PAT the
+      // broker no longer holds is unhidden at once; hiding waits for
+      // syncCredentialBroker to confirm the routes are served.
+      patPublished = publishPatToBroker();
+      if (!patPublished) setChildEnvPatHidden(false);
       await syncMcpProxy();
       await syncCredentialBroker();
     }

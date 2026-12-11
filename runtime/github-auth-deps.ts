@@ -170,8 +170,9 @@ export interface PatBrokerPublisherOptions {
  * the same sink App tokens use, so the broker serves git, gh and signed push
  * with it for every repo the PAT covers. The runtime keeps its own copy in
  * env. Call once per config-sync tick, after the env is applied; it publishes
- * only on change. Returns true while the broker holds the PAT, so the caller
- * can hide it from model sessions (setChildEnvPatHidden).
+ * only on change. Returns true while the broker holds the PAT; the caller
+ * hides it from model sessions (setChildEnvPatHidden) once the broker serves
+ * the session's routes (shouldHidePat).
  */
 export function createPatBrokerPublisher(
   opts: PatBrokerPublisherOptions,
@@ -194,6 +195,30 @@ export function createPatBrokerPublisher(
     }
     return pat !== undefined;
   };
+}
+
+export interface PatHiddenInput {
+  /** The publisher's last result: the broker holds the PAT. */
+  patPublished: boolean;
+  /** The agent has an enabled gh route (served or not). */
+  ghRouteEnabled: boolean;
+  /** Child envs route gh through the broker socket (applyGhRouting). */
+  ghRouted: boolean;
+  /** git's broker rewrite is in place (applyGitBrokerRewrite). */
+  gitRouted: boolean;
+}
+
+/**
+ * Whether model sessions get the placeholder instead of the PAT
+ * (setChildEnvPatHidden). Only while the broker serves what the session
+ * needs: gh through the socket when the agent has a gh route, otherwise git
+ * through the rewrite (direct gh then fails by design until the gh group is
+ * on). A gh route the broker is not serving yet (broker down, socket not
+ * ready) keeps the real PAT, so gh never calls GitHub with the placeholder.
+ */
+export function shouldHidePat(input: PatHiddenInput): boolean {
+  if (!input.patPublished) return false;
+  return input.ghRouteEnabled ? input.ghRouted : input.gitRouted;
 }
 
 export interface BuildGitHubAuthDepsOptions {

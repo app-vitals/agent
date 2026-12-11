@@ -65,8 +65,9 @@ export interface ApplyGhRoutingOptions {
  * Asserts gh routing on every sync while the agent has a credentialed gh
  * route, a running broker and a socket to talk to; otherwise removes the
  * config and clears the routing so gh goes direct as before. Never throws.
+ * Returns true only when child envs now route gh through the broker.
  */
-export function applyGhRouting(options: ApplyGhRoutingOptions): void {
+export function applyGhRouting(options: ApplyGhRoutingOptions): boolean {
   const apply = options.apply ?? setChildEnvGhRouting;
   const socketReady = options.socketReady ?? existsSync;
   const log = options.log ?? ((m) => console.warn(m));
@@ -78,7 +79,7 @@ export function applyGhRouting(options: ApplyGhRoutingOptions): void {
     ) {
       writeGhConfig(options);
       apply({ configDir: options.configDir });
-      return;
+      return true;
     }
     apply(null);
     rmSync(options.configDir, { recursive: true, force: true });
@@ -88,4 +89,5 @@ export function applyGhRouting(options: ApplyGhRoutingOptions): void {
       apply(null);
     } catch {}
   }
+  return false;
 }

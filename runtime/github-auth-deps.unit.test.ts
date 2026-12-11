@@ -12,6 +12,7 @@ import {
   createManagedAppsProvider,
   createPatBrokerPublisher,
   createTokenWriter,
+  shouldHidePat,
 } from "./github-auth-deps.ts";
 
 const app = (
@@ -210,5 +211,41 @@ describe("createPatBrokerPublisher", () => {
     state.routed = false;
     expect(sync()).toBe(false);
     expect(published).toEqual([]);
+  });
+});
+
+describe("shouldHidePat", () => {
+  const base = {
+    patPublished: true,
+    ghRouteEnabled: true,
+    ghRouted: true,
+    gitRouted: true,
+  };
+
+  it("hides the PAT while gh is routed through the broker", () => {
+    expect(shouldHidePat(base)).toBe(true);
+  });
+
+  it("keeps the real PAT while a gh route is not served yet", () => {
+    // Broker down or socket not ready: gh would call GitHub with the placeholder.
+    expect(shouldHidePat({ ...base, ghRouted: false })).toBe(false);
+  });
+
+  it("hides the PAT for a git-only agent once git is rewritten to the broker", () => {
+    expect(
+      shouldHidePat({ ...base, ghRouteEnabled: false, ghRouted: false }),
+    ).toBe(true);
+    expect(
+      shouldHidePat({
+        ...base,
+        ghRouteEnabled: false,
+        ghRouted: false,
+        gitRouted: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("never hides a PAT the broker does not hold", () => {
+    expect(shouldHidePat({ ...base, patPublished: false })).toBe(false);
   });
 });
