@@ -282,8 +282,10 @@ export class AgentEnvService {
   }
 
   /**
-   * Decrypted value of one enabled env key, or null when the key is absent,
-   * disabled, or cannot be decrypted. Never logs the value.
+   * Decrypted value of one enabled env key, or null when the key is absent or
+   * disabled. A stored value that cannot be decrypted is a failure, not an
+   * absent key: a SecretDecryptError is logged (class only) and becomes a 500
+   * via failSecretRead. Never logs the value.
    */
   async getValue(agentId: string, key: string): Promise<string | null> {
     const row = await this.prisma.agentEnv.findUnique({
@@ -292,8 +294,13 @@ export class AgentEnvService {
     if (!row?.enabled) return null;
     try {
       return this.crypto.decrypt(row.value);
-    } catch {
-      return null;
+    } catch (err) {
+      failSecretRead(
+        err,
+        "AgentEnv",
+        agentId,
+        "failed to decrypt agent env var",
+      );
     }
   }
 

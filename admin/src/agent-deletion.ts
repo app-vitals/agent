@@ -56,6 +56,7 @@ import {
   withSlackConfigToken,
 } from "./slack-config-token.ts";
 import type { SlackProvisioningClient } from "./slack-provisioning-client.ts";
+import { SecretDecryptError } from "./token-crypto.ts";
 
 // ─── Step identifiers ─────────────────────────────────────────────────────────
 
@@ -292,8 +293,30 @@ export async function deleteAgentFully(
   // one it's an expected manual gap that adds a checklist entry, not a failure.
   const slackAppIdRow = envRows.find((r) => r.key === "SLACK_APP_ID");
   const manualSlackSteps: ManualStep[] = [];
+  let storedSlackAppId: string | undefined;
   if (slackAppIdRow) {
-    const slackAppId = deps.decrypt(slackAppIdRow.value);
+    // A SLACK_APP_ID that cannot be decrypted (strict crypto: plaintext or
+    // undecryptable) is recorded as a failed slack-app step instead of throwing
+    // after the earlier steps ran: the caller gets the checklist and a failed[]
+    // entry, and the Agent row is kept for a retry once the value is fixed.
+    try {
+      storedSlackAppId = deps.decrypt(slackAppIdRow.value);
+    } catch (err) {
+      const detail =
+        err instanceof SecretDecryptError
+          ? `class=${err.failureClass}`
+          : errMessage(err);
+      console.error(
+        `[shipwright admin] secret decrypt failed: store=AgentEnv agent=${agentId} key=SLACK_APP_ID ${detail}`,
+      );
+      failed.push({
+        step: "slack-app",
+        error: `could not read stored SLACK_APP_ID (${detail})`,
+      });
+    }
+  }
+  if (storedSlackAppId !== undefined) {
+    const slackAppId = storedSlackAppId;
     const pasted = opts.xoxpToken?.trim() || undefined;
     // SWI-18.3: a stored token belongs to one workspace; when the app lives in
     // another, never use it — fall through to the manual step.
