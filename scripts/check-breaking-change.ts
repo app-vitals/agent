@@ -600,6 +600,11 @@ export function templatePlaceholders(source: string): Set<string> {
   return out;
 }
 
+export interface TemplateDeps {
+  mergeBase?: (base: string, head: string) => string;
+  readSpec?: (rev: string, path: string) => string | null;
+}
+
 /**
  * "breaking" when a template file is gone at head (deleted or renamed: the
  * changed-file list carries both paths) or lost a placeholder it had at the
@@ -610,10 +615,7 @@ export function classifyTemplates(
   files: string[],
   base: string,
   head: string,
-  deps: {
-    mergeBase?: (base: string, head: string) => string;
-    readSpec?: (rev: string, path: string) => string | null;
-  },
+  deps: TemplateDeps,
 ): Classification {
   const { mergeBase, readSpec } = deps;
   if (!mergeBase || !readSpec) return "failed";
@@ -1096,10 +1098,14 @@ if (import.meta.main) {
       }
     },
     changedFiles: (base, head) => {
-      const r = spawnSync("git", ["diff", "--name-only", "--no-renames", `${base}...${head}`], {
-        encoding: "utf8",
-        ...child,
-      });
+      const r = spawnSync(
+        "git",
+        ["diff", "--name-only", "--no-renames", `${base}...${head}`],
+        {
+          encoding: "utf8",
+          ...child,
+        },
+      );
       if (r.status !== 0) {
         throw new Error(
           `git diff failed (${summarizeOutcome(describeSpawn(r))})`,
