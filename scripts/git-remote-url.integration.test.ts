@@ -230,9 +230,17 @@ describe.skipIf(!REAL_GH)("gh resolves the repo while git is routed", () => {
     sh("git", ["checkout", "-q", "-b", "feat"]);
     const r = sh(
       join(BIN_DIR, "gh"),
-      ["pr", "create", "--title", "t", "--body", "b", "--head", "feat"],
+      ["pr", "create", "--title", "t", "--body", "b"],
       ghEnv,
     );
+    expect(r.stderr).not.toContain(KNOWN_HOST_ERR);
+  });
+
+  test("bare `gh repo view` through the gh wrapper with the broker placeholder token", () => {
+    const r = sh(join(BIN_DIR, "gh"), ["repo", "view"], {
+      ...ghEnv,
+      GH_TOKEN: "broker-managed",
+    });
     expect(r.stderr).not.toContain(KNOWN_HOST_ERR);
   });
 
