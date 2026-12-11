@@ -21,6 +21,10 @@
 # so $GH_REPO is set from the checkout's configured (not rewritten) remote
 # URL unless the caller already set it. `-R` still wins.
 #
+# The real gh is resolved with this wrapper's directory stripped from PATH, but
+# runs with the original PATH, so its own `git` calls reach the git wrapper next
+# to this one (which reports github.com remote URLs while git is routed).
+#
 # PAT auth (no $GH_TOKEN_FILE, or the file is missing): pass through without
 # touching GH_TOKEN; the hint is ignored.
 
@@ -104,11 +108,12 @@ for entry in "${path_entries[@]}"; do
     fi
   fi
 done
-export PATH="$new_path"
 
-if ! command -v gh >/dev/null 2>&1; then
+real_gh=$(PATH="$new_path" command -v gh 2>/dev/null) || real_gh=""
+if [[ -z "$real_gh" || "$(cd -P "$(dirname "$real_gh")" && pwd)" == "$self_dir" ]]; then
   echo "gh wrapper: no real \`gh\` found on PATH after stripping $self_dir" >&2
   exit 127
 fi
 
-exec gh "$@"
+# Original PATH stays: real gh's git calls must find the git wrapper.
+exec "$real_gh" "$@"

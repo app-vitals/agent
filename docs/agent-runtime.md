@@ -71,7 +71,9 @@ kubelet probes stay green during setup.
   `git config --global url.http://127.0.0.1:<port>/<route>/.insteadOf https://github.com/`
   (`credential-broker-git.ts`), so git reaches the broker, which injects the
   credential as HTTP Basic; the credential helper is not consulted for those
-  URLs. The `git` route's `policy.paths` are repo scope (`/<owner>/<repo>`,
+  URLs. The `git` wrapper (`scripts/bin/git`) prints the `https://github.com/`
+  form for `git remote -v` / `git remote get-url` so `gh` can map the remote.
+  The `git` route's `policy.paths` are repo scope (`/<owner>/<repo>`,
   `/<owner>/*`, `/<owner>/**`); only `info/refs`, `git-upload-pack` and
   `git-receive-pack` are served, and force-push/ref delete are allowed.
   A `git` route with the `github-app` credential source holds the agent's

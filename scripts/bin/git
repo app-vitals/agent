@@ -23,6 +23,17 @@
 # optional and a hint that disagrees with the remote refuses. PAT auth (no $GH_TOKEN_FILE, or the file is missing)
 # has no signing path, so push passes through to the real git.
 #
+# Credential-broker routing: the runtime's global
+# `url.http://127.0.0.1:<port>/<route>/.insteadOf = https://github.com/` makes
+# `git remote -v` and `git remote get-url` print the loopback broker address,
+# which gh cannot map to a repo. When that rewrite is configured, those two
+# listing commands print the https://github.com/ form instead (the real git's
+# output with the broker prefix substituted, exit code preserved). The rewrite
+# itself stays, so fetch, push and ls-remote still go through the broker, and
+# `git remote get-url --push` etc. keep expanding insteadOf. Unrouted, output is
+# unchanged. Callers that need the expanded URL (scripts/signed-push-guard.ts)
+# run git with no global config, so they never see the wrapper's substitution.
+#
 # This script's own directory is stripped from PATH before exec'ing git or the
 # helper, so neither can resolve back to this wrapper.
 
@@ -70,6 +81,37 @@ while (( i < ${#rest[@]} )); do
   esac
 done
 subcommand=${rest[i]:-}
+
+# True for `remote -v|--verbose` and `remote get-url ...`, the commands whose
+# output shows remote URLs.
+is_remote_url_listing() {
+  local args=("${rest[@]:i+1}") a
+  [[ "$subcommand" == "remote" ]] || return 1
+  [[ "${args[0]:-}" == "get-url" ]] && return 0
+  (( ${#args[@]} > 0 )) || return 1
+  for a in "${args[@]}"; do
+    [[ "$a" == "-v" || "$a" == "--verbose" ]] || return 1
+  done
+}
+
+if is_remote_url_listing; then
+  prefixes=()
+  while IFS= read -r key; do
+    if [[ "$key" =~ ^url\.(http://127\.0\.0\.1:[0-9]+/[^/]+/)\.insteadof$ ]]; then
+      prefixes+=("${BASH_REMATCH[1]}")
+    fi
+  done < <(git config --global --name-only --get-regexp '\.insteadof$' 2>/dev/null || true)
+  if (( ${#prefixes[@]} > 0 )); then
+    rc=0
+    out=$(git "$@"; rc=$?; printf x; exit "$rc") || rc=$?
+    out=${out%x}
+    for p in "${prefixes[@]}"; do
+      out=${out//"$p"/https://github.com/}
+    done
+    printf '%s' "$out"
+    exit "$rc"
+  fi
+fi
 
 if [[ "${SHIPWRIGHT_SIGNED_COMMITS:-}" != "1" || "$subcommand" != "push" ]]; then
   exec git "$@"
