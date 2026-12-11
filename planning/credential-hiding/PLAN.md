@@ -292,3 +292,46 @@ Changes to earlier tasks:
 - Mid-session switching: fall back to current credentials before running, rather than retrying after a failure.
 - Deployment is covered by ordinary bump tasks plus a first step in 3.4, not a separate HITL task.
 - Self-hosted agents: one code path over protection on hosts that cannot be hardened.
+
+## Pass 6 — 2026-12-11 — specs none (PAT agents)
+
+### Finding
+
+Cutting a hosted agent that authenticates with a personal token over to the broker failed: with the git and gh groups on, every `gh` call got `503 credential broker: no credential available for this request`, while task-store and admin calls were fine. The groups were switched off after about a minute. The `git` route was not exercised in that window.
+
+Cause: the broker's gh socket serves tokens only from its App token store. Its own comment says a default-only store covers a PAT, but the runtime's PAT path installs a git credential helper and never gives the broker the token. The generated git and gh routes for an agent with no App name the source `agent-env:GH_TOKEN`, which the broker fills only for its two allowlisted runtime names, so those routes have no credential either.
+
+### Design
+
+- **One holder for every agent type.** The runtime publishes the agent's PAT to the broker as its default token through the sink App tokens use. gh, git and signed push read it from there, for every repo the PAT covers, with no per-org selection.
+- **Hide it from the model.** A routed PAT agent's sessions get the placeholder environment App agents get, never the PAT. The runtime keeps its own copy for its own checks.
+- **Routes.** The generated git and gh routes use the broker-held token source for every agent; the PAT-specific source and its selection logic are removed, and the Credential routes card counts a PAT as a credential.
+- **Cleanup.** 13.1 also removes the PAT-only legacy paths.
+
+### Tasks
+
+| ID | Title | Repo | Branch | Deps | Cx / Model |
+|----|-------|------|--------|------|-----------|
+| credential-hiding-15.1 | fix: give the broker a PAT agent's token and hide GH_TOKEN from its sessions | agent | fix/credential-hiding-15-1-pat-to-broker | — | 4 / sonnet |
+| credential-hiding-15.2 | fix: PAT agents' git and gh routes use the broker-held token | agent | fix/credential-hiding-15-2-pat-route-source | 15.1 | 3 / sonnet |
+| credential-hiding-15.3 | chore: bump the platform with the PAT credential fix | shipwright | chore/credential-hiding-15-3-platform-bump | 15.1, 15.2 @released | 2 / haiku |
+| credential-hiding-15.4 | chore: bump the agent base tag with the PAT credential fix | specialists | chore/credential-hiding-15-4-base-tag-bump | 15.1, 15.2 @released | 1 / haiku |
+
+Changes to earlier tasks:
+- 3.4 also depends on 15.3 and 15.4; its PAT step re-runs on the same agent and checks gh, git and a signed push.
+- 13.1 also removes the PAT-only legacy paths.
+
+### Dependency Map
+
+```
+15.1 ─> 15.2 ─(@released)─> 15.3, 15.4 ─> 3.4 (HITL) ─> 11.1 ─> 5.1
+```
+
+### Breaking Change Safety
+
+15.1 and 15.2 are additive for existing agents: App agents and agents with the groups off behave as before, and only the generated routes' source value for agents with no App changes. Safe to deploy standalone: yes. 15.3 and 15.4 only consume the release.
+
+### Decision Log
+
+- The git route for a PAT agent uses the broker-held token (not `agent-env:GH_TOKEN`): one credential holder across agent types and signed push works; more work than `gh` alone, chosen as the long-term shape.
+- Bump tasks on their own branches (as in pass 5); 13.2 and 13.3 stay on the shared bump branches.
