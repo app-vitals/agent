@@ -99,6 +99,26 @@ describe("spawned before the groups are switched on", () => {
     );
   });
 
+  test("git follows the broker rewrite written after the session started", () => {
+    const gitconfig = join(root, "gitconfig");
+    const e = {
+      ...env(),
+      GIT_CONFIG_GLOBAL: gitconfig,
+      GIT_CONFIG_NOSYSTEM: "1",
+    };
+    const url = "https://github.com/acme/x";
+    writeFileSync(gitconfig, "");
+    expect(inSession(e, `git ls-remote --get-url ${url}`).out.trim()).toBe(url);
+    // Switch the git group on: the runtime asserts the global rewrite.
+    writeFileSync(
+      gitconfig,
+      '[url "http://127.0.0.1:3462/git/"]\n\tinsteadOf = https://github.com/\n',
+    );
+    expect(inSession(e, `git ls-remote --get-url ${url}`).out.trim()).toBe(
+      "http://127.0.0.1:3462/git/acme/x",
+    );
+  });
+
   test("runs the command exactly once", () => {
     routeOn();
     inSession(env(), runGh);
