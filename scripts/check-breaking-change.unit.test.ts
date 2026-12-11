@@ -774,11 +774,19 @@ describe("exported TypeScript classification", () => {
       ) => ({ ...tmpl(files, specs).deps, contractPaths });
       const dropped = await run(
         pairingEnv,
-        withReal([A], { [`mb:${A}`]: "{{X}} {{Y}}", [`headsha:${A}`]: "{{X}}" }),
+        withReal([A], {
+          [`mb:${A}`]: "{{X}} {{Y}}",
+          [`headsha:${A}`]: "{{X}}",
+        }),
       );
       expect(dropped.code).toBe(1);
-      expect(dropped.messages.join()).not.toContain("no contract paths changed");
-      const deleted = await run(pairingEnv, withReal([A], { [`mb:${A}`]: "x" }));
+      expect(dropped.messages.join()).not.toContain(
+        "no contract paths changed",
+      );
+      const deleted = await run(
+        pairingEnv,
+        withReal([A], { [`mb:${A}`]: "x" }),
+      );
       expect(deleted.code).toBe(1);
       const reworded = await run(
         env,
