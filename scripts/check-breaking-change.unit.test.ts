@@ -673,7 +673,8 @@ describe("exported TypeScript classification", () => {
         ...m,
         deps: {
           ...m.deps,
-          readSpec: (rev: string, path: string) => specs[`${rev}:${path}`] ?? null,
+          readSpec: (rev: string, path: string) =>
+            specs[`${rev}:${path}`] ?? null,
         },
       };
     };
@@ -684,19 +685,33 @@ describe("exported TypeScript classification", () => {
       expect(isTemplateFile("runtime/Dockerfile")).toBe(false);
     });
     test("extracts {{NAME}} placeholders", () => {
-      expect([...templatePlaceholders("a {{ X }} b {{Y}} {z} ${W}")]).toEqual(["X", "Y"]);
+      expect([...templatePlaceholders("a {{ X }} b {{Y}} {z} ${W}")]).toEqual([
+        "X",
+        "Y",
+      ]);
     });
     test("a wording edit passes with no pairing", async () => {
-      const { deps } = tmpl([T], { [`mb:${T}`]: "hi {{X}}", [`headsha:${T}`]: "hello {{X}} there" });
+      const { deps } = tmpl([T], {
+        [`mb:${T}`]: "hi {{X}}",
+        [`headsha:${T}`]: "hello {{X}} there",
+      });
       const r = await run(env, deps);
       expect(r.code).toBe(0);
-      expect(r.messages.join("\n")).toContain("workspace template change is non-breaking");
+      expect(r.messages.join("\n")).toContain(
+        "workspace template change is non-breaking",
+      );
     });
     test("adding a template or a placeholder passes", () => {
-      const deps = { mergeBase: () => "mb", readSpec: (rev: string) => (rev === "mb" ? null : "{{X}}") };
+      const deps = {
+        mergeBase: () => "mb",
+        readSpec: (rev: string) => (rev === "mb" ? null : "{{X}}"),
+      };
       expect(classifyTemplates([T], "b", "h", deps)).toBe("clean");
       expect(
-        classifyTemplates([T], "b", "h", { mergeBase: () => "mb", readSpec: (rev: string) => (rev === "mb" ? "a" : "a {{X}}") }),
+        classifyTemplates([T], "b", "h", {
+          mergeBase: () => "mb",
+          readSpec: (rev: string) => (rev === "mb" ? "a" : "a {{X}}"),
+        }),
       ).toBe("clean");
     });
     test("deleting or renaming a template needs pairing", async () => {
@@ -709,8 +724,18 @@ describe("exported TypeScript classification", () => {
       expect((await run(env, renamed.deps)).code).toBe(1);
     });
     test("removing a placeholder needs pairing", async () => {
-      const { deps } = tmpl([A], { [`mb:${A}`]: "{{X}} {{Y}}", [`headsha:${A}`]: "{{X}}" });
-      expect((await run({ ...env, PR_NUMBER: "1" }, { ...deps, contractPaths: ["agent-types"] })).code).toBe(1);
+      const { deps } = tmpl([A], {
+        [`mb:${A}`]: "{{X}} {{Y}}",
+        [`headsha:${A}`]: "{{X}}",
+      });
+      expect(
+        (
+          await run(
+            { ...env, PR_NUMBER: "1" },
+            { ...deps, contractPaths: ["agent-types"] },
+          )
+        ).code,
+      ).toBe(1);
     });
     test("a classifier error fails closed", async () => {
       const m = tmpl([T], {});
@@ -726,7 +751,10 @@ describe("exported TypeScript classification", () => {
       expect(classifyTemplates([T], "b", "h", {})).toBe("failed");
     });
     test("a template plus an unclassified path keeps touch => pairing", async () => {
-      const { deps } = tmpl([T, "runtime/Dockerfile"], { [`mb:${T}`]: "a", [`headsha:${T}`]: "b" });
+      const { deps } = tmpl([T, "runtime/Dockerfile"], {
+        [`mb:${T}`]: "a",
+        [`headsha:${T}`]: "b",
+      });
       expect((await run(env, deps)).code).toBe(1);
     });
   });
