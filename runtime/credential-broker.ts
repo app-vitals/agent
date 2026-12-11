@@ -34,6 +34,7 @@ import { createRedactor } from "./credential-broker-redact.ts";
 import {
   handleSignedPush,
   SIGNED_PUSH_PATH,
+  type SignedPushAudit,
   type SignedPushRunner,
 } from "./credential-broker-signed-push.ts";
 import { assertLoopbackHost, loopbackHostHeaders } from "./hardened-child.ts";
@@ -86,6 +87,10 @@ export interface CredentialBrokerAuditLine {
   durationMs: number;
   /** `gh` routes only: the matched subcommand form (`pr view`); never an argument. */
   command?: string;
+  /** Signed pushes only: the target `owner/repo` (never a secret). */
+  target?: string;
+  /** Signed pushes only: whether the push succeeded. */
+  outcome?: "pushed" | "failed";
 }
 
 export interface CreateCredentialBrokerHandlerOptions {
@@ -188,6 +193,7 @@ export function createCredentialBrokerHandler(
       status: number,
       route: string | null,
       command?: string | null,
+      push?: SignedPushAudit,
     ) => {
       const line: CredentialBrokerAuditLine = {
         ts: new Date(started).toISOString(),
@@ -199,6 +205,14 @@ export function createCredentialBrokerHandler(
         status,
         durationMs: Math.max(0, now() - started),
         ...(command ? { command: command.slice(0, 64) } : {}),
+        ...(push
+          ? {
+              ...(push.target
+                ? { target: redactor.text(push.target).slice(0, 140) }
+                : {}),
+              outcome: push.outcome,
+            }
+          : {}),
       };
       try {
         write(JSON.stringify(line));
@@ -234,7 +248,11 @@ export function createCredentialBrokerHandler(
       options.appTokens &&
       url.pathname === SIGNED_PUSH_PATH
     ) {
+      let pushAudit: SignedPushAudit | undefined;
       const response = await handleSignedPush(req, {
+        onAudit: (a) => {
+          pushAudit = a;
+        },
         appTokens: options.appTokens,
         run: options.signedPush,
         redact: (s) => redactor.text(s),
@@ -245,7 +263,7 @@ export function createCredentialBrokerHandler(
           .map((r) => ({ name: r.name, policy: r.policy })),
         brokerOrigin: url.origin,
       });
-      finish("allowed", response.status, null);
+      finish("allowed", response.status, null, null, pushAudit);
       return response;
     }
 

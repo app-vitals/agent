@@ -23,7 +23,11 @@
 import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { CredentialRoutePolicy } from "./credential-broker-policy.ts";
-import { ownerFromRemoteUrl, validateOwner } from "./gh-token-files.ts";
+import {
+  ownerFromRemoteUrl,
+  repoSlugFromRemoteUrl,
+  validateOwner,
+} from "./gh-token-files.ts";
 
 export const SIGNED_PUSH_PATH: string = "/_signed-push";
 
@@ -141,12 +145,8 @@ export async function isGitRepoDir(cwd: string): Promise<boolean> {
   }
 }
 
-/**
- * The org of the push's remote (first positional argument, else `origin`), or
- * null when the remote is missing or not an https://github.com URL. The worker's
- * guard re-checks the remote authoritatively.
- */
-export async function pushRemoteOwner(
+/** The push remote's URL (first positional argument, else `origin`), or null. */
+async function pushRemoteUrl(
   cwd: string,
   args: string[],
 ): Promise<string | null> {
@@ -164,10 +164,39 @@ export async function pushRemoteOwner(
       },
     });
     const out = await new Response(proc.stdout).text();
-    return (await proc.exited) === 0 ? ownerFromRemoteUrl(out) : null;
+    return (await proc.exited) === 0 ? out : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * The org of the push's remote (first positional argument, else `origin`), or
+ * null when the remote is missing or not an https://github.com URL. The worker's
+ * guard re-checks the remote authoritatively.
+ */
+export async function pushRemoteOwner(
+  cwd: string,
+  args: string[],
+): Promise<string | null> {
+  const url = await pushRemoteUrl(cwd, args);
+  return url === null ? null : ownerFromRemoteUrl(url);
+}
+
+/** The `owner/repo` of the push's remote, or null; for the audit line only. */
+export async function pushRemoteTarget(
+  cwd: string,
+  args: string[],
+): Promise<string | null> {
+  const url = await pushRemoteUrl(cwd, args);
+  return url === null ? null : repoSlugFromRemoteUrl(url);
+}
+
+/** What a signed push reports to the broker's audit line. */
+export interface SignedPushAudit {
+  /** `owner/repo` of the push remote; null when it could not be resolved. */
+  target: string | null;
+  outcome: "pushed" | "failed";
 }
 
 export interface SignedPushHandlerOptions {
@@ -182,6 +211,10 @@ export interface SignedPushHandlerOptions {
   routes?: readonly SignedPushRoute[];
   /** The broker's origin. Defaults to the request URL's origin. */
   brokerOrigin?: string;
+  /** `owner/repo` of the push remote, for the audit line. Defaults to pushRemoteTarget. */
+  remoteTarget?: (cwd: string, args: string[]) => Promise<string | null>;
+  /** Called once per push that reached the runner stage or failed for lack of a token. */
+  onAudit?: (audit: SignedPushAudit) => void;
 }
 
 function reply(status: number, body: SignedPushResponse | { error: string }) {
@@ -262,6 +295,10 @@ export async function handleSignedPush(
       `signed-push: no GitHub App installation token for org '${owner}' held by the credential broker.`,
     );
   }
+  const target = await (options.remoteTarget ?? pushRemoteTarget)(
+    parsed.cwd,
+    parsed.args,
+  ).catch(() => null);
   try {
     const { message } = await options.run({
       ...parsed,
@@ -270,8 +307,10 @@ export async function handleSignedPush(
       routes: [...(options.routes ?? [])],
       brokerOrigin: options.brokerOrigin ?? new URL(req.url).origin,
     });
+    options.onAudit?.({ target, outcome: "pushed" });
     return out(0, `${message}\n`, "");
   } catch (err) {
+    options.onAudit?.({ target, outcome: "failed" });
     const message = err instanceof Error ? err.message : String(err);
     return out(1, "", `${message}\n`);
   }

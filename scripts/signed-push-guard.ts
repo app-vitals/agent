@@ -186,6 +186,9 @@ const ALLOWED_EXACT = new Set([
   "core.untrackedcache",
   "core.sparsecheckout",
   "core.sparsecheckoutcone",
+  // Safe to allow: every broker git call overrides it to /dev/null (HARDENED_GIT_CONFIG),
+  // so no hook from the repo's path runs inside the broker.
+  "core.hookspath",
   "extensions.worktreeconfig",
   "extensions.objectformat",
   "init.defaultbranch",

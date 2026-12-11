@@ -47,6 +47,22 @@ export function ownerFromRemoteUrl(url: string): string | null {
   }
 }
 
+/**
+ * The lowercase `owner/repo` of an `https://github.com/<owner>/<repo>[.git]`
+ * remote URL, or null for any other URL or an invalid owner.
+ */
+export function repoSlugFromRemoteUrl(url: string): string | null {
+  const m = url.trim().match(GITHUB_HTTPS_REMOTE);
+  const owner = ownerFromRemoteUrl(url);
+  if (!m || !owner) return null;
+  const repo = m[0]
+    .replace(/\/+$/, "")
+    .replace(/\.git$/, "")
+    .split("/")
+    .pop();
+  return repo ? `${owner}/${repo.toLowerCase()}` : null;
+}
+
 /** Write via a unique temp file in the same directory, then rename over the target (mode 0600). */
 export function writeFileAtomic(path: string, content: string): void {
   const tmp = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`;
