@@ -46,6 +46,34 @@ if [[ -n "${SHIPWRIGHT_GH_BROKER_URL:-}" ]]; then
   exec bun "$self_dir/../gh-broker-client.ts" "$@"
 fi
 
+# TEMPORARY (credential-hiding 14.3, removed by 11.2 with the route switch): a
+# session keeps the env it was spawned with, so switching the gh and git groups
+# on or off under it leaves its credentials stale. Decided here, before the
+# command runs (never by retrying a failed one), from what is on disk now:
+#  - spawned unrouted ($GH_TOKEN_FILE set), token files since removed and a
+#    broker gh config present next to them: use the broker config;
+#  - spawned routed ($GH_CONFIG_DIR set), broker config since removed and token
+#    files present: use the token files, org from `broker-managed:<org>` when
+#    no hint is set.
+# Only the agent's own files under the same agent home are consulted, and the
+# per-org token rules below still apply, so no other org's token is used.
+if [[ -n "${GH_TOKEN_FILE:-}" && ! -f "$GH_TOKEN_FILE" && ! -d "$(dirname "$GH_TOKEN_FILE")/gh-token.d" \
+      && -f "$(dirname "$GH_TOKEN_FILE")/.shipwright/gh-config/hosts.yml" ]]; then
+  export GH_CONFIG_DIR="$(dirname "$GH_TOKEN_FILE")/.shipwright/gh-config"
+  export GH_TOKEN="broker-managed"
+  unset GH_TOKEN_FILE
+elif [[ "${GH_TOKEN:-}" == broker-managed* && -n "${GH_CONFIG_DIR:-}" && ! -f "$GH_CONFIG_DIR/hosts.yml" \
+        && "$GH_CONFIG_DIR" == */.shipwright/gh-config ]]; then
+  stale_home=${GH_CONFIG_DIR%/.shipwright/gh-config}
+  if [[ -f "$stale_home/gh-token" || -d "$stale_home/gh-token.d" ]]; then
+    if [[ -z "${SHIPWRIGHT_GH_OWNER:-}" && "$GH_TOKEN" == broker-managed:* ]]; then
+      export SHIPWRIGHT_GH_OWNER=${GH_TOKEN#broker-managed:}
+    fi
+    export GH_TOKEN_FILE="$stale_home/gh-token"
+    unset GH_TOKEN GH_CONFIG_DIR
+  fi
+fi
+
 if [[ -n "${GH_TOKEN_FILE:-}" && -f "$GH_TOKEN_FILE" ]]; then
   if [[ -z "${SHIPWRIGHT_GH_OWNER:-}" ]]; then
     cat >&2 <<'MSG'
