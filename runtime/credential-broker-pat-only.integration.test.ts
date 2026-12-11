@@ -21,7 +21,7 @@ import {
   type GhSocketServer,
   serveGhSocket,
 } from "./credential-broker-gh-socket.ts";
-import { type SignedPushRunner } from "./credential-broker-signed-push.ts";
+import type { SignedPushRunner } from "./credential-broker-signed-push.ts";
 
 const PAT = "it-fake-pat-only-token-4d2b";
 
