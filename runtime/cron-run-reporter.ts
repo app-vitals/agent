@@ -42,6 +42,8 @@ export interface SkillUsageEntry {
   cacheReadTokens: number;
   cacheCreationTokens: number;
   invokeContextDelta: number | null;
+  /** Model an Agent/Task dispatch requested; null for skill/root rows. */
+  model?: string | null;
 }
 
 /** Optional error/token fields shared by completeRun() and skipRun()'s opts. */

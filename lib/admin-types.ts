@@ -6927,6 +6927,11 @@ export interface components {
              * @example 9103
              */
             invokeContextDelta?: number | null;
+            /**
+             * @description Model an Agent/Task dispatch requested via its `model` input. Null when no dispatch of this subagent type carried one, and for skill/root rows.
+             * @example haiku
+             */
+            model?: string | null;
         };
         ToolWrapper: {
             tool: components["schemas"]["AgentTool"];

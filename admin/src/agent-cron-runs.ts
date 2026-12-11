@@ -87,6 +87,8 @@ interface SkillUsageEntry {
   cacheReadTokens: number;
   cacheCreationTokens: number;
   invokeContextDelta?: number | null;
+  /** Model an Agent/Task dispatch requested; null/absent when it inherited. */
+  model?: string | null;
 }
 
 export interface PatchAgentCronRunInput {
@@ -385,6 +387,7 @@ export class AgentCronRunService {
         cacheReadTokens: entry.cacheReadTokens,
         cacheCreationTokens: entry.cacheCreationTokens,
         invokeContextDelta: entry.invokeContextDelta ?? null,
+        model: entry.model ?? null,
       };
       return this.prisma.agentCronRunSkillUsage.upsert({
         where: {
