@@ -234,6 +234,13 @@ import { parseByteRange } from "./http-range.ts";
 import { SLACK_BUILTIN_NAME } from "./mcp-builtin-slack.ts";
 import type { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
 import type { McpOAuthStore } from "./mcp-oauth-store.ts";
+import {
+  deriveCodeChallenge,
+  generateCodeVerifier,
+  generateOidcNonce,
+  type OAuthStatePayload,
+  parseOAuthStateCookie,
+} from "./oidc-pkce.ts";
 import type { OktaAuthClient } from "./okta-auth-client.ts";
 import type { PageHelpLookup } from "./page-help.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
@@ -1571,20 +1578,35 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   /**
    * Shared OAuth-start step for every provider (Google, Okta): mints a CSRF
-   * nonce, validates `returnTo` as a same-origin relative path (dropping
-   * malformed/absolute values), and stores both in the oauth_state cookie.
+   * value, a PKCE code verifier + S256 challenge and a separate OIDC nonce,
+   * validates `returnTo` as a same-origin relative path (dropping
+   * malformed/absolute values), and stores the CSRF value, verifier, OIDC
+   * nonce and returnTo in the oauth_state cookie.
    */
   function beginOAuthFlow(
     // biome-ignore lint/suspicious/noExplicitAny: matches each OAuth start route's own path-string literal type; the path itself is irrelevant here.
     c: Context<AdminUIEnv, any>,
-  ): { nonce: string; returnTo: string | undefined } {
+  ): {
+    nonce: string;
+    returnTo: string | undefined;
+    codeChallenge: string;
+    oidcNonce: string;
+  } {
     const nonce = crypto.randomUUID();
+    const codeVerifier = generateCodeVerifier();
+    const codeChallenge = deriveCodeChallenge(codeVerifier);
+    const oidcNonce = generateOidcNonce();
 
     const rawReturnTo = c.req.query("returnTo");
     const returnTo = validateReturnTo(rawReturnTo);
 
-    const oauthState = JSON.stringify({ nonce, returnTo });
-    setCookie(c, OAUTH_STATE_COOKIE, oauthState, {
+    const payload: OAuthStatePayload = {
+      nonce,
+      codeVerifier,
+      oidcNonce,
+      returnTo,
+    };
+    setCookie(c, OAUTH_STATE_COOKIE, JSON.stringify(payload), {
       httpOnly: true,
       secure: secureCookie,
       sameSite: "Lax",
@@ -1592,45 +1614,40 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       path: "/admin/auth",
     });
 
-    return { nonce, returnTo };
+    return { nonce, returnTo, codeChallenge, oidcNonce };
   }
 
   /**
    * Shared OAuth-callback CSRF check for every provider: reads + clears the
-   * oauth_state cookie, and confirms its nonce matches the `state` query
-   * param. Returns the carried `returnTo` on success, or `null` if the
-   * cookie is missing/malformed or the nonce doesn't match.
+   * oauth_state cookie, and confirms its CSRF value matches the `state` query
+   * param. Returns the carried `returnTo`, PKCE verifier and OIDC nonce on
+   * success, or `null` if the cookie is missing/malformed/lacks the verifier
+   * or nonce (login started before PKCE) or the CSRF value doesn't match.
    */
   function validateOAuthState(
     // biome-ignore lint/suspicious/noExplicitAny: matches each OAuth callback route's own path-string literal type; the path itself is irrelevant here.
     c: Context<AdminUIEnv, any>,
     state: string | undefined,
-  ): { returnTo: string | undefined } | null {
+  ): {
+    returnTo: string | undefined;
+    codeVerifier: string;
+    oidcNonce: string;
+  } | null {
     const storedStateCookie = getCookie(c, OAUTH_STATE_COOKIE);
     deleteCookie(c, OAUTH_STATE_COOKIE, {
       path: "/admin/auth",
       secure: secureCookie,
     });
 
-    let storedNonce: string | undefined;
-    let returnTo: string | undefined;
-    try {
-      if (storedStateCookie) {
-        const parsed = JSON.parse(storedStateCookie) as {
-          nonce?: string;
-          returnTo?: string;
-        };
-        storedNonce = parsed.nonce;
-        returnTo = parsed.returnTo;
-      }
-    } catch {
-      // Malformed cookie — treat as missing
-    }
-
-    if (!storedNonce || !state || storedNonce !== state) {
+    const stored = parseOAuthStateCookie(storedStateCookie);
+    if (!stored || !state || stored.nonce !== state) {
       return null;
     }
-    return { returnTo };
+    return {
+      returnTo: stored.returnTo,
+      codeVerifier: stored.codeVerifier,
+      oidcNonce: stored.oidcNonce,
+    };
   }
 
   // ─── PWA shell (manifest, service worker, icons, offline page) ───────────
@@ -1722,7 +1739,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       return c.redirect("/admin/login?error=server_error", 302);
     }
 
-    const { nonce } = beginOAuthFlow(c);
+    const { nonce, codeChallenge, oidcNonce } = beginOAuthFlow(c);
 
     const params = new URLSearchParams({
       client_id: googleClientId,
@@ -1730,6 +1747,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       response_type: "code",
       scope: "openid profile email",
       state: nonce,
+      code_challenge: codeChallenge,
+      code_challenge_method: "S256",
+      nonce: oidcNonce,
       prompt: "select_account",
     });
 
@@ -1746,12 +1766,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       return c.redirect(`/admin/login?error=${slug}`, 302);
     }
 
-    // CSRF: validate state nonce. The oauth_state cookie is JSON: {nonce, returnTo?}.
+    // CSRF: validate state nonce. The oauth_state cookie is JSON: {nonce, codeVerifier, oidcNonce, returnTo?}.
     const validated = validateOAuthState(c, state);
     if (!validated) {
       return c.redirect("/admin/login?error=invalid_state", 302);
     }
-    const { returnTo } = validated;
+    const { returnTo, codeVerifier } = validated;
 
     if (!googleClientId || !googleClientSecret) {
       return c.redirect("/admin/login?error=server_error", 302);
@@ -1769,6 +1789,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         clientId: googleClientId,
         clientSecret: googleClientSecret,
         redirectUri: `${appBaseUrl}/admin/auth/callback`,
+        codeVerifier,
       });
       accessToken = tokens.accessToken;
     } catch {
@@ -1796,13 +1817,15 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       return c.redirect("/admin/login?error=server_error", 302);
     }
 
-    const { nonce } = beginOAuthFlow(c);
+    const { nonce, codeChallenge, oidcNonce } = beginOAuthFlow(c);
 
     const authUrl = oktaClient.getAuthorizationUrl({
       clientId: oktaClientId,
       redirectUri: `${appBaseUrl}/admin/auth/okta/callback`,
       state: nonce,
       scope: "openid profile email",
+      codeChallenge,
+      nonce: oidcNonce,
     });
 
     return c.redirect(authUrl, 302);
@@ -1818,12 +1841,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       return c.redirect(`/admin/login?error=${slug}`, 302);
     }
 
-    // CSRF: validate state nonce. The oauth_state cookie is JSON: {nonce, returnTo?}.
+    // CSRF: validate state nonce. The oauth_state cookie is JSON: {nonce, codeVerifier, oidcNonce, returnTo?}.
     const validated = validateOAuthState(c, state);
     if (!validated) {
       return c.redirect("/admin/login?error=invalid_state", 302);
     }
-    const { returnTo } = validated;
+    const { returnTo, codeVerifier } = validated;
 
     if (!oktaClientId || !oktaClientSecret || !oktaIssuer || !oktaClient) {
       return c.redirect("/admin/login?error=server_error", 302);
@@ -1841,6 +1864,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         clientId: oktaClientId,
         clientSecret: oktaClientSecret,
         redirectUri: `${appBaseUrl}/admin/auth/okta/callback`,
+        codeVerifier,
       });
       accessToken = tokens.accessToken;
     } catch {

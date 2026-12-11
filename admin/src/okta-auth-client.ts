@@ -31,20 +31,30 @@ export interface OktaUserInfo {
 
 // ─── Interface ──────────────────────────────────────────────────────────────
 
-export interface OktaAuthClient {
-  getAuthorizationUrl(params: {
-    clientId: string;
-    redirectUri: string;
-    state: string;
-    scope?: string;
-  }): string;
+export interface OktaAuthorizationUrlParams {
+  clientId: string;
+  redirectUri: string;
+  state: string;
+  scope?: string;
+  /** PKCE S256 code challenge. */
+  codeChallenge?: string;
+  /** OIDC nonce. */
+  nonce?: string;
+}
 
-  exchangeCode(params: {
-    code: string;
-    clientId: string;
-    clientSecret: string;
-    redirectUri: string;
-  }): Promise<OktaTokenResponse>;
+export interface OktaExchangeCodeParams {
+  code: string;
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+  /** PKCE code verifier matching the challenge sent at login start. */
+  codeVerifier?: string;
+}
+
+export interface OktaAuthClient {
+  getAuthorizationUrl(params: OktaAuthorizationUrlParams): string;
+
+  exchangeCode(params: OktaExchangeCodeParams): Promise<OktaTokenResponse>;
 
   getUserInfo(accessToken: string): Promise<OktaUserInfo>;
 }
@@ -76,12 +86,7 @@ export class HttpOktaAuthClient implements OktaAuthClient {
     this.fetchFn = opts.fetchFn ?? fetch;
   }
 
-  getAuthorizationUrl(params: {
-    clientId: string;
-    redirectUri: string;
-    state: string;
-    scope?: string;
-  }): string {
+  getAuthorizationUrl(params: OktaAuthorizationUrlParams): string {
     const query = new URLSearchParams({
       client_id: params.clientId,
       redirect_uri: params.redirectUri,
@@ -89,32 +94,36 @@ export class HttpOktaAuthClient implements OktaAuthClient {
       scope: params.scope ?? DEFAULT_SCOPE,
       state: params.state,
     });
+    if (params.codeChallenge) {
+      query.set("code_challenge", params.codeChallenge);
+      query.set("code_challenge_method", "S256");
+    }
+    if (params.nonce) query.set("nonce", params.nonce);
 
     return `${this.issuer}/v1/authorize?${query.toString()}`;
   }
 
-  async exchangeCode(params: {
-    code: string;
-    clientId: string;
-    clientSecret: string;
-    redirectUri: string;
-  }): Promise<OktaTokenResponse> {
+  async exchangeCode(
+    params: OktaExchangeCodeParams,
+  ): Promise<OktaTokenResponse> {
+    const body = new URLSearchParams({
+      code: params.code,
+      client_id: params.clientId,
+      client_secret: params.clientSecret,
+      redirect_uri: params.redirectUri,
+      grant_type: "authorization_code",
+    });
+    if (params.codeVerifier) body.set("code_verifier", params.codeVerifier);
     const res = await this.fetchFn(`${this.issuer}/v1/token`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        code: params.code,
-        client_id: params.clientId,
-        client_secret: params.clientSecret,
-        redirect_uri: params.redirectUri,
-        grant_type: "authorization_code",
-      }),
+      body,
     });
 
     if (!res.ok) {
-      const body = await res.text();
+      const errBody = await res.text();
       throw new OktaAuthClientError(
-        `Token exchange failed: ${res.status} ${body}`,
+        `Token exchange failed: ${res.status} ${errBody}`,
         res.status,
       );
     }
