@@ -359,6 +359,63 @@ describe("renderServiceEnvironment", () => {
     ).toThrow(Error);
   });
 
+  it("accepts a fresh credential on the 5th attempt after 4 collisions", () => {
+    let calls = 0;
+    const out = renderServiceEnvironment(
+      opts({
+        services: [SERVICES[0] as NormalizedService],
+        credentialGenerator: {
+          generate: () => (++calls <= 4 ? "agent-secret" : "fresh"),
+        },
+      }),
+    );
+    expect(calls).toBe(5);
+    expect(
+      Buffer.from(out.secrets[0]?.data.credential ?? "", "base64").toString(),
+    ).toBe("fresh");
+  });
+
+  it("gives up after exactly 5 colliding attempts", () => {
+    let calls = 0;
+    expect(() =>
+      renderServiceEnvironment(
+        opts({
+          services: [SERVICES[0] as NormalizedService],
+          credentialGenerator: {
+            generate: () => (++calls <= 5 ? "agent-secret" : "fresh"),
+          },
+        }),
+      ),
+    ).toThrow("after 5 attempts");
+    expect(calls).toBe(5);
+  });
+
+  it("wraps a string command in /bin/sh -c and passes a list command as args", () => {
+    const base = SERVICES[1] as NormalizedService;
+    const { deployments } = renderServiceEnvironment(
+      opts({
+        services: [
+          { ...base, name: "shell", command: 'redis-server --save ""' },
+          { ...base, name: "exec", command: ["run", "--flag"] },
+          { ...base, name: "plain" },
+        ],
+      }),
+    );
+    const containers = deployments.map(
+      (d) => d.spec.template.spec.containers[0],
+    );
+    expect(containers[0]?.args).toEqual([
+      "/bin/sh",
+      "-c",
+      'redis-server --save ""',
+    ]);
+    expect(containers[1]?.args).toEqual(["run", "--flag"]);
+    expect(containers[2]?.args).toBeUndefined();
+    for (const c of containers) {
+      expect((c as Record<string, unknown>).command).toBeUndefined();
+    }
+  });
+
   it("is deterministic for the same generator sequence", () => {
     const a = renderServiceEnvironment(
       opts({ credentialGenerator: seqGenerator(["x", "y"]) }),
