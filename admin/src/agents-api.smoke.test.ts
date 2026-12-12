@@ -3126,6 +3126,114 @@ describe("admin API — selfHosted field", () => {
     expect(body.slackId).toBe(null);
   });
 
+  describe("PATCH /agents/:id services (AENV-2.3)", () => {
+    function depsWithServices(
+      prepare: (
+        accountId: string,
+        yaml: string,
+      ) => ReturnType<NonNullable<AdminDeps["agentServices"]>["prepare"]>,
+      seen: { saved?: unknown } = {},
+    ): AdminDeps {
+      const base = makeMockDeps();
+      return {
+        ...base,
+        agentService: {
+          ...base.agentService,
+          getDetail: async (id: string) => ({
+            ...(await base.agentService.getDetail(id)),
+            accountId: "acct-1",
+          }),
+          updateSelfHosted: async (
+            id: string,
+            input: { services?: unknown },
+          ) => {
+            seen.saved = input.services;
+            return {
+              ...(await base.agentService.getDetail(id)),
+              services: input.services,
+            };
+          },
+        } as AdminDeps["agentService"],
+        agentServices: { prepare },
+      } as AdminDeps;
+    }
+
+    const patch = (app: ReturnType<typeof createAdminApp>, body: unknown) =>
+      app.request(`/agents/${AGENT_ID}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: `admin_session=${cookie}`,
+        },
+      });
+
+    it("saves the prepared (digest-pinned) services map", async () => {
+      const seen: { saved?: unknown } = {};
+      const stored = { db: { image: "docker.io/postgres@sha256:aa" } };
+      const calls: Array<[string, string]> = [];
+      const app = createAdminApp(
+        depsWithServices(async (acct, yaml) => {
+          calls.push([acct, yaml]);
+          return { ok: true, services: stored as never };
+        }, seen),
+      );
+      const res = await patch(app, {
+        services: "services:\n  db:\n    image: postgres:16\n",
+      });
+      expect(res.status).toBe(200);
+      expect(calls[0]?.[0]).toBe("acct-1");
+      expect(seen.saved).toEqual(stored);
+      expect((await res.json()).services).toEqual(stored);
+    });
+
+    it("rejects a non-allowlisted image with an add-to-allowlist action", async () => {
+      const seen: { saved?: unknown } = {};
+      const app = createAdminApp(
+        depsWithServices(
+          async () => ({
+            ok: false,
+            rejection: {
+              error: 'Image "redis:7" is not on the account allowlist',
+              code: "image_not_allowlisted",
+              image: "redis:7",
+              action: { type: "add_to_allowlist", image: "redis:7" },
+            },
+          }),
+          seen,
+        ),
+      );
+      const res = await patch(app, { services: "x" });
+      expect(res.status).toBe(422);
+      const body = await res.json();
+      expect(body.code).toBe("image_not_allowlisted");
+      expect(body.image).toBe("redis:7");
+      expect(body.action).toEqual({
+        type: "add_to_allowlist",
+        image: "redis:7",
+      });
+      expect("saved" in seen).toBe(false);
+    });
+
+    it("clears services with null without calling the preparer", async () => {
+      const seen: { saved?: unknown } = { saved: "unset" };
+      const app = createAdminApp(
+        depsWithServices(async () => {
+          throw new Error("must not be called");
+        }, seen),
+      );
+      const res = await patch(app, { services: null });
+      expect(res.status).toBe(200);
+      expect(seen.saved).toBeNull();
+    });
+
+    it("is 422 when the deployment has no services support", async () => {
+      const app = createAdminApp(makeMockDeps());
+      const res = await patch(app, { services: "x" });
+      expect(res.status).toBe(422);
+    });
+  });
+
   it("PATCH /agents/:id unknown id → 404", async () => {
     const app = createAdminApp(makeMockDeps());
     const res = await app.request("/agents/does-not-exist", {

@@ -32,6 +32,8 @@ import { callerLabel } from "@app-vitals/agent-lib/request-context";
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
+import type { AgentServicesPreparer } from "./account-allowed-services.ts";
+import { toServicesMap } from "./account-service-allowlist.ts";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import {
   ACCOUNT_CREATE_ERROR_MESSAGES,
@@ -213,6 +215,7 @@ import {
   type ModelBreakdownEntry,
   OkSchema,
   PatchAgentBodySchema,
+  ServicesRejectionSchema,
   PatchAgentCronJobBodySchema,
   PatchAgentCronRunBodySchema,
   PatchAgentPluginBodySchema,
@@ -413,6 +416,11 @@ export interface AdminDeps {
    * directly.
    */
   prisma: Pick<PrismaClient, "agent" | "agentEnv">;
+  /**
+   * AENV-2.3: validates a services block against the account allowlist.
+   * Optional (additive); PATCH with a non-null `services` is 422 without it.
+   */
+  agentServices?: Pick<AgentServicesPreparer, "prepare">;
   /**
    * Provisions (and tears down) the workload backing an agent. Defaults to a
    * no-op when Kubernetes provisioning is disabled (preserving create/delete
@@ -620,6 +628,8 @@ const GetAgentResultSchema = z
       .nullable()
       .optional()
       .openapi({ example: "octocat" }),
+    /** AENV-2.3: normalized services map ({ name: { image: pinned ref, ... } }); null when none. */
+    services: z.record(z.string(), z.unknown()).nullable().optional(),
     /**
      * PMK-1.4: names of the marketplaces baked into the agent's image, as last
      * reported by the runtime at boot. Read-only: only the runtime-authenticated
@@ -1034,7 +1044,7 @@ const patchAgentRoute = createRoute({
   path: "/agents/{id}",
   summary: "Update an agent",
   description:
-    "Admin-only. Updates `selfHosted` (platform admin only to change — 403 otherwise; sending the current value is a no-op), `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `slackId`, `trialExpiresAt`, `githubUsername` (platform admin only — 403 otherwise; `null` clears it; lower-cased on save; 422 for invalid GitHub login syntax; no GitHub call), `accountId` (platform admin only — 403 for session members; reassigns the agent, it cannot be cleared; reconciles the workload of in-cluster agents; does not move historical task-store rows), and/or `podServiceAccountName` (platform admin only — 403 otherwise; `null` clears it; 409 unless SHIPWRIGHT_K8S_AGENT_POD_SERVICE_ACCOUNT_ENABLED is on; 422 for agents with a per-agent federated identity; reconciles the workload so the pod is recreated under the new ServiceAccount). `specialty` (platform admin only — 403 otherwise; 422 when the type is unknown; a no-op when unchanged; otherwise persists the new type, reconciles the agent's system crons against it — system crons the new type does not declare are deleted, user crons survive — and reconciles the workload of in-cluster agents so the pod runs the image mapped to the new specialty). `trialExpiryWarnedAt` is not updatable via this route. `repos` here REPLACES the whole list; for incremental changes use `POST /agents/{id}/repos` (add) and `DELETE /agents/{id}/repos/{owner}/{name}` (remove). Returns the updated agent, including a `warning` field when `restrictSlackToMembers` is set true on an agent with zero members.",
+    "Admin-only. Updates `services` (a compose-style YAML document, or `null` to clear; every image must be on the account allowlist and is stored pinned to its approved digest), `selfHosted` (platform admin only to change — 403 otherwise; sending the current value is a no-op), `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `slackId`, `trialExpiresAt`, `githubUsername` (platform admin only — 403 otherwise; `null` clears it; lower-cased on save; 422 for invalid GitHub login syntax; no GitHub call), `accountId` (platform admin only — 403 for session members; reassigns the agent, it cannot be cleared; reconciles the workload of in-cluster agents; does not move historical task-store rows), and/or `podServiceAccountName` (platform admin only — 403 otherwise; `null` clears it; 409 unless SHIPWRIGHT_K8S_AGENT_POD_SERVICE_ACCOUNT_ENABLED is on; 422 for agents with a per-agent federated identity; reconciles the workload so the pod is recreated under the new ServiceAccount). `specialty` (platform admin only — 403 otherwise; 422 when the type is unknown; a no-op when unchanged; otherwise persists the new type, reconciles the agent's system crons against it — system crons the new type does not declare are deleted, user crons survive — and reconciles the workload of in-cluster agents so the pod runs the image mapped to the new specialty). `trialExpiryWarnedAt` is not updatable via this route. `repos` here REPLACES the whole list; for incremental changes use `POST /agents/{id}/repos` (add) and `DELETE /agents/{id}/repos/{owner}/{name}` (remove). Returns the updated agent, including a `warning` field when `restrictSlackToMembers` is set true on an agent with zero members.",
   request: {
     params: AgentIdParamSchema,
     body: {
@@ -1056,8 +1066,8 @@ const patchAgentRoute = createRoute({
     },
     422: {
       description:
-        "podServiceAccountName supplied for an agent with a per-agent federated identity, or `specialty` naming an unknown type",
-      ...jsonError,
+        "podServiceAccountName supplied for an agent with a per-agent federated identity, `specialty` naming an unknown type, or a `services` block that is invalid or names an image not on the account allowlist (code image_not_allowlisted, with the image and an add_to_allowlist action)",
+      content: { "application/json": { schema: ServicesRejectionSchema } },
     },
   },
 });
@@ -2948,6 +2958,30 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       }
       previousPodServiceAccountName = current.podServiceAccountName ?? null;
     }
+    // AENV-2.3: validate the services block and pin every image to its
+    // allowlisted digest before anything is written.
+    let services: Record<string, object> | null | undefined;
+    if (body.services !== undefined) {
+      if (body.services === null) {
+        services = null;
+      } else {
+        if (!deps.agentServices) {
+          throw new UnprocessableEntityError(
+            "services are not available on this deployment",
+          );
+        }
+        const current = await agentService.getDetail(agentId);
+        if (!current?.accountId) {
+          throw new NotFoundError(`agent ${agentId} not found`);
+        }
+        const prepared = await deps.agentServices.prepare(
+          current.accountId,
+          body.services,
+        );
+        if (!prepared.ok) return c.json(prepared.rejection, 422);
+        services = prepared.services;
+      }
+    }
     const collision =
       body.repos !== undefined ? describeRepoNameCollision(body.repos) : null;
     if (collision) {
@@ -2984,6 +3018,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
           : {}),
         ...(body.slackId !== undefined ? { slackId: body.slackId } : {}),
         ...(githubUsername !== undefined ? { githubUsername } : {}),
+        ...(services !== undefined ? { services } : {}),
         ...(body.trialExpiresAt !== undefined
           ? {
               trialExpiresAt: body.trialExpiresAt
@@ -4891,6 +4926,7 @@ function serializeAgent(
     trialExpiresAt?: Date | null;
     trialExpiryWarnedAt?: Date | null;
     githubUsername?: string | null;
+    services?: unknown;
     bakedMarketplaces?: string[];
     autoPostReviews?: boolean;
     allowSelfReview?: boolean;
@@ -4930,6 +4966,7 @@ function serializeAgent(
       ? agent.trialExpiryWarnedAt.toISOString()
       : null,
     githubUsername: agent.githubUsername ?? null,
+    services: toServicesMap(agent.services),
     bakedMarketplaces: agent.bakedMarketplaces ?? [],
     autoPostReviews: agent.autoPostReviews ?? true,
     allowSelfReview: agent.allowSelfReview ?? false,

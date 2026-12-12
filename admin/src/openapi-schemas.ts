@@ -54,6 +54,31 @@ export const AgentSummarySchema = z
   })
   .openapi("AgentSummary");
 
+/** AENV-2.3: a rejected services save (superset of ErrorSchema). */
+export const ServicesRejectionSchema = z
+  .object({
+    error: z.string().openapi({ example: "not found" }),
+    code: z.string().optional().openapi({ example: "image_not_allowlisted" }),
+    image: z.string().optional().openapi({ example: "postgres:16" }),
+    action: z
+      .object({
+        type: z.literal("add_to_allowlist"),
+        image: z.string(),
+      })
+      .optional(),
+    errors: z
+      .array(
+        z.object({
+          code: z.string(),
+          service: z.string().optional(),
+          key: z.string().optional(),
+          message: z.string(),
+        }),
+      )
+      .optional(),
+  })
+  .openapi("ServicesRejection");
+
 export const PatchAgentBodySchema = z
   .object({
     /**
@@ -104,6 +129,16 @@ export const PatchAgentBodySchema = z
       .optional()
       .openapi({ example: ["octocat"] }),
     restrictSlackToMembers: z.boolean().optional().openapi({ example: false }),
+    /**
+     * AENV-2.3: the agent's compose-style services document (YAML text).
+     * Validated, and every image must be on the account allowlist (422 with an
+     * add-to-allowlist action otherwise). `null` clears the services.
+     */
+    services: z
+      .string()
+      .nullable()
+      .optional()
+      .openapi({ example: "services:\n  db:\n    image: postgres:16\n" }),
     /**
      * SSP-5.3: reassign the agent to another account (an agent always has
      * one, so it cannot be cleared). Platform admin only. Does not move

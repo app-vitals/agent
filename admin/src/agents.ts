@@ -12,7 +12,7 @@ import { resolveDefaultPlugins } from "@app-vitals/agent-lib/default-plugins";
 import { isGithubLogin } from "@app-vitals/agent-lib/github-login";
 import { isOrgRepo } from "@app-vitals/agent-lib/org-repo";
 import { SECRET_ENV_VARS } from "@app-vitals/agent-lib/secret-env-vars";
-import type { PrismaClient } from "../prisma/client/client.ts";
+import { Prisma, type PrismaClient } from "../prisma/client/client.ts";
 import type { AgentAnthropicIdentity } from "./agent-anthropic-identity.ts";
 import type { AgentCronJobService } from "./agent-cron-jobs.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
@@ -143,6 +143,8 @@ export interface AgentDetail extends Partial<AgentAnthropicIdentity> {
   trialExpiryWarnedAt?: Date | null;
   /** GHE-2.1: nullable GitHub login (lower-cased). Optional for fixture compat. */
   githubUsername?: string | null;
+  /** AENV-2.3: the normalized services map, null when none. Optional for fixture compat. */
+  services?: unknown;
   /**
    * PMK-1.4: marketplace names baked into the agent's image, as last reported
    * by the runtime. Read-only here; written only by setBakedMarketplaces().
@@ -198,6 +200,8 @@ interface UpdateSelfHostedInput {
   trialExpiresAt?: Date | null;
   /** GHE-2.1: null clears; omitted leaves unchanged. Already lower-cased. */
   githubUsername?: string | null;
+  /** AENV-2.3: the normalized services map; null clears; omitted leaves unchanged. */
+  services?: Record<string, object> | null;
   /** APM-1.3: see AgentDetail's doc comment for these six fields. */
   autoPostReviews?: boolean;
   allowSelfReview?: boolean;
@@ -325,6 +329,7 @@ const DETAIL_SELECT = {
   trialExpiresAt: true,
   trialExpiryWarnedAt: true,
   githubUsername: true,
+  services: true,
   bakedMarketplaces: true,
   autoPostReviews: true,
   allowSelfReview: true,
@@ -574,6 +579,12 @@ export class AgentService {
           : {}),
         ...(input.githubUsername !== undefined
           ? { githubUsername: input.githubUsername }
+          : {}),
+        ...(input.services !== undefined
+          ? {
+              services:
+                input.services === null ? Prisma.DbNull : input.services,
+            }
           : {}),
         ...(input.autoPostReviews !== undefined
           ? { autoPostReviews: input.autoPostReviews }

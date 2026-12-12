@@ -48,6 +48,11 @@ import { AccountInviteService } from "./account-invites.ts";
 import { AccountLifecycle } from "./account-lifecycle.ts";
 import { AccountMemberService } from "./account-members.ts";
 import { AccountOnboardingService } from "./account-onboarding.ts";
+import { AccountServiceAllowlist } from "./account-service-allowlist.ts";
+import {
+  AgentServicesPreparer,
+  AllowedServiceAdder,
+} from "./account-allowed-services.ts";
 import { AccountRepoLookupService } from "./account-repo-lookup.ts";
 import { AccountTrialExpirySweeper } from "./account-trial-expiry-sweeper.ts";
 import { AccountTrialWarningSweeper } from "./account-trial-warning-sweeper.ts";
@@ -243,6 +248,8 @@ export async function startAdmin(
   // One repo-snapshot cache shared by githubLookup (reads) and the background
   // GithubRepoRefresher (writes) so both see the same store.
   const githubRepoCache = new GitHubRepoCacheService(prisma);
+
+  const accountServiceAllowlist = new AccountServiceAllowlist(prisma);
 
   // Construct TokenCrypto — reads SHIPWRIGHT_ENCRYPTION_KEY at call time
   const crypto = makeSecretTokenCrypto();
@@ -702,6 +709,7 @@ export async function startAdmin(
       agentChatTokenService,
       agentGitHubInstallationsService,
       prisma,
+      agentServices: new AgentServicesPreparer({ prisma }),
       provisioner,
       serviceIntegrations,
       chatService: deletionChatService,
@@ -762,6 +770,19 @@ export async function startAdmin(
     },
     auditEvents: {
       reader: new AuditEventReader(prisma),
+      sessionSecret,
+      adminApiKeys,
+      isAdminSession: isAdminSessionFn,
+      agentTokenService,
+    },
+    accountAllowedServices: {
+      allowlist: accountServiceAllowlist,
+      adder: new AllowedServiceAdder({
+        prisma,
+        allowlist: accountServiceAllowlist,
+        crypto: makeStrictTokenCrypto() ?? crypto,
+        fetch: (url, init) => fetch(url, init),
+      }),
       sessionSecret,
       adminApiKeys,
       isAdminSession: isAdminSessionFn,
