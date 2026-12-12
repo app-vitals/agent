@@ -143,6 +143,8 @@ export interface AgentDetail extends Partial<AgentAnthropicIdentity> {
   trialExpiryWarnedAt?: Date | null;
   /** GHE-2.1: nullable GitHub login (lower-cased). Optional for fixture compat. */
   githubUsername?: string | null;
+  /** AENV-2.3: the normalized services map, null when none. Optional for fixture compat. */
+  services?: unknown;
   /**
    * PMK-1.4: marketplace names baked into the agent's image, as last reported
    * by the runtime. Read-only here; written only by setBakedMarketplaces().
@@ -325,6 +327,7 @@ const DETAIL_SELECT = {
   trialExpiresAt: true,
   trialExpiryWarnedAt: true,
   githubUsername: true,
+  services: true,
   bakedMarketplaces: true,
   autoPostReviews: true,
   allowSelfReview: true,
