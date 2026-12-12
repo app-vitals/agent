@@ -18,11 +18,13 @@
  * `shipwright.dev/service` label.
  */
 
+import { createHash } from "node:crypto";
 import type { NormalizedService } from "@app-vitals/agent-lib/services-validator";
 import { sanitizeAgentName, TENANT_LABEL } from "./agent-manifest.ts";
 import type {
   KubernetesContainer,
   KubernetesDeployment,
+  KubernetesEnvVar,
   KubernetesNetworkingObject,
   KubernetesSecret,
 } from "./kubernetes-client.ts";
@@ -59,6 +61,15 @@ export interface ServiceResourceDefaults {
   ephemeralStorage: string;
 }
 
+/** Resource requests/limits service containers get when none are configured. */
+export const DEFAULT_SERVICE_RESOURCES: ServiceResourceDefaults = {
+  cpuRequest: "100m",
+  cpuLimit: "1",
+  memoryRequest: "256Mi",
+  memoryLimit: "1Gi",
+  ephemeralStorage: "2Gi",
+};
+
 export interface ServiceEnvironmentAgent {
   id: string;
   namespace: string;
@@ -72,6 +83,12 @@ export interface RenderServiceEnvironmentOptions {
   credentialGenerator: ServiceCredentialGenerator;
   /** The agent's own credentials; a service credential must never equal one. */
   agentCredentials: readonly string[];
+  /**
+   * Credentials already generated for services (service name -> credential),
+   * reused instead of drawing new ones so a re-render keeps a running
+   * service's password. One equal to an agent credential is not reused.
+   */
+  existingCredentials?: Readonly<Record<string, string>>;
 }
 
 export interface RenderedServiceEnvironment {
@@ -84,6 +101,44 @@ export interface RenderedServiceEnvironment {
 /** Deterministic agent-scoped resource name for a service. */
 export function serviceResourceName(agentId: string, service: string): string {
   return sanitizeAgentName(`${agentId}-${service}`);
+}
+
+/** Name of the Secret holding a service's generated credential. */
+export function serviceCredentialSecretName(
+  agentId: string,
+  service: string,
+): string {
+  return sanitizeAgentName(`${agentId}-${service}-credentials`);
+}
+
+/** Name of the per-agent Secret holding the agent's service connection env. */
+export function serviceConnectionSecretName(agentId: string): string {
+  return sanitizeAgentName(`${agentId}-service-env`);
+}
+
+/** Well-known service images that get a connection URL. */
+export type ServiceKind = "postgres" | "redis";
+
+const DEFAULT_PORTS: Record<ServiceKind, number> = {
+  postgres: 5432,
+  redis: 6379,
+};
+
+/**
+ * The kind of a service image, from the last path segment of its repository
+ * (tag and digest ignored): "postgres:16", "docker.io/library/postgres@sha256:…".
+ */
+export function serviceKind(image: string): ServiceKind | undefined {
+  const repository = image.split("@")[0] ?? "";
+  const last = repository.split("/").pop() ?? "";
+  const name = last.split(":")[0];
+  return name === "postgres" || name === "redis" ? name : undefined;
+}
+
+/** Env var prefix for a service: upper-cased, non-alphanumerics as "_". */
+export function serviceEnvPrefix(service: string): string {
+  const upper = service.toUpperCase().replace(/[^A-Z0-9]/g, "_");
+  return /^[0-9]/.test(upper) ? `_${upper}` : upper;
 }
 
 function agentSelector(agentId: string): Record<string, string> {
@@ -187,7 +242,14 @@ function buildReadinessProbe(
   };
 }
 
-function drawCredential(opts: RenderServiceEnvironmentOptions): string {
+function drawCredential(
+  opts: RenderServiceEnvironmentOptions,
+  service: string,
+): string {
+  const existing = opts.existingCredentials?.[service];
+  if (existing !== undefined && !opts.agentCredentials.includes(existing)) {
+    return existing;
+  }
   for (let i = 0; i < MAX_CREDENTIAL_ATTEMPTS; i++) {
     const value = opts.credentialGenerator.generate();
     if (!opts.agentCredentials.includes(value)) return value;
@@ -207,7 +269,7 @@ function buildSecret(
     kind: "Secret",
     type: "Opaque",
     metadata: {
-      name: sanitizeAgentName(`${agent.id}-${svc.name}-credentials`),
+      name: serviceCredentialSecretName(agent.id, svc.name),
       namespace: agent.namespace,
       labels: serviceLabels(agent.id, svc.name),
     },
@@ -261,6 +323,19 @@ function buildDeployment(
         name: k,
         value: v,
       })),
+      // The official postgres image refuses to start without a password; the
+      // generated credential is the one the agent's DATABASE_URL carries.
+      ...(serviceKind(svc.image) === "postgres" &&
+      svc.environment.POSTGRES_PASSWORD === undefined
+        ? [
+            {
+              name: "POSTGRES_PASSWORD",
+              valueFrom: {
+                secretKeyRef: { name: secretName, key: CREDENTIAL_KEY },
+              },
+            },
+          ]
+        : []),
       {
         name: CREDENTIAL_ENV,
         valueFrom: { secretKeyRef: { name: secretName, key: CREDENTIAL_KEY } },
@@ -468,7 +543,7 @@ export function renderServiceEnvironment(
     secrets: [],
   };
   for (const svc of opts.services) {
-    const secret = buildSecret(opts.agent, svc, drawCredential(opts));
+    const secret = buildSecret(opts.agent, svc, drawCredential(opts, svc.name));
     out.secrets.push(secret);
     out.deployments.push(buildDeployment(opts, svc, secret.metadata.name));
     out.services.push(buildService(opts.agent, svc));
@@ -480,4 +555,106 @@ export function renderServiceEnvironment(
     );
   }
   return out;
+}
+
+// ─── Agent connection env ───────────────────────────────────────────────────
+
+/**
+ * Plain-value env entry carrying a hash of the connection Secret's content.
+ * The other entries are secretKeyRefs whose text does not change when a value
+ * does, so this entry is what makes a value change a Deployment change (and a
+ * restart), while a service edit that changes no value leaves it alone.
+ */
+export const SERVICE_ENV_HASH_ENV: string = "SHIPWRIGHT_SERVICES_ENV_HASH";
+
+export interface ServiceConnectionEnvOptions {
+  agentId: string;
+  namespace: string;
+  services: readonly NormalizedService[];
+  /** The generated credential per service name. */
+  credentials: Readonly<Record<string, string>>;
+  /** The per-agent Secret the env entries reference. */
+  secretName: string;
+}
+
+export interface ServiceConnectionEnv {
+  /** Plain values for the per-agent connection Secret, keyed by env name. */
+  secretData: Record<string, string>;
+  /** Agent container env: one secretKeyRef per key, then the content hash. */
+  env: KubernetesEnvVar[];
+}
+
+function primaryPort(svc: NormalizedService): number | undefined {
+  const declared = parsePorts(svc)[0]?.port;
+  if (declared !== undefined) return declared;
+  const kind = serviceKind(svc.image);
+  return kind ? DEFAULT_PORTS[kind] : undefined;
+}
+
+function postgresUrl(
+  svc: NormalizedService,
+  host: string,
+  port: number,
+  credential: string,
+): string {
+  const user = svc.environment.POSTGRES_USER || "postgres";
+  const password = svc.environment.POSTGRES_PASSWORD ?? credential;
+  const db = svc.environment.POSTGRES_DB || user;
+  const enc = encodeURIComponent;
+  return `postgresql://${enc(user)}:${enc(password)}@${host}:${port}/${enc(db)}`;
+}
+
+/**
+ * The agent's service connection env: `<SERVICE>_HOST` (the Service's
+ * in-cluster DNS name) and `<SERVICE>_PORT` for every service, `DATABASE_URL`
+ * for the first postgres service and `REDIS_URL` for the first redis one. All
+ * values live in the per-agent Secret; the container env only references them.
+ * A service whose prefix repeats an earlier one's is skipped. Empty for no
+ * services (no Secret keys, no env, no hash).
+ */
+export function buildServiceConnectionEnv(
+  opts: ServiceConnectionEnvOptions,
+): ServiceConnectionEnv {
+  const data: Record<string, string> = {};
+  let databaseUrl: string | undefined;
+  let redisUrl: string | undefined;
+  for (const svc of opts.services) {
+    const prefix = serviceEnvPrefix(svc.name);
+    if (`${prefix}_HOST` in data) continue;
+    const host = `${serviceResourceName(opts.agentId, svc.name)}.${opts.namespace}.svc`;
+    const port = primaryPort(svc);
+    data[`${prefix}_HOST`] = host;
+    if (port !== undefined) data[`${prefix}_PORT`] = String(port);
+    const kind = serviceKind(svc.image);
+    if (port === undefined) continue;
+    if (kind === "postgres" && databaseUrl === undefined) {
+      databaseUrl = postgresUrl(
+        svc,
+        host,
+        port,
+        opts.credentials[svc.name] ?? "",
+      );
+    } else if (kind === "redis" && redisUrl === undefined) {
+      redisUrl = `redis://${host}:${port}`;
+    }
+  }
+  if (databaseUrl !== undefined) data.DATABASE_URL = databaseUrl;
+  if (redisUrl !== undefined) data.REDIS_URL = redisUrl;
+
+  const keys = Object.keys(data);
+  if (keys.length === 0) return { secretData: {}, env: [] };
+  const hash = createHash("sha256")
+    .update(JSON.stringify(keys.map((k) => [k, data[k]])))
+    .digest("hex")
+    .slice(0, 16);
+  return {
+    secretData: data,
+    env: [
+      ...keys.map((name) => ({
+        name,
+        valueFrom: { secretKeyRef: { name: opts.secretName, key: name } },
+      })),
+      { name: SERVICE_ENV_HASH_ENV, value: hash },
+    ],
+  };
 }
