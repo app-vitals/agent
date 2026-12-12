@@ -226,6 +226,12 @@ const STORE_ACCESS: Record<string, StoreAccess> = {
     select: { server: { select: { agentId: true } } },
     where: {},
   },
+  // Account-scoped, not agent-scoped: rows carry no owning agent id.
+  AccountRegistry: {
+    delegateName: "accountRegistry",
+    select: {},
+    where: {},
+  },
 };
 
 interface Tx {

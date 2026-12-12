@@ -99,6 +99,11 @@ model Agent {
   // ATP-1.1: true once the agent stops following its template (template
   // changes no longer reach its source="template" rows). Additive, default false.
   templateDetached       Boolean  @default(false)
+  // AENV-1.1: the account image this agent runs, if one is assigned. Nullable/
+  // additive; deleting the image is refused at the service layer while any
+  // agent points at it (the FK only nulls this as a backstop).
+  imageId                String?
+  image                  AccountImage? @relation(fields: [imageId], references: [id], onDelete: Restrict)
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt
 
@@ -473,6 +478,8 @@ model Account {
   templates AgentTemplate[]
   githubEnterpriseApps GitHubEnterpriseApp[]
   slackConfigTokens SlackConfigToken[]
+  registries AccountRegistry[]
+  images     AccountImage[]
 }
 
 // ─── Agent Templates ──────────────────────────────────────────────────────────
@@ -547,6 +554,53 @@ model SlackConfigToken {
   lastError              String?
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
+}
+
+// ─── Account registries and images ───────────────────────────────────────────
+// AENV-1.1: a container registry an account pulls agent images from, and the
+// images registered against it. credentialEncrypted is the read-only pull
+// credential, AES-256-GCM encrypted at the service layer (TokenCrypto) and
+// never returned by a read path. scanStatus is 'not_scanned' | 'scanning' |
+// 'clean' | 'findings' | 'failed' (see account-images.ts); no scanner exists
+// yet. digest/resolvedAt record what the entered tag resolved to.
+// platformBaseVersion is the platform base version the image is built on,
+// when known.
+
+model AccountRegistry {
+  id                  String   @id @default(cuid())
+  accountId           String
+  account             Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  name                String
+  host                String
+  repositoryPrefix    String?
+  credentialEncrypted String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  images AccountImage[]
+
+  @@unique([accountId, name])
+}
+
+model AccountImage {
+  id                  String          @id @default(cuid())
+  accountId           String
+  account             Account         @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  registryId          String
+  registry            AccountRegistry @relation(fields: [registryId], references: [id], onDelete: Restrict)
+  repository          String
+  tag                 String
+  digest              String?
+  resolvedAt          DateTime?
+  scanStatus          String          @default("not_scanned")
+  platformBaseVersion String?
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  agents Agent[]
+
+  @@unique([registryId, repository, tag])
+  @@index([accountId])
 }
 
 model AccountMember {
