@@ -67,9 +67,10 @@ describeOrSkip("account service allowlist", () => {
     );
     // The database constraint itself also rejects it.
     await expect(
-      prisma.accountAllowedService.create({
-        data: { accountId, ...input() },
-      }),
+      (async () =>
+        prisma.accountAllowedService.create({
+          data: { accountId, ...input() },
+        }))(),
     ).rejects.toMatchObject({ code: "P2002" });
     expect(await svc.list(accountId)).toHaveLength(1);
   });
