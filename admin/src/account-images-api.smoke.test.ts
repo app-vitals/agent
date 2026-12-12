@@ -5,6 +5,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { Hono } from "hono";
 import { AccountImageRegistration } from "./account-image-registration.ts";
 import { createAccountImagesApp } from "./account-images-api.ts";
 import { parseAdminApiKeys } from "./api-auth.ts";
@@ -48,13 +49,21 @@ function build(behaviour: ResolveBehaviour = {}) {
         t === AGENT_TOKEN ? { agentId: "agent-1" } : null,
     } as never,
   });
+  // Records the audit detail staged by handlers (key matches audit-middleware).
+  const audited: unknown[] = [];
+  const outer = new Hono();
+  outer.use("*", async (c, next) => {
+    await next();
+    audited.push(c.get("auditDetail" as never));
+  });
+  outer.route("/", app);
   const call = (
     method: string,
     path: string,
     body?: unknown,
     key: string | null = ADMIN_KEY,
   ) =>
-    app.request(path, {
+    outer.request(path, {
       method,
       headers: {
         ...(key ? { Authorization: `Bearer ${key}` } : {}),
@@ -62,7 +71,7 @@ function build(behaviour: ResolveBehaviour = {}) {
       },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
-  return { call, registries, images, double };
+  return { call, registries, images, double, audited };
 }
 
 async function addRegistry(
@@ -340,5 +349,19 @@ describe("account images API", () => {
       [console.error, console.info, console.log, console.warn] = orig;
     }
     expect(logged.join("\n")).not.toContain(SECRET);
+  });
+
+  it("never puts the credential in a staged audit event", async () => {
+    const { call, audited } = build();
+    const reg = await addRegistry(call);
+    await call("POST", "/accounts/acc1/images", {
+      registryId: reg.id,
+      repository: "team/app",
+      tag: "1.0.0",
+    });
+    const text = JSON.stringify(audited);
+    expect(text).toContain("credential"); // the key name is recorded
+    expect(text).not.toContain(SECRET);
+    expect(text).not.toContain(CREDENTIAL);
   });
 });
