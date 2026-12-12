@@ -18,7 +18,9 @@
  * (`squawk --reporter json`), and only findings whose rule is in
  * SQUAWK_BREAKING_RULES count as breaking, plus any `CREATE UNIQUE INDEX`
  * on a table the migration does not itself create (checked directly; squawk
- * does not flag it as a unique constraint). Lock,
+ * does not flag it as a unique constraint), plus any data-changing UPDATE,
+ * DELETE or TRUNCATE (ON DELETE / ON UPDATE referential actions excepted, as
+ * is an unconditional backfill of a column the same migration adds). Lock,
  * downtime and style rules are
  * never consulted: they flag purely additive migrations. A Prisma schema
  * change (PRISMA_SCHEMA_PATHS) is covered when the same PR changes a migration
@@ -162,6 +164,12 @@ export const SQUAWK_BREAKING_RULES: readonly string[] = [
 export const UNIQUE_INDEX_RULE: string = "create-unique-index";
 
 /**
+ * Pseudo-rule reported for data-changing statements (`UPDATE`, `DELETE`,
+ * `TRUNCATE`), which squawk's breaking rules do not flag. Checked directly.
+ */
+export const DATA_CHANGE_RULE: string = "data-changing-statement";
+
+/**
  * Removes `--` line comments and (nested) block comments, leaving quoted
  * strings, quoted identifiers and dollar-quoted bodies intact. An unterminated
  * comment swallows the rest of the input; Postgres rejects that SQL anyway and
@@ -260,6 +268,39 @@ export function hasUniqueIndexCreation(sql: string): boolean {
   ].map((m) => normalizeIdent(m[1]));
   if (targets.length !== total) return true; // unparseable: fail closed
   return targets.some((t) => !created.has(t));
+}
+
+/**
+ * True when the migration (outside comments) changes data: `UPDATE`,
+ * `DELETE` or `TRUNCATE`. `ON DELETE` / `ON UPDATE` referential actions are
+ * not data changes. The one exemption is an unconditional backfill
+ * `UPDATE "T" SET "new" = "other"` of a column the same migration adds with
+ * `ADD COLUMN`. Single-quoted strings and quoted identifiers are not scanned.
+ */
+export function hasDataChange(sql: string): boolean {
+  const s = stripSqlComments(sql).replace(/'(?:[^']|'')*'/g, "''");
+  const added = new Set(
+    [
+      ...s.matchAll(
+        new RegExp(
+          String.raw`\bADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?(${IDENT})`,
+          "gi",
+        ),
+      ),
+    ].map((m) => normalizeIdent(m[1])),
+  );
+  const backfill = new RegExp(
+    String.raw`^\s*UPDATE\s+(?:ONLY\s+)?${QIDENT}\s+SET\s+(${IDENT})\s*=\s*${IDENT}\s*$`,
+    "i",
+  );
+  return s.split(";").some((stmt) => {
+    const kw = stmt.replace(/"(?:[^"]|"")*"/g, '""');
+    if (/\bTRUNCATE\b/i.test(kw)) return true;
+    if (/(?<!\bON\s+)\bDELETE\b/i.test(kw)) return true;
+    if (!/(?<!\bON\s+)\bUPDATE\b/i.test(kw)) return false;
+    const col = backfill.exec(stmt)?.[1];
+    return col === undefined || !added.has(normalizeIdent(col));
+  });
 }
 
 /** Prisma packages: migrations are classified by squawk, schema by coverage. */
@@ -760,6 +801,7 @@ function classifyMigrations(
       }
       if (v.kind === "breaking") for (const r of v.rules) rules.add(r);
       if (hasUniqueIndexCreation(sql)) rules.add(UNIQUE_INDEX_RULE);
+      if (hasDataChange(sql)) rules.add(DATA_CHANGE_RULE);
     }
   } catch (err) {
     diag?.failWith(err, "squawk");

@@ -23,6 +23,7 @@ import {
   createTaskStoreClient,
   evaluate,
   HELP_CATALOGUE_PATH,
+  hasDataChange,
   hasMajorMarker,
   hasSquawkSuppression,
   hasUniqueIndexCreation,
@@ -1290,6 +1291,66 @@ describe("Prisma migration classification (squawk)", () => {
       expect(hasUniqueIndexCreation(sql)).toBe(hit);
     },
   );
+  test.each([
+    ["UPDATE", 'UPDATE "a" SET "x" = 1 WHERE "id" = 2;'],
+    ["DELETE", 'DELETE FROM "a";'],
+    ["TRUNCATE", 'TRUNCATE TABLE "a";'],
+    ["lower case", 'delete from "a";'],
+    [
+      "backfill of a column the migration does not add",
+      'UPDATE "a" SET "x" = "y";',
+    ],
+    [
+      "conditional backfill of an added column",
+      'ALTER TABLE "a" ADD COLUMN "x" TEXT;\nUPDATE "a" SET "x" = "y" WHERE "y" IS NOT NULL;',
+    ],
+    [
+      "literal backfill of an added column",
+      "ALTER TABLE \"a\" ADD COLUMN \"x\" TEXT;\nUPDATE \"a\" SET \"x\" = 'v';",
+    ],
+    [
+      "referential action beside a real DELETE",
+      'ALTER TABLE "a" ADD FOREIGN KEY ("b") REFERENCES "b"("id") ON DELETE CASCADE;\nDELETE FROM "a";',
+    ],
+    ["after a comment", '-- note\nTRUNCATE "a";'],
+  ])("data change is detected (%s)", (_n, sql) => {
+    expect(hasDataChange(sql)).toBe(true);
+  });
+  test.each([
+    [
+      "ON DELETE / ON UPDATE actions",
+      'ALTER TABLE "a" ADD CONSTRAINT "f" FOREIGN KEY ("b") REFERENCES "b"("id") ON DELETE CASCADE ON UPDATE\n  CASCADE;',
+    ],
+    [
+      "backfill of an added column",
+      'ALTER TABLE "a" ADD COLUMN "x" TEXT;\nUPDATE "a" SET "x" = "y";',
+    ],
+    [
+      "backfill of an added column, unquoted",
+      "ALTER TABLE a ADD COLUMN IF NOT EXISTS x TEXT;\nupdate a set X = y;",
+    ],
+    ["line comment", '-- DELETE FROM "a";\nSELECT 1;'],
+    ["block comment", '/* UPDATE "a" SET "x" = 1; TRUNCATE "a"; */ SELECT 1;'],
+    ["string literal", "ALTER TABLE \"a\" ADD COLUMN \"s\" TEXT DEFAULT 'delete';"],
+    ["quoted identifier", 'ALTER TABLE "a" ADD COLUMN "update" TEXT;'],
+  ])("no data change (%s)", (_n, sql) => {
+    expect(hasDataChange(sql)).toBe(false);
+  });
+  test("a data-changing migration is classified breaking by the gate", async () => {
+    const a = mig("a");
+    const r = await run(
+      env,
+      mk([a], { [a]: 'DELETE FROM "a";' }, () => out()),
+    );
+    expect(r.code).toBe(1);
+  });
+  test("a commented-out statement and an exempt backfill stay clean", async () => {
+    const a = mig("a");
+    const sql =
+      '-- DELETE FROM "a";\nALTER TABLE "a" ADD COLUMN "x" TEXT;\nUPDATE "a" SET "x" = "y";';
+    const r = await run(env, mk([a], { [a]: sql }, () => out()));
+    expect(r.code).toBe(0);
+  });
   test("missing squawk dependency fails closed", async () => {
     const a = mig("a");
     const deps = mk([a], { [a]: "SELECT 1;" }, () => out());
