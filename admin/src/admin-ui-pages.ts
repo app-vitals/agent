@@ -13,6 +13,10 @@
 import { PROGRESS_LABELS } from "@app-vitals/agent-lib/progress-phases";
 import { getOwnerAgentSpecialty } from "./account-agent-create.ts";
 import {
+  type AgentServicesCardOptions,
+  renderAgentServicesCard,
+} from "./admin-ui-allowed-services-pages.ts";
+import {
   type CredentialRouteItem,
   type CredentialRoutesCardOptions,
   renderCredentialRoutesCard,
@@ -1292,6 +1296,7 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/template/apply-settings": "configuration",
   "/envs/delete": "configuration",
   "/credential-route-groups/:group": "configuration",
+  "/services": "configuration",
   "/repos/add": "configuration",
   "/repos/delete": "configuration",
   "/review-author-allowlist/add": "access",
@@ -1426,6 +1431,8 @@ export interface RenderAgentDetailPageOptions {
   credentialRoutes?: CredentialRouteItem[];
   /** Options of the Credential routes card (the temporary group switch). */
   credentialRoutesCard?: CredentialRoutesCardOptions;
+  /** Services card (AENV-2.4); absent hides it. */
+  servicesCard?: AgentServicesCardOptions;
   /** OAuth probe/connect options for the MCP Servers card. */
   mcpCard?: McpCardOptions;
   /**
@@ -2750,7 +2757,7 @@ export function renderAgentDetailPage(
             opts.credentialRoutesCard,
           )
         : ""
-    }${reposSection}${(opts?.configurationCardsHtml ?? []).join("")}${agentPolicySection}`,
+    }${opts?.servicesCard ? renderAgentServicesCard(agent.id, opts.servicesCard) : ""}${reposSection}${(opts?.configurationCardsHtml ?? []).join("")}${agentPolicySection}`,
     access: `${identitySection}${canManage ? membersSection : ""}${authorAllowlistReviewSection}${authorAllowlistPatchSection}${slackSection}${githubSection}${tokensSection}`,
     extensions: `${toolsSection}${pluginsSection}${marketplacesSection}${
       opts?.mcpServers

@@ -49,6 +49,7 @@ import { AccountLifecycle } from "./account-lifecycle.ts";
 import { AccountMemberService } from "./account-members.ts";
 import { AccountOnboardingService } from "./account-onboarding.ts";
 import { AccountServiceAllowlist } from "./account-service-allowlist.ts";
+import { AccountRegistryService } from "./account-images.ts";
 import { AllowedServiceAdder } from "./account-allowed-services.ts";
 import { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import { AccountRepoLookupService } from "./account-repo-lookup.ts";
@@ -251,6 +252,13 @@ export async function startAdmin(
 
   // Construct TokenCrypto — reads SHIPWRIGHT_ENCRYPTION_KEY at call time
   const crypto = makeSecretTokenCrypto();
+
+  const allowedServiceAdder = new AllowedServiceAdder({
+    prisma,
+    allowlist: accountServiceAllowlist,
+    crypto: makeStrictTokenCrypto() ?? crypto,
+    fetch: (url, init) => fetch(url, init),
+  });
 
   // Construct all services with injected deps
   const agentService = new AgentService(prisma);
@@ -775,12 +783,7 @@ export async function startAdmin(
     },
     accountAllowedServices: {
       allowlist: accountServiceAllowlist,
-      adder: new AllowedServiceAdder({
-        prisma,
-        allowlist: accountServiceAllowlist,
-        crypto: makeStrictTokenCrypto() ?? crypto,
-        fetch: (url, init) => fetch(url, init),
-      }),
+      adder: allowedServiceAdder,
       sessionSecret,
       adminApiKeys,
       isAdminSession: isAdminSessionFn,
@@ -881,6 +884,14 @@ export async function startAdmin(
     specialtyDefaults,
     pageHelp: collectPageHelp(extensions),
     templateService,
+    allowedServices: {
+      allowlist: accountServiceAllowlist,
+      adder: allowedServiceAdder,
+      registries: new AccountRegistryService(
+        prisma,
+        makeStrictTokenCrypto() ?? crypto,
+      ),
+    },
     slackConfigToken: {
       tokens: slackConfigTokenService,
       rotateClient: slackClient,

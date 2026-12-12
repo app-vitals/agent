@@ -18,6 +18,8 @@ describe("help catalogue", () => {
     expect(ids.sort()).toEqual(
       [
         "account-status",
+        "allowed-services",
+        "agent-services",
         "account-trial-expires",
         "audit-event-outcome",
         "badge-from-helm-values",

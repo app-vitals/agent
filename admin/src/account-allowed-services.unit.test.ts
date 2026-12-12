@@ -15,6 +15,7 @@ import {
 import type { AllowedServiceView } from "./account-service-allowlist.ts";
 import {
   BadGatewayError,
+  ConflictError,
   NotFoundError,
   UnprocessableEntityError,
 } from "./errors.ts";
@@ -164,6 +165,42 @@ describe("AllowedServiceAdder", () => {
     });
     expect(out.digest).toBe(D1);
     expect(added[0]).toMatchObject({ digest: D1, tag: "16" });
+  });
+
+  it("resolve returns the digest and stores nothing", async () => {
+    const { adder, added } = build({});
+    const out = await adder.resolve("acct", {
+      registryId: "reg1",
+      repository: "postgres",
+      tag: "16",
+    });
+    expect(out).toEqual({
+      registryHost: "docker.io",
+      repository: "postgres",
+      tag: "16",
+      digest: D1,
+    });
+    expect(added).toEqual([]);
+  });
+
+  it("add with a stale expectedDigest conflicts and stores nothing", async () => {
+    const { adder, added } = build({});
+    await expect(
+      adder.add("acct", {
+        registryId: "reg1",
+        repository: "postgres",
+        tag: "16",
+        expectedDigest: D2,
+      }),
+    ).rejects.toBeInstanceOf(ConflictError);
+    expect(added).toEqual([]);
+    const ok = await adder.add("acct", {
+      registryId: "reg1",
+      repository: "postgres",
+      tag: "16",
+      expectedDigest: D1,
+    });
+    expect(ok.digest).toBe(D1);
   });
 
   it("decrypts the registry credential for the token exchange", async () => {

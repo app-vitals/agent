@@ -176,6 +176,16 @@ export const HELP_CATALOGUE = defineHelp({
       "not on installation: the agent's GitHub App installation does not cover this repo. Nothing is changed automatically.",
     anchor: "repo-uncovered",
   },
+  "allowed-services": {
+    summary:
+      "Service images agents may run beside them. Each entry records the tag you approved and the digest it resolved to; services always run that digest, even if the tag moves later.",
+    anchor: "allowed-services",
+  },
+  "agent-services": {
+    summary:
+      "A compose-style block of services (such as a database) started with the agent. Every image must be on the account's allowed services; saved images are pinned to the approved digest.",
+    anchor: "agent-services",
+  },
   "template-managed-by": {
     summary:
       "from Helm values: an item with this badge is set by admin.templateSeed in the Helm values, and edits to it are overwritten on the next admin restart. Items without the badge are not affected.",

@@ -344,4 +344,23 @@ export const AUDIT_ACTIONS_CONFIG: readonly AuditActionEntry[] = [
     action: "template.delete",
     targetType: "template",
   },
+  {
+    method: "POST",
+    path: "/admin/settings/allowed-services/add",
+    action: "allowed-service.add",
+    targetType: "allowed-service",
+  },
+  {
+    method: "POST",
+    path: "/admin/settings/allowed-services/delete",
+    action: "allowed-service.remove",
+    targetType: "allowed-service",
+  },
+  {
+    method: "POST",
+    path: "/admin/agents/:id/services",
+    action: "agent.services.update",
+    targetType: "agent-services",
+    agentParam: "id",
+  },
 ];

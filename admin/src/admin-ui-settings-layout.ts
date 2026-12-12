@@ -135,6 +135,8 @@ export const SETTINGS_ACCOUNTS_PATH: string = "/admin/accounts";
 export const SETTINGS_TEMPLATES_PATH: string = "/admin/settings/templates";
 export const SETTINGS_AUDIT_EVENTS_PATH: string = "/admin/audit-events";
 export const SETTINGS_PREFERENCES_PATH: string = "/admin/settings/preferences";
+export const SETTINGS_ALLOWED_SERVICES_PATH: string =
+  "/admin/settings/allowed-services";
 export const SETTINGS_SLACK_CONFIG_TOKEN_PATH: string =
   "/admin/settings/slack-config-token";
 
@@ -147,6 +149,8 @@ export interface BuildSettingsNavOptions {
   templates?: boolean;
   /** Include the admin-only Audit events item (its route is registered). */
   auditEvents?: boolean;
+  /** Include the admin-only Allowed services item (its routes are registered). */
+  allowedServices?: boolean;
   /** Include the Slack config token item (its routes are registered). */
   slackConfigToken?: boolean;
   /** Include the Preferences item (per-user timezone), visible to every role. */
@@ -177,6 +181,13 @@ export function buildSettingsNav(
     platform.push({
       label: "Audit events",
       path: SETTINGS_AUDIT_EVENTS_PATH,
+      adminOnly: true,
+    });
+  }
+  if (opts.allowedServices) {
+    platform.push({
+      label: "Allowed services",
+      path: SETTINGS_ALLOWED_SERVICES_PATH,
       adminOnly: true,
     });
   }
