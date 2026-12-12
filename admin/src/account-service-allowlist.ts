@@ -10,7 +10,6 @@
  */
 
 import type { PrismaClient } from "../prisma/client/client.ts";
-import type { ScanStatus } from "./account-images.ts";
 import { ConflictError, NotFoundError } from "./errors.ts";
 
 export { SCAN_STATUSES } from "./account-images.ts";
@@ -110,19 +109,7 @@ export function toServicesMap(value: unknown): ServicesMap | null {
 export function toAllowedServiceView(
   r: AllowedServiceView,
 ): AllowedServiceView {
-  return {
-    id: r.id,
-    accountId: r.accountId,
-    registryId: r.registryId,
-    repository: r.repository,
-    tag: r.tag,
-    digest: r.digest,
-    scanStatus: r.scanStatus as ScanStatus,
-    approvedAt: r.approvedAt,
-    approvedBy: r.approvedBy,
-    createdAt: r.createdAt,
-    updatedAt: r.updatedAt,
-  };
+  return { ...r };
 }
 
 function isUniqueViolation(err: unknown): boolean {
