@@ -163,7 +163,9 @@ describe("service pod provisioning", () => {
   };
 
   it("provisions a workload, Service, NetworkPolicy and credential per service and injects env from a Secret", async () => {
-    await provisioner.provision(AGENT, { services: [POSTGRES, REDIS] });
+    await provisioner.provisionWithServices(AGENT, {
+      services: [POSTGRES, REDIS],
+    });
 
     expect(await serviceObjectsExist("postgres")).toEqual(ALL);
     expect(await serviceObjectsExist("redis")).toEqual(ALL);
@@ -208,7 +210,9 @@ describe("service pod provisioning", () => {
   });
 
   it("reconciles a steady state without writes and keeps the credentials", async () => {
-    await provisioner.provision(AGENT, { services: [POSTGRES, REDIS] });
+    await provisioner.provisionWithServices(AGENT, {
+      services: [POSTGRES, REDIS],
+    });
     const credential = await secretValue(
       serviceCredentialSecretName(AGENT, "postgres"),
       "credential",
@@ -230,7 +234,9 @@ describe("service pod provisioning", () => {
   });
 
   it("drift-corrects an edited service without patching the agent when its env is unchanged", async () => {
-    await provisioner.provision(AGENT, { services: [POSTGRES, REDIS] });
+    await provisioner.provisionWithServices(AGENT, {
+      services: [POSTGRES, REDIS],
+    });
     const hash = await envHash();
     calls.length = 0;
 
@@ -253,7 +259,9 @@ describe("service pod provisioning", () => {
   });
 
   it("patches the agent when an edit changes the injected env", async () => {
-    await provisioner.provision(AGENT, { services: [POSTGRES, REDIS] });
+    await provisioner.provisionWithServices(AGENT, {
+      services: [POSTGRES, REDIS],
+    });
     const hash = await envHash();
 
     const moved = { ...REDIS, ports: ["6380"] };
@@ -268,7 +276,7 @@ describe("service pod provisioning", () => {
   });
 
   it("recreates a service object deleted out of band", async () => {
-    await provisioner.provision(AGENT, { services: [POSTGRES] });
+    await provisioner.provisionWithServices(AGENT, { services: [POSTGRES] });
     await k8s.deleteNetworkPolicy(NS, serviceResourceName(AGENT, "postgres"));
 
     const res = await provisioner.reconcile([target([POSTGRES])]);
@@ -278,7 +286,9 @@ describe("service pod provisioning", () => {
   });
 
   it("deletes a removed service's objects and env on the next reconcile", async () => {
-    await provisioner.provision(AGENT, { services: [POSTGRES, REDIS] });
+    await provisioner.provisionWithServices(AGENT, {
+      services: [POSTGRES, REDIS],
+    });
 
     const res = await provisioner.reconcile([target([POSTGRES])]);
 
@@ -293,7 +303,9 @@ describe("service pod provisioning", () => {
   });
 
   it("removes everything, env Secret included, when the last service goes", async () => {
-    await provisioner.provision(AGENT, { services: [POSTGRES, REDIS] });
+    await provisioner.provisionWithServices(AGENT, {
+      services: [POSTGRES, REDIS],
+    });
 
     const res = await provisioner.reconcile([target([])]);
 
@@ -308,7 +320,7 @@ describe("service pod provisioning", () => {
   });
 
   it("leaves service objects alone when the target carries no services", async () => {
-    await provisioner.provision(AGENT, { services: [POSTGRES] });
+    await provisioner.provisionWithServices(AGENT, { services: [POSTGRES] });
     calls.length = 0;
 
     const res = await provisioner.reconcile([target()]);
@@ -320,7 +332,9 @@ describe("service pod provisioning", () => {
   });
 
   it("reports but does not apply service changes in a dry run", async () => {
-    await provisioner.provision(AGENT, { services: [POSTGRES, REDIS] });
+    await provisioner.provisionWithServices(AGENT, {
+      services: [POSTGRES, REDIS],
+    });
     calls.length = 0;
 
     const res = await provisioner.reconcile([target([POSTGRES])], {
@@ -333,7 +347,9 @@ describe("service pod provisioning", () => {
   });
 
   it("leaves services untouched on a policyOnly pass", async () => {
-    await provisioner.provision(AGENT, { services: [POSTGRES, REDIS] });
+    await provisioner.provisionWithServices(AGENT, {
+      services: [POSTGRES, REDIS],
+    });
     calls.length = 0;
 
     await provisioner.reconcile([target([POSTGRES])], { policyOnly: true });
@@ -351,8 +367,12 @@ describe("service pod provisioning", () => {
   });
 
   it("deletes every service object and the env Secret when the agent is deleted", async () => {
-    await provisioner.provision(AGENT, { services: [POSTGRES, REDIS] });
-    await provisioner.provision("agent-b", { services: [POSTGRES] });
+    await provisioner.provisionWithServices(AGENT, {
+      services: [POSTGRES, REDIS],
+    });
+    await provisioner.provisionWithServices("agent-b", {
+      services: [POSTGRES],
+    });
 
     await provisioner.deprovision(AGENT);
 
@@ -372,7 +392,7 @@ describe("service pod provisioning", () => {
 
   it("gives a tenant agent an egress policy and removes it with the services", async () => {
     provisioner = build({ tenantPodRestrictions: true });
-    await provisioner.provision(AGENT, {
+    await provisioner.provisionWithServices(AGENT, {
       accountId: "acct-1",
       services: [POSTGRES],
     });
@@ -393,7 +413,7 @@ describe("service pod provisioning", () => {
   });
 
   it("resets a service by restarting its pods, and reconcile keeps the restart", async () => {
-    await provisioner.provision(AGENT, { services: [POSTGRES] });
+    await provisioner.provisionWithServices(AGENT, { services: [POSTGRES] });
     const name = serviceResourceName(AGENT, "postgres");
 
     await provisioner.resetService(AGENT, "postgres");
@@ -412,7 +432,7 @@ describe("service pod provisioning", () => {
   });
 
   it("rejects resetting a service the agent does not have", async () => {
-    await provisioner.provision(AGENT, { services: [POSTGRES] });
+    await provisioner.provisionWithServices(AGENT, { services: [POSTGRES] });
     await expect(
       provisioner.resetService(AGENT, "missing"),
     ).rejects.toBeInstanceOf(NotFoundError);
@@ -434,10 +454,14 @@ describe("service pods: no-services parity", () => {
           }
         : {}),
     });
-    await provisioner.provision(AGENT, {
-      accountId: "acct-1",
-      ...(services ? { services } : {}),
-    });
+    if (services) {
+      await provisioner.provisionWithServices(AGENT, {
+        accountId: "acct-1",
+        services,
+      });
+    } else {
+      await provisioner.provision(AGENT, { accountId: "acct-1" });
+    }
     const created = JSON.stringify(await k8s.getDeployment(NS, AGENT));
     await provisioner.reconcile([
       { id: AGENT, accountId: "acct-1", ...(services ? { services } : {}) },

@@ -204,6 +204,17 @@ export interface ReconcileTarget extends Partial<AgentAnthropicIdentity> {
   services?: readonly NormalizedService[];
 }
 
+/** Options for provisionWithServices(): provision()'s options plus the services. */
+export interface ProvisionWithServicesOptions {
+  slug?: string;
+  accountId?: string | null;
+  podServiceAccountName?: string | null;
+  /** Selects the agent's image (SHIPWRIGHT_AGENT_IMAGES). */
+  specialty?: string;
+  /** The agent's configured services, created before its Deployment. */
+  services?: readonly NormalizedService[];
+}
+
 export interface AgentProvisioner {
   /**
    * Whether this provisioner actually creates cluster resources. `false` on the
@@ -223,9 +234,18 @@ export interface AgentProvisioner {
       podServiceAccountName?: string | null;
       /** Selects the agent's image (SHIPWRIGHT_AGENT_IMAGES). */
       specialty?: string;
-      /** The agent's configured services, created before its Deployment. */
-      services?: readonly NormalizedService[];
     },
+  ): Promise<ProvisionResult>;
+  /**
+   * provision() for an agent with configured services (AENV-3.3): creates each
+   * service's objects and the injected-env Secret before the agent Deployment.
+   * A separate member (not a new `provision` option) keeps provision()'s
+   * signature unchanged. Optional: provisioners without a service environment
+   * (the no-op one, test doubles) need not implement it.
+   */
+  provisionWithServices?(
+    agentId: string,
+    opts: ProvisionWithServicesOptions,
   ): Promise<ProvisionResult>;
   /**
    * Delete the agent's Deployment, Secret, and PVC. Tolerates already-absent
@@ -1577,8 +1597,14 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
       accountId?: string | null;
       podServiceAccountName?: string | null;
       specialty?: string;
-      services?: readonly NormalizedService[];
     },
+  ): Promise<ProvisionResult> {
+    return this.provisionWithServices(agentId, opts ?? {});
+  }
+
+  async provisionWithServices(
+    agentId: string,
+    opts: ProvisionWithServicesOptions,
   ): Promise<ProvisionResult> {
     const resourceName = this.resourceName(agentId);
     const secretName = this.secretNameFor(resourceName);
@@ -1785,15 +1811,7 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
   /** Steps 2–4: token(s) → Secret → Deployment (the original provision flow). */
   private async provisionSecretAndDeployment(
     agentId: string,
-    opts:
-      | {
-          slug?: string;
-          accountId?: string | null;
-          podServiceAccountName?: string | null;
-          specialty?: string;
-          services?: readonly NormalizedService[];
-        }
-      | undefined,
+    opts: ProvisionWithServicesOptions | undefined,
     result: ProvisionResult,
     federation: AgentAnthropicFederation | undefined,
   ): Promise<ProvisionResult> {
