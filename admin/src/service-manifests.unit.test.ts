@@ -321,6 +321,14 @@ describe("renderServiceEnvironment", () => {
     expect(JSON.stringify(out.deployments)).not.toContain("c1");
   });
 
+  it("maps service environment entries to container env before the credential", () => {
+    const db = renderServiceEnvironment(opts()).deployments[0];
+    const env = db?.spec.template.spec.containers[0]?.env ?? [];
+    expect(env[0]).toEqual({ name: "POSTGRES_DB", value: "app" });
+    expect(env[env.length - 1]?.name).toBe("SHIPWRIGHT_SERVICE_CREDENTIAL");
+    expect(env[env.length - 1]?.valueFrom).toBeDefined();
+  });
+
   it("regenerates a credential that collides with an agent credential", () => {
     const out = renderServiceEnvironment(
       opts({ credentialGenerator: seqGenerator(["agent-secret", "fresh"]) }),
