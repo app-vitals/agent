@@ -135,6 +135,15 @@ export const SECRET_STORE_INVENTORY: readonly SecretStoreEntry[] = [
     reader: "McpOAuthStore (mcp-oauth-store.ts) decryptOrNull",
     writer: "McpOAuthStore (mcp-oauth-store.ts) encryptOrNull",
   },
+  {
+    model: "AccountRegistry",
+    column: "credentialEncrypted",
+    storage: { kind: "string-column" },
+    plaintext: "string",
+    reader:
+      "none: write-only; AccountRegistryService (account-images.ts) only reads the presence flag",
+    writer: "AccountRegistryService (account-images.ts) crypto.encrypt",
+  },
 ];
 
 /** Columns that hold encrypted values but do not use the shared TokenCrypto. */
