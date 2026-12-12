@@ -45,6 +45,7 @@ import {
   getOwnerAgentSpecialty,
   isAccountCreateErrorCode,
 } from "./account-agent-create.ts";
+import type { AccountImageService } from "./account-images.ts";
 import type { IsAdminSession } from "./admin-session.ts";
 import {
   reconcileAgentAfterAccountChange,
@@ -357,6 +358,11 @@ export interface AdminDeps {
     AgentMemberService,
     "add" | "listByAgentId" | "exists" | "listByEmail"
   >;
+  /**
+   * AENV-1.3: resolves an account image for PATCH /agents/{id} imageId.
+   * Optional (additive); absent means an image cannot be assigned (409).
+   */
+  accountImageService?: Pick<AccountImageService, "get">;
   /** Account-aware caller-scope resolver (SSP-2.1); defaults to AgentMember-only. */
   callerScopeResolver?: CallerScopeResolver;
   /**
@@ -631,6 +637,8 @@ const GetAgentResultSchema = z
       .nullable()
       .optional()
       .openapi({ example: "octocat" }),
+    /** AENV-1.3: the assigned account image; null when none. */
+    imageId: z.string().nullable().optional().openapi({ example: "clx3ghi" }),
     /** AENV-2.3: normalized services map ({ name: { image: pinned ref, ... } }); null when none. */
     services: z.record(z.string(), z.unknown()).nullable().optional(),
     /**
@@ -2876,6 +2884,50 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         throw new ForbiddenError("Admin access required to change accountId");
       }
     }
+    // AENV-1.3: image assignment — platform-admin only; the image must belong
+    // to the agent's effective account (the one in the body when it moves the
+    // agent). A foreign or unknown id is the same 422.
+    if (body.imageId !== undefined) {
+      if (c.get("isAdmin") !== true) {
+        throw new ForbiddenError("Admin access required to change imageId");
+      }
+      if (body.imageId !== null) {
+        const current = await agentService.getDetail(agentId);
+        if (!current) {
+          throw new NotFoundError(`agent ${agentId} not found`);
+        }
+        if (!deps.accountImageService) {
+          throw new ConflictError("image assignment is not configured");
+        }
+        const effectiveAccountId = body.accountId ?? current.accountId;
+        const found = await deps.accountImageService
+          .get(effectiveAccountId as string, body.imageId)
+          .then(
+            () => true,
+            (err: unknown) => {
+              if (err instanceof NotFoundError) return false;
+              throw err;
+            },
+          );
+        if (!found) {
+          throw new UnprocessableEntityError(
+            "imageId must name an image of the agent's account",
+          );
+        }
+      }
+    } else if (body.accountId !== undefined) {
+      // Moving an agent that has an image would leave it pointing at the old
+      // account's image: the caller must set or clear imageId in the same PATCH.
+      const current = await agentService.getDetail(agentId);
+      if (!current) {
+        throw new NotFoundError(`agent ${agentId} not found`);
+      }
+      if (current.imageId != null && body.accountId !== current.accountId) {
+        throw new UnprocessableEntityError(
+          "changing accountId requires imageId (set or null) while the agent has an image assigned",
+        );
+      }
+    }
     // selfHosted — platform-admin only to change: a self-hosted agent may mint
     // runtime tokens (resolveMintKind), which read env and GitHub App
     // credentials from /config. Echoing the current value stays allowed.
@@ -3006,6 +3058,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
           ? { podServiceAccountName: body.podServiceAccountName }
           : {}),
         ...(body.accountId !== undefined ? { accountId: body.accountId } : {}),
+        ...(body.imageId !== undefined ? { imageId: body.imageId } : {}),
         ...(previousSpecialty !== undefined
           ? { specialty: body.specialty }
           : {}),
@@ -4935,6 +4988,7 @@ function serializeAgent(
     trialExpiresAt?: Date | null;
     trialExpiryWarnedAt?: Date | null;
     githubUsername?: string | null;
+    imageId?: string | null;
     services?: unknown;
     bakedMarketplaces?: string[];
     autoPostReviews?: boolean;
@@ -4975,6 +5029,7 @@ function serializeAgent(
       ? agent.trialExpiryWarnedAt.toISOString()
       : null,
     githubUsername: agent.githubUsername ?? null,
+    imageId: agent.imageId ?? null,
     services: toServicesMap(agent.services),
     bakedMarketplaces: agent.bakedMarketplaces ?? [],
     autoPostReviews: agent.autoPostReviews ?? true,

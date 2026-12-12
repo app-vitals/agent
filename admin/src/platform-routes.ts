@@ -14,6 +14,7 @@
 
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { Hono, MiddlewareHandler } from "hono";
+import { createAccountImagesApp } from "./account-images-api.ts";
 import { createAccountAllowedServicesApp } from "./account-allowed-services-api.ts";
 import { createAccountRepoLookupApp } from "./account-repo-lookup-api.ts";
 import { createAccountsApp } from "./accounts-api.ts";
@@ -31,6 +32,7 @@ type AccountAllowedServicesDeps = Parameters<
   typeof createAccountAllowedServicesApp
 >[0];
 type AccountRepoLookupDeps = Parameters<typeof createAccountRepoLookupApp>[0];
+type AccountImagesDeps = Parameters<typeof createAccountImagesApp>[0];
 type PrincipalsDeps = Parameters<typeof createPrincipalsApp>[0];
 type AuditEventsDeps = Parameters<typeof createAuditEventsApp>[0];
 type TemplatesDeps = Parameters<typeof createAgentTemplatesApp>[0];
@@ -50,6 +52,8 @@ export interface PlatformApiDeps {
   principals: PrincipalsDeps;
   /** Optional so existing callers need not change (additive). */
   accountRepoLookup?: AccountRepoLookupDeps;
+  /** Optional so existing callers need not change (additive). */
+  accountImages?: AccountImagesDeps;
   /** Optional so existing callers need not change (additive). */
   accountAllowedServices?: AccountAllowedServicesDeps;
   /** Optional so existing callers need not change (additive). */
@@ -145,6 +149,14 @@ export function mountPlatformApis(
       name: "audit-events",
       prefix: "/",
       app: createAuditEventsApp(deps.auditEvents),
+      inSpec: true,
+    });
+  }
+  if (deps.accountImages) {
+    mount({
+      name: "account-images",
+      prefix: "/",
+      app: createAccountImagesApp(deps.accountImages),
       inSpec: true,
     });
   }

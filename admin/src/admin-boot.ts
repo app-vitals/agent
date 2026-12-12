@@ -44,6 +44,11 @@ import * as Sentry from "@sentry/bun";
 import { sentry } from "@sentry/hono/bun";
 import { Hono } from "hono";
 import { createAccountCreatedNotifier } from "./account-created-notifier.ts";
+import { AccountImageRegistration } from "./account-image-registration.ts";
+import {
+  AccountImageService,
+  AccountRegistryService,
+} from "./account-images.ts";
 import { AccountInviteService } from "./account-invites.ts";
 import { AccountLifecycle } from "./account-lifecycle.ts";
 import { AccountMemberService } from "./account-members.ts";
@@ -165,6 +170,7 @@ import { PrincipalLookupService } from "./principal-lookup.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { isPushEnabled } from "./push-sender.ts";
 import { PushService } from "./push-service.ts";
+import { resolveDigest } from "./registry-client.ts";
 import { parseRepoAccessConfig } from "./repo-access-config.ts";
 import { parseSelfServeConfig } from "./self-serve-config.ts";
 import { SlackConfigTokenService } from "./slack-config-token.ts";
@@ -251,6 +257,12 @@ export async function startAdmin(
 
   // Construct TokenCrypto — reads SHIPWRIGHT_ENCRYPTION_KEY at call time
   const crypto = makeSecretTokenCrypto();
+
+  const registryCrypto = makeStrictTokenCrypto();
+  const accountRegistryService = registryCrypto
+    ? new AccountRegistryService(prisma, registryCrypto)
+    : null;
+  const accountImageService = new AccountImageService(prisma);
 
   // Construct all services with injected deps
   const agentService = new AgentService(prisma);
@@ -648,6 +660,22 @@ export async function startAdmin(
     templateReconcileService,
     resolvedExtensions.agentPhaseMethodologyService,
   );
+  const accountImagesDeps = accountRegistryService
+    ? {
+        registries: accountRegistryService,
+        images: accountImageService,
+        registration: new AccountImageRegistration({
+          registries: accountRegistryService,
+          images: accountImageService,
+          resolveDigest,
+          fetch: (url, init) => fetch(url, init),
+        }),
+        sessionSecret,
+        adminApiKeys,
+        isAdminSession: isAdminSessionFn,
+        agentTokenService,
+      }
+    : null;
   // GLC-2.4: the github-enterprise Refresh action marks the cache stale (DB
   // only). It asks the refresher (created further down) to re-discover through
   // this hook.
@@ -681,6 +709,7 @@ export async function startAdmin(
       repoAccessCheckEnabled: repoAccessConfig.enabled,
     },
     adminApi: {
+      accountImageService,
       ...(resolvedExtensions.openWork
         ? { openWork: resolvedExtensions.openWork }
         : {}),
@@ -773,6 +802,9 @@ export async function startAdmin(
       isAdminSession: isAdminSessionFn,
       agentTokenService,
     },
+    // Registry credentials need the strict key: without it these routes stay
+    // unmounted rather than storing a pull credential in plain text.
+    ...(accountImagesDeps ? { accountImages: accountImagesDeps } : {}),
     accountAllowedServices: {
       allowlist: accountServiceAllowlist,
       adder: new AllowedServiceAdder({
