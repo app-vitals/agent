@@ -107,14 +107,22 @@ function isScalar(v: unknown): v is string | number | boolean {
   );
 }
 
+/** Named volumes: an allowlist, so anything else fails closed. */
+const NAMED_VOLUME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+
+/** Short-form volume modes accepted (comma-separated). */
+const VOLUME_MODES: ReadonlySet<string> = new Set(["ro", "rw"]);
+
+/**
+ * True when a volume source looks like a host path: absolute, relative,
+ * home-relative, dotted, variable-expanded, UNC or a Windows drive path.
+ */
 function isHostPath(source: string): boolean {
   return (
-    source.startsWith("/") ||
-    source.startsWith("./") ||
-    source.startsWith("../") ||
-    source.startsWith("~") ||
-    source === "." ||
-    source === ".."
+    source.includes("/") ||
+    source.includes("\\") ||
+    /^[~.$]/.test(source) ||
+    /^[A-Za-z]:/.test(source)
   );
 }
 
@@ -133,7 +141,8 @@ function normalizeEnvironment(
   service: string,
   errors: ServicesValidationError[],
 ): Record<string, string> {
-  const out: Record<string, string> = {};
+  // Null prototype so a "__proto__" key is stored, not silently dropped.
+  const out: Record<string, string> = Object.create(null);
   const fail = (msg: string) =>
     bad(errors, "invalid_value", service, "environment", msg);
   if (Array.isArray(raw)) {
@@ -301,24 +310,38 @@ function normalizeVolumes(
         hostPathError(errors, service, source);
         continue;
       }
-      if (!source || !target.startsWith("/")) {
+      const modes = mode === undefined ? [] : mode.split(",");
+      if (
+        parts.length > 3 ||
+        !NAMED_VOLUME.test(source) ||
+        !target.startsWith("/") ||
+        (mode !== undefined && !modes.every((m) => VOLUME_MODES.has(m)))
+      ) {
         fail(`service "${service}": volume "${entry}" is malformed`);
         continue;
       }
       out.push({
         name: source,
         target,
-        readOnly: (mode ?? "").split(",").includes("ro"),
+        readOnly: modes.includes("ro"),
         storage: "ephemeral",
       });
     } else if (isRecord(entry)) {
-      const source = typeof entry.source === "string" ? entry.source : "";
+      if (entry.source !== undefined && typeof entry.source !== "string") {
+        fail(`service "${service}": volume source must be a string`);
+        continue;
+      }
+      const source = entry.source ?? "";
       const target = typeof entry.target === "string" ? entry.target : "";
       if (entry.type === "bind" || (source && isHostPath(source))) {
         hostPathError(errors, service, source || "(bind)");
         continue;
       }
-      if (!target.startsWith("/") || (entry.type && entry.type !== "volume")) {
+      if (
+        !target.startsWith("/") ||
+        (entry.type && entry.type !== "volume") ||
+        (source && !NAMED_VOLUME.test(source))
+      ) {
         fail(`service "${service}": volume entry is malformed or unsupported`);
         continue;
       }
@@ -413,7 +436,12 @@ export function validateServices(
   yamlText: string,
   options: ValidateServicesOptions = {},
 ): ValidateServicesResult {
-  const maxServices = options.maxServices ?? 32;
+  // A non-integer or negative limit (NaN would disable the check) falls back
+  // to the default rather than failing open.
+  const maxServices =
+    Number.isInteger(options.maxServices) && (options.maxServices ?? 0) >= 0
+      ? (options.maxServices as number)
+      : 32;
   let doc: unknown;
   try {
     doc = load(String(yamlText), { schema: CORE_SCHEMA });

@@ -85,10 +85,23 @@ describe("rejected keys", () => {
     });
   }
 
-  for (const src of ["/etc", "./data", "../data", "~/data"]) {
+  for (const src of [
+    "/etc",
+    "./data",
+    "../data",
+    "~/data",
+    ".",
+    "..",
+    "~",
+    "$" + "{HOME}",
+    "$PWD",
+    "data/x",
+    ".ssh",
+    "\\\\server\\share",
+  ]) {
     test(`host-path volume ${src}`, () => {
       const errors = errorsOf(
-        `services:\n  web:\n    image: a\n    volumes:\n      - ${src}:/data\n`,
+        `services:\n  web:\n    image: a\n    volumes:\n      - '${src}:/data'\n`,
       );
       expect(errors[0]).toMatchObject({
         code: "host_path_volume",
@@ -97,6 +110,62 @@ describe("rejected keys", () => {
       });
     });
   }
+
+  for (const src of ["/x", "data/x", "$" + "{HOME}", ".ssh", "C:/x"]) {
+    test(`long-form host-path source ${src}`, () => {
+      const errors = errorsOf(
+        `services:\n  web:\n    image: a\n    volumes:\n      - source: "${src}"\n        target: /y\n`,
+      );
+      expect(errors[0]?.code).toBe("host_path_volume");
+    });
+  }
+
+  for (const entry of [
+    "a:/b:ro:extra",
+    "a:/b:bogus",
+    "a:/b:",
+    "a:/b:ro,z",
+    "'C:/x:/data'",
+    "'-a:/data'",
+    "'a b:/data'",
+  ]) {
+    test(`malformed short-form volume ${entry}`, () => {
+      const errors = errorsOf(
+        `services:\n  web:\n    image: a\n    volumes:\n      - ${entry}\n`,
+      );
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatchObject({
+        code: "invalid_value",
+        key: "volumes",
+      });
+    });
+  }
+
+  test("long-form non-string or invalid named source", () => {
+    for (const source of ["42", "[a]", "{a: 1}", '"-a"', '"a b"']) {
+      const errors = errorsOf(
+        `services:\n  web:\n    image: a\n    volumes:\n      - source: ${source}\n        target: /y\n`,
+      );
+      expect(errors[0]).toMatchObject({
+        code: "invalid_value",
+        key: "volumes",
+      });
+    }
+  });
+
+  test("merge keys and anchors do not smuggle keys in", () => {
+    const errors = errorsOf(
+      "x: &base\n  privileged: true\nservices:\n  web:\n    image: a\n    <<: *base\n",
+    );
+    expect(errors[0]).toMatchObject({ code: "unsupported_key", key: "<<" });
+    const envErrors = errorsOf(
+      "x: &env\n  A: 1\nservices:\n  web:\n    image: a\n    environment:\n      <<: *env\n",
+    );
+    expect(envErrors[0]).toMatchObject({
+      code: "invalid_value",
+      key: "environment",
+    });
+  });
 
   test("long-form bind volume", () => {
     const errors = errorsOf(
@@ -147,8 +216,37 @@ services:
     ]);
   });
 
+  test("short-form volume modes", () => {
+    const s = svcOf(
+      "services:\n  db:\n    image: a\n    volumes:\n      - v1:/a:rw\n      - v.2_x:/b:ro,rw\n      - /anon\n",
+    );
+    expect(s?.volumes).toEqual([
+      { name: "v1", target: "/a", readOnly: false, storage: "ephemeral" },
+      { name: "v.2_x", target: "/b", readOnly: true, storage: "ephemeral" },
+      { target: "/anon", readOnly: false, storage: "ephemeral" },
+    ]);
+  });
+
+  test("__proto__ environment key is kept, not dropped", () => {
+    for (const body of [
+      "environment:\n      __proto__: x\n",
+      "environment:\n      - __proto__=x\n",
+    ]) {
+      const env = svcOf(`services:\n  db:\n    image: a\n    ${body}`)
+        ?.environment as Record<string, string>;
+      expect(Object.entries(env)).toEqual([["__proto__", "x"]]);
+    }
+  });
+
   test("invalid service names", () => {
-    for (const name of ["Web", "a_b", "-a", "a-", "a".repeat(64)]) {
+    for (const name of [
+      "Web",
+      "a_b",
+      "-a",
+      "a-",
+      "a".repeat(64),
+      "__proto__",
+    ]) {
       const errors = errorsOf(`services:\n  ${name}:\n    image: a\n`);
       expect(errors[0]?.code).toBe("invalid_service_name");
     }
@@ -197,6 +295,10 @@ services:
       expect(() => validateServices(input)).not.toThrow();
       expect(validateServices(input).ok).toBe(false);
     }
+    for (const input of [undefined, null, 42, {}, ["services:"]]) {
+      const r = validateServices(input as unknown as string);
+      expect(r.ok).toBe(false);
+    }
     expect(errorsOf("services: [")[0]?.code).toBe("invalid_yaml");
     expect(errorsOf("foo: 1")[0]?.code).toBe("missing_services");
   });
@@ -207,5 +309,22 @@ services:
       { maxServices: 1 },
     );
     expect(r.ok).toBe(false);
+  });
+
+  const many = (n: number) =>
+    `services:\n${Array.from({ length: n }, (_, i) => `  s${i}:\n    image: x\n`).join("")}`;
+
+  test("maxServices defaults to 32", () => {
+    expect(validateServices(many(32)).ok).toBe(true);
+    const r = validateServices(many(33));
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.errors[0]?.code).toBe("invalid_services");
+  });
+
+  test("invalid maxServices falls back to the default", () => {
+    for (const maxServices of [Number.NaN, -1, 1.5]) {
+      expect(validateServices(many(32), { maxServices }).ok).toBe(true);
+      expect(validateServices(many(33), { maxServices }).ok).toBe(false);
+    }
   });
 });
