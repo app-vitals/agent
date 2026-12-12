@@ -268,6 +268,25 @@ describe("account images API", () => {
     expect(images.rows.size).toBe(0);
   });
 
+  it("matches the registry's prefix on a path boundary, not a bare string prefix", async () => {
+    const { call, images } = build();
+    const reg = await addRegistry(call, { repositoryPrefix: "team" });
+    const sibling = await call("POST", "/accounts/acc1/images", {
+      registryId: reg.id,
+      repository: "teamevil/app",
+      tag: "1.0.0",
+    });
+    expect(sibling.status).toBe(422);
+    expect(images.rows.size).toBe(0);
+    const exact = await call("POST", "/accounts/acc1/images", {
+      registryId: reg.id,
+      repository: "team",
+      tag: "1.0.0",
+    });
+    expect(exact.status).toBe(201);
+    expect(images.rows.size).toBe(1);
+  });
+
   it("stores nothing and leaks no credential when resolution fails", async () => {
     const cases: Array<[() => Error, number]> = [
       [
