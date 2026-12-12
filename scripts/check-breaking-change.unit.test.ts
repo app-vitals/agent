@@ -1306,7 +1306,7 @@ describe("Prisma migration classification (squawk)", () => {
     ],
     [
       "literal backfill of an added column",
-      "ALTER TABLE \"a\" ADD COLUMN \"x\" TEXT;\nUPDATE \"a\" SET \"x\" = 'v';",
+      'ALTER TABLE "a" ADD COLUMN "x" TEXT;\nUPDATE "a" SET "x" = \'v\';',
     ],
     [
       "referential action beside a real DELETE",
@@ -1331,7 +1331,10 @@ describe("Prisma migration classification (squawk)", () => {
     ],
     ["line comment", '-- DELETE FROM "a";\nSELECT 1;'],
     ["block comment", '/* UPDATE "a" SET "x" = 1; TRUNCATE "a"; */ SELECT 1;'],
-    ["string literal", "ALTER TABLE \"a\" ADD COLUMN \"s\" TEXT DEFAULT 'delete';"],
+    [
+      "string literal",
+      'ALTER TABLE "a" ADD COLUMN "s" TEXT DEFAULT \'delete\';',
+    ],
     ["quoted identifier", 'ALTER TABLE "a" ADD COLUMN "update" TEXT;'],
   ])("no data change (%s)", (_n, sql) => {
     expect(hasDataChange(sql)).toBe(false);
@@ -1348,7 +1351,10 @@ describe("Prisma migration classification (squawk)", () => {
     const a = mig("a");
     const sql =
       '-- DELETE FROM "a";\nALTER TABLE "a" ADD COLUMN "x" TEXT;\nUPDATE "a" SET "x" = "y";';
-    const r = await run(env, mk([a], { [a]: sql }, () => out()));
+    const r = await run(
+      env,
+      mk([a], { [a]: sql }, () => out()),
+    );
     expect(r.code).toBe(0);
   });
   test("missing squawk dependency fails closed", async () => {
