@@ -32,8 +32,11 @@ import { callerLabel } from "@app-vitals/agent-lib/request-context";
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
-import type { AgentServicesPreparer } from "./account-allowed-services.ts";
-import { toServicesMap } from "./account-service-allowlist.ts";
+import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
+import {
+  type ServicesMap,
+  toServicesMap,
+} from "./account-service-allowlist.ts";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import {
   ACCOUNT_CREATE_ERROR_MESSAGES,
@@ -420,7 +423,7 @@ export interface AdminDeps {
    * AENV-2.3: validates a services block against the account allowlist.
    * Optional (additive); PATCH with a non-null `services` is 422 without it.
    */
-  agentServices?: Pick<AgentServicesPreparer, "prepare">;
+  agentServices?: Pick<AgentServicesPreparer, "prepare" | "save">;
   /**
    * Provisions (and tears down) the workload backing an agent. Defaults to a
    * no-op when Kubernetes provisioning is disabled (preserving create/delete
@@ -2960,16 +2963,16 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     }
     // AENV-2.3: validate the services block and pin every image to its
     // allowlisted digest before anything is written.
-    let services: Record<string, object> | null | undefined;
+    let services: ServicesMap | null | undefined;
     if (body.services !== undefined) {
+      if (!deps.agentServices) {
+        throw new UnprocessableEntityError(
+          "services are not available on this deployment",
+        );
+      }
       if (body.services === null) {
         services = null;
       } else {
-        if (!deps.agentServices) {
-          throw new UnprocessableEntityError(
-            "services are not available on this deployment",
-          );
-        }
         const current = await agentService.getDetail(agentId);
         if (!current?.accountId) {
           throw new NotFoundError(`agent ${agentId} not found`);
@@ -2996,7 +2999,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const before = await readBeforeSettings(() =>
       agentService.getDetail(agentId),
     );
-    const agent = await agentService
+    const updated = await agentService
       .updateSelfHosted(agentId, {
         selfHosted: body.selfHosted,
         ...(body.podServiceAccountName !== undefined
@@ -3018,7 +3021,6 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
           : {}),
         ...(body.slackId !== undefined ? { slackId: body.slackId } : {}),
         ...(githubUsername !== undefined ? { githubUsername } : {}),
-        ...(services !== undefined ? { services } : {}),
         ...(body.trialExpiresAt !== undefined
           ? {
               trialExpiresAt: body.trialExpiresAt
@@ -3058,6 +3060,13 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         }
         throw err;
       });
+    const agent =
+      services !== undefined && deps.agentServices
+        ? {
+            ...updated,
+            services: await deps.agentServices.save(agentId, services),
+          }
+        : updated;
     auditSettingsChange(c, before, agent, {
       keys: Object.keys(body).filter(
         (k) => body[k as keyof typeof body] !== undefined,

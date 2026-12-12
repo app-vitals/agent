@@ -240,30 +240,3 @@ export function prepareServicesForSave(
   }
   return { ok: true, services: stored };
 }
-
-export interface AgentServicesPreparerDeps {
-  prisma: Pick<PrismaClient, "accountAllowedService">;
-}
-
-/** Loads the account allowlist and prepares a services document for save. */
-export class AgentServicesPreparer {
-  constructor(private readonly deps: AgentServicesPreparerDeps) {}
-
-  async prepare(
-    accountId: string,
-    yamlText: string,
-  ): Promise<PreparedServices> {
-    const rows = await this.deps.prisma.accountAllowedService.findMany({
-      where: { accountId },
-      include: { registry: { select: { host: true } } },
-    });
-    const entries: AllowlistEntryWithHost[] = rows.map((r) => ({
-      repository: r.repository,
-      tag: r.tag,
-      digest: r.digest,
-      registryHost: r.registry.host,
-      approvedAt: r.approvedAt,
-    }));
-    return prepareServicesForSave(yamlText, entries);
-  }
-}

@@ -3143,18 +3143,14 @@ describe("admin API — selfHosted field", () => {
             ...(await base.agentService.getDetail(id)),
             accountId: "acct-1",
           }),
-          updateSelfHosted: async (
-            id: string,
-            input: { services?: unknown },
-          ) => {
-            seen.saved = input.services;
-            return {
-              ...(await base.agentService.getDetail(id)),
-              services: input.services,
-            };
-          },
         } as AdminDeps["agentService"],
-        agentServices: { prepare },
+        agentServices: {
+          prepare,
+          save: async (_id: string, services: unknown) => {
+            seen.saved = services;
+            return services as never;
+          },
+        },
       } as AdminDeps;
     }
 

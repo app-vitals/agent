@@ -49,10 +49,8 @@ import { AccountLifecycle } from "./account-lifecycle.ts";
 import { AccountMemberService } from "./account-members.ts";
 import { AccountOnboardingService } from "./account-onboarding.ts";
 import { AccountServiceAllowlist } from "./account-service-allowlist.ts";
-import {
-  AgentServicesPreparer,
-  AllowedServiceAdder,
-} from "./account-allowed-services.ts";
+import { AllowedServiceAdder } from "./account-allowed-services.ts";
+import { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import { AccountRepoLookupService } from "./account-repo-lookup.ts";
 import { AccountTrialExpirySweeper } from "./account-trial-expiry-sweeper.ts";
 import { AccountTrialWarningSweeper } from "./account-trial-warning-sweeper.ts";

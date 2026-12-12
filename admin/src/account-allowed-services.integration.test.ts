@@ -9,10 +9,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { AccountRegistryService } from "./account-images.ts";
-import {
-  AgentServicesPreparer,
-  AllowedServiceAdder,
-} from "./account-allowed-services.ts";
+import { AllowedServiceAdder } from "./account-allowed-services.ts";
+import { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import { AccountServiceAllowlist } from "./account-service-allowlist.ts";
 import { ConflictError, NotFoundError } from "./errors.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
@@ -109,10 +107,7 @@ describeOrSkip("allowlist add and agent services save", () => {
     const prepared = await preparer.prepare(accountId, doc);
     expect(prepared.ok).toBe(true);
     if (!prepared.ok) return;
-    await agents.updateSelfHosted(agent.id, {
-      selfHosted: false,
-      services: prepared.services,
-    });
+    await preparer.save(agent.id, prepared.services);
     const stored = await allowlist.getAgentServices(accountId, agent.id);
     expect(stored?.db?.image).toBe(`docker.io/postgres@${D1}`);
 
@@ -122,10 +117,7 @@ describeOrSkip("allowlist add and agent services save", () => {
       allowlist.remove(accountId, entry?.id as string),
     ).rejects.toBeInstanceOf(ConflictError);
 
-    await agents.updateSelfHosted(agent.id, {
-      selfHosted: false,
-      services: null,
-    });
+    await preparer.save(agent.id, null);
     expect(await allowlist.getAgentServices(accountId, agent.id)).toBeNull();
   });
 
