@@ -395,7 +395,7 @@ export function createAccountImagesApp(
     stageConfigAudit(
       c,
       {
-        keys: [body.credential ? "credential" : ""].filter(Boolean),
+        keys: body.credential ? ["credential"] : [],
         label: registry.name,
       },
       { targetId: registry.id },
