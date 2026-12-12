@@ -164,6 +164,42 @@ describe("account registries API", () => {
     ).toBe(401);
   });
 
+  it("refuses an agent token on every registry and image route, changing nothing", async () => {
+    const { call, registries, images } = build();
+    const reg = await addRegistry(call);
+    const image = await (
+      await call("POST", "/accounts/acc1/images", {
+        registryId: reg.id,
+        repository: "team/app",
+        tag: "1.0.0",
+      })
+    ).json();
+    const snapshot = () =>
+      JSON.stringify([[...registries.rows], [...images.rows]]);
+    const before = snapshot();
+    const attempts: Array<[string, string, unknown?]> = [
+      ["GET", "/accounts/acc1/registries"],
+      [
+        "POST",
+        "/accounts/acc1/registries",
+        { name: "x", host: "ghcr.io", credential: CREDENTIAL },
+      ],
+      ["DELETE", `/accounts/acc1/registries/${reg.id}`],
+      [
+        "POST",
+        "/accounts/acc1/images",
+        { registryId: reg.id, repository: "team/other", tag: "2.0.0" },
+      ],
+      ["DELETE", `/accounts/acc1/images/${image.id}`],
+      ["POST", `/accounts/acc1/images/${image.id}/re-resolve`],
+    ];
+    for (const [method, path, body] of attempts) {
+      const res = await call(method, path, body, AGENT_TOKEN);
+      expect(`${method} ${path} ${res.status}`).toBe(`${method} ${path} 403`);
+    }
+    expect(snapshot()).toBe(before);
+  });
+
   it("rejects an invalid body with 400", async () => {
     const { call } = build();
     expect(
