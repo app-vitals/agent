@@ -8,7 +8,7 @@ Since the strict-decrypt change, with a key set a stored secret that is still pl
 
 ## What is encrypted
 
-Six groups of stores use the shared crypto and are covered by the report (`SECRET_STORE_INVENTORY`, `admin/src/secret-store-inventory.ts`):
+Seven groups of stores use the shared crypto and are covered by the report (`SECRET_STORE_INVENTORY`, `admin/src/secret-store-inventory.ts`):
 
 | Store | Column |
 |---|---|
@@ -18,6 +18,7 @@ Six groups of stores use the shared crypto and are covered by the report (`SECRE
 | MCP server credentials | `AgentMcpServer.credentialsEncrypted` |
 | Credential-route literals | `AgentCredentialRoute.literalEncrypted` |
 | MCP OAuth tokens | `McpOAuthConnection` `clientSecretEncrypted`, `accessTokenEncrypted`, `refreshTokenEncrypted` |
+| Account registry credentials | `AccountRegistry.credentialEncrypted` (write-only; the service reads only a presence flag) |
 
 Not in the report, because they already use strict crypto and refuse plain text: the enterprise GitHub App private key, `SlackConfigToken` tokens and the in-flight `McpOAuthRequest` sign-in state. The legacy `Agent.slackBotToken` and `Agent.anthropicApiKey` columns have no reader or writer.
 
