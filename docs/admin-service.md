@@ -136,7 +136,7 @@ Template system (ATP-2.1): `agent-template-merge.ts` (pure layer merging: specia
 
 | File | Role |
 |---|---|
-| `agent-provisioner.ts` | `AgentProvisioner` with `KubernetesAgentProvisioner` and `NoopAgentProvisioner`. Order: token, Secret, Deployment (PVC first; in perAgent identity mode also a K8s ServiceAccount, Anthropic service account and federation rule, with IDs saved as they are created so retries reuse them). Also `reconcile` and `deprovision`. |
+| `agent-provisioner.ts` | `AgentProvisioner` with `KubernetesAgentProvisioner` and `NoopAgentProvisioner`. Order: token, Secret, Deployment (PVC first; in perAgent identity mode also a K8s ServiceAccount, Anthropic service account and federation rule, with IDs saved as they are created so retries reuse them). When `serviceEnvironment` is configured, also creates each service pod's Deployment, Service and NetworkPolicy, and `reconcile` drift-corrects them (see `service-manifests.ts`). Also `reconcile` and `deprovision`. |
 | `agent-image-map.ts` | Per-specialty Docker image resolution (SPI-1.1): `parseAgentImageMap()` parses the `SHIPWRIGHT_AGENT_IMAGES` JSON map; `resolveImage()` returns the image for a given specialty (its own map entry, a `default` entry, or the single-image fallback). Interfaces: `AgentImageMap`, `AgentImageRef`. |
 | `agent-manifest.ts` | Pure builders for the Deployment, token Secret and RFC1123 names. Merges configured pod labels (`agent-pod-labels.ts`) into the pod template. |
 | `kubernetes-client.ts` | First-party fetch client for the in-cluster API (Deployments, Secrets, PVCs, ServiceAccounts; Services and NetworkPolicies through the separate `KubernetesNetworkingClient` interface); no `@kubernetes/client-node`. |
@@ -279,7 +279,7 @@ The GitHub repo/access cache refresher
 
 ## Key data flows
 
-- **Agent create and provision:** `POST /agents` (or the UI form) writes the Agent row; `POST /agents/{id}/provision` has the provisioner mint a scoped token, create the Secret and Deployment, plus extension-integration and chat-service tokens. With `SHIPWRIGHT_K8S_PROVISIONING` not `enabled`, the provisioner is a no-op.
+- **Agent create and provision:** `POST /agents` (or the UI form) writes the Agent row; `POST /agents/{id}/provision` has the provisioner mint a scoped token, create the Secret and Deployment, plus extension-integration and chat-service tokens. When the provisioner has a `serviceEnvironment`, it also creates the agent's service pods (Deployment, Service, NetworkPolicy per configured service). With `SHIPWRIGHT_K8S_PROVISIONING` not `enabled`, the provisioner is a no-op.
 - **Agent config fetch:** a running agent calls `GET /agents/:id/config` with its bearer token; the runtime app returns the decrypted env bundle, plugins, marketplaces, repos and author allowlists.
 - **Delete:** `deleteAgentFully()` as described above; a failed step leaves the row so the call can be retried.
 - **Account login (Google):** OAuth callback, verified-email and allowlist/membership check, then `AccountOnboardingService`: existing account member or pending invite signs in (`joinForEmail`); an unknown email gets a new account only with self-serve signup on (`provisionForEmail`), else 403. Session JWT cookie. Account is resolved per request, not stored in the JWT. PKCE, nonce and ID token validation: see [Admin login hardening](#admin-login-hardening-google-and-okta).
