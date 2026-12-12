@@ -216,7 +216,7 @@ layout (sidebar nav): `GET /admin/agents/:id` (General, the bare path) and
 |---|---|
 | General | header info and Sync Manifest, header extension cards, stat strip, Danger Zone |
 | Automation | Cron Jobs |
-| Configuration | Env vars, Credential routes, Repos, configuration extension cards, Agent Policy |
+| Configuration | Env vars, Credential routes, Services, Repos, configuration extension cards, Agent Policy |
 | Access | Owner and identities (GitHub username, GitHub Sync), Members, review/patch author allowlists, Slack access, Task Store Tokens |
 | Extensions | Tools, Plugins, Marketplaces, MCP Servers |
 
