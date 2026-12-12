@@ -10,5 +10,6 @@ export { AgentTokenService } from "../agent-tokens.ts";
 export { AgentService } from "../agents.ts";
 export type { Clock } from "../clock.ts";
 export { FixedClock, SystemClock } from "../clock.ts";
+export { TASK_STORE_POLICY } from "../default-credential-routes.ts";
 export { createAdminPrismaClient } from "../prisma-client.ts";
 export type { PrismaTransactionClient } from "../prisma-tx.ts";
