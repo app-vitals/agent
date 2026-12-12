@@ -185,6 +185,8 @@ describe("account registries API", () => {
         { name: "x", host: "ghcr.io", credential: CREDENTIAL },
       ],
       ["DELETE", `/accounts/acc1/registries/${reg.id}`],
+      ["GET", "/accounts/acc1/images"],
+      ["GET", `/accounts/acc1/images/${image.id}`],
       [
         "POST",
         "/accounts/acc1/images",
