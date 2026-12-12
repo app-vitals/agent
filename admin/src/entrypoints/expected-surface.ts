@@ -108,6 +108,7 @@ export const EXPECTED_SURFACE: Record<string, readonly string[]> = {
     "FixedClock",
     "PrismaTransactionClient",
     "SystemClock",
+    "TASK_STORE_POLICY",
     "createAdminPrismaClient",
   ],
   openapi: [

@@ -205,6 +205,38 @@ describe("task-store and chat policies", () => {
     expect(ts("GET", "/sessions/slug")).toBe("allow");
     expect(ts("GET", "/verification-checks")).toBe("allow");
   });
+  it("allows the review-pass, document, task-complete and review-id calls", () => {
+    expect(ts("POST", "/prs/p1/review-passes")).toBe("allow");
+    expect(
+      ts("PUT", "/prs/p1/review-passes/commit%3Aabc123/github-review-id"),
+    ).toBe("allow");
+    expect(ts("PATCH", "/documents/d1")).toBe("allow");
+    expect(ts("POST", "/tasks/t-1/complete")).toBe("allow");
+  });
+  it("allows only the listed method on each new path", () => {
+    expect(ts("GET", "/prs/p1/review-passes")).toBe("deny");
+    expect(ts("PATCH", "/prs/p1/review-passes")).toBe("deny");
+    expect(ts("GET", "/documents/d1")).toBe("deny");
+    expect(ts("POST", "/documents/d1")).toBe("deny");
+    expect(ts("GET", "/tasks/t-1/complete")).toBe("deny");
+    expect(ts("PATCH", "/tasks/t-1/complete")).toBe("deny");
+  });
+  it("allows PUT only on the review-id path", () => {
+    expect(ts("PUT", "/prs/p1/review-passes")).toBe("deny");
+    expect(ts("PUT", "/prs/p1/review-passes/c1")).toBe("deny");
+    expect(ts("PUT", "/prs/p1")).toBe("deny");
+    expect(ts("PUT", "/tasks/t-1")).toBe("deny");
+    expect(ts("PUT", "/documents/d1")).toBe("deny");
+    expect(ts("PUT", "/tokens")).toBe("deny");
+  });
+  it("denies DELETE on the new and lock paths", () => {
+    expect(ts("DELETE", "/sessions/s1/lock")).toBe("deny");
+    expect(ts("DELETE", "/documents/d1")).toBe("deny");
+    expect(ts("DELETE", "/prs/p1/review-passes")).toBe("deny");
+    expect(ts("DELETE", "/prs/p1/review-passes/c1/github-review-id")).toBe(
+      "deny",
+    );
+  });
   it("denies token minting, admin routes and deletes", () => {
     expect(ts("POST", "/tokens")).toBe("deny");
     expect(ts("GET", "/tokens")).toBe("deny");
