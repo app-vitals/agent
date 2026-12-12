@@ -5,7 +5,9 @@
  * compose-style service, a hardened Deployment, a ClusterIP Service, an
  * ingress-only NetworkPolicy admitting just the owning agent pod, and a Secret
  * holding a generated credential. Tenant agents additionally get one
- * Egress-only NetworkPolicy allowing them to reach their own service pods.
+ * Egress-only NetworkPolicy allowing them to reach their own service pods,
+ * and their service pods carry the tenant label so the chart's tenant
+ * NetworkPolicy sandboxes their egress exactly as it does the agent pod's.
  *
  * No fs, no network, no clock: the only nondeterminism is the injected
  * `ServiceCredentialGenerator`.
@@ -311,6 +313,13 @@ function buildDeployment(
             [NAME_LABEL]: SERVICE_APP_NAME,
             [INSTANCE_LABEL]: name,
             ...labels,
+            // A tenant's service runs a tenant-chosen image/command, so it gets
+            // the same egress sandbox as the tenant agent pod: the chart's
+            // tenant NetworkPolicy selects this label and limits egress to DNS,
+            // the platform peers and the public internet minus RFC1918 and
+            // link-local (no metadata service). Pod template only; the
+            // Deployment selector stays agent/service scoped.
+            ...(agent.tenant ? { [TENANT_LABEL]: "true" } : {}),
           },
         },
         spec: {
@@ -359,8 +368,10 @@ function buildService(
 }
 
 /**
- * Ingress-only: policyTypes is ["Ingress"] and there is no `egress` key, so
- * the service pod's egress is untouched. The sole peer is a podSelector for the
+ * Ingress-only: policyTypes is ["Ingress"] and there is no `egress` key. For
+ * tenant agents the service pod's egress is restricted by the chart's tenant
+ * NetworkPolicy via the tenant pod label (see buildDeployment); its ingress
+ * rule (admin pods only) is additive with this one. The sole peer is a podSelector for the
  * owning agent's pods (no namespaceSelector, so same namespace only).
  */
 function buildIngressPolicy(

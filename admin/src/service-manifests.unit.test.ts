@@ -265,6 +265,29 @@ describe("renderServiceEnvironment", () => {
     expect(plain.networkPolicies.some((p) => hasEgress(p))).toBe(false);
   });
 
+  it("tenant service pods carry the tenant label; non-tenant pods do not", () => {
+    const tenant = renderServiceEnvironment(
+      opts({ agent: { id: "Agent_One", namespace: "ns", tenant: true } }),
+    );
+    for (const d of tenant.deployments) {
+      const podLabels = d.spec.template.metadata.labels as Record<
+        string,
+        string
+      >;
+      expect(podLabels[TENANT_LABEL]).toBe("true");
+      // The selector stays agent/service scoped; the label is pod-only.
+      expect(d.spec.selector.matchLabels).not.toHaveProperty(TENANT_LABEL);
+    }
+    const plain = renderServiceEnvironment(opts());
+    for (const d of plain.deployments) {
+      const podLabels = d.spec.template.metadata.labels as Record<
+        string,
+        string
+      >;
+      expect(podLabels).not.toHaveProperty(TENANT_LABEL);
+    }
+  });
+
   it("labels every resource and keeps names RFC1123 within 63 chars", () => {
     const out = renderServiceEnvironment(
       opts({ agent: { id: "A".repeat(80), namespace: "ns", tenant: true } }),
@@ -304,6 +327,27 @@ describe("renderServiceEnvironment", () => {
     );
     expect(
       Buffer.from(out.secrets[0]?.data.credential ?? "", "base64").toString(),
+    ).toBe("fresh");
+  });
+
+  it("rejects a collision with any agent credential, not just one", () => {
+    const out = renderServiceEnvironment(
+      opts({
+        agentCredentials: ["a1", "a2"],
+        credentialGenerator: seqGenerator(["a2", "fresh"]),
+      }),
+    );
+    expect(
+      Buffer.from(out.secrets[0]?.data.credential ?? "", "base64").toString(),
+    ).toBe("fresh");
+    const first = renderServiceEnvironment(
+      opts({
+        agentCredentials: ["a1", "a2"],
+        credentialGenerator: seqGenerator(["a1", "fresh"]),
+      }),
+    );
+    expect(
+      Buffer.from(first.secrets[0]?.data.credential ?? "", "base64").toString(),
     ).toBe("fresh");
   });
 
