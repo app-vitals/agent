@@ -85,9 +85,11 @@ import type {
   KubernetesContainer,
   KubernetesDeployment,
   KubernetesEnvVar,
+  KubernetesSecret,
   PvcSpec,
   SecretSpec,
 } from "./kubernetes-client.ts";
+import { secretBody } from "./kubernetes-client.ts";
 import type { PodServiceAccountConfig } from "./pod-service-account-config.ts";
 import {
   provisionableIntegrations,
@@ -933,32 +935,70 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
     return `${resourceName}-pull`;
   }
 
+  /** The desired pull Secret spec, or null when the image needs none. */
+  private pullSecretSpecFor(
+    resourceName: string,
+    assigned: AssignedAccountImage | null,
+  ): SecretSpec | null {
+    const cred = assigned?.pullCredential;
+    if (!cred) return null;
+    return buildImagePullSecretSpec({
+      name: this.pullSecretNameFor(resourceName),
+      registry: cred.registry,
+      username: cred.username,
+      password: cred.password,
+    });
+  }
+
+  /**
+   * True when the live pull Secret differs from `spec` (type or any data
+   * key), or does not exist. Compares encoded values only; never logs them.
+   */
+  private async pullSecretContentDrifted(spec: SecretSpec): Promise<boolean> {
+    let live: KubernetesSecret;
+    try {
+      live = await this.k8s.getSecret(this.config.namespace, spec.name);
+    } catch (err) {
+      if (isNotFound(err)) return true;
+      throw err;
+    }
+    const want = secretBody(this.config.namespace, spec);
+    if (live.type !== want.type) return true;
+    const liveData = live.data ?? {};
+    const keys = new Set([...Object.keys(liveData), ...Object.keys(want.data)]);
+    for (const key of keys) {
+      if (liveData[key] !== want.data[key]) return true;
+    }
+    return false;
+  }
+
   /**
    * Create the pull Secret for an assigned image whose registry has a
-   * credential. Returns true when this call created it. An existing Secret is
-   * left as it is.
+   * credential. Returns true when this call created it. An existing Secret
+   * whose content differs (registry change, credential rotation) is replaced.
    */
   private async ensurePullSecret(
     resourceName: string,
     assigned: AssignedAccountImage | null,
   ): Promise<boolean> {
-    const cred = assigned?.pullCredential;
-    if (!cred) return false;
+    const spec = this.pullSecretSpecFor(resourceName, assigned);
+    if (!spec) return false;
     try {
-      await this.k8s.createSecret(
-        this.config.namespace,
-        buildImagePullSecretSpec({
-          name: this.pullSecretNameFor(resourceName),
-          registry: cred.registry,
-          username: cred.username,
-          password: cred.password,
-        }),
-      );
+      await this.k8s.createSecret(this.config.namespace, spec);
       return true;
     } catch (err) {
       if (!isConflict(err)) throw err;
-      return false;
     }
+    if (!(await this.pullSecretContentDrifted(spec))) return false;
+    // The client has no update verb; delete then recreate. A pull runs only
+    // when a pod starts, so the brief gap only delays a pull already failing.
+    try {
+      await this.k8s.deleteSecret(this.config.namespace, spec.name);
+    } catch (err) {
+      if (!isNotFound(err)) throw err;
+    }
+    await this.k8s.createSecret(this.config.namespace, spec);
+    return false;
   }
 
   private pvcNameFor(resourceName: string, slug?: string): string {
@@ -1626,6 +1666,16 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
             (wantsPullSecret
               ? !livePullSecrets.includes(pullSecretName)
               : livePullSecrets.includes(pullSecretName));
+          // The Secret's content must match too: a registry move or a
+          // credential rotation otherwise leaves stale auth behind.
+          const desiredPullSecret = this.pullSecretSpecFor(
+            resourceName,
+            assigned,
+          );
+          const pullSecretContentDrift =
+            !policyOnly &&
+            desiredPullSecret !== null &&
+            (await this.pullSecretContentDrifted(desiredPullSecret));
           const desired = desiredDeployment.spec.template.spec.containers[0];
           const desiredLabels = desiredDeployment.spec.template.metadata.labels;
           // Manage only configured keys; preserve labels owned by other actors.
@@ -1666,6 +1716,7 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
             (labelsDrifted ||
               containerDrift ||
               pullSecretDrift ||
+              pullSecretContentDrift ||
               policy ||
               federation ||
               podIdentity)

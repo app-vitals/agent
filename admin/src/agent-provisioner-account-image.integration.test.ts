@@ -195,6 +195,77 @@ describe("account image provisioning", () => {
     );
   });
 
+  const pullAuths = async (id: string) =>
+    JSON.parse(
+      Buffer.from(
+        (await k8s.getSecret(NS, `${id}-pull`)).data[
+          ".dockerconfigjson"
+        ] as string,
+        "base64",
+      ).toString(),
+    ).auths;
+
+  it("reassigning across registries replaces the pull Secret on reconcile", async () => {
+    assigned.set("agent-a", assignment("sha256:aaa"));
+    await provisioner.provision("agent-a");
+    expect(Object.keys(await pullAuths("agent-a"))).toEqual([
+      "registry.example",
+    ]);
+
+    assigned.set("agent-a", {
+      repository: "other.example/team/agent",
+      digest: "sha256:yyy",
+      pullCredential: {
+        registry: "other.example",
+        username: "other-puller",
+        password: "other-credential-value",
+      },
+    });
+    const res = await provisioner.reconcile([{ id: "agent-a" }]);
+    expect(res.failed).toEqual([]);
+    expect(res.updated).toEqual(["agent-a"]);
+    expect(await image("agent-a")).toBe("other.example/team/agent@sha256:yyy");
+    const auths = await pullAuths("agent-a");
+    expect(Object.keys(auths)).toEqual(["other.example"]);
+    expect(auths["other.example"].username).toBe("other-puller");
+    expect(
+      (await k8s.getDeployment(NS, "agent-a")).spec.template.spec
+        .imagePullSecrets,
+    ).toEqual([{ name: "agent-a-pull" }]);
+
+    // Steady state again.
+    const steady = await provisioner.reconcile([{ id: "agent-a" }]);
+    expect(steady.updated).toEqual([]);
+  });
+
+  it("a rotated credential on the same image refreshes the pull Secret", async () => {
+    assigned.set("agent-a", assignment("sha256:aaa"));
+    await provisioner.provision("agent-a");
+    assigned.set("agent-a", {
+      ...assignment("sha256:aaa"),
+      pullCredential: {
+        registry: "registry.example",
+        username: "puller",
+        password: "rotated-credential-value",
+      },
+    });
+    const dry = await provisioner.reconcile([{ id: "agent-a" }], {
+      dryRun: true,
+    });
+    expect(dry.updated).toEqual(["agent-a"]);
+    expect((await pullAuths("agent-a"))["registry.example"].password).toBe(
+      PASSWORD,
+    );
+    const res = await provisioner.reconcile([{ id: "agent-a" }]);
+    expect(res.updated).toEqual(["agent-a"]);
+    expect((await pullAuths("agent-a"))["registry.example"].password).toBe(
+      "rotated-credential-value",
+    );
+    expect(logged.join("\n")).not.toContain("rotated-credential-value");
+    const steady = await provisioner.reconcile([{ id: "agent-a" }]);
+    expect(steady.updated).toEqual([]);
+  });
+
   it("the pull credential appears only in the pull Secret", async () => {
     assigned.set("agent-a", assignment("sha256:aaa"));
     await provisioner.provision("agent-a");
