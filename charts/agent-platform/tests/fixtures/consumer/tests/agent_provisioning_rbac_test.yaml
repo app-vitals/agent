@@ -67,7 +67,75 @@ tests:
           value: ["create", "get", "delete"]
       - lengthEqual:
           path: rules
-          count: 4
+          count: 6
+
+  - it: grants create/get/list/patch/delete on Services (core) and NetworkPolicies (networking.k8s.io) in the agent namespace only
+    template: templates/agent-provisioning-rbac.yaml
+    documentIndex: 0
+    set:
+      agent.provisioning.enabled: true
+      agent.provisioning.namespace: agents
+    release:
+      name: r
+      namespace: shipwright-ns
+    asserts:
+      - isKind:
+          of: Role
+      - equal:
+          path: metadata.namespace
+          value: agents
+      - equal:
+          path: rules[4].apiGroups
+          value: [""]
+      - equal:
+          path: rules[4].resources
+          value: ["services"]
+      - equal:
+          path: rules[4].verbs
+          value: ["create", "get", "list", "patch", "delete"]
+      - equal:
+          path: rules[5].apiGroups
+          value: ["networking.k8s.io"]
+      - equal:
+          path: rules[5].resources
+          value: ["networkpolicies"]
+      - equal:
+          path: rules[5].verbs
+          value: ["create", "get", "list", "patch", "delete"]
+      - lengthEqual:
+          path: rules
+          count: 6
+
+  - it: leaves the existing Role rules unchanged and renders no cluster-scoped RBAC alongside the new rules
+    template: templates/agent-provisioning-rbac.yaml
+    set:
+      agent.provisioning.enabled: true
+    release:
+      name: r
+      namespace: shipwright-ns
+    asserts:
+      - hasDocuments:
+          count: 2
+      - documentIndex: 0
+        equal:
+          path: metadata.namespace
+          value: shipwright-ns
+      - documentIndex: 0
+        equal:
+          path: rules[0].verbs
+          value: ["create", "get", "list", "patch", "update", "delete"]
+      - documentIndex: 0
+        equal:
+          path: rules[1].verbs
+          value: ["create", "get", "delete"]
+      - documentIndex: 0
+        equal:
+          path: rules[4].resources
+          value: ["services"]
+      - documentIndex: 0
+        equal:
+          path: rules[5].resources
+          value: ["networkpolicies"]
 
   - it: binds the Role to the admin ServiceAccount via a RoleBinding (cross-namespace mode)
     template: templates/agent-provisioning-rbac.yaml
@@ -162,7 +230,7 @@ tests:
           value: ["create", "get", "delete"]
       - lengthEqual:
           path: rules
-          count: 4
+          count: 6
 
   - it: binds the Role to the admin ServiceAccount via a RoleBinding (same-namespace mode)
     template: templates/agent-provisioning-rbac.yaml
