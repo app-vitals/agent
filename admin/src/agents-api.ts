@@ -2872,7 +2872,8 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       }
     }
     // AENV-1.3: image assignment — platform-admin only; the image must belong
-    // to the agent's own account (a foreign or unknown id is the same 422).
+    // to the agent's effective account (the one in the body when it moves the
+    // agent). A foreign or unknown id is the same 422.
     if (body.imageId !== undefined) {
       if (c.get("isAdmin") !== true) {
         throw new ForbiddenError("Admin access required to change imageId");
@@ -2885,8 +2886,9 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         if (!deps.accountImageService) {
           throw new ConflictError("image assignment is not configured");
         }
+        const effectiveAccountId = body.accountId ?? current.accountId;
         const found = await deps.accountImageService
-          .get(current.accountId as string, body.imageId)
+          .get(effectiveAccountId as string, body.imageId)
           .then(
             () => true,
             (err: unknown) => {
@@ -2899,6 +2901,18 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
             "imageId must name an image of the agent's account",
           );
         }
+      }
+    } else if (body.accountId !== undefined) {
+      // Moving an agent that has an image would leave it pointing at the old
+      // account's image: the caller must set or clear imageId in the same PATCH.
+      const current = await agentService.getDetail(agentId);
+      if (!current) {
+        throw new NotFoundError(`agent ${agentId} not found`);
+      }
+      if (current.imageId != null && body.accountId !== current.accountId) {
+        throw new UnprocessableEntityError(
+          "changing accountId requires imageId (set or null) while the agent has an image assigned",
+        );
       }
     }
     // selfHosted — platform-admin only to change: a self-hosted agent may mint

@@ -8913,7 +8913,7 @@ describe("admin API — PATCH /agents/:id imageId (AENV-1.3)", () => {
     cookie = await makeSessionCookie();
   });
 
-  function imageDeps() {
+  function imageDeps(currentImageId: string | null = null) {
     const base = makeMockDeps();
     const updates: Array<Record<string, unknown>> = [];
     const deps: AdminDeps = {
@@ -8922,6 +8922,7 @@ describe("admin API — PATCH /agents/:id imageId (AENV-1.3)", () => {
         get: async (accountId: string, id: string) => {
           if (accountId === "acc-own" && id === "img-own")
             return { id } as never;
+          if (accountId === "acc-b" && id === "img-b") return { id } as never;
           throw new NotFoundError("Image not found");
         },
       },
@@ -8940,6 +8941,7 @@ describe("admin API — PATCH /agents/:id imageId (AENV-1.3)", () => {
                 restrictSlackToMembers: false,
                 specialty: "coding",
                 accountId: "acc-own",
+                imageId: currentImageId,
                 createdAt: new Date("2024-01-01"),
                 updatedAt: new Date("2024-01-01"),
                 missingRequiredEnv: [],
@@ -8967,13 +8969,13 @@ describe("admin API — PATCH /agents/:id imageId (AENV-1.3)", () => {
     return { deps, updates };
   }
 
-  function patch(deps: AdminDeps, body: unknown) {
+  function patch(deps: AdminDeps, body: unknown, sessionCookie = cookie) {
     return createAdminApp(deps).request(`/agents/${AGENT_ID}`, {
       method: "PATCH",
       body: JSON.stringify(body),
       headers: {
         "Content-Type": "application/json",
-        Cookie: `admin_session=${cookie}`,
+        Cookie: `admin_session=${sessionCookie}`,
       },
     });
   }
@@ -8999,5 +9001,60 @@ describe("admin API — PATCH /agents/:id imageId (AENV-1.3)", () => {
     const res = await patch(deps, { imageId: "img-other-account" });
     expect(res.status).toBe(422);
     expect(updates).toHaveLength(0);
+  });
+
+  it("non-admin account owner gets 403 and nothing changes", async () => {
+    const { deps: imgDeps, updates } = imageDeps();
+    const deps: AdminDeps = {
+      ...imgDeps,
+      callerScopeResolver: async () => ({
+        kind: "scoped",
+        accountId: "acc-own",
+        agentIds: [AGENT_ID],
+        role: "owner",
+      }),
+    };
+    const ownerCookie = await sign(
+      {
+        isAdmin: false,
+        userId: "user-acct",
+        email: "owner@acc-own.example.com",
+        iat: Math.floor(Date.now() / 1000),
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      },
+      SESSION_SECRET,
+      "HS256",
+    );
+    const res = await patch(deps, { imageId: "img-own" }, ownerCookie);
+    expect(res.status).toBe(403);
+    expect(updates).toHaveLength(0);
+  });
+
+  it("validates imageId against the new account when accountId changes too", async () => {
+    const { deps, updates } = imageDeps();
+    const res = await patch(deps, { accountId: "acc-b", imageId: "img-own" });
+    expect(res.status).toBe(422);
+    expect(updates).toHaveLength(0);
+  });
+
+  it("assigns an image of the new account alongside the account move", async () => {
+    const { deps, updates } = imageDeps("img-own");
+    const res = await patch(deps, { accountId: "acc-b", imageId: "img-b" });
+    expect(res.status).toBe(200);
+    expect(updates[0]).toMatchObject({ accountId: "acc-b", imageId: "img-b" });
+  });
+
+  it("rejects an account move that would keep the old account's image", async () => {
+    const { deps, updates } = imageDeps("img-own");
+    const res = await patch(deps, { accountId: "acc-b" });
+    expect(res.status).toBe(422);
+    expect(updates).toHaveLength(0);
+  });
+
+  it("allows an account move that clears the image", async () => {
+    const { deps, updates } = imageDeps("img-own");
+    const res = await patch(deps, { accountId: "acc-b", imageId: null });
+    expect(res.status).toBe(200);
+    expect(updates[0]).toMatchObject({ accountId: "acc-b", imageId: null });
   });
 });
