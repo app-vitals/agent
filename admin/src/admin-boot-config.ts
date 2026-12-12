@@ -11,6 +11,7 @@
 
 import { join } from "node:path";
 import type { PrismaClient } from "../prisma/client/client.ts";
+import { PrismaAccountImageSource } from "./account-image-source.ts";
 import { AgentAnthropicIdentityService } from "./agent-anthropic-identity.ts";
 import { parseAgentImageMap } from "./agent-image-map.ts";
 import type { AgentAnthropicFederation } from "./agent-manifest.ts";
@@ -42,6 +43,7 @@ import {
   provisionableIntegrations,
   type ServiceIntegration,
 } from "./service-integration.ts";
+import { makeStrictTokenCrypto } from "./token-crypto.ts";
 
 // ─── Migration preflight ──────────────────────────────────────────────────────
 
@@ -216,6 +218,14 @@ export function buildProvisioner(
     image,
     imageTag,
     ...(images ? { images } : {}),
+    ...(prisma
+      ? {
+          accountImages: new PrismaAccountImageSource(
+            prisma,
+            makeStrictTokenCrypto(),
+          ),
+        }
+      : {}),
     ...(podLabels ? { podLabels } : {}),
     apiUrl,
     ...(replicas !== undefined && Number.isFinite(replicas)

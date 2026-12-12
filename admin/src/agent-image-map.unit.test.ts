@@ -66,3 +66,38 @@ describe("resolveImage", () => {
     });
   });
 });
+
+describe("resolveImage with an assigned account image", () => {
+  const map = parseAgentImageMap(json);
+  const assigned = {
+    repository: "registry.example/team/agent",
+    digest: "sha256:abc123",
+  };
+
+  it("prefers the account image over the specialty map and the default", () => {
+    expect(resolveImage(fallback, map, "reviewer", assigned)).toEqual({
+      repository: "registry.example/team/agent",
+      tag: "",
+      digest: "sha256:abc123",
+    });
+    expect(resolveImage(fallback, undefined, undefined, assigned).digest).toBe(
+      "sha256:abc123",
+    );
+  });
+
+  it("adds the sha256 prefix to a bare digest", () => {
+    const ref = resolveImage(fallback, undefined, null, {
+      repository: "r/a",
+      digest: "abc123",
+    });
+    expect(ref.digest).toBe("sha256:abc123");
+  });
+
+  it("falls through to the specialty map then the default when none is assigned", () => {
+    expect(resolveImage(fallback, map, "reviewer", null)).toEqual({
+      repository: "ghcr.io/x/reviewer",
+      tag: "2.0.0",
+    });
+    expect(resolveImage(fallback, map, "other", undefined)).toEqual(fallback);
+  });
+});

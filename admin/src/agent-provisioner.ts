@@ -45,8 +45,10 @@ import type {
   AgentAnthropicIdentityService,
 } from "./agent-anthropic-identity.ts";
 import {
+  type AccountImageSource,
   type AgentImageMap,
   type AgentImageRef,
+  type AssignedAccountImage,
   resolveImage,
 } from "./agent-image-map.ts";
 import {
@@ -58,6 +60,7 @@ import {
   ANTHROPIC_TOKEN_VOLUME,
   buildAgentDeploymentManifest,
   buildAgentSecretManifest,
+  buildImagePullSecretSpec,
   CLAUDE_POLICY_HASH_ANNOTATION,
   CLAUDE_POLICY_MOUNT_PATH,
   CLAUDE_POLICY_VOLUME,
@@ -254,6 +257,13 @@ export interface KubernetesAgentProvisionerConfig {
    * the restrictions apply only on deployments with open signup.
    */
   tenantPodRestrictions?: boolean;
+  /**
+   * Where an agent's assigned account image comes from (AENV-1.4). An assigned
+   * image wins over the specialty map and the default, runs by digest, and, if
+   * its registry has a credential, gets a per-agent pull Secret. Unset: no
+   * agent has an account image.
+   */
+  accountImages?: AccountImageSource;
   /** Namespace the agent resources live in. */
   namespace: string;
   /** Agent container image (without tag). */
@@ -899,12 +909,56 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
   }
 
   /** The image an agent of `specialty` runs (see resolveImage). */
-  private resolveImage(specialty?: string | null): AgentImageRef {
+  private resolveImage(
+    specialty?: string | null,
+    assigned?: AssignedAccountImage | null,
+  ): AgentImageRef {
     return resolveImage(
       { repository: this.config.image, tag: this.config.imageTag },
       this.config.images,
       specialty,
+      assigned,
     );
+  }
+
+  /** The agent's assigned account image, or null (none / not configured). */
+  private async assignedImageOf(
+    agentId: string,
+  ): Promise<AssignedAccountImage | null> {
+    return (await this.config.accountImages?.get(agentId)) ?? null;
+  }
+
+  /** Name of the agent's image pull Secret (derived from the agent name). */
+  private pullSecretNameFor(resourceName: string): string {
+    return `${resourceName}-pull`;
+  }
+
+  /**
+   * Create the pull Secret for an assigned image whose registry has a
+   * credential. Returns true when this call created it. An existing Secret is
+   * left as it is.
+   */
+  private async ensurePullSecret(
+    resourceName: string,
+    assigned: AssignedAccountImage | null,
+  ): Promise<boolean> {
+    const cred = assigned?.pullCredential;
+    if (!cred) return false;
+    try {
+      await this.k8s.createSecret(
+        this.config.namespace,
+        buildImagePullSecretSpec({
+          name: this.pullSecretNameFor(resourceName),
+          registry: cred.registry,
+          username: cred.username,
+          password: cred.password,
+        }),
+      );
+      return true;
+    } catch (err) {
+      if (!isConflict(err)) throw err;
+      return false;
+    }
   }
 
   private pvcNameFor(resourceName: string, slug?: string): string {
@@ -977,14 +1031,19 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
     federation: AgentAnthropicFederation | undefined,
     podServiceAccountName?: string | null,
     specialty?: string,
+    assigned?: AssignedAccountImage | null,
   ) {
     const resourceName = this.resourceName(agentId);
-    const { repository, tag } = this.resolveImage(specialty);
+    const { repository, tag, digest } = this.resolveImage(specialty, assigned);
     return buildAgentDeploymentManifest({
       agentId,
       namespace: this.config.namespace,
       image: repository,
       imageTag: tag,
+      ...(digest ? { imageDigest: digest } : {}),
+      ...(assigned?.pullCredential
+        ? { imagePullSecretName: this.pullSecretNameFor(resourceName) }
+        : {}),
       apiUrl: this.config.apiUrl,
       pvcName: this.pvcNameFor(resourceName, slug),
       secretName: this.secretNameFor(resourceName),
@@ -1236,6 +1295,7 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
     federation: AgentAnthropicFederation | undefined,
   ): Promise<ProvisionResult> {
     const { secretName } = result;
+    const assigned = await this.assignedImageOf(agentId);
 
     // 2. Token — mint only when the Secret does NOT already exist. If the Secret
     //    is already present (a prior provision completed or partially ran), we
@@ -1315,6 +1375,13 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
     //    roll the Secret back (best-effort) so a retry starts clean and never
     //    leaks a half-provisioned state. The PVC is NOT rolled back (data safety).
     //    Also revoke any integration and chat-service tokens minted in THIS call.
+    // The image pull Secret (account image with a registry credential) is
+    // created before the Deployment that references it.
+    const pullSecretCreated = await this.ensurePullSecret(
+      result.resourceName,
+      assigned,
+    );
+    const pullSecretName = this.pullSecretNameFor(result.resourceName);
     try {
       await this.k8s.createDeploymentManifest(
         this.config.namespace,
@@ -1325,9 +1392,11 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
           federation,
           opts?.podServiceAccountName,
           opts?.specialty,
+          assigned,
         ),
       );
     } catch (err) {
+      if (pullSecretCreated) await this.deleteSecretBestEffort(pullSecretName);
       if (isConflict(err)) {
         // Deployment already exists — idempotent success. But if we minted and
         // created a NEW Secret in THIS call, the pre-existing Deployment isn't
@@ -1407,6 +1476,7 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
     // agents don't leak storage indefinitely.
     await this.deleteDeploymentBestEffort(resourceName);
     await this.deleteSecretBestEffort(secretName);
+    await this.deleteSecretBestEffort(this.pullSecretNameFor(resourceName));
     await this.deletePvcBestEffort(pvcName);
   }
 
@@ -1532,6 +1602,7 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
             }
             migrated.push(agent.id);
           }
+          const assigned = await this.assignedImageOf(agent.id);
           const desiredDeployment = this.deploymentManifestFor(
             agent.id,
             agent.slug,
@@ -1539,7 +1610,22 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
             desiredFederation,
             agent.podServiceAccountName,
             agent.specialty,
+            assigned,
           );
+          // Image pull Secret wiring (AENV-1.4): the Deployment must reference
+          // the agent's pull Secret exactly when its image needs one.
+          const pullSecretName = this.pullSecretNameFor(resourceName);
+          const wantsPullSecret = assigned?.pullCredential !== undefined;
+          const livePullSecrets = (
+            (deployment.spec.template.spec.imagePullSecrets ?? []) as Array<{
+              name?: string;
+            }>
+          ).map((e) => e.name);
+          const pullSecretDrift =
+            !policyOnly &&
+            (wantsPullSecret
+              ? !livePullSecrets.includes(pullSecretName)
+              : livePullSecrets.includes(pullSecretName));
           const desired = desiredDeployment.spec.template.spec.containers[0];
           const desiredLabels = desiredDeployment.spec.template.metadata.labels;
           // Manage only configured keys; preserve labels owned by other actors.
@@ -1579,6 +1665,7 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
             desired &&
             (labelsDrifted ||
               containerDrift ||
+              pullSecretDrift ||
               policy ||
               federation ||
               podIdentity)
@@ -1647,6 +1734,9 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
                 ? { annotations: policy.annotations }
                 : {}),
             };
+            if (!dryRun && wantsPullSecret) {
+              await this.ensurePullSecret(resourceName, assigned);
+            }
             if (!dryRun)
               await this.k8s.patchDeployment(
                 this.config.namespace,
@@ -1670,6 +1760,15 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
                         : {}),
                       spec: {
                         ...serviceAccount,
+                        ...(pullSecretDrift
+                          ? {
+                              imagePullSecrets: [
+                                wantsPullSecret
+                                  ? { name: pullSecretName }
+                                  : { name: pullSecretName, $patch: "delete" },
+                              ],
+                            }
+                          : {}),
                         ...(includeContainer
                           ? { containers: [container] }
                           : {}),
@@ -1679,6 +1778,9 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
                   },
                 },
               );
+            if (!dryRun && !wantsPullSecret && pullSecretDrift) {
+              await this.deleteSecretBestEffort(pullSecretName);
+            }
             updated.push(agent.id);
           }
         } catch (err) {
