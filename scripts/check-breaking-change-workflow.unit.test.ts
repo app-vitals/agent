@@ -29,6 +29,8 @@ describe("breaking-change gate wiring", () => {
     expect(step.env.PR_NUMBER).toContain("pull_request.number");
     expect(step.env.PR_BASE_SHA).toContain("base.sha");
     expect(step.env.PR_HEAD_SHA).toContain("head.sha");
+    expect(step.env.PR_TITLE).toBe("${{ github.event.pull_request.title }}");
+    expect(step.env.PR_BODY).toBe("${{ github.event.pull_request.body }}");
     expect(step.run).not.toContain("${{");
   });
   test("has no override label and no `if` that bypasses it", () => {

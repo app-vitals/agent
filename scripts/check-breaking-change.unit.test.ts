@@ -23,6 +23,7 @@ import {
   createTaskStoreClient,
   evaluate,
   HELP_CATALOGUE_PATH,
+  hasMajorMarker,
   hasSquawkSuppression,
   hasUniqueIndexCreation,
   interpretOasdiff,
@@ -333,6 +334,8 @@ describe("OpenAPI classification", () => {
     SHIPWRIGHT_TASK_STORE_URL: "https://ts",
     SHIPWRIGHT_TASK_STORE_TOKEN: "t",
     DOWNSTREAM_CONSUMERS_URL: "https://c",
+    PR_TITLE: "feat!: change",
+    PR_BODY: "",
   };
   const mk = (
     files: string[],
@@ -584,6 +587,8 @@ describe("exported TypeScript classification", () => {
     SHIPWRIGHT_TASK_STORE_URL: "https://ts",
     SHIPWRIGHT_TASK_STORE_TOKEN: "t",
     DOWNSTREAM_CONSUMERS_URL: "https://c",
+    PR_TITLE: "feat!: change",
+    PR_BODY: "",
   };
   const TS_PATHS = [
     ...PATHS,
@@ -936,6 +941,8 @@ describe("Prisma migration classification (squawk)", () => {
     SHIPWRIGHT_TASK_STORE_URL: "https://ts",
     SHIPWRIGHT_TASK_STORE_TOKEN: "t",
     DOWNSTREAM_CONSUMERS_URL: "https://c",
+    PR_TITLE: "feat!: change",
+    PR_BODY: "",
   };
   const finding = (rule: string) => ({
     file: "migration.sql",
@@ -1445,6 +1452,8 @@ describe("help catalogue anchor pairing", () => {
     SHIPWRIGHT_TASK_STORE_URL: "https://ts",
     SHIPWRIGHT_TASK_STORE_TOKEN: "t",
     DOWNSTREAM_CONSUMERS_URL: "https://c",
+    PR_TITLE: "feat!: change",
+    PR_BODY: "",
   };
   const cat = (entries: [string, string, string][]) =>
     `export interface HelpEntry {\n  anchor: string;\n}\n\nexport const HELP_CATALOGUE = {\n${entries
@@ -1883,5 +1892,116 @@ describe("per-surface verdicts and break detail", () => {
     test("unclassifiedLines is empty for no files", () => {
       expect(unclassifiedLines([])).toEqual([]);
     });
+  });
+});
+
+describe("hasMajorMarker", () => {
+  test("title with ! before the colon, with or without a scope", () => {
+    expect(hasMajorMarker("feat!: drop endpoint", "")).toBe(true);
+    expect(hasMajorMarker("feat(api)!: drop endpoint", "")).toBe(true);
+    expect(hasMajorMarker("refactor(a-b)!: x", "")).toBe(true);
+  });
+  test("BREAKING CHANGE footer line in the body", () => {
+    expect(hasMajorMarker("feat: x", "text\n\nBREAKING CHANGE: gone")).toBe(
+      true,
+    );
+    expect(hasMajorMarker("feat: x", "BREAKING-CHANGE: gone")).toBe(true);
+    expect(hasMajorMarker("feat: x", "a\r\nBREAKING CHANGE: gone")).toBe(true);
+  });
+  test("neither marker", () => {
+    expect(hasMajorMarker("feat: x", "")).toBe(false);
+    expect(hasMajorMarker("feat(api): x", "no marker")).toBe(false);
+    expect(hasMajorMarker("feat: wow!", "")).toBe(false);
+    expect(hasMajorMarker("!: x", "")).toBe(false);
+  });
+  test("footer must start a line and is case-sensitive", () => {
+    expect(hasMajorMarker("feat: x", "see BREAKING CHANGE: gone")).toBe(false);
+    expect(hasMajorMarker("feat: x", "breaking change: gone")).toBe(false);
+  });
+});
+
+describe("major marker gate", () => {
+  const env = {
+    GITHUB_EVENT_NAME: "pull_request",
+    GITHUB_REPOSITORY: REPO,
+    PR_NUMBER: "7",
+    PR_BASE_SHA: "basesha",
+    PR_HEAD_SHA: "headsha",
+    SHIPWRIGHT_TASK_STORE_URL: "https://ts",
+    SHIPWRIGHT_TASK_STORE_TOKEN: "t",
+    DOWNSTREAM_CONSUMERS_URL: "https://c",
+  };
+  const FILE = "chat/openapi.json";
+  const deps = (status: number) => ({
+    contractPaths: PATHS,
+    changedFiles: () => [FILE],
+    mergeBase: () => "mb",
+    readSpec: () => SPEC(),
+    oasdiff: () => ({ status }),
+    makeClients: () => fakes({ pr: [{ id: "T-1" }], consumers: [] }),
+  });
+  test("breaking with a ! title passes", async () => {
+    const r = await run({ ...env, PR_TITLE: "feat!: x", PR_BODY: "" }, deps(1));
+    expect(r.code).toBe(0);
+  });
+  test("breaking with a scoped ! title passes", async () => {
+    const r = await run(
+      { ...env, PR_TITLE: "feat(api)!: x", PR_BODY: "" },
+      deps(1),
+    );
+    expect(r.code).toBe(0);
+  });
+  test("breaking with a BREAKING CHANGE footer passes", async () => {
+    const r = await run(
+      { ...env, PR_TITLE: "feat: x", PR_BODY: "why\n\nBREAKING CHANGE: y" },
+      deps(1),
+    );
+    expect(r.code).toBe(0);
+  });
+  test("breaking with neither marker fails naming the fix, no consumer names", async () => {
+    const r = await run({ ...env, PR_TITLE: "feat: x", PR_BODY: "" }, deps(1));
+    expect(r.code).toBe(1);
+    const out = r.messages.join("\n");
+    expect(out).toContain("feat!:");
+    expect(out).toContain("BREAKING CHANGE:");
+    noLeak(r.messages);
+  });
+  test("pairing messages are still emitted when the marker is missing", async () => {
+    const r = await run(
+      { ...env, PR_TITLE: "feat: x", PR_BODY: "" },
+      { ...deps(1), makeClients: () => fakes({ pr: [] }) },
+    );
+    expect(r.code).toBe(1);
+    const out = r.messages.join("\n");
+    expect(out).toContain("no task is linked");
+    expect(out).toContain("feat!:");
+  });
+  test("a present marker does not bypass failing pairing", async () => {
+    const r = await run(
+      { ...env, PR_TITLE: "feat!: x", PR_BODY: "" },
+      { ...deps(1), makeClients: () => fakes({ pr: [] }) },
+    );
+    expect(r.code).toBe(1);
+  });
+  test("missing title or body fails closed when breaking", async () => {
+    for (const e of [{ PR_BODY: "" }, { PR_TITLE: "feat!: x" }, {}] as Record<
+      string,
+      string
+    >[]) {
+      const r = await run({ ...env, ...e }, deps(1));
+      expect(r.code).toBe(1);
+      expect(r.messages.join("\n")).toContain("unavailable");
+    }
+  });
+  test("clean PR is unaffected and needs no title or body", async () => {
+    const r = await run(env, deps(0));
+    expect(r.code).toBe(0);
+  });
+  test("unclassified paths need no marker", async () => {
+    const r = await run(env, {
+      ...deps(0),
+      changedFiles: () => ["chat/prisma/migrations/migration_lock.toml"],
+    });
+    expect(r.code).toBe(0);
   });
 });
