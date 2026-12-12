@@ -40,6 +40,7 @@ import {
   getOwnerAgentSpecialty,
   isAccountCreateErrorCode,
 } from "./account-agent-create.ts";
+import type { AccountImageService } from "./account-images.ts";
 import type { IsAdminSession } from "./admin-session.ts";
 import {
   reconcileAgentAfterAccountChange,
@@ -351,6 +352,11 @@ export interface AdminDeps {
     AgentMemberService,
     "add" | "listByAgentId" | "exists" | "listByEmail"
   >;
+  /**
+   * AENV-1.3: resolves an account image for PATCH /agents/{id} imageId.
+   * Optional (additive); absent means an image cannot be assigned (409).
+   */
+  accountImageService?: Pick<AccountImageService, "get">;
   /** Account-aware caller-scope resolver (SSP-2.1); defaults to AgentMember-only. */
   callerScopeResolver?: CallerScopeResolver;
   /**
@@ -620,6 +626,8 @@ const GetAgentResultSchema = z
       .nullable()
       .optional()
       .openapi({ example: "octocat" }),
+    /** AENV-1.3: the assigned account image; null when none. */
+    imageId: z.string().nullable().optional().openapi({ example: "clx3ghi" }),
     /**
      * PMK-1.4: names of the marketplaces baked into the agent's image, as last
      * reported by the runtime at boot. Read-only: only the runtime-authenticated
@@ -2863,6 +2871,36 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         throw new ForbiddenError("Admin access required to change accountId");
       }
     }
+    // AENV-1.3: image assignment — platform-admin only; the image must belong
+    // to the agent's own account (a foreign or unknown id is the same 422).
+    if (body.imageId !== undefined) {
+      if (c.get("isAdmin") !== true) {
+        throw new ForbiddenError("Admin access required to change imageId");
+      }
+      if (body.imageId !== null) {
+        const current = await agentService.getDetail(agentId);
+        if (!current) {
+          throw new NotFoundError(`agent ${agentId} not found`);
+        }
+        if (!deps.accountImageService) {
+          throw new ConflictError("image assignment is not configured");
+        }
+        const found = await deps.accountImageService
+          .get(current.accountId as string, body.imageId)
+          .then(
+            () => true,
+            (err: unknown) => {
+              if (err instanceof NotFoundError) return false;
+              throw err;
+            },
+          );
+        if (!found) {
+          throw new UnprocessableEntityError(
+            "imageId must name an image of the agent's account",
+          );
+        }
+      }
+    }
     // selfHosted — platform-admin only to change: a self-hosted agent may mint
     // runtime tokens (resolveMintKind), which read env and GitHub App
     // credentials from /config. Echoing the current value stays allowed.
@@ -2969,6 +3007,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
           ? { podServiceAccountName: body.podServiceAccountName }
           : {}),
         ...(body.accountId !== undefined ? { accountId: body.accountId } : {}),
+        ...(body.imageId !== undefined ? { imageId: body.imageId } : {}),
         ...(previousSpecialty !== undefined
           ? { specialty: body.specialty }
           : {}),
@@ -4891,6 +4930,7 @@ function serializeAgent(
     trialExpiresAt?: Date | null;
     trialExpiryWarnedAt?: Date | null;
     githubUsername?: string | null;
+    imageId?: string | null;
     bakedMarketplaces?: string[];
     autoPostReviews?: boolean;
     allowSelfReview?: boolean;
@@ -4930,6 +4970,7 @@ function serializeAgent(
       ? agent.trialExpiryWarnedAt.toISOString()
       : null,
     githubUsername: agent.githubUsername ?? null,
+    imageId: agent.imageId ?? null,
     bakedMarketplaces: agent.bakedMarketplaces ?? [],
     autoPostReviews: agent.autoPostReviews ?? true,
     allowSelfReview: agent.allowSelfReview ?? false,

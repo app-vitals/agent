@@ -111,6 +111,15 @@ export const PatchAgentBodySchema = z
      */
     accountId: z.string().min(1).optional().openapi({ example: "acct_123" }),
     /**
+     * AENV-1.3: the account image the agent runs, or `null` to unassign.
+     * Platform admin only. The image must belong to the agent's account (422).
+     */
+    imageId: z.string().min(1).nullable().optional().openapi({
+      example: "clx3ghi",
+      description:
+        "Account image to assign; null unassigns. Must belong to the agent's account.",
+    }),
+    /**
      * COS-49.1: the Kubernetes ServiceAccount the agent's pod runs as
      * (RFC 1123 label). Platform admin only; `null` clears it. Rejected 409
      * unless SHIPWRIGHT_K8S_AGENT_POD_SERVICE_ACCOUNT_ENABLED is on, and 422

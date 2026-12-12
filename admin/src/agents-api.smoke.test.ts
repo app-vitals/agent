@@ -26,6 +26,7 @@ import { AgentService } from "./agents.ts";
 import type { AdminDeps } from "./agents-api.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
 import { PLATFORM_OPS_ROUTES } from "./api-auth.ts";
+import { NotFoundError } from "./errors.ts";
 import { accessFor, appRow } from "./github-installation.fixtures.ts";
 import {
   createGithubInstallationRepos,
@@ -38,8 +39,8 @@ import {
   repoRemovedFromAgentBlockReason,
 } from "./repo-removal-open-work.ts";
 import type { SpecialtyType } from "./specialty-types.ts";
-import { identityCrypto } from "./token-crypto.ts";
 import { singleAccountTx } from "./test-support/single-account-tx.ts";
+import { identityCrypto } from "./token-crypto.ts";
 
 // ─── Fake SpecialtyTypeResolver ────────────────────────────────────────
 //
@@ -8902,5 +8903,101 @@ describe("admin API — review request and retention settings", () => {
     expect(res2.status).toBe(200);
     expect(seen[1]).not.toHaveProperty("reviewOnRequest");
     expect(seen[1]).not.toHaveProperty("reviewRetentionDays");
+  });
+});
+
+describe("admin API — PATCH /agents/:id imageId (AENV-1.3)", () => {
+  let cookie: string;
+
+  beforeAll(async () => {
+    cookie = await makeSessionCookie();
+  });
+
+  function imageDeps() {
+    const base = makeMockDeps();
+    const updates: Array<Record<string, unknown>> = [];
+    const deps: AdminDeps = {
+      ...base,
+      accountImageService: {
+        get: async (accountId: string, id: string) => {
+          if (accountId === "acc-own" && id === "img-own")
+            return { id } as never;
+          throw new NotFoundError("Image not found");
+        },
+      },
+      agentService: {
+        ...base.agentService,
+        getDetail: async (id: string) =>
+          id === AGENT_ID
+            ? ({
+                id: AGENT_ID,
+                name: "Existing Agent",
+                slackId: null,
+                selfHosted: false,
+                repos: [],
+                reviewAuthorAllowlist: [],
+                patchAuthorAllowlist: [],
+                restrictSlackToMembers: false,
+                specialty: "coding",
+                accountId: "acc-own",
+                createdAt: new Date("2024-01-01"),
+                updatedAt: new Date("2024-01-01"),
+                missingRequiredEnv: [],
+              } as never)
+            : null,
+        updateSelfHosted: async (
+          id: string,
+          input: Record<string, unknown>,
+        ) => {
+          updates.push(input);
+          return {
+            id,
+            name: "Existing Agent",
+            slackId: null,
+            selfHosted: false,
+            specialty: "coding",
+            createdAt: new Date("2024-01-01"),
+            updatedAt: new Date("2024-01-01"),
+            missingRequiredEnv: [],
+            imageId: (input.imageId as string | null | undefined) ?? null,
+          } as never;
+        },
+      },
+    };
+    return { deps, updates };
+  }
+
+  function patch(deps: AdminDeps, body: unknown) {
+    return createAdminApp(deps).request(`/agents/${AGENT_ID}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `admin_session=${cookie}`,
+      },
+    });
+  }
+
+  it("assigns an image of the agent's account and returns it", async () => {
+    const { deps, updates } = imageDeps();
+    const res = await patch(deps, { imageId: "img-own" });
+    expect(res.status).toBe(200);
+    expect((await res.json()).imageId).toBe("img-own");
+    expect(updates[0]?.imageId).toBe("img-own");
+  });
+
+  it("unassigns with null", async () => {
+    const { deps, updates } = imageDeps();
+    const res = await patch(deps, { imageId: null });
+    expect(res.status).toBe(200);
+    expect((await res.json()).imageId).toBeNull();
+    expect(updates[0]).toHaveProperty("imageId", null);
+  });
+
+  it("rejects an image of another account and changes nothing", async () => {
+    const { deps, updates } = imageDeps();
+    const res = await patch(deps, { imageId: "img-other-account" });
+    expect(res.status).toBe(422);
+    expect(updates).toHaveLength(0);
   });
 });

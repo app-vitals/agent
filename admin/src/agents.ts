@@ -143,6 +143,8 @@ export interface AgentDetail extends Partial<AgentAnthropicIdentity> {
   trialExpiryWarnedAt?: Date | null;
   /** GHE-2.1: nullable GitHub login (lower-cased). Optional for fixture compat. */
   githubUsername?: string | null;
+  /** AENV-1.3: the assigned account image id; null when none. Optional for fixture compat. */
+  imageId?: string | null;
   /**
    * PMK-1.4: marketplace names baked into the agent's image, as last reported
    * by the runtime. Read-only here; written only by setBakedMarketplaces().
@@ -175,6 +177,8 @@ interface UpdateSelfHostedInput {
   podServiceAccountName?: string | null;
   /** SSP-5.3: reassign the agent to another account. An agent always has one. */
   accountId?: string;
+  /** AENV-1.3: assign an account image; null unassigns. Callers check ownership. */
+  imageId?: string | null;
   /**
    * Optional to mirror Prisma's generated AgentUpdateInput shape (undefined
    * means "leave unchanged"); callers such as PATCH /agents/:id currently
@@ -325,6 +329,7 @@ const DETAIL_SELECT = {
   trialExpiresAt: true,
   trialExpiryWarnedAt: true,
   githubUsername: true,
+  imageId: true,
   bakedMarketplaces: true,
   autoPostReviews: true,
   allowSelfReview: true,
@@ -558,6 +563,7 @@ export class AgentService {
         ...(input.podServiceAccountName !== undefined
           ? { podServiceAccountName: input.podServiceAccountName }
           : {}),
+        ...(input.imageId !== undefined ? { imageId: input.imageId } : {}),
         ...(input.repos !== undefined ? { repos: input.repos } : {}),
         ...(input.reviewAuthorAllowlist !== undefined
           ? { reviewAuthorAllowlist: input.reviewAuthorAllowlist }
