@@ -37,11 +37,13 @@
     "./default-specialty": "./default-specialty.ts",
     "./specialist-type": "./specialist-type.ts",
     "./sentry": "./sentry.ts",
+    "./services-validator": "./services-validator.ts",
     "./untrusted-text": "./untrusted-text.ts",
     "./web/*": "./web/*"
   },
   "dependencies": {
     "@sentry/bun": "^10.63.0",
+    "js-yaml": "^5.0.0",
     "pino": "^10.1.0"
   }
 }

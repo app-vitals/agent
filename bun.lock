@@ -87,6 +87,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@sentry/bun": "^10.63.0",
+        "js-yaml": "^5.0.0",
         "pino": "^10.1.0",
       },
     },
