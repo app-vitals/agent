@@ -103,7 +103,7 @@ model Agent {
   // additive; deleting the image is refused at the service layer while any
   // agent points at it (the FK only nulls this as a backstop).
   imageId                String?
-  image                  AccountImage? @relation(fields: [imageId], references: [id], onDelete: SetNull)
+  image                  AccountImage? @relation(fields: [imageId], references: [id], onDelete: Restrict)
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt
 
