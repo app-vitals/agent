@@ -145,6 +145,8 @@ export interface AgentDetail extends Partial<AgentAnthropicIdentity> {
   githubUsername?: string | null;
   /** AENV-1.3: the assigned account image id; null when none. Optional for fixture compat. */
   imageId?: string | null;
+  /** AENV-2.3: the normalized services map, null when none. Optional for fixture compat. */
+  services?: unknown;
   /**
    * PMK-1.4: marketplace names baked into the agent's image, as last reported
    * by the runtime. Read-only here; written only by setBakedMarketplaces().
@@ -330,6 +332,7 @@ const DETAIL_SELECT = {
   trialExpiryWarnedAt: true,
   githubUsername: true,
   imageId: true,
+  services: true,
   bakedMarketplaces: true,
   autoPostReviews: true,
   allowSelfReview: true,

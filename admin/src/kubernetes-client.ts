@@ -4,7 +4,8 @@
  * A thin first-party Kubernetes API client. Authenticates to the in-cluster API
  * server using the mounted ServiceAccount Bearer token, and supports
  * namespace-scoped create/get/delete of Deployments, Secrets, PVCs and
- * ServiceAccounts.
+ * ServiceAccounts, plus create/get/list/patch/delete of Services and
+ * NetworkPolicies (KubernetesNetworkingClient).
  *
  * No `@kubernetes/client-node` dependency — native fetch only. The HTTP client
  * takes an injected `fetchFn` (defaulting to the global `fetch`) so tests can
@@ -53,6 +54,8 @@ export interface SecretSpec {
   name: string;
   /** Plain string values; encoded to base64 `data` on the wire. */
   stringData: Record<string, string>;
+  /** Secret type; defaults to `Opaque`. */
+  type?: string;
 }
 
 // ─── Resource bodies (k8s wire shapes) ──────────────────────────────────────
@@ -265,7 +268,77 @@ export interface KubernetesServiceAccount {
   [key: string]: unknown;
 }
 
+export interface KubernetesNetworkingObjectMetadata {
+  name: string;
+  namespace?: string;
+  labels?: Record<string, string>;
+  annotations?: Record<string, string>;
+  ownerReferences?: Array<Record<string, unknown>>;
+  [key: string]: unknown;
+}
+
+/**
+ * A Service or NetworkPolicy manifest. The spec shape is deliberately open:
+ * callers build full manifests and this client submits them as-is.
+ */
+export interface KubernetesNetworkingObject {
+  apiVersion: string;
+  kind: string;
+  metadata: KubernetesNetworkingObjectMetadata;
+  spec?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
 // ─── Interface ──────────────────────────────────────────────────────────────
+
+/**
+ * Namespace-scoped Service and NetworkPolicy operations. Kept separate from
+ * KubernetesClient so that interface (exported to consumers) gains no required
+ * member; HttpKubernetesClient and RecordedKubernetesClient implement both.
+ *
+ * Deletes treat not-found as success (idempotent); lists take a label selector
+ * so reconcile can find every resource belonging to a service.
+ */
+export interface KubernetesNetworkingClient {
+  createService(
+    namespace: string,
+    manifest: KubernetesNetworkingObject,
+  ): Promise<KubernetesNetworkingObject>;
+  getService(
+    namespace: string,
+    name: string,
+  ): Promise<KubernetesNetworkingObject>;
+  listServices(
+    namespace: string,
+    labelSelector?: string,
+  ): Promise<KubernetesNetworkingObject[]>;
+  /** Strategic merge patch; returns the patched Service. */
+  patchService(
+    namespace: string,
+    name: string,
+    patch: object,
+  ): Promise<KubernetesNetworkingObject>;
+  deleteService(namespace: string, name: string): Promise<void>;
+  createNetworkPolicy(
+    namespace: string,
+    manifest: KubernetesNetworkingObject,
+  ): Promise<KubernetesNetworkingObject>;
+  getNetworkPolicy(
+    namespace: string,
+    name: string,
+  ): Promise<KubernetesNetworkingObject>;
+  listNetworkPolicies(
+    namespace: string,
+    labelSelector?: string,
+  ): Promise<KubernetesNetworkingObject[]>;
+  /** Strategic merge patch; returns the patched NetworkPolicy. */
+  patchNetworkPolicy(
+    namespace: string,
+    name: string,
+    patch: object,
+  ): Promise<KubernetesNetworkingObject>;
+  deleteNetworkPolicy(namespace: string, name: string): Promise<void>;
+}
 
 export interface KubernetesClient {
   createDeployment(
@@ -366,6 +439,26 @@ export function serviceAccountUrl(
   return name ? `${base}/${name}` : base;
 }
 
+/** `/api/v1/namespaces/{ns}/services[/{name}]` */
+export function serviceUrl(
+  apiServer: string,
+  namespace: string,
+  name?: string,
+): string {
+  const base = `${trimTrailingSlash(apiServer)}/api/v1/namespaces/${namespace}/services`;
+  return name ? `${base}/${name}` : base;
+}
+
+/** `/apis/networking.k8s.io/v1/namespaces/{ns}/networkpolicies[/{name}]` */
+export function networkPolicyUrl(
+  apiServer: string,
+  namespace: string,
+  name?: string,
+): string {
+  const base = `${trimTrailingSlash(apiServer)}/apis/networking.k8s.io/v1/namespaces/${namespace}/networkpolicies`;
+  return name ? `${base}/${name}` : base;
+}
+
 // ─── Pure body shapers ────────────────────────────────────────────────────────
 
 export function deploymentBody(
@@ -420,7 +513,7 @@ export function secretBody(
   return {
     apiVersion: "v1",
     kind: "Secret",
-    type: "Opaque",
+    type: spec.type ?? "Opaque",
     metadata: { name: spec.name, namespace },
     data,
   };
@@ -552,7 +645,9 @@ interface HttpKubernetesClientOpts {
 /** RequestInit plus Bun's `tls` option (not in the standard DOM types). */
 type RequestInitWithTls = RequestInit & { tls?: { ca?: string } };
 
-export class HttpKubernetesClient implements KubernetesClient {
+export class HttpKubernetesClient
+  implements KubernetesClient, KubernetesNetworkingClient
+{
   private readonly apiServer: string;
   /** Fixed token (test injection). When undefined, read per-request from disk. */
   private readonly token?: string;
@@ -772,6 +867,153 @@ export class HttpKubernetesClient implements KubernetesClient {
       { method: "DELETE", headers: this.authHeaders() },
     );
   }
+
+  // ── Services / NetworkPolicies (KubernetesNetworkingClient) ────────────────
+
+  private createNetworking(
+    url: string,
+    manifest: KubernetesNetworkingObject,
+  ): Promise<KubernetesNetworkingObject> {
+    return this.request<KubernetesNetworkingObject>(url, {
+      method: "POST",
+      headers: this.authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(manifest),
+    });
+  }
+
+  private getNetworking(url: string): Promise<KubernetesNetworkingObject> {
+    return this.request<KubernetesNetworkingObject>(url, {
+      method: "GET",
+      headers: this.authHeaders(),
+    });
+  }
+
+  private async listNetworking(
+    base: string,
+    labelSelector?: string,
+  ): Promise<KubernetesNetworkingObject[]> {
+    const url = labelSelector
+      ? `${base}?labelSelector=${encodeURIComponent(labelSelector)}`
+      : base;
+    const response = await this.request<{
+      items?: KubernetesNetworkingObject[];
+    }>(url, { method: "GET", headers: this.authHeaders() });
+    return response.items ?? [];
+  }
+
+  private patchNetworking(
+    url: string,
+    patch: object,
+  ): Promise<KubernetesNetworkingObject> {
+    return this.request<KubernetesNetworkingObject>(url, {
+      method: "PATCH",
+      headers: this.authHeaders({
+        "Content-Type": "application/strategic-merge-patch+json",
+      }),
+      body: JSON.stringify(patch),
+    });
+  }
+
+  /** DELETE; a 404 is success (the object is already gone). */
+  private async deleteNetworking(url: string): Promise<void> {
+    try {
+      await this.request<unknown>(url, {
+        method: "DELETE",
+        headers: this.authHeaders(),
+      });
+    } catch (err) {
+      if (err instanceof NotFoundError) return;
+      throw err;
+    }
+  }
+
+  createService(
+    namespace: string,
+    manifest: KubernetesNetworkingObject,
+  ): Promise<KubernetesNetworkingObject> {
+    return this.createNetworking(
+      serviceUrl(this.apiServer, namespace),
+      manifest,
+    );
+  }
+
+  getService(
+    namespace: string,
+    name: string,
+  ): Promise<KubernetesNetworkingObject> {
+    return this.getNetworking(serviceUrl(this.apiServer, namespace, name));
+  }
+
+  listServices(
+    namespace: string,
+    labelSelector?: string,
+  ): Promise<KubernetesNetworkingObject[]> {
+    return this.listNetworking(
+      serviceUrl(this.apiServer, namespace),
+      labelSelector,
+    );
+  }
+
+  patchService(
+    namespace: string,
+    name: string,
+    patch: object,
+  ): Promise<KubernetesNetworkingObject> {
+    return this.patchNetworking(
+      serviceUrl(this.apiServer, namespace, name),
+      patch,
+    );
+  }
+
+  deleteService(namespace: string, name: string): Promise<void> {
+    return this.deleteNetworking(serviceUrl(this.apiServer, namespace, name));
+  }
+
+  createNetworkPolicy(
+    namespace: string,
+    manifest: KubernetesNetworkingObject,
+  ): Promise<KubernetesNetworkingObject> {
+    return this.createNetworking(
+      networkPolicyUrl(this.apiServer, namespace),
+      manifest,
+    );
+  }
+
+  getNetworkPolicy(
+    namespace: string,
+    name: string,
+  ): Promise<KubernetesNetworkingObject> {
+    return this.getNetworking(
+      networkPolicyUrl(this.apiServer, namespace, name),
+    );
+  }
+
+  listNetworkPolicies(
+    namespace: string,
+    labelSelector?: string,
+  ): Promise<KubernetesNetworkingObject[]> {
+    return this.listNetworking(
+      networkPolicyUrl(this.apiServer, namespace),
+      labelSelector,
+    );
+  }
+
+  patchNetworkPolicy(
+    namespace: string,
+    name: string,
+    patch: object,
+  ): Promise<KubernetesNetworkingObject> {
+    return this.patchNetworking(
+      networkPolicyUrl(this.apiServer, namespace, name),
+      patch,
+    );
+  }
+
+  deleteNetworkPolicy(namespace: string, name: string): Promise<void> {
+    return this.deleteNetworking(
+      networkPolicyUrl(this.apiServer, namespace, name),
+    );
+  }
 }
 
 // ─── RecordedKubernetesClient (in-memory double) ──────────────────────────────
@@ -785,6 +1027,68 @@ interface KubernetesCassette {
   pvcs?: Record<string, KubernetesPvc>;
   /** Pre-seeded ServiceAccounts keyed by `${namespace}/${name}`. */
   serviceAccounts?: Record<string, KubernetesServiceAccount>;
+  /** Pre-seeded Services keyed by `${namespace}/${name}`. */
+  services?: Record<string, KubernetesNetworkingObject>;
+  /** Pre-seeded NetworkPolicies keyed by `${namespace}/${name}`. */
+  networkPolicies?: Record<string, KubernetesNetworkingObject>;
+}
+
+/**
+ * Match labels against a comma-separated selector of `k=v`, `k==v`, `k!=v`,
+ * `k` and `!k` terms (the subset the double supports; set-based terms are not
+ * evaluated and never match).
+ */
+function matchesLabelSelector(
+  labels: Record<string, string> | undefined,
+  selector: string | undefined,
+): boolean {
+  if (!selector) return true;
+  const have = labels ?? {};
+  for (const raw of selector.split(",")) {
+    const term = raw.trim();
+    if (!term) continue;
+    const neq = term.match(/^([^=!\s]+)\s*!=\s*(.+)$/);
+    const eq = term.match(/^([^=!\s]+)\s*==?\s*(.+)$/);
+    if (neq) {
+      if (have[neq[1] as string] === neq[2]) return false;
+    } else if (eq) {
+      if (have[eq[1] as string] !== eq[2]) return false;
+    } else if (term.startsWith("!")) {
+      if (term.slice(1) in have) return false;
+    } else if (/^[^\s()]+$/.test(term)) {
+      if (!(term in have)) return false;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** JSON-merge style: objects merge recursively, null deletes, others replace. */
+function mergePatch(
+  live: Record<string, unknown>,
+  patch: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...live };
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === null) {
+      delete out[k];
+    } else if (
+      typeof v === "object" &&
+      !Array.isArray(v) &&
+      typeof out[k] === "object" &&
+      out[k] !== null &&
+      !Array.isArray(out[k])
+    ) {
+      out[k] = mergePatch(
+        out[k] as Record<string, unknown>,
+        v as Record<string, unknown>,
+      );
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
 }
 
 /**
@@ -816,11 +1120,15 @@ function mergeListByKey(
  * supports create/get/delete with the same typed errors as the HTTP client
  * (404 → NotFoundError, 409 → ConflictError on duplicate create).
  */
-export class RecordedKubernetesClient implements KubernetesClient {
+export class RecordedKubernetesClient
+  implements KubernetesClient, KubernetesNetworkingClient
+{
   private readonly deployments: Map<string, KubernetesDeployment>;
   private readonly secrets: Map<string, KubernetesSecret>;
   private readonly pvcs: Map<string, KubernetesPvc>;
   private readonly serviceAccounts: Map<string, KubernetesServiceAccount>;
+  private readonly services: Map<string, KubernetesNetworkingObject>;
+  private readonly networkPolicies: Map<string, KubernetesNetworkingObject>;
 
   constructor(cassette: KubernetesCassette) {
     this.deployments = new Map(Object.entries(cassette.deployments));
@@ -828,6 +1136,10 @@ export class RecordedKubernetesClient implements KubernetesClient {
     this.pvcs = new Map(Object.entries(cassette.pvcs ?? {}));
     this.serviceAccounts = new Map(
       Object.entries(cassette.serviceAccounts ?? {}),
+    );
+    this.services = new Map(Object.entries(cassette.services ?? {}));
+    this.networkPolicies = new Map(
+      Object.entries(cassette.networkPolicies ?? {}),
     );
   }
 
@@ -923,6 +1235,7 @@ export class RecordedKubernetesClient implements KubernetesClient {
           spec?: {
             containers?: KubernetesContainer[];
             volumes?: Array<Record<string, unknown>>;
+            imagePullSecrets?: Array<Record<string, unknown>>;
             serviceAccountName?: string | null;
             serviceAccount?: string | null;
           };
@@ -958,6 +1271,17 @@ export class RecordedKubernetesClient implements KubernetesClient {
         patchVolumes,
         "name",
       ) as NonNullable<typeof dep.spec.template.spec.volumes>;
+    }
+    // imagePullSecrets merge by name; `$patch: delete` removes the entry.
+    const patchPullSecrets = p.spec?.template?.spec?.imagePullSecrets;
+    if (patchPullSecrets) {
+      dep.spec.template.spec.imagePullSecrets = mergeListByKey(
+        (dep.spec.template.spec.imagePullSecrets as
+          | Array<Record<string, unknown>>
+          | undefined) ?? [],
+        patchPullSecrets,
+        "name",
+      ) as Array<Record<string, unknown>>;
     }
     // Pod-level ServiceAccount scalars: a string sets, null deletes the key.
     const patchPodSpec = p.spec?.template?.spec;
@@ -1096,5 +1420,179 @@ export class RecordedKubernetesClient implements KubernetesClient {
       throw new NotFoundError(`serviceaccounts "${name}" not found`);
     }
     this.serviceAccounts.delete(key);
+  }
+
+  // ── Services / NetworkPolicies (KubernetesNetworkingClient) ────────────────
+
+  private static createIn(
+    store: Map<string, KubernetesNetworkingObject>,
+    resource: string,
+    namespace: string,
+    manifest: KubernetesNetworkingObject,
+  ): KubernetesNetworkingObject {
+    const key = RecordedKubernetesClient.key(namespace, manifest.metadata.name);
+    if (store.has(key)) {
+      throw new ConflictError(
+        `${resource} "${manifest.metadata.name}" already exists`,
+      );
+    }
+    store.set(key, manifest);
+    return manifest;
+  }
+
+  private static getIn(
+    store: Map<string, KubernetesNetworkingObject>,
+    resource: string,
+    namespace: string,
+    name: string,
+  ): KubernetesNetworkingObject {
+    const found = store.get(RecordedKubernetesClient.key(namespace, name));
+    if (!found) throw new NotFoundError(`${resource} "${name}" not found`);
+    return found;
+  }
+
+  private static listIn(
+    store: Map<string, KubernetesNetworkingObject>,
+    namespace: string,
+    labelSelector?: string,
+  ): KubernetesNetworkingObject[] {
+    const prefix = `${namespace}/`;
+    const out: KubernetesNetworkingObject[] = [];
+    for (const [key, value] of store) {
+      if (
+        key.startsWith(prefix) &&
+        matchesLabelSelector(value.metadata.labels, labelSelector)
+      ) {
+        out.push(value);
+      }
+    }
+    return out;
+  }
+
+  private static patchIn(
+    store: Map<string, KubernetesNetworkingObject>,
+    resource: string,
+    namespace: string,
+    name: string,
+    patch: object,
+  ): KubernetesNetworkingObject {
+    const live = RecordedKubernetesClient.getIn(
+      store,
+      resource,
+      namespace,
+      name,
+    );
+    const merged = mergePatch(
+      live,
+      patch as Record<string, unknown>,
+    ) as KubernetesNetworkingObject;
+    store.set(RecordedKubernetesClient.key(namespace, name), merged);
+    return merged;
+  }
+
+  async createService(
+    namespace: string,
+    manifest: KubernetesNetworkingObject,
+  ): Promise<KubernetesNetworkingObject> {
+    return RecordedKubernetesClient.createIn(
+      this.services,
+      "services",
+      namespace,
+      manifest,
+    );
+  }
+
+  async getService(
+    namespace: string,
+    name: string,
+  ): Promise<KubernetesNetworkingObject> {
+    return RecordedKubernetesClient.getIn(
+      this.services,
+      "services",
+      namespace,
+      name,
+    );
+  }
+
+  async listServices(
+    namespace: string,
+    labelSelector?: string,
+  ): Promise<KubernetesNetworkingObject[]> {
+    return RecordedKubernetesClient.listIn(
+      this.services,
+      namespace,
+      labelSelector,
+    );
+  }
+
+  async patchService(
+    namespace: string,
+    name: string,
+    patch: object,
+  ): Promise<KubernetesNetworkingObject> {
+    return RecordedKubernetesClient.patchIn(
+      this.services,
+      "services",
+      namespace,
+      name,
+      patch,
+    );
+  }
+
+  async deleteService(namespace: string, name: string): Promise<void> {
+    this.services.delete(RecordedKubernetesClient.key(namespace, name));
+  }
+
+  async createNetworkPolicy(
+    namespace: string,
+    manifest: KubernetesNetworkingObject,
+  ): Promise<KubernetesNetworkingObject> {
+    return RecordedKubernetesClient.createIn(
+      this.networkPolicies,
+      "networkpolicies.networking.k8s.io",
+      namespace,
+      manifest,
+    );
+  }
+
+  async getNetworkPolicy(
+    namespace: string,
+    name: string,
+  ): Promise<KubernetesNetworkingObject> {
+    return RecordedKubernetesClient.getIn(
+      this.networkPolicies,
+      "networkpolicies.networking.k8s.io",
+      namespace,
+      name,
+    );
+  }
+
+  async listNetworkPolicies(
+    namespace: string,
+    labelSelector?: string,
+  ): Promise<KubernetesNetworkingObject[]> {
+    return RecordedKubernetesClient.listIn(
+      this.networkPolicies,
+      namespace,
+      labelSelector,
+    );
+  }
+
+  async patchNetworkPolicy(
+    namespace: string,
+    name: string,
+    patch: object,
+  ): Promise<KubernetesNetworkingObject> {
+    return RecordedKubernetesClient.patchIn(
+      this.networkPolicies,
+      "networkpolicies.networking.k8s.io",
+      namespace,
+      name,
+      patch,
+    );
+  }
+
+  async deleteNetworkPolicy(namespace: string, name: string): Promise<void> {
+    this.networkPolicies.delete(RecordedKubernetesClient.key(namespace, name));
   }
 }

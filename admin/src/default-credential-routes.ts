@@ -32,8 +32,8 @@
  * (task-store skill: tasks, prs, sessions, verification-checks,
  * patrol-findings, documents, cron-runs, system-crons reads; chat service
  * OpenAPI: threads and messages). Token routes (`/tokens`) are never listed,
- * so minting is denied. Only methods the skills use are allowed (no DELETE,
- * no PUT).
+ * so minting is denied. Only methods the skills use are allowed (no DELETE;
+ * PUT only on the review-id path).
  */
 
 import { ruleMatches } from "@app-vitals/agent-lib/route-policy";
@@ -182,10 +182,18 @@ export function deriveAdminPolicy(
 // ─── Task-store and chat allowlists ──────────────────────────────────────────
 
 /**
- * Task-store calls made by the shipped skills (GET/POST/PATCH only). `*` is one
- * segment. Assumption: the task-store spec is not in this repo, so this is the
- * evidenced set, not the full API; extend it when a skill needs more. Absent
- * on purpose: `/tokens` (minting), `/admin/**`, system-cron fire/patch.
+ * Task-store calls made by the shipped skills (GET/POST/PATCH on the path
+ * list, plus one PUT pair). `*` is one segment. Assumption: the task-store
+ * spec is not in this repo, so this is the evidenced set, not the full API;
+ * extend it when a skill needs more.
+ *
+ * Absent on purpose:
+ * - `/tokens` (minting) and `/admin/**`.
+ * - system-cron fire/patch: scheduler-only.
+ * - DELETE on every path: the plugin never sends one. The plan lock is taken
+ *   with POST on the session lock path and released by the plan POST or by
+ *   expiry (plan-session Step 0.5 has no release step).
+ * - PUT everywhere except the review-id write below.
  */
 export const TASK_STORE_POLICY: CredentialRoutePolicy = {
   methods: ["GET", "POST", "PATCH"],
@@ -218,6 +226,15 @@ export const TASK_STORE_POLICY: CredentialRoutePolicy = {
     "/system-crons",
     "/system-crons/*/last-trigger",
     "/system-crons/*/triggers",
+  ],
+  // Exact method/path pairs, so each allows one method on one path: the
+  // review-pass record, the posted review id (the only PUT), plan document
+  // updates and task completion.
+  rules: [
+    { method: "POST", path: "/prs/*/review-passes" },
+    { method: "PUT", path: "/prs/*/review-passes/*/github-review-id" },
+    { method: "PATCH", path: "/documents/*" },
+    { method: "POST", path: "/tasks/*/complete" },
   ],
 };
 

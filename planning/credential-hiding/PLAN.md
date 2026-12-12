@@ -335,3 +335,46 @@ Changes to earlier tasks:
 
 - The git route for a PAT agent uses the broker-held token (not `agent-env:GH_TOKEN`): one credential holder across agent types and signed push works; more work than `gh` alone, chosen as the long-term shape.
 - Bump tasks on their own branches (as in pass 5); 13.2 and 13.3 stay on the shared bump branches.
+
+## Pass 7 — 2026-12-12 — specs none (task-store route policy)
+
+### Finding
+
+After a hosted agent that authenticates with a personal token was cut over, it reviewed four PRs. The reviews posted, but the broker denied 7 task-store requests: the review-pass record and the posted review id (new endpoints from the plugin's review-pass change), and updates to plan documents. The default task-store route policy allows only GET, POST and PATCH on a fixed path list, and the list was written from the calls the skills made at the time.
+
+Sibling-site scan of every task-store call in the plugin and runtime against the policy found four calls it does not allow: `POST /prs/{id}/review-passes`, `PUT /prs/{id}/review-passes/{commit}/github-review-id` (the PUT method is also missing), `PATCH /documents/{id}` (only `/documents` is listed) and `POST /tasks/{id}/complete` (only `/prs/*/complete` is listed). Token minting and system-cron fire are blocked on purpose. Not caused by the git and gh cutover: the api group has been on for every hosted agent since 2.2. Review pass records and review ids have not reached the task store for any routed agent running the new plugin.
+
+### Design
+
+- **Fix the policy.** Allow the four calls, PUT only on the one path that needs it, and check the plugin version the agents run for any other call outside it (the plan-lock release method). Everything else stays denied.
+- **Export the policy** from the admin package (additive) so another repo can check against it.
+- **Guard in shipwright CI.** The plugin's call sites and the task-store routes live in shipwright, so a check there extracts every task-store method and path the plugin calls and fails when the exported policy does not allow it, with a short list of calls excluded on purpose. A new endpoint then fails before it merges.
+
+### Tasks
+
+| ID | Title | Repo | Branch | Deps | Cx / Model |
+|----|-------|------|--------|------|-----------|
+| credential-hiding-16.1 | fix: allow the plugin's task-store calls in the default route policy | agent | fix/credential-hiding-16-1-task-store-policy | — | 3 / sonnet |
+| credential-hiding-16.2 | test: fail CI when the plugin calls a task-store path the route policy does not allow | shipwright | test/credential-hiding-16-2-route-policy-guard | 16.3 | 3 / sonnet |
+| credential-hiding-16.3 | chore: bump the platform with the task-store route policy fix | shipwright | chore/credential-hiding-16-3-platform-bump | 16.1 @released | 2 / haiku |
+| credential-hiding-16.4 | chore: bump the agent base tag with the task-store route policy fix | specialists | chore/credential-hiding-16-4-base-tag-bump | 16.1 @released | 1 / haiku |
+
+Changes to earlier tasks:
+- 3.4 also depends on 16.3 and 16.4, and adds a check that a review, a patch and a merge tick leave no denied task-store request in the broker audit log.
+
+### Dependency Map
+
+```
+16.1 ─(@released)─> 16.3, 16.4 ─> 3.4 (HITL)
+16.3 ─> 16.2
+```
+
+### Breaking Change Safety
+
+16.1 only allows more calls and adds an export, so it is additive. Safe to deploy standalone: yes. 16.2 adds a check and no behavior. 16.3 and 16.4 only consume the release.
+
+### Decision Log
+
+- Guard lives in shipwright CI against the agent package's exported policy, not a snapshot in the agent repo: a new endpoint fails before it merges.
+- Not caused by the cutover: the policy was already in force; the cutover only surfaced it on a review run.
+- Bump tasks on their own branches, as in passes 5 and 6.

@@ -18,6 +18,7 @@ import type {
   KubernetesEnvVar,
   KubernetesPvc,
   KubernetesSecret,
+  SecretSpec,
 } from "./kubernetes-client.ts";
 import type { ServiceEnvSpec } from "./service-integration.ts";
 
@@ -266,8 +267,12 @@ export interface AgentDeploymentOpts {
   namespace: string;
   /** Agent container image (without tag). */
   image: string;
-  /** Image tag, joined as `image:tag`. */
+  /** Image tag, joined as `image:tag`. Ignored when `imageDigest` is set. */
   imageTag: string;
+  /** Run the image by digest: `image@digest` (e.g. `sha256:<hex>`). */
+  imageDigest?: string;
+  /** Name of a pull Secret the pod references as `imagePullSecrets`. */
+  imagePullSecretName?: string;
   /** In-cluster admin/API base URL the agent calls home to. */
   apiUrl: string;
   /** Name of the pre-provisioned PersistentVolumeClaim for the agent home. */
@@ -560,6 +565,9 @@ export function buildAgentDeploymentManifest(
             : opts.podServiceAccountName
               ? { serviceAccountName: opts.podServiceAccountName }
               : {}),
+          ...(opts.imagePullSecretName
+            ? { imagePullSecrets: [{ name: opts.imagePullSecretName }] }
+            : {}),
           // The agent never reads the default API token; federation uses its own
           // explicit projected volume, which this setting does not affect.
           automountServiceAccountToken: false,
@@ -620,7 +628,9 @@ export function buildAgentDeploymentManifest(
           containers: [
             {
               name: AGENT_APP_NAME,
-              image: `${opts.image}:${opts.imageTag}`,
+              image: opts.imageDigest
+                ? `${opts.image}@${opts.imageDigest}`
+                : `${opts.image}:${opts.imageTag}`,
               ports: [{ containerPort: AGENT_HEALTH_PORT, protocol: "TCP" }],
               resources: resolveAgentContainerResources(opts.resources, tenant),
               env: [
@@ -761,6 +771,39 @@ export function buildAgentSecretManifest(
     },
     data: {
       [tokenKey]: Buffer.from(opts.token).toString("base64"),
+    },
+  };
+}
+
+// ─── Image pull Secret builder ──────────────────────────────────────────────
+
+export interface ImagePullSecretOpts {
+  name: string;
+  registry: string;
+  username: string;
+  password: string;
+}
+
+/** A `kubernetes.io/dockerconfigjson` Secret spec for one registry. */
+export function buildImagePullSecretSpec(
+  opts: ImagePullSecretOpts,
+): SecretSpec {
+  const auth = Buffer.from(`${opts.username}:${opts.password}`).toString(
+    "base64",
+  );
+  return {
+    name: opts.name,
+    type: "kubernetes.io/dockerconfigjson",
+    stringData: {
+      ".dockerconfigjson": JSON.stringify({
+        auths: {
+          [opts.registry]: {
+            username: opts.username,
+            password: opts.password,
+            auth,
+          },
+        },
+      }),
     },
   };
 }

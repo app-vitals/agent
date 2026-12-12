@@ -129,6 +129,37 @@ describe("default credential routes through the broker", () => {
     }
   });
 
+  it("forwards the review-pass calls and denies PUT elsewhere", async () => {
+    const { seen, call } = await setup();
+    const key = "/task-store/prs/p1/review-passes";
+    expect((await call("POST", key)).status).toBe(200);
+    expect(
+      (await call("PUT", `${key}/commit%3Aabc/github-review-id`)).status,
+    ).toBe(200);
+    expect((await call("PATCH", "/task-store/documents/d1")).status).toBe(200);
+    expect((await call("POST", "/task-store/tasks/t-1/complete")).status).toBe(
+      200,
+    );
+    expect(seen.map((s) => [s.method, s.url])).toEqual([
+      ["POST", "https://tasks.upstream.test/prs/p1/review-passes"],
+      [
+        "PUT",
+        "https://tasks.upstream.test/prs/p1/review-passes/commit%3Aabc/github-review-id",
+      ],
+      ["PATCH", "https://tasks.upstream.test/documents/d1"],
+      ["POST", "https://tasks.upstream.test/tasks/t-1/complete"],
+    ]);
+    for (const s of seen) {
+      expect(s.auth).toBe(`Bearer ${SECRETS.SHIPWRIGHT_TASK_STORE_TOKEN}`);
+    }
+    seen.length = 0;
+    expect((await call("PUT", "/task-store/tasks/t-1")).status).toBe(403);
+    expect((await call("DELETE", "/task-store/sessions/s1/lock")).status).toBe(
+      403,
+    );
+    expect(seen).toHaveLength(0);
+  });
+
   it("forwards admin config, cron and ask calls; denies tokens and env writes", async () => {
     const { seen, call } = await setup();
     const base = `/admin/agents/${AGENT}`;
