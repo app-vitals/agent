@@ -181,6 +181,21 @@ export const HELP_CATALOGUE = defineHelp({
       "from Helm values: an item with this badge is set by admin.templateSeed in the Helm values, and edits to it are overwritten on the next admin restart. Items without the badge are not affected.",
     anchor: "template-managed-by",
   },
+  "image-registries": {
+    summary:
+      "Container registries an account pulls agent images from. The pull credential is write-only: it is stored encrypted and never shown again.",
+    anchor: "image-registries",
+  },
+  "account-images": {
+    summary:
+      "Images registered by reference. The tag you enter is resolved to a digest, and agents run that digest. Re-resolve to pick up a moved tag. Images whose platform base version is behind the latest release are flagged.",
+    anchor: "account-images",
+  },
+  "agent-image": {
+    summary:
+      "The registered image this agent runs, pinned by digest. Platform default runs the deployment's standard agent image.",
+    anchor: "agent-image",
+  },
 });
 
 export type HelpId = keyof typeof HELP_CATALOGUE;

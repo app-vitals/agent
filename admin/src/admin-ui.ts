@@ -136,6 +136,16 @@ import {
   type AdminSlackConfigTokenRouteDeps,
   registerAdminSlackConfigTokenRoutes,
 } from "./admin-ui-slack-config-token.ts";
+import {
+  type AccountImagesApi,
+  callImagesApi,
+  registerAdminImagesRoutes,
+} from "./admin-ui-images.ts";
+import {
+  type ImageRow,
+  type RegistryRow,
+  renderAgentImageCard,
+} from "./admin-ui-images-pages.ts";
 import { registerAdminTemplatesRoutes } from "./admin-ui-templates.ts";
 import type { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import type { AgentCronJobService } from "./agent-cron-jobs.ts";
@@ -723,6 +733,13 @@ export interface AdminUIDeps {
    * Optional (additive): absent = no route and no nav entry.
    */
   auditEvents?: Pick<AuditEventReader, "list">;
+  /**
+   * AENV-1.5: calls the account registries/images API app. Optional
+   * (additive): absent = no registry/image pages and no agent image card.
+   */
+  accountImagesApi?: AccountImagesApi;
+  /** Latest platform release version, for the image drift flag. */
+  latestPlatformVersion?: string;
   githubEnterpriseApi?: (
     path: string,
     init?: RequestInit,
@@ -1207,6 +1224,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     ensureAccountMember,
     accountServices,
     githubEnterpriseApi,
+    accountImagesApi,
+    latestPlatformVersion,
     installRepoChoices,
     templateService,
     slackConfigToken,
@@ -1276,6 +1295,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   const settingsNav = buildSettingsNav({
     githubEnterprise: Boolean(githubEnterpriseApi),
+    images: Boolean(accountImagesApi && accountServices),
     templates: Boolean(templateService),
     auditEvents: Boolean(deps.auditEvents),
     slackConfigToken: Boolean(slackConfigToken),
@@ -1345,6 +1365,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   // GHE-1.4: per-request toolbar audience; TOOLBAR_NAV_ITEMS decides visibility.
   if (
     githubEnterpriseApi ||
+    accountImagesApi ||
     templateService ||
     slackConfigToken ||
     deps.auditEvents ||
@@ -2620,6 +2641,44 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
   };
 
+  // AENV-1.5: the agent image selector card; "" unless a platform admin views
+  // an account agent and the images API is wired. Lists only that account's
+  // images. Best effort: an unreadable list hides the card.
+  async function agentImageCard(
+    c: Context<AdminUIEnv>,
+    agentId: string,
+    accountId: string | null,
+    imageId: string | null,
+  ): Promise<string> {
+    if (!c.var.isAdmin || !accountImagesApi || !accountId) return "";
+    const base = `/accounts/${encodeURIComponent(accountId)}`;
+    const cookie = c.req.header("cookie");
+    const [imgs, regs] = await Promise.all([
+      callImagesApi<{ images: ImageRow[] }>(
+        accountImagesApi,
+        cookie,
+        "GET",
+        `${base}/images`,
+      ),
+      callImagesApi<{ registries: RegistryRow[] }>(
+        accountImagesApi,
+        cookie,
+        "GET",
+        `${base}/registries`,
+      ),
+    ]);
+    if (!imgs.ok || !regs.ok) return "";
+    return renderAgentImageCard({
+      agentId,
+      imageId,
+      images: imgs.data?.images ?? [],
+      registries: regs.data?.registries ?? [],
+      ...(latestPlatformVersion
+        ? { latestVersion: latestPlatformVersion }
+        : {}),
+    });
+  }
+
   // Which enterprise GitHub Apps are usable for the agent's account, for a
   // platform admin with the agents API seam and the state probe wired. The
   // probe is fallback-aware per role: the account's own App wins, else the
@@ -3398,13 +3457,15 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                               ? "MCP server connected."
                               : successParam === "mcp_disconnected"
                                 ? "MCP server disconnected."
-                                : successParam === "template_settings_applied"
-                                  ? "Template settings applied."
-                                  : successParam === "credential_group_on"
-                                    ? "Platform route group switched on."
-                                    : successParam === "credential_group_off"
-                                      ? "Platform route group switched off."
-                                      : undefined;
+                                : successParam === "agent_image_saved"
+                                  ? "Agent image saved."
+                                  : successParam === "template_settings_applied"
+                                    ? "Template settings applied."
+                                    : successParam === "credential_group_on"
+                                      ? "Platform route group switched on."
+                                      : successParam === "credential_group_off"
+                                        ? "Platform route group switched off."
+                                        : undefined;
     const warningParam = c.req.query("warning");
     const warning =
       warningParam === "restrict_slack_no_members"
@@ -3441,6 +3502,15 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         timezone: tzOf(c),
       },
     );
+
+    // AENV-1.5: image selector for platform admins (account-scoped list).
+    const imageCard = await agentImageCard(
+      c,
+      agentId,
+      agent.accountId ?? null,
+      agent.imageId ?? null,
+    );
+    if (imageCard) cards.configuration = [...cards.configuration, imageCard];
 
     // IRM-1.4: the repos the agent App's installation covers, for the repos
     // list's coverage warning. Best effort: unknown means no warning.
@@ -4217,6 +4287,39 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       agent.id,
       agent.restrictSlackToMembers,
       settingsRedirectSection(formData),
+    );
+  });
+
+  // AENV-1.5: assign (or clear) the agent's account image through the agents
+  // API, which checks the image belongs to the agent's account.
+  app.post("/admin/agents/:id/image", requireAuth, async (c) => {
+    const agentId = c.req.param("id");
+    if (!c.var.isAdmin || !agentsApi) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const form = await c.req.formData().catch(() => new FormData());
+    const raw = (form.get("imageId")?.toString() ?? "").trim();
+    const res = await callApi(
+      c,
+      agentsApi,
+      `/agents/${encodeURIComponent(agentId)}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ imageId: raw === "" ? null : raw }),
+      },
+    );
+    if (!res?.ok) {
+      return c.redirect(
+        agentSectionPath(agentId, "configuration", {
+          error: await gheError(res, "Could not update the agent image."),
+        }),
+        302,
+      );
+    }
+    return c.redirect(
+      `${agentSectionPath(agentId, "configuration")}?success=agent_image_saved`,
+      302,
     );
   });
 
@@ -6054,6 +6157,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   // SGL-2.2: /admin/settings lands on the first nav item the viewer can see.
   if (
     githubEnterpriseApi ||
+    accountImagesApi ||
     templateService ||
     slackConfigToken ||
     accountNavEnabled ||
@@ -6082,6 +6186,20 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         });
       }
       return c.redirect(first.path, 302);
+    });
+  }
+
+  if (accountImagesApi && accountServices) {
+    registerAdminImagesRoutes(app, {
+      requireAuth,
+      api: accountImagesApi,
+      accounts: accountServices.accounts,
+      accountCookieName: deps.accountCookieName,
+      settingsNav,
+      ...(latestPlatformVersion
+        ? { latestVersion: latestPlatformVersion }
+        : {}),
+      html,
     });
   }
 
