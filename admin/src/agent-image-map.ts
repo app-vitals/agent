@@ -12,6 +12,34 @@
 export interface AgentImageRef {
   repository: string;
   tag: string;
+  /** Set for an account image: the image runs as `repository@digest`. */
+  digest?: string;
+}
+
+/** An account image assigned to an agent (AENV-1.4). */
+export interface AccountImageRef {
+  /** Fully qualified repository, registry host included. */
+  repository: string;
+  /** `sha256:<hex>`; a bare hex string gets the `sha256:` prefix. */
+  digest: string;
+}
+
+/** A registry pull credential, decrypted; goes only into the pull Secret. */
+export interface RegistryPullCredential {
+  /** Registry host the credential is for. */
+  registry: string;
+  username: string;
+  password: string;
+}
+
+/** An agent's assigned account image plus the pull credential it needs. */
+export interface AssignedAccountImage extends AccountImageRef {
+  pullCredential?: RegistryPullCredential;
+}
+
+/** Looks up the account image assigned to an agent (null: none). */
+export interface AccountImageSource {
+  get(agentId: string): Promise<AssignedAccountImage | null>;
 }
 
 export type AgentImageMap = Readonly<Record<string, AgentImageRef>>;
@@ -54,14 +82,24 @@ export function parseAgentImageMap(
 }
 
 /**
- * The image an agent of `specialty` runs: its own map entry, else the map's
- * `default` entry, else the single-image fallback.
+ * The image an agent runs: its assigned account image (by digest), else its
+ * specialty's map entry, else the map's `default` entry, else the single-image
+ * fallback.
  */
 export function resolveImage(
   fallback: AgentImageRef,
   images: AgentImageMap | undefined,
   specialty?: string | null,
+  accountImage?: AccountImageRef | null,
 ): AgentImageRef {
+  if (accountImage) {
+    const { digest } = accountImage;
+    return {
+      repository: accountImage.repository,
+      tag: "",
+      digest: digest.startsWith("sha256:") ? digest : `sha256:${digest}`,
+    };
+  }
   if (!images) return fallback;
   const own =
     specialty && Object.hasOwn(images, specialty)

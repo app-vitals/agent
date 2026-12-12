@@ -54,6 +54,8 @@ export interface SecretSpec {
   name: string;
   /** Plain string values; encoded to base64 `data` on the wire. */
   stringData: Record<string, string>;
+  /** Secret type; defaults to `Opaque`. */
+  type?: string;
 }
 
 // ─── Resource bodies (k8s wire shapes) ──────────────────────────────────────
@@ -511,7 +513,7 @@ export function secretBody(
   return {
     apiVersion: "v1",
     kind: "Secret",
-    type: "Opaque",
+    type: spec.type ?? "Opaque",
     metadata: { name: spec.name, namespace },
     data,
   };
@@ -1233,6 +1235,7 @@ export class RecordedKubernetesClient
           spec?: {
             containers?: KubernetesContainer[];
             volumes?: Array<Record<string, unknown>>;
+            imagePullSecrets?: Array<Record<string, unknown>>;
             serviceAccountName?: string | null;
             serviceAccount?: string | null;
           };
@@ -1268,6 +1271,17 @@ export class RecordedKubernetesClient
         patchVolumes,
         "name",
       ) as NonNullable<typeof dep.spec.template.spec.volumes>;
+    }
+    // imagePullSecrets merge by name; `$patch: delete` removes the entry.
+    const patchPullSecrets = p.spec?.template?.spec?.imagePullSecrets;
+    if (patchPullSecrets) {
+      dep.spec.template.spec.imagePullSecrets = mergeListByKey(
+        (dep.spec.template.spec.imagePullSecrets as
+          | Array<Record<string, unknown>>
+          | undefined) ?? [],
+        patchPullSecrets,
+        "name",
+      ) as Array<Record<string, unknown>>;
     }
     // Pod-level ServiceAccount scalars: a string sets, null deletes the key.
     const patchPodSpec = p.spec?.template?.spec;
