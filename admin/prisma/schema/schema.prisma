@@ -104,6 +104,9 @@ model Agent {
   // agent points at it (the FK only nulls this as a backstop).
   imageId                String?
   image                  AccountImage? @relation(fields: [imageId], references: [id], onDelete: Restrict)
+  // AENV-2.1: the agent's compose-style services map, normalized at save
+  // ({ [serviceName]: { image, ... } }). Null = no services. Nullable/additive.
+  services               Json?
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt
 
@@ -480,6 +483,7 @@ model Account {
   slackConfigTokens SlackConfigToken[]
   registries AccountRegistry[]
   images     AccountImage[]
+  allowedServices AccountAllowedService[]
 }
 
 // ─── Agent Templates ──────────────────────────────────────────────────────────
@@ -578,6 +582,7 @@ model AccountRegistry {
   updatedAt           DateTime @updatedAt
 
   images AccountImage[]
+  allowedServices AccountAllowedService[]
 
   @@unique([accountId, name])
 }
@@ -600,6 +605,30 @@ model AccountImage {
   agents Agent[]
 
   @@unique([registryId, repository, tag])
+  @@index([accountId])
+}
+
+// AENV-2.1: the service-image allowlist. An entry approves one image for use
+// in agent services blocks; services run at the resolved digest, whatever tag
+// the block names. tag is the tag as entered. scanStatus follows the same set
+// as AccountImage (see account-images.ts); no scanner exists yet.
+
+model AccountAllowedService {
+  id         String          @id @default(cuid())
+  accountId  String
+  account    Account         @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  registryId String
+  registry   AccountRegistry @relation(fields: [registryId], references: [id], onDelete: Restrict)
+  repository String
+  tag        String
+  digest     String
+  scanStatus String          @default("not_scanned")
+  approvedAt DateTime        @default(now())
+  approvedBy String?
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+
+  @@unique([accountId, repository, digest])
   @@index([accountId])
 }
 
