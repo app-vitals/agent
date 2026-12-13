@@ -68,9 +68,7 @@ import {
   type GitRewriteState,
 } from "./credential-broker-git.ts";
 import {
-  fetchCredentialedRouteNames,
   hasEnabledCredentialRoutes,
-  keepCredentialedRoutes,
   listEnabledCredentialRoutes,
   refreshChildEnvRouting,
 } from "./credential-broker-routes.ts";
@@ -814,27 +812,16 @@ export async function startAgent(
           }
           // Re-asserted every sync; with no running broker git is left direct.
           port = broker.port;
-          const credentialed =
-            port === null ? null : await fetchCredentialedRouteNames(port);
-          // Unknown answer: keep the current rewrite rather than flip it.
-          if (port !== null && credentialed === null) return null;
           const enabled =
-            port === null || credentialed === null
+            port === null
               ? []
               : await listEnabledCredentialRoutes(brokerOptions);
-          const servedRoute = (kind: string) =>
-            credentialed === null
-              ? undefined
-              : keepCredentialedRoutes(
-                  enabled.filter((r) => r.kind === kind),
-                  credentialed,
-                )[0];
+          const routeOf = (kind: string) =>
+            enabled.find((r) => r.kind === kind);
           return {
             ghRouteEnabled: enabled.some((r) => r.kind === "gh"),
-            // gh follows the same rule as git: only a route the broker holds
-            // a credential for is routed, so an unserved gh route stays direct.
-            ghRouteName: servedRoute("gh")?.name ?? null,
-            gitRouteName: servedRoute("git")?.name ?? null,
+            ghRouteName: routeOf("gh")?.name ?? null,
+            gitRouteName: routeOf("git")?.name ?? null,
           };
         },
         applyGhRouting: (routeName) =>

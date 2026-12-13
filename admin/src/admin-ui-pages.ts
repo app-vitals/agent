@@ -18,7 +18,6 @@ import {
 } from "./admin-ui-allowed-services-pages.ts";
 import {
   type CredentialRouteItem,
-  type CredentialRoutesCardOptions,
   renderCredentialRoutesCard,
 } from "./admin-ui-credential-routes.ts";
 import {
@@ -1295,7 +1294,6 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/template/reset": "configuration",
   "/template/apply-settings": "configuration",
   "/envs/delete": "configuration",
-  "/credential-route-groups/:group": "configuration",
   "/services": "configuration",
   "/services/:service/reset": "configuration",
   "/repos/add": "configuration",
@@ -1431,8 +1429,6 @@ export interface RenderAgentDetailPageOptions {
   mcpServers?: McpServerItem[];
   /** The agent's credential routes; absent hides the Credential routes card. */
   credentialRoutes?: CredentialRouteItem[];
-  /** Options of the Credential routes card (the temporary group switch). */
-  credentialRoutesCard?: CredentialRoutesCardOptions;
   /** Services card (AENV-2.4); absent hides it. */
   servicesCard?: AgentServicesCardOptions;
   /** OAuth probe/connect options for the MCP Servers card. */
@@ -2753,11 +2749,7 @@ export function renderAgentDetailPage(
     automation: cronJobsSection,
     configuration: `${templateCard}${envVarsSection}${
       opts?.credentialRoutes
-        ? renderCredentialRoutesCard(
-            agent.id,
-            opts.credentialRoutes,
-            opts.credentialRoutesCard,
-          )
+        ? renderCredentialRoutesCard(opts.credentialRoutes)
         : ""
     }${opts?.servicesCard ? renderAgentServicesCard(agent.id, opts.servicesCard) : ""}${reposSection}${(opts?.configurationCardsHtml ?? []).join("")}${agentPolicySection}`,
     access: `${identitySection}${canManage ? membersSection : ""}${authorAllowlistReviewSection}${authorAllowlistPatchSection}${slackSection}${githubSection}${tokensSection}`,

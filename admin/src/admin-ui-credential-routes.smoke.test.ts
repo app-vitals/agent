@@ -1,10 +1,9 @@
 /**
  * admin/src/admin-ui-credential-routes.smoke.test.ts
- * The Credential routes card on the agent page (Configuration section) and its
- * temporary group switch (POST /admin/agents/:id/credential-route-groups/:group),
+ * The Credential routes card on the agent page (Configuration section),
  * through createAdminUIApp via app.request(): the listing (kind, upstream,
- * source, credential availability, never a secret), the switch and its audit
- * entry, and who may use it. In-memory doubles.
+ * source, credential availability, never a secret) as a status view with no
+ * switch. In-memory doubles.
  */
 
 import { beforeAll, describe, expect, it } from "bun:test";
@@ -74,9 +73,7 @@ beforeAll(async () => {
   );
 });
 
-function setup(opts: { groupsOn?: string[]; scope?: CallerScope } = {}) {
-  const on = new Set(opts.groupsOn ?? []);
-  const calls: Array<[string, string, boolean]> = [];
+function setup(opts: { scope?: CallerScope } = {}) {
   const base = makeMockDeps();
   const deps = makeMockDeps({
     ...(opts.scope
@@ -91,16 +88,9 @@ function setup(opts: { groupsOn?: string[]; scope?: CallerScope } = {}) {
     },
     agentCredentialRouteService: {
       list: async () => ROUTES,
-      listPlatformGroups: async () => [...on] as "api"[],
-      setPlatformGroup: async (id: string, group: string, enabled: boolean) => {
-        calls.push([id, group, enabled]);
-        if (enabled) on.add(group);
-        else on.delete(group);
-        return [...on] as "api"[];
-      },
     },
   });
-  return { app: createAdminUIApp(deps), calls, on };
+  return { app: createAdminUIApp(deps) };
 }
 
 const page = (app: ReturnType<typeof setup>["app"], c = cookie) =>
@@ -108,24 +98,9 @@ const page = (app: ReturnType<typeof setup>["app"], c = cookie) =>
     headers: { Cookie: `admin_session=${c}` },
   });
 
-const post = (
-  app: ReturnType<typeof setup>["app"],
-  group: string,
-  enabled: string,
-  c = cookie,
-) =>
-  app.request(`/admin/agents/${AGENT_ID}/credential-route-groups/${group}`, {
-    method: "POST",
-    body: new URLSearchParams({ enabled }).toString(),
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      Cookie: `admin_session=${c}`,
-    },
-  });
-
 describe("Credential routes card", () => {
   it("lists each route with kind, upstream, source, origin and availability, never a value", async () => {
-    const { app } = setup({ groupsOn: ["api"] });
+    const { app } = setup();
     const res = await page(app);
     expect(res.status).toBe(200);
     const html = await res.text();
@@ -149,23 +124,14 @@ describe("Credential routes card", () => {
     expect(html).not.toContain(ENV_SECRET);
   });
 
-  it("shows the group state and a switch for an admin", async () => {
-    const { app } = setup({ groupsOn: ["api"] });
-    const html = await (await page(app)).text();
-    expect(html).toContain(
-      `action="/admin/agents/${AGENT_ID}/credential-route-groups/api"`,
-    );
-    expect(html).toContain('name="enabled" value="false"');
-    expect(html).toContain("TEMPORARY");
-  });
-
-  it("offers to switch a group on when it is off", async () => {
+  it("renders no group switch, for an admin or anyone else", async () => {
     const { app } = setup();
     const html = await (await page(app)).text();
-    expect(html).toContain('name="enabled" value="true"');
+    expect(html).not.toContain("credential-route-groups");
+    expect(html).not.toContain("TEMPORARY");
   });
 
-  it("renders the listing without the switch for a non-admin account owner", async () => {
+  it("renders the listing for a non-admin account owner", async () => {
     const { app } = setup({
       scope: {
         kind: "scoped",
@@ -184,84 +150,5 @@ describe("Credential routes card", () => {
     const app = createAdminUIApp(makeMockDeps());
     const html = await (await page(app)).text();
     expect(html).not.toContain('id="credential-routes-card"');
-  });
-});
-
-describe("POST /admin/agents/:id/credential-route-groups/:group", () => {
-  it("switches a group on and shows the result", async () => {
-    const { app, calls, on } = setup();
-    const res = await post(app, "api", "true");
-    expect(res.status).toBe(302);
-    expect(calls).toEqual([[AGENT_ID, "api", true]]);
-    expect(on.has("api")).toBe(true);
-    const loc = res.headers.get("Location") ?? "";
-    expect(loc.startsWith(`/admin/agents/${AGENT_ID}/configuration`)).toBe(
-      true,
-    );
-    const follow = await app.request(loc, {
-      headers: { Cookie: `admin_session=${cookie}` },
-    });
-    expect(await follow.text()).toContain("switched on");
-  });
-
-  it("switches a group off", async () => {
-    const { app, calls, on } = setup({ groupsOn: ["api"] });
-    const res = await post(app, "api", "false");
-    expect(res.status).toBe(302);
-    expect(calls).toEqual([[AGENT_ID, "api", false]]);
-    expect(on.has("api")).toBe(false);
-  });
-
-  it("rejects an unknown group or a bad flag without calling the service", async () => {
-    const { app, calls } = setup();
-    const bad = await post(app, "nope", "true");
-    expect(bad.headers.get("Location")).toContain("error=");
-    const flag = await post(app, "api", "maybe");
-    expect(flag.headers.get("Location")).toContain("error=");
-    expect(calls).toEqual([]);
-  });
-
-  it("denies a non-admin account owner with 403: nothing changed", async () => {
-    const { app, calls } = setup({
-      scope: {
-        kind: "scoped",
-        accountId: "acct-1",
-        agentIds: [AGENT_ID],
-        role: "owner",
-      },
-    });
-    const res = await post(app, "api", "true", memberCookie);
-    expect(res.status).toBe(403);
-    expect(calls).toEqual([]);
-  });
-
-  it("denies a plain member with 403", async () => {
-    const { app, calls } = setup({
-      scope: {
-        kind: "scoped",
-        accountId: "acct-1",
-        agentIds: [AGENT_ID],
-        role: "member",
-      },
-    });
-    const res = await post(app, "api", "true", memberCookie);
-    expect(res.status).toBe(403);
-    expect(calls).toEqual([]);
-  });
-
-  it("redirects an unauthenticated caller to login", async () => {
-    const { app, calls } = setup();
-    const res = await app.request(
-      `/admin/agents/${AGENT_ID}/credential-route-groups/api`,
-      { method: "POST", body: "enabled=true" },
-    );
-    expect([301, 302, 401, 403]).toContain(res.status);
-    expect(calls).toEqual([]);
-  });
-
-  it("404s when the service is not wired", async () => {
-    const app = createAdminUIApp(makeMockDeps());
-    const res = await post(app, "api", "true");
-    expect(res.status).toBe(404);
   });
 });

@@ -1,9 +1,8 @@
 /**
  * admin/src/admin-ui-credential-routes.integration.test.ts
- * The Credential routes card and its temporary group switch against a real
- * PostgreSQL DB: the agent page lists the generated and custom routes with
- * credential availability and no secret value, and the form post switches the
- * `api` group on and off through AgentCredentialRouteService.
+ * The Credential routes card against a real PostgreSQL DB: the agent page
+ * lists the generated and custom routes with credential availability and no
+ * secret value, and offers no group switch.
  *
  * Requires DATABASE_URL_ADMIN_TEST to be set; skips otherwise.
  */
@@ -39,15 +38,6 @@ describeOrSkip("Credential routes card (real DB)", () => {
 
   const get = (path: string) =>
     app.request(path, { headers: { Cookie: `admin_session=${cookie}` } });
-  const post = (enabled: string, group = "api") =>
-    app.request(`/admin/agents/${agentId}/credential-route-groups/${group}`, {
-      method: "POST",
-      body: new URLSearchParams({ enabled }).toString(),
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        Cookie: `admin_session=${cookie}`,
-      },
-    });
 
   beforeEach(async () => {
     prisma = createAdminPrismaClient(TEST_DB as string);
@@ -107,16 +97,5 @@ describeOrSkip("Credential routes card (real DB)", () => {
     expect(html).toContain("generated");
     expect(html).toContain(URLS.taskStoreUrl);
     expect(html).toContain("agent-env:SHIPWRIGHT_TASK_STORE_TOKEN");
-  });
-
-  it("the legacy form post is inert: routes stay on after switching off", async () => {
-    expect((await post("true")).status).toBe(302);
-    expect((await post("false")).status).toBe(302);
-    expect(await service.listPlatformGroups(agentId)).toEqual([
-      "api",
-      "git",
-      "gh",
-    ]);
-    expect(await card()).toContain("generated");
   });
 });

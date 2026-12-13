@@ -14,9 +14,8 @@
  *
  * Platform routes (CREDENTIAL-HIDING-10.1, on for every agent since 11.1):
  * list() and listResolved() also return the routes of every platform group
- * for every agent, new or existing, with no operator step (the
- * AgentCredentialRouteGroup rows are no longer read; the per-agent switch is
- * removed by 11.2 and until then changes nothing), generated from code by
+ * for every agent, new or existing, with no operator step and no per-agent
+ * switch, generated from code by
  * generatePlatformCredentialRoutes (default-credential-routes.ts). They have
  * no stored row: their id is `platform:<name>`, so update and delete answer
  * 404, and createdAt/updatedAt are the agent's createdAt. The `api`
@@ -37,7 +36,6 @@ import {
   generatePlatformCredentialRoutes,
   PLATFORM_CREDENTIAL_ROUTE_GROUPS,
   PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX,
-  type PlatformCredentialRouteGroup,
   type PlatformCredentialRouteUrls,
   type PlatformGitRouteOptions,
 } from "./default-credential-routes.ts";
@@ -533,44 +531,6 @@ export class AgentCredentialRouteService {
     private envs?: CredentialRouteEnvLookup,
     private platform?: AgentCredentialRoutePlatformOptions,
   ) {}
-
-  /**
-   * Platform groups applied to the agent, by name: always every group, for
-   * every agent (CREDENTIAL-HIDING-11.1). Not read from the DB.
-   */
-  async listPlatformGroups(
-    _agentId: string,
-  ): Promise<PlatformCredentialRouteGroup[]> {
-    return [...PLATFORM_CREDENTIAL_ROUTE_GROUPS];
-  }
-
-  /**
-   * Retained only until the per-agent switch is removed (CREDENTIAL-HIDING-
-   * 11.2). Platform groups are always on, so this validates its input (422 on
-   * an unknown group, or on an unknown agent when enabling), changes nothing,
-   * and returns every group.
-   */
-  async setPlatformGroup(
-    agentId: string,
-    group: string,
-    enabled: boolean,
-  ): Promise<PlatformCredentialRouteGroup[]> {
-    if (
-      !(PLATFORM_CREDENTIAL_ROUTE_GROUPS as readonly string[]).includes(group)
-    ) {
-      fail(
-        `group must be one of ${PLATFORM_CREDENTIAL_ROUTE_GROUPS.join(", ")}`,
-      );
-    }
-    if (enabled) {
-      const agent = await this.prisma.agent.findUnique({
-        where: { id: agentId },
-        select: { id: true },
-      });
-      if (!agent) fail("agent not found");
-    }
-    return this.listPlatformGroups(agentId);
-  }
 
   /** The agent's repos and marketplace sources, for the git group. */
   private async gitRouteOptions(

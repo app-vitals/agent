@@ -8,7 +8,7 @@
 import { describe, expect, it } from "bun:test";
 import { validateCredentialRouteInput } from "../admin/src/agent-credential-routes.ts";
 import {
-  applyDefaultCredentialRoutes,
+  buildDefaultCredentialRoutes,
   type DefaultCredentialRoutesOptions,
 } from "../admin/src/default-credential-routes.ts";
 import {
@@ -45,30 +45,26 @@ const URLS: Omit<DefaultCredentialRoutesOptions, "agentId"> = {
 };
 
 async function setup() {
-  // Apply through a writer that validates and stores like the service does.
+  // Validate and resolve the templates like the service does.
   const resolved: ResolvedCredentialRoute[] = [];
-  await applyDefaultCredentialRoutes(
-    {
-      async create(_id, input) {
-        const v = validateCredentialRouteInput(input);
-        const key = (v.sourceRef ?? "") as string;
-        resolved.push({
-          id: v.name,
-          name: v.name,
-          kind: "http",
-          upstream: v.upstream,
-          policy: v.policy,
-          credential: {
-            source: `agent-env:${key}`,
-            value: ENV_BUNDLE[key] ?? null,
-          },
-        });
-        return {};
+  for (const input of buildDefaultCredentialRoutes({
+    ...URLS,
+    agentId: AGENT,
+  })) {
+    const v = validateCredentialRouteInput(input);
+    const key = (v.sourceRef ?? "") as string;
+    resolved.push({
+      id: v.name,
+      name: v.name,
+      kind: "http",
+      upstream: v.upstream,
+      policy: v.policy,
+      credential: {
+        source: `agent-env:${key}`,
+        value: ENV_BUNDLE[key] ?? null,
       },
-    },
-    AGENT,
-    URLS,
-  );
+    });
+  }
   const stored: BrokerRoute[] = toBrokerRoutes(
     resolved,
     pickBrokerRuntimeEnv(RUNTIME_ENV),
