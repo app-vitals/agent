@@ -67,6 +67,8 @@ kubelet probes stay green during setup.
    configured repos, and start Slack if credentials have appeared. Each tick then
   refreshes the credential broker (`syncCredentialBroker()` in `boot.ts`), which
   stays unstarted until the agent has an enabled `http` or `git` credential route.
+  The platform route groups are on for every agent, so their generated routes
+  (`api` `http` routes) satisfy that check on every agent without a stored row.
   While a `git` route is enabled and the broker runs, each sync re-asserts
   `git config --global url.http://127.0.0.1:<port>/<route>/.insteadOf https://github.com/`
   (`credential-broker-git.ts`), so git reaches the broker, which injects the
@@ -89,8 +91,8 @@ kubelet probes stay green during setup.
   broker (`credential-broker-gh.ts`): then `runtime/gh-routing.ts` writes a gh
   config directory whose `http_unix_socket` names the broker socket and points
   the model's `gh` at it with a placeholder token, so no token file is read (see
-  [github-multi-org.md](./github-multi-org.md)). Switch the `gh` group on
-  together with `git`.
+  [github-multi-org.md](./github-multi-org.md)). The `gh` group is always on,
+  so the generated `gh` route is served whenever the broker runs.
   The handoff line also carries a `runtimeEnv` object with the values of
   `SHIPWRIGHT_TASK_STORE_TOKEN` and `SHIPWRIGHT_CHAT_SERVICE_TOKEN` from the
   runtime's own env (`BROKER_RUNTIME_ENV_NAMES` and `pickBrokerRuntimeEnv()` in
