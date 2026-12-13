@@ -31,6 +31,8 @@ export const RUNTIME_ONLY_ENV_VARS: readonly string[] = [
   "SENTRY_DSN",
   "GROQ_API_KEY",
   "ELEVENLABS_API_KEY",
+  // Its minting recipe is operator-only; skills no longer mint tokens.
+  "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
 ] satisfies readonly (SecretEnvVar | "SENTRY_DSN")[];
 
 /**
@@ -42,13 +44,6 @@ export const RUNTIME_ONLY_ENV_VARS: readonly string[] = [
 export const CHILD_ALLOWED_SECRET_ENV_VARS: readonly string[] = [
   "ANTHROPIC_API_KEY",
   "CLAUDE_CODE_OAUTH_TOKEN",
-  "GH_TOKEN",
-  "SHIPWRIGHT_AGENT_API_KEY",
-  "SHIPWRIGHT_TASK_STORE_TOKEN",
-  "SHIPWRIGHT_CHAT_SERVICE_TOKEN",
-  // The shipped shipwright task-store skill still mints scoped tokens with
-  // this admin token.
-  "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
   // Service-side secrets, never provisioned onto an agent (operator-set only).
   "SLACK_ADMIN_TOKEN",
   "SHIPWRIGHT_ADMIN_API_KEYS",
@@ -59,6 +54,19 @@ export const CHILD_ALLOWED_SECRET_ENV_VARS: readonly string[] = [
   "SHIPWRIGHT_CHAT_PUSH_WEBHOOK_TOKEN",
   "SHIPWRIGHT_CHAT_SERVICE_ADMIN_TOKEN",
   "GOOGLE_CLIENT_SECRET",
+] satisfies readonly SecretEnvVar[];
+
+/**
+ * Credentials a broker route serves. Not passed through: a routed child gets
+ * the placeholder (applyBrokerRouting, applyGhRouting, setChildEnvPatHidden),
+ * so `-z $TOKEN` checks pass without the real value. A credential whose route
+ * is not enabled keeps today's direct access.
+ */
+export const BROKER_PLACEHOLDER_ENV_VARS: readonly string[] = [
+  "GH_TOKEN",
+  "SHIPWRIGHT_AGENT_API_KEY",
+  "SHIPWRIGHT_TASK_STORE_TOKEN",
+  "SHIPWRIGHT_CHAT_SERVICE_TOKEN",
 ] satisfies readonly SecretEnvVar[];
 
 /**

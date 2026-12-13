@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
   BROKER_PLACEHOLDER_TOKEN,
   buildChildEnv,
+  BROKER_PLACEHOLDER_ENV_VARS,
   buildRuntimeGhEnv,
   CHILD_ALLOWED_SECRET_ENV_VARS,
   MAPPED_ENV_VARS,
@@ -39,6 +40,7 @@ describe("buildChildEnv", () => {
         "SENTRY_DSN",
         "GROQ_API_KEY",
         "ELEVENLABS_API_KEY",
+        "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
       ].sort(),
     );
   });
@@ -52,7 +54,6 @@ describe("buildChildEnv", () => {
       "SHIPWRIGHT_ADMIN_VAPID_PRIVATE_KEY",
       "SHIPWRIGHT_ADMIN_PUSH_WEBHOOK_TOKEN",
       "SHIPWRIGHT_CHAT_PUSH_WEBHOOK_TOKEN",
-      "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
       "SHIPWRIGHT_CHAT_SERVICE_ADMIN_TOKEN",
       "GOOGLE_CLIENT_SECRET",
     ];
@@ -95,11 +96,13 @@ describe("secret classification", () => {
   const runtimeOnly: readonly string[] = RUNTIME_ONLY_ENV_VARS;
   const childAllowed: readonly string[] = CHILD_ALLOWED_SECRET_ENV_VARS;
   const mapped: readonly string[] = MAPPED_ENV_VARS;
+  const placeholder: readonly string[] = BROKER_PLACEHOLDER_ENV_VARS;
 
   test.each([...SECRET_ENV_VARS])("%s is in exactly one list", (name) => {
     const count =
       Number(runtimeOnly.includes(name)) +
       Number(childAllowed.includes(name)) +
+      Number(placeholder.includes(name)) +
       Number(mapped.includes(name));
     expect(count).toBe(1);
   });
@@ -330,5 +333,40 @@ describe("routed PAT agent", () => {
 
   test("an unhidden PAT is passed through as before", () => {
     expect(buildChildEnv(env).GH_TOKEN).toBe("real-pat");
+  });
+});
+
+describe("routed child env holds no real token", () => {
+  afterEach(() => setChildEnvBrokerRouting(null));
+
+  test("routed credentials are placeholders and the admin token is gone", () => {
+    setChildEnvBrokerRouting({
+      baseUrl: "http://127.0.0.1:3462",
+      routes: [
+        {
+          name: "task-store",
+          upstream: "https://ts.example.com",
+          tokenVar: "SHIPWRIGHT_TASK_STORE_TOKEN",
+        },
+        {
+          name: "admin",
+          upstream: "https://admin.example.com",
+          tokenVar: "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
+        },
+      ],
+    });
+    const child = buildChildEnv({
+      SHIPWRIGHT_TASK_STORE_URL: "https://ts.example.com",
+      SHIPWRIGHT_TASK_STORE_TOKEN: "real-ts",
+      SHIPWRIGHT_API_URL: "https://admin.example.com",
+      SHIPWRIGHT_AGENT_TOOLS_API_KEY: "real-tools",
+      SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "real-admin",
+    });
+    expect(child.SHIPWRIGHT_TASK_STORE_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    expect(child.SHIPWRIGHT_AGENT_API_KEY).toBe(BROKER_PLACEHOLDER_TOKEN);
+    expect(child.SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN).toBeUndefined();
+    expect(Object.values(child).some((v) => v?.startsWith("real-"))).toBe(
+      false,
+    );
   });
 });

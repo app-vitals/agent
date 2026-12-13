@@ -14,6 +14,7 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  BROKER_PLACEHOLDER_ENV_VARS,
   CHILD_ALLOWED_SECRET_ENV_VARS,
   MAPPED_ENV_VARS,
   RUNTIME_ONLY_ENV_VARS,
@@ -49,6 +50,7 @@ const NON_SECRET_SYSTEM_ENV_VARS: readonly string[] = [
 const classified = new Set<string>([
   ...RUNTIME_ONLY_ENV_VARS,
   ...CHILD_ALLOWED_SECRET_ENV_VARS,
+  ...BROKER_PLACEHOLDER_ENV_VARS,
   ...MAPPED_ENV_VARS,
   ...NON_SECRET_SYSTEM_ENV_VARS,
 ]);
@@ -139,6 +141,7 @@ describe("system-provisioned agent env classification", () => {
     const secretish = new Set<string>([
       ...RUNTIME_ONLY_ENV_VARS,
       ...CHILD_ALLOWED_SECRET_ENV_VARS,
+      ...BROKER_PLACEHOLDER_ENV_VARS,
       ...MAPPED_ENV_VARS,
     ]);
     for (const name of NON_SECRET_SYSTEM_ENV_VARS)
