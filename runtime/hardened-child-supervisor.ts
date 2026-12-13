@@ -30,7 +30,10 @@ import { isProcessLockedDown } from "./process-hardening.ts";
 
 /**
  * Env vars a hardened child may inherit: enough to run bun, spawn stdio
- * backends and reach the network. No credential is ever on this list.
+ * backends and reach the network. No credential is ever on this list. The
+ * Sentry DSN and environment name are the exception to "nothing sensitive":
+ * the DSN is an ingest-only key (it can send events, not read or access
+ * anything), so the children can report their own failures.
  */
 const CHILD_ENV_ALLOWLIST = [
   "PATH",
@@ -51,6 +54,8 @@ const CHILD_ENV_ALLOWLIST = [
   "http_proxy",
   "https_proxy",
   "no_proxy",
+  "SENTRY_DSN",
+  "SENTRY_ENVIRONMENT",
 ] as const;
 
 export function buildHardenedChildEnv(
