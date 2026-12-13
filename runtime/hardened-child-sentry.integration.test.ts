@@ -82,4 +82,25 @@ describe("child Sentry reporting", () => {
     expect(body).toContain("agent-int-1");
     expect(body).not.toContain("int-secret-key-77");
   });
+
+  it("mcp-proxy: a start failure after a valid handoff is tagged with the agent id, not the key", async () => {
+    const { code, body } = await runChild(
+      "mcp-proxy-main.ts",
+      // startProxy swallows registry fetch failures and binds port 0, so a
+      // closed apiUrl alone does not fail it. The agent id ends in a lone
+      // surrogate: parseHandoff accepts it, then building the registry URL
+      // (encodeURIComponent) throws, after the agent id has been tagged.
+      // apiUrl is a closed port so the key is never sent anywhere.
+      () =>
+        `${JSON.stringify({
+          apiUrl: "http://127.0.0.1:1",
+          agentId: "agent-int-2\uD800",
+          apiKey: "int-secret-key-77",
+        })}\n`,
+    );
+    expect(code).toBe(1);
+    expect(body).toContain("mcp-proxy");
+    expect(body).toContain("agent-int-2");
+    expect(body).not.toContain("int-secret-key-77");
+  });
 });
