@@ -40,6 +40,7 @@ import type { AccountInviteService } from "./account-invites.ts";
 import type { AccountLifecycle } from "./account-lifecycle.ts";
 import type { AccountMemberService } from "./account-members.ts";
 import type { AccountOnboardingService } from "./account-onboarding.ts";
+import { toServicesMap } from "./account-service-allowlist.ts";
 import type { AccountService } from "./accounts.ts";
 import {
   type AgentDetailCardSlot,
@@ -48,17 +49,7 @@ import {
   type ToolbarSlotResolver,
 } from "./admin-extension.ts";
 import { isAdminSession } from "./admin-session.ts";
-import { toServicesMap } from "./account-service-allowlist.ts";
-import { servicesToComposeText } from "./services-compose-text.ts";
-import {
-  type ParsedServicesRejection,
-  parseServicesRejection,
-} from "./admin-ui-allowed-services-pages.ts";
 import { registerAccountRoutes } from "./admin-ui-account.ts";
-import {
-  type AdminAllowedServicesRouteDeps,
-  registerAdminAllowedServicesRoutes,
-} from "./admin-ui-allowed-services.ts";
 import {
   runWithHeaderLogo,
   runWithToolbarAudience,
@@ -66,6 +57,14 @@ import {
 import { renderZeroQuotaNotice } from "./admin-ui-account-pages.ts";
 import { resolveAdminAccountId } from "./admin-ui-account-selection.ts";
 import { registerAdminAccountsRoutes } from "./admin-ui-accounts.ts";
+import {
+  type AdminAllowedServicesRouteDeps,
+  registerAdminAllowedServicesRoutes,
+} from "./admin-ui-allowed-services.ts";
+import {
+  type ParsedServicesRejection,
+  parseServicesRejection,
+} from "./admin-ui-allowed-services-pages.ts";
 import { registerAdminAuditEventsRoutes } from "./admin-ui-audit-events.ts";
 import {
   type CredentialRouteGroupItem,
@@ -85,6 +84,16 @@ import {
   renderGithubOrgsFragment,
   renderGithubUninstallConfirm,
 } from "./admin-ui-github-identity-pages.ts";
+import {
+  type AccountImagesApi,
+  callImagesApi,
+  registerAdminImagesRoutes,
+} from "./admin-ui-images.ts";
+import {
+  type ImageRow,
+  type RegistryRow,
+  renderAgentImageCard,
+} from "./admin-ui-images-pages.ts";
 import {
   actuallyBlockedWork,
   type GithubSyncApplyView,
@@ -146,16 +155,6 @@ import {
   type AdminSlackConfigTokenRouteDeps,
   registerAdminSlackConfigTokenRoutes,
 } from "./admin-ui-slack-config-token.ts";
-import {
-  type AccountImagesApi,
-  callImagesApi,
-  registerAdminImagesRoutes,
-} from "./admin-ui-images.ts";
-import {
-  type ImageRow,
-  type RegistryRow,
-  renderAgentImageCard,
-} from "./admin-ui-images-pages.ts";
 import { registerAdminTemplatesRoutes } from "./admin-ui-templates.ts";
 import type { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import type { AgentCronJobService } from "./agent-cron-jobs.ts";
@@ -255,6 +254,15 @@ import { SLACK_BUILTIN_NAME } from "./mcp-builtin-slack.ts";
 import type { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
 import type { McpOAuthStore } from "./mcp-oauth-store.ts";
 import {
+  googleKeySource as defaultGoogleKeySource,
+  GOOGLE_ISSUERS,
+  oktaKeySource as makeOktaKeySource,
+  OidcIdTokenError,
+  OidcKeyCache,
+  type OidcKeySource,
+  validateIdToken,
+} from "./oidc-id-token.ts";
+import {
   deriveCodeChallenge,
   generateCodeVerifier,
   generateOidcNonce,
@@ -262,15 +270,6 @@ import {
   parseOAuthStateCookie,
 } from "./oidc-pkce.ts";
 import type { OktaAuthClient } from "./okta-auth-client.ts";
-import {
-  GOOGLE_ISSUERS,
-  googleKeySource as defaultGoogleKeySource,
-  OidcIdTokenError,
-  OidcKeyCache,
-  type OidcKeySource,
-  oktaKeySource as makeOktaKeySource,
-  validateIdToken,
-} from "./oidc-id-token.ts";
 import type { PageHelpLookup } from "./page-help.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
 import type { PushService } from "./push-service.ts";
@@ -286,6 +285,8 @@ import {
 } from "./pwa.ts";
 import { secretsEqual } from "./secrets-equal.ts";
 import type { SelfServeConfig } from "./self-serve-config.ts";
+import type { ServiceReadiness } from "./service-readiness.ts";
+import { servicesToComposeText } from "./services-compose-text.ts";
 import {
   SETUP_RESUME_COOKIE,
   SETUP_RESUME_TTL_SECONDS,
@@ -2720,6 +2721,29 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
   };
 
+  // AENV-3.4: per-service readiness from the status read (GET /agents/:id).
+  // Best effort: an unreadable status hides the list.
+  async function readServiceReadiness(
+    c: Context<AdminUIEnv>,
+    agentId: string,
+  ): Promise<ServiceReadiness[]> {
+    if (!agentsApi) return [];
+    const res = await callApi(
+      c,
+      agentsApi,
+      `/agents/${encodeURIComponent(agentId)}`,
+    );
+    if (!res?.ok) return [];
+    try {
+      const body = (await res.json()) as { serviceReadiness?: unknown };
+      return Array.isArray(body.serviceReadiness)
+        ? (body.serviceReadiness as ServiceReadiness[])
+        : [];
+    } catch {
+      return [];
+    }
+  }
+
   // AENV-2.4: save the agent's services block through PATCH /agents/:id so the
   // allowlist check and digest pinning are the API's. A rejection comes back
   // structured (code, image, add_to_allowlist action); nothing is saved.
@@ -2769,6 +2793,41 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       302,
     );
   });
+
+  // AENV-3.4: restart one service's pods through the API's reset route (same
+  // access as editing the agent), then land back on the Configuration section.
+  app.post(
+    "/admin/agents/:id/services/:service/reset",
+    requireAuth,
+    async (c) => {
+      const agentId = c.req.param("id");
+      const service = c.req.param("service");
+      if (!c.var.isAdmin || !agentsApi) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const res = await callApi(
+        c,
+        agentsApi,
+        `/agents/${encodeURIComponent(agentId)}/services/${encodeURIComponent(service)}/reset`,
+        { method: "POST" },
+      );
+      if (res?.ok) {
+        stageConfigAudit(c, { keys: ["serviceReset"], ids: [service] });
+        return c.redirect(
+          agentSectionPath(agentId, "configuration", {
+            success: "service_reset",
+          }),
+          302,
+        );
+      }
+      return c.redirect(
+        agentSectionPath(agentId, "configuration", {
+          servicesResetError: `Could not reset ${service}.`,
+        }),
+        302,
+      );
+    },
+  );
 
   app.post("/admin/agents/:id/github-username", requireAuth, async (c) => {
     const agentId = c.req.param("id");
@@ -3504,43 +3563,45 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     const successMsg =
       successParam === "services_saved"
         ? "Services saved."
-        : successParam === "manifest_synced"
-          ? "Manifest synced successfully."
-          : successParam === "reinstalled"
-            ? "Slack app reinstalled successfully."
-            : successParam === "github_username_saved"
-              ? "GitHub username saved."
-              : successParam === "github_username_cleared"
-                ? "GitHub username cleared."
-                : successParam === "github_refresh_requested"
-                  ? "Refresh requested. Reload the page to see progress."
-                  : successParam === "github_app_installed"
-                    ? "Agent app installed."
-                    : successParam === "github_app_already_installed"
-                      ? "The agent app was already installed on that organization."
-                      : successParam === "github_app_uninstalled"
-                        ? "Agent app uninstalled."
-                        : successParam === "github_app_updated"
-                          ? "GitHub App updated."
-                          : successParam === "github_app_removed"
-                            ? "GitHub App removed."
-                            : successParam === "github_app_added"
-                              ? "GitHub App added."
-                              : successParam === "mcp_connected"
-                                ? "MCP server connected."
-                                : successParam === "mcp_disconnected"
-                                  ? "MCP server disconnected."
-                                  : successParam === "agent_image_saved"
-                                    ? "Agent image saved."
-                                    : successParam ===
-                                        "template_settings_applied"
-                                      ? "Template settings applied."
-                                      : successParam === "credential_group_on"
-                                        ? "Platform route group switched on."
-                                        : successParam ===
-                                            "credential_group_off"
-                                          ? "Platform route group switched off."
-                                          : undefined;
+        : successParam === "service_reset"
+          ? "Service restarted."
+          : successParam === "manifest_synced"
+            ? "Manifest synced successfully."
+            : successParam === "reinstalled"
+              ? "Slack app reinstalled successfully."
+              : successParam === "github_username_saved"
+                ? "GitHub username saved."
+                : successParam === "github_username_cleared"
+                  ? "GitHub username cleared."
+                  : successParam === "github_refresh_requested"
+                    ? "Refresh requested. Reload the page to see progress."
+                    : successParam === "github_app_installed"
+                      ? "Agent app installed."
+                      : successParam === "github_app_already_installed"
+                        ? "The agent app was already installed on that organization."
+                        : successParam === "github_app_uninstalled"
+                          ? "Agent app uninstalled."
+                          : successParam === "github_app_updated"
+                            ? "GitHub App updated."
+                            : successParam === "github_app_removed"
+                              ? "GitHub App removed."
+                              : successParam === "github_app_added"
+                                ? "GitHub App added."
+                                : successParam === "mcp_connected"
+                                  ? "MCP server connected."
+                                  : successParam === "mcp_disconnected"
+                                    ? "MCP server disconnected."
+                                    : successParam === "agent_image_saved"
+                                      ? "Agent image saved."
+                                      : successParam ===
+                                          "template_settings_applied"
+                                        ? "Template settings applied."
+                                        : successParam === "credential_group_on"
+                                          ? "Platform route group switched on."
+                                          : successParam ===
+                                              "credential_group_off"
+                                            ? "Platform route group switched off."
+                                            : undefined;
     const warningParam = c.req.query("warning");
     const warning =
       warningParam === "restrict_slack_no_members"
@@ -3731,6 +3792,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                 servicesCard: {
                   text: servicesToComposeText(toServicesMap(agent.services)),
                   accountId: agent.accountId ?? null,
+                  readiness:
+                    Object.keys(toServicesMap(agent.services) ?? {}).length > 0
+                      ? await readServiceReadiness(c, agentId)
+                      : [],
+                  ...(c.req.query("servicesResetError")
+                    ? { resetError: c.req.query("servicesResetError") }
+                    : {}),
                   ...(c.req.query("servicesError")
                     ? { error: c.req.query("servicesError") }
                     : {}),

@@ -3127,6 +3127,131 @@ describe("admin API — selfHosted field", () => {
     expect(body.slackId).toBe(null);
   });
 
+  describe("service readiness and reset (AENV-3.4)", () => {
+    const SERVICES = { db: { image: "docker.io/postgres@sha256:aa" } };
+
+    function depsWithReadiness(
+      provisioner: AgentProvisioner,
+      services: unknown = SERVICES,
+    ): AdminDeps {
+      const base = makeMockDeps();
+      return {
+        ...base,
+        provisioner,
+        agentService: {
+          ...base.agentService,
+          getDetail: async (id: string) => ({
+            ...(await base.agentService.getDetail(id)),
+            services,
+          }),
+        } as AdminDeps["agentService"],
+      } as AdminDeps;
+    }
+
+    function provisionerWith(
+      state: "ready" | "not_ready" | "missing",
+      resets: string[] = [],
+    ): AgentProvisioner {
+      return {
+        ...new RecordingProvisioner(),
+        serviceReadiness: async (_id: string, names: readonly string[]) =>
+          names.map((service) => ({ service, state })),
+        resetService: async (_id: string, service: string) => {
+          resets.push(service);
+          state = "ready";
+        },
+      } as unknown as AgentProvisioner;
+    }
+
+    const asAdmin = () => ({ Cookie: `admin_session=${cookie}` });
+    const reset = (app: ReturnType<typeof createAdminApp>, service = "db") =>
+      app.request(`/agents/${AGENT_ID}/services/${service}/reset`, {
+        method: "POST",
+        headers: asAdmin(),
+      });
+
+    it("GET /agents/:id lists each service's readiness", async () => {
+      const app = createAdminApp(depsWithReadiness(provisionerWith("ready")));
+      const res = await app.request(`/agents/${AGENT_ID}`, {
+        headers: asAdmin(),
+      });
+      expect(res.status).toBe(200);
+      expect((await res.json()).serviceReadiness).toEqual([
+        { service: "db", state: "ready" },
+      ]);
+    });
+
+    it("GET /agents/:id returns an empty list for an agent with no services", async () => {
+      const app = createAdminApp(
+        depsWithReadiness(provisionerWith("ready"), null),
+      );
+      const res = await app.request(`/agents/${AGENT_ID}`, {
+        headers: asAdmin(),
+      });
+      expect((await res.json()).serviceReadiness).toEqual([]);
+    });
+
+    it("GET /agents/:id reports not_ready when readiness cannot be read", async () => {
+      const failing = {
+        ...new RecordingProvisioner(),
+        serviceReadiness: async () => {
+          throw new Error("cluster unreachable");
+        },
+      } as unknown as AgentProvisioner;
+      const app = createAdminApp(depsWithReadiness(failing));
+      const res = await app.request(`/agents/${AGENT_ID}`, {
+        headers: asAdmin(),
+      });
+      expect(res.status).toBe(200);
+      expect((await res.json()).serviceReadiness).toEqual([
+        { service: "db", state: "not_ready" },
+      ]);
+    });
+
+    it("POST reset restarts the service and the status returns to ready", async () => {
+      const resets: string[] = [];
+      const app = createAdminApp(
+        depsWithReadiness(provisionerWith("not_ready", resets)),
+      );
+      const res = await reset(app);
+      expect(res.status).toBe(200);
+      expect(resets).toEqual(["db"]);
+      expect(await res.json()).toEqual({ service: "db", state: "ready" });
+      const status = await app.request(`/agents/${AGENT_ID}`, {
+        headers: asAdmin(),
+      });
+      expect((await status.json()).serviceReadiness).toEqual([
+        { service: "db", state: "ready" },
+      ]);
+    });
+
+    it("POST reset is 404 for a service the agent does not have", async () => {
+      const resets: string[] = [];
+      const app = createAdminApp(
+        depsWithReadiness(provisionerWith("ready", resets)),
+      );
+      expect((await reset(app, "other")).status).toBe(404);
+      expect(resets).toEqual([]);
+    });
+
+    it("POST reset needs the same access as editing the agent", async () => {
+      const resets: string[] = [];
+      const app = createAdminApp(
+        depsWithReadiness(provisionerWith("ready", resets)),
+      );
+      const res = await app.request(`/agents/${AGENT_ID}/services/db/reset`, {
+        method: "POST",
+      });
+      expect(res.status).toBe(401);
+      expect(resets).toEqual([]);
+      expect(
+        PLATFORM_OPS_ROUTES.some(
+          (r) => r.path === "/agents/{id}/services/{service}/reset",
+        ),
+      ).toBe(true);
+    });
+  });
+
   describe("PATCH /agents/:id services (AENV-2.3)", () => {
     function depsWithServices(
       prepare: (

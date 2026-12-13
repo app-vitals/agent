@@ -481,6 +481,36 @@ describe("service pod provisioning", () => {
     ).toBe(restartedAt);
   });
 
+  it("reports each service's readiness: ready, not ready and missing", async () => {
+    await provisioner.provisionWithServices(AGENT, {
+      services: [POSTGRES, REDIS],
+    });
+    const markReady = async (service: string, ready: boolean) => {
+      const dep = await k8s.getDeployment(
+        NS,
+        serviceResourceName(AGENT, service),
+      );
+      (dep as { status?: unknown }).status = ready
+        ? { replicas: 1, updatedReplicas: 1, readyReplicas: 1 }
+        : { replicas: 1, updatedReplicas: 1 };
+    };
+    await markReady("postgres", true);
+    await markReady("redis", false);
+
+    expect(
+      await provisioner.serviceReadiness(AGENT, [
+        "postgres",
+        "redis",
+        "absent",
+      ]),
+    ).toEqual([
+      { service: "postgres", state: "ready" },
+      { service: "redis", state: "not_ready" },
+      { service: "absent", state: "missing" },
+    ]);
+    expect(await provisioner.serviceReadiness(AGENT, [])).toEqual([]);
+  });
+
   it("rejects resetting a service the agent does not have", async () => {
     await provisioner.provisionWithServices(AGENT, { services: [POSTGRES] });
     await expect(
@@ -527,6 +557,14 @@ describe("service pods: no-services parity", () => {
       expect(after.reconciled).toBe(before.reconciled);
       expect(after.calls).toEqual(before.calls);
     }
+  });
+});
+
+describe("NoopAgentProvisioner.serviceReadiness", () => {
+  it("reports every service missing", async () => {
+    expect(
+      await new NoopAgentProvisioner().serviceReadiness("a", ["db"]),
+    ).toEqual([{ service: "db", state: "missing" }]);
   });
 });
 

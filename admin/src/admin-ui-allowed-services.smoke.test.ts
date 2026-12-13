@@ -395,6 +395,55 @@ describe("agent services form", () => {
     expect(html).not.toContain("data-add-to-allowlist");
   });
 
+  it("shows each service's readiness and a reset button to an admin", async () => {
+    const { app } = agentSetup(() =>
+      json({ serviceReadiness: [{ service: "db", state: "not_ready" }] }),
+    );
+    const html = await (await page(app, admin)).text();
+    expect(html).toContain('data-service-readiness="db"');
+    expect(html).toContain('data-state="not_ready"');
+    expect(html).toContain(`/admin/agents/${AGENT_ID}/services/db/reset`);
+  });
+
+  it("omits the readiness list when the status read fails", async () => {
+    const { app } = agentSetup(() => json({ error: "boom" }, 500));
+    const res = await page(app, admin);
+    expect(res.status).toBe(200);
+    expect(await res.text()).not.toContain("data-service-readiness");
+  });
+
+  const reset = (app: ReturnType<typeof agentSetup>["app"], cookie: string) =>
+    app.request(`/admin/agents/${AGENT_ID}/services/db/reset`, {
+      method: "POST",
+      headers: { Cookie: `admin_session=${cookie}` },
+    });
+
+  it("reset calls POST /agents/:id/services/:service/reset and redirects", async () => {
+    const { app, calls } = agentSetup(() => json({}));
+    const res = await reset(app, admin);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toContain("success=service_reset");
+    expect(calls.at(-1)?.path).toBe(`/agents/${AGENT_ID}/services/db/reset`);
+    expect(calls.at(-1)?.init?.method).toBe("POST");
+  });
+
+  it("a failed reset redirects with an error and the page shows it", async () => {
+    const { app } = agentSetup(() => json({ error: "no pods" }, 503));
+    const res = await reset(app, admin);
+    const loc = res.headers.get("location") ?? "";
+    expect(loc).toContain("servicesResetError");
+    const html = await (
+      await page(app, admin, loc.slice(loc.indexOf("?")))
+    ).text();
+    expect(html).toContain("data-services-reset-error");
+  });
+
+  it("forbids non-admins from resetting without calling the API", async () => {
+    const { app, calls } = agentSetup(() => json({}));
+    expect((await reset(app, member)).status).toBe(403);
+    expect(calls).toEqual([]);
+  });
+
   it("forbids non-admins without calling the API", async () => {
     const { app, calls } = agentSetup(() => json({}));
     const res = await post(app, member, "services:\n  db:\n    image: x:1");

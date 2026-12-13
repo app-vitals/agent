@@ -117,6 +117,11 @@ import {
   serviceCredentialSecretName,
   serviceResourceName,
 } from "./service-manifests.ts";
+import {
+  deploymentReadiness,
+  type ReadinessDeployment,
+  type ServiceReadiness,
+} from "./service-readiness.ts";
 
 // ─── Interface ──────────────────────────────────────────────────────────────
 
@@ -270,6 +275,15 @@ export interface AgentProvisioner {
    * Optional: provisioners without service pods need not implement it.
    */
   resetService?(agentId: string, service: string): Promise<void>;
+  /**
+   * Readiness of the named services of the agent (AENV-3.4), in the order
+   * given: ready, not ready, or missing (no pod). Optional: provisioners
+   * without service pods need not implement it.
+   */
+  serviceReadiness?(
+    agentId: string,
+    services: readonly string[],
+  ): Promise<ServiceReadiness[]>;
   /**
    * Reconcile K8s Deployment state against a list of known agent IDs.
    * Re-provisions agents whose Deployments are missing; surfaces orphaned
@@ -1458,6 +1472,29 @@ export class KubernetesAgentProvisioner implements AgentProvisioner {
     }
   }
 
+  async serviceReadiness(
+    agentId: string,
+    services: readonly string[],
+  ): Promise<ServiceReadiness[]> {
+    return Promise.all(
+      services.map(async (service) => {
+        try {
+          const deployment = await this.k8s.getDeployment(
+            this.config.namespace,
+            serviceResourceName(agentId, service),
+          );
+          return {
+            service,
+            state: deploymentReadiness(deployment as ReadinessDeployment),
+          };
+        } catch (err) {
+          if (isNotFound(err)) return { service, state: "missing" as const };
+          throw err;
+        }
+      }),
+    );
+  }
+
   async resetService(agentId: string, service: string): Promise<void> {
     await this.k8s.patchDeployment(
       this.config.namespace,
@@ -2582,6 +2619,13 @@ export class NoopAgentProvisioner implements AgentProvisioner {
 
   async resetService(_agentId: string, _service: string): Promise<void> {
     // intentionally a no-op
+  }
+
+  async serviceReadiness(
+    _agentId: string,
+    services: readonly string[],
+  ): Promise<ServiceReadiness[]> {
+    return services.map((service) => ({ service, state: "missing" as const }));
   }
 
   async reconcile(

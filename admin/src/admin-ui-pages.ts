@@ -1297,6 +1297,7 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/envs/delete": "configuration",
   "/credential-route-groups/:group": "configuration",
   "/services": "configuration",
+  "/services/:service/reset": "configuration",
   "/repos/add": "configuration",
   "/repos/delete": "configuration",
   "/review-author-allowlist/add": "access",
