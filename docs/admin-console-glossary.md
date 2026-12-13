@@ -253,3 +253,19 @@ Shown only for accounts in a trial.
 
 Whether the audited action succeeded, was denied by an access check, or failed with an error.
 
+
+### Settings: allowed services
+
+<h4 id="allowed-services">Allowed services</h4>
+
+The service images an account's agents may run beside them, such as a database. Add one by pasting a reference like `postgres:16`; the digest it resolves to is shown for you to confirm, and nothing is approved until you do.
+
+Services always run the approved digest, even if the tag is later moved to a different image.
+
+### Agent: services
+
+<h4 id="agent-services">Services</h4>
+
+A compose-style block of services started with the agent. Every image must already be on the account's allowed services; a block naming one that is not shows an Add to allowlist action that pre-fills the add form.
+
+Saved images are pinned to the approved digest, and a key the platform does not support is rejected by name with nothing saved.

@@ -48,7 +48,17 @@ import {
   type ToolbarSlotResolver,
 } from "./admin-extension.ts";
 import { isAdminSession } from "./admin-session.ts";
+import { toServicesMap } from "./account-service-allowlist.ts";
+import { servicesToComposeText } from "./services-compose-text.ts";
+import {
+  type ParsedServicesRejection,
+  parseServicesRejection,
+} from "./admin-ui-allowed-services-pages.ts";
 import { registerAccountRoutes } from "./admin-ui-account.ts";
+import {
+  type AdminAllowedServicesRouteDeps,
+  registerAdminAllowedServicesRoutes,
+} from "./admin-ui-allowed-services.ts";
 import {
   runWithHeaderLogo,
   runWithToolbarAudience,
@@ -713,6 +723,15 @@ export interface AdminUIDeps {
     "list" | "replace" | "putItem" | "deleteItem" | "delete"
   >;
   /**
+   * AENV-2.4: Settings > Allowed services. Optional; absent → no
+   * /admin/settings/allowed-services routes and no nav entry (also needs
+   * accountServices to pick the account).
+   */
+  allowedServices?: Pick<
+    AdminAllowedServicesRouteDeps,
+    "allowlist" | "adder" | "registries"
+  >;
+  /**
    * SCT-3.1: Settings > Slack config token. Optional; absent → no
    * /admin/settings/slack-config-token routes and no nav entry.
    */
@@ -1228,6 +1247,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     latestPlatformVersion,
     installRepoChoices,
     templateService,
+    allowedServices,
     slackConfigToken,
     templateReconcile,
     toolsTokenService,
@@ -1297,6 +1317,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     githubEnterprise: Boolean(githubEnterpriseApi),
     images: Boolean(accountImagesApi && accountServices),
     templates: Boolean(templateService),
+    allowedServices: Boolean(allowedServices && accountServices),
     auditEvents: Boolean(deps.auditEvents),
     slackConfigToken: Boolean(slackConfigToken),
     accounts: accountNavEnabled,
@@ -2699,6 +2720,56 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
   };
 
+  // AENV-2.4: save the agent's services block through PATCH /agents/:id so the
+  // allowlist check and digest pinning are the API's. A rejection comes back
+  // structured (code, image, add_to_allowlist action); nothing is saved.
+  app.post("/admin/agents/:id/services", requireAuth, async (c) => {
+    const agentId = c.req.param("id");
+    if (!c.var.isAdmin || !agentsApi) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    let text = "";
+    try {
+      text = (await c.req.formData()).get("services")?.toString() ?? "";
+    } catch {
+      // treated as empty (clear)
+    }
+    const res = await callApi(
+      c,
+      agentsApi,
+      `/agents/${encodeURIComponent(agentId)}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ services: text.trim() === "" ? null : text }),
+      },
+    );
+    if (res?.ok) {
+      stageConfigAudit(c, { keys: ["services"] });
+      return c.redirect(
+        agentSectionPath(agentId, "configuration", {
+          success: "services_saved",
+        }),
+        302,
+      );
+    }
+    let rejection: ParsedServicesRejection = {
+      error: "Could not save the services.",
+    };
+    try {
+      rejection = parseServicesRejection(await res?.json(), rejection.error);
+    } catch {
+      // keep the generic message
+    }
+    return c.redirect(
+      agentSectionPath(agentId, "configuration", {
+        servicesError: rejection.error,
+        servicesImage: rejection.image,
+      }),
+      302,
+    );
+  });
+
   app.post("/admin/agents/:id/github-username", requireAuth, async (c) => {
     const agentId = c.req.param("id");
     if (!c.var.isAdmin || !agentsApi) {
@@ -3431,41 +3502,45 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     const newToken = c.req.query("newToken") ?? undefined;
     const successParam = c.req.query("success");
     const successMsg =
-      successParam === "manifest_synced"
-        ? "Manifest synced successfully."
-        : successParam === "reinstalled"
-          ? "Slack app reinstalled successfully."
-          : successParam === "github_username_saved"
-            ? "GitHub username saved."
-            : successParam === "github_username_cleared"
-              ? "GitHub username cleared."
-              : successParam === "github_refresh_requested"
-                ? "Refresh requested. Reload the page to see progress."
-                : successParam === "github_app_installed"
-                  ? "Agent app installed."
-                  : successParam === "github_app_already_installed"
-                    ? "The agent app was already installed on that organization."
-                    : successParam === "github_app_uninstalled"
-                      ? "Agent app uninstalled."
-                      : successParam === "github_app_updated"
-                        ? "GitHub App updated."
-                        : successParam === "github_app_removed"
-                          ? "GitHub App removed."
-                          : successParam === "github_app_added"
-                            ? "GitHub App added."
-                            : successParam === "mcp_connected"
-                              ? "MCP server connected."
-                              : successParam === "mcp_disconnected"
-                                ? "MCP server disconnected."
-                                : successParam === "agent_image_saved"
-                                  ? "Agent image saved."
-                                  : successParam === "template_settings_applied"
-                                    ? "Template settings applied."
-                                    : successParam === "credential_group_on"
-                                      ? "Platform route group switched on."
-                                      : successParam === "credential_group_off"
-                                        ? "Platform route group switched off."
-                                        : undefined;
+      successParam === "services_saved"
+        ? "Services saved."
+        : successParam === "manifest_synced"
+          ? "Manifest synced successfully."
+          : successParam === "reinstalled"
+            ? "Slack app reinstalled successfully."
+            : successParam === "github_username_saved"
+              ? "GitHub username saved."
+              : successParam === "github_username_cleared"
+                ? "GitHub username cleared."
+                : successParam === "github_refresh_requested"
+                  ? "Refresh requested. Reload the page to see progress."
+                  : successParam === "github_app_installed"
+                    ? "Agent app installed."
+                    : successParam === "github_app_already_installed"
+                      ? "The agent app was already installed on that organization."
+                      : successParam === "github_app_uninstalled"
+                        ? "Agent app uninstalled."
+                        : successParam === "github_app_updated"
+                          ? "GitHub App updated."
+                          : successParam === "github_app_removed"
+                            ? "GitHub App removed."
+                            : successParam === "github_app_added"
+                              ? "GitHub App added."
+                              : successParam === "mcp_connected"
+                                ? "MCP server connected."
+                                : successParam === "mcp_disconnected"
+                                  ? "MCP server disconnected."
+                                  : successParam === "agent_image_saved"
+                                    ? "Agent image saved."
+                                    : successParam ===
+                                        "template_settings_applied"
+                                      ? "Template settings applied."
+                                      : successParam === "credential_group_on"
+                                        ? "Platform route group switched on."
+                                        : successParam ===
+                                            "credential_group_off"
+                                          ? "Platform route group switched off."
+                                          : undefined;
     const warningParam = c.req.query("warning");
     const warning =
       warningParam === "restrict_slack_no_members"
@@ -3649,6 +3724,20 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                       } satisfies McpCardOptions,
                     }
                   : {}),
+              }
+            : {}),
+          ...(c.var.isAdmin && agentsApi
+            ? {
+                servicesCard: {
+                  text: servicesToComposeText(toServicesMap(agent.services)),
+                  accountId: agent.accountId ?? null,
+                  ...(c.req.query("servicesError")
+                    ? { error: c.req.query("servicesError") }
+                    : {}),
+                  ...(c.req.query("servicesImage")
+                    ? { rejectedImage: c.req.query("servicesImage") }
+                    : {}),
+                },
               }
             : {}),
           ...(appsState ? { githubAppsState: appsState } : {}),
@@ -6159,6 +6248,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     githubEnterpriseApi ||
     accountImagesApi ||
     templateService ||
+    allowedServices ||
     slackConfigToken ||
     accountNavEnabled ||
     preferencesEnabled
@@ -6230,6 +6320,19 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         : {}),
       accountCookieName: deps.accountCookieName,
       specialtyRegistry,
+      html,
+    });
+  }
+
+  // ─── Allowed services (AENV-2.4) ─────────────────────────────────────────
+
+  if (allowedServices && accountServices) {
+    registerAdminAllowedServicesRoutes(app, {
+      requireAuth,
+      ...allowedServices,
+      accounts: accountServices.accounts,
+      accountCookieName: deps.accountCookieName,
+      settingsNav,
       html,
     });
   }

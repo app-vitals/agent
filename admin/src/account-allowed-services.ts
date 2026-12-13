@@ -24,6 +24,7 @@ import {
 } from "./account-service-allowlist.ts";
 import {
   BadGatewayError,
+  ConflictError,
   NotFoundError,
   UnprocessableEntityError,
 } from "./errors.ts";
@@ -73,6 +74,20 @@ export interface AddByReferenceInput {
   repository: string;
   tag: string;
   approvedBy?: string | null;
+  /**
+   * The digest the approver was shown (admin UI confirm step). When set and
+   * the tag now resolves elsewhere, the add fails with a conflict instead of
+   * approving a digest nobody reviewed.
+   */
+  expectedDigest?: string;
+}
+
+/** A reference resolved to its digest; nothing is stored. */
+export interface ResolvedReference {
+  registryHost: string;
+  repository: string;
+  tag: string;
+  digest: string;
 }
 
 export interface AllowedServiceAdderDeps {
@@ -93,10 +108,11 @@ function parseCredential(plain: string): RegistryCredential | undefined {
 export class AllowedServiceAdder {
   constructor(private readonly deps: AllowedServiceAdderDeps) {}
 
-  async add(
+  /** Resolves a reference to its current digest and stores nothing. */
+  async resolve(
     accountId: string,
     input: AddByReferenceInput,
-  ): Promise<AllowedServiceView> {
+  ): Promise<ResolvedReference> {
     const registry = await this.deps.prisma.accountRegistry.findFirst({
       where: { id: input.registryId, accountId },
       select: { host: true, credentialEncrypted: true },
@@ -121,6 +137,24 @@ export class AllowedServiceAdder {
         throw new UnprocessableEntityError(err.message);
       if (err instanceof RegistryError) throw new BadGatewayError(err.message);
       throw err;
+    }
+    return {
+      registryHost: registry.host,
+      repository: input.repository,
+      tag: input.tag,
+      digest,
+    };
+  }
+
+  async add(
+    accountId: string,
+    input: AddByReferenceInput,
+  ): Promise<AllowedServiceView> {
+    const { digest } = await this.resolve(accountId, input);
+    if (input.expectedDigest !== undefined && input.expectedDigest !== digest) {
+      throw new ConflictError(
+        `Tag "${input.tag}" now resolves to a different digest than the one reviewed; review it again`,
+      );
     }
     return this.deps.allowlist.add(accountId, {
       registryId: input.registryId,

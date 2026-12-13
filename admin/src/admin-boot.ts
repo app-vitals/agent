@@ -264,6 +264,13 @@ export async function startAdmin(
     : null;
   const accountImageService = new AccountImageService(prisma);
 
+  const allowedServiceAdder = new AllowedServiceAdder({
+    prisma,
+    allowlist: accountServiceAllowlist,
+    crypto: registryCrypto ?? crypto,
+    fetch: (url, init) => fetch(url, init),
+  });
+
   // Construct all services with injected deps
   const agentService = new AgentService(prisma);
   const anthropicFederationEnabled = isAnthropicFederationEnabled(process.env);
@@ -808,12 +815,7 @@ export async function startAdmin(
       ...(accountImagesDeps ? { accountImages: accountImagesDeps } : {}),
       accountAllowedServices: {
         allowlist: accountServiceAllowlist,
-        adder: new AllowedServiceAdder({
-          prisma,
-          allowlist: accountServiceAllowlist,
-          crypto: makeStrictTokenCrypto() ?? crypto,
-          fetch: (url, init) => fetch(url, init),
-        }),
+        adder: allowedServiceAdder,
         sessionSecret,
         adminApiKeys,
         isAdminSession: isAdminSessionFn,
@@ -914,6 +916,14 @@ export async function startAdmin(
     specialtyDefaults,
     pageHelp: collectPageHelp(extensions),
     templateService,
+    allowedServices: {
+      allowlist: accountServiceAllowlist,
+      adder: allowedServiceAdder,
+      registries: new AccountRegistryService(
+        prisma,
+        makeStrictTokenCrypto() ?? crypto,
+      ),
+    },
     slackConfigToken: {
       tokens: slackConfigTokenService,
       rotateClient: slackClient,
