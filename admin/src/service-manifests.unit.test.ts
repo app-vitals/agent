@@ -955,6 +955,14 @@ describe("generic database services", () => {
     expect(pod?.securityContext?.fsGroup).toBe(998);
   });
 
+  it("a single-uid user also sets the group and fsGroup to that uid", () => {
+    const pod = render({ ...MYSQL, user: "999" });
+    const sc = pod?.containers[0]?.securityContext;
+    expect(sc?.runAsUser).toBe(999);
+    expect(sc?.runAsGroup).toBe(999);
+    expect(pod?.securityContext?.fsGroup).toBe(999);
+  });
+
   it("defaults to uid 10001 with no user", () => {
     const sc = render({ ...MYSQL, user: undefined })?.containers[0]
       ?.securityContext;
@@ -987,6 +995,26 @@ describe("generic database services", () => {
     expect(out.secretData.DATABASE_URL).toBe(
       "mysql://root:p%2Fw@a-mysql.ns.svc:3306/app%2Fdb",
     );
+  });
+
+  it("fills an unset {env.NAME:-default} with its default", () => {
+    const out = buildServiceConnectionEnv({
+      agentId: "a",
+      namespace: "ns",
+      services: [
+        {
+          ...MYSQL,
+          environment: {},
+          connection: {
+            env: "DATABASE_URL",
+            url: "mysql://root:{credential}@{host}:{port}/{env.MYSQL_DATABASE:-app}",
+          },
+        },
+      ],
+      credentials: { mysql: "pw" },
+      secretName: "s",
+    });
+    expect(out.secretData.DATABASE_URL).toEndWith("/app");
   });
 
   it("makes a Postgres image without a profile work from its block alone", () => {
