@@ -1,5 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import type { TokenFilesInput } from "./gh-token-files.ts";
+import type { AppTokenUpdate } from "./credential-broker-app-tokens.ts";
 import type { InstallationsSnapshot } from "./github-installations.ts";
 import { RepoLimitError } from "./github-token-repo-limits.ts";
 import { type GitHubAuthDeps, setupGitHubAuth } from "./setup-github-auth.ts";
@@ -17,7 +17,7 @@ function inst(id: number, owner: string) {
 
 /** Drives one boot write, then one refresh write, with `mint` deciding each token. */
 async function run(mint: (id: number) => Promise<string>) {
-  const written: TokenFilesInput[] = [];
+  const written: AppTokenUpdate[] = [];
   let onChanged = () => {};
   const state: InstallationsSnapshot = {
     installations: [inst(1, "acme"), inst(2, "vendor")],
@@ -30,8 +30,6 @@ async function run(mint: (id: number) => Promise<string>) {
     ],
     getBotIdentity: async () => ({ slug: "bot", name: "bot", userId: 9 }),
     spawnSync: () => ({ status: 0 }),
-    tokenPath: "/nonexistent/gh-token",
-    credentialHelperPath: "/nonexistent/helper",
     installations: {
       createManager: (cb: () => void) => {
         onChanged = cb;
@@ -43,7 +41,7 @@ async function run(mint: (id: number) => Promise<string>) {
         };
       },
       getScopeOwners: () => ["acme", "vendor"],
-      writeTokenFiles: (input: TokenFilesInput) => written.push(input),
+      publishTokens: (input: AppTokenUpdate) => written.push(input),
     },
   } as unknown as GitHubAuthDeps;
   const log = spyOn(console, "log").mockImplementation(() => {});

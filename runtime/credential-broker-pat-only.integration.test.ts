@@ -122,6 +122,13 @@ describe("a PAT-only token store", () => {
     writeFileSync(join(work, "a.txt"), "one\n");
     git(work, ["add", "."]);
     git(work, ["commit", "-m", "feat: first"]);
+    // The push remote's org picks the token; the local bare repo serves it.
+    git(work, [
+      "remote",
+      "set-url",
+      "origin",
+      "https://github.com/acme/widgets",
+    ]);
 
     const gh = fakeGitHub(bare);
     const runner: SignedPushRunner = (r) =>
@@ -129,6 +136,12 @@ describe("a PAT-only token store", () => {
         argv: r.args,
         cwd: r.cwd,
         env: {},
+        gitEnv: {
+          ...process.env,
+          GIT_CONFIG_COUNT: "1",
+          GIT_CONFIG_KEY_0: `url.${bare}.insteadOf`,
+          GIT_CONFIG_VALUE_0: "https://github.com/acme/widgets",
+        },
         fetch: gh.fetch,
         repo: "acme/widgets",
         token: r.token,
@@ -150,7 +163,7 @@ describe("a PAT-only token store", () => {
       url: `http://127.0.0.1:${broker.port}`,
       argv: ["origin", "feat/x"],
       cwd: work,
-      env: { SHIPWRIGHT_GH_OWNER: "Acme", PATH: process.env.PATH },
+      env: { PATH: process.env.PATH },
       fetch,
     });
     expect(r.exitCode).toBe(0);

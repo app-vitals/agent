@@ -4,17 +4,15 @@
  * Builds the production GitHubAuthDeps for setupGitHubAuth() — shared by
  * entrypoint-main.ts (one-shot boot call, Step 5) and index.ts
  * (retry-on-tick via github-auth-startup.ts's startGitHubAuthIfPossible())
- * so the two separate processes wire identical spawnSync/writeToken/
- * tokenPath/credentialHelperPath behavior instead of duplicating it.
+ * so the two separate processes wire identical spawnSync behavior instead of
+ * duplicating it.
  *
- * Only index.ts enables installation discovery (`withInstallations`): it owns
- * repo scope (agentReposRef) and the per-owner `gh-token.d/` files. The
- * entrypoint process keeps the single pinned-installation path, whose
- * refresh rewrites `gh-token` only so it never clobbers index.ts's per-owner
- * files.
+ * Only index.ts enables installation discovery (`withInstallations`) and
+ * holds the credential broker: it owns repo scope (agentReposRef) and
+ * publishes every token to the broker's memory (`appTokenSink`). The
+ * entrypoint process has no broker, so it only configures git (identity).
  */
 
-import { join } from "node:path";
 import { createAppAuth } from "@octokit/auth-app";
 import {
   type AgentGitHubAppsRef,
@@ -24,12 +22,7 @@ import {
 } from "./agent-github-apps-ref.ts";
 import { agentMarketplaceSourcesRef } from "./agent-marketplace-sources-ref.ts";
 import { agentReposRef } from "./agent-repos-ref.ts";
-import {
-  removeTokenFiles,
-  type TokenFilesInput,
-  writeFileAtomic,
-  writeTokenFiles,
-} from "./gh-token-files.ts";
+import type { AppTokenUpdate } from "./credential-broker-app-tokens.ts";
 import {
   createGitHubTokenManager,
   type GitHubTokenManager,
@@ -129,32 +122,11 @@ function createInstallationsManager(
 }
 
 /**
- * Where a routed agent's GitHub App tokens go instead of disk: the credential
- * broker's memory (CredentialBrokerSupervisor.setAppTokens).
+ * Where an agent's GitHub tokens go: the credential broker's memory
+ * (CredentialBrokerSupervisor.setAppTokens), never disk.
  */
 export interface AppTokenSink {
-  /** True while the agent has a git route using the `github-app` credential. */
-  isRouted(): boolean;
-  publish(input: TokenFilesInput): void;
-}
-
-/**
- * The token writer setupGitHubAuth drives. Unrouted agents (or no sink) get
- * the file layer unchanged; for a routed agent the tokens go to the sink and
- * any token files from before it was routed are removed.
- */
-export function createTokenWriter(
-  agentHome: string,
-  sink?: AppTokenSink,
-): (input: TokenFilesInput) => void {
-  return (input) => {
-    if (sink?.isRouted()) {
-      sink.publish(input);
-      removeTokenFiles(agentHome);
-      return;
-    }
-    writeTokenFiles(agentHome, input);
-  };
+  publish(input: AppTokenUpdate): void;
 }
 
 export interface PatBrokerPublisherOptions {
@@ -166,7 +138,7 @@ export interface PatBrokerPublisherOptions {
 }
 
 /**
- * Publishes a routed PAT agent's token to the broker as its default token,
+ * Publishes a PAT agent's token to the broker as its default token,
  * the same sink App tokens use, so the broker serves git, gh and signed push
  * with it for every repo the PAT covers. The runtime keeps its own copy in
  * env. Call once per config-sync tick, after the env is applied; it publishes
@@ -184,9 +156,7 @@ export function createPatBrokerPublisher(
       published = undefined;
       return false;
     }
-    const pat = opts.sink.isRouted()
-      ? opts.env.GH_TOKEN || undefined
-      : undefined;
+    const pat = opts.env.GH_TOKEN || undefined;
     if (pat !== published) {
       opts.sink.publish(
         pat === undefined ? { clearDefault: true } : { defaultToken: pat },
@@ -280,44 +250,37 @@ export async function syncBrokerPatHiding(
 }
 
 export interface BuildGitHubAuthDepsOptions {
-  /** Routes a routed agent's tokens to the broker instead of token files. */
+  /** Where the agent's tokens go (the broker). Absent: none are published. */
   appTokenSink?: AppTokenSink;
   withInstallations?: boolean;
   installationsReporter?: GitHubInstallationsReporter;
 }
 
 /**
- * @param agentHome persistent agent home dir — the token file lives at `${agentHome}/gh-token`.
- * @param scriptsBin directory containing `git-credential-shipwright.sh`.
  * @param opts.withInstallations enable installation discovery (index.ts only).
  */
 export function buildGitHubAuthDeps(
-  agentHome: string,
-  scriptsBin: string,
   opts: BuildGitHubAuthDepsOptions = {},
 ): GitHubAuthDeps {
-  const tokenPath = join(agentHome, "gh-token");
-
+  const sink = opts.appTokenSink;
   const installations: GitHubInstallationsDeps | undefined =
-    opts.withInstallations
+    opts.withInstallations && sink
       ? {
           createManager: (onTokensChanged) =>
             createInstallationsManager(
               onTokensChanged,
               opts.installationsReporter ??
                 new NoopGitHubInstallationsReporter(),
-              // Routed agents only: tokens limited to the agent's repos and
-              // its plugin marketplace repos.
+              // Tokens limited to the agent's repos and its plugin
+              // marketplace repos.
               () =>
-                opts.appTokenSink?.isRouted()
-                  ? buildRepoLimits(
-                      agentReposRef.get(),
-                      agentMarketplaceSourcesRef.get(),
-                    )
-                  : null,
+                buildRepoLimits(
+                  agentReposRef.get(),
+                  agentMarketplaceSourcesRef.get(),
+                ),
             ),
           getScopeOwners: () => scopeOwnersOf(agentReposRef),
-          writeTokenFiles: createTokenWriter(agentHome, opts.appTokenSink),
+          publishTokens: (input) => sink.publish(input),
           onActivated: (manager) => githubInstallationsManagerRef.set(manager),
         }
       : undefined;
@@ -337,22 +300,15 @@ export function buildGitHubAuthDeps(
       });
       return { status: proc.exitCode };
     },
-    // Single-installation path: `gh-token` only — `gh-token.d/` belongs to
-    // the installations manager (see module docstring).
-    writeToken: (token: string) => {
-      if (opts.appTokenSink?.isRouted()) {
-        // Default token only: the broker serves it for every owner while it
-        // holds no per-owner tokens (AppTokenStore.tokenFor). This drops any
-        // per-owner tokens held, which are stale on this path anyway (the
-        // installations manager that refreshes them was never started).
-        opts.appTokenSink.publish({ defaultToken: token });
-        removeTokenFiles(agentHome);
-        return;
-      }
-      writeFileAtomic(tokenPath, token);
-    },
-    tokenPath,
-    credentialHelperPath: join(scriptsBin, "git-credential-shipwright.sh"),
+    // Single-installation path: the default token only; the broker serves it
+    // for every owner while it holds no per-owner tokens
+    // (AppTokenStore.tokenFor).
+    ...(sink
+      ? {
+          publishToken: (token: string) =>
+            sink.publish({ defaultToken: token }),
+        }
+      : {}),
     installations,
   };
 }

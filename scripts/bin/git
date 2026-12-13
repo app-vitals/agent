@@ -13,15 +13,10 @@
 # intercepted push they are applied to the helper (cd / GIT_CONFIG_*), since the
 # helper takes plain `git push` arguments.
 #
-# Credential broker (opt-in): when a broker is configured, the push request is
-# forwarded to it (scripts/signed-push-client.ts) and runs there with the
-# in-memory App token, so the child holds none. With no broker, or one that
-# holds no App token, the paths below are unchanged.
-#
-# GitHub App auth ($GH_TOKEN_FILE points at an existing file): an intercepted
-# push takes the org token from the push remote's org; $SHIPWRIGHT_GH_OWNER is
-# optional and a hint that disagrees with the remote refuses. PAT auth (no $GH_TOKEN_FILE, or the file is missing)
-# has no signing path, so push passes through to the real git.
+# Credential broker: the push request is forwarded to it
+# (scripts/signed-push-client.ts) and runs there with the in-memory App token
+# of the push remote's org, so the child holds none. With no broker, or one
+# that holds no App token (a PAT agent), push passes through to the real git.
 #
 # Credential-broker routing: the runtime's global
 # `url.http://127.0.0.1:<port>/<route>/.insteadOf = https://github.com/` makes
@@ -152,7 +147,7 @@ fi
 
 if [[ -n "$broker_url" ]] && command -v bun >/dev/null 2>&1; then
   # The broker runs the push with its in-memory token. Exit 64: it holds no
-  # App token (PAT auth), so fall through to the usual paths below.
+  # App token (PAT auth), so fall through to the real git below.
   rc=0
   (
     apply_globals
@@ -164,16 +159,5 @@ if [[ -n "$broker_url" ]] && command -v bun >/dev/null 2>&1; then
   fi
 fi
 
-# PAT auth: nothing to sign with, push as usual.
-if [[ -z "${GH_TOKEN_FILE:-}" || ! -f "$GH_TOKEN_FILE" ]]; then
-  exec git "$@"
-fi
-
-if ! command -v bun >/dev/null 2>&1; then
-  echo "git wrapper: \`bun\` is required for signed pushes but was not found on PATH" >&2
-  exit 127
-fi
-
-apply_globals
-
-exec bun "$(dirname "$self_dir")/signed-push.ts" "${rest[@]:i+1}"
+# No broker to sign with, or it holds no App token: push as usual.
+exec git "$@"

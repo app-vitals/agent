@@ -19,16 +19,13 @@ function client(respond: (req: Call) => Response) {
 const base = { url: "http://127.0.0.1:9/", argv: ["origin", "b"], cwd: "/w" };
 
 describe("brokerPush", () => {
-  test("forwards cwd, args, owner and the byte cap; relays the reply", async () => {
+  test("forwards cwd, args and the byte cap; relays the reply", async () => {
     const c = client(() =>
       Response.json({ exitCode: 0, stdout: "done\n", stderr: "" }),
     );
     const r = await brokerPush({
       ...base,
-      env: {
-        SHIPWRIGHT_GH_OWNER: "acme",
-        SHIPWRIGHT_SIGNED_COMMITS_MAX_BYTES: "100",
-      },
+      env: { SHIPWRIGHT_SIGNED_COMMITS_MAX_BYTES: "100" },
       fetch: c.fetchFn,
     });
     expect(r).toEqual({ exitCode: 0, stdout: "done\n", stderr: "" });
@@ -36,7 +33,6 @@ describe("brokerPush", () => {
     expect(c.calls[0]?.body).toEqual({
       cwd: "/w",
       args: ["origin", "b"],
-      owner: "acme",
       maxBytes: 100,
     });
   });
@@ -47,7 +43,7 @@ describe("brokerPush", () => {
     );
     await brokerPush({
       ...base,
-      env: { GH_TOKEN: "secret-value", GH_TOKEN_FILE: "/f" },
+      env: { GH_TOKEN: "secret-value" },
       fetch: c.fetchFn,
     });
     expect(JSON.stringify(c.calls[0]?.body)).not.toContain("secret-value");

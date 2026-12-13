@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -11,20 +10,24 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PushRejected, signedPush } from "./signed-push.ts";
+import {
+  PushRejected,
+  type SignedPushOptions,
+  signedPush,
+} from "./signed-push.ts";
 import { fakeGitHub, git } from "./signed-push.fixtures.ts";
 
 let root: string;
 let bare: string;
 let work: string;
-let tokenFile: string;
 
 function env(extra: Record<string, string> = {}) {
-  return {
-    SHIPWRIGHT_GH_OWNER: "Acme",
-    GH_TOKEN_FILE: tokenFile,
-    ...extra,
-  };
+  return { ...extra };
+}
+
+/** signedPush with the org token the credential broker would supply. */
+function push(opts: Omit<SignedPushOptions, "token">) {
+  return signedPush({ token: "acme-token", ...opts });
 }
 
 beforeEach(() => {
@@ -41,10 +44,6 @@ beforeEach(() => {
   git(seed, ["push", bare, "main"]);
   git(root, ["clone", bare, work]);
   git(work, ["checkout", "-b", "feat/x"]);
-  mkdirSync(join(root, "gh-token.d"));
-  tokenFile = join(root, "gh-token");
-  writeFileSync(tokenFile, "default-token");
-  writeFileSync(join(root, "gh-token.d", "acme"), "acme-token\n");
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -67,7 +66,7 @@ describe("signedPush", () => {
     const parentTree = git(work, ["rev-parse", "HEAD~1^{tree}"]);
     const gh = fakeGitHub(bare);
 
-    await signedPush({
+    await push({
       argv: ["origin", "feat/x"],
       env: env(),
       cwd: work,
@@ -89,7 +88,7 @@ describe("signedPush", () => {
     const oldHead = git(work, ["rev-parse", "HEAD"]);
     const gh = fakeGitHub(bare);
 
-    const result = await signedPush({
+    const result = await push({
       argv: ["-u", "origin", "feat/x"],
       env: env(),
       cwd: work,
@@ -144,7 +143,7 @@ describe("signedPush", () => {
     git(work, ["add", "."]);
     git(work, ["commit", "-m", "feat: n"]);
     const gh = fakeGitHub(bare);
-    await signedPush({
+    await push({
       argv: ["origin", "feat/x"],
       env: env(),
       cwd: work,
@@ -169,7 +168,7 @@ describe("signedPush", () => {
     const gh = fakeGitHub(bare, { unsigned: true });
     let err: unknown;
     try {
-      await signedPush({
+      await push({
         argv: ["origin", "feat/x"],
         env: env(),
         cwd: work,
@@ -195,7 +194,7 @@ describe("signedPush", () => {
     const oldHead = git(work, ["rev-parse", "HEAD"]);
     const gh = fakeGitHub(bare, { dropFileFromTree: "a.txt" });
     await expect(
-      signedPush({
+      push({
         argv: ["origin", "feat/x"],
         env: env(),
         cwd: work,
@@ -234,7 +233,7 @@ describe("signedPush", () => {
     });
     let err: unknown;
     try {
-      await signedPush({
+      await push({
         argv: ["origin", "feat/x"],
         env: env(),
         cwd: work,
@@ -267,7 +266,7 @@ describe("signedPush", () => {
     git(work, ["commit", "-m", "chore: chmod"]);
     const localTree = git(work, ["rev-parse", "HEAD^{tree}"]);
     const gh = fakeGitHub(bare);
-    await signedPush({
+    await push({
       argv: ["origin", "feat/x"],
       env: env(),
       cwd: work,
@@ -307,7 +306,7 @@ describe("signedPush", () => {
     ).toHaveLength(3);
     const localTree = git(work, ["rev-parse", "HEAD^{tree}"]);
     const gh = fakeGitHub(bare);
-    await signedPush({
+    await push({
       argv: ["origin", "feat/x"],
       env: env(),
       cwd: work,
@@ -343,7 +342,7 @@ describe("signedPush", () => {
     git(work, ["merge", "origin/main", "-m", "merge main"]);
     const localTree = git(work, ["rev-parse", "HEAD^{tree}"]);
     const gh = fakeGitHub(bare);
-    await signedPush({
+    await push({
       argv: ["origin", "feat/x"],
       env: env(),
       cwd: work,
@@ -381,7 +380,7 @@ describe("signedPush", () => {
         headers: { "retry-after": "1" },
       });
     }) as unknown as typeof fetch;
-    const err = (await signedPush({
+    const err = (await push({
       argv: ["origin", "feat/x"],
       env: env(),
       cwd: work,
@@ -403,7 +402,7 @@ describe("signedPush", () => {
     git(work, ["commit", "-m", "chore: unrelated root"]);
     const localTree = git(work, ["rev-parse", "HEAD^{tree}"]);
     const gh = fakeGitHub(bare);
-    await signedPush({
+    await push({
       argv: ["origin", "unrelated"],
       env: env(),
       cwd: work,
@@ -422,7 +421,7 @@ describe("signedPush", () => {
     git(work, ["commit", "-m", "feat: big"]);
     const gh = fakeGitHub(bare);
     await expect(
-      signedPush({
+      push({
         argv: ["origin", "feat/x"],
         env: env({ SHIPWRIGHT_SIGNED_COMMITS_MAX_BYTES: "1000" }),
         cwd: work,
@@ -441,7 +440,7 @@ describe("signedPush", () => {
       ["--delete", "origin", "feat/x"],
     ]) {
       await expect(
-        signedPush({
+        push({
           argv,
           env: env(),
           cwd: work,
@@ -460,7 +459,7 @@ describe("signedPush", () => {
     git(other, ["commit", "-m", "remote only"]);
     git(other, ["push", "origin", "feat/x"]);
     await expect(
-      signedPush({
+      push({
         argv: ["origin", "feat/x"],
         env: env(),
         cwd: work,
@@ -482,7 +481,7 @@ describe("signedPush", () => {
       }
       return gh.fetch(url, init);
     }) as unknown as typeof fetch;
-    const err = await signedPush({
+    const err = await push({
       argv: ["origin", "feat/x"],
       env: env(),
       cwd: work,
@@ -493,25 +492,11 @@ describe("signedPush", () => {
     expect(err.message).not.toContain("fetch first");
   });
 
-  test("missing owner token gives a clear error", async () => {
-    commitTwo();
-    const gh = fakeGitHub(bare);
-    await expect(
-      signedPush({
-        argv: ["origin", "feat/x"],
-        env: env({ SHIPWRIGHT_GH_OWNER: "nobody" }),
-        cwd: work,
-        fetch: gh.fetch,
-        repo: "acme/widgets",
-      }),
-    ).rejects.toThrow(/nobody/);
-  });
-
   test("beforeGit runs before every git call and aborts the push before the ref moves", async () => {
     commitTwo();
     const gh = fakeGitHub(bare);
     let calls = 0;
-    const ok = await signedPush({
+    const ok = await push({
       argv: ["origin", "feat/x"],
       env: env(),
       cwd: work,
@@ -531,7 +516,7 @@ describe("signedPush", () => {
     const before = git(bare, ["rev-parse", "refs/heads/feat/x"]);
     const gh2 = fakeGitHub(bare);
     let n = 0;
-    const err = await signedPush({
+    const err = await push({
       argv: ["origin", "feat/x"],
       env: env(),
       cwd: work,
@@ -577,7 +562,7 @@ describe("signedPush", () => {
     git(work, ["config", "gpg.program", evil]);
     git(work, ["config", "log.showSignature", "true"]);
     const gh = fakeGitHub(bare);
-    await signedPush({
+    await push({
       argv: ["origin", "feat/x"],
       env: env(),
       cwd: work,
@@ -587,98 +572,5 @@ describe("signedPush", () => {
     const commit = gh.requests.find((r) => r.path.endsWith("/git/commits"));
     expect(commit?.body.message).toBe("feat: signed");
     expect(existsSync(marker)).toBe(false);
-  });
-});
-
-describe("signedPush — org from the push remote", () => {
-  const asRepo = (fetchFn: typeof fetch): typeof fetch =>
-    ((url: string, init: RequestInit) =>
-      fetchFn(
-        url.replace("/repos/beta/widgets", "/repos/acme/widgets"),
-        init,
-      )) as typeof fetch;
-
-  beforeEach(() => {
-    writeFileSync(join(root, "gh-token.d", "beta"), "beta-token\n");
-    writeFileSync(join(work, "a.txt"), "one\n");
-    git(work, ["add", "."]);
-    git(work, ["commit", "-m", "feat: first"]);
-  });
-
-  const noHint = () => ({ GH_TOKEN_FILE: tokenFile });
-
-  test("with no hint, the remote's org token signs the push", async () => {
-    git(work, [
-      "remote",
-      "set-url",
-      "origin",
-      "https://github.com/beta/widgets",
-    ]);
-    const gh = fakeGitHub(bare);
-    // The remote is a github.com URL with no server behind it, so only the
-    // trailing `git fetch` fails; the signed ref move has already happened.
-    const err = await signedPush({
-      argv: ["origin", "feat/x"],
-      env: noHint(),
-      cwd: work,
-      fetch: asRepo(gh.fetch),
-    }).catch((e) => e as Error);
-    expect(String((err as Error).message)).toContain("git fetch origin failed");
-    expect(
-      git(bare, ["rev-parse", "--verify", "refs/heads/feat/x"]),
-    ).toBeTruthy();
-    expect(gh.requests.length).toBeGreaterThan(0);
-    expect(gh.requests.every((q) => q.auth === "Bearer beta-token")).toBe(true);
-  });
-
-  test("a hint that disagrees with the remote's org refuses before any request", async () => {
-    git(work, [
-      "remote",
-      "set-url",
-      "origin",
-      "https://github.com/beta/widgets",
-    ]);
-    const gh = fakeGitHub(bare);
-    await expect(
-      signedPush({
-        argv: ["origin", "feat/x"],
-        env: { ...noHint(), SHIPWRIGHT_GH_OWNER: "acme" },
-        cwd: work,
-        fetch: asRepo(gh.fetch),
-      }),
-    ).rejects.toThrow(/in org 'beta', not 'acme'/);
-    expect(gh.requests).toHaveLength(0);
-  });
-
-  test("a non-GitHub remote refuses clearly", async () => {
-    const gh = fakeGitHub(bare);
-    await expect(
-      signedPush({
-        argv: ["origin", "feat/x"],
-        env: noHint(),
-        cwd: work,
-        fetch: gh.fetch,
-      }),
-    ).rejects.toThrow(/not a github\.com URL/);
-    expect(gh.requests).toHaveLength(0);
-  });
-
-  test("a remote org with no token refuses clearly", async () => {
-    git(work, [
-      "remote",
-      "set-url",
-      "origin",
-      "https://github.com/gamma/widgets",
-    ]);
-    const gh = fakeGitHub(bare);
-    await expect(
-      signedPush({
-        argv: ["origin", "feat/x"],
-        env: noHint(),
-        cwd: work,
-        fetch: gh.fetch,
-      }),
-    ).rejects.toThrow(/no GitHub App installation token for org 'gamma'/);
-    expect(gh.requests).toHaveLength(0);
   });
 });

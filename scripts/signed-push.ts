@@ -1,4 +1,3 @@
-#!/usr/bin/env bun
 /**
  * scripts/signed-push.ts
  *
@@ -27,11 +26,9 @@
  *
  * Reads (default branch, remote head) use REST too, so there is one client.
  *
- * Token: the push remote's org selects `gh-token.d/<owner>`, a directory next
- * to the file at `$GH_TOKEN_FILE`; a `SHIPWRIGHT_GH_OWNER` hint is optional and
- * refuses when it disagrees with the remote (same convention as
- * scripts/bin/git-credential-shipwright.sh; owner validation shared with
- * runtime/gh-token-files.ts).
+ * Token: the caller supplies the installation token of the push remote's org
+ * (the credential broker, from its in-memory store); this helper never reads
+ * a token from disk or the environment.
  *
  * Merge commits keep every parent (a parent that is not part of the replay is
  * already on the remote and is used as-is), tree entries carry the real mode
@@ -46,22 +43,13 @@
  * Other failures read like git's own: a non-fast-forward push prints
  * `! [rejected] <branch> -> <branch> (fetch first)` and `error: failed to push
  * some refs to <url>`. A short hint is added only where the cause is the agent
- * environment (a commit GitHub did not sign, a missing owner or token).
+ * environment (a commit GitHub did not sign, a missing token).
  *
  * Size cap: default 10 MB of base64 payload per commit, override with
  * `SHIPWRIGHT_SIGNED_COMMITS_MAX_BYTES`. NOT VERIFIED: GitHub does not
  * document a limit for this flow; the cap is a conservative guard, not a known
  * GitHub constant. Tune it if a real limit is observed.
- *
- * Usage: bun scripts/signed-push.ts [git push args...]
  */
-
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import {
-  ownerFromRemoteUrl,
-  validateOwner,
-} from "../runtime/gh-token-files.ts";
 
 export const DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
 
@@ -516,24 +504,6 @@ function gitOk(
   return r.text;
 }
 
-/** The org's installation token from `gh-token.d/<owner>` beside `$GH_TOKEN_FILE`. */
-export function readOwnerToken(
-  env: Record<string, string | undefined>,
-  owner: string,
-) {
-  if (!env.GH_TOKEN_FILE)
-    throw new Error("signed-push: GH_TOKEN_FILE is not set");
-  const name = validateOwner(owner);
-  const file = join(dirname(env.GH_TOKEN_FILE), "gh-token.d", name);
-  try {
-    return readFileSync(file, "utf8").trim();
-  } catch {
-    throw new Error(
-      `signed-push: no GitHub App installation token for org '${name}' (${file}).`,
-    );
-  }
-}
-
 export interface SignedPushOptions {
   argv: string[];
   env: Record<string, string | undefined>;
@@ -541,11 +511,8 @@ export interface SignedPushOptions {
   fetch: typeof fetch;
   /** `owner/repo`; derived from the remote URL when omitted. */
   repo?: string;
-  /**
-   * The installation token, when the caller already holds it (the credential
-   * broker's in-memory store). Omitted: read from the token files via env.
-   */
-  token?: string;
+  /** The installation token of the push remote's org (the credential broker's in-memory store). */
+  token: string;
   /**
    * The env every git call runs with (the credential broker's hardened one,
    * scripts/signed-push-guard.ts). Omitted: git inherits process.env.
@@ -631,26 +598,11 @@ async function replayPush(
   if (!repo) {
     throw new Error(`signed-push: remote '${remote}' is not a github.com URL`);
   }
-  let token = opts.token;
-  if (token === undefined) {
-    // The remote names the org; a hint that disagrees with it refuses.
-    const remoteOwner = opts.repo
-      ? validateOwner(opts.repo.split("/")[0] as string)
-      : ownerFromRemoteUrl(remoteUrl);
-    if (!remoteOwner) {
-      throw new Error(
-        `signed-push: remote '${remote}' is not an https://github.com URL`,
-      );
-    }
-    const hint = env.SHIPWRIGHT_GH_OWNER;
-    if (hint && validateOwner(hint) !== remoteOwner) {
-      throw new Error(
-        `signed-push: remote '${remote}' is in org '${remoteOwner}', not '${hint}' (SHIPWRIGHT_GH_OWNER).`,
-      );
-    }
-    token = readOwnerToken(env, remoteOwner);
-  }
-  const api = createApiClient({ fetch: opts.fetch, token, ...opts.client });
+  const api = createApiClient({
+    fetch: opts.fetch,
+    token: opts.token,
+    ...opts.client,
+  });
   const repoPath = `/repos/${repo}`;
   const rejected = (): never => {
     throw new PushRejected(
@@ -878,19 +830,4 @@ async function replayPush(
       `Pushed ${plans.length} signed commit(s) to ${remote}/${branch}. ` +
       `Note: commit SHAs changed (the API re-created them); your local branch now points at ${head}.`,
   };
-}
-
-if (import.meta.main) {
-  try {
-    const { message } = await signedPush({
-      argv: process.argv.slice(2),
-      env: process.env,
-      cwd: process.cwd(),
-      fetch,
-    });
-    console.log(message);
-  } catch (err) {
-    console.error((err as Error).message);
-    process.exit(1);
-  }
 }

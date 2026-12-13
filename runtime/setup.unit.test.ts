@@ -457,19 +457,20 @@ describe("installPlugins — ledger reconciliation (PUI-1.1)", () => {
   });
 });
 
-describe("installPlugins — remote marketplace owner hint (TMK-1.1)", () => {
+describe("installPlugins — remote marketplace env", () => {
   let dir: string;
   let manifest: string;
-  let savedOwner: string | undefined;
+  let ambientOwner: string | undefined;
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "owner-hint-"));
     manifest = join(dir, "installed_plugins.json");
-    savedOwner = process.env.SHIPWRIGHT_GH_OWNER;
+    // Hermetic: an ambient value would hide a regression.
+    ambientOwner = process.env.SHIPWRIGHT_GH_OWNER;
     delete process.env.SHIPWRIGHT_GH_OWNER;
   });
   afterEach(() => {
-    if (savedOwner === undefined) delete process.env.SHIPWRIGHT_GH_OWNER;
-    else process.env.SHIPWRIGHT_GH_OWNER = savedOwner;
+    if (ambientOwner !== undefined)
+      process.env.SHIPWRIGHT_GH_OWNER = ambientOwner;
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -510,7 +511,7 @@ describe("installPlugins — remote marketplace owner hint (TMK-1.1)", () => {
   const sub = (calls: Call[], verb: string) =>
     calls.filter((c) => c.args[2] === verb);
 
-  it("passes SHIPWRIGHT_GH_OWNER for add and update of an owner/repo source", async () => {
+  it("passes no owner hint for add and update of an owner/repo source", async () => {
     const { calls, exec } = recordEnv();
     await run(exec, [
       { name: "priv", source: "example-org/private-plugins", ref: null },
@@ -519,11 +520,11 @@ describe("installPlugins — remote marketplace owner hint (TMK-1.1)", () => {
     const update = sub(calls, "update");
     expect(add).toHaveLength(1);
     expect(update).toHaveLength(1);
-    expect(add[0]?.env?.SHIPWRIGHT_GH_OWNER).toBe("example-org");
-    expect(update[0]?.env?.SHIPWRIGHT_GH_OWNER).toBe("example-org");
+    expect(add[0]?.env?.SHIPWRIGHT_GH_OWNER).toBeUndefined();
+    expect(update[0]?.env?.SHIPWRIGHT_GH_OWNER).toBeUndefined();
   });
 
-  it("derives the owner from a github https .git URL", async () => {
+  it("adds a github https .git URL source with no owner hint", async () => {
     const { calls, exec } = recordEnv();
     await run(exec, [
       {
@@ -532,7 +533,8 @@ describe("installPlugins — remote marketplace owner hint (TMK-1.1)", () => {
         ref: null,
       },
     ]);
-    expect(sub(calls, "add")[0]?.env?.SHIPWRIGHT_GH_OWNER).toBe("example-org");
+    expect(sub(calls, "add")).toHaveLength(1);
+    expect(sub(calls, "add")[0]?.env?.SHIPWRIGHT_GH_OWNER).toBeUndefined();
   });
 
   it("passes no owner hint for a non-GitHub source", async () => {
@@ -636,7 +638,7 @@ describe("claude plugin subprocess env", () => {
   const KEEP = {
     PATH: "/usr/bin",
     HOME: "/home/x",
-    GH_TOKEN_FILE: "/tmp/gh-token",
+    GH_CONFIG_DIR: "/tmp/gh-config",
   };
   const saved: Record<string, string | undefined> = {};
   let dir: string;
@@ -644,6 +646,7 @@ describe("claude plugin subprocess env", () => {
     dir = mkdtempSync(join(tmpdir(), "plugin-env-"));
     for (const k of [...SECRETS, ...Object.keys(KEEP), "SHIPWRIGHT_GH_OWNER"])
       saved[k] = process.env[k];
+    delete process.env.SHIPWRIGHT_GH_OWNER;
     for (const k of SECRETS) process.env[k] = `secret-${k}`;
     for (const [k, v] of Object.entries(KEEP)) process.env[k] = v;
   });
@@ -656,12 +659,12 @@ describe("claude plugin subprocess env", () => {
   });
 
   it("pluginEnv strips secrets, keeps required vars, layers extra last", () => {
-    const env = pluginEnv({ SHIPWRIGHT_GH_OWNER: "acme" });
+    const env = pluginEnv({ EXTRA_FLAG: "acme" });
     for (const k of SECRETS) expect(env[k]).toBeUndefined();
     expect(env.PATH).toBe(KEEP.PATH);
     expect(env.HOME).toBe(KEEP.HOME);
-    expect(env.GH_TOKEN_FILE).toBe(KEEP.GH_TOKEN_FILE);
-    expect(env.SHIPWRIGHT_GH_OWNER).toBe("acme");
+    expect(env.GH_CONFIG_DIR).toBe(KEEP.GH_CONFIG_DIR);
+    expect(env.EXTRA_FLAG).toBe("acme");
   });
 
   it("every claude plugin call gets the filtered env", async () => {
@@ -706,7 +709,7 @@ describe("claude plugin subprocess env", () => {
       for (const k of SECRETS) expect(c.env?.[k]).toBeUndefined();
       expect(c.env?.PATH).toBe(KEEP.PATH);
       expect(c.env?.HOME).toBe(KEEP.HOME);
-      expect(c.env?.GH_TOKEN_FILE).toBe(KEEP.GH_TOKEN_FILE);
+      expect(c.env?.GH_CONFIG_DIR).toBe(KEEP.GH_CONFIG_DIR);
     }
     const mkt = plugin.filter(
       (c) =>
@@ -714,7 +717,7 @@ describe("claude plugin subprocess env", () => {
         c.args[2] === "add" &&
         c.args[3] === "acme/private",
     );
-    expect(mkt[0]?.env?.SHIPWRIGHT_GH_OWNER).toBe("acme");
+    expect(mkt[0]?.env?.SHIPWRIGHT_GH_OWNER).toBeUndefined();
     rmSync(repoRoot, { recursive: true, force: true });
   });
 });

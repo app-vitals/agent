@@ -1,6 +1,6 @@
 // Integration tests for the github.com remote URL reporting in scripts/bin/git
-// and scripts/bin/gh. Real git and gh binaries (found by stripping the wrapper
-// dir from PATH) against a fake upstream: a loopback server standing in for the
+// (there is no gh wrapper). Real git and gh binaries (found by stripping the
+// wrapper dir from PATH) against a fake upstream: a loopback server standing in for the
 // credential broker that records every request path.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -205,12 +205,7 @@ describe.skipIf(!REAL_GH)("gh resolves the repo while git is routed", () => {
     mkdirSync(ghEnv.GH_CONFIG_DIR);
   });
 
-  test("bare `gh repo view` through the gh wrapper", () => {
-    const r = sh(join(BIN_DIR, "gh"), ["repo", "view"], ghEnv);
-    expect(r.stderr).not.toContain(KNOWN_HOST_ERR);
-  });
-
-  test("bare `gh repo view` with gh run directly and the git wrapper on PATH", () => {
+  test("bare `gh repo view` resolves the remote with the git wrapper on PATH", () => {
     const r = sh(REAL_GH as string, ["repo", "view"], ghEnv);
     expect(r.stderr).not.toContain(KNOWN_HOST_ERR);
   });
@@ -229,15 +224,15 @@ describe.skipIf(!REAL_GH)("gh resolves the repo while git is routed", () => {
     ]);
     sh("git", ["checkout", "-q", "-b", "feat"]);
     const r = sh(
-      join(BIN_DIR, "gh"),
+      REAL_GH as string,
       ["pr", "create", "--title", "t", "--body", "b"],
       ghEnv,
     );
     expect(r.stderr).not.toContain(KNOWN_HOST_ERR);
   });
 
-  test("bare `gh repo view` through the gh wrapper with the broker placeholder token", () => {
-    const r = sh(join(BIN_DIR, "gh"), ["repo", "view"], {
+  test("bare `gh repo view` with the broker placeholder token", () => {
+    const r = sh(REAL_GH as string, ["repo", "view"], {
       ...ghEnv,
       GH_TOKEN: "broker-managed",
     });

@@ -22,7 +22,6 @@ import {
   type SelectionSetNode,
 } from "graphql";
 import { AppTokenStore } from "./credential-broker-app-tokens.ts";
-import { resolveGhBinary } from "./credential-broker-gh.ts";
 import {
   appTokenGhCredentialSource,
   type GhSocketServer,
@@ -44,7 +43,7 @@ const PR_OF: Record<string, string> = {
   widgets: "PR_widgetsOne",
 };
 
-const realGh = resolveGhBinary(process.env.PATH ?? "");
+const realGh = Bun.which("gh");
 
 interface Seen {
   path: string;

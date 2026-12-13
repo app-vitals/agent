@@ -22,13 +22,6 @@ describe("broker handoff", () => {
     expect(parseBrokerHandoff(line.trim())).toEqual(base);
   });
 
-  it("round-trips an absolute workspaceDir", () => {
-    const withWs = { ...base, workspaceDir: "/agent/workspace" };
-    expect(parseBrokerHandoff(encodeBrokerHandoff(withWs).trim())).toEqual(
-      withWs,
-    );
-  });
-
   it("round-trips an absolute ghSocketPath and omits it when unset", () => {
     const withSock = { ...base, ghSocketPath: "/run/agent/gh/gh.sock" };
     expect(parseBrokerHandoff(encodeBrokerHandoff(withSock).trim())).toEqual(
@@ -52,8 +45,6 @@ describe("broker handoff", () => {
       JSON.stringify({ ...base, port: 70000 }),
       JSON.stringify({ ...base, port: 1.5 }),
       JSON.stringify({ apiUrl: "x", agentId: "y", port: 1 }),
-      JSON.stringify({ ...base, workspaceDir: "relative/ws" }),
-      JSON.stringify({ ...base, workspaceDir: 7 }),
       JSON.stringify({ ...base, ghSocketPath: "rel/gh.sock" }),
       JSON.stringify({ ...base, ghSocketPath: 7 }),
     ];

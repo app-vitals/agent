@@ -247,10 +247,8 @@ RUN mkdir -p /data/agent-home && chown 1000:1000 /data/agent-home
 USER 1000
 ENV HOME=/home/bun
 
-# mise workspace tool shims first on PATH; /app/scripts/bin holds the
-# git-credential helper (runtime/entrypoint-main.ts resolves it relative to
-# the repository root), the gh owner-routing wrapper and the git wrapper that
-# routes push through signed-push.
+# mise workspace tool shims first on PATH; /app/scripts/bin holds the git
+# wrapper (signed push through the credential broker, github.com remote URLs).
 ENV PATH="/home/bun/.local/share/mise/shims:/app/scripts/bin:${PATH}"
 
 COPY --from=prod-deps --chown=1000:1000 /app/node_modules ./node_modules
@@ -265,9 +263,7 @@ COPY --from=build --chown=1000:1000 /app/package.json ./package.json
 # /opt/shipwright/marketplaces/<name>/ that has .claude-plugin/marketplace.json.
 COPY --from=build --chown=1000:1000 /app/plugins /opt/shipwright/marketplaces/app-vitals-agent/
 
-RUN chmod +x /app/scripts/bin/git-credential-shipwright.sh \
-    && chmod +x /app/scripts/bin/gh \
-    && chmod +x /app/scripts/bin/git
+RUN chmod +x /app/scripts/bin/git
 
 # ─── Playwright chromium-headless-shell (runtime/browser.ts) ──────────────────
 # Installed as the already-active USER 1000 under /home/bun, so nothing lands

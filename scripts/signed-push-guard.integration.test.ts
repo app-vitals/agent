@@ -1,5 +1,5 @@
 // guardSignedPush against real repos: the repo config allowlist, the https
-// github.com remote requirement, the owner match and the route policy, and
+// github.com remote requirement and the route policy, and
 // that a repo-level command never runs.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -37,14 +37,10 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function guard(
-  argv: string[] = ["origin", "main"],
-  owner: string | null = "acme",
-) {
+function guard(argv: string[] = ["origin", "main"]) {
   return guardSignedPush({
     argv,
     cwd: work,
-    owner,
     routes,
     brokerOrigin: "http://127.0.0.1:4100",
     env: { PATH: process.env.PATH },
@@ -58,13 +54,6 @@ describe("guardSignedPush", () => {
     // The hardened env resolves the remote through the broker route.
     expect(git(work, ["remote", "get-url", "origin"], gitEnv)).toBe(
       "http://127.0.0.1:4100/gh/acme/widgets.git",
-    );
-  });
-
-  test("the owner is optional but must match when given", () => {
-    expect(guard(undefined, null).repo).toBe("acme/widgets");
-    expect(() => guard(undefined, "other")).toThrow(
-      "is in org 'acme', not 'other'",
     );
   });
 
@@ -85,7 +74,6 @@ describe("guardSignedPush", () => {
       guardSignedPush({
         argv: ["origin", "main"],
         cwd: work,
-        owner: "acme",
         routes: [],
         brokerOrigin: "http://127.0.0.1:4100",
         env: { PATH: process.env.PATH },

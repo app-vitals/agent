@@ -5,21 +5,21 @@
  *
  * - GitHub App path (an app with an id + private key from the config bundle):
  *   engages only if the app's installation pin is set or installation
- *   discovery finds at least one usable in-scope installation. Mints the default installation's
- *   token into the token file (plus a per-owner file for every
- *   usable installation, even a single one), configures the git credential helper + author identity, and
- *   starts exactly one background refresh.
- * - PAT path: runs `gh auth setup-git` (legacy flow preserved) whenever App
- *   auth did not engage.
- * - Neither: skips; the caller retries on its next tick.
+ *   discovery finds at least one usable in-scope installation. Mints the
+ *   default installation's token (plus one per usable installation, even a
+ *   single one) and publishes them to the credential broker's memory (never
+ *   to disk), configures the commit author identity, and starts exactly one
+ *   background refresh.
+ * - Otherwise (a PAT agent, or no credentials): skips; the credential broker
+ *   serves a PAT (createPatBrokerPublisher) and the caller retries App auth
+ *   on its next tick.
  *
  * Resolves true iff App auth activated. Not safely re-invokable after it
  * resolves true — each activation starts its own refresh interval — so
  * callers gate repeat calls on that result (github-auth-startup.ts).
  */
 
-import { accessSync, constants, statSync } from "node:fs";
-import type { TokenFilesInput } from "./gh-token-files.ts";
+import type { AppTokenUpdate } from "./credential-broker-app-tokens.ts";
 import type { GitHubAppSource } from "./agent-github-apps-ref.ts";
 import type { BotIdentity } from "./github-app-auth.ts";
 import type { InstallationsSnapshot } from "./github-installations.ts";
@@ -49,9 +49,11 @@ export interface GitHubAuthDeps {
       env: Record<string, string | undefined>;
     },
   ) => { status: number | null };
-  writeToken: (token: string) => void;
-  tokenPath: string;
-  credentialHelperPath: string;
+  /**
+   * Publishes the pinned installation's token (the single-installation path).
+   * Absent: that path only configures the author identity and mints nothing.
+   */
+  publishToken?: (token: string) => void;
   logger?: GitHubAuthDepsLogger;
   /**
    * Installation discovery. When absent, App auth requires the
@@ -77,28 +79,9 @@ export interface GitHubInstallationsDeps {
   createManager: (onTokensChanged: () => void) => InstallationsManagerLike;
   /** Scoped repo owners, or null while scope is unsynced (pinned-only). */
   getScopeOwners: () => string[] | null;
-  writeTokenFiles: (input: TokenFilesInput) => void;
+  publishTokens: (input: AppTokenUpdate) => void;
   /** Called once with the manager App auth activated with. */
   onActivated?: (manager: InstallationsManagerLike) => void;
-}
-
-export type CredentialHelperCheck =
-  | { ok: true }
-  | { ok: false; reason: string };
-
-/** Verifies the git credential helper exists and is an executable file. */
-export function checkCredentialHelper(path: string): CredentialHelperCheck {
-  try {
-    if (!statSync(path).isFile()) return { ok: false, reason: "not a file" };
-    accessSync(path, constants.X_OK);
-    return { ok: true };
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    return {
-      ok: false,
-      reason: code === "ENOENT" ? "missing" : "not executable",
-    };
-  }
 }
 
 function runOrWarn(
@@ -153,56 +136,18 @@ export async function setupGitHubAuth(deps: GitHubAuthDeps): Promise<boolean> {
     }
   }
 
-  if (env.GH_TOKEN) {
-    runOrWarn(spawnSync, "gh", ["auth", "setup-git"], env, logger);
-    console.log(
-      "[entrypoint] GitHub PAT auth configured — git credential helper installed",
-    );
-    return false;
-  }
-
   console.log(
-    "[entrypoint] No usable GitHub credentials — skipping GitHub setup",
+    "[entrypoint] No usable GitHub App credentials — skipping GitHub App setup",
   );
   return false;
 }
 
-/** Points git at the token file and sets the App bot as commit author. */
+/** Sets the App bot as commit author. */
 async function configureAppGit(
   deps: GitHubAuthDeps,
   source: GitHubAppSource,
 ): Promise<AppIdentity> {
-  const { env, spawnSync, tokenPath, credentialHelperPath, logger } = deps;
-  env.GH_TOKEN_FILE = tokenPath;
-  runOrWarn(
-    spawnSync,
-    "git",
-    [
-      "config",
-      "--global",
-      "credential.https://github.com.helper",
-      `!${credentialHelperPath}`,
-    ],
-    env,
-    logger,
-  );
-  // Log and continue: a bad helper path breaks git auth but must not fail boot.
-  const helper = checkCredentialHelper(credentialHelperPath);
-  if (!helper.ok) {
-    (logger ?? console).error(
-      `[entrypoint] git credential helper ${credentialHelperPath} is ${helper.reason} — git auth will fail`,
-    );
-  }
-  // Makes git send the repo path to the helper so it can pick the per-owner
-  // token. Host-scoped only; the helper ignores it unless gh-token.d exists.
-  runOrWarn(
-    spawnSync,
-    "git",
-    ["config", "--global", "credential.https://github.com.useHttpPath", "true"],
-    env,
-    logger,
-  );
-
+  const { env, spawnSync, logger } = deps;
   const { slug, userId } = await deps.getBotIdentity(source);
   const botEmail = `${userId}+${slug}[bot]@users.noreply.github.com`;
   runOrWarn(
@@ -238,20 +183,26 @@ async function setupPinnedTokenManager(
   console.log(
     "[entrypoint] GitHub App credentials detected — initializing token manager",
   );
+  const publish = deps.publishToken;
+  if (!publish) {
+    // This process holds no broker: only the author identity is configured.
+    logAppConfigured(await configureAppGit(deps, source));
+    return;
+  }
   const manager = deps.createTokenManager(source);
-  deps.writeToken(await manager.getToken());
+  publish(await manager.getToken());
   const identity = await configureAppGit(deps, source);
   manager.startBackgroundRefresh(async (refreshedToken) => {
-    deps.writeToken(refreshedToken);
+    publish(refreshedToken);
   });
   logAppConfigured(identity);
 }
 
 /**
  * Discovers installations and, if the pin or at least one in-scope
- * installation is usable, writes the token files and returns a `start`
+ * installation is usable, publishes the tokens and returns a `start`
  * handle that begins the manager's single refresh timer and publishes it via
- * `onActivated`. Returns null (nothing written or started) otherwise.
+ * `onActivated`. Returns null (nothing published or started) otherwise.
  */
 async function prepareInstallations(
   deps: GitHubAuthDeps,
@@ -286,10 +237,10 @@ async function prepareInstallations(
 }
 
 /**
- * Writes `gh-token` (default installation) and per-owner tokens for every
+ * Publishes the default installation's token and per-owner tokens for every
  * installation that mints. Returns false if no default token could be minted.
  * Never throws unless `throwOnError` — refresh-time failures keep the last
- * good files.
+ * good tokens.
  */
 async function writeInstallationTokens(
   manager: InstallationsManagerLike,
@@ -318,7 +269,7 @@ async function writeInstallationTokens(
           refusedIds.add(i.id);
           continue;
         }
-        // a failed mint never blocks the others; refresh keeps its last good file
+        // a failed mint never blocks the others; refresh keeps its last good token
         if (i.owner) failedOwners.push(i.owner);
       }
     }
@@ -331,7 +282,7 @@ async function writeInstallationTokens(
       : defaultMinted;
     if (throwOnError) {
       if (defaultToken === undefined) return false;
-      inst.writeTokenFiles({ defaultToken, ownerTokens });
+      inst.publishTokens({ defaultToken, ownerTokens });
       return true;
     }
     // A refusal still publishes (even with nothing minted) so the refused
@@ -349,10 +300,10 @@ async function writeInstallationTokens(
     }
     for (const owner of failedOwners) {
       console.log(
-        `[github-auth] mint failed for ${owner} — keeping last good token file`,
+        `[github-auth] mint failed for ${owner} — keeping last good token`,
       );
     }
-    inst.writeTokenFiles({
+    inst.publishTokens({
       defaultToken,
       ownerTokens,
       failedOwners,
@@ -362,7 +313,7 @@ async function writeInstallationTokens(
   } catch (err) {
     if (throwOnError) throw err;
     (deps.logger ?? console).error(
-      "[github-auth] token file write failed:",
+      "[github-auth] token publish failed:",
       err instanceof Error ? err.message : String(err),
     );
     return false;

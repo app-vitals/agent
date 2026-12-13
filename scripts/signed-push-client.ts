@@ -37,7 +37,6 @@ export async function brokerPush(
   const body = {
     cwd: opts.cwd,
     args: opts.argv,
-    owner: opts.env.SHIPWRIGHT_GH_OWNER || null,
     ...(Number.isInteger(max) && max > 0 ? { maxBytes: max } : {}),
   };
   const fail = (why: string): BrokerPushResult => ({

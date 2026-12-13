@@ -185,26 +185,19 @@ function applyGhRouting(
 ): void {
   child.GH_CONFIG_DIR = routing.configDir;
   child.GH_TOKEN = token;
-  delete child.GH_TOKEN_FILE;
-  delete child.SHIPWRIGHT_GH_BROKER_URL;
 }
 
 /**
- * The env for a `gh` call the runtime makes itself for `owner`'s org. Always
- * names the owner (SHIPWRIGHT_GH_OWNER). While gh is routed the call goes
- * through the broker socket too, because the broker holds the only tokens:
- * the placeholder is built per call and carries the org
- * (`broker-managed:<org>`), so the runtime depends on no token file and its
- * own process.env is not changed.
+ * The env for a `gh` call the runtime makes itself for `owner`'s org. While
+ * gh is routed the call goes through the broker socket too, because the
+ * broker holds the only tokens: the placeholder is built per call and carries
+ * the org (`broker-managed:<org>`), so its own process.env is not changed.
  */
 export function buildRuntimeGhEnv(
   env: Record<string, string | undefined>,
   owner: string,
 ): Record<string, string | undefined> {
-  const out: Record<string, string | undefined> = {
-    ...env,
-    SHIPWRIGHT_GH_OWNER: owner,
-  };
+  const out: Record<string, string | undefined> = { ...env };
   if (ghRouting) {
     applyGhRouting(
       out,

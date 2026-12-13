@@ -94,7 +94,6 @@ export async function startBroker(
     port: handoff.port,
     fetch: options.fetch,
     write,
-    ghWorkspaceDir: handoff.workspaceDir,
   });
   // The gh socket only when configured; a failure leaves the HTTP broker up.
   let ghSocket: GhSocketServer | null = null;

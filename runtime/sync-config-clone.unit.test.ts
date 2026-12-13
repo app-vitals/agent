@@ -10,6 +10,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { setChildEnvGhRouting } from "@app-vitals/agent-lib/child-env";
 import {
   makeCloneRepo,
   readRemoteOwner,
@@ -272,29 +273,12 @@ describe("makeCloneRepo", () => {
     expect(calls[0].opts.stdout).toBe("inherit");
     expect(calls[0].opts.stderr).toBe("inherit");
     // Live process.env — not Bun's startup snapshot — so a GH_TOKEN synced by
-    // this very tick reaches `gh`; plus the GOR-1.3 owner hint.
-    expect(calls[0].opts.env).toEqual({
-      ...process.env,
-      SHIPWRIGHT_GH_OWNER: "app-vitals",
-    });
+    // this very tick reaches `gh`; no owner hint is added.
+    expect(calls[0].opts.env).toEqual({ ...process.env });
   });
 
-  test("an ambient SHIPWRIGHT_GH_OWNER is overridden by the repo's org", async () => {
-    const saved = process.env.SHIPWRIGHT_GH_OWNER;
-    process.env.SHIPWRIGHT_GH_OWNER = "ambient";
-    try {
-      const { spawn, calls } = fakeSpawner(0);
-      await makeCloneRepo(spawn)("acme/x", join(REPOS_DIR, "x"));
-      expect(
-        (calls[0].opts.env as Record<string, string>).SHIPWRIGHT_GH_OWNER,
-      ).toBe("acme");
-    } finally {
-      if (saved === undefined) delete process.env.SHIPWRIGHT_GH_OWNER;
-      else process.env.SHIPWRIGHT_GH_OWNER = saved;
-    }
-  });
-
-  test("syncClonedRepos with an injected spawn passes each repo's own org (GOR-1.3)", async () => {
+  test("syncClonedRepos with an injected spawn passes each repo's own org through the placeholder token", async () => {
+    setChildEnvGhRouting({ configDir: "/tmp/gh-config" });
     const { spawn, calls } = fakeSpawner(0);
     const { deps } = makeDeps({ scopedRepos: ["org-a/one", "org-b/two"] });
     await syncClonedRepos({ ...deps, cloneRepo: makeCloneRepo(spawn) });
@@ -302,12 +286,13 @@ describe("makeCloneRepo", () => {
     expect(
       calls.map((c) => [
         c.cmd[3],
-        (c.opts.env as Record<string, string>).SHIPWRIGHT_GH_OWNER,
+        (c.opts.env as Record<string, string>).GH_TOKEN,
       ]),
     ).toEqual([
-      ["org-a/one", "org-a"],
-      ["org-b/two", "org-b"],
+      ["org-a/one", "broker-managed:org-a"],
+      ["org-b/two", "broker-managed:org-b"],
     ]);
+    setChildEnvGhRouting(null);
   });
 
   test("throws with the exit code when `gh repo clone` fails", async () => {
