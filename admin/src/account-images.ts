@@ -211,6 +211,28 @@ export class AccountRegistryService {
       : this.crypto.decrypt(row.credentialEncrypted);
   }
 
+  /**
+   * Replaces the stored pull credential (encrypted like create); null clears
+   * it. The value is never returned, logged or audited.
+   */
+  async updateCredential(
+    accountId: string,
+    id: string,
+    credential: string | null,
+  ): Promise<AccountRegistryView> {
+    await this.get(accountId, id);
+    const row = await this.prisma.accountRegistry.update({
+      where: { id },
+      data: {
+        credentialEncrypted: credential
+          ? this.crypto.encrypt(credential)
+          : null,
+      },
+      select: REGISTRY_SELECT,
+    });
+    return toRegistryView(row);
+  }
+
   async delete(accountId: string, id: string): Promise<void> {
     await this.get(accountId, id);
     const images = await this.prisma.accountImage.count({

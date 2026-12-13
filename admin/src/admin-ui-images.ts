@@ -88,6 +88,8 @@ export async function callImagesApi<T>(
 const NOTICES: Record<string, string> = {
   "registry-added": "Registry added.",
   "registry-deleted": "Registry deleted.",
+  "registry-credential-updated": "Registry credential updated.",
+  "registry-credential-cleared": "Registry credential cleared.",
   "image-added": "Image added.",
   "image-deleted": "Image deleted.",
   "image-resolved": "Image re-resolved.",
@@ -238,6 +240,45 @@ export function registerAdminImagesRoutes(
           c,
           "DELETE",
           `${base}/registries/${encodeURIComponent(c.req.param("id"))}`,
+        ),
+      ),
+  );
+
+  app.post(
+    `${ADMIN_REGISTRIES_PATH}/:id/credential`,
+    deps.requireAuth,
+    requireAdmin,
+    (c) =>
+      mutate(c, "registries", "registry-credential-updated", (base, form) => {
+        // Forwarded once, as entered; an empty value is refused, not cleared.
+        const credential = form.get("credential")?.toString() ?? "";
+        if (!credential) {
+          return {
+            ok: false,
+            status: 400,
+            error: "Enter a credential, or use Clear credential.",
+          };
+        }
+        return call(
+          c,
+          "PUT",
+          `${base}/registries/${encodeURIComponent(c.req.param("id"))}/credential`,
+          { credential },
+        );
+      }),
+  );
+
+  app.post(
+    `${ADMIN_REGISTRIES_PATH}/:id/credential/clear`,
+    deps.requireAuth,
+    requireAdmin,
+    (c) =>
+      mutate(c, "registries", "registry-credential-cleared", (base) =>
+        call(
+          c,
+          "PUT",
+          `${base}/registries/${encodeURIComponent(c.req.param("id"))}/credential`,
+          { credential: null },
         ),
       ),
   );

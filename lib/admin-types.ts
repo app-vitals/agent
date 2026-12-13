@@ -6333,6 +6333,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/accounts/{accountId}/registries/{registryId}/credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace or clear a registry's pull credential
+         * @description Admin-only. The credential is encrypted at rest and never returned; null clears it. Agents pick up the change on their next reconcile.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    accountId: string;
+                    registryId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["UpdateAccountRegistryCredentialBody"];
+                };
+            };
+            responses: {
+                /** @description Registry with its updated credential flag */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AccountRegistry"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden (not an admin or platform reader) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/accounts/{accountId}/images": {
         parameters: {
             query?: never;
@@ -9320,6 +9402,10 @@ export interface components {
             repositoryPrefix?: string | null;
             /** @description Write-only read-only pull credential as "user:secret" (a bare secret uses a fixed user). Encrypted at rest, never returned. */
             credential?: string | null;
+        };
+        UpdateAccountRegistryCredentialBody: {
+            /** @description The new read-only pull credential, or null to clear it. Write-only. */
+            credential: string | null;
         };
         AccountImage: {
             id: string;

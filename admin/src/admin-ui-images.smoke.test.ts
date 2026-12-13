@@ -124,6 +124,65 @@ describe("registries page", () => {
     expect(await dup.text()).not.toContain(SECRET);
   });
 
+  it("replaces and clears a credential, never rendering or redirecting it", async () => {
+    const { app, registries } = setup();
+    await addRegistry(app);
+    const id = [...registries.rows.keys()][0] as string;
+    const NEW = "rotated-made-up-secret";
+    const set = await app.request(
+      `${REG}/${id}/credential`,
+      form({ accountId: "acct-1", credential: NEW }),
+    );
+    expect(set.status).toBe(302);
+    const location = set.headers.get("location") ?? "";
+    expect(location).toContain("registry-credential-updated");
+    expect(location).not.toContain(NEW);
+    expect(registries.rows.get(id)?.credential).toBe(NEW);
+    const html = await (await app.request(REG)).text();
+    expect(html).not.toContain(NEW);
+    expect(html).toContain(`${REG}/${id}/credential/clear`);
+
+    const cleared = await app.request(
+      `${REG}/${id}/credential/clear`,
+      form({ accountId: "acct-1" }),
+    );
+    expect(cleared.status).toBe(302);
+    expect(cleared.headers.get("location")).toContain(
+      "registry-credential-cleared",
+    );
+    expect(registries.rows.get(id)?.credential).toBeNull();
+  });
+
+  it("refuses an empty credential, another account's registry and non-admins", async () => {
+    const { app, registries } = setup();
+    await addRegistry(app);
+    const id = [...registries.rows.keys()][0] as string;
+    const empty = await app.request(
+      `${REG}/${id}/credential`,
+      form({ accountId: "acct-1", credential: "" }),
+    );
+    expect(empty.status).toBe(400);
+    expect(registries.rows.get(id)?.credential).toBe(`puller:${SECRET}`);
+    const cross = await app.request(
+      `${REG}/${id}/credential`,
+      form({ accountId: "acct-2", credential: "x" }),
+    );
+    expect(cross.status).toBe(404);
+    expect(registries.rows.get(id)?.credential).toBe(`puller:${SECRET}`);
+    const denied = setup({ isAdmin: false });
+    expect(
+      (
+        await denied.app.request(
+          `${REG}/x/credential`,
+          form({ credential: "x" }),
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (await denied.app.request(`${REG}/x/credential/clear`, form({}))).status,
+    ).toBe(403);
+  });
+
   it("scopes to the posted account and 404s an unknown one", async () => {
     const { app } = setup();
     await addRegistry(app, "acct-2");

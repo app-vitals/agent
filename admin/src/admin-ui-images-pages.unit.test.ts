@@ -57,6 +57,26 @@ describe("renderRegistriesPage", () => {
     );
     expect(html).not.toMatch(/name="credential"[^>]*value=/);
   });
+  it("renders per-row credential forms without any credential value", () => {
+    const html = renderRegistriesPage({ ...base, registries: [registry] });
+    expect(html).toContain(
+      'action="/admin/settings/registries/reg1/credential"',
+    );
+    expect(html).toContain(
+      'action="/admin/settings/registries/reg1/credential/clear"',
+    );
+    expect(html).toContain("Replace credential");
+    expect(html).toContain('autocomplete="new-password"');
+    expect(html).not.toMatch(/name="credential"[^>]*value=/);
+  });
+  it("offers Set (and no Clear) for a registry without a credential", () => {
+    const html = renderRegistriesPage({
+      ...base,
+      registries: [{ ...registry, hasCredential: false }],
+    });
+    expect(html).toContain("Set credential");
+    expect(html).not.toContain("credential/clear");
+  });
   it("shows the empty state and escapes values", () => {
     expect(renderRegistriesPage({ ...base, registries: [] })).toContain(
       "No registries yet",

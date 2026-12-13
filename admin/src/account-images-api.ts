@@ -3,6 +3,7 @@
  * Account registries and images API (AENV-1.3), scoped by account in the path:
  *   POST/GET        /accounts/{accountId}/registries
  *   DELETE          /accounts/{accountId}/registries/{registryId}
+ *   PUT             /accounts/{accountId}/registries/{registryId}/credential
  *   POST/GET        /accounts/{accountId}/images
  *   GET/DELETE      /accounts/{accountId}/images/{imageId}
  *   POST            /accounts/{accountId}/images/{imageId}/re-resolve
@@ -36,7 +37,7 @@ import { ErrorSchema } from "./openapi-schemas.ts";
 export interface AccountImagesApiDeps {
   registries: Pick<
     AccountRegistryService,
-    "create" | "list" | "get" | "delete"
+    "create" | "list" | "get" | "delete" | "updateCredential"
   >;
   images: Pick<AccountImageService, "list" | "get" | "delete">;
   registration: Pick<AccountImageRegistration, "register" | "reResolve">;
@@ -96,6 +97,15 @@ const RegistrySchema = z
     updatedAt: z.string(),
   })
   .openapi("AccountRegistry");
+
+const UpdateRegistryCredentialBodySchema = z
+  .object({
+    credential: z.string().min(1).nullable().openapi({
+      description:
+        "The new read-only pull credential, or null to clear it. Write-only.",
+    }),
+  })
+  .openapi("UpdateAccountRegistryCredentialBody");
 
 const CreateRegistryBodySchema = z
   .object({
@@ -203,6 +213,31 @@ const deleteRegistryRoute = createRoute({
   responses: {
     204: { description: "Deleted" },
     409: { description: "Registry still has images", ...jsonError },
+    ...errorResponses,
+  },
+});
+
+const updateRegistryCredentialRoute = createRoute({
+  method: "put",
+  path: "/accounts/{accountId}/registries/{registryId}/credential",
+  tags: ["accounts"],
+  summary: "Replace or clear a registry's pull credential",
+  description:
+    "Admin-only. The credential is encrypted at rest and never returned; null clears it. Agents pick up the change on their next reconcile.",
+  request: {
+    params: RegistryParamSchema,
+    body: {
+      content: {
+        "application/json": { schema: UpdateRegistryCredentialBodySchema },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "Registry with its updated credential flag",
+      content: { "application/json": { schema: RegistrySchema } },
+    },
+    400: { description: "Bad request", ...jsonError },
     ...errorResponses,
   },
 });
@@ -414,6 +449,23 @@ export function createAccountImagesApp(
     const { accountId, registryId } = c.req.valid("param");
     await registries.delete(accountId, registryId);
     return c.body(null, 204);
+  });
+
+  app.openapi(updateRegistryCredentialRoute, async (c) => {
+    requireAdmin(c);
+    const { accountId, registryId } = c.req.valid("param");
+    const { credential } = c.req.valid("json");
+    const registry = await registries.updateCredential(
+      accountId,
+      registryId,
+      credential,
+    );
+    stageConfigAudit(
+      c,
+      { keys: credential ? ["credential"] : [], label: registry.name },
+      { targetId: registry.id },
+    );
+    return c.json(serializeRegistry(registry), 200);
   });
 
   app.openapi(registerImageRoute, async (c) => {

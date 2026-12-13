@@ -121,6 +121,15 @@ function layout(
   });
 }
 
+/** Per-row set/replace, clear and delete forms. Never takes the credential. */
+function registryActionForms(o: PageOpts, r: RegistryRow): string {
+  const id = encodeURIComponent(r.id);
+  const clear = r.hasCredential
+    ? `<form method="POST" action="${ADMIN_REGISTRIES_PATH}/${id}/credential/clear" style="display:inline">${hiddenAccount(o)}<button type="submit" class="btn btn-secondary">Clear credential</button></form> `
+    : "";
+  return `<form method="POST" action="${ADMIN_REGISTRIES_PATH}/${id}/credential" style="display:inline">${hiddenAccount(o)}<input name="credential" type="password" class="form-input" autocomplete="new-password" placeholder="${r.hasCredential ? "New credential" : "Pull credential"}" aria-label="Pull credential for ${escapeHtml(r.name)}" required /> <button type="submit" class="btn btn-secondary">${r.hasCredential ? "Replace credential" : "Set credential"}</button></form> ${clear}<form method="POST" action="${ADMIN_REGISTRIES_PATH}/${id}/delete" style="display:inline">${hiddenAccount(o)}<button type="submit" class="btn btn-secondary">Delete</button></form>`;
+}
+
 export function renderRegistriesPage(o: RegistriesPageOpts): string {
   const rows = o.registries
     .map(
@@ -129,7 +138,7 @@ export function renderRegistriesPage(o: RegistriesPageOpts): string {
         <td class="mono">${escapeHtml(r.host)}</td>
         <td class="mono">${escapeHtml(r.repositoryPrefix ?? "")}</td>
         <td>${r.hasCredential ? `<span class="badge badge-green">stored</span>` : `<span class="badge badge-gray">none</span>`}</td>
-        <td><form method="POST" action="${ADMIN_REGISTRIES_PATH}/${encodeURIComponent(r.id)}/delete" style="display:inline">${hiddenAccount(o)}<button type="submit" class="btn btn-secondary">Delete</button></form></td>
+        <td>${registryActionForms(o, r)}</td>
       </tr>`,
     )
     .join("");
