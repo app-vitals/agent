@@ -98,3 +98,89 @@ describe.skipIf(!enabled)("timescaledb-ha service image", () => {
     }
   }, 180_000);
 });
+
+/**
+ * A second image, neither Postgres nor Redis, configured with only its
+ * services block: starts under the rendered hardening and answers a query.
+ */
+describe.skipIf(!enabled)(
+  "mysql service image from configuration alone",
+  () => {
+    const mysqlName = `${name}-mysql`;
+    afterAll(() => {
+      docker(["rm", "-f", mysqlName]);
+    });
+
+    it("starts non-root with a read-only root", async () => {
+      const rendered = renderServiceEnvironment({
+        agent: { id: "smoke", namespace: "smoke", tenant: false },
+        services: [
+          {
+            name: "mysql",
+            image: "mysql:8",
+            environment: {},
+            ports: ["3306"],
+            volumes: [
+              {
+                name: "data",
+                target: "/var/lib/mysql",
+                readOnly: false,
+                storage: "ephemeral",
+              },
+              {
+                name: "run",
+                target: "/var/run/mysqld",
+                readOnly: false,
+                storage: "ephemeral",
+              },
+            ],
+            user: "999:999",
+            credentialEnv: ["MYSQL_ROOT_PASSWORD"],
+          },
+        ],
+        resources: {
+          cpuRequest: "100m",
+          cpuLimit: "1",
+          memoryRequest: "256Mi",
+          memoryLimit: "1Gi",
+          ephemeralStorage: "2Gi",
+        },
+        credentialGenerator: { generate: () => PASSWORD },
+        agentCredentials: [],
+      });
+      const container =
+        rendered.deployments[0]?.spec.template.spec.containers[0];
+      if (!container) throw new Error("no deployment rendered");
+      const args = [
+        "run",
+        "-d",
+        "--name",
+        mysqlName,
+        "--user",
+        "999:999",
+        "--read-only",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+      ];
+      for (const m of container.volumeMounts ?? [])
+        args.push("--tmpfs", `${m.mountPath}:rw,uid=999,gid=999,mode=0770`);
+      for (const e of container.env ?? []) {
+        const value = "value" in e ? e.value : PASSWORD;
+        args.push("-e", `${e.name}=${value}`);
+      }
+      args.push("mysql:8");
+      expect(docker(args).code).toBe(0);
+
+      let ready = false;
+      for (let i = 0; i < 60 && !ready; i++) {
+        ready =
+          docker(["exec", mysqlName, "mysqladmin", `-p${PASSWORD}`, "ping"])
+            .code === 0;
+        if (!ready) await Bun.sleep(2000);
+      }
+      expect(ready).toBe(true);
+    }, 180_000);
+  },
+);

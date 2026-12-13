@@ -52,6 +52,17 @@ export function servicesToComposeText(services: ServicesMap | null): string {
       out.push(`    ports: ${j(s.ports.map(String))}`);
     }
     if (s.command !== undefined) out.push(`    command: ${j(s.command)}`);
+    if (s.user !== undefined) out.push(`    user: ${j(String(s.user))}`);
+    if (Array.isArray(s.credentialEnv) && s.credentialEnv.length > 0) {
+      out.push(`    credential_env: ${j(s.credentialEnv)}`);
+    }
+    if (isObj(s.connection)) {
+      out.push(
+        "    connection:",
+        `      env: ${j(s.connection.env)}`,
+        `      url: ${j(s.connection.url)}`,
+      );
+    }
     if (isObj(s.healthcheck)) {
       out.push("    healthcheck:", ...healthcheckLines(s.healthcheck));
     }

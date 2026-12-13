@@ -8,6 +8,9 @@ const SUPPORTED_KEYS: ReadonlySet<string> = new Set([
   "command",
   "healthcheck",
   "volumes",
+  "user",
+  "credential_env",
+  "connection",
 ]);
 
 /** Keys rejected with a specific explanation (everything else is "unknown"). */
@@ -27,6 +30,13 @@ const HEALTHCHECK_KEYS: ReadonlySet<string> = new Set([
   "start_period",
   "disable",
 ]);
+
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** Placeholders a connection url template may use. */
+const URL_PLACEHOLDER = /\{([^{}]*)\}/g;
+const URL_PLACEHOLDER_NAME =
+  /^(host|port|credential|env\.[A-Za-z_][A-Za-z0-9_]*(:-[^{}]*)?)$/;
 
 const DNS_LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 
@@ -68,6 +78,18 @@ export interface NormalizedHealthcheck {
   disable: boolean;
 }
 
+/**
+ * Which connection URL a service provides to the agent, and how it is built.
+ * `url` is a template: `{host}`, `{port}`, `{credential}` (the generated
+ * credential) and `{env.NAME}` / `{env.NAME:-default}` (a value from the
+ * service's own environment) are substituted and URL-encoded.
+ */
+export interface NormalizedConnection {
+  /** Agent env var carrying the URL, such as DATABASE_URL. */
+  env: string;
+  url: string;
+}
+
 export interface NormalizedService {
   name: string;
   image: string;
@@ -76,6 +98,11 @@ export interface NormalizedService {
   command?: string | string[];
   healthcheck?: NormalizedHealthcheck;
   volumes: NormalizedVolume[];
+  /** Non-root "uid" or "uid:gid" the container runs as. */
+  user?: string;
+  /** Service env vars that receive the generated credential. */
+  credentialEnv?: string[];
+  connection?: NormalizedConnection;
 }
 
 export interface ValidateServicesOptions {
@@ -265,6 +292,106 @@ function normalizeHealthcheck(
   return hc;
 }
 
+/** A numeric "uid" or "uid:gid", both 1-65535: root and names are rejected. */
+function normalizeUser(
+  raw: unknown,
+  service: string,
+  errors: ServicesValidationError[],
+): string | undefined {
+  const text = typeof raw === "number" ? String(raw) : raw;
+  const ids = typeof text === "string" ? text.split(":") : [];
+  const ok =
+    ids.length >= 1 &&
+    ids.length <= 2 &&
+    ids.every(
+      (id) => /^[0-9]{1,5}$/.test(id) && Number(id) >= 1 && Number(id) <= 65535,
+    );
+  if (!ok || typeof text !== "string") {
+    bad(
+      errors,
+      "invalid_value",
+      service,
+      "user",
+      `service "${service}": user must be a non-root numeric "uid" or "uid:gid" (1-65535)`,
+    );
+    return undefined;
+  }
+  return text;
+}
+
+function normalizeCredentialEnv(
+  raw: unknown,
+  service: string,
+  errors: ServicesValidationError[],
+): string[] | undefined {
+  const names = typeof raw === "string" ? [raw] : raw;
+  if (
+    !Array.isArray(names) ||
+    !names.every((n) => typeof n === "string" && ENV_NAME.test(n))
+  ) {
+    bad(
+      errors,
+      "invalid_value",
+      service,
+      "credential_env",
+      `service "${service}": credential_env must be an environment variable name or a list of them`,
+    );
+    return undefined;
+  }
+  return [...new Set(names as string[])];
+}
+
+function normalizeConnection(
+  raw: unknown,
+  service: string,
+  errors: ServicesValidationError[],
+): NormalizedConnection | undefined {
+  const fail = (msg: string) =>
+    bad(
+      errors,
+      "invalid_value",
+      service,
+      "connection",
+      `service "${service}": ${msg}`,
+    );
+  if (!isRecord(raw)) {
+    fail("connection must be a map with env and url");
+    return undefined;
+  }
+  for (const k of Object.keys(raw)) {
+    if (k !== "env" && k !== "url") {
+      fail(`unsupported connection key "${k}"`);
+      return undefined;
+    }
+  }
+  const { env, url } = raw;
+  if (typeof env !== "string" || !ENV_NAME.test(env)) {
+    fail("connection.env must be an environment variable name");
+    return undefined;
+  }
+  if (/^SHIPWRIGHT_/i.test(env)) {
+    fail("connection.env must not use the reserved SHIPWRIGHT_ prefix");
+    return undefined;
+  }
+  if (typeof url !== "string" || !/^[a-z][a-z0-9+.-]*:\/\//.test(url)) {
+    fail(
+      'connection.url must be a URL template such as "scheme://{host}:{port}"',
+    );
+    return undefined;
+  }
+  for (const m of url.matchAll(URL_PLACEHOLDER)) {
+    if (!URL_PLACEHOLDER_NAME.test(m[1] ?? "")) {
+      fail(`connection.url has unknown placeholder "{${m[1]}}"`);
+      return undefined;
+    }
+  }
+  if (/\{|\}/.test(url.replace(URL_PLACEHOLDER, ""))) {
+    fail("connection.url has an unbalanced brace");
+    return undefined;
+  }
+  return { env, url };
+}
+
 function hostPathError(
   errors: ServicesValidationError[],
   service: string,
@@ -424,6 +551,18 @@ function normalizeService(
   if (raw.healthcheck !== undefined) {
     const hc = normalizeHealthcheck(raw.healthcheck, name, errors);
     if (hc) svc.healthcheck = hc;
+  }
+  if (raw.user !== undefined) {
+    const user = normalizeUser(raw.user, name, errors);
+    if (user !== undefined) svc.user = user;
+  }
+  if (raw.credential_env !== undefined) {
+    const names = normalizeCredentialEnv(raw.credential_env, name, errors);
+    if (names !== undefined) svc.credentialEnv = names;
+  }
+  if (raw.connection !== undefined) {
+    const connection = normalizeConnection(raw.connection, name, errors);
+    if (connection !== undefined) svc.connection = connection;
   }
   return errors.length === before ? svc : undefined;
 }

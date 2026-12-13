@@ -269,3 +269,43 @@ Services always run the approved digest, even if the tag is later moved to a dif
 A compose-style block of services started with the agent. Every image must already be on the account's allowed services; a block naming one that is not shows an Add to allowlist action that pre-fills the add form.
 
 Saved images are pinned to the approved digest, and a key the platform does not support is rejected by name with nothing saved.
+
+Any database image can run with configuration alone. Besides `image`, `environment`, `ports`, `command`, `healthcheck` and `volumes`, a service may set:
+
+- `user`: a non-root `"uid"` or `"uid:gid"` (1-65535) for images that expect their own user. Root is rejected on save; pods stay unprivileged with a read-only root, so mount writable paths as `volumes`.
+- `credential_env`: variable names that receive the generated credential (for example `MYSQL_ROOT_PASSWORD`).
+- `connection`: the variable the agent gets (`env`) and its `url` template. Placeholders: `{host}`, `{port}`, `{credential}` and `{env.NAME}` or `{env.NAME:-default}` (a value from the service's `environment`), all URL-encoded. Declaring `connection` replaces the built-in URL for that service.
+
+Postgres-compatible image with no built-in profile:
+
+```yaml
+services:
+  db:
+    image: example/pg-variant:16
+    user: "1001"
+    environment: { PGDATA: /data/pg }
+    ports: ["5432"]
+    volumes: ["pgdata:/data", "pgrun:/var/run/postgresql"]
+    credential_env: [POSTGRES_PASSWORD]
+    connection:
+      env: DATABASE_URL
+      url: "postgresql://postgres:{credential}@{host}:{port}/postgres"
+```
+
+MySQL (neither Postgres nor Redis):
+
+```yaml
+services:
+  mysql:
+    image: mysql:8
+    user: "999"
+    environment: { MYSQL_DATABASE: app }
+    ports: ["3306"]
+    volumes: ["data:/var/lib/mysql", "run:/var/run/mysqld"]
+    credential_env: [MYSQL_ROOT_PASSWORD]
+    connection:
+      env: DATABASE_URL
+      url: "mysql://root:{credential}@{host}:{port}/{env.MYSQL_DATABASE}"
+```
+
+`postgres` and `redis` images keep their built-in defaults with no configuration.

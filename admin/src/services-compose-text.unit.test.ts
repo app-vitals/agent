@@ -39,3 +39,26 @@ describe("servicesToComposeText", () => {
     expect(again.services).toEqual(first.services);
   });
 });
+
+describe("generic database keys round trip", () => {
+  it("renders user, credential_env and connection back through the validator", () => {
+    const text = servicesToComposeText({
+      db: {
+        image: "mysql:8",
+        environment: {},
+        ports: [],
+        volumes: [],
+        user: "999",
+        credentialEnv: ["MYSQL_ROOT_PASSWORD"],
+        connection: { env: "DATABASE_URL", url: "mysql://{host}:{port}" },
+      },
+    } as never);
+    const r = validateServices(text);
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.services[0]?.user).toBe("999");
+      expect(r.services[0]?.credentialEnv).toEqual(["MYSQL_ROOT_PASSWORD"]);
+      expect(r.services[0]?.connection?.env).toBe("DATABASE_URL");
+    }
+  });
+});

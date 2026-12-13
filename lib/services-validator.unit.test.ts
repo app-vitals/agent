@@ -328,3 +328,39 @@ services:
     }
   });
 });
+
+describe("generic database keys", () => {
+  const base = "services:\n  db:\n    image: mysql:8\n";
+  test("accepts user, credential_env and connection", () => {
+    const s = svcOf(
+      `${base}    user: "999:998"\n    credential_env: [MYSQL_ROOT_PASSWORD]\n    connection:\n      env: DATABASE_URL\n      url: "mysql://root:{credential}@{host}:{port}/{env.DB:-app}"\n`,
+    );
+    expect(s?.user).toBe("999:998");
+    expect(s?.credentialEnv).toEqual(["MYSQL_ROOT_PASSWORD"]);
+    expect(s?.connection?.env).toBe("DATABASE_URL");
+  });
+  test("a numeric user and a single credential_env name are accepted", () => {
+    const s = svcOf(`${base}    user: 1001\n    credential_env: A_B\n`);
+    expect(s?.user).toBe("1001");
+    expect(s?.credentialEnv).toEqual(["A_B"]);
+  });
+  test.each(["root", "0", "0:0", "1000:0", "-1", "70000", "a:b", "1:2:3"])(
+    "rejects user %p",
+    (u) => {
+      const e = errorsOf(`${base}    user: "${u}"\n`);
+      expect(e[0]?.key).toBe("user");
+    },
+  );
+  test.each([
+    "connection: x",
+    "connection: { env: lower-case, url: 'a://b' }",
+    "connection: { env: SHIPWRIGHT_X, url: 'a://b' }",
+    "connection: { env: X, url: 'not a url' }",
+    "connection: { env: X, url: 'a://{secret}' }",
+    "connection: { env: X, url: 'a://{host' }",
+    "connection: { env: X, url: 'a://b', extra: 1 }",
+    "credential_env: [bad-name]",
+  ])("rejects %s", (line) => {
+    expect(errorsOf(`${base}    ${line}\n`)[0]?.code).toBe("invalid_value");
+  });
+});
