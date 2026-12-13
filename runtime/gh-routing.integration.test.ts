@@ -53,6 +53,16 @@ const LOGIN_OF: Record<string, string> = {
 };
 
 const realGh = Bun.which("gh");
+
+/**
+ * Every test here spawns real processes (sh, gh, the git wrapper, git). Run
+ * alone the file takes ~2s and its slowest test <1s, but on a CPU-starved CI
+ * runner the same spawn chain slows in proportion to the load and crosses
+ * bun's 5s default (CI run 48696644575; locally, 24 concurrent copies on 6
+ * cores take ~25s and all pass). It is cost, not a hang, so only these spawning
+ * tests and hooks get the longer limit.
+ */
+const SPAWN_TIMEOUT_MS = 30_000;
 const SCRIPTS_BIN = join(import.meta.dir, "..", "scripts", "bin");
 
 function pkt(s: string): string {
@@ -330,7 +340,7 @@ describe.skipIf(process.platform !== "linux" || realGh === null)(
       setEnv("GH_CONFIG_DIR", undefined);
       setEnv("SHIPWRIGHT_AGENT_TOOLS_API_KEY", "it-fake-tools-key");
       await sync(true);
-    });
+    }, SPAWN_TIMEOUT_MS);
 
     afterAll(async () => {
       setChildEnvGhRouting(null);
@@ -343,7 +353,7 @@ describe.skipIf(process.platform !== "linux" || realGh === null)(
         else process.env[k] = v;
       }
       rmSync(root, { recursive: true, force: true });
-    });
+    }, SPAWN_TIMEOUT_MS);
 
     /** Runs a model session whose "claude" is a shell script (claude spawn path). */
     async function sessionRuns(script: string): Promise<string> {
@@ -390,69 +400,89 @@ describe.skipIf(process.platform !== "linux" || realGh === null)(
 
     const PR_LIST = `gh pr list --json number`;
 
-    it("model session: gh works with a placeholder, no -R and no owner hint", async () => {
-      const out = await sessionRuns(`echo "token=$GH_TOKEN"; ${PR_LIST}`);
-      expect(out).toContain(`token=${BROKER_PLACEHOLDER_TOKEN}`);
-      expect(out).toContain('"number":7');
-      const graphql = apiSeen.filter((s) => s.path === "/graphql").at(-1);
-      expect(graphql?.authorization).toBe(`token ${ACME}`);
-      expect(out).not.toContain(ACME);
-      expect(out).not.toContain(GLOBEX);
-    });
+    it(
+      "model session: gh works with a placeholder, no -R and no owner hint",
+      async () => {
+        const out = await sessionRuns(`echo "token=$GH_TOKEN"; ${PR_LIST}`);
+        expect(out).toContain(`token=${BROKER_PLACEHOLDER_TOKEN}`);
+        expect(out).toContain('"number":7');
+        const graphql = apiSeen.filter((s) => s.path === "/graphql").at(-1);
+        expect(graphql?.authorization).toBe(`token ${ACME}`);
+        expect(out).not.toContain(ACME);
+        expect(out).not.toContain(GLOBEX);
+      },
+      SPAWN_TIMEOUT_MS,
+    );
 
-    it("model session: an explicit org override picks that org's token", async () => {
-      const out = await sessionRuns(
-        `GH_TOKEN=broker-managed:globex gh api user --jq .login`,
-      );
-      expect(out.trim()).toBe("globex-bot");
-    });
+    it(
+      "model session: an explicit org override picks that org's token",
+      async () => {
+        const out = await sessionRuns(
+          `GH_TOKEN=broker-managed:globex gh api user --jq .login`,
+        );
+        expect(out.trim()).toBe("globex-bot");
+      },
+      SPAWN_TIMEOUT_MS,
+    );
 
-    it("preCheck: gh works with a placeholder through the preCheck spawn path", async () => {
-      const prompt = await preCheckRuns(
-        `const p = Bun.spawn(["gh", "pr", "list", "--json", "number"], { stdout: "pipe", stderr: "pipe" });
+    it(
+      "preCheck: gh works with a placeholder through the preCheck spawn path",
+      async () => {
+        const prompt = await preCheckRuns(
+          `const p = Bun.spawn(["gh", "pr", "list", "--json", "number"], { stdout: "pipe", stderr: "pipe" });
          const out = await new Response(p.stdout).text();
          const err = await new Response(p.stderr).text();
          console.log(JSON.stringify({ code: await p.exited, out, err, token: process.env.GH_TOKEN }));`,
-      );
-      const seen = JSON.parse(prompt.slice(prompt.indexOf("{"))) as Record<
-        string,
-        unknown
-      >;
-      expect(seen.code).toBe(0);
-      expect(seen.out).toContain('"number":7');
-      expect(seen.token).toBe(BROKER_PLACEHOLDER_TOKEN);
-    });
+        );
+        const seen = JSON.parse(prompt.slice(prompt.indexOf("{"))) as Record<
+          string,
+          unknown
+        >;
+        expect(seen.code).toBe(0);
+        expect(seen.out).toContain('"number":7');
+        expect(seen.token).toBe(BROKER_PLACEHOLDER_TOKEN);
+      },
+      SPAWN_TIMEOUT_MS,
+    );
 
-    it("the runtime's own gh helpers work and name their org", async () => {
-      const user = await ghJson<{ login: string }>(["api", "user"], "globex");
-      expect(user.login).toBe("globex-bot");
-      const viewer = await ghGraphql<{ data: { viewer: { login: string } } }>(
-        "query { viewer { login } }",
-        "acme",
-      );
-      expect(viewer.data.viewer.login).toBe("acme-bot");
-      // The runtime's own process env was never given the placeholder.
-      expect(process.env.GH_TOKEN).toBeUndefined();
-    });
+    it(
+      "the runtime's own gh helpers work and name their org",
+      async () => {
+        const user = await ghJson<{ login: string }>(["api", "user"], "globex");
+        expect(user.login).toBe("globex-bot");
+        const viewer = await ghGraphql<{ data: { viewer: { login: string } } }>(
+          "query { viewer { login } }",
+          "acme",
+        );
+        expect(viewer.data.viewer.login).toBe("acme-bot");
+        // The runtime's own process env was never given the placeholder.
+        expect(process.env.GH_TOKEN).toBeUndefined();
+      },
+      SPAWN_TIMEOUT_MS,
+    );
 
-    it("the runtime's own git and gh clone work through the broker", async () => {
-      const proc = Bun.spawn(
-        ["git", "ls-remote", "https://github.com/acme/app.git"],
-        { env: process.env, stdout: "pipe", stderr: "pipe" },
-      );
-      const [lsOut, lsErr] = await Promise.all([
-        new Response(proc.stdout).text(),
-        new Response(proc.stderr).text(),
-      ]);
-      expect({ code: await proc.exited, lsErr }).toEqual({
-        code: 0,
-        lsErr: "",
-      });
-      expect(lsOut).toContain("refs/heads/main");
-      const dest = join(root, "cloned");
-      await makeCloneRepo()("acme/app", dest);
-      expect(readFileSync(join(dest, "a.txt"), "utf8")).toBe("hello\n");
-    });
+    it(
+      "the runtime's own git and gh clone work through the broker",
+      async () => {
+        const proc = Bun.spawn(
+          ["git", "ls-remote", "https://github.com/acme/app.git"],
+          { env: process.env, stdout: "pipe", stderr: "pipe" },
+        );
+        const [lsOut, lsErr] = await Promise.all([
+          new Response(proc.stdout).text(),
+          new Response(proc.stderr).text(),
+        ]);
+        expect({ code: await proc.exited, lsErr }).toEqual({
+          code: 0,
+          lsErr: "",
+        });
+        expect(lsOut).toContain("refs/heads/main");
+        const dest = join(root, "cloned");
+        await makeCloneRepo()("acme/app", dest);
+        expect(readFileSync(join(dest, "a.txt"), "utf8")).toBe("hello\n");
+      },
+      SPAWN_TIMEOUT_MS,
+    );
 
     it("the placeholder never reaches the API", () => {
       for (const s of apiSeen) {
@@ -460,15 +490,19 @@ describe.skipIf(process.platform !== "linux" || realGh === null)(
       }
     });
 
-    it("group off: behavior is unchanged, the config is gone and gh is left as before", async () => {
-      expect(existsSync(join(configDir, GH_CONFIG_FILE))).toBe(true);
-      await sync(false);
-      expect(existsSync(configDir)).toBe(false);
-      setEnv("GH_TOKEN", "it-fake-direct-pat");
-      const out = await sessionRuns(
-        `echo "token=$GH_TOKEN cfg=\${GH_CONFIG_DIR:-none}"`,
-      );
-      expect(out).toContain("token=it-fake-direct-pat cfg=none");
-    });
+    it(
+      "group off: behavior is unchanged, the config is gone and gh is left as before",
+      async () => {
+        expect(existsSync(join(configDir, GH_CONFIG_FILE))).toBe(true);
+        await sync(false);
+        expect(existsSync(configDir)).toBe(false);
+        setEnv("GH_TOKEN", "it-fake-direct-pat");
+        const out = await sessionRuns(
+          `echo "token=$GH_TOKEN cfg=\${GH_CONFIG_DIR:-none}"`,
+        );
+        expect(out).toContain("token=it-fake-direct-pat cfg=none");
+      },
+      SPAWN_TIMEOUT_MS,
+    );
   },
 );
