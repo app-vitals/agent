@@ -174,9 +174,11 @@ describeOrSkip("agent credential routes", () => {
     expect(unknown.status).toBe(422);
     const resolved = await call(runtimeKey, "GET", `${base()}/resolved`);
     const body = (await resolved.json()) as {
-      routes: Array<{ credential: { value: string } }>;
+      routes: Array<{ name: string; credential: { value: string } }>;
     };
-    expect(body.routes[0]?.credential.value).toBe("rotated-value");
+    expect(
+      body.routes.find((r) => r.name === "widgets-api")?.credential.value,
+    ).toBe("rotated-value");
 
     expect(
       (
@@ -208,12 +210,17 @@ describeOrSkip("agent credential routes", () => {
           credential: { source: string; value: string | null };
         }>;
       };
-      expect(routes.map((r) => r.name)).toEqual(["env-api", "widgets-api"]);
+      // gh is a generated platform route (on for every agent).
+      expect(routes.map((r) => r.name)).toEqual([
+        "env-api",
+        "gh",
+        "widgets-api",
+      ]);
       expect(routes[0]?.credential).toEqual({
         source: "agent-env:WIDGETS_KEY",
         value: ENV_SECRET,
       });
-      expect(routes[1]?.credential).toEqual({
+      expect(routes[2]?.credential).toEqual({
         source: "literal",
         value: SECRET,
       });

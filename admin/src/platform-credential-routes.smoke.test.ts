@@ -2,7 +2,7 @@
  * admin/src/platform-credential-routes.smoke.test.ts
  *
  * The authorization matrix of the credential-routes endpoints with generated
- * platform routes switched on (CREDENTIAL-HIDING-10.1), through the real
+ * platform routes (CREDENTIAL-HIDING-10.1, on for every agent since 11.1), through the real
  * admin route table and auth middleware in-process (app.request) and the real
  * AgentCredentialRouteService over an in-memory Prisma double (no DB). Only
  * the agent's own runtime-kind token reads `resolved`; tools-kind tokens read
@@ -42,24 +42,21 @@ const agentTokenService = {
           : null,
 };
 
-/** In-memory slice of PrismaClient: no stored routes, the api group on for ID. */
+/** In-memory slice of PrismaClient: no stored routes; platform groups are on for every agent. */
 function fakePrisma() {
   return {
     agent: {
       findUnique: async ({ where }: { where: { id: string } }) =>
-        where.id === ID || where.id === OTHER ? { id: where.id } : null,
+        where.id === ID || where.id === OTHER
+          ? { id: where.id, repos: [], createdAt: new Date(0) }
+          : null,
     },
+    agentMarketplace: { findMany: async () => [] },
     agentCredentialRoute: {
       findMany: async () => [],
       findFirst: async () => null,
       updateMany: async () => ({ count: 0 }),
       deleteMany: async () => ({ count: 0 }),
-    },
-    agentCredentialRouteGroup: {
-      findMany: async ({ where }: { where: { agentId: string } }) =>
-        where.agentId === ID
-          ? [{ agentId: ID, name: "api", createdAt: new Date(0) }]
-          : [],
     },
   };
 }
@@ -108,7 +105,7 @@ const send = (
   });
 
 const base = `/agents/${ID}/credential-routes`;
-const NAMES = ["admin", "chat", "task-store"];
+const NAMES = ["admin", "chat", "gh", "task-store"];
 
 describe("credential routes 403 matrix with generated platform routes", () => {
   const app = makeApp();
@@ -123,6 +120,7 @@ describe("credential routes 403 matrix with generated platform routes", () => {
     expect(routes.map((r) => r.credential.value)).toEqual([
       ENV.SHIPWRIGHT_AGENT_TOOLS_API_KEY,
       ENV.SHIPWRIGHT_CHAT_SERVICE_TOKEN,
+      null, // gh: the broker holds the token
       ENV.SHIPWRIGHT_TASK_STORE_TOKEN,
     ]);
     for (const token of [TOOLS, OTHER_RUNTIME, ADMIN]) {
@@ -184,7 +182,7 @@ describe("credential routes 403 matrix with generated platform routes", () => {
     ).toBe(404);
   });
 
-  it("another agent with the group off sees no generated routes", async () => {
+  it("another agent gets the generated routes too (on for every agent)", async () => {
     const res = await send(
       app,
       OTHER_RUNTIME,
@@ -192,6 +190,9 @@ describe("credential routes 403 matrix with generated platform routes", () => {
       `/agents/${OTHER}/credential-routes/resolved`,
     );
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ routes: [] });
+    const { routes } = (await res.json()) as {
+      routes: Array<{ name: string }>;
+    };
+    expect(routes.map((r) => r.name)).toEqual(NAMES);
   });
 });

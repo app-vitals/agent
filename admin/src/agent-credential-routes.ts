@@ -12,19 +12,21 @@
  * runtime-only resolved endpoint. Validation messages name fields, never
  * values.
  *
- * Platform routes (CREDENTIAL-HIDING-10.1): list() and listResolved() also
- * return the routes of every platform group switched on for the agent (an
- * AgentCredentialRouteGroup row; off by default), generated from code by
+ * Platform routes (CREDENTIAL-HIDING-10.1, on for every agent since 11.1):
+ * list() and listResolved() also return the routes of every platform group
+ * for every agent, new or existing, with no operator step (the
+ * AgentCredentialRouteGroup rows are no longer read; the per-agent switch is
+ * removed by 11.2 and until then changes nothing), generated from code by
  * generatePlatformCredentialRoutes (default-credential-routes.ts). They have
  * no stored row: their id is `platform:<name>`, so update and delete answer
- * 404, and createdAt/updatedAt are when the group was switched on. The `api`
+ * 404, and createdAt/updatedAt are the agent's createdAt. The `api`
  * group's routes need the platform upstream URLs (a route with no URL is left
  * out); the `git` and `gh` groups' upstreams are fixed, so they need none.
  *
  * Collision rule: a generated route wins over a stored route of the same
- * name. While the group is on, the stored row is left out of both views
+ * name. Since the groups are always on, the stored row is left out of both views
  * (kept in the DB, unchanged, still updatable and deletable by id) and it
- * returns when the group is switched off. Who may call `resolved` is decided
+ * is not served while a generated route of that name exists. Who may call `resolved` is decided
  * by the endpoint and is the same for generated and stored routes.
  */
 
@@ -532,24 +534,21 @@ export class AgentCredentialRouteService {
     private platform?: AgentCredentialRoutePlatformOptions,
   ) {}
 
-  /** Platform groups switched on for the agent, by name. */
+  /**
+   * Platform groups applied to the agent, by name: always every group, for
+   * every agent (CREDENTIAL-HIDING-11.1). Not read from the DB.
+   */
   async listPlatformGroups(
-    agentId: string,
+    _agentId: string,
   ): Promise<PlatformCredentialRouteGroup[]> {
-    const rows = await this.prisma.agentCredentialRouteGroup.findMany({
-      where: { agentId },
-      orderBy: { name: "asc" },
-    });
-    return rows
-      .map((r) => r.name)
-      .filter((n): n is PlatformCredentialRouteGroup =>
-        (PLATFORM_CREDENTIAL_ROUTE_GROUPS as readonly string[]).includes(n),
-      );
+    return [...PLATFORM_CREDENTIAL_ROUTE_GROUPS];
   }
 
   /**
-   * Switches a platform group on or off for the agent (idempotent) and
-   * returns the groups now on. 422 on an unknown group or agent.
+   * Retained only until the per-agent switch is removed (CREDENTIAL-HIDING-
+   * 11.2). Platform groups are always on, so this validates its input (422 on
+   * an unknown group, or on an unknown agent when enabling), changes nothing,
+   * and returns every group.
    */
   async setPlatformGroup(
     agentId: string,
@@ -569,15 +568,6 @@ export class AgentCredentialRouteService {
         select: { id: true },
       });
       if (!agent) fail("agent not found");
-      await this.prisma.agentCredentialRouteGroup.upsert({
-        where: { agentId_name: { agentId, name: group } },
-        create: { agentId, name: group, createdAt: this.clock.now() },
-        update: {},
-      });
-    } else {
-      await this.prisma.agentCredentialRouteGroup.deleteMany({
-        where: { agentId, name: group },
-      });
     }
     return this.listPlatformGroups(agentId);
   }
@@ -585,18 +575,15 @@ export class AgentCredentialRouteService {
   /** The agent's repos and marketplace sources, for the git group. */
   private async gitRouteOptions(
     agentId: string,
+    repos: string[],
   ): Promise<PlatformGitRouteOptions> {
-    const agent = await this.prisma.agent.findUnique({
-      where: { id: agentId },
-      select: { repos: true },
-    });
     // Marketplace repos are fetch-only; read now so a change shows on the next read.
     const marketplaces = await this.prisma.agentMarketplace.findMany({
       where: { agentId, enabled: true },
       select: { source: true },
     });
     return {
-      repos: agent?.repos ?? [],
+      repos,
       marketplaceSources: marketplaces.map((m) => m.source),
     };
   }
@@ -610,21 +597,20 @@ export class AgentCredentialRouteService {
   private async platformViews(
     agentId: string,
   ): Promise<AgentCredentialRouteView[]> {
-    const groups = await this.prisma.agentCredentialRouteGroup.findMany({
-      where: { agentId },
-      orderBy: { name: "asc" },
+    const agent = await this.prisma.agent.findUnique({
+      where: { id: agentId },
+      select: { repos: true, createdAt: true },
     });
+    if (!agent) return [];
     const views: AgentCredentialRouteView[] = [];
     // The git group is built from the agent's repo list, read now so a list change shows on the next read.
-    const git = groups.some((g) => g.name === "git")
-      ? await this.gitRouteOptions(agentId)
-      : undefined;
-    for (const group of groups) {
+    const git = await this.gitRouteOptions(agentId, agent.repos ?? []);
+    for (const group of PLATFORM_CREDENTIAL_ROUTE_GROUPS) {
       const inputs = generatePlatformCredentialRoutes({
         agentId,
-        groups: [group.name],
+        groups: [group],
         urls: this.platform?.urls ?? {},
-        ...(git ? { git } : {}),
+        git,
       });
       for (const input of inputs) {
         if (views.some((v) => v.name === input.name)) continue;
@@ -645,8 +631,8 @@ export class AgentCredentialRouteService {
           hasLiteral: false,
           policy: v.policy,
           enabled: true,
-          createdAt: group.createdAt,
-          updatedAt: group.createdAt,
+          createdAt: agent.createdAt,
+          updatedAt: agent.createdAt,
         });
       }
     }

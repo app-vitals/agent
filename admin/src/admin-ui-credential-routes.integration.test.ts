@@ -100,25 +100,23 @@ describeOrSkip("Credential routes card (real DB)", () => {
     return html.slice(html.indexOf('id="credential-routes-card"'));
   };
 
-  it("lists only the custom route while the group is off", async () => {
+  it("lists the custom route and the generated platform routes without any switch", async () => {
     const html = await card();
     expect(html).toContain("widgets-api");
     expect(html).toContain("custom");
-    expect(html).not.toContain("task-store");
-  });
-
-  it("switches the group on and off through the form post", async () => {
-    const on = await post("true");
-    expect(on.status).toBe(302);
-    expect(await service.listPlatformGroups(agentId)).toEqual(["api"]);
-    const html = await card();
     expect(html).toContain("generated");
     expect(html).toContain(URLS.taskStoreUrl);
     expect(html).toContain("agent-env:SHIPWRIGHT_TASK_STORE_TOKEN");
+  });
 
-    const off = await post("false");
-    expect(off.status).toBe(302);
-    expect(await service.listPlatformGroups(agentId)).toEqual([]);
-    expect(await card()).not.toContain("generated");
+  it("the legacy form post is inert: routes stay on after switching off", async () => {
+    expect((await post("true")).status).toBe(302);
+    expect((await post("false")).status).toBe(302);
+    expect(await service.listPlatformGroups(agentId)).toEqual([
+      "api",
+      "git",
+      "gh",
+    ]);
+    expect(await card()).toContain("generated");
   });
 });

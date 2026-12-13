@@ -1392,7 +1392,7 @@ const listCredentialRoutesRoute = createRoute({
   path: "/agents/{id}/credential-routes",
   summary: "List credential routes",
   description:
-    "Returns the agent's credential routes by name. A literal credential is shown as `***`; its value is never returned. While a platform route group is switched on for the agent, the group's routes (`api`: `task-store`, `admin`, `chat`; `git`: `git`, scoped to the agent's repos; `gh`: `gh`, on the GitHub API) are generated from code and listed with the id `platform:<name>`; they have no stored row (update and delete answer 404), and a stored route of the same name is left out until the group is switched off.",
+    "Returns the agent's credential routes by name. A literal credential is shown as `***`; its value is never returned. The platform route groups are on for every agent, with no operator step: the groups' routes (`api`: `task-store`, `admin`, `chat`; `git`: `git`, scoped to the agent's repos; `gh`: `gh`, on the GitHub API) are generated from code and listed with the id `platform:<name>`; they have no stored row (update and delete answer 404), and a stored route of the same name is left out.",
   request: { params: AgentIdParamSchema },
   responses: {
     200: {
@@ -1510,7 +1510,7 @@ const setCredentialRouteGroupRoute = createRoute({
   },
   responses: {
     200: {
-      description: "Platform groups now switched on for the agent",
+      description: "Platform groups applied to the agent (always every group)",
       content: {
         "application/json": { schema: CredentialRouteGroupsWrapperSchema },
       },
