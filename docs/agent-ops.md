@@ -246,7 +246,7 @@ Each remote marketplace row has `name`, `source` (a GitHub `owner/repo` or https
 
 All marketplace operations are non-fatal: a non-zero exit from `claude` is logged as a warning and reconciliation continues. Operators can enable or remove remote marketplaces at any time via the admin UI or API; changes take effect within one config-sync tick (≤60 s) without a pod restart.
 
-### Remote marketplaces: private repos and the owner hint
+### Remote marketplaces: private repos
 
 For a GitHub source (`owner/repo` or `https://github.com/owner/repo[.git]`), reconciliation runs `claude plugin marketplace add` and `update` with the plain environment: git reaches GitHub through the credential broker, so a marketplace in a private repo can be cloned and updated when the agent's token covers it. A failure names the owner in its remediation hint. Other hosts, `remove`, and baked marketplaces run the same way.
 
