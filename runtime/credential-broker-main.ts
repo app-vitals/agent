@@ -9,6 +9,7 @@
  */
 
 import { runBrokerChild, startBroker } from "./credential-broker-child.ts";
+import { createBrokerAuditReporter } from "./credential-broker-sentry.ts";
 import {
   captureChildFatal,
   installChildFatalHandlers,
@@ -18,7 +19,7 @@ import {
 import { encodeChildEvent } from "./mcp-proxy-protocol.ts";
 import { makeProcessNonDumpable } from "./process-hardening.ts";
 
-initChildSentry("credential-broker");
+const sentryOn = initChildSentry("credential-broker");
 installChildFatalHandlers();
 
 try {
@@ -28,7 +29,9 @@ try {
     emit: (event) => process.stdout.write(encodeChildEvent(event)),
     start: (handoff) => {
       tagChildAgent(handoff);
-      return startBroker(handoff);
+      return startBroker(handoff, {
+        reportAudit: sentryOn ? createBrokerAuditReporter() : undefined,
+      });
     },
   });
   process.exit(0);
