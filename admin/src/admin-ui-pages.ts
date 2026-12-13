@@ -1306,6 +1306,7 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   // Shared by the Slack card (access) and the Agent Policy card
   // (configuration); see settingsRedirectSection.
   "/settings": "configuration",
+  "/image": "configuration",
   "/crons": "automation",
   "/crons/:cronId/toggle": "automation",
   "/crons/:cronId/update": "automation",

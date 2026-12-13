@@ -84,6 +84,9 @@ export interface MountedPlatformApis {
   adminApiApp: OpenAPIHono<any>;
   // biome-ignore lint/suspicious/noExplicitAny: see MountedPlatformApp.app
   githubEnterpriseApp: OpenAPIHono<any>;
+  /** The account registries/images app, when mounted. */
+  // biome-ignore lint/suspicious/noExplicitAny: see MountedPlatformApp.app
+  accountImagesApp?: OpenAPIHono<any>;
   templateService: TemplatesDeps["templateService"];
 }
 
@@ -152,11 +155,14 @@ export function mountPlatformApis(
       inSpec: true,
     });
   }
-  if (deps.accountImages) {
+  const accountImagesApp = deps.accountImages
+    ? createAccountImagesApp(deps.accountImages)
+    : undefined;
+  if (accountImagesApp) {
     mount({
       name: "account-images",
       prefix: "/",
-      app: createAccountImagesApp(deps.accountImages),
+      app: accountImagesApp,
       inSpec: true,
     });
   }
@@ -181,6 +187,7 @@ export function mountPlatformApis(
     mounted,
     adminApiApp,
     githubEnterpriseApp,
+    ...(accountImagesApp ? { accountImagesApp } : {}),
     templateService: deps.templates.templateService,
   };
 }

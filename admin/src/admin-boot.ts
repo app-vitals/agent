@@ -693,166 +693,167 @@ export async function startAdmin(
     stalenessCapMs: githubRefreshConfig.stalenessCapMs,
     onMarked: () => invalidateGithubDiscovery(),
   });
-  const { adminApiApp, githubEnterpriseApp } = mountPlatformApis(root, {
-    runtime: {
-      agentEnvService,
-      agentGitHubAppService,
-      agentCronJobService,
-      agentService,
-      agentPluginService,
-      agentMarketplaceService,
-      ...(resolvedExtensions.agentPhaseMethodologyService
-        ? {
-            agentPhaseMethodologyService:
-              resolvedExtensions.agentPhaseMethodologyService,
-          }
-        : {}),
-      sessionSecret,
-      adminApiKeys,
-      isAdminSession: isAdminSessionFn,
-      toolsTokenPolicy: resolvedExtensions.toolsTokenPolicy,
-      agentTokenService,
-      anthropicFederationEnabled,
-      repoAccessCheckEnabled: repoAccessConfig.enabled,
-    },
-    adminApi: {
-      accountImageService,
-      ...(resolvedExtensions.openWork
-        ? { openWork: resolvedExtensions.openWork }
-        : {}),
-      githubInstallationRepos,
-      githubSync,
-      agentService,
-      agentEnvService,
-      agentGitHubAppService,
-      agentMcpServerService,
-      agentCredentialRouteService,
-      agentCredentialRouteGroupService: agentCredentialRouteService,
-      ...(mcpOAuthConnectService ? { mcpOAuthConnectService } : {}),
-      agentCronJobService,
-      agentCronRunService,
-      agentCronRunStatsService,
-      agentToolService,
-      agentTokenService,
-      agentPluginService,
-      agentMarketplaceService,
-      agentMemberService,
-      callerScopeResolver,
-      specialtyRegistry,
-      specialtyDefaults,
-      agentChatTokenService,
-      agentGitHubInstallationsService,
-      prisma,
-      agentServices: new AgentServicesPreparer({ prisma }),
-      provisioner,
-      serviceIntegrations,
-      chatService: deletionChatService,
-      slack: slackClient,
-      decrypt: crypto.decrypt,
-      slackConfigTokens,
-      agentTemplateReconcileService: templateReconcileService,
-      toolsTokenService,
-      sessionSecret,
-      adminApiKeys,
-      isAdminSession: isAdminSessionFn,
-      toolsTokenPolicy: resolvedExtensions.toolsTokenPolicy,
-      sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
-      pool: adminPool,
-      selfServe,
-      anthropicFederationEnabled,
-      podServiceAccountEnabled: parsePodServiceAccountConfig(process.env)
-        .enabled,
-      chatCredentialsEnabled: parseChatCredentialConfig(process.env).enabled,
-      ...(chatCredentialsClient
-        ? { chatCredentials: chatCredentialsClient }
-        : {}),
-      agentAsk: {
-        config: agentAskConfig,
-        store: new AgentAskService(prisma),
-      },
-      cronRunNow: {
-        config: cronRunNowConfig,
-        store: new CronRunNowService(prisma),
-      },
-      ...(chatClient ? { chatClient } : {}),
-      ...resolvedExtensions.apiDeps,
-    },
-    doc: {
-      env: process.env,
-      auth: createAdminAuthFactory({
+  const { adminApiApp, githubEnterpriseApp, accountImagesApp } =
+    mountPlatformApis(root, {
+      runtime: {
+        agentEnvService,
+        agentGitHubAppService,
+        agentCronJobService,
+        agentService,
+        agentPluginService,
+        agentMarketplaceService,
+        ...(resolvedExtensions.agentPhaseMethodologyService
+          ? {
+              agentPhaseMethodologyService:
+                resolvedExtensions.agentPhaseMethodologyService,
+            }
+          : {}),
         sessionSecret,
-        agentTokenService,
         adminApiKeys,
         isAdminSession: isAdminSessionFn,
-      })({ agentMemberService, callerScopeResolver }),
-    },
-    accounts: {
-      accountService: new AccountService(prisma),
-      accountLifecycle,
-      selfServe,
-      sessionSecret,
-      adminApiKeys,
-      isAdminSession: isAdminSessionFn,
-      agentTokenService,
-    },
-    principals: {
-      lookup: new PrincipalLookupService(prisma),
-      sessionSecret,
-      adminApiKeys,
-      isAdminSession: isAdminSessionFn,
-      agentTokenService,
-    },
-    auditEvents: {
-      reader: new AuditEventReader(prisma),
-      sessionSecret,
-      adminApiKeys,
-      isAdminSession: isAdminSessionFn,
-      agentTokenService,
-    },
-    // Registry credentials need the strict key: without it these routes stay
-    // unmounted rather than storing a pull credential in plain text.
-    ...(accountImagesDeps ? { accountImages: accountImagesDeps } : {}),
-    accountAllowedServices: {
-      allowlist: accountServiceAllowlist,
-      adder: allowedServiceAdder,
-      sessionSecret,
-      adminApiKeys,
-      isAdminSession: isAdminSessionFn,
-      agentTokenService,
-    },
-    accountRepoLookup: {
-      lookup: new AccountRepoLookupService(prisma),
-      sessionSecret,
-      adminApiKeys,
-      isAdminSession: isAdminSessionFn,
-      agentTokenService,
-    },
-    templates: {
-      templateService,
-      callerScopeResolver,
-      sessionSecret,
-      adminApiKeys,
-      isAdminSession: isAdminSessionFn,
-      agentTokenService,
-    },
-    githubEnterprise: {
-      refreshAction: githubRefreshAction,
-      uninstall: {
-        agents: new PrismaInstallationAgents(prisma),
-        audit: new PrismaInstallationAudit(prisma),
+        toolsTokenPolicy: resolvedExtensions.toolsTokenPolicy,
+        agentTokenService,
+        anthropicFederationEnabled,
+        repoAccessCheckEnabled: repoAccessConfig.enabled,
+      },
+      adminApi: {
+        accountImageService,
         ...(resolvedExtensions.openWork
           ? { openWork: resolvedExtensions.openWork }
           : {}),
+        githubInstallationRepos,
+        githubSync,
+        agentService,
+        agentEnvService,
+        agentGitHubAppService,
+        agentMcpServerService,
+        agentCredentialRouteService,
+        agentCredentialRouteGroupService: agentCredentialRouteService,
+        ...(mcpOAuthConnectService ? { mcpOAuthConnectService } : {}),
+        agentCronJobService,
+        agentCronRunService,
+        agentCronRunStatsService,
+        agentToolService,
+        agentTokenService,
+        agentPluginService,
+        agentMarketplaceService,
+        agentMemberService,
+        callerScopeResolver,
+        specialtyRegistry,
+        specialtyDefaults,
+        agentChatTokenService,
+        agentGitHubInstallationsService,
+        prisma,
+        agentServices: new AgentServicesPreparer({ prisma }),
+        provisioner,
+        serviceIntegrations,
+        chatService: deletionChatService,
+        slack: slackClient,
+        decrypt: crypto.decrypt,
+        slackConfigTokens,
+        agentTemplateReconcileService: templateReconcileService,
+        toolsTokenService,
+        sessionSecret,
+        adminApiKeys,
+        isAdminSession: isAdminSessionFn,
+        toolsTokenPolicy: resolvedExtensions.toolsTokenPolicy,
+        sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
+        pool: adminPool,
+        selfServe,
+        anthropicFederationEnabled,
+        podServiceAccountEnabled: parsePodServiceAccountConfig(process.env)
+          .enabled,
+        chatCredentialsEnabled: parseChatCredentialConfig(process.env).enabled,
+        ...(chatCredentialsClient
+          ? { chatCredentials: chatCredentialsClient }
+          : {}),
+        agentAsk: {
+          config: agentAskConfig,
+          store: new AgentAskService(prisma),
+        },
+        cronRunNow: {
+          config: cronRunNowConfig,
+          store: new CronRunNowService(prisma),
+        },
+        ...(chatClient ? { chatClient } : {}),
+        ...resolvedExtensions.apiDeps,
       },
-      appService: githubEnterpriseAppService,
-      agentService,
-      agentGitHubAppService,
-      sessionSecret,
-      adminApiKeys,
-      isAdminSession: isAdminSessionFn,
-      agentTokenService,
-    },
-  });
+      doc: {
+        env: process.env,
+        auth: createAdminAuthFactory({
+          sessionSecret,
+          agentTokenService,
+          adminApiKeys,
+          isAdminSession: isAdminSessionFn,
+        })({ agentMemberService, callerScopeResolver }),
+      },
+      accounts: {
+        accountService: new AccountService(prisma),
+        accountLifecycle,
+        selfServe,
+        sessionSecret,
+        adminApiKeys,
+        isAdminSession: isAdminSessionFn,
+        agentTokenService,
+      },
+      principals: {
+        lookup: new PrincipalLookupService(prisma),
+        sessionSecret,
+        adminApiKeys,
+        isAdminSession: isAdminSessionFn,
+        agentTokenService,
+      },
+      auditEvents: {
+        reader: new AuditEventReader(prisma),
+        sessionSecret,
+        adminApiKeys,
+        isAdminSession: isAdminSessionFn,
+        agentTokenService,
+      },
+      // Registry credentials need the strict key: without it these routes stay
+      // unmounted rather than storing a pull credential in plain text.
+      ...(accountImagesDeps ? { accountImages: accountImagesDeps } : {}),
+      accountAllowedServices: {
+        allowlist: accountServiceAllowlist,
+        adder: allowedServiceAdder,
+        sessionSecret,
+        adminApiKeys,
+        isAdminSession: isAdminSessionFn,
+        agentTokenService,
+      },
+      accountRepoLookup: {
+        lookup: new AccountRepoLookupService(prisma),
+        sessionSecret,
+        adminApiKeys,
+        isAdminSession: isAdminSessionFn,
+        agentTokenService,
+      },
+      templates: {
+        templateService,
+        callerScopeResolver,
+        sessionSecret,
+        adminApiKeys,
+        isAdminSession: isAdminSessionFn,
+        agentTokenService,
+      },
+      githubEnterprise: {
+        refreshAction: githubRefreshAction,
+        uninstall: {
+          agents: new PrismaInstallationAgents(prisma),
+          audit: new PrismaInstallationAudit(prisma),
+          ...(resolvedExtensions.openWork
+            ? { openWork: resolvedExtensions.openWork }
+            : {}),
+        },
+        appService: githubEnterpriseAppService,
+        agentService,
+        agentGitHubAppService,
+        sessionSecret,
+        adminApiKeys,
+        isAdminSession: isAdminSessionFn,
+        agentTokenService,
+      },
+    });
 
   // 3c. Extension API routes — after every platform API, before the admin UI
   //     (same no-shadowing rule as the admin CRUD API above).
@@ -964,6 +965,15 @@ export async function startAdmin(
     })(),
     githubEnterpriseApi: (path, init) =>
       githubEnterpriseApp.request(path, init),
+    ...(accountImagesApp
+      ? {
+          accountImagesApi: (path: string, init?: RequestInit) =>
+            accountImagesApp.request(path, init),
+          ...(appVersion !== "0.0.0"
+            ? { latestPlatformVersion: appVersion }
+            : {}),
+        }
+      : {}),
     githubAppsState: githubAppsStateProbe({
       appService: githubEnterpriseAppService,
     }),

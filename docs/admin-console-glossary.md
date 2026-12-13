@@ -99,6 +99,18 @@ An item with the from Helm values badge is set by `admin.templateSeed` in the de
 
 Items without the badge are not affected. See [from Helm values](#badge-from-helm-values).
 
+<h4 id="image-registries">Registries</h4>
+
+The container registries an account pulls agent images from. A registry may carry a pull credential. The credential is write-only: it is stored encrypted and the console never shows it again.
+
+<h4 id="account-images">Images</h4>
+
+An image is registered by repository and tag. The console resolves the tag to a digest and shows the digest, the tag as entered, the platform base version read from the image, and the scan status (not scanned until a scan runs). Re-resolve picks up a moved tag. An image whose platform base version is behind the latest release shows a behind latest flag.
+
+<h4 id="agent-image">Agent image</h4>
+
+The registered image an agent runs, pinned by digest. Choose Platform default to run the deployment's standard agent image.
+
 <h4 id="agent-policy">Agent Policy</h4>
 
 The rules for what the agent may do on its own, such as whether it can post reviews, merge pull requests, or deploy. It is stored with the agent and applied on each run.
