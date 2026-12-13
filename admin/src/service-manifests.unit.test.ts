@@ -9,6 +9,8 @@ import { sanitizeAgentName, TENANT_LABEL } from "./agent-manifest.ts";
 import type { KubernetesNetworkingObject } from "./kubernetes-client.ts";
 import {
   buildServiceConnectionEnv,
+  normalizeStoredServices,
+  RandomServiceCredentialGenerator,
   type RenderServiceEnvironmentOptions,
   renderServiceEnvironment,
   SERVICE_ENV_HASH_ENV,
@@ -147,9 +149,14 @@ describe("renderServiceEnvironment", () => {
     const pod = db?.spec.template.spec;
     const mounts = pod?.containers[0]?.volumeMounts ?? [];
     expect(mounts.map((m) => m.mountPath).sort()).toEqual(
-      ["/scratch", "/tmp", "/var/lib/postgresql/data"].sort(),
+      [
+        "/scratch",
+        "/tmp",
+        "/var/lib/postgresql/data",
+        "/var/run/postgresql",
+      ].sort(),
     );
-    expect(pod?.volumes?.length).toBe(3);
+    expect(pod?.volumes?.length).toBe(4);
     for (const v of pod?.volumes ?? []) expect(v.emptyDir).toBeDefined();
     for (const m of mounts)
       expect(pod?.volumes?.some((v) => v.name === m.name)).toBe(true);
@@ -639,5 +646,163 @@ describe("buildServiceConnectionEnv", () => {
     expect(serviceConnectionSecretName("Agent_One")).toBe(
       sanitizeAgentName("Agent_One-service-env"),
     );
+  });
+});
+
+describe("RandomServiceCredentialGenerator", () => {
+  it("draws distinct URL-safe credentials with at least 256 bits of entropy", () => {
+    const gen = new RandomServiceCredentialGenerator();
+    const seen = new Set<string>();
+    for (let i = 0; i < 50; i++) {
+      const value = gen.generate();
+      expect(value).toMatch(/^[A-Za-z0-9_-]{43,}$/);
+      expect(encodeURIComponent(value)).toBe(value);
+      seen.add(value);
+    }
+    expect(seen.size).toBe(50);
+  });
+});
+
+describe("normalizeStoredServices", () => {
+  it("rebuilds named services and fills missing list fields", () => {
+    expect(
+      normalizeStoredServices({
+        db: { image: "postgres:16" },
+        cache: { image: "redis:7", ports: ["6379"], environment: { A: "1" } },
+      }),
+    ).toEqual([
+      {
+        name: "db",
+        image: "postgres:16",
+        environment: {},
+        ports: [],
+        volumes: [],
+      },
+      {
+        name: "cache",
+        image: "redis:7",
+        environment: { A: "1" },
+        ports: ["6379"],
+        volumes: [],
+      },
+    ]);
+  });
+
+  it("is empty for null, non-objects and arrays", () => {
+    for (const v of [null, undefined, "x", 3, []])
+      expect(normalizeStoredServices(v)).toEqual([]);
+  });
+
+  it("skips entries without an image", () => {
+    expect(
+      normalizeStoredServices({ a: {}, b: null, c: { image: "x" } }),
+    ).toHaveLength(1);
+  });
+});
+
+describe("portless services", () => {
+  const bare = (name: string, image: string): NormalizedService => ({
+    name,
+    image,
+    environment: {},
+    ports: [],
+    volumes: [],
+  });
+  const render = (svc: NormalizedService, tenant = false) =>
+    renderServiceEnvironment(
+      opts({ services: [svc], agent: { id: "a1", namespace: "ns", tenant } }),
+    );
+
+  it("gives postgres 5432 and redis 6379, tag or digest", () => {
+    for (const [image, port] of [
+      ["postgres:16", 5432],
+      ["docker.io/library/postgres@sha256:aaa", 5432],
+      ["redis:7", 6379],
+      ["docker.io/library/redis@sha256:bbb", 6379],
+    ] as const) {
+      const out = render(bare("s", image));
+      const svc = out.services[0];
+      expect(svc?.spec?.clusterIP).toBeUndefined();
+      expect(svc?.spec?.ports).toEqual([
+        { name: `p${port}`, port, targetPort: port, protocol: "TCP" },
+      ]);
+      expect(
+        out.deployments[0]?.spec.template.spec.containers[0]?.ports,
+      ).toEqual([{ containerPort: port, protocol: "TCP" }]);
+      expect(
+        (
+          out.networkPolicies[0]?.spec?.ingress as
+            | Array<{ ports: unknown }>
+            | undefined
+        )?.[0]?.ports,
+      ).toEqual([{ protocol: "TCP", port }]);
+    }
+  });
+
+  it("renders any other portless service as a headless Service", () => {
+    const out = render(bare("w", "example/worker:1"));
+    expect(out.services[0]?.spec?.clusterIP).toBe("None");
+    expect(out.services[0]?.spec?.ports).toBeUndefined();
+  });
+
+  it("keeps declared ports over the defaults", () => {
+    const out = render({ ...bare("s", "postgres:16"), ports: ["6000"] });
+    expect(
+      (
+        out.services[0]?.spec?.ports as Array<{ port: number }> | undefined
+      )?.map((p) => p.port),
+    ).toEqual([6000]);
+  });
+
+  it("allows the default port in the tenant egress policy", () => {
+    const out = render(bare("s", "redis:7"), true);
+    const egress = out.networkPolicies[1]?.spec?.egress as Array<{
+      ports: unknown;
+    }>;
+    expect(egress[0]?.ports).toEqual([{ protocol: "TCP", port: 6379 }]);
+  });
+});
+
+describe("writable data directories under a read-only root", () => {
+  const bare = (image: string, volumes: NormalizedService["volumes"] = []) =>
+    renderServiceEnvironment(
+      opts({
+        services: [{ name: "s", image, environment: {}, ports: [], volumes }],
+      }),
+    ).deployments[0];
+  const mounts = (d: ReturnType<typeof bare>) =>
+    d?.spec.template.spec.containers[0]?.volumeMounts?.map((m) => m.mountPath);
+
+  it("mounts emptyDirs for postgres data and socket directories", () => {
+    const d = bare("docker.io/library/postgres@sha256:aaa");
+    expect(mounts(d)).toEqual([
+      "/tmp",
+      "/var/lib/postgresql/data",
+      "/var/run/postgresql",
+    ]);
+    const container = d?.spec.template.spec.containers[0];
+    for (const m of container?.volumeMounts ?? []) {
+      const vol = d?.spec.template.spec.volumes?.find((v) => v.name === m.name);
+      expect(vol?.emptyDir).toEqual({});
+    }
+    expect(container?.securityContext).toMatchObject({
+      runAsNonRoot: true,
+      readOnlyRootFilesystem: true,
+    });
+  });
+
+  it("mounts an emptyDir for redis /data", () => {
+    expect(mounts(bare("redis:7"))).toEqual(["/tmp", "/data"]);
+  });
+
+  it("does not duplicate a directory the service already mounts", () => {
+    const d = bare("redis:7", [
+      { name: "r", target: "/data", readOnly: false, storage: "ephemeral" },
+    ]);
+    expect(mounts(d)).toEqual(["/tmp", "/data"]);
+  });
+
+  it("adds no extra mounts for other images", () => {
+    expect(mounts(bare("example/app:1"))).toEqual(["/tmp"]);
   });
 });

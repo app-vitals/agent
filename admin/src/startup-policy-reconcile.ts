@@ -35,6 +35,7 @@
 import type { StartupReconcileMode } from "./admin-boot-config.ts";
 import type { AgentProvisioner, ReconcileTarget } from "./agent-provisioner.ts";
 import type { AgentService, AgentSummary } from "./agents.ts";
+import { normalizeStoredServices } from "./service-manifests.ts";
 
 interface StartupPolicyReconcileDeps {
   agentService: Pick<AgentService, "list">;
@@ -65,6 +66,9 @@ export function managedReconcileTargets(
       anthropicFederationRuleId: a.anthropicFederationRuleId,
       k8sServiceAccountName: a.k8sServiceAccountName,
       podServiceAccountName: a.podServiceAccountName,
+      ...(a.services !== undefined
+        ? { services: normalizeStoredServices(a.services) }
+        : {}),
     }));
 }
 
