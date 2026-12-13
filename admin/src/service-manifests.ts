@@ -230,8 +230,9 @@ const DEFAULT_PORTS: Record<ServiceKind, number> = {
 
 /**
  * The kind of a service image, from the last path segment of its repository
- * (tag and digest ignored): "postgres:16", Postgres-compatible images
- * such as "timescale/timescaledb-ha:pg17" are "postgres" too, "docker.io/library/postgres@sha256:…".
+ * (tag and digest ignored): "postgres:16", "docker.io/library/postgres@sha256:…".
+ * Postgres-compatible images such as "timescale/timescaledb-ha:pg17" are
+ * "postgres" too.
  */
 export function serviceKind(image: string): ServiceKind | undefined {
   const name = imageName(image);
