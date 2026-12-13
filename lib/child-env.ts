@@ -31,6 +31,8 @@ export const RUNTIME_ONLY_ENV_VARS: readonly string[] = [
   "SENTRY_DSN",
   "GROQ_API_KEY",
   "ELEVENLABS_API_KEY",
+  // Its minting recipe is operator-only; skills no longer mint tokens.
+  "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
 ] satisfies readonly (SecretEnvVar | "SENTRY_DSN")[];
 
 /**
@@ -42,13 +44,6 @@ export const RUNTIME_ONLY_ENV_VARS: readonly string[] = [
 export const CHILD_ALLOWED_SECRET_ENV_VARS: readonly string[] = [
   "ANTHROPIC_API_KEY",
   "CLAUDE_CODE_OAUTH_TOKEN",
-  "GH_TOKEN",
-  "SHIPWRIGHT_AGENT_API_KEY",
-  "SHIPWRIGHT_TASK_STORE_TOKEN",
-  "SHIPWRIGHT_CHAT_SERVICE_TOKEN",
-  // The shipped shipwright task-store skill still mints scoped tokens with
-  // this admin token.
-  "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
   // Service-side secrets, never provisioned onto an agent (operator-set only).
   "SLACK_ADMIN_TOKEN",
   "SHIPWRIGHT_ADMIN_API_KEYS",
@@ -59,6 +54,18 @@ export const CHILD_ALLOWED_SECRET_ENV_VARS: readonly string[] = [
   "SHIPWRIGHT_CHAT_PUSH_WEBHOOK_TOKEN",
   "SHIPWRIGHT_CHAT_SERVICE_ADMIN_TOKEN",
   "GOOGLE_CLIENT_SECRET",
+] satisfies readonly SecretEnvVar[];
+
+/**
+ * Credentials a broker route now serves. The child never receives the real
+ * value: while any broker routing is set, a present one becomes the
+ * placeholder (so `-z $TOKEN` checks pass); unrouted children are unchanged.
+ */
+export const BROKER_PLACEHOLDER_ENV_VARS: readonly string[] = [
+  "GH_TOKEN",
+  "SHIPWRIGHT_AGENT_API_KEY",
+  "SHIPWRIGHT_TASK_STORE_TOKEN",
+  "SHIPWRIGHT_CHAT_SERVICE_TOKEN",
 ] satisfies readonly SecretEnvVar[];
 
 /**
@@ -247,6 +254,10 @@ export function buildChildEnv(
     }
   }
   if (brokerRouting) applyBrokerRouting(child, brokerRouting);
+  if (brokerRouting || ghRouting || patHidden) {
+    for (const key of BROKER_PLACEHOLDER_ENV_VARS)
+      if (child[key]) child[key] = BROKER_PLACEHOLDER_TOKEN;
+  }
   if (patHidden && child.GH_TOKEN) child.GH_TOKEN = BROKER_PLACEHOLDER_TOKEN;
   if (ghRouting) applyGhRouting(child, ghRouting, BROKER_PLACEHOLDER_TOKEN);
   return { ...child, ...extra };
