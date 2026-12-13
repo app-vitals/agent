@@ -70,10 +70,8 @@ import {
 import {
   fetchCredentialedRouteNames,
   hasEnabledCredentialRoutes,
-  hasGitHubAppRoute,
   keepCredentialedRoutes,
   listEnabledCredentialRoutes,
-  probeEnabledCredentialRoutes,
   refreshChildEnvRouting,
 } from "./credential-broker-routes.ts";
 import { applyGhRouting } from "./gh-routing.ts";
@@ -125,7 +123,6 @@ import {
   createRepoAccessProbe,
   createRepoAccessTokenFor,
 } from "./repo-access-probe.ts";
-import { SCRIPTS_BIN } from "./scripts-bin.ts";
 import {
   createFileSessionStore,
   startSessionPruner,
@@ -137,7 +134,7 @@ import {
   installPlugins,
   runMiseStartup,
 } from "./setup.ts";
-import { checkCredentialHelper, setupGitHubAuth } from "./setup-github-auth.ts";
+import { setupGitHubAuth } from "./setup-github-auth.ts";
 import { HttpShipwrightRuntimeClient } from "./shipwright-runtime-client.ts";
 import { singleFlight } from "./single-flight.ts";
 import { createSlackApp, hasSlackCredentials } from "./slack.ts";
@@ -146,7 +143,6 @@ import {
   slackClientRef,
   startSlackIfPossible,
 } from "./slack-startup.ts";
-import { defaultOwnerOf } from "./spawn-env.ts";
 import { sendBackOnlineDm } from "./startup-dm.ts";
 import {
   buildProductionDeps as buildSyncConfigCloneDeps,
@@ -298,10 +294,6 @@ export async function startAgent(
           apiUrl: config.shipwright.apiUrl,
           agentId: config.shipwright.agentId,
           apiKey: config.shipwright.apiKey,
-          checkCredentialHelper: () =>
-            checkCredentialHelper(
-              join(SCRIPTS_BIN, "git-credential-shipwright.sh"),
-            ),
           repoAccessProbe: createRepoAccessProbe({
             fetch,
             clock: SystemClock(),
@@ -383,9 +375,6 @@ export async function startAgent(
     cronRunReporter,
     agentId: config.shipwright.agentId,
     contextStamp,
-    // GOR-1.3: cron spawns carry the default installation's org as the gh hint.
-    getDefaultOwner: () =>
-      defaultOwnerOf(githubInstallationsManagerRef.get()?.getState?.()),
   };
 
   // ARD-3.1: the specialty extension seam (agent-extension.ts). The consumer
@@ -459,22 +448,18 @@ export async function startAgent(
 
   // ABF-2.1: shared GitHub-App-auth-start deps, built once so syncConfig()'s
   // retry call site (below) reuses the same live process.env reference and
-  // production wiring (spawnSync/writeToken/tokenPath/credentialHelperPath)
+  // production wiring (spawnSync/token sink)
   // as entrypoint-main.ts's one-shot boot call — see github-auth-deps.ts.
   // Unlike Slack, there is no boot-time call site here: entrypoint-main.ts
   // already runs setupGitHubAuth() once at boot in its own (separate)
   // process, and this process's first syncConfig() tick (awaited below,
   // before Step 5) is this process's own "boot" for GitHub App auth.
-  // Credential-broker routing (credential-broker-supervisor.ts): true while the
-  // agent has a git route using the github-app credential, set by
-  // syncCredentialBroker below. Its App tokens then go to the broker's memory
-  // and no token files are written.
+  // The agent's GitHub tokens go to the credential broker's memory
+  // (credential-broker-supervisor.ts), never to disk.
   const gitHubTokenRouting: {
-    routed: boolean;
     broker: CredentialBrokerSupervisor | undefined;
-  } = { routed: false, broker: undefined };
+  } = { broker: undefined };
   const appTokenSink: AppTokenSink = {
-    isRouted: () => gitHubTokenRouting.routed,
     publish: (input) => gitHubTokenRouting.broker?.setAppTokens(input),
   };
   const publishPatToBroker = createPatBrokerPublisher({
@@ -488,7 +473,7 @@ export async function startAgent(
     markActive: () => githubAuthActiveRef.setActive(true),
     setupGitHubAuth: () =>
       setupGitHubAuth(
-        buildGitHubAuthDeps(agentHome, SCRIPTS_BIN, {
+        buildGitHubAuthDeps({
           withInstallations: true,
           appTokenSink,
           installationsReporter: githubInstallationsReporter,
@@ -796,7 +781,6 @@ export async function startAgent(
       port: resolveCredentialBrokerPort(
         process.env.SHIPWRIGHT_CREDENTIAL_BROKER_PORT,
       ),
-      workspaceDir: config.paths.workspace,
       ghSocketPath,
       shouldRun: () => hasEnabledCredentialRoutes(brokerOptions),
     });
@@ -828,8 +812,7 @@ export async function startAgent(
               "[credential-broker] route list fetch failed; keeping current child-env routing",
             );
           }
-          // Re-asserted every sync; unrouted agents (no running broker) are
-          // left on the credential helper.
+          // Re-asserted every sync; with no running broker git is left direct.
           port = broker.port;
           const credentialed =
             port === null ? null : await fetchCredentialedRouteNames(port);
@@ -886,16 +869,7 @@ export async function startAgent(
       });
     }
 
-    // Before syncConfig mints: a routed agent's tokens must never reach disk.
-    // An unknown answer keeps the last state.
-    async function syncTokenRouting() {
-      const routes = await probeEnabledCredentialRoutes(brokerOptions);
-      if (routes !== null)
-        gitHubTokenRouting.routed = hasGitHubAppRoute(routes);
-    }
-
     async function syncConfigAndProxy() {
-      await syncTokenRouting();
       await syncConfig();
       // After the env sync (the PAT is read from it), before the broker
       // refresh reports which routes it holds a credential for. A PAT the

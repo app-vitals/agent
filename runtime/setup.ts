@@ -586,14 +586,12 @@ async function reconcileRemoteMarketplace(
     }
   }
 
-  // Under GitHub App auth the git credential helper only answers when
-  // SHIPWRIGHT_GH_OWNER is set, so hand it the owner of a GitHub source.
+  // The failure hint names the owner of a GitHub source.
   const slug = githubRepoSlugOfSource(row.source);
   const owner = githubOwnerOfSource(row.source);
   const gh =
     owner !== null
       ? {
-          env: pluginEnv({ SHIPWRIGHT_GH_OWNER: owner }),
           failureHint: `remote marketplace ${row.name} (${slug}) could not be cloned or updated: install the GitHub App on ${owner} or add a repo from ${owner} to the agent's repo scope; under PAT auth, check the token can read ${slug}`,
         }
       : {};

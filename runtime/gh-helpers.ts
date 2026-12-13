@@ -10,10 +10,9 @@ import { buildRuntimeGhEnv } from "@app-vitals/agent-lib/child-env";
 
 /**
  * Spawn env for a gh call. The agent process has no ambient org, so every
- * helper requires `owner` (the org of the task or PR being handled) and
- * passes it to the `gh` wrapper via SHIPWRIGHT_GH_OWNER. While gh goes
- * through the broker socket the call names the org in its own placeholder
- * token and needs no token file (buildRuntimeGhEnv).
+ * helper requires `owner` (the org of the task or PR being handled). While gh
+ * goes through the broker socket the call names the org in its own
+ * placeholder token (buildRuntimeGhEnv).
  */
 function ghEnv(owner: string): Record<string, string | undefined> {
   return buildRuntimeGhEnv(process.env, owner);
@@ -138,8 +137,8 @@ export interface GhGraphqlOptions {
  * throws immediately; auth failures (401) throw GhAuthError. After exhausting retries the last error is thrown in
  * the same format as a non-retried failure.
  *
- * `owner` is required and set as SHIPWRIGHT_GH_OWNER in the spawned env for
- * the `gh` wrapper's token routing.
+ * `owner` is required: it names the org in the placeholder token that routes
+ * the call to the right broker token.
  */
 export async function ghGraphql<T>(
   query: string,
@@ -186,7 +185,7 @@ export async function ghGraphql<T>(
  * pr.author.login (and gh pr list --author) use "app/name", so we convert
  * here once so every call-site sees a consistent format.
  *
- * `owner` is only the token-routing hint: the viewer identity is the same
+ * `owner` is only the token-routing org: the viewer identity is the same
  * under any installation token, so the caller passes whichever org it has.
  */
 export async function getCurrentUser(owner: string): Promise<string> {

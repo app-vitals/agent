@@ -8,8 +8,8 @@
  *
  * With the group on and no token file anywhere, the real `gh` works in a
  * model session through both spawn paths (the claude spawner and a cron
- * preCheck) holding only a placeholder token, with no `-R` and no
- * SHIPWRIGHT_GH_OWNER; the runtime's own gh helpers, `gh repo clone` and git
+ * preCheck) holding only a placeholder token, with no `-R` and no owner
+ * hint; the runtime's own gh helpers, `gh repo clone` and git
  * work too. With the group off nothing changes.
  * Skipped when not on Linux or when no real `gh` is installed.
  */
@@ -35,7 +35,6 @@ import {
 } from "../admin/src/default-credential-routes.ts";
 import { createRunClaude } from "./claude.ts";
 import { startBroker } from "./credential-broker-child.ts";
-import { resolveGhBinary } from "./credential-broker-gh.ts";
 import {
   applyGitBrokerRewrite,
   gitBasicAuth,
@@ -57,7 +56,7 @@ const LOGIN_OF: Record<string, string> = {
   [GLOBEX]: "globex-bot",
 };
 
-const realGh = resolveGhBinary(process.env.PATH ?? "");
+const realGh = Bun.which("gh");
 const SCRIPTS_BIN = join(import.meta.dir, "..", "scripts", "bin");
 
 function pkt(s: string): string {
@@ -309,7 +308,6 @@ describe.skipIf(process.platform !== "linux" || realGh === null)(
           ...brokerOptions(),
           port: 0,
           ghSocketPath: sockPath,
-          workspaceDir: work,
           appTokens: { ownerTokens: { acme: ACME, globex: GLOBEX } },
         },
         {
@@ -328,8 +326,8 @@ describe.skipIf(process.platform !== "linux" || realGh === null)(
         },
       );
 
-      // The runtime process as production leaves it for a routed agent: a
-      // token-file path that has no file, no real GH_TOKEN, the tools key.
+      // The runtime process as production leaves it for a routed agent: no
+      // real GH_TOKEN, the tools key.
       setEnv("HOME", home);
       setEnv("PATH", `${SCRIPTS_BIN}:${process.env.PATH ?? ""}`);
       setEnv("GIT_CONFIG_GLOBAL", gitConfig);
@@ -340,9 +338,6 @@ describe.skipIf(process.platform !== "linux" || realGh === null)(
       setEnv("NO_COLOR", "1");
       setEnv("GH_TOKEN", undefined);
       setEnv("GH_CONFIG_DIR", undefined);
-      setEnv("GH_TOKEN_FILE", join(root, "missing", "gh-token"));
-      setEnv("SHIPWRIGHT_GH_OWNER", undefined);
-      setEnv("SHIPWRIGHT_GH_BROKER_URL", undefined);
       setEnv("SHIPWRIGHT_AGENT_TOOLS_API_KEY", "it-fake-tools-key");
       await sync(true);
     });
@@ -406,12 +401,8 @@ describe.skipIf(process.platform !== "linux" || realGh === null)(
     const PR_LIST = `gh pr list --json number`;
 
     it("model session: gh works with a placeholder, no -R and no owner hint", async () => {
-      const out = await sessionRuns(
-        `echo "token=$GH_TOKEN file=\${GH_TOKEN_FILE:-none} owner=\${SHIPWRIGHT_GH_OWNER:-none}"; ${PR_LIST}`,
-      );
-      expect(out).toContain(
-        `token=${BROKER_PLACEHOLDER_TOKEN} file=none owner=none`,
-      );
+      const out = await sessionRuns(`echo "token=$GH_TOKEN"; ${PR_LIST}`);
+      expect(out).toContain(`token=${BROKER_PLACEHOLDER_TOKEN}`);
       expect(out).toContain('"number":7');
       const graphql = apiSeen.filter((s) => s.path === "/graphql").at(-1);
       expect(graphql?.authorization).toBe(`token ${ACME}`);
@@ -431,7 +422,7 @@ describe.skipIf(process.platform !== "linux" || realGh === null)(
         `const p = Bun.spawn(["gh", "pr", "list", "--json", "number"], { stdout: "pipe", stderr: "pipe" });
          const out = await new Response(p.stdout).text();
          const err = await new Response(p.stderr).text();
-         console.log(JSON.stringify({ code: await p.exited, out, err, token: process.env.GH_TOKEN, file: process.env.GH_TOKEN_FILE ?? null }));`,
+         console.log(JSON.stringify({ code: await p.exited, out, err, token: process.env.GH_TOKEN }));`,
       );
       const seen = JSON.parse(prompt.slice(prompt.indexOf("{"))) as Record<
         string,
@@ -440,10 +431,9 @@ describe.skipIf(process.platform !== "linux" || realGh === null)(
       expect(seen.code).toBe(0);
       expect(seen.out).toContain('"number":7');
       expect(seen.token).toBe(BROKER_PLACEHOLDER_TOKEN);
-      expect(seen.file).toBeNull();
     });
 
-    it("the runtime's own gh helpers work with no token file and name their org", async () => {
+    it("the runtime's own gh helpers work and name their org", async () => {
       const user = await ghJson<{ login: string }>(["api", "user"], "globex");
       expect(user.login).toBe("globex-bot");
       const viewer = await ghGraphql<{ data: { viewer: { login: string } } }>(
@@ -455,7 +445,7 @@ describe.skipIf(process.platform !== "linux" || realGh === null)(
       expect(process.env.GH_TOKEN).toBeUndefined();
     });
 
-    it("the runtime's own git and gh clone work through the broker with no token file", async () => {
+    it("the runtime's own git and gh clone work through the broker", async () => {
       const proc = Bun.spawn(
         ["git", "ls-remote", "https://github.com/acme/app.git"],
         { env: process.env, stdout: "pipe", stderr: "pipe" },
@@ -472,7 +462,6 @@ describe.skipIf(process.platform !== "linux" || realGh === null)(
       const dest = join(root, "cloned");
       await makeCloneRepo()("acme/app", dest);
       expect(readFileSync(join(dest, "a.txt"), "utf8")).toBe("hello\n");
-      expect(existsSync(join(root, "missing", "gh-token"))).toBe(false);
     });
 
     it("the placeholder never reaches the API", () => {
@@ -487,11 +476,9 @@ describe.skipIf(process.platform !== "linux" || realGh === null)(
       expect(existsSync(configDir)).toBe(false);
       setEnv("GH_TOKEN", "it-fake-direct-pat");
       const out = await sessionRuns(
-        `echo "token=$GH_TOKEN cfg=\${GH_CONFIG_DIR:-none} file=\${GH_TOKEN_FILE:-none}"`,
+        `echo "token=$GH_TOKEN cfg=\${GH_CONFIG_DIR:-none}"`,
       );
-      expect(out).toContain(
-        `token=it-fake-direct-pat cfg=none file=${join(root, "missing", "gh-token")}`,
-      );
+      expect(out).toContain("token=it-fake-direct-pat cfg=none");
     });
   },
 );

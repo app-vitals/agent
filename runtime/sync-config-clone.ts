@@ -184,8 +184,9 @@ export function makeCloneRepo(
       // syncConfig()'s tick, right after Object.assign(process.env,
       // bundle.env), so without this a freshly-synced/rotated GH_TOKEN never
       // reaches `gh`. Mirrors setup.ts's defaultExec and cron-handler.ts,
-      // which document the same gotcha. SHIPWRIGHT_GH_OWNER (GOR-1.3) is the
-      // repo scope entry's org, layered over a fresh copy of process.env.
+      // which document the same gotcha. The repo scope entry's org
+      // names the broker token in the placeholder, over a fresh copy of
+      // process.env.
       env: buildRuntimeGhEnv(process.env, ownerOfRepo(repo)),
       stdout: "inherit",
       stderr: "inherit",

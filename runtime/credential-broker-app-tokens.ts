@@ -4,16 +4,15 @@
  * GitHub App installation tokens held in memory. The runtime mints and
  * refreshes them (it holds the App key) and hands the result to the broker
  * child over its stdin (credential-broker-protocol.ts); the broker keeps them
- * here, keyed by lowercase owner, and never writes them to disk. For a routed
- * agent this replaces the `gh-token` / `gh-token.d/*` files.
+ * here, keyed by lowercase owner, and never writes them to disk.
  *
- * `apply` has the same semantics as writeTokenFiles (gh-token-files.ts): the
- * default token is kept when absent (unless `clearDefault`), owners that failed to mint keep their
- * last good token, and owners neither minted nor failed are dropped.
+ * `apply`: the default token is kept when absent (unless `clearDefault`),
+ * owners that failed to mint keep their last good token, and owners neither
+ * minted nor failed are dropped.
  */
 
 import { parseGitRequest } from "./credential-broker-git.ts";
-import { validateOwner } from "./gh-token-files.ts";
+import { validateOwner } from "./github-remote.ts";
 
 /** The full token state: the default installation's token and one per owner. */
 export interface AppTokenSnapshot {
@@ -22,7 +21,7 @@ export interface AppTokenSnapshot {
   ownerTokens: Record<string, string>;
 }
 
-/** One mint/refresh result (the shape setupGitHubAuth hands writeTokenFiles). */
+/** One mint/refresh result (the shape setupGitHubAuth produces). */
 export interface AppTokenUpdate {
   defaultToken?: string;
   ownerTokens?: Record<string, string>;
@@ -84,8 +83,7 @@ export class AppTokenStore {
    * The token for `owner`. Without an owner (null) the default installation's
    * token. With no per-owner tokens held at all (the single pinned
    * installation, which only knows its installation id) every owner gets the
-   * default token, as the credential helper uses `gh-token` when there is no
-   * `gh-token.d/`. Once per-owner tokens are held there is no fallback: an
+   * default token. Once per-owner tokens are held there is no fallback: an
    * owner with no token gets null, never another owner's or the default token.
    */
   tokenFor(owner: string | null): string | null {

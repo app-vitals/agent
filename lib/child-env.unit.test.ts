@@ -241,8 +241,6 @@ describe("gh routing", () => {
   const env = {
     PATH: "/bin",
     GH_TOKEN: "real-pat",
-    GH_TOKEN_FILE: "/data/gh-token",
-    SHIPWRIGHT_GH_BROKER_URL: "http://127.0.0.1:1",
     SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools",
   };
   beforeEach(() => {
@@ -254,7 +252,6 @@ describe("gh routing", () => {
   test("unrouted child env keeps the gh vars unchanged", () => {
     const out = buildChildEnv(env);
     expect(out.GH_TOKEN).toBe("real-pat");
-    expect(out.GH_TOKEN_FILE).toBe("/data/gh-token");
     expect(out.GH_CONFIG_DIR).toBeUndefined();
   });
 
@@ -263,8 +260,6 @@ describe("gh routing", () => {
     const out = buildChildEnv(env);
     expect(out.GH_CONFIG_DIR).toBe("/data/gh-config");
     expect(out.GH_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
-    expect(out.GH_TOKEN_FILE).toBeUndefined();
-    expect(out.SHIPWRIGHT_GH_BROKER_URL).toBeUndefined();
     expect(JSON.stringify(out)).not.toContain("real-pat");
   });
 
@@ -275,11 +270,10 @@ describe("gh routing", () => {
     ).toBe("broker-managed:acme");
   });
 
-  test("buildRuntimeGhEnv: unrouted sets only the owner hint", () => {
+  test("buildRuntimeGhEnv: unrouted leaves the env as it is", () => {
     expect(buildRuntimeGhEnv({ PATH: "/bin", GH_TOKEN: "x" }, "Acme")).toEqual({
       PATH: "/bin",
       GH_TOKEN: "x",
-      SHIPWRIGHT_GH_OWNER: "Acme",
     });
   });
 
@@ -288,9 +282,7 @@ describe("gh routing", () => {
     const out = buildRuntimeGhEnv(env, "Acme");
     expect(out.GH_CONFIG_DIR).toBe("/c");
     expect(out.GH_TOKEN).toBe("broker-managed:acme");
-    expect(out.GH_TOKEN_FILE).toBeUndefined();
-    expect(out.SHIPWRIGHT_GH_BROKER_URL).toBeUndefined();
-    expect(out.SHIPWRIGHT_GH_OWNER).toBe("Acme");
+    expect(out.SHIPWRIGHT_GH_OWNER).toBeUndefined();
     expect(env.GH_TOKEN).toBe("real-pat");
   });
 });

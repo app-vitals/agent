@@ -177,8 +177,6 @@ async function bootRouted(
     getApps: () => [{ appId: "123", priority: 1, privateKey, pinnedId: null }],
     getBotIdentity: async () => ({ slug: "bot", name: "bot", userId: 9 }),
     spawnSync: () => ({ status: 0 }),
-    tokenPath: "/nonexistent/gh-token",
-    credentialHelperPath: "/nonexistent/helper",
     logger: { error: () => {} },
     installations: {
       createManager: (onTokensChanged: () => void) => {
@@ -186,7 +184,7 @@ async function bootRouted(
         return built;
       },
       getScopeOwners: () => owners,
-      writeTokenFiles: (input: Parameters<AppTokenStore["apply"]>[0]) =>
+      publishTokens: (input: Parameters<AppTokenStore["apply"]>[0]) =>
         store.apply(input),
     },
   } as unknown as GitHubAuthDeps;

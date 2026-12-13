@@ -24,7 +24,6 @@ import {
   installPlugins,
   runMiseStartup,
 } from "@app-vitals/agent-runtime/setup";
-import { SCRIPTS_BIN } from "@app-vitals/agent-runtime/scripts-bin";
 import { setupGitHubAuth } from "@app-vitals/agent-runtime/setup-github-auth";
 import { HttpShipwrightRuntimeClient } from "@app-vitals/agent-runtime/shipwright-runtime-client";
 
@@ -64,7 +63,7 @@ await runEntrypoint({
   applyEnv: (env: Record<string, string>) => applyEnvToProcess(env),
   symlinkDotClaude: ensureDotClaudeSymlink,
   setupGitHubAuth: async () => {
-    await setupGitHubAuth(buildGitHubAuthDeps(agentHome, SCRIPTS_BIN));
+    await setupGitHubAuth(buildGitHubAuthDeps());
   },
   runMiseStartup,
   installPlugins,

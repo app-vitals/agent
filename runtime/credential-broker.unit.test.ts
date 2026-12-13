@@ -169,6 +169,23 @@ describe("credential broker: policy", () => {
     });
   });
 
+  it("does not serve a gh route over HTTP (it is served on the gh socket)", async () => {
+    const h = harness({
+      routes: [
+        {
+          ...ROUTE,
+          name: "gh",
+          kind: "gh",
+          policy: { methods: ["*"], paths: ["/**"] },
+        },
+      ],
+    });
+    const res = await h.call("/gh/exec", { method: "POST", body: "{}" });
+    expect(res.status).toBe(404);
+    expect(h.seen).toHaveLength(0);
+    expect(h.audit[0]).toMatchObject({ decision: "unknown-route" });
+  });
+
   it("returns 503 when the route has no credential value", async () => {
     const h = harness({ routes: [{ ...ROUTE, credential: null }] });
     const res = await h.call("/tasks/tasks");

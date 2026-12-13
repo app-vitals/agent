@@ -7,7 +7,7 @@
  * runtime only writes a `gh` config directory whose `http_unix_socket` names
  * that socket and tells child envs to use it (setChildEnvGhRouting in
  * lib/child-env.ts: GH_CONFIG_DIR plus a placeholder GH_TOKEN). The config
- * holds no token. The command broker URL is not set.
+ * holds no token.
  *
  * The config directory is separate from the user's own gh config, so
  * unrouted `gh` calls (and a switched-off group) are untouched.

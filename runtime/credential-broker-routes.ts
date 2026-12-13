@@ -309,38 +309,6 @@ async function fetchEnabledCredentialRoutes(
 }
 
 /**
- * The agent's enabled routes with their credential source, or null when the
- * answer is unknown (network error, other failure, malformed body), so a
- * caller can keep its last state.
- */
-export async function probeEnabledCredentialRoutes(
-  options: HasEnabledCredentialRoutesOptions,
-): Promise<EnabledCredentialRoute[] | null> {
-  const routes = await fetchEnabledCredentialRoutes(options);
-  if (routes === null) return null;
-  return routes.map((r) => ({
-    name: r.name,
-    kind: r.kind,
-    credentialSource: r.credentialSource,
-  }));
-}
-
-/**
- * True when the agent has an enabled `git` or `gh` route that uses the
- * `github-app` credential: its App tokens then live in broker memory, not in
- * token files.
- */
-export function hasGitHubAppRoute(
-  routes: readonly EnabledCredentialRoute[],
-): boolean {
-  return routes.some(
-    (r) =>
-      (r.kind === "git" || r.kind === "gh") &&
-      r.credentialSource === "github-app",
-  );
-}
-
-/**
  * The agent's enabled routes from the masked
  * `GET /agents/{id}/credential-routes`. Empty on any error, 404 (older admin)
  * or 503 (routes not configured).

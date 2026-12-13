@@ -21,7 +21,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveGhBinary } from "./credential-broker-gh.ts";
 import {
   type GhSocketServer,
   prepareGhSocketDir,
@@ -33,7 +32,7 @@ const TOKEN = "it-fake-gh-socket-token-0c7e";
 const PLACEHOLDER = "broker-managed";
 const LOG_HOST = "logs.example.test";
 
-const realGh = resolveGhBinary(process.env.PATH ?? "");
+const realGh = Bun.which("gh");
 
 interface Seen {
   path: string;

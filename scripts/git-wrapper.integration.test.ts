@@ -20,7 +20,12 @@ import { join } from "node:path";
 
 const BIN_DIR = join(import.meta.dir, "bin");
 const GIT_WRAPPER = join(BIN_DIR, "git");
-const SIGNED_PUSH = join(import.meta.dir, "signed-push.ts");
+const SIGNED_PUSH_CLIENT = join(import.meta.dir, "signed-push-client.ts");
+const BROKER = "http://127.0.0.1:4999";
+const viaBroker = {
+  SHIPWRIGHT_SIGNED_COMMITS: "1",
+  SHIPWRIGHT_SIGNED_PUSH_BROKER_URL: BROKER,
+};
 let root: string;
 let home: string;
 let stubDir: string;
@@ -31,17 +36,9 @@ function writeExec(path: string, body: string): void {
   chmodSync(path, 0o755);
 }
 
-/** App auth: default token plus per-owner files. */
-function setAppAuth(): void {
-  writeFileSync(join(home, "gh-token"), "default-token");
-  mkdirSync(join(home, "gh-token.d"));
-  writeFileSync(join(home, "gh-token.d", "acme"), "acme-token");
-}
-
 interface RunOpts {
   env?: Record<string, string>;
   path?: string[];
-  app?: boolean;
 }
 
 function runGit(args: string[], opts: RunOpts = {}) {
@@ -55,9 +52,6 @@ function runGit(args: string[], opts: RunOpts = {}) {
         PATH: [...(opts.path ?? []), BIN_DIR, stubDir, "/usr/bin", "/bin"].join(
           ":",
         ),
-        ...(opts.app === false
-          ? {}
-          : { GH_TOKEN_FILE: join(home, "gh-token") }),
         ...opts.env,
       },
     },
@@ -80,7 +74,6 @@ beforeEach(() => {
     join(stubDir, "bun"),
     '#!/usr/bin/env bash\necho "BUN SCRIPT=$1 ARGS=${*:2} CWD=$PWD CONFIG=${GIT_CONFIG_COUNT:-0}:${GIT_CONFIG_KEY_0:-}=${GIT_CONFIG_VALUE_0:-}"\n',
   );
-  setAppAuth();
 });
 
 afterEach(() => {
@@ -117,7 +110,7 @@ describe("git wrapper — passthrough", () => {
     expect(r.stdout).toContain("REAL-GIT ARGS=push origin feat/x");
   });
 
-  test("SHIPWRIGHT_SIGNED_COMMITS=off bypasses interception and needs no owner hint", () => {
+  test("SHIPWRIGHT_SIGNED_COMMITS=off bypasses interception and needs no broker", () => {
     const r = runGit(["push", "origin", "feat/x"], {
       env: { SHIPWRIGHT_SIGNED_COMMITS: "off" },
     });
@@ -134,45 +127,29 @@ describe("git wrapper — passthrough", () => {
 });
 
 describe("git wrapper — signed push interception", () => {
-  test("push with flag=1 and an owner hint runs signed-push with the push args", () => {
-    const r = runGit(["push", "-u", "origin", "feat/x"], {
-      env: { SHIPWRIGHT_SIGNED_COMMITS: "1", SHIPWRIGHT_GH_OWNER: "acme" },
-    });
+  test("push with flag=1 runs the broker client with the push args", () => {
+    const r = runGit(["push", "-u", "origin", "feat/x"], { env: viaBroker });
     expect(r.status).toBe(0);
-    expect(r.stdout).toContain(`BUN SCRIPT=${SIGNED_PUSH}`);
+    expect(r.stdout).toContain(`BUN SCRIPT=${SIGNED_PUSH_CLIENT}`);
     expect(r.stdout).toContain("ARGS=-u origin feat/x");
     expect(r.stdout).not.toContain("REAL-GIT");
   });
 
-  test("-C push runs the helper in that directory", () => {
+  test("-C push runs the client in that directory", () => {
     const r = runGit(["-C", workDir, "push", "origin", "feat/x"], {
-      env: { SHIPWRIGHT_SIGNED_COMMITS: "1", SHIPWRIGHT_GH_OWNER: "acme" },
+      env: viaBroker,
     });
     expect(r.stdout).toContain("ARGS=origin feat/x");
     expect(r.stdout).toContain(`CWD=${workDir}`);
   });
 
-  test("-c is handed to the helper as GIT_CONFIG_*", () => {
-    const r = runGit(["-c", "user.name=bot", "push"], {
-      env: { SHIPWRIGHT_SIGNED_COMMITS: "1", SHIPWRIGHT_GH_OWNER: "acme" },
-    });
+  test("-c is handed to the client as GIT_CONFIG_*", () => {
+    const r = runGit(["-c", "user.name=bot", "push"], { env: viaBroker });
     expect(r.stdout).toContain("CONFIG=1:user.name=bot");
   });
-});
 
-describe("git wrapper — owner hint", () => {
-  test("unset hint under app auth still runs the signed-push helper", () => {
+  test("push with no broker configured passes through to the real git", () => {
     const r = runGit(["push", "origin", "feat/x"], {
-      env: { SHIPWRIGHT_SIGNED_COMMITS: "1" },
-    });
-    expect(r.status).toBe(0);
-    expect(r.stdout).toContain(`BUN SCRIPT=${SIGNED_PUSH} ARGS=origin feat/x`);
-    expect(r.stdout).not.toContain("REAL-GIT");
-  });
-
-  test("PAT mode (no GH_TOKEN_FILE) passes push through to the real git", () => {
-    const r = runGit(["push", "origin", "feat/x"], {
-      app: false,
       env: { SHIPWRIGHT_SIGNED_COMMITS: "1" },
     });
     expect(r.status).toBe(0);
@@ -180,14 +157,28 @@ describe("git wrapper — owner hint", () => {
     expect(r.stdout).not.toContain("BUN");
   });
 
-  test("PAT mode with a missing token file also passes through", () => {
-    const r = runGit(["push"], {
-      env: {
-        SHIPWRIGHT_SIGNED_COMMITS: "1",
-        GH_TOKEN_FILE: join(home, "does-not-exist"),
-      },
+  test("a broker with no App token (exit 64, a PAT agent) falls back to the real git", () => {
+    writeExec(join(stubDir, "bun"), "#!/usr/bin/env bash\nexit 64\n");
+    const r = runGit(["push", "origin", "feat/x"], { env: viaBroker });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("REAL-GIT ARGS=push origin feat/x");
+  });
+
+  test("the broker's exit code is passed through", () => {
+    writeExec(
+      join(stubDir, "bun"),
+      "#!/usr/bin/env bash\necho refused >&2\nexit 1\n",
+    );
+    const r = runGit(["push", "origin", "feat/x"], { env: viaBroker });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("refused");
+  });
+
+  test("the flag off never reaches the broker", () => {
+    const r = runGit(["push", "origin", "feat/x"], {
+      env: { ...viaBroker, SHIPWRIGHT_SIGNED_COMMITS: "off" },
     });
-    expect(r.stdout).toContain("REAL-GIT ARGS=push");
+    expect(r.stdout).toContain("REAL-GIT ARGS=push origin feat/x");
   });
 });
 
@@ -224,74 +215,5 @@ describe("git wrapper — no PATH recursion", () => {
     });
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("REAL-GIT ARGS=status");
-  });
-});
-
-describe("git wrapper — credential broker", () => {
-  const broker = "http://127.0.0.1:4999";
-  const on = { SHIPWRIGHT_SIGNED_COMMITS: "1", SHIPWRIGHT_GH_OWNER: "acme" };
-
-  test("forwards the push to the broker client, with no token file needed", () => {
-    const r = runGit(["push", "-u", "origin", "feat/x"], {
-      app: false,
-      env: { ...on, SHIPWRIGHT_SIGNED_PUSH_BROKER_URL: broker },
-    });
-    expect(r.status).toBe(0);
-    expect(r.stdout).toContain(
-      `BUN SCRIPT=${join(import.meta.dir, "signed-push-client.ts")} ARGS=-u origin feat/x`,
-    );
-    expect(r.stdout).not.toContain("REAL-GIT");
-  });
-
-  test("applies -C to the client", () => {
-    const r = runGit(["-C", workDir, "push", "origin", "b"], {
-      env: { ...on, SHIPWRIGHT_SIGNED_PUSH_BROKER_URL: broker },
-    });
-    expect(r.stdout).toContain(`CWD=${workDir}`);
-  });
-
-  test("a broker with no App token (exit 64) falls back to the usual path", () => {
-    writeExec(join(stubDir, "bun"), "#!/usr/bin/env bash\nexit 64\n");
-    const r = runGit(["push", "origin", "feat/x"], {
-      app: false,
-      env: { ...on, SHIPWRIGHT_SIGNED_PUSH_BROKER_URL: broker },
-    });
-    expect(r.status).toBe(0);
-    expect(r.stdout).toContain("REAL-GIT ARGS=push origin feat/x");
-  });
-
-  test("the broker's exit code is passed through", () => {
-    writeExec(
-      join(stubDir, "bun"),
-      "#!/usr/bin/env bash\necho refused >&2\nexit 1\n",
-    );
-    const r = runGit(["push", "origin", "feat/x"], {
-      env: { ...on, SHIPWRIGHT_SIGNED_PUSH_BROKER_URL: broker },
-    });
-    expect(r.status).toBe(1);
-    expect(r.stderr).toContain("refused");
-  });
-
-  test("an App agent without an owner hint still forwards to the broker", () => {
-    const r = runGit(["push", "origin", "feat/x"], {
-      env: {
-        SHIPWRIGHT_SIGNED_COMMITS: "1",
-        SHIPWRIGHT_SIGNED_PUSH_BROKER_URL: broker,
-      },
-    });
-    expect(r.status).toBe(0);
-    expect(r.stdout).toContain(
-      `BUN SCRIPT=${join(import.meta.dir, "signed-push-client.ts")} ARGS=origin feat/x`,
-    );
-  });
-
-  test("the flag off never reaches the broker", () => {
-    const r = runGit(["push", "origin", "feat/x"], {
-      env: {
-        SHIPWRIGHT_SIGNED_COMMITS: "off",
-        SHIPWRIGHT_SIGNED_PUSH_BROKER_URL: broker,
-      },
-    });
-    expect(r.stdout).toContain("REAL-GIT ARGS=push origin feat/x");
   });
 });
