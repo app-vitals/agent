@@ -344,7 +344,8 @@ bun run admin/src/main.ts                                       # from repo root
 Tests (repo root): `bun run test` runs the unit layer only (sets `NODE_ENV=test`;
 `scripts/test-env-preload.ts` points specialties at a fixture); `bun run test:integration`
 and `bun run test:smoke` run the other layers. Integration tests need Postgres via
-`DATABASE_URL_ADMIN_TEST` (CI also sets `DATABASE_URL_SHIPWRIGHT_ADMIN`).
+`DATABASE_URL_ADMIN_TEST`; `bun run test:integration:env` provisions per-run databases from
+`DATABASE_URL` (see [agent.md](agent.md#testing)) and is what CI runs.
 `cd admin && bun run typecheck` for types; `bun run test:e2e` runs the Playwright
 suite in `admin/e2e/` against a local server on port 3490.
 The `real-services` project (`bunx playwright test --project=real-services`,
