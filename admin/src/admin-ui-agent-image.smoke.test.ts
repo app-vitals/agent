@@ -38,7 +38,7 @@ const image = (id: string, base: string) => ({
   platformBaseVersion: base,
 });
 
-function build(opts: { patchStatus?: number } = {}) {
+function build(opts: { patchStatus?: number; warning?: string } = {}) {
   const patches: unknown[] = [];
   const imagePaths: string[] = [];
   const base = makeMockDeps();
@@ -60,7 +60,10 @@ function build(opts: { patchStatus?: number } = {}) {
               { error: "imageId must name an image" },
               { status: opts.patchStatus },
             )
-          : Response.json({ ok: true });
+          : Response.json({
+              ok: true,
+              ...(opts.warning ? { warning: opts.warning } : {}),
+            });
       },
       agentService: {
         ...base.agentService,
@@ -129,5 +132,25 @@ describe("agent image selector", () => {
     const res = await post(app, "foreign");
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toContain("error=");
+  });
+});
+
+describe("agent image apply warning", () => {
+  it("carries the API warning to the configuration page when the image was saved but not applied", async () => {
+    const warning = "image updated, but reconciling the agent workload failed";
+    const { app } = build({ warning });
+    const res = await post(app, "new");
+    const location = res.headers.get("location") ?? "";
+    expect(res.status).toBe(302);
+    expect(location).toContain("success=agent_image_saved");
+    expect(new URL(location, "http://x").searchParams.get("warning")).toBe(
+      warning,
+    );
+  });
+
+  it("adds no warning parameter when the image was applied", async () => {
+    const { app } = build();
+    const res = await post(app, "new");
+    expect(res.headers.get("location")).not.toContain("warning=");
   });
 });

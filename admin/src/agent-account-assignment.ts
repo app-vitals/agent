@@ -75,6 +75,27 @@ export function reconcileAgentAfterPodServiceAccountChange(
   );
 }
 
+/**
+ * AENV-9.1: reconciles the workload once after one PATCH changed several
+ * workload inputs (account, image, services, specialty, pod service account).
+ * `reasons` name what changed, e.g. "image updated"; they are joined into the
+ * warning. `previousPodServiceAccountName` is passed only when that column
+ * changed.
+ */
+export function reconcileAgentAfterWorkloadChange(
+  provisioner: Pick<AgentProvisioner, "reconcile">,
+  agent: ReconcilableAgent,
+  reasons: readonly string[],
+  previousPodServiceAccountName?: string | null,
+): Promise<string | undefined> {
+  return reconcileAgentWorkload(
+    provisioner,
+    agent,
+    reasons.join(", "),
+    previousPodServiceAccountName,
+  );
+}
+
 async function reconcileAgentWorkload(
   provisioner: Pick<AgentProvisioner, "reconcile">,
   agent: ReconcilableAgent,

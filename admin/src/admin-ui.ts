@@ -4449,8 +4449,20 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         302,
       );
     }
+    // AENV-9.1: the image is saved even when applying it to the workload
+    // failed; surface that as a warning next to the success banner.
+    const saved = (await res.json().catch(() => null)) as {
+      warning?: unknown;
+    } | null;
+    const imageWarning =
+      typeof saved?.warning === "string" && saved.warning !== ""
+        ? saved.warning
+        : undefined;
     return c.redirect(
-      `${agentSectionPath(agentId, "configuration")}?success=agent_image_saved`,
+      agentSectionPath(agentId, "configuration", {
+        success: "agent_image_saved",
+        ...(imageWarning ? { warning: imageWarning } : {}),
+      }),
       302,
     );
   });
