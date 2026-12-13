@@ -62,6 +62,10 @@ When a cron fires, `runtime/cron-handler.ts` handles it as described in [agent-r
 
 Coding-specific crons (the loop and pipeline crons, patrol crons, and their prechecks) are documented in the [shipwright repository](https://github.com/app-vitals/shipwright/blob/main/docs/agent-ops.md).
 
+## Credential exposure and leak-scan
+
+Credentials routed through the [credential broker](./credential-broker.md) are not in the model's environment, so they do not land in its transcripts. The child env holds the placeholder `broker-managed`, which is not a secret. A leak scan (`/shipwright:leak-scan`) that looks for the exact values of the agent's secret env vars finds nothing for a routed credential, so a hit means a route is not enabled or a value reached the model another way. Rotation is still needed for any credential the model could read, such as a token still passed through the env; a broker-held credential is not a routine rotation case. See the [isolation model](./credential-broker.md#isolation-model-and-its-limits).
+
 ## Environment
 
 The table lists the variables an operator sets for the admin service and the agent container. [admin-service.md](./admin-service.md#configuration) groups the admin variables by area and [agent-runtime-claude.md](./agent-runtime-claude.md#configuration) covers runtime tuning; the full agent runtime reference is [configuration-agent.md](./configuration-agent.md).

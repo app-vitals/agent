@@ -29,6 +29,7 @@ const DOCS = [
   "chat-service.md",
   "library-chart.md",
   "mcp-proxy.md",
+  "credential-broker.md",
   "mcp-connectors.md",
   "slack-proxy.md",
   "admin-console-glossary.md",
