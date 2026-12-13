@@ -46,6 +46,7 @@ secrets = [adminUrl, urls.admin, urls.chat];
 const created: string[] = [];
 let child: ReturnType<typeof Bun.spawn> | undefined;
 let cleaning: Promise<void> | undefined;
+let shuttingDown = false;
 
 // The signal handler and the main `finally` share one in-flight cleanup, so
 // whichever calls second still waits for the drops before process.exit.
@@ -73,6 +74,7 @@ async function dropCreated(): Promise<void> {
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
+    shuttingDown = true;
     child?.kill(sig);
     void cleanup().finally(() => process.exit(sig === "SIGINT" ? 130 : 143));
   });
@@ -110,13 +112,17 @@ try {
   const sql = new SQL(adminUrl);
   try {
     for (const name of [names.admin, names.chat]) {
-      await sql.unsafe(`CREATE DATABASE ${quoteIdent(name)}`);
+      if (shuttingDown) break;
+      // Record before creating: a signal mid-CREATE still drops it (cleanup
+      // uses DROP IF EXISTS, so a never-created name is harmless).
       created.push(name);
+      await sql.unsafe(`CREATE DATABASE ${quoteIdent(name)}`);
     }
   } finally {
     await sql.close();
   }
 
+  if (shuttingDown) throw new Error("interrupted");
   const plan = buildRunPlan(root, urls, process.argv.slice(2));
   let migrated = true;
   for (const { cmd, cwd } of plan.migrations) {
@@ -129,7 +135,11 @@ try {
     }
   }
   if (migrated) {
-    code = await run(plan.test.cmd, plan.test.cwd, plan.env);
+    // Test-only hook: replaces the test command so the integration test can
+    // force a deterministic failure without re-running the whole suite.
+    const override = process.env.INTEGRATION_ENV_TEST_COMMAND;
+    const testCmd = override ? ["sh", "-c", override] : plan.test.cmd;
+    code = await run(testCmd, plan.test.cwd, plan.env);
   }
 } catch (err) {
   log(

@@ -27,13 +27,17 @@ describe.skipIf(!adminUrl)("test:integration:env", () => {
     const url = adminUrl as string;
     const before = await runDatabases(url);
 
-    // A path filter that matches no test file makes `bun test` fail after the
-    // databases are created and migrated.
+    // The test-command override exits non-zero after the databases are
+    // created and migrated, without re-running the integration suite.
     const proc = Bun.spawn(
-      ["bun", SCRIPT, "no-such-file-for-integration-env.integration.test.ts"],
+      ["bun", SCRIPT],
       {
         cwd: join(import.meta.dir, ".."),
-        env: { ...process.env, DATABASE_URL: url },
+        env: {
+          ...process.env,
+          DATABASE_URL: url,
+          INTEGRATION_ENV_TEST_COMMAND: "exit 3",
+        },
         stdout: "pipe",
         stderr: "pipe",
       },
@@ -44,7 +48,7 @@ describe.skipIf(!adminUrl)("test:integration:env", () => {
       proc.exited,
     ]);
 
-    expect(code).not.toBe(0);
+    expect(code).toBe(3);
     const leaked = [...(await runDatabases(url))].filter((n) => !before.has(n));
     expect(leaked).toEqual([]);
     expect(`${out}${err}`).not.toContain(url);
