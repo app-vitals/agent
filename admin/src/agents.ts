@@ -103,6 +103,8 @@ export interface AgentSummary extends Partial<AgentAnthropicIdentity> {
   specialty: string;
   /** Owning account. Always set by the database; optional only so narrow test-double literals still compile. */
   accountId?: string;
+  /** AENV-2.3: stored services map, null when none. Optional for fixture compat. */
+  services?: unknown;
 }
 
 export interface AgentDetail extends Partial<AgentAnthropicIdentity> {

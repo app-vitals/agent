@@ -49,6 +49,7 @@ import type { IsAdminSession } from "./admin-session.ts";
 import {
   reconcileAgentAfterAccountChange,
   reconcileAgentAfterPodServiceAccountChange,
+  reconcileAgentAfterServicesChange,
   reconcileAgentAfterSpecialtyChange,
 } from "./agent-account-assignment.ts";
 import {
@@ -245,6 +246,7 @@ import type { SelfServeConfig } from "./self-serve-config.ts";
 import type { ServiceReadinessState } from "./service-readiness.ts";
 import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
+import { normalizeStoredServices } from "./service-manifests.ts";
 import { managedReconcileTargets } from "./startup-policy-reconcile.ts";
 import {
   assertToolsTokenPreCheck,
@@ -2880,12 +2882,20 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       return c.json({ skipped: true as const, reason: "self-hosted" }, 200);
     }
 
+    const provisionOpts = {
+      slug: agent.name,
+      accountId: agent.accountId,
+      specialty: agent.specialty,
+    };
+    // Stored services (AENV-3.3) go through provisionWithServices, which
+    // creates their pods before the agent Deployment.
     const { resourceName, secretName, deploymentName } =
-      await provisioner.provision(agent.id, {
-        slug: agent.name,
-        accountId: agent.accountId,
-        specialty: agent.specialty,
-      });
+      agent.services !== undefined && provisioner.provisionWithServices
+        ? await provisioner.provisionWithServices(agent.id, {
+            ...provisionOpts,
+            services: normalizeStoredServices(agent.services),
+          })
+        : await provisioner.provision(agent.id, provisionOpts);
     return c.json({ resourceName, secretName, deploymentName }, 200);
   });
 
@@ -3230,6 +3240,10 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         `[agents-api] githubUsername changed: agent=${agentId} caller=${c.get("caller")?.name ?? "anonymous"}`,
       );
     }
+    const servicesWarning =
+      services !== undefined
+        ? await reconcileAgentAfterServicesChange(provisioner, agent)
+        : undefined;
     let specialtyWarning: string | undefined;
     if (previousSpecialty !== undefined) {
       // Audit: ids and names only — never the caller's key.
@@ -3275,6 +3289,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       [
         slackWarning,
         reconcileWarning,
+        servicesWarning,
         specialtyWarning,
         podSaWarning,
         ...blockWarnings,

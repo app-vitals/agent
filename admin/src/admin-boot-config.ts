@@ -37,12 +37,17 @@ import {
   DEFAULT_CREDENTIAL_ROUTE_URL_ENV,
   type PlatformCredentialRouteUrls,
 } from "./default-credential-routes.ts";
-import { HttpKubernetesClient } from "./kubernetes-client.ts";
+import {
+  HttpKubernetesClient,
+  type KubernetesClient,
+  type KubernetesNetworkingClient,
+} from "./kubernetes-client.ts";
 import { parsePodServiceAccountConfig } from "./pod-service-account-config.ts";
 import {
   provisionableIntegrations,
   type ServiceIntegration,
 } from "./service-integration.ts";
+import { RandomServiceCredentialGenerator } from "./service-manifests.ts";
 import { makeStrictTokenCrypto } from "./token-crypto.ts";
 
 // ─── Migration preflight ──────────────────────────────────────────────────────
@@ -116,13 +121,15 @@ export async function runMigrations(): Promise<void> {
  * needing a real Prisma connection or K8s cluster.
  *
  * `serviceIntegrations` are the extension-registered integrations (see
- * service-integration.ts); the platform names none of them.
+ * service-integration.ts); the platform names none of them. `kubernetesClient` is the
+ * Kubernetes client (workloads and service pods); tests inject a recorded one.
  */
 export function buildProvisioner(
   env: NodeJS.ProcessEnv,
   agentTokenService: AgentTokenService,
   prisma?: PrismaClient,
   serviceIntegrations: readonly ServiceIntegration[] = [],
+  kubernetesClient?: KubernetesClient & KubernetesNetworkingClient,
 ): AgentProvisioner {
   if (env.SHIPWRIGHT_K8S_PROVISIONING !== "enabled") {
     return new NoopAgentProvisioner();
@@ -209,7 +216,7 @@ export function buildProvisioner(
         )
       : undefined;
 
-  const k8s = new HttpKubernetesClient();
+  const k8s = kubernetesClient ?? new HttpKubernetesClient();
 
   return new KubernetesAgentProvisioner(k8s, agentTokenService, {
     namespace,
@@ -240,6 +247,12 @@ export function buildProvisioner(
     ...(anthropicFederation ? { anthropicFederation } : {}),
     ...(perAgentIdentity ? { perAgentIdentity } : {}),
     podServiceAccount: parsePodServiceAccountConfig(env),
+    // Per-agent service pods (postgres, redis, ...): agents without stored
+    // services make no extra Kubernetes calls.
+    serviceEnvironment: {
+      networking: k8s,
+      credentialGenerator: new RandomServiceCredentialGenerator(),
+    },
     // Off by default; only the literal "enabled" turns it on.
     ...(env.SHIPWRIGHT_K8S_AGENT_READ_ONLY_ROOTFS === "enabled"
       ? { readOnlyRootFilesystem: true }

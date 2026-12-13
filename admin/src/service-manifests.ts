@@ -18,7 +18,7 @@
  * `shipwright.dev/service` label.
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { NormalizedService } from "@app-vitals/agent-lib/services-validator";
 import { sanitizeAgentName, TENANT_LABEL } from "./agent-manifest.ts";
 import type {
@@ -49,8 +49,60 @@ const SERVICE_RUN_AS = 10001;
 
 const TMP_VOLUME = "tmp";
 
+/**
+ * Directories a well-known image writes to at runtime. The root filesystem is
+ * read-only, so each gets an emptyDir (writable by fsGroup) unless the service
+ * already mounts it: postgres initialises its data directory and creates its
+ * unix socket and lock file; redis writes its RDB snapshots to /data.
+ */
+const WRITABLE_DIRS: Record<ServiceKind, ReadonlyArray<[string, string]>> = {
+  postgres: [
+    ["data", "/var/lib/postgresql/data"],
+    ["run", "/var/run/postgresql"],
+  ],
+  redis: [["data", "/data"]],
+};
+
 export interface ServiceCredentialGenerator {
   generate(): string;
+}
+
+/**
+ * Production generator: 32 random bytes (256 bits) from the OS CSPRNG,
+ * base64url-encoded, so the value is safe in a URL userinfo without escaping.
+ */
+export class RandomServiceCredentialGenerator
+  implements ServiceCredentialGenerator
+{
+  generate(): string {
+    return randomBytes(32).toString("base64url");
+  }
+}
+
+/**
+ * Stored `Agent.services` (a map of name to the normalized service minus its
+ * name, see prepareServicesForSave) as the ordered list the renderer takes.
+ * Null, a non-object or an array is no services; entries without an image are
+ * skipped; missing list fields default to empty.
+ */
+export function normalizeStoredServices(value: unknown): NormalizedService[] {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return [];
+  const out: NormalizedService[] = [];
+  for (const [name, def] of Object.entries(value)) {
+    if (typeof def !== "object" || def === null) continue;
+    const d = def as Partial<NormalizedService>;
+    if (typeof d.image !== "string" || d.image === "") continue;
+    out.push({
+      ...d,
+      name,
+      image: d.image,
+      environment: d.environment ?? {},
+      ports: d.ports ?? [],
+      volumes: d.volumes ?? [],
+    });
+  }
+  return out;
 }
 
 export interface ServiceResourceDefaults {
@@ -183,7 +235,15 @@ function parsePort(raw: string, service: string): ParsedPort {
   return { port, protocol };
 }
 
+/** Container ports: the declared ones, else the well-known image's default. */
 function parsePorts(svc: NormalizedService): ParsedPort[] {
+  const declared = parseDeclaredPorts(svc);
+  if (declared.length > 0) return declared;
+  const kind = serviceKind(svc.image);
+  return kind ? [{ port: DEFAULT_PORTS[kind], protocol: "TCP" }] : [];
+}
+
+function parseDeclaredPorts(svc: NormalizedService): ParsedPort[] {
   const seen = new Set<string>();
   const out: ParsedPort[] = [];
   for (const raw of svc.ports) {
@@ -305,6 +365,16 @@ function buildDeployment(
     });
   });
 
+  const kind = serviceKind(svc.image);
+  for (const [volName, path] of kind ? WRITABLE_DIRS[kind] : []) {
+    if (mounts.some((m) => m.mountPath === path)) continue;
+    const unique = volumes.some((x) => x.name === volName)
+      ? `${volName}-default`
+      : volName;
+    volumes.push({ name: unique, emptyDir: {} });
+    mounts.push({ name: unique, mountPath: path });
+  }
+
   const ports = parsePorts(svc);
   const probe = buildReadinessProbe(svc);
   const command =
@@ -421,6 +491,7 @@ function buildService(
   agent: ServiceEnvironmentAgent,
   svc: NormalizedService,
 ): KubernetesNetworkingObject {
+  const ports = parsePorts(svc);
   return {
     apiVersion: "v1",
     kind: "Service",
@@ -429,15 +500,22 @@ function buildService(
       namespace: agent.namespace,
       labels: serviceLabels(agent.id, svc.name),
     },
+    // Kubernetes rejects a ClusterIP Service with no ports, so a portless
+    // service of an unknown kind is headless (DNS only, no virtual IP).
     spec: {
       type: "ClusterIP",
+      ...(ports.length === 0 ? { clusterIP: "None" } : {}),
       selector: servicePodSelector(agent.id, svc.name),
-      ports: parsePorts(svc).map((p) => ({
-        name: `p${p.port}${p.protocol === "UDP" ? "-udp" : ""}`,
-        port: p.port,
-        targetPort: p.port,
-        protocol: p.protocol,
-      })),
+      ...(ports.length > 0
+        ? {
+            ports: ports.map((p) => ({
+              name: `p${p.port}${p.protocol === "UDP" ? "-udp" : ""}`,
+              port: p.port,
+              targetPort: p.port,
+              protocol: p.protocol,
+            })),
+          }
+        : {}),
     },
   };
 }
@@ -516,19 +594,26 @@ function buildTenantEgressPolicy(
         matchLabels: { ...agentSelector(agent.id), [TENANT_LABEL]: "true" },
       },
       policyTypes: ["Egress"],
-      egress: services.map((svc) => ({
-        to: [
-          {
-            podSelector: {
-              matchLabels: servicePodSelector(agent.id, svc.name),
+      egress: services.map((svc) => {
+        const ports = parsePorts(svc);
+        return {
+          to: [
+            {
+              podSelector: {
+                matchLabels: servicePodSelector(agent.id, svc.name),
+              },
             },
-          },
-        ],
-        ports: parsePorts(svc).map((p) => ({
-          protocol: p.protocol,
-          port: p.port,
-        })),
-      })),
+          ],
+          ...(ports.length > 0
+            ? {
+                ports: ports.map((p) => ({
+                  protocol: p.protocol,
+                  port: p.port,
+                })),
+              }
+            : {}),
+        };
+      }),
     },
   };
 }
@@ -585,10 +670,7 @@ export interface ServiceConnectionEnv {
 }
 
 function primaryPort(svc: NormalizedService): number | undefined {
-  const declared = parsePorts(svc)[0]?.port;
-  if (declared !== undefined) return declared;
-  const kind = serviceKind(svc.image);
-  return kind ? DEFAULT_PORTS[kind] : undefined;
+  return parsePorts(svc)[0]?.port;
 }
 
 function postgresUrl(
