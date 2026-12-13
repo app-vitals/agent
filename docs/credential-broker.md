@@ -24,7 +24,7 @@ Signed pushes (`scripts/signed-push.ts`) run inside the broker, so the commit-si
 A route names where its credential comes from. Nothing is re-entered: platform-minted tokens keep rotating.
 
 - `agent-env:KEY`: a value from the agent's env bundle. The runtime also supplies its own task-store and chat tokens for those two names.
-- `github-app`: GitHub App installation tokens, minted and refreshed by the runtime and held in broker memory, keyed by org. Token files (`gh-token`, `gh-token.d/*`) are no longer written for routed agents.
+- `github-app`: GitHub App installation tokens, minted and refreshed by the runtime and held in broker memory, keyed by org. No token file is written.
 - A personal access token agent: the runtime hands the PAT to the broker as its default token. `gh`, `git` and signed push read it from there.
 - A write-only literal, stored encrypted in admin and never returned by the API.
 

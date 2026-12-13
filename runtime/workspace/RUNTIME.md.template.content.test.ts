@@ -77,19 +77,19 @@ describe("RUNTIME.md.template — leading sleep warning", () => {
   });
 });
 
-describe("RUNTIME.md.template — GitHub owner hint", () => {
-  it("has a section teaching the SHIPWRIGHT_GH_OWNER=<org> prefix", () => {
+describe("RUNTIME.md.template — GitHub access", () => {
+  it("teaches the placeholder override and never asks for SHIPWRIGHT_GH_OWNER", () => {
     const template = readTemplate();
-    const start = template.indexOf("### GitHub Owner Hint");
+    const start = template.indexOf("### GitHub Access");
     expect(start).toBeGreaterThan(-1);
     const section = template.slice(
       start,
       template.indexOf("\n### ", start + 1),
     );
-    expect(section).toContain("SHIPWRIGHT_GH_OWNER=<org>");
-    expect(section.toLowerCase()).toContain("not set");
+    expect(section).toContain("GH_TOKEN=broker-managed:<org>");
     expect(section).toContain("gh");
     expect(section).toContain("git");
+    expect(template).not.toContain("SHIPWRIGHT_GH_OWNER");
   });
 });
 
