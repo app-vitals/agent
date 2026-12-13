@@ -48,6 +48,29 @@ export function makeProcessNonDumpable(
   }
 }
 
+export interface HardenBrokerOptions {
+  platform?: NodeJS.Platform;
+  prctl?: PrctlFn;
+  /** Warning sink; defaults to console.warn (the child's stderr). */
+  warn?: (message: string) => void;
+}
+
+/**
+ * Hardens the credential broker child. Off Linux there is no prctl, so the
+ * broker still runs and serves its routes (there is no direct-access path),
+ * but its token is not protected from same-uid readers there: log that once.
+ */
+export function hardenBrokerProcess(options: HardenBrokerOptions = {}): void {
+  const platform = options.platform ?? process.platform;
+  if (platform !== "linux") {
+    (options.warn ?? ((m) => console.warn(m)))(
+      `[credential-broker] warning: this host (${platform}) cannot harden the broker process; the broker token is not protected here`,
+    );
+    return;
+  }
+  makeProcessNonDumpable(options.prctl, platform);
+}
+
 export interface LockedDownCheckOptions {
   platform?: NodeJS.Platform;
   /** Our uid; defaults to process.getuid(). */

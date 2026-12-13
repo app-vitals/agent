@@ -143,24 +143,34 @@ describeOrSkip("generated platform routes vs the provisioned pod env", () => {
       undefined,
       { urls: platformCredentialRouteUrls(ADMIN_ENV, integrations) },
     );
-    await service.setPlatformGroup(agentId, "api", true);
     // The masked list exactly as the runtime reads it over HTTP.
     const wire = JSON.parse(
       JSON.stringify(
         (await service.list(agentId)).map(serializeAgentCredentialRoute),
       ),
-    ) as Array<{ name: string; upstream: string; credentialSource: string }>;
+    ) as Array<{
+      name: string;
+      kind: string;
+      upstream: string;
+      credentialSource: string;
+    }>;
+    // gh/git are generated too (no repos here: gh only); env routing is http-only.
+    expect(wire.filter((r) => r.kind !== "http").map((r) => r.name)).toEqual([
+      "gh",
+    ]);
     const routing = toChildEnvRouting(
-      wire.map((r) => ({
-        name: r.name,
-        upstream: r.upstream,
-        credentialSource: r.credentialSource,
-      })),
+      wire
+        .filter((r) => r.kind === "http")
+        .map((r) => ({
+          name: r.name,
+          upstream: r.upstream,
+          credentialSource: r.credentialSource,
+        })),
       PORT,
     );
     setChildEnvBrokerRouting(routing);
     return {
-      wire,
+      wire: wire.filter((r) => r.kind === "http"),
       child: buildChildEnv({
         ...podEnv,
         // The tools key reaches the pod env through the agent env bundle.

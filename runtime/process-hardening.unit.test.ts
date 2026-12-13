@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  hardenBrokerProcess,
   isProcessLockedDown,
   makeProcessNonDumpable,
 } from "@app-vitals/agent-runtime/process-hardening";
@@ -89,5 +90,39 @@ describe("isProcessLockedDown", () => {
         stat: stat(1000),
       }),
     ).toBe(true);
+  });
+});
+
+describe("hardenBrokerProcess", () => {
+  test("off Linux: warns once that the token is unprotected and does not throw", () => {
+    const warnings: string[] = [];
+    hardenBrokerProcess({ platform: "darwin", warn: (m) => warnings.push(m) });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/not protected/);
+  });
+
+  test("on Linux: hardens through prctl and logs no warning", () => {
+    const calls: Array<[number, number]> = [];
+    const warnings: string[] = [];
+    hardenBrokerProcess({
+      platform: "linux",
+      prctl: (o, a) => {
+        calls.push([o, a]);
+        return 0;
+      },
+      warn: (m) => warnings.push(m),
+    });
+    expect(calls).toEqual([[4, 0]]);
+    expect(warnings).toEqual([]);
+  });
+
+  test("on Linux: a failed prctl still throws", () => {
+    expect(() =>
+      hardenBrokerProcess({
+        platform: "linux",
+        prctl: () => -1,
+        warn: () => {},
+      }),
+    ).toThrow(/returned -1/);
   });
 });

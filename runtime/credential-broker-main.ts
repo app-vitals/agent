@@ -17,14 +17,14 @@ import {
   tagChildAgent,
 } from "./hardened-child-sentry.ts";
 import { encodeChildEvent } from "./mcp-proxy-protocol.ts";
-import { makeProcessNonDumpable } from "./process-hardening.ts";
+import { hardenBrokerProcess } from "./process-hardening.ts";
 
 const sentryOn = initChildSentry("credential-broker");
 installChildFatalHandlers();
 
 try {
   await runBrokerChild({
-    harden: () => makeProcessNonDumpable(),
+    harden: () => hardenBrokerProcess(),
     stdin: Bun.stdin.stream(),
     emit: (event) => process.stdout.write(encodeChildEvent(event)),
     start: (handoff) => {
