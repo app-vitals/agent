@@ -10,6 +10,7 @@
  */
 import { SQL } from "bun";
 import {
+  buildRunPlan,
   databaseNameOf,
   deriveDatabaseNames,
   quoteIdent,
@@ -44,11 +45,13 @@ secrets = [adminUrl, urls.admin, urls.chat];
 
 const created: string[] = [];
 let child: ReturnType<typeof Bun.spawn> | undefined;
-let cleaned = false;
+let cleaning: Promise<void> | undefined;
 
-async function cleanup(): Promise<void> {
-  if (cleaned) return;
-  cleaned = true;
+// The signal handler and the main `finally` share one in-flight cleanup, so
+// whichever calls second still waits for the drops before process.exit.
+const cleanup = (): Promise<void> => (cleaning ??= dropCreated());
+
+async function dropCreated(): Promise<void> {
   if (created.length === 0) return;
   const sql = new SQL(adminUrl as string);
   try {
@@ -114,21 +117,10 @@ try {
     await sql.close();
   }
 
-  const env = {
-    DATABASE_URL_ADMIN_TEST: urls.admin,
-    DATABASE_URL_SHIPWRIGHT_ADMIN: urls.admin,
-    DATABASE_URL_SHIPWRIGHT_CHAT: urls.chat,
-  };
-  const migrations: [string[], string][] = [
-    [
-      ["bunx", "prisma", "migrate", "deploy", "--schema=prisma/schema"],
-      `${root}admin`,
-    ],
-    [["bunx", "prisma", "migrate", "deploy"], `${root}chat`],
-  ];
+  const plan = buildRunPlan(root, urls, process.argv.slice(2));
   let migrated = true;
-  for (const [cmd, cwd] of migrations) {
-    const rc = await run(cmd, cwd, env);
+  for (const { cmd, cwd } of plan.migrations) {
+    const rc = await run(cmd, cwd, plan.env);
     if (rc !== 0) {
       log(`migration failed (exit ${rc})`);
       code = rc;
@@ -137,11 +129,7 @@ try {
     }
   }
   if (migrated) {
-    code = await run(
-      ["bun", "run", "test:integration", ...process.argv.slice(2)],
-      root,
-      env,
-    );
+    code = await run(plan.test.cmd, plan.test.cwd, plan.env);
   }
 } catch (err) {
   log(

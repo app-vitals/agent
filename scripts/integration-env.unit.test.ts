@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  buildRunPlan,
   deriveDatabaseNames,
   quoteIdent,
   redact,
@@ -77,5 +78,40 @@ describe("redact", () => {
 
   test("scrubs any postgres:// URL even if not listed", () => {
     expect(redact("x postgres://a:b@h/d y", [])).not.toContain("a:b@");
+  });
+});
+
+describe("buildRunPlan", () => {
+  const urls = {
+    admin: "postgres://u:p@h:5432/run_admin_x",
+    chat: "postgres://u:p@h:5432/run_chat_x",
+  };
+
+  test("points the admin vars at the admin DB and the chat var at the chat DB", () => {
+    const { env } = buildRunPlan("/repo/", urls, []);
+    expect(env).toEqual({
+      DATABASE_URL_ADMIN_TEST: urls.admin,
+      DATABASE_URL_SHIPWRIGHT_ADMIN: urls.admin,
+      DATABASE_URL_SHIPWRIGHT_CHAT: urls.chat,
+    });
+  });
+
+  test("migrates admin then chat, each from its own package dir", () => {
+    const { migrations } = buildRunPlan("/repo/", urls, []);
+    expect(migrations).toEqual([
+      {
+        cmd: ["bunx", "prisma", "migrate", "deploy", "--schema=prisma/schema"],
+        cwd: "/repo/admin",
+      },
+      { cmd: ["bunx", "prisma", "migrate", "deploy"], cwd: "/repo/chat" },
+    ]);
+  });
+
+  test("runs test:integration from the root with the caller's args", () => {
+    const { test: run } = buildRunPlan("/repo", urls, ["a.integration.test.ts"]);
+    expect(run).toEqual({
+      cmd: ["bun", "run", "test:integration", "a.integration.test.ts"],
+      cwd: "/repo",
+    });
   });
 });

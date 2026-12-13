@@ -1,6 +1,7 @@
 /**
  * Pure helpers for `bun run test:integration:env` (scripts/test-integration-env.ts).
  */
+import { join } from "node:path";
 
 const MAX_IDENT = 63;
 
@@ -63,4 +64,47 @@ export function redact(text: string, secrets: string[]): string {
     }
   }
   return out.replace(/postgres(?:ql)?:\/\/\S+/gi, "[redacted-url]");
+}
+
+export interface RunStep {
+  cmd: string[];
+  cwd: string;
+}
+
+export interface RunPlan {
+  /** Env vars the CI integration job sets, pointed at this run's databases. */
+  env: Record<string, string>;
+  /** Prisma migrations to apply, in order, before the tests. */
+  migrations: RunStep[];
+  /** The integration test run itself, with the caller's extra args. */
+  test: RunStep;
+}
+
+/** Connection URLs of one run's admin and chat databases. */
+export interface RunDatabaseUrls {
+  admin: string;
+  chat: string;
+}
+
+/** What `test:integration:env` runs, and with which env, for one run. */
+export function buildRunPlan(
+  root: string,
+  urls: RunDatabaseUrls,
+  args: string[],
+): RunPlan {
+  return {
+    env: {
+      DATABASE_URL_ADMIN_TEST: urls.admin,
+      DATABASE_URL_SHIPWRIGHT_ADMIN: urls.admin,
+      DATABASE_URL_SHIPWRIGHT_CHAT: urls.chat,
+    },
+    migrations: [
+      {
+        cmd: ["bunx", "prisma", "migrate", "deploy", "--schema=prisma/schema"],
+        cwd: join(root, "admin"),
+      },
+      { cmd: ["bunx", "prisma", "migrate", "deploy"], cwd: join(root, "chat") },
+    ],
+    test: { cmd: ["bun", "run", "test:integration", ...args], cwd: root },
+  };
 }
