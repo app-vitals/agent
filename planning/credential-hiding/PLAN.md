@@ -420,3 +420,48 @@ Everything is additive: a new env allowlist entry, new initialization that does 
 - Only failed decisions are sent, never allowed requests, to keep volume and noise down.
 - Kept in this session rather than a separate one, since the credential cutover review benefits from it; no dependency edge so the cutover does not wait on monitoring.
 - Other spawned processes were inventoried from code only; the admin service's children were not checked.
+
+## Pass 9 — 2026-12-13 — specs none (marketplace fetches and two more policy paths)
+
+### Finding
+
+One hour after the hosted agents were switched to the git and gh routes, the broker audit logs showed two kinds of denial.
+
+- **Marketplace fetches.** The generated git route allows only the repos in the agent's repo list. Two agents have a plugin marketplace repo outside that list (one specialist, one coding agent), so every fetch of it is denied and the runtime's once-a-minute `claude plugin marketplace update` exits 1. Their cached plugins keep working but stop updating. The first denial came after the switch, so the switch caused it. A comparison of all 13 hosted agents' marketplaces with their repo lists found only these two.
+- **Three more task-store paths.** `GET /sessions/preflight/scope` (the plan-session scope check), `GET /agents` and `GET /health` (an hourly probe) are not in the default policy, which lists `/sessions` and `/sessions/*`. The pass 7 scan missed the first because the call builds its path from a variable. `GET /agents` was seen once; for an agent token it returns only the agent's own record, so allowing it is low risk.
+
+Decision: roll forward. The two affected agents stay on the broker until the fix ships.
+
+### Design
+
+- **Marketplace repos on the git route.** Add the agent's configured marketplace repos as read-only entries: fetch only (`GET info/refs` for upload-pack and `POST git-upload-pack`), never push. Sources arrive as `owner/repo` or a GitHub URL; both normalize to the route's pattern, malformed entries are skipped, and the list is read when the route is generated. A repo already in the repo list keeps full access.
+- **Task-store policy.** Allow the three paths as GET only, with no wildcard under `/sessions` or `/agents`.
+
+### Tasks
+
+| ID | Title | Repo | Branch | Deps | Cx / Model |
+|----|-------|------|--------|------|-----------|
+| credential-hiding-18.1 | fix: let the git route fetch the agent's marketplace repos read-only | agent | fix/credential-hiding-18-1-marketplace-git-routes | — | 3 / sonnet |
+| credential-hiding-18.2 | fix: allow the plan scope check, the agent list and the health probe in the default task-store policy | agent | fix/credential-hiding-18-2-task-store-policy-paths | — | 2 / haiku |
+| credential-hiding-18.3 | chore: bump the platform with the marketplace route and policy fixes | shipwright | chore/credential-hiding-18-3-platform-bump | 18.1, 18.2 @released | 2 / haiku |
+| credential-hiding-18.4 | chore: bump the agent base tag with the marketplace route and policy fixes | specialists | chore/credential-hiding-18-4-base-tag-bump | 18.1, 18.2 @released | 1 / haiku |
+
+Changes to earlier tasks:
+- 3.4 also depends on 18.3 and 18.4, and adds a check that marketplace updates succeed on the two affected agents and the audit log shows no denied marketplace fetch, plan scope check, agent list or health probe.
+
+### Dependency Map
+
+```
+18.1, 18.2 -(@released)-> 18.3, 18.4 -> 3.4 (HITL)
+```
+
+### Breaking Change Safety
+
+Both fixes only allow more read access, with push still denied for marketplace-only repos. Safe to deploy standalone: yes. 18.3 and 18.4 only consume the release.
+
+### Decision Log
+
+- Roll forward rather than roll back the two affected agents: their cached plugins keep working, and rolling git back alone would break gh.
+- Marketplace repos are read-only, so a marketplace entry never grants push.
+- `GET /agents` is included: it sees only the calling agent for an agent token, so allowing it is low risk.
+- The review-pass wrapper (pass 7 follow-up) is not part of this pass.
