@@ -5,18 +5,12 @@
  * Credentials come from the agent env bundle (`agent-env:KEY`), so tokens the
  * platform mints and rotates keep working with nothing re-entered.
  *
- * Platform routes are generated, not stored (CREDENTIAL-HIDING-10.1): while a
- * platform route group is switched on for an agent (an
- * AgentCredentialRouteGroup row), AgentCredentialRouteService.list and
- * listResolved add the group's routes, built here by
- * `generatePlatformCredentialRoutes` from this one definition with the
- * agent's id and the upstream URLs the agent's pod receives. Nothing per
- * route is stored, so a change to a template reaches every agent on the next
- * read. The `api` group is the three routes below.
- *
- * `applyDefaultCredentialRoutes(service, agentId, opts)` still writes the same
- * templates as stored rows for operators who applied them by hand before the
- * switch existed; it is removed with the switch at the end of the migration.
+ * Platform routes are generated, not stored (CREDENTIAL-HIDING-10.1):
+ * AgentCredentialRouteService.list and listResolved add every group's routes
+ * for every agent, built here by `generatePlatformCredentialRoutes` from this
+ * one definition with the agent's id and the upstream URLs the agent's pod
+ * receives. Nothing per route is stored, so a change to a template reaches
+ * every agent on the next read. The `api` group is the three routes below.
  *
  * The admin route's method/path policy is derived from TOOLS_TOKEN_POLICY
  * (tools-token-policy.ts), never copied: every allow rule becomes one broker
@@ -42,7 +36,6 @@ import type {
   CredentialRoutePolicy,
   CredentialRouteRule,
 } from "./agent-credential-routes.ts";
-import { ConflictError } from "./errors.ts";
 import {
   TOOLS_TOKEN_POLICY,
   type ToolsTokenPolicyRule,
@@ -563,44 +556,4 @@ function policyAllowsLocal(
     policy.paths.some((p) => policy.methods.some((m) => matches(p, m))) ||
     (policy.rules ?? []).some((r) => matches(r.path, r.method))
   );
-}
-
-// ─── Apply ───────────────────────────────────────────────────────────────────
-
-/** The slice of AgentCredentialRouteService the apply step needs. */
-export interface DefaultCredentialRouteWriter {
-  create(
-    agentId: string,
-    input: CreateAgentCredentialRouteInput,
-  ): Promise<unknown>;
-}
-
-export interface ApplyDefaultCredentialRoutesResult {
-  created: string[];
-  skipped: string[];
-}
-
-/**
- * Creates the requested default routes for one agent. A name the agent already
- * has (409) is skipped, never overwritten, so it is safe to re-run.
- */
-export async function applyDefaultCredentialRoutes(
-  service: DefaultCredentialRouteWriter,
-  agentId: string,
-  opts: Omit<DefaultCredentialRoutesOptions, "agentId">,
-): Promise<ApplyDefaultCredentialRoutesResult> {
-  const result: ApplyDefaultCredentialRoutesResult = {
-    created: [],
-    skipped: [],
-  };
-  for (const input of buildDefaultCredentialRoutes({ ...opts, agentId })) {
-    try {
-      await service.create(agentId, input);
-      result.created.push(input.name);
-    } catch (err) {
-      if (!(err instanceof ConflictError)) throw err;
-      result.skipped.push(input.name);
-    }
-  }
-  return result;
 }

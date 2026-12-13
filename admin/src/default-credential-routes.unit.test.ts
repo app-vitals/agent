@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { validateCredentialRouteInput } from "./agent-credential-routes.ts";
 import {
-  applyDefaultCredentialRoutes,
   brokerDecision,
   buildDefaultCredentialRoutes,
   buildGitRepoScope,
@@ -17,7 +16,6 @@ import {
   PLATFORM_CREDENTIAL_ROUTE_GROUPS,
   TASK_STORE_POLICY,
 } from "./default-credential-routes.ts";
-import { ConflictError } from "./errors.ts";
 import {
   ruleMatches,
   TOOLS_TOKEN_POLICY,
@@ -286,38 +284,6 @@ describe("buildDefaultCredentialRoutes", () => {
   it("builds only the requested names", () => {
     const routes = buildDefaultCredentialRoutes({ ...OPTS, names: ["chat"] });
     expect(routes.map((r) => r.name)).toEqual(["chat"]);
-  });
-});
-
-describe("applyDefaultCredentialRoutes", () => {
-  it("creates missing routes and skips existing ones", async () => {
-    const calls: string[] = [];
-    const service = {
-      async create(_agentId: string, input: { name: string }) {
-        calls.push(input.name);
-        if (input.name === "admin") throw new ConflictError("exists");
-        return {};
-      },
-    };
-    const { agentId: _a, ...rest } = OPTS;
-    const result = await applyDefaultCredentialRoutes(service, AGENT, rest);
-    expect(result).toEqual({
-      created: ["task-store", "chat"],
-      skipped: ["admin"],
-    });
-    expect(calls).toEqual(["task-store", "admin", "chat"]);
-  });
-
-  it("propagates other errors", async () => {
-    const service = {
-      async create(): Promise<unknown> {
-        throw new Error("db down");
-      },
-    };
-    const { agentId: _a, ...rest } = OPTS;
-    await expect(
-      applyDefaultCredentialRoutes(service, AGENT, rest),
-    ).rejects.toThrow("db down");
   });
 });
 

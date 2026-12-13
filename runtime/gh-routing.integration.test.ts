@@ -40,11 +40,7 @@ import {
   applyGitBrokerRewrite,
   gitBasicAuth,
 } from "./credential-broker-git.ts";
-import {
-  fetchCredentialedRouteNames,
-  keepCredentialedRoutes,
-  listEnabledCredentialRoutes,
-} from "./credential-broker-routes.ts";
+import { listEnabledCredentialRoutes } from "./credential-broker-routes.ts";
 import { handleCronRequest } from "./cron-handler.ts";
 import { ghGraphql, ghJson } from "./gh-helpers.ts";
 import { applyGhRouting, GH_CONFIG_FILE } from "./gh-routing.ts";
@@ -92,16 +88,10 @@ describe.skipIf(process.platform !== "linux" || realGh === null)(
     /** The runtime's sync (boot.ts syncCredentialBroker), group on or off. */
     async function sync(groupOn: boolean) {
       const port = running.port;
-      const credentialed = await fetchCredentialedRouteNames(port);
       const enabled = groupOn
         ? await listEnabledCredentialRoutes(brokerOptions())
         : [];
-      const served = (kind: string) =>
-        keepCredentialedRoutes(
-          enabled.filter((r) => r.kind === kind),
-          credentialed as ReadonlySet<string>,
-          () => {},
-        )[0];
+      const served = (kind: string) => enabled.find((r) => r.kind === kind);
       applyGhRouting({
         routeName: served("gh")?.name ?? null,
         port: groupOn ? port : null,

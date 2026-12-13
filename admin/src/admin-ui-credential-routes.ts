@@ -5,10 +5,8 @@
  * kind, upstream, credential source and whether a credential is available.
  * It never renders a credential value: only the source name and a yes/no.
  *
- * The listing is the end state. The platform group switch rendered under it
- * (`renderCredentialRouteGroupControl`) is TEMPORARY migration tooling and is
- * removed with the rollout (task 11.2): delete that function, its call below,
- * the `groups` field and the POST route in admin-ui.ts.
+ * A read-only status view: platform groups are always on, so there is no
+ * switch.
  */
 
 import { escapeHtml } from "./admin-ui-styles.ts";
@@ -37,17 +35,6 @@ export interface CredentialAvailabilityInput {
   envKeys: ReadonlySet<string>;
   /** The agent has a GitHub App. */
   hasGithubApp: boolean;
-}
-
-/** TEMPORARY (task 11.2): a platform group and whether it is on. */
-export interface CredentialRouteGroupItem {
-  name: string;
-  enabled: boolean;
-}
-
-export interface CredentialRoutesCardOptions {
-  /** TEMPORARY (task 11.2): groups with the switch; absent hides the switch. */
-  groups?: readonly CredentialRouteGroupItem[];
 }
 
 export function toCredentialRouteItem(
@@ -84,9 +71,7 @@ function renderRow(r: CredentialRouteItem): string {
 }
 
 export function renderCredentialRoutesCard(
-  agentId: string,
   routes: readonly CredentialRouteItem[],
-  opts?: CredentialRoutesCardOptions,
 ): string {
   const rows =
     routes.map(renderRow).join("\n") ||
@@ -110,33 +95,5 @@ export function renderCredentialRoutesCard(
           </tbody>
         </table>
       </div>
-      ${opts?.groups ? renderCredentialRouteGroupControl(agentId, opts.groups) : ""}
     </div>`;
-}
-
-/**
- * TEMPORARY (task 11.2): the on/off control for each platform route group.
- * Posts to POST /admin/agents/:id/credential-route-groups/:group, which only
- * an admin may use. Remove with the rollout; the listing above stays.
- */
-export function renderCredentialRouteGroupControl(
-  agentId: string,
-  groups: readonly CredentialRouteGroupItem[],
-): string {
-  if (groups.length === 0) return "";
-  const forms = groups
-    .map(
-      (
-        g,
-      ) => `<form method="POST" action="/admin/agents/${encodeURIComponent(agentId)}/credential-route-groups/${encodeURIComponent(g.name)}" style="display:inline-block;margin-right:12px">
-          <span>Platform group <strong>${escapeHtml(g.name)}</strong>: ${g.enabled ? "on" : "off"}</span>
-          <input type="hidden" name="enabled" value="${g.enabled ? "false" : "true"}">
-          <button type="submit" class="btn btn-secondary" style="font-size:11px;padding:3px 8px">${g.enabled ? "Switch off" : "Switch on"}</button>
-        </form>`,
-    )
-    .join("\n        ");
-  return `<div id="credential-route-groups" style="margin-top:12px">
-        <div class="field-hint">TEMPORARY migration control: switching a group on generates its routes for this agent; switching it off restores direct access.</div>
-        ${forms}
-      </div>`;
 }

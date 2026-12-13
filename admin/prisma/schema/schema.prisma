@@ -1,6 +1,6 @@
 // Shipwright — Admin Service Schema
 // Owns: Agent, AgentEnv, AgentGitHubApp, AgentMcpServer, AgentCredentialRoute,
-// AgentCredentialRouteGroup, McpOAuthConnection,
+// McpOAuthConnection,
 // McpOAuthRequest, AgentCronJob, AgentTool, AgentToken,
 // AgentPlugin, AgentMarketplace, AgentTemplate, AgentTemplateItem, SlackConfigToken,
 // plus the coding-owned models in coding.prisma (AgentWorkQueueSnapshot,
@@ -114,7 +114,6 @@ model Agent {
   githubApps       AgentGitHubApp[]
   mcpServers       AgentMcpServer[]
   credentialRoutes AgentCredentialRoute[]
-  credentialRouteGroups AgentCredentialRouteGroup[]
   cronJobs         AgentCronJob[]
   tools            AgentTool[]
   tokens           AgentToken[]
@@ -248,22 +247,6 @@ model AgentCredentialRoute {
 
   @@unique([agentId, name])
   @@index([agentId])
-}
-
-// CREDENTIAL-HIDING-10.1: which platform route groups are switched on for an
-// agent. The platform routes themselves (task-store, admin, chat for the
-// `api` group) are generated in code (admin/src/default-credential-routes.ts)
-// on every list/resolve and never stored. Off by default: no row, no routes.
-// `name` is a group name ('api').
-
-model AgentCredentialRouteGroup {
-  id        String   @id @default(cuid())
-  agentId   String
-  agent     Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
-  name      String
-  createdAt DateTime @default(now())
-
-  @@unique([agentId, name])
 }
 
 // ─── MCP OAuth ────────────────────────────────────────────────────────────────
