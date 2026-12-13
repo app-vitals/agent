@@ -174,8 +174,9 @@ and `bun run test:smoke` run the other two (each sets `NODE_ENV=test` and uses i
 `bunfig.integration.toml` / `bunfig.smoke.toml`; `bunfig.toml` ignores integration, smoke,
 canary and `admin/e2e/` files). CI runs them as separate `unit`, `integration` and `smoke`
 jobs. Database integration tests run against a real Postgres database
-(`DATABASE_URL_ADMIN_TEST`) and apply the schema with `prisma migrate deploy`, with no
-Prisma mocking. Smoke tests drive the Hono apps through `app.request()`, except
+(`DATABASE_URL_ADMIN_TEST`) with no Prisma mocking. `bun run test:integration:env` is the
+CI entry point: it creates per-run admin and chat databases next to `DATABASE_URL`, applies
+their migrations, runs the integration layer and drops the databases again. Smoke tests drive the Hono apps through `app.request()`, except
 `runtime/health.smoke.test.ts`, which boots the bare `Bun.serve()` health server
 (`runtime/health.ts`, no Hono app factory) and calls it with real `fetch()`.
 
