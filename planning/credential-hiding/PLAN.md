@@ -378,3 +378,45 @@ Changes to earlier tasks:
 - Guard lives in shipwright CI against the agent package's exported policy, not a snapshot in the agent repo: a new endpoint fails before it merges.
 - Not caused by the cutover: the policy was already in force; the cutover only surfaced it on a review run.
 - Bump tasks on their own branches, as in passes 5 and 6.
+
+## Pass 8 — 2026-12-13 — specs none (error reporting for the helper processes)
+
+### Finding
+
+While checking whether pass 7's fix worked, the only evidence was the broker's audit lines in pod logs. Nothing reaches Sentry from the credential broker or the MCP proxy. Each runs as a separate hardened child process with its own entry point and a locked-down environment. Only the agent server (and the admin service) initialize Sentry, so a policy gap like pass 7's, or a broker crash, is invisible outside pod logs.
+
+Process inventory (one pod): the entrypoint (one-time setup, then starts the agent server), the agent server (initializes Sentry), the MCP proxy child (no Sentry), the credential broker child (no Sentry; its gh socket handler and signed-push helper run inside it), and short-lived children of the agent server (the Claude CLI per run and cron, gh and git calls, small helpers), which report through the server. The two blind spots are the broker and the proxy.
+
+### Design
+
+- **Plumbing.** Pass the Sentry DSN and environment name through the hardened child env allowlist. The DSN is an ingest-only key; the allowlist comment and test are updated to say so. No other variable is added.
+- **Init.** Both child entry points initialize Sentry with their own service tag and the agent id, and capture startup failures and uncaught errors. A no-op without a DSN.
+- **Broker events.** Denied, unavailable and error decisions and signed-push failures are captured from the redacted audit line, grouped by route, method and path pattern with ids collapsed, and rate-limited. Allowed requests are never sent.
+
+### Tasks
+
+| ID | Title | Repo | Branch | Deps | Cx / Model |
+|----|-------|------|--------|------|-----------|
+| credential-hiding-17.1 | feat: initialize Sentry in the broker and MCP proxy children | agent | feat/credential-hiding-17-1-child-sentry-init | — | 3 / sonnet |
+| credential-hiding-17.2 | feat: report denied and failed broker decisions to Sentry | agent | feat/credential-hiding-17-2-broker-sentry-events | 17.1 | 3 / sonnet |
+| credential-hiding-17.3 | chore: bump the platform with broker Sentry reporting | shipwright | chore/credential-hiding-17-3-platform-bump | 17.2 @released | 2 / haiku |
+| credential-hiding-17.4 | chore: bump the agent base tag with broker Sentry reporting | specialists | chore/credential-hiding-17-4-base-tag-bump | 17.2 @released | 1 / haiku |
+
+No changes to earlier tasks. 3.4 does not depend on these; its review step can use Sentry once they are deployed.
+
+### Dependency Map
+
+```
+17.1 -> 17.2 -(@released)-> 17.3, 17.4
+```
+
+### Breaking Change Safety
+
+Everything is additive: a new env allowlist entry, new initialization that does nothing without a DSN, and new events. Safe to deploy standalone: yes. 17.3 and 17.4 only consume the release.
+
+### Decision Log
+
+- Scoped to the broker and proxy children; the agent server and admin already report, and short-lived children report through the server.
+- Only failed decisions are sent, never allowed requests, to keep volume and noise down.
+- Kept in this session rather than a separate one, since the credential cutover review benefits from it; no dependency edge so the cutover does not wait on monitoring.
+- Other spawned processes were inventoried from code only; the admin service's children were not checked.
