@@ -24,6 +24,7 @@ bun run check:deps      # published packages declare every third-party import
 bun run check:breaking-change  # CI gate: a PR touching a path in .shipwright/contract.json needs a linked task and a downstream @released task per conductor-listed consumer; OpenAPI spec changes are classified with oasdiff against the merge base, Prisma migrations with squawk, and the exported TS surface of lib/runtime/admin (not the generated `lib/admin-types.ts`, which the OpenAPI classifier covers) with a pinned break-check against the merge base, and only breaking ones need pairing; a PR classified breaking must also carry a major marker (`!` after the type in the title, or a `BREAKING CHANGE:` footer in the body) or the gate fails with a message; output is counts only, never repo names
 bun run check:private-terms  # CI check: fails if a term from the PRIVATE_TERMS secret appears in tracked files, commits, branch or PR text; skips (passes) with no list
 bun run test            # unit layer only (bun test); also test:integration and test:smoke
+DATABASE_URL=postgres://user:pass@host:5432/scratch bun run test:integration:env [bun test args]  # integration layer against a supplied Postgres: creates per-run admin+chat DBs next to DATABASE_URL (needs CREATEDB), migrates, runs test:integration, drops them (also on SIGINT/SIGTERM); never prints URLs
 bun test path/to/file.unit.test.ts   # single file (integration/smoke files need --config=bunfig.<layer>.toml)
 ```
 
