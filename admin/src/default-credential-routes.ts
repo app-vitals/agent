@@ -229,8 +229,19 @@ export const TASK_STORE_POLICY: CredentialRoutePolicy = {
   ],
   // Exact method/path pairs, so each allows one method on one path: the
   // review-pass record, the posted review id (the only PUT), plan document
-  // updates and task completion.
+  // updates and task completion, plus three GET-only calls: the plan scope
+  // check, the agent's own record and the health probe.
+  //
+  // Keeping this list complete: grep the plugin's task-store calls
+  // (`$SHIPWRIGHT_TASK_STORE_URL/...` in plugins/shipwright commands, skills and
+  // references) and compare each method/path against this table. Paths built
+  // from a shell variable are easy to miss (`/sessions/preflight/scope` was),
+  // so also search for the variable's assignments. Do not allow a wildcard
+  // under `/sessions` or `/agents`; list each pair.
   rules: [
+    { method: "GET", path: "/sessions/preflight/scope" },
+    { method: "GET", path: "/agents" },
+    { method: "GET", path: "/health" },
     { method: "POST", path: "/prs/*/review-passes" },
     { method: "PUT", path: "/prs/*/review-passes/*/github-review-id" },
     { method: "PATCH", path: "/documents/*" },

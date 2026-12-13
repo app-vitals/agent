@@ -229,6 +229,22 @@ describe("task-store and chat policies", () => {
     expect(ts("PUT", "/documents/d1")).toBe("deny");
     expect(ts("PUT", "/tokens")).toBe("deny");
   });
+  it("allows GET on the plan scope check, agent list and health probe", () => {
+    expect(ts("GET", "/sessions/preflight/scope")).toBe("allow");
+    expect(ts("GET", "/agents")).toBe("allow");
+    expect(ts("GET", "/health")).toBe("allow");
+  });
+  it("denies other methods on them, GET /agents/* and unlisted /sessions/*/*", () => {
+    for (const p of ["/sessions/preflight/scope", "/agents", "/health"]) {
+      expect(ts("POST", p)).toBe("deny");
+      expect(ts("PATCH", p)).toBe("deny");
+      expect(ts("PUT", p)).toBe("deny");
+      expect(ts("DELETE", p)).toBe("deny");
+    }
+    expect(ts("GET", "/agents/a1")).toBe("deny");
+    expect(ts("GET", "/sessions/s1/other")).toBe("deny");
+    expect(ts("GET", "/sessions/preflight/other")).toBe("deny");
+  });
   it("denies DELETE on the new and lock paths", () => {
     expect(ts("DELETE", "/sessions/s1/lock")).toBe("deny");
     expect(ts("DELETE", "/documents/d1")).toBe("deny");
