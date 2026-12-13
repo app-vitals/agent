@@ -406,6 +406,12 @@ function buildDeployment(
             },
           ]
         : []),
+      // initdb cannot chmod the root of the emptyDir mount, so postgres
+      // crash-loops unless its data directory is a subdirectory of it.
+      ...(serviceKind(svc.image) === "postgres" &&
+      svc.environment.PGDATA === undefined
+        ? [{ name: "PGDATA", value: "/var/lib/postgresql/data/pgdata" }]
+        : []),
       {
         name: CREDENTIAL_ENV,
         valueFrom: { secretKeyRef: { name: secretName, key: CREDENTIAL_KEY } },

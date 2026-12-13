@@ -510,6 +510,33 @@ describe("renderServiceEnvironment credentials", () => {
   });
 });
 
+describe("postgres PGDATA default", () => {
+  const envOf = (services: NormalizedService[]) =>
+    renderServiceEnvironment(opts({ services })).deployments[0]?.spec.template
+      .spec.containers[0]?.env;
+
+  it("defaults PGDATA to a subdirectory of the data mount", () => {
+    const env = envOf([SERVICES[0] as NormalizedService]);
+    expect(env?.filter((e) => e.name === "PGDATA")).toEqual([
+      { name: "PGDATA", value: "/var/lib/postgresql/data/pgdata" },
+    ]);
+  });
+
+  it("keeps a PGDATA the service sets itself", () => {
+    const base = SERVICES[0] as NormalizedService;
+    const env = envOf([{ ...base, environment: { PGDATA: "/custom" } }]);
+    expect(env?.filter((e) => e.name === "PGDATA")).toEqual([
+      { name: "PGDATA", value: "/custom" },
+    ]);
+  });
+
+  it("does not set PGDATA on other services", () => {
+    const redis = SERVICES.find((s) => serviceKind(s.image) === "redis");
+    if (!redis) throw new Error("fixture has no redis service");
+    expect(envOf([redis])?.some((e) => e.name === "PGDATA")).toBe(false);
+  });
+});
+
 describe("serviceKind / serviceEnvPrefix", () => {
   it("recognises postgres and redis images by repository name", () => {
     expect(serviceKind("postgres:16")).toBe("postgres");
