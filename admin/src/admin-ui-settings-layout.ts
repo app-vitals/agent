@@ -133,6 +133,8 @@ export const SETTINGS_GHE_PATH: string = "/admin/settings/github-enterprise";
 export const SETTINGS_ACCOUNT_PATH: string = "/admin/account";
 export const SETTINGS_ACCOUNTS_PATH: string = "/admin/accounts";
 export const SETTINGS_TEMPLATES_PATH: string = "/admin/settings/templates";
+export const SETTINGS_REGISTRIES_PATH: string = "/admin/settings/registries";
+export const SETTINGS_IMAGES_PATH: string = "/admin/settings/images";
 export const SETTINGS_AUDIT_EVENTS_PATH: string = "/admin/audit-events";
 export const SETTINGS_PREFERENCES_PATH: string = "/admin/settings/preferences";
 export const SETTINGS_SLACK_CONFIG_TOKEN_PATH: string =
@@ -145,6 +147,8 @@ export interface BuildSettingsNavOptions {
   accounts?: boolean;
   /** Include the Templates item (its routes are registered). */
   templates?: boolean;
+  /** Include the admin-only Registries and Images items (routes registered). */
+  images?: boolean;
   /** Include the admin-only Audit events item (its route is registered). */
   auditEvents?: boolean;
   /** Include the Slack config token item (its routes are registered). */
@@ -172,6 +176,12 @@ export function buildSettingsNav(
       path: SETTINGS_GHE_PATH,
       adminOnly: true,
     });
+  }
+  if (opts.images) {
+    platform.push(
+      { label: "Registries", path: SETTINGS_REGISTRIES_PATH, adminOnly: true },
+      { label: "Images", path: SETTINGS_IMAGES_PATH, adminOnly: true },
+    );
   }
   if (opts.auditEvents) {
     platform.push({
