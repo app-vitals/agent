@@ -57,9 +57,10 @@ export const CHILD_ALLOWED_SECRET_ENV_VARS: readonly string[] = [
 ] satisfies readonly SecretEnvVar[];
 
 /**
- * Credentials a broker route now serves. The child never receives the real
- * value: while any broker routing is set, a present one becomes the
- * placeholder (so `-z $TOKEN` checks pass); unrouted children are unchanged.
+ * Credentials a broker route serves. Not passed through: a routed child gets
+ * the placeholder (applyBrokerRouting, applyGhRouting, setChildEnvPatHidden),
+ * so `-z $TOKEN` checks pass without the real value. A credential whose route
+ * is not enabled keeps today's direct access.
  */
 export const BROKER_PLACEHOLDER_ENV_VARS: readonly string[] = [
   "GH_TOKEN",
@@ -254,10 +255,6 @@ export function buildChildEnv(
     }
   }
   if (brokerRouting) applyBrokerRouting(child, brokerRouting);
-  if (brokerRouting || ghRouting || patHidden) {
-    for (const key of BROKER_PLACEHOLDER_ENV_VARS)
-      if (child[key]) child[key] = BROKER_PLACEHOLDER_TOKEN;
-  }
   if (patHidden && child.GH_TOKEN) child.GH_TOKEN = BROKER_PLACEHOLDER_TOKEN;
   if (ghRouting) applyGhRouting(child, ghRouting, BROKER_PLACEHOLDER_TOKEN);
   return { ...child, ...extra };

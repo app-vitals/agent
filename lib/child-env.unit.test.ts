@@ -203,7 +203,7 @@ describe("buildChildEnv broker routing", () => {
     expect(child.SHIPWRIGHT_API_URL).toBe("http://127.0.0.1:3462/admin");
     expect(child.SHIPWRIGHT_AGENT_API_KEY).toBe(BROKER_PLACEHOLDER_TOKEN);
     expect(child.SHIPWRIGHT_CHAT_SERVICE_URL).toBe("https://chat.example.com");
-    expect(child.SHIPWRIGHT_CHAT_SERVICE_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    expect(child.SHIPWRIGHT_CHAT_SERVICE_TOKEN).toBe("real-chat");
     expect(env.SHIPWRIGHT_TASK_STORE_TOKEN).toBe("real-ts");
   });
 
@@ -218,9 +218,7 @@ describe("buildChildEnv broker routing", () => {
         },
       ],
     });
-    expect(buildChildEnv({ ...env, GH_TOKEN: "t" }).GH_TOKEN).toBe(
-      BROKER_PLACEHOLDER_TOKEN,
-    );
+    expect(buildChildEnv({ ...env, GH_TOKEN: "t" }).GH_TOKEN).toBe("t");
   });
 
   test("extra still wins over broker routing", () => {
@@ -341,16 +339,31 @@ describe("routed PAT agent", () => {
 describe("routed child env holds no real token", () => {
   afterEach(() => setChildEnvBrokerRouting(null));
 
-  test("every brokered credential is a placeholder, whatever the route set", () => {
-    setChildEnvBrokerRouting({ baseUrl: "http://127.0.0.1:3462", routes: [] });
-    const env: Record<string, string> = {
+  test("routed credentials are placeholders and the admin token is gone", () => {
+    setChildEnvBrokerRouting({
+      baseUrl: "http://127.0.0.1:3462",
+      routes: [
+        {
+          name: "task-store",
+          upstream: "https://ts.example.com",
+          tokenVar: "SHIPWRIGHT_TASK_STORE_TOKEN",
+        },
+        {
+          name: "admin",
+          upstream: "https://admin.example.com",
+          tokenVar: "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
+        },
+      ],
+    });
+    const child = buildChildEnv({
+      SHIPWRIGHT_TASK_STORE_URL: "https://ts.example.com",
+      SHIPWRIGHT_TASK_STORE_TOKEN: "real-ts",
+      SHIPWRIGHT_API_URL: "https://admin.example.com",
       SHIPWRIGHT_AGENT_TOOLS_API_KEY: "real-tools",
       SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "real-admin",
-    };
-    for (const k of BROKER_PLACEHOLDER_ENV_VARS) env[k] = `real-${k}`;
-    const child = buildChildEnv(env);
-    for (const k of BROKER_PLACEHOLDER_ENV_VARS)
-      expect(child[k]).toBe(BROKER_PLACEHOLDER_TOKEN);
+    });
+    expect(child.SHIPWRIGHT_TASK_STORE_TOKEN).toBe(BROKER_PLACEHOLDER_TOKEN);
+    expect(child.SHIPWRIGHT_AGENT_API_KEY).toBe(BROKER_PLACEHOLDER_TOKEN);
     expect(child.SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN).toBeUndefined();
     expect(Object.values(child).some((v) => v?.startsWith("real-"))).toBe(
       false,
