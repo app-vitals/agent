@@ -8,10 +8,16 @@ import type { NormalizedService } from "@app-vitals/agent-lib/services-validator
 import { sanitizeAgentName, TENANT_LABEL } from "./agent-manifest.ts";
 import type { KubernetesNetworkingObject } from "./kubernetes-client.ts";
 import {
+  buildServiceConnectionEnv,
   type RenderServiceEnvironmentOptions,
   renderServiceEnvironment,
+  SERVICE_ENV_HASH_ENV,
   type ServiceCredentialGenerator,
   type ServiceResourceDefaults,
+  serviceConnectionSecretName,
+  serviceCredentialSecretName,
+  serviceEnvPrefix,
+  serviceKind,
 } from "./service-manifests.ts";
 
 const RESOURCES: ServiceResourceDefaults = {
@@ -432,5 +438,206 @@ describe("renderServiceEnvironment", () => {
       opts({ credentialGenerator: seqGenerator(["x", "y"]) }),
     );
     expect(a).toEqual(b);
+  });
+});
+
+describe("renderServiceEnvironment credentials", () => {
+  it("reuses an existing credential for a service instead of generating one", () => {
+    let calls = 0;
+    const out = renderServiceEnvironment(
+      opts({
+        existingCredentials: { db: "kept" },
+        credentialGenerator: { generate: () => `gen-${++calls}` },
+      }),
+    );
+    const decoded = out.secrets.map((s) =>
+      Buffer.from(s.data.credential ?? "", "base64").toString(),
+    );
+    expect(decoded).toEqual(["kept", "gen-1"]);
+    expect(calls).toBe(1);
+  });
+
+  it("does not reuse an existing credential equal to an agent credential", () => {
+    const out = renderServiceEnvironment(
+      opts({
+        services: [SERVICES[0] as NormalizedService],
+        existingCredentials: { db: "agent-secret" },
+        credentialGenerator: seqGenerator(["fresh"]),
+      }),
+    );
+    expect(
+      Buffer.from(out.secrets[0]?.data.credential ?? "", "base64").toString(),
+    ).toBe("fresh");
+  });
+
+  it("feeds a postgres container its password from the credential Secret", () => {
+    const out = renderServiceEnvironment(opts());
+    const env = out.deployments[0]?.spec.template.spec.containers[0]?.env;
+    expect(env?.find((e) => e.name === "POSTGRES_PASSWORD")).toEqual({
+      name: "POSTGRES_PASSWORD",
+      valueFrom: {
+        secretKeyRef: {
+          name: out.secrets[0]?.metadata.name ?? "",
+          key: "credential",
+        },
+      },
+    });
+    expect(out.secrets[0]?.metadata.name).toBe(
+      serviceCredentialSecretName("Agent_One", "db"),
+    );
+  });
+
+  it("keeps a postgres password the service sets itself", () => {
+    const base = SERVICES[0] as NormalizedService;
+    const out = renderServiceEnvironment(
+      opts({
+        services: [
+          { ...base, environment: { POSTGRES_PASSWORD: "configured" } },
+        ],
+      }),
+    );
+    const env = out.deployments[0]?.spec.template.spec.containers[0]?.env;
+    expect(env?.filter((e) => e.name === "POSTGRES_PASSWORD")).toEqual([
+      { name: "POSTGRES_PASSWORD", value: "configured" },
+    ]);
+  });
+});
+
+describe("serviceKind / serviceEnvPrefix", () => {
+  it("recognises postgres and redis images by repository name", () => {
+    expect(serviceKind("postgres:16")).toBe("postgres");
+    expect(serviceKind("docker.io/library/postgres@sha256:abc")).toBe(
+      "postgres",
+    );
+    expect(serviceKind("registry.example:5000/redis:7@sha256:abc")).toBe(
+      "redis",
+    );
+    expect(serviceKind("mysql:8")).toBeUndefined();
+    expect(serviceKind("example/postgres-exporter:1")).toBeUndefined();
+  });
+
+  it("upper-cases a service name into an env var prefix", () => {
+    expect(serviceEnvPrefix("db")).toBe("DB");
+    expect(serviceEnvPrefix("my-cache.v2")).toBe("MY_CACHE_V2");
+    expect(serviceEnvPrefix("1st")).toBe("_1ST");
+  });
+});
+
+describe("buildServiceConnectionEnv", () => {
+  const SECRET = "agent-one-service-env";
+  const build = (
+    services: readonly NormalizedService[],
+    credentials: Record<string, string> = { db: "pw/1", cache: "c2" },
+  ) =>
+    buildServiceConnectionEnv({
+      agentId: "Agent_One",
+      namespace: "ns",
+      services,
+      credentials,
+      secretName: SECRET,
+    });
+
+  it("emits HOST and PORT per service plus DATABASE_URL and REDIS_URL", () => {
+    const { secretData } = build(SERVICES);
+    const dbHost = `${sanitizeAgentName("Agent_One-db")}.ns.svc`;
+    const cacheHost = `${sanitizeAgentName("Agent_One-cache")}.ns.svc`;
+    expect(secretData).toEqual({
+      DB_HOST: dbHost,
+      DB_PORT: "5432",
+      CACHE_HOST: cacheHost,
+      CACHE_PORT: "6379",
+      DATABASE_URL: `postgresql://postgres:pw%2F1@${dbHost}:5432/app`,
+      REDIS_URL: `redis://${cacheHost}:6379`,
+    });
+  });
+
+  it("references every value from the per-agent Secret, never inline", () => {
+    const { env, secretData } = build(SERVICES);
+    const refs = env.filter((e) => e.name !== SERVICE_ENV_HASH_ENV);
+    expect(refs.map((e) => e.name)).toEqual(Object.keys(secretData));
+    for (const e of refs) {
+      expect(e.value).toBeUndefined();
+      expect(e.valueFrom).toEqual({
+        secretKeyRef: { name: SECRET, key: e.name },
+      });
+    }
+    expect(JSON.stringify(env)).not.toContain("pw");
+  });
+
+  it("ends with a content hash that changes only when a value changes", () => {
+    const a = build(SERVICES).env;
+    const hash = a[a.length - 1];
+    expect(hash?.name).toBe(SERVICE_ENV_HASH_ENV);
+    expect(hash?.value).toMatch(/^[0-9a-f]{16}$/);
+    expect(build(SERVICES).env).toEqual(a);
+    const healthEdit = SERVICES.map((s) => ({ ...s, healthcheck: undefined }));
+    expect(build(healthEdit).env).toEqual(a);
+    const moved = build(SERVICES, { db: "other", cache: "c2" }).env;
+    expect(moved[moved.length - 1]?.value).not.toBe(hash?.value);
+  });
+
+  it("uses the configured postgres user, database and password", () => {
+    const base = SERVICES[0] as NormalizedService;
+    const { secretData } = build([
+      {
+        ...base,
+        environment: {
+          POSTGRES_USER: "app user",
+          POSTGRES_PASSWORD: "set",
+          POSTGRES_DB: "main",
+        },
+      },
+    ]);
+    expect(secretData.DATABASE_URL).toBe(
+      `postgresql://app%20user:set@${sanitizeAgentName("Agent_One-db")}.ns.svc:5432/main`,
+    );
+  });
+
+  it("defaults the database to the user and the port to the image's", () => {
+    const base = SERVICES[0] as NormalizedService;
+    const { secretData } = build([
+      { ...base, environment: { POSTGRES_USER: "u" }, ports: [] },
+    ]);
+    expect(secretData.DB_PORT).toBe("5432");
+    expect(secretData.DATABASE_URL).toEndWith(":5432/u");
+  });
+
+  it("gives DATABASE_URL and REDIS_URL to the first service of each kind", () => {
+    const [db, cache] = SERVICES as [NormalizedService, NormalizedService];
+    const { secretData } = build(
+      [db, cache, { ...db, name: "db2" }, { ...cache, name: "cache2" }],
+      { db: "a", cache: "b", db2: "c", cache2: "d" },
+    );
+    expect(secretData.DATABASE_URL).toContain(":a@");
+    expect(secretData.REDIS_URL).toContain(
+      sanitizeAgentName("Agent_One-cache"),
+    );
+    expect(secretData.DB2_HOST).toBeDefined();
+    expect(secretData.CACHE2_PORT).toBe("6379");
+  });
+
+  it("omits PORT for a portless service of an unknown kind", () => {
+    const { secretData } = build([
+      {
+        name: "worker",
+        image: "example/worker:1",
+        environment: {},
+        ports: [],
+        volumes: [],
+      },
+    ]);
+    expect(secretData).toEqual({
+      WORKER_HOST: `${sanitizeAgentName("Agent_One-worker")}.ns.svc`,
+    });
+  });
+
+  it("is empty for no services", () => {
+    expect(build([])).toEqual({ secretData: {}, env: [] });
+  });
+
+  it("names the per-agent Secret after the agent", () => {
+    expect(serviceConnectionSecretName("Agent_One")).toBe(
+      sanitizeAgentName("Agent_One-service-env"),
+    );
   });
 });
