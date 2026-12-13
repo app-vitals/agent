@@ -304,8 +304,9 @@ jobs:
         run: cd chat && bunx prisma migrate deploy
 
       # Needed by runtime/browser*.integration.test.ts only.
+      # Drops the packages.microsoft.com apt source first and retries (see script).
       - name: Install Playwright chromium-headless-shell
-        run: bunx playwright install --with-deps chromium-headless-shell
+        run: scripts/ci-install-playwright.sh
 
       - name: Integration tests
         timeout-minutes: 5
@@ -665,8 +666,9 @@ jobs:
 
       # Run from admin/ so the browser revision matches admin's @playwright/test
       # (the root playwright pin can resolve a different chromium revision).
+      # Drops the packages.microsoft.com apt source first and retries (see script).
       - name: Install Playwright chromium-headless-shell
-        run: cd admin && bunx playwright install --with-deps chromium-headless-shell
+        run: scripts/ci-install-playwright.sh admin
 
       # Boots admin/e2e/test-server.ts (in-memory deps, no database) per spec
       # file and drives it with headless Chromium. `bun test` does not pick
