@@ -11,7 +11,9 @@
  * Policy is repo scope and nothing else: the route's `policy.paths` are repo
  * patterns (`/<owner>/<repo>`, `/<owner>/*`, `/<owner>/**`, matched
  * case-insensitively without the `.git` suffix) and `policy.methods` the
- * allowed HTTP methods. Empty paths allow nothing (fail closed). Refs are not
+ * allowed HTTP methods. Empty paths allow nothing (fail closed). A repo that
+ * is fetch-only carries a rule on `/<owner>/<repo>/git-upload-pack`, which
+ * upload-pack requests (and only those) are also matched against. Refs are not
  * inspected: force-push and ref delete pass; branch protection owns the
  * default branch.
  *
@@ -42,6 +44,20 @@ export function parseGitRequest(
   path: string,
   search: string,
 ): GitRepoRef | null {
+  return parseGitRequestDetail(method, path, search)?.ref ?? null;
+}
+
+interface GitRequestDetail {
+  ref: GitRepoRef;
+  /** True for a fetch (upload-pack) request, false for a push. */
+  upload: boolean;
+}
+
+function parseGitRequestDetail(
+  method: string,
+  path: string,
+  search: string,
+): GitRequestDetail | null {
   const segments = path.split("/");
   if (segments[0] !== "") return null;
   const [, owner, rawRepo, ...rest] = segments;
@@ -50,16 +66,19 @@ export function parseGitRequest(
   if (!repo) return null;
   const upper = method.toUpperCase();
   const tail = rest.join("/");
+  let service: string;
   if (tail === "info/refs") {
     if (upper !== "GET") return null;
-    const service = new URLSearchParams(search).get("service");
-    if (service === null || !GIT_SERVICES.has(service)) return null;
+    const requested = new URLSearchParams(search).get("service");
+    if (requested === null || !GIT_SERVICES.has(requested)) return null;
+    service = requested;
   } else if (tail === "git-upload-pack" || tail === "git-receive-pack") {
     if (upper !== "POST") return null;
+    service = tail;
   } else {
     return null;
   }
-  return { owner, repo };
+  return { ref: { owner, repo }, upload: service === "git-upload-pack" };
 }
 
 /** True when the request is a smart-HTTP call on a repo within the route's scope. */
@@ -69,8 +88,9 @@ export function gitRequestAllowed(
   path: string,
   search: string,
 ): boolean {
-  const ref = parseGitRequest(method, path, search);
-  if (!ref) return false;
+  const parsed = parseGitRequestDetail(method, path, search);
+  if (!parsed) return false;
+  const { ref } = parsed;
   const lowered: CredentialRoutePolicy = {
     methods: policy.methods,
     paths: policy.paths.map((p) => p.toLowerCase()),
@@ -83,10 +103,12 @@ export function gitRequestAllowed(
         }
       : {}),
   };
-  return policyAllows(
-    lowered,
-    method,
-    `/${ref.owner.toLowerCase()}/${ref.repo.toLowerCase()}`,
+  const repoPath = `/${ref.owner.toLowerCase()}/${ref.repo.toLowerCase()}`;
+  if (policyAllows(lowered, method, repoPath)) return true;
+  // Fetch-only repos: a rule on the upload-pack path never matches a push.
+  return (
+    parsed.upload &&
+    policyAllows(lowered, method, `${repoPath}/git-upload-pack`)
   );
 }
 

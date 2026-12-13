@@ -221,3 +221,43 @@ describe("applyGitBrokerRewrite", () => {
     expect(run(null, 3462, state)).toEqual([]);
   });
 });
+
+describe("gitRequestAllowed (fetch-only repos)", () => {
+  const policy = {
+    methods: ["GET", "POST"],
+    paths: ["/acme/app"],
+    rules: [
+      { method: "GET", path: "/globex/lib/git-upload-pack" },
+      { method: "POST", path: "/globex/lib/git-upload-pack" },
+    ],
+  };
+  const up = "?service=git-upload-pack";
+  const rp = "?service=git-receive-pack";
+
+  it("allows upload-pack on a fetch-only repo", () => {
+    expect(
+      gitRequestAllowed(policy, "GET", "/globex/lib.git/info/refs", up),
+    ).toBe(true);
+    expect(
+      gitRequestAllowed(policy, "POST", "/Globex/Lib/git-upload-pack", ""),
+    ).toBe(true);
+  });
+
+  it("denies receive-pack on a fetch-only repo", () => {
+    expect(gitRequestAllowed(policy, "GET", "/globex/lib/info/refs", rp)).toBe(
+      false,
+    );
+    expect(
+      gitRequestAllowed(policy, "POST", "/globex/lib/git-receive-pack", ""),
+    ).toBe(false);
+  });
+
+  it("keeps full access on a repo in the paths and denies unlisted repos", () => {
+    expect(
+      gitRequestAllowed(policy, "POST", "/acme/app/git-receive-pack", ""),
+    ).toBe(true);
+    expect(
+      gitRequestAllowed(policy, "POST", "/globex/other/git-upload-pack", ""),
+    ).toBe(false);
+  });
+});
