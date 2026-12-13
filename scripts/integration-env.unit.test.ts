@@ -108,7 +108,9 @@ describe("buildRunPlan", () => {
   });
 
   test("runs test:integration from the root with the caller's args", () => {
-    const { test: run } = buildRunPlan("/repo", urls, ["a.integration.test.ts"]);
+    const { test: run } = buildRunPlan("/repo", urls, [
+      "a.integration.test.ts",
+    ]);
     expect(run).toEqual({
       cmd: ["bun", "run", "test:integration", "a.integration.test.ts"],
       cwd: "/repo",
