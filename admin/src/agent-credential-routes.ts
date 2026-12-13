@@ -582,7 +582,7 @@ export class AgentCredentialRouteService {
     return this.listPlatformGroups(agentId);
   }
 
-  /** The agent's repos, for the git group. */
+  /** The agent's repos and marketplace sources, for the git group. */
   private async gitRouteOptions(
     agentId: string,
   ): Promise<PlatformGitRouteOptions> {
@@ -590,7 +590,15 @@ export class AgentCredentialRouteService {
       where: { id: agentId },
       select: { repos: true },
     });
-    return { repos: agent?.repos ?? [] };
+    // Marketplace repos are fetch-only; read now so a change shows on the next read.
+    const marketplaces = await this.prisma.agentMarketplace.findMany({
+      where: { agentId, enabled: true },
+      select: { source: true },
+    });
+    return {
+      repos: agent?.repos ?? [],
+      marketplaceSources: marketplaces.map((m) => m.source),
+    };
   }
 
   /**

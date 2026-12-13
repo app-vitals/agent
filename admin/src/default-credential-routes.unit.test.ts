@@ -5,6 +5,7 @@ import {
   brokerDecision,
   buildDefaultCredentialRoutes,
   buildGitRepoScope,
+  buildMarketplaceReadScope,
   CHAT_POLICY,
   DEFAULT_CREDENTIAL_ROUTE_URL_ENV,
   type DefaultCredentialRoutesOptions,
@@ -443,6 +444,60 @@ describe("git route generation", () => {
       },
     });
     expect(() => validateCredentialRouteInput(route as never)).not.toThrow();
+  });
+
+  it("normalizes owner/repo and GitHub URL marketplace sources the same way", () => {
+    expect(
+      buildMarketplaceReadScope(
+        [
+          "Globex/Lib",
+          "https://github.com/globex/lib.git",
+          "https://github.com/initech/plugins/",
+          "https://gitlab.com/x/y",
+          "bad",
+          "a/b/c",
+          "",
+        ],
+        [],
+      ),
+    ).toEqual(["/globex/lib", "/initech/plugins"]);
+  });
+
+  it("adds marketplace repos as fetch-only rules and leaves repo-list repos full", () => {
+    const route = generateGitCredentialRoute({
+      repos: ["acme/app"],
+      marketplaceSources: ["globex/lib", "ACME/app", "nope"],
+    });
+    expect(route?.policy).toEqual({
+      methods: ["GET", "POST"],
+      paths: ["/acme/app"],
+      rules: [
+        { method: "GET", path: "/globex/lib/git-upload-pack" },
+        { method: "POST", path: "/globex/lib/git-upload-pack" },
+      ],
+    });
+    expect(() => validateCredentialRouteInput(route as never)).not.toThrow();
+  });
+
+  it("builds a route from marketplaces alone, but not from malformed ones", () => {
+    const route = generateGitCredentialRoute({
+      repos: [],
+      marketplaceSources: ["globex/lib"],
+    });
+    expect(route?.policy.paths).toEqual([]);
+    expect(() => validateCredentialRouteInput(route as never)).not.toThrow();
+    expect(
+      generateGitCredentialRoute({ repos: [], marketplaceSources: ["x"] }),
+    ).toBeNull();
+  });
+
+  it("is unchanged with no marketplaces", () => {
+    expect(
+      generateGitCredentialRoute({
+        repos: ["acme/app"],
+        marketplaceSources: [],
+      }),
+    ).toEqual(generateGitCredentialRoute({ repos: ["acme/app"] }));
   });
 
   it("generates no route with no valid repo (fail closed)", () => {

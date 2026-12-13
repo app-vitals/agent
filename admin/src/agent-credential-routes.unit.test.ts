@@ -282,12 +282,17 @@ function fakePrisma() {
   const rows: Record<string, unknown>[] = [];
   const groups: Array<{ agentId: string; name: string; createdAt: Date }> = [];
   const groupQueries: string[] = [];
-  const agentState: { repos: string[]; apps: number } = { repos: [], apps: 0 };
+  const agentState: { repos: string[]; apps: number; marketplaces: string[] } =
+    { repos: [], apps: 0, marketplaces: [] };
   let seq = 0;
   return {
     agentState,
     agentGitHubApp: {
       count: async () => agentState.apps,
+    },
+    agentMarketplace: {
+      findMany: async () =>
+        agentState.marketplaces.map((source) => ({ source })),
     },
     rows,
     groups,
@@ -743,6 +748,28 @@ describe("AgentCredentialRouteService platform routes", () => {
     await svc.setPlatformGroup("a1", "git", false);
     prisma.agentState.repos = ["acme/app"];
     expect(await svc.list("a1")).toEqual([]);
+  });
+
+  it("git group: marketplace repos are read when listed, fetch-only", async () => {
+    const { prisma, svc } = make();
+    prisma.agentState.repos = ["acme/app"];
+    await svc.setPlatformGroup("a1", "git", true);
+    expect((await svc.list("a1"))[0]?.policy).toEqual({
+      methods: ["GET", "POST"],
+      paths: ["/acme/app"],
+    });
+    prisma.agentState.marketplaces = [
+      "https://github.com/globex/lib",
+      "malformed",
+    ];
+    expect((await svc.list("a1"))[0]?.policy).toEqual({
+      methods: ["GET", "POST"],
+      paths: ["/acme/app"],
+      rules: [
+        { method: "GET", path: "/globex/lib/git-upload-pack" },
+        { method: "POST", path: "/globex/lib/git-upload-pack" },
+      ],
+    });
   });
 
   it("422s an unknown group or agent", async () => {

@@ -325,6 +325,12 @@ export const GIT_APP_CREDENTIAL_SOURCE: string = "github-app";
 export interface PlatformGitRouteOptions {
   /** The agent's repo list (`Agent.repos`), as stored. */
   repos: readonly string[];
+  /**
+   * The agent's plugin marketplace sources (`owner/repo` or a GitHub URL).
+   * Fetch-only: a repo here that is not in `repos` can be fetched, never
+   * pushed to; a repo in `repos` keeps full access.
+   */
+  marketplaceSources?: readonly string[];
 }
 
 const GIT_NAME_RE = /^[A-Za-z0-9_.-]+$/;
@@ -359,14 +365,50 @@ export function buildGitRepoScope(repos: readonly string[]): string[] {
 }
 
 /**
- * The agent's `git` route, or null with no valid repo (fail closed: an empty
- * policy would not validate, and a missing route allows nothing).
+ * Fetch-only repo patterns for the marketplace sources: the same normalized
+ * `/<owner>/<repo>` as the repo scope, minus any repo already in `repos`
+ * (those keep full access). Malformed sources are skipped.
+ */
+export function buildMarketplaceReadScope(
+  sources: readonly string[],
+  repoScope: readonly string[],
+): string[] {
+  return buildGitRepoScope(sources).filter((p) => !repoScope.includes(p));
+}
+
+/**
+ * The agent's `git` route, or null with no valid repo or marketplace (fail
+ * closed: an empty policy would not validate, and a missing route allows
+ * nothing). Marketplace-only repos get `rules` on their upload-pack path, so
+ * fetch works and push is denied.
  */
 export function generateGitCredentialRoute(
   opts: PlatformGitRouteOptions,
 ): CreateAgentCredentialRouteInput | null {
   const paths = buildGitRepoScope(opts.repos);
-  if (paths.length === 0) return null;
+  const readOnly = buildMarketplaceReadScope(
+    opts.marketplaceSources ?? [],
+    paths,
+  );
+  if (paths.length === 0 && readOnly.length === 0) return null;
+  if (readOnly.length > 0) {
+    return {
+      name: GIT_CREDENTIAL_ROUTE_NAME,
+      kind: "git",
+      upstream: GIT_CREDENTIAL_ROUTE_UPSTREAM,
+      credentialSource: GIT_APP_CREDENTIAL_SOURCE,
+      policy: {
+        methods: ["GET", "POST"],
+        paths,
+        rules: readOnly.flatMap((p) =>
+          ["GET", "POST"].map((method) => ({
+            method,
+            path: `${p}/git-upload-pack`,
+          })),
+        ),
+      },
+    };
+  }
   return {
     name: GIT_CREDENTIAL_ROUTE_NAME,
     kind: "git",
