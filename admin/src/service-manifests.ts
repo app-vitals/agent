@@ -594,23 +594,26 @@ function buildTenantEgressPolicy(
         matchLabels: { ...agentSelector(agent.id), [TENANT_LABEL]: "true" },
       },
       policyTypes: ["Egress"],
-      egress: services.map((svc) => ({
-        to: [
-          {
-            podSelector: {
-              matchLabels: servicePodSelector(agent.id, svc.name),
+      egress: services.map((svc) => {
+        const ports = parsePorts(svc);
+        return {
+          to: [
+            {
+              podSelector: {
+                matchLabels: servicePodSelector(agent.id, svc.name),
+              },
             },
-          },
-        ],
-        ...(parsePorts(svc).length > 0
-          ? {
-              ports: parsePorts(svc).map((p) => ({
-                protocol: p.protocol,
-                port: p.port,
-              })),
-            }
-          : {}),
-      })),
+          ],
+          ...(ports.length > 0
+            ? {
+                ports: ports.map((p) => ({
+                  protocol: p.protocol,
+                  port: p.port,
+                })),
+              }
+            : {}),
+        };
+      }),
     },
   };
 }
