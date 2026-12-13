@@ -27,7 +27,7 @@ try {
     stdin: Bun.stdin.stream(),
     emit: (event) => process.stdout.write(encodeChildEvent(event)),
     start: (handoff) => {
-      tagChildAgent(handoff.agentId);
+      tagChildAgent(handoff);
       return startBroker(handoff);
     },
   });

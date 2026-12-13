@@ -62,12 +62,20 @@ export function initChildSentry(
   return true;
 }
 
-/** Tags later events with the agent id, once the handoff has delivered it. */
+/** The handoff field tagChildAgent reads; the other fields are secrets. */
+export interface ChildAgentHandoff {
+  agentId: string;
+}
+
+/**
+ * Tags later events with the agent id, once the handoff has delivered it.
+ * Takes the whole handoff so the field read is fixed here, not by each main.
+ */
 export function tagChildAgent(
-  agentId: string,
+  handoff: ChildAgentHandoff,
   client: ChildSentryClient = Sentry as unknown as ChildSentryClient,
 ): void {
-  client.setTag("agent_id", agentId);
+  client.setTag("agent_id", handoff.agentId);
 }
 
 /** Captures a fatal error and waits briefly for it to be sent. */

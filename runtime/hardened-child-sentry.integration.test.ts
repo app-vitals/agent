@@ -11,7 +11,10 @@ afterEach(() => {
   stop = undefined;
 });
 
-async function runChild(main: string, handoff: string) {
+async function runChild(
+  main: string,
+  handoff: string | ((ingestPort: number) => string),
+) {
   const bodies: string[] = [];
   const srv = Bun.serve({
     port: 0,
@@ -32,7 +35,9 @@ async function runChild(main: string, handoff: string) {
     stdout: "pipe",
     stderr: "ignore",
   });
-  proc.stdin.write(handoff);
+  proc.stdin.write(
+    typeof handoff === "string" ? handoff : handoff(srv.port as number),
+  );
   await proc.stdin.end();
   const code = await proc.exited;
   return { code, body: bodies.join("\n") };
@@ -57,4 +62,24 @@ describe("child Sentry reporting", () => {
       expect(body).not.toContain("PATH");
     });
   }
+
+  it("credential-broker: a start failure after a valid handoff is tagged with the agent id, not the key", async () => {
+    const { code, body } = await runChild(
+      "credential-broker-main.ts",
+      // Valid handoff; start then fails binding a port already taken by the
+      // ingest server, after the agent id has been tagged. apiUrl is a closed
+      // port so the key is never sent anywhere.
+      (ingestPort) =>
+        `${JSON.stringify({
+          apiUrl: "http://127.0.0.1:1",
+          agentId: "agent-int-1",
+          apiKey: "int-secret-key-77",
+          port: ingestPort,
+        })}\n`,
+    );
+    expect(code).toBe(1);
+    expect(body).toContain("credential-broker");
+    expect(body).toContain("agent-int-1");
+    expect(body).not.toContain("int-secret-key-77");
+  });
 });

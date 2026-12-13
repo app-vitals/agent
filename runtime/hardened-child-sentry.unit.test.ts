@@ -3,6 +3,7 @@ import {
   captureChildFatal,
   type ChildSentryClient,
   initChildSentry,
+  installChildFatalHandlers,
   stripChildEvent,
   tagChildAgent,
 } from "./hardened-child-sentry.ts";
@@ -104,9 +105,16 @@ describe("initChildSentry", () => {
 });
 
 describe("tag and capture", () => {
-  it("tags the agent id", () => {
+  it("tags the handoff's agent id and nothing secret", () => {
     const { calls, client } = fakeClient();
-    tagChildAgent("agent-1", client);
+    tagChildAgent(
+      {
+        agentId: "agent-1",
+        apiKey: "unit-secret-key",
+        apiUrl: "http://a",
+      } as { agentId: string },
+      client,
+    );
     expect(calls.tags).toEqual([["agent_id", "agent-1"]]);
   });
 
@@ -123,4 +131,54 @@ describe("tag and capture", () => {
       },
     });
   });
+});
+
+describe("installChildFatalHandlers", () => {
+  const EVENTS = ["uncaughtException", "unhandledRejection"] as const;
+
+  for (const event of EVENTS) {
+    it(`${event}: captures, flushes, then exits 1`, async () => {
+      // Isolate: park the runner's listeners so only ours see the emit.
+      const parked = EVENTS.map((e) => [e, process.listeners(e)] as const);
+      for (const e of EVENTS) process.removeAllListeners(e);
+      const order: string[] = [];
+      const { calls, client } = fakeClient();
+      let exited!: () => void;
+      const done = new Promise<void>((r) => {
+        exited = r;
+      });
+      try {
+        installChildFatalHandlers(
+          {
+            ...client,
+            captureException: (e) => {
+              order.push("capture");
+              client.captureException(e);
+            },
+            flush: async () => {
+              await Promise.resolve();
+              order.push("flush");
+              calls.flushed++;
+            },
+          },
+          (code) => {
+            order.push(`exit:${code}`);
+            exited();
+          },
+        );
+        expect(process.listenerCount("uncaughtException")).toBe(1);
+        expect(process.listenerCount("unhandledRejection")).toBe(1);
+        const err = new Error(`fatal via ${event}`);
+        (process.emit as (e: string, ...a: unknown[]) => boolean)(event, err);
+        await done;
+        expect(calls.errors).toEqual([err]);
+        expect(order).toEqual(["capture", "flush", "exit:1"]);
+      } finally {
+        for (const e of EVENTS) process.removeAllListeners(e);
+        for (const [e, ls] of parked) {
+          for (const l of ls) process.on(e, l as (...a: unknown[]) => void);
+        }
+      }
+    });
+  }
 });
