@@ -309,6 +309,10 @@ jobs:
 
       - name: Integration tests
         timeout-minutes: 5
+        # DATABASE_URL enables scripts/test-integration-env.integration.test.ts
+        # (the agent role can CREATE DATABASE); skipped without it.
+        env:
+          DATABASE_URL: postgres://agent:agent@localhost:5432/agent_admin_test
         run: |
           echo "| Layer | Wall-clock |" >> "$GITHUB_STEP_SUMMARY"
           echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
@@ -317,6 +321,20 @@ jobs:
           bun run test:integration --coverage --coverage-reporter=lcov --coverage-dir=coverage/integration || rc=$?
           end=$(date +%s)
           echo "| integration | $((end - start))s (exit $rc) |" >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+      # Full `test:integration:env` run against fresh per-run databases, so
+      # every PR records its exit code and duration in the step summary.
+      - name: Integration tests (test:integration:env)
+        timeout-minutes: 5
+        env:
+          DATABASE_URL: postgres://agent:agent@localhost:5432/agent_admin_test
+        run: |
+          start=$(date +%s)
+          rc=0
+          bun run test:integration:env || rc=$?
+          end=$(date +%s)
+          echo "| integration:env | $((end - start))s (exit $rc) |" >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
 
       - name: Upload integration coverage
