@@ -280,8 +280,6 @@ describe("validateCredentialRouteInput", () => {
 /** In-memory double for the slice of PrismaClient the service uses. */
 function fakePrisma() {
   const rows: Record<string, unknown>[] = [];
-  const groups: Array<{ agentId: string; name: string; createdAt: Date }> = [];
-  const groupQueries: string[] = [];
   const agentState: { repos: string[]; apps: number; marketplaces: string[] } =
     { repos: [], apps: 0, marketplaces: [] };
   let seq = 0;
@@ -295,41 +293,6 @@ function fakePrisma() {
         agentState.marketplaces.map((source) => ({ source })),
     },
     rows,
-    groups,
-    groupQueries,
-    agentCredentialRouteGroup: {
-      findMany: async ({ where }: { where: { agentId: string } }) => {
-        groupQueries.push(where.agentId);
-        return groups
-          .filter((g) => g.agentId === where.agentId)
-          .sort((a, b) => a.name.localeCompare(b.name));
-      },
-      upsert: async ({
-        where,
-      }: {
-        where: { agentId_name: { agentId: string; name: string } };
-      }) => {
-        const { agentId, name } = where.agentId_name;
-        let g = groups.find((x) => x.agentId === agentId && x.name === name);
-        if (!g) {
-          g = { agentId, name, createdAt: new Date(Date.UTC(2026, 0, 2)) };
-          groups.push(g);
-        }
-        return g;
-      },
-      deleteMany: async ({
-        where,
-      }: {
-        where: { agentId: string; name: string };
-      }) => {
-        const i = groups.findIndex(
-          (x) => x.agentId === where.agentId && x.name === where.name,
-        );
-        if (i < 0) return { count: 0 };
-        groups.splice(i, 1);
-        return { count: 1 };
-      },
-    },
     agent: {
       findUnique: async ({ where }: { where: { id: string } }) =>
         where.id === "a1"
@@ -553,11 +516,10 @@ describe("AgentCredentialRouteService platform routes", () => {
     return { prisma, svc };
   };
 
-  it("no group rows and no operator step: every group is on for the agent", async () => {
+  it("no operator step: every group is on for the agent", async () => {
     const { prisma, svc } = make();
     prisma.agentState.repos = ["acme/app"];
     await svc.create("a1", httpRoute);
-    expect(prisma.groups).toEqual([]);
     expect((await svc.list("a1")).map((r) => r.name)).toEqual([
       "admin",
       "chat",
@@ -574,7 +536,6 @@ describe("AgentCredentialRouteService platform routes", () => {
       "task-store",
       "widgets-api",
     ]);
-    expect(await svc.listPlatformGroups("a1")).toEqual(["api", "git", "gh"]);
   });
 
   it("an unknown agent gets no generated routes", async () => {
@@ -657,27 +618,6 @@ describe("AgentCredentialRouteService platform routes", () => {
       ["platform:admin", URLS.adminUrl, "tools-value"],
       ["platform:chat", URLS.chatUrl, "chat-value"],
       ["platform:task-store", URLS.taskStoreUrl, "ts-value"],
-    ]);
-  });
-
-  it("setPlatformGroup is a no-op: switching a group off does not remove routes", async () => {
-    const { prisma, svc } = make();
-    expect(await svc.setPlatformGroup("a1", "api", true)).toEqual([
-      "api",
-      "git",
-      "gh",
-    ]);
-    expect(await svc.setPlatformGroup("a1", "api", false)).toEqual([
-      "api",
-      "git",
-      "gh",
-    ]);
-    expect(prisma.groups).toEqual([]);
-    expect((await svc.list("a1")).map((r) => r.name)).toEqual([
-      "admin",
-      "chat",
-      "gh",
-      "task-store",
     ]);
   });
 
@@ -797,16 +737,6 @@ describe("AgentCredentialRouteService platform routes", () => {
         { method: "POST", path: "/globex/lib/git-upload-pack" },
       ],
     });
-  });
-
-  it("422s an unknown group or agent", async () => {
-    const { svc } = make();
-    await expect(svc.setPlatformGroup("a1", "nope", true)).rejects.toThrow(
-      UnprocessableEntityError,
-    );
-    await expect(svc.setPlatformGroup("zz", "api", true)).rejects.toThrow(
-      UnprocessableEntityError,
-    );
   });
 });
 

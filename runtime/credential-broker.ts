@@ -149,9 +149,6 @@ export const BROKER_DROP_RESPONSE_HEADERS: ReadonlySet<string> = new Set([
 
 const MAX_AUDIT_PATH = 512;
 
-/** `GET` path listing the routes that currently hold a credential. */
-export const BROKER_STATUS_PATH: string = "/_status";
-
 function jsonError(status: number, error: string): Response {
   return Response.json({ error }, { status });
 }
@@ -230,19 +227,6 @@ export function createCredentialBrokerHandler(
       return jsonError(403, "host not allowed");
     }
 
-    if (method === "GET" && url.pathname === BROKER_STATUS_PATH) {
-      // Route names only, never a credential: lets the runtime redirect a
-      // child to a route only when the broker can serve it.
-      const tokensHeld = !(options.appTokens?.isEmpty ?? true);
-      const names = routes
-        .filter((r) =>
-          r.credentialSource === "github-app" ? tokensHeld : !!r.credential,
-        )
-        .map((r) => r.name);
-      finish("allowed", 200, null);
-      return Response.json({ credentialed: names });
-    }
-
     if (
       options.signedPush &&
       options.appTokens &&
@@ -303,7 +287,10 @@ export function createCredentialBrokerHandler(
         : route.credential;
     if (!credential) {
       finish("unavailable", 503, route.name);
-      return jsonError(503, "credential not available for this route");
+      return jsonError(
+        503,
+        `credential not available for route "${route.name}"`,
+      );
     }
 
     const headers = new Headers();

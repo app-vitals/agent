@@ -728,7 +728,6 @@ export async function startAdmin(
         agentGitHubAppService,
         agentMcpServerService,
         agentCredentialRouteService,
-        agentCredentialRouteGroupService: agentCredentialRouteService,
         ...(mcpOAuthConnectService ? { mcpOAuthConnectService } : {}),
         agentCronJobService,
         agentCronRunService,

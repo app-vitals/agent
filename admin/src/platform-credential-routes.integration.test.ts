@@ -116,7 +116,6 @@ describeOrSkip("platform credential routes (real DB)", () => {
       agentEnvService: envs,
       agentTokenService: tokens,
       agentCredentialRouteService: service,
-      agentCredentialRouteGroupService: service,
       sessionSecret: SESSION_SECRET,
       adminApiKeys: parseAdminApiKeys(
         `admin:${ADMIN_KEY}:*,ops:${OPS_KEY}:platform.ops,read:${READ_KEY}:platform.read`,
@@ -145,15 +144,7 @@ describeOrSkip("platform credential routes (real DB)", () => {
     await prisma.$disconnect();
   });
 
-  it("is on by default: no group rows, every platform route is generated", async () => {
-    expect(await service.listPlatformGroups(agentId)).toEqual([
-      "api",
-      "git",
-      "gh",
-    ]);
-    expect(
-      await prisma.agentCredentialRouteGroup.count({ where: { agentId } }),
-    ).toBe(0);
+  it("is on by default: every platform route is generated", async () => {
     expect(
       await prisma.agentCredentialRoute.count({ where: { agentId } }),
     ).toBe(1);
@@ -184,11 +175,6 @@ describeOrSkip("platform credential routes (real DB)", () => {
       accountId: await defaultAccountId(prisma),
     });
     try {
-      expect(
-        await prisma.agentCredentialRouteGroup.count({
-          where: { agentId: created.id },
-        }),
-      ).toBe(0);
       const res = await call(
         ADMIN_KEY,
         "GET",
@@ -272,9 +258,6 @@ describeOrSkip("platform credential routes (real DB)", () => {
       "task-store",
     ]);
     await prisma.agent.delete({ where: { id: agentId } });
-    expect(
-      await prisma.agentCredentialRouteGroup.count({ where: { agentId } }),
-    ).toBe(0);
   });
 
   it("collision: the generated route hides a stored one of the same name", async () => {
@@ -331,57 +314,16 @@ describeOrSkip("platform credential routes (real DB)", () => {
     expect((await call(null, "GET", `${base()}/resolved`)).status).toBe(401);
   });
 
-  it("rejects an unknown group or agent (422)", async () => {
-    await expect(
-      service.setPlatformGroup(agentId, "nope", true),
-    ).rejects.toThrow("group must be one of api");
-    await expect(
-      service.setPlatformGroup("no-such-agent", "api", true),
-    ).rejects.toThrow("agent not found");
-  });
-
-  describe("operator switch endpoint (10.2)", () => {
-    const sw = (token: string | null, group: string, enabled: unknown) =>
-      call(
-        token,
+  it("the group switch endpoint is gone", async () => {
+    for (const key of [ADMIN_KEY, OPS_KEY]) {
+      const res = await call(
+        key,
         "PUT",
-        `/agents/${agentId}/credential-route-groups/${group}`,
-        { enabled },
+        `/agents/${agentId}/credential-route-groups/api`,
+        { enabled: false },
       );
-
-    it("the switch is inert until 11.2 removes it: on or off, every route stays", async () => {
-      const on = await sw(OPS_KEY, "api", true);
-      expect(on.status).toBe(200);
-      expect(await on.json()).toEqual({ groups: ["api", "git", "gh"] });
-      const off = await sw(OPS_KEY, "api", false);
-      expect(off.status).toBe(200);
-      expect((await masked()).map((r) => r.name)).toContain("task-store");
-      expect((await resolved()).map((r) => r.name)).toContain("task-store");
-      expect(
-        await prisma.agentCredentialRouteGroup.count({ where: { agentId } }),
-      ).toBe(0);
-    });
-
-    it("tools, runtime and platform.read tokens are 403 and change nothing", async () => {
-      for (const token of [toolsKey, runtimeKey, otherRuntimeKey, READ_KEY]) {
-        expect((await sw(token, "api", true)).status).toBe(403);
-      }
-      expect((await sw(null, "api", true)).status).toBe(401);
-    });
-
-    it("422 on an unknown group or agent; 400 on a bad body", async () => {
-      expect((await sw(ADMIN_KEY, "nope", true)).status).toBe(422);
-      expect(
-        (
-          await call(
-            ADMIN_KEY,
-            "PUT",
-            "/agents/no-such-agent/credential-route-groups/api",
-            { enabled: true },
-          )
-        ).status,
-      ).toBe(422);
-      expect((await sw(ADMIN_KEY, "api", "yes")).status).toBe(400);
-    });
+      expect([404, 405]).toContain(res.status);
+    }
+    expect((await masked()).map((r) => r.name)).toContain("task-store");
   });
 });
