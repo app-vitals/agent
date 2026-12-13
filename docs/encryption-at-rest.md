@@ -18,7 +18,7 @@ Seven groups of stores use the shared crypto and are covered by the report (`SEC
 | MCP server credentials | `AgentMcpServer.credentialsEncrypted` |
 | Credential-route literals | `AgentCredentialRoute.literalEncrypted` |
 | MCP OAuth tokens | `McpOAuthConnection` `clientSecretEncrypted`, `accessTokenEncrypted`, `refreshTokenEncrypted` |
-| Account registry credentials | `AccountRegistry.credentialEncrypted` (write-only; the service reads only a presence flag) |
+| Account registry credentials | `AccountRegistry.credentialEncrypted` (write-only on the API, which returns only a `hasCredential` flag; decrypted only by the image-registration path in `admin/src/account-image-registration.ts` to pull from the registry) |
 
 Not in the report, because they already use strict crypto and refuse plain text: the enterprise GitHub App private key, `SlackConfigToken` tokens and the in-flight `McpOAuthRequest` sign-in state. The legacy `Agent.slackBotToken` and `Agent.anthropicApiKey` columns have no reader or writer.
 

@@ -1,7 +1,7 @@
 /**
  * admin/src/account-route-auth-sweep.smoke.test.ts
  *
- * Every route of the accounts, principals, audit-events, agent-templates, account-repo-lookup,
+ * Every route of the accounts, account-images, principals, audit-events, agent-templates, account-repo-lookup,
  * account-allowed-services and GitHub Enterprise API apps must reject an unauthenticated request, or be
  * on an explicit public list with a reason. Mounted in-process with in-memory
  * fakes (no DB); each fake throws if an unauthenticated request reaches it.
@@ -14,6 +14,7 @@ import {
   type SweepApp,
   sweepRouteAuth,
 } from "@app-vitals/agent-lib/route-auth-sweep";
+import { createAccountImagesApp } from "./account-images-api.ts";
 import { createAccountAllowedServicesApp } from "./account-allowed-services-api.ts";
 import { createAccountRepoLookupApp } from "./account-repo-lookup-api.ts";
 import { createAccountsApp } from "./accounts-api.ts";
@@ -53,6 +54,16 @@ const apps: Array<[string, () => SweepApp]> = [
         ...base,
         accountService: unreachable(),
         accountLifecycle: unreachable(),
+      }),
+  ],
+  [
+    "account-images",
+    () =>
+      createAccountImagesApp({
+        ...base,
+        registries: unreachable(),
+        images: unreachable(),
+        registration: unreachable(),
       }),
   ],
   [

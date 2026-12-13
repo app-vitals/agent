@@ -13,6 +13,7 @@ import {
   AccountImageService,
   AccountRegistryService,
 } from "./account-images.ts";
+import { AgentService } from "./agents.ts";
 import { ConflictError } from "./errors.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { defaultAccountId } from "./test-support/fixture-account.ts";
@@ -101,6 +102,30 @@ describeOrSkip("account registries and images", () => {
     await imgs.delete(accountId, img.id);
     await regs.delete(accountId, reg.id);
     expect(await regs.list(accountId)).toEqual([]);
+  });
+
+  it("updateSelfHosted assigns and clears imageId, read back by getDetail", async () => {
+    const reg = await regs.create(accountId, {
+      name: "main",
+      host: "registry.example.test",
+    });
+    const img = await imgs.create(accountId, {
+      registryId: reg.id,
+      repository: "team/app",
+      tag: "1.0",
+      digest: "sha256:made-up",
+      resolvedAt: new Date("2026-06-01T00:00:00Z"),
+    });
+    const agent = await prisma.agent.create({
+      data: { accountId, name: "Image Agent" },
+    });
+    const agents = new AgentService(prisma);
+
+    await agents.updateSelfHosted(agent.id, { imageId: img.id });
+    expect((await agents.getDetail(agent.id))?.imageId).toBe(img.id);
+
+    await agents.updateSelfHosted(agent.id, { imageId: null });
+    expect((await agents.getDetail(agent.id))?.imageId).toBeNull();
   });
 
   it("creates agents without an image (nullable column)", async () => {

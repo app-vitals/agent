@@ -79,6 +79,13 @@ export interface CreateImageInput {
   platformBaseVersion?: string | null;
 }
 
+export interface ImageResolutionInput {
+  digest: string;
+  resolvedAt: Date;
+  /** Omitted keeps the stored value; null clears it. */
+  platformBaseVersion?: string | null;
+}
+
 export interface AccountImageView {
   id: string;
   accountId: string;
@@ -189,6 +196,21 @@ export class AccountRegistryService {
     return toRegistryView(row);
   }
 
+  /**
+   * The decrypted pull credential, for the registry client only. Never
+   * returned through the API, logged or audited. Null when none is stored.
+   */
+  async getCredential(accountId: string, id: string): Promise<string | null> {
+    const row = await this.prisma.accountRegistry.findFirst({
+      where: { id, accountId },
+      select: { credentialEncrypted: true },
+    });
+    if (!row) throw new NotFoundError("Registry not found");
+    return row.credentialEncrypted === null
+      ? null
+      : this.crypto.decrypt(row.credentialEncrypted);
+  }
+
   async delete(accountId: string, id: string): Promise<void> {
     await this.get(accountId, id);
     const images = await this.prisma.accountImage.count({
@@ -250,6 +272,25 @@ export class AccountImageService {
     });
     if (!row) throw new NotFoundError("Image not found");
     return row;
+  }
+
+  /** Records a fresh resolution of the image's tag. */
+  async updateResolution(
+    accountId: string,
+    id: string,
+    input: ImageResolutionInput,
+  ): Promise<AccountImageView> {
+    await this.get(accountId, id);
+    return this.prisma.accountImage.update({
+      where: { id },
+      data: {
+        digest: input.digest,
+        resolvedAt: input.resolvedAt,
+        ...(input.platformBaseVersion !== undefined
+          ? { platformBaseVersion: input.platformBaseVersion }
+          : {}),
+      },
+    });
   }
 
   async delete(accountId: string, id: string): Promise<void> {
