@@ -176,3 +176,50 @@ describe("parseServicesRejection", () => {
     });
   });
 });
+
+describe("renderAgentServicesCard readiness (AENV-3.4)", () => {
+  it("lists each service's readiness with a reset button", () => {
+    const html = renderAgentServicesCard("agent-1", {
+      text: "",
+      readiness: [
+        { service: "db", state: "ready" },
+        { service: "cache", state: "not_ready" },
+        { service: "queue", state: "missing" },
+      ],
+    });
+    expect(html).toContain('data-service-readiness="db"');
+    expect(html).toContain('data-state="ready"');
+    expect(html).toContain('data-state="not_ready"');
+    expect(html).toContain('data-state="missing"');
+    expect(html).toContain("Not ready");
+    expect(html).toContain('action="/admin/agents/agent-1/services/db/reset"');
+    expect(html).toContain("Reset");
+  });
+
+  it("renders no readiness list without services", () => {
+    expect(renderAgentServicesCard("agent-1", { text: "" })).not.toContain(
+      "data-service-readiness",
+    );
+    expect(
+      renderAgentServicesCard("agent-1", { text: "", readiness: [] }),
+    ).not.toContain("data-service-readiness");
+  });
+
+  it("escapes service names in text and path", () => {
+    const html = renderAgentServicesCard("agent-1", {
+      text: "",
+      readiness: [{ service: "<b>x/y", state: "ready" }],
+    });
+    expect(html).not.toContain("<b>");
+    expect(html).toContain("/services/%3Cb%3Ex%2Fy/reset");
+  });
+
+  it("shows a reset notice or error", () => {
+    const html = renderAgentServicesCard("agent-1", {
+      text: "",
+      readiness: [{ service: "db", state: "ready" }],
+      resetNotice: "Service db restarted.",
+    });
+    expect(html).toContain("Service db restarted.");
+  });
+});

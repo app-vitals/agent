@@ -32,11 +32,6 @@ import { callerLabel } from "@app-vitals/agent-lib/request-context";
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
-import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
-import {
-  type ServicesMap,
-  toServicesMap,
-} from "./account-service-allowlist.ts";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import {
   ACCOUNT_CREATE_ERROR_MESSAGES,
@@ -46,6 +41,10 @@ import {
   isAccountCreateErrorCode,
 } from "./account-agent-create.ts";
 import type { AccountImageService } from "./account-images.ts";
+import {
+  type ServicesMap,
+  toServicesMap,
+} from "./account-service-allowlist.ts";
 import type { IsAdminSession } from "./admin-session.ts";
 import {
   reconcileAgentAfterAccountChange,
@@ -85,6 +84,7 @@ import {
   type AgentProvisioner,
   hasPerAgentIdentity,
 } from "./agent-provisioner.ts";
+import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import { AGENT_TEMPLATE_ITEM_KINDS } from "./agent-template-items.ts";
 import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import { type AgentTokenService, agentTokenKindOf } from "./agent-tokens.ts";
@@ -219,7 +219,6 @@ import {
   type ModelBreakdownEntry,
   OkSchema,
   PatchAgentBodySchema,
-  ServicesRejectionSchema,
   PatchAgentCronJobBodySchema,
   PatchAgentCronRunBodySchema,
   PatchAgentPluginBodySchema,
@@ -227,6 +226,7 @@ import {
   PluginNameQuerySchema,
   PutBakedMarketplacesBodySchema,
   PutGitHubInstallationsBodySchema,
+  ServicesRejectionSchema,
   SetCredentialRouteGroupBodySchema,
   TokenIdParamSchema,
   ToolIdParamSchema,
@@ -242,6 +242,7 @@ import {
   previewRepoRemovalWork,
 } from "./repo-removal-open-work.ts";
 import type { SelfServeConfig } from "./self-serve-config.ts";
+import type { ServiceReadinessState } from "./service-readiness.ts";
 import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 import { managedReconcileTargets } from "./startup-policy-reconcile.ts";
@@ -594,6 +595,13 @@ const ProvisionSkippedResultSchema = z
   })
   .openapi("ProvisionSkippedResult");
 
+const ServiceReadinessSchema = z
+  .object({
+    service: z.string().openapi({ example: "db" }),
+    state: z.enum(["ready", "not_ready", "missing"]),
+  })
+  .openapi("ServiceReadiness");
+
 const GetAgentResultSchema = z
   .object({
     id: z.string(),
@@ -641,6 +649,15 @@ const GetAgentResultSchema = z
     imageId: z.string().nullable().optional().openapi({ example: "clx3ghi" }),
     /** AENV-2.3: normalized services map ({ name: { image: pinned ref, ... } }); null when none. */
     services: z.record(z.string(), z.unknown()).nullable().optional(),
+    /**
+     * AENV-3.4: readiness of each configured service pod, in services order.
+     * Empty when the agent has no services. Only the GET /agents/{id} status
+     * read fills it; a service whose state cannot be read is reported not_ready.
+     */
+    serviceReadiness: z
+      .array(ServiceReadinessSchema)
+      .optional()
+      .openapi({ example: [{ service: "db", state: "ready" }] }),
     /**
      * PMK-1.4: names of the marketplaces baked into the agent's image, as last
      * reported by the runtime at boot. Read-only: only the runtime-authenticated
@@ -1047,6 +1064,28 @@ const getAgentRoute = createRoute({
     },
     403: { description: "Forbidden", ...jsonError },
     404: { description: "Agent not found", ...jsonError },
+  },
+});
+
+const resetAgentServiceRoute = createRoute({
+  method: "post",
+  path: "/agents/{id}/services/{service}/reset",
+  summary: "Reset one of the agent's services",
+  description:
+    "Admin-only, same access as PATCH /agents/{id}. Restarts the service's pods (a rollout restart), discarding its ephemeral data, and returns the service's readiness as read right after the restart (typically not_ready until the new pod is up; poll GET /agents/{id} `serviceReadiness`). 404 when the agent or the service is not found; 503 when this deployment has no service pods.",
+  request: {
+    params: AgentIdParamSchema.extend({
+      service: z.string().openapi({ example: "db" }),
+    }),
+  },
+  responses: {
+    200: {
+      description: "Service restarted",
+      content: { "application/json": { schema: ServiceReadinessSchema } },
+    },
+    403: { description: "Forbidden", ...jsonError },
+    404: { description: "Agent or service not found", ...jsonError },
+    503: { description: "Service pods are not available", ...jsonError },
   },
 });
 
@@ -2860,7 +2899,58 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     if (!agent) {
       throw new NotFoundError(`agent ${agentId} not found`);
     }
-    return c.json(serializeAgent(agent), 200);
+    const serviceNames = Object.keys(toServicesMap(agent.services) ?? {});
+    return c.json(
+      {
+        ...serializeAgent(agent),
+        serviceReadiness: await readServiceReadiness(agentId, serviceNames),
+      },
+      200,
+    );
+  });
+
+  // AENV-3.4: readiness of each configured service. A provisioner that cannot
+  // report, or a failed read, never fails the status read: the services are
+  // reported not_ready (not confirmed ready) rather than dropped.
+  async function readServiceReadiness(
+    agentId: string,
+    serviceNames: string[],
+  ): Promise<Array<{ service: string; state: ServiceReadinessState }>> {
+    if (serviceNames.length === 0) return [];
+    try {
+      if (provisioner.serviceReadiness) {
+        return await provisioner.serviceReadiness(agentId, serviceNames);
+      }
+    } catch {
+      // fall through to not_ready
+    }
+    return serviceNames.map((service) => ({
+      service,
+      state: "not_ready" as const,
+    }));
+  }
+
+  // POST /agents/:id/services/:service/reset — AENV-3.4. Same gate as PATCH;
+  // the auth middleware already scopes session members to the agent's account.
+  app.openapi(resetAgentServiceRoute, async (c) => {
+    if (!isAdminOrSessionMember(c)) {
+      throw new ForbiddenError("Admin access required to reset a service");
+    }
+    requireScope(c, "ops");
+    const { id: agentId, service } = c.req.valid("param");
+    const agent = await agentService.getDetail(agentId);
+    if (!agent) {
+      throw new NotFoundError(`agent ${agentId} not found`);
+    }
+    if (!Object.hasOwn(toServicesMap(agent.services) ?? {}, service)) {
+      throw new NotFoundError(`agent ${agentId} has no service ${service}`);
+    }
+    if (!provisioner.resetService) {
+      throw new ApiError(503, "service pods are not available");
+    }
+    await provisioner.resetService(agentId, service);
+    const [readiness] = await readServiceReadiness(agentId, [service]);
+    return c.json(readiness ?? { service, state: "not_ready" as const }, 200);
   });
 
   // PATCH /agents/:id — update agent fields (selfHosted, repos)

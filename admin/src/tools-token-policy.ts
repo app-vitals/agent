@@ -436,6 +436,12 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
   },
   {
     method: "POST",
+    path: "/agents/{id}/services/{service}/reset",
+    decision: D,
+    note: ADMIN_ONLY,
+  },
+  {
+    method: "POST",
     path: "/agents/{id}/chat-credentials",
     decision: D,
     subpaths: true,

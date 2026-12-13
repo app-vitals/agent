@@ -354,6 +354,75 @@ export interface paths {
         };
         trace?: never;
     };
+    "/agents/{id}/services/{service}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset one of the agent's services
+         * @description Admin-only, same access as PATCH /agents/{id}. Restarts the service's pods (a rollout restart), discarding its ephemeral data, and returns the service's readiness as read right after the restart (typically not_ready until the new pod is up; poll GET /agents/{id} `serviceReadiness`). 404 when the agent or the service is not found; 503 when this deployment has no service pods.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    service: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Service restarted */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ServiceReadiness"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Agent or service not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Service pods are not available */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agents/{id}/repos": {
         parameters: {
             query?: never;
@@ -7159,6 +7228,15 @@ export interface components {
             } | null;
             /**
              * @example [
+             *       {
+             *         "service": "db",
+             *         "state": "ready"
+             *       }
+             *     ]
+             */
+            serviceReadiness?: components["schemas"]["ServiceReadiness"][];
+            /**
+             * @example [
              *       "example-marketplace",
              *       "shipwright"
              *     ]
@@ -7188,6 +7266,12 @@ export interface components {
             anthropicServiceAccountId: string | null;
             /** @example fdrl_01XYZ */
             anthropicFederationRuleId: string | null;
+        };
+        ServiceReadiness: {
+            /** @example db */
+            service: string;
+            /** @enum {string} */
+            state: "ready" | "not_ready" | "missing";
         };
         ServicesRejection: {
             /** @example not found */

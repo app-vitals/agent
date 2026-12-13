@@ -19,6 +19,10 @@ import {
 } from "./admin-ui-settings-layout.ts";
 import { escapeHtml } from "./admin-ui-styles.ts";
 import { formatImageReference } from "./allowed-service-reference.ts";
+import type {
+  ServiceReadiness,
+  ServiceReadinessState,
+} from "./service-readiness.ts";
 
 export const ADMIN_ALLOWED_SERVICES_PATH: string =
   "/admin/settings/allowed-services";
@@ -206,6 +210,50 @@ export interface AgentServicesCardOptions {
   rejectedImage?: string;
   /** Account to pre-select on the allowlist page. */
   accountId?: string | null;
+  /** Readiness of each configured service (AENV-3.4); empty or absent hides the list. */
+  readiness?: readonly ServiceReadiness[];
+  /** Confirmation shown after a reset (AENV-3.4). */
+  resetNotice?: string;
+  /** Failure shown after a reset (AENV-3.4). */
+  resetError?: string;
+}
+
+const READINESS_LABELS: Record<ServiceReadinessState, string> = {
+  ready: "Ready",
+  not_ready: "Not ready",
+  missing: "Missing",
+};
+
+const READINESS_BADGES: Record<ServiceReadinessState, string> = {
+  ready: "badge-green",
+  not_ready: "badge-warning",
+  missing: "badge-gray",
+};
+
+function readinessList(
+  agentId: string,
+  opts: AgentServicesCardOptions,
+): string {
+  const notices = `${
+    opts.resetNotice
+      ? `<div class="alert alert-success" data-services-reset-notice>${escapeHtml(opts.resetNotice)}</div>`
+      : ""
+  }${
+    opts.resetError
+      ? `<div class="alert alert-error" data-services-reset-error>${escapeHtml(opts.resetError)}</div>`
+      : ""
+  }`;
+  if (!opts.readiness || opts.readiness.length === 0) return notices;
+  const rows = opts.readiness
+    .map(
+      (r) => `<tr data-service-readiness="${escapeHtml(r.service)}">
+          <td class="mono">${escapeHtml(r.service)}</td>
+          <td><span class="badge ${READINESS_BADGES[r.state]}" data-state="${r.state}">${READINESS_LABELS[r.state]}</span></td>
+          <td><form method="POST" action="/admin/agents/${escapeHtml(encodeURIComponent(agentId))}/services/${escapeHtml(encodeURIComponent(r.service))}/reset" onsubmit="return confirm('Restart this service? Its data is discarded.')"><button type="submit" class="btn btn-secondary" style="font-size:12px;padding:3px 8px">Reset</button></form></td>
+        </tr>`,
+    )
+    .join("");
+  return `${notices}<table class="data-table" id="agent-services-readiness"><thead><tr><th>Service</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 /** The services field of the agent Configuration section (admins only). */
@@ -223,6 +271,7 @@ export function renderAgentServicesCard(
   return `<div class="card" id="agent-services-card">
       <div class="card-title">Services${renderHelpTip("agent-services", "Services")}</div>
       ${error}
+      ${readinessList(agentId, opts)}
       <p class="help-text">Compose-style block of sidecar services (image, environment, ports, command, healthcheck, volumes). Every image must be on the account's allowed services; saved images are pinned to the approved digest. Leave empty to clear.</p>
       <form method="POST" action="/admin/agents/${escapeHtml(encodeURIComponent(agentId))}/services" style="display:flex;flex-direction:column;gap:8px">
         <textarea name="services" class="form-input mono" rows="10" placeholder="services:&#10;  db:&#10;    image: postgres:16">${escapeHtml(opts.text)}</textarea>

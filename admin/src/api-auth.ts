@@ -121,6 +121,7 @@ export interface PlatformOpsRoute {
  */
 export const PLATFORM_OPS_ROUTES: readonly PlatformOpsRoute[] = [
   { method: "PATCH", path: "/agents/{id}" },
+  { method: "POST", path: "/agents/{id}/services/{service}/reset" },
   { method: "POST", path: "/agents/{id}/repos", subpaths: true },
   { method: "DELETE", path: "/agents/{id}/repos", subpaths: true },
   { method: "PATCH", path: "/agents/{id}/crons/{cronId}" },
