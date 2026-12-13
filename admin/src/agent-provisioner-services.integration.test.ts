@@ -90,16 +90,24 @@ describe("service pod provisioning", () => {
   let provisioner: KubernetesAgentProvisioner;
   const restore: Array<() => void> = [];
 
-  function build(over: Partial<KubernetesAgentProvisionerConfig> = {}) {
+  function build(
+    over: Partial<KubernetesAgentProvisionerConfig> = {},
+    generate: () => string = () => `cred-${++generated}`,
+  ) {
     return new KubernetesAgentProvisioner(k8s, tokens, {
       ...BASE,
       serviceEnvironment: {
         networking: k8s,
-        credentialGenerator: { generate: () => `cred-${++generated}` },
+        credentialGenerator: { generate },
       },
       ...over,
     });
   }
+  /** A generator whose first value collides with the agent's own token. */
+  const collidingFirst = () => {
+    const values = [`raw-${AGENT}`, "fresh-credential"];
+    return () => values.shift() ?? `cred-${++generated}`;
+  };
 
   beforeEach(() => {
     [k8s, calls] = recordCalls(emptyClient());
@@ -138,14 +146,14 @@ describe("service pod provisioning", () => {
         throw err;
       },
     );
-  const serviceObjectsExist = async (service: string) => {
-    const name = serviceResourceName(AGENT, service);
+  const serviceObjectsExist = async (service: string, agent = AGENT) => {
+    const name = serviceResourceName(agent, service);
     return {
       deployment: await exists(() => k8s.getDeployment(NS, name)),
       service: await exists(() => k8s.getService(NS, name)),
       networkPolicy: await exists(() => k8s.getNetworkPolicy(NS, name)),
       credentials: await exists(() =>
-        k8s.getSecret(NS, serviceCredentialSecretName(AGENT, service)),
+        k8s.getSecret(NS, serviceCredentialSecretName(agent, service)),
       ),
     };
   };
@@ -198,7 +206,6 @@ describe("service pod provisioning", () => {
     expect(await secretValue(ENV_SECRET, "REDIS_URL")).toBe(
       `redis://${serviceResourceName(AGENT, "redis")}.${NS}.svc:6379`,
     );
-    expect(credential).not.toBe(`raw-${AGENT}`);
     expect(JSON.stringify(await k8s.getDeployment(NS, AGENT))).not.toContain(
       credential,
     );
@@ -207,6 +214,33 @@ describe("service pod provisioning", () => {
     expect(calls.indexOf("createDeploymentManifest")).toBeGreaterThan(
       calls.lastIndexOf("createSecret"),
     );
+  });
+
+  it("never gives a service the agent's own token as its credential on provision", async () => {
+    provisioner = build({}, collidingFirst());
+    await provisioner.provisionWithServices(AGENT, { services: [POSTGRES] });
+
+    expect(
+      await secretValue(
+        serviceCredentialSecretName(AGENT, "postgres"),
+        "credential",
+      ),
+    ).toBe("fresh-credential");
+  });
+
+  it("never gives a service the agent's own token as its credential on reconcile", async () => {
+    provisioner = build({}, collidingFirst());
+    await provisioner.provision(AGENT);
+
+    const res = await provisioner.reconcile([target([POSTGRES])]);
+
+    expect(res.failed).toEqual([]);
+    expect(
+      await secretValue(
+        serviceCredentialSecretName(AGENT, "postgres"),
+        "credential",
+      ),
+    ).toBe("fresh-credential");
   });
 
   it("reconciles a steady state without writes and keeps the credentials", async () => {
@@ -381,13 +415,29 @@ describe("service pod provisioning", () => {
     expect(await exists(() => k8s.getSecret(NS, ENV_SECRET))).toBe(false);
     expect(await exists(() => k8s.getDeployment(NS, AGENT))).toBe(false);
     // Another agent's services are not touched.
-    expect(
-      await exists(() =>
-        k8s.getDeployment(NS, serviceResourceName("agent-b", "postgres")),
-      ),
-    ).toBe(true);
+    expect(await serviceObjectsExist("postgres", "agent-b")).toEqual(ALL);
     // Idempotent.
     await provisioner.deprovision(AGENT);
+  });
+
+  it("leaves another agent's service objects alone when reconcile removes this agent's services", async () => {
+    await provisioner.provisionWithServices(AGENT, {
+      services: [POSTGRES, REDIS],
+    });
+    await provisioner.provisionWithServices("agent-b", {
+      services: [POSTGRES, REDIS],
+    });
+
+    const res = await provisioner.reconcile([target([POSTGRES])]);
+    expect(res.failed).toEqual([]);
+    expect(await serviceObjectsExist("redis")).toEqual(NONE);
+    expect(await serviceObjectsExist("postgres", "agent-b")).toEqual(ALL);
+    expect(await serviceObjectsExist("redis", "agent-b")).toEqual(ALL);
+
+    await provisioner.reconcile([target([])]);
+    expect(await serviceObjectsExist("postgres")).toEqual(NONE);
+    expect(await serviceObjectsExist("postgres", "agent-b")).toEqual(ALL);
+    expect(await serviceObjectsExist("redis", "agent-b")).toEqual(ALL);
   });
 
   it("gives a tenant agent an egress policy and removes it with the services", async () => {
