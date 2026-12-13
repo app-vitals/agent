@@ -258,7 +258,7 @@ Whether the audited action succeeded, was denied by an access check, or failed w
 
 <h4 id="allowed-services">Allowed services</h4>
 
-The service images an account's agents may run beside them, such as a database. Add one by pasting a reference like `postgres:16`; the digest it resolves to is shown for you to confirm, and nothing is approved until you do.
+The service images an account's agents may run beside them, such as a database. Add one by pasting a reference like `postgres:16`; the digest it resolves to is shown for you to confirm, and nothing is approved until you do. Postgres-compatible images (`postgres`, `timescale/timescaledb`, `timescale/timescaledb-ha`, `pgvector/pgvector`, `postgis/postgis`) get a generated password, writable data directories under the read-only root, a default `PGDATA` and a `DATABASE_URL` for the agent; `timescaledb-ha` uses its own data path (`/home/postgres/pgdata/data`).
 
 Services always run the approved digest, even if the tag is later moved to a different image.
 

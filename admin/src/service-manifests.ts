@@ -63,6 +63,58 @@ const WRITABLE_DIRS: Record<ServiceKind, ReadonlyArray<[string, string]>> = {
   redis: [["data", "/data"]],
 };
 
+/** Image-specific layout of a Postgres-compatible image. */
+interface PostgresProfile {
+  /** Writable (name, path) emptyDirs; the first path is the data mount. */
+  dirs: ReadonlyArray<[string, string]>;
+  /** Default PGDATA: a subdirectory of the data mount. */
+  pgdata: string;
+  /** Extra env defaults (a service's own value wins). */
+  env: Readonly<Record<string, string>>;
+}
+
+const DEFAULT_POSTGRES_PROFILE: PostgresProfile = {
+  dirs: WRITABLE_DIRS.postgres,
+  pgdata: "/var/lib/postgresql/data/pgdata",
+  env: {},
+};
+
+/**
+ * TimescaleDB HA (also bundles pgvector and pgvectorscale) keeps its cluster
+ * under /home/postgres/pgdata/data and runs as the "postgres" user with HOME
+ * /home/postgres. Under uid 10001 we mount only pgdata (not all of
+ * /home/postgres, which would hide the image's own files) and point HOME at it.
+ */
+const TIMESCALEDB_HA_PROFILE: PostgresProfile = {
+  dirs: [
+    ["data", "/home/postgres/pgdata"],
+    ["run", "/var/run/postgresql"],
+  ],
+  pgdata: "/home/postgres/pgdata/data",
+  env: { HOME: "/home/postgres/pgdata" },
+};
+
+/** Repository names (last path segment) of Postgres-compatible images. */
+const POSTGRES_PROFILES: Readonly<Record<string, PostgresProfile>> = {
+  postgres: DEFAULT_POSTGRES_PROFILE,
+  // Derived from the official image: same layout.
+  timescaledb: DEFAULT_POSTGRES_PROFILE,
+  pgvector: DEFAULT_POSTGRES_PROFILE,
+  postgis: DEFAULT_POSTGRES_PROFILE,
+  "timescaledb-ha": TIMESCALEDB_HA_PROFILE,
+};
+
+function imageName(image: string): string | undefined {
+  const repository = image.split("@")[0] ?? "";
+  const last = repository.split("/").pop() ?? "";
+  return last.split(":")[0];
+}
+
+function postgresProfile(image: string): PostgresProfile {
+  const name = imageName(image);
+  return (name && POSTGRES_PROFILES[name]) || DEFAULT_POSTGRES_PROFILE;
+}
+
 export interface ServiceCredentialGenerator {
   generate(): string;
 }
@@ -178,13 +230,15 @@ const DEFAULT_PORTS: Record<ServiceKind, number> = {
 
 /**
  * The kind of a service image, from the last path segment of its repository
- * (tag and digest ignored): "postgres:16", "docker.io/library/postgres@sha256:…".
+ * (tag and digest ignored): "postgres:16", Postgres-compatible images
+ * such as "timescale/timescaledb-ha:pg17" are "postgres" too, "docker.io/library/postgres@sha256:…".
  */
 export function serviceKind(image: string): ServiceKind | undefined {
-  const repository = image.split("@")[0] ?? "";
-  const last = repository.split("/").pop() ?? "";
-  const name = last.split(":")[0];
-  return name === "postgres" || name === "redis" ? name : undefined;
+  const name = imageName(image);
+  if (name === "redis") return "redis";
+  return name !== undefined && Object.hasOwn(POSTGRES_PROFILES, name)
+    ? "postgres"
+    : undefined;
 }
 
 /** Env var prefix for a service: upper-cased, non-alphanumerics as "_". */
@@ -366,7 +420,12 @@ function buildDeployment(
   });
 
   const kind = serviceKind(svc.image);
-  for (const [volName, path] of kind ? WRITABLE_DIRS[kind] : []) {
+  const pg = kind === "postgres" ? postgresProfile(svc.image) : undefined;
+  for (const [volName, path] of pg
+    ? pg.dirs
+    : kind
+      ? WRITABLE_DIRS[kind]
+      : []) {
     if (mounts.some((m) => m.mountPath === path)) continue;
     const unique = volumes.some((x) => x.name === volName)
       ? `${volName}-default`
@@ -410,8 +469,11 @@ function buildDeployment(
       // crash-loops unless its data directory is a subdirectory of it.
       ...(serviceKind(svc.image) === "postgres" &&
       svc.environment.PGDATA === undefined
-        ? [{ name: "PGDATA", value: "/var/lib/postgresql/data/pgdata" }]
+        ? [{ name: "PGDATA", value: pg?.pgdata ?? "" }]
         : []),
+      ...Object.entries(pg?.env ?? {})
+        .filter(([k]) => svc.environment[k] === undefined)
+        .map(([k, v]) => ({ name: k, value: v })),
       {
         name: CREDENTIAL_ENV,
         valueFrom: { secretKeyRef: { name: secretName, key: CREDENTIAL_KEY } },

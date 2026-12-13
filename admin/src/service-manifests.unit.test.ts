@@ -537,6 +537,91 @@ describe("postgres PGDATA default", () => {
   });
 });
 
+describe("postgres-compatible images", () => {
+  const TS = "timescale/timescaledb-ha:pg17";
+  const render1 = (image: string, environment: Record<string, string> = {}) =>
+    renderServiceEnvironment(
+      opts({
+        services: [{ name: "db", image, environment, ports: [], volumes: [] }],
+      }),
+    );
+  const container = (image: string, environment?: Record<string, string>) =>
+    render1(image, environment).deployments[0]?.spec.template.spec
+      .containers[0];
+
+  it("recognises well-known Postgres-compatible images", () => {
+    for (const image of [
+      TS,
+      "timescale/timescaledb:latest-pg16",
+      "pgvector/pgvector:pg17",
+      "postgis/postgis:16-3.4",
+    ])
+      expect(serviceKind(image)).toBe("postgres");
+    expect(serviceKind("example/timescaledb-exporter:1")).toBeUndefined();
+    expect(serviceKind("constructor")).toBeUndefined();
+  });
+
+  it("gives timescaledb-ha its own data paths, password and port", () => {
+    const c = container(TS);
+    expect(c?.volumeMounts?.map((m) => m.mountPath)).toEqual([
+      "/tmp",
+      "/home/postgres/pgdata",
+      "/var/run/postgresql",
+    ]);
+    const env = Object.fromEntries(
+      (c?.env ?? []).map((e) => [e.name, e.value ?? "secret"]),
+    );
+    expect(env.PGDATA).toBe("/home/postgres/pgdata/data");
+    expect(env.HOME).toBe("/home/postgres/pgdata");
+    expect(c?.env?.some((e) => e.name === "POSTGRES_PASSWORD")).toBe(true);
+    expect(c?.ports).toEqual([{ containerPort: 5432, protocol: "TCP" }]);
+  });
+
+  it("keeps hardening for timescaledb-ha", () => {
+    expect(container(TS)?.securityContext).toMatchObject({
+      runAsNonRoot: true,
+      runAsUser: 10001,
+      privileged: false,
+      allowPrivilegeEscalation: false,
+      readOnlyRootFilesystem: true,
+      capabilities: { drop: ["ALL"] },
+    });
+  });
+
+  it("lets the service override PGDATA and HOME", () => {
+    const c = container(TS, { PGDATA: "/x", HOME: "/h" });
+    expect(c?.env?.filter((e) => e.name === "PGDATA")).toEqual([
+      { name: "PGDATA", value: "/x" },
+    ]);
+    expect(c?.env?.filter((e) => e.name === "HOME")).toEqual([
+      { name: "HOME", value: "/h" },
+    ]);
+  });
+
+  it("official-layout variants keep the postgres layout and no HOME", () => {
+    const c = container("pgvector/pgvector:pg17");
+    expect(c?.volumeMounts?.map((m) => m.mountPath)).toContain(
+      "/var/lib/postgresql/data",
+    );
+    expect(c?.env?.some((e) => e.name === "HOME")).toBe(false);
+  });
+
+  it("sets DATABASE_URL for a timescaledb-ha service", () => {
+    const out = buildServiceConnectionEnv({
+      agentId: "a",
+      namespace: "ns",
+      services: [
+        { name: "db", image: TS, environment: {}, ports: [], volumes: [] },
+      ],
+      credentials: { db: "pw" },
+      secretName: "s",
+    });
+    expect(out.secretData.DATABASE_URL).toBe(
+      "postgresql://postgres:pw@a-db.ns.svc:5432/postgres",
+    );
+  });
+});
+
 describe("serviceKind / serviceEnvPrefix", () => {
   it("recognises postgres and redis images by repository name", () => {
     expect(serviceKind("postgres:16")).toBe("postgres");
