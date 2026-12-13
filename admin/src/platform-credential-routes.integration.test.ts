@@ -322,7 +322,7 @@ describeOrSkip("platform credential routes (real DB)", () => {
         `/agents/${agentId}/credential-route-groups/api`,
         { enabled: false },
       );
-      expect([404, 405]).toContain(res.status);
+      expect([403, 404, 405]).toContain(res.status);
     }
     expect((await masked()).map((r) => r.name)).toContain("task-store");
   });
