@@ -918,3 +918,143 @@ describe("writable data directories under a read-only root", () => {
     expect(mounts(bare("example/app:1"))).toEqual(["/tmp"]);
   });
 });
+
+describe("generic database services", () => {
+  const MYSQL: NormalizedService = {
+    name: "mysql",
+    image: "mysql:8",
+    environment: { MYSQL_DATABASE: "app/db" },
+    ports: ["3306"],
+    volumes: [
+      {
+        name: "data",
+        target: "/var/lib/mysql",
+        readOnly: false,
+        storage: "ephemeral",
+      },
+    ],
+    user: "999:998",
+    credentialEnv: ["MYSQL_ROOT_PASSWORD"],
+    connection: {
+      env: "DATABASE_URL",
+      url: "mysql://root:{credential}@{host}:{port}/{env.MYSQL_DATABASE}",
+    },
+  };
+  const render = (svc: NormalizedService) =>
+    renderServiceEnvironment(opts({ services: [svc] })).deployments[0]?.spec
+      .template.spec;
+
+  it("runs as the configured non-root user, still hardened", () => {
+    const pod = render(MYSQL);
+    const sc = pod?.containers[0]?.securityContext;
+    expect(sc?.runAsUser).toBe(999);
+    expect(sc?.runAsGroup).toBe(998);
+    expect(sc?.runAsNonRoot).toBe(true);
+    expect(sc?.privileged).toBe(false);
+    expect(sc?.readOnlyRootFilesystem).toBe(true);
+    expect(pod?.securityContext?.fsGroup).toBe(998);
+  });
+
+  it("defaults to uid 10001 with no user", () => {
+    const sc = render({ ...MYSQL, user: undefined })?.containers[0]
+      ?.securityContext;
+    expect(sc?.runAsUser).toBe(10001);
+  });
+
+  it("passes the generated credential into the declared variables", () => {
+    const env = render(MYSQL)?.containers[0]?.env ?? [];
+    const pw = env.find((e) => e.name === "MYSQL_ROOT_PASSWORD");
+    expect(pw && "valueFrom" in pw && pw.valueFrom?.secretKeyRef?.key).toBe(
+      "credential",
+    );
+  });
+
+  it("a service's own value for a credential variable wins", () => {
+    const env =
+      render({ ...MYSQL, environment: { MYSQL_ROOT_PASSWORD: "x" } })
+        ?.containers[0]?.env ?? [];
+    expect(env.filter((e) => e.name === "MYSQL_ROOT_PASSWORD")).toHaveLength(1);
+  });
+
+  it("builds the declared connection url with the encoded credential", () => {
+    const out = buildServiceConnectionEnv({
+      agentId: "a",
+      namespace: "ns",
+      services: [MYSQL],
+      credentials: { mysql: "p/w" },
+      secretName: "s",
+    });
+    expect(out.secretData.DATABASE_URL).toBe(
+      "mysql://root:p%2Fw@a-mysql.ns.svc:3306/app%2Fdb",
+    );
+  });
+
+  it("makes a Postgres image without a profile work from its block alone", () => {
+    const svc: NormalizedService = {
+      name: "db",
+      image: "example/pg-variant:16",
+      environment: {},
+      ports: ["5432"],
+      volumes: [],
+      credentialEnv: ["POSTGRES_PASSWORD"],
+      connection: {
+        env: "DATABASE_URL",
+        url: "postgresql://postgres:{credential}@{host}:{port}/postgres",
+      },
+    };
+    expect(serviceKind(svc.image)).toBeUndefined();
+    const out = buildServiceConnectionEnv({
+      agentId: "a",
+      namespace: "ns",
+      services: [svc],
+      credentials: { db: "pw" },
+      secretName: "s",
+    });
+    expect(out.secretData.DATABASE_URL).toBe(
+      "postgresql://postgres:pw@a-db.ns.svc:5432/postgres",
+    );
+  });
+
+  it("a declared connection replaces the built-in url; the first claim of a variable wins", () => {
+    const pg: NormalizedService = {
+      name: "pg",
+      image: "postgres:16",
+      environment: {},
+      ports: [],
+      volumes: [],
+    };
+    const build = (services: NormalizedService[]) =>
+      buildServiceConnectionEnv({
+        agentId: "a",
+        namespace: "ns",
+        services,
+        credentials: { pg: "pw", mysql: "mw" },
+        secretName: "s",
+      }).secretData;
+    expect(build([pg]).DATABASE_URL).toBe(
+      "postgresql://postgres:pw@a-pg.ns.svc:5432/postgres",
+    );
+    expect(build([pg, MYSQL]).DATABASE_URL).toStartWith("mysql://");
+    const second = {
+      ...MYSQL,
+      name: "mysql2",
+      connection: { env: "DATABASE_URL", url: "x://{host}" },
+    };
+    expect(build([MYSQL, second]).DATABASE_URL).toStartWith("mysql://");
+  });
+
+  it("never replaces a <SERVICE>_HOST entry", () => {
+    const svc = {
+      ...MYSQL,
+      connection: { env: "MYSQL_HOST", url: "x://{host}" },
+    };
+    const out = buildServiceConnectionEnv({
+      agentId: "a",
+      namespace: "ns",
+      services: [svc],
+      credentials: {},
+      secretName: "s",
+    });
+    expect(out.secretData.MYSQL_HOST).toBe("a-mysql.ns.svc");
+  });
+});

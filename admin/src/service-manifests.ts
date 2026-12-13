@@ -44,8 +44,17 @@ const CREDENTIAL_ENV = "SHIPWRIGHT_SERVICE_CREDENTIAL";
 /** Maximum attempts to draw a credential that differs from the agent's own. */
 const MAX_CREDENTIAL_ATTEMPTS = 5;
 
-/** Non-root uid/gid service containers run as. */
+/** Non-root uid/gid service containers run as unless a service sets `user`. */
 const SERVICE_RUN_AS = 10001;
+
+/** The uid and gid of a service's `user` ("uid" or "uid:gid"), validated non-root. */
+function runAs(svc: NormalizedService): { uid: number; gid: number } {
+  if (svc.user === undefined) {
+    return { uid: SERVICE_RUN_AS, gid: SERVICE_RUN_AS };
+  }
+  const [uid, gid = uid] = svc.user.split(":").map(Number) as [number, number?];
+  return { uid, gid: gid ?? uid };
+}
 
 const TMP_VOLUME = "tmp";
 
@@ -420,6 +429,7 @@ function buildDeployment(
     });
   });
 
+  const { uid, gid } = runAs(svc);
   const kind = serviceKind(svc.image);
   const pg = kind === "postgres" ? postgresProfile(svc.image) : undefined;
   for (const [volName, path] of pg
@@ -475,6 +485,15 @@ function buildDeployment(
       ...Object.entries(pg?.env ?? {})
         .filter(([k]) => svc.environment[k] === undefined)
         .map(([k, v]) => ({ name: k, value: v })),
+      // Variables the image reads its password from (a service's own value wins).
+      ...(svc.credentialEnv ?? [])
+        .filter((k) => svc.environment[k] === undefined)
+        .map((k) => ({
+          name: k,
+          valueFrom: {
+            secretKeyRef: { name: secretName, key: CREDENTIAL_KEY },
+          },
+        })),
       {
         name: CREDENTIAL_ENV,
         valueFrom: { secretKeyRef: { name: secretName, key: CREDENTIAL_KEY } },
@@ -504,8 +523,8 @@ function buildDeployment(
     ...(probe ? { readinessProbe: probe } : {}),
     securityContext: {
       runAsNonRoot: true,
-      runAsUser: SERVICE_RUN_AS,
-      runAsGroup: SERVICE_RUN_AS,
+      runAsUser: uid,
+      runAsGroup: gid,
       privileged: false,
       allowPrivilegeEscalation: false,
       readOnlyRootFilesystem: true,
@@ -543,9 +562,9 @@ function buildDeployment(
           automountServiceAccountToken: false,
           securityContext: {
             runAsNonRoot: true,
-            runAsUser: SERVICE_RUN_AS,
-            runAsGroup: SERVICE_RUN_AS,
-            fsGroup: SERVICE_RUN_AS,
+            runAsUser: uid,
+            runAsGroup: gid,
+            fsGroup: gid,
             seccompProfile: { type: "RuntimeDefault" },
           },
           containers: [container],
@@ -756,6 +775,26 @@ function postgresUrl(
 }
 
 /**
+ * Fill a connection url template: `{host}`, `{port}`, `{credential}` and
+ * `{env.NAME[:-default]}` (from the service's environment), URL-encoded.
+ */
+function connectionUrl(
+  svc: NormalizedService,
+  template: string,
+  host: string,
+  port: number,
+  credential: string,
+): string {
+  return template.replace(/\{([^{}]*)\}/g, (_, name: string) => {
+    if (name === "host") return host;
+    if (name === "port") return String(port);
+    if (name === "credential") return encodeURIComponent(credential);
+    const [key = "", fallback = ""] = name.slice("env.".length).split(":-");
+    return encodeURIComponent(svc.environment[key] || fallback);
+  });
+}
+
+/**
  * The agent's service connection env: `<SERVICE>_HOST` (the Service's
  * in-cluster DNS name) and `<SERVICE>_PORT` for every service, `DATABASE_URL`
  * for the first postgres service and `REDIS_URL` for the first redis one. All
@@ -769,6 +808,7 @@ export function buildServiceConnectionEnv(
   const data: Record<string, string> = {};
   let databaseUrl: string | undefined;
   let redisUrl: string | undefined;
+  const custom: Array<[string, string]> = [];
   for (const svc of opts.services) {
     const prefix = serviceEnvPrefix(svc.name);
     if (`${prefix}_HOST` in data) continue;
@@ -778,7 +818,18 @@ export function buildServiceConnectionEnv(
     if (port !== undefined) data[`${prefix}_PORT`] = String(port);
     const kind = serviceKind(svc.image);
     if (port === undefined) continue;
-    if (kind === "postgres" && databaseUrl === undefined) {
+    if (svc.connection) {
+      custom.push([
+        svc.connection.env,
+        connectionUrl(
+          svc,
+          svc.connection.url,
+          host,
+          port,
+          opts.credentials[svc.name] ?? "",
+        ),
+      ]);
+    } else if (kind === "postgres" && databaseUrl === undefined) {
       databaseUrl = postgresUrl(
         svc,
         host,
@@ -791,6 +842,17 @@ export function buildServiceConnectionEnv(
   }
   if (databaseUrl !== undefined) data.DATABASE_URL = databaseUrl;
   if (redisUrl !== undefined) data.REDIS_URL = redisUrl;
+  // A service's own connection wins over a built-in default; the first service
+  // providing a given variable keeps it.
+  const claimed = new Set<string>();
+  for (const [env, url] of custom) {
+    if (claimed.has(env)) continue;
+    // Never replace a <SERVICE>_HOST/_PORT entry; only a built-in URL default.
+    if (env in data && !(env === "DATABASE_URL" || env === "REDIS_URL"))
+      continue;
+    claimed.add(env);
+    data[env] = url;
+  }
 
   const keys = Object.keys(data);
   if (keys.length === 0) return { secretData: {}, env: [] };
