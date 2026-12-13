@@ -46,12 +46,7 @@ import {
   toServicesMap,
 } from "./account-service-allowlist.ts";
 import type { IsAdminSession } from "./admin-session.ts";
-import {
-  reconcileAgentAfterAccountChange,
-  reconcileAgentAfterPodServiceAccountChange,
-  reconcileAgentAfterServicesChange,
-  reconcileAgentAfterSpecialtyChange,
-} from "./agent-account-assignment.ts";
+import { reconcileAgentAfterWorkloadChange } from "./agent-account-assignment.ts";
 import {
   type AgentAskDeps,
   type AskChatClient,
@@ -3110,6 +3105,12 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const before = await readBeforeSettings(() =>
       agentService.getDetail(agentId),
     );
+    // AENV-9.1: a saved image only reaches the pod through a reconcile, so
+    // remember the value being replaced.
+    const previousImageId =
+      body.imageId !== undefined
+        ? ((await agentService.getDetail(agentId))?.imageId ?? null)
+        : undefined;
     const updated = await agentService
       .updateSelfHosted(agentId, {
         selfHosted: body.selfHosted,
@@ -3189,20 +3190,12 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       agentId,
       agent.restrictSlackToMembers,
     );
-    const reconcileWarning =
-      body.accountId !== undefined
-        ? await reconcileAgentAfterAccountChange(provisioner, agent)
-        : undefined;
     if (githubUsername !== undefined) {
       // Audit: caller name and agent id only — never the username value.
       console.info(
         `[agents-api] githubUsername changed: agent=${agentId} caller=${c.get("caller")?.name ?? "anonymous"}`,
       );
     }
-    const servicesWarning =
-      services !== undefined
-        ? await reconcileAgentAfterServicesChange(provisioner, agent)
-        : undefined;
     let specialtyWarning: string | undefined;
     if (previousSpecialty !== undefined) {
       // Audit: ids and names only — never the caller's key.
@@ -3218,41 +3211,43 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
           `specialty updated, but reconciling system crons failed: ${message}`,
         );
       }
-      const workloadWarning = await reconcileAgentAfterSpecialtyChange(
-        provisioner,
-        agent,
-      );
-      if (workloadWarning) warnings.push(workloadWarning);
       specialtyWarning = warnings.join("; ") || undefined;
     }
-    let podSaWarning: string | undefined;
+    const podSaChanged =
+      body.podServiceAccountName !== undefined &&
+      body.podServiceAccountName !== previousPodServiceAccountName;
     if (body.podServiceAccountName !== undefined) {
       // Audit: ids and names only — never the caller's key.
       console.info(
         `[agents-api] podServiceAccountName changed: agent=${agentId} old=${previousPodServiceAccountName ?? "null"} new=${body.podServiceAccountName ?? "null"} caller=${c.get("caller")?.name ?? "anonymous"}`,
       );
-      if (body.podServiceAccountName !== previousPodServiceAccountName) {
-        podSaWarning = await reconcileAgentAfterPodServiceAccountChange(
-          provisioner,
-          agent,
-          previousPodServiceAccountName,
-        );
-      }
     }
+    // One reconcile for everything that changed the workload inputs.
+    const workloadReasons = [
+      ...(body.accountId !== undefined ? ["account updated"] : []),
+      ...(body.imageId !== undefined && body.imageId !== previousImageId
+        ? ["image updated"]
+        : []),
+      ...(services !== undefined ? ["services updated"] : []),
+      ...(previousSpecialty !== undefined ? ["specialty updated"] : []),
+      ...(podSaChanged ? ["pod service account updated"] : []),
+    ];
+    const workloadWarning =
+      workloadReasons.length > 0
+        ? await reconcileAgentAfterWorkloadChange(
+            provisioner,
+            agent,
+            workloadReasons,
+            podSaChanged ? previousPodServiceAccountName : undefined,
+          )
+        : undefined;
     const blockWarnings = await blockRepoRemovalWork(
       deps.openWork,
       agentId,
       droppedRepos,
     );
     const warning =
-      [
-        slackWarning,
-        reconcileWarning,
-        servicesWarning,
-        specialtyWarning,
-        podSaWarning,
-        ...blockWarnings,
-      ]
+      [slackWarning, workloadWarning, specialtyWarning, ...blockWarnings]
         .filter(Boolean)
         .join("; ") || undefined;
     return c.json(serializeAgent(agent, warning), 200);
