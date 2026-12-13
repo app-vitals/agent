@@ -266,6 +266,19 @@ describe("account image provisioning", () => {
     expect(steady.updated).toEqual([]);
   });
 
+  it("a cleared registry credential removes the pull Secret on reconcile", async () => {
+    assigned.set("agent-a", assignment("sha256:aaa"));
+    await provisioner.provision("agent-a");
+    assigned.set("agent-a", assignment("sha256:aaa", false));
+    const res = await provisioner.reconcile([{ id: "agent-a" }]);
+    expect(res.updated).toEqual(["agent-a"]);
+    await expect(k8s.getSecret(NS, "agent-a-pull")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    const steady = await provisioner.reconcile([{ id: "agent-a" }]);
+    expect(steady.updated).toEqual([]);
+  });
+
   it("the pull credential appears only in the pull Secret", async () => {
     assigned.set("agent-a", assignment("sha256:aaa"));
     await provisioner.provision("agent-a");

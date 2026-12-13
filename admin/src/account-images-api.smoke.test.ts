@@ -211,6 +211,79 @@ describe("account registries API", () => {
   });
 });
 
+describe("registry credential update API", () => {
+  const put = (
+    call: ReturnType<typeof build>["call"],
+    id: string,
+    body: unknown,
+    key: string | null = ADMIN_KEY,
+    accountId = "acc1",
+  ) =>
+    call(
+      "PUT",
+      `/accounts/${accountId}/registries/${id}/credential`,
+      body,
+      key,
+    );
+
+  it("sets, replaces and clears the credential without returning it", async () => {
+    const { call, registries } = build();
+    const reg = await addRegistry(call, { credential: undefined });
+    const NEW = "rotated-made-up-secret";
+    for (const next of [NEW, "second-made-up-secret"]) {
+      const res = await put(call, reg.id, { credential: next });
+      const text = await res.text();
+      expect(res.status).toBe(200);
+      expect(JSON.parse(text).hasCredential).toBe(true);
+      expect(text).not.toContain(next);
+      expect(registries.rows.get(reg.id)?.credential).toBe(next);
+    }
+    const cleared = await put(call, reg.id, { credential: null });
+    expect(cleared.status).toBe(200);
+    expect((await cleared.json()).hasCredential).toBe(false);
+    expect(registries.rows.get(reg.id)?.credential).toBeNull();
+  });
+
+  it("refuses non-admins with 403 and changes nothing", async () => {
+    const { call, registries } = build();
+    const reg = await addRegistry(call);
+    expect(
+      (await put(call, reg.id, { credential: "x" }, READER_KEY)).status,
+    ).toBe(403);
+    expect(
+      (await put(call, reg.id, { credential: null }, READER_KEY)).status,
+    ).toBe(403);
+    expect((await put(call, reg.id, { credential: "x" }, null)).status).toBe(
+      401,
+    );
+    expect(registries.rows.get(reg.id)?.credential).toBe(CREDENTIAL);
+  });
+
+  it("404s another account's registry and rejects a bad body", async () => {
+    const { call, registries } = build();
+    const reg = await addRegistry(call);
+    expect(
+      (await put(call, reg.id, { credential: "x" }, ADMIN_KEY, "acc2")).status,
+    ).toBe(404);
+    expect((await put(call, reg.id, { credential: "" })).status).toBe(400);
+    expect((await put(call, reg.id, {})).status).toBe(400);
+    expect(registries.rows.get(reg.id)?.credential).toBe(CREDENTIAL);
+  });
+
+  it("stages an audit event with the key name but never the value", async () => {
+    const { call, audited } = build();
+    const reg = await addRegistry(call);
+    audited.length = 0;
+    const NEW = "audit-made-up-secret";
+    await put(call, reg.id, { credential: NEW });
+    await put(call, reg.id, { credential: null });
+    const text = JSON.stringify(audited);
+    expect(text).toContain("credential");
+    expect(text).not.toContain(NEW);
+    expect(text).not.toContain(SECRET);
+  });
+});
+
 describe("account images API", () => {
   it("registers an image, storing the resolved digest and entered tag", async () => {
     const { call, double } = build();

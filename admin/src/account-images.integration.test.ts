@@ -13,8 +13,12 @@ import {
   AccountImageService,
   AccountRegistryService,
 } from "./account-images.ts";
+import { PrismaAccountImageSource } from "./account-image-source.ts";
+import { KubernetesAgentProvisioner } from "./agent-provisioner.ts";
+import type { AgentTokenService } from "./agent-tokens.ts";
 import { AgentService } from "./agents.ts";
-import { ConflictError } from "./errors.ts";
+import { ConflictError, NotFoundError } from "./errors.ts";
+import { RecordedKubernetesClient } from "./kubernetes-client.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { defaultAccountId } from "./test-support/fixture-account.ts";
 import { makeTokenCrypto } from "./token-crypto.ts";
@@ -61,6 +65,115 @@ describeOrSkip("account registries and images", () => {
       CREDENTIAL,
     );
     expect((await regs.get(accountId, view.id)).hasCredential).toBe(true);
+  });
+
+  it("updateCredential sets, replaces and clears, encrypted at rest", async () => {
+    const view = await regs.create(accountId, {
+      name: "main",
+      host: "registry.example.test",
+    });
+    expect(view.hasCredential).toBe(false);
+
+    const set = await regs.updateCredential(
+      accountId,
+      view.id,
+      "first-made-up",
+    );
+    expect(set.hasCredential).toBe(true);
+    expect(set.updatedAt.getTime()).toBeGreaterThanOrEqual(
+      view.updatedAt.getTime(),
+    );
+    const raw1 = await prisma.accountRegistry.findUniqueOrThrow({
+      where: { id: view.id },
+    });
+    expect(raw1.credentialEncrypted).not.toBeNull();
+    expect(raw1.credentialEncrypted).not.toContain("first-made-up");
+    expect(await regs.getCredential(accountId, view.id)).toBe("first-made-up");
+
+    await regs.updateCredential(accountId, view.id, "second-made-up");
+    expect(await regs.getCredential(accountId, view.id)).toBe("second-made-up");
+
+    const cleared = await regs.updateCredential(accountId, view.id, null);
+    expect(cleared.hasCredential).toBe(false);
+    expect(await regs.getCredential(accountId, view.id)).toBeNull();
+    expect(JSON.stringify(cleared)).not.toContain("second-made-up");
+  });
+
+  it("updateCredential refuses an unknown or another account's registry", async () => {
+    const view = await regs.create(accountId, {
+      name: "main",
+      host: "registry.example.test",
+      credential: CREDENTIAL,
+    });
+    await expect(
+      regs.updateCredential("other-account", view.id, "x"),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    await expect(
+      regs.updateCredential(accountId, "missing", "x"),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    expect(await regs.getCredential(accountId, view.id)).toBe(CREDENTIAL);
+  });
+
+  it("a credential update reaches the pull Secret on the next reconcile", async () => {
+    const crypto = makeTokenCrypto(KEY);
+    const reg = await regs.create(accountId, {
+      name: "main",
+      host: "registry.example.test",
+      credential: "puller:first-made-up",
+    });
+    const img = await imgs.create(accountId, {
+      registryId: reg.id,
+      repository: "team/app",
+      tag: "1.0",
+      digest: "sha256:made-up",
+      resolvedAt: new Date("2026-06-01T00:00:00Z"),
+    });
+    const agent = await prisma.agent.create({
+      data: { accountId, name: "Image Agent", imageId: img.id },
+    });
+    const k8s = new RecordedKubernetesClient({
+      deployments: {},
+      secrets: {},
+      pvcs: {},
+    });
+    const provisioner = new KubernetesAgentProvisioner(
+      k8s,
+      {
+        create: async (id: string) => ({ id: "t", rawToken: `raw-${id}` }),
+      } as unknown as AgentTokenService,
+      {
+        namespace: "ns",
+        image: "ghcr.io/x/agent",
+        imageTag: "1.0.0",
+        apiUrl: "http://api",
+        accountImages: new PrismaAccountImageSource(prisma, crypto),
+      },
+    );
+    const password = async () => {
+      const secret = await k8s.getSecret("ns", `${agent.id}-pull`);
+      const auths = JSON.parse(
+        Buffer.from(
+          secret.data[".dockerconfigjson"] as string,
+          "base64",
+        ).toString(),
+      ).auths;
+      return auths["registry.example.test"].password as string;
+    };
+
+    await provisioner.provision(agent.id);
+    expect(await password()).toBe("first-made-up");
+
+    await regs.updateCredential(accountId, reg.id, "puller:second-made-up");
+    expect((await provisioner.reconcile([{ id: agent.id }])).updated).toEqual([
+      agent.id,
+    ]);
+    expect(await password()).toBe("second-made-up");
+
+    await regs.updateCredential(accountId, reg.id, null);
+    await provisioner.reconcile([{ id: agent.id }]);
+    await expect(
+      k8s.getSecret("ns", `${agent.id}-pull`),
+    ).rejects.toBeInstanceOf(NotFoundError);
   });
 
   it("rejects a duplicate registry name", async () => {

@@ -65,6 +65,21 @@ export class FakeRegistries {
     return this.rows.get(id)?.credential ?? null;
   }
 
+  async updateCredential(
+    accountId: string,
+    id: string,
+    credential: string | null,
+  ): Promise<AccountRegistryView> {
+    await this.get(accountId, id);
+    const r = this.rows.get(id) as AccountRegistryView & {
+      credential: string | null;
+    };
+    r.credential = credential;
+    r.hasCredential = credential !== null;
+    r.updatedAt = new Date(r.updatedAt.getTime() + 1000);
+    return this.view(r);
+  }
+
   constructor(private readonly images?: FakeImages) {}
 
   async delete(accountId: string, id: string): Promise<void> {
