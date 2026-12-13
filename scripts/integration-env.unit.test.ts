@@ -116,4 +116,14 @@ describe("buildRunPlan", () => {
       cwd: "/repo",
     });
   });
+
+  test("passes extra test args (coverage flags) through in order", () => {
+    const args = [
+      "--coverage",
+      "--coverage-reporter=lcov",
+      "--coverage-dir=coverage/integration",
+    ];
+    const { test: run } = buildRunPlan("/repo", urls, args);
+    expect(run.cmd).toEqual(["bun", "run", "test:integration", ...args]);
+  });
 });

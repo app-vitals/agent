@@ -273,10 +273,6 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-    env:
-      DATABASE_URL_ADMIN_TEST: postgres://agent:agent@localhost:5432/agent_admin_test
-      DATABASE_URL_SHIPWRIGHT_ADMIN: postgres://agent:agent@localhost:5432/agent_admin_test
-      DATABASE_URL_SHIPWRIGHT_CHAT: postgres://agent:agent@localhost:5432/shipwright_chat_test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -291,27 +287,15 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Sync test DB schema
-        run: cd admin && bunx prisma migrate deploy --schema=prisma/schema
-
-      # Dedicated chat database (DATABASE_URL_SHIPWRIGHT_CHAT above).
-      - name: Create chat test database
-        run: createdb -h localhost -U agent shipwright_chat_test
-        env:
-          PGPASSWORD: agent
-
-      - name: Sync chat test DB schema
-        run: cd chat && bunx prisma migrate deploy
-
       # Needed by runtime/browser*.integration.test.ts only.
       # Drops the packages.microsoft.com apt source first and retries (see script).
       - name: Install Playwright chromium-headless-shell
         run: scripts/ci-install-playwright.sh
 
+      # test:integration:env creates per-run admin and chat databases next to
+      # DATABASE_URL, migrates them, runs the integration layer and drops them.
       - name: Integration tests
         timeout-minutes: 5
-        # DATABASE_URL enables scripts/test-integration-env.integration.test.ts
-        # (the agent role can CREATE DATABASE); skipped without it.
         env:
           DATABASE_URL: postgres://agent:agent@localhost:5432/agent_admin_test
         run: |
@@ -319,23 +303,9 @@ jobs:
           echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
           start=$(date +%s)
           rc=0
-          bun run test:integration --coverage --coverage-reporter=lcov --coverage-dir=coverage/integration || rc=$?
+          bun run test:integration:env --coverage --coverage-reporter=lcov --coverage-dir=coverage/integration || rc=$?
           end=$(date +%s)
           echo "| integration | $((end - start))s (exit $rc) |" >> "$GITHUB_STEP_SUMMARY"
-          exit "$rc"
-
-      # Full `test:integration:env` run against fresh per-run databases, so
-      # every PR records its exit code and duration in the step summary.
-      - name: Integration tests (test:integration:env)
-        timeout-minutes: 5
-        env:
-          DATABASE_URL: postgres://agent:agent@localhost:5432/agent_admin_test
-        run: |
-          start=$(date +%s)
-          rc=0
-          bun run test:integration:env || rc=$?
-          end=$(date +%s)
-          echo "| integration:env | $((end - start))s (exit $rc) |" >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
 
       - name: Upload integration coverage
