@@ -29,19 +29,16 @@ describe.skipIf(!adminUrl)("test:integration:env", () => {
 
     // The test-command override exits non-zero after the databases are
     // created and migrated, without re-running the integration suite.
-    const proc = Bun.spawn(
-      ["bun", SCRIPT],
-      {
-        cwd: join(import.meta.dir, ".."),
-        env: {
-          ...process.env,
-          DATABASE_URL: url,
-          INTEGRATION_ENV_TEST_COMMAND: "exit 3",
-        },
-        stdout: "pipe",
-        stderr: "pipe",
+    const proc = Bun.spawn(["bun", SCRIPT], {
+      cwd: join(import.meta.dir, ".."),
+      env: {
+        ...process.env,
+        DATABASE_URL: url,
+        INTEGRATION_ENV_TEST_COMMAND: "exit 3",
       },
-    );
+      stdout: "pipe",
+      stderr: "pipe",
+    });
     const [out, err, code] = await Promise.all([
       new Response(proc.stdout).text(),
       new Response(proc.stderr).text(),
