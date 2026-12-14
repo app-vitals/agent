@@ -62,4 +62,20 @@ describe.skipIf(!hasMise)("on-demand mise tools (real mise)", () => {
       mise(["settings", "get", "data_dir"]).stdout || env.MISE_DATA_DIR,
     ).toContain(join(home, "mise"));
   });
+  it("installs a declared tool on first use and serves it from the volume afterwards", () => {
+    writeFileSync(
+      join(home, "workspace", "mise.toml"),
+      '[tools]\njq = "1.7.1"\n',
+    );
+    expect(mise(["ls", "--missing"]).stdout).toContain("jq");
+
+    const first = mise(["exec", "--", "jq", "--version"]);
+    expect(first.exitCode, first.stderr).toBe(0);
+    expect(first.stdout).toContain("jq-1.7.1");
+
+    // "Restart": a fresh process on the same volume needs no download.
+    const second = mise(["exec", "--", "jq", "--version"]);
+    expect(second.exitCode, second.stderr).toBe(0);
+    expect(mise(["ls", "--missing"]).stdout).toBe("");
+  }, 180_000);
 });
