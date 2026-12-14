@@ -220,7 +220,7 @@ describe("buildAgentDeploymentManifest", () => {
     expect(c.readinessProbe?.timeoutSeconds).toBe(15);
   });
 
-  it("gates liveness/readiness with a startupProbe granting ~180s for a slow mise startup", () => {
+  it("gates liveness/readiness with a startupProbe granting ~120s (startup no longer installs tools)", () => {
     const d = buildAgentDeploymentManifest(deployOpts);
     const c = d.spec.template.spec.containers[0];
     expect(c.startupProbe?.httpGet?.port).toBe(AGENT_HEALTH_PORT);
@@ -229,7 +229,7 @@ describe("buildAgentDeploymentManifest", () => {
     const grace =
       (c.startupProbe?.periodSeconds as number) *
       (c.startupProbe?.failureThreshold as number);
-    expect(grace).toBe(180);
+    expect(grace).toBe(120);
   });
 
   it("applies a hardened security context (fsGroup, fsGroupChangePolicy, runAsNonRoot, runAsUser)", () => {

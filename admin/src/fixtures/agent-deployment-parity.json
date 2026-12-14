@@ -114,7 +114,7 @@
                   "port": 3459
                 },
                 "periodSeconds": 10,
-                "failureThreshold": 18
+                "failureThreshold": 12
               },
               "livenessProbe": {
                 "httpGet": {
@@ -265,7 +265,7 @@
                   "port": 3459
                 },
                 "periodSeconds": 10,
-                "failureThreshold": 18
+                "failureThreshold": 12
               },
               "livenessProbe": {
                 "httpGet": {
@@ -416,7 +416,7 @@
                   "port": 3459
                 },
                 "periodSeconds": 10,
-                "failureThreshold": 18
+                "failureThreshold": 12
               },
               "livenessProbe": {
                 "httpGet": {
@@ -567,7 +567,7 @@
                   "port": 3459
                 },
                 "periodSeconds": 10,
-                "failureThreshold": 18
+                "failureThreshold": 12
               },
               "livenessProbe": {
                 "httpGet": {
