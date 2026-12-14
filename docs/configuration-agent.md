@@ -195,28 +195,28 @@ At startup `runtime/tool-cache-env.ts` (`runToolCacheStartup`, always run, indep
 |---|---|---|---|
 | `AGENT_HOME` | `string` | `/data/agent-home` | Persistent storage root. Mount a PVC here in Kubernetes so tool caches, workspace files and `~/.claude` survive pod restarts. |
 | `WORKSPACE_PATH` | `string` | `$AGENT_HOME/workspace` | Explicit override for the agent workspace root (`resolveWorkspacePath()` in `runtime/workspace-paths.ts`). Resolution throws when neither this nor `AGENT_HOME` is set. |
-| `MISE_DATA_DIR` | `string` | `<AGENT_HOME>/mise` | Mise data directory, set by setup so on-demand tool installs land on the PVC. Kept if set (an account image that installs mise itself keeps its own). |
-| `MISE_CACHE_DIR` | `string` | `<AGENT_HOME>/mise/cache` | Mise cache directory, set by setup. Kept if set. |
-| `MISE_EXEC_AUTO_INSTALL` | `string` | `1` | Set by setup (kept if set). Makes `mise exec` and shims install a tool declared in a `mise.toml` the first time it is used. Set `0` to turn on-demand installs off. |
-| `MISE_AUTO_INSTALL` | `string` | `1` | Set by setup (kept if set). Companion to `MISE_EXEC_AUTO_INSTALL` for other mise commands. |
-| `MISE_TRUSTED_CONFIG_PATHS` | `string` | `<AGENT_HOME>/workspace` | Set by setup (the workspace is appended to any existing list) so a `mise.toml` in the workspace or a repo under it is trusted without a prompt. |
-| `XDG_CACHE_HOME` | `string` | `<AGENT_HOME>/cache` | XDG cache directory, set by setup. |
-| `GOPATH` | `string` | `<AGENT_HOME>/go` | Go workspace root, set by setup. Go ignores `XDG_CACHE_HOME` for modules, so leaving this at its `$HOME/go` default would put the module cache on the container's ephemeral overlay, where a large dependency tree can exceed the pod's ephemeral-storage limit and evict it mid-run. |
-| `GOMODCACHE` | `string` | `<AGENT_HOME>/go/pkg/mod` | Go module cache, set by setup so it stays on the PVC. |
-| `npm_config_cache` | `string` | `<AGENT_HOME>/cache/npm` | npm cache directory, set by setup. npm does not honour `XDG_CACHE_HOME` and would otherwise write to `$HOME/.npm` on ephemeral storage. |
-| `BUN_INSTALL_CACHE_DIR` | `string` | `<AGENT_HOME>/cache/bun` | Bun install cache directory, set by setup. bun does not honour `XDG_CACHE_HOME` and would otherwise write to `$HOME/.bun/install/cache` on ephemeral storage. |
-| `YARN_CACHE_FOLDER` | `string` | `<AGENT_HOME>/cache/yarn` | Yarn cache, set by setup (kept if set). |
-| `npm_config_store_dir` | `string` | `<AGENT_HOME>/cache/pnpm-store` | pnpm content-addressable store, set by setup (kept if set). |
-| `PNPM_HOME` | `string` | `<AGENT_HOME>/pnpm` | pnpm home (global bins, put on `PATH`), set by setup (kept if set). |
-| `CARGO_HOME` | `string` | `<AGENT_HOME>/cargo` | Cargo home, set by setup (kept if set) so a Rust toolchain and registry stay on the PVC. |
-| `RUSTUP_HOME` | `string` | `<AGENT_HOME>/rustup` | Rustup home, set by setup (kept if set). |
-| `GRADLE_USER_HOME` | `string` | `<AGENT_HOME>/cache/gradle` | Gradle user home, set by setup (kept if set). |
-| `MAVEN_OPTS` | `string` | `-Dmaven.repo.local=<AGENT_HOME>/cache/maven/repository` | Setup appends the Maven local repository property unless `MAVEN_OPTS` already sets `maven.repo.local`. |
-| `UV_CACHE_DIR` | `string` | `<AGENT_HOME>/cache/uv` | uv cache, set by setup (kept if set). |
-| `UV_PYTHON_INSTALL_DIR` | `string` | `<AGENT_HOME>/uv/python` | uv-managed Pythons, set by setup (kept if set). |
-| `UV_TOOL_DIR` | `string` | `<AGENT_HOME>/uv/tools` | uv-installed tools, set by setup (kept if set). |
-| `UV_TOOL_BIN_DIR` | `string` | `<AGENT_HOME>/uv/bin` | uv tool executables (put on `PATH`), set by setup (kept if set). |
-| `PLAYWRIGHT_BROWSERS_PATH` | `string` | `<AGENT_HOME>/playwright-browsers` | Playwright browser downloads. Set by setup; browsers baked into the image are linked in (not copied or downloaded again), and a project's own downloads persist across restarts. |
+| `MISE_DATA_DIR` | `string` | `<AGENT_HOME>/mise` | Mise data directory, set by `runtime/tool-cache-env.ts` so on-demand tool installs land on the PVC. Kept if set (an account image that installs mise itself keeps its own). |
+| `MISE_CACHE_DIR` | `string` | `<AGENT_HOME>/mise/cache` | Mise cache directory, set by `runtime/tool-cache-env.ts`. Kept if set. |
+| `MISE_EXEC_AUTO_INSTALL` | `string` | `1` | Set by `runtime/tool-cache-env.ts` (kept if set). Makes `mise exec` and shims install a tool declared in a `mise.toml` the first time it is used. Set `0` to turn on-demand installs off. |
+| `MISE_AUTO_INSTALL` | `string` | `1` | Set by `runtime/tool-cache-env.ts` (kept if set). Companion to `MISE_EXEC_AUTO_INSTALL` for other mise commands. |
+| `MISE_TRUSTED_CONFIG_PATHS` | `string` | `<AGENT_HOME>/workspace` | Set by `runtime/tool-cache-env.ts` (the workspace is appended to any existing list) so a `mise.toml` in the workspace or a repo under it is trusted without a prompt. |
+| `XDG_CACHE_HOME` | `string` | `<AGENT_HOME>/cache` | XDG cache directory, set by `runtime/tool-cache-env.ts`. |
+| `GOPATH` | `string` | `<AGENT_HOME>/go` | Go workspace root, set by `runtime/tool-cache-env.ts`. Go ignores `XDG_CACHE_HOME` for modules, so leaving this at its `$HOME/go` default would put the module cache on the container's ephemeral overlay, where a large dependency tree can exceed the pod's ephemeral-storage limit and evict it mid-run. |
+| `GOMODCACHE` | `string` | `<AGENT_HOME>/go/pkg/mod` | Go module cache, set by `runtime/tool-cache-env.ts` so it stays on the PVC. |
+| `npm_config_cache` | `string` | `<AGENT_HOME>/cache/npm` | npm cache directory, set by `runtime/tool-cache-env.ts`. npm does not honour `XDG_CACHE_HOME` and would otherwise write to `$HOME/.npm` on ephemeral storage. |
+| `BUN_INSTALL_CACHE_DIR` | `string` | `<AGENT_HOME>/cache/bun` | Bun install cache directory, set by `runtime/tool-cache-env.ts`. bun does not honour `XDG_CACHE_HOME` and would otherwise write to `$HOME/.bun/install/cache` on ephemeral storage. |
+| `YARN_CACHE_FOLDER` | `string` | `<AGENT_HOME>/cache/yarn` | Yarn cache, set by `runtime/tool-cache-env.ts` (kept if set). |
+| `npm_config_store_dir` | `string` | `<AGENT_HOME>/cache/pnpm-store` | pnpm content-addressable store, set by `runtime/tool-cache-env.ts` (kept if set). |
+| `PNPM_HOME` | `string` | `<AGENT_HOME>/pnpm` | pnpm home (global bins, put on `PATH`), set by `runtime/tool-cache-env.ts` (kept if set). |
+| `CARGO_HOME` | `string` | `<AGENT_HOME>/cargo` | Cargo home, set by `runtime/tool-cache-env.ts` (kept if set) so a Rust toolchain and registry stay on the PVC. |
+| `RUSTUP_HOME` | `string` | `<AGENT_HOME>/rustup` | Rustup home, set by `runtime/tool-cache-env.ts` (kept if set). |
+| `GRADLE_USER_HOME` | `string` | `<AGENT_HOME>/cache/gradle` | Gradle user home, set by `runtime/tool-cache-env.ts` (kept if set). |
+| `MAVEN_OPTS` | `string` | `-Dmaven.repo.local=<AGENT_HOME>/cache/maven/repository` | `runtime/tool-cache-env.ts` appends the Maven local repository property unless `MAVEN_OPTS` already sets `maven.repo.local`. |
+| `UV_CACHE_DIR` | `string` | `<AGENT_HOME>/cache/uv` | uv cache, set by `runtime/tool-cache-env.ts` (kept if set). |
+| `UV_PYTHON_INSTALL_DIR` | `string` | `<AGENT_HOME>/uv/python` | uv-managed Pythons, set by `runtime/tool-cache-env.ts` (kept if set). |
+| `UV_TOOL_DIR` | `string` | `<AGENT_HOME>/uv/tools` | uv-installed tools, set by `runtime/tool-cache-env.ts` (kept if set). |
+| `UV_TOOL_BIN_DIR` | `string` | `<AGENT_HOME>/uv/bin` | uv tool executables (put on `PATH`), set by `runtime/tool-cache-env.ts` (kept if set). |
+| `PLAYWRIGHT_BROWSERS_PATH` | `string` | `<AGENT_HOME>/playwright-browsers` | Playwright browser downloads. Set by `runtime/tool-cache-env.ts`; browsers baked into the image are linked in (not copied or downloaded again), and a project's own downloads persist across restarts. |
 | `SHIPWRIGHT_STARTUP_TIMEOUT_MS` | `number` | `120000` | Maximum milliseconds the entrypoint startup sequence may take before the agent exits. Set a lower value (e.g. `10000`) in dev for faster fail-fast feedback. |
 | `AGENT_ALLOWED_TOOLS` | `string` (JSON array) | — | JSON array of allowed Claude tool patterns, read by `runtime/claude.ts`. Set by the runtime's config sync from the admin service; do not set manually in production. See [agent-ops.md](agent-ops.md). |
 
