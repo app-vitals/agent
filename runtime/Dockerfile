@@ -4,7 +4,7 @@
 #
 # Environment variables:
 #   AGENT_HOME              — persistent storage root (default: /data/agent-home)
-#                             Mount a PVC here so mise tool caches, workspace files,
+#                             Mount a PVC here so tool caches, workspace files,
 #                             and the ~/.claude symlink target all survive restarts.
 #   SHIPWRIGHT_HEALTH_PORT  — K8s liveness probe port (default: 3459)
 #
@@ -38,6 +38,13 @@ FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47
 #   - curl         — used by the mise installer and gh keyring setup
 #   - ca-certificates — TLS trust for API calls
 #   - unzip        — needed by some mise-managed tools
+#   - wget / zip / ripgrep / yq — everyday CLI tools (yq is Debian's jq wrapper)
+#   - procps / file / bc / xxd — process, file-type, calculator and hex tools
+#   - python3 + pip + venv — system Python (uv is added below)
+#   - postgresql-client / redis-tools — psql and redis-cli clients only; the
+#     Postgres and Redis servers are per-agent services
+#   Go, Rust, Java, Ruby, PHP, other Node/Python versions, terraform, helm,
+#   ffmpeg and document tools belong in account images (docs/extending-the-agent-image.md).
 #   - jq           — bash JSON parsing in the time-tracking Claude Code hooks
 #   - build-essential / libssl-dev / pkg-config — native + Rust toolchain so the
 #     agent can build client code at runtime (e.g. Rust projects + OpenSSL crates).
@@ -63,6 +70,19 @@ RUN apt-get update \
     ca-certificates \
     unzip \
     jq \
+    wget \
+    zip \
+    ripgrep \
+    yq \
+    procps \
+    file \
+    bc \
+    xxd \
+    python3 \
+    python3-pip \
+    python3-venv \
+    postgresql-client \
+    redis-tools \
     build-essential \
     libssl-dev \
     pkg-config \
@@ -127,7 +147,8 @@ RUN curl -fsSL -o /tmp/mise-install.sh https://mise.run \
 # claude is a plain binary on PATH (/usr/bin/claude) backed by system node — it is
 # NOT a mise shim, so its resolution never depends on the active mise/workspace
 # context (which is what broke the previous mise-reshim approach: "claude is not a
-# valid shim"). mise stays purely a runtime *workspace* tool-version manager.
+# valid shim"). mise stays an optional tool for repos that pin versions and for
+# one-off tools; the platform no longer uses it to assemble the runtime at boot.
 # Node itself is copied from the node-source stage above rather than fetched via
 # deb.nodesource.com (see that stage's comment).
 COPY --from=node-source /usr/local/bin/node /usr/local/bin/node
@@ -152,6 +173,19 @@ RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
          "${CLAUDE_CODE_VERSION} "*) ;; \
          *) echo "claude --version reported '${INSTALLED}', expected ${CLAUDE_CODE_VERSION}" >&2; exit 1 ;; \
        esac
+
+# pnpm and yarn (classic) system-wide, pinned. Their stores and caches are
+# pinned to the persistent volume at startup (runtime/tool-cache-env.ts).
+# renovate: datasource=npm depName=pnpm
+ARG PNPM_VERSION=10.18.0
+# renovate: datasource=npm depName=yarn
+ARG YARN_VERSION=1.22.22
+RUN npm install -g pnpm@${PNPM_VERSION} yarn@${YARN_VERSION} \
+    && test "$(pnpm --version)" = "${PNPM_VERSION}" \
+    && test "$(yarn --version)" = "${YARN_VERSION}"
+
+# uv (Python package/tool manager), copied from the official image like node above.
+COPY --from=ghcr.io/astral-sh/uv:0.9.0 /uv /uvx /usr/local/bin/
 
 # Anthropic's container guidance for reproducible builds: pin the version above
 # and disable the in-container auto-updater. Self-update can't work here anyway
@@ -182,9 +216,21 @@ COPY patches/ ./patches/
 # typescript is only an optional peer of prisma / @prisma/client, but bun still
 # links it (and its native tsc binary) into the store because the lockfile
 # carries it; nothing at runtime loads it, so drop it.
+#
+# The admin package's database stack (prisma, @prisma/*, pglite, effect; ~250MB)
+# is installed only because runtime depends on the admin package, and the
+# runtime imports from it are all `import type` (erased at build). Nothing in
+# the runtime loads it, so drop it; the build stage's module-resolution guard
+# still runs against the full install.
 RUN if [ -f bun.lock ]; then bun install --frozen-lockfile --production; else bun install --production; fi \
     && rm -rf node_modules/.bun/typescript@* node_modules/.bun/@typescript+* \
-              node_modules/.bun/node_modules/typescript node_modules/.bun/node_modules/@typescript
+              node_modules/.bun/node_modules/typescript node_modules/.bun/node_modules/@typescript \
+    && rm -rf node_modules/.bun/@prisma+* node_modules/.bun/prisma@* \
+              node_modules/.bun/@electric-sql+* node_modules/.bun/effect@* \
+              node_modules/@prisma node_modules/prisma node_modules/.bin/prisma \
+              node_modules/.bun/node_modules/@prisma node_modules/.bun/node_modules/prisma \
+              node_modules/.bun/node_modules/effect node_modules/.bun/node_modules/@electric-sql \
+              admin/node_modules/@prisma
 
 # ─── Build stage ──────────────────────────────────────────────────────────────
 

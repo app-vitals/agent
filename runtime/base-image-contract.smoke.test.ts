@@ -8,6 +8,10 @@
  *   - /app/runtime/entrypoint-main.ts exists and runs under `bun run`
  *   - /app/scripts/bin/git is executable, ahead of the real git on PATH; there is no gh wrapper
  *
+ *   - the base image ships the everyday tools agents expect (python3 with pip,
+ *     venv and uv; pnpm; yarn; ripgrep; yq; wget; zip; procps; file; bc; xxd;
+ *     psql; redis-cli) and none of the admin package's database stack
+ *
  * Needs a Docker daemon and an already-built base image, so it is image-level
  * smoke and opt-in: set SHIPWRIGHT_CONTRACT_BASE_IMAGE (CI sets it to the image
  * built by the `agent docker build` job). Skipped otherwise.
@@ -132,6 +136,53 @@ describe.skipIf(!BASE_IMAGE)("agent base-image contract", () => {
     expect(marketplace.plugins.map((p: { name: string }) => p.name)).toContain(
       plugin.name,
     );
+  }, 60_000);
+
+  test("image ships the base tools (python3 pip/venv/uv, pnpm, yarn, ripgrep, yq, wget, zip, procps, file, bc, xxd, psql, redis-cli)", () => {
+    const checks = [
+      "python3 --version",
+      "python3 -m pip --version",
+      "python3 -m venv --help",
+      "uv --version",
+      "pnpm --version",
+      "yarn --version",
+      "rg --version",
+      "yq --version",
+      "wget --version",
+      "zip --version",
+      "ps --version",
+      "pgrep --version",
+      "file --version",
+      "bc --version",
+      "xxd -v",
+      "psql --version",
+      "redis-cli --version",
+    ];
+    for (const check of checks) {
+      const run = docker([
+        "run",
+        "--rm",
+        "--entrypoint",
+        "bash",
+        DERIVED_TAG,
+        "-c",
+        check,
+      ]);
+      expect(run.exitCode, `${check}: ${run.stderr}`).toBe(0);
+    }
+  }, 120_000);
+
+  test("image does not ship the admin package's database stack", () => {
+    const run = docker([
+      "run",
+      "--rm",
+      "--entrypoint",
+      "bash",
+      DERIVED_TAG,
+      "-c",
+      "! ls /app/node_modules/.bun | grep -E '^(prisma@|@prisma\\+)'",
+    ]);
+    expect(run.exitCode, run.stdout + run.stderr).toBe(0);
   }, 60_000);
 
   test("entrypoint-main.ts exists and runs under `bun run`", () => {

@@ -9,7 +9,7 @@
  * Boot order:
  *  1. ensureAgentHome
  *  2. Health server — binds immediately so kubelet probes stay green during setup
- *  3. runMiseStartup + installPlugins (defaults)
+ *  3. runToolCacheStartup + runMiseStartup + installPlugins (defaults)
  *  4. Config sync — fetch AgentConfigBundle, apply env, install agent plugins (await first);
  *     each tick also (re)starts and refreshes the MCP proxy child
  *  5. reconcileTemplate + reconcileSystemCrons — best-effort, non-fatal
@@ -147,6 +147,7 @@ import {
   syncClonedRepos,
 } from "./sync-config-clone.ts";
 import { runToolCacheCap } from "./tool-cache-cap.ts";
+import { runToolCacheStartup } from "./tool-cache-env.ts";
 import { resolveDisplayName, resolveUserEmail } from "./users.ts";
 import {
   buildVoiceConfig,
@@ -497,8 +498,10 @@ export async function startAgent(
   startHealthServer(healthPort, slackClock);
   console.log(`[agent] health server on port ${healthPort}`);
 
-  // ─── Step 3: mise + default plugins ──────────────────────────────────────────
+  // ─── Step 3: tool caches, mise shims + default plugins ──────────────────────────────────────────
 
+  runToolCacheStartup(config.paths.home);
+  console.log("[agent] tool caches pinned to the persistent volume");
   await runMiseStartup(config.paths.home);
   console.log("[agent] mise startup complete");
 

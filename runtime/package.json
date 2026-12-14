@@ -38,6 +38,7 @@
     "./setup": "./setup.ts",
     "./setup-github-auth": "./setup-github-auth.ts",
     "./shipwright-runtime-client": "./shipwright-runtime-client.ts",
+    "./tool-cache-env": "./tool-cache-env.ts",
     "./workspace-paths": "./workspace-paths.ts"
   },
   "dependencies": {

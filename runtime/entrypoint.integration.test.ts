@@ -193,6 +193,23 @@ describe("runEntrypoint — happy path", () => {
     expect(miseCalls[0][1]).toBe(testHome);
   });
 
+  it("pins tool caches before mise startup", async () => {
+    const order: string[] = [];
+    const configClient = new RecordedAgentConfigClient(SAMPLE_CONFIG);
+    const { deps } = makeDeps(configClient, {
+      runToolCacheStartup: (home: string) => {
+        order.push(`cache:${home}`);
+      },
+      runMiseStartup: async (home: string) => {
+        order.push(`mise:${home}`);
+      },
+    });
+
+    await runEntrypoint(deps);
+
+    expect(order).toEqual([`cache:${testHome}`, `mise:${testHome}`]);
+  });
+
   it("calls installPlugins with plugins from config", async () => {
     const configClient = new RecordedAgentConfigClient(SAMPLE_CONFIG);
     const { deps, pluginCalls } = makeDeps(configClient);

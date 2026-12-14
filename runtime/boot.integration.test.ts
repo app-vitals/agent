@@ -245,6 +245,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         const order = [
           "[agent] agent home initialized",
           "[agent] health server on port",
+          "[agent] tool caches pinned to the persistent volume",
           "[agent] mise startup complete",
           "[agent] default plugin install complete",
           "[agent] config sync started (60s interval)",

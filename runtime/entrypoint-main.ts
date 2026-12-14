@@ -24,6 +24,7 @@ import {
   installPlugins,
   runMiseStartup,
 } from "@app-vitals/agent-runtime/setup";
+import { runToolCacheStartup } from "@app-vitals/agent-runtime/tool-cache-env";
 import { setupGitHubAuth } from "@app-vitals/agent-runtime/setup-github-auth";
 import { HttpShipwrightRuntimeClient } from "@app-vitals/agent-runtime/shipwright-runtime-client";
 
@@ -66,6 +67,7 @@ await runEntrypoint({
     await setupGitHubAuth(buildGitHubAuthDeps());
   },
   runMiseStartup,
+  runToolCacheStartup: (home: string) => runToolCacheStartup(home),
   installPlugins,
   spawnAgentServer: (cmd: string, args: string[]) => {
     // Detach — let the agent server run as the main process

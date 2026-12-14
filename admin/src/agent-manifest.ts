@@ -103,7 +103,7 @@ const DEFAULT_TENANT_CPU_LIMIT = "2";
  * no room for a single build step's scratch space, and agents were evicted
  * mid-run ("Pod ephemeral local storage usage exceeds the total limit of
  * containers 1Gi"), losing the in-flight task. Tool caches are pinned to the
- * PVC in the agent's runMiseStartup, so this budget only has to cover
+ * PVC by the agent's runToolCacheStartup, so this budget only has to cover
  * genuinely transient writes — e.g. a scan skill staging tool binaries in a
  * mktemp dir. Requests and limits are kept equal because Autopilot bills the
  * request either way.
@@ -700,15 +700,17 @@ export function buildAgentDeploymentManifest(
                   : []),
               ],
               // Gate liveness/readiness until the agent's health server binds.
-              // Startup runs `mise install` + plugin install, which can exceed a
-              // minute on a cold/contended node; without this, liveness would
-              // restart the container (~75s in) before startup ever finished.
-              // 18 × 10s = 180s grace, aligned with the entrypoint startup
-              // watchdog (DEFAULT_STARTUP_TIMEOUT_MS in agent/src/runtime/entrypoint.ts).
+              // Startup no longer installs tools (they come from the image or
+              // on demand); config fetch, GitHub auth and plugin install remain
+              // and can still take a while on a cold/contended node. Without
+              // this, liveness would restart the container (~75s in) before
+              // startup finished. 12 × 10s = 120s grace, aligned with the
+              // entrypoint startup watchdog (DEFAULT_STARTUP_TIMEOUT_MS in
+              // runtime/entrypoint.ts).
               startupProbe: {
                 httpGet: { path: "/health", port: AGENT_HEALTH_PORT },
                 periodSeconds: 10,
-                failureThreshold: 18,
+                failureThreshold: 12,
               },
               livenessProbe: {
                 httpGet: { path: "/health", port: AGENT_HEALTH_PORT },
