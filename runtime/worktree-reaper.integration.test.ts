@@ -7,7 +7,9 @@
  * no git repo is needed; the orphan-folder path (no .git entry) is fully real.
  *
  * Covers: deletion of a stale orphan folder, a fresh orphan folder kept, a
- * .git-linked folder still routed through removeWorktree, and symlink safety
+ * .git-linked folder still routed through removeWorktree, the "is not a
+ * working tree" fallback (only a real .git directory is deleted, not a .git
+ * file or symlink), and symlink safety
  * (an orphan folder containing a symlink to an outside directory, and a
  * top-level symlink under worktrees/ — the outside target must survive).
  */
@@ -59,7 +61,13 @@ afterEach(() => {
 /** Creates worktrees/<name>/ with the given files, then stamps its mtime. */
 function makeWorktreeDir(
   name: string,
-  opts: { files?: string[]; gitFile?: boolean; mtime: Date },
+  opts: {
+    files?: string[];
+    gitFile?: boolean;
+    gitDir?: boolean;
+    gitSymlinkTo?: string;
+    mtime: Date;
+  },
 ): string {
   const dir = join(worktrees, name);
   mkdirSync(dir, { recursive: true });
@@ -67,6 +75,12 @@ function makeWorktreeDir(
     writeFileSync(join(dir, f), "data\n");
   }
   if (opts.gitFile) writeFileSync(join(dir, ".git"), "gitdir: /nowhere\n");
+  if (opts.gitDir) {
+    mkdirSync(join(dir, ".git"));
+    writeFileSync(join(dir, ".git", "HEAD"), "ref: refs/heads/main\n");
+  }
+  if (opts.gitSymlinkTo)
+    symlinkSync(opts.gitSymlinkTo, join(dir, ".git"), "dir");
   // Set the dir's mtime last — creating entries above would bump it.
   utimesSync(dir, opts.mtime, opts.mtime);
   return dir;
@@ -77,7 +91,7 @@ function makeWorktreeDir(
  * (cleanup enabled, 14-day threshold) and removeWorktree replaced by a
  * recorder so no `git` is invoked.
  */
-function makeDeps(): {
+function makeDeps(opts?: { removeWorktreeError?: Error }): {
   deps: WorktreeReaperDeps;
   removeCalls: RemoveWorktreeCall[];
 } {
@@ -95,6 +109,7 @@ function makeDeps(): {
       readCleanupAfterDays: async () => 14,
       removeWorktree: async (repo: string, dirname: string) => {
         removeCalls.push({ repo, dirname });
+        if (opts?.removeWorktreeError) throw opts.removeWorktreeError;
       },
     },
   };
@@ -155,6 +170,46 @@ describe("reconcileStaleWorktrees (real filesystem)", () => {
     ]);
     // The recording stub does not delete; the orphan path must not have either.
     expect(existsSync(dir)).toBe(true);
+  });
+
+  test("removeWorktree 'is not a working tree': only the folder whose .git is a real directory is removed", async () => {
+    const cloneDir = makeWorktreeDir("example-repo-feat-clone", {
+      mtime: OLD,
+      gitDir: true,
+    });
+    const fileDir = makeWorktreeDir("example-repo-feat-gitfile", {
+      mtime: OLD,
+      gitFile: true,
+    });
+    // .git symlink to a real directory: stat would say "directory", lstat must not.
+    const linkDir = makeWorktreeDir("example-repo-feat-gitlink", {
+      mtime: OLD,
+      gitSymlinkTo: outside,
+    });
+    const err = Object.assign(
+      new Error("Command failed: git worktree remove --force"),
+      {
+        stderr: `fatal: '${cloneDir}' is not a working tree\n`,
+      },
+    );
+    const { deps, removeCalls } = makeDeps({ removeWorktreeError: err });
+    const originalError = console.error;
+    console.error = () => {};
+    try {
+      await reconcileStaleWorktrees(deps);
+    } finally {
+      console.error = originalError;
+    }
+
+    expect(removeCalls.map((c) => c.dirname).sort()).toEqual([
+      "example-repo-feat-clone",
+      "example-repo-feat-gitfile",
+      "example-repo-feat-gitlink",
+    ]);
+    expect(existsSync(cloneDir)).toBe(false);
+    expect(existsSync(join(fileDir, ".git"))).toBe(true);
+    expect(lstatSync(join(linkDir, ".git")).isSymbolicLink()).toBe(true);
+    expect(existsSync(join(outside, "keep.txt"))).toBe(true);
   });
 
   test("symlink inside an orphan folder: the link is removed, the outside target and its file survive", async () => {
