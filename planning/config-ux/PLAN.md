@@ -73,3 +73,90 @@ Safe to deploy standalone: yes for every task given the ordering above (additive
 Not carried: none. Every Success Criteria statement and every Priorities & Sequence item in the spec maps to a task (members configure through UI/API: 1.2, 1.4; non-member and delete/create denials: 1.2, 1.4, 1.6; image rules: 1.3, 1.5; owner/admin unchanged: regression criteria in 1.1-1.6; one documented predicate pair: 1.1, 1.4; shipwright after release: 1.7 edge; docs last: 1.8).
 
 HITL scan: no tasks require human steps.
+
+## Pass 2 — 2026-12-15 — specs 2
+
+Spec: `SPEC-0002.md` (spec 2). Builds on pass 1, which is shipped (agent members configure their agents through the configure and administer checks).
+
+### Design
+
+**Approach.** Add one account-level check, `scopeCanConfigureAccount(scope, accountId)` (platform admin, or owner of that account; fails closed on an unknown role or account), and an owner-aware API auth middleware so owners can reach the per-account routes that today sit behind admin-only auth. Then flip each page and API from `requireAdmin` to that check, one feature per task. This mirrors the Templates and Slack config token pages, which already resolve an actor (admin or owner of one account) and confine owners to their own account.
+
+**Shared pieces (task 2.1).**
+- `scopeCanConfigureAccount` in `caller-scope.ts`, exported and listed in `entrypoints/expected-surface.ts`.
+- An account-actor resolver for the pages: `{kind: "admin"}` or `{kind: "owner", accountId}`, derived from the caller scope (role must be owner) and shared by the page modules. Owners always get their own account; an explicit `accountId`, `account` query or navbar cookie naming another account is rejected (403), and an empty value ("all accounts") is not honored for owners. Platform admins keep today's account selection.
+- `createAccountScopedAuthFactory` next to `createAdminAuthFactory` in `api-auth.ts`: admin keys and sessions behave exactly as before; a browser-session caller (no Authorization header) who is the owner of an account is admitted and the middleware records which account they own; bearer API keys and agent tokens that are not admin stay denied. Handlers call a small `requireAccountConfigure(c, accountId)` (admin, or the recorded owned account equals the account in the path/query) in place of `requireAdmin`.
+
+**Per feature (tasks 2.2 to 2.5).** Each task flips its API routes (path or query account must equal the owner's account), its page (account resolution via the actor, `requireAdmin` middleware replaced), and its sidebar item (`adminOnly` to `ownerOnly`, flipped in the same task so the nav never links to a page that 403s).
+- 2.2 registries and images: `account-images-api.ts` (create/delete registry, credential update, register/delete/re-resolve image, plus the list and get routes), `admin-ui-images.ts`. Credentials stay write-only.
+- 2.3 allowed services: `account-allowed-services-api.ts` (two path-scoped middlewares), `admin-ui-allowed-services.ts` (`resolveAccount`).
+- 2.4 GitHub Enterprise apps: `github-enterprise-api.ts` (account is the `accountId` query parameter; owners default to their own account when it is omitted and cannot name another), `admin-ui-github-enterprise.ts`. Owners can configure only the account's own apps; the deployment-wide fallback app (no account) is never shown or editable to them. Private keys are never returned.
+- 2.5 audit events: the page already reads `deps.reader` directly with an `accountId` filter; for owners the filter is forced to their account (ignoring `account` and `accountId`, including the empty "all accounts" value) and only events carrying that account id are returned. `GET /audit-events` accepts an owner session with the same forced filter. Read-only, no new write path.
+
+**Agents list and Services card (task 2.6).** `renderAgentsPage` gets the viewer's create permission and limit state: platform admins always see "+ New agent"; owners see it only while the account's agent count is below `maxAgents`; members never. At the limit (count >= `maxAgents`, including 0) the button is hidden and the "This account has reached its agent limit." notice shows (today it shows only for a limit of zero, with a disabled button). On the agent Services card the "Add to allowlist" action is replaced by "Ask an account owner or admin to approve this image" for viewers who cannot configure the account. The create route's own quota check (`checkAccountQuota`) is unchanged.
+
+**Members.** Members are confined to their own account everywhere these changes touch, and get 403 on all four pages and APIs and on audit events. The route-auth sweep gains a "member of account A against account B" row.
+
+**Audit attribution.** Owner mutations flow through the existing audit context as `session` actors (the audit event model already has that actor kind); each feature task asserts the mutation is attributed to the owner's email.
+
+**Shipwright (task 2.8).** The sidebar item flags change which items an owner sees, so shipwright's composed-surface fixtures and the access specs that list sidebar labels are updated once the agent changes are released.
+
+**Layers/tests.** Per the spec's Testing Strategy: unit for the account check, auth middleware and actor resolver; integration with a real database for per-account scoping and audit attribution; smoke for per-page and per-route allow/deny matrices (admin, owner, other-account owner, member) including that credential and key fields never appear; e2e through the existing real specs.
+
+**Assumptions to flag.**
+- Owners can self-approve images and registry pull credentials for their own account and manage their own GitHub Enterprise app keys (the product decision for this phase). All credentials and keys remain write-only.
+- API access for owners is limited to browser sessions; scripts using bearer keys still need an admin key.
+- Audit events shown to owners include the actor emails already recorded on their account's events.
+
+### Breaking Change Safety
+
+- Everything is additive or widens access: new exports, new middleware, owners admitted to routes they were denied. No route, field or export is removed or renamed. Existing admin behavior is unchanged.
+- A sidebar item is flipped to owner-visible in the same task that opens its page and API, so there is no state where an owner sees a link that returns 403.
+- Consumers of the changed nav flags: shipwright's composed-surface fixtures and e2e label lists (task 2.8), updated after the agent release.
+
+### Tasks
+
+| Task | Repo | Depends on | Complexity |
+|---|---|---|---|
+| config-ux-2.1 | agent | — | 4 (sonnet) |
+| config-ux-2.2 | agent | 2.1 | 4 (sonnet) |
+| config-ux-2.3 | agent | 2.1 | 3 (sonnet) |
+| config-ux-2.4 | agent | 2.1 | 4 (sonnet) |
+| config-ux-2.5 | agent | 2.1 | 3 (sonnet) |
+| config-ux-2.6 | agent | 2.1, 2.3 | 3 (sonnet) |
+| config-ux-2.7 | agent | 2.2, 2.3, 2.4, 2.5, 2.6 | 3 (sonnet) |
+| config-ux-2.8 | shipwright | 2.2@released, 2.3@released, 2.4@released, 2.5@released | 2 (haiku) |
+| config-ux-2.9 | agent | 2.2, 2.3, 2.4, 2.5, 2.6 | 1 (haiku) |
+
+### Dependency Map
+
+```
+[START]
+  └─ config-ux-2.1: account configure check, actor resolver, owner-aware API auth (no deps)
+        ├─ config-ux-2.2: owners manage registries and images (needs 2.1)
+        ├─ config-ux-2.3: owners manage allowed services (needs 2.1)
+        │     └─ config-ux-2.6: "+ New agent" below limit, allowlist message (needs 2.1, 2.3)
+        ├─ config-ux-2.4: owners manage GitHub Enterprise apps (needs 2.1)
+        └─ config-ux-2.5: owners read audit events (needs 2.1)
+  config-ux-2.7: e2e and route-auth coverage (needs 2.2, 2.3, 2.4, 2.5, 2.6)
+  config-ux-2.9: docs (needs 2.2, 2.3, 2.4, 2.5, 2.6)
+  config-ux-2.8 (shipwright): composed surface and access specs (needs 2.2, 2.3, 2.4, 2.5 released)
+```
+
+| Task | Depends on | Blocks | HITL |
+|---|---|---|---|
+| config-ux-2.1 | — | 2.2, 2.3, 2.4, 2.5, 2.6 | |
+| config-ux-2.2 | 2.1 | 2.7, 2.8, 2.9 | |
+| config-ux-2.3 | 2.1 | 2.6, 2.7, 2.8, 2.9 | |
+| config-ux-2.4 | 2.1 | 2.7, 2.8, 2.9 | |
+| config-ux-2.5 | 2.1 | 2.7, 2.8, 2.9 | |
+| config-ux-2.6 | 2.1, 2.3 | 2.7, 2.9 | |
+| config-ux-2.7 | 2.2-2.6 | — | |
+| config-ux-2.8 | 2.2-2.5 released | — | |
+| config-ux-2.9 | 2.2-2.6 | — | |
+
+Safe to deploy standalone: yes for every task given the ordering above.
+
+Not carried: none. Success Criteria map to tasks: owner CRUD of registries and images (2.2), allowed services (2.3), GitHub Enterprise apps without exposing keys (2.4), own-account audit read (2.5), cross-account denial and member denial (2.2-2.5 and the sweep in 2.7), audit attribution (2.2-2.4 criteria), admin behavior unchanged (regression criteria in each task), agents list button and Services card (2.6), member isolation across routes (2.7). Priorities and Sequence: shared check first (2.1), pages next (2.2-2.5), list and card after allowed services (2.6), e2e then shipwright after release then docs (2.7, 2.8, 2.9).
+
+HITL scan: no tasks require human steps.
