@@ -8347,6 +8347,16 @@ describe("admin UI — agent management is limited to admins and account owners"
     });
   }
 
+  for (const path of ["settings", "envs", "repos/add", "crons", "tokens"]) {
+    it(`member of the agent submits POST /admin/agents/:id/${path} successfully`, async () => {
+      const res = await makeApp(scopeOf("acct-a", "member")).request(
+        `/admin/agents/${AGENT_ID}/${path}`,
+        form(Object.fromEntries(postRoutes)[path] ?? {}, await callerCookie()),
+      );
+      expect(res.status).toBeLessThan(400);
+    });
+  }
+
   it("member of the agent gets 403 on POST /admin/agents/:id/delete", async () => {
     const res = await makeApp(scopeOf("acct-a", "member")).request(
       `/admin/agents/${AGENT_ID}/delete`,
