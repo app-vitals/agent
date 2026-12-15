@@ -218,6 +218,42 @@ describe("AdminCredentialRouteRegistry", () => {
     expect(logs.join("\n")).not.toContain(SECRET);
     expect(logs.join("\n")).not.toContain(KEY);
   });
+
+  const GIT_PUBLIC = {
+    name: "git",
+    kind: "git",
+    upstream: "https://github.com",
+    policy: { methods: ["*"], paths: ["/acme/**"], publicFetch: true },
+    credential: { source: "agent-env:GIT_TOKEN", value: SECRET },
+  };
+
+  it("accepts a route with publicFetch and keeps it on the broker policy", async () => {
+    const f = fakeFetch(() => Response.json({ routes: [GIT_PUBLIC] }));
+    const reg = new AdminCredentialRouteRegistry({ ...base, fetch: f.fn });
+    expect(await reg.refresh()).toBe(true);
+    expect(reg.routes()).toHaveLength(1);
+    expect(reg.routes()[0]?.policy.publicFetch).toBe(true);
+  });
+
+  it("rejects a route whose publicFetch is not a boolean", async () => {
+    const f = fakeFetch(() =>
+      Response.json({
+        routes: [
+          {
+            ...GIT_PUBLIC,
+            policy: { ...GIT_PUBLIC.policy, publicFetch: "yes" },
+          },
+        ],
+      }),
+    );
+    const reg = new AdminCredentialRouteRegistry({
+      ...base,
+      fetch: f.fn,
+      log: () => {},
+    });
+    expect(await reg.refresh()).toBe(false);
+    expect(reg.routes()).toEqual([]);
+  });
 });
 
 describe("listEnabledCredentialRoutes", () => {
