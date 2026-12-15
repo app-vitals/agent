@@ -160,3 +160,34 @@ Safe to deploy standalone: yes for every task given the ordering above.
 Not carried: none. Success Criteria map to tasks: owner CRUD of registries and images (2.2), allowed services (2.3), GitHub Enterprise apps without exposing keys (2.4), own-account audit read (2.5), cross-account denial and member denial (2.2-2.5 and the sweep in 2.7), audit attribution (2.2-2.4 criteria), admin behavior unchanged (regression criteria in each task), agents list button and Services card (2.6), member isolation across routes (2.7). Priorities and Sequence: shared check first (2.1), pages next (2.2-2.5), list and card after allowed services (2.6), e2e then shipwright after release then docs (2.7, 2.8, 2.9).
 
 HITL scan: no tasks require human steps.
+
+## Pass 3 — 2026-12-15 — specs 3
+
+Spec: `SPEC-0003.md` (spec 3). A gap found while unblocking config-ux-2.6: no task opened the agent Services card to owners and members.
+
+### Design
+
+**Approach.** The API needs no change: since config-ux-1.2 `isSessionRouteAllowed` admits configure callers to `PATCH /agents/{id}` and the services reset route, and neither handler has a field-level admin check on `services`. The remaining gate is the UI: `servicesCard` and the two POST routes in `admin/src/admin-ui.ts` check `c.var.isAdmin`. Switch them to `assertCanManageAgent` (the configure check, as the image card does) and correct the stale "Admin-only" API doc text.
+
+### Breaking Change Safety
+
+Widens access only; no route, field or export removed or renamed. Safe to deploy standalone: yes.
+
+### Tasks
+
+| Task | Repo | Depends on | Complexity |
+|---|---|---|---|
+| config-ux-3.1 | agent | 1.2, 1.5 | 2 (haiku) |
+
+config-ux-2.6 gains a dependency on config-ux-3.1.
+
+### Dependency Map
+
+```
+config-ux-3.1: agent services card for configure callers (needs 1.2, 1.5)
+  └─ config-ux-2.6 (also needs 2.1, 2.3)
+```
+
+### Decision Log
+
+- Scope of the change: UI-only, because the API already admits configure callers — confirmed by reading `api-auth.ts` and `agents-api.ts`.
