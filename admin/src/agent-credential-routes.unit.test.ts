@@ -491,6 +491,42 @@ describe("AgentCredentialRouteService", () => {
       svc.update("a1", created.id, { credentialValue: SECRET }),
     ).rejects.toThrow(UnprocessableEntityError);
   });
+
+  it("loads and updates a legacy row whose stored policy still has publicFetch", async () => {
+    const prisma = fakePrisma();
+    const svc = new AgentCredentialRouteService(
+      prisma as never,
+      makeTokenCrypto(KEY),
+    );
+    prisma.rows.push({
+      id: "legacy1",
+      agentId: "a1",
+      name: "legacy-git",
+      kind: "git",
+      upstream: "https://github.com",
+      sourceKind: "github-app",
+      sourceRef: null,
+      literalEncrypted: null,
+      policy: { methods: ["*"], paths: ["/acme/app"], publicFetch: true },
+      enabled: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    // Reads of the untouched legacy row drop the field.
+    const listed = (await svc.list("a1")).find((r) => r.id === "legacy1");
+    expect(listed?.policy).toEqual({ methods: ["*"], paths: ["/acme/app"] });
+    const resolved = (await svc.listResolved("a1")).find(
+      (r) => r.id === "legacy1",
+    );
+    expect(resolved).toBeDefined();
+    expect(resolved?.policy).not.toHaveProperty("publicFetch");
+
+    // A PATCH that does not touch the policy still succeeds (no 422).
+    const updated = await svc.update("a1", "legacy1", { enabled: false });
+    expect(updated.enabled).toBe(false);
+    expect(updated.policy).not.toHaveProperty("publicFetch");
+  });
 });
 
 describe("AgentCredentialRouteService platform routes", () => {
