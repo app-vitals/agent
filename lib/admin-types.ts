@@ -6101,7 +6101,7 @@ export interface paths {
         };
         /**
          * List admin audit events
-         * @description Platform-admin only (admin session or `*` key); platform readers, agent keys and tokens and member sessions get 403. Newest first, filtered by agentId, accountId, actorName, action, outcome and a createdAt range (from inclusive, to exclusive). Cursor pagination: pass the previous page's nextCursor as `cursor`; `limit` defaults to 50 and is capped at 200. An unknown query parameter or an invalid cursor is a 400. A read: it never writes an audit event.
+         * @description Platform admins (admin session or `*` key) and account owners (session). An owner only sees their own account: the account filter is forced to it and `accountId` is ignored. Platform readers, agent keys and tokens and member sessions get 403. Newest first, filtered by agentId, accountId, actorName, action, outcome and a createdAt range (from inclusive, to exclusive). Cursor pagination: pass the previous page's nextCursor as `cursor`; `limit` defaults to 50 and is capped at 200. An unknown query parameter or an invalid cursor is a 400. A read: it never writes an audit event.
          */
         get: {
             parameters: {
@@ -6153,7 +6153,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not a platform admin) */
+                /** @description Forbidden (not a platform admin or account owner) */
                 403: {
                     headers: {
                         [name: string]: unknown;
