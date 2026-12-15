@@ -339,6 +339,10 @@ function makeInstallationsHarness(
     pin?: number;
     scopeOwners?: string[] | null;
     discoveryStatus?: number;
+    /** Installation ids GitHub reports as suspended at discovery. */
+    suspended?: number[];
+    /** Installation ids whose mint is rejected with 403 (suspended at mint). */
+    rejectMint?: number[];
   } = {},
 ) {
   const store = new AppTokenStore();
@@ -350,10 +354,16 @@ function makeInstallationsHarness(
   const activated: unknown[] = [];
   let nowYear = 2029;
   const failMintIds = new Set<number>();
+  const suspendedIds = new Set(opts.suspended ?? []);
+  const rejectMintIds = new Set(opts.rejectMint ?? []);
 
   const auth = async (p?: { type: string; installationId?: number }) => {
     if (p?.type === "app")
       return { token: "jwt", expiresAt: "", type: "app", tokenType: "app" };
+    if (p?.installationId !== undefined && rejectMintIds.has(p.installationId))
+      throw Object.assign(new Error("This installation has been suspended"), {
+        status: 403,
+      });
     if (p?.installationId !== undefined && failMintIds.has(p.installationId))
       throw new Error("mint failed");
     return {
@@ -369,7 +379,7 @@ function makeInstallationsHarness(
         installs.map((i) => ({
           id: i.id,
           account: { login: i.owner },
-          suspended_at: null,
+          suspended_at: suspendedIds.has(i.id) ? "2026-01-01T00:00:00Z" : null,
         })),
       ),
       { status: discoveryStatus },
@@ -716,6 +726,120 @@ describe("setupGitHubAuth — installations manager", () => {
     expect(tm.startBackgroundRefresh).toHaveBeenCalledTimes(1);
     expect(h.intervals).toHaveLength(0);
     expect(h.activated).toHaveLength(0);
+  });
+
+  test("boot with one suspended and one healthy installation activates with the healthy token and reports the suspended one broken", async () => {
+    const h = harness({
+      installs: [
+        { id: 11, owner: "acme" },
+        { id: 22, owner: "other" },
+      ],
+      scopeOwners: ["acme", "other"],
+      pin: 11,
+      suspended: [11],
+    });
+    const activated = await setupGitHubAuth({
+      env: h.env,
+      getApps: () => h.apps,
+      createTokenManager: mock(() => makeTokenManager("ghs_legacy")),
+      getBotIdentity: makeBotIdentity(),
+      spawnSync: makeSpawnSync(),
+      installations: h.installations,
+    });
+    expect(activated).toBe(true);
+    expect(h.held().defaultToken).toBe("ghs_inst_22");
+    expect(h.held().owners).toEqual(["other"]);
+    const state = h.created[0]?.getState().installations ?? [];
+    expect(state.find((i) => i.id === 11)?.health).toBe("broken");
+    expect(state.find((i) => i.id === 11)?.reason).toBe("suspended");
+  });
+
+  test("boot where one installation is suspended only at mint activates with the other and marks it broken", async () => {
+    const h = harness({
+      installs: [
+        { id: 11, owner: "acme" },
+        { id: 22, owner: "other" },
+      ],
+      scopeOwners: ["acme", "other"],
+      pin: 11,
+      rejectMint: [11],
+    });
+    const activated = await setupGitHubAuth({
+      env: h.env,
+      getApps: () => h.apps,
+      createTokenManager: mock(() => makeTokenManager("ghs_legacy")),
+      getBotIdentity: makeBotIdentity(),
+      spawnSync: makeSpawnSync(),
+      installations: h.installations,
+    });
+    expect(activated).toBe(true);
+    expect(h.held().defaultToken).toBe("ghs_inst_22");
+    expect(h.held().owners).toEqual(["other"]);
+    const state = h.created[0]?.getState().installations ?? [];
+    expect(state.find((i) => i.id === 11)?.health).toBe("broken");
+  });
+
+  test("boot with every installation suspended returns not-active without throwing, and startGitHubAuthIfPossible retries next tick", async () => {
+    const h = harness({
+      installs: [{ id: 11, owner: "acme" }],
+      scopeOwners: ["acme"],
+      pin: 11,
+      suspended: [11],
+    });
+    const failingLegacy = {
+      getToken: mock(async () => {
+        throw Object.assign(new Error("This installation has been suspended"), {
+          status: 403,
+        });
+      }),
+      startBackgroundRefresh: mock(() => {}),
+    };
+    const errSpy = spyOn(console, "error").mockImplementation(() => {});
+    const run = () =>
+      setupGitHubAuth({
+        env: h.env,
+        getApps: () => h.apps,
+        createTokenManager: mock(() => failingLegacy),
+        getBotIdentity: makeBotIdentity(),
+        spawnSync: makeSpawnSync(),
+        publishToken: makePublishToken(),
+        installations: h.installations,
+      });
+    let marked = 0;
+    const deps = {
+      getApps: () => h.bundleApps,
+      isActive: () => false,
+      markActive: () => {
+        marked++;
+      },
+      setupGitHubAuth: run,
+      guard: createGitHubAuthStartGuard(),
+    };
+    expect(await startGitHubAuthIfPossible(deps)).toBe(false);
+    expect(await startGitHubAuthIfPossible(deps)).toBe(false);
+    errSpy.mockRestore();
+    expect(marked).toBe(0);
+    expect(h.store.isEmpty).toBe(true);
+    expect(h.intervals).toHaveLength(0);
+  });
+
+  test("boot with every installation rejecting the mint returns not-active without throwing", async () => {
+    const h = harness({
+      installs: [{ id: 11, owner: "acme" }],
+      scopeOwners: ["acme"],
+      rejectMint: [11],
+    });
+    const activated = await setupGitHubAuth({
+      env: h.env,
+      getApps: () => h.apps,
+      createTokenManager: mock(() => makeTokenManager()),
+      getBotIdentity: neverCalledBotIdentity(),
+      spawnSync: makeSpawnSync(),
+      installations: h.installations,
+    });
+    expect(activated).toBe(false);
+    expect(h.store.isEmpty).toBe(true);
+    expect(h.intervals).toHaveLength(0);
   });
 
   test("after N config-sync ticks there is still exactly one refresh interval, and reconcile picks up new installations", async () => {
