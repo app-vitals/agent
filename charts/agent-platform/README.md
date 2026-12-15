@@ -52,6 +52,13 @@ release-derived names are whatever the consumer defines.
   `validate`, `validate.claudePolicy`, `validate.anthropicFederation`,
   `validate.templateSeed`
 
+## Console origin check
+
+`admin.consoleOriginCheck` (`off`, `log` or `enforce`; empty uses the service default, `log`) sets
+`SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK`: the same-origin check on the console's cookie-authenticated
+POST/PUT/PATCH/DELETE routes. `log` allows every request and logs each one `enforce` would refuse. Set
+`admin.appBaseUrl` before choosing `enforce`.
+
 ## Manifests
 
 Whole-object templates the consumer includes from a one-line stub file
