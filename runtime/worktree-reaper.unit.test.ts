@@ -35,6 +35,8 @@ interface MakeDepsOptions {
   orphanDirs?: string[];
   /** Dirname -> Error to throw from removeOrphanDir, if configured. */
   orphanRemoveErrors?: Record<string, Error>;
+  /** Dirnames whose `.git` is a directory (standalone clone). */
+  gitDirDirs?: string[];
   now?: Date;
 }
 
@@ -52,6 +54,7 @@ function makeDeps(opts: MakeDepsOptions = {}): {
     removeErrors = {},
     orphanDirs = [],
     orphanRemoveErrors = {},
+    gitDirDirs = [],
     now = FAKE_NOW,
   } = opts;
 
@@ -76,6 +79,7 @@ function makeDeps(opts: MakeDepsOptions = {}): {
       if (err) throw err;
     },
     hasGitEntry: (dirname: string) => !orphanDirs.includes(dirname),
+    gitEntryIsDirectory: (dirname: string) => gitDirDirs.includes(dirname),
     removeOrphanDir: async (dirname: string) => {
       orphanRemoveCalls.push(dirname);
       const err = orphanRemoveErrors[dirname];
@@ -515,5 +519,74 @@ describe("reconcileStaleWorktrees", () => {
 
     expect(removeCalls).toEqual([]);
     expect(orphanRemoveCalls).toEqual([]);
+  });
+});
+
+describe("reconcileStaleWorktrees — standalone clones", () => {
+  const OLD = new Date("2026-07-08T00:00:00.000Z");
+  const FRESH = new Date("2026-07-27T00:00:00.000Z");
+  const notWt = new Error("fatal: 'worktrees/example-repo-clone' is not a working tree");
+
+  test("stale standalone clone (.git dir, 'is not a working tree') is removed and logged", async () => {
+    const { deps, orphanRemoveCalls } = makeDeps({
+      dirs: ["example-repo-clone"],
+      scopedRepos: ["example-repo"],
+      mtimes: { "example-repo-clone": OLD },
+      removeErrors: { "example-repo-clone": notWt },
+      gitDirDirs: ["example-repo-clone"],
+    });
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    await reconcileStaleWorktrees(deps);
+    expect(orphanRemoveCalls).toEqual(["example-repo-clone"]);
+    expect(log.mock.calls.flat().join(" ")).toContain("example-repo-clone");
+    log.mockRestore();
+  });
+
+  test("fresh standalone clone is left alone", async () => {
+    const { deps, removeCalls, orphanRemoveCalls } = makeDeps({
+      dirs: ["example-repo-clone"],
+      scopedRepos: ["example-repo"],
+      mtimes: { "example-repo-clone": FRESH },
+      removeErrors: { "example-repo-clone": notWt },
+      gitDirDirs: ["example-repo-clone"],
+    });
+    await reconcileStaleWorktrees(deps);
+    expect(removeCalls).toEqual([]);
+    expect(orphanRemoveCalls).toEqual([]);
+  });
+
+  test("symlink refusal from the confined delete is logged, not thrown", async () => {
+    const { deps, orphanRemoveCalls } = makeDeps({
+      dirs: ["example-repo-clone", "example-repo-other"],
+      scopedRepos: ["example-repo"],
+      mtimes: { "example-repo-clone": OLD, "example-repo-other": OLD },
+      removeErrors: { "example-repo-clone": notWt },
+      orphanRemoveErrors: {
+        "example-repo-clone": new Error("refusing to remove non-directory worktree entry"),
+      },
+      gitDirDirs: ["example-repo-clone"],
+    });
+    const err = spyOn(console, "error").mockImplementation(() => {});
+    await reconcileStaleWorktrees(deps);
+    expect(orphanRemoveCalls).toEqual(["example-repo-clone"]);
+    expect(err.mock.calls.flat().join(" ")).toContain("refusing to remove");
+    err.mockRestore();
+  });
+
+  test("other git errors, or a .git that is not a directory, are not treated as removable", async () => {
+    const { deps, orphanRemoveCalls } = makeDeps({
+      dirs: ["example-repo-a", "example-repo-b"],
+      scopedRepos: ["example-repo"],
+      mtimes: { "example-repo-a": OLD, "example-repo-b": OLD },
+      removeErrors: {
+        "example-repo-a": new Error("fatal: contains modified files"),
+        "example-repo-b": notWt,
+      },
+      gitDirDirs: ["example-repo-a"], // b's .git is a file
+    });
+    const err = spyOn(console, "error").mockImplementation(() => {});
+    await reconcileStaleWorktrees(deps);
+    expect(orphanRemoveCalls).toEqual([]);
+    err.mockRestore();
   });
 });
