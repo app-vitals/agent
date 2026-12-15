@@ -177,6 +177,45 @@ describe("parseServicesRejection", () => {
   });
 });
 
+describe("renderAgentServicesCard allowlist action by viewer (config-ux-2.6)", () => {
+  const rejected = {
+    text: "",
+    error: 'Image "redis:7" is not on the account allowlist',
+    rejectedImage: "redis:7",
+    accountId: "acct-1",
+  };
+
+  it("viewers who can configure the account (default) get Add to allowlist", () => {
+    for (const extra of [{}, { canConfigureAccount: true }]) {
+      const html = renderAgentServicesCard("a1", { ...rejected, ...extra });
+      expect(html).toContain('data-add-to-allowlist="redis:7"');
+      expect(html).toContain("Add to allowlist");
+      expect(html).not.toContain("Ask an account owner or admin");
+    }
+  });
+
+  it("viewers who cannot configure the account see the ask-an-owner message and no action", () => {
+    const html = renderAgentServicesCard("a1", {
+      ...rejected,
+      canConfigureAccount: false,
+    });
+    expect(html).toContain(
+      "Ask an account owner or admin to approve this image",
+    );
+    expect(html).not.toContain("data-add-to-allowlist");
+    expect(html).not.toContain("Add to allowlist");
+  });
+
+  it("without a rejected image neither the action nor the message shows", () => {
+    const html = renderAgentServicesCard("a1", {
+      text: "",
+      canConfigureAccount: false,
+    });
+    expect(html).not.toContain("Ask an account owner or admin");
+    expect(html).not.toContain("data-add-to-allowlist");
+  });
+});
+
 describe("renderAgentServicesCard readiness (AENV-3.4)", () => {
   it("lists each service's readiness with a reset button", () => {
     const html = renderAgentServicesCard("agent-1", {

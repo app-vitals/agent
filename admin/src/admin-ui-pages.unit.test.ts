@@ -4500,15 +4500,74 @@ describe("renderNewLocalAgentPage — self-serve account user (SSP-4.2)", () => 
 });
 
 describe("renderAgentsPage zero-quota notice (SSP-3.2)", () => {
-  test("replaces the create CTA with the notice and a disabled button", () => {
-    const html = renderAgentsPage([], "u@x.com", true, "UTC", {
+  test("replaces the create CTA with the notice and no button", () => {
+    const html = renderAgentsPage([], "u@x.com", false, "UTC", {
       zeroQuotaNotice: renderZeroQuotaNotice(),
     });
     expect(html).toContain("This account has reached its agent limit.");
-    expect(html).toContain("disabled");
-    expect(html).not.toContain(
-      '<a href="/admin/agents/new" class="btn btn-primary">',
-    );
+    expect(html).not.toContain("disabled");
+    expect(html).not.toContain("+ New agent");
+    expect(html).not.toContain("Create one");
+  });
+});
+
+describe("renderAgentsPage create button per viewer (config-ux-2.6)", () => {
+  const NEW =
+    '<a href="/admin/agents/new" class="btn btn-primary">+ New agent</a>';
+  const LIMIT = "This account has reached its agent limit.";
+  const agent = {
+    id: "a1",
+    name: "Agent One",
+    slackId: null,
+    createdAt: new Date("2024-01-01"),
+  } as never;
+
+  test("platform admin always sees the button", () => {
+    const html = renderAgentsPage([agent], "u@x.com", true, "UTC");
+    expect(html).toContain(NEW);
+    expect(html).not.toContain(LIMIT);
+  });
+
+  test("owner below the limit sees the button", () => {
+    const html = renderAgentsPage([agent], "u@x.com", false, "UTC", {
+      canCreateAgent: true,
+    });
+    expect(html).toContain(NEW);
+    expect(html).not.toContain(LIMIT);
+  });
+
+  test("owner at the limit sees the notice and no button", () => {
+    const html = renderAgentsPage([agent], "u@x.com", false, "UTC", {
+      canCreateAgent: false,
+      zeroQuotaNotice: renderZeroQuotaNotice(),
+    });
+    expect(html).toContain(LIMIT);
+    expect(html).not.toContain("+ New agent");
+  });
+
+  test("owner at zero with no agents sees the notice, no button, no create link", () => {
+    const html = renderAgentsPage([], "u@x.com", false, "UTC", {
+      canCreateAgent: false,
+      zeroQuotaNotice: renderZeroQuotaNotice(),
+    });
+    expect(html).toContain(LIMIT);
+    expect(html).not.toContain("+ New agent");
+    expect(html).not.toContain("Create one");
+  });
+
+  test("member never sees the button, notice or create link", () => {
+    const html = renderAgentsPage([], "u@x.com", false, "UTC", {
+      canCreateAgent: false,
+    });
+    expect(html).not.toContain("+ New agent");
+    expect(html).not.toContain(LIMIT);
+    expect(html).not.toContain("Create one");
+  });
+
+  test("empty state offers Create one only to viewers who can create", () => {
+    expect(
+      renderAgentsPage([], "u@x.com", false, "UTC", { canCreateAgent: true }),
+    ).toContain("Create one");
   });
 });
 

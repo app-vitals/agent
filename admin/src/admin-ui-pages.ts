@@ -486,8 +486,14 @@ export interface RenderAgentsPageOptionsAccountFilter {
 export interface RenderAgentsPageOptions {
   successMsg?: string;
   manualSteps?: ManualStep[];
-  /** Pre-rendered zero-quota notice + disabled button (replaces the CTA). */
+  /** Pre-rendered agent-limit notice (replaces the CTA; no button). */
   zeroQuotaNotice?: string;
+  /**
+   * Whether the viewer may create agents (button + empty-state link).
+   * Defaults to isAdmin; the route passes false for members and for owners at
+   * their account's limit.
+   */
+  canCreateAgent?: boolean;
   /**
    * accountId -> name. Admin-only (SSP-5.2): when set AND isAdmin, an
    * Account column is rendered. Ignored for non-admins.
@@ -541,9 +547,10 @@ export function renderAgentsPage(
     </div>`
       : "";
 
+  const canCreate = opts?.canCreateAgent ?? isAdmin;
   const rows =
     agents.length === 0
-      ? `<tr><td colspan="${showAccount ? 5 : 4}" class="empty-state">${isAdmin ? 'No agents yet. <a href="/admin/agents/new">Create one →</a>' : "No agents."}</td></tr>`
+      ? `<tr><td colspan="${showAccount ? 5 : 4}" class="empty-state">${canCreate ? 'No agents yet. <a href="/admin/agents/new">Create one →</a>' : "No agents."}</td></tr>`
       : agents
           .map(
             (a) => `<tr>
@@ -567,7 +574,7 @@ export function renderAgentsPage(
   // creation and provides inline options to connect Slack/GitHub if desired.
   const createAgentButtons = opts?.zeroQuotaNotice
     ? opts.zeroQuotaNotice
-    : isAdmin
+    : canCreate
       ? `<a href="/admin/agents/new" class="btn btn-primary">+ New agent</a>`
       : "";
 

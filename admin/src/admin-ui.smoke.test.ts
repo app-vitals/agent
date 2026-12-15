@@ -8709,7 +8709,7 @@ describe("admin UI — admin sign-in ensures an AccountMember", () => {
 
 // ─── Agents list account features do not depend on the self-serve flag ─────
 
-describe("admin UI — agents list account features, self-serve off and on", () => {
+describe("admin UI — agents list create button per viewer (config-ux-2.6)", () => {
   const OWNER = "owner@example.com";
   const agent = {
     id: AGENT_ID,
@@ -8721,7 +8721,12 @@ describe("admin UI — agents list account features, self-serve off and on", () 
     createdAt: new Date("2024-01-01"),
     updatedAt: new Date("2024-01-01"),
   };
-  const makeApp = (enabled: boolean) => {
+  const LIMIT = "This account has reached its agent limit.";
+  const makeApp = (
+    enabled: boolean,
+    role: "owner" | "member",
+    counts: { agentCount: number; maxAgents: number },
+  ) => {
     const base = makeMockDeps();
     return createAdminUIApp(
       makeMockDeps({
@@ -8730,7 +8735,7 @@ describe("admin UI — agents list account features, self-serve off and on", () 
           kind: "scoped" as const,
           accountId: "acct-a",
           agentIds: [AGENT_ID],
-          role: "owner" as const,
+          role,
         }),
         agentService: {
           ...base.agentService,
@@ -8739,10 +8744,12 @@ describe("admin UI — agents list account features, self-serve off and on", () 
         } as never,
         accountServices: {
           accounts: {
-            getByMemberEmail: async (email: string) =>
-              email === OWNER
-                ? { id: "acct-a", name: "Acme Co", maxAgents: 0 }
-                : null,
+            getByMemberEmail: async () => ({ id: "acct-a", name: "Acme Co" }),
+            getWithCounts: async () => ({
+              id: "acct-a",
+              name: "Acme Co",
+              ...counts,
+            }),
             listWithCounts: async () => [{ id: "acct-a", name: "Acme Co" }],
           },
           members: { getByEmail: async () => null },
@@ -8750,37 +8757,80 @@ describe("admin UI — agents list account features, self-serve off and on", () 
       }),
     );
   };
+  const get = async (app: ReturnType<typeof makeApp>, isAdmin: boolean) => {
+    const cookie = await makeSessionCookie(
+      SESSION_SECRET,
+      "google-sub-owner",
+      OWNER,
+      isAdmin,
+    );
+    const res = await app.request("/admin/agents", {
+      headers: { Cookie: `admin_session=${cookie}` },
+    });
+    expect(res.status).toBe(200);
+    return res.text();
+  };
 
   for (const enabled of [false, true]) {
     const label = enabled ? "on" : "off";
 
-    it(`self-serve ${label}: admins see the Account column`, async () => {
-      const res = await makeApp(enabled).request("/admin/agents", {
+    it(`self-serve ${label}: admins see the Account column and the button`, async () => {
+      const res = await makeApp(enabled, "owner", {
+        agentCount: 5,
+        maxAgents: 1,
+      }).request("/admin/agents", {
         headers: { Cookie: `admin_session=${await makeSessionCookie()}` },
       });
       expect(res.status).toBe(200);
       const body = await res.text();
       expect(body).toContain("<th>Account</th>");
       expect(body).toContain('href="/admin/accounts/acct-a"');
+      expect(body).toContain("+ New agent");
+      expect(body).not.toContain(LIMIT);
     });
 
-    it(`self-serve ${label}: an owner of a zero-limit account sees the limit notice`, async () => {
-      const cookie = await makeSessionCookie(
-        SESSION_SECRET,
-        "google-sub-owner",
-        OWNER,
+    it(`self-serve ${label}: an owner at a zero limit sees the notice and no button`, async () => {
+      const body = await get(
+        makeApp(enabled, "owner", { agentCount: 0, maxAgents: 0 }),
         false,
       );
-      const res = await makeApp(enabled).request("/admin/agents", {
-        headers: { Cookie: `admin_session=${cookie}` },
-      });
-      expect(res.status).toBe(200);
-      const body = await res.text();
-      expect(body).toContain("This account has reached its agent limit.");
+      expect(body).toContain(LIMIT);
+      expect(body).not.toContain("+ New agent");
       expect(body).not.toContain("request a trial");
       expect(body).not.toContain("quota@example.com");
     });
   }
+
+  it("an owner below the limit sees the button and no notice", async () => {
+    const body = await get(
+      makeApp(true, "owner", { agentCount: 1, maxAgents: 2 }),
+      false,
+    );
+    expect(body).toContain("+ New agent");
+    expect(body).not.toContain(LIMIT);
+  });
+
+  it("an owner at the limit (count >= max) sees the notice and no button", async () => {
+    for (const agentCount of [2, 3]) {
+      const body = await get(
+        makeApp(true, "owner", { agentCount, maxAgents: 2 }),
+        false,
+      );
+      expect(body).toContain(LIMIT);
+      expect(body).not.toContain("+ New agent");
+    }
+  });
+
+  it("a member never sees the button or the notice", async () => {
+    for (const counts of [
+      { agentCount: 0, maxAgents: 5 },
+      { agentCount: 5, maxAgents: 5 },
+    ]) {
+      const body = await get(makeApp(true, "member", counts), false);
+      expect(body).not.toContain("+ New agent");
+      expect(body).not.toContain(LIMIT);
+    }
+  });
 });
 
 // ─── Console token form: runtime tokens only for admins and self-hosted agents

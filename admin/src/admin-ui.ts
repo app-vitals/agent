@@ -31,6 +31,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { sign, verify } from "hono/jwt";
 import {
   accountIdFromScope,
+  canCreateAgent,
   createAccountIdFromScope,
   getOwnerAgentSpecialty,
 } from "./account-agent-create.ts";
@@ -210,6 +211,7 @@ import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
   scopeCanAdministerAgent,
+  scopeCanConfigureAccount,
   scopeCanConfigureAgent,
   scopeIncludesAgent,
   type ViewerRole,
@@ -2069,14 +2071,24 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         // malformed/tampered query param — render without the panel
       }
     }
-    // SSP-3.2: a zero-quota account sees a limit message and a disabled
-    // create button instead of the create CTA. Platform admins are not limited.
-    let zeroQuota = false;
-    if (accountServices && !c.var.isAdmin) {
-      const account = await accountServices.accounts.getByMemberEmail(
-        c.var.userEmail,
-      );
-      zeroQuota = account?.maxAgents === 0;
+    // Create CTA (task 2.6): platform admins always; owners only while the
+    // account's agent count is below maxAgents (same rule as the create
+    // route's checkAccountQuota); members never. An owner at the limit sees
+    // the limit notice instead of a button.
+    let canCreate = c.var.isAdmin;
+    let atLimit = false;
+    if (!c.var.isAdmin) {
+      const scope = await callerScopeResolver(c.var.userEmail, false);
+      canCreate = canCreateAgent(scope);
+      if (canCreate && accountServices && scope.kind === "scoped") {
+        const account = scope.accountId
+          ? await accountServices.accounts.getWithCounts(scope.accountId)
+          : null;
+        if (account && account.agentCount >= account.maxAgents) {
+          atLimit = true;
+          canCreate = false;
+        }
+      }
     }
     // SSP-5.2: admins get an Account column.
     let accountNames: Map<string, string> | undefined;
@@ -2099,7 +2111,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         queueActivityLinks: deps.queueActivityLinks,
         successMsg,
         manualSteps,
-        zeroQuotaNotice: zeroQuota ? renderZeroQuotaNotice() : undefined,
+        canCreateAgent: canCreate,
+        zeroQuotaNotice: atLimit ? renderZeroQuotaNotice() : undefined,
       }),
     );
   });
@@ -3783,6 +3796,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                 servicesCard: {
                   text: servicesToComposeText(toServicesMap(agent.services)),
                   accountId: agent.accountId ?? null,
+                  canConfigureAccount:
+                    c.var.isAdmin ||
+                    scopeCanConfigureAccount(
+                      await callerScopeResolver(c.var.userEmail, false),
+                      agent.accountId,
+                    ),
                   readiness:
                     Object.keys(toServicesMap(agent.services) ?? {}).length > 0
                       ? await readServiceReadiness(c, agentId)

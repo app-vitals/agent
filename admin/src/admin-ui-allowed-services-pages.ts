@@ -211,6 +211,12 @@ export interface AgentServicesCardOptions {
   rejectedImage?: string;
   /** Account to pre-select on the allowlist page. */
   accountId?: string | null;
+  /**
+   * Whether the viewer may configure the account (admin or its owner).
+   * Defaults to true; false swaps "Add to allowlist" for an ask-an-owner
+   * message.
+   */
+  canConfigureAccount?: boolean;
   /** Readiness of each configured service (AENV-3.4); empty or absent hides the list. */
   readiness?: readonly ServiceReadiness[];
   /** Confirmation shown after a reset (AENV-3.4). */
@@ -264,9 +270,11 @@ export function renderAgentServicesCard(
 ): string {
   const error = opts.error
     ? `<div class="alert alert-error" data-services-error>${escapeHtml(opts.error)}${
-        opts.rejectedImage
-          ? ` <a class="btn btn-secondary" data-add-to-allowlist="${escapeHtml(opts.rejectedImage)}" style="font-size:12px;padding:3px 8px" href="${escapeHtml(allowedServicesAddPath(opts.accountId ?? undefined, opts.rejectedImage))}">Add to allowlist</a>`
-          : ""
+        opts.rejectedImage && opts.canConfigureAccount === false
+          ? ` <span data-ask-owner-to-approve>Ask an account owner or admin to approve this image</span>`
+          : opts.rejectedImage
+            ? ` <a class="btn btn-secondary" data-add-to-allowlist="${escapeHtml(opts.rejectedImage)}" style="font-size:12px;padding:3px 8px" href="${escapeHtml(allowedServicesAddPath(opts.accountId ?? undefined, opts.rejectedImage))}">Add to allowlist</a>`
+            : ""
       }</div>`
     : "";
   return `<div class="card" id="agent-services-card">
