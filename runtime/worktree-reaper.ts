@@ -91,6 +91,11 @@ export interface WorktreeReaperDeps {
    * never follow a symlink or remove anything outside worktrees/.
    */
   removeOrphanDir: (dirname: string) => Promise<void>;
+  /**
+   * True when worktrees/<dirname>/.git is a real directory (a standalone
+   * clone), not a file or symlink. Must not throw.
+   */
+  gitEntryIsDirectory: (dirname: string) => boolean;
   /** Injected time source — never call Date.now()/new Date() directly. */
   clock: Clock;
 }
@@ -171,6 +176,14 @@ function isStale(mtime: Date, now: Date, cleanupAfterDays: number): boolean {
   return mtime.getTime() < cutoff;
 }
 
+/** True when a `git worktree remove` failure says the path is not a working tree. */
+function isNotAWorkingTree(err: unknown): boolean {
+  const e = err as { message?: string; stderr?: string } | null;
+  return `${e?.message ?? ""}\n${e?.stderr ?? ""}`.includes(
+    "is not a working tree",
+  );
+}
+
 // ─── Core logic ───────────────────────────────────────────────────────────────
 
 /**
@@ -220,7 +233,19 @@ export async function reconcileStaleWorktrees(
       const mtime = deps.statMtime(dirname);
       if (!isStale(mtime, now, cleanupAfterDays)) continue; // still fresh — leave untouched
 
-      await deps.removeWorktree(repo, dirname);
+      try {
+        await deps.removeWorktree(repo, dirname);
+      } catch (err) {
+        if (!isNotAWorkingTree(err) || !deps.gitEntryIsDirectory(dirname)) {
+          throw err;
+        }
+        // Stale standalone clone: real .git dir that git does not list as a
+        // worktree. Delete with the same confined removal as orphan folders.
+        await deps.removeOrphanDir(dirname);
+        console.log(
+          `[worktree-reaper] removed stale standalone clone ${dirname} (.git is a directory, not a registered worktree)`,
+        );
+      }
     } catch (err) {
       console.error(
         `[worktree-reaper] failed to reconcile worktree ${dirname}:`,
@@ -296,6 +321,13 @@ export function buildProductionDeps(
       try {
         lstatSync(join(worktreesRoot, dirname, ".git"));
         return true;
+      } catch {
+        return false;
+      }
+    },
+    gitEntryIsDirectory: (dirname: string) => {
+      try {
+        return lstatSync(join(worktreesRoot, dirname, ".git")).isDirectory();
       } catch {
         return false;
       }
