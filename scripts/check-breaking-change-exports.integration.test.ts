@@ -66,6 +66,8 @@ let newFile = "";
 let removed = "";
 let prismaBase = "";
 let prismaRequired = "";
+let generatedBase = "";
+let generatedRemoved = "";
 
 beforeAll(() => {
   repo = mkdtempSync(join(tmpdir(), "bc-int-"));
@@ -158,6 +160,34 @@ beforeAll(() => {
     `import type { Item } from "${clientModule}";\nexport const adminValue = 1;\nexport const sample: Item = { id: "1", accountId: "a" };\n`,
   );
   prismaRequired = commit("prisma required column");
+
+  // A generated subpath (./admin-types) whose field another package reads.
+  // Base must resolve the import to its own copy: the head removes both.
+  git("checkout", "-q", base);
+  const libManifest = (exports: Record<string, string>) =>
+    JSON.stringify({
+      name: "@app-vitals/agent-lib",
+      version: "0.1.0",
+      type: "module",
+      exports,
+    });
+  write(
+    "lib/package.json",
+    libManifest({ "./a": "./a.ts", "./admin-types": "./admin-types.ts" }),
+  );
+  write(
+    "lib/admin-types.ts",
+    "export interface GeneratedThing {\n  generatedOnlyField: string;\n}\n",
+  );
+  write(
+    "runtime/r.ts",
+    'import type { GeneratedThing } from "@app-vitals/agent-lib/admin-types";\nexport const runtimeValue = 1;\nexport function readField(t: GeneratedThing): string {\n  return t.generatedOnlyField;\n}\n',
+  );
+  generatedBase = commit("generated subpath base");
+  rmSync(join(repo, "lib/admin-types.ts"));
+  write("lib/package.json", libManifest({ "./a": "./a.ts" }));
+  write("runtime/r.ts", "export const runtimeValue = 1;\n");
+  generatedRemoved = commit("generated subpath and its reader removed");
 });
 
 afterAll(() => {
@@ -209,6 +239,19 @@ describe.skipIf(!nodeOk)(
       );
       // Never "failed": base type-checks against its own generated client.
       expect(verdict).not.toBe("failed");
+    }, 240_000);
+
+    test("removing a generated subpath and a field another package reads classifies instead of failing the base emit", async () => {
+      const deps = await realExportsDeps(repo, { ...process.env });
+      const verdict = await classifyExportedTs(
+        generatedBase,
+        generatedRemoved,
+        deps,
+      );
+      // Never "failed": the base emit resolves ./admin-types to its own copy.
+      expect(verdict).not.toBe("failed");
+      // Removing a generated export is breaking.
+      expect(verdict).toBe("breaking");
     }, 240_000);
 
     test("no change is clean", async () => {
