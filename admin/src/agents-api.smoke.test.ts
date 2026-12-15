@@ -9320,8 +9320,7 @@ describe("admin API — GET /agents/:id/images", () => {
     const base = makeMockDeps();
     const deps: AdminDeps = {
       ...base,
-      accountImageService: {
-        get: async () => ({}) as never,
+      accountImageListService: {
         list: async (accountId: string) =>
           accountId === "acc-own"
             ? ([

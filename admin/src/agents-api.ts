@@ -352,8 +352,9 @@ export interface AdminDeps {
    * AENV-1.3: resolves an account image for PATCH /agents/{id} imageId.
    * Optional (additive); absent means an image cannot be assigned (409).
    */
-  accountImageService?: Pick<AccountImageService, "get"> &
-    Partial<Pick<AccountImageService, "list">>;
+  accountImageService?: Pick<AccountImageService, "get">;
+  /** Lists an account's images for GET /agents/{id}/images; absent, the list is empty. */
+  accountImageListService?: Pick<AccountImageService, "list">;
   /**
    * Resolves registry hosts for GET /agents/{id}/images. Optional: absent
    * (e.g. no encryption key), the host is reported as null.
@@ -2930,11 +2931,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     if (!agent) {
       throw new NotFoundError(`agent ${agentId} not found`);
     }
-    if (!agent.accountId || !deps.accountImageService?.list) {
+    if (!agent.accountId || !deps.accountImageListService) {
       return c.json({ images: [] }, 200);
     }
     const [images, registries] = await Promise.all([
-      deps.accountImageService.list(agent.accountId),
+      deps.accountImageListService.list(agent.accountId),
       deps.accountRegistryService?.list(agent.accountId) ?? [],
     ]);
     const hosts = new Map(registries.map((r) => [r.id, r.host]));

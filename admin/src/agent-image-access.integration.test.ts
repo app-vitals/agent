@@ -233,6 +233,7 @@ describeOrSkip("agent image assignment access", () => {
     app = createAdminApp({
       ...deps,
       accountImageService: new AccountImageService(prisma),
+      accountImageListService: new AccountImageService(prisma),
       accountRegistryService: new AccountRegistryService(
         prisma,
         makeTokenCrypto(
