@@ -109,7 +109,7 @@ An image is registered by repository and tag. The console resolves the tag to a 
 
 <h4 id="agent-image">Agent image</h4>
 
-The registered image an agent runs, pinned by digest. Choose Platform default to run the deployment's standard agent image.
+The registered image an agent runs, pinned by digest. Choose Platform default to run the deployment's standard agent image. Agent members, the account owner and platform admins can change it; the image must belong to the agent's account.
 
 <h4 id="agent-policy">Agent Policy</h4>
 
@@ -129,7 +129,7 @@ Rotate a token if you think it leaked.
 
 <h4 id="owner-identities">Owner & identities</h4>
 
-The person responsible for the agent, plus the accounts the agent acts as, such as its Slack and GitHub identities. Ownership decides who can delete the agent; the owner and the agent's members can configure it.
+The person responsible for the agent, plus the accounts the agent acts as, such as its Slack and GitHub identities. Account owners and platform admins can create and delete the agent; the agent's members can configure it. The GitHub username, GitHub Sync, account assignment, self-hosted flag, agent type and pod service account are platform-admin-only.
 
 Identities are what other people see when the agent posts or commits.
 
