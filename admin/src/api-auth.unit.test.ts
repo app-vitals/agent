@@ -20,11 +20,13 @@ import type { AdminAuthEnv, AdminScope } from "./api-auth.ts";
 import {
   AGENT_CROSS_ROUTES,
   createAdminAuthMiddleware,
+  createOwnerAwareAuthFactory,
   extractAgentId,
   isPlatformReadPostRoute,
   PLATFORM_OPS_ROUTES,
   PLATFORM_READ_POST_ROUTES,
   parseAdminApiKeys,
+  requireAccountConfigure,
   requireScope,
 } from "./api-auth.ts";
 import { createCallerScopeResolver } from "./caller-scope.ts";
@@ -1124,4 +1126,145 @@ describe("createAdminAuthMiddleware — agent cross routes", () => {
       expect(res.status).toBe(403);
     });
   }
+});
+
+describe("createOwnerAwareAuthFactory", () => {
+  const ADMIN_TOKEN = "admin-token";
+  const MEMBER_KEY = "scoped-token";
+  const adminApiKeys = parseAdminApiKeys(
+    `root:${ADMIN_TOKEN}:*,svc:${MEMBER_KEY}:${AGENT_ID}`,
+  );
+  const roles: Record<string, { accountId: string; role: string }> = {
+    "owner@x.com": { accountId: "acct-a", role: "owner" },
+    "mem@x.com": { accountId: "acct-a", role: "member" },
+  };
+  const resolver = createCallerScopeResolver({
+    getAccountIdByEmail: async (e) => roles[e]?.accountId ?? null,
+    listAgentIdsByAccount: async () => [],
+    listMemberAgentIds: async () => [],
+    getAccountMembershipByEmail: async (e) => roles[e] ?? null,
+  });
+  const make = (isAdminSession?: (s: { email: string }) => boolean) => {
+    const mw = createOwnerAwareAuthFactory({
+      sessionSecret: SESSION_SECRET,
+      agentTokenService: {
+        validate: async (raw: string) =>
+          raw === VALID_RAW_TOKEN
+            ? ({ agentId: AGENT_ID, kind: "runtime" } as AgentTokenValidated)
+            : null,
+      },
+      adminApiKeys,
+      isAdminSession,
+    })({ callerScopeResolver: resolver });
+    const app = new Hono<AdminAuthEnv>();
+    app.use("*", mw);
+    app.get("/accounts/:id/x", (c) => {
+      try {
+        requireAccountConfigure(c, c.req.param("id"));
+      } catch {
+        return c.json({ error: "no" }, 403);
+      }
+      return c.json({
+        isAdmin: c.get("isAdmin"),
+        owned: c.get("ownedAccountId") ?? null,
+      });
+    });
+    return app;
+  };
+  const jwt = (email: string, isAdmin = false) =>
+    sign(
+      {
+        isAdmin,
+        userId: "u",
+        email,
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      },
+      SESSION_SECRET,
+      "HS256",
+    );
+  const get = (
+    app: Hono<AdminAuthEnv>,
+    path: string,
+    headers: Record<string, string> = {},
+  ) => app.request(path, { headers });
+
+  it("admits an admin key", async () => {
+    const res = await get(make(), "/accounts/acct-b/x", {
+      Authorization: `Bearer ${ADMIN_TOKEN}`,
+    });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { isAdmin: boolean }).isAdmin).toBe(true);
+  });
+  it("admits an admin session", async () => {
+    const res = await get(make(), "/accounts/acct-b/x", {
+      Cookie: `admin_session=${await jwt("root@x.com", true)}`,
+    });
+    expect(res.status).toBe(200);
+  });
+  it("admits an owner session and records the owned account", async () => {
+    const res = await get(make(), "/accounts/acct-a/x", {
+      Cookie: `admin_session=${await jwt("owner@x.com")}`,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ isAdmin: false, owned: "acct-a" });
+  });
+  it("owner of another account is admitted but refused by requireAccountConfigure", async () => {
+    const res = await get(make(), "/accounts/acct-b/x", {
+      Cookie: `admin_session=${await jwt("owner@x.com")}`,
+    });
+    expect(res.status).toBe(403);
+  });
+  it("denies a member session and an account-less session", async () => {
+    for (const email of ["mem@x.com", "nobody@x.com"]) {
+      const res = await get(make(), "/accounts/acct-a/x", {
+        Cookie: `admin_session=${await jwt(email)}`,
+      });
+      expect(res.status).toBe(403);
+    }
+  });
+  it("denies non-admin bearer keys and agent tokens", async () => {
+    for (const tok of [MEMBER_KEY, VALID_RAW_TOKEN]) {
+      const res = await get(make(), "/accounts/acct-a/x", {
+        Authorization: `Bearer ${tok}`,
+      });
+      expect(res.status).toBe(403);
+    }
+    expect(
+      (
+        await get(make(), "/accounts/acct-a/x", {
+          Authorization: "Bearer nope",
+        })
+      ).status,
+    ).toBe(401);
+  });
+  it("401 with no credentials or a bad session", async () => {
+    expect((await get(make(), "/accounts/acct-a/x")).status).toBe(401);
+    expect(
+      (
+        await get(make(), "/accounts/acct-a/x", {
+          Cookie: "admin_session=garbage",
+        })
+      ).status,
+    ).toBe(401);
+  });
+});
+
+describe("requireAccountConfigure", () => {
+  const ctx = (v: Record<string, unknown>) =>
+    ({ get: (k: string) => v[k] }) as never;
+  it("admin or matching owned account only", () => {
+    expect(() =>
+      requireAccountConfigure(ctx({ isAdmin: true }), "a"),
+    ).not.toThrow();
+    expect(() =>
+      requireAccountConfigure(ctx({ ownedAccountId: "a" }), "a"),
+    ).not.toThrow();
+    expect(() =>
+      requireAccountConfigure(ctx({ ownedAccountId: "a" }), "b"),
+    ).toThrow();
+    expect(() =>
+      requireAccountConfigure(ctx({ ownedAccountId: "a" }), undefined),
+    ).toThrow();
+    expect(() => requireAccountConfigure(ctx({}), "a")).toThrow();
+  });
 });

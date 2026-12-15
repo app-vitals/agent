@@ -3,10 +3,12 @@ import {
   type CallerScope,
   type CallerScopeDeps,
   createCallerScopeResolver,
+  resolveAccountActor,
   resolveCallerScope,
   resolveMemberRepoScope,
   resolveViewerRole,
   scopeCanAdministerAgent,
+  scopeCanConfigureAccount,
   scopeCanConfigureAgent,
   scopeCanManageAgent,
   scopeIncludesAgent,
@@ -442,6 +444,98 @@ describe("scopeCanAdministerAgent / scopeCanConfigureAgent", () => {
       expect(
         scopeCanConfigureAgent(scoped("acct-1", "owner"), "a1", undefined),
       ).toBe(false);
+    });
+  });
+});
+
+describe("scopeCanConfigureAccount", () => {
+  const owner: CallerScope = {
+    kind: "scoped",
+    accountId: "acct-a",
+    agentIds: [],
+    role: "owner",
+  };
+  it("admits admin and the owner of that account", () => {
+    expect(scopeCanConfigureAccount({ kind: "all" }, "acct-a")).toBe(true);
+    expect(scopeCanConfigureAccount(owner, "acct-a")).toBe(true);
+  });
+  it("refuses member, other-account owner, no account, unknown role, unknown account", () => {
+    expect(
+      scopeCanConfigureAccount({ ...owner, role: "member" }, "acct-a"),
+    ).toBe(false);
+    expect(scopeCanConfigureAccount(owner, "acct-b")).toBe(false);
+    expect(
+      scopeCanConfigureAccount({ ...owner, accountId: null }, "acct-a"),
+    ).toBe(false);
+    expect(
+      scopeCanConfigureAccount({ ...owner, role: undefined }, "acct-a"),
+    ).toBe(false);
+    expect(scopeCanConfigureAccount({ ...owner, role: null }, "acct-a")).toBe(
+      false,
+    );
+    expect(scopeCanConfigureAccount(owner, undefined)).toBe(false);
+    expect(scopeCanConfigureAccount(owner, "")).toBe(false);
+  });
+});
+
+describe("resolveAccountActor", () => {
+  const owner: CallerScope = {
+    kind: "scoped",
+    accountId: "acct-a",
+    agentIds: [],
+    role: "owner",
+  };
+  it("admin may select any account or none", () => {
+    expect(resolveAccountActor({ kind: "all" }, { account: "acct-b" })).toEqual(
+      {
+        kind: "admin",
+        accountId: "acct-b",
+      },
+    );
+    expect(resolveAccountActor({ kind: "all" }, { cookie: "" })).toEqual({
+      kind: "admin",
+      accountId: undefined,
+    });
+  });
+  it("owner defaults to and may name their own account", () => {
+    expect(resolveAccountActor(owner)).toEqual({
+      kind: "owner",
+      accountId: "acct-a",
+    });
+    expect(
+      resolveAccountActor(owner, {
+        accountId: "acct-a",
+        account: "acct-a",
+        cookie: "acct-a",
+      }),
+    ).toEqual({ kind: "owner", accountId: "acct-a" });
+  });
+  it("owner is denied any selector naming another account", () => {
+    for (const req of [
+      { accountId: "acct-b" },
+      { account: "acct-b" },
+      { accountIdQuery: "acct-b" },
+      { cookie: "acct-b" },
+      { account: "acct-a", cookie: "acct-b" },
+    ]) {
+      expect(resolveAccountActor(owner, req)).toEqual({ kind: "denied" });
+    }
+  });
+  it("owner: an empty all-accounts value is not honored", () => {
+    expect(resolveAccountActor(owner, { account: "", cookie: "" })).toEqual({
+      kind: "owner",
+      accountId: "acct-a",
+    });
+  });
+  it("denies member, no account and unknown role", () => {
+    expect(resolveAccountActor({ ...owner, role: "member" })).toEqual({
+      kind: "denied",
+    });
+    expect(resolveAccountActor({ ...owner, accountId: null })).toEqual({
+      kind: "denied",
+    });
+    expect(resolveAccountActor({ ...owner, role: undefined })).toEqual({
+      kind: "denied",
     });
   });
 });

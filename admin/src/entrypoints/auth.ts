@@ -2,17 +2,23 @@
 export type { AdminApiKey, AdminAuthEnv } from "../api-auth.ts";
 export {
   createAdminAuthMiddleware,
+  createOwnerAwareAuthFactory,
+  requireAccountConfigure,
   publicNoAuthMiddleware,
 } from "../api-auth.ts";
 export type {
+  AccountActor,
+  AccountActorRequest,
   CallerScope,
   CallerScopeResolver,
   TaskStoreViewScope,
 } from "../caller-scope.ts";
 export {
   memberOnlyCallerScopeResolver,
+  resolveAccountActor,
   resolveMemberRepoScope,
   scopeCanAdministerAgent,
+  scopeCanConfigureAccount,
   scopeCanConfigureAgent,
   scopeCanManageAgent,
 } from "../caller-scope.ts";
