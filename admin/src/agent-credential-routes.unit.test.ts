@@ -491,6 +491,28 @@ describe("AgentCredentialRouteService", () => {
       svc.update("a1", created.id, { credentialValue: SECRET }),
     ).rejects.toThrow(UnprocessableEntityError);
   });
+
+  it("keeps policy.publicFetch through storage on list and listResolved", async () => {
+    const prisma = fakePrisma();
+    const svc = new AgentCredentialRouteService(
+      prisma as never,
+      makeTokenCrypto(KEY),
+    );
+    await svc.create("a1", {
+      name: "repo-fetch",
+      kind: "git",
+      upstream: "https://github.com",
+      credentialSource: "github-app",
+      policy: { methods: ["*"], paths: ["/acme/app"], publicFetch: true },
+    });
+    expect(prisma.rows[0]?.policy).toMatchObject({ publicFetch: true });
+    const listed = (await svc.list("a1")).find((r) => r.name === "repo-fetch");
+    expect(listed?.policy.publicFetch).toBe(true);
+    const resolved = (await svc.listResolved("a1")).find(
+      (r) => r.name === "repo-fetch",
+    );
+    expect(resolved?.policy.publicFetch).toBe(true);
+  });
 });
 
 describe("AgentCredentialRouteService platform routes", () => {
@@ -737,6 +759,22 @@ describe("AgentCredentialRouteService platform routes", () => {
         { method: "POST", path: "/globex/lib/git-upload-pack" },
       ],
     });
+  });
+});
+
+describe("parseCredentialRoutePolicy publicFetch", () => {
+  it("keeps true, drops false, and rejects a non-boolean", () => {
+    const base = { methods: ["*"], paths: ["/acme/app"] };
+    expect(parseCredentialRoutePolicy({ ...base, publicFetch: true })).toEqual({
+      ...base,
+      publicFetch: true,
+    });
+    expect(parseCredentialRoutePolicy({ ...base, publicFetch: false })).toEqual(
+      base,
+    );
+    expect(() =>
+      parseCredentialRoutePolicy({ ...base, publicFetch: "yes" }),
+    ).toThrow();
   });
 });
 

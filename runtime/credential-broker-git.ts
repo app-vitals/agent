@@ -112,6 +112,22 @@ export function gitRequestAllowed(
   );
 }
 
+/**
+ * True when the route opts in to `publicFetch`, the request is a fetch
+ * (upload-pack) and the repo is outside the policy. Pushes never qualify, so
+ * `info/refs?service=git-receive-pack` on an unlisted repo stays refused.
+ */
+export function gitAnonymousFetchAllowed(
+  policy: CredentialRoutePolicy,
+  method: string,
+  path: string,
+  search: string,
+): boolean {
+  if (policy.publicFetch !== true) return false;
+  const parsed = parseGitRequestDetail(method, path, search);
+  return parsed?.upload === true;
+}
+
 /** `Authorization` value for a git route: HTTP Basic `x-access-token:<credential>`. */
 export function gitBasicAuth(credential: string): string {
   return `Basic ${Buffer.from(`x-access-token:${credential}`).toString("base64")}`;

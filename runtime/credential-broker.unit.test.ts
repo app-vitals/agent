@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   type BrokerRoute,
   CREDENTIAL_BROKER_DEFAULT_PORT,
+  type CreateCredentialBrokerHandlerOptions,
   createCredentialBrokerHandler,
   serveCredentialBroker,
 } from "./credential-broker.ts";
@@ -28,6 +29,7 @@ function harness(
   opts: {
     routes?: BrokerRoute[];
     upstream?: (req: Request) => Response | Promise<Response>;
+    appTokens?: CreateCredentialBrokerHandlerOptions["appTokens"];
   } = {},
 ) {
   const seen: Seen[] = [];
@@ -37,6 +39,7 @@ function harness(
     allowedHosts: () => [HOST],
     write: (line) => audit.push(JSON.parse(line)),
     now: () => 1_000,
+    appTokens: opts.appTokens,
     fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
       const req = new Request(input, init);
       seen.push({
@@ -354,6 +357,106 @@ describe("git routes", () => {
       "/git/acme/app.git/info/refs?service=git-upload-pack",
     );
     expect(res.status).toBe(503);
+  });
+});
+
+describe("git routes with publicFetch", () => {
+  const PUBLIC_ROUTE: BrokerRoute = {
+    name: "git",
+    kind: "git",
+    upstream: "https://github.example.test",
+    policy: { methods: ["*"], paths: ["/acme/app"], publicFetch: true },
+    credential: SECRET,
+  };
+  const basic = `Basic ${Buffer.from(`x-access-token:${SECRET}`).toString("base64")}`;
+  const up = "service=git-upload-pack";
+
+  it("forwards an unlisted fetch with no Authorization, dropping the client's", async () => {
+    const h = harness({ routes: [PUBLIC_ROUTE] });
+    const res = await h.call(`/git/other/pub.git/info/refs?${up}`, {
+      headers: { authorization: "Bearer client-thing" },
+    });
+    expect(res.status).toBe(200);
+    expect(h.seen[0]?.headers.has("authorization")).toBe(false);
+    const post = await h.call("/git/other/pub/git-upload-pack", {
+      method: "POST",
+      body: "0000",
+      headers: { authorization: "Basic abc" },
+    });
+    expect(post.status).toBe(200);
+    expect(h.seen[1]?.headers.has("authorization")).toBe(false);
+    expect(
+      h.audit.every((a) => a.decision === "allowed" && a.anonymous === true),
+    ).toBe(true);
+  });
+
+  it("works without a credential on the route (no token lookup)", async () => {
+    const h = harness({ routes: [{ ...PUBLIC_ROUTE, credential: null }] });
+    const res = await h.call(`/git/other/pub.git/info/refs?${up}`);
+    expect(res.status).toBe(200);
+  });
+
+  it("never mints a github-app token for an unlisted fetch", async () => {
+    const APP_TOKEN = "unit-fake-app-token-9c1d";
+    const owners: (string | null)[] = [];
+    const appTokens = {
+      tokenFor: (owner: string | null) => {
+        owners.push(owner);
+        return APP_TOKEN;
+      },
+      secrets: () => [APP_TOKEN],
+      isEmpty: false,
+    };
+    const h = harness({
+      routes: [
+        { ...PUBLIC_ROUTE, credentialSource: "github-app", credential: null },
+      ],
+      appTokens,
+    });
+    const res = await h.call(`/git/other/pub.git/info/refs?${up}`);
+    expect(res.status).toBe(200);
+    expect(h.seen[0]?.headers.has("authorization")).toBe(false);
+    expect(owners).toEqual([]);
+    // The fake is wired: a listed repo does consult it and sends its token.
+    await h.call(`/git/acme/app.git/info/refs?${up}`);
+    expect(owners).toEqual(["acme"]);
+    expect(h.seen[1]?.headers.get("authorization")).toBe(
+      `Basic ${Buffer.from(`x-access-token:${APP_TOKEN}`).toString("base64")}`,
+    );
+  });
+
+  it("refuses a push to an unlisted repo", async () => {
+    const h = harness({ routes: [PUBLIC_ROUTE] });
+    const adv = await h.call(
+      "/git/other/pub.git/info/refs?service=git-receive-pack",
+    );
+    const post = await h.call("/git/other/pub/git-receive-pack", {
+      method: "POST",
+      body: "0000",
+    });
+    expect([adv.status, post.status]).toEqual([403, 403]);
+    expect(h.seen).toHaveLength(0);
+    expect(h.audit.every((a) => a.decision === "denied")).toBe(true);
+    expect(h.audit.some((a) => "anonymous" in a)).toBe(false);
+  });
+
+  it("still sends the credential for a listed repo and does not mark it anonymous", async () => {
+    const h = harness({ routes: [PUBLIC_ROUTE] });
+    await h.call(`/git/acme/app.git/info/refs?${up}`);
+    expect(h.seen[0]?.headers.get("authorization")).toBe(basic);
+    expect(h.audit[0]).not.toHaveProperty("anonymous");
+  });
+
+  it("is unchanged when the flag is absent or false", async () => {
+    for (const policy of [
+      { methods: ["*"], paths: ["/acme/app"] },
+      { methods: ["*"], paths: ["/acme/app"], publicFetch: false },
+    ]) {
+      const h = harness({ routes: [{ ...PUBLIC_ROUTE, policy }] });
+      const res = await h.call(`/git/other/pub.git/info/refs?${up}`);
+      expect(res.status).toBe(403);
+      expect(h.seen).toHaveLength(0);
+    }
   });
 });
 
