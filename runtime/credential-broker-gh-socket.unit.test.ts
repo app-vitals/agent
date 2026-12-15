@@ -210,6 +210,22 @@ describe("gh socket handler: credential", () => {
     expect(h.audit[0]).toMatchObject({ decision: "unavailable", status: 503 });
   });
 
+  it("refuses with a generic message when tokens are held but none fits", async () => {
+    const h = harness({
+      source: { tokenFor: () => null, secrets: () => [TOKEN] },
+    });
+    const res = await h.call("api.github.com", "/graphql", {
+      method: "POST",
+      body: "{}",
+    });
+    expect(res.status).toBe(503);
+    const { message } = (await res.json()) as { message: string };
+    expect(message).toContain("no credential available for this request");
+    expect(message).not.toContain("no GitHub App token is held");
+    expect(h.seen).toEqual([]);
+    expect(h.audit[0]).toMatchObject({ decision: "unavailable", status: 503 });
+  });
+
   it("refuses a bad or missing Host before any upstream call", async () => {
     for (const host of [null, "localhost", "127.0.0.1:3462"]) {
       const h = harness();
