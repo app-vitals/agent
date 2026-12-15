@@ -377,7 +377,8 @@ export class GitHubInstallationsManager {
   private readonly lastDiscovered = new Map<string, DiscoveredInstallation[]>();
   private defaultId: number | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
-  private refreshing = false;
+  private inFlight: Promise<void> | null = null;
+  private rerun = false;
   private lastSnapshot = "";
 
   constructor(opts: GitHubInstallationsManagerOptions) {
@@ -407,7 +408,8 @@ export class GitHubInstallationsManager {
       return repositoryNamesFor(limits, owner);
     } catch (err) {
       if (err instanceof RepoLimitError) {
-        console.error(`[github-installations] ${err.message}`);
+        // Expected state (no repos listed / too many), not a fault.
+        console.log(`[github-installations] ${err.message}`);
       }
       throw err;
     }
@@ -600,10 +602,30 @@ export class GitHubInstallationsManager {
     }
   }
 
-  /** One timer tick: mint/refresh every non-broken installation independently. */
-  async refresh(): Promise<void> {
-    if (this.refreshing) return;
-    this.refreshing = true;
+  /**
+   * One timer tick: mint/refresh every non-broken installation independently.
+   * A call made while a pass is in flight (e.g. a config-sync tick landing
+   * during a timer tick) is not dropped: it waits for that pass, then runs
+   * one more so it sees the latest repo limits.
+   */
+  refresh(): Promise<void> {
+    if (this.inFlight) {
+      this.rerun = true;
+      return this.inFlight;
+    }
+    const run = (async () => {
+      do {
+        this.rerun = false;
+        await this.refreshOnce();
+      } while (this.rerun);
+    })().finally(() => {
+      this.inFlight = null;
+    });
+    this.inFlight = run;
+    return run;
+  }
+
+  private async refreshOnce(): Promise<void> {
     try {
       await Promise.all(
         [...this.tracked.values()]
@@ -616,8 +638,6 @@ export class GitHubInstallationsManager {
         "[github-installations] refresh failed:",
         err instanceof Error ? err.name : "error",
       );
-    } finally {
-      this.refreshing = false;
     }
   }
 
