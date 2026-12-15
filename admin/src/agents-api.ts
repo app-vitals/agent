@@ -108,6 +108,7 @@ import {
   createAdminAuthFactory,
   isPlatformCaller,
   parseAdminApiKeys,
+  requireAdminOrPlatformOps,
   requireAdminOrPlatformReader,
   requireScope,
 } from "./api-auth.ts";
@@ -947,7 +948,7 @@ const reconcileAgentsRoute = createRoute({
   path: "/agents/reconcile",
   summary: "Reconcile all agents' K8s state",
   description:
-    "Admin-only. Reconciles Kubernetes Deployment state against all managed (non-self-hosted) agents in the DB, returning the recreated/updated deployments plus any orphaned deployments or per-agent failures. In perAgent Anthropic identity mode it also creates the missing identity of each existing agent that has an owner and moves its Deployment off the shared ServiceAccount (`migrated`); agents with no owner are listed in `noOwner` and left alone. Pass `dryRun=true` to only report: nothing is created, saved or patched.",
+    "Admin or `platform.ops` key (`platform.read` keys, agent tokens and non-admin sessions get 403). Fleet-wide: reconciles Kubernetes Deployment state against all managed (non-self-hosted) agents in the DB, returning the recreated/updated deployments plus any orphaned deployments or per-agent failures. In perAgent Anthropic identity mode it also creates the missing identity of each existing agent that has an owner and moves its Deployment off the shared ServiceAccount (`migrated`); agents with no owner are listed in `noOwner` and left alone. Pass `dryRun=true` to only report: nothing is created, saved or patched.",
   request: { query: ReconcileAgentsQuerySchema },
   responses: {
     200: {
@@ -2814,13 +2815,12 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
 
   // ─── Agents ────────────────────────────────────────────────────────────────
 
-  // POST /agents/reconcile — reconcile K8s Deployment state against the DB (admin only)
+  // POST /agents/reconcile — reconcile K8s Deployment state against the DB (admin or platform.ops)
   app.openapi(reconcileAgentsRoute, async (c) => {
-    if (c.get("isAdmin") !== true) {
-      throw new ForbiddenError(
-        "Only admin bearers and session users can reconcile agents",
-      );
-    }
+    requireAdminOrPlatformOps(
+      c,
+      "Only admin bearers, platform.ops keys and admin session users can reconcile agents",
+    );
     const dryRun = c.req.valid("query").dryRun === "true";
     const agents = await agentService.list();
     const result = await provisioner.reconcile(
