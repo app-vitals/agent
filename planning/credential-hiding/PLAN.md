@@ -465,3 +465,51 @@ Both fixes only allow more read access, with push still denied for marketplace-o
 - Marketplace repos are read-only, so a marketplace entry never grants push.
 - `GET /agents` is included: it sees only the calling agent for an agent token, so allowing it is low risk.
 - The review-pass wrapper (pass 7 follow-up) is not part of this pass.
+
+## Pass 2 — 2026-12-14 — specs none (verbal)
+
+### Goal
+
+A per-agent switch, off by default, that lets a brokered agent fetch public repos that are not on its repo list. Today the broker's git route refuses every unlisted repo, so git package installs, tool plugins that clone and reading open-source code fail.
+
+### Design
+
+**Proxy (`runtime/credential-broker*.ts`).** The git route policy gets an optional `publicFetch` flag. When set, an upload-pack request (`info/refs?service=git-upload-pack` and the upload-pack POST) for a repo outside the policy is forwarded with **no** `Authorization` header: no token lookup, and any client-supplied header stays stripped. Receive-pack is refused as today. Listed and fetch-only repos are unchanged and keep their credential. Redirects stay manual. The audit line marks an anonymous fetch.
+
+Widening `paths`/`rules` with a wildcard is rejected as a design: it would attach the GitHub App token and open private repos the installation can see but the agent does not list.
+
+**Setting (admin).** `Agent.publicRepoFetch` nullable boolean: null means follow the template, true/false is an override. Set only by a signed-in admin or an admin key; agent keys of every kind and platform.ops get 403. Audited. The generated git route carries `publicFetch: true` only when the effective value is true; hand-written routes cannot set it. An agent with no git route already reaches GitHub directly and is unaffected.
+
+**Template.** `AgentTemplate.publicRepoFetch` nullable boolean. Effective value: agent override, else the specialty template, else the any-specialty template, else false. Template changes reach following agents. A detached agent keeps the value it had at detach; resetting to the template clears the override.
+
+**Compatibility.** All additions. The policy is read without strict parsing, so an older runtime ignores `publicFetch` and keeps refusing (fails closed); 20.1 verifies this.
+
+**Security note.** Fetching without a credential lets an agent send requests naming arbitrary public repos. Agents already have general internet access, so this adds little; pushes and private repos stay closed.
+
+### Test reasoning
+
+unit: policy matching (on/off, fetch/push), header handling, effective-value precedence. integration: real git clone and push through the broker against a fake upstream; admin API, template reconcile and audit against the real DB. No tests retired.
+
+### Tasks
+
+| Task | Title | Depends on | HITL |
+|---|---|---|---|
+| credential-hiding-20.1 | feat: let the git proxy fetch unlisted repos without a token | — | |
+| credential-hiding-20.2 | feat: add an admin-only public repo fetch setting per agent | 20.1 | |
+| credential-hiding-20.3 | feat: let agent templates set public repo fetch | 20.2 | |
+
+### Dependency Map
+
+```
+credential-hiding-20.1 -> credential-hiding-20.2 -> credential-hiding-20.3
+```
+
+### Breaking Change Safety
+
+All three add optional fields, nullable columns and new controls. Safe to deploy standalone: yes. No consumer pairing: the downstream lookup is not configured in this environment, and nothing is renamed or removed.
+
+### Decision Log
+
+- Switch is on/off for any public repo, not a list of owners (owner decision).
+- Only the admin app or an admin key can change it, never the agent (owner decision).
+- Included on agent templates; agents follow the template unless overridden or detached (owner decision).
