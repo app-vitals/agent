@@ -71,3 +71,28 @@ export const THREADS = {
     agent: "gamma",
   },
 } as const;
+
+/**
+ * Account images seeded straight into the database (no registry credential):
+ * one per account. The `own` image belongs to Account One (the account of
+ * `alpha` and `beta`); the `foreign` one to Account Two, so assigning it to an
+ * Account One agent must be rejected.
+ */
+export const IMAGES = {
+  own: {
+    id: "image-e2e-own",
+    registryId: "registry-e2e-own",
+    host: "registry.one.e2e.test",
+    repository: "team/agent",
+    tag: "1.0.0",
+    accountId: ACCOUNTS.one.id,
+  },
+  foreign: {
+    id: "image-e2e-foreign",
+    registryId: "registry-e2e-foreign",
+    host: "registry.two.e2e.test",
+    repository: "team/agent",
+    tag: "2.0.0",
+    accountId: ACCOUNTS.two.id,
+  },
+} as const;
