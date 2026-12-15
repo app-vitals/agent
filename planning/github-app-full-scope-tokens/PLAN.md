@@ -1,6 +1,6 @@
 # Plan: github-app-full-scope-tokens
 
-Every GitHub App installation must always get a token, at boot and on every refresh. Nothing about the agent's repo list may refuse a mint, drop an org's token, or stop auth from starting.
+Every GitHub App installation with listed repos gets a token, at boot and on every refresh. An owner with no listed repos is skipped without affecting any other owner's token, and boot never fails.
 
 ## Problem
 Two independent failures left the credential broker with no tokens, so every `gh` call returned `credential broker: no credential available for this request (HTTP 503)`:
