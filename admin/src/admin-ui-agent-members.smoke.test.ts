@@ -153,7 +153,7 @@ describe("POST /admin/agents/:id/members ensures an account member", () => {
     expect(added).toEqual(["e@example.com"]);
   });
 
-  it("denies a member-role caller with a 403: nothing written", async () => {
+  it("passes the 403 gate for a member of the agent but still refuses to create a new account member", async () => {
     const { app, records, added } = setup({
       agentAccountId: "acct-1",
       accountIds: ["acct-1"],
@@ -161,6 +161,24 @@ describe("POST /admin/agents/:id/members ensures an account member", () => {
         kind: "scoped",
         accountId: "acct-1",
         agentIds: [AGENT_ID],
+        role: "member",
+      },
+    });
+    const res = await post(app, false, "n@example.com");
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Location")).toContain(`${OK_PATH}?error=`);
+    expect(records).toEqual([]);
+    expect(added).toEqual([]);
+  });
+
+  it("denies a member of another agent with a 403: nothing written", async () => {
+    const { app, records, added } = setup({
+      agentAccountId: "acct-1",
+      accountIds: ["acct-1"],
+      scope: {
+        kind: "scoped",
+        accountId: "acct-1",
+        agentIds: ["other-agent"],
         role: "member",
       },
     });

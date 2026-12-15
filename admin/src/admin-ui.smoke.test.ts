@@ -8225,10 +8225,15 @@ describe("admin UI — agent management is limited to admins and account owners"
     contactEmail: "ops@example.com",
   };
   const scopeOf =
-    (accountId: string | null, role: "owner" | "member") => async () => ({
+    (
+      accountId: string | null,
+      role: "owner" | "member",
+      agentIds: string[] = [AGENT_ID],
+    ) =>
+    async () => ({
       kind: "scoped" as const,
       accountId,
-      agentIds: [AGENT_ID],
+      agentIds,
       role,
     });
   const form = (fields: Record<string, string>, cookie: string) => ({
@@ -8304,8 +8309,10 @@ describe("admin UI — agent management is limited to admins and account owners"
   ];
 
   for (const [path, fields] of postRoutes) {
-    it(`member gets 403 on POST /admin/agents/:id/${path}`, async () => {
-      const res = await makeApp(scopeOf("acct-a", "member")).request(
+    it(`member of another agent gets 403 on POST /admin/agents/:id/${path}`, async () => {
+      const res = await makeApp(
+        scopeOf("acct-a", "member", ["other-agent"]),
+      ).request(
         `/admin/agents/${AGENT_ID}/${path}`,
         form(fields, await callerCookie()),
       );
@@ -8329,6 +8336,25 @@ describe("admin UI — agent management is limited to admins and account owners"
     });
   }
 
+  for (const [path, fields] of postRoutes) {
+    if (path === "delete") continue;
+    it(`member of the agent is not blocked on POST /admin/agents/:id/${path}`, async () => {
+      const res = await makeApp(scopeOf("acct-a", "member")).request(
+        `/admin/agents/${AGENT_ID}/${path}`,
+        form(fields, await callerCookie()),
+      );
+      expect(res.status).not.toBe(403);
+    });
+  }
+
+  it("member of the agent gets 403 on POST /admin/agents/:id/delete", async () => {
+    const res = await makeApp(scopeOf("acct-a", "member")).request(
+      `/admin/agents/${AGENT_ID}/delete`,
+      form({}, await callerCookie()),
+    );
+    expect(res.status).toBe(403);
+  });
+
   for (const path of ["settings", "members", "members/delete", "delete"]) {
     const fields = Object.fromEntries(postRoutes)[path] ?? {};
     it(`owner of the agent's account is not blocked on POST /admin/agents/:id/${path}`, async () => {
@@ -8348,13 +8374,13 @@ describe("admin UI — agent management is limited to admins and account owners"
     });
   }
 
-  it("member gets 403 on the setup page but keeps read access to the agent pages", async () => {
+  it("member of the agent can open the setup page and agent pages; member of another agent gets 403 on all", async () => {
     const headers = { Cookie: `admin_session=${await callerCookie()}` };
     const app = makeApp(scopeOf("acct-a", "member"));
     expect(
       (await app.request(`/admin/agents/${AGENT_ID}/setup`, { headers }))
         .status,
-    ).toBe(403);
+    ).not.toBe(403);
     expect(
       (await app.request(`/admin/agents/${AGENT_ID}`, { headers })).status,
     ).toBe(200);
@@ -8362,6 +8388,13 @@ describe("admin UI — agent management is limited to admins and account owners"
       (await app.request(`/admin/agents/${AGENT_ID}/access`, { headers }))
         .status,
     ).toBe(200);
+    const other = makeApp(scopeOf("acct-a", "member", ["other-agent"]));
+    for (const p of ["", "/access", "/setup"]) {
+      expect(
+        (await other.request(`/admin/agents/${AGENT_ID}${p}`, { headers }))
+          .status,
+      ).toBe(403);
+    }
   });
 
   it("member keeps chat access to the agent", async () => {
@@ -8373,13 +8406,19 @@ describe("admin UI — agent management is limited to admins and account owners"
     expect(res.status).not.toBe(403);
   });
 
-  for (const [label, scope, admin, shown] of [
-    ["member", scopeOf("acct-a", "member"), false, false],
-    ["other-account owner", scopeOf("acct-b", "owner"), false, false],
-    ["owner of the agent's account", scopeOf("acct-a", "owner"), false, true],
-    ["platform admin", scopeOf("acct-a", "member"), true, true],
+  for (const [label, scope, admin, shown, danger] of [
+    ["member", scopeOf("acct-a", "member"), false, true, false],
+    ["other-account owner", scopeOf("acct-b", "owner"), false, false, false],
+    [
+      "owner of the agent's account",
+      scopeOf("acct-a", "owner"),
+      false,
+      true,
+      true,
+    ],
+    ["platform admin", scopeOf("acct-a", "member"), true, true, true],
   ] as const) {
-    it(`agent detail for ${label} ${shown ? "renders" : "hides"} the management controls`, async () => {
+    it(`agent detail for ${label} ${shown ? "renders" : "hides"} the management controls${shown && !danger ? " but not the Danger Zone" : ""}`, async () => {
       const headers = {
         Cookie: `admin_session=${await callerCookie(admin)}`,
       };
@@ -8391,7 +8430,7 @@ describe("admin UI — agent management is limited to admins and account owners"
       expect(res.status).toBe(200);
       expect(accessRes.status).toBe(200);
       const html = `${await res.text()}${await accessRes.text()}`;
-      expect(html.includes("Danger Zone")).toBe(shown);
+      expect(html.includes("Danger Zone")).toBe(danger);
       expect(html.includes('<div class="card-title">Slack</div>')).toBe(shown);
       expect(html.includes(`/admin/agents/${AGENT_ID}/members`)).toBe(shown);
     });
