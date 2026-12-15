@@ -26,11 +26,6 @@ export interface CredentialRoutePolicy {
    * policy say "GET here, POST there" without the product allowing more.
    */
   rules?: CredentialRouteRule[];
-  /**
-   * Git routes only: a fetch (never a push) of a repo outside the policy is
-   * forwarded anonymously, with no credential lookup and no Authorization.
-   */
-  publicFetch?: boolean;
 }
 
 /** One allowed method (or `*`) on one path pattern. */

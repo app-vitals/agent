@@ -492,26 +492,40 @@ describe("AgentCredentialRouteService", () => {
     ).rejects.toThrow(UnprocessableEntityError);
   });
 
-  it("keeps policy.publicFetch through storage on list and listResolved", async () => {
+  it("loads and updates a legacy row whose stored policy still has publicFetch", async () => {
     const prisma = fakePrisma();
     const svc = new AgentCredentialRouteService(
       prisma as never,
       makeTokenCrypto(KEY),
     );
-    await svc.create("a1", {
-      name: "repo-fetch",
+    prisma.rows.push({
+      id: "legacy1",
+      agentId: "a1",
+      name: "legacy-git",
       kind: "git",
       upstream: "https://github.com",
-      credentialSource: "github-app",
+      sourceKind: "github-app",
+      sourceRef: null,
+      literalEncrypted: null,
       policy: { methods: ["*"], paths: ["/acme/app"], publicFetch: true },
+      enabled: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
     });
-    expect(prisma.rows[0]?.policy).toMatchObject({ publicFetch: true });
-    const listed = (await svc.list("a1")).find((r) => r.name === "repo-fetch");
-    expect(listed?.policy.publicFetch).toBe(true);
+
+    // Reads of the untouched legacy row drop the field.
+    const listed = (await svc.list("a1")).find((r) => r.id === "legacy1");
+    expect(listed?.policy).toEqual({ methods: ["*"], paths: ["/acme/app"] });
     const resolved = (await svc.listResolved("a1")).find(
-      (r) => r.name === "repo-fetch",
+      (r) => r.id === "legacy1",
     );
-    expect(resolved?.policy.publicFetch).toBe(true);
+    expect(resolved).toBeDefined();
+    expect(resolved?.policy).not.toHaveProperty("publicFetch");
+
+    // A PATCH that does not touch the policy still succeeds (no 422).
+    const updated = await svc.update("a1", "legacy1", { enabled: false });
+    expect(updated.enabled).toBe(false);
+    expect(updated.policy).not.toHaveProperty("publicFetch");
   });
 });
 
@@ -759,22 +773,6 @@ describe("AgentCredentialRouteService platform routes", () => {
         { method: "POST", path: "/globex/lib/git-upload-pack" },
       ],
     });
-  });
-});
-
-describe("parseCredentialRoutePolicy publicFetch", () => {
-  it("keeps true, drops false, and rejects a non-boolean", () => {
-    const base = { methods: ["*"], paths: ["/acme/app"] };
-    expect(parseCredentialRoutePolicy({ ...base, publicFetch: true })).toEqual({
-      ...base,
-      publicFetch: true,
-    });
-    expect(parseCredentialRoutePolicy({ ...base, publicFetch: false })).toEqual(
-      base,
-    );
-    expect(() =>
-      parseCredentialRoutePolicy({ ...base, publicFetch: "yes" }),
-    ).toThrow();
   });
 });
 

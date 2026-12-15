@@ -513,3 +513,7 @@ All three add optional fields, nullable columns and new controls. Safe to deploy
 - Switch is on/off for any public repo, not a list of owners (owner decision).
 - Only the admin app or an admin key can change it, never the agent (owner decision).
 - Included on agent templates; agents follow the template unless overridden or detached (owner decision).
+
+### Withdrawn — 2026-12-15
+
+Pass 10 was withdrawn. The git route serves only repos on the agent's list, plus read-only marketplace repos; an unlisted repo is refused whatever the route policy contains. The `publicFetch` flag shipped by 20.1 is removed by credential-hiding-21.1, and 20.2 and 20.3 are cancelled. A stored route that still carries the field loads, and the field has no effect.

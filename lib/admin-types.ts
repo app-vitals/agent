@@ -8493,8 +8493,6 @@ export interface components {
                 method: string;
                 path: string;
             }[];
-            /** @description Git routes only: when true, a fetch (upload-pack) of a repo outside the policy is forwarded with no credential; pushes are still refused. */
-            publicFetch?: boolean;
         };
         AgentCredentialRouteWrapper: {
             route: components["schemas"]["AgentCredentialRoute"];

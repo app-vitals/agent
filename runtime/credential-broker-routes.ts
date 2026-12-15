@@ -75,7 +75,6 @@ export function toBrokerRoutes(
       ...(r.policy.rules
         ? { rules: r.policy.rules.map((x) => ({ ...x })) }
         : {}),
-      ...(r.policy.publicFetch === true ? { publicFetch: true } : {}),
     },
     credential: credentialFor(r, runtimeEnv),
     ...(r.credential.source === "github-app"
@@ -115,8 +114,6 @@ function isResolvedRoute(v: unknown): v is ResolvedCredentialRoute {
     isStringArray(policy.methods) &&
     isStringArray(policy.paths) &&
     (policy.rules === undefined || isRuleArray(policy.rules)) &&
-    (policy.publicFetch === undefined ||
-      typeof policy.publicFetch === "boolean") &&
     typeof cred === "object" &&
     cred !== null &&
     typeof cred.source === "string" &&
