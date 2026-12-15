@@ -2665,10 +2665,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   async function agentImageCard(
     c: Context<AdminUIEnv>,
     agentId: string,
+    accountId: string | null,
     imageId: string | null,
     canManage: boolean,
   ): Promise<string> {
-    if (!canManage || !agentsApi) return "";
+    if (!canManage || !agentsApi || !accountId) return "";
     const res = await callApi(
       c,
       agentsApi,
@@ -3630,6 +3631,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     const imageCard = await agentImageCard(
       c,
       agentId,
+      agent.accountId ?? null,
       agent.imageId ?? null,
       canManage,
     );
