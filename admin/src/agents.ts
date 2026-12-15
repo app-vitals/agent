@@ -145,6 +145,8 @@ export interface AgentDetail extends Partial<AgentAnthropicIdentity> {
   trialExpiryWarnedAt?: Date | null;
   /** GHE-2.1: nullable GitHub login (lower-cased). Optional for fixture compat. */
   githubUsername?: string | null;
+  /** Admin-only public repo fetch override; null = none (off). Optional for fixture compat. */
+  publicRepoFetch?: boolean | null;
   /** AENV-1.3: the assigned account image id; null when none. Optional for fixture compat. */
   imageId?: string | null;
   /** AENV-2.3: the normalized services map, null when none. Optional for fixture compat. */
@@ -206,6 +208,8 @@ interface UpdateSelfHostedInput {
   trialExpiresAt?: Date | null;
   /** GHE-2.1: null clears; omitted leaves unchanged. Already lower-cased. */
   githubUsername?: string | null;
+  /** Public repo fetch override; null clears; omitted leaves unchanged. */
+  publicRepoFetch?: boolean | null;
   /** APM-1.3: see AgentDetail's doc comment for these six fields. */
   autoPostReviews?: boolean;
   allowSelfReview?: boolean;
@@ -333,6 +337,7 @@ const DETAIL_SELECT = {
   trialExpiresAt: true,
   trialExpiryWarnedAt: true,
   githubUsername: true,
+  publicRepoFetch: true,
   imageId: true,
   services: true,
   bakedMarketplaces: true,
@@ -585,6 +590,9 @@ export class AgentService {
           : {}),
         ...(input.githubUsername !== undefined
           ? { githubUsername: input.githubUsername }
+          : {}),
+        ...(input.publicRepoFetch !== undefined
+          ? { publicRepoFetch: input.publicRepoFetch }
           : {}),
         ...(input.autoPostReviews !== undefined
           ? { autoPostReviews: input.autoPostReviews }

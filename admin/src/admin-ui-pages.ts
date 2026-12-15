@@ -156,6 +156,8 @@ export interface AgentDetail {
   anthropicFederationRuleId?: string | null;
   /** GHE-2.5: bound GitHub login, shown (admins, apps configured) in the identity card. */
   githubUsername?: string | null;
+  /** Admin-only public repo fetch override; null or absent means off. */
+  publicRepoFetch?: boolean | null;
   /**
    * PMK-1.5: marketplace names baked into the agent's image, as reported by
    * the runtime at boot. Rendered read-only. Absent or empty shows the empty
@@ -1279,6 +1281,7 @@ export function agentSectionPath(
  */
 export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/github-username": "access",
+  "/public-repo-fetch": "configuration",
   "/github-sync/apply-confirmed": "access",
   "/github-cache/refresh": "access",
   "/github-orgs/:org/install": "access",
@@ -2739,6 +2742,20 @@ export function renderAgentDetailPage(
       }
     </div>`;
 
+  // Admin-only switch. On sets the override to true; off sets it to false.
+  const publicRepoFetchOn = agent.publicRepoFetch === true;
+  const publicRepoFetchCard = isAdmin
+    ? `<div class="card" id="public-repo-fetch">
+      <div class="card-title">Public repo fetch</div>
+      <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/public-repo-fetch" id="public-repo-fetch-form" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <input type="checkbox" id="publicRepoFetch" name="publicRepoFetch" value="true"${publicRepoFetchOn ? " checked" : ""} />
+        <label class="form-label" for="publicRepoFetch" style="margin-bottom:0">Let the git proxy fetch public repos that are not on the repo list</label>
+        <button type="submit" class="btn btn-primary">Save</button>
+      </form>
+      <p style="color:var(--vos-text-muted);font-size:12px;margin-top:8px">Off by default. Fetches go out with no credential; pushes and private repos stay refused. Reaches the running agent on its next route refresh.</p>
+    </div>`
+    : "";
+
   const rawSectionBodies: Record<AgentSection, string> = {
     general: `${headerInfoHtml}
     ${(opts?.extensionCardsHtml ?? []).join("\n    ")}
@@ -2751,7 +2768,7 @@ export function renderAgentDetailPage(
       opts?.credentialRoutes
         ? renderCredentialRoutesCard(opts.credentialRoutes)
         : ""
-    }${opts?.servicesCard ? renderAgentServicesCard(agent.id, opts.servicesCard) : ""}${reposSection}${(opts?.configurationCardsHtml ?? []).join("")}${agentPolicySection}`,
+    }${opts?.servicesCard ? renderAgentServicesCard(agent.id, opts.servicesCard) : ""}${reposSection}${publicRepoFetchCard}${(opts?.configurationCardsHtml ?? []).join("")}${agentPolicySection}`,
     access: `${identitySection}${canManage ? membersSection : ""}${authorAllowlistReviewSection}${authorAllowlistPatchSection}${slackSection}${githubSection}${tokensSection}`,
     extensions: `${toolsSection}${pluginsSection}${marketplacesSection}${
       opts?.mcpServers

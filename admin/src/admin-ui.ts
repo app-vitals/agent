@@ -2854,6 +2854,50 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     );
   });
 
+  // Admin-only public repo fetch switch: a checked box sets the override to
+  // true, an unchecked one to false. The API enforces admin and audits.
+  app.post("/admin/agents/:id/public-repo-fetch", requireAuth, async (c) => {
+    const agentId = c.req.param("id");
+    if (!c.var.isAdmin || !agentsApi) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    let on = false;
+    try {
+      on =
+        (await c.req.formData()).get("publicRepoFetch")?.toString() === "true";
+    } catch {
+      // treated as unchecked
+    }
+    const res = await callApi(
+      c,
+      agentsApi,
+      `/agents/${encodeURIComponent(agentId)}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ publicRepoFetch: on }),
+      },
+    );
+    if (res?.ok) {
+      stageConfigAudit(c, {
+        keys: ["publicRepoFetch"],
+        changed: { publicRepoFetch: on },
+      });
+      return c.redirect(
+        agentSectionPath(agentId, "configuration", {
+          success: "public_repo_fetch_saved",
+        }),
+        302,
+      );
+    }
+    return c.redirect(
+      agentSectionPath(agentId, "configuration", {
+        error: "Could not save the public repo fetch setting.",
+      }),
+      302,
+    );
+  });
+
   // GHC-1.2: Install on org block on the agent's GitHub card. Both routes
   // call the GHE-1.3 API with the agent implicit (the route's :id).
   const appQuery = (appId: string | undefined) =>
@@ -3522,6 +3566,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       reviewRetentionDays: agent.reviewRetentionDays ?? 30,
       ownerEmail: agent.ownerEmail ?? null,
       githubUsername: agent.githubUsername ?? null,
+      publicRepoFetch: agent.publicRepoFetch ?? null,
       anthropicIdentityName: agent.anthropicIdentityName ?? null,
       anthropicServiceAccountId: agent.anthropicServiceAccountId ?? null,
       anthropicFederationRuleId: agent.anthropicFederationRuleId ?? null,
@@ -3550,34 +3595,36 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             ? "Manifest synced successfully."
             : successParam === "reinstalled"
               ? "Slack app reinstalled successfully."
-              : successParam === "github_username_saved"
-                ? "GitHub username saved."
-                : successParam === "github_username_cleared"
-                  ? "GitHub username cleared."
-                  : successParam === "github_refresh_requested"
-                    ? "Refresh requested. Reload the page to see progress."
-                    : successParam === "github_app_installed"
-                      ? "Agent app installed."
-                      : successParam === "github_app_already_installed"
-                        ? "The agent app was already installed on that organization."
-                        : successParam === "github_app_uninstalled"
-                          ? "Agent app uninstalled."
-                          : successParam === "github_app_updated"
-                            ? "GitHub App updated."
-                            : successParam === "github_app_removed"
-                              ? "GitHub App removed."
-                              : successParam === "github_app_added"
-                                ? "GitHub App added."
-                                : successParam === "mcp_connected"
-                                  ? "MCP server connected."
-                                  : successParam === "mcp_disconnected"
-                                    ? "MCP server disconnected."
-                                    : successParam === "agent_image_saved"
-                                      ? "Agent image saved."
-                                      : successParam ===
-                                          "template_settings_applied"
-                                        ? "Template settings applied."
-                                        : undefined;
+              : successParam === "public_repo_fetch_saved"
+                ? "Public repo fetch saved."
+                : successParam === "github_username_saved"
+                  ? "GitHub username saved."
+                  : successParam === "github_username_cleared"
+                    ? "GitHub username cleared."
+                    : successParam === "github_refresh_requested"
+                      ? "Refresh requested. Reload the page to see progress."
+                      : successParam === "github_app_installed"
+                        ? "Agent app installed."
+                        : successParam === "github_app_already_installed"
+                          ? "The agent app was already installed on that organization."
+                          : successParam === "github_app_uninstalled"
+                            ? "Agent app uninstalled."
+                            : successParam === "github_app_updated"
+                              ? "GitHub App updated."
+                              : successParam === "github_app_removed"
+                                ? "GitHub App removed."
+                                : successParam === "github_app_added"
+                                  ? "GitHub App added."
+                                  : successParam === "mcp_connected"
+                                    ? "MCP server connected."
+                                    : successParam === "mcp_disconnected"
+                                      ? "MCP server disconnected."
+                                      : successParam === "agent_image_saved"
+                                        ? "Agent image saved."
+                                        : successParam ===
+                                            "template_settings_applied"
+                                          ? "Template settings applied."
+                                          : undefined;
     const warningParam = c.req.query("warning");
     const warning =
       warningParam === "restrict_slack_no_members"
@@ -5340,6 +5387,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       reviewRetentionDays: agent.reviewRetentionDays ?? 30,
       ownerEmail: agent.ownerEmail ?? null,
       githubUsername: agent.githubUsername ?? null,
+      publicRepoFetch: agent.publicRepoFetch ?? null,
       anthropicIdentityName: agent.anthropicIdentityName ?? null,
       anthropicServiceAccountId: agent.anthropicServiceAccountId ?? null,
       anthropicFederationRuleId: agent.anthropicFederationRuleId ?? null,

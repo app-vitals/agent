@@ -335,6 +335,11 @@ export interface PlatformGitRouteOptions {
    * pushed to; a repo in `repos` keeps full access.
    */
   marketplaceSources?: readonly string[];
+  /**
+   * The agent's effective public repo fetch setting. When true the git route
+   * carries `publicFetch: true`. Never taken from a stored route.
+   */
+  publicFetch?: boolean;
 }
 
 const GIT_NAME_RE = /^[A-Za-z0-9_.-]+$/;
@@ -395,6 +400,7 @@ export function generateGitCredentialRoute(
     paths,
   );
   if (paths.length === 0 && readOnly.length === 0) return null;
+  const publicFetch = opts.publicFetch === true ? { publicFetch: true } : {};
   if (readOnly.length > 0) {
     return {
       name: GIT_CREDENTIAL_ROUTE_NAME,
@@ -410,6 +416,7 @@ export function generateGitCredentialRoute(
             path: `${p}/git-upload-pack`,
           })),
         ),
+        ...publicFetch,
       },
     };
   }
@@ -418,7 +425,7 @@ export function generateGitCredentialRoute(
     kind: "git",
     upstream: GIT_CREDENTIAL_ROUTE_UPSTREAM,
     credentialSource: GIT_APP_CREDENTIAL_SOURCE,
-    policy: { methods: ["GET", "POST"], paths },
+    policy: { methods: ["GET", "POST"], paths, ...publicFetch },
   };
 }
 

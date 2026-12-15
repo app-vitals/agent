@@ -42,6 +42,7 @@ export const AUDIT_DETAIL_SETTINGS_ALLOWLIST: readonly string[] = [
   "cleanupAfterDays",
   "reviewOnRequest",
   "reviewRetentionDays",
+  "publicRepoFetch",
   "repoCount",
   "reviewAuthorAllowlistCount",
   "patchAuthorAllowlistCount",

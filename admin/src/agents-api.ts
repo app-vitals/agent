@@ -630,6 +630,14 @@ const GetAgentResultSchema = z
       .nullable()
       .optional()
       .openapi({ example: "octocat" }),
+    /**
+     * Admin-only override: may the git proxy fetch public repos outside the
+     * agent's repo list without a credential. null = no override (off).
+     */
+    publicRepoFetch: z.boolean().nullable().optional().openapi({
+      description:
+        "Per-agent override of public repo fetch through the git proxy. null means no override (off).",
+    }),
     /** AENV-1.3: the assigned account image; null when none. */
     imageId: z.string().nullable().optional().openapi({ example: "clx3ghi" }),
     /** AENV-2.3: normalized services map ({ name: { image: pinned ref, ... } }); null when none. */
@@ -1079,7 +1087,7 @@ const patchAgentRoute = createRoute({
   path: "/agents/{id}",
   summary: "Update an agent",
   description:
-    "Admin-only. Updates `services` (a compose-style YAML document, or `null` to clear; every image must be on the account allowlist and is stored pinned to its approved digest), `selfHosted` (platform admin only to change — 403 otherwise; sending the current value is a no-op), `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `slackId`, `trialExpiresAt`, `githubUsername` (platform admin only — 403 otherwise; `null` clears it; lower-cased on save; 422 for invalid GitHub login syntax; no GitHub call), `accountId` (platform admin only — 403 for session members; reassigns the agent, it cannot be cleared; reconciles the workload of in-cluster agents; does not move historical task-store rows), and/or `podServiceAccountName` (platform admin only — 403 otherwise; `null` clears it; 409 unless SHIPWRIGHT_K8S_AGENT_POD_SERVICE_ACCOUNT_ENABLED is on; 422 for agents with a per-agent federated identity; reconciles the workload so the pod is recreated under the new ServiceAccount). `specialty` (platform admin only — 403 otherwise; 422 when the type is unknown; a no-op when unchanged; otherwise persists the new type, reconciles the agent's system crons against it — system crons the new type does not declare are deleted, user crons survive — and reconciles the workload of in-cluster agents so the pod runs the image mapped to the new specialty). `trialExpiryWarnedAt` is not updatable via this route. `repos` here REPLACES the whole list; for incremental changes use `POST /agents/{id}/repos` (add) and `DELETE /agents/{id}/repos/{owner}/{name}` (remove). Returns the updated agent, including a `warning` field when `restrictSlackToMembers` is set true on an agent with zero members.",
+    "Admin-only. Updates `services` (a compose-style YAML document, or `null` to clear; every image must be on the account allowlist and is stored pinned to its approved digest), `selfHosted` (platform admin only to change — 403 otherwise; sending the current value is a no-op), `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `slackId`, `trialExpiresAt`, `githubUsername` (platform admin only — 403 otherwise; `null` clears it; lower-cased on save; 422 for invalid GitHub login syntax; no GitHub call), `accountId` (platform admin only — 403 for session members; reassigns the agent, it cannot be cleared; reconciles the workload of in-cluster agents; does not move historical task-store rows), and/or `podServiceAccountName` (platform admin only — 403 otherwise; `null` clears it; 409 unless SHIPWRIGHT_K8S_AGENT_POD_SERVICE_ACCOUNT_ENABLED is on; 422 for agents with a per-agent federated identity; reconciles the workload so the pod is recreated under the new ServiceAccount). `specialty` (platform admin only — 403 otherwise; 422 when the type is unknown; a no-op when unchanged; otherwise persists the new type, reconciles the agent's system crons against it — system crons the new type does not declare are deleted, user crons survive — and reconciles the workload of in-cluster agents so the pod runs the image mapped to the new specialty). `publicRepoFetch` (platform admin only — 403 otherwise, including `platform.ops` and every agent key; `true`/`false` set the override, `null` clears it; audited; the agent's generated git route carries `publicFetch` when the effective value is true, and reaches a running agent on its next route refresh). `trialExpiryWarnedAt` is not updatable via this route. `repos` here REPLACES the whole list; for incremental changes use `POST /agents/{id}/repos` (add) and `DELETE /agents/{id}/repos/{owner}/{name}` (remove). Returns the updated agent, including a `warning` field when `restrictSlackToMembers` is set true on an agent with zero members.",
   request: {
     params: AgentIdParamSchema,
     body: {
@@ -3015,6 +3023,14 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         githubUsername = normalized;
       }
     }
+    // publicRepoFetch — platform-admin only (session admin or admin key).
+    // Agent keys of every kind and platform.ops are not admin: 403. Even an
+    // unchanged value is refused for them.
+    if (body.publicRepoFetch !== undefined && c.get("isAdmin") !== true) {
+      throw new ForbiddenError(
+        "Admin access required to change publicRepoFetch",
+      );
+    }
     // SAL-1.2: specialty change — platform-admin only, known type only.
     let previousSpecialty: string | undefined;
     if (body.specialty !== undefined) {
@@ -3134,6 +3150,9 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
           : {}),
         ...(body.slackId !== undefined ? { slackId: body.slackId } : {}),
         ...(githubUsername !== undefined ? { githubUsername } : {}),
+        ...(body.publicRepoFetch !== undefined
+          ? { publicRepoFetch: body.publicRepoFetch }
+          : {}),
         ...(body.trialExpiresAt !== undefined
           ? {
               trialExpiresAt: body.trialExpiresAt
@@ -5028,6 +5047,7 @@ function serializeAgent(
     trialExpiresAt?: Date | null;
     trialExpiryWarnedAt?: Date | null;
     githubUsername?: string | null;
+    publicRepoFetch?: boolean | null;
     imageId?: string | null;
     services?: unknown;
     bakedMarketplaces?: string[];
@@ -5069,6 +5089,7 @@ function serializeAgent(
       ? agent.trialExpiryWarnedAt.toISOString()
       : null,
     githubUsername: agent.githubUsername ?? null,
+    publicRepoFetch: agent.publicRepoFetch ?? null,
     imageId: agent.imageId ?? null,
     services: toServicesMap(agent.services),
     bakedMarketplaces: agent.bakedMarketplaces ?? [],

@@ -181,6 +181,15 @@ export const PatchAgentBodySchema = z
       .optional()
       .openapi({ example: "octocat" }),
     /**
+     * Platform admin only (session admin or admin key; 403 for agent keys of
+     * every kind and `platform.ops`). `true`/`false` set the override, `null`
+     * clears it. Reaches a running agent on its next route refresh.
+     */
+    publicRepoFetch: z.boolean().nullable().optional().openapi({
+      description:
+        "Admin only. Lets the agent's git proxy fetch public repos outside its repo list with no credential (pushes and private repos stay refused). null clears the override.",
+    }),
+    /**
      * ATE-1.1: trial expiry timestamp. Nullable so it can also be explicitly
      * cleared. trialExpiryWarnedAt is intentionally NOT part of this schema —
      * it is written internally by ATE-2.1's warning check, not user-editable

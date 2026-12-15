@@ -74,6 +74,11 @@ model Agent {
   // (cap applied in a later phase). Nullable/additive, stored lower-cased,
   // no uniqueness. Platform-admin only to set.
   githubUsername            String?
+  // Admin-only override of whether the generated git credential route may
+  // fetch public repos outside the agent's repo list (without a credential).
+  // Nullable/additive: null = no override (effective value false until a
+  // template fallback exists).
+  publicRepoFetch           Boolean?
   // APM-1.1: the 6 agent policy fields (auto_post_reviews, allow_self_review,
   // min_confidence, max_findings, cleanup_merged_worktrees,
   // cleanup_after_days). Originally mirrored from the legacy

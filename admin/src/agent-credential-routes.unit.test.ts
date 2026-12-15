@@ -280,8 +280,12 @@ describe("validateCredentialRouteInput", () => {
 /** In-memory double for the slice of PrismaClient the service uses. */
 function fakePrisma() {
   const rows: Record<string, unknown>[] = [];
-  const agentState: { repos: string[]; apps: number; marketplaces: string[] } =
-    { repos: [], apps: 0, marketplaces: [] };
+  const agentState: {
+    repos: string[];
+    apps: number;
+    marketplaces: string[];
+    publicRepoFetch: boolean | null;
+  } = { repos: [], apps: 0, marketplaces: [], publicRepoFetch: null };
   let seq = 0;
   return {
     agentState,
@@ -299,6 +303,7 @@ function fakePrisma() {
           ? {
               id: "a1",
               repos: agentState.repos,
+              publicRepoFetch: agentState.publicRepoFetch,
               createdAt: new Date(Date.UTC(2026, 0, 2)),
             }
           : null,
@@ -492,26 +497,54 @@ describe("AgentCredentialRouteService", () => {
     ).rejects.toThrow(UnprocessableEntityError);
   });
 
-  it("keeps policy.publicFetch through storage on list and listResolved", async () => {
+  it("rejects policy.publicFetch on a hand-written route (create and update)", async () => {
     const prisma = fakePrisma();
     const svc = new AgentCredentialRouteService(
       prisma as never,
       makeTokenCrypto(KEY),
     );
-    await svc.create("a1", {
+    const input = {
+      name: "repo-fetch",
+      kind: "git" as const,
+      upstream: "https://github.com",
+      credentialSource: "github-app",
+      policy: { methods: ["*"], paths: ["/acme/app"], publicFetch: true },
+    };
+    await expect(svc.create("a1", input)).rejects.toThrow(
+      UnprocessableEntityError,
+    );
+    expect(prisma.rows).toHaveLength(0);
+    const created = await svc.create("a1", {
+      ...input,
+      policy: { methods: ["*"], paths: ["/acme/app"] },
+    });
+    await expect(
+      svc.update("a1", created.id, { policy: input.policy }),
+    ).rejects.toThrow(UnprocessableEntityError);
+  });
+
+  it("drops a publicFetch already stored on a hand-written row", async () => {
+    const prisma = fakePrisma();
+    const svc = new AgentCredentialRouteService(
+      prisma as never,
+      makeTokenCrypto(KEY),
+    );
+    const created = await svc.create("a1", {
       name: "repo-fetch",
       kind: "git",
       upstream: "https://github.com",
       credentialSource: "github-app",
-      policy: { methods: ["*"], paths: ["/acme/app"], publicFetch: true },
+      policy: { methods: ["*"], paths: ["/acme/app"] },
     });
-    expect(prisma.rows[0]?.policy).toMatchObject({ publicFetch: true });
+    const row = prisma.rows[0] as { policy: Record<string, unknown> };
+    row.policy = { ...row.policy, publicFetch: true };
+    expect(created.policy.publicFetch).toBeUndefined();
     const listed = (await svc.list("a1")).find((r) => r.name === "repo-fetch");
-    expect(listed?.policy.publicFetch).toBe(true);
+    expect(listed?.policy.publicFetch).toBeUndefined();
     const resolved = (await svc.listResolved("a1")).find(
       (r) => r.name === "repo-fetch",
     );
-    expect(resolved?.policy.publicFetch).toBe(true);
+    expect(resolved?.policy.publicFetch).toBeUndefined();
   });
 });
 
@@ -593,6 +626,31 @@ describe("AgentCredentialRouteService platform routes", () => {
         ],
       );
     }
+  });
+
+  it("git route carries publicFetch only when the agent override is true", async () => {
+    const { prisma, svc } = make();
+    prisma.agentState.repos = ["acme/app"];
+    const git = async () =>
+      (await svc.listResolved("a1")).find((r) => r.id === "platform:git");
+    expect((await git())?.policy.publicFetch).toBeUndefined();
+    prisma.agentState.publicRepoFetch = false;
+    expect((await git())?.policy.publicFetch).toBeUndefined();
+    prisma.agentState.publicRepoFetch = true;
+    expect((await git())?.policy.publicFetch).toBe(true);
+    const listed = (await svc.list("a1")).find((r) => r.id === "platform:git");
+    expect(listed?.policy.publicFetch).toBe(true);
+    // Only the git route carries it, and the repo list is not widened.
+    expect(
+      (await svc.listResolved("a1")).filter((r) => r.policy.publicFetch),
+    ).toHaveLength(1);
+    expect(listed?.policy.paths).toEqual(["/acme/app"]);
+  });
+
+  it("an agent with no repos gets no git route even with publicFetch on", async () => {
+    const { prisma, svc } = make();
+    prisma.agentState.publicRepoFetch = true;
+    expect((await svc.list("a1")).some((r) => r.name === "git")).toBe(false);
   });
 
   it("masked view adds the generated routes, sorted by name", async () => {

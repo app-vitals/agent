@@ -126,6 +126,16 @@ export interface ValidatedCredentialRoute {
 export interface ValidateCredentialRouteOptions {
   /** A literal is already stored and may be kept when no value is sent. */
   keepLiteral?: boolean;
+  /**
+   * Allow `policy.publicFetch`. Only generated routes set this; a hand-written
+   * route that carries the flag is refused (422).
+   */
+  allowPublicFetch?: boolean;
+}
+
+export interface ParseCredentialRoutePolicyOptions {
+  /** Accept `publicFetch` (default true; stored routes pass false). */
+  allowPublicFetch?: boolean;
 }
 
 interface AgentCredentialRouteRow {
@@ -308,6 +318,7 @@ function parseRules(raw: unknown): CredentialRouteRule[] {
 /** Validates and normalizes a method/path policy; throws 422. */
 export function parseCredentialRoutePolicy(
   raw: unknown,
+  opts: ParseCredentialRoutePolicyOptions = {},
 ): CredentialRoutePolicy {
   if (!isPlainObject(raw)) return fail("policy must be an object");
   rejectUnknownFields(
@@ -343,6 +354,11 @@ export function parseCredentialRoutePolicy(
   }
   if (raw.publicFetch !== undefined && typeof raw.publicFetch !== "boolean") {
     return fail("policy.publicFetch must be a boolean");
+  }
+  if (raw.publicFetch !== undefined && opts.allowPublicFetch === false) {
+    return fail(
+      "policy.publicFetch cannot be set on a credential route; it follows the agent's public repo fetch setting",
+    );
   }
   return {
     methods: outMethods,
@@ -455,7 +471,9 @@ export function validateCredentialRouteInput(
     sourceKind: source.kind,
     sourceRef: source.ref,
     literal,
-    policy: parseCredentialRoutePolicy(input.policy),
+    policy: parseCredentialRoutePolicy(input.policy, {
+      allowPublicFetch: opts.allowPublicFetch === true,
+    }),
     enabled: enabled ?? true,
   };
 }
@@ -466,16 +484,16 @@ function sourceString(kind: string, ref: string | null): string {
   return kind === "agent-env" ? `agent-env:${ref ?? ""}` : kind;
 }
 
-/** The policy as the JSON column value. */
+/** The policy as the JSON column value. Never carries `publicFetch`. */
 function policyJson(p: CredentialRoutePolicy): Prisma.InputJsonObject {
   return {
     methods: [...p.methods],
     paths: [...p.paths],
     ...(p.rules ? { rules: p.rules.map((r) => ({ ...r })) } : {}),
-    ...(p.publicFetch === true ? { publicFetch: true } : {}),
   };
 }
 
+/** A stored policy; a `publicFetch` on the row is ignored (only generated routes carry it). */
 function storedPolicy(raw: unknown): CredentialRoutePolicy {
   const p = isPlainObject(raw) ? raw : {};
   return {
@@ -484,7 +502,6 @@ function storedPolicy(raw: unknown): CredentialRoutePolicy {
     ...(Array.isArray(p.rules)
       ? { rules: p.rules as CredentialRouteRule[] }
       : {}),
-    ...(p.publicFetch === true ? { publicFetch: true } : {}),
   };
 }
 
@@ -535,6 +552,21 @@ function isUniqueViolation(err: unknown): boolean {
   );
 }
 
+/** The agent fields the effective public repo fetch value is read from. */
+export interface PublicRepoFetchSource {
+  publicRepoFetch?: boolean | null;
+}
+
+/**
+ * The agent's effective public repo fetch setting: the agent override, else
+ * false. A template fallback slots in here (between the override and false).
+ */
+export function effectivePublicRepoFetch(
+  agent: PublicRepoFetchSource,
+): boolean {
+  return agent.publicRepoFetch ?? false;
+}
+
 // ─── Service ──────────────────────────────────────────────────────────────────
 
 export class AgentCredentialRouteService {
@@ -550,6 +582,7 @@ export class AgentCredentialRouteService {
   private async gitRouteOptions(
     agentId: string,
     repos: string[],
+    publicFetch: boolean,
   ): Promise<PlatformGitRouteOptions> {
     // Marketplace repos are fetch-only; read now so a change shows on the next read.
     const marketplaces = await this.prisma.agentMarketplace.findMany({
@@ -559,6 +592,7 @@ export class AgentCredentialRouteService {
     return {
       repos,
       marketplaceSources: marketplaces.map((m) => m.source),
+      publicFetch,
     };
   }
 
@@ -573,12 +607,16 @@ export class AgentCredentialRouteService {
   ): Promise<AgentCredentialRouteView[]> {
     const agent = await this.prisma.agent.findUnique({
       where: { id: agentId },
-      select: { repos: true, createdAt: true },
+      select: { repos: true, createdAt: true, publicRepoFetch: true },
     });
     if (!agent) return [];
     const views: AgentCredentialRouteView[] = [];
     // The git group is built from the agent's repo list, read now so a list change shows on the next read.
-    const git = await this.gitRouteOptions(agentId, agent.repos ?? []);
+    const git = await this.gitRouteOptions(
+      agentId,
+      agent.repos ?? [],
+      effectivePublicRepoFetch(agent),
+    );
     for (const group of PLATFORM_CREDENTIAL_ROUTE_GROUPS) {
       const inputs = generatePlatformCredentialRoutes({
         agentId,
@@ -590,7 +628,7 @@ export class AgentCredentialRouteService {
         if (views.some((v) => v.name === input.name)) continue;
         let v: ValidatedCredentialRoute;
         try {
-          v = validateCredentialRouteInput(input);
+          v = validateCredentialRouteInput(input, { allowPublicFetch: true });
         } catch {
           continue;
         }

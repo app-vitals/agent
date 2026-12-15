@@ -107,6 +107,14 @@ export const AUDIT_ACTIONS_GITHUB: readonly AuditActionEntry[] = [
   },
   {
     method: "POST",
+    path: "/admin/agents/:id/public-repo-fetch",
+    action: "agent.public-repo-fetch.set",
+    targetType: "agent-public-repo-fetch",
+    targetParam: "id",
+    agentParam: "id",
+  },
+  {
+    method: "POST",
     path: "/admin/agents/:id/github-apps/add",
     action: "agent.github-app.add",
     targetType: "agent-github-app",

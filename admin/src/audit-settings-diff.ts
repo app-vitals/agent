@@ -23,6 +23,7 @@ export interface AuditAgentSettings {
   cleanupAfterDays?: number;
   reviewOnRequest?: boolean;
   reviewRetentionDays?: number;
+  publicRepoFetch?: boolean | null;
   repos?: string[];
   reviewAuthorAllowlist?: string[];
   patchAuthorAllowlist?: string[];
@@ -40,6 +41,7 @@ const SCALAR_FIELDS = [
   "cleanupAfterDays",
   "reviewOnRequest",
   "reviewRetentionDays",
+  "publicRepoFetch",
 ] as const;
 
 const COUNT_FIELDS = [
