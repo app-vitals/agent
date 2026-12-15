@@ -247,7 +247,9 @@ for (const mode of MODES) {
 
         const env = page.locator("#env-vars");
         await expect(env).toBeVisible();
-        await env.locator('input[name="key"]').fill("OWNER_UI_KEY");
+        await env
+          .locator('input[name="key"][type="text"]')
+          .fill("OWNER_UI_KEY");
         await env.locator('input[name="value"]').fill("owner-ui-value");
         await env.getByRole("button", { name: "Add" }).click();
         await expect(page.locator("#env-vars")).toContainText("OWNER_UI_KEY");

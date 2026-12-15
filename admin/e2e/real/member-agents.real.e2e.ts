@@ -287,7 +287,7 @@ test.describe("member, self-serve off: configures their own agent", () => {
     await page.goto(`${base}/admin/agents/${alpha.id}/configuration`);
     const card = page.locator("#env-vars");
     await expect(card).toBeVisible();
-    await card.locator('input[name="key"]').fill("MEMBER_UI_KEY");
+    await card.locator('input[name="key"][type="text"]').fill("MEMBER_UI_KEY");
     await card.locator('input[name="value"]').fill("member-ui-value");
     await card.getByRole("button", { name: "Add" }).click();
     await expect(page.locator("#env-vars")).toContainText("MEMBER_UI_KEY");
