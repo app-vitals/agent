@@ -155,7 +155,7 @@ describe("settings shell pages", () => {
     );
   });
 
-  it("renders Templates in the shell and hides the GHE item from owners", async () => {
+  it("renders Templates in the shell and shows the GHE item to owners", async () => {
     const app = createAdminUIApp(
       makeMockDeps({
         githubEnterpriseApi: ghe,
@@ -176,7 +176,7 @@ describe("settings shell pages", () => {
     expect(html).toContain(
       'href="/admin/settings/templates" aria-current="page">Templates',
     );
-    expect(html).not.toContain(
+    expect(html).toContain(
       'class="settings-nav-link" href="/admin/settings/github-enterprise"',
     );
   });

@@ -71,7 +71,7 @@ for (const mode of MODES) {
         expect(json.status()).toBe(200);
       });
 
-      test("owner Settings, Templates and Account pages open; admin-only items do not", async ({
+      test("owner Settings, Templates, GitHub Enterprise and Account pages open; admin-only items do not", async ({
         page,
         context,
       }) => {
@@ -80,6 +80,7 @@ for (const mode of MODES) {
         for (const path of [
           "/admin/settings",
           "/admin/settings/templates",
+          "/admin/settings/github-enterprise",
           "/admin/account",
         ]) {
           const res = await page.goto(`${base}${path}`);
@@ -91,11 +92,11 @@ for (const mode of MODES) {
         await expect(
           nav.locator('a[href^="/admin/settings/templates"]'),
         ).toHaveCount(1);
+        await expect(
+          nav.locator('a[href^="/admin/settings/github-enterprise"]'),
+        ).toHaveCount(1);
         // Admin-only items are not offered.
-        for (const href of [
-          "/admin/settings/github-enterprise",
-          "/admin/accounts",
-        ]) {
+        for (const href of ["/admin/accounts"]) {
           await expect(nav.locator(`a[href^="${href}"]`)).toHaveCount(0);
         }
         // The owner's Account page shows their own account only.
@@ -213,7 +214,6 @@ for (const mode of MODES) {
         await harness.signIn(context, EMAILS.owner1);
         const base = harness.adminUrl;
         for (const path of [
-          "/admin/settings/github-enterprise",
           "/admin/accounts",
           `/admin/accounts/${AGENTS.gamma.accountId}`,
         ]) {
