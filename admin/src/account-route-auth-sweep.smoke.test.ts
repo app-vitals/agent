@@ -282,9 +282,9 @@ const MATRIX: Array<[app: string, routes: MatrixRoute[]]> = [
 ];
 
 /** Concrete request path for account A (query carries it where not in the path). */
-function pathFor(r: MatrixRoute): string {
+function pathFor(r: MatrixRoute, accountId: string = ACCOUNT_A): string {
   const path = r.pattern
-    .replace(":accountId", ACCOUNT_A)
+    .replace(":accountId", accountId)
     .replace(":registryId", "r1")
     .replace(":imageId", "i1")
     .replace(":id", "s1")
@@ -292,7 +292,7 @@ function pathFor(r: MatrixRoute): string {
     .replace(":org", "example-org");
   const params = new URLSearchParams(r.query);
   if (!r.pattern.includes(":accountId") && !r.ownAccountOnly) {
-    params.set("accountId", ACCOUNT_A);
+    params.set("accountId", accountId);
   }
   const qs = params.toString();
   return qs ? `${path}?${qs}` : path;
@@ -335,9 +335,14 @@ const EXPECTED: Record<Caller, Expectation> = {
   bearerAdmin: "allowed",
 };
 
-async function call(app: MatrixApp, caller: Caller, r: MatrixRoute) {
+async function call(
+  app: MatrixApp,
+  caller: Caller,
+  r: MatrixRoute,
+  accountId: string = ACCOUNT_A,
+) {
   const headers = await headersFor(caller);
-  const res = await app.request(pathFor(r), {
+  const res = await app.request(pathFor(r, accountId), {
     method: r.method,
     headers:
       r.body === undefined
@@ -384,6 +389,15 @@ describe("owner-settings routes: caller allow/deny matrix", () => {
         }
       });
     }
+
+    it(`${name}: a member of account A is refused on account B's routes`, async () => {
+      const app = make();
+      for (const r of routes.filter((x) => x.ownAccountOnly !== true)) {
+        const status = await call(app, "memberA", r, ACCOUNT_B);
+        const label = `${r.method} ${pathFor(r, ACCOUNT_B)}`;
+        expect([label, status]).toEqual([label, 403]);
+      }
+    });
 
     it(`${name}: an unauthenticated request gets 401 on every route`, async () => {
       const app = make();

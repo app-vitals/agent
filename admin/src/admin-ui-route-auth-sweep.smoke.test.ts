@@ -370,7 +370,12 @@ const PAGES: PageRoute[] = [
   },
 ];
 
-async function pageStatus(app: MatrixApp, who: Persona, r: PageRoute) {
+async function pageStatus(
+  app: MatrixApp,
+  who: Persona,
+  r: PageRoute,
+  accountId: string = ACCOUNT_A,
+) {
   const headers: Record<string, string> = {};
   if (who === "bearerAdmin") headers.Authorization = "Bearer tok-admin";
   else if (who === "bearerNonAdmin") headers.Authorization = "Bearer tok-agent";
@@ -390,7 +395,7 @@ async function pageStatus(app: MatrixApp, who: Persona, r: PageRoute) {
         ? { ...headers, "Content-Type": "application/x-www-form-urlencoded" }
         : headers,
     redirect: "manual",
-    ...(r.method === "POST" ? { body: `accountId=${ACCOUNT_A}` } : {}),
+    ...(r.method === "POST" ? { body: `accountId=${accountId}` } : {}),
   });
   return { status: res.status, location: res.headers.get("location") };
 }
@@ -451,4 +456,17 @@ describe("owner-settings pages: caller allow/deny matrix", () => {
       }
     });
   }
+
+  it("a member of account A is refused on every account B page", async () => {
+    const app = makeMatrixApp();
+    for (const r of PAGES.filter((x) => !x.ownAccountOnly)) {
+      const pageB = {
+        ...r,
+        path: r.path.replace("acct-a", ACCOUNT_B),
+      };
+      const { status } = await pageStatus(app, "memberA", pageB, ACCOUNT_B);
+      const label = `${r.method} ${pageB.path}`;
+      expect([label, status]).toEqual([label, 403]);
+    }
+  });
 });
