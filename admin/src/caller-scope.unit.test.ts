@@ -6,6 +6,8 @@ import {
   resolveCallerScope,
   resolveMemberRepoScope,
   resolveViewerRole,
+  scopeCanAdministerAgent,
+  scopeCanConfigureAgent,
   scopeCanManageAgent,
   scopeIncludesAgent,
   taskStoreViewScope,
@@ -329,5 +331,117 @@ describe("scopeCanManageAgent", () => {
     expect(scopeCanManageAgent(scoped("acct-1", "owner"), undefined)).toBe(
       false,
     );
+  });
+});
+
+describe("scopeCanAdministerAgent / scopeCanConfigureAgent", () => {
+  const scoped = (
+    accountId: string | null,
+    role?: "owner" | "member",
+    agentIds: string[] = ["a1"],
+  ): CallerScope => ({
+    kind: "scoped",
+    accountId,
+    agentIds,
+    ...(role ? { role } : {}),
+  });
+
+  it("scopeCanManageAgent is the deprecated alias of administer", () => {
+    for (const s of [
+      { kind: "all" } as CallerScope,
+      scoped("acct-1", "owner"),
+      scoped("acct-1", "member"),
+      scoped(null),
+    ]) {
+      expect(scopeCanManageAgent(s, "acct-1")).toBe(
+        scopeCanAdministerAgent(s, "acct-1"),
+      );
+    }
+  });
+
+  describe("scopeCanAdministerAgent", () => {
+    it("admin and owner of the agent's account administer", () => {
+      expect(scopeCanAdministerAgent({ kind: "all" }, null)).toBe(true);
+      expect(scopeCanAdministerAgent(scoped("acct-1", "owner"), "acct-1")).toBe(
+        true,
+      );
+    });
+    it("member (even of the agent), other-account owner, no account, unknown role, no agent account do not", () => {
+      expect(
+        scopeCanAdministerAgent(scoped("acct-1", "member"), "acct-1"),
+      ).toBe(false);
+      expect(scopeCanAdministerAgent(scoped("acct-2", "owner"), "acct-1")).toBe(
+        false,
+      );
+      expect(scopeCanAdministerAgent(scoped(null, "owner"), "acct-1")).toBe(
+        false,
+      );
+      expect(scopeCanAdministerAgent(scoped("acct-1"), "acct-1")).toBe(false);
+      expect(scopeCanAdministerAgent(scoped("acct-1", "owner"), null)).toBe(
+        false,
+      );
+    });
+  });
+
+  describe("scopeCanConfigureAgent", () => {
+    it("admin configures any agent", () => {
+      expect(scopeCanConfigureAgent({ kind: "all" }, "a1", "acct-1")).toBe(
+        true,
+      );
+      expect(scopeCanConfigureAgent({ kind: "all" }, undefined, null)).toBe(
+        true,
+      );
+    });
+    it("owner of the agent's own account configures", () => {
+      expect(
+        scopeCanConfigureAgent(
+          scoped("acct-1", "owner", ["a1", "a2"]),
+          "a1",
+          "acct-1",
+        ),
+      ).toBe(true);
+    });
+    it("a member of the agent configures", () => {
+      expect(
+        scopeCanConfigureAgent(scoped("acct-1", "member"), "a1", "acct-1"),
+      ).toBe(true);
+    });
+    it("a member of another agent does not", () => {
+      expect(
+        scopeCanConfigureAgent(scoped("acct-1", "member"), "a2", "acct-1"),
+      ).toBe(false);
+    });
+    it("an owner of another account does not", () => {
+      expect(
+        scopeCanConfigureAgent(scoped("acct-2", "owner"), "a1", "acct-1"),
+      ).toBe(false);
+    });
+    it("a caller with no account does not", () => {
+      expect(
+        scopeCanConfigureAgent(scoped(null, "member"), "a1", "acct-1"),
+      ).toBe(false);
+      expect(
+        scopeCanConfigureAgent(scoped(null, "owner"), "a1", "acct-1"),
+      ).toBe(false);
+    });
+    it("unknown role fails closed", () => {
+      expect(scopeCanConfigureAgent(scoped("acct-1"), "a1", "acct-1")).toBe(
+        false,
+      );
+    });
+    it("unknown agent (no id) or agent with no account fails closed", () => {
+      expect(
+        scopeCanConfigureAgent(scoped("acct-1", "member"), undefined, "acct-1"),
+      ).toBe(false);
+      expect(
+        scopeCanConfigureAgent(scoped("acct-1", "member"), null, "acct-1"),
+      ).toBe(false);
+      expect(
+        scopeCanConfigureAgent(scoped("acct-1", "member"), "a1", null),
+      ).toBe(false);
+      expect(
+        scopeCanConfigureAgent(scoped("acct-1", "owner"), "a1", undefined),
+      ).toBe(false);
+    });
   });
 });
