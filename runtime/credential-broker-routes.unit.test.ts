@@ -67,6 +67,28 @@ describe("toBrokerRoutes", () => {
     ]);
   });
 
+  it("carries publicFetch through, and omits it when false or absent", () => {
+    const route = (policy: object) =>
+      toBrokerRoutes([
+        {
+          ...HTTP_ENV,
+          name: "git",
+          kind: "git",
+          upstream: "https://github.com",
+          policy: { methods: ["*"], paths: ["/acme/**"], ...policy },
+        },
+      ])[0]?.policy;
+    expect(route({ publicFetch: true })).toEqual({
+      methods: ["*"],
+      paths: ["/acme/**"],
+      publicFetch: true,
+    });
+    expect(route({ publicFetch: false })).toEqual({
+      methods: ["*"],
+      paths: ["/acme/**"],
+    });
+  });
+
   it("serves gh routes (kind kept), including the github-app source", () => {
     const gh: ResolvedCredentialRoute = {
       ...HTTP_ENV,

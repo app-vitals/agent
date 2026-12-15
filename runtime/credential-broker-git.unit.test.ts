@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   applyGitBrokerRewrite,
+  gitAnonymousFetchAllowed,
   gitInsteadOfKey,
   gitRequestAllowed,
   parseGitRequest,
@@ -259,5 +260,42 @@ describe("gitRequestAllowed (fetch-only repos)", () => {
     expect(
       gitRequestAllowed(policy, "POST", "/globex/other/git-upload-pack", ""),
     ).toBe(false);
+  });
+});
+
+describe("gitAnonymousFetchAllowed (publicFetch)", () => {
+  const up = "?service=git-upload-pack";
+  const rp = "?service=git-receive-pack";
+  const on = { methods: ["*"], paths: ["/acme/app"], publicFetch: true };
+
+  it("matches fetch requests only, when the flag is true", () => {
+    expect(gitAnonymousFetchAllowed(on, "GET", "/x/y.git/info/refs", up)).toBe(
+      true,
+    );
+    expect(
+      gitAnonymousFetchAllowed(on, "POST", "/x/y.git/git-upload-pack", ""),
+    ).toBe(true);
+    expect(gitAnonymousFetchAllowed(on, "GET", "/x/y.git/info/refs", rp)).toBe(
+      false,
+    );
+    expect(
+      gitAnonymousFetchAllowed(on, "POST", "/x/y.git/git-receive-pack", ""),
+    ).toBe(false);
+    expect(gitAnonymousFetchAllowed(on, "GET", "/x/y.git/HEAD", "")).toBe(
+      false,
+    );
+  });
+
+  it("is off when the flag is absent or false", () => {
+    const base = { methods: ["*"], paths: ["/acme/app"] };
+    for (const p of [base, { ...base, publicFetch: false }]) {
+      expect(gitAnonymousFetchAllowed(p, "GET", "/x/y/info/refs", up)).toBe(
+        false,
+      );
+    }
+  });
+
+  it("does not widen gitRequestAllowed", () => {
+    expect(gitRequestAllowed(on, "GET", "/x/y.git/info/refs", up)).toBe(false);
   });
 });

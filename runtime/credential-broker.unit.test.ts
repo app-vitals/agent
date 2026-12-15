@@ -357,6 +357,77 @@ describe("git routes", () => {
   });
 });
 
+describe("git routes with publicFetch", () => {
+  const PUBLIC_ROUTE: BrokerRoute = {
+    name: "git",
+    kind: "git",
+    upstream: "https://github.example.test",
+    policy: { methods: ["*"], paths: ["/acme/app"], publicFetch: true },
+    credential: SECRET,
+  };
+  const basic = `Basic ${Buffer.from(`x-access-token:${SECRET}`).toString("base64")}`;
+  const up = "service=git-upload-pack";
+
+  it("forwards an unlisted fetch with no Authorization, dropping the client's", async () => {
+    const h = harness({ routes: [PUBLIC_ROUTE] });
+    const res = await h.call(`/git/other/pub.git/info/refs?${up}`, {
+      headers: { authorization: "Bearer client-thing" },
+    });
+    expect(res.status).toBe(200);
+    expect(h.seen[0]?.headers.has("authorization")).toBe(false);
+    const post = await h.call("/git/other/pub/git-upload-pack", {
+      method: "POST",
+      body: "0000",
+      headers: { authorization: "Basic abc" },
+    });
+    expect(post.status).toBe(200);
+    expect(h.seen[1]?.headers.has("authorization")).toBe(false);
+    expect(
+      h.audit.every((a) => a.decision === "allowed" && a.anonymous === true),
+    ).toBe(true);
+  });
+
+  it("works without a credential on the route (no token lookup)", async () => {
+    const h = harness({ routes: [{ ...PUBLIC_ROUTE, credential: null }] });
+    const res = await h.call(`/git/other/pub.git/info/refs?${up}`);
+    expect(res.status).toBe(200);
+  });
+
+  it("refuses a push to an unlisted repo", async () => {
+    const h = harness({ routes: [PUBLIC_ROUTE] });
+    const adv = await h.call(
+      "/git/other/pub.git/info/refs?service=git-receive-pack",
+    );
+    const post = await h.call("/git/other/pub/git-receive-pack", {
+      method: "POST",
+      body: "0000",
+    });
+    expect([adv.status, post.status]).toEqual([403, 403]);
+    expect(h.seen).toHaveLength(0);
+    expect(h.audit.every((a) => a.decision === "denied")).toBe(true);
+    expect(h.audit.some((a) => "anonymous" in a)).toBe(false);
+  });
+
+  it("still sends the credential for a listed repo and does not mark it anonymous", async () => {
+    const h = harness({ routes: [PUBLIC_ROUTE] });
+    await h.call(`/git/acme/app.git/info/refs?${up}`);
+    expect(h.seen[0]?.headers.get("authorization")).toBe(basic);
+    expect(h.audit[0]).not.toHaveProperty("anonymous");
+  });
+
+  it("is unchanged when the flag is absent or false", async () => {
+    for (const policy of [
+      { methods: ["*"], paths: ["/acme/app"] },
+      { methods: ["*"], paths: ["/acme/app"], publicFetch: false },
+    ]) {
+      const h = harness({ routes: [{ ...PUBLIC_ROUTE, policy }] });
+      const res = await h.call(`/git/other/pub.git/info/refs?${up}`);
+      expect(res.status).toBe(403);
+      expect(h.seen).toHaveLength(0);
+    }
+  });
+});
+
 describe("a route without a credential", () => {
   it("answers 503 with a clear error naming the route, never calling upstream", async () => {
     const h = harness({ routes: [{ ...ROUTE, credential: null }] });

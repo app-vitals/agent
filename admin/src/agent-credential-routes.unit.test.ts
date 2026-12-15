@@ -740,6 +740,22 @@ describe("AgentCredentialRouteService platform routes", () => {
   });
 });
 
+describe("parseCredentialRoutePolicy publicFetch", () => {
+  it("keeps true, drops false, and rejects a non-boolean", () => {
+    const base = { methods: ["*"], paths: ["/acme/app"] };
+    expect(parseCredentialRoutePolicy({ ...base, publicFetch: true })).toEqual({
+      ...base,
+      publicFetch: true,
+    });
+    expect(parseCredentialRoutePolicy({ ...base, publicFetch: false })).toEqual(
+      base,
+    );
+    expect(() =>
+      parseCredentialRoutePolicy({ ...base, publicFetch: "yes" }),
+    ).toThrow();
+  });
+});
+
 describe("parseCredentialRoutePolicy rules", () => {
   it("accepts pairs with an empty grid and keeps the old shape unchanged", () => {
     expect(

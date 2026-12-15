@@ -83,6 +83,8 @@ export interface CredentialRoutePolicy {
   paths: string[];
   /** Additive method/path pairs, allowed on top of `methods x paths`. */
   rules?: CredentialRouteRule[];
+  /** Git routes only: forward fetches of unlisted repos with no credential. */
+  publicFetch?: boolean;
 }
 
 export interface CredentialRouteRule {
@@ -308,7 +310,11 @@ export function parseCredentialRoutePolicy(
   raw: unknown,
 ): CredentialRoutePolicy {
   if (!isPlainObject(raw)) return fail("policy must be an object");
-  rejectUnknownFields(raw, ["methods", "paths", "rules"], "policy.");
+  rejectUnknownFields(
+    raw,
+    ["methods", "paths", "rules", "publicFetch"],
+    "policy.",
+  );
   const { methods, paths } = raw;
   const rules = raw.rules === undefined ? undefined : parseRules(raw.rules);
   // With `rules`, the methods x paths grid may be empty (pairs only).
@@ -335,9 +341,15 @@ export function parseCredentialRoutePolicy(
     const v = validatePath(p);
     if (!outPaths.includes(v)) outPaths.push(v);
   }
-  return rules
-    ? { methods: outMethods, paths: outPaths, rules }
-    : { methods: outMethods, paths: outPaths };
+  if (raw.publicFetch !== undefined && typeof raw.publicFetch !== "boolean") {
+    return fail("policy.publicFetch must be a boolean");
+  }
+  return {
+    methods: outMethods,
+    paths: outPaths,
+    ...(rules ? { rules } : {}),
+    ...(raw.publicFetch === true ? { publicFetch: true } : {}),
+  };
 }
 
 /** Parses `agent-env:KEY`, `github-app` or `literal`; throws 422. */
@@ -460,6 +472,7 @@ function policyJson(p: CredentialRoutePolicy): Prisma.InputJsonObject {
     methods: [...p.methods],
     paths: [...p.paths],
     ...(p.rules ? { rules: p.rules.map((r) => ({ ...r })) } : {}),
+    ...(p.publicFetch === true ? { publicFetch: true } : {}),
   };
 }
 
@@ -471,6 +484,7 @@ function storedPolicy(raw: unknown): CredentialRoutePolicy {
     ...(Array.isArray(p.rules)
       ? { rules: p.rules as CredentialRouteRule[] }
       : {}),
+    ...(p.publicFetch === true ? { publicFetch: true } : {}),
   };
 }
 
