@@ -4,11 +4,12 @@
  * Real-service e2e, self-serve OFF (matches production) and ON: the platform
  * admin (on the allowlist, in no account) sees agents from both accounts,
  * every platform Settings item including Accounts, and can open the agent
- * creation form.
+ * creation form. The pages account owners can now use (registries, images,
+ * allowed services, audit events) stay open to the admin for every account.
  */
 
 import { expect, test } from "@playwright/test";
-import { AGENTS, EMAILS } from "./constants.ts";
+import { ACCOUNTS, AGENTS, AUDIT_EVENTS, EMAILS } from "./constants.ts";
 import { RealHarness } from "./fixture.ts";
 
 test.describe.configure({ mode: "serial" });
@@ -18,6 +19,11 @@ const SETTINGS_ITEMS = [
   "/admin/settings/templates",
   "/admin/settings/slack-config-token",
   "/admin/accounts",
+  // Owner-usable pages: the admin keeps them, across every account.
+  "/admin/settings/registries",
+  "/admin/settings/images",
+  "/admin/settings/allowed-services",
+  "/admin/audit-events",
 ];
 
 /** The self-serve setting must not change any of this. */
@@ -76,6 +82,49 @@ for (const mode of MODES) {
         for (const path of SETTINGS_ITEMS) {
           const res = await page.goto(`${base}${path}`);
           expect(res?.status(), path).toBe(200);
+        }
+      });
+
+      test("the admin sees every account's audit events and can pick an account", async ({
+        page,
+        context,
+      }) => {
+        await harness.signIn(context, EMAILS.admin);
+        const base = harness.adminUrl;
+        await page.goto(`${base}/admin/audit-events`);
+        await expect(page.getByText(AUDIT_EVENTS.own.action)).toBeVisible();
+        await expect(page.getByText(AUDIT_EVENTS.other.action)).toBeVisible();
+
+        const api = await context.request.get(`${base}/audit-events`);
+        expect(api.status()).toBe(200);
+        const { events } = (await api.json()) as {
+          events: { action: string }[];
+        };
+        const actions = events.map((e) => e.action);
+        expect(actions).toContain(AUDIT_EVENTS.own.action);
+        expect(actions).toContain(AUDIT_EVENTS.other.action);
+
+        // The admin's account filter still narrows the list.
+        const filtered = await context.request.get(
+          `${base}/audit-events?accountId=${ACCOUNTS.two.id}`,
+        );
+        const rows = (
+          (await filtered.json()) as { events: { action: string }[] }
+        ).events;
+        expect(rows.map((e) => e.action)).toEqual([AUDIT_EVENTS.other.action]);
+      });
+
+      test("the admin reads any account's registries and images", async ({
+        context,
+      }) => {
+        await harness.signIn(context, EMAILS.admin);
+        for (const account of Object.values(ACCOUNTS)) {
+          for (const kind of ["registries", "images"]) {
+            const res = await context.request.get(
+              `${harness.adminUrl}/accounts/${account.id}/${kind}`,
+            );
+            expect(res.status(), `${account.id} ${kind}`).toBe(200);
+          }
         }
       });
 
