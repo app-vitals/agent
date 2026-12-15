@@ -68,6 +68,8 @@ interface InstallationsManagerLike {
   reconcile(scopeOwners: string[] | null): Promise<void>;
   getState(): InstallationsSnapshot;
   getToken(installationId: number): Promise<string>;
+  /** Mints every non-broken installation, marking rejected ones broken. */
+  refresh?(): Promise<void>;
   start(): void;
 }
 
@@ -131,8 +133,18 @@ export async function setupGitHubAuth(deps: GitHubAuthDeps): Promise<boolean> {
     }
     const pinned = apps.find((app) => app.pinnedId !== null);
     if (pinned) {
-      await setupPinnedTokenManager(deps, pinned);
-      return true;
+      try {
+        await setupPinnedTokenManager(deps, pinned);
+        return true;
+      } catch (err) {
+        // A suspended or otherwise failing pin must not take boot down: report
+        // not-active so the caller retries on its next tick.
+        (logger ?? console).error(
+          "[entrypoint] pinned GitHub App installation unusable — will retry:",
+          err instanceof Error ? err.message : String(err),
+        );
+        return false;
+      }
     }
   }
 
@@ -216,6 +228,9 @@ async function prepareInstallations(
   });
 
   await manager.reconcile(inst.getScopeOwners());
+  // Mint through the manager so an installation suspended or rejected at mint
+  // time is marked broken and skipped, instead of surfacing as a boot error.
+  await manager.refresh?.();
   // Shadowed installations (another app wins their owner) are never minted.
   const installations = manager
     .getState()
