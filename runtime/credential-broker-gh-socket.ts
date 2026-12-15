@@ -310,7 +310,9 @@ export function createGhSocketHandler(
         finish("unavailable", 503);
         return message(
           503,
-          "credential broker: no credential available for this request",
+          secrets.length === 0
+            ? "credential broker: no GitHub App token is held (GitHub App auth is not active, or every installation is broken); check the Access card in the admin UI"
+            : "credential broker: no credential available for this request",
         );
       }
       // The source's list may not hold this token yet.
