@@ -206,7 +206,7 @@ describe("contract: nav item present iff its route is registered", () => {
   }
 });
 
-describe("audit events nav is admin-only", () => {
+describe("audit events nav is owner-visible, hidden from members", () => {
   it("is hidden from a non-admin session and the page is denied", async () => {
     const cookie = `admin_session=${await makeSessionCookie(
       undefined,
@@ -233,5 +233,52 @@ describe("audit events nav is admin-only", () => {
       headers: { cookie },
     });
     expect(res.status).toBe(403);
+  });
+});
+
+describe("audit events nav for an account owner", () => {
+  it("shows the item and serves the page, pinned to the owner's account", async () => {
+    const cookie = `admin_session=${await makeSessionCookie(
+      undefined,
+      "sub-3",
+      "owner@example.com",
+      false,
+    )}`;
+    const base = accountServices("owner@example.com") as unknown as {
+      accounts: unknown;
+    };
+    const listed: Array<{ accountId?: string }> = [];
+    const deps = {
+      auditEvents: {
+        list: async (opts: { accountId?: string } = {}) => {
+          listed.push(opts);
+          return { events: [], nextCursor: null };
+        },
+      },
+      callerScopeResolver: async () => ({
+        kind: "scoped" as const,
+        accountId: "acct-1",
+        agentIds: [],
+        role: "owner" as const,
+      }),
+      accountServices: {
+        ...base,
+        members: {
+          getByEmail: async (email: string) => ({
+            email,
+            role: "owner",
+            accountId: "acct-1",
+          }),
+        },
+      } as never,
+    };
+    const nav = await navSeenByExtension(deps, cookie);
+    expect(paths(nav)).toContain(SETTINGS_AUDIT_EVENTS_PATH);
+    const app = createAdminUIApp(makeMockDeps(deps));
+    const res = await app.request(`${SETTINGS_AUDIT_EVENTS_PATH}?account=`, {
+      headers: { cookie },
+    });
+    expect(res.status).toBe(200);
+    expect(listed[0]?.accountId).toBe("acct-1");
   });
 });

@@ -321,6 +321,8 @@ export interface AdminUIEnvVariables {
   userEmail: string;
   isAdmin: boolean;
   settingsNav?: SettingsNav;
+  /** Account an owner is pinned to; set only by owner-aware routes. */
+  ownedAccountId?: string;
   /** Display timezone resolved for this request (user, cookie, default). */
   timezone?: string;
 }
@@ -6306,6 +6308,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       requireAuth,
       api: accountImagesApi,
       accounts: accountServices.accounts,
+      callerScopeResolver,
       accountCookieName: deps.accountCookieName,
       settingsNav,
       ...(latestPlatformVersion
@@ -6354,6 +6357,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       requireAuth,
       ...allowedServices,
       accounts: accountServices.accounts,
+      members: accountServices.members,
       accountCookieName: deps.accountCookieName,
       settingsNav,
       html,
@@ -6412,12 +6416,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     });
   }
 
-  // ─── Audit events (platform admins only) ─────────────────────────────────
+  // ─── Audit events (platform admins and account owners) ───────────────────
 
   if (deps.auditEvents) {
     registerAdminAuditEventsRoutes(app, {
       requireAuth,
       reader: deps.auditEvents,
+      callerScopeResolver,
       ...(accountServices
         ? {
             defaultAccountId: async (c: Context<AdminUIEnv>) =>

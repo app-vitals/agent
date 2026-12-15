@@ -190,6 +190,7 @@ export function renderAllowedServicesPage(o: AllowedServicesPageOpts): string {
       nav: o.nav ?? buildSettingsNav({ allowedServices: true }),
       active: BASE,
       isAdmin: o.isAdmin ?? false,
+      isOwner: true,
       body: `${error}${notice}
     <p class="help-text">Account <strong data-account>${escapeHtml(account)}</strong>. Agents can only run service images approved here.</p>
     ${registries}

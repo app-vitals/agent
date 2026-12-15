@@ -6101,7 +6101,7 @@ export interface paths {
         };
         /**
          * List admin audit events
-         * @description Platform-admin only (admin session or `*` key); platform readers, agent keys and tokens and member sessions get 403. Newest first, filtered by agentId, accountId, actorName, action, outcome and a createdAt range (from inclusive, to exclusive). Cursor pagination: pass the previous page's nextCursor as `cursor`; `limit` defaults to 50 and is capped at 200. An unknown query parameter or an invalid cursor is a 400. A read: it never writes an audit event.
+         * @description Platform admins (admin session or `*` key) and account owners (session). An owner only sees their own account: the account filter is forced to it and `accountId` is ignored. Platform readers, agent keys and tokens and member sessions get 403. Newest first, filtered by agentId, accountId, actorName, action, outcome and a createdAt range (from inclusive, to exclusive). Cursor pagination: pass the previous page's nextCursor as `cursor`; `limit` defaults to 50 and is capped at 200. An unknown query parameter or an invalid cursor is a 400. A read: it never writes an audit event.
          */
         get: {
             parameters: {
@@ -6153,7 +6153,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not a platform admin) */
+                /** @description Forbidden (not a platform admin or account owner) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6181,7 +6181,7 @@ export interface paths {
         };
         /**
          * List an account's registries
-         * @description Admin or platform.read/platform.ops.
+         * @description Admin, platform.read/platform.ops, or the account owner.
          */
         get: {
             parameters: {
@@ -6214,7 +6214,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6237,7 +6237,7 @@ export interface paths {
         put?: never;
         /**
          * Add a registry to an account
-         * @description Admin-only. The optional pull credential is encrypted at rest and never returned.
+         * @description Admin or the account owner. The optional pull credential is encrypted at rest and never returned.
          */
         post: {
             parameters: {
@@ -6281,7 +6281,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6328,7 +6328,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a registry
-         * @description Admin-only. Refused (409) while the registry has images.
+         * @description Admin or the account owner. Refused (409) while the registry has images.
          */
         delete: {
             parameters: {
@@ -6358,7 +6358,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6402,7 +6402,7 @@ export interface paths {
         get?: never;
         /**
          * Replace or clear a registry's pull credential
-         * @description Admin-only. The credential is encrypted at rest and never returned; null clears it. Agents pick up the change on their next reconcile.
+         * @description Admin or the account owner. The credential is encrypted at rest and never returned; null clears it. Agents pick up the change on their next reconcile.
          */
         put: {
             parameters: {
@@ -6447,7 +6447,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6483,7 +6483,7 @@ export interface paths {
         };
         /**
          * List an account's images
-         * @description Admin or platform.read/platform.ops.
+         * @description Admin, platform.read/platform.ops, or the account owner.
          */
         get: {
             parameters: {
@@ -6516,7 +6516,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6539,7 +6539,7 @@ export interface paths {
         put?: never;
         /**
          * Register an image
-         * @description Admin-only. Resolves the tag to a digest through the registry client and stores the digest with the entered tag. The registry must be on the account's list (404 otherwise) and the repository under its prefix (422). Nothing is stored when resolution fails (422 for an unknown image or rejected credential, 502 when the registry is unreachable).
+         * @description Admin or the account owner. Resolves the tag to a digest through the registry client and stores the digest with the entered tag. The registry must be on the account's list (404 otherwise) and the repository under its prefix (422). Nothing is stored when resolution fails (422 for an unknown image or rejected credential, 502 when the registry is unreachable).
          */
         post: {
             parameters: {
@@ -6583,7 +6583,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6645,7 +6645,7 @@ export interface paths {
         };
         /**
          * Get an image
-         * @description Admin or platform.read/platform.ops.
+         * @description Admin, platform.read/platform.ops, or the account owner.
          */
         get: {
             parameters: {
@@ -6677,7 +6677,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6701,7 +6701,7 @@ export interface paths {
         post?: never;
         /**
          * Delete an image
-         * @description Admin-only. Refused (409) while an agent uses the image.
+         * @description Admin or the account owner. Refused (409) while an agent uses the image.
          */
         delete: {
             parameters: {
@@ -6731,7 +6731,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6776,7 +6776,7 @@ export interface paths {
         put?: never;
         /**
          * Re-resolve an image's tag
-         * @description Admin-only. Resolves the stored tag again and records the new digest, resolution time and platform base version (when readable). The stored image is unchanged when resolution fails.
+         * @description Admin or the account owner. Resolves the stored tag again and records the new digest, resolution time and platform base version (when readable). The stored image is unchanged when resolution fails.
          */
         post: {
             parameters: {
@@ -6808,7 +6808,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6861,7 +6861,7 @@ export interface paths {
         };
         /**
          * List the account's allowed service images
-         * @description Admin or platform.read/platform.ops. Each entry records the tag as entered and the digest it resolved to; services run at that digest.
+         * @description Admin, platform.read/platform.ops or the account's owner (browser session). Each entry records the tag as entered and the digest it resolved to; services run at that digest.
          */
         get: {
             parameters: {
@@ -6906,7 +6906,7 @@ export interface paths {
         put?: never;
         /**
          * Add an allowed service image by reference
-         * @description Admin-only. Resolves the digest of registryId/repository:tag through the registry (the registry must already be on the account) and stores it with scanStatus not_scanned. 404 when the registry or image is not found, 409 for a duplicate (repository, digest), 422 for an unsupported registry, 502 when the registry fails.
+         * @description Admin or the account's owner (browser session). Resolves the digest of registryId/repository:tag through the registry (the registry must already be on the account) and stores it with scanStatus not_scanned. 404 when the registry or image is not found, 409 for a duplicate (repository, digest), 422 for an unsupported registry, 502 when the registry fails.
          */
         post: {
             parameters: {
@@ -7012,7 +7012,7 @@ export interface paths {
         };
         /**
          * Suggest common service images
-         * @description Admin or platform.read/platform.ops. A static list of common images (Postgres, Redis, MySQL, MongoDB, RabbitMQ). Approves nothing and changes no state.
+         * @description Admin, platform.read/platform.ops or the account's owner (browser session). A static list of common images (Postgres, Redis, MySQL, MongoDB, RabbitMQ). Approves nothing and changes no state.
          */
         get: {
             parameters: {
@@ -7074,7 +7074,7 @@ export interface paths {
         post?: never;
         /**
          * Remove an allowed service image
-         * @description Admin-only. 409 when an agent's services still refer to the entry, naming the agents.
+         * @description Admin or the account's owner (browser session). 409 when an agent's services still refer to the entry, naming the agents.
          */
         delete: {
             parameters: {

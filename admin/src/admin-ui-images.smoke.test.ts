@@ -92,7 +92,7 @@ async function addRegistry(app: Hono<AdminUIEnv>, accountId = "acct-1") {
 }
 
 describe("registries page", () => {
-  it("403s for a non-admin", async () => {
+  it("403s for a non-admin when no owner resolver is wired", async () => {
     const { app } = setup({ isAdmin: false });
     expect((await app.request(REG)).status).toBe(403);
     expect((await app.request(IMG)).status).toBe(403);

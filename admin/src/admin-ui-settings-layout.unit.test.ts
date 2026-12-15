@@ -132,7 +132,7 @@ describe("buildSettingsNav / firstVisibleSettingsItem (SGL-2.2)", () => {
       ],
     });
   });
-  test("Audit events is an admin-only Platform item", () => {
+  test("Audit events is an owner-visible Platform item", () => {
     expect(buildSettingsNav({ auditEvents: true })).toEqual({
       sections: [
         {
@@ -141,7 +141,7 @@ describe("buildSettingsNav / firstVisibleSettingsItem (SGL-2.2)", () => {
             {
               label: "Audit events",
               path: "/admin/audit-events",
-              adminOnly: true,
+              ownerOnly: true,
             },
           ],
         },
@@ -214,6 +214,8 @@ describe("buildSettingsNav / firstVisibleSettingsItem (SGL-2.2)", () => {
 describe("filterSettingsNavForRole (ACM-7.2)", () => {
   const nav = buildSettingsNav({
     githubEnterprise: true,
+    images: true,
+    allowedServices: true,
     templates: true,
     slackConfigToken: true,
     accounts: true,
@@ -232,10 +234,16 @@ describe("filterSettingsNavForRole (ACM-7.2)", () => {
       s.items.map((i) => i.label),
     );
 
-  test("flags GitHub Enterprise, Templates and Slack config token ownerOnly", () => {
+  test("flags GitHub Enterprise, Registries, Images, Templates, Allowed services and Slack config token ownerOnly", () => {
     const items = nav.sections.flatMap((s) => s.items);
     const flag = (l: string) => items.find((i) => i.label === l);
+    expect(flag("Registries")?.ownerOnly).toBe(true);
+    expect(flag("Registries")?.adminOnly).toBeUndefined();
+    expect(flag("Images")?.ownerOnly).toBe(true);
+    expect(flag("Images")?.adminOnly).toBeUndefined();
     expect(flag("Templates")?.ownerOnly).toBe(true);
+    expect(flag("Allowed services")?.ownerOnly).toBe(true);
+    expect(flag("Allowed services")?.adminOnly).toBeUndefined();
     expect(flag("Slack config token")?.ownerOnly).toBe(true);
     expect(flag("GitHub Enterprise")?.ownerOnly).toBe(true);
     expect(flag("GitHub Enterprise")?.adminOnly).toBeUndefined();
@@ -247,6 +255,9 @@ describe("filterSettingsNavForRole (ACM-7.2)", () => {
       "Accounts",
       "Notifications",
       "GitHub Enterprise",
+      "Registries",
+      "Images",
+      "Allowed services",
       "Slack config token",
       "Templates",
       "System crons",
@@ -257,12 +268,17 @@ describe("filterSettingsNavForRole (ACM-7.2)", () => {
       "Account",
       "Notifications",
       "GitHub Enterprise",
+      "Registries",
+      "Images",
+      "Allowed services",
       "Slack config token",
       "Templates",
     ]);
   });
   test("member sees only unflagged items and not Account", () => {
     expect(labels("member")).toEqual(["Notifications"]);
+    expect(labels("member")).not.toContain("Registries");
+    expect(labels("member")).not.toContain("Images");
   });
   test("no role behaves like a member except Account is left to the caller", () => {
     expect(labels(null)).toContain("Notifications");

@@ -151,7 +151,7 @@ export interface BuildSettingsNavOptions {
   templates?: boolean;
   /** Include the admin-only Registries and Images items (routes registered). */
   images?: boolean;
-  /** Include the admin-only Audit events item (its route is registered). */
+  /** Include the owner-visible Audit events item (its route is registered). */
   auditEvents?: boolean;
   /** Include the admin-only Allowed services item (its routes are registered). */
   allowedServices?: boolean;
@@ -183,22 +183,22 @@ export function buildSettingsNav(
   }
   if (opts.images) {
     platform.push(
-      { label: "Registries", path: SETTINGS_REGISTRIES_PATH, adminOnly: true },
-      { label: "Images", path: SETTINGS_IMAGES_PATH, adminOnly: true },
+      { label: "Registries", path: SETTINGS_REGISTRIES_PATH, ownerOnly: true },
+      { label: "Images", path: SETTINGS_IMAGES_PATH, ownerOnly: true },
     );
   }
   if (opts.auditEvents) {
     platform.push({
       label: "Audit events",
       path: SETTINGS_AUDIT_EVENTS_PATH,
-      adminOnly: true,
+      ownerOnly: true,
     });
   }
   if (opts.allowedServices) {
     platform.push({
       label: "Allowed services",
       path: SETTINGS_ALLOWED_SERVICES_PATH,
-      adminOnly: true,
+      ownerOnly: true,
     });
   }
   if (opts.slackConfigToken) {
