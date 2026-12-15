@@ -7220,6 +7220,28 @@ describe("platform.read / platform.ops keys over the real route table", () => {
     expect(res.status).toBe(403);
   });
 
+  it("POST /agents/reconcile: platform.ops 200, platform.read 403, agent token 403, admin 200", async () => {
+    const app = createAdminApp({
+      ...makeMockDeps(),
+      provisioner: new RecordingProvisioner(),
+      adminApiKeys: parseAdminApiKeys(
+        `reader:${READ}:platform.read,operator:${OPS}:platform.ops,root:admin-key:*,own:agent-key:${AGENT_ID}`,
+      ),
+    });
+    expect((await send(app, OPS, "POST", "/agents/reconcile")).status).toBe(
+      200,
+    );
+    expect((await send(app, READ, "POST", "/agents/reconcile")).status).toBe(
+      403,
+    );
+    expect(
+      (await send(app, "agent-key", "POST", "/agents/reconcile")).status,
+    ).toBe(403);
+    expect(
+      (await send(app, "admin-key", "POST", "/agents/reconcile")).status,
+    ).toBe(200);
+  });
+
   it("every mounted PLATFORM_OPS_ROUTES entry is reachable with platform.ops and 403 with platform.read", async () => {
     const app = makeApp();
     for (const r of PLATFORM_OPS_ROUTES) {
