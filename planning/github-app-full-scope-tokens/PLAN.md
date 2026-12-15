@@ -10,16 +10,16 @@ Two independent failures left the credential broker with no tokens, so every `gh
 A third gap made the first worse: `writeInstallationTokens` skips `broken` installations without listing them in `failedOwners`, so `AppTokenStore.apply` drops their last good token at once.
 
 ## Design
-- **Unrestricted tokens (decision confirmed by requester).** Installation tokens are minted with no `repositories` parameter. The installation's own repo selection on GitHub is the boundary for `gh`. The `git` route still enforces the agent's repo list in the broker. Marketplace repos need no special handling.
-- **Remove the repo-limit machinery** in one change: `runtime/github-token-repo-limits.ts` and its tests, `RepoLimitError` handling in `github-installations.ts` and `setup-github-auth.ts`, the `getRepoLimits` plumbing in `github-auth-deps.ts`, `clearDefault` in `credential-broker-app-tokens.ts`, and any marketplace-source plumbing that only fed the limit. All callers go in the same PR, so there is no broken intermediate state.
+- **Keep the repo limit (decision confirmed by requester).** Tokens stay restricted to the agent's repos plus its marketplace repos, so `gh` stays scoped and the `git` route keeps its broker repo policy. An owner with no listed repos (or more than 500) is skipped: no token for that owner, logged as an expected state rather than an error, and no effect on any other owner's token.
+- **Mint as soon as the list changes.** The token manager already re-mints when an owner's repo list changes (cache keyed on the list), but only on the next refresh tick (up to 4 minutes). Config sync triggers a refresh when the agent's repos or marketplace sources change, so a skipped owner gets its token right after a repo is added.
 - **Boot degrades, never fails.** A suspended, rejected or otherwise failing installation is skipped (marked `broken` on the Access card); auth activates with whatever minted. Only "no installation minted at all" keeps retrying.
 - **Keep last good token.** A broken or failed installation keeps its last good token in the broker until it is replaced (it expires on its own); it is never dropped just because the current refresh skipped it.
 - **Clear 503.** When the broker holds no token at all, the message says so and points at the Access card, instead of the generic `no credential available`.
-- **Not doing:** a broker-side `gh` repo policy (parsing REST/GraphQL is unreliable, see `docs/credential-broker-gh-spike.md`); new Access card states (refusals no longer exist).
+- **Not doing:** removing the repo limit; a broker-side `gh` repo policy (parsing REST/GraphQL is unreliable, see `docs/credential-broker-gh-spike.md`); a new Access card state for a skipped owner (possible follow-up).
 
 ## Decision Log
-- `gh` repo scope after the limit is removed: accepted as installation-scoped (confirmed by requester).
-- Requester clarified the goal is a token for every installation; the repo limit is removed rather than kept as a non-refusing restriction.
+- Repo limit: kept, after first planning its removal. An owner with no repos is skipped, not refused, and gets a token as soon as its repo list is adjusted (confirmed by requester). `gh` stays token-scoped.
+- Reading the code showed an empty repo list only skips that owner (it clears the default token only when the default owner is the empty one); the empty broker in the incident came mainly from the boot failure.
 - Dependency edges are plain, not `@released`: recent tasks in this repo have no `releasedAt`, so a released gate would block forever.
 - The boot failure path (where the suspended error is thrown) was read from code, not reproduced; GFS-1.1 starts by reproducing it.
 
@@ -28,7 +28,7 @@ A third gap made the first worse: `writeInstallationTokens` skips `broken` insta
 |---|---|---|---|
 | github-app-full-scope-tokens-1.1 | - | 1.3 | yes (additive behavior) |
 | github-app-full-scope-tokens-1.2 | - | 1.3 | yes |
-| github-app-full-scope-tokens-1.3 | 1.1, 1.2 | 1.4 | yes (callers and definitions removed together) |
+| github-app-full-scope-tokens-1.3 | 1.1, 1.2 | 1.4 | yes |
 | github-app-full-scope-tokens-1.4 | 1.3 | - | yes (docs) |
 | github-app-full-scope-tokens-1.5 | - | - | yes |
 
@@ -36,7 +36,7 @@ A third gap made the first worse: `writeInstallationTokens` skips `broken` insta
 [START]
   ├─ 1.1 boot degrades (no deps)
   ├─ 1.2 keep last good token (no deps)
-  │     └─ 1.3 remove repo limit (needs 1.1, 1.2)
+  │     └─ 1.3 skip empty owners quietly, mint on repo-list change (needs 1.1, 1.2)
   │           └─ 1.4 docs (needs 1.3)
   └─ 1.5 clear empty-broker message (no deps)
 ```
