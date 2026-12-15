@@ -30,8 +30,8 @@ Keep each pass to about 8 tasks. Before writing tasks, probe the task store for 
 ## Phases
 | # | Scope | Repos | Depends on | Status |
 |---|---|---|---|---|
-| 1 | Permission helpers; agent members edit all their agent's settings | agent | none | Not planned |
-| 2 | Account-level settings for owners; owner agent creation; approved-image flow | agent, shipwright | 1 | Not planned |
+| 1 | Permission helpers; agent members edit all their agent's settings; image id editable by members and owners | agent | none | Planning |
+| 2 | Owner CRUD of registries, images, allowed services and GitHub Enterprise apps; owner read of audit events; "+ New agent" button for owners | agent, shipwright | 1 | Not planned |
 | 3 | Settings sidebar regroup; hide platform-managed items | agent, shipwright | 2 | Not planned |
 | 4 | Agent tab regroup and rename; New Agent form uses same groups | agent, shipwright | 3 | Not planned |
 | 5 | Docs and reels refresh for phases 2-4 | agent, shipwright | 4 | Not planned |
@@ -45,13 +45,13 @@ Keep each pass to about 8 tasks. Before writing tasks, probe the task store for 
 
 ### Phase 1: permission helpers and agent-member editing (agent only)
 Problem: authorization is ad hoc `isAdmin` checks. Agent members get a stripped-down page (`stripManagementControls`) and `canManage` defaults to admin.
-Scope: add `canConfigureAccount` (owner of the selected account or platform admin) and `canConfigureAgent` (agent member, or `canConfigureAccount` for the agent's account, or platform admin) in one module; route `assertCanManageAgent` (`admin-ui.ts:2113`), `resolveViewerRole`/`scopeCanManageAgent` (`caller-scope.ts`), the `canManage` default (`admin-ui-pages.ts:2273`) and the API field guards (`agents-api.ts` ~2753-3041, 3394-3496) through them. Agent members become `canManage` for their agents (Members, Slack, GitHub, tokens, MCP card, repo removal, image). Delete and create stay owner/admin.
+Scope: add `canConfigureAccount` (owner of the selected account or platform admin) and `canConfigureAgent` (agent member, or `canConfigureAccount` for the agent's account, or platform admin) in one module; route `assertCanManageAgent` (`admin-ui.ts:2113`), `resolveViewerRole`/`scopeCanManageAgent` (`caller-scope.ts`), the `canManage` default (`admin-ui-pages.ts:2273`) and the API field guards (`agents-api.ts` ~2753-3041, 3394-3496) through them. Agent members become `canManage` for their agents (Members, Slack, GitHub, tokens, MCP card, repo removal). `imageId` becomes editable by admins, owners and members, still limited to the agent's account images. Delete and create stay owner/admin; `githubUsername`, `specialty`, `selfHosted`, `accountId` and `podServiceAccountName` stay platform-admin-only.
 Out of scope: owner access to account-level pages (phase 2); nav changes.
-Plan-time question: per-field decision for structural fields (`specialty`, `selfHosted`, `accountId`, `trialExpiresAt`): default owner/admin only, everything else member-editable.
+Decided: members get owner parity plus `imageId`; every other platform-admin-only field stays platform-admin-only.
 Blast radius: `admin-ui.ts` (132 `isAdmin` hits, ~43 `assertCanManageAgent` call sites), `admin-ui-pages.ts`, `agents-api.ts` (23), `api-auth.ts` (12), `caller-scope.ts`, `admin-ui-mcp-servers.ts`; shipwright keeps a copy of `assertCanManageAgent` in `admin-ui-coding.ts:516` (migrate in phase 2). Tests: pages unit, member/owner/admin real e2e, auth-sweep smoke.
 
 ### Phase 2: account-level settings for owners (agent + shipwright)
-Scope: replace `requireAdmin` with `canConfigureAccount` on registries, images, allowed services (`admin-ui-images.ts`, `account-images-api.ts`, `account-allowed-services-api.ts`, `admin-ui-allowed-services.ts`), GitHub Enterprise (`admin-ui-github-enterprise.ts`, `github-enterprise-api.ts`), and audit events (forced account filter for owners); nav flags `adminOnly` to `ownerOnly` for those items. Show "+ New agent" to owners relying on the existing quota check (`checkAccountQuota`, platform admins bypass). Agent image card offers only the platform default or the account's approved images; the Services card's "Add to allowlist" becomes "ask an owner or admin" for members, and members get a read-only approved-images list. Shipwright: replace its local `assertCanManageAgent` copy and owner-scope the coding data views (`admin-ui-coding.ts`, `view-scope.ts`, `session-scope.ts`) as needed.
+Scope (owners get full create/read/update/delete on registries, images, allowed services and GitHub Enterprise apps, and read-only access to audit events scoped to their account): replace `requireAdmin` with `canConfigureAccount` on registries, images, allowed services (`admin-ui-images.ts`, `account-images-api.ts`, `account-allowed-services-api.ts`, `admin-ui-allowed-services.ts`), GitHub Enterprise (`admin-ui-github-enterprise.ts`, `github-enterprise-api.ts`), and audit events (forced account filter for owners); nav flags `adminOnly` to `ownerOnly` for those items. Show "+ New agent" to owners relying on the existing quota check (`checkAccountQuota`, platform admins bypass). The Services card's "Add to allowlist" becomes "ask an owner or admin" when the viewer is only an agent member. (The Agent image card and `imageId` editing land in phase 1.) Shipwright: replace its local `assertCanManageAgent` copy and owner-scope the coding data views (`admin-ui-coding.ts`, `view-scope.ts`, `session-scope.ts`) as needed.
 Out of scope: sidebar regrouping; hiding platform rows.
 Blast radius: `requireAdmin` clusters (images 10, GHE api 9, account-images-api 7, GHE ui 5, accounts 4, allowed-services api 3, audit 2); tests for those pages; e2e `real/owner-access`, `real/admin-access`, `real/member-access*`.
 
@@ -88,6 +88,5 @@ Sidebar search box that filters pages and shows matching sections in place. Defe
 Topology view of an agent; template picker for environments and crons; single catalog for plugins, MCP and tools with Active/Not active grouping; per-agent model setting in the UI; own-machine compute; usage and limits page; inbound channel page; connector catalog.
 
 ## Open questions (resolve before the named phase)
-- Phase 1: per-field member editing of structural fields.
 - Phase 6: should template edits keep propagating automatically, or only on "Sync"?
 - Phase 7: per-field source marker design for sync without overwrite.
