@@ -185,3 +185,41 @@ describe("reconcileStaleWorktrees (real filesystem)", () => {
     expect(lstatSync(linkPath).isSymbolicLink()).toBe(true);
   });
 });
+
+describe("removeOrphanDir guards (production deps, called directly)", () => {
+  function prodDeps(): WorktreeReaperDeps {
+    return buildProductionDeps({ workspacePath: workspace });
+  }
+
+  test("a symlink entry pointing outside is refused; link and outside target survive", async () => {
+    const linkPath = join(worktrees, "ghost-link");
+    symlinkSync(outside, linkPath, "dir");
+
+    await expect(prodDeps().removeOrphanDir("ghost-link")).rejects.toThrow(
+      /non-directory/,
+    );
+
+    expect(lstatSync(linkPath).isSymbolicLink()).toBe(true);
+    expect(existsSync(join(outside, "keep.txt"))).toBe(true);
+  });
+
+  test("a '..' name is refused and the workspace is untouched", async () => {
+    await expect(prodDeps().removeOrphanDir("..")).rejects.toThrow(
+      /non-plain/,
+    );
+
+    expect(existsSync(worktrees)).toBe(true);
+    expect(existsSync(join(outside, "keep.txt"))).toBe(true);
+  });
+
+  test("a regular file entry is refused and left in place", async () => {
+    const filePath = join(worktrees, "ghost-file");
+    writeFileSync(filePath, "not a directory\n");
+
+    await expect(prodDeps().removeOrphanDir("ghost-file")).rejects.toThrow(
+      /non-directory/,
+    );
+
+    expect(existsSync(filePath)).toBe(true);
+  });
+});
