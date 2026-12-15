@@ -18,6 +18,7 @@ import { registerAdminGithubEnterpriseRoutes } from "./admin-ui-github-enterpris
 import { parseAdminApiKeys } from "./api-auth.ts";
 import type { CallerScope } from "./caller-scope.ts";
 import { createGithubEnterpriseApp } from "./github-enterprise-api.ts";
+import type { InstallationAuditEntry } from "./installation-ports.ts";
 import type {
   GitHubEnterpriseAppMetadata,
   GitHubEnterpriseAppRole,
@@ -128,10 +129,34 @@ function fakeAppService() {
   };
 }
 
+// One agent per account, each with one stored App that is installed on org-1.
+const AGENT_ACCOUNT: Record<string, string> = {
+  "agent-a": A,
+  "agent-b": B,
+};
+const ORG_INSTALLS = "/apps/organizations/org-1/installations";
+const ORG_INSTALLATION = {
+  id: 501,
+  client_id: "Iv1.targetapp0001",
+  app_id: 777,
+  app_slug: "target-app",
+  account: { login: "org-1", id: 5010, type: "Organization" },
+  repository_selection: "all",
+};
+
 function setup() {
   const appService = fakeAppService();
-  const fetchFn = (async (input: RequestInfo | URL) => {
+  const calls: string[] = [];
+  const audits: InstallationAuditEntry[] = [];
+  const agentRepos: Record<string, string[]> = {
+    "agent-a": ["org-1/a", "other/c"],
+    "agent-b": ["org-1/b"],
+  };
+  const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    const method = init?.method ?? "GET";
+    const path = new URL(url).pathname;
+    calls.push(`${method} ${path}`);
     const json = (b: unknown) =>
       new Response(JSON.stringify(b), {
         status: 200,
@@ -144,12 +169,60 @@ function setup() {
         permissions: { enterprise_organization_installations: "write" },
       });
     if (url.endsWith("/installation")) return json({ id: 1 });
+    if (path.endsWith(ORG_INSTALLS)) {
+      if (method === "POST")
+        return new Response(JSON.stringify(ORG_INSTALLATION), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        });
+      return json([ORG_INSTALLATION]);
+    }
+    if (method === "DELETE" && path.endsWith(`${ORG_INSTALLS}/501`))
+      return new Response(null, { status: 204 });
     return json({});
   }) as unknown as typeof fetch;
   const api = createGithubEnterpriseApp({
     appService,
-    agentService: { getSummary: async () => null } as never,
-    agentGitHubAppService: { list: async () => [] } as never,
+    agentService: {
+      getSummary: async (id: string) =>
+        AGENT_ACCOUNT[id]
+          ? { id, name: id, accountId: AGENT_ACCOUNT[id] }
+          : null,
+    } as never,
+    agentGitHubAppService: {
+      list: async (id: string) =>
+        AGENT_ACCOUNT[id]
+          ? [
+              {
+                id: `row-${id}`,
+                appId: "777",
+                slug: "target-app",
+                clientId: "Iv1.targetapp0001",
+              },
+            ]
+          : [],
+    } as never,
+    uninstall: {
+      agents: {
+        get: async (id: string) =>
+          agentRepos[id]
+            ? {
+                id,
+                repos: [...(agentRepos[id] as string[])],
+                githubUsername: null,
+              }
+            : null,
+        setRepos: async (id: string, repos: string[]) => {
+          agentRepos[id] = repos;
+        },
+      },
+      audit: {
+        write: async (e: InstallationAuditEntry) => {
+          audits.push(e);
+          return `audit-${audits.length}`;
+        },
+      },
+    } as never,
     sessionSecret: SESSION_SECRET,
     adminApiKeys: parseAdminApiKeys("root:tok-admin:*"),
     agentTokenService: { validate: async () => null } as never,
@@ -191,7 +264,7 @@ function setup() {
     // Forward the caller's own session cookie: the API enforces access.
     api: (path, init) => api.request(path, init),
   });
-  return { api, ui, appService };
+  return { api, ui, appService, calls, audits, agentRepos };
 }
 
 async function cookieFor(who: Who): Promise<string> {
@@ -294,7 +367,7 @@ describe("API route matrix (browser sessions)", () => {
   ];
   for (const [who, label] of forbidden) {
     it(`${label}: every route is 403 and nothing changes`, async () => {
-      const { api, appService } = setup();
+      const { api, appService, calls, audits, agentRepos } = setup();
       await seed(appService, A);
       const headers = { cookie: await cookieFor(who) };
       const reqs: Array<[string, string, unknown?]> = [
@@ -303,6 +376,16 @@ describe("API route matrix (browser sessions)", () => {
         ["POST", `/github-enterprise/apps/installer/validate?accountId=${A}`],
         ["DELETE", `/github-enterprise/apps/installer?accountId=${A}`],
         ["GET", `/github-enterprise/orgs?accountId=${A}`],
+        ["GET", `/github-enterprise/orgs?accountId=${A}&agentId=agent-a`],
+        [
+          "POST",
+          `/github-enterprise/orgs/org-1/install?accountId=${A}`,
+          { agentId: "agent-a", repositorySelection: "all" },
+        ],
+        [
+          "DELETE",
+          `/github-enterprise/orgs/org-1/install?accountId=${A}&agentId=agent-a`,
+        ],
         ["GET", "/github-enterprise/apps"],
       ];
       for (const [method, path, body] of reqs) {
@@ -320,8 +403,111 @@ describe("API route matrix (browser sessions)", () => {
         expect(await res.text()).not.toContain(PEM_BODY);
       }
       expect(appService.rows.get(`${A}/installer`)?.appId).toBe("999");
+      // No GitHub install/uninstall call was made and nothing was audited.
+      expect(calls.filter((x) => !x.startsWith("GET"))).toEqual([]);
+      expect(audits).toEqual([]);
+      expect(agentRepos["agent-a"]).toEqual(["org-1/a", "other/c"]);
     });
   }
+
+  it("owner of the account: install, orgs and uninstall of their own agent succeed and the uninstall is audited as the owner", async () => {
+    const { api, appService, calls, audits, agentRepos } = setup();
+    await seed(appService, A);
+    const headers = { cookie: await cookieFor("ownerA") };
+    const install = await api.request(
+      `/github-enterprise/orgs/org-1/install?accountId=${A}`,
+      {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          agentId: "agent-a",
+          repositorySelection: "all",
+        }),
+      },
+    );
+    expect(install.status).toBe(200);
+    expect(calls).toContain(
+      "POST /enterprises/acme/apps/organizations/org-1/installations",
+    );
+    const del = await api.request(
+      `/github-enterprise/orgs/org-1/install?accountId=${A}&agentId=agent-a`,
+      { method: "DELETE", headers },
+    );
+    expect(del.status).toBe(200);
+    expect(calls).toContain(
+      "DELETE /enterprises/acme/apps/organizations/org-1/installations/501",
+    );
+    expect(agentRepos["agent-a"]).toEqual(["other/c"]);
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({
+      agentId: "agent-a",
+      caller: EMAIL.ownerA,
+      planHash: "uninstall:org",
+      result: { status: "applied" },
+    });
+  });
+
+  it("owner of account A naming account B's agent is 404 on orgs, install and uninstall; nothing changes", async () => {
+    const { api, appService, calls, audits, agentRepos } = setup();
+    await seed(appService, A);
+    const headers = { cookie: await cookieFor("ownerA") };
+    const reqs: Array<[string, string, unknown?]> = [
+      ["GET", `/github-enterprise/orgs?accountId=${A}&agentId=agent-b`],
+      ["GET", "/github-enterprise/orgs?agentId=agent-b"],
+      [
+        "POST",
+        `/github-enterprise/orgs/org-1/install?accountId=${A}`,
+        { agentId: "agent-b", repositorySelection: "all" },
+      ],
+      [
+        "DELETE",
+        `/github-enterprise/orgs/org-1/install?accountId=${A}&agentId=agent-b`,
+      ],
+      [
+        "DELETE",
+        `/github-enterprise/orgs/org-1/install?accountId=${A}&agentId=agent-b&preview=true`,
+      ],
+    ];
+    for (const [method, path, body] of reqs) {
+      const res = await api.request(path, {
+        method,
+        headers:
+          body === undefined
+            ? headers
+            : { ...headers, "Content-Type": "application/json" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      expect([method, path, res.status]).toEqual([method, path, 404]);
+      const text = await res.text();
+      expect(text).not.toContain("target-app");
+      expect(text).not.toContain(PEM_BODY);
+    }
+    expect(calls.filter((x) => !x.startsWith("GET"))).toEqual([]);
+    expect(audits).toEqual([]);
+    expect(agentRepos["agent-b"]).toEqual(["org-1/b"]);
+  });
+
+  it("platform admin still reaches any account's agent", async () => {
+    const { api, appService, audits } = setup();
+    await seed(appService, B);
+    const headers = { cookie: await cookieFor("admin") };
+    const orgs = await api.request(
+      `/github-enterprise/orgs?accountId=${B}&agentId=agent-b`,
+      { headers },
+    );
+    expect(orgs.status).not.toBe(404);
+    expect(orgs.status).not.toBe(403);
+    const del = await api.request(
+      `/github-enterprise/orgs/org-1/install?accountId=${B}&agentId=agent-b`,
+      { method: "DELETE", headers },
+    );
+    expect(del.status).toBe(200);
+    expect(audits[0]).toMatchObject({
+      agentId: "agent-b",
+      caller: EMAIL.admin,
+      planHash: "uninstall:org",
+    });
+  });
 
   it("owner naming another account is 403 for every verb; omitting it targets their own", async () => {
     const { api, appService } = setup();

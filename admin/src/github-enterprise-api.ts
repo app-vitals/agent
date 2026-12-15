@@ -847,8 +847,12 @@ export function createGithubEnterpriseApp(
    * only App when none is named, 422 when several exist and none is named,
    * 404 when the name matches none. An agent without Apps resolves to an
    * empty App (no slug or client id). `others` are the agent's remaining Apps.
+   * A non-admin caller only reaches agents in the account it acts on
+   * (`accountId`); another account's agent is 404, as if it did not exist.
    */
   const resolveAgentApp = async (
+    c: { get: (k: "isAdmin") => unknown },
+    accountId: string | undefined,
     agentId: string,
     appId: string | undefined,
   ): Promise<{
@@ -858,7 +862,12 @@ export function createGithubEnterpriseApp(
     appId: number | null;
     others: AgentAppIdentity[];
   }> => {
-    if (!(await deps.agentService.getSummary(agentId))) {
+    const summary = await deps.agentService.getSummary(agentId);
+    if (
+      !summary ||
+      (c.get("isAdmin") !== true &&
+        (!accountId || summary.accountId !== accountId))
+    ) {
       throw new NotFoundError(`agent ${agentId} not found`);
     }
     const rows = await deps.agentGitHubAppService.list(agentId);
@@ -1073,7 +1082,7 @@ export function createGithubEnterpriseApp(
     let agentAppSlug: string | null = null;
     let agentAppReason: string | null = null;
     if (agentId) {
-      const agent = await resolveAgentApp(agentId, appId);
+      const agent = await resolveAgentApp(c, accountId, agentId, appId);
       agentAppSlug = agent.slug;
       if (!agent.clientId) {
         if (!agent.slug) {
@@ -1145,7 +1154,7 @@ export function createGithubEnterpriseApp(
     if (!installer) {
       throw new ConflictError(INSTALLER_APP_NOT_CONFIGURED_REASON);
     }
-    const agent = await resolveAgentApp(body.agentId, body.appId);
+    const agent = await resolveAgentApp(c, accountId, body.agentId, body.appId);
     let clientId = agent.clientId;
     if (!clientId) {
       if (agent.invalid) {
@@ -1206,7 +1215,7 @@ export function createGithubEnterpriseApp(
     if (!installer) {
       throw new ConflictError(INSTALLER_APP_NOT_CONFIGURED_REASON);
     }
-    const agent = await resolveAgentApp(agentId, query.appId);
+    const agent = await resolveAgentApp(c, accountId, agentId, query.appId);
     const record = await port.agents.get(agentId);
     if (!record) throw new NotFoundError(`agent ${agentId} not found`);
 

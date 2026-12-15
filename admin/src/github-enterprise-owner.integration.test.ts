@@ -12,6 +12,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { Hono } from "hono";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { makeSessionCookie } from "./admin-ui.fixtures.ts";
+import { AgentService } from "./agents.ts";
 import { parseAdminApiKeys } from "./api-auth.ts";
 import { AUDIT_ACTIONS } from "./audit-actions.ts";
 import { auditContextMiddleware } from "./audit-context.ts";
@@ -20,6 +21,10 @@ import { AuditRecorder } from "./audit-recorder.ts";
 import type { CallerScope } from "./caller-scope.ts";
 import { createGithubEnterpriseApp } from "./github-enterprise-api.ts";
 import { GitHubEnterpriseAppService } from "./github-enterprise-apps.ts";
+import {
+  PrismaInstallationAgents,
+  PrismaInstallationAudit,
+} from "./installation-ports.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { makeStrictTokenCrypto } from "./token-crypto.ts";
 
@@ -75,6 +80,7 @@ describeOrSkip("owner-managed GitHub Enterprise apps (integration)", () => {
   beforeEach(async () => {
     prisma = createAdminPrismaClient(TEST_DB as string);
     await prisma.adminAuditEvent.deleteMany();
+    await prisma.gitHubReconcileAudit.deleteMany();
     await prisma.gitHubEnterpriseApp.deleteMany();
     await prisma.agentEnv.deleteMany();
     await prisma.agentToken.deleteMany();
@@ -194,6 +200,73 @@ describeOrSkip("owner-managed GitHub Enterprise apps (integration)", () => {
       expect([400, 403]).toContain(del.status);
     }
     expect(await prisma.gitHubEnterpriseApp.count()).toBe(0);
+  });
+
+  it("an owner cannot install, uninstall or list orgs for another account's agent", async () => {
+    await appService.save({
+      accountId: a,
+      role: "installer",
+      appId: "12345",
+      slug: "example-installer",
+      enterpriseSlug: "acme",
+      privateKey: PEM,
+    });
+    const other = await prisma.agent.create({
+      data: { accountId: b, name: "Other Agent", repos: ["acme-eng/x"] },
+    });
+    const githubCalls: string[] = [];
+    const api = createGithubEnterpriseApp({
+      appService,
+      agentService: new AgentService(prisma),
+      agentGitHubAppService: {
+        list: async () => [
+          { id: "row-1", appId: "777", slug: "target-app", clientId: null },
+        ],
+      } as never,
+      sessionSecret: SECRET,
+      adminApiKeys: parseAdminApiKeys("root:tok-admin:*"),
+      agentTokenService: { validate: async () => null } as never,
+      callerScopeResolver: async (email) =>
+        scopes()[email] ?? { kind: "scoped", accountId: null, agentIds: [] },
+      isAdminSession: () => false,
+      uninstall: {
+        agents: new PrismaInstallationAgents(prisma),
+        audit: new PrismaInstallationAudit(prisma),
+      },
+      fetchFn: (async (input: RequestInfo | URL) => {
+        githubCalls.push(String(input));
+        throw new Error("no GitHub call expected");
+      }) as unknown as typeof fetch,
+    });
+    const headers = await as("owner-a@example.com");
+    const orgs = await api.request(
+      `/github-enterprise/orgs?accountId=${a}&agentId=${other.id}`,
+      { headers },
+    );
+    expect(orgs.status).toBe(404);
+    expect(await orgs.text()).not.toContain("target-app");
+    const install = await api.request(
+      `/github-enterprise/orgs/acme-eng/install?accountId=${a}`,
+      {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          agentId: other.id,
+          repositorySelection: "all",
+        }),
+      },
+    );
+    expect(install.status).toBe(404);
+    const del = await api.request(
+      `/github-enterprise/orgs/acme-eng/install?accountId=${a}&agentId=${other.id}`,
+      { method: "DELETE", headers },
+    );
+    expect(del.status).toBe(404);
+    expect(githubCalls).toEqual([]);
+    expect(await prisma.gitHubReconcileAudit.count()).toBe(0);
+    expect(
+      (await prisma.agent.findUnique({ where: { id: other.id } }))?.repos,
+    ).toEqual(["acme-eng/x"]);
   });
 
   it("a member is refused and nothing is stored", async () => {
