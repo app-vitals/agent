@@ -23,7 +23,8 @@ import {
 import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
-  scopeCanManageAgent,
+  scopeCanAdministerAgent,
+  scopeCanConfigureAgent,
   scopeIncludesAgent,
 } from "./caller-scope.ts";
 import { ForbiddenError } from "./errors.ts";
@@ -96,6 +97,11 @@ const AGENT_ROUTE_RE = /^\/agents\/([^/]+)/;
  * no agent segment. Static segments (reconcile, all, chat-tokens) are returned
  * as-is; they never match an AgentMember row, so scoped callers are denied.
  */
+/** True for exactly `/agents/{id}` (optionally with a trailing slash). */
+function isAgentRootPath(path: string): boolean {
+  return /^\/agents\/[^/]+\/?$/.test(path);
+}
+
 export function extractAgentId(path: string): string | null {
   return AGENT_ROUTE_RE.exec(path)?.[1] ?? null;
 }
@@ -165,7 +171,7 @@ function routeMatchers(routes: readonly PlatformOpsRoute[]) {
 /**
  * Routes a non-admin session caller who merely has access to an agent may
  * use: reads, and asking the agent (chat-style use). Every other method/path
- * on an agent is management and needs scopeCanManageAgent.
+ * on an agent is management and needs scopeCanConfigureAgent.
  */
 export const MEMBER_USE_ROUTES: readonly PlatformOpsRoute[] = [
   { method: "POST", path: "/agents/{id}/ask" },
@@ -357,10 +363,15 @@ export function createAdminAuthMiddleware(
     const scope = await callerScopeResolver(email, false);
     if (!scopeIncludesAgent(scope, agentId)) return false;
     if (isMemberUseRoute(method, path)) return true;
-    // Everything else on an agent is management: admins (handled earlier) and
-    // the owner of the agent's own account only.
+    // Everything else on an agent is configuration: members of the agent, the
+    // owner of its account (and admins, handled earlier). Deleting the agent
+    // stays on the stricter administer check.
     if (!deps.getAgentAccountId) return false;
-    return scopeCanManageAgent(scope, await deps.getAgentAccountId(agentId));
+    const accountId = await deps.getAgentAccountId(agentId);
+    if (method === "DELETE" && isAgentRootPath(path)) {
+      return scopeCanAdministerAgent(scope, accountId);
+    }
+    return scopeCanConfigureAgent(scope, agentId, accountId);
   }
 
   return async (c, next) => {

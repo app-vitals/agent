@@ -1,5 +1,5 @@
 /**
- * MCP OAuth connect routes: owner-or-admin access on every route, response
+ * MCP OAuth connect routes: configure access (member, owner, admin) on every route, response
  * shapes, 503 without the service, and no code or token in any response.
  * Fakes the connect service; real auth middleware.
  */
@@ -35,6 +35,12 @@ const SCOPES: Record<string, CallerScope> = {
     kind: "scoped",
     accountId: "acc1",
     agentIds: [AGENT],
+    role: "member",
+  },
+  "nonmember@example.com": {
+    kind: "scoped",
+    accountId: "acc1",
+    agentIds: [],
     role: "member",
   },
   "other-owner@example.com": {
@@ -137,6 +143,7 @@ describe("MCP OAuth connect routes: access", () => {
   const allowed: [string, { bearer?: string; email?: string }][] = [
     ["platform admin key", { bearer: "tok-admin" }],
     ["account owner session", { email: "owner@example.com" }],
+    ["member of the agent", { email: "member@example.com" }],
   ];
   for (const [label, auth] of allowed) {
     it(`${label} can call every route`, async () => {
@@ -154,7 +161,7 @@ describe("MCP OAuth connect routes: access", () => {
   }
 
   const denied: [string, { bearer?: string; email?: string }][] = [
-    ["account member", { email: "member@example.com" }],
+    ["account member of a different agent", { email: "nonmember@example.com" }],
     ["owner of another account", { email: "other-owner@example.com" }],
     ["the agent's own key", { bearer: "tok-agent" }],
   ];

@@ -128,7 +128,7 @@ import {
 import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
-  scopeCanManageAgent,
+  scopeCanConfigureAgent,
 } from "./caller-scope.ts";
 import type { ChatServiceProvisioningClient } from "./chat-service-provisioning-client.ts";
 import {
@@ -235,10 +235,10 @@ import {
   previewRepoRemovalWork,
 } from "./repo-removal-open-work.ts";
 import type { SelfServeConfig } from "./self-serve-config.ts";
+import { normalizeStoredServices } from "./service-manifests.ts";
 import type { ServiceReadinessState } from "./service-readiness.ts";
 import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
-import { normalizeStoredServices } from "./service-manifests.ts";
 import { managedReconcileTargets } from "./startup-policy-reconcile.ts";
 import {
   assertToolsTokenPreCheck,
@@ -4267,9 +4267,9 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     return c.json({ servers: rows.map(serializeAgentMcpServer) }, 200);
   });
 
-  // Writes: the agent's owning-account owner or a platform admin only (the
-  // same predicate as the rest of agent management). Agent tokens, platform
-  // keys and members get 403. Reads follow the generic agent read rules.
+  // Writes: anyone who may configure the agent (a member of it, the owning
+  // account's owner, or a platform admin). Agent tokens, platform keys and
+  // non-members get 403. Reads follow the generic agent read rules.
   const assertCanManageMcp = async (
     c: {
       get: (k: "isAdmin" | "callerEmail") => unknown;
@@ -4283,10 +4283,10 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         callerScopeResolver(email, false),
         agentService.getDetail(agentId),
       ]);
-      if (scopeCanManageAgent(scope, agent?.accountId)) return;
+      if (scopeCanConfigureAgent(scope, agentId, agent?.accountId)) return;
     }
     throw new ForbiddenError(
-      "Only the agent's owner or an admin can change MCP servers",
+      "Only a member of the agent, its account owner or an admin can change MCP servers",
     );
   };
 
