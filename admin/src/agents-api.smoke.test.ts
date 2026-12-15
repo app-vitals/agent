@@ -7212,6 +7212,14 @@ describe("platform.read / platform.ops keys over the real route table", () => {
     );
   });
 
+  it("platform.ops cannot change imageId (AENV-1.3)", async () => {
+    const app = makeApp();
+    const res = await send(app, OPS, "PATCH", `/agents/${AGENT_ID}`, {
+      imageId: null,
+    });
+    expect(res.status).toBe(403);
+  });
+
   it("every mounted PLATFORM_OPS_ROUTES entry is reachable with platform.ops and 403 with platform.read", async () => {
     const app = makeApp();
     for (const r of PLATFORM_OPS_ROUTES) {
@@ -9232,32 +9240,53 @@ describe("admin API — PATCH /agents/:id imageId (AENV-1.3)", () => {
     expect(updates).toHaveLength(0);
   });
 
-  it("non-admin account owner gets 403 and nothing changes", async () => {
-    const { deps: imgDeps, updates } = imageDeps();
-    const deps: AdminDeps = {
-      ...imgDeps,
-      callerScopeResolver: async () => ({
-        kind: "scoped",
-        accountId: "acc-own",
-        agentIds: [AGENT_ID],
-        role: "owner",
-      }),
-    };
-    const ownerCookie = await sign(
+  async function scopedCookie(role: "owner" | "member", agentIds: string[]) {
+    const cookieValue = await sign(
       {
         isAdmin: false,
         userId: "user-acct",
-        email: "owner@acc-own.example.com",
+        email: `${role}@acc-own.example.com`,
         iat: Math.floor(Date.now() / 1000),
         exp: Math.floor(Date.now() / 1000) + 3600,
       },
       SESSION_SECRET,
       "HS256",
     );
-    const res = await patch(deps, { imageId: "img-own" }, ownerCookie);
-    expect(res.status).toBe(403);
-    expect(updates).toHaveLength(0);
-  });
+    const resolver: AdminDeps["callerScopeResolver"] = async () => ({
+      kind: "scoped",
+      accountId: "acc-own",
+      agentIds,
+      role,
+    });
+    return { cookieValue, resolver };
+  }
+
+  for (const role of ["owner", "member"] as const) {
+    it(`non-admin account ${role} can set an own-account image and clear it`, async () => {
+      const { deps: imgDeps, updates } = imageDeps();
+      const { cookieValue, resolver } = await scopedCookie(role, [AGENT_ID]);
+      const deps: AdminDeps = { ...imgDeps, callerScopeResolver: resolver };
+      let res = await patch(deps, { imageId: "img-own" }, cookieValue);
+      expect(res.status).toBe(200);
+      expect(updates[0]?.imageId).toBe("img-own");
+      res = await patch(deps, { imageId: null }, cookieValue);
+      expect(res.status).toBe(200);
+      expect(updates[1]).toHaveProperty("imageId", null);
+    });
+
+    it(`non-admin account ${role} gets 422 for a foreign image and 403 for githubUsername`, async () => {
+      const { deps: imgDeps, updates } = imageDeps();
+      const { cookieValue, resolver } = await scopedCookie(role, [AGENT_ID]);
+      const deps: AdminDeps = { ...imgDeps, callerScopeResolver: resolver };
+      expect(
+        (await patch(deps, { imageId: "img-b" }, cookieValue)).status,
+      ).toBe(422);
+      expect(
+        (await patch(deps, { githubUsername: "someone" }, cookieValue)).status,
+      ).toBe(403);
+      expect(updates).toHaveLength(0);
+    });
+  }
 
   it("validates imageId against the new account when accountId changes too", async () => {
     const { deps, updates } = imageDeps();
@@ -9285,5 +9314,134 @@ describe("admin API — PATCH /agents/:id imageId (AENV-1.3)", () => {
     const res = await patch(deps, { accountId: "acc-b", imageId: null });
     expect(res.status).toBe(200);
     expect(updates[0]).toMatchObject({ accountId: "acc-b", imageId: null });
+  });
+});
+
+describe("admin API — GET /agents/:id/images", () => {
+  let cookie: string;
+
+  beforeAll(async () => {
+    cookie = await makeSessionCookie();
+  });
+
+  function imagesDeps() {
+    const base = makeMockDeps();
+    const deps: AdminDeps = {
+      ...base,
+      accountImageListService: {
+        list: async (accountId: string) =>
+          accountId === "acc-own"
+            ? ([
+                {
+                  id: "img-own",
+                  accountId,
+                  registryId: "reg-1",
+                  repository: "team/agent",
+                  tag: "1.0.0",
+                  digest: null,
+                  resolvedAt: null,
+                  scanStatus: "not_scanned",
+                  platformBaseVersion: "0.9.0",
+                  createdAt: new Date("2024-01-01"),
+                  updatedAt: new Date("2024-01-01"),
+                },
+              ] as never)
+            : [],
+      },
+      accountRegistryService: {
+        list: async () =>
+          [
+            {
+              id: "reg-1",
+              host: "registry.example",
+              hasCredential: true,
+            },
+          ] as never,
+      },
+      agentService: {
+        ...base.agentService,
+        getDetail: async (id: string) =>
+          id === AGENT_ID ? ({ id, accountId: "acc-own" } as never) : null,
+      },
+    };
+    return deps;
+  }
+
+  const get = (deps: AdminDeps, id = AGENT_ID, c: string | null = cookie) =>
+    createAdminApp(deps).request(`/agents/${id}/images`, {
+      headers: c ? { Cookie: `admin_session=${c}` } : {},
+    });
+
+  const memberCookie = (email: string) =>
+    sign(
+      {
+        isAdmin: false,
+        userId: "user-acct",
+        email,
+        iat: Math.floor(Date.now() / 1000),
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      },
+      SESSION_SECRET,
+      "HS256",
+    );
+
+  it("admin gets the account's images with the registry host and no credential", async () => {
+    const res = await get(imagesDeps());
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(JSON.parse(text)).toEqual({
+      images: [
+        {
+          id: "img-own",
+          registryHost: "registry.example",
+          repository: "team/agent",
+          tag: "1.0.0",
+          digest: null,
+          digestState: "unresolved",
+          platformBaseVersion: "0.9.0",
+        },
+      ],
+    });
+    expect(text).not.toMatch(/credential|secret|password/i);
+  });
+
+  for (const role of ["owner", "member"] as const) {
+    it(`${role} with access gets 200`, async () => {
+      const deps: AdminDeps = {
+        ...imagesDeps(),
+        callerScopeResolver: async () => ({
+          kind: "scoped",
+          accountId: "acc-own",
+          agentIds: [AGENT_ID],
+          role,
+        }),
+      };
+      const res = await get(
+        deps,
+        AGENT_ID,
+        await memberCookie(`${role}@x.test`),
+      );
+      expect(res.status).toBe(200);
+      expect((await res.json()).images).toHaveLength(1);
+    });
+  }
+
+  it("a caller without access to the agent gets 403", async () => {
+    const deps: AdminDeps = {
+      ...imagesDeps(),
+      callerScopeResolver: async () => ({
+        kind: "scoped",
+        accountId: "acc-own",
+        agentIds: ["another-agent"],
+        role: "member",
+      }),
+    };
+    const res = await get(deps, AGENT_ID, await memberCookie("m@x.test"));
+    expect(res.status).toBe(403);
+  });
+
+  it("an unauthenticated caller gets 401 and an unknown agent 404", async () => {
+    expect((await get(imagesDeps(), AGENT_ID, null)).status).toBe(401);
+    expect((await get(imagesDeps(), "nope")).status).toBe(404);
   });
 });

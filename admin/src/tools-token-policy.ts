@@ -428,6 +428,7 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
     decision: D,
     note: ADMIN_ONLY,
   },
+  { method: "GET", path: "/agents/{id}/images", decision: D, note: ADMIN_ONLY },
   {
     method: "POST",
     path: "/agents/{id}/services/{service}/reset",

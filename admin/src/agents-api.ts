@@ -40,7 +40,10 @@ import {
   getOwnerAgentSpecialty,
   isAccountCreateErrorCode,
 } from "./account-agent-create.ts";
-import type { AccountImageService } from "./account-images.ts";
+import type {
+  AccountImageService,
+  AccountRegistryService,
+} from "./account-images.ts";
 import {
   type ServicesMap,
   toServicesMap,
@@ -350,6 +353,13 @@ export interface AdminDeps {
    * Optional (additive); absent means an image cannot be assigned (409).
    */
   accountImageService?: Pick<AccountImageService, "get">;
+  /** Lists an account's images for GET /agents/{id}/images; absent, the list is empty. */
+  accountImageListService?: Pick<AccountImageService, "list">;
+  /**
+   * Resolves registry hosts for GET /agents/{id}/images. Optional: absent
+   * (e.g. no encryption key), the host is reported as null.
+   */
+  accountRegistryService?: Pick<AccountRegistryService, "list">;
   /** Account-aware caller-scope resolver (SSP-2.1); defaults to AgentMember-only. */
   callerScopeResolver?: CallerScopeResolver;
   /**
@@ -1053,6 +1063,43 @@ const getAgentRoute = createRoute({
   },
 });
 
+const AgentImageSchema = z
+  .object({
+    id: z.string(),
+    registryHost: z.string().nullable().openapi({ example: "ghcr.io" }),
+    repository: z.string().openapi({ example: "my-org/agent" }),
+    tag: z.string().openapi({ example: "1.2.3" }),
+    digest: z.string().nullable(),
+    digestState: z.enum(["resolved", "unresolved"]).openapi({
+      description: "`resolved` once the tag has been pinned to a digest.",
+    }),
+    platformBaseVersion: z.string().nullable(),
+  })
+  .openapi("AgentImage");
+
+const listAgentImagesRoute = createRoute({
+  method: "get",
+  path: "/agents/{id}/images",
+  summary: "List the images available to an agent",
+  description:
+    "Read-only. Lists the images registered for the agent's account (the ones `imageId` on PATCH /agents/{id} accepts). Follows the generic agent read rule: anyone with access to the agent. Never returns credentials.",
+  request: { params: AgentIdParamSchema },
+  responses: {
+    200: {
+      description: "Images of the agent's account",
+      content: {
+        "application/json": {
+          schema: z
+            .object({ images: z.array(AgentImageSchema) })
+            .openapi("AgentImageList"),
+        },
+      },
+    },
+    403: { description: "Forbidden", ...jsonError },
+    404: { description: "Agent not found", ...jsonError },
+  },
+});
+
 const resetAgentServiceRoute = createRoute({
   method: "post",
   path: "/agents/{id}/services/{service}/reset",
@@ -1080,7 +1127,7 @@ const patchAgentRoute = createRoute({
   path: "/agents/{id}",
   summary: "Update an agent",
   description:
-    "Admin-only. Updates `services` (a compose-style YAML document, or `null` to clear; every image must be on the account allowlist and is stored pinned to its approved digest), `selfHosted` (platform admin only to change — 403 otherwise; sending the current value is a no-op), `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `slackId`, `trialExpiresAt`, `githubUsername` (platform admin only — 403 otherwise; `null` clears it; lower-cased on save; 422 for invalid GitHub login syntax; no GitHub call), `accountId` (platform admin only — 403 for session members; reassigns the agent, it cannot be cleared; reconciles the workload of in-cluster agents; does not move historical task-store rows), and/or `podServiceAccountName` (platform admin only — 403 otherwise; `null` clears it; 409 unless SHIPWRIGHT_K8S_AGENT_POD_SERVICE_ACCOUNT_ENABLED is on; 422 for agents with a per-agent federated identity; reconciles the workload so the pod is recreated under the new ServiceAccount). `specialty` (platform admin only — 403 otherwise; 422 when the type is unknown; a no-op when unchanged; otherwise persists the new type, reconciles the agent's system crons against it — system crons the new type does not declare are deleted, user crons survive — and reconciles the workload of in-cluster agents so the pod runs the image mapped to the new specialty). `trialExpiryWarnedAt` is not updatable via this route. `repos` here REPLACES the whole list; for incremental changes use `POST /agents/{id}/repos` (add) and `DELETE /agents/{id}/repos/{owner}/{name}` (remove). Returns the updated agent, including a `warning` field when `restrictSlackToMembers` is set true on an agent with zero members.",
+    "Admin-only. Updates `services` (a compose-style YAML document, or `null` to clear; every image must be on the account allowlist and is stored pinned to its approved digest), `selfHosted` (platform admin only to change — 403 otherwise; sending the current value is a no-op), `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `slackId`, `trialExpiresAt`, `githubUsername` (platform admin only — 403 otherwise; `null` clears it; lower-cased on save; 422 for invalid GitHub login syntax; no GitHub call), `accountId` (platform admin only — 403 for session members; reassigns the agent, it cannot be cleared; reconciles the workload of in-cluster agents; does not move historical task-store rows), `imageId` (platform admins, agent members and the account owner; an image of the agent's effective account or `null` to clear; 422 otherwise), and/or `podServiceAccountName` (platform admin only — 403 otherwise; `null` clears it; 409 unless SHIPWRIGHT_K8S_AGENT_POD_SERVICE_ACCOUNT_ENABLED is on; 422 for agents with a per-agent federated identity; reconciles the workload so the pod is recreated under the new ServiceAccount). `specialty` (platform admin only — 403 otherwise; 422 when the type is unknown; a no-op when unchanged; otherwise persists the new type, reconciles the agent's system crons against it — system crons the new type does not declare are deleted, user crons survive — and reconciles the workload of in-cluster agents so the pod runs the image mapped to the new specialty). `trialExpiryWarnedAt` is not updatable via this route. `repos` here REPLACES the whole list; for incremental changes use `POST /agents/{id}/repos` (add) and `DELETE /agents/{id}/repos/{owner}/{name}` (remove). Returns the updated agent, including a `warning` field when `restrictSlackToMembers` is set true on an agent with zero members.",
   request: {
     params: AgentIdParamSchema,
     body: {
@@ -2874,6 +2921,42 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     );
   });
 
+  // GET /agents/:id/images — images registered for the agent's account.
+  app.openapi(listAgentImagesRoute, async (c) => {
+    if (!isAdminOrSessionMember(c)) {
+      throw new ForbiddenError("Admin access required to list agent images");
+    }
+    const { id: agentId } = c.req.valid("param");
+    const agent = await agentService.getDetail(agentId);
+    if (!agent) {
+      throw new NotFoundError(`agent ${agentId} not found`);
+    }
+    if (!agent.accountId || !deps.accountImageListService) {
+      return c.json({ images: [] }, 200);
+    }
+    const [images, registries] = await Promise.all([
+      deps.accountImageListService.list(agent.accountId),
+      deps.accountRegistryService?.list(agent.accountId) ?? [],
+    ]);
+    const hosts = new Map(registries.map((r) => [r.id, r.host]));
+    return c.json(
+      {
+        images: images.map((i) => ({
+          id: i.id,
+          registryHost: hosts.get(i.registryId) ?? null,
+          repository: i.repository,
+          tag: i.tag,
+          digest: i.digest,
+          digestState: i.digest
+            ? ("resolved" as const)
+            : ("unresolved" as const),
+          platformBaseVersion: i.platformBaseVersion,
+        })),
+      },
+      200,
+    );
+  });
+
   // AENV-3.4: readiness of each configured service. A provisioner that cannot
   // report, or a failed read, never fails the status read: the services are
   // reported not_ready (not confirmed ready) rather than dropped.
@@ -2939,12 +3022,13 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         throw new ForbiddenError("Admin access required to change accountId");
       }
     }
-    // AENV-1.3: image assignment — platform-admin only; the image must belong
-    // to the agent's effective account (the one in the body when it moves the
-    // agent). A foreign or unknown id is the same 422.
+    // AENV-1.3: image assignment — platform admins and session callers the
+    // auth middleware admitted for management (members, account owner); the
+    // image must belong to the agent's effective account (the one in the body
+    // when it moves the agent). A foreign or unknown id is the same 422.
     if (body.imageId !== undefined) {
-      if (c.get("isAdmin") !== true) {
-        throw new ForbiddenError("Admin access required to change imageId");
+      if (c.get("isAdmin") !== true && c.get("callerEmail") === undefined) {
+        throw new ForbiddenError("Access required to change imageId");
       }
       if (body.imageId !== null) {
         const current = await agentService.getDetail(agentId);

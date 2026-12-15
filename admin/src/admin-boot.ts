@@ -718,6 +718,8 @@ export async function startAdmin(
       },
       adminApi: {
         accountImageService,
+        accountImageListService: accountImageService,
+        ...(accountRegistryService ? { accountRegistryService } : {}),
         ...(resolvedExtensions.openWork
           ? { openWork: resolvedExtensions.openWork }
           : {}),
