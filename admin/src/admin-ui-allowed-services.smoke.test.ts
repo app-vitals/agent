@@ -496,7 +496,14 @@ describe("agent services form", () => {
       const html = await (
         await page(app, cookieFor(caller), loc.slice(loc.indexOf("?")))
       ).text();
-      expect(html).toContain('data-add-to-allowlist="redis:7"');
+      if (caller === "member") {
+        expect(html).not.toContain("data-add-to-allowlist");
+        expect(html).toContain(
+          "Ask an account owner or admin to approve this image",
+        );
+      } else {
+        expect(html).toContain('data-add-to-allowlist="redis:7"');
+      }
     });
   }
 
