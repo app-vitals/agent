@@ -282,9 +282,10 @@ describe("runtime-kind token policy mode through the in-process app", () => {
     try {
       const res = await send(root, RUNTIME, "PUT", `/agents/${ID}/gadgets/g`);
       expect(res.status).toBe(200);
-      expect(String(warn.mock.calls[0]?.[0])).toContain(
-        "runtime token unlisted PUT",
-      );
+      // One line from the admin app's auth middleware, one from the
+      // extension-route guard; each carries the calling agent id.
+      const line = `[token-policy] runtime token unlisted PUT "/agents/${ID}/gadgets/g" caller="${ID}" mode=log`;
+      expect(warn.mock.calls.map((c) => c[0])).toEqual([line, line]);
     } finally {
       warn.mockRestore();
     }

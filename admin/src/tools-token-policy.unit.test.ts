@@ -230,6 +230,45 @@ describe("AdminExtension.toolsTokenPolicy hook", () => {
   });
 });
 
+describe("AdminExtension.runtimeTokenPolicy hook", () => {
+  const rules = [
+    { method: "PUT", path: "/agents/{id}/gizmos/{g}" },
+    { method: "GET", path: "/agents/{id}/gizmos" },
+  ];
+  const other = [{ method: "POST", path: "/agents/{id}/doohickeys" }];
+  const resolved = resolveAdminExtensions(
+    [
+      { runtimeTokenPolicy: () => rules },
+      {},
+      { runtimeTokenPolicy: () => other },
+    ],
+    ctx,
+  ).runtimeTokenPolicy;
+  afterEach(() => spyOn(console, "warn").mockRestore());
+
+  it("is optional: extensions without it resolve to no rules", () => {
+    expect(resolveAdminExtensions([{}], ctx).runtimeTokenPolicy).toEqual([]);
+  });
+
+  it("collects declared rules across extensions, in order", () => {
+    expect(resolved).toEqual([...rules, ...other]);
+  });
+
+  it("collected rules allow their routes in enforce mode", () => {
+    spyOn(console, "warn").mockImplementation(() => {});
+    const opts = { mode: "enforce" as const, extensionRules: resolved };
+    expect(runtimeTokenDenied("PUT", `/agents/${ID}/gizmos/g1`, opts)).toBe(
+      false,
+    );
+    expect(runtimeTokenDenied("POST", `/agents/${ID}/doohickeys`, opts)).toBe(
+      false,
+    );
+    expect(runtimeTokenDenied("PUT", `/agents/${ID}/other/g1`, opts)).toBe(
+      true,
+    );
+  });
+});
+
 const TOOLS_KEY = "tools-key";
 const RUNTIME_KEY = "runtime-key";
 const tokenService = {
