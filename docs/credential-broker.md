@@ -14,7 +14,7 @@ The credential broker keeps platform credentials out of the model's process. The
 | Kind | Used for | Policy |
 |---|---|---|
 | `http` | Task store, admin API, chat service | Method and path rules (same matcher as the tools-token policy, `lib/route-policy`). A call outside the rules gets `403` and never reaches the upstream. |
-| `git` | `git` over smart HTTP to GitHub | Repo scope: the repo must be in the agent's repo list. Force-push and ref delete are allowed; branch protection owns the default branch. The agent's marketplace repos are added read-only (fetch, never push). |
+| `git` | `git` over smart HTTP to GitHub | Repo scope: the repo must be in the agent's repo list. Force-push and ref delete are allowed; branch protection owns the default branch. The agent's marketplace repos are added read-only (fetch, never push). When the agent's admin-only public repo fetch setting is on, the generated route also fetches public repos outside the list, with no credential; pushes and private repos stay refused. |
 | `gh` | The real `gh` CLI | A unix socket the runtime points `gh` at. The broker adds the token for GitHub API hosts only. There is no request policy: whatever the token permits is allowed. |
 
 Signed pushes (`scripts/signed-push.ts`) run inside the broker, so the commit-signing path never needs a token in the model's process.
