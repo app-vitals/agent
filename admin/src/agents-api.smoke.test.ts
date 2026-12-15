@@ -7220,6 +7220,29 @@ describe("platform.read / platform.ops keys over the real route table", () => {
     expect(res.status).toBe(403);
   });
 
+  it("platform.ops cannot change services, but other fields still work", async () => {
+    const app = makeApp();
+    const services = await send(app, OPS, "PATCH", `/agents/${AGENT_ID}`, {
+      services: null,
+    });
+    expect(services.status).toBe(403);
+    const withRepos = await send(app, OPS, "PATCH", `/agents/${AGENT_ID}`, {
+      repos: [],
+      slackId: "U123",
+    });
+    expect(withRepos.status).toBe(200);
+  });
+
+  it("platform.ops cannot change imageId or services in a mixed body", async () => {
+    const app = makeApp();
+    const res = await send(app, OPS, "PATCH", `/agents/${AGENT_ID}`, {
+      repos: [],
+      services: null,
+      imageId: null,
+    });
+    expect(res.status).toBe(403);
+  });
+
   it("every mounted PLATFORM_OPS_ROUTES entry is reachable with platform.ops and 403 with platform.read", async () => {
     const app = makeApp();
     for (const r of PLATFORM_OPS_ROUTES) {
