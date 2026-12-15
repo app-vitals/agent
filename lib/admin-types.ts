@@ -279,7 +279,7 @@ export interface paths {
         head?: never;
         /**
          * Update an agent
-         * @description Admin-only. Updates `services` (a compose-style YAML document, or `null` to clear; every image must be on the account allowlist and is stored pinned to its approved digest), `selfHosted` (platform admin only to change — 403 otherwise; sending the current value is a no-op), `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `slackId`, `trialExpiresAt`, `githubUsername` (platform admin only — 403 otherwise; `null` clears it; lower-cased on save; 422 for invalid GitHub login syntax; no GitHub call), `accountId` (platform admin only — 403 for session members; reassigns the agent, it cannot be cleared; reconciles the workload of in-cluster agents; does not move historical task-store rows), `imageId` (platform admins, agent members and the account owner; an image of the agent's effective account or `null` to clear; 422 otherwise), and/or `podServiceAccountName` (platform admin only — 403 otherwise; `null` clears it; 409 unless SHIPWRIGHT_K8S_AGENT_POD_SERVICE_ACCOUNT_ENABLED is on; 422 for agents with a per-agent federated identity; reconciles the workload so the pod is recreated under the new ServiceAccount). `specialty` (platform admin only — 403 otherwise; 422 when the type is unknown; a no-op when unchanged; otherwise persists the new type, reconciles the agent's system crons against it — system crons the new type does not declare are deleted, user crons survive — and reconciles the workload of in-cluster agents so the pod runs the image mapped to the new specialty). `trialExpiryWarnedAt` is not updatable via this route. `repos` here REPLACES the whole list; for incremental changes use `POST /agents/{id}/repos` (add) and `DELETE /agents/{id}/repos/{owner}/{name}` (remove). Returns the updated agent, including a `warning` field when `restrictSlackToMembers` is set true on an agent with zero members.
+         * @description Updates `services` (platform admins, agent members and the account owner; a compose-style YAML document, or `null` to clear; every image must be on the account allowlist and is stored pinned to its approved digest), `selfHosted` (platform admin only to change — 403 otherwise; sending the current value is a no-op), `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `slackId`, `trialExpiresAt`, `githubUsername` (platform admin only — 403 otherwise; `null` clears it; lower-cased on save; 422 for invalid GitHub login syntax; no GitHub call), `accountId` (platform admin only — 403 for session members; reassigns the agent, it cannot be cleared; reconciles the workload of in-cluster agents; does not move historical task-store rows), `imageId` (platform admins, agent members and the account owner; an image of the agent's effective account or `null` to clear; 422 otherwise), and/or `podServiceAccountName` (platform admin only — 403 otherwise; `null` clears it; 409 unless SHIPWRIGHT_K8S_AGENT_POD_SERVICE_ACCOUNT_ENABLED is on; 422 for agents with a per-agent federated identity; reconciles the workload so the pod is recreated under the new ServiceAccount). `specialty` (platform admin only — 403 otherwise; 422 when the type is unknown; a no-op when unchanged; otherwise persists the new type, reconciles the agent's system crons against it — system crons the new type does not declare are deleted, user crons survive — and reconciles the workload of in-cluster agents so the pod runs the image mapped to the new specialty). `trialExpiryWarnedAt` is not updatable via this route. `repos` here REPLACES the whole list; for incremental changes use `POST /agents/{id}/repos` (add) and `DELETE /agents/{id}/repos/{owner}/{name}` (remove). Returns the updated agent, including a `warning` field when `restrictSlackToMembers` is set true on an agent with zero members.
          */
         patch: {
             parameters: {
@@ -424,7 +424,7 @@ export interface paths {
         put?: never;
         /**
          * Reset one of the agent's services
-         * @description Admin-only, same access as PATCH /agents/{id}. Restarts the service's pods (a rollout restart), discarding its ephemeral data, and returns the service's readiness as read right after the restart (typically not_ready until the new pod is up; poll GET /agents/{id} `serviceReadiness`). 404 when the agent or the service is not found; 503 when this deployment has no service pods.
+         * @description Platform admins, agent members and the account owner (same access as PATCH /agents/{id}). Restarts the service's pods (a rollout restart), discarding its ephemeral data, and returns the service's readiness as read right after the restart (typically not_ready until the new pod is up; poll GET /agents/{id} `serviceReadiness`). 404 when the agent or the service is not found; 503 when this deployment has no service pods.
          */
         post: {
             parameters: {
@@ -6181,7 +6181,7 @@ export interface paths {
         };
         /**
          * List an account's registries
-         * @description Admin or platform.read/platform.ops.
+         * @description Admin, platform.read/platform.ops, or the account owner.
          */
         get: {
             parameters: {
@@ -6214,7 +6214,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6237,7 +6237,7 @@ export interface paths {
         put?: never;
         /**
          * Add a registry to an account
-         * @description Admin-only. The optional pull credential is encrypted at rest and never returned.
+         * @description Admin or the account owner. The optional pull credential is encrypted at rest and never returned.
          */
         post: {
             parameters: {
@@ -6281,7 +6281,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6328,7 +6328,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a registry
-         * @description Admin-only. Refused (409) while the registry has images.
+         * @description Admin or the account owner. Refused (409) while the registry has images.
          */
         delete: {
             parameters: {
@@ -6358,7 +6358,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6402,7 +6402,7 @@ export interface paths {
         get?: never;
         /**
          * Replace or clear a registry's pull credential
-         * @description Admin-only. The credential is encrypted at rest and never returned; null clears it. Agents pick up the change on their next reconcile.
+         * @description Admin or the account owner. The credential is encrypted at rest and never returned; null clears it. Agents pick up the change on their next reconcile.
          */
         put: {
             parameters: {
@@ -6447,7 +6447,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6483,7 +6483,7 @@ export interface paths {
         };
         /**
          * List an account's images
-         * @description Admin or platform.read/platform.ops.
+         * @description Admin, platform.read/platform.ops, or the account owner.
          */
         get: {
             parameters: {
@@ -6516,7 +6516,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6539,7 +6539,7 @@ export interface paths {
         put?: never;
         /**
          * Register an image
-         * @description Admin-only. Resolves the tag to a digest through the registry client and stores the digest with the entered tag. The registry must be on the account's list (404 otherwise) and the repository under its prefix (422). Nothing is stored when resolution fails (422 for an unknown image or rejected credential, 502 when the registry is unreachable).
+         * @description Admin or the account owner. Resolves the tag to a digest through the registry client and stores the digest with the entered tag. The registry must be on the account's list (404 otherwise) and the repository under its prefix (422). Nothing is stored when resolution fails (422 for an unknown image or rejected credential, 502 when the registry is unreachable).
          */
         post: {
             parameters: {
@@ -6583,7 +6583,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6645,7 +6645,7 @@ export interface paths {
         };
         /**
          * Get an image
-         * @description Admin or platform.read/platform.ops.
+         * @description Admin, platform.read/platform.ops, or the account owner.
          */
         get: {
             parameters: {
@@ -6677,7 +6677,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6701,7 +6701,7 @@ export interface paths {
         post?: never;
         /**
          * Delete an image
-         * @description Admin-only. Refused (409) while an agent uses the image.
+         * @description Admin or the account owner. Refused (409) while an agent uses the image.
          */
         delete: {
             parameters: {
@@ -6731,7 +6731,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6776,7 +6776,7 @@ export interface paths {
         put?: never;
         /**
          * Re-resolve an image's tag
-         * @description Admin-only. Resolves the stored tag again and records the new digest, resolution time and platform base version (when readable). The stored image is unchanged when resolution fails.
+         * @description Admin or the account owner. Resolves the stored tag again and records the new digest, resolution time and platform base version (when readable). The stored image is unchanged when resolution fails.
          */
         post: {
             parameters: {
@@ -6808,7 +6808,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;

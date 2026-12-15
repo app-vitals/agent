@@ -25,6 +25,10 @@ import {
   renderRegistriesPage,
 } from "./admin-ui-images-pages.ts";
 import type { SettingsNav } from "./admin-ui-settings-layout.ts";
+import {
+  type CallerScopeResolver,
+  resolveAccountActor,
+} from "./caller-scope.ts";
 
 export type AccountImagesApi = (
   path: string,
@@ -36,6 +40,11 @@ export interface AdminImagesRouteDeps {
   /** Calls the account images API app (its `.request`). */
   api: AccountImagesApi;
   accounts: Pick<AccountService, "listWithCounts">;
+  /**
+   * Resolves a session's account and role so an account owner may use the
+   * pages. Absent, the pages are admin-only.
+   */
+  callerScopeResolver?: CallerScopeResolver;
   accountCookieName?: string;
   settingsNav?: SettingsNav;
   /** Latest platform release version; absent disables the drift flag. */
@@ -102,10 +111,33 @@ export function registerAdminImagesRoutes(
   app: Hono<AdminUIEnv>,
   deps: AdminImagesRouteDeps,
 ): void {
-  const requireAdmin: MiddlewareHandler<AdminUIEnv> = async (c, next) =>
-    c.var.isAdmin === true
-      ? next()
-      : new Response("Forbidden", { status: 403 });
+  /**
+   * Admins and account owners only. An owner is pinned to their own account
+   * (the selection cookie is ignored, an explicit other account is 403).
+   */
+  const requireAccess: MiddlewareHandler<AdminUIEnv> = async (c, next) => {
+    if (c.var.isAdmin === true) return next();
+    return (await ownerAccountId(c)) === undefined
+      ? new Response("Forbidden", { status: 403 })
+      : next();
+  };
+
+  /** The owner's account id for a non-admin caller; undefined when denied. */
+  async function ownerAccountId(
+    c: Context<AdminUIEnv>,
+    explicit?: string,
+  ): Promise<string | undefined> {
+    if (!deps.callerScopeResolver) return undefined;
+    const actor = resolveAccountActor(
+      await deps.callerScopeResolver(c.var.userEmail, false),
+      {
+        accountId: explicit,
+        account: c.req.query("account"),
+        accountIdQuery: c.req.query("accountId"),
+      },
+    );
+    return actor.kind === "owner" ? actor.accountId : undefined;
+  }
 
   const call = <T>(
     c: Context<AdminUIEnv>,
@@ -117,6 +149,15 @@ export function registerAdminImagesRoutes(
   async function scopeOf(c: Context<AdminUIEnv>, form?: FormData) {
     const accounts = await deps.accounts.listWithCounts().catch(() => []);
     const explicit = (form ? field(form, "accountId") : "") || undefined;
+    if (c.var.isAdmin !== true) {
+      const own = await ownerAccountId(c, explicit);
+      return {
+        accountId: own,
+        accountName: accounts.find((a) => a.id === own)?.name,
+        unknown: false,
+        denied: own === undefined,
+      };
+    }
     const accountId = selectedSingleAdminAccountId(
       c,
       accounts,
@@ -127,9 +168,11 @@ export function registerAdminImagesRoutes(
       accountId,
       accountName: accounts.find((a) => a.id === accountId)?.name,
       unknown: isUnknownAccountId(accounts, explicit),
+      denied: false,
     };
   }
 
+  const forbidden = () => new Response("Forbidden", { status: 403 });
   const noAccount = () => new Response("No account selected", { status: 404 });
 
   async function renderPage(
@@ -138,7 +181,8 @@ export function registerAdminImagesRoutes(
     form?: FormData,
     flash: { error?: string; status?: number } = {},
   ): Promise<Response> {
-    const { accountId, accountName } = await scopeOf(c, form);
+    const { accountId, accountName, denied } = await scopeOf(c, form);
+    if (denied) return forbidden();
     if (!accountId) return noAccount();
     const base = `/accounts/${encodeURIComponent(accountId)}`;
     const regs = await call<{ registries: RegistryRow[] }>(
@@ -154,7 +198,7 @@ export function registerAdminImagesRoutes(
     const noticeKey = c.req.query("notice");
     const common = {
       userEmail: c.var.userEmail,
-      isAdmin: true,
+      isAdmin: c.var.isAdmin === true,
       ...(deps.settingsNav ? { nav: deps.settingsNav } : {}),
       accountId,
       ...(accountName ? { accountName } : {}),
@@ -191,7 +235,8 @@ export function registerAdminImagesRoutes(
     ) => Promise<ApiResult<unknown>> | ApiResult<unknown>,
   ): Promise<Response> {
     const form = await c.req.formData().catch(() => new FormData());
-    const { accountId, unknown } = await scopeOf(c, form);
+    const { accountId, unknown, denied } = await scopeOf(c, form);
+    if (denied) return forbidden();
     if (unknown || !accountId) return noAccount();
     const r = await run(`/accounts/${encodeURIComponent(accountId)}`, form);
     if (!r.ok) {
@@ -209,14 +254,14 @@ export function registerAdminImagesRoutes(
     );
   }
 
-  app.get(ADMIN_REGISTRIES_PATH, deps.requireAuth, requireAdmin, (c) =>
+  app.get(ADMIN_REGISTRIES_PATH, deps.requireAuth, requireAccess, (c) =>
     renderPage(c, "registries"),
   );
-  app.get(ADMIN_IMAGES_PATH, deps.requireAuth, requireAdmin, (c) =>
+  app.get(ADMIN_IMAGES_PATH, deps.requireAuth, requireAccess, (c) =>
     renderPage(c, "images"),
   );
 
-  app.post(ADMIN_REGISTRIES_PATH, deps.requireAuth, requireAdmin, (c) =>
+  app.post(ADMIN_REGISTRIES_PATH, deps.requireAuth, requireAccess, (c) =>
     mutate(c, "registries", "registry-added", (base, form) => {
       const prefix = field(form, "repositoryPrefix");
       // The credential is passed through untrimmed-but-nonempty, once.
@@ -233,7 +278,7 @@ export function registerAdminImagesRoutes(
   app.post(
     `${ADMIN_REGISTRIES_PATH}/:id/delete`,
     deps.requireAuth,
-    requireAdmin,
+    requireAccess,
     (c) =>
       mutate(c, "registries", "registry-deleted", (base) =>
         call(
@@ -247,7 +292,7 @@ export function registerAdminImagesRoutes(
   app.post(
     `${ADMIN_REGISTRIES_PATH}/:id/credential`,
     deps.requireAuth,
-    requireAdmin,
+    requireAccess,
     (c) =>
       mutate(c, "registries", "registry-credential-updated", (base, form) => {
         // Forwarded once, as entered; an empty value is refused, not cleared.
@@ -271,7 +316,7 @@ export function registerAdminImagesRoutes(
   app.post(
     `${ADMIN_REGISTRIES_PATH}/:id/credential/clear`,
     deps.requireAuth,
-    requireAdmin,
+    requireAccess,
     (c) =>
       mutate(c, "registries", "registry-credential-cleared", (base) =>
         call(
@@ -283,7 +328,7 @@ export function registerAdminImagesRoutes(
       ),
   );
 
-  app.post(ADMIN_IMAGES_PATH, deps.requireAuth, requireAdmin, (c) =>
+  app.post(ADMIN_IMAGES_PATH, deps.requireAuth, requireAccess, (c) =>
     mutate(c, "images", "image-added", (base, form) =>
       call(c, "POST", `${base}/images`, {
         registryId: field(form, "registryId"),
@@ -296,7 +341,7 @@ export function registerAdminImagesRoutes(
   app.post(
     `${ADMIN_IMAGES_PATH}/:id/re-resolve`,
     deps.requireAuth,
-    requireAdmin,
+    requireAccess,
     (c) =>
       mutate(c, "images", "image-resolved", (base) =>
         call(
@@ -310,7 +355,7 @@ export function registerAdminImagesRoutes(
   app.post(
     `${ADMIN_IMAGES_PATH}/:id/delete`,
     deps.requireAuth,
-    requireAdmin,
+    requireAccess,
     (c) =>
       mutate(c, "images", "image-deleted", (base) =>
         call(

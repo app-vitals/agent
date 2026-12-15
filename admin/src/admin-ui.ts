@@ -2752,7 +2752,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   // structured (code, image, add_to_allowlist action); nothing is saved.
   app.post("/admin/agents/:id/services", requireAuth, async (c) => {
     const agentId = c.req.param("id");
-    if (!c.var.isAdmin || !agentsApi) {
+    if (
+      !agentsApi ||
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
     let text = "";
@@ -2805,7 +2808,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     async (c) => {
       const agentId = c.req.param("id");
       const service = c.req.param("service");
-      if (!c.var.isAdmin || !agentsApi) {
+      if (
+        !agentsApi ||
+        !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+      ) {
         return new Response("Forbidden", { status: 403 });
       }
       const res = await callApi(
@@ -3791,7 +3797,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                   : {}),
               }
             : {}),
-          ...(c.var.isAdmin && agentsApi
+          ...(canManage && agentsApi
             ? {
                 servicesCard: {
                   text: servicesToComposeText(toServicesMap(agent.services)),
@@ -6327,6 +6333,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       requireAuth,
       api: accountImagesApi,
       accounts: accountServices.accounts,
+      callerScopeResolver,
       accountCookieName: deps.accountCookieName,
       settingsNav,
       ...(latestPlatformVersion

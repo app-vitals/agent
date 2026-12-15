@@ -212,6 +212,7 @@ describe("buildSettingsNav / firstVisibleSettingsItem (SGL-2.2)", () => {
 describe("filterSettingsNavForRole (ACM-7.2)", () => {
   const nav = buildSettingsNav({
     githubEnterprise: true,
+    images: true,
     allowedServices: true,
     templates: true,
     slackConfigToken: true,
@@ -231,9 +232,13 @@ describe("filterSettingsNavForRole (ACM-7.2)", () => {
       s.items.map((i) => i.label),
     );
 
-  test("flags Templates, Allowed services and Slack config token ownerOnly", () => {
+  test("flags Registries, Images, Templates, Allowed services and Slack config token ownerOnly", () => {
     const items = nav.sections.flatMap((s) => s.items);
     const flag = (l: string) => items.find((i) => i.label === l);
+    expect(flag("Registries")?.ownerOnly).toBe(true);
+    expect(flag("Registries")?.adminOnly).toBeUndefined();
+    expect(flag("Images")?.ownerOnly).toBe(true);
+    expect(flag("Images")?.adminOnly).toBeUndefined();
     expect(flag("Templates")?.ownerOnly).toBe(true);
     expect(flag("Allowed services")?.ownerOnly).toBe(true);
     expect(flag("Allowed services")?.adminOnly).toBeUndefined();
@@ -247,6 +252,8 @@ describe("filterSettingsNavForRole (ACM-7.2)", () => {
       "Accounts",
       "Notifications",
       "GitHub Enterprise",
+      "Registries",
+      "Images",
       "Allowed services",
       "Slack config token",
       "Templates",
@@ -257,6 +264,8 @@ describe("filterSettingsNavForRole (ACM-7.2)", () => {
     expect(labels("owner")).toEqual([
       "Account",
       "Notifications",
+      "Registries",
+      "Images",
       "Allowed services",
       "Slack config token",
       "Templates",
@@ -264,6 +273,8 @@ describe("filterSettingsNavForRole (ACM-7.2)", () => {
   });
   test("member sees only unflagged items and not Account", () => {
     expect(labels("member")).toEqual(["Notifications"]);
+    expect(labels("member")).not.toContain("Registries");
+    expect(labels("member")).not.toContain("Images");
   });
   test("no role behaves like a member except Account is left to the caller", () => {
     expect(labels(null)).toContain("Notifications");
