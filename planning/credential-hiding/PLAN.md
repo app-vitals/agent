@@ -466,7 +466,7 @@ Both fixes only allow more read access, with push still denied for marketplace-o
 - `GET /agents` is included: it sees only the calling agent for an agent token, so allowing it is low risk.
 - The review-pass wrapper (pass 7 follow-up) is not part of this pass.
 
-## Pass 2 — 2026-12-14 — specs none (verbal)
+## Pass 10 — 2026-12-14 — specs none (verbal)
 
 ### Goal
 
