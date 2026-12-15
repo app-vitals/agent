@@ -806,6 +806,7 @@ export async function startAdmin(
       },
       auditEvents: {
         reader: new AuditEventReader(prisma),
+        callerScopeResolver,
         sessionSecret,
         adminApiKeys,
         isAdminSession: isAdminSessionFn,

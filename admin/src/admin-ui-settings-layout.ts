@@ -151,7 +151,7 @@ export interface BuildSettingsNavOptions {
   templates?: boolean;
   /** Include the admin-only Registries and Images items (routes registered). */
   images?: boolean;
-  /** Include the admin-only Audit events item (its route is registered). */
+  /** Include the owner-visible Audit events item (its route is registered). */
   auditEvents?: boolean;
   /** Include the admin-only Allowed services item (its routes are registered). */
   allowedServices?: boolean;
@@ -191,7 +191,7 @@ export function buildSettingsNav(
     platform.push({
       label: "Audit events",
       path: SETTINGS_AUDIT_EVENTS_PATH,
-      adminOnly: true,
+      ownerOnly: true,
     });
   }
   if (opts.allowedServices) {

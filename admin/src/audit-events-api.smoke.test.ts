@@ -15,6 +15,7 @@ import type {
   ListAuditEventsOptions,
 } from "./audit-events.ts";
 import { createAuditEventsApp } from "./audit-events-api.ts";
+import type { CallerScope } from "./caller-scope.ts";
 import { BadRequestError } from "./errors.ts";
 
 const SECRET = "test-session-secret-exactly-32-bytes!";
@@ -49,7 +50,25 @@ const row: AuditEventRecord = {
   detail: { envKeys: ["A"] },
 };
 
-function build(page: AuditEventPage = { events: [row], nextCursor: "next" }) {
+const scoped = (
+  accountId: string | null,
+  role: "owner" | "member",
+): CallerScope => ({ kind: "scoped", accountId, agentIds: [], role });
+
+// Session email decides the caller: owner@ / other-owner@ / member@.
+const resolveScope = async (email: string): Promise<CallerScope> =>
+  email === "owner@example.com"
+    ? scoped("acct-1", "owner")
+    : email === "other-owner@example.com"
+      ? scoped("acct-2", "owner")
+      : email === "member@example.com"
+        ? scoped("acct-1", "member")
+        : scoped(null, "member");
+
+function build(
+  page: AuditEventPage = { events: [row], nextCursor: "next" },
+  withResolver = true,
+) {
   const calls: ListAuditEventsOptions[] = [];
   const app = new Hono();
   app.route(
@@ -59,6 +78,7 @@ function build(page: AuditEventPage = { events: [row], nextCursor: "next" }) {
       adminApiKeys,
       agentTokenService,
       isAdminSession: ({ isAdmin }) => isAdmin === true,
+      ...(withResolver ? { callerScopeResolver: resolveScope } : {}),
       reader: {
         list: async (opts: ListAuditEventsOptions = {}) => {
           calls.push(opts);
@@ -72,12 +92,12 @@ function build(page: AuditEventPage = { events: [row], nextCursor: "next" }) {
   return { app, calls };
 }
 
-const session = (isAdmin: boolean) =>
+const session = (isAdmin: boolean, email = "someone@example.com") =>
   sign(
     {
       isAdmin,
       userId: "u1",
-      email: "someone@example.com",
+      email,
       exp: Math.floor(Date.now() / 1000) + 3600,
     },
     SECRET,
@@ -112,8 +132,29 @@ describe("GET /audit-events caller kinds", () => {
         403,
       ],
       [
-        "member session",
+        "session with no account",
         async () => ({ Cookie: `admin_session=${await session(false)}` }),
+        403,
+      ],
+      [
+        "owner session",
+        async () => ({
+          Cookie: `admin_session=${await session(false, "owner@example.com")}`,
+        }),
+        200,
+      ],
+      [
+        "other-account owner session",
+        async () => ({
+          Cookie: `admin_session=${await session(false, "other-owner@example.com")}`,
+        }),
+        200,
+      ],
+      [
+        "member session of an account",
+        async () => ({
+          Cookie: `admin_session=${await session(false, "member@example.com")}`,
+        }),
         403,
       ],
       ["no auth", async () => ({}), 401],
@@ -205,5 +246,103 @@ describe("GET /audit-events behaviour", () => {
       headers: adminHeaders,
     });
     expect(res.status).toBe(400);
+  });
+});
+
+describe("GET /audit-events as an account owner", () => {
+  const ownerHeaders = async (email = "owner@example.com") => ({
+    Cookie: `admin_session=${await session(false, email)}`,
+  });
+
+  it("forces the account filter to the owner's account", async () => {
+    const { app, calls } = build();
+    const res = await app.request("/audit-events", {
+      headers: await ownerHeaders(),
+    });
+    expect(res.status).toBe(200);
+    expect(calls[0]).toEqual({ limit: 50, accountId: "acct-1" });
+  });
+
+  it("ignores an accountId naming another account", async () => {
+    const { app, calls } = build();
+    const res = await app.request("/audit-events?accountId=acct-2", {
+      headers: await ownerHeaders(),
+    });
+    expect(res.status).toBe(200);
+    expect(calls[0]?.accountId).toBe("acct-1");
+  });
+
+  it("is pinned to its own account for an owner of another account", async () => {
+    const { app, calls } = build();
+    await app.request("/audit-events?accountId=acct-1", {
+      headers: await ownerHeaders("other-owner@example.com"),
+    });
+    expect(calls[0]?.accountId).toBe("acct-2");
+  });
+
+  it.each(["accountId=", "account=", "account=acct-2", "bogus=1"])(
+    "cannot widen the filter with %s (400, never reads)",
+    async (qs) => {
+      const { app, calls } = build();
+      const res = await app.request(`/audit-events?${qs}`, {
+        headers: await ownerHeaders(),
+      });
+      expect(res.status).toBe(400);
+      expect(calls.length).toBe(0);
+    },
+  );
+
+  it("keeps other filters and pagination", async () => {
+    const { app, calls } = build();
+    await app.request("/audit-events?outcome=failed&limit=5&cursor=abc", {
+      headers: await ownerHeaders(),
+    });
+    expect(calls[0]).toEqual({
+      outcome: "failed",
+      limit: 5,
+      cursor: "abc",
+      accountId: "acct-1",
+    });
+  });
+
+  it("returns event detail as stored (same shape admins get)", async () => {
+    const { app } = build();
+    const res = await app.request("/audit-events", {
+      headers: await ownerHeaders(),
+    });
+    const body = (await res.json()) as {
+      events: Array<Record<string, unknown>>;
+    };
+    expect(body.events[0]?.detail).toEqual({ envKeys: ["A"] });
+  });
+
+  it("is read-only: writes are not routed", async () => {
+    const { app } = build();
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+      const res = await app.request("/audit-events", {
+        method,
+        headers: await ownerHeaders(),
+      });
+      expect([404, 405]).toContain(res.status);
+    }
+  });
+
+  it("an admin keeps the cross-account view and the account filter", async () => {
+    const { app, calls } = build();
+    await app.request("/audit-events", { headers: adminHeaders });
+    await app.request("/audit-events?accountId=acct-9", {
+      headers: adminHeaders,
+    });
+    expect(calls[0]).toEqual({ limit: 50 });
+    expect(calls[1]).toEqual({ limit: 50, accountId: "acct-9" });
+  });
+
+  it("without a resolver owners get 403", async () => {
+    const { app, calls } = build(undefined, false);
+    const res = await app.request("/audit-events", {
+      headers: await ownerHeaders(),
+    });
+    expect(res.status).toBe(403);
+    expect(calls.length).toBe(0);
   });
 });

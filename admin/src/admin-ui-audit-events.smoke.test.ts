@@ -16,6 +16,7 @@ import type {
   AuditEventRecord,
   ListAuditEventsOptions,
 } from "./audit-events.ts";
+import type { CallerScope } from "./caller-scope.ts";
 import { BadRequestError } from "./errors.ts";
 
 const makeEvent = (over: Partial<AuditEventRecord> = {}): AuditEventRecord => ({
@@ -40,8 +41,14 @@ const makeEvent = (over: Partial<AuditEventRecord> = {}): AuditEventRecord => ({
   ...over,
 });
 
+let currentCaller: string | undefined;
+
 function setup(
-  over: Partial<{ events: AuditEventRecord[]; next: string | null }> = {},
+  over: Partial<{
+    events: AuditEventRecord[];
+    next: string | null;
+    noResolver: boolean;
+  }> = {},
 ) {
   const calls: ListAuditEventsOptions[] = [];
   const deps: AdminAuditEventsRouteDeps = {
@@ -51,6 +58,20 @@ function setup(
       c.set("isAdmin", kind === "admin");
       await next();
     }) as MiddlewareHandler<AdminUIEnv>,
+    callerScopeResolver: async (): Promise<CallerScope> => {
+      // The resolver is keyed by the caller header through this closure.
+      const kind = currentCaller;
+      const scoped = (accountId: string | null, role: "owner" | "member") => ({
+        kind: "scoped" as const,
+        accountId,
+        agentIds: [],
+        role,
+      });
+      if (kind === "owner") return scoped("acct-1", "owner");
+      if (kind === "other-owner") return scoped("acct-2", "owner");
+      if (kind === "member") return scoped("acct-1", "member");
+      return scoped(null, "member");
+    },
     reader: {
       async list(opts) {
         calls.push(opts ?? {});
@@ -67,11 +88,23 @@ function setup(
         headers: { "Content-Type": "text/html" },
       }),
   };
+  if (over.noResolver) deps.callerScopeResolver = undefined;
   const app = new Hono<AdminUIEnv>();
   registerAdminAuditEventsRoutes(app, deps);
-  const get = (path: string, caller?: string) =>
-    app.request(path, { headers: caller ? { "x-test-caller": caller } : {} });
-  return { get, calls };
+  const get = (path: string, caller?: string) => {
+    currentCaller = caller;
+    return app.request(path, {
+      headers: caller ? { "x-test-caller": caller } : {},
+    });
+  };
+  const post = (path: string, caller?: string) => {
+    currentCaller = caller;
+    return app.request(path, {
+      method: "POST",
+      headers: caller ? { "x-test-caller": caller } : {},
+    });
+  };
+  return { get, post, calls };
 }
 
 describe("GET /admin/audit-events", () => {
@@ -85,7 +118,7 @@ describe("GET /admin/audit-events", () => {
     expect(calls).toHaveLength(1);
   });
 
-  for (const caller of ["member", "owner", undefined] as const) {
+  for (const caller of ["member", "no-account", undefined] as const) {
     it(`denies a non-admin caller (${caller ?? "none"}) without reading`, async () => {
       const { get, calls } = setup();
       const res = await get("/admin/audit-events", caller);
@@ -157,5 +190,77 @@ describe("GET /admin/audit-events", () => {
     const html = await (await get("/admin/audit-events", "admin")).text();
     expect(html).not.toContain("<script>alert(1)</script>");
     expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+  });
+
+  describe("account owner", () => {
+    const urls = [
+      "/admin/audit-events",
+      "/admin/audit-events?account=",
+      "/admin/audit-events?accountId=",
+      "/admin/audit-events?account=acct-2",
+      "/admin/audit-events?accountId=acct-2",
+      "/admin/audit-events?account=acct-2&accountId=acct-3",
+    ];
+    for (const url of urls) {
+      it(`pins the reader to the owner's account for ${url}`, async () => {
+        const { get, calls } = setup();
+        const res = await get(url, "owner");
+        expect(res.status).toBe(200);
+        expect(calls).toHaveLength(1);
+        expect(calls[0]?.accountId).toBe("acct-1");
+      });
+    }
+
+    it("keeps the forced account with other filters and a cursor", async () => {
+      const { get, calls } = setup({ next: "n1" });
+      const res = await get(
+        "/admin/audit-events?accountId=acct-2&outcome=failed&limit=5",
+        "owner",
+      );
+      expect(calls[0]).toEqual({
+        accountId: "acct-1",
+        outcome: "failed",
+        limit: 5,
+      });
+      const html = await res.text();
+      expect(html).toContain("outcome=failed");
+      expect(html).not.toContain("acct-2");
+      expect(html).not.toContain('name="accountId"');
+    });
+
+    it("is pinned for an owner of another account too", async () => {
+      const { get, calls } = setup();
+      await get("/admin/audit-events?accountId=acct-1", "other-owner");
+      expect(calls[0]?.accountId).toBe("acct-2");
+    });
+
+    it("renders detail with the same escaping and stays read-only", async () => {
+      const { get } = setup({
+        events: [makeEvent({ detail: { v: "<b>x</b>" } })],
+      });
+      const html = await (await get("/admin/audit-events", "owner")).text();
+      expect(html).toContain("&lt;b&gt;x&lt;/b&gt;");
+    });
+
+    it("registers no write route", async () => {
+      const { post } = setup();
+      const res = await post("/admin/audit-events", "owner");
+      expect(res.status).toBe(404);
+    });
+
+    it("still returns 403 for an admin-only deployment without a resolver", async () => {
+      const { get, calls } = setup({ noResolver: true });
+      const res = await get("/admin/audit-events", "owner");
+      expect(res.status).toBe(403);
+      expect(calls).toHaveLength(0);
+    });
+  });
+
+  it("an admin keeps the account filter and the all-accounts choice", async () => {
+    const { get, calls } = setup();
+    await get("/admin/audit-events?accountId=acct-9", "admin");
+    expect(calls[0]?.accountId).toBe("acct-9");
+    await get("/admin/audit-events?account=", "admin");
+    expect(calls[1]?.accountId).toBeUndefined();
   });
 });

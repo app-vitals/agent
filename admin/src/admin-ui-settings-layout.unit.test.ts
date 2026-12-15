@@ -132,7 +132,7 @@ describe("buildSettingsNav / firstVisibleSettingsItem (SGL-2.2)", () => {
       ],
     });
   });
-  test("Audit events is an admin-only Platform item", () => {
+  test("Audit events is an owner-visible Platform item", () => {
     expect(buildSettingsNav({ auditEvents: true })).toEqual({
       sections: [
         {
@@ -141,7 +141,7 @@ describe("buildSettingsNav / firstVisibleSettingsItem (SGL-2.2)", () => {
             {
               label: "Audit events",
               path: "/admin/audit-events",
-              adminOnly: true,
+              ownerOnly: true,
             },
           ],
         },
