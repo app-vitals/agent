@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   type BrokerRoute,
   CREDENTIAL_BROKER_DEFAULT_PORT,
+  type CreateCredentialBrokerHandlerOptions,
   createCredentialBrokerHandler,
   serveCredentialBroker,
 } from "./credential-broker.ts";
@@ -28,6 +29,7 @@ function harness(
   opts: {
     routes?: BrokerRoute[];
     upstream?: (req: Request) => Response | Promise<Response>;
+    appTokens?: CreateCredentialBrokerHandlerOptions["appTokens"];
   } = {},
 ) {
   const seen: Seen[] = [];
@@ -37,6 +39,7 @@ function harness(
     allowedHosts: () => [HOST],
     write: (line) => audit.push(JSON.parse(line)),
     now: () => 1_000,
+    appTokens: opts.appTokens,
     fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
       const req = new Request(input, init);
       seen.push({
@@ -391,6 +394,35 @@ describe("git routes with publicFetch", () => {
     const h = harness({ routes: [{ ...PUBLIC_ROUTE, credential: null }] });
     const res = await h.call(`/git/other/pub.git/info/refs?${up}`);
     expect(res.status).toBe(200);
+  });
+
+  it("never mints a github-app token for an unlisted fetch", async () => {
+    const APP_TOKEN = "unit-fake-app-token-9c1d";
+    const owners: (string | null)[] = [];
+    const appTokens = {
+      tokenFor: (owner: string | null) => {
+        owners.push(owner);
+        return APP_TOKEN;
+      },
+      secrets: () => [APP_TOKEN],
+      isEmpty: false,
+    };
+    const h = harness({
+      routes: [
+        { ...PUBLIC_ROUTE, credentialSource: "github-app", credential: null },
+      ],
+      appTokens,
+    });
+    const res = await h.call(`/git/other/pub.git/info/refs?${up}`);
+    expect(res.status).toBe(200);
+    expect(h.seen[0]?.headers.has("authorization")).toBe(false);
+    expect(owners).toEqual([]);
+    // The fake is wired: a listed repo does consult it and sends its token.
+    await h.call(`/git/acme/app.git/info/refs?${up}`);
+    expect(owners).toEqual(["acme"]);
+    expect(h.seen[1]?.headers.get("authorization")).toBe(
+      `Basic ${Buffer.from(`x-access-token:${APP_TOKEN}`).toString("base64")}`,
+    );
   });
 
   it("refuses a push to an unlisted repo", async () => {
