@@ -125,7 +125,7 @@ export function gitAnonymousFetchAllowed(
 ): boolean {
   if (policy.publicFetch !== true) return false;
   const parsed = parseGitRequestDetail(method, path, search);
-  return parsed !== null && parsed.upload;
+  return parsed?.upload === true;
 }
 
 /** `Authorization` value for a git route: HTTP Basic `x-access-token:<credential>`. */
