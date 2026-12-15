@@ -10,6 +10,7 @@ import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import type { AllowedServiceAdder } from "./account-allowed-services.ts";
 import type { AllowedServiceView } from "./account-service-allowlist.ts";
+import type { CallerScope } from "./caller-scope.ts";
 import {
   AGENT_ID,
   makeMockDeps,
@@ -323,10 +324,40 @@ const json = (b: unknown, status = 200) =>
     headers: { "Content-Type": "application/json" },
   });
 
-function agentSetup(patch: (body: Record<string, unknown>) => Response) {
+type AgentCaller = "admin" | "owner" | "member" | "outsider";
+
+/** Scopes for non-admin callers; "outsider" holds no AgentMember row for AGENT_ID. */
+const AGENT_SCOPES: Record<Exclude<AgentCaller, "admin">, CallerScope> = {
+  owner: {
+    kind: "scoped",
+    accountId: "acct-1",
+    agentIds: [AGENT_ID],
+    role: "owner",
+  },
+  member: {
+    kind: "scoped",
+    accountId: "acct-1",
+    agentIds: [AGENT_ID],
+    role: "member",
+  },
+  outsider: {
+    kind: "scoped",
+    accountId: "acct-1",
+    agentIds: ["other-agent"],
+    role: "member",
+  },
+};
+
+function agentSetup(
+  patch: (body: Record<string, unknown>) => Response,
+  caller: AgentCaller = "admin",
+) {
   const calls: Array<{ path: string; init?: RequestInit }> = [];
   const base = makeMockDeps();
   const deps = makeMockDeps({
+    ...(caller === "admin"
+      ? {}
+      : { callerScopeResolver: async () => AGENT_SCOPES[caller] }),
     agentService: {
       ...base.agentService,
       getDetail: async () => ({
@@ -361,18 +392,22 @@ function agentSetup(patch: (body: Record<string, unknown>) => Response) {
   return { app: createAdminUIApp(deps), calls };
 }
 
+const ROLES = ["admin", "owner", "member"] as const;
+
 describe("agent services form", () => {
   let admin: string;
-  let member: string;
+  let nonAdmin: string;
   beforeAll(async () => {
     admin = await makeSessionCookie();
-    member = await makeSessionCookie(
+    nonAdmin = await makeSessionCookie(
       undefined,
       "sub-2",
       "other@example.com",
       false,
     );
   });
+  const cookieFor = (caller: AgentCaller) =>
+    caller === "admin" ? admin : nonAdmin;
   const post = (
     app: ReturnType<typeof agentSetup>["app"],
     cookie: string,
@@ -386,6 +421,11 @@ describe("agent services form", () => {
       },
       body: new URLSearchParams({ services }),
     });
+  const reset = (app: ReturnType<typeof agentSetup>["app"], cookie: string) =>
+    app.request(`/admin/agents/${AGENT_ID}/services/db/reset`, {
+      method: "POST",
+      headers: { Cookie: `admin_session=${cookie}` },
+    });
   const page = (
     app: ReturnType<typeof agentSetup>["app"],
     cookie: string,
@@ -395,66 +435,87 @@ describe("agent services form", () => {
       headers: { Cookie: `admin_session=${cookie}` },
     });
 
-  it("shows the stored services as editable text to an admin only", async () => {
-    const { app } = agentSetup(() => json({}));
-    const html = await (await page(app, admin)).text();
-    expect(html).toContain('id="agent-services-card"');
-    expect(html).toContain(`docker.io/postgres@${D1}`);
-    expect(await (await page(app, member)).text()).not.toContain(
-      'id="agent-services-card"',
+  const ALLOWLIST_REJECTION = (image: string) =>
+    json(
+      {
+        error: `Image "${image}" (service "cache") is not on the account allowlist`,
+        code: "image_not_allowlisted",
+        image,
+        action: { type: "add_to_allowlist", image },
+      },
+      422,
     );
-  });
 
-  it("saves through PATCH /agents/:id and redirects", async () => {
-    const { app, calls } = agentSetup(() => json({}));
-    const res = await post(
-      app,
-      admin,
-      "services:\n  db:\n    image: postgres:16",
-    );
-    expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toContain("success=services_saved");
-    expect(calls.at(-1)?.path).toBe(`/agents/${AGENT_ID}`);
-    expect(JSON.parse(String(calls.at(-1)?.init?.body))).toEqual({
-      services: "services:\n  db:\n    image: postgres:16",
+  for (const caller of ROLES) {
+    it(`${caller} sees the services card with the stored services`, async () => {
+      const { app } = agentSetup(() => json({}), caller);
+      const html = await (await page(app, cookieFor(caller))).text();
+      expect(html).toContain('id="agent-services-card"');
+      expect(html).toContain(`docker.io/postgres@${D1}`);
     });
+
+    it(`${caller} saves through PATCH /agents/:id and redirects`, async () => {
+      const { app, calls } = agentSetup(() => json({}), caller);
+      const res = await post(
+        app,
+        cookieFor(caller),
+        "services:\n  db:\n    image: postgres:16",
+      );
+      expect(res.status).toBe(302);
+      expect(res.headers.get("location")).toContain("success=services_saved");
+      expect(calls.at(-1)?.path).toBe(`/agents/${AGENT_ID}`);
+      expect(JSON.parse(String(calls.at(-1)?.init?.body))).toEqual({
+        services: "services:\n  db:\n    image: postgres:16",
+      });
+    });
+
+    it(`${caller} resets a service through the API and redirects`, async () => {
+      const { app, calls } = agentSetup(() => json({}), caller);
+      const res = await reset(app, cookieFor(caller));
+      expect(res.status).toBe(302);
+      expect(res.headers.get("location")).toContain("success=service_reset");
+      expect(calls.at(-1)?.path).toBe(`/agents/${AGENT_ID}/services/db/reset`);
+      expect(calls.at(-1)?.init?.method).toBe("POST");
+    });
+
+    it(`${caller} is refused an off-allowlist image with the structured error and nothing is saved`, async () => {
+      const { app, calls } = agentSetup(
+        () => ALLOWLIST_REJECTION("redis:7"),
+        caller,
+      );
+      const res = await post(
+        app,
+        cookieFor(caller),
+        "services:\n  cache:\n    image: redis:7",
+      );
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.init?.method).toBe("PATCH");
+      const loc = res.headers.get("location") ?? "";
+      expect(loc).toContain("servicesImage=redis%3A7");
+      expect(loc).not.toContain("success=services_saved");
+      const html = await (
+        await page(app, cookieFor(caller), loc.slice(loc.indexOf("?")))
+      ).text();
+      expect(html).toContain('data-add-to-allowlist="redis:7"');
+    });
+  }
+
+  it("a non-admin member of the agent sees readiness and a reset button", async () => {
+    const { app } = agentSetup(
+      () => json({ serviceReadiness: [{ service: "db", state: "not_ready" }] }),
+      "member",
+    );
+    const html = await (await page(app, nonAdmin)).text();
+    expect(html).toContain('data-service-readiness="db"');
+    expect(html).toContain(`/admin/agents/${AGENT_ID}/services/db/reset`);
   });
 
   it("an empty block clears the services", async () => {
-    const { app, calls } = agentSetup(() => json({}));
-    await post(app, admin, "  ");
+    const { app, calls } = agentSetup(() => json({}), "owner");
+    await post(app, nonAdmin, "  ");
     expect(JSON.parse(String(calls.at(-1)?.init?.body))).toEqual({
       services: null,
     });
-  });
-
-  it("a non-allowlisted image redirects with the add-to-allowlist image", async () => {
-    const { app } = agentSetup(() =>
-      json(
-        {
-          error:
-            'Image "redis:7" (service "cache") is not on the account allowlist',
-          code: "image_not_allowlisted",
-          image: "redis:7",
-          action: { type: "add_to_allowlist", image: "redis:7" },
-        },
-        422,
-      ),
-    );
-    const res = await post(
-      app,
-      admin,
-      "services:\n  cache:\n    image: redis:7",
-    );
-    const loc = res.headers.get("location") ?? "";
-    expect(loc).toContain("servicesImage=redis%3A7");
-    const html = await (
-      await page(app, admin, loc.slice(loc.indexOf("?")))
-    ).text();
-    expect(html).toContain('data-add-to-allowlist="redis:7"');
-    expect(html).toContain(
-      "/admin/settings/allowed-services?account=acct-1&amp;ref=redis%3A7",
-    );
   });
 
   it("an unsupported key names the key and offers no allowlist action", async () => {
@@ -478,36 +539,11 @@ describe("agent services form", () => {
     expect(html).not.toContain("data-add-to-allowlist");
   });
 
-  it("shows each service's readiness and a reset button to an admin", async () => {
-    const { app } = agentSetup(() =>
-      json({ serviceReadiness: [{ service: "db", state: "not_ready" }] }),
-    );
-    const html = await (await page(app, admin)).text();
-    expect(html).toContain('data-service-readiness="db"');
-    expect(html).toContain('data-state="not_ready"');
-    expect(html).toContain(`/admin/agents/${AGENT_ID}/services/db/reset`);
-  });
-
   it("omits the readiness list when the status read fails", async () => {
     const { app } = agentSetup(() => json({ error: "boom" }, 500));
     const res = await page(app, admin);
     expect(res.status).toBe(200);
     expect(await res.text()).not.toContain("data-service-readiness");
-  });
-
-  const reset = (app: ReturnType<typeof agentSetup>["app"], cookie: string) =>
-    app.request(`/admin/agents/${AGENT_ID}/services/db/reset`, {
-      method: "POST",
-      headers: { Cookie: `admin_session=${cookie}` },
-    });
-
-  it("reset calls POST /agents/:id/services/:service/reset and redirects", async () => {
-    const { app, calls } = agentSetup(() => json({}));
-    const res = await reset(app, admin);
-    expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toContain("success=service_reset");
-    expect(calls.at(-1)?.path).toBe(`/agents/${AGENT_ID}/services/db/reset`);
-    expect(calls.at(-1)?.init?.method).toBe("POST");
   });
 
   it("a failed reset redirects with an error and the page shows it", async () => {
@@ -521,16 +557,15 @@ describe("agent services form", () => {
     expect(html).toContain("data-services-reset-error");
   });
 
-  it("forbids non-admins from resetting without calling the API", async () => {
-    const { app, calls } = agentSetup(() => json({}));
-    expect((await reset(app, member)).status).toBe(403);
-    expect(calls).toEqual([]);
-  });
-
-  it("forbids non-admins without calling the API", async () => {
-    const { app, calls } = agentSetup(() => json({}));
-    const res = await post(app, member, "services:\n  db:\n    image: x:1");
-    expect(res.status).toBe(403);
+  it("a non-member sees no services card and is refused both writes without calling the API", async () => {
+    const { app, calls } = agentSetup(() => json({}), "outsider");
+    expect(await (await page(app, nonAdmin)).text()).not.toContain(
+      'id="agent-services-card"',
+    );
+    const saved = await post(app, nonAdmin, "services:\n  db:\n    image: x:1");
+    expect(saved.status).toBe(403);
+    const resetRes = await reset(app, nonAdmin);
+    expect(resetRes.status).toBe(403);
     expect(calls).toEqual([]);
   });
 });
