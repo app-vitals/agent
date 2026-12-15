@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import {
   type DiscoveredInstallation,
   GitHubInstallationsManager,
@@ -6,6 +6,7 @@ import {
   mergeInstallationsByOwner,
   selectInstallations,
 } from "./github-installations.ts";
+import { buildRepoLimits } from "./github-token-repo-limits.ts";
 
 const inst = (
   id: number,
@@ -308,5 +309,53 @@ describe("GitHubInstallationsManager boot degradation", () => {
     expect(byId.get(11)?.health).toBe("broken");
     expect(byId.get(11)?.reason).toBe("mint_rejected");
     expect(byId.get(22)?.health).toBe("ok");
+  });
+});
+
+describe("GitHubInstallationsManager repo limit skip", () => {
+  const auth = async (p?: { type: string; installationId?: number }) =>
+    p?.type === "app"
+      ? { token: "jwt", expiresAt: "", type: "app", tokenType: "app" }
+      : {
+          token: `ghs_${p?.installationId}`,
+          expiresAt: new Date(Date.UTC(2099, 0, 1)).toISOString(),
+          type: "token",
+          tokenType: "installation",
+        };
+  const fetchFn = (async () =>
+    new Response(
+      JSON.stringify(
+        [11, 22].map((id) => ({
+          id,
+          account: { login: `owner${id}` },
+          suspended_at: null,
+        })),
+      ),
+    )) as unknown as typeof fetch;
+
+  it("skips an owner with no repos without an error log; the other owner still mints", async () => {
+    const m = new GitHubInstallationsManager({
+      // biome-ignore lint/suspicious/noExplicitAny: structural auth fake
+      auth: auth as any,
+      fetchFn,
+      getRepoLimits: () => buildRepoLimits(["owner11/api"], []),
+    });
+    const errors: string[] = [];
+    const errSpy = spyOn(console, "error").mockImplementation((...a) => {
+      errors.push(a.join(" "));
+    });
+    const logSpy = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await m.reconcile(["owner11", "owner22"]);
+      await m.refresh();
+      expect(await m.getToken(11)).toBe("ghs_11");
+      await expect(m.getToken(22)).rejects.toThrow(/repo limit/);
+      const byId = new Map(m.getState().installations.map((i) => [i.id, i]));
+      expect(byId.get(22)?.health).not.toBe("broken");
+    } finally {
+      errSpy.mockRestore();
+      logSpy.mockRestore();
+    }
+    expect(errors).toEqual([]);
   });
 });
