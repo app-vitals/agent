@@ -20,6 +20,7 @@ import {
   hashToken,
   lookupAdminApiKey,
 } from "./agent-tokens.ts";
+import type { RoutePolicyRule } from "@app-vitals/agent-lib/route-policy";
 import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
@@ -363,6 +364,11 @@ export interface CreateAdminAuthMiddlewareOptions {
    * platform table (tools-token-policy.ts). An undeclared /agents/** route is denied.
    */
   toolsTokenPolicy?: readonly ToolsTokenPolicyRule[];
+  /**
+   * Extension-declared allow rules for runtime-kind tokens, merged with the
+   * platform table (RUNTIME_TOKEN_POLICY).
+   */
+  runtimeTokenPolicy?: readonly RoutePolicyRule[];
 }
 
 /**
@@ -524,7 +530,10 @@ export function createAdminAuthMiddleware(
             deps.toolsTokenPolicy,
           ) === "deny") ||
         (result.kind === "runtime" &&
-          runtimeTokenDenied(c.req.method, c.req.path))
+          runtimeTokenDenied(c.req.method, c.req.path, {
+            extensionRules: deps.runtimeTokenPolicy,
+            caller: result.agentId,
+          }))
       ) {
         return c.json({ error: "Forbidden" }, 403);
       }

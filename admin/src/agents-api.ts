@@ -22,6 +22,7 @@
  * Cookie name: admin_session.
  */
 
+import type { RoutePolicyRule } from "@app-vitals/agent-lib/route-policy";
 import {
   isPoolTimeoutError,
   type PoolLike,
@@ -461,6 +462,8 @@ export interface AdminDeps {
   isAdminSession?: IsAdminSession;
   /** Extension-declared tools-token rules (tools-token-policy.ts). */
   toolsTokenPolicy?: readonly ToolsTokenPolicyRule[];
+  /** Extension-declared runtime-token allow rules (tools-token-policy.ts). */
+  runtimeTokenPolicy?: readonly RoutePolicyRule[];
   /**
    * Optional Sentry client for reporting unhandled errors. Undefined means
    * Sentry is not initialized (SENTRY_DSN unset) — onError simply skips the
@@ -2786,6 +2789,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     getAgentAccountId: async (id) =>
       (await agentService.getDetail(id))?.accountId,
     toolsTokenPolicy: deps.toolsTokenPolicy,
+    runtimeTokenPolicy: deps.runtimeTokenPolicy,
   });
 
   // Platform readers/operators (platform.read / platform.ops admin keys): the

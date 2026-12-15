@@ -7,7 +7,7 @@
  * the config bundle carries env {}, and a runtime-kind token is unchanged.
  */
 
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { Hono } from "hono";
 import { type AdminDeps, createAdminApp } from "./agents-api.ts";
 import { createAgentRuntimeApp } from "./api.ts";
@@ -60,6 +60,9 @@ function makeRoot() {
     { method: "PUT", path: "/agents/{id}/widgets/{w}", decision: "deny" },
     { method: "GET", path: "/agents/{id}/sprockets", decision: "allow" },
   ] as const;
+  const runtimeExtensionRules = [
+    { method: "PUT", path: "/agents/{id}/widgets/{w}" },
+  ];
   const runtime = createAgentRuntimeApp({
     agentEnvService: {
       getConfigBundle: async () => ({
@@ -73,6 +76,7 @@ function makeRoot() {
     agentTokenService,
     sessionSecret,
     toolsTokenPolicy: extensionRules,
+    runtimeTokenPolicy: runtimeExtensionRules,
   } as unknown as Parameters<typeof createAgentRuntimeApp>[0]);
   const admin = createAdminApp({
     agentService: { exists: async () => true },
@@ -101,6 +105,7 @@ function makeRoot() {
     },
     sessionSecret,
     toolsTokenPolicy: extensionRules,
+    runtimeTokenPolicy: runtimeExtensionRules,
   } as unknown as AdminDeps);
 
   const root = new Hono();
@@ -112,6 +117,7 @@ function makeRoot() {
     createToolsTokenGuard({
       agentTokenService,
       extensionRules: [...extensionRules],
+      runtimeRules: runtimeExtensionRules,
     }),
   );
   root.put("/agents/:id/widgets/:w", (c) => c.json({ ok: true }));
@@ -258,5 +264,50 @@ describe("tools-kind token through the in-process admin app", () => {
       preCheck: "/usr/bin/true",
     });
     expect(bad.status).toBe(403);
+  });
+});
+
+describe("runtime-kind token policy mode through the in-process app", () => {
+  const saved = process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
+  afterEach(() => {
+    if (saved === undefined)
+      delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
+    else process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = saved;
+  });
+  const root = makeRoot();
+
+  it("log mode: an undeclared extension route works and is logged", async () => {
+    process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "log";
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const res = await send(root, RUNTIME, "PUT", `/agents/${ID}/gadgets/g`);
+      expect(res.status).toBe(200);
+      expect(String(warn.mock.calls[0]?.[0])).toContain(
+        "runtime token unlisted PUT",
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("enforce mode: undeclared extension route is 403, declared one passes, denylist stays refused", async () => {
+    process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "enforce";
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(
+        (await send(root, RUNTIME, "PUT", `/agents/${ID}/gadgets/g`)).status,
+      ).toBe(403);
+      expect(
+        (await send(root, RUNTIME, "PUT", `/agents/${ID}/widgets/w`)).status,
+      ).toBe(200);
+      expect(
+        (await send(root, RUNTIME, "POST", `/agents/${ID}/tokens`, {})).status,
+      ).toBe(403);
+      expect(
+        (await send(root, RUNTIME, "GET", `/agents/${ID}/config`)).status,
+      ).toBe(200);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

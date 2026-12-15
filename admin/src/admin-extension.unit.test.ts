@@ -57,6 +57,7 @@ describe("resolveAdminExtensions", () => {
       backgroundPasses: [],
       settingsNavItems: [],
       toolsTokenPolicy: [],
+      runtimeTokenPolicy: [],
     });
   });
 

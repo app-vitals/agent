@@ -713,6 +713,7 @@ export async function startAdmin(
         adminApiKeys,
         isAdminSession: isAdminSessionFn,
         toolsTokenPolicy: resolvedExtensions.toolsTokenPolicy,
+        runtimeTokenPolicy: resolvedExtensions.runtimeTokenPolicy,
         agentTokenService,
         anthropicFederationEnabled,
         repoAccessCheckEnabled: repoAccessConfig.enabled,
@@ -759,6 +760,7 @@ export async function startAdmin(
         adminApiKeys,
         isAdminSession: isAdminSessionFn,
         toolsTokenPolicy: resolvedExtensions.toolsTokenPolicy,
+        runtimeTokenPolicy: resolvedExtensions.runtimeTokenPolicy,
         sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
         pool: adminPool,
         selfServe,
@@ -871,6 +873,7 @@ export async function startAdmin(
       agentTokenService,
       adminApiKeys,
       extensionRules: resolvedExtensions.toolsTokenPolicy,
+      runtimeRules: resolvedExtensions.runtimeTokenPolicy,
     }),
   );
   mountRouteContributions(root, resolvedExtensions.apiRoutes);

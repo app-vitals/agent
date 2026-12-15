@@ -622,7 +622,7 @@ export type RuntimeTokenPolicyDecision = "allow" | "deny" | "unlisted";
 /**
  * Every method and path the runtime itself calls under /agents/**, verified by
  * the drift test (tools-token-policy.drift.unit.test.ts) against runtime/*.ts.
- * Not wired into enforcement yet.
+ * Applied by runtimeTokenDenied (log-only unless SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE=enforce).
  */
 export const RUNTIME_TOKEN_POLICY: readonly RoutePolicyRule[] = [
   { method: "GET", path: "/agents/{id}/config" },
@@ -641,30 +641,82 @@ export const RUNTIME_TOKEN_POLICY: readonly RoutePolicyRule[] = [
 
 /**
  * Three-way decision for a runtime-kind caller: an explicit deny
- * (RUNTIME_TOKEN_DENYLIST) wins, then the allow table, else "unlisted".
+ * (RUNTIME_TOKEN_DENYLIST) wins, then the allow table (platform rules plus
+ * extension-declared rules), else "unlisted".
  */
 export function runtimeTokenPolicyDecision(
   method: string,
   path: string,
+  extensionRules: readonly RoutePolicyRule[] = [],
 ): RuntimeTokenPolicyDecision {
   if (RUNTIME_TOKEN_DENYLIST.some((r) => ruleMatches(r, method, path))) {
     return "deny";
   }
-  return RUNTIME_TOKEN_POLICY.some((r) => ruleMatches(r, method, path))
+  return [...RUNTIME_TOKEN_POLICY, ...extensionRules].some((r) =>
+    ruleMatches(r, method, path),
+  )
     ? "allow"
     : "unlisted";
 }
 
+export type RuntimeTokenPolicyMode = "log" | "enforce";
+
+/**
+ * SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE: `log` (default; an unlisted route is
+ * allowed and logged) or `enforce` (an unlisted route is denied). Read per
+ * call so an operator change needs no code path to refresh it.
+ */
+export function runtimeTokenPolicyMode(): RuntimeTokenPolicyMode {
+  return process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE === "enforce"
+    ? "enforce"
+    : "log";
+}
+
+export interface RuntimeTokenDeniedOptions {
+  /** Extension-declared runtime rules (AdminExtension.runtimeTokenPolicy). */
+  extensionRules?: readonly RoutePolicyRule[];
+  /** Defaults to runtimeTokenPolicyMode(). */
+  mode?: RuntimeTokenPolicyMode;
+  /** Agent id of the calling token, for the log line only. */
+  caller?: string;
+}
+
 /**
  * Enforcement helper: true (and one log line) when a runtime-kind token must
- * be denied on method+path. The log line is read by the observation gate.
+ * be denied on method+path. An old denylist entry is always denied. A route
+ * under /agents/** that no table or extension declares is "unlisted": allowed
+ * with a log line in `log` mode, denied in `enforce` mode. The log lines are
+ * read by the observation gate.
  */
-export function runtimeTokenDenied(method: string, path: string): boolean {
-  if (runtimeTokenDecision(method, path) !== D) return false;
-  console.warn(
-    `[token-policy] runtime token denied ${method.toUpperCase()} ${JSON.stringify(path)}`,
+export function runtimeTokenDenied(
+  method: string,
+  path: string,
+  opts: RuntimeTokenDeniedOptions = {},
+): boolean {
+  const decision = runtimeTokenPolicyDecision(
+    method,
+    path,
+    opts.extensionRules,
   );
-  return true;
+  const m = method.toUpperCase();
+  if (decision === "deny") {
+    console.warn(
+      `[token-policy] runtime token denied ${m} ${JSON.stringify(path)}`,
+    );
+    return true;
+  }
+  if (
+    decision === "allow" ||
+    !normalizePolicyPath(path).startsWith("/agents/")
+  ) {
+    return false;
+  }
+  const mode = opts.mode ?? runtimeTokenPolicyMode();
+  const caller = opts.caller ? ` caller=${JSON.stringify(opts.caller)}` : "";
+  console.warn(
+    `[token-policy] runtime token unlisted ${m} ${JSON.stringify(path)}${caller} mode=${mode}`,
+  );
+  return mode === "enforce";
 }
 
 // ─── Matching ─────────────────────────────────────────────────────────────────
@@ -798,6 +850,8 @@ export interface CreateToolsTokenGuardOptions {
   agentTokenService: CreateToolsTokenGuardOptionsAgentTokenService;
   adminApiKeys?: Map<string, AdminApiKey>;
   extensionRules?: readonly ToolsTokenPolicyRule[];
+  /** Extension-declared runtime-token allow rules. */
+  runtimeRules?: readonly RoutePolicyRule[];
 }
 
 /**
@@ -823,7 +877,10 @@ export function createToolsTokenGuard(
               deps.extensionRules,
             ) === D) ||
           (result?.kind === "runtime" &&
-            runtimeTokenDenied(c.req.method, c.req.path))
+            runtimeTokenDenied(c.req.method, c.req.path, {
+              extensionRules: deps.runtimeRules,
+              caller: result.agentId,
+            }))
         ) {
           return c.json({ error: "Forbidden" }, 403);
         }
