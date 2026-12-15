@@ -10,7 +10,7 @@
  * per this repo's unit-test isolation contract.
  */
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { FixedClock } from "./clock.ts";
 import {
   type RemoveWorktreeCall,
@@ -31,12 +31,17 @@ interface MakeDepsOptions {
   mtimes?: Record<string, Date>;
   /** dirname -> Error to throw from removeWorktree, if configured. */
   removeErrors?: Record<string, Error>;
+  /** Dirnames with no `.git` entry (orphan folders). Every other dir has one. */
+  orphanDirs?: string[];
+  /** Dirname -> Error to throw from removeOrphanDir, if configured. */
+  orphanRemoveErrors?: Record<string, Error>;
   now?: Date;
 }
 
 function makeDeps(opts: MakeDepsOptions = {}): {
   deps: WorktreeReaperDeps;
   removeCalls: RemoveWorktreeCall[];
+  orphanRemoveCalls: string[];
 } {
   const {
     cleanupMergedWorktrees = true,
@@ -45,10 +50,13 @@ function makeDeps(opts: MakeDepsOptions = {}): {
     scopedRepos = [],
     mtimes = {},
     removeErrors = {},
+    orphanDirs = [],
+    orphanRemoveErrors = {},
     now = FAKE_NOW,
   } = opts;
 
   const removeCalls: RemoveWorktreeCall[] = [];
+  const orphanRemoveCalls: string[] = [];
 
   const deps: WorktreeReaperDeps = {
     readCleanupMergedWorktrees: async () => cleanupMergedWorktrees,
@@ -67,10 +75,16 @@ function makeDeps(opts: MakeDepsOptions = {}): {
       const err = removeErrors[dirname];
       if (err) throw err;
     },
+    hasGitEntry: (dirname: string) => !orphanDirs.includes(dirname),
+    removeOrphanDir: async (dirname: string) => {
+      orphanRemoveCalls.push(dirname);
+      const err = orphanRemoveErrors[dirname];
+      if (err) throw err;
+    },
     clock: FixedClock(now),
   };
 
-  return { deps, removeCalls };
+  return { deps, removeCalls, orphanRemoveCalls };
 }
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
@@ -376,5 +390,130 @@ describe("reconcileStaleWorktrees", () => {
       { repo: "example-repo", dirname: "example-repo-feat-foo" },
       { repo: "shipwright", dirname: "shipwright-feat-bar" },
     ]);
+  });
+
+  // ─── Orphan folders (no .git entry) ──────────────────────────────────────
+
+  test("orphan: a stale dir with no .git entry and no matching scoped repo is removed directly and logged with its dirname", async () => {
+    const oldMtime = new Date("2026-07-08T00:00:00.000Z");
+    const { deps, removeCalls, orphanRemoveCalls } = makeDeps({
+      dirs: ["ghost-repo-feat-x"],
+      scopedRepos: ["example-repo"],
+      orphanDirs: ["ghost-repo-feat-x"],
+      mtimes: { "ghost-repo-feat-x": oldMtime },
+    });
+    const logSpy = spyOn(console, "log");
+    let logged = "";
+    try {
+      await reconcileStaleWorktrees(deps);
+      logged = logSpy.mock.calls.flat().join(" ");
+    } finally {
+      logSpy.mockRestore();
+    }
+
+    expect(orphanRemoveCalls).toEqual(["ghost-repo-feat-x"]);
+    expect(removeCalls).toEqual([]);
+    expect(logged).toContain("ghost-repo-feat-x");
+  });
+
+  test("orphan: a stale dir with no .git entry is removed directly even when its prefix matches a scoped repo", async () => {
+    const oldMtime = new Date("2026-07-08T00:00:00.000Z");
+    const { deps, removeCalls, orphanRemoveCalls } = makeDeps({
+      dirs: ["example-repo-feat-orphan"],
+      scopedRepos: ["example-repo"],
+      orphanDirs: ["example-repo-feat-orphan"],
+      mtimes: { "example-repo-feat-orphan": oldMtime },
+    });
+
+    await reconcileStaleWorktrees(deps);
+
+    expect(orphanRemoveCalls).toEqual(["example-repo-feat-orphan"]);
+    expect(removeCalls).toEqual([]);
+  });
+
+  test("orphan: a fresh dir with no .git entry is kept", async () => {
+    const recentMtime = new Date("2026-07-27T00:00:00.000Z");
+    const { deps, removeCalls, orphanRemoveCalls } = makeDeps({
+      dirs: ["ghost-repo-feat-new"],
+      scopedRepos: ["example-repo"],
+      orphanDirs: ["ghost-repo-feat-new"],
+      mtimes: { "ghost-repo-feat-new": recentMtime },
+    });
+
+    await reconcileStaleWorktrees(deps);
+
+    expect(orphanRemoveCalls).toEqual([]);
+    expect(removeCalls).toEqual([]);
+  });
+
+  test("orphan: cleanup_merged_worktrees false — a stale orphan dir is not removed", async () => {
+    const { deps, orphanRemoveCalls } = makeDeps({
+      cleanupMergedWorktrees: false,
+      dirs: ["ghost-repo-feat-x"],
+      scopedRepos: ["example-repo"],
+      orphanDirs: ["ghost-repo-feat-x"],
+      mtimes: { "ghost-repo-feat-x": new Date("2020-01-01T00:00:00.000Z") },
+    });
+
+    await reconcileStaleWorktrees(deps);
+
+    expect(orphanRemoveCalls).toEqual([]);
+  });
+
+  test("orphan: a removeOrphanDir failure is caught and logged; remaining directories still processed", async () => {
+    const oldMtime = new Date("2026-07-08T00:00:00.000Z");
+    const { deps, removeCalls, orphanRemoveCalls } = makeDeps({
+      dirs: ["ghost-repo-feat-broken", "example-repo-feat-fine"],
+      scopedRepos: ["example-repo"],
+      orphanDirs: ["ghost-repo-feat-broken"],
+      mtimes: {
+        "ghost-repo-feat-broken": oldMtime,
+        "example-repo-feat-fine": oldMtime,
+      },
+      orphanRemoveErrors: {
+        "ghost-repo-feat-broken": new Error("EACCES"),
+      },
+    });
+    const errSpy = spyOn(console, "error");
+    try {
+      await expect(reconcileStaleWorktrees(deps)).resolves.toBeUndefined();
+    } finally {
+      errSpy.mockRestore();
+    }
+
+    expect(orphanRemoveCalls).toEqual(["ghost-repo-feat-broken"]);
+    expect(removeCalls).toEqual([
+      { repo: "example-repo", dirname: "example-repo-feat-fine" },
+    ]);
+  });
+
+  test("orphan: a dir WITH a .git entry never takes the orphan path (routed to removeWorktree as today)", async () => {
+    const oldMtime = new Date("2026-07-08T00:00:00.000Z");
+    const { deps, removeCalls, orphanRemoveCalls } = makeDeps({
+      dirs: ["example-repo-feat-linked"],
+      scopedRepos: ["example-repo"],
+      mtimes: { "example-repo-feat-linked": oldMtime },
+    });
+
+    await reconcileStaleWorktrees(deps);
+
+    expect(removeCalls).toEqual([
+      { repo: "example-repo", dirname: "example-repo-feat-linked" },
+    ]);
+    expect(orphanRemoveCalls).toEqual([]);
+  });
+
+  test("orphan: a .git-linked dir with no matching scoped repo is still skipped, not orphan-removed", async () => {
+    const oldMtime = new Date("2026-07-08T00:00:00.000Z");
+    const { deps, removeCalls, orphanRemoveCalls } = makeDeps({
+      dirs: ["ghost-repo-feat-linked"],
+      scopedRepos: ["example-repo"],
+      mtimes: { "ghost-repo-feat-linked": oldMtime },
+    });
+
+    await reconcileStaleWorktrees(deps);
+
+    expect(removeCalls).toEqual([]);
+    expect(orphanRemoveCalls).toEqual([]);
   });
 });
