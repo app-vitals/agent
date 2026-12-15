@@ -360,16 +360,39 @@ export function emitTsconfig(opts: EmitTsconfigOptions): string {
   );
 }
 
-/** Maps each workspace import specifier to the raw source of THIS side, so a side never sees the other's types. */
+export interface WorkspacePathsPlan {
+  name: string;
+  dir: string;
+  plan: SubpathPlan;
+  /** The package's raw `exports` map; needed to resolve generated subpaths. */
+  exportsMap?: Record<string, unknown>;
+  /** Generated subpaths: left out of the compared surface but still resolvable. */
+  generated?: readonly string[];
+}
+
+/**
+ * Maps each workspace import specifier to the raw source of THIS side, so a side never sees the other's types.
+ * Generated subpaths are not part of the compared surface (`plan.entries`) but are
+ * mapped too: otherwise they resolve through node_modules to the head's copy.
+ */
 export function workspacePaths(
   srcRoot: string,
-  plans: { name: string; dir: string; plan: SubpathPlan; main?: string }[],
+  plans: WorkspacePathsPlan[],
 ): Record<string, string[]> {
   const paths: Record<string, string[]> = {};
-  for (const { name, dir, plan } of plans) {
+  const add = (name: string, dir: string, sub: string, target: string) => {
+    const spec = sub === "." ? name : `${name}/${sub.slice(2)}`;
+    paths[spec] = [join(srcRoot, dir, target)];
+  };
+  for (const { name, dir, plan, exportsMap, generated } of plans) {
     for (const [sub, target] of Object.entries(plan.entries)) {
-      const spec = sub === "." ? name : `${name}/${sub.slice(2)}`;
-      paths[spec] = [join(srcRoot, dir, target)];
+      add(name, dir, sub, target);
+    }
+    for (const sub of generated ?? []) {
+      const target = exportsMap?.[sub];
+      if (typeof target === "string" && target.endsWith(".ts")) {
+        add(name, dir, sub, target);
+      }
     }
   }
   return paths;
@@ -428,7 +451,10 @@ function emitSide(
       srcRoot,
       outDir: declRoot,
       files,
-      paths: workspacePaths(srcRoot, plans),
+      paths: workspacePaths(
+        srcRoot,
+        plans.map((p) => ({ ...p, generated: GENERATED_SUBPATHS[p.dir] })),
+      ),
     }),
   );
   const emitPhase = `emit ${label}`;
