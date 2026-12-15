@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   type DiscoveredInstallation,
+  GitHubInstallationsManager,
   discoverInstallations,
   mergeInstallationsByOwner,
   selectInstallations,
@@ -248,5 +249,64 @@ describe("mergeInstallationsByOwner", () => {
       installations: [],
       defaultId: null,
     });
+  });
+});
+
+describe("GitHubInstallationsManager boot degradation", () => {
+  const authFor =
+    (rejectIds: number[]) =>
+    async (p?: { type: string; installationId?: number }) => {
+      if (p?.type === "app")
+        return { token: "jwt", expiresAt: "", type: "app", tokenType: "app" };
+      if (rejectIds.includes(p?.installationId ?? -1))
+        throw Object.assign(new Error("This installation has been suspended"), {
+          status: 403,
+        });
+      return {
+        token: `ghs_${p?.installationId}`,
+        expiresAt: new Date(Date.UTC(2099, 0, 1)).toISOString(),
+        type: "token",
+        tokenType: "installation",
+      };
+    };
+  const fetchFor = (suspended: number[]) =>
+    (async () =>
+      new Response(
+        JSON.stringify(
+          [11, 22].map((id) => ({
+            id,
+            account: { login: `owner${id}` },
+            suspended_at: suspended.includes(id)
+              ? "2026-01-01T00:00:00Z"
+              : null,
+          })),
+        ),
+      )) as unknown as typeof fetch;
+  const make = (suspended: number[], reject: number[]) =>
+    new GitHubInstallationsManager({
+      // biome-ignore lint/suspicious/noExplicitAny: structural auth fake
+      auth: authFor(reject) as any,
+      fetchFn: fetchFor(suspended),
+    });
+
+  it("suspended at discovery: marked broken, the healthy one still mints", async () => {
+    const m = make([11], []);
+    await m.reconcile(["owner11", "owner22"]);
+    await m.refresh();
+    const byId = new Map(m.getState().installations.map((i) => [i.id, i]));
+    expect(byId.get(11)?.health).toBe("broken");
+    expect(byId.get(11)?.reason).toBe("suspended");
+    expect(byId.get(22)?.health).toBe("ok");
+    expect(await m.getToken(22)).toBe("ghs_22");
+  });
+
+  it("suspended at mint: marked broken with mint_rejected, the healthy one still mints", async () => {
+    const m = make([], [11]);
+    await m.reconcile(["owner11", "owner22"]);
+    await m.refresh();
+    const byId = new Map(m.getState().installations.map((i) => [i.id, i]));
+    expect(byId.get(11)?.health).toBe("broken");
+    expect(byId.get(11)?.reason).toBe("mint_rejected");
+    expect(byId.get(22)?.health).toBe("ok");
   });
 });
