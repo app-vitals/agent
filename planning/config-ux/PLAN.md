@@ -123,7 +123,7 @@ Spec: `SPEC-0002.md` (spec 2). Builds on pass 1, which is shipped (agent members
 | config-ux-2.3 | agent | 2.1 | 3 (sonnet) |
 | config-ux-2.4 | agent | 2.1 | 4 (sonnet) |
 | config-ux-2.5 | agent | 2.1 | 3 (sonnet) |
-| config-ux-2.6 | agent | 2.1, 2.3 | 3 (sonnet) |
+| config-ux-2.6 | agent | 2.1, 2.3, 3.1 | 3 (sonnet) |
 | config-ux-2.7 | agent | 2.2, 2.3, 2.4, 2.5, 2.6 | 3 (sonnet) |
 | config-ux-2.8 | shipwright | 2.2@released, 2.3@released, 2.4@released, 2.5@released | 2 (haiku) |
 | config-ux-2.9 | agent | 2.2, 2.3, 2.4, 2.5, 2.6 | 1 (haiku) |
@@ -135,7 +135,7 @@ Spec: `SPEC-0002.md` (spec 2). Builds on pass 1, which is shipped (agent members
   └─ config-ux-2.1: account configure check, actor resolver, owner-aware API auth (no deps)
         ├─ config-ux-2.2: owners manage registries and images (needs 2.1)
         ├─ config-ux-2.3: owners manage allowed services (needs 2.1)
-        │     └─ config-ux-2.6: "+ New agent" below limit, allowlist message (needs 2.1, 2.3)
+        │     └─ config-ux-2.6: "+ New agent" below limit, allowlist message (needs 2.1, 2.3, 3.1)
         ├─ config-ux-2.4: owners manage GitHub Enterprise apps (needs 2.1)
         └─ config-ux-2.5: owners read audit events (needs 2.1)
   config-ux-2.7: e2e and route-auth coverage (needs 2.2, 2.3, 2.4, 2.5, 2.6)
@@ -150,7 +150,7 @@ Spec: `SPEC-0002.md` (spec 2). Builds on pass 1, which is shipped (agent members
 | config-ux-2.3 | 2.1 | 2.6, 2.7, 2.8, 2.9 | |
 | config-ux-2.4 | 2.1 | 2.7, 2.8, 2.9 | |
 | config-ux-2.5 | 2.1 | 2.7, 2.8, 2.9 | |
-| config-ux-2.6 | 2.1, 2.3 | 2.7, 2.9 | |
+| config-ux-2.6 | 2.1, 2.3, 3.1 | 2.7, 2.9 | |
 | config-ux-2.7 | 2.2-2.6 | — | |
 | config-ux-2.8 | 2.2-2.5 released | — | |
 | config-ux-2.9 | 2.2-2.6 | — | |
@@ -179,13 +179,13 @@ Widens access only; no route, field or export removed or renamed. Safe to deploy
 |---|---|---|---|
 | config-ux-3.1 | agent | 1.2, 1.5 | 2 (haiku) |
 
-config-ux-2.6 gains a dependency on config-ux-3.1.
+config-ux-2.6 gains a dependency on config-ux-3.1 (reflected in the Pass 2 task row, tree and dependency table above). config-ux-3.1 blocks config-ux-2.6.
 
 ### Dependency Map
 
 ```
 config-ux-3.1: agent services card for configure callers (needs 1.2, 1.5)
-  └─ config-ux-2.6 (also needs 2.1, 2.3)
+  └─ config-ux-2.6 (also needs 2.1, 2.3, 3.1)
 ```
 
 ### Decision Log
