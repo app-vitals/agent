@@ -16,11 +16,17 @@ function inst(id: number, owner: string) {
 }
 
 /** Drives one boot write, then one refresh write, with `mint` deciding each token. */
-async function run(mint: (id: number) => Promise<string>) {
+async function run(
+  mint: (id: number) => Promise<string>,
+  installations: InstallationsSnapshot["installations"] = [
+    inst(1, "acme"),
+    inst(2, "vendor"),
+  ],
+) {
   const written: AppTokenUpdate[] = [];
   let onChanged = () => {};
   const state: InstallationsSnapshot = {
-    installations: [inst(1, "acme"), inst(2, "vendor")],
+    installations,
     defaultId: 1,
   };
   const deps = {
@@ -87,5 +93,19 @@ describe("setupGitHubAuth with a repo limit", () => {
       return `tok${id}`;
     });
     expect(written.at(-1)?.failedOwners).toEqual(["vendor"]);
+  });
+
+  it("keeps a broken installation's owner as failed, and drops a shadowed one", async () => {
+    const written = await run(
+      async (id) => `tok${id}`,
+      [
+        inst(1, "acme"),
+        { ...inst(2, "vendor"), health: "broken" as never },
+        { ...inst(3, "other"), shadowed: true },
+      ],
+    );
+    const last = written.at(-1);
+    expect(last?.ownerTokens).toEqual({ acme: "tok1" });
+    expect(last?.failedOwners).toEqual(["vendor"]);
   });
 });

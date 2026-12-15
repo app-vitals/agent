@@ -255,7 +255,15 @@ async function writeInstallationTokens(
     const failedOwners: string[] = [];
     const refusedIds = new Set<number>();
     for (const i of installations) {
-      if (i.health === "broken" || i.shadowed) continue;
+      // Shadowed installations (another app wins the owner) are never minted
+      // and never kept.
+      if (i.shadowed) continue;
+      // A broken installation is skipped, but keeps its last good token until
+      // a new one replaces it.
+      if (i.health === "broken") {
+        if (i.owner) failedOwners.push(i.owner);
+        continue;
+      }
       try {
         const token = await manager.getToken(i.id);
         tokenById.set(i.id, token);
