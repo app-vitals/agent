@@ -140,6 +140,9 @@ export const PLATFORM_OPS_ROUTES: readonly PlatformOpsRoute[] = [
   { method: "POST", path: "/agents/{id}/crons/{cronId}/run-now" },
   { method: "POST", path: "/agents/{id}/chat-credentials", subpaths: true },
   { method: "DELETE", path: "/agents/{id}/chat-credentials", subpaths: true },
+  // Fleet-wide: reconciles every managed agent, and in per-agent identity
+  // mode can migrate agent identities. Handler gate: admin or platform.ops.
+  { method: "POST", path: "/agents/reconcile" },
 ];
 
 /**
@@ -216,6 +219,25 @@ export function isPlatformCaller(c: ScopeReader): boolean {
 export function requireAdminOrPlatformReader(c: AdminOrScopeReader): void {
   if (c.get("isAdmin") !== true && !isPlatformCaller(c)) {
     throw new ForbiddenError("Admin access required");
+  }
+}
+
+/** True for a `platform.ops` bearer caller. */
+export function isPlatformOpsCaller(c: ScopeReader): boolean {
+  return (c.get("scope") as AdminScope | undefined)?.kind === "platform-ops";
+}
+
+/**
+ * Handler guard for fleet-wide admin routes that a `platform.ops` key may also
+ * call: passes for an admin or a platform.ops caller; 403 for platform.read,
+ * agent tokens of any kind and non-admin sessions.
+ */
+export function requireAdminOrPlatformOps(
+  c: AdminOrScopeReader,
+  message: string,
+): void {
+  if (c.get("isAdmin") !== true && !isPlatformOpsCaller(c)) {
+    throw new ForbiddenError(message);
   }
 }
 

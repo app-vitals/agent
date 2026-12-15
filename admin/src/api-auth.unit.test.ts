@@ -27,6 +27,7 @@ import {
   PLATFORM_READ_POST_ROUTES,
   parseAdminApiKeys,
   requireAccountConfigure,
+  requireAdminOrPlatformOps,
   requireScope,
 } from "./api-auth.ts";
 import { createCallerScopeResolver } from "./caller-scope.ts";
@@ -991,7 +992,27 @@ describe("createAdminAuthMiddleware — platform scopes", () => {
     });
   });
 
+  it("requireAdminOrPlatformOps passes admin and platform-ops, rejects platform-read and agent scopes", () => {
+    const ctx = (isAdmin: boolean, kind: string) => ({
+      get: (k: string) => (k === "isAdmin" ? isAdmin : { kind }),
+    });
+    expect(() =>
+      requireAdminOrPlatformOps(ctx(true, "admin") as never, "no"),
+    ).not.toThrow();
+    expect(() =>
+      requireAdminOrPlatformOps(ctx(false, "platform-ops") as never, "no"),
+    ).not.toThrow();
+    for (const kind of ["platform-read", "agent"]) {
+      expect(() =>
+        requireAdminOrPlatformOps(ctx(false, kind) as never, "no"),
+      ).toThrow();
+    }
+  });
+
   it("PLATFORM_OPS_ROUTES lists the allowlisted mutating routes", () => {
+    expect(PLATFORM_OPS_ROUTES.map((r) => `${r.method} ${r.path}`)).toContain(
+      "POST /agents/reconcile",
+    );
     expect(PLATFORM_OPS_ROUTES.map((r) => `${r.method} ${r.path}`)).toContain(
       "PATCH /agents/{id}",
     );
