@@ -179,6 +179,23 @@ describeOrSkip("owner-managed GitHub Enterprise apps (integration)", () => {
     ).toBe(1);
   });
 
+  it("an owner cannot reach the deployment-wide (no account) app", async () => {
+    const headers = await as("owner-a@example.com");
+    for (const q of ["?accountId=", "?accountId=none"]) {
+      const res = await put(
+        `/github-enterprise/apps/installer${q}`,
+        "owner-a@example.com",
+      );
+      expect([400, 403]).toContain(res.status);
+      const del = await root.request(`/github-enterprise/apps/installer${q}`, {
+        method: "DELETE",
+        headers,
+      });
+      expect([400, 403]).toContain(del.status);
+    }
+    expect(await prisma.gitHubEnterpriseApp.count()).toBe(0);
+  });
+
   it("a member is refused and nothing is stored", async () => {
     const res = await put(
       `/github-enterprise/apps/installer?accountId=${a}`,
