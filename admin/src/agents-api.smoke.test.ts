@@ -7212,6 +7212,14 @@ describe("platform.read / platform.ops keys over the real route table", () => {
     );
   });
 
+  it("platform.ops cannot change imageId (AENV-1.3)", async () => {
+    const app = makeApp();
+    const res = await send(app, OPS, "PATCH", `/agents/${AGENT_ID}`, {
+      imageId: null,
+    });
+    expect(res.status).toBe(403);
+  });
+
   it("every mounted PLATFORM_OPS_ROUTES entry is reachable with platform.ops and 403 with platform.read", async () => {
     const app = makeApp();
     for (const r of PLATFORM_OPS_ROUTES) {
