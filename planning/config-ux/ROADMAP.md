@@ -30,8 +30,8 @@ Keep each pass to about 8 tasks. Before writing tasks, probe the task store for 
 ## Phases
 | # | Scope | Repos | Depends on | Status |
 |---|---|---|---|---|
-| 1 | Permission helpers; agent members edit all their agent's settings; image id editable by members and owners | agent | none | Planning |
-| 2 | Owner CRUD of registries, images, allowed services and GitHub Enterprise apps; owner read of audit events; "+ New agent" button for owners | agent, shipwright | 1 | Not planned |
+| 1 | Permission helpers; agent members edit all their agent's settings; image id editable by members and owners | agent, shipwright | none | Done (plan PR #776) |
+| 2 | Owner CRUD of registries, images, allowed services and GitHub Enterprise apps; owner read of audit events; "+ New agent" for owners below their agent limit | agent, shipwright | 1 | Planned (plan PR #791) |
 | 3 | Settings sidebar regroup; hide platform-managed items | agent, shipwright | 2 | Not planned |
 | 4 | Agent tab regroup and rename; New Agent form uses same groups | agent, shipwright | 3 | Not planned |
 | 5 | Docs and reels refresh for phases 2-4 | agent, shipwright | 4 | Not planned |
