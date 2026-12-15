@@ -116,6 +116,10 @@ import { AUDIT_ACTIONS } from "./audit-actions.ts";
 import { auditContextMiddleware } from "./audit-context.ts";
 import { AuditEventReader } from "./audit-events.ts";
 import { auditMiddleware } from "./audit-middleware.ts";
+import {
+  consoleOriginCheck,
+  parseConsoleOriginMode,
+} from "./console-origin-check.ts";
 import { AuditRecorder } from "./audit-recorder.ts";
 import {
   AUDIT_RETENTION_STARTUP_DELAY_MS,
@@ -599,6 +603,19 @@ export async function startAdmin(
             select: { accountId: true },
           })
         )?.accountId ?? null,
+    }),
+  );
+
+  // Same-origin check for the console's cookie-authenticated unsafe requests
+  // (log-only by default; SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK). After the
+  // audit middleware so an enforced refusal is recorded as denied.
+  root.use(
+    "/admin/*",
+    consoleOriginCheck({
+      mode: parseConsoleOriginMode(
+        process.env.SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK,
+      ),
+      appBaseUrl: process.env.SHIPWRIGHT_ADMIN_APP_BASE_URL,
     }),
   );
 

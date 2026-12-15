@@ -158,6 +158,13 @@ spec:
             - name: SHIPWRIGHT_ADMIN_APP_BASE_URL
               value: {{ $adminAppBaseUrl | quote }}
             {{- end }}
+            {{- if .Values.admin.consoleOriginCheck }}
+            # admin.consoleOriginCheck: off|log|enforce same-origin check for
+            # the console's cookie-authenticated unsafe requests. Omitted when
+            # empty, so the admin default (log) applies.
+            - name: SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK
+              value: {{ .Values.admin.consoleOriginCheck | quote }}
+            {{- end }}
             {{- if or (eq .Values.auth.mode "open") (eq .Values.auth.mode "none") }}
             # auth.mode=open (or deprecated alias "none") — dev auth, NO OAuth.
             # Insecure: do not expose publicly. NODE_ENV must be explicitly
