@@ -92,6 +92,8 @@ export const EXPECTED_SURFACE: Record<string, readonly string[]> = {
     "memberOnlyCallerScopeResolver",
     "publicNoAuthMiddleware",
     "resolveMemberRepoScope",
+    "scopeCanAdministerAgent",
+    "scopeCanConfigureAgent",
     "scopeCanManageAgent",
     "toolsTokenDecision",
   ],

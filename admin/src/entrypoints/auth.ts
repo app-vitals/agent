@@ -12,6 +12,8 @@ export type {
 export {
   memberOnlyCallerScopeResolver,
   resolveMemberRepoScope,
+  scopeCanAdministerAgent,
+  scopeCanConfigureAgent,
   scopeCanManageAgent,
 } from "../caller-scope.ts";
 export { BadRequestError, ForbiddenError, NotFoundError } from "../errors.ts";

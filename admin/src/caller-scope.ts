@@ -119,13 +119,13 @@ export function scopeIncludesAgent(
 }
 
 /**
- * The single "may manage this agent" predicate (settings, members,
- * credentials, tools, crons, tokens, delete): platform admins, or the owner
- * of the agent's own account. Everything else (members, owners of another
- * account, callers with no account) only uses the agent. An unknown role or
- * an agent with no account fails closed.
+ * "May administer this agent": settings that govern the account's
+ * relationship to the agent (members, credentials, tokens, delete). Platform
+ * admins, or the owner of the agent's own account. Everything else (members,
+ * owners of another account, callers with no account) only uses the agent.
+ * An unknown role or an agent with no account fails closed.
  */
-export function scopeCanManageAgent(
+export function scopeCanAdministerAgent(
   scope: CallerScope,
   agentAccountId: string | null | undefined,
 ): boolean {
@@ -136,6 +136,38 @@ export function scopeCanManageAgent(
     !!agentAccountId &&
     scope.accountId === agentAccountId
   );
+}
+
+/**
+ * "May configure this agent": everyone who may administer it, plus members
+ * of the agent itself (the caller's scope lists the agent, i.e. they hold an
+ * AgentMember row, and their AccountMember role is `member`). Fails closed
+ * when the role is unknown, the caller has no account, the agent id is
+ * unknown, or the agent has no account. A member of another agent, or an
+ * owner of another account, is refused.
+ */
+export function scopeCanConfigureAgent(
+  scope: CallerScope,
+  agentId: string | null | undefined,
+  agentAccountId: string | null | undefined,
+): boolean {
+  if (scopeCanAdministerAgent(scope, agentAccountId)) return true;
+  if (scope.kind === "all") return false;
+  return (
+    scope.role === "member" &&
+    scope.accountId !== null &&
+    !!agentId &&
+    !!agentAccountId &&
+    scope.agentIds.includes(agentId)
+  );
+}
+
+/** @deprecated Use scopeCanAdministerAgent (identical behavior). */
+export function scopeCanManageAgent(
+  scope: CallerScope,
+  agentAccountId: string | null | undefined,
+): boolean {
+  return scopeCanAdministerAgent(scope, agentAccountId);
 }
 
 /**
