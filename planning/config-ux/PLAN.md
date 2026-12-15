@@ -185,7 +185,7 @@ config-ux-2.6 gains a dependency on config-ux-3.1 (reflected in the Pass 2 task 
 
 ```
 config-ux-3.1: agent services card for configure callers (needs 1.2, 1.5)
-  └─ config-ux-2.6 (also needs 2.1, 2.3, 3.1)
+  └─ config-ux-2.6 (also needs 2.1, 2.3)
 ```
 
 ### Decision Log
