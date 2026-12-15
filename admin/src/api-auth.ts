@@ -219,6 +219,7 @@ export function requireAdminOrPlatformReader(c: AdminOrScopeReader): void {
   }
 }
 
+/** Minimal context reader needed by {@link requireAccountConfigure}. */
 export interface AccountConfigureReader {
   get: (k: "isAdmin" | "ownedAccountId") => unknown;
 }
