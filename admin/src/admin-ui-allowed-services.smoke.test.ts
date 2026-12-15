@@ -24,7 +24,17 @@ const D1 = `sha256:${"a".repeat(64)}`;
 const D2 = `sha256:${"b".repeat(64)}`;
 const now = new Date("2026-11-14T00:00:00Z");
 
-function setup(opts: { isAdmin?: boolean; registries?: boolean } = {}) {
+type Role = "admin" | "owner" | "other-owner" | "member";
+
+/** The account the viewer belongs to; "other-owner" owns acct-2, not acct-1. */
+const OWN_ACCOUNT: Record<Exclude<Role, "admin">, string> = {
+  owner: "acct-1",
+  "other-owner": "acct-2",
+  member: "acct-1",
+};
+
+function setup(opts: { role?: Role; registries?: boolean } = {}) {
+  const role = opts.role ?? "admin";
   const rows: AllowedServiceView[] = [];
   const added: unknown[] = [];
   const removed: string[] = [];
@@ -64,7 +74,7 @@ function setup(opts: { isAdmin?: boolean; registries?: boolean } = {}) {
   const app = new Hono<AdminUIEnv>();
   const requireAuth = (async (c, next) => {
     c.set("userEmail", "u@x.com");
-    c.set("isAdmin", opts.isAdmin ?? true);
+    c.set("isAdmin", role === "admin");
     await next();
   }) as MiddlewareHandler<AdminUIEnv>;
   registerAdminAllowedServicesRoutes(app, {
@@ -94,7 +104,21 @@ function setup(opts: { isAdmin?: boolean; registries?: boolean } = {}) {
             ],
     },
     accounts: {
-      listWithCounts: async () => [{ id: "acct-1", name: "Acme" }] as never,
+      listWithCounts: async () =>
+        [
+          { id: "acct-1", name: "Acme" },
+          { id: "acct-2", name: "Other Co" },
+        ] as never,
+      getByMemberEmail: async () =>
+        role === "admin"
+          ? null
+          : ({ id: OWN_ACCOUNT[role], name: "Mine" } as never),
+    },
+    members: {
+      getByEmail: async () =>
+        role === "admin"
+          ? null
+          : ({ role: role === "member" ? "member" : "owner" } as never),
     },
     html: (content, o) =>
       new Response(content, {
@@ -214,8 +238,67 @@ describe("allowed services routes", () => {
     expect(res.status).toBe(404);
   });
 
-  it("non-admins get 403 on the page and on every write", async () => {
-    const { app, added, removed } = setup({ isAdmin: false });
+  it("an owner sees and edits only their own account", async () => {
+    const { app, added, removed, rows } = setup({ role: "owner" });
+    const page = await app.request(BASE);
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain("Mine");
+    expect(html).not.toContain("Other Co");
+    const add = await form(app, `${BASE}/add`, {
+      registryId: "r1",
+      repository: "postgres",
+      tag: "16",
+      digest: D1,
+    });
+    expect(add.status).toBe(302);
+    expect(added[0]).toMatchObject({ approvedBy: "u@x.com" });
+    expect(rows[0]?.accountId).toBe("acct-1");
+    const del = await form(app, `${BASE}/delete`, { id: "e1" });
+    expect(del.status).toBe(302);
+    expect(removed).toEqual(["e1"]);
+  });
+
+  it("an owner cannot target another account", async () => {
+    const { app, added, removed } = setup({ role: "owner" });
+    expect((await app.request(`${BASE}?account=acct-2`)).status).toBe(403);
+    expect(
+      (
+        await form(app, `${BASE}/add`, {
+          accountId: "acct-2",
+          registryId: "r1",
+          repository: "p",
+          tag: "1",
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (await form(app, `${BASE}/delete`, { accountId: "acct-2", id: "e1" }))
+        .status,
+    ).toBe(403);
+    expect(added).toEqual([]);
+    expect(removed).toEqual([]);
+  });
+
+  it("an owner of another account is confined to that account", async () => {
+    const { app, added } = setup({ role: "other-owner" });
+    const html = await (await app.request(BASE)).text();
+    expect(html).toContain("Mine");
+    expect(
+      (
+        await form(app, `${BASE}/add`, {
+          accountId: "acct-1",
+          registryId: "r1",
+          repository: "p",
+          tag: "1",
+        })
+      ).status,
+    ).toBe(403);
+    expect(added).toEqual([]);
+  });
+
+  it("members get 403 on the page and on every write", async () => {
+    const { app, added, removed } = setup({ role: "member" });
     expect((await app.request(BASE)).status).toBe(403);
     expect(
       (

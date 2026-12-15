@@ -818,6 +818,7 @@ export async function startAdmin(
       accountAllowedServices: {
         allowlist: accountServiceAllowlist,
         adder: allowedServiceAdder,
+        callerScopeResolver,
         sessionSecret,
         adminApiKeys,
         isAdminSession: isAdminSessionFn,
