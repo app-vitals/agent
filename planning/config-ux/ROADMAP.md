@@ -1,0 +1,93 @@
+# Roadmap: config-ux
+
+Session: `config-ux` · Home repo: `app-vitals/agent` · Also targets: `app-vitals/shipwright`
+Status: Active. Update each phase row as it is planned and completed. This file is a roadmap, not a spec: it is never registered as a spec document. Each phase below becomes its own short spec (`PRODUCT-SPEC.md` for phase 1, then `SPEC-0002.md`, ...) cut from the phase brief right before that phase's plan-session, so each pass plans only one small slice.
+
+## Goal
+Make configuring agents and the account easier to understand, by reorganizing, renaming, relabeling and cross-linking what already exists. No new features. No new wizard (the existing agent provisioning flow for agent, Slack and GitHub stays as is).
+
+## Decisions already made
+- Three permission tiers. Agent members edit all settings of their agents. Account-level settings (images, registries, allowed services, GitHub Enterprise apps, templates, Slack config token, system crons, audit events) are edited only by account owners and platform admins, and agents may only use what the account approves. Platform admins see across accounts; owners see only their own account but configure it like an admin.
+- Creating and deleting agents is owner/admin only (members can do neither). Owner creation is limited by the existing per-account agent quota.
+- Audit events for owners is a view scoped to their account. GitHub Enterprise app setup is account-specific (already keyed by account in the data model).
+- Hide platform-managed items users cannot change (default task-store, admin and chat credential routes, git/gh route groups; identity ids), keeping custom credential routes.
+- Templates are the account-level defaults for new agents. Two layers: specialist defaults (code, read-only in the UI) and the account template (UI). A new agent is seeded with everything in the template; a later "Sync with template" never overwrites items changed away from it. Start simple; revisit the sync semantics after real use (templates are about to be tested). Name stays "Template".
+- Connectors: MCP servers stay free-form; only Slack and GitHub get guided cards.
+
+## How to run it
+1. Pick the next phase whose dependencies are done (table below).
+2. Cut a one-page spec for that phase from its brief (Problem, Scope, Out of scope, Acceptance, Blast radius).
+3. `/shipwright:plan-session config-ux --repos app-vitals/shipwright` (same session every time; each pass plans only the unplanned spec).
+4. Update the phase Status here with the plan PR link when queued; update again when its tasks are done.
+Keep each pass to about 8 tasks. Before writing tasks, probe the task store for the chosen task-id prefix and verify no collision (ids omit the repo).
+
+## Every phase must carry (checklist from the blast-radius scan)
+- Agent-repo work lands first; shipwright tasks that consume it depend on it with a dependency edge (no pin/deploy-check tasks). Shipwright's `docs/platform/*` is a generated snapshot refreshed only by the platform bump PR and must not be edited by hand.
+- Update tests that assert labels, sections or guards: agent `admin-ui-settings-layout.unit.test.ts`, `admin-ui-settings-layout.merge.unit.test.ts`, `admin-ui-pages.unit.test.ts`, `admin-ui-agent-sections.unit.test.ts`, `admin-ui-settings.smoke.test.ts`, `admin-extension.unit.test.ts`, `account-route-auth-sweep.smoke.test.ts`, `admin-ui-route-auth-sweep.smoke.test.ts`, e2e `settings-nav`, `agents-page`, `real/member-agents`, `real/owner-access`, `real/admin-access`, `real/agent-management`; shipwright `coding-settings-nav.unit.test.ts`, `composed-surface.fixtures.ts` and smoke, `admin-ui-system-crons.smoke.test.ts`, e2e `real/admin-access`, `real/member-access`, `agents-page`.
+- Update docs that describe the affected pages: agent `docs/admin-service.md`, `admin-console-glossary.md`, `github-enterprise-apps.md`, `configuration-agent.md`, `self-serve.md`; shipwright `docs/agent-web-ui.md`, site `admin-console.mdx`, `admin-console-glossary.mdx`, and the reels (`settings-overview`, `agent-detail-overview`, `new-agent-overview`, `system-crons`, each with a generated twin). Reels are regenerated once, in phase 5, not every phase.
+- Preserve old URLs and POST redirects when a tab or page is renamed (`AGENT_POST_SECTIONS` redirects back to the owning tab).
+
+## Phases
+| # | Scope | Repos | Depends on | Status |
+|---|---|---|---|---|
+| 1 | Permission helpers; agent members edit all their agent's settings | agent | none | Not planned |
+| 2 | Account-level settings for owners; owner agent creation; approved-image flow | agent, shipwright | 1 | Not planned |
+| 3 | Settings sidebar regroup; hide platform-managed items | agent, shipwright | 2 | Not planned |
+| 4 | Agent tab regroup and rename; New Agent form uses same groups | agent, shipwright | 3 | Not planned |
+| 5 | Docs and reels refresh for phases 2-4 | agent, shipwright | 4 | Not planned |
+| 6 | Template page layout, two-layer display, one source vocabulary, Sync UI | agent, shipwright | 4 | Not planned |
+| 7 | Template coverage A: policy, repos, image, services | agent | 6 | Not planned |
+| 8 | Template coverage B: allowlists, default members, MCP servers, credential routes | agent | 7 | Not planned |
+| 9 | Overview summary, cross-link buttons, inline helper text | agent, shipwright | 4, 6 | Not planned |
+| 10 | Settings search (optional; decide after 9) | agent | 3, 4 | Not planned |
+
+## Phase briefs
+
+### Phase 1: permission helpers and agent-member editing (agent only)
+Problem: authorization is ad hoc `isAdmin` checks. Agent members get a stripped-down page (`stripManagementControls`) and `canManage` defaults to admin.
+Scope: add `canConfigureAccount` (owner of the selected account or platform admin) and `canConfigureAgent` (agent member, or `canConfigureAccount` for the agent's account, or platform admin) in one module; route `assertCanManageAgent` (`admin-ui.ts:2113`), `resolveViewerRole`/`scopeCanManageAgent` (`caller-scope.ts`), the `canManage` default (`admin-ui-pages.ts:2273`) and the API field guards (`agents-api.ts` ~2753-3041, 3394-3496) through them. Agent members become `canManage` for their agents (Members, Slack, GitHub, tokens, MCP card, repo removal, image). Delete and create stay owner/admin.
+Out of scope: owner access to account-level pages (phase 2); nav changes.
+Plan-time question: per-field decision for structural fields (`specialty`, `selfHosted`, `accountId`, `trialExpiresAt`): default owner/admin only, everything else member-editable.
+Blast radius: `admin-ui.ts` (132 `isAdmin` hits, ~43 `assertCanManageAgent` call sites), `admin-ui-pages.ts`, `agents-api.ts` (23), `api-auth.ts` (12), `caller-scope.ts`, `admin-ui-mcp-servers.ts`; shipwright keeps a copy of `assertCanManageAgent` in `admin-ui-coding.ts:516` (migrate in phase 2). Tests: pages unit, member/owner/admin real e2e, auth-sweep smoke.
+
+### Phase 2: account-level settings for owners (agent + shipwright)
+Scope: replace `requireAdmin` with `canConfigureAccount` on registries, images, allowed services (`admin-ui-images.ts`, `account-images-api.ts`, `account-allowed-services-api.ts`, `admin-ui-allowed-services.ts`), GitHub Enterprise (`admin-ui-github-enterprise.ts`, `github-enterprise-api.ts`), and audit events (forced account filter for owners); nav flags `adminOnly` to `ownerOnly` for those items. Show "+ New agent" to owners relying on the existing quota check (`checkAccountQuota`, platform admins bypass). Agent image card offers only the platform default or the account's approved images; the Services card's "Add to allowlist" becomes "ask an owner or admin" for members, and members get a read-only approved-images list. Shipwright: replace its local `assertCanManageAgent` copy and owner-scope the coding data views (`admin-ui-coding.ts`, `view-scope.ts`, `session-scope.ts`) as needed.
+Out of scope: sidebar regrouping; hiding platform rows.
+Blast radius: `requireAdmin` clusters (images 10, GHE api 9, account-images-api 7, GHE ui 5, accounts 4, allowed-services api 3, audit 2); tests for those pages; e2e `real/owner-access`, `real/admin-access`, `real/member-access*`.
+
+### Phase 3: settings sidebar regroup and hide platform-managed items
+Scope: sections become Personal / Account (owners and admins, scoped to the selected account) / Platform (admin-only, cross-account only); rename "Account"/"Accounts" so they differ ("Account" and "All accounts"); move Templates, GitHub Enterprise, Slack config token, System crons, Registries, Images, Allowed services, Audit events under Account. Hide platform-generated credential routes (task-store, admin, chat, api/git/gh groups) from the Credential routes card, keep custom routes with an explanatory empty state; collapse or hide identity id rows on "Owner & identities".
+Blast radius: `admin-ui-settings-layout.ts`, `admin-extension.ts` nav contribution contract (`SettingsNavContribution` section/label), shipwright `coding-settings-nav.ts` (System crons currently under Platform), `admin-ui-settings-layout.unit.test.ts` (~83 lines), `e2e/settings-nav.e2e.ts` (~39), shipwright `composed-surface` fixtures, `admin-access`/`member-access` e2e label lists.
+
+### Phase 4: agent tabs and New Agent form
+Scope: rename and regroup the five agent tabs (General, Automation, Configuration, Access, Extensions) into Overview, Automation, Environment & Repos (env vars, credentials incl. credential routes, services, repos, image), Integrations (Slack, GitHub, MCP servers, plugins, marketplaces, tools), Access & Identity (members, allowlists, owner and identities, tokens), Policy (agent policy, phase methodology). Overview shows specialty and runtime (today only on the create form). Split the New Agent form (`renderNewLocalAgentPage`) into grouped sections with the same names and order; reuse existing fields and flow. Keep old tab URLs working (redirect). Extension cards (shipwright: GitHub Installations, Phase Methodology, Agent image, Cron help) must declare their new section.
+Blast radius: `AGENT_SECTIONS`/`AGENT_POST_SECTIONS`, `admin-ui-pages.ts` section bodies, extension card placement in `admin-extension.ts` and `coding-admin-extension.ts`; tests `admin-ui-pages.unit.test.ts` (~20), `admin-ui-agent-sections.unit.test.ts`, `admin-local-agent.smoke.test.ts` (~32), `admin-ui.smoke.test.ts`, `agents-page.e2e.ts`, `real/*`.
+
+### Phase 5: docs and reels refresh
+Scope: update agent docs and shipwright site/docs pages for phases 2-4 labels and permissions; regenerate reels (settings-overview, agent-detail-overview, new-agent-overview, system-crons); `docs/platform/*` updates arrive through the platform bump PR, not by hand. `site/docs-source-map.json` checks stay green.
+
+### Phase 6: template page layout, two layers, vocabulary, Sync UI
+Scope: lay the template page out with the same sections as the agent tabs; show specialist defaults as read-only "Built-in" rows above editable account items with an Override action; one source vocabulary on every agent row (Built-in, Template, Custom) replacing the mixed Built-in/Custom and template/custom badges; replace the four template-card buttons (Detach, Reattach, Reset all, Apply template settings) with "Sync with template" (preview: added, updated, removed, left alone because customized) and a destructive "Reset to template". Engine behavior unchanged (automatic fan-out stays); decide after testing whether template edits keep propagating automatically.
+Blast radius: `admin-ui-templates.ts`, `admin-ui-templates-pages.ts`, `agent-template-reconcile.ts` (read only, plus a dry-run preview), drift view `admin-ui.ts:2125-2150`; tests `admin-ui-templates*.test.ts`, `admin-ui-agent-template.smoke.test.ts`; shipwright badges on system crons and phase methodology.
+
+### Phase 7: template coverage A (policy, repos, image, services)
+Scope: extend `setting` template items to typed values (booleans and integers) and add the policy fields (`autoPostReviews`, `allowSelfReview`, `cleanupMergedWorktrees`, `minConfidence`, `maxFindings`, `cleanupAfterDays`, `reviewRetentionDays`), `repos`, `imageId` (approved images only), `services`. Seed at creation; include in Sync preview.
+Design risk to resolve at plan time: "sync without overwriting changes" needs a per-field source marker for scalar agent fields (agent value vs template value), likely an additive migration; today `setting` items apply once at creation only.
+Blast radius: `agent-template-items.ts` (`TEMPLATE_SETTING_KEYS`, boolean-only payload), `agent-template-merge.ts`, `agent-template-reconcile.ts`, `template-seed.ts`, template editor and API, Prisma schema and a migration; ~14 template test files.
+
+### Phase 8: template coverage B (allowlists, default members, MCP servers, credential routes)
+Scope: template-able `reviewAuthorAllowlist`, `patchAuthorAllowlist`, default members, MCP servers, custom credential routes. MCP servers and credential routes can hold secrets: reuse the existing encryption path; never echo values; security review before merge. Not template-able by nature: Slack ids and tokens, GitHub username and installations, task store tokens, identity ids.
+
+### Phase 9: Overview summary, cross-links, inline help
+Scope: one "configured settings" card at the top of Overview built from data already computed (template state, repos, GitHub apps and installations, Slack, missing env vars, crons, plugins), each linking to the tab that fixes it; cross-link buttons for settings that live elsewhere (Slack card to the account Slack config token, env vars to template env vars, GitHub card to GitHub Enterprise, Services to Allowed services); promote key help-catalogue text from tooltips to a sentence under the control (Agent Policy, Services, allowlists, Restrict Slack).
+
+### Phase 10: settings search (optional)
+Sidebar search box that filters pages and shows matching sections in place. Defer until phases 3-4 settle; navigation fixes may remove the need.
+
+## Parking lot (not in scope; features, not reorganization)
+Topology view of an agent; template picker for environments and crons; single catalog for plugins, MCP and tools with Active/Not active grouping; per-agent model setting in the UI; own-machine compute; usage and limits page; inbound channel page; connector catalog.
+
+## Open questions (resolve before the named phase)
+- Phase 1: per-field member editing of structural fields.
+- Phase 6: should template edits keep propagating automatically, or only on "Sync"?
+- Phase 7: per-field source marker design for sync without overwrite.
