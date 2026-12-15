@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from "bun:test";
 import {
+  type AgentImageOption,
   type ImageRow,
   isBaseVersionBehind,
   type RegistryRow,
@@ -28,6 +29,17 @@ const image = (over: Partial<ImageRow> = {}): ImageRow => ({
   digest: `sha256:${"a".repeat(64)}`,
   resolvedAt: "2026-01-01T00:00:00.000Z",
   scanStatus: "not_scanned",
+  platformBaseVersion: "1.4.0",
+  ...over,
+});
+const agentImage = (
+  over: Partial<AgentImageOption> = {},
+): AgentImageOption => ({
+  id: "img1",
+  registryHost: "registry.example.com",
+  repository: "my-org/agent",
+  tag: "1.2.3",
+  digest: `sha256:${"a".repeat(64)}`,
   platformBaseVersion: "1.4.0",
   ...over,
 });
@@ -132,15 +144,15 @@ describe("renderAgentImageCard", () => {
       agentId: "ag1",
       imageId: "img1",
       images: [
-        image({ platformBaseVersion: "1.0.0" }),
-        image({ id: "img2", digest: null }),
+        agentImage({ platformBaseVersion: "1.0.0" }),
+        agentImage({ id: "img2", digest: null }),
       ],
-      registries: [registry],
       latestVersion: "1.4.0",
     });
     expect(html).toContain('action="/admin/agents/ag1/image"');
     expect(html).toMatch(/value="img1" selected/);
     expect(html).not.toContain('value="img2"');
     expect(html).toContain('data-drift="behind"');
+    expect(html).toContain("registry.example.com/my-org/agent:1.2.3");
   });
 });
