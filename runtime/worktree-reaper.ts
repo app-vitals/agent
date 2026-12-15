@@ -14,6 +14,16 @@
  * / readCleanupAfterDays (check-helpers.ts) rather than reimplementing
  * policy reads.
  *
+ * Orphan folders: a stale worktrees/<dirname> with NO `.git` entry can never
+ * be handled by `git worktree remove` (git answers "is not a working tree"
+ * every pass), so it is deleted directly instead — regardless of whether its
+ * prefix matches a scoped repo — and the deletion is logged with its dirname.
+ * Deletion is confined to plain directories directly under worktrees/: the
+ * production removal uses lstat, never follows a symlink (an entry that is
+ * itself a symlink is refused, and rm does not descend into symlinks inside
+ * the folder), and the resolved target must sit directly under the real
+ * worktrees/ path.
+ *
  * Shape mirrors pr-state-reconciler.ts: an injected-deps interface, a pure
  * `reconcileStaleWorktrees(deps)` core function, per-directory try/catch
  * error isolation (console.error, not console.warn — matches
@@ -27,8 +37,14 @@
  */
 
 import { execFile } from "node:child_process";
-import { readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import {
+  lstatSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from "node:fs";
+import { dirname as parentDir, join } from "node:path";
 import { promisify } from "node:util";
 import { readCleanupAfterDays } from "./cleanup-after-days-ref.ts";
 import { readCleanupMergedWorktrees } from "./cleanup-merged-worktrees-ref.ts";
@@ -65,6 +81,16 @@ export interface WorktreeReaperDeps {
   statMtime: (dirname: string) => Date;
   /** Force-removes a worktree: `git -C repos/{repo} worktree remove worktrees/{dirname} --force`. */
   removeWorktree: (repo: string, dirname: string) => Promise<void>;
+  /**
+   * True when worktrees/<dirname> has a `.git` entry (file or directory,
+   * symlink included). Must not throw. A false result marks an orphan folder.
+   */
+  hasGitEntry: (dirname: string) => boolean;
+  /**
+   * Deletes an orphan worktrees/<dirname> (no `.git` entry) directly. Must
+   * never follow a symlink or remove anything outside worktrees/.
+   */
+  removeOrphanDir: (dirname: string) => Promise<void>;
   /** Injected time source — never call Date.now()/new Date() directly. */
   clock: Clock;
 }
@@ -171,6 +197,11 @@ export async function reconcileStaleWorktrees(
   const scopedRepos = deps.getScopedRepos();
 
   for (const dirname of dirs) {
+    if (!deps.hasGitEntry(dirname)) {
+      await reapOrphanDir(deps, dirname, now, cleanupAfterDays);
+      continue;
+    }
+
     const repo = resolveOwningRepo(dirname, scopedRepos);
     if (repo === AMBIGUOUS_MATCH) {
       console.error(
@@ -199,32 +230,60 @@ export async function reconcileStaleWorktrees(
   }
 }
 
+/**
+ * Deletes one stale orphan folder (no `.git` entry). Fresh folders are left
+ * alone. A failure is logged and does not abort the rest of the batch.
+ */
+async function reapOrphanDir(
+  deps: WorktreeReaperDeps,
+  dirname: string,
+  now: Date,
+  cleanupAfterDays: number,
+): Promise<void> {
+  try {
+    const mtime = deps.statMtime(dirname);
+    if (!isStale(mtime, now, cleanupAfterDays)) return; // still fresh — leave untouched
+
+    await deps.removeOrphanDir(dirname);
+    console.log(
+      `[worktree-reaper] removed orphan worktree dir ${dirname} (no .git entry, stale)`,
+    );
+  } catch (err) {
+    console.error(
+      `[worktree-reaper] failed to remove orphan worktree dir ${dirname}:`,
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+}
+
 // ─── Production deps ──────────────────────────────────────────────────────────
 
 export interface BuildProductionDepsOptions {
   clock?: Clock;
   getScopedRepos?: () => string[];
+  /** Workspace root to operate on. Defaults to resolveWorkspacePath(). */
+  workspacePath?: string;
 }
 
 /**
  * Production deps for `reconcileStaleWorktrees()`. Reads the policy refs and
  * worktrees/ from the resolved workspace path, and shells out to `git
- * worktree remove --force` for the actual removal.
+ * worktree remove --force` for the actual removal. Orphan folders (no `.git`
+ * entry) are removed directly by `removeOrphanDir`.
  */
 export function buildProductionDeps(
   opts?: BuildProductionDepsOptions,
 ): WorktreeReaperDeps {
-  const workspacePath = resolveWorkspacePath();
+  const workspacePath = opts?.workspacePath ?? resolveWorkspacePath();
+  const worktreesRoot = join(workspacePath, "worktrees");
 
   return {
     readCleanupMergedWorktrees: () => readCleanupMergedWorktrees(workspacePath),
     readCleanupAfterDays: () => readCleanupAfterDays(workspacePath),
     listWorktreeDirs: () => {
       try {
-        return readdirSync(join(workspacePath, "worktrees"), {
-          withFileTypes: true,
-        })
-          .filter((entry) => entry.isDirectory())
+        return readdirSync(worktreesRoot, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory()) // symlinks are not directories here
           .map((entry) => entry.name);
       } catch {
         return [];
@@ -232,14 +291,45 @@ export function buildProductionDeps(
     },
     getScopedRepos: opts?.getScopedRepos ?? (() => []),
     statMtime: (dirname: string) =>
-      statSync(join(workspacePath, "worktrees", dirname)).mtime,
+      statSync(join(worktreesRoot, dirname)).mtime,
+    hasGitEntry: (dirname: string) => {
+      try {
+        lstatSync(join(worktreesRoot, dirname, ".git"));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    removeOrphanDir: async (dirname: string) => {
+      if (
+        dirname === "" ||
+        dirname === "." ||
+        dirname === ".." ||
+        dirname.includes("/") ||
+        dirname.includes("\\")
+      ) {
+        throw new Error("refusing to remove non-plain worktree name");
+      }
+      // Resolve the real worktrees/ root and require the target to sit
+      // directly under it. lstat (not stat) so a symlink entry is refused
+      // rather than followed; rm with recursive does not descend symlinks.
+      const realRoot = realpathSync(worktreesRoot);
+      const target = join(realRoot, dirname);
+      if (parentDir(target) !== realRoot) {
+        throw new Error("refusing to remove path outside worktrees/");
+      }
+      if (!lstatSync(target).isDirectory()) {
+        throw new Error("refusing to remove non-directory worktree entry");
+      }
+      rmSync(target, { recursive: true, force: true });
+    },
     removeWorktree: async (repo: string, dirname: string) => {
       await execFileAsync("git", [
         "-C",
         join(workspacePath, "repos", repo),
         "worktree",
         "remove",
-        join(workspacePath, "worktrees", dirname),
+        join(worktreesRoot, dirname),
         "--force",
       ]);
     },
