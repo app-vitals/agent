@@ -61,6 +61,8 @@ export interface GithubEnterpriseSettingsPageOpts {
   userEmail: string;
   /** Viewer is an admin (drives adminOnly sidebar items). */
   isAdmin?: boolean;
+  /** Viewer is an account owner (drives ownerOnly sidebar items). */
+  isOwner?: boolean;
   /** Settings sidebar nav; defaults to the base Platform nav. */
   nav?: SettingsNav;
   status: GheStatus;
@@ -299,6 +301,7 @@ export function renderGithubEnterpriseSettingsPage(
         buildSettingsNav({ githubEnterprise: true, templates: true }),
       active: BASE,
       isAdmin: opts.isAdmin ?? false,
+      isOwner: opts.isOwner ?? false,
       body: `${error}${notice}${intro}
     ${appCard("installer", status.installer, opts, lookupOnly)}
     ${appCard("lookup", status.lookup, opts, lookupOnly)}

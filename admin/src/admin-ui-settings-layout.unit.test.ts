@@ -111,7 +111,7 @@ describe("renderSettingsLayout", () => {
 
 describe("buildSettingsNav / firstVisibleSettingsItem (SGL-2.2)", () => {
   const both = { githubEnterprise: true, templates: true };
-  test("Platform section lists GHE (adminOnly) then Templates", () => {
+  test("Platform section lists GHE (ownerOnly) then Templates", () => {
     expect(buildSettingsNav(both)).toEqual({
       sections: [
         {
@@ -120,7 +120,7 @@ describe("buildSettingsNav / firstVisibleSettingsItem (SGL-2.2)", () => {
             {
               label: "GitHub Enterprise",
               path: "/admin/settings/github-enterprise",
-              adminOnly: true,
+              ownerOnly: true,
             },
             {
               label: "Templates",
@@ -176,12 +176,14 @@ describe("buildSettingsNav / firstVisibleSettingsItem (SGL-2.2)", () => {
     expect(firstVisibleSettingsItem(nav, "admin")?.label).toBe(
       "GitHub Enterprise",
     );
-    expect(firstVisibleSettingsItem(nav, "owner")?.label).toBe("Templates");
+    expect(firstVisibleSettingsItem(nav, "owner")?.label).toBe(
+      "GitHub Enterprise",
+    );
     expect(firstVisibleSettingsItem(nav, "member")).toBeUndefined();
     expect(
       firstVisibleSettingsItem(
         buildSettingsNav({ githubEnterprise: true }),
-        "owner",
+        "member",
       ),
     ).toBeUndefined();
   });
@@ -230,12 +232,13 @@ describe("filterSettingsNavForRole (ACM-7.2)", () => {
       s.items.map((i) => i.label),
     );
 
-  test("flags Templates and Slack config token ownerOnly", () => {
+  test("flags GitHub Enterprise, Templates and Slack config token ownerOnly", () => {
     const items = nav.sections.flatMap((s) => s.items);
     const flag = (l: string) => items.find((i) => i.label === l);
     expect(flag("Templates")?.ownerOnly).toBe(true);
     expect(flag("Slack config token")?.ownerOnly).toBe(true);
-    expect(flag("GitHub Enterprise")?.adminOnly).toBe(true);
+    expect(flag("GitHub Enterprise")?.ownerOnly).toBe(true);
+    expect(flag("GitHub Enterprise")?.adminOnly).toBeUndefined();
     expect(flag("Notifications")?.ownerOnly).toBeUndefined();
   });
   test("admin sees every item", () => {
@@ -253,6 +256,7 @@ describe("filterSettingsNavForRole (ACM-7.2)", () => {
     expect(labels("owner")).toEqual([
       "Account",
       "Notifications",
+      "GitHub Enterprise",
       "Slack config token",
       "Templates",
     ]);

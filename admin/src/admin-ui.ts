@@ -6322,6 +6322,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       api: githubEnterpriseApi,
       ...(accountServices ? { accounts: accountServices.accounts } : {}),
       accountCookieName: deps.accountCookieName,
+      callerScopeResolver,
       html,
     });
   }

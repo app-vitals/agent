@@ -76,9 +76,9 @@ describe("renderTemplatesPage settings shell (SGL-2.2)", () => {
     expect(html).toContain("Agent templates");
   });
 
-  it("hides the adminOnly GitHub Enterprise item from non-admins", () => {
-    const member = renderTemplatesPage(base);
-    expect(member).not.toContain(
+  it("shows the ownerOnly GitHub Enterprise item to owners and admins", () => {
+    const owner = renderTemplatesPage(base);
+    expect(owner).toContain(
       'class="settings-nav-link" href="/admin/settings/github-enterprise"',
     );
     const admin = renderTemplatesPage({ ...base, isAdmin: true });

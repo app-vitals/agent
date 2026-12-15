@@ -178,7 +178,7 @@ export function buildSettingsNav(
     platform.push({
       label: "GitHub Enterprise",
       path: SETTINGS_GHE_PATH,
-      adminOnly: true,
+      ownerOnly: true,
     });
   }
   if (opts.images) {

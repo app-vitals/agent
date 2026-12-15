@@ -4824,7 +4824,7 @@ export interface paths {
         };
         /**
          * GitHub Enterprise App status
-         * @description Admin-only. Metadata and key-set flag per role; never the key. Returns configured=false with null roles when nothing is set.
+         * @description Admin, or the owner of the account (browser session). Metadata and key-set flag per role; never the key. Returns configured=false with null roles when nothing is set.
          */
         get: {
             parameters: {
@@ -4885,7 +4885,7 @@ export interface paths {
         get?: never;
         /**
          * Create or replace the App for a role
-         * @description Admin-only. Stores the App id, slug, enterprise slug (installer) and the encrypted private key, and resets validation state. 422 when SHIPWRIGHT_ENCRYPTION_KEY is not configured.
+         * @description Admin, or the owner of the account (browser session). Stores the App id, slug, enterprise slug (installer) and the encrypted private key, and resets validation state. 422 when SHIPWRIGHT_ENCRYPTION_KEY is not configured.
          */
         put: {
             parameters: {
@@ -4955,7 +4955,7 @@ export interface paths {
         post?: never;
         /**
          * Remove the App for a role
-         * @description Admin-only. No-op when the role is not configured.
+         * @description Admin, or the owner of the account (browser session). No-op when the role is not configured.
          */
         delete: {
             parameters: {
@@ -5014,7 +5014,7 @@ export interface paths {
         put?: never;
         /**
          * Request a refresh of the GitHub cache
-         * @description Admin-only. Marks the cached GitHub repo lists stale and clears retry waits so the background refresher works them next, then returns at once. It makes no GitHub call and does not wait for the refresher; reload the page to see progress. The refresher still honours its per-org lease and rate-limit window.
+         * @description Admin, or the owner of the account (browser session). Marks the cached GitHub repo lists stale and clears retry waits so the background refresher works them next, then returns at once. It makes no GitHub call and does not wait for the refresher; reload the page to see progress. The refresher still honours its per-org lease and rate-limit window.
          */
         post: {
             parameters: {
@@ -5085,7 +5085,7 @@ export interface paths {
         put?: never;
         /**
          * Validate the App for a role
-         * @description Admin-only. Authenticates as the App and checks the required permission (installer: enterprise_organization_installations write; lookup: metadata read). The outcome is persisted and returned; GitHub failures are reported as status=error with a generic message.
+         * @description Admin, or the owner of the account (browser session). Authenticates as the App and checks the required permission (installer: enterprise_organization_installations write; lookup: metadata read). The outcome is persisted and returned; GitHub failures are reported as status=error with a generic message.
          */
         post: {
             parameters: {
@@ -5154,7 +5154,7 @@ export interface paths {
         };
         /**
          * List installable organizations
-         * @description Admin-only. Lists the enterprise's installable organizations, whether each has the lookup App installed, and (with agentId) whether each has that agent's App installed. Returns configured=false and no orgs when the installer App is not set.
+         * @description Admin, or the owner of the account (browser session). Lists the enterprise's installable organizations, whether each has the lookup App installed, and (with agentId) whether each has that agent's App installed. Returns configured=false and no orgs when the installer App is not set.
          */
         get: {
             parameters: {
@@ -5273,7 +5273,7 @@ export interface paths {
         put?: never;
         /**
          * Install an agent's App on an organization
-         * @description Admin-only. The App is chosen with `appId` (required, 422, when the agent has more than one App; 404 when the agent has no such App). Uses the App's stored client id when set; otherwise resolves the stored slug and looks the App up through the public GET /apps/{slug} to get its client id. Installs it on the org with the installer App. 422 for an agent with neither a stored client id nor a slug, and for a private App (not visible to the public lookup) with no stored client id; 409 when the installer App is not configured.
+         * @description Admin, or the owner of the account (browser session). The App is chosen with `appId` (required, 422, when the agent has more than one App; 404 when the agent has no such App). Uses the App's stored client id when set; otherwise resolves the stored slug and looks the App up through the public GET /apps/{slug} to get its client id. Installs it on the org with the installer App. 422 for an agent with neither a stored client id nor a slug, and for a private App (not visible to the public lookup) with no stored client id; 409 when the installer App is not configured.
          */
         post: {
             parameters: {
@@ -5396,7 +5396,7 @@ export interface paths {
         };
         /**
          * Uninstall an agent's App from an organization
-         * @description Admin-only. Finds the named App's installation on the org (`appId` is required when the agent has several Apps; the agent's other Apps' installations are untouched; matched by client id, slug or app id) and deletes it with the installer App, removes that org's repos from the agent's repos, blocks the agent's open tasks and PRs on them (both skipped when another App of the agent is still installed on the org) through the open-work port (a port failure is a warning) and writes one audit row (uninstall:org). `preview=true` lists the repos and open work that would be affected and changes nothing. 404 when the App is not installed on the org; 422 when more than 10 repos would be removed without `confirmRemovals=true`; 502 (with a failed audit row) when GitHub refuses.
+         * @description Admin, or the owner of the account (browser session). Finds the named App's installation on the org (`appId` is required when the agent has several Apps; the agent's other Apps' installations are untouched; matched by client id, slug or app id) and deletes it with the installer App, removes that org's repos from the agent's repos, blocks the agent's open tasks and PRs on them (both skipped when another App of the agent is still installed on the org) through the open-work port (a port failure is a warning) and writes one audit row (uninstall:org). `preview=true` lists the repos and open work that would be affected and changes nothing. 404 when the App is not installed on the org; 422 when more than 10 repos would be removed without `confirmRemovals=true`; 502 (with a failed audit row) when GitHub refuses.
          */
         delete: {
             parameters: {

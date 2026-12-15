@@ -8,6 +8,7 @@
  */
 
 import type { Context, Hono, MiddlewareHandler } from "hono";
+import { getCookie } from "hono/cookie";
 import type { AdminUIEnv } from "./admin-ui.ts";
 import {
   isUnknownAccountId,
@@ -20,6 +21,11 @@ import {
   renderGithubEnterpriseSettingsPage,
 } from "./admin-ui-github-enterprise-pages.ts";
 import type { SettingsNav } from "./admin-ui-settings-layout.ts";
+import {
+  type AccountActor,
+  type CallerScopeResolver,
+  resolveAccountActor,
+} from "./caller-scope.ts";
 import { readPrivateKeyField } from "./github-enterprise-pem-upload.ts";
 import { warningCodeFor } from "./github-enterprise-warnings.ts";
 
@@ -35,6 +41,11 @@ export interface AdminGithubEnterpriseRouteDeps {
   accounts?: AdminGithubEnterpriseRouteDepsAccounts;
   /** Navbar account cookie name; the page follows that selection. */
   accountCookieName?: string;
+  /**
+   * Resolves the caller's account and role so an account owner can use the
+   * page for their own account. Absent = admins only.
+   */
+  callerScopeResolver?: CallerScopeResolver;
   /** Settings sidebar nav (SGL-2.2). */
   settingsNav?: SettingsNav;
   html: (content: string, opts?: { status?: number }) => Response;
@@ -63,10 +74,33 @@ export function registerAdminGithubEnterpriseRoutes(
   app: Hono<AdminUIEnv>,
   deps: AdminGithubEnterpriseRouteDeps,
 ): void {
+  /**
+   * Who is acting. Admins keep the navbar account selection (`admin`); an
+   * owner is confined to their own account and any selector (query, form
+   * field or navbar cookie) naming another is `denied`, like members and
+   * callers without an account.
+   */
+  const actorOf = async (
+    c: Context<AdminUIEnv>,
+    explicit?: string,
+  ): Promise<AccountActor> => {
+    if (c.var.isAdmin === true) return { kind: "admin", accountId: undefined };
+    if (!deps.callerScopeResolver) return { kind: "denied" };
+    const scope = await deps.callerScopeResolver(c.var.userEmail, false);
+    return resolveAccountActor(scope, {
+      accountId: explicit,
+      account: c.req.query("account"),
+      accountIdQuery: c.req.query("accountId"),
+      cookie: deps.accountCookieName
+        ? getCookie(c, deps.accountCookieName)
+        : undefined,
+    });
+  };
+
+  const forbidden = () => new Response("Forbidden", { status: 403 });
+
   const requireAdmin: MiddlewareHandler<AdminUIEnv> = async (c, next) =>
-    c.var.isAdmin === true
-      ? next()
-      : new Response("Forbidden", { status: 403 });
+    (await actorOf(c)).kind === "denied" ? forbidden() : next();
 
   async function call<T>(
     c: Context<AdminUIEnv>,
@@ -112,6 +146,22 @@ export function registerAdminGithubEnterpriseRoutes(
   const scopeOf = async (c: Context<AdminUIEnv>, form?: FormData) => {
     let accountId: string | undefined;
     let unknown = false;
+    const actor = await actorOf(
+      c,
+      (form ? field(form, "accountId") : "") || undefined,
+    );
+    if (actor.kind === "denied") {
+      return { accountId, q: "", unknown, denied: true, actor };
+    }
+    if (actor.kind === "owner") {
+      return {
+        accountId: actor.accountId,
+        q: `accountId=${encodeURIComponent(actor.accountId)}`,
+        unknown,
+        denied: false,
+        actor,
+      };
+    }
     if (deps.accounts) {
       const accounts = await deps.accounts.listWithCounts().catch(() => []);
       const explicit = (form ? field(form, "accountId") : "") || undefined;
@@ -126,7 +176,7 @@ export function registerAdminGithubEnterpriseRoutes(
       );
     }
     const q = accountId ? `accountId=${encodeURIComponent(accountId)}` : "";
-    return { accountId, q, unknown };
+    return { accountId, q, unknown, denied: false, actor };
   };
   const accountNotFound = () =>
     new Response("Account not found", { status: 404 });
@@ -138,7 +188,8 @@ export function registerAdminGithubEnterpriseRoutes(
     flash: { error?: string; notice?: string; status?: number } = {},
     form?: FormData,
   ): Promise<Response> {
-    const { accountId, q } = await scopeOf(c, form);
+    const { accountId, q, denied, actor } = await scopeOf(c, form);
+    if (denied) return forbidden();
     const statusRes = await call<GheStatus>(
       c,
       "GET",
@@ -149,6 +200,7 @@ export function registerAdminGithubEnterpriseRoutes(
         renderGithubEnterpriseSettingsPage({
           userEmail: c.var.userEmail,
           isAdmin: c.var.isAdmin === true,
+          isOwner: actor.kind === "owner",
           ...(deps.settingsNav ? { nav: deps.settingsNav } : {}),
           status: { configured: false, installer: null, lookup: null },
           error: flash.error ?? statusRes.error,
@@ -174,6 +226,7 @@ export function registerAdminGithubEnterpriseRoutes(
       renderGithubEnterpriseSettingsPage({
         userEmail: c.var.userEmail,
         isAdmin: c.var.isAdmin === true,
+        isOwner: actor.kind === "owner",
         ...(deps.settingsNav ? { nav: deps.settingsNav } : {}),
         status,
         accountId,
@@ -214,7 +267,8 @@ export function registerAdminGithubEnterpriseRoutes(
     const role = c.req.param("role");
     if (!isRole(role)) return new Response("Not Found", { status: 404 });
     const form = await readForm(c);
-    const { q, unknown } = await scopeOf(c, form);
+    const { q, unknown, denied } = await scopeOf(c, form);
+    if (denied) return forbidden();
     if (unknown) return accountNotFound();
     const enterpriseSlug = field(form, "enterpriseSlug");
     const key = await readPrivateKeyField(form);
@@ -244,7 +298,8 @@ export function registerAdminGithubEnterpriseRoutes(
       const role = c.req.param("role");
       if (!isRole(role)) return new Response("Not Found", { status: 404 });
       const form = await readForm(c);
-      const { q, unknown } = await scopeOf(c, form);
+      const { q, unknown, denied } = await scopeOf(c, form);
+      if (denied) return forbidden();
       if (unknown) return accountNotFound();
       const r = await call<{ warnings?: string[] }>(
         c,
@@ -271,7 +326,8 @@ export function registerAdminGithubEnterpriseRoutes(
       const role = c.req.param("role");
       if (!isRole(role)) return new Response("Not Found", { status: 404 });
       const form = await readForm(c);
-      const { q, unknown } = await scopeOf(c, form);
+      const { q, unknown, denied } = await scopeOf(c, form);
+      if (denied) return forbidden();
       if (unknown) return accountNotFound();
       const r = await call(
         c,
