@@ -162,6 +162,66 @@ export function scopeCanConfigureAgent(
   );
 }
 
+/**
+ * "May configure this account": platform admins, or the owner of exactly that
+ * account. Members, owners of another account, callers with no account, an
+ * unknown role and an unknown/empty account id all fail closed.
+ */
+export function scopeCanConfigureAccount(
+  scope: CallerScope,
+  accountId: string | null | undefined,
+): boolean {
+  if (scope.kind === "all") return true;
+  return (
+    scope.role === "owner" &&
+    scope.accountId !== null &&
+    !!accountId &&
+    scope.accountId === accountId
+  );
+}
+
+/** Account selectors a page request may carry (all optional, raw values). */
+export interface AccountActorRequest {
+  /** Explicit account id (path, form field). */
+  accountId?: string | null;
+  /** `?account=` query value. */
+  account?: string | null;
+  /** `?accountId=` query alias. */
+  accountIdQuery?: string | null;
+  /** Navbar account cookie value. */
+  cookie?: string | null;
+}
+
+/** Who is acting on an account page: see {@link resolveAccountActor}. */
+export type AccountActor =
+  | { kind: "admin"; accountId: string | undefined }
+  | { kind: "owner"; accountId: string }
+  | { kind: "denied" };
+
+/**
+ * Resolves the actor for an owner-facing account page. A platform admin may
+ * pick any account (`accountId` is the first non-empty selector, or undefined
+ * for "all accounts"). An account owner is confined to their own account: any
+ * selector naming another account is `denied`, and an empty value (the "all
+ * accounts" choice) is ignored rather than honored. Members, callers without
+ * an account and an unknown role are `denied`.
+ */
+export function resolveAccountActor(
+  scope: CallerScope,
+  req: AccountActorRequest = {},
+): AccountActor {
+  const selectors = [req.accountId, req.account, req.accountIdQuery, req.cookie]
+    .map((v) => (typeof v === "string" ? v.trim() : ""))
+    .filter((v) => v !== "");
+  if (scope.kind === "all") {
+    return { kind: "admin", accountId: selectors[0] };
+  }
+  const own = scope.accountId;
+  if (scope.role !== "owner" || own === null || !own) return { kind: "denied" };
+  if (selectors.some((v) => v !== own)) return { kind: "denied" };
+  return { kind: "owner", accountId: own };
+}
+
 /** @deprecated Use scopeCanAdministerAgent (identical behavior). */
 export function scopeCanManageAgent(
   scope: CallerScope,

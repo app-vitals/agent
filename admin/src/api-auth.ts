@@ -68,6 +68,11 @@ export interface AdminAuthEnvVariables {
    * middleware has already verified AgentMember access to the route's agent.
    */
   callerEmail?: string;
+  /**
+   * Account the caller owns. Set only by the owner-aware middleware, for a
+   * non-admin browser session whose AccountMember.role is `owner`.
+   */
+  ownedAccountId?: string;
 }
 
 export type AdminAuthEnv = {
@@ -212,6 +217,26 @@ export function requireAdminOrPlatformReader(c: AdminOrScopeReader): void {
   if (c.get("isAdmin") !== true && !isPlatformCaller(c)) {
     throw new ForbiddenError("Admin access required");
   }
+}
+
+export interface AccountConfigureReader {
+  get: (k: "isAdmin" | "ownedAccountId") => unknown;
+}
+
+/**
+ * Handler guard used in place of an admin-only check on owner-facing account
+ * routes: passes for an admin, or when the owned account recorded by the
+ * owner-aware middleware equals `accountId` (the account in the path or
+ * query). Throws ForbiddenError otherwise, including for an empty id.
+ */
+export function requireAccountConfigure(
+  c: AccountConfigureReader,
+  accountId: string | null | undefined,
+): void {
+  if (c.get("isAdmin") === true) return;
+  const owned = c.get("ownedAccountId");
+  if (typeof owned === "string" && owned !== "" && owned === accountId) return;
+  throw new ForbiddenError("Account owner or admin access required");
 }
 
 export interface RequireScopeOptions {
@@ -554,4 +579,96 @@ export function createAdminAuthFactory(common: AdminAuthCommonDeps) {
     extra?: Omit<AdminAuthDeps, keyof AdminAuthCommonDeps>,
   ): MiddlewareHandler<AdminAuthEnv> =>
     createAdminAuthMiddleware({ ...common, ...extra });
+}
+
+/** Extra dependencies of the owner-aware middleware. */
+export type OwnerAwareAuthExtra = Omit<
+  AdminAuthDeps,
+  keyof AdminAuthCommonDeps
+> & {
+  /** Required: resolves the session caller's account and role. */
+  callerScopeResolver: CallerScopeResolver;
+};
+
+/**
+ * Like createAdminAuthFactory, but the middleware also admits a browser
+ * session whose caller owns an account, recording it as `ownedAccountId` for
+ * handlers to check with requireAccountConfigure. Admin keys and admin
+ * sessions behave exactly as with createAdminAuthMiddleware. Every other
+ * caller is denied: non-admin bearer keys and agent tokens (403), member
+ * sessions and sessions with no account (403), no credentials or a bad
+ * session (401).
+ */
+export function createOwnerAwareAuthFactory(common: AdminAuthCommonDeps) {
+  return (extra: OwnerAwareAuthExtra): MiddlewareHandler<AdminAuthEnv> => {
+    const inner = createAdminAuthMiddleware({ ...common, ...extra });
+    return async (c, next) => {
+      const bearer = c.req.header("Authorization") !== undefined;
+      let session: { email: string; isAdmin: boolean } | null = null;
+      if (!bearer) {
+        session = await readSession(c, { ...common, ...extra });
+        if (!session) return c.json({ error: "Unauthorized" }, 401);
+      }
+      if (bearer || session?.isAdmin) {
+        let admitted = false;
+        const res = await inner(c, async () => {
+          admitted = true;
+        });
+        if (!admitted) return res;
+        // Only an admin bearer key passes; agent tokens and scoped keys do not.
+        if (c.get("isAdmin") !== true)
+          return c.json({ error: "Forbidden" }, 403);
+        return next();
+      }
+      const email = session?.email ?? "";
+      const scope = await extra.callerScopeResolver(email, false);
+      if (
+        scope.kind !== "scoped" ||
+        scope.role !== "owner" ||
+        !scope.accountId
+      ) {
+        return c.json({ error: "Forbidden" }, 403);
+      }
+      c.set("isAdmin", false);
+      c.set("caller", { name: email, scope: "session" });
+      c.set("callerEmail", email);
+      c.set("ownedAccountId", scope.accountId);
+      return next();
+    };
+  };
+}
+
+/** Verified session cookie → email and admin flag, or null when invalid. */
+async function readSession(
+  c: Parameters<MiddlewareHandler<AdminAuthEnv>>[0],
+  deps: Pick<AdminAuthDeps, "sessionSecret" | "isAdminSession">,
+): Promise<{ email: string; isAdmin: boolean } | null> {
+  const token = getCookie(c, SESSION_COOKIE);
+  if (!token) return null;
+  try {
+    const payload = (await verify(
+      token,
+      deps.sessionSecret,
+      "HS256",
+    )) as Record<string, unknown>;
+    if (
+      typeof payload.userId !== "string" ||
+      !payload.userId ||
+      typeof payload.email !== "string" ||
+      !payload.email
+    ) {
+      return null;
+    }
+    const email = payload.email.toLowerCase();
+    const isAdmin = deps.isAdminSession
+      ? deps.isAdminSession({
+          userId: payload.userId,
+          email,
+          isAdmin: payload.isAdmin === true,
+        })
+      : payload.isAdmin === true;
+    return { email, isAdmin };
+  } catch {
+    return null;
+  }
 }
