@@ -681,6 +681,7 @@ export async function startAdmin(
         adminApiKeys,
         isAdminSession: isAdminSessionFn,
         agentTokenService,
+        callerScopeResolver,
       }
     : null;
   // GLC-2.4: the github-enterprise Refresh action marks the cache stale (DB

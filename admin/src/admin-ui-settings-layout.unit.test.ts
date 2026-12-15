@@ -212,6 +212,7 @@ describe("buildSettingsNav / firstVisibleSettingsItem (SGL-2.2)", () => {
 describe("filterSettingsNavForRole (ACM-7.2)", () => {
   const nav = buildSettingsNav({
     githubEnterprise: true,
+    images: true,
     templates: true,
     slackConfigToken: true,
     accounts: true,
@@ -230,9 +231,13 @@ describe("filterSettingsNavForRole (ACM-7.2)", () => {
       s.items.map((i) => i.label),
     );
 
-  test("flags Templates and Slack config token ownerOnly", () => {
+  test("flags Registries, Images, Templates and Slack config token ownerOnly", () => {
     const items = nav.sections.flatMap((s) => s.items);
     const flag = (l: string) => items.find((i) => i.label === l);
+    expect(flag("Registries")?.ownerOnly).toBe(true);
+    expect(flag("Registries")?.adminOnly).toBeUndefined();
+    expect(flag("Images")?.ownerOnly).toBe(true);
+    expect(flag("Images")?.adminOnly).toBeUndefined();
     expect(flag("Templates")?.ownerOnly).toBe(true);
     expect(flag("Slack config token")?.ownerOnly).toBe(true);
     expect(flag("GitHub Enterprise")?.adminOnly).toBe(true);
@@ -244,6 +249,8 @@ describe("filterSettingsNavForRole (ACM-7.2)", () => {
       "Accounts",
       "Notifications",
       "GitHub Enterprise",
+      "Registries",
+      "Images",
       "Slack config token",
       "Templates",
       "System crons",
@@ -253,12 +260,16 @@ describe("filterSettingsNavForRole (ACM-7.2)", () => {
     expect(labels("owner")).toEqual([
       "Account",
       "Notifications",
+      "Registries",
+      "Images",
       "Slack config token",
       "Templates",
     ]);
   });
   test("member sees only unflagged items and not Account", () => {
     expect(labels("member")).toEqual(["Notifications"]);
+    expect(labels("member")).not.toContain("Registries");
+    expect(labels("member")).not.toContain("Images");
   });
   test("no role behaves like a member except Account is left to the caller", () => {
     expect(labels(null)).toContain("Notifications");

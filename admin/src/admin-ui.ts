@@ -6306,6 +6306,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       requireAuth,
       api: accountImagesApi,
       accounts: accountServices.accounts,
+      callerScopeResolver,
       accountCookieName: deps.accountCookieName,
       settingsNav,
       ...(latestPlatformVersion

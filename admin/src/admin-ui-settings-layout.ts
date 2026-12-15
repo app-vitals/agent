@@ -183,8 +183,8 @@ export function buildSettingsNav(
   }
   if (opts.images) {
     platform.push(
-      { label: "Registries", path: SETTINGS_REGISTRIES_PATH, adminOnly: true },
-      { label: "Images", path: SETTINGS_IMAGES_PATH, adminOnly: true },
+      { label: "Registries", path: SETTINGS_REGISTRIES_PATH, ownerOnly: true },
+      { label: "Images", path: SETTINGS_IMAGES_PATH, ownerOnly: true },
     );
   }
   if (opts.auditEvents) {
