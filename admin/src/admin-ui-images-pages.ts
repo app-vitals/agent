@@ -116,6 +116,7 @@ function layout(
       nav: o.nav ?? buildSettingsNav({ images: true }),
       active,
       isAdmin: o.isAdmin ?? false,
+      isOwner: true,
       body: `${flash(o)}${accountLine(o)}${body}`,
     }),
   });

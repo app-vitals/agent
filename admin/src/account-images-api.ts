@@ -7,7 +7,8 @@
  *   POST/GET        /accounts/{accountId}/images
  *   GET/DELETE      /accounts/{accountId}/images/{imageId}
  *   POST            /accounts/{accountId}/images/{imageId}/re-resolve
- * Reads: admin or platform.read/platform.ops. Writes: admin only.
+ * Reads: admin, platform.read/platform.ops, or the owner of the path account.
+ * Writes: admin, or the owner of the path account (browser session only).
  *
  * A registry's pull credential is write-only: responses carry `hasCredential`
  * and never the value, and nothing here logs or audits it.
@@ -28,10 +29,13 @@ import {
   type AdminApiKey,
   type AdminAuthEnv,
   createAdminAuthFactory,
-  requireAdminOrPlatformReader,
+  createOwnerAwareAuthFactory,
+  isPlatformCaller,
+  requireAccountConfigure,
 } from "./api-auth.ts";
 import { stageConfigAudit } from "./audit-config-detail.ts";
-import { ApiError, ForbiddenError } from "./errors.ts";
+import type { CallerScopeResolver } from "./caller-scope.ts";
+import { ApiError } from "./errors.ts";
 import { ErrorSchema } from "./openapi-schemas.ts";
 
 export interface AccountImagesApiDeps {
@@ -46,6 +50,12 @@ export interface AccountImagesApiDeps {
   /** Re-derives the session admin flag from the allow-list per request. */
   isAdminSession?: IsAdminSession;
   agentTokenService: Pick<AgentTokenService, "validate">;
+  /**
+   * Resolves a browser session's account and role. When set, the owner of the
+   * path account may call these routes with their session; absent, only
+   * admins and platform readers (reads) are admitted, as before.
+   */
+  callerScopeResolver?: CallerScopeResolver;
 }
 
 // ─── Schemas ──────────────────────────────────────────────────────────────────
@@ -55,7 +65,8 @@ const jsonError = { content: { "application/json": { schema: ErrorSchema } } };
 const errorResponses = {
   401: { description: "Unauthorized", ...jsonError },
   403: {
-    description: "Forbidden (not an admin or platform reader)",
+    description:
+      "Forbidden (not an admin, platform reader or owner of the account)",
     ...jsonError,
   },
   404: { description: "Not found", ...jsonError },
@@ -165,7 +176,7 @@ const createRegistryRoute = createRoute({
   tags: ["accounts"],
   summary: "Add a registry to an account",
   description:
-    "Admin-only. The optional pull credential is encrypted at rest and never returned.",
+    "Admin or the account owner. The optional pull credential is encrypted at rest and never returned.",
   request: {
     params: AccountParamSchema,
     body: {
@@ -188,7 +199,7 @@ const listRegistriesRoute = createRoute({
   path: "/accounts/{accountId}/registries",
   tags: ["accounts"],
   summary: "List an account's registries",
-  description: "Admin or platform.read/platform.ops.",
+  description: "Admin, platform.read/platform.ops, or the account owner.",
   request: { params: AccountParamSchema },
   responses: {
     200: {
@@ -208,7 +219,8 @@ const deleteRegistryRoute = createRoute({
   path: "/accounts/{accountId}/registries/{registryId}",
   tags: ["accounts"],
   summary: "Delete a registry",
-  description: "Admin-only. Refused (409) while the registry has images.",
+  description:
+    "Admin or the account owner. Refused (409) while the registry has images.",
   request: { params: RegistryParamSchema },
   responses: {
     204: { description: "Deleted" },
@@ -223,7 +235,7 @@ const updateRegistryCredentialRoute = createRoute({
   tags: ["accounts"],
   summary: "Replace or clear a registry's pull credential",
   description:
-    "Admin-only. The credential is encrypted at rest and never returned; null clears it. Agents pick up the change on their next reconcile.",
+    "Admin or the account owner. The credential is encrypted at rest and never returned; null clears it. Agents pick up the change on their next reconcile.",
   request: {
     params: RegistryParamSchema,
     body: {
@@ -248,7 +260,7 @@ const registerImageRoute = createRoute({
   tags: ["accounts"],
   summary: "Register an image",
   description:
-    "Admin-only. Resolves the tag to a digest through the registry client and stores the digest with the entered tag. The registry must be on the account's list (404 otherwise) and the repository under its prefix (422). Nothing is stored when resolution fails (422 for an unknown image or rejected credential, 502 when the registry is unreachable).",
+    "Admin or the account owner. Resolves the tag to a digest through the registry client and stores the digest with the entered tag. The registry must be on the account's list (404 otherwise) and the repository under its prefix (422). Nothing is stored when resolution fails (422 for an unknown image or rejected credential, 502 when the registry is unreachable).",
   request: {
     params: AccountParamSchema,
     body: {
@@ -273,7 +285,7 @@ const listImagesRoute = createRoute({
   path: "/accounts/{accountId}/images",
   tags: ["accounts"],
   summary: "List an account's images",
-  description: "Admin or platform.read/platform.ops.",
+  description: "Admin, platform.read/platform.ops, or the account owner.",
   request: { params: AccountParamSchema },
   responses: {
     200: {
@@ -293,7 +305,7 @@ const getImageRoute = createRoute({
   path: "/accounts/{accountId}/images/{imageId}",
   tags: ["accounts"],
   summary: "Get an image",
-  description: "Admin or platform.read/platform.ops.",
+  description: "Admin, platform.read/platform.ops, or the account owner.",
   request: { params: ImageParamSchema },
   responses: {
     200: {
@@ -309,7 +321,8 @@ const deleteImageRoute = createRoute({
   path: "/accounts/{accountId}/images/{imageId}",
   tags: ["accounts"],
   summary: "Delete an image",
-  description: "Admin-only. Refused (409) while an agent uses the image.",
+  description:
+    "Admin or the account owner. Refused (409) while an agent uses the image.",
   request: { params: ImageParamSchema },
   responses: {
     204: { description: "Deleted" },
@@ -324,7 +337,7 @@ const reResolveImageRoute = createRoute({
   tags: ["accounts"],
   summary: "Re-resolve an image's tag",
   description:
-    "Admin-only. Resolves the stored tag again and records the new digest, resolution time and platform base version (when readable). The stored image is unchanged when resolution fails.",
+    "Admin or the account owner. Resolves the stored tag again and records the new digest, resolution time and platform base version (when readable). The stored image is unchanged when resolution fails.",
   request: { params: ImageParamSchema },
   responses: {
     200: {
@@ -406,25 +419,40 @@ export function createAccountImagesApp(
   });
 
   // "/accounts/*" also matches the bare "/accounts" path in Hono.
-  app.use(
-    "/accounts/*",
-    createAdminAuthFactory({
-      sessionSecret: deps.sessionSecret,
-      agentTokenService: deps.agentTokenService,
-      adminApiKeys: deps.adminApiKeys,
-      isAdminSession: deps.isAdminSession,
-    })(),
+  const authFactoryDeps = {
+    sessionSecret: deps.sessionSecret,
+    agentTokenService: deps.agentTokenService,
+    adminApiKeys: deps.adminApiKeys,
+    isAdminSession: deps.isAdminSession,
+  };
+  const adminAuth = createAdminAuthFactory(authFactoryDeps)();
+  const ownerAwareAuth = deps.callerScopeResolver
+    ? createOwnerAwareAuthFactory(authFactoryDeps)({
+        callerScopeResolver: deps.callerScopeResolver,
+      })
+    : undefined;
+  // Bearer callers (admin keys, platform readers, agent tokens) keep the
+  // admin middleware; only a browser session goes through the owner-aware one.
+  app.use("/accounts/*", (c, next) =>
+    ownerAwareAuth && c.req.header("Authorization") === undefined
+      ? ownerAwareAuth(c, next)
+      : adminAuth(c, next),
   );
 
-  const requireAdmin = (c: { get: (k: "isAdmin") => unknown }) => {
-    if (c.get("isAdmin") !== true) {
-      throw new ForbiddenError("Admin access required");
-    }
+  type AuthReader = Parameters<typeof requireAccountConfigure>[0] &
+    Parameters<typeof isPlatformCaller>[0];
+  /** Writes: admin, or the owner of the path account. */
+  const requireWrite = (c: AuthReader, accountId: string) =>
+    requireAccountConfigure(c, accountId);
+  /** Reads: also open to platform.read / platform.ops keys. */
+  const requireRead = (c: AuthReader, accountId: string) => {
+    if (isPlatformCaller(c)) return;
+    requireAccountConfigure(c, accountId);
   };
 
   app.openapi(createRegistryRoute, async (c) => {
-    requireAdmin(c);
     const { accountId } = c.req.valid("param");
+    requireWrite(c, accountId);
     const body = c.req.valid("json");
     const registry = await registries.create(accountId, body);
     stageConfigAudit(
@@ -439,21 +467,22 @@ export function createAccountImagesApp(
   });
 
   app.openapi(listRegistriesRoute, async (c) => {
-    requireAdminOrPlatformReader(c);
-    const list = await registries.list(c.req.valid("param").accountId);
+    const { accountId } = c.req.valid("param");
+    requireRead(c, accountId);
+    const list = await registries.list(accountId);
     return c.json({ registries: list.map(serializeRegistry) }, 200);
   });
 
   app.openapi(deleteRegistryRoute, async (c) => {
-    requireAdmin(c);
     const { accountId, registryId } = c.req.valid("param");
+    requireWrite(c, accountId);
     await registries.delete(accountId, registryId);
     return c.body(null, 204);
   });
 
   app.openapi(updateRegistryCredentialRoute, async (c) => {
-    requireAdmin(c);
     const { accountId, registryId } = c.req.valid("param");
+    requireWrite(c, accountId);
     const { credential } = c.req.valid("json");
     const registry = await registries.updateCredential(
       accountId,
@@ -469,8 +498,8 @@ export function createAccountImagesApp(
   });
 
   app.openapi(registerImageRoute, async (c) => {
-    requireAdmin(c);
     const { accountId } = c.req.valid("param");
+    requireWrite(c, accountId);
     const body = c.req.valid("json");
     const image = await registration.register(accountId, body);
     stageConfigAudit(
@@ -482,27 +511,28 @@ export function createAccountImagesApp(
   });
 
   app.openapi(listImagesRoute, async (c) => {
-    requireAdminOrPlatformReader(c);
-    const list = await images.list(c.req.valid("param").accountId);
+    const { accountId } = c.req.valid("param");
+    requireRead(c, accountId);
+    const list = await images.list(accountId);
     return c.json({ images: list.map(serializeImage) }, 200);
   });
 
   app.openapi(getImageRoute, async (c) => {
-    requireAdminOrPlatformReader(c);
     const { accountId, imageId } = c.req.valid("param");
+    requireRead(c, accountId);
     return c.json(serializeImage(await images.get(accountId, imageId)), 200);
   });
 
   app.openapi(deleteImageRoute, async (c) => {
-    requireAdmin(c);
     const { accountId, imageId } = c.req.valid("param");
+    requireWrite(c, accountId);
     await images.delete(accountId, imageId);
     return c.body(null, 204);
   });
 
   app.openapi(reResolveImageRoute, async (c) => {
-    requireAdmin(c);
     const { accountId, imageId } = c.req.valid("param");
+    requireWrite(c, accountId);
     const image = await registration.reResolve(accountId, imageId);
     return c.json(serializeImage(image), 200);
   });

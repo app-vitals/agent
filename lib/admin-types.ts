@@ -6181,7 +6181,7 @@ export interface paths {
         };
         /**
          * List an account's registries
-         * @description Admin or platform.read/platform.ops.
+         * @description Admin, platform.read/platform.ops, or the account owner.
          */
         get: {
             parameters: {
@@ -6214,7 +6214,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6237,7 +6237,7 @@ export interface paths {
         put?: never;
         /**
          * Add a registry to an account
-         * @description Admin-only. The optional pull credential is encrypted at rest and never returned.
+         * @description Admin or the account owner. The optional pull credential is encrypted at rest and never returned.
          */
         post: {
             parameters: {
@@ -6281,7 +6281,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6328,7 +6328,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a registry
-         * @description Admin-only. Refused (409) while the registry has images.
+         * @description Admin or the account owner. Refused (409) while the registry has images.
          */
         delete: {
             parameters: {
@@ -6358,7 +6358,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6402,7 +6402,7 @@ export interface paths {
         get?: never;
         /**
          * Replace or clear a registry's pull credential
-         * @description Admin-only. The credential is encrypted at rest and never returned; null clears it. Agents pick up the change on their next reconcile.
+         * @description Admin or the account owner. The credential is encrypted at rest and never returned; null clears it. Agents pick up the change on their next reconcile.
          */
         put: {
             parameters: {
@@ -6447,7 +6447,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6483,7 +6483,7 @@ export interface paths {
         };
         /**
          * List an account's images
-         * @description Admin or platform.read/platform.ops.
+         * @description Admin, platform.read/platform.ops, or the account owner.
          */
         get: {
             parameters: {
@@ -6516,7 +6516,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6539,7 +6539,7 @@ export interface paths {
         put?: never;
         /**
          * Register an image
-         * @description Admin-only. Resolves the tag to a digest through the registry client and stores the digest with the entered tag. The registry must be on the account's list (404 otherwise) and the repository under its prefix (422). Nothing is stored when resolution fails (422 for an unknown image or rejected credential, 502 when the registry is unreachable).
+         * @description Admin or the account owner. Resolves the tag to a digest through the registry client and stores the digest with the entered tag. The registry must be on the account's list (404 otherwise) and the repository under its prefix (422). Nothing is stored when resolution fails (422 for an unknown image or rejected credential, 502 when the registry is unreachable).
          */
         post: {
             parameters: {
@@ -6583,7 +6583,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6645,7 +6645,7 @@ export interface paths {
         };
         /**
          * Get an image
-         * @description Admin or platform.read/platform.ops.
+         * @description Admin, platform.read/platform.ops, or the account owner.
          */
         get: {
             parameters: {
@@ -6677,7 +6677,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6701,7 +6701,7 @@ export interface paths {
         post?: never;
         /**
          * Delete an image
-         * @description Admin-only. Refused (409) while an agent uses the image.
+         * @description Admin or the account owner. Refused (409) while an agent uses the image.
          */
         delete: {
             parameters: {
@@ -6731,7 +6731,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6776,7 +6776,7 @@ export interface paths {
         put?: never;
         /**
          * Re-resolve an image's tag
-         * @description Admin-only. Resolves the stored tag again and records the new digest, resolution time and platform base version (when readable). The stored image is unchanged when resolution fails.
+         * @description Admin or the account owner. Resolves the stored tag again and records the new digest, resolution time and platform base version (when readable). The stored image is unchanged when resolution fails.
          */
         post: {
             parameters: {
@@ -6808,7 +6808,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Forbidden (not an admin or platform reader) */
+                /** @description Forbidden (not an admin, platform reader or owner of the account) */
                 403: {
                     headers: {
                         [name: string]: unknown;
