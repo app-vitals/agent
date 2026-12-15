@@ -7,7 +7,9 @@
 import { describe, expect, it } from "bun:test";
 import { createAccountAllowedServicesApp } from "./account-allowed-services-api.ts";
 import type { AllowedServiceView } from "./account-service-allowlist.ts";
+import { makeSessionCookie } from "./admin-ui.fixtures.ts";
 import { parseAdminApiKeys } from "./api-auth.ts";
+import type { CallerScope } from "./caller-scope.ts";
 import { ConflictError, NotFoundError } from "./errors.ts";
 
 const ADMIN_KEY = "admin-key";
@@ -32,10 +34,36 @@ function view(over: Partial<AllowedServiceView> = {}): AllowedServiceView {
   };
 }
 
+const SECRET = "s".repeat(32);
+
+/** Scope per session email: an owner of acct1, an owner of acct2, a member. */
+const SCOPES: Record<string, CallerScope> = {
+  "owner@x.com": {
+    kind: "scoped",
+    accountId: "acct1",
+    agentIds: [],
+    role: "owner",
+  },
+  "other@x.com": {
+    kind: "scoped",
+    accountId: "acct2",
+    agentIds: [],
+    role: "owner",
+  },
+  "member@x.com": {
+    kind: "scoped",
+    accountId: "acct1",
+    agentIds: [],
+    role: "member",
+  },
+};
+
 function build() {
   const calls: string[] = [];
   const app = createAccountAllowedServicesApp({
-    sessionSecret: "s".repeat(32),
+    sessionSecret: SECRET,
+    callerScopeResolver: async (email: string) =>
+      SCOPES[email] ?? { kind: "scoped", accountId: null, agentIds: [] },
     adminApiKeys: parseAdminApiKeys(
       `admin:${ADMIN_KEY}:*,reader:${READ_KEY}:platform.read,scoped:${SCOPED_KEY}:agent-1`,
     ),
@@ -60,6 +88,7 @@ function build() {
           accountId,
           repository: input.repository,
           tag: input.tag,
+          approvedBy: input.approvedBy ?? null,
         });
       },
     },
@@ -150,5 +179,91 @@ describe("account allowed services API", () => {
       body.suggestions.map((s: { repository: string }) => s.repository),
     ).toEqual(["postgres", "redis", "mysql", "mongo", "rabbitmq"]);
     expect(calls).toEqual([]);
+  });
+
+  describe("account owners (browser session)", () => {
+    const session = async (email: string, isAdmin = false) => ({
+      Cookie: `admin_session=${await makeSessionCookie(SECRET, "u", email, isAdmin)}`,
+      "Content-Type": "application/json",
+    });
+    const body = JSON.stringify({
+      registryId: "reg1",
+      repository: "postgres",
+      tag: "16",
+    });
+
+    it("lets an owner list, add and remove for their own account", async () => {
+      const { app, calls } = build();
+      const headers = await session("owner@x.com");
+      expect((await app.request(BASE, { headers })).status).toBe(200);
+      expect(
+        (await app.request(BASE, { method: "POST", headers, body })).status,
+      ).toBe(201);
+      expect(
+        (await app.request(`${BASE}/e1`, { method: "DELETE", headers })).status,
+      ).toBe(204);
+      expect(
+        (await app.request(`${BASE}/suggestions`, { headers })).status,
+      ).toBe(200);
+      expect(calls).toEqual([
+        "list:acct1",
+        "add:acct1:postgres:16",
+        "remove:acct1:e1",
+      ]);
+    });
+
+    it("attributes an owner's add to the owner", async () => {
+      const { app } = build();
+      const res = await app.request(BASE, {
+        method: "POST",
+        headers: await session("owner@x.com"),
+        body,
+      });
+      expect((await res.json()).approvedBy).toBe("owner@x.com");
+    });
+
+    it("gives another account's owner 403 on every route", async () => {
+      const { app, calls } = build();
+      const headers = await session("other@x.com");
+      expect((await app.request(BASE, { headers })).status).toBe(403);
+      expect(
+        (await app.request(BASE, { method: "POST", headers, body })).status,
+      ).toBe(403);
+      expect(
+        (await app.request(`${BASE}/e1`, { method: "DELETE", headers })).status,
+      ).toBe(403);
+      expect(
+        (await app.request(`${BASE}/suggestions`, { headers })).status,
+      ).toBe(403);
+      expect(calls).toEqual([]);
+    });
+
+    it("gives a member 403 and an unknown session 401", async () => {
+      const { app, calls } = build();
+      const headers = await session("member@x.com");
+      expect((await app.request(BASE, { headers })).status).toBe(403);
+      expect(
+        (await app.request(BASE, { method: "POST", headers, body })).status,
+      ).toBe(403);
+      expect((await app.request(BASE)).status).toBe(401);
+      expect(calls).toEqual([]);
+    });
+
+    it("keeps admin sessions and admin keys working for any account", async () => {
+      const { app } = build();
+      const headers = await session("admin@x.com", true);
+      expect((await app.request(BASE, { headers })).status).toBe(200);
+      expect(
+        (await app.request(BASE, { method: "POST", headers, body })).status,
+      ).toBe(201);
+    });
+
+    it("does not let an owner's session reach another account's path", async () => {
+      const { app } = build();
+      const res = await app.request("/accounts/acct2/allowed-services", {
+        headers: await session("owner@x.com"),
+      });
+      expect(res.status).toBe(403);
+    });
   });
 });

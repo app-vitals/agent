@@ -74,6 +74,7 @@ function buildRoot(): Hono {
     accounts: allDeps,
     principals: allDeps,
     accountImages: allDeps,
+    accountAllowedServices: allDeps,
     accountRepoLookup: allDeps,
     templates: allDeps,
     githubEnterprise: allDeps,

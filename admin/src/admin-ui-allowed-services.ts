@@ -3,7 +3,8 @@
  * GET/POST /admin/settings/allowed-services: the account service allowlist
  * page (AENV-2.4). A thin UI over AllowedServiceAdder and
  * AccountServiceAllowlist (the services behind the AENV-2.3 API). Platform
- * admins only; everyone else gets 403.
+ * platform admins (any account) and account owners (their own account only);
+ * everyone else gets 403.
  *
  * Adding is lookup (GET ?ref=&lookup=1, resolves the digest, stores nothing)
  * then confirm (POST /add, which fails if the tag moved since the lookup).
@@ -17,6 +18,7 @@ import {
 } from "./account-allowed-services.ts";
 import type { AccountRegistryService } from "./account-images.ts";
 import type { AccountServiceAllowlist } from "./account-service-allowlist.ts";
+import type { AccountMemberService } from "./account-members.ts";
 import type { AccountService } from "./accounts.ts";
 import type { AdminUIEnv } from "./admin-ui.ts";
 import {
@@ -39,7 +41,8 @@ export interface AdminAllowedServicesRouteDeps {
   allowlist: Pick<AccountServiceAllowlist, "list" | "remove">;
   adder: Pick<AllowedServiceAdder, "resolve" | "add">;
   registries: Pick<AccountRegistryService, "list">;
-  accounts: Pick<AccountService, "listWithCounts">;
+  accounts: Pick<AccountService, "listWithCounts" | "getByMemberEmail">;
+  members: Pick<AccountMemberService, "getByEmail">;
   /** Navbar account cookie name; the page follows that selection. */
   accountCookieName?: string;
   settingsNav?: SettingsNav;
@@ -68,7 +71,7 @@ export function registerAdminAllowedServicesRoutes(
   async function renderPage(
     c: Context<AdminUIEnv>,
     accountId: string,
-    accounts: Awaited<ReturnType<typeof deps.accounts.listWithCounts>>,
+    accounts: readonly { id: string; name: string }[],
     flash: Flash = {},
   ): Promise<Response> {
     const [entries, registries] = await Promise.all([
@@ -78,7 +81,7 @@ export function registerAdminAllowedServicesRoutes(
     const hostOf = new Map(registries.map((r) => [r.id, r.host]));
     const opts: AllowedServicesPageOpts = {
       userEmail: c.var.userEmail,
-      isAdmin: true,
+      isAdmin: c.var.isAdmin === true,
       ...(deps.settingsNav ? { nav: deps.settingsNav } : {}),
       accountOptions: accounts.map((a) => ({ value: a.id, label: a.name })),
       accountId,
@@ -107,13 +110,26 @@ export function registerAdminAllowedServicesRoutes(
     });
   }
 
-  /** The account being edited, or a Response (403 / 404). */
+  /**
+   * The account being edited, or a Response (403 / 404). Admins pick any
+   * account; an owner is confined to their own and never sees the others.
+   */
   async function resolveAccount(
     c: Context<AdminUIEnv>,
     requested: string | undefined,
     strict: boolean,
   ) {
-    if (c.var.isAdmin !== true) return forbidden();
+    if (c.var.isAdmin !== true) {
+      const me = await deps.members.getByEmail(c.var.userEmail);
+      if (me?.role !== "owner") return forbidden();
+      const own = await deps.accounts.getByMemberEmail(c.var.userEmail);
+      if (!own) return forbidden();
+      if (requested && requested !== own.id) return forbidden();
+      return {
+        accountId: own.id,
+        accounts: [{ id: own.id, name: own.name }],
+      };
+    }
     const accounts = await deps.accounts.listWithCounts();
     if (strict && isUnknownAccountId(accounts, requested)) {
       return new Response("Account not found", { status: 404 });

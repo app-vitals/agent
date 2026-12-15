@@ -210,6 +210,21 @@ export const AUDIT_ACTIONS_CONFIG: readonly AuditActionEntry[] = [
     accountParam: "accountId",
   },
   {
+    method: "POST",
+    path: "/accounts/:accountId/allowed-services",
+    action: "allowed-service.add",
+    targetType: "allowed-service",
+    accountParam: "accountId",
+  },
+  {
+    method: "DELETE",
+    path: "/accounts/:accountId/allowed-services/:id",
+    action: "allowed-service.remove",
+    targetType: "allowed-service",
+    targetParam: "id",
+    accountParam: "accountId",
+  },
+  {
     method: "PUT",
     path: "/templates",
     action: "template.upsert",

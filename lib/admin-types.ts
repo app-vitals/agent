@@ -6861,7 +6861,7 @@ export interface paths {
         };
         /**
          * List the account's allowed service images
-         * @description Admin or platform.read/platform.ops. Each entry records the tag as entered and the digest it resolved to; services run at that digest.
+         * @description Admin, platform.read/platform.ops or the account's owner (browser session). Each entry records the tag as entered and the digest it resolved to; services run at that digest.
          */
         get: {
             parameters: {
@@ -6906,7 +6906,7 @@ export interface paths {
         put?: never;
         /**
          * Add an allowed service image by reference
-         * @description Admin-only. Resolves the digest of registryId/repository:tag through the registry (the registry must already be on the account) and stores it with scanStatus not_scanned. 404 when the registry or image is not found, 409 for a duplicate (repository, digest), 422 for an unsupported registry, 502 when the registry fails.
+         * @description Admin or the account's owner (browser session). Resolves the digest of registryId/repository:tag through the registry (the registry must already be on the account) and stores it with scanStatus not_scanned. 404 when the registry or image is not found, 409 for a duplicate (repository, digest), 422 for an unsupported registry, 502 when the registry fails.
          */
         post: {
             parameters: {
@@ -7012,7 +7012,7 @@ export interface paths {
         };
         /**
          * Suggest common service images
-         * @description Admin or platform.read/platform.ops. A static list of common images (Postgres, Redis, MySQL, MongoDB, RabbitMQ). Approves nothing and changes no state.
+         * @description Admin, platform.read/platform.ops or the account's owner (browser session). A static list of common images (Postgres, Redis, MySQL, MongoDB, RabbitMQ). Approves nothing and changes no state.
          */
         get: {
             parameters: {
@@ -7074,7 +7074,7 @@ export interface paths {
         post?: never;
         /**
          * Remove an allowed service image
-         * @description Admin-only. 409 when an agent's services still refer to the entry, naming the agents.
+         * @description Admin or the account's owner (browser session). 409 when an agent's services still refer to the entry, naming the agents.
          */
         delete: {
             parameters: {
