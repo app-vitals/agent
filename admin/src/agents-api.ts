@@ -128,6 +128,7 @@ import {
 import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
+  scopeCanAdministerAgent,
   scopeCanConfigureAgent,
 } from "./caller-scope.ts";
 import type { ChatServiceProvisioningClient } from "./chat-service-provisioning-client.ts";
@@ -3941,9 +3942,21 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
     const agent = await agentService.getDetail(agentId);
+    // Runtime tokens read decrypted env and GitHub App credentials and outlive
+    // a membership, so on a self-hosted agent a non-admin session caller gets
+    // one only if they administer it (account owner). Members get tools tokens.
+    const email = c.get("callerEmail");
+    const isAdmin = c.get("isAdmin") === true;
+    const sessionCanMintRuntime =
+      isAdmin ||
+      email === undefined ||
+      scopeCanAdministerAgent(
+        await callerScopeResolver(email, false),
+        agent?.accountId,
+      );
     const kind = resolveMintKind({
-      isAdmin: c.get("isAdmin") === true,
-      selfHosted: agent?.selfHosted === true,
+      isAdmin,
+      selfHosted: agent?.selfHosted === true && sessionCanMintRuntime,
       requested: body?.kind,
     });
     const { token, rawToken } = await agentTokenService.create(

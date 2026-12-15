@@ -38,13 +38,39 @@ const SCOPES: Record<string, CallerScope> = {
   },
 };
 
-function build() {
+function build(opts: { selfHosted?: boolean; minted?: string[] } = {}) {
   return createAdminApp({
     agentService: {
       exists: async () => true,
-      getDetail: async () => ({ id: AGENT, accountId: "acc1", repos: [] }),
+      getDetail: async () => ({
+        id: AGENT,
+        accountId: "acc1",
+        repos: [],
+        selfHosted: opts.selfHosted === true,
+      }),
     },
-    agentTokenService: { validate: async () => null },
+    agentTokenService: {
+      validate: async () => null,
+      create: async (
+        agentId: string,
+        label: string | undefined,
+        kind: string,
+      ) => {
+        opts.minted?.push(kind);
+        return {
+          token: {
+            id: "tok-1",
+            agentId,
+            label: label ?? null,
+            kind,
+            token: "hash",
+            createdAt: new Date(),
+            revokedAt: null,
+          },
+          rawToken: "raw",
+        };
+      },
+    },
     sessionSecret: SECRET,
     agentMemberService: {
       exists: async () => false,
@@ -60,8 +86,9 @@ const send = async (
   method: string,
   path: string,
   body: unknown,
+  app = build(),
 ) =>
-  build().request(path, {
+  app.request(path, {
     method,
     body: JSON.stringify(body),
     headers: {
@@ -97,5 +124,48 @@ describe("POST /agents", () => {
       specialty: "specialist",
     });
     expect(res.status).toBe(403);
+  });
+});
+
+describe("POST /agents/{id}/tokens on a self-hosted agent", () => {
+  const mint = async (email: string, kind?: "runtime" | "tools") => {
+    const minted: string[] = [];
+    const res = await send(
+      email,
+      "POST",
+      `/agents/${AGENT}/tokens`,
+      kind ? { kind } : {},
+      build({ selfHosted: true, minted }),
+    );
+    return { status: res.status, minted };
+  };
+
+  it("a member gets 403 for a runtime token and nothing is minted", async () => {
+    expect(await mint("member@example.com", "runtime")).toEqual({
+      status: 403,
+      minted: [],
+    });
+  });
+
+  it("a member may mint a tools token, and an omitted kind is tools", async () => {
+    expect(await mint("member@example.com", "tools")).toEqual({
+      status: 201,
+      minted: ["tools"],
+    });
+    expect(await mint("member@example.com")).toEqual({
+      status: 201,
+      minted: ["tools"],
+    });
+  });
+
+  it("the account owner still gets a runtime token", async () => {
+    expect(await mint("owner@example.com", "runtime")).toEqual({
+      status: 201,
+      minted: ["runtime"],
+    });
+    expect(await mint("owner@example.com")).toEqual({
+      status: 201,
+      minted: ["runtime"],
+    });
   });
 });
