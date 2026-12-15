@@ -32,6 +32,7 @@
 
 import {
   normalizePolicyPath,
+  type RoutePolicyRule,
   ruleMatches,
 } from "@app-vitals/agent-lib/route-policy";
 import type { MiddlewareHandler } from "hono";
@@ -614,6 +615,44 @@ export function runtimeTokenDecision(
   return RUNTIME_TOKEN_DENYLIST.some((r) => ruleMatches(r, method, path))
     ? D
     : A;
+}
+
+export type RuntimeTokenPolicyDecision = "allow" | "deny" | "unlisted";
+
+/**
+ * Every method and path the runtime itself calls under /agents/**, verified by
+ * the drift test (tools-token-policy.drift.unit.test.ts) against runtime/*.ts.
+ * Not wired into enforcement yet.
+ */
+export const RUNTIME_TOKEN_POLICY: readonly RoutePolicyRule[] = [
+  { method: "GET", path: "/agents/{id}/config" },
+  { method: "GET", path: "/agents/{id}/crons" },
+  { method: "POST", path: "/agents/{id}/crons/reconcile" },
+  { method: "POST", path: "/agents/{id}/crons/{cronId}/runs" },
+  { method: "PATCH", path: "/agents/{id}/crons/{cronId}/runs/{runId}" },
+  { method: "POST", path: "/agents/{id}/template/reconcile" },
+  { method: "POST", path: "/agents/{id}/chat-tokens/daily" },
+  { method: "PUT", path: "/agents/{id}/github-installations" },
+  { method: "PUT", path: "/agents/{id}/baked-marketplaces" },
+  { method: "GET", path: "/agents/{id}/mcp-servers/resolved" },
+  { method: "GET", path: "/agents/{id}/credential-routes" },
+  { method: "GET", path: "/agents/{id}/credential-routes/resolved" },
+];
+
+/**
+ * Three-way decision for a runtime-kind caller: an explicit deny
+ * (RUNTIME_TOKEN_DENYLIST) wins, then the allow table, else "unlisted".
+ */
+export function runtimeTokenPolicyDecision(
+  method: string,
+  path: string,
+): RuntimeTokenPolicyDecision {
+  if (RUNTIME_TOKEN_DENYLIST.some((r) => ruleMatches(r, method, path))) {
+    return "deny";
+  }
+  return RUNTIME_TOKEN_POLICY.some((r) => ruleMatches(r, method, path))
+    ? "allow"
+    : "unlisted";
 }
 
 /**
