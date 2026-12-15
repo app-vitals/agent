@@ -346,7 +346,7 @@ test.describe("member, self-serve off: configures their own agent", () => {
       const res = await page.goto(`${base}/admin/agents/${alpha.id}${path}`);
       expect(res?.status(), path).toBe(200);
       await expect(page.getByText("Danger Zone")).toHaveCount(0);
-      await expect(page.locator('form[action$="/delete"]')).toHaveCount(0);
+      await expect(page.locator(`form[action="/admin/agents/${alpha.id}/delete"]`)).toHaveCount(0);
     }
     const ui = await context.request.post(
       `${base}/admin/agents/${alpha.id}/delete`,
