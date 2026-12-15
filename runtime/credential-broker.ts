@@ -23,11 +23,7 @@ import {
   type AppTokenStore,
   ownerFromRequest,
 } from "./credential-broker-app-tokens.ts";
-import {
-  gitAnonymousFetchAllowed,
-  gitBasicAuth,
-  gitRequestAllowed,
-} from "./credential-broker-git.ts";
+import { gitBasicAuth, gitRequestAllowed } from "./credential-broker-git.ts";
 import {
   type CredentialRoutePolicy,
   isSafeRoutePath,
@@ -92,8 +88,6 @@ export interface CredentialBrokerAuditLine {
   target?: string;
   /** Signed pushes only: whether the push succeeded. */
   outcome?: "pushed" | "failed";
-  /** Present (true) when a git fetch was forwarded with no credential. */
-  anonymous?: true;
 }
 
 export interface CreateCredentialBrokerHandlerOptions {
@@ -184,7 +178,6 @@ export function createCredentialBrokerHandler(
       slash < 0 ? url.pathname.slice(1) : url.pathname.slice(1, slash);
     const path = slash < 0 ? "/" : url.pathname.slice(slash);
 
-    let anonymous = false;
     const finish = (
       decision: CredentialBrokerDecision,
       status: number,
@@ -200,7 +193,6 @@ export function createCredentialBrokerHandler(
         decision,
         status,
         durationMs: Math.max(0, now() - started),
-        ...(anonymous ? { anonymous: true as const } : {}),
         ...(push
           ? {
               ...(push.target
@@ -261,25 +253,17 @@ export function createCredentialBrokerHandler(
       (isGit
         ? gitRequestAllowed(route.policy, method, path, url.search)
         : policyAllows(route.policy, method, path));
-    // An unlisted repo is fetched with no credential: no token lookup, and the
-    // client's own Authorization is dropped below and never replaced.
-    anonymous =
-      !allowed &&
-      isGit &&
-      isSafeRoutePath(path) &&
-      gitAnonymousFetchAllowed(route.policy, method, path, url.search);
-    if (!allowed && !anonymous) {
+    if (!allowed) {
       finish("denied", 403, route.name);
       return jsonError(403, "forbidden by credential route policy");
     }
-    const credential = anonymous
-      ? null
-      : route.credentialSource === "github-app"
+    const credential =
+      route.credentialSource === "github-app"
         ? (options.appTokens?.tokenFor(
             ownerFromRequest(isGit ? "git" : "http", method, path, url.search),
           ) ?? null)
         : route.credential;
-    if (!anonymous && !credential) {
+    if (!credential) {
       finish("unavailable", 503, route.name);
       return jsonError(
         503,
@@ -294,12 +278,10 @@ export function createCredentialBrokerHandler(
       }
     });
     // Overwrite, never append: the client's Authorization was dropped above.
-    if (credential) {
-      headers.set(
-        "authorization",
-        isGit ? gitBasicAuth(credential) : `Bearer ${credential}`,
-      );
-    }
+    headers.set(
+      "authorization",
+      isGit ? gitBasicAuth(credential) : `Bearer ${credential}`,
+    );
 
     let upstream: Response;
     try {

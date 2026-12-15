@@ -1339,10 +1339,6 @@ export const CredentialRoutePolicySchema = z
         description:
           "Additive method/path pairs allowed on top of `methods x paths`. When given, `methods` and `paths` may be empty.",
       }),
-    publicFetch: z.boolean().optional().openapi({
-      description:
-        "Git routes only: when true, a fetch (upload-pack) of a repo outside the policy is forwarded with no credential; pushes are still refused.",
-    }),
   })
   .openapi("CredentialRoutePolicy");
 
