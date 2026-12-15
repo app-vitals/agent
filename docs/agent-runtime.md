@@ -166,9 +166,13 @@ import a specialty module; only `index.ts` wires one in.
 
 - `github-app-auth.ts` caches installation tokens and refreshes them early.
   For routed agents, `github-token-repo-limits.ts` restricts each owner's
-  token to that owner's repos (fail-closed: no token when the list is empty
-  or over GitHub's 500-name cap; a later refusal drops the
-  token already published). `github-installations.ts` tracks the
+  token to that owner's repos (an owner with no listed repos, or over
+  GitHub's 500-name cap, is skipped with an info log: it gets no token, other
+  owners' tokens are unaffected, and nothing falls back to unrestricted. A
+  skipped owner is minted on the config-sync tick where its repo list changes;
+  a later skip drops the token already published). A suspended installation
+  no longer stops boot: it is skipped and the other installations activate. A
+  broken installation keeps its last good token until it recovers. `github-installations.ts` tracks the
   installations, and
   `github-installations-reporter.ts` reports them to the admin API.
 - Tokens are never written to disk: App installation tokens go to the broker's
