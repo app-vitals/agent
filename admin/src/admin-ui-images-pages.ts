@@ -221,21 +221,28 @@ export function renderImagesPage(o: ImagesPageOpts): string {
   );
 }
 
+/** One image from GET /agents/{id}/images. */
+export interface AgentImageOption {
+  id: string;
+  registryHost: string | null;
+  repository: string;
+  tag: string;
+  digest: string | null;
+  platformBaseVersion: string | null;
+}
+
 export interface AgentImageCardOpts {
   agentId: string;
   /** Currently assigned image id, or null. */
   imageId: string | null;
-  images: ImageRow[];
-  registries: RegistryRow[];
+  images: AgentImageOption[];
   latestVersion?: string;
 }
 
 /** The image selector card on the agent settings page. */
 export function renderAgentImageCard(o: AgentImageCardOpts): string {
-  const hostOf = (id: string) =>
-    o.registries.find((r) => r.id === id)?.host ?? "";
-  const label = (i: ImageRow) =>
-    `${hostOf(i.registryId)}/${i.repository}:${i.tag}`;
+  const label = (i: AgentImageOption) =>
+    `${i.registryHost ?? ""}/${i.repository}:${i.tag}`;
   const selectable = o.images.filter(
     (i) => i.digest !== null || i.id === o.imageId,
   );

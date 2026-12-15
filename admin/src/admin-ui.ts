@@ -86,6 +86,7 @@ import {
   registerAdminImagesRoutes,
 } from "./admin-ui-images.ts";
 import {
+  type AgentImageOption,
   type ImageRow,
   type RegistryRow,
   renderAgentImageCard,
@@ -2660,38 +2661,30 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
   };
 
-  // AENV-1.5: the agent image selector card; "" unless a platform admin views
-  // an account agent and the images API is wired. Lists only that account's
-  // images. Best effort: an unreadable list hides the card.
+  // AENV-1.5: the agent image selector card; "" unless the caller can
+  // configure the agent and the agents API seam is wired. Reads the agent's
+  // own images route (no account routes). Best effort: an unreadable list
+  // hides the card.
   async function agentImageCard(
     c: Context<AdminUIEnv>,
     agentId: string,
-    accountId: string | null,
     imageId: string | null,
+    canManage: boolean,
   ): Promise<string> {
-    if (!c.var.isAdmin || !accountImagesApi || !accountId) return "";
-    const base = `/accounts/${encodeURIComponent(accountId)}`;
-    const cookie = c.req.header("cookie");
-    const [imgs, regs] = await Promise.all([
-      callImagesApi<{ images: ImageRow[] }>(
-        accountImagesApi,
-        cookie,
-        "GET",
-        `${base}/images`,
-      ),
-      callImagesApi<{ registries: RegistryRow[] }>(
-        accountImagesApi,
-        cookie,
-        "GET",
-        `${base}/registries`,
-      ),
-    ]);
-    if (!imgs.ok || !regs.ok) return "";
+    if (!canManage || !agentsApi) return "";
+    const res = await callApi(
+      c,
+      agentsApi,
+      `/agents/${encodeURIComponent(agentId)}/images`,
+    );
+    if (!res?.ok) return "";
+    const data = (await res.json().catch(() => null)) as {
+      images?: AgentImageOption[];
+    } | null;
     return renderAgentImageCard({
       agentId,
       imageId,
-      images: imgs.data?.images ?? [],
-      registries: regs.data?.registries ?? [],
+      images: data?.images ?? [],
       ...(latestPlatformVersion
         ? { latestVersion: latestPlatformVersion }
         : {}),
@@ -3636,12 +3629,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       },
     );
 
-    // AENV-1.5: image selector for platform admins (account-scoped list).
+    // AENV-1.5: image selector for callers who can configure the agent.
     const imageCard = await agentImageCard(
       c,
       agentId,
-      agent.accountId ?? null,
       agent.imageId ?? null,
+      canManage,
     );
     if (imageCard) cards.configuration = [...cards.configuration, imageCard];
 
@@ -4448,7 +4441,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   // API, which checks the image belongs to the agent's account.
   app.post("/admin/agents/:id/image", requireAuth, async (c) => {
     const agentId = c.req.param("id");
-    if (!c.var.isAdmin || !agentsApi) {
+    if (
+      !agentsApi ||
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
       return new Response("Forbidden", { status: 403 });
     }
     const form = await c.req.formData().catch(() => new FormData());

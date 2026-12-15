@@ -12,6 +12,7 @@ import {
   makeSessionCookie,
 } from "./admin-ui.fixtures.ts";
 import { createAdminUIApp } from "./admin-ui.ts";
+import type { CallerScope } from "./caller-scope.ts";
 import { resolveDefaultSpecialtyName } from "./specialty-types.ts";
 
 const d = new Date("2024-01-01");
@@ -20,50 +21,73 @@ beforeAll(async () => {
   cookie = await makeSessionCookie();
 });
 
-const registry = {
-  id: "reg1",
-  name: "main",
-  host: "registry.example.com",
-  repositoryPrefix: null,
-  hasCredential: true,
-};
 const image = (id: string, base: string) => ({
   id,
-  registryId: "reg1",
+  registryHost: "registry.example.com",
   repository: "my-org/agent",
   tag: id,
   digest: `sha256:${"b".repeat(64)}`,
-  resolvedAt: null,
-  scanStatus: "not_scanned",
+  digestState: "resolved",
   platformBaseVersion: base,
 });
 
-function build(opts: { patchStatus?: number; warning?: string } = {}) {
+type Caller = "admin" | "owner" | "member" | "outsider";
+const SCOPES: Record<Exclude<Caller, "admin">, CallerScope> = {
+  owner: {
+    kind: "scoped",
+    accountId: "acct-1",
+    agentIds: [AGENT_ID],
+    role: "owner",
+  },
+  member: {
+    kind: "scoped",
+    accountId: "acct-1",
+    agentIds: [AGENT_ID],
+    role: "member",
+  },
+  outsider: {
+    kind: "scoped",
+    accountId: "acct-1",
+    agentIds: ["other-agent"],
+    role: "member",
+  },
+};
+
+function build(
+  opts: { patchStatus?: number; warning?: string; caller?: Caller } = {},
+) {
+  const caller = opts.caller ?? "admin";
   const patches: unknown[] = [];
-  const imagePaths: string[] = [];
+  const apiPaths: string[] = [];
+  const accountPaths: string[] = [];
   const base = makeMockDeps();
   const app = createAdminUIApp(
     makeMockDeps({
       latestPlatformVersion: "1.4.0",
+      ...(caller === "admin"
+        ? {}
+        : { callerScopeResolver: async () => SCOPES[caller] }),
       accountImagesApi: async (path: string) => {
-        imagePaths.push(path);
-        return path.endsWith("/registries")
-          ? Response.json({ registries: [registry] })
-          : Response.json({
-              images: [image("old", "1.2.0"), image("new", "1.4.0")],
-            });
+        accountPaths.push(path);
+        return Response.json({ registries: [], images: [] });
       },
-      agentsApi: async (_path: string, init?: RequestInit) => {
-        patches.push(JSON.parse(String(init?.body)));
-        return opts.patchStatus
-          ? Response.json(
-              { error: "imageId must name an image" },
-              { status: opts.patchStatus },
-            )
-          : Response.json({
-              ok: true,
-              ...(opts.warning ? { warning: opts.warning } : {}),
-            });
+      agentsApi: async (path: string, init?: RequestInit) => {
+        apiPaths.push(path);
+        if (init?.method === "PATCH") {
+          patches.push(JSON.parse(String(init.body)));
+          return opts.patchStatus
+            ? Response.json(
+                { error: "imageId must name an image" },
+                { status: opts.patchStatus },
+              )
+            : Response.json({
+                ok: true,
+                ...(opts.warning ? { warning: opts.warning } : {}),
+              });
+        }
+        return Response.json({
+          images: [image("old", "1.2.0"), image("new", "1.4.0")],
+        });
       },
       agentService: {
         ...base.agentService,
@@ -87,59 +111,90 @@ function build(opts: { patchStatus?: number; warning?: string } = {}) {
       },
     }),
   );
-  return { app, patches, imagePaths };
+  const callerCookie = async () =>
+    caller === "admin"
+      ? cookie
+      : await makeSessionCookie(undefined, "sub", "member@example.com", false);
+  return { app, patches, apiPaths, accountPaths, callerCookie };
 }
 
-const post = (app: ReturnType<typeof build>["app"], imageId: string) =>
-  app.request(`/admin/agents/${AGENT_ID}/image`, {
+const post = async (b: ReturnType<typeof build>, imageId: string) =>
+  b.app.request(`/admin/agents/${AGENT_ID}/image`, {
     method: "POST",
     headers: {
-      cookie: `admin_session=${cookie.replace(/^admin_session=/, "")}`,
+      cookie: `admin_session=${(await b.callerCookie()).replace(/^admin_session=/, "")}`,
       "Content-Type": "application/x-www-form-urlencoded",
     },
     body: new URLSearchParams({ imageId }).toString(),
   });
 
+const getConfig = async (b: ReturnType<typeof build>) =>
+  b.app.request(`/admin/agents/${AGENT_ID}/configuration`, {
+    headers: {
+      cookie: `admin_session=${(await b.callerCookie()).replace(/^admin_session=/, "")}`,
+    },
+  });
+
 describe("agent image selector", () => {
-  it("renders the account's images with the assigned one selected and drift flagged", async () => {
-    const { app, imagePaths } = build();
-    const res = await app.request(`/admin/agents/${AGENT_ID}/configuration`, {
-      headers: {
-        cookie: `admin_session=${cookie.replace(/^admin_session=/, "")}`,
-      },
+  for (const caller of ["admin", "owner", "member"] as const) {
+    it(`renders the agent's images with the assigned one selected and drift flagged for ${caller}, without account routes`, async () => {
+      const b = build({ caller });
+      const html = await (await getConfig(b)).text();
+      expect(html).toContain('id="agent-image-card"');
+      expect(html).toContain("Platform default");
+      expect(html).toMatch(/value="old" selected/);
+      expect(html).toContain('value="new"');
+      expect(html.match(/data-drift="behind"/g)).toHaveLength(1);
+      expect(b.apiPaths).toContain(`/agents/${AGENT_ID}/images`);
+      expect(b.accountPaths).toEqual([]);
     });
-    const html = await res.text();
-    expect(html).toContain('id="agent-image-card"');
-    expect(html).toMatch(/value="old" selected/);
-    expect(html).toContain('value="new"');
-    expect(html.match(/data-drift="behind"/g)).toHaveLength(1);
-    expect(imagePaths.every((p) => p.startsWith("/accounts/acct-1/"))).toBe(
-      true,
-    );
+
+    it(`assigns and clears the image for ${caller}, then shows the success message`, async () => {
+      const b = build({ caller });
+      const res = await post(b, "new");
+      expect(res.status).toBe(302);
+      const location = res.headers.get("location") ?? "";
+      expect(location).toContain("agent_image_saved");
+      await post(b, "");
+      expect(b.patches).toEqual([{ imageId: "new" }, { imageId: null }]);
+      const page = await b.app.request(location, {
+        headers: {
+          cookie: `admin_session=${(await b.callerCookie()).replace(/^admin_session=/, "")}`,
+        },
+      });
+      expect(await page.text()).toContain("Agent image saved");
+    });
+  }
+
+  it("hides the card from a caller who cannot configure the agent", async () => {
+    const b = build({ caller: "outsider" });
+    const res = await getConfig(b);
+    expect(res.status).toBe(403);
+    expect(b.apiPaths).toEqual([]);
   });
 
-  it("assigns and clears the image through the agents API", async () => {
-    const { app, patches } = build();
-    const res = await post(app, "new");
-    expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toContain("agent_image_saved");
-    await post(app, "");
-    expect(patches).toEqual([{ imageId: "new" }, { imageId: null }]);
+  it("returns 403 to a caller who cannot configure the agent and writes nothing", async () => {
+    const b = build({ caller: "outsider" });
+    const res = await post(b, "new");
+    expect(res.status).toBe(403);
+    expect(b.patches).toEqual([]);
   });
 
-  it("surfaces an API rejection (another account's image) as an error", async () => {
-    const { app } = build({ patchStatus: 422 });
-    const res = await post(app, "foreign");
-    expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toContain("error=");
-  });
+  for (const caller of ["admin", "owner", "member"] as const) {
+    it(`surfaces an API rejection (another account's image) as an error for ${caller}`, async () => {
+      const b = build({ patchStatus: 422, caller });
+      const res = await post(b, "foreign");
+      expect(res.status).toBe(302);
+      expect(res.headers.get("location")).toContain("error=");
+    });
+  }
 });
 
 describe("agent image apply warning", () => {
   it("carries the API warning to the configuration page when the image was saved but not applied", async () => {
     const warning = "image updated, but reconciling the agent workload failed";
-    const { app } = build({ warning });
-    const res = await post(app, "new");
+    const b = build({ warning });
+    const res = await post(b, "new");
     const location = res.headers.get("location") ?? "";
     expect(res.status).toBe(302);
     expect(location).toContain("success=agent_image_saved");
@@ -149,8 +204,8 @@ describe("agent image apply warning", () => {
   });
 
   it("adds no warning parameter when the image was applied", async () => {
-    const { app } = build();
-    const res = await post(app, "new");
+    const b = build();
+    const res = await post(b, "new");
     expect(res.headers.get("location")).not.toContain("warning=");
   });
 });
