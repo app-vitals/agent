@@ -376,3 +376,102 @@ test.describe("POST /admin/agents — create-with-type journey", () => {
     await expect(page.locator("body")).toContainText("specialist");
   });
 });
+
+// ─── "+ New agent" button on the Agents list ─────────────────────────────────
+// The platform admin always sees it; an account owner sees it while the
+// account is below its agent limit and a limit notice (no button) at it.
+
+// The owner fixtures add account services, which makes the create form ask
+// the admin for an account, so they run on their own server.
+const OWNERS_PORT = 3540;
+const OWNERS_URL = `http://localhost:${OWNERS_PORT}`;
+let ownersServer: ChildProcess | null = null;
+
+async function loadAgentsList(
+  page: Page,
+  context: BrowserContext,
+  who: { email: string; isAdmin: boolean },
+): Promise<void> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const token = await sign(
+    {
+      userId: `sub-${who.email}`,
+      email: who.email,
+      isAdmin: who.isAdmin,
+      iat: nowSec,
+      exp: nowSec + 3600,
+    },
+    SESSION_SECRET,
+    "HS256",
+  );
+  await context.addCookies([
+    {
+      name: SESSION_COOKIE,
+      value: token,
+      domain: "localhost",
+      path: "/",
+      httpOnly: true,
+      sameSite: "Lax",
+    },
+  ]);
+  await page.goto(`${OWNERS_URL}/admin/agents`);
+}
+
+test.describe('GET /admin/agents — "+ New agent" button', () => {
+  test.beforeAll(async () => {
+    ownersServer = spawn("bun", ["run", resolve(__dirname, "test-server.ts")], {
+      env: {
+        ...process.env,
+        ADMIN_E2E_PORT: String(OWNERS_PORT),
+        ADMIN_E2E_SESSION_SECRET: SESSION_SECRET,
+        ADMIN_E2E_OWNERS: "1",
+      },
+      stdio: "pipe",
+      cwd: resolve(__dirname, "../.."),
+    });
+    await waitForServer(`${OWNERS_URL}/health`, 15_000);
+  });
+
+  test.afterAll(() => {
+    ownersServer?.kill("SIGTERM");
+    ownersServer = null;
+  });
+
+  const newAgent = (page: Page) =>
+    page.getByRole("link", { name: "+ New agent" });
+
+  test("the platform admin sees the button", async ({ page, context }) => {
+    await loadAgentsList(page, context, {
+      email: "admin@example.com",
+      isAdmin: true,
+    });
+    await expect(newAgent(page)).toHaveAttribute("href", "/admin/agents/new");
+    await expect(page.locator("#zero-quota-notice")).toHaveCount(0);
+  });
+
+  test("an owner below the agent limit sees the button", async ({
+    page,
+    context,
+  }) => {
+    await loadAgentsList(page, context, {
+      email: "owner-below@example.com",
+      isAdmin: false,
+    });
+    await expect(newAgent(page)).toHaveAttribute("href", "/admin/agents/new");
+    await expect(page.locator("#zero-quota-notice")).toHaveCount(0);
+  });
+
+  test("an owner at the agent limit sees the limit notice and no button", async ({
+    page,
+    context,
+  }) => {
+    await loadAgentsList(page, context, {
+      email: "owner-limit@example.com",
+      isAdmin: false,
+    });
+    await expect(page.locator("#zero-quota-notice")).toContainText(
+      "reached its agent limit",
+    );
+    await expect(newAgent(page)).toHaveCount(0);
+  });
+});

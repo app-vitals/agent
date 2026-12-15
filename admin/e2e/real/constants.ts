@@ -96,3 +96,23 @@ export const IMAGES = {
     accountId: ACCOUNTS.two.id,
   },
 } as const;
+
+/** Digest the fake registry (fake-registry.preload.ts) answers with. */
+export const FAKE_DIGEST = `sha256:${"b".repeat(64)}`;
+
+/**
+ * Audit events seeded straight into the database, one per account, so the
+ * owner's audit page can be shown to list its own account only.
+ */
+export const AUDIT_EVENTS = {
+  own: {
+    id: "audit-e2e-own",
+    action: "seed:own-account-event",
+    accountId: ACCOUNTS.one.id,
+  },
+  other: {
+    id: "audit-e2e-other",
+    action: "seed:other-account-event",
+    accountId: ACCOUNTS.two.id,
+  },
+} as const;

@@ -9,10 +9,24 @@
  * each refusal is shown to have changed nothing. The owner also still
  * configures any agent in their account (env var, image), creates agents within
  * the account quota, and is still refused the platform-admin-only fields.
+ *
+ * The owner also uses the account settings pages: registers a registry and an
+ * image, adds an allowed service (the registry client is answered by
+ * fake-registry.preload.ts, so no network), saves a GitHub Enterprise app and
+ * reads only their own account's audit events. Platform-only pages stay shut.
  */
 
+import { generateKeyPairSync } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { AGENTS, EMAILS, IMAGES, THREADS } from "./constants.ts";
+import {
+  ACCOUNTS,
+  AGENTS,
+  AUDIT_EVENTS,
+  EMAILS,
+  FAKE_DIGEST,
+  IMAGES,
+  THREADS,
+} from "./constants.ts";
 import { RealHarness } from "./fixture.ts";
 
 test.describe.configure({ mode: "serial" });
@@ -95,7 +109,16 @@ for (const mode of MODES) {
         await expect(
           nav.locator('a[href^="/admin/settings/github-enterprise"]'),
         ).toHaveCount(1);
-        // Admin-only items are not offered.
+        // Account settings the owner now manages are offered.
+        for (const href of [
+          "/admin/settings/registries",
+          "/admin/settings/images",
+          "/admin/settings/allowed-services",
+          "/admin/audit-events",
+        ]) {
+          await expect(nav.locator(`a[href^="${href}"]`), href).toHaveCount(1);
+        }
+        // Platform-only items are not offered.
         for (const href of ["/admin/accounts"]) {
           await expect(nav.locator(`a[href^="${href}"]`)).toHaveCount(0);
         }
@@ -103,6 +126,156 @@ for (const mode of MODES) {
         await page.goto(`${base}/admin/account`);
         await expect(page.getByText(EMAILS.member1).first()).toBeVisible();
         await expect(page.getByText(EMAILS.owner2)).toHaveCount(0);
+      });
+
+      test("owner registers a registry and an image", async ({
+        page,
+        context,
+      }) => {
+        await harness.signIn(context, EMAILS.owner1);
+        const base = harness.adminUrl;
+        await page.goto(`${base}/admin/settings/registries`);
+        await page.fill("#reg-name", "owner-hub");
+        await page.fill("#reg-host", "docker.io");
+        await page.getByRole("button", { name: "Add registry" }).click();
+        await expect(page.locator("tr[data-registry-id]")).toContainText([
+          "owner-hub",
+        ]);
+
+        await page.goto(`${base}/admin/settings/images`);
+        await page
+          .locator("#img-registry")
+          .selectOption({ label: "owner-hub (docker.io)" });
+        await page.fill("#img-repo", "owner-team/agent");
+        await page.fill("#img-tag", "3.1.4");
+        await page.getByRole("button", { name: "Add image" }).click();
+        await expect(page.locator("tr[data-image-id]")).toContainText([
+          "owner-team/agent",
+        ]);
+
+        // Read back as the platform admin (the owner's own session reaches
+        // these pages, which call the API in-process).
+        await harness.signIn(context, EMAILS.admin);
+        const res = await context.request.get(
+          `${base}/accounts/${ACCOUNTS.one.id}/images`,
+        );
+        expect(res.status(), await res.text()).toBe(200);
+        const { images } = (await res.json()) as {
+          images: { repository: string; digest: string | null }[];
+        };
+        expect(
+          images.find((i) => i.repository === "owner-team/agent")?.digest,
+        ).toBe(FAKE_DIGEST);
+        // Nothing was written to the other account.
+        const other = await context.request.get(
+          `${base}/accounts/${ACCOUNTS.two.id}/images`,
+        );
+        expect(
+          (
+            (await other.json()) as { images: { repository: string }[] }
+          ).images.map((i) => i.repository),
+        ).not.toContain("owner-team/agent");
+      });
+
+      test("owner adds an allowed service", async ({ page, context }) => {
+        await harness.signIn(context, EMAILS.owner1);
+        const base = harness.adminUrl;
+        await page.goto(`${base}/admin/settings/allowed-services`);
+        await page.fill('input[name="ref"]', "postgres:16");
+        await page.getByRole("button", { name: "Look up digest" }).click();
+        await expect(page.locator("#allowed-service-preview")).toHaveAttribute(
+          "data-digest",
+          FAKE_DIGEST,
+        );
+        await page.getByRole("button", { name: "Approve this image" }).click();
+        await expect(page.locator("#allowed-services-table")).toContainText(
+          "postgres",
+        );
+        await harness.signIn(context, EMAILS.admin);
+        const res = await context.request.get(
+          `${base}/accounts/${ACCOUNTS.one.id}/allowed-services`,
+        );
+        const body = (await res.json()) as {
+          entries: { repository: string; digest: string }[];
+        };
+        expect(
+          body.entries.map((e) => [e.repository, e.digest]),
+        ).toContainEqual(["postgres", FAKE_DIGEST]);
+      });
+
+      test("owner configures a GitHub Enterprise app", async ({
+        page,
+        context,
+      }) => {
+        await harness.signIn(context, EMAILS.owner1);
+        const base = harness.adminUrl;
+        const { privateKey } = generateKeyPairSync("rsa", {
+          modulusLength: 2048,
+          privateKeyEncoding: { type: "pkcs8", format: "pem" },
+          publicKeyEncoding: { type: "spki", format: "pem" },
+        });
+        await page.goto(`${base}/admin/settings/github-enterprise`);
+        const form = page.locator("form[action$='/apps/installer']");
+        await form.locator('input[name="appId"]').fill("424242");
+        await form.locator('input[name="slug"]').fill("owner-installer");
+        await form.locator('input[name="enterpriseSlug"]').fill("owner-ent");
+        await form.locator('textarea[name="privateKey"]').fill(privateKey);
+        await form.getByRole("button", { name: "Save credentials" }).click();
+        await expect(page.getByText("owner-installer").first()).toBeVisible();
+
+        const status = await context.request.get(
+          `${base}/github-enterprise/apps?accountId=${ACCOUNTS.one.id}`,
+        );
+        expect(status.status()).toBe(200);
+        const text = await status.text();
+        expect(text).toContain("owner-installer");
+        // The key is write-only.
+        expect(text).not.toContain("PRIVATE KEY");
+        expect(await page.content()).not.toContain("PRIVATE KEY");
+
+        // The other account's apps are out of reach.
+        const foreign = await context.request.get(
+          `${base}/github-enterprise/apps?accountId=${ACCOUNTS.two.id}`,
+        );
+        expect(REFUSED).toContain(foreign.status());
+      });
+
+      test("owner sees only their own account's audit events", async ({
+        page,
+        context,
+      }) => {
+        await harness.signIn(context, EMAILS.owner1);
+        const base = harness.adminUrl;
+        await page.goto(`${base}/admin/audit-events`);
+        await expect(page.getByText(AUDIT_EVENTS.own.action)).toBeVisible();
+        await expect(page.getByText(AUDIT_EVENTS.other.action)).toHaveCount(0);
+
+        // Naming the other account does not widen the view.
+        for (const query of [
+          `accountId=${ACCOUNTS.two.id}`,
+          `account=${ACCOUNTS.two.id}`,
+        ]) {
+          const res = await page.goto(`${base}/admin/audit-events?${query}`);
+          if (res?.status() === 200) {
+            await expect(page.getByText(AUDIT_EVENTS.other.action)).toHaveCount(
+              0,
+            );
+          } else {
+            expect(REFUSED).toContain(res?.status());
+          }
+        }
+        const api = await context.request.get(
+          `${base}/audit-events?accountId=${ACCOUNTS.two.id}`,
+        );
+        expect(api.status()).toBe(200);
+        const { events: rows } = (await api.json()) as {
+          events: { action: string; accountId: string | null }[];
+        };
+        expect(rows.length).toBeGreaterThan(0);
+        expect(rows.every((e) => e.accountId === ACCOUNTS.one.id)).toBe(true);
+        expect(rows.map((e) => e.action)).not.toContain(
+          AUDIT_EVENTS.other.action,
+        );
       });
 
       test("owner can open the agent creation form", async ({

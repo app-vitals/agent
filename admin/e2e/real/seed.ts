@@ -14,6 +14,7 @@ import { createAdminPrismaClient } from "../../src/prisma-client.ts";
 import {
   ACCOUNTS,
   AGENTS,
+  AUDIT_EVENTS,
   CHAT_ADMIN_TOKEN,
   EMAILS,
   IMAGES,
@@ -69,6 +70,26 @@ export async function seedAdminDb(databaseUrl: string): Promise<void> {
           repository: image.repository,
           tag: image.tag,
           digest: `sha256:${"a".repeat(64)}`,
+        },
+      });
+    }
+    for (const event of Object.values(AUDIT_EVENTS)) {
+      await prisma.adminAuditEvent.create({
+        data: {
+          id: event.id,
+          actorKind: "admin",
+          actorName: "seed-actor",
+          actorScope: "*",
+          action: event.action,
+          targetType: "account",
+          targetId: event.accountId,
+          accountId: event.accountId,
+          outcome: "success",
+          statusCode: 200,
+          ip: "127.0.0.1",
+          userAgent: "e2e-seed",
+          requestId: `req-${event.id}`,
+          detail: {},
         },
       });
     }
