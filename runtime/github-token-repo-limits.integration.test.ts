@@ -12,6 +12,10 @@ import fixtures from "./fixtures/github-installations/access-tokens.json" with {
   type: "json",
 };
 import { AppTokenStore } from "./credential-broker-app-tokens.ts";
+import {
+  createGitHubInstallationsManagerRef,
+  reconcileGitHubInstallations,
+} from "./github-auth-startup.ts";
 import { GitHubInstallationsManager } from "./github-installations.ts";
 import {
   buildRepoLimits,
@@ -245,5 +249,86 @@ describe("a repo-limit refusal after boot revokes the published token", () => {
     expect(store.isEmpty).toBe(true);
     expect(store.tokenFor("acme")).toBeNull();
     expect(store.tokenFor(null)).toBeNull();
+  });
+});
+
+describe("an owner with no repos is skipped quietly and minted when its repos appear", () => {
+  let logged: string[] = [];
+  let errored: string[] = [];
+  let spies: Array<{ mockRestore: () => void }> = [];
+  beforeEach(() => {
+    logged = [];
+    errored = [];
+    spies = [
+      spyOn(console, "log").mockImplementation((...a) => {
+        logged.push(a.map(String).join(" "));
+      }),
+      spyOn(console, "error").mockImplementation((...a) => {
+        errored.push(a.map(String).join(" "));
+      }),
+    ];
+  });
+  afterEach(() => {
+    for (const s of spies) s.mockRestore();
+  });
+
+  function reposRefOf(get: () => string[]) {
+    return { get, hasSynced: () => true };
+  }
+
+  it("boots on the other owner, logs the skip as info, then mints on the config-sync tick", async () => {
+    let repos = ["acme/api"];
+    const { store, manager } = await bootRouted(
+      () => buildRepoLimits(repos, []),
+      ["acme", "vendor"],
+    );
+    expect(store.tokenFor("acme")).toBe("ghs_FIXTURE_RESTRICTED_TOKEN");
+    expect(store.tokenFor("vendor")).toBeNull();
+    expect(logged.some((l) => l.includes("repo limit refused"))).toBe(true);
+    expect(errored.filter((l) => l.includes("repo limit"))).toEqual([]);
+    expect(requests.map((r) => r.installationId)).toEqual([11]);
+
+    // A repo for the skipped owner is added; the config-sync tick (not the
+    // 4-minute timer) mints and publishes its token.
+    repos = ["acme/api", "vendor/lib"];
+    const ref = createGitHubInstallationsManagerRef();
+    ref.set(manager);
+    expect(
+      await reconcileGitHubInstallations(
+        ref,
+        reposRefOf(() => repos),
+      ),
+    ).toBe(true);
+    await settle();
+
+    expect(store.tokenFor("vendor")).toBe("ghs_FIXTURE_RESTRICTED_TOKEN");
+    expect(
+      requests.filter((r) => r.installationId === 22).at(-1)?.body,
+    ).toEqual({ repositories: ["lib"] });
+    expect(errored.filter((l) => l.includes("repo limit"))).toEqual([]);
+  });
+
+  it("a config-sync refresh during an in-flight timer refresh is not dropped", async () => {
+    let repos = ["acme/api"];
+    const { store, manager } = await bootRouted(
+      () => buildRepoLimits(repos, []),
+      ["acme", "vendor"],
+    );
+    // Timer-style refresh starts first, then the list changes and a sync
+    // tick calls refresh while it is still running.
+    const timerTick = manager.refresh();
+    repos = ["acme/api", "vendor/lib"];
+    await manager.refresh();
+    await timerTick;
+    await settle();
+    expect(store.tokenFor("vendor")).toBe("ghs_FIXTURE_RESTRICTED_TOKEN");
+  });
+
+  it("the manager rethrows the refusal at mint time without an error log", async () => {
+    const manager = makeManager(() => buildRepoLimits(["acme/api"], []));
+    await manager.reconcile(["acme", "vendor"]);
+    await expect(manager.getToken(22)).rejects.toThrow(/repo limit/);
+    expect(errored.filter((l) => l.includes("repo limit"))).toEqual([]);
+    expect(logged.some((l) => l.includes("repo limit refused"))).toBe(true);
   });
 });

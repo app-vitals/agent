@@ -288,7 +288,8 @@ async function writeInstallationTokens(
         // is not a transient failure, so the last good (wider or stale)
         // token must not be kept for it.
         if (err instanceof RepoLimitError) {
-          (deps.logger ?? console).error(`[github-auth] ${err.message}`);
+          // Expected state, not a fault: info log, other owners unaffected.
+          console.log(`[github-auth] ${err.message}`);
           refusedIds.add(i.id);
           continue;
         }

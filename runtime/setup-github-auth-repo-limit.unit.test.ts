@@ -15,6 +15,11 @@ function inst(id: number, owner: string) {
   };
 }
 
+/** Console output captured by the last run(). */
+let infoLogs: string[] = [];
+let errorLogs: string[] = [];
+let activated: boolean | null = null;
+
 /** Drives one boot write, then one refresh write, with `mint` deciding each token. */
 async function run(
   mint: (id: number) => Promise<string>,
@@ -50,9 +55,15 @@ async function run(
       publishTokens: (input: AppTokenUpdate) => written.push(input),
     },
   } as unknown as GitHubAuthDeps;
-  const log = spyOn(console, "log").mockImplementation(() => {});
-  const err = spyOn(console, "error").mockImplementation(() => {});
-  await setupGitHubAuth(deps);
+  infoLogs = [];
+  errorLogs = [];
+  const log = spyOn(console, "log").mockImplementation((...a) => {
+    infoLogs.push(a.map(String).join(" "));
+  });
+  const err = spyOn(console, "error").mockImplementation((...a) => {
+    errorLogs.push(a.map(String).join(" "));
+  });
+  activated = await setupGitHubAuth(deps);
   onChanged();
   await new Promise((r) => setTimeout(r, 10));
   log.mockRestore();
@@ -69,6 +80,51 @@ describe("setupGitHubAuth with a repo limit", () => {
     const last = written.at(-1);
     expect(last?.ownerTokens).toEqual({ acme: "tok1" });
     expect(last?.failedOwners ?? []).toEqual([]);
+    // Expected state: info log, never an error.
+    expect(errorLogs.filter((l) => l.includes("repo limit"))).toEqual([]);
+    expect(infoLogs.some((l) => l.includes("repo limit refused"))).toBe(true);
+    expect(activated).toBe(true);
+  });
+
+  it("boot publishes the other owners' tokens and activates when one owner has no repos", async () => {
+    const written = await run(async (id) => {
+      if (id === 1) throw new RepoLimitError("acme", "no_repos", "none");
+      return `tok${id}`;
+    });
+    // The default installation (acme) is skipped: boot falls back to any
+    // minted token rather than failing.
+    expect(activated).toBe(true);
+    expect(written[0]).toEqual({
+      defaultToken: "tok2",
+      ownerTokens: { vendor: "tok2" },
+    });
+    expect(errorLogs).toEqual([]);
+  });
+
+  it("refresh never substitutes another owner's token for a refused default", async () => {
+    let calls = 0;
+    const written = await run(async (id) => {
+      if (id === 1 && ++calls > 1) {
+        throw new RepoLimitError("acme", "too_many_repos", "501 repos");
+      }
+      return `tok${id}`;
+    });
+    expect(written.at(-1)).toEqual({
+      defaultToken: undefined,
+      ownerTokens: { vendor: "tok2" },
+      failedOwners: [],
+      clearDefault: true,
+    });
+    expect(errorLogs.filter((l) => l.includes("repo limit"))).toEqual([]);
+  });
+
+  it("returns false quietly at boot when every owner is skipped, so the next tick retries", async () => {
+    const written = await run(async () => {
+      throw new RepoLimitError("acme", "no_repos", "none");
+    });
+    expect(activated).toBe(false);
+    expect(written).toEqual([]);
+    expect(errorLogs).toEqual([]);
   });
 
   it("publishes an empty update that clears the default when every owner is refused", async () => {
@@ -78,6 +134,7 @@ describe("setupGitHubAuth with a repo limit", () => {
       return `tok${id}`;
     });
     expect(written).toHaveLength(2);
+    expect(errorLogs.filter((l) => l.includes("repo limit"))).toEqual([]);
     expect(written.at(-1)).toEqual({
       defaultToken: undefined,
       ownerTokens: {},
