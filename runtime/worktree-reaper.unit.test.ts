@@ -525,7 +525,9 @@ describe("reconcileStaleWorktrees", () => {
 describe("reconcileStaleWorktrees — standalone clones", () => {
   const OLD = new Date("2026-07-08T00:00:00.000Z");
   const FRESH = new Date("2026-07-27T00:00:00.000Z");
-  const notWt = new Error("fatal: 'worktrees/example-repo-clone' is not a working tree");
+  const notWt = new Error(
+    "fatal: 'worktrees/example-repo-clone' is not a working tree",
+  );
 
   test("stale standalone clone (.git dir, 'is not a working tree') is removed and logged", async () => {
     const { deps, orphanRemoveCalls } = makeDeps({
@@ -562,7 +564,9 @@ describe("reconcileStaleWorktrees — standalone clones", () => {
       mtimes: { "example-repo-clone": OLD, "example-repo-other": OLD },
       removeErrors: { "example-repo-clone": notWt },
       orphanRemoveErrors: {
-        "example-repo-clone": new Error("refusing to remove non-directory worktree entry"),
+        "example-repo-clone": new Error(
+          "refusing to remove non-directory worktree entry",
+        ),
       },
       gitDirDirs: ["example-repo-clone"],
     });
