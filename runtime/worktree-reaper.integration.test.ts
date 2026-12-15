@@ -204,9 +204,7 @@ describe("removeOrphanDir guards (production deps, called directly)", () => {
   });
 
   test("a '..' name is refused and the workspace is untouched", async () => {
-    await expect(prodDeps().removeOrphanDir("..")).rejects.toThrow(
-      /non-plain/,
-    );
+    await expect(prodDeps().removeOrphanDir("..")).rejects.toThrow(/non-plain/);
 
     expect(existsSync(worktrees)).toBe(true);
     expect(existsSync(join(outside, "keep.txt"))).toBe(true);
