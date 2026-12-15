@@ -129,7 +129,7 @@ Rotate a token if you think it leaked.
 
 <h4 id="owner-identities">Owner & identities</h4>
 
-The person responsible for the agent, plus the accounts the agent acts as, such as its Slack and GitHub identities. Ownership decides who can manage the agent.
+The person responsible for the agent, plus the accounts the agent acts as, such as its Slack and GitHub identities. Ownership decides who can delete the agent; the owner and the agent's members can configure it.
 
 Identities are what other people see when the agent posts or commits.
 
