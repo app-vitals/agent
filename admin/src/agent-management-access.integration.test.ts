@@ -2,9 +2,9 @@
  * admin/src/agent-management-access.integration.test.ts
  * Agent management (JSON API) against a real PostgreSQL DB, with the
  * self-serve setting off and on (it must not change the outcome): only
- * platform admins and the owner of the agent's own account may manage an
- * agent; a member of the agent (or of its account) and an owner of another
- * account get 403, while read access is unchanged.
+ * platform admins, the owner of the agent's own account and a member of the
+ * agent may configure it; only admins and the account owner may delete it.
+ * An owner of another account gets 403.
  *
  * Requires DATABASE_URL_ADMIN_TEST to be set; skips otherwise.
  */
@@ -232,19 +232,23 @@ describeOrSkip.each(SELF_SERVE)("management, self-serve=%p", (enabled) => {
     ["DELETE", ""],
   ];
 
-  it("member of the agent: reads and asks stay open, every management route is 403", async () => {
+  it("member of the agent: configures it but cannot delete it", async () => {
     const email = "member-one@example.com";
     expect((await call(email, false, "GET", "")).status).toBe(200);
     expect((await call(email, false, "GET", "/envs")).status).toBe(200);
-    for (const [method, path, body] of writes()) {
+    for (const [method, path, body] of writes().filter(
+      ([m, p]) => !(m === "DELETE" && p === ""),
+    )) {
       const res = await call(email, false, method, path, body);
-      expect([method, path, res.status]).toEqual([method, path, 403]);
+      expect([method, path, res.status < 300]).toEqual([method, path, true]);
     }
     const row = await prisma.agent.findUniqueOrThrow({
       where: { id: agentId },
     });
-    expect(row.cleanupAfterDays).not.toBe(20);
-    expect(await prisma.agentToken.count({ where: { agentId } })).toBe(0);
+    expect(row.cleanupAfterDays).toBe(20);
+    expect(await prisma.agentToken.count({ where: { agentId } })).toBe(1);
+    expect((await call(email, false, "DELETE", "")).status).toBe(403);
+    expect(await prisma.agent.count({ where: { id: agentId } })).toBe(1);
   });
 
   it("owner of another account: no access at all", async () => {

@@ -23,7 +23,7 @@ Whoever completes the provider sign-in decides the identity. Connections are per
 - **Owner:** the owner signs in as themselves, and the agent acts with their access.
 - **Bot or service account:** sign in with an account made for the agent. Prefer this when the provider offers it, so the agent's access is narrow and does not change when a person leaves.
 
-Connecting follows the same owner-or-admin access rule as other registrations. The list shows the authorizer and an identity label so you can see which account is in use.
+Connecting follows the same access rule as other agent configuration: the agent's owner, its members, or an admin. Changing MCP servers through the API uses the same check; deleting the agent stays owner or admin only. The list shows the authorizer and an identity label so you can see which account is in use.
 
 ## Client registration
 

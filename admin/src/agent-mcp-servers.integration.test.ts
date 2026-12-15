@@ -8,6 +8,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { sign } from "hono/jwt";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { AgentEnvService } from "./agent-envs.ts";
 import { AgentMcpServerService } from "./agent-mcp-servers.ts";
@@ -15,8 +16,8 @@ import { AgentTokenService } from "./agent-tokens.ts";
 import { AgentService } from "./agents.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
-import { makeTokenCrypto } from "./token-crypto.ts";
 import { defaultAccountId } from "./test-support/fixture-account.ts";
+import { makeTokenCrypto } from "./token-crypto.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -143,6 +144,64 @@ describeOrSkip("agent MCP servers", () => {
         where: { id: server.id },
       });
       expect(row.enabled).toBe(true);
+    });
+  });
+
+  describe("member write access", () => {
+    const sessionFor = async (email: string) =>
+      `admin_session=${await sign(
+        {
+          userId: `u-${email}`,
+          email,
+          isAdmin: false,
+          iat: Math.floor(Date.now() / 1000),
+          exp: Math.floor(Date.now() / 1000) + 3600,
+        },
+        SESSION_SECRET,
+        "HS256",
+      )}`;
+
+    const memberApp = (agentIds: string[], accountId: string) => {
+      const crypto = makeTokenCrypto(KEY);
+      return createAdminApp({
+        agentService: new AgentService(prisma),
+        agentEnvService: new AgentEnvService(prisma, crypto),
+        agentTokenService: new AgentTokenService(prisma),
+        agentMcpServerService: new AgentMcpServerService(prisma, crypto),
+        sessionSecret: SESSION_SECRET,
+        adminApiKeys: parseAdminApiKeys(`admin:${ADMIN_KEY}:*`),
+        agentMemberService: {
+          exists: async () => false,
+          listByEmail: async () => [],
+        },
+        callerScopeResolver: async () => ({
+          kind: "scoped" as const,
+          accountId,
+          agentIds,
+          role: "member" as const,
+        }),
+      } as never);
+    };
+
+    it("a member of the agent writes MCP servers; a member of another agent gets 403 and nothing is stored", async () => {
+      const cookie = await sessionFor("member@example.com");
+      const { accountId } = await prisma.agent.findUniqueOrThrow({
+        where: { id: agentId },
+      });
+      const post = (a: typeof app) =>
+        a.request(base(), {
+          method: "POST",
+          body: JSON.stringify(stdioBody),
+          headers: { "Content-Type": "application/json", Cookie: cookie },
+        });
+
+      const denied = await post(memberApp([otherAgentId], accountId));
+      expect(denied.status).toBe(403);
+      expect(await prisma.agentMcpServer.count({ where: { agentId } })).toBe(0);
+
+      const ok = await post(memberApp([agentId], accountId));
+      expect(ok.status).toBe(201);
+      expect(await prisma.agentMcpServer.count({ where: { agentId } })).toBe(1);
     });
   });
 

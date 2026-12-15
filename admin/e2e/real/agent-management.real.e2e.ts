@@ -4,9 +4,9 @@
  * Real-service e2e, self-serve OFF and ON (the setting must not change it):
  * who may MANAGE an agent (settings, members, credentials, tools, crons,
  * tokens, delete). Only platform admins and the owner of the agent's own
- * account may. A member of the agent keeps using it
- * (pages, JSON reads) but every management action is 403 and the controls are
- * not rendered; an owner of another account is refused entirely.
+ * account may administer it (delete). A member of the agent may configure it
+ * through the JSON API; the console pages still refuse management actions and
+ * do not render the controls; an owner of another account is refused entirely.
  *
  * Subject agent: Alpha (Account One). member1 is an AgentMember of it, owner1
  * owns Account One, owner2 owns Account Two.
@@ -67,7 +67,7 @@ for (const mode of MODES) {
       await harness.stop();
     });
 
-    test.describe("member of the agent: uses it, cannot manage it", () => {
+    test.describe("member of the agent: configures via API, console stays read-only", () => {
       test("reads and pages still work; management controls are not shown", async ({
         page,
         context,
@@ -103,18 +103,18 @@ for (const mode of MODES) {
         expect(chat?.status()).toBe(200);
       });
 
-      test("every JSON and UI management action is 403", async ({
+      test("JSON settings routes work, delete and every UI management action are 403", async ({
         context,
       }) => {
         await harness.signIn(context, EMAILS.member1);
         const base = harness.adminUrl;
-        for (const [method, path, data] of jsonWrites) {
-          const res = await context.request.fetch(`${base}${path}`, {
-            method,
-            ...(data ? { data } : {}),
-          });
-          expect(res.status(), `${method} ${path}`).toBe(403);
-        }
+        const env = await context.request.post(
+          `${base}/agents/${alpha.id}/envs`,
+          { data: { key: "MEMBER_KEY", value: "V" } },
+        );
+        expect(env.status()).toBe(201);
+        const del = await context.request.delete(`${base}/agents/${alpha.id}`);
+        expect(del.status()).toBe(403);
         for (const path of uiWrites) {
           const res = await context.request.post(`${base}${path}`, {
             form: { email: "n@example.com", key: "K", value: "V" },

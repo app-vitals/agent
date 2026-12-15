@@ -683,10 +683,31 @@ describe("createAdminAuthMiddleware — non-admin session cookie scoping", () =>
         403,
       );
     });
-    it("denies a member of the agent's own account", async () => {
+    it("allows a member of the agent to configure it", async () => {
       expect(await manageStatus(scopeOf("acct-1", "member"), "acct-1")).toBe(
-        403,
+        200,
       );
+    });
+    it("denies a member of the agent on DELETE /agents/{id} and allows the owner", async () => {
+      const del = async (role: "owner" | "member") => {
+        const app = buildScopedApp(member, {
+          scope: scopeOf("acct-1", role),
+          agentAccountId: "acct-1",
+        });
+        const jwt = await makeMemberJwt();
+        const res = await app.request(`/agents/${AGENT_ID}`, {
+          method: "DELETE",
+          headers: { Cookie: `admin_session=${jwt}` },
+        });
+        return res.status;
+      };
+      expect(await del("member")).toBe(403);
+      expect(await del("owner")).toBe(200);
+    });
+    it("denies a member of the agent when the account lookup is not wired", async () => {
+      expect(
+        await manageStatus(scopeOf("acct-1", "member"), "acct-1", false),
+      ).toBe(403);
     });
     it("denies an owner when the agent has no account", async () => {
       expect(await manageStatus(scopeOf("acct-1", "owner"), null)).toBe(403);
