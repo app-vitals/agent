@@ -19,6 +19,7 @@
  * two routes that need it.
  */
 
+import type { RoutePolicyRule } from "@app-vitals/agent-lib/route-policy";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import type { IsAdminSession } from "./admin-session.ts";
 import type { AgentCronJob } from "./agent-cron-jobs.ts";
@@ -280,6 +281,8 @@ export interface AgentRuntimeDeps {
   isAdminSession?: IsAdminSession;
   /** Extension-declared tools-token rules (tools-token-policy.ts). */
   toolsTokenPolicy?: readonly ToolsTokenPolicyRule[];
+  /** Extension-declared runtime-token allow rules (tools-token-policy.ts). */
+  runtimeTokenPolicy?: readonly RoutePolicyRule[];
   /** Token service for per-agent bearer token validation. */
   agentTokenService: Pick<AgentTokenService, "validate">;
   /** WIF-2.1: Anthropic federation is enabled; defaults to false. */
@@ -374,7 +377,10 @@ export function createAgentRuntimeApp(deps: AgentRuntimeDeps): OpenAPIHono {
     adminApiKeys: deps.adminApiKeys,
     isAdminSession: deps.isAdminSession,
     agentTokenService: deps.agentTokenService,
-  })({ toolsTokenPolicy: deps.toolsTokenPolicy });
+  })({
+    toolsTokenPolicy: deps.toolsTokenPolicy,
+    runtimeTokenPolicy: deps.runtimeTokenPolicy,
+  });
 
   // ─── GET /:id/config ─────────────────────────────────────────────────────
   //     Reachable from root as GET /agents/:id/config (Hono v4 strips prefix)

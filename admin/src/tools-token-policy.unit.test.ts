@@ -15,10 +15,12 @@ import {
   isPluginScriptPreCheck,
   normalizePolicyPath,
   RUNTIME_TOKEN_DENYLIST,
+  RUNTIME_TOKEN_POLICY,
   resolveMintKind,
   ruleMatches,
   runtimeTokenDecision,
   runtimeTokenDenied,
+  runtimeTokenPolicyMode,
   TOOLS_TOKEN_POLICY,
   type ToolsTokenPolicyRule,
   toolsTokenDecision,
@@ -225,6 +227,45 @@ describe("AdminExtension.toolsTokenPolicy hook", () => {
         { method: "POST", path: "/agents/{id}/tokens", decision: "allow" },
       ]),
     ).toBe("deny");
+  });
+});
+
+describe("AdminExtension.runtimeTokenPolicy hook", () => {
+  const rules = [
+    { method: "PUT", path: "/agents/{id}/gizmos/{g}" },
+    { method: "GET", path: "/agents/{id}/gizmos" },
+  ];
+  const other = [{ method: "POST", path: "/agents/{id}/doohickeys" }];
+  const resolved = resolveAdminExtensions(
+    [
+      { runtimeTokenPolicy: () => rules },
+      {},
+      { runtimeTokenPolicy: () => other },
+    ],
+    ctx,
+  ).runtimeTokenPolicy;
+  afterEach(() => spyOn(console, "warn").mockRestore());
+
+  it("is optional: extensions without it resolve to no rules", () => {
+    expect(resolveAdminExtensions([{}], ctx).runtimeTokenPolicy).toEqual([]);
+  });
+
+  it("collects declared rules across extensions, in order", () => {
+    expect(resolved).toEqual([...rules, ...other]);
+  });
+
+  it("collected rules allow their routes in enforce mode", () => {
+    spyOn(console, "warn").mockImplementation(() => {});
+    const opts = { mode: "enforce" as const, extensionRules: resolved };
+    expect(runtimeTokenDenied("PUT", `/agents/${ID}/gizmos/g1`, opts)).toBe(
+      false,
+    );
+    expect(runtimeTokenDenied("POST", `/agents/${ID}/doohickeys`, opts)).toBe(
+      false,
+    );
+    expect(runtimeTokenDenied("PUT", `/agents/${ID}/other/g1`, opts)).toBe(
+      true,
+    );
   });
 });
 
@@ -528,4 +569,87 @@ describe("resolveMintKind", () => {
       });
     });
   }
+});
+
+describe("runtime token policy: log vs enforce", () => {
+  const unlisted = ["GET", "/agents/a1/nothing"] as const;
+  afterEach(() => spyOn(console, "warn").mockRestore());
+
+  it("log mode allows an unlisted route and logs it once with the caller", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    expect(runtimeTokenDenied(...unlisted, { mode: "log", caller: "a1" })).toBe(
+      false,
+    );
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toBe(
+      '[token-policy] runtime token unlisted GET "/agents/a1/nothing" caller="a1" mode=log',
+    );
+  });
+
+  it("enforce mode denies an unlisted route", () => {
+    spyOn(console, "warn").mockImplementation(() => {});
+    expect(runtimeTokenDenied(...unlisted, { mode: "enforce" })).toBe(true);
+  });
+
+  it("listed routes are allowed silently in both modes", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    for (const r of RUNTIME_TOKEN_POLICY) {
+      const path = r.path.replace(/\{[^}]+\}/g, "x");
+      for (const mode of ["log", "enforce"] as const) {
+        expect(runtimeTokenDenied(r.method, path, { mode })).toBe(false);
+      }
+    }
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("every denylist entry is refused in both modes", () => {
+    spyOn(console, "warn").mockImplementation(() => {});
+    for (const r of RUNTIME_TOKEN_DENYLIST) {
+      const path = r.path.replace(/\{[^}]+\}/g, "x");
+      for (const mode of ["log", "enforce"] as const) {
+        expect(runtimeTokenDenied(r.method, path, { mode })).toBe(true);
+      }
+    }
+  });
+
+  it("an extension rule declares a route; a deny still wins over it", () => {
+    spyOn(console, "warn").mockImplementation(() => {});
+    const ext = [
+      { method: "GET", path: "/agents/{id}/nothing" },
+      { method: "POST", path: "/agents/{id}/envs" },
+    ];
+    expect(
+      runtimeTokenDenied(...unlisted, { mode: "enforce", extensionRules: ext }),
+    ).toBe(false);
+    expect(
+      runtimeTokenDenied("POST", "/agents/a1/envs", {
+        mode: "enforce",
+        extensionRules: ext,
+      }),
+    ).toBe(true);
+  });
+
+  it("paths outside /agents/** are never unlisted", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    expect(runtimeTokenDenied("POST", "/work-queue", { mode: "enforce" })).toBe(
+      false,
+    );
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("mode comes from SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE, default log", () => {
+    const saved = process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
+    try {
+      delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
+      expect(runtimeTokenPolicyMode()).toBe("log");
+      process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "bogus";
+      expect(runtimeTokenPolicyMode()).toBe("log");
+      process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "enforce";
+      expect(runtimeTokenPolicyMode()).toBe("enforce");
+    } finally {
+      if (saved === undefined)
+        delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
+      else process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = saved;
+    }
+  });
 });

@@ -62,6 +62,7 @@ export { getSettingsNav } from "./admin-ui-settings-layout.ts";
 import type { PoolLike } from "@app-vitals/agent-lib/pool-observability";
 import {
   normalizePolicyPath,
+  type RoutePolicyRule,
   ruleMatches,
 } from "@app-vitals/agent-lib/route-policy";
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
@@ -294,6 +295,14 @@ export interface AdminExtension {
    * tools-token-policy.ts.
    */
   toolsTokenPolicy?(): ReadonlyArray<ToolsTokenPolicyRule>;
+  /**
+   * Routes this extension adds that the agent runtime itself calls with its
+   * runtime-kind token, keyed by method and `{param}` path template. Optional
+   * and additive. A route under /agents/** that is declared nowhere is logged
+   * (SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE=log) or denied (`enforce`). The
+   * platform denylist cannot be lifted from here. See tools-token-policy.ts.
+   */
+  runtimeTokenPolicy?(): ReadonlyArray<RoutePolicyRule>;
 }
 
 /** The order resolveAdminExtensions calls the context hooks in. */
@@ -320,6 +329,8 @@ export interface ResolvedAdminExtensions {
   toolbarSlot?: ToolbarSlotResolver;
   /** Every extension's toolsTokenPolicy() rules, concatenated in order. */
   toolsTokenPolicy?: ToolsTokenPolicyRule[];
+  /** Every extension's runtimeTokenPolicy() rules, concatenated in order. */
+  runtimeTokenPolicy?: RoutePolicyRule[];
 }
 
 /**
@@ -400,6 +411,9 @@ export function resolveAdminExtensions(
     ...(toolbarSlot ? { toolbarSlot } : {}),
     toolsTokenPolicy: extensions.flatMap((ext) => [
       ...(ext.toolsTokenPolicy?.() ?? []),
+    ]),
+    runtimeTokenPolicy: extensions.flatMap((ext) => [
+      ...(ext.runtimeTokenPolicy?.() ?? []),
     ]),
   };
 }
