@@ -1387,6 +1387,11 @@ export interface RenderAgentDetailPageOptions {
    * self-serve is enabled.
    */
   canManage?: boolean;
+  /**
+   * Render the Danger Zone (delete agent). Defaults to isAdmin; true only for
+   * platform admins and the account owner, never for agent members.
+   */
+  canAdminister?: boolean;
   error?: string;
   newToken?: string;
   successMsg?: string;
@@ -2271,6 +2276,7 @@ export function renderAgentDetailPage(
     </div>`;
 
   const canManage = opts?.canManage ?? isAdmin;
+  const canAdminister = opts?.canAdminister ?? isAdmin;
 
   const slackSection = canManage
     ? `<div class="card">
@@ -2653,7 +2659,7 @@ export function renderAgentDetailPage(
       </form>
     </div>`;
 
-  const dangerZoneSection = canManage
+  const dangerZoneSection = canAdminister
     ? `<!-- Danger Zone -->
     <div class="settings-danger-zone">
       <div class="settings-section-title">Danger Zone</div>

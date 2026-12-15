@@ -4369,15 +4369,37 @@ describe("renderAgentDetailPage — canManage gating (SSP-4.3)", () => {
     expect(html).not.toContain("/members");
   });
 
-  test("non-admin with canManage: all three cards render", () => {
+  test("non-admin with canManage: management cards render, Danger Zone does not", () => {
     const html = render(false, { canManage: true });
-    expect(html).toContain("Danger Zone");
+    expect(html).not.toContain("Danger Zone");
     expect(html).toContain('<div class="card-title">Slack</div>');
     expect(html).toContain(`/admin/agents/${AGENT.id}/members`);
   });
 
-  test("admin defaults to canManage", () => {
+  test("admin defaults to canManage and canAdminister", () => {
     expect(render(true)).toContain("Danger Zone");
+  });
+
+  test("canAdminister alone gates the Danger Zone", () => {
+    expect(render(false, { canManage: true, canAdminister: true })).toContain(
+      "Danger Zone",
+    );
+    expect(
+      render(false, { canManage: true, canAdminister: false }),
+    ).not.toContain("Danger Zone");
+    expect(render(true, { canAdminister: false })).not.toContain("Danger Zone");
+  });
+
+  test("member (canManage, no canAdminister) sees MCP add form and no delete-agent form", () => {
+    const html = render(false, {
+      canManage: true,
+      section: "extensions",
+      mcpServers: [],
+    });
+    expect(html).toMatch(
+      /<form[^>]*action="\/admin\/agents\/[^"]*mcp-servers"/i,
+    );
+    expect(html).not.toContain(`/admin/agents/${AGENT.id}/delete`);
   });
 
   test("without canManage no section renders a POST form; with it they do", () => {

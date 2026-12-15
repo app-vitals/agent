@@ -5,8 +5,8 @@
  * who may MANAGE an agent (settings, members, credentials, tools, crons,
  * tokens, delete). Only platform admins and the owner of the agent's own
  * account may administer it (delete). A member of the agent may configure it
- * through the JSON API; the console pages still refuse management actions and
- * do not render the controls; an owner of another account is refused entirely.
+ * through the JSON API and the console, but not delete it (no Danger Zone);
+ * an owner of another account is refused entirely.
  *
  * Subject agent: Alpha (Account One). member1 is an AgentMember of it, owner1
  * owns Account One, owner2 owns Account Two.
@@ -67,8 +67,8 @@ for (const mode of MODES) {
       await harness.stop();
     });
 
-    test.describe("member of the agent: configures via API, console stays read-only", () => {
-      test("reads and pages still work; management controls are not shown", async ({
+    test.describe("member of the agent: configures via API and console, cannot delete", () => {
+      test("management controls are shown; the Danger Zone is not", async ({
         page,
         context,
       }) => {
@@ -86,10 +86,10 @@ for (const mode of MODES) {
         expect(access?.status()).toBe(200);
         await expect(
           page.locator(`form[action="/admin/agents/${alpha.id}/members"]`),
-        ).toHaveCount(0);
+        ).not.toHaveCount(0);
         await expect(
           page.locator(`form[action="/admin/agents/${alpha.id}/tokens"]`),
-        ).toHaveCount(0);
+        ).not.toHaveCount(0);
 
         for (const path of [
           `/agents/${alpha.id}`,
@@ -103,7 +103,7 @@ for (const mode of MODES) {
         expect(chat?.status()).toBe(200);
       });
 
-      test("JSON settings routes work, delete and every UI management action are 403", async ({
+      test("JSON settings routes work, UI management actions are allowed, delete is 403", async ({
         context,
       }) => {
         await harness.signIn(context, EMAILS.member1);
@@ -115,17 +115,25 @@ for (const mode of MODES) {
         expect(env.status()).toBe(201);
         const del = await context.request.delete(`${base}/agents/${alpha.id}`);
         expect(del.status()).toBe(403);
-        for (const path of uiWrites) {
+        const deleteRoute = `/admin/agents/${alpha.id}/delete`;
+        const delRes = await context.request.post(`${base}${deleteRoute}`, {
+          form: {},
+          maxRedirects: 0,
+        });
+        expect(delRes.status(), `POST ${deleteRoute}`).toBe(403);
+        for (const path of uiWrites.filter(
+          (p) => p !== deleteRoute && !p.endsWith("/connect-slack"),
+        )) {
           const res = await context.request.post(`${base}${path}`, {
             form: { email: "n@example.com", key: "K", value: "V" },
             maxRedirects: 0,
           });
-          expect(res.status(), `POST ${path}`).toBe(403);
+          expect(res.status(), `POST ${path}`).not.toBe(403);
         }
         const setup = await context.request.get(
           `${base}/admin/agents/${alpha.id}/setup`,
         );
-        expect(setup.status()).toBe(403);
+        expect(setup.status()).not.toBe(403);
       });
     });
 

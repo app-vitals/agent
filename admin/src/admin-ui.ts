@@ -211,7 +211,8 @@ import {
 import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
-  scopeCanManageAgent,
+  scopeCanAdministerAgent,
+  scopeCanConfigureAgent,
   scopeIncludesAgent,
   type ViewerRole,
 } from "./caller-scope.ts";
@@ -2106,9 +2107,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   // ─── Agent detail ─────────────────────────────────────────────────────────
 
   /**
-   * Agent management (settings, members, credentials, tools, crons, tokens,
-   * delete) is limited to platform admins and the owner of the agent's own
-   * account (scopeCanManageAgent). Members keep using the agent (read, chat).
+   * Agent configuration (settings, members, credentials, tools, crons, tokens)
+   * is open to platform admins, the owner of the agent's own account, and
+   * members of that agent (scopeCanConfigureAgent). Destructive administration
+   * (delete) stays with admins and owners: see assertCanAdministerAgent.
    */
   async function assertCanManageAgent(
     agentId: string,
@@ -2120,7 +2122,21 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       callerScopeResolver(userEmail, false),
       agentService.getDetail(agentId),
     ]);
-    return scopeCanManageAgent(scope, agent?.accountId);
+    return scopeCanConfigureAgent(scope, agentId, agent?.accountId);
+  }
+
+  /** Delete-level administration: platform admins and the account owner only. */
+  async function assertCanAdministerAgent(
+    agentId: string,
+    userEmail: string,
+    isAdmin: boolean,
+  ): Promise<boolean> {
+    if (isAdmin) return true;
+    const [scope, agent] = await Promise.all([
+      callerScopeResolver(userEmail, false),
+      agentService.getDetail(agentId),
+    ]);
+    return scopeCanAdministerAgent(scope, agent?.accountId);
   }
 
   // Template `setting` values for an agent that differ from its own. Settings
@@ -3536,6 +3552,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       c.var.userEmail,
       c.var.isAdmin,
     );
+    const canAdminister = await assertCanAdministerAgent(
+      agentId,
+      c.var.userEmail,
+      c.var.isAdmin,
+    );
 
     const rawError = c.req.query("error") ?? undefined;
     const error = rawError ? (ERROR_MESSAGES[rawError] ?? rawError) : undefined;
@@ -3713,6 +3734,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           ...(githubInstallations ? { githubInstallations } : {}),
           section,
           canManage,
+          canAdminister,
           error,
           newToken,
           successMsg,
@@ -5403,6 +5425,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             githubApp: await primaryGithubApp(agentId),
             section: "access",
             canManage,
+            canAdminister: await assertCanAdministerAgent(
+              agentId,
+              c.var.userEmail,
+              c.var.isAdmin,
+            ),
             newToken: rawToken,
             timezone: tzOf(c),
             extensionCardsHtml: cards.header,
@@ -7207,7 +7234,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   app.post("/admin/agents/:id/delete", requireAuth, async (c) => {
     const agentId = c.req.param("id");
     if (
-      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+      !(await assertCanAdministerAgent(agentId, c.var.userEmail, c.var.isAdmin))
     ) {
       return new Response("Forbidden", { status: 403 });
     }

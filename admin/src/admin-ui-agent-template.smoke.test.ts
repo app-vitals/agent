@@ -632,12 +632,35 @@ describe("apply template settings (manual sync)", () => {
     expect(updates).toEqual([{ restrictSlackToMembers: true }]);
   });
 
-  it("member gets 403 and nothing is written", async () => {
+  it("member of the agent can apply template settings", async () => {
     const { app, updates } = setup({
       scope: {
         kind: "scoped",
         accountId: "acct-1",
         agentIds: [AGENT_ID],
+        role: "member",
+      },
+    });
+    const c = await makeSessionCookie(
+      undefined,
+      "sub",
+      "member@example.com",
+      false,
+    );
+    const res = await app.request(APPLY, {
+      method: "POST",
+      headers: { Cookie: `admin_session=${c}` },
+    });
+    expect(res.status).toBe(302);
+    expect(updates).toEqual([{ restrictSlackToMembers: true }]);
+  });
+
+  it("member of another agent gets 403 and nothing is written", async () => {
+    const { app, updates } = setup({
+      scope: {
+        kind: "scoped",
+        accountId: "acct-1",
+        agentIds: ["other-agent"],
         role: "member",
       },
     });
