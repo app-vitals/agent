@@ -198,7 +198,7 @@ export function buildSettingsNav(
     platform.push({
       label: "Allowed services",
       path: SETTINGS_ALLOWED_SERVICES_PATH,
-      adminOnly: true,
+      ownerOnly: true,
     });
   }
   if (opts.slackConfigToken) {

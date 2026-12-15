@@ -5,7 +5,9 @@
  *   POST   /accounts/{accountId}/allowed-services              add by reference
  *   DELETE /accounts/{accountId}/allowed-services/{id}         remove an entry
  *   GET    /accounts/{accountId}/allowed-services/suggestions  common images
- * Auth: reads need admin or platform.read/platform.ops; writes need admin.
+ * Auth: reads need admin, platform.read/platform.ops, or the owner of the
+ * account in the path; writes need admin or that owner. Owners are browser
+ * sessions only; another account's owner and members get 403.
  * Suggestions are a static list and change no state.
  */
 
@@ -22,9 +24,12 @@ import {
   type AdminApiKey,
   type AdminAuthEnv,
   createAdminAuthFactory,
-  requireAdminOrPlatformReader,
+  createOwnerAwareAuthFactory,
+  isPlatformCaller,
+  requireAccountConfigure,
 } from "./api-auth.ts";
-import { ApiError, ForbiddenError } from "./errors.ts";
+import type { CallerScopeResolver } from "./caller-scope.ts";
+import { ApiError } from "./errors.ts";
 import { ErrorSchema } from "./openapi-schemas.ts";
 
 interface AccountAllowedServicesApiDeps {
@@ -35,6 +40,8 @@ interface AccountAllowedServicesApiDeps {
   /** Re-derives the session admin flag from the allow-list per request. */
   isAdminSession?: IsAdminSession;
   agentTokenService: Pick<AgentTokenService, "validate">;
+  /** Lets an account owner's browser session manage their own account. */
+  callerScopeResolver?: CallerScopeResolver;
 }
 
 const AccountParamSchema = z.object({
@@ -105,7 +112,7 @@ const listRoute = createRoute({
   tags: ["accounts"],
   summary: "List the account's allowed service images",
   description:
-    "Admin or platform.read/platform.ops. Each entry records the tag as entered and the digest it resolved to; services run at that digest.",
+    "Admin, platform.read/platform.ops or the account's owner (browser session). Each entry records the tag as entered and the digest it resolved to; services run at that digest.",
   request: { params: AccountParamSchema },
   responses: {
     200: {
@@ -122,7 +129,7 @@ const addRoute = createRoute({
   tags: ["accounts"],
   summary: "Add an allowed service image by reference",
   description:
-    "Admin-only. Resolves the digest of registryId/repository:tag through the registry (the registry must already be on the account) and stores it with scanStatus not_scanned. 404 when the registry or image is not found, 409 for a duplicate (repository, digest), 422 for an unsupported registry, 502 when the registry fails.",
+    "Admin or the account's owner (browser session). Resolves the digest of registryId/repository:tag through the registry (the registry must already be on the account) and stores it with scanStatus not_scanned. 404 when the registry or image is not found, 409 for a duplicate (repository, digest), 422 for an unsupported registry, 502 when the registry fails.",
   request: {
     params: AccountParamSchema,
     body: {
@@ -149,7 +156,7 @@ const removeRoute = createRoute({
   tags: ["accounts"],
   summary: "Remove an allowed service image",
   description:
-    "Admin-only. 409 when an agent's services still refer to the entry, naming the agents.",
+    "Admin or the account's owner (browser session). 409 when an agent's services still refer to the entry, naming the agents.",
   request: { params: EntryParamSchema },
   responses: {
     204: { description: "Entry removed" },
@@ -165,7 +172,7 @@ const suggestionsRoute = createRoute({
   tags: ["accounts"],
   summary: "Suggest common service images",
   description:
-    "Admin or platform.read/platform.ops. A static list of common images (Postgres, Redis, MySQL, MongoDB, RabbitMQ). Approves nothing and changes no state.",
+    "Admin, platform.read/platform.ops or the account's owner (browser session). A static list of common images (Postgres, Redis, MySQL, MongoDB, RabbitMQ). Approves nothing and changes no state.",
   request: { params: AccountParamSchema },
   responses: {
     200: {
@@ -209,29 +216,34 @@ export function createAccountAllowedServicesApp(
     return c.json({ error: "Internal server error" }, 500);
   });
 
-  app.use(
-    "/accounts/:accountId/allowed-services",
-    createAdminAuthFactory({
-      sessionSecret: deps.sessionSecret,
-      agentTokenService: deps.agentTokenService,
-      adminApiKeys: deps.adminApiKeys,
-      isAdminSession: deps.isAdminSession,
-    })(),
-  );
-  app.use(
-    "/accounts/:accountId/allowed-services/*",
-    createAdminAuthFactory({
-      sessionSecret: deps.sessionSecret,
-      agentTokenService: deps.agentTokenService,
-      adminApiKeys: deps.adminApiKeys,
-      isAdminSession: deps.isAdminSession,
-    })(),
-  );
+  const common = {
+    sessionSecret: deps.sessionSecret,
+    agentTokenService: deps.agentTokenService,
+    adminApiKeys: deps.adminApiKeys,
+    isAdminSession: deps.isAdminSession,
+  };
+  const adminAuth = createAdminAuthFactory(common)();
+  const ownerAuth = deps.callerScopeResolver
+    ? createOwnerAwareAuthFactory(common)({
+        callerScopeResolver: deps.callerScopeResolver,
+      })
+    : adminAuth;
+  // Bearer keys and tokens keep the admin profile; browser sessions may be owners.
+  const auth: typeof adminAuth = (c, next) =>
+    c.req.header("Authorization") !== undefined
+      ? adminAuth(c, next)
+      : ownerAuth(c, next);
+  app.use("/accounts/:accountId/allowed-services", auth);
+  app.use("/accounts/:accountId/allowed-services/*", auth);
 
-  const requireAdmin = (c: { get: (k: "isAdmin") => unknown }) => {
-    if (c.get("isAdmin") !== true) {
-      throw new ForbiddenError("Admin access required");
-    }
+  /** Reads: admin, platform reader, or the account's owner. */
+  const requireRead = (
+    c: Parameters<typeof isPlatformCaller>[0] &
+      Parameters<typeof requireAccountConfigure>[0],
+    accountId: string,
+  ) => {
+    if (isPlatformCaller(c)) return;
+    requireAccountConfigure(c, accountId);
   };
 
   const toJson = (e: Awaited<ReturnType<typeof deps.adder.add>>) => ({
@@ -242,14 +254,14 @@ export function createAccountAllowedServicesApp(
   });
 
   app.openapi(listRoute, async (c) => {
-    requireAdminOrPlatformReader(c);
     const { accountId } = c.req.valid("param");
+    requireRead(c, accountId);
     const entries = await deps.allowlist.list(accountId);
     return c.json({ entries: entries.map(toJson) }, 200);
   });
 
   app.openapi(suggestionsRoute, async (c) => {
-    requireAdminOrPlatformReader(c);
+    requireRead(c, c.req.valid("param").accountId);
     return c.json(
       { suggestions: SUGGESTED_SERVICES.map((s) => ({ ...s })) },
       200,
@@ -257,8 +269,8 @@ export function createAccountAllowedServicesApp(
   });
 
   app.openapi(addRoute, async (c) => {
-    requireAdmin(c);
     const { accountId } = c.req.valid("param");
+    requireAccountConfigure(c, accountId);
     const body = c.req.valid("json");
     const entry = await deps.adder.add(accountId, {
       ...body,
@@ -268,8 +280,8 @@ export function createAccountAllowedServicesApp(
   });
 
   app.openapi(removeRoute, async (c) => {
-    requireAdmin(c);
     const { accountId, id } = c.req.valid("param");
+    requireAccountConfigure(c, accountId);
     await deps.allowlist.remove(accountId, id);
     return c.body(null, 204);
   });

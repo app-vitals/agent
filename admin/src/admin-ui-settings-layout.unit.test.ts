@@ -212,6 +212,7 @@ describe("buildSettingsNav / firstVisibleSettingsItem (SGL-2.2)", () => {
 describe("filterSettingsNavForRole (ACM-7.2)", () => {
   const nav = buildSettingsNav({
     githubEnterprise: true,
+    allowedServices: true,
     templates: true,
     slackConfigToken: true,
     accounts: true,
@@ -230,10 +231,12 @@ describe("filterSettingsNavForRole (ACM-7.2)", () => {
       s.items.map((i) => i.label),
     );
 
-  test("flags Templates and Slack config token ownerOnly", () => {
+  test("flags Templates, Allowed services and Slack config token ownerOnly", () => {
     const items = nav.sections.flatMap((s) => s.items);
     const flag = (l: string) => items.find((i) => i.label === l);
     expect(flag("Templates")?.ownerOnly).toBe(true);
+    expect(flag("Allowed services")?.ownerOnly).toBe(true);
+    expect(flag("Allowed services")?.adminOnly).toBeUndefined();
     expect(flag("Slack config token")?.ownerOnly).toBe(true);
     expect(flag("GitHub Enterprise")?.adminOnly).toBe(true);
     expect(flag("Notifications")?.ownerOnly).toBeUndefined();
@@ -244,6 +247,7 @@ describe("filterSettingsNavForRole (ACM-7.2)", () => {
       "Accounts",
       "Notifications",
       "GitHub Enterprise",
+      "Allowed services",
       "Slack config token",
       "Templates",
       "System crons",
@@ -253,6 +257,7 @@ describe("filterSettingsNavForRole (ACM-7.2)", () => {
     expect(labels("owner")).toEqual([
       "Account",
       "Notifications",
+      "Allowed services",
       "Slack config token",
       "Templates",
     ]);
