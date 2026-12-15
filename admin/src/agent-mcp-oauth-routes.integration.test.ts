@@ -18,8 +18,8 @@ import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
 import { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
 import { McpOAuthStore } from "./mcp-oauth-store.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
-import { defaultAccountId } from "./test-support/fixture-account.ts";
 import { makeTokenCrypto } from "./token-crypto.ts";
+import { defaultAccountId } from "./test-support/fixture-account.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
