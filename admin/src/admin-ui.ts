@@ -82,13 +82,10 @@ import {
 } from "./admin-ui-github-identity-pages.ts";
 import {
   type AccountImagesApi,
-  callImagesApi,
   registerAdminImagesRoutes,
 } from "./admin-ui-images.ts";
 import {
   type AgentImageOption,
-  type ImageRow,
-  type RegistryRow,
   renderAgentImageCard,
 } from "./admin-ui-images-pages.ts";
 import {
