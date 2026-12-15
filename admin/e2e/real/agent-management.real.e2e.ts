@@ -8,6 +8,9 @@
  * through the JSON API and the console, but not delete it (no Danger Zone);
  * an owner of another account is refused entirely.
  *
+ * An owner also still creates agents within the account quota and deletes
+ * them (Danger Zone and API).
+ *
  * Subject agent: Alpha (Account One). member1 is an AgentMember of it, owner1
  * owns Account One, owner2 owns Account Two.
  */
@@ -181,6 +184,64 @@ for (const mode of MODES) {
         expect(row.name).toBe(alpha.name);
         expect(row.repos).toEqual([...alpha.repos]);
         expect(row.cleanupAfterDays).not.toBe(20);
+      });
+    });
+
+    test.describe("owner of the agent's account: creates and deletes agents", () => {
+      const createdNames = ["Owner Delete Agent One", "Owner Delete Agent Two"];
+
+      const createAgent = async (
+        context: import("@playwright/test").BrowserContext,
+        name: string,
+      ): Promise<string> => {
+        const base = harness.adminUrl;
+        const res = await context.request.post(`${base}/admin/agents`, {
+          form: { name, repos: "e2e-org/owner-delete" },
+          maxRedirects: 0,
+        });
+        expect(res.status()).toBe(302);
+        const list = (await (
+          await context.request.get(`${base}/agents`)
+        ).json()) as {
+          id: string;
+          name: string;
+        }[];
+        const id = list.find((a) => a.name === name)?.id;
+        expect(id, name).toBeTruthy();
+        return id as string;
+      };
+
+      test("deletes through the Danger Zone", async ({ page, context }) => {
+        await harness.signIn(context, EMAILS.owner1);
+        const base = harness.adminUrl;
+        const id = await createAgent(context, createdNames[0] as string);
+        await page.goto(`${base}/admin/agents/${id}`);
+        await expect(page.getByText("Danger Zone").first()).toBeVisible();
+        page.on("dialog", (d) => d.accept());
+        await page.getByRole("button", { name: "Delete agent" }).click();
+        await page.waitForURL(/\/admin\/agents\?success=deleted/);
+        const gone = await context.request.get(`${base}/agents/${id}`);
+        expect(REFUSED).toContain(gone.status());
+      });
+
+      test("deletes through the API", async ({ context }) => {
+        await harness.signIn(context, EMAILS.owner1);
+        const base = harness.adminUrl;
+        const id = await createAgent(context, createdNames[1] as string);
+        const del = await context.request.delete(`${base}/agents/${id}`);
+        expect(del.status()).toBe(200);
+        const gone = await context.request.get(`${base}/agents/${id}`);
+        expect(REFUSED).toContain(gone.status());
+      });
+
+      test("the seeded agents are untouched", async ({ context }) => {
+        await harness.signIn(context, EMAILS.owner1);
+        const list = (await (
+          await context.request.get(`${harness.adminUrl}/agents`)
+        ).json()) as { id: string }[];
+        expect(list.map((a) => a.id).sort()).toEqual(
+          [AGENTS.alpha.id, AGENTS.beta.id].sort(),
+        );
       });
     });
 

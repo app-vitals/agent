@@ -6,11 +6,13 @@
  * account, including agents they are not an AgentMember of, and nothing in the
  * other account. Direct URLs and requests
  * for Account Two's agents, its chat and the admin-only pages are refused, and
- * each refusal is shown to have changed nothing.
+ * each refusal is shown to have changed nothing. The owner also still
+ * configures any agent in their account (env var, image), creates agents within
+ * the account quota, and is still refused the platform-admin-only fields.
  */
 
 import { expect, test } from "@playwright/test";
-import { AGENTS, EMAILS, THREADS } from "./constants.ts";
+import { AGENTS, EMAILS, IMAGES, THREADS } from "./constants.ts";
 import { RealHarness } from "./fixture.ts";
 
 test.describe.configure({ mode: "serial" });
@@ -232,6 +234,92 @@ for (const mode of MODES) {
           { form: { name: "pwned" }, maxRedirects: 0 },
         );
         expect(REFUSED).toContain(post.status());
+      });
+
+      test("owner configures an agent they are not a member of", async ({
+        page,
+        context,
+      }) => {
+        await harness.signIn(context, EMAILS.owner1);
+        const base = harness.adminUrl;
+        const beta = AGENTS.beta;
+        await page.goto(`${base}/admin/agents/${beta.id}/configuration`);
+
+        const env = page.locator("#env-vars");
+        await expect(env).toBeVisible();
+        await env.locator('input[name="key"]').fill("OWNER_UI_KEY");
+        await env.locator('input[name="value"]').fill("owner-ui-value");
+        await env.getByRole("button", { name: "Add" }).click();
+        await expect(page.locator("#env-vars")).toContainText("OWNER_UI_KEY");
+
+        const card = page.locator("#agent-image-card");
+        await expect(card).toBeVisible();
+        await card.locator("select#agent-image").selectOption(IMAGES.own.id);
+        await card.getByRole("button", { name: "Save image" }).click();
+        await expect(page.getByText("Agent image saved.")).toBeVisible();
+
+        const read = await context.request.get(`${base}/agents/${beta.id}`);
+        expect(((await read.json()) as { imageId: string }).imageId).toBe(
+          IMAGES.own.id,
+        );
+        const foreign = await context.request.patch(
+          `${base}/agents/${beta.id}`,
+          { data: { imageId: IMAGES.foreign.id } },
+        );
+        expect(foreign.status()).toBe(422);
+        const clear = await context.request.patch(`${base}/agents/${beta.id}`, {
+          data: { imageId: null },
+        });
+        expect(clear.status()).toBe(200);
+      });
+
+      test("platform-admin-only fields are still rejected", async ({
+        context,
+      }) => {
+        await harness.signIn(context, EMAILS.owner1);
+        const base = harness.adminUrl;
+        for (const data of [
+          { githubUsername: "someone" },
+          { accountId: AGENTS.gamma.accountId },
+          { specialty: "specialist" },
+        ]) {
+          const res = await context.request.patch(
+            `${base}/agents/${AGENTS.alpha.id}`,
+            { data },
+          );
+          expect(res.status(), JSON.stringify(data)).toBe(403);
+        }
+        const row = (await (
+          await context.request.get(`${base}/agents/${AGENTS.alpha.id}`)
+        ).json()) as { accountId: string };
+        expect(row.accountId).toBe(AGENTS.alpha.accountId);
+      });
+
+      test("owner creates an agent within the account quota", async ({
+        context,
+      }) => {
+        await harness.signIn(context, EMAILS.owner1);
+        const base = harness.adminUrl;
+        const name = "Owner Created Agent";
+        const created = await context.request.post(`${base}/admin/agents`, {
+          form: { name, repos: "e2e-org/owner-created" },
+          maxRedirects: 0,
+        });
+        expect(created.status()).toBe(302);
+        expect(created.headers().location).not.toContain("error=");
+        const list = (await (
+          await context.request.get(`${base}/agents`)
+        ).json()) as {
+          id: string;
+          name: string;
+          accountId: string;
+        }[];
+        const row = list.find((a) => a.name === name);
+        expect(row?.accountId).toBe(AGENTS.alpha.accountId);
+
+        // Clean up so the account is back to its seeded agents.
+        const del = await context.request.delete(`${base}/agents/${row?.id}`);
+        expect(del.status()).toBe(200);
       });
 
       test("nothing in the other account was changed", async ({ context }) => {
