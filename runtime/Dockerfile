@@ -320,11 +320,17 @@ RUN bunx playwright install chromium-headless-shell
 
 # ─── Piper offline TTS (voice-out) ────────────────────────────────────────────
 # runtime/piper-voice.ts hardcodes the model dir to /app/agent/voices/, so the
-# model MUST live at that exact path. amd64 only.
+# model MUST live at that exact path. The release archive is chosen from the
+# build architecture (amd64 -> x86_64, arm64 -> aarch64); any other fails the build.
 USER root
 ARG PIPER_VERSION=2023.11.14-2
-RUN curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 15 -o /tmp/piper.tar.gz \
-      "https://github.com/rhasspy/piper/releases/download/${PIPER_VERSION}/piper_linux_x86_64.tar.gz" \
+RUN case "$(dpkg --print-architecture)" in \
+      amd64) PIPER_ARCH=x86_64 ;; \
+      arm64) PIPER_ARCH=aarch64 ;; \
+      *) echo "Unsupported architecture for Piper: $(dpkg --print-architecture) (supported: amd64, arm64)" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 15 -o /tmp/piper.tar.gz \
+      "https://github.com/rhasspy/piper/releases/download/${PIPER_VERSION}/piper_linux_${PIPER_ARCH}.tar.gz" \
     && tar -xzf /tmp/piper.tar.gz -C /opt \
     && rm /tmp/piper.tar.gz \
     && mkdir -p /app/agent/voices \
