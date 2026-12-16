@@ -3,8 +3,9 @@
  * Admin UI — Agents Page E2E Tests (ADM-3.2)
  *
  * Tests the agent detail page at GET /admin/agents/:id, covering:
- * Sections (SGL-1.2): general = /:id, automation, configuration, access,
- * extensions = /:id/<section>. Each check loads the section owning the element.
+ * Sections (SGL-1.2): general = /:id, automation, environment, integrations,
+ * access, policy = /:id/<section>; the retired configuration and extensions
+ * paths redirect to environment and integrations. Each check loads the section owning the element.
  *
  *   1.  Unauthenticated GET /admin/agents → redirects to /admin/login
  *   2.  Authenticated → page title contains agent name
@@ -112,7 +113,13 @@ async function mintSession(
 async function loadAgentDetailPage(
   page: Page,
   context: BrowserContext,
-  section: "" | "automation" | "configuration" | "access" | "extensions" = "",
+  section:
+    | ""
+    | "automation"
+    | "environment"
+    | "integrations"
+    | "access"
+    | "policy" = "",
 ): Promise<void> {
   const token = await mintSession();
   await context.addCookies([
@@ -164,7 +171,7 @@ test.describe("GET /admin/agents/:id — authenticated", () => {
     page,
     context,
   }) => {
-    await loadAgentDetailPage(page, context, "configuration");
+    await loadAgentDetailPage(page, context, "environment");
     await expect(page.locator("body")).toContainText("SLACK_BOT_TOKEN");
   });
 
@@ -172,7 +179,7 @@ test.describe("GET /admin/agents/:id — authenticated", () => {
     page,
     context,
   }) => {
-    await loadAgentDetailPage(page, context, "configuration");
+    await loadAgentDetailPage(page, context, "environment");
     const body = await page.locator("body").textContent();
     expect(body).toContain("••••••••");
     expect(body).not.toContain("xoxb-secret-value");
@@ -203,7 +210,7 @@ test.describe("GET /admin/agents/:id — authenticated", () => {
     page,
     context,
   }) => {
-    await loadAgentDetailPage(page, context, "configuration");
+    await loadAgentDetailPage(page, context, "environment");
     const envForm = page.locator('form[action*="/envs"]').first();
     await expect(envForm).toBeAttached();
   });
@@ -257,7 +264,7 @@ test.describe("GET /admin/agents/:id — authenticated", () => {
     context,
   }) => {
     await page.setViewportSize({ width: 375, height: 812 });
-    await loadAgentDetailPage(page, context, "configuration");
+    await loadAgentDetailPage(page, context, "environment");
 
     const deleteBtn = page
       .locator("#env-vars .data-table .btn", { hasText: "Delete" })
@@ -317,6 +324,70 @@ test.describe("agent section sidebar", () => {
   });
 });
 
+// ─── Six agent tabs and retired section URLs (config-ux 5.5) ─────────────────
+
+const SIX_TABS = [
+  { label: "Overview", path: "", card: "Danger Zone" },
+  { label: "Automation", path: "/automation", card: "Cron Jobs" },
+  { label: "Environment & repos", path: "/environment", card: "Env Vars" },
+  { label: "Integrations", path: "/integrations", card: "Tools" },
+  { label: "Access & identity", path: "/access", card: "Task Store Tokens" },
+  { label: "Policy", path: "/policy", card: "Agent Policy" },
+] as const;
+
+test.describe("agent tabs and retired section URLs", () => {
+  test("every tab is reachable from the sidebar, is marked current and shows its card", async ({
+    page,
+    context,
+  }) => {
+    await loadAgentDetailPage(page, context);
+    const nav = page.locator("nav.settings-sidebar");
+    for (const tab of SIX_TABS) {
+      await nav.getByRole("link", { name: tab.label, exact: true }).click();
+      await expect(page).toHaveURL(
+        `${BASE_URL}/admin/agents/${AGENT_ID}${tab.path}`,
+      );
+      await expect(nav.locator('a[aria-current="page"]')).toHaveText(tab.label);
+      const card =
+        tab.card === "Danger Zone"
+          ? page.getByText("Danger Zone").first()
+          : page.locator(".card-title", { hasText: tab.card }).first();
+      await expect(card).toBeVisible();
+    }
+  });
+
+  for (const [retired, target, label] of [
+    ["configuration", "environment", "Environment & repos"],
+    ["extensions", "integrations", "Integrations"],
+  ] as const) {
+    test(`/${retired} lands on ${label} with its query preserved`, async ({
+      page,
+      context,
+    }) => {
+      await context.addCookies([
+        {
+          name: SESSION_COOKIE,
+          value: await mintSession(),
+          domain: "localhost",
+          path: "/",
+          httpOnly: true,
+          sameSite: "Lax",
+        },
+      ]);
+      await page.goto(
+        `${BASE_URL}/admin/agents/${AGENT_ID}/${retired}?success=services_saved`,
+      );
+      await expect(page).toHaveURL(
+        `${BASE_URL}/admin/agents/${AGENT_ID}/${target}?success=services_saved`,
+      );
+      await expect(
+        page.locator('nav.settings-sidebar a[aria-current="page"]'),
+      ).toHaveText(label);
+      await expect(page.locator("body")).toContainText("Services saved.");
+    });
+  }
+});
+
 // ─── New-specialty picker (ATS-4.1) ──────────────────────────────────────────
 
 async function loadNewAgentPage(
@@ -343,6 +414,27 @@ test.describe("GET /admin/agents/new — type picker", () => {
     const typeSelect = page.locator('select[name="type"]');
     await expect(typeSelect).toBeAttached();
     await expect(typeSelect).toHaveAttribute("required", "");
+  });
+
+  test("the form is grouped into Overview, Environment & repos and Access & identity sections", async ({
+    page,
+    context,
+  }) => {
+    await loadNewAgentPage(page, context);
+    await expect(page.locator(".form-section-title")).toHaveText([
+      "Overview",
+      "Environment & repos",
+      "Access & identity",
+    ]);
+    await expect(
+      page.locator('[data-form-section="overview"] input[name="name"]'),
+    ).toBeAttached();
+    await expect(
+      page.locator('[data-form-section="environment"] [name="repos"]'),
+    ).toBeAttached();
+    await expect(
+      page.locator('[data-form-section="access"] [name="memberEmails"]'),
+    ).toBeAttached();
   });
 
   test('the select lists the configured default type "specialist"', async ({
