@@ -117,22 +117,43 @@ interface Booted {
   exited: Promise<number>;
 }
 
-function bootAgent(env: Record<string, string>): Booted {
+interface BootOptions {
+  /**
+   * Shortens the 60s sync intervals inside the child (config sync and cron
+   * sync both use 60_000) so a test can observe later config-sync ticks.
+   */
+  syncIntervalMs?: number;
+}
+
+function bootAgent(
+  env: Record<string, string>,
+  options: BootOptions = {},
+): Booted {
   // The driver is the equivalent of the repo's index.ts, plus one extension
   // that records onConfigSync calls so we can see the extension seam fire.
   // onConfigSync runs after syncConfig() applied the env, so it also records
-  // the synced SLACK_BOT_TOKEN (slack-env.log) to observe the real merge.
+  // the synced SLACK_BOT_TOKEN (slack-env.log) and GROQ_API_KEY
+  // (voice-env.log) to observe the real merge on every tick.
   const driver = join(tmpRoot, "driver.ts");
   const bootPath = join(import.meta.dir, "boot.ts");
+  // The interval override lives in the child only; this process is untouched.
+  const intervalPatch =
+    options.syncIntervalMs === undefined
+      ? ""
+      : `const realSetInterval = globalThis.setInterval;
+globalThis.setInterval = ((fn: () => void, ms?: number, ...rest: unknown[]) =>
+  realSetInterval(fn, ms === 60_000 ? ${options.syncIntervalMs} : ms, ...rest)) as typeof setInterval;
+`;
   writeFileSync(
     driver,
     `import { appendFileSync } from "node:fs";
 import { startAgent } from ${JSON.stringify(bootPath)};
-await startAgent([
+${intervalPatch}await startAgent([
   () => ({
     onConfigSync: (bundle: { specialty: string }) => {
       appendFileSync(${JSON.stringify(join(tmpRoot, "ext.log"))}, "onConfigSync:" + bundle.specialty + "\\n");
       appendFileSync(${JSON.stringify(join(tmpRoot, "slack-env.log"))}, "SLACK_BOT_TOKEN=" + (process.env.SLACK_BOT_TOKEN ?? "") + "\\n");
+      appendFileSync(${JSON.stringify(join(tmpRoot, "voice-env.log"))}, "GROQ_API_KEY=" + (process.env.GROQ_API_KEY ?? "") + "\\n");
     },
   }),
 ]);
@@ -365,6 +386,51 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         );
         const synced = readFileSync(join(tmpRoot, "slack-env.log"), "utf8");
         expect(synced).toBe("SLACK_BOT_TOKEN=xoxb-bundle\n");
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "config sync keeps a voice key the record still supplies after the bundle copy is removed",
+    async () => {
+      // Migration path: tick 1 serves GROQ_API_KEY in the bundle; from tick 2
+      // the bundle omits it and only the runtime credential record has it. The
+      // voice revert must look at the merged env, or tick 2 deletes the key.
+      let configCalls = 0;
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () => {
+          configCalls++;
+          return Response.json(
+            configCalls === 1
+              ? { ...BUNDLE, env: { ...BUNDLE.env, GROQ_API_KEY: "gsk-test" } }
+              : BUNDLE,
+          );
+        },
+        [`GET /agents/${AGENT_ID}/runtime-credentials/resolved`]: () =>
+          Response.json({ credentials: { GROQ_API_KEY: "gsk-test" } }),
+      });
+      const b = bootAgent(adminEnv(admin), { syncIntervalMs: 200 });
+      const logPath = join(tmpRoot, "voice-env.log");
+      const ticks = () =>
+        existsSync(logPath)
+          ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
+          : [];
+      try {
+        await b.waitFor("[agent] config sync started");
+        const deadline = Date.now() + 15_000;
+        while (ticks().length < 3 && Date.now() < deadline) {
+          await Bun.sleep(50);
+        }
+        const seen = ticks();
+        expect(configCalls).toBeGreaterThanOrEqual(3);
+        expect(seen.length).toBeGreaterThanOrEqual(3);
+        expect(seen.every((l) => l === "GROQ_API_KEY=gsk-test")).toBe(true);
+        expect(b.output()).not.toContain("[config-sync] updated: GROQ_API_KEY");
       } finally {
         b.proc.kill("SIGKILL");
         await b.exited;
