@@ -31,4 +31,27 @@ export const AUDIT_ACTIONS_CREDENTIAL_ROUTES: readonly AuditActionEntry[] = [
     targetParam: "routeId",
     agentParam: "id",
   },
+  {
+    method: "POST",
+    path: "/admin/agents/:id/credential-routes",
+    action: "agent.credential-route.create",
+    targetType: "credential-route",
+    agentParam: "id",
+  },
+  {
+    method: "POST",
+    path: "/admin/agents/:id/credential-routes/:routeId/update",
+    action: "agent.credential-route.update",
+    targetType: "credential-route",
+    targetParam: "routeId",
+    agentParam: "id",
+  },
+  {
+    method: "POST",
+    path: "/admin/agents/:id/credential-routes/:routeId/delete",
+    action: "agent.credential-route.delete",
+    targetType: "credential-route",
+    targetParam: "routeId",
+    agentParam: "id",
+  },
 ];

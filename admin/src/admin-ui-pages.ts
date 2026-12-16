@@ -23,6 +23,7 @@ import {
 } from "./admin-ui-allowed-services-pages.ts";
 import {
   type CredentialRouteItem,
+  type CredentialRoutesCardOptions,
   renderCredentialRoutesCard,
 } from "./admin-ui-credential-routes.ts";
 import {
@@ -1473,6 +1474,9 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/tools/:toolId/delete": "integrations",
   "/marketplaces": "integrations",
   "/marketplaces/delete": "integrations",
+  "/credential-routes": "environment",
+  "/credential-routes/:routeId/update": "environment",
+  "/credential-routes/:routeId/delete": "environment",
   "/mcp-servers": "integrations",
   "/mcp-servers/probe": "integrations",
   "/mcp-servers/:serverId/oauth/start": "integrations",
@@ -1605,6 +1609,8 @@ export interface RenderAgentDetailPageOptions {
   mcpServers?: McpServerItem[];
   /** The agent's credential routes; absent hides the Credential routes card. */
   credentialRoutes?: CredentialRouteItem[];
+  /** Controls and inline error of the Credential routes card. */
+  credentialRoutesCard?: CredentialRoutesCardOptions;
   /** Services card (AENV-2.4); absent hides it. */
   servicesCard?: AgentServicesCardOptions;
   /** OAuth probe/connect options for the MCP Servers card. */
@@ -2949,7 +2955,11 @@ export function renderAgentDetailPage(
     automation: cronJobsSection,
     environment: `${envVarsSection}${
       opts?.credentialRoutes
-        ? renderCredentialRoutesCard(opts.credentialRoutes, isAdmin)
+        ? renderCredentialRoutesCard(
+            opts.credentialRoutes,
+            isAdmin,
+            opts.credentialRoutesCard,
+          )
         : ""
     }${opts?.servicesCard ? renderAgentServicesCard(agent.id, opts.servicesCard) : ""}${reposSection}${sectionCards("environment")}${(opts?.configurationCardsHtml ?? []).join("")}`,
     integrations: `${toolsSection}${pluginsSection}${marketplacesSection}${

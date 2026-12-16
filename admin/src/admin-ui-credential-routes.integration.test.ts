@@ -2,7 +2,8 @@
  * admin/src/admin-ui-credential-routes.integration.test.ts
  * The Credential routes card against a real PostgreSQL DB: the agent page
  * lists the generated and custom routes with credential availability and no
- * secret value, and offers no group switch.
+ * secret value, offers no group switch, and creates, edits and deletes custom
+ * routes through the admin form routes.
  *
  * Requires DATABASE_URL_ADMIN_TEST to be set; skips otherwise.
  */
@@ -97,5 +98,109 @@ describeOrSkip("Credential routes card (real DB)", () => {
     expect(html).toContain("generated");
     expect(html).toContain(URLS.taskStoreUrl);
     expect(html).toContain("agent-env:SHIPWRIGHT_TASK_STORE_TOKEN");
+  });
+
+  const post = (path: string, fields: Record<string, string>) =>
+    app.request(path, {
+      method: "POST",
+      body: new URLSearchParams(fields).toString(),
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Cookie: `admin_session=${cookie}`,
+      },
+    });
+  const base = () => `/admin/agents/${agentId}/credential-routes`;
+  const fields = (over: Record<string, string>) => ({
+    name: "gadgets-api",
+    kind: "http",
+    upstream: "https://gadgets.example.com",
+    methods: "GET",
+    paths: "/**",
+    ...over,
+  });
+
+  it("creates a literal route, stores it encrypted and never renders it", async () => {
+    const secret = "created-secret-value-3";
+    const res = await post(base(), fields({ credentialValue: secret }));
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).not.toContain("routeError");
+    const row = await prisma.agentCredentialRoute.findFirst({
+      where: { agentId, name: "gadgets-api" },
+    });
+    expect(row?.sourceKind).toBe("literal");
+    expect(row?.literalEncrypted).not.toBeNull();
+    expect(row?.literalEncrypted).not.toContain(secret);
+    const html = await (
+      await get(`/admin/agents/${agentId}/environment`)
+    ).text();
+    expect(html).toContain("gadgets-api");
+    expect(html).not.toContain(secret);
+  });
+
+  it("answers a validation error inline", async () => {
+    const res = await post(base(), fields({ upstream: "not a url" }));
+    expect(res.status).toBe(302);
+    const loc = res.headers.get("location") ?? "";
+    expect(loc).toContain("routeError=");
+    const html = await (
+      await get(
+        `/admin/agents/${agentId}/environment${loc.slice(loc.indexOf("?"))}`,
+      )
+    ).text();
+    expect(html).toContain('id="credential-routes-error"');
+  });
+
+  it("edits a route and keeps the stored secret when no value is sent", async () => {
+    const before = await prisma.agentCredentialRoute.findFirstOrThrow({
+      where: { agentId, name: "widgets-api" },
+    });
+    const res = await post(
+      `${base()}/${before.id}/update`,
+      fields({ name: "widgets-api", upstream: "https://widgets2.example.com" }),
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).not.toContain("routeError");
+    const after = await prisma.agentCredentialRoute.findFirstOrThrow({
+      where: { id: before.id },
+    });
+    expect(after.upstream).toContain("widgets2.example.com");
+    expect(after.literalEncrypted).toBe(before.literalEncrypted);
+  });
+
+  it("rotates the secret when a value is sent", async () => {
+    const before = await prisma.agentCredentialRoute.findFirstOrThrow({
+      where: { agentId, name: "widgets-api" },
+    });
+    await post(
+      `${base()}/${before.id}/update`,
+      fields({ name: "widgets-api", credentialValue: "rotated-secret-4" }),
+    );
+    const after = await prisma.agentCredentialRoute.findFirstOrThrow({
+      where: { id: before.id },
+    });
+    expect(after.literalEncrypted).not.toBe(before.literalEncrypted);
+  });
+
+  it("deletes a custom route", async () => {
+    const row = await prisma.agentCredentialRoute.findFirstOrThrow({
+      where: { agentId, name: "widgets-api" },
+    });
+    const res = await post(`${base()}/${row.id}/delete`, {});
+    expect(res.status).toBe(302);
+    expect(
+      await prisma.agentCredentialRoute.count({ where: { id: row.id } }),
+    ).toBe(0);
+  });
+
+  it("does not edit or delete a platform-managed route", async () => {
+    for (const op of ["update", "delete"]) {
+      const res = await post(
+        `${base()}/platform:task-store/${op}`,
+        fields({ name: "task-store" }),
+      );
+      expect(decodeURIComponent(res.headers.get("location") ?? "")).toContain(
+        "not found",
+      );
+    }
   });
 });

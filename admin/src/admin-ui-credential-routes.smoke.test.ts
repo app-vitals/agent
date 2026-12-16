@@ -2,8 +2,8 @@
  * admin/src/admin-ui-credential-routes.smoke.test.ts
  * The Credential routes card on the agent page (Configuration section),
  * through createAdminUIApp via app.request(): the listing (kind, upstream,
- * source, credential availability, never a secret) as a status view with no
- * switch. In-memory doubles.
+ * source, credential availability, never a secret), no group switch, and the
+ * add, edit and delete forms for custom routes. In-memory doubles.
  */
 
 import { beforeAll, describe, expect, it } from "bun:test";
@@ -13,8 +13,12 @@ import {
   makeSessionCookie,
 } from "./admin-ui.fixtures.ts";
 import { createAdminUIApp } from "./admin-ui.ts";
-import type { AgentCredentialRouteView } from "./agent-credential-routes.ts";
+import type {
+  AgentCredentialRouteService,
+  AgentCredentialRouteView,
+} from "./agent-credential-routes.ts";
 import type { CallerScope } from "./caller-scope.ts";
+import { NotFoundError, UnprocessableEntityError } from "./errors.ts";
 
 const d = new Date("2024-01-01");
 const LITERAL_SECRET = "literal-secret-value-xyz";
@@ -200,5 +204,162 @@ describe("Credential routes card", () => {
     const app = createAdminUIApp(makeMockDeps());
     const html = await (await page(app)).text();
     expect(html).not.toContain('id="credential-routes-card"');
+  });
+});
+
+describe("Credential routes card: managing custom routes", () => {
+  const NEW_SECRET = "new-literal-secret-qrs";
+  const base = `/admin/agents/${AGENT_ID}/credential-routes`;
+  const post = (path: string, fields: Record<string, string>) => ({
+    method: "POST",
+    body: new URLSearchParams(fields).toString(),
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Cookie: `admin_session=${cookie}`,
+    },
+  });
+
+  function manageSetup() {
+    const rows = ROUTES.map((r) => ({ ...r }));
+    const calls: Array<{ op: string; args: unknown[] }> = [];
+    const service = {
+      list: async () => rows,
+      create: async (_a: string, input: { upstream: string; name: string }) => {
+        calls.push({ op: "create", args: [input] });
+        if (!input.upstream)
+          throw new UnprocessableEntityError("upstream is required");
+        const v = view({
+          id: "r-new",
+          name: input.name,
+          upstream: input.upstream,
+        });
+        rows.push(v);
+        return v;
+      },
+      update: async (_a: string, id: string, input: unknown) => {
+        calls.push({ op: "update", args: [id, input] });
+        if (!rows.some((r) => r.id === id)) throw new NotFoundError("nope");
+        return view({ id });
+      },
+      delete: async (_a: string, id: string) => {
+        calls.push({ op: "delete", args: [id] });
+      },
+    } as unknown as AgentCredentialRouteService;
+    const app = createAdminUIApp(
+      makeMockDeps({ agentCredentialRouteService: service }),
+    );
+    return { app, calls };
+  }
+
+  const envPage = (app: ReturnType<typeof manageSetup>["app"], q = "") =>
+    app.request(`/admin/agents/${AGENT_ID}/environment${q}`, {
+      headers: { Cookie: `admin_session=${cookie}` },
+    });
+
+  it("renders add, edit and delete controls for custom routes only", async () => {
+    const { app } = manageSetup();
+    const html = await (await envPage(app)).text();
+    const card = html.slice(html.indexOf('id="credential-routes-card"'));
+    expect(card).toContain('id="add-credential-route-form"');
+    expect(card).toContain(`${base}/r-1/update`);
+    expect(card).toContain(`${base}/r-1/delete`);
+    expect(card).not.toContain("platform:task-store/");
+    expect(card).not.toContain(LITERAL_SECRET);
+  });
+
+  it("creates a literal route and never echoes the secret", async () => {
+    const { app, calls } = manageSetup();
+    const res = await app.request(
+      base,
+      post(base, {
+        name: "gadgets",
+        kind: "http",
+        upstream: "https://gadgets.example.com",
+        methods: "GET",
+        paths: "/**",
+        credentialValue: NEW_SECRET,
+      }),
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).not.toContain("routeError");
+    expect(res.headers.get("location")).not.toContain(NEW_SECRET);
+    expect(calls[0]).toMatchObject({
+      op: "create",
+      args: [
+        {
+          name: "gadgets",
+          credentialSource: "literal",
+          credentialValue: NEW_SECRET,
+          policy: { methods: ["GET"], paths: ["/**"] },
+        },
+      ],
+    });
+    const html = await (await envPage(app)).text();
+    expect(html).toContain("gadgets");
+    expect(html).not.toContain(NEW_SECRET);
+  });
+
+  it("shows a 422 inline and keeps the secret out of the redirect", async () => {
+    const { app } = manageSetup();
+    const res = await app.request(
+      base,
+      post(base, {
+        name: "bad",
+        kind: "http",
+        upstream: "",
+        methods: "GET",
+        paths: "/**",
+        credentialValue: NEW_SECRET,
+      }),
+    );
+    const loc = res.headers.get("location") ?? "";
+    expect(res.status).toBe(302);
+    expect(decodeURIComponent(loc)).toContain("upstream is required");
+    expect(loc).not.toContain(NEW_SECRET);
+    const html = await (await envPage(app, loc.slice(loc.indexOf("?")))).text();
+    const card = html.slice(html.indexOf('id="credential-routes-card"'));
+    expect(card).toContain('id="credential-routes-error"');
+    expect(card).toContain("upstream is required");
+  });
+
+  it("edits without a value to keep the stored secret", async () => {
+    const { app, calls } = manageSetup();
+    const res = await app.request(
+      `${base}/r-1/update`,
+      post(base, {
+        name: "widgets",
+        kind: "http",
+        upstream: "https://widgets2.example.com",
+        methods: "GET,POST",
+        paths: "/v1/**",
+        credentialValue: "",
+      }),
+    );
+    expect(res.status).toBe(302);
+    const sent = calls[0]?.args[1] as Record<string, unknown>;
+    expect(sent.upstream).toBe("https://widgets2.example.com");
+    expect("credentialValue" in sent).toBe(false);
+  });
+
+  it("deletes a custom route", async () => {
+    const { app, calls } = manageSetup();
+    const res = await app.request(`${base}/r-1/delete`, post(base, {}));
+    expect(res.status).toBe(302);
+    expect(calls).toEqual([{ op: "delete", args: ["r-1"] }]);
+  });
+
+  it("answers 404 inline for a platform-managed route without calling the service", async () => {
+    const { app, calls } = manageSetup();
+    for (const op of ["update", "delete"]) {
+      const res = await app.request(
+        `${base}/platform:task-store/${op}`,
+        post(base, { name: "task-store" }),
+      );
+      expect(res.status).toBe(302);
+      expect(decodeURIComponent(res.headers.get("location") ?? "")).toContain(
+        "not found",
+      );
+    }
+    expect(calls).toEqual([]);
   });
 });
