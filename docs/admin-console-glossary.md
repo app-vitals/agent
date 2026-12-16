@@ -7,6 +7,8 @@
 
 ### New-agent form
 
+The form is grouped as Overview, Environment & repos, and Access & identity, matching the agent page sections.
+
 <h4 id="specialty">Specialty</h4>
 
 What the agent is meant to be good at, such as backend work, frontend work, or reviews. It is added to the agent's instructions so it leans toward that kind of work.
@@ -113,11 +115,11 @@ Account owners manage their own account's images; platform admins see every acco
 
 <h4 id="agent-image">Agent image</h4>
 
-The registered image an agent runs, pinned by digest. Choose Platform default to run the deployment's standard agent image. Agent members, the account owner and platform admins can change it; the image must belong to the agent's account.
+The registered image an agent runs, pinned by digest. Choose Platform default to run the deployment's standard agent image. Agent members, the account owner and platform admins can change it; the image must belong to the agent's account. It is on the agent page's Environment & repos section.
 
 <h4 id="agent-policy">Agent Policy</h4>
 
-The rules for what the agent may do on its own, such as whether it can post reviews, merge pull requests, or deploy. It is stored with the agent and applied on each run.
+The rules for what the agent may do on its own, such as whether it can post reviews, merge pull requests, or deploy. It is stored with the agent and applied on each run. It is edited in the agent page's Policy section.
 
 Review on request: when on, anyone with write access can trigger a review of any pull request, including one by an author who is not on the allowlist, by requesting the agent as reviewer. Turn it off and the author allowlists and the self-review exclusion apply to requests too. A template can set it when an agent is created.
 
@@ -127,7 +129,7 @@ Tighten the policy for new or untrusted agents and loosen it as trust grows.
 
 <h4 id="task-store-tokens">Task Store Tokens</h4>
 
-Credentials the agent uses to read and update the work queue. Each token has a capability, such as read-only or full tools access, and can be revoked without affecting the agent.
+Credentials the agent uses to read and update the work queue. Each token has a capability, such as read-only or full tools access, and can be revoked without affecting the agent. Tokens are listed on the agent page's Access & identity section.
 
 Rotate a token if you think it leaked.
 

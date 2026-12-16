@@ -208,7 +208,7 @@ route modules `admin-ui-account.ts` (`/admin/account`) and `admin-ui-accounts.ts
 #### Agent detail sections
 
 The agent detail page is split into six section pages on the shared settings
-layout (sidebar nav): `GET /admin/agents/:id` (Overview, the bare path) and
+layout (sidebar nav): `GET /admin/agents/:id` (the `general` key, nav label Overview, the bare path) and
 `GET /admin/agents/:id/:section` for `automation`, `environment`, `integrations`,
 `access` and `policy` (`AGENT_SECTIONS` in `admin-ui-pages.ts`). The retired
 `configuration` and `extensions` paths 302 to `environment` and `integrations`
@@ -216,12 +216,25 @@ layout (sidebar nav): `GET /admin/agents/:id` (Overview, the bare path) and
 
 | Section (nav label) | Cards |
 |---|---|
-| Overview | header info and Sync Manifest, header extension cards, stat strip, Danger Zone |
+| Overview | header info (type, runtime, Slack ID) and Sync Manifest, header extension cards, template card, stat strip, Danger Zone |
 | Automation | Cron Jobs |
-| Environment & repos | Env vars, Credential routes, Services, Repos, image |
+| Environment & repos | Env vars, Credential routes, Services, Repos, configuration extension cards (deprecated `configuration` placement), image |
 | Integrations | Tools, Plugins, Marketplaces, MCP Servers |
 | Access & identity | Owner and identities (GitHub username, GitHub Apps, GitHub Sync), Members, review/patch author allowlists, Slack access, Task Store Tokens |
 | Policy | Agent Policy |
+
+Extension cards (`agentDetailCards`, `AgentDetailCardSlot` in `admin-extension.ts`)
+pick a `placement`. `header` (the default) renders on Overview above the stat
+strip. `configuration` is the deprecated placement: it renders on Environment &
+repos after Repos, and the built-in image card is appended after those cards.
+No placement reaches Automation, Integrations, Access & identity or Policy.
+
+The New Agent form (`renderNewLocalAgentPage`) uses the same grouping as three
+`data-form-section` blocks: Overview (account, type, name, runtime, agent
+template), Environment & repos (repos, Claude credential fields, env overrides)
+and Access & identity (review and patch author allowlists, Slack, GitHub
+authentication, restrict Slack to members). It has no Automation, Integrations
+or Policy group; those are set on the agent page after creation.
 
 Every POST mutation redirects back to the section that owns its card, keeping
 `?error=`, `?success=` and `?warning=` banners (they render on every section).
