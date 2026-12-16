@@ -356,3 +356,70 @@ describe("phaseMethodologyPayloadFromForm", () => {
     });
   });
 });
+
+describe("renderTemplatesPage Built-in rows", () => {
+  const builtinDefaults = {
+    tools: ["Bash(ls *)"],
+    plugins: ["demo@market"],
+    crons: [{ name: "digest", schedule: "0 9 * * *", prompt: "Say <hi>" }],
+  };
+  const typed: TemplatesPageOpts = { ...base, specialty: "specialist" };
+
+  it("shows no Built-in rows without defaults (no type selected)", () => {
+    const html = renderTemplatesPage(base);
+    expect(html).not.toContain("template-builtin");
+    expect(html).not.toContain(">Override<");
+  });
+
+  it("lists cron, tool and plugin defaults read-only with Override links", () => {
+    const html = renderTemplatesPage({ ...typed, builtinDefaults });
+    expect(html.match(/class="template-builtin"/g)?.length).toBe(3);
+    expect(html).toContain("Say &lt;hi&gt;");
+    expect(html).not.toContain("Say <hi>");
+    expect(html).toContain(
+      "specialty=specialist&amp;override=cron%3Adigest#template-cron",
+    );
+    const row = html.slice(html.indexOf('class="template-builtin"'));
+    expect(row.slice(0, row.indexOf("</div>"))).not.toContain("Remove");
+    expect(html).not.toContain('data-key="digest" style="display:grid');
+  });
+
+  it("keeps account rows editable beside Built-in rows", () => {
+    const html = renderTemplatesPage({
+      ...typed,
+      builtinDefaults,
+      items: [{ kind: "tool", key: "Bash(git *)", payload: { enabled: true } }],
+    });
+    expect(html).toContain('class="template-item" data-kind="tool"');
+    expect(html).toContain("Remove");
+    expect(html.indexOf("template-builtin")).toBeLessThan(
+      html.indexOf('class="template-item"'),
+    );
+  });
+
+  it("marks an already-overridden default and drops its Override link", () => {
+    const html = renderTemplatesPage({
+      ...typed,
+      builtinDefaults,
+      items: [{ kind: "plugin", key: "demo@market", payload: {} }],
+    });
+    expect(html).toContain("Overridden");
+    expect(html).not.toContain("override=plugin%3Ademo%40market");
+  });
+
+  it("prefills only the add form named by a valid override", () => {
+    const html = renderTemplatesPage({
+      ...typed,
+      builtinDefaults,
+      override: "cron:digest",
+    });
+    expect(html).toContain('placeholder="daily-digest" value="digest"');
+    expect(html).toContain('value="0 9 * * *"');
+    const bad = renderTemplatesPage({
+      ...typed,
+      builtinDefaults,
+      override: "cron:missing",
+    });
+    expect(bad).not.toContain('value="missing"');
+  });
+});

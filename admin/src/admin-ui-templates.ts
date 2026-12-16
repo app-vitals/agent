@@ -37,6 +37,8 @@ import type {
 import { stageConfigAudit } from "./audit-config-detail.ts";
 import type { CallerScopeResolver } from "./caller-scope.ts";
 import { ApiError, ForbiddenError, NotFoundError } from "./errors.ts";
+import { resolveSpecialtyDefaultSet } from "./agent-template-merge.ts";
+import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 
 /** Maps the phaseMethodology form fields to the item payload (pure). */
@@ -61,7 +63,9 @@ export interface AdminTemplatesRouteDeps {
   accounts?: Pick<AccountService, "listWithCounts" | "getWithCounts">;
   /** Navbar account cookie name; the page follows that selection. */
   accountCookieName?: string;
-  specialtyRegistry: Pick<SpecialtyTypeResolver, "listTypes">;
+  specialtyRegistry: Pick<SpecialtyTypeResolver, "listTypes" | "tryGetType">;
+  /** Extension specialist defaults; falls back to the built-in type. */
+  specialtyDefaults?: SpecialtyDefaultsResolver;
   html: (content: string, opts?: { status?: number }) => Response;
 }
 
@@ -182,8 +186,17 @@ export function registerAdminTemplatesRoutes(
     actor: TemplateActor,
     scope: Scope,
     flash: { error?: string; notice?: string; status?: number } = {},
+    override?: string,
   ): Promise<Response> {
     const template = await findTemplate(actor, scope);
+    const builtinDefaults =
+      scope.specialty === ""
+        ? undefined
+        : resolveSpecialtyDefaultSet(
+            scope.specialty,
+            deps.specialtyRegistry,
+            deps.specialtyDefaults,
+          );
     return deps.html(
       renderTemplatesPage({
         userEmail: c.var.userEmail,
@@ -195,6 +208,8 @@ export function registerAdminTemplatesRoutes(
         specialty: scope.specialty,
         items: (template?.items ?? []) as TemplateItemRow[],
         templateExists: template !== undefined,
+        ...(builtinDefaults ? { builtinDefaults } : {}),
+        ...(override ? { override } : {}),
         ...(flash.error ? { error: flash.error } : {}),
         ...(flash.notice ? { notice: flash.notice } : {}),
       }),
@@ -347,9 +362,13 @@ export function registerAdminTemplatesRoutes(
       return new Response("Forbidden", { status: 403 });
     }
     const key = c.req.query("notice");
-    return renderPage(c, actor, scope, {
-      ...(key && NOTICES[key] ? { notice: NOTICES[key] } : {}),
-    });
+    return renderPage(
+      c,
+      actor,
+      scope,
+      { ...(key && NOTICES[key] ? { notice: NOTICES[key] } : {}) },
+      c.req.query("override"),
+    );
   });
 
   app.post(`${BASE}/items`, deps.requireAuth, (c) =>

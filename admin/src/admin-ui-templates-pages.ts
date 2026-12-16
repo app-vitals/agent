@@ -26,6 +26,10 @@ import {
   isTemplateProvisioningSettingKey,
   isTemplateSettingKey,
 } from "./agent-template-items.ts";
+import {
+  type SpecialtyDefaultSet,
+  specialtyDefaultLayer,
+} from "./agent-template-merge.ts";
 import { AGENT_PHASES } from "./openapi-schemas.ts";
 
 export const ADMIN_TEMPLATES_PATH: string = "/admin/settings/templates";
@@ -72,6 +76,16 @@ export interface TemplatesPageOpts {
   /** Items of the template at the selected scope (empty when none exists yet). */
   items: TemplateItemRow[];
   templateExists: boolean;
+  /**
+   * The selected agent type's specialist defaults, shown as read-only
+   * "Built-in" rows (crons, tools, plugins). Absent with no type selected.
+   */
+  builtinDefaults?: SpecialtyDefaultSet;
+  /**
+   * "kind:key" of a Built-in row whose Override was clicked: that card's add
+   * form is prefilled from the default. Ignored unless it names a default.
+   */
+  override?: string;
   error?: string;
   notice?: string;
 }
@@ -208,6 +222,7 @@ const SETTING_NOTES: Partial<Record<SettingGroup, string>> = {
 function keyField(
   kind: TemplateItemRow["kind"],
   copy: { key: string; ph: string },
+  value = "",
 ): string {
   if (kind === "phaseMethodology") {
     const options = AGENT_PHASES.map(
@@ -215,7 +230,75 @@ function keyField(
     ).join("");
     return `<label>${copy.key} <select name="key" class="form-input" required>${options}</select></label>`;
   }
-  return `<label>${copy.key} <input name="key" class="form-input" required placeholder="${escapeHtml(copy.ph)}" /></label>`;
+  return `<label>${copy.key} <input name="key" class="form-input" required placeholder="${escapeHtml(copy.ph)}"${value ? ` value="${escapeHtml(value)}"` : ""} /></label>`;
+}
+
+const BUILTIN_KINDS: readonly string[] = ["cron", "tool", "plugin"];
+
+interface BuiltinRow {
+  key: string;
+  payload: Record<string, unknown>;
+}
+
+/** The specialist defaults of one kind, as the merge sees them (layer 0). */
+function builtinRows(o: TemplatesPageOpts, kind: string): BuiltinRow[] {
+  if (!o.builtinDefaults || !BUILTIN_KINDS.includes(kind)) return [];
+  return specialtyDefaultLayer(o.builtinDefaults)
+    .items.filter((i) => i.kind === kind)
+    .map((i) => ({ key: i.key, payload: i.payload }));
+}
+
+/** The default named by `override` ("kind:key"), else undefined. */
+function overrideTarget(
+  o: TemplatesPageOpts,
+  kind: string,
+): BuiltinRow | undefined {
+  const raw = o.override ?? "";
+  const at = raw.indexOf(":");
+  if (at < 0 || raw.slice(0, at) !== kind) return undefined;
+  const key = raw.slice(at + 1);
+  return builtinRows(o, kind).find((r) => r.key === key);
+}
+
+function builtinSummary(kind: string, p: Record<string, unknown>): string {
+  if (kind === "cron") {
+    return `<code>${escapeHtml(str(p.schedule))}</code> ${escapeHtml(str(p.prompt))}`;
+  }
+  if (kind === "plugin") {
+    return p.version ? `version ${escapeHtml(str(p.version))}` : "latest";
+  }
+  return "";
+}
+
+/**
+ * Read-only default rows (no edit or delete). A default an account item of
+ * the same kind and key already overrides stays visible, marked
+ * "Overridden", without an Override control.
+ */
+function builtinRowsHtml(
+  o: TemplatesPageOpts,
+  kind: string,
+  cardId: string,
+): string {
+  return builtinRows(o, kind)
+    .map((r) => {
+      const overridden = o.items.some(
+        (i) => i.kind === kind && i.key === r.key,
+      );
+      const qs = new URLSearchParams({
+        ...(o.accountId !== "" ? { accountId: o.accountId } : {}),
+        specialty: o.specialty,
+        override: `${kind}:${r.key}`,
+      });
+      const action = overridden
+        ? `<span class="badge">Overridden</span>`
+        : `<a class="btn btn-secondary" style="font-size:12px;padding:4px 10px" href="${escapeHtml(`${BASE}?${qs}`)}#${cardId}">Override</a>`;
+      return `<div class="template-builtin" data-kind="${kind}" data-key="${escapeHtml(r.key)}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--vos-border)">
+        <strong>${escapeHtml(r.key)}</strong> <span class="badge badge-template">Built-in</span>
+        <span class="help-text">${builtinSummary(kind, r.payload)}</span>${action}
+      </div>`;
+    })
+    .join("");
 }
 
 function kindCard(
@@ -245,15 +328,18 @@ function kindCard(
       </form>`,
     )
     .join("");
+  const builtin = builtinRowsHtml(o, kind, cardId);
+  const target = overrideTarget(o, kind);
   const settingNote = group ? (SETTING_NOTES[group] ?? "") : "";
-  const empty = rows ? "" : `<p class="help-text empty-state">None yet.</p>`;
+  const empty =
+    rows || builtin ? "" : `<p class="help-text empty-state">None yet.</p>`;
   return `<div class="card" id="${cardId}">
       <div class="card-title">${copy.title}</div>
-      ${settingNote}${rows}${empty}
+      ${settingNote}${builtin}${rows}${empty}
       <form method="POST" action="${BASE}/items" class="template-add" style="display:grid;gap:6px;margin-top:12px;max-width:480px">
         ${scopeFields(o)}<input type="hidden" name="kind" value="${kind}" />
-        ${keyField(kind, copy)}
-        ${itemFields(kind, {})}
+        ${keyField(kind, copy, target?.key)}
+        ${itemFields(kind, target?.payload ?? {})}
         <div><button type="submit" class="btn btn-primary">Add ${kind}</button></div>
       </form>
     </div>`;

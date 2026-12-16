@@ -101,6 +101,8 @@ function setup(
     role?: "owner" | "member";
     /** Number of accounts listed; default 2. */
     accounts?: number;
+    /** Extension defaults for "specialist" (else the built-in type). */
+    withDefaults?: boolean;
   } = {},
 ): { app: Hono<AdminUIEnv> } & ReturnType<typeof fakeService> {
   const svc = fakeService();
@@ -138,7 +140,29 @@ function setup(
     specialtyRegistry: {
       listTypes: () =>
         SPECIALTIES.map((name) => ({ name, displayName: `Type ${name}` })),
+      tryGetType: (name: string) =>
+        SPECIALTIES.includes(name)
+          ? ({ name, displayName: `Type ${name}`, tools: [] } as never)
+          : undefined,
     },
+    ...(opts.withDefaults
+      ? {
+          specialtyDefaults: (name: string) =>
+            name === "specialist"
+              ? {
+                  tools: ["Bash(ls *)"],
+                  plugins: ["demo@market"],
+                  crons: [
+                    {
+                      name: "daily-digest",
+                      schedule: "0 9 * * *",
+                      prompt: "Summarize <b>work</b>",
+                    },
+                  ],
+                }
+              : undefined,
+        }
+      : {}),
     html: (content, o) =>
       new Response(content, {
         status: o?.status ?? 200,
@@ -626,5 +650,66 @@ describe("/admin/settings/templates phaseMethodology items", () => {
     const html = await res.text();
     expect(html).toContain("alert-error");
     expect(rows).toHaveLength(0);
+  });
+});
+
+describe("/admin/settings/templates Built-in specialist defaults", () => {
+  const q = (extra = "") =>
+    `${BASE}?accountId=acct-1&specialty=specialist${extra}`;
+
+  for (const [label, opts] of [
+    ["admin", { withDefaults: true }],
+    [
+      "account owner",
+      { withDefaults: true, isAdmin: false, scope: ownerScope },
+    ],
+  ] as const) {
+    it(`shows Built-in rows with Override for a ${label}, none without a type`, async () => {
+      const { app } = setup(opts);
+      const html = await (await app.request(q())).text();
+      expect(html).toContain('data-kind="cron" data-key="daily-digest"');
+      expect(html).toContain('data-kind="tool" data-key="Bash(ls *)"');
+      expect(html).toContain('data-kind="plugin" data-key="demo@market"');
+      expect(html).toContain("Built-in");
+      expect(html).toContain("Summarize &lt;b&gt;work&lt;/b&gt;");
+      expect(html).toContain("override=cron%3Adaily-digest");
+      const none = await (await app.request(`${BASE}?accountId=acct-1`)).text();
+      expect(none).not.toContain("template-builtin");
+    });
+  }
+
+  it("prefills the add form from Override and saving creates an account item", async () => {
+    const { app, rows } = setup({ withDefaults: true });
+    const html = await (
+      await app.request(q("&override=cron:daily-digest"))
+    ).text();
+    expect(html).toContain('name="key" class="form-input" required');
+    expect(html).toContain('value="daily-digest"');
+    expect(html).toContain('value="0 9 * * *"');
+    const res = await app.request(
+      `${BASE}/items`,
+      form({
+        accountId: "acct-1",
+        specialty: "specialist",
+        kind: "cron",
+        key: "daily-digest",
+        schedule: "0 9 * * *",
+        prompt: "mine",
+        enabled: "1",
+      }),
+    );
+    expect(res.status).toBe(302);
+    expect(rows[0]?.items.map((i) => i.key)).toEqual(["daily-digest"]);
+    const after = await (await app.request(q())).text();
+    expect(after).toContain("Overridden");
+    expect(after).not.toContain("override=cron%3Adaily-digest");
+  });
+
+  it("ignores an unknown override", async () => {
+    const { app } = setup({ withDefaults: true });
+    const html = await (await app.request(q("&override=cron:nope&x=1"))).text();
+    expect(html).not.toContain('value="nope"');
+    const bad = await (await app.request(q("&override=env:K"))).text();
+    expect(bad).not.toContain('value="K"');
   });
 });
