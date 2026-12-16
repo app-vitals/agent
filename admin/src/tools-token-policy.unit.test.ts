@@ -61,6 +61,9 @@ describe("toolsTokenDecision", () => {
     ["PATCH", `/agents/${ID}/credential-routes/r1`],
     ["DELETE", `/agents/${ID}/credential-routes/r1`],
     ["GET", `/agents/${ID}/credential-routes/resolved`],
+    ["PUT", `/agents/${ID}/runtime-credentials`],
+    ["DELETE", `/agents/${ID}/runtime-credentials/SLACK_BOT_TOKEN`],
+    ["GET", `/agents/${ID}/runtime-credentials/resolved`],
   ];
   for (const [method, path] of denied) {
     it(`denies ${method} ${path}`, () => {
@@ -72,6 +75,7 @@ describe("toolsTokenDecision", () => {
     ["GET", `/agents/${ID}/config`],
     ["GET", `/agents/${ID}/envs`],
     ["GET", `/agents/${ID}/credential-routes`],
+    ["GET", `/agents/${ID}/runtime-credentials`],
     ["GET", `/agents/${ID}/crons`],
     ["POST", `/agents/${ID}/crons`],
     ["PATCH", `/agents/${ID}/crons/c1`],
@@ -377,6 +381,8 @@ describe("runtime-kind denylist", () => {
     ["POST", `/agents/${ID}/credential-routes`],
     ["PATCH", `/agents/${ID}/credential-routes/r1`],
     ["DELETE", `/agents/${ID}/credential-routes/r1`],
+    ["PUT", `/agents/${ID}/runtime-credentials`],
+    ["DELETE", `/agents/${ID}/runtime-credentials/SLACK_BOT_TOKEN`],
   ];
   const allowed: Array<[string, string]> = [
     ["GET", `/agents/${ID}/config`],
@@ -396,6 +402,8 @@ describe("runtime-kind denylist", () => {
     ["GET", `/agents/${ID}/envs`],
     ["GET", `/agents/${ID}/credential-routes`],
     ["GET", `/agents/${ID}/credential-routes/resolved`],
+    ["GET", `/agents/${ID}/runtime-credentials`],
+    ["GET", `/agents/${ID}/runtime-credentials/resolved`],
   ];
   for (const [m, p] of denied)
     it(`denies ${m} ${p}`, () =>

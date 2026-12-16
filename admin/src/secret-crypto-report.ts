@@ -221,6 +221,11 @@ const STORE_ACCESS: Record<string, StoreAccess> = {
     select: OWN_AGENT_ID,
     where: {},
   },
+  AgentRuntimeCredential: {
+    delegateName: "agentRuntimeCredential",
+    select: OWN_AGENT_ID,
+    where: {},
+  },
   McpOAuthConnection: {
     delegateName: "mcpOAuthConnection",
     select: { server: { select: { agentId: true } } },

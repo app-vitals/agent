@@ -109,6 +109,9 @@ A `tools` token (`AdminScope.tokenKind === "tools"`) is the per-agent token the 
 | Credential routes | `GET /agents/{id}/credential-routes` (masked) | Allowed |
 | Credential routes | `GET /agents/{id}/credential-routes/resolved` (decrypted; runtime-kind token only) | Denied (403) |
 | Credential routes | `POST /agents/{id}/credential-routes`, `PATCH`/`DELETE .../{routeId}` | Denied (403) |
+| Runtime credentials | `GET /agents/{id}/runtime-credentials` (names only) | Allowed |
+| Runtime credentials | `GET /agents/{id}/runtime-credentials/resolved` (decrypted; runtime-kind token only) | Denied (403) |
+| Runtime credentials | `PUT /agents/{id}/runtime-credentials`, `DELETE .../{name}` | Denied (403) |
 | Agent lifecycle | `GET`/`POST /agents`, `GET`/`PATCH`/`DELETE /agents/{id}`, `POST .../provision`, `POST /agents/reconcile`, repo add and remove, federation strip-credentials | Denied (admin only) |
 | Agent images | `GET /agents/{id}/images` | Denied (403) |
 
@@ -334,7 +337,7 @@ Read at startup in `admin-boot.ts` and `admin-boot-config.ts`. Highlights; see
 
 | Area | Variables |
 |---|---|
-| Core | `DATABASE_URL_SHIPWRIGHT_ADMIN`, `PORT` (3000), `SHIPWRIGHT_SESSION_SECRET`, `SHIPWRIGHT_ENCRYPTION_KEY`, `SHIPWRIGHT_ADMIN_API_KEYS`, `SHIPWRIGHT_ADMIN_APP_BASE_URL`, `SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK` (`off`, `log` default, `enforce`), `SHIPWRIGHT_ADMIN_TZ` (validated; invalid exits), `SENTRY_DSN` |
+| Core | `DATABASE_URL_SHIPWRIGHT_ADMIN`, `PORT` (3000), `SHIPWRIGHT_SESSION_SECRET`, `SHIPWRIGHT_ENCRYPTION_KEY`, `SHIPWRIGHT_ADMIN_API_KEYS`, `SHIPWRIGHT_ADMIN_APP_BASE_URL`, `SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK` (`off`, `log`, `enforce` default), `SHIPWRIGHT_ADMIN_TZ` (validated; invalid exits), `SENTRY_DSN` |
 | Login | `GOOGLE_CLIENT_ID/SECRET`, `OKTA_ISSUER/CLIENT_ID/CLIENT_SECRET` (Okta only when issuer set), `SHIPWRIGHT_ADMIN_ALLOWED_EMAILS`, `ADMIN_DEV_AUTH` |
 | Self-serve | `SHIPWRIGHT_SELF_SERVE_ENABLED=enabled` (open signup plus tenant pod label and CPU limit only), `_DEFAULT_MAX_AGENTS` |
 | Cron run-now | `SHIPWRIGHT_CRON_RUN_NOW_ENABLED=enabled` (404 when off) |

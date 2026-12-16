@@ -2,7 +2,7 @@
 #
 # Build from the repository root:  docker build -f admin/Dockerfile .
 
-FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS deps
+FROM ghcr.io/app-vitals/mirror/oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS deps
 
 WORKDIR /app
 
@@ -23,7 +23,7 @@ RUN if [ -f bun.lock ]; then bun install --frozen-lockfile --production; else bu
     && rm -rf node_modules/.bun/typescript@* node_modules/.bun/@typescript+* \
               node_modules/.bun/node_modules/typescript node_modules/.bun/node_modules/@typescript
 
-FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS production
+FROM ghcr.io/app-vitals/mirror/oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS production
 
 # Upgrade apt/libapt-pkg7.0 past the base image's 3.0.3 (Trivy HIGH CVE-2026-109518, fixed in 3.0.4).
 RUN apt-get update \
@@ -55,6 +55,11 @@ RUN bun admin/src/move-accounts.ts --help > /dev/null
 # inside this image; loading its --help fails the build if the script or
 # anything it imports is missing.
 RUN bun admin/src/secret-crypto-report.ts --help > /dev/null
+
+# The Slack token migration tool (docs/encryption-at-rest.md) runs inside this
+# image; loading its --help fails the build if the script or anything it
+# imports is missing.
+RUN bun admin/src/migrate-slack-runtime-credentials.ts --help > /dev/null
 
 EXPOSE 3000
 

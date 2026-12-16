@@ -7,9 +7,9 @@
  * Bearer-token requests and OAuth callbacks are exempt; safe methods are not
  * checked.
  *
- * Mode (SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK): `off`, `log` (default: a
+ * Mode (SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK): `off`, `log` (a
  * request that would be refused is allowed and one structured line records
- * it) or `enforce` (403). Nothing here reads a body or touches a session.
+ * it) or `enforce` (403, the default; a request with neither `Sec-Fetch-Site` nor `Origin` is refused). Nothing here reads a body or touches a session.
  */
 
 import type { MiddlewareHandler } from "hono";
@@ -53,12 +53,12 @@ const MODES: readonly ConsoleOriginMode[] = ["off", "log", "enforce"];
 const MAX_LOGGED_HEADER = 200;
 const CALLBACK_PATH = /^\/admin\/.*\/callback\/?$/;
 
-/** Unset or empty is `log`; an unknown value throws so a typo fails boot. */
+/** Unset or empty is `enforce`; an unknown value throws so a typo fails boot. */
 export function parseConsoleOriginMode(
   raw: string | undefined,
 ): ConsoleOriginMode {
   const v = (raw ?? "").trim().toLowerCase();
-  if (v === "") return "log";
+  if (v === "") return "enforce";
   const mode = MODES.find((m) => m === v);
   if (!mode) {
     throw new Error(

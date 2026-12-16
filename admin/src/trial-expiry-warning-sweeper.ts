@@ -59,6 +59,11 @@
 
 import { WebClient } from "@slack/web-api";
 import type { AgentEnvBundle, AgentEnvService } from "./agent-envs.ts";
+import {
+  type AgentRuntimeCredentialService,
+  resolveRuntimeCredentialsOrEmpty,
+  withRuntimeCredentials,
+} from "./agent-runtime-credentials.ts";
 import type { AgentService } from "./agents.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 
@@ -110,6 +115,11 @@ export interface TrialExpirySweeperDeps {
   prisma: TrialExpiryPrismaLike;
   agentService: Pick<AgentService, "updateFields">;
   agentEnvService: Pick<AgentEnvService, "getConfigBundle">;
+  /**
+   * Optional runtime credential record: its SLACK_BOT_TOKEN wins over the
+   * env bundle's. Absent reads the bundle only.
+   */
+  runtimeCredentials?: Pick<AgentRuntimeCredentialService, "resolve">;
   /**
    * Injected so tests substitute a double instead of constructing a real
    * @slack/web-api WebClient / hitting a real Slack API. Defaults to
@@ -412,8 +422,15 @@ export class TrialExpiryWarningSweeper {
 
     const bundle: AgentEnvBundle | null =
       await this.deps.agentEnvService.getConfigBundle(agent.id);
-    const botToken = bundle?.env.SLACK_BOT_TOKEN;
-    const channel = bundle?.env.SLACK_ALERT_CHANNEL;
+    const env = withRuntimeCredentials(
+      bundle?.env,
+      await resolveRuntimeCredentialsOrEmpty(
+        this.deps.runtimeCredentials,
+        agent.id,
+      ),
+    );
+    const botToken = env.SLACK_BOT_TOKEN;
+    const channel = env.SLACK_ALERT_CHANNEL;
     if (!botToken || !channel) {
       this.log(
         `[trial-expiry-warning-sweeper] skip ${agent.id} (${agent.name}): missing SLACK_BOT_TOKEN or SLACK_ALERT_CHANNEL — will retry next tick`,
