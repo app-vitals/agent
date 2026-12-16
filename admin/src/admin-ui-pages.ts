@@ -1442,6 +1442,11 @@ export interface RenderAgentDetailPageOptions {
     >
   >;
   /**
+   * @deprecated Use `sectionCardsHtml.environment`. Still rendered, after any
+   * `sectionCardsHtml.environment` cards, at the end of the environment section.
+   */
+  configurationCardsHtml?: readonly string[];
+  /**
    * Render each cron's Logs link (AEP-3.6). Only the coding extension mounts
    * /admin/agents/:id/queue-activity; absent/false omits the link.
    */
@@ -2806,7 +2811,7 @@ export function renderAgentDetailPage(
       opts?.credentialRoutes
         ? renderCredentialRoutesCard(opts.credentialRoutes, isAdmin)
         : ""
-    }${opts?.servicesCard ? renderAgentServicesCard(agent.id, opts.servicesCard) : ""}${reposSection}${sectionCards("environment")}`,
+    }${opts?.servicesCard ? renderAgentServicesCard(agent.id, opts.servicesCard) : ""}${reposSection}${sectionCards("environment")}${(opts?.configurationCardsHtml ?? []).join("")}`,
     integrations: `${toolsSection}${pluginsSection}${marketplacesSection}${
       opts?.mcpServers
         ? renderMcpServersCard(

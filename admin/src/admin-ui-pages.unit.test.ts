@@ -4768,6 +4768,33 @@ describe("renderAgentDetailPage — configuration card slots", () => {
   });
 });
 
+describe("renderAgentDetailSection — deprecated configurationCardsHtml", () => {
+  const env = (extra: Record<string, unknown>) =>
+    renderAgentDetailSection(AGENT, {}, [], [], [], [], [], USER_NAME, true, {
+      timezone: "UTC",
+      section: "environment",
+      ...extra,
+    });
+
+  test("legacy cards still render in the environment section", () => {
+    const html = env({
+      configurationCardsHtml: ['<div id="legacy-cfg">L</div>'],
+    });
+    expect(html).toContain('id="legacy-cfg"');
+  });
+
+  test("renders after sectionCardsHtml.environment when both are given", () => {
+    const html = env({
+      sectionCardsHtml: { environment: ['<div id="new-env">N</div>'] },
+      configurationCardsHtml: ['<div id="legacy-cfg">L</div>'],
+    });
+    expect(html.indexOf('id="new-env"')).toBeGreaterThan(-1);
+    expect(html.indexOf('id="legacy-cfg"')).toBeGreaterThan(
+      html.indexOf('id="new-env"'),
+    );
+  });
+});
+
 describe("renderAgentDetailSection — extension cards per section", () => {
   const section = (s: AgentSection) =>
     renderAgentDetailSection(AGENT, {}, [], [], [], [], [], USER_NAME, true, {
