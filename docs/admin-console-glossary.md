@@ -133,7 +133,7 @@ Rotate a token if you think it leaked.
 
 <h4 id="owner-identities">Owner & identities</h4>
 
-The person responsible for the agent, plus the accounts the agent acts as, such as its Slack and GitHub identities. Account owners and platform admins can create and delete the agent; the agent's members can configure it. The GitHub username, GitHub Sync, account assignment, self-hosted flag, agent type and pod service account are platform-admin-only.
+The person responsible for the agent, plus the accounts the agent acts as, such as its Slack and GitHub identities. Account owners and platform admins can create and delete the agent; the agent's members can configure it. The GitHub username, GitHub Sync, account assignment, self-hosted flag, agent type and pod service account are platform-admin-only. The Anthropic identity name, service account ID and federation rule ID rows are shown to platform admins only.
 
 Identities are what other people see when the agent posts or commits.
 
