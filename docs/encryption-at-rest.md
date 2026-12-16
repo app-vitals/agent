@@ -43,7 +43,7 @@ Exit codes: `0` done, `1` tokens missing (verify), an agent failed or a row is u
 
 ### Task-store admin token
 
-`SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN` uses the same record (`TASK_STORE_ADMIN_TOKEN_CREDENTIAL_NAMES`). Only the runtime reads it, and it is never passed to a child. The runtime prefers a record value and falls back to the bundle value, so runtime admin calls work from either until the agent is migrated. Env writes of the token (`POST`/`PATCH /agents/{id}/envs`, the admin UI env editor) go to the bundle, so a runtime from before the record keeps getting a rotated value, and are mirrored into the record so a stale record value never shadows them. Copy existing values with the same tool, run for this name, in the admin image:
+`SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN` uses the same record (`TASK_STORE_ADMIN_TOKEN_CREDENTIAL_NAMES`). Only the runtime reads it, and it is never passed to a child. The runtime prefers a record value and falls back to the bundle value, so runtime admin calls work from either until the agent is migrated. Env writes of the token (`POST`/`PATCH`/`DELETE /agents/{id}/envs`, the admin UI env editor) go to the bundle, so a runtime from before the record keeps getting a rotated value, and are mirrored into the record (an upsert, or a delete on removal) so a stale record value never shadows them. Copy existing values with the same tool, run for this name, in the admin image:
 
 ```bash
 bun admin/src/migrate-task-store-admin-token-credential.ts                          # dry run, writes nothing
