@@ -155,7 +155,10 @@ import {
 } from "./admin-ui-slack-config-token.ts";
 import { registerAdminTemplatesRoutes } from "./admin-ui-templates.ts";
 import type { AgentCredentialRouteService } from "./agent-credential-routes.ts";
-import type { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
+import {
+  type AgentRuntimeCredentialService,
+  mirrorEnvWriteToRuntimeCredentials,
+} from "./agent-runtime-credentials.ts";
 import type { AgentCronJobService } from "./agent-cron-jobs.ts";
 import type { DeleteAgentFullyDeps } from "./agent-deletion.ts";
 import { deleteAgentFully } from "./agent-deletion.ts";
@@ -571,11 +574,12 @@ export interface AdminUIDeps {
   /**
    * Runtime-only credential record (Slack tokens). Optional (additive); when
    * present Slack connect writes the tokens there and the connect signals
-   * also read its names. Absent keeps the env bundle writes.
+   * also read its names, and env editor writes of those names are mirrored
+   * into it. Absent keeps the env bundle writes.
    */
   agentRuntimeCredentialService?: Pick<
     AgentRuntimeCredentialService,
-    "set" | "names"
+    "set" | "names" | "delete"
   >;
   /** Records who completed an OAuth sign-in. Optional (additive). */
   mcpServerAuthorizer?: Pick<AgentMcpServerService, "markAuthorized">;
@@ -4011,6 +4015,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const before = await snapshotEnv(agentEnvService, agentId);
       try {
         await agentEnvService.patch(agentId, { [key]: value }, secretSet);
+        // The record wins over the bundle: keep it in step for its names.
+        await mirrorEnvWriteToRuntimeCredentials(
+          agentRuntimeCredentialService,
+          agentId,
+          { set: { [key]: value } },
+        );
         auditDetail(
           c,
           describeEnvWrite(before, { keys: [key], secretKeys: secretSet }),
@@ -4047,6 +4057,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     if (key) {
       const before = await snapshotEnv(agentEnvService, agentId);
       await agentEnvService.deleteKey(agentId, key);
+      await mirrorEnvWriteToRuntimeCredentials(
+        agentRuntimeCredentialService,
+        agentId,
+        { removed: [key] },
+      );
       auditDetail(c, describeEnvDelete(before, key));
     }
     return c.redirect(agentSectionPath(agentId, "environment"), 302);

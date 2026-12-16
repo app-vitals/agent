@@ -78,7 +78,11 @@ import type { AgentGitHubInstallationsService } from "./agent-github-installatio
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import { serializeAgentMcpServer } from "./agent-mcp-server-contract.ts";
 import type { AgentMcpServerService } from "./agent-mcp-servers.ts";
-import type { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
+import {
+  type AgentRuntimeCredentialService,
+  mirrorEnvWriteToRuntimeCredentials,
+  RUNTIME_CREDENTIAL_NAMES,
+} from "./agent-runtime-credentials.ts";
 import type { AgentMemberService } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
 import {
@@ -3781,6 +3785,16 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const body = c.req.valid("json");
     const before = await snapshotEnv(agentEnvService, agentId);
     await agentEnvService.upsert(agentId, body);
+    // A replace drops omitted keys from the bundle, so drop them from the
+    // runtime credential record too (it would otherwise shadow the bundle).
+    await mirrorEnvWriteToRuntimeCredentials(
+      deps.agentRuntimeCredentialService,
+      agentId,
+      {
+        set: body,
+        removed: RUNTIME_CREDENTIAL_NAMES.filter((name) => !(name in body)),
+      },
+    );
     auditDetail(
       c,
       describeEnvWrite(before, { keys: Object.keys(body), replaceAll: true }),
@@ -3805,6 +3819,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const secretSet = secretKeys ? new Set(secretKeys) : undefined;
     const before = await snapshotEnv(agentEnvService, agentId);
     await agentEnvService.patch(agentId, env, secretSet);
+    await mirrorEnvWriteToRuntimeCredentials(
+      deps.agentRuntimeCredentialService,
+      agentId,
+      { set: env },
+    );
     auditDetail(
       c,
       describeEnvWrite(before, {
@@ -3820,6 +3839,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { id: agentId, key } = c.req.valid("param");
     const before = await snapshotEnv(agentEnvService, agentId);
     await agentEnvService.deleteKey(agentId, key);
+    await mirrorEnvWriteToRuntimeCredentials(
+      deps.agentRuntimeCredentialService,
+      agentId,
+      { removed: [key] },
+    );
     auditDetail(c, describeEnvDelete(before, key));
     return c.body(null, 204);
   });

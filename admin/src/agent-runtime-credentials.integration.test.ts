@@ -3,13 +3,15 @@
  * The runtime-only credential record against a real PostgreSQL DB with real
  * AES-256-GCM crypto: writes over the admin API (names only in every
  * response, encrypted at rest, unknown names 422) and the auth matrix of
- * GET /agents/{id}/runtime-credentials/resolved.
+ * GET /agents/{id}/runtime-credentials/resolved, and env writes of the Slack
+ * names through /agents/{id}/envs kept in step with the record.
  *
  * Requires DATABASE_URL_ADMIN_TEST to be set; skips otherwise.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
+import { AgentEnvService } from "./agent-envs.ts";
 import { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import { AgentTokenService } from "./agent-tokens.ts";
 import { AgentService } from "./agents.ts";
@@ -69,6 +71,7 @@ describeOrSkip("agent runtime credentials", () => {
       .rawToken;
     app = createAdminApp({
       agentService: new AgentService(prisma),
+      agentEnvService: new AgentEnvService(prisma, makeTokenCrypto(KEY)),
       agentTokenService: tokens,
       agentRuntimeCredentialService: service,
       sessionSecret: SESSION_SECRET,
@@ -205,6 +208,45 @@ describeOrSkip("agent runtime credentials", () => {
       await expect(strict.resolve(agentId)).rejects.toThrow(
         "failed to decrypt runtime credentials",
       );
+    });
+  });
+
+  describe("env writes of the record names", () => {
+    const envs = () => `/agents/${agentId}/envs`;
+
+    it("PATCH rotates the record value, so the record does not shadow it", async () => {
+      await put({ SLACK_BOT_TOKEN: BOT, SLACK_APP_TOKEN: APP });
+      const res = await call(ADMIN_KEY, "PATCH", envs(), {
+        env: { SLACK_BOT_TOKEN: "xoxb-rotated-gadget", WIDGET_MODE: "on" },
+      });
+      expect(res.status).toBe(200);
+      expect(await service.resolve(agentId)).toEqual({
+        SLACK_APP_TOKEN: APP,
+        SLACK_BOT_TOKEN: "xoxb-rotated-gadget",
+      });
+    });
+
+    it("DELETE of an env key also deletes the record row (disconnect)", async () => {
+      await put({ SLACK_BOT_TOKEN: BOT, SLACK_APP_TOKEN: APP });
+      await call(ADMIN_KEY, "PATCH", envs(), {
+        env: { SLACK_APP_TOKEN: APP },
+      });
+      expect(
+        (await call(ADMIN_KEY, "DELETE", `${envs()}/SLACK_APP_TOKEN`)).status,
+      ).toBe(204);
+      expect(await service.names(agentId)).toEqual(["SLACK_BOT_TOKEN"]);
+    });
+
+    it("POST replace sets names in the body and drops omitted ones", async () => {
+      await put({ SLACK_BOT_TOKEN: BOT, SLACK_APP_TOKEN: APP });
+      const res = await call(ADMIN_KEY, "POST", envs(), {
+        SLACK_APP_TOKEN: "xapp-replaced-gadget",
+        WIDGET_MODE: "on",
+      });
+      expect(res.status).toBe(201);
+      expect(await service.resolve(agentId)).toEqual({
+        SLACK_APP_TOKEN: "xapp-replaced-gadget",
+      });
     });
   });
 });
