@@ -139,7 +139,7 @@ describe("renderAgentsPage Account column", () => {
 });
 
 describe("accounts pages in the settings shell (SGL-2.3)", () => {
-  test("list page renders in the layout with Accounts active", () => {
+  test("list page renders in the layout with All accounts active", () => {
     const html = renderAccountsListPage({
       userEmail: "a@x.com",
       accounts: [],
