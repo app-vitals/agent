@@ -23,6 +23,7 @@ import {
 
 const ADMIN_KEY = "admin-key";
 const READER_KEY = "reader-key";
+const OPS_KEY = "ops-key";
 const AGENT_TOKEN = "agent-token";
 const SECRET = "made-up-pull-secret-value";
 const CREDENTIAL = `puller:${SECRET}`;
@@ -42,7 +43,7 @@ function build(behaviour: ResolveBehaviour = {}) {
     }),
     sessionSecret: "images-smoke-secret-32-bytes!!!!!",
     adminApiKeys: parseAdminApiKeys(
-      `admin:${ADMIN_KEY}:*,reader:${READER_KEY}:platform.read`,
+      `admin:${ADMIN_KEY}:*,reader:${READER_KEY}:platform.read,ops:${OPS_KEY}:platform.ops`,
     ),
     agentTokenService: {
       validate: async (t: string) =>
@@ -417,6 +418,64 @@ describe("account images API", () => {
       (await call("POST", `/accounts/acc2/images/${image.id}/re-resolve`))
         .status,
     ).toBe(404);
+  });
+
+  it("lets a platform.ops key re-resolve, and refuses a platform.read key", async () => {
+    let digest = FAKE_DIGEST;
+    const { call } = build({ digest: () => digest });
+    const reg = await addRegistry(call);
+    const image = await (
+      await call("POST", "/accounts/acc1/images", {
+        registryId: reg.id,
+        repository: "team/app",
+        tag: "latest",
+      })
+    ).json();
+    const path = `/accounts/acc1/images/${image.id}/re-resolve`;
+    digest = `sha256:${"c".repeat(64)}`;
+    expect((await call("POST", path, undefined, READER_KEY)).status).toBe(403);
+    const res = await call("POST", path, undefined, OPS_KEY);
+    expect(res.status).toBe(200);
+    expect((await res.json()).digest).toBe(digest);
+  });
+
+  it("refuses a platform.ops key on every other registry and image write", async () => {
+    const { call, registries, images } = build();
+    const reg = await addRegistry(call);
+    const image = await (
+      await call("POST", "/accounts/acc1/images", {
+        registryId: reg.id,
+        repository: "team/app",
+        tag: "1.0.0",
+      })
+    ).json();
+    const snapshot = () =>
+      JSON.stringify([[...registries.rows], [...images.rows]]);
+    const before = snapshot();
+    const attempts: Array<[string, string, unknown?]> = [
+      [
+        "POST",
+        "/accounts/acc1/registries",
+        { name: "x", host: "ghcr.io", credential: CREDENTIAL },
+      ],
+      ["DELETE", `/accounts/acc1/registries/${reg.id}`],
+      [
+        "PUT",
+        `/accounts/acc1/registries/${reg.id}/credential`,
+        { credential: "x" },
+      ],
+      [
+        "POST",
+        "/accounts/acc1/images",
+        { registryId: reg.id, repository: "team/other", tag: "2.0.0" },
+      ],
+      ["DELETE", `/accounts/acc1/images/${image.id}`],
+    ];
+    for (const [method, path, body] of attempts) {
+      const res = await call(method, path, body, OPS_KEY);
+      expect(`${method} ${path} ${res.status}`).toBe(`${method} ${path} 403`);
+    }
+    expect(snapshot()).toBe(before);
   });
 
   it("keeps the stored digest when a re-resolve fails", async () => {

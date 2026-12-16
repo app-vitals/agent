@@ -7277,6 +7277,9 @@ describe("platform.read / platform.ops keys over the real route table", () => {
       if (mounted) {
         expect(ops.status).not.toBe(403);
       }
+      // /accounts/... routes live in the account images app, not this one
+      // (covered by account-images-api.smoke.test.ts).
+      if (!mounted && r.path.startsWith("/accounts/")) continue;
       expect((await send(app, READ, r.method, path)).status).toBe(403);
     }
   });
