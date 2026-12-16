@@ -191,3 +191,60 @@ config-ux-3.1: agent services card for configure callers (needs 1.2, 1.5)
 ### Decision Log
 
 - Scope of the change: UI-only, because the API already admits configure callers — confirmed by reading `api-auth.ts` and `agents-api.ts`.
+
+## Pass 4 — 2026-12-16 — specs 4
+
+Spec: `SPEC-0004.md` (spec 4; this is roadmap phase 3). Spec 3 was an unplanned follow-up (agent services access, tasks `config-ux-3.x`), so this pass uses milestone 4. Passes 1 to 3 are shipped.
+
+### Design
+
+**Approach.** Regroup the settings sidebar built in `admin-ui-settings-layout.ts` by audience and rename the admin's list of accounts, then hide two kinds of platform-managed rows from non-admin viewers on the agent pages. The coding extension's System crons contribution moves to the Account section in the shipwright repo.
+
+**Sidebar (task 4.1).** `buildSettingsNav` today collects the account-level items into a `platform` list (all already flagged `ownerOnly` after spec 2) and builds the `Account` section only from the `accounts` option. The new build produces three sections: Personal (Preferences); Account (Account, Templates, Registries, Images, Allowed services, GitHub Enterprise, Slack config token, Audit events, each present when its routes are registered, plus extension contributions that name this section); Platform (All accounts, admin-only, present when the accounts routes are registered). Item flags are unchanged (`ownerOnly` for the Account items, `adminOnly` for All accounts), so `filterSettingsNavForRole` and `isSettingsItemVisible` need no change in behavior: members drop to Personal only, owners lose Platform, a viewer with no account still loses the Account item. The Account section no longer depends on the `accounts` option for the items that do not need it. The label "Accounts" becomes "All accounts" in the nav, the page heading and the HTML title; the path `/admin/accounts` and every other path are unchanged, and the `/admin/settings` redirect still goes to the first visible item. `mergeSettingsNavItems` already merges a contribution into an existing section by label (or creates it), so an extension that still contributes to "Platform" keeps working (it gets a Platform section that only it uses) until the shipwright task moves it. Settings page help text is updated to describe the sections.
+
+**Hidden rows (task 4.2).** Credential routes: `renderCredentialRoutesCard` takes the viewer flag. Non-admins get the custom routes only (the `generated` flag on `CredentialRouteItem` already exists) and, when there are none, "No custom credential routes. Platform routes (task store, admin, chat, git) are managed for you." Admins get the custom routes as today plus the generated routes inside a collapsed "Platform-managed routes" section. Owner & identities: the Anthropic identity name, service account id and federation rule id rows render only for platform admins; the owner email row stays for everyone. This is rendering only: the credential routes list API and any data model are untouched, so nothing becomes unreadable for admins or scripts.
+
+**Shipwright (task 4.3).** `coding-settings-nav.ts` moves System crons from section "Platform" to "Account" (still `ownerOnly`). Ordering: contributions are appended to the end of their section. Gated on the released agent change so the Account section exists in the expected shape when the test lists are updated.
+
+**Layers/tests.** Per the spec: unit for `buildSettingsNav` and `filterSettingsNavForRole` per role and with contributions, and for the two card renderers per viewer; smoke for the sidebar per role and the agent Configuration and Access tabs per viewer; e2e through `settings-nav.e2e.ts` and the existing real specs; shipwright smoke and e2e label lists. Existing label assertions are rewritten, not deleted.
+
+**Assumptions to flag.** Nothing in this pass changes permissions (specs 1 and 2 did). The audit event and help-catalogue wording for the Owner & identities tip stays as is.
+
+### Breaking Change Safety
+
+- Labels and groupings only; no path, route or API changes. Consumers of the nav model: the `SettingsNavContribution` contract (`section` is a free-form label) is unchanged, so the shipwright extension keeps working unchanged against the new agent build (its item lands in a Platform section of its own until task 4.3). Consumers of the changed labels: tests and e2e specs in both repos (updated in 4.1 and 4.3) and docs (4.4); reels and site pages are roadmap phase 5.
+- The label "Accounts" is rendered in three places in non-test source (verified by grep): the nav item (`admin-ui-settings-layout.ts:231`) and the accounts page title, heading and detail-page title (`admin-ui-accounts-pages.ts:74, 77, 185`); the OpenAPI tag "Accounts" is an API grouping and is not changed. Other consumers are tests and docs only.
+- Task 4.3 renames a section in the shipwright consumer, gated on 4.1 being released.
+
+### Tasks
+
+| Task | Repo | Depends on | Complexity |
+|---|---|---|---|
+| config-ux-4.1 | agent | — | 3 (sonnet) |
+| config-ux-4.2 | agent | — | 3 (sonnet) |
+| config-ux-4.3 | shipwright | 4.1@released | 2 (haiku) |
+| config-ux-4.4 | agent | 4.1, 4.2 | 1 (haiku) |
+
+### Dependency Map
+
+```
+[START]
+  ├─ config-ux-4.1: regroup settings sidebar, rename All accounts (no deps)
+  │     ├─ config-ux-4.3 (shipwright): System crons into Account (needs 4.1@released)
+  │     └─ config-ux-4.4: docs (needs 4.1, 4.2)
+  └─ config-ux-4.2: hide platform-managed rows from non-admins (no deps)
+        └─ config-ux-4.4
+```
+
+| Task | Depends on | Blocks | HITL |
+|---|---|---|---|
+| config-ux-4.1 | — | 4.3, 4.4 | |
+| config-ux-4.2 | — | 4.4 | |
+| config-ux-4.3 | 4.1@released | — | |
+| config-ux-4.4 | 4.1, 4.2 | — | |
+
+Safe to deploy standalone: yes for every task (4.1 changes labels and grouping only, and old extension contributions keep rendering; 4.3 only moves a section label).
+
+Not carried: none. Success Criteria map to tasks: sidebar per role and the rename (4.1); System crons under Account (4.3); hidden platform routes and identity rows for owners and members, shown to admins (4.2); URLs still resolve (4.1 criteria). Priorities and Sequence: regroup and hiding first (4.1, 4.2), shipwright after release (4.3 edge), docs and e2e last (4.4; e2e is part of 4.1 and 4.2).
+
+HITL scan: no tasks require human steps.
