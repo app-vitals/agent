@@ -207,18 +207,21 @@ route modules `admin-ui-account.ts` (`/admin/account`) and `admin-ui-accounts.ts
 
 #### Agent detail sections
 
-The agent detail page is split into five section pages on the shared settings
-layout (sidebar nav): `GET /admin/agents/:id` (General, the bare path) and
-`GET /admin/agents/:id/:section` for `automation`, `configuration`, `access` and
-`extensions`.
+The agent detail page is split into six section pages on the shared settings
+layout (sidebar nav): `GET /admin/agents/:id` (Overview, the bare path) and
+`GET /admin/agents/:id/:section` for `automation`, `environment`, `integrations`,
+`access` and `policy` (`AGENT_SECTIONS` in `admin-ui-pages.ts`). The retired
+`configuration` and `extensions` paths 302 to `environment` and `integrations`
+(`RETIRED_AGENT_SECTION_REDIRECTS`), keeping the query string.
 
-| Section | Cards |
+| Section (nav label) | Cards |
 |---|---|
-| General | header info and Sync Manifest, header extension cards, stat strip, Danger Zone |
+| Overview | header info and Sync Manifest, header extension cards, stat strip, Danger Zone |
 | Automation | Cron Jobs |
-| Configuration | Env vars, Credential routes, Services, Repos, configuration extension cards, Agent Policy |
-| Access | Owner and identities (GitHub username, GitHub Sync), Members, review/patch author allowlists, Slack access, Task Store Tokens |
-| Extensions | Tools, Plugins, Marketplaces, MCP Servers |
+| Environment & repos | Env vars, Credential routes, Services, Repos, image |
+| Integrations | Tools, Plugins, Marketplaces, MCP Servers |
+| Access & identity | Owner and identities (GitHub username, GitHub Apps, GitHub Sync), Members, review/patch author allowlists, Slack access, Task Store Tokens |
+| Policy | Agent Policy |
 
 Every POST mutation redirects back to the section that owns its card, keeping
 `?error=`, `?success=` and `?warning=` banners (they render on every section).
@@ -226,8 +229,8 @@ Every POST mutation redirects back to the section that owns its card, keeping
 `AGENT_POST_SECTIONS` in `admin-ui-pages.ts` maps each `POST /admin/agents/:id/*`
 handler to its section; a unit test scans `admin-ui.ts` so a new handler cannot
 be added without an entry. `POST /settings` serves two forms: it redirects to
-Access when the Slack access form posted (`restrictSlackToMembers` present) and to
-Configuration for Agent Policy. Creating a token renders the Access page directly
+Access & identity when the Slack access form posted (`restrictSlackToMembers` present) and to
+Policy for Agent Policy. Creating a token renders the Access & identity page directly
 (200) so the raw token never appears in a URL.
 
 ### Fixtures and tests
