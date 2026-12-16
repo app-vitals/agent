@@ -210,16 +210,20 @@ describe("Credential routes card", () => {
 describe("Credential routes card: managing custom routes", () => {
   const NEW_SECRET = "new-literal-secret-qrs";
   const base = `/admin/agents/${AGENT_ID}/credential-routes`;
-  const post = (path: string, fields: Record<string, string>) => ({
+  const post = (
+    _path: string,
+    fields: Record<string, string>,
+    c: string = cookie,
+  ) => ({
     method: "POST",
     body: new URLSearchParams(fields).toString(),
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
-      Cookie: `admin_session=${cookie}`,
+      Cookie: `admin_session=${c}`,
     },
   });
 
-  function manageSetup() {
+  function manageSetup(opts: { scope?: CallerScope } = {}) {
     const rows = ROUTES.map((r) => ({ ...r }));
     const calls: Array<{ op: string; args: unknown[] }> = [];
     const service = {
@@ -246,7 +250,12 @@ describe("Credential routes card: managing custom routes", () => {
       },
     } as unknown as AgentCredentialRouteService;
     const app = createAdminUIApp(
-      makeMockDeps({ agentCredentialRouteService: service }),
+      makeMockDeps({
+        agentCredentialRouteService: service,
+        ...(opts.scope
+          ? { callerScopeResolver: async () => opts.scope as CallerScope }
+          : {}),
+      }),
     );
     return { app, calls };
   }
@@ -359,6 +368,30 @@ describe("Credential routes card: managing custom routes", () => {
       expect(decodeURIComponent(res.headers.get("location") ?? "")).toContain(
         "not found",
       );
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("answers 403 to a member with no scope on this agent, calling no service write", async () => {
+    const { app, calls } = manageSetup({
+      scope: {
+        kind: "scoped",
+        accountId: "acct-other",
+        agentIds: [],
+        role: "member",
+      },
+    });
+    const fields = {
+      name: "gadgets",
+      kind: "http",
+      upstream: "https://gadgets.example.com",
+      methods: "GET",
+      paths: "/**",
+      credentialValue: NEW_SECRET,
+    };
+    for (const path of [base, `${base}/r-1/update`, `${base}/r-1/delete`]) {
+      const res = await app.request(path, post(path, fields, memberCookie));
+      expect(res.status).toBe(403);
     }
     expect(calls).toEqual([]);
   });

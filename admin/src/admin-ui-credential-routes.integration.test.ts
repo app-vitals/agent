@@ -167,6 +167,36 @@ describeOrSkip("Credential routes card (real DB)", () => {
     expect(after.literalEncrypted).toBe(before.literalEncrypted);
   });
 
+  it("keeps stored policy.rules when the edit form is submitted", async () => {
+    const rules = [{ method: "POST", path: "/v1/graphql" }];
+    const created = await service.create(agentId, {
+      name: "ruled-api",
+      kind: "http",
+      upstream: "https://ruled.example.com",
+      credentialSource: "literal",
+      credentialValue: "ruled-secret-5",
+      policy: { methods: ["GET"], paths: ["/v1/**"], rules },
+    });
+    const res = await post(
+      `${base()}/${created.id}/update`,
+      fields({
+        name: "ruled-api",
+        upstream: "https://ruled2.example.com",
+        methods: "GET,PUT",
+        paths: "/v2/**",
+      }),
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).not.toContain("routeError");
+    const after = (await service.list(agentId)).find(
+      (r) => r.id === created.id,
+    );
+    expect(after?.upstream).toContain("ruled2.example.com");
+    expect(after?.policy.methods).toEqual(["GET", "PUT"]);
+    expect(after?.policy.paths).toEqual(["/v2/**"]);
+    expect(after?.policy.rules).toEqual(rules);
+  });
+
   it("rotates the secret when a value is sent", async () => {
     const before = await prisma.agentCredentialRoute.findFirstOrThrow({
       where: { agentId, name: "widgets-api" },
