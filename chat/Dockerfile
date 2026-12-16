@@ -5,7 +5,7 @@
 # Run:
 #   docker run -e DATABASE_URL_SHIPWRIGHT_CHAT=postgres://... -p 3000:3000 agent-chat
 
-FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS deps
+FROM ghcr.io/app-vitals/mirror/oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS deps
 
 WORKDIR /app
 
@@ -31,7 +31,7 @@ RUN if [ -f bun.lock ]; then bun install --frozen-lockfile --production --ignore
     && rm -rf node_modules/.bun/typescript@* node_modules/.bun/@typescript+* \
               node_modules/.bun/node_modules/typescript node_modules/.bun/node_modules/@typescript
 
-FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS production
+FROM ghcr.io/app-vitals/mirror/oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS production
 
 # Upgrade apt/libapt-pkg7.0 past the base image's 3.0.3 (Trivy HIGH CVE-2026-109518, fixed in 3.0.4).
 RUN apt-get update \
