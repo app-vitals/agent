@@ -139,7 +139,7 @@ function setup(probe: McpProbeResult | Error) {
   );
   const page = async (query = "") => {
     const res = await app.request(
-      `/admin/agents/${AGENT_ID}/extensions${query}`,
+      `/admin/agents/${AGENT_ID}/integrations${query}`,
       get(),
     );
     return { res, html: await res.text() };
@@ -303,7 +303,7 @@ describe("admin UI: MCP OAuth connect", () => {
     );
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe(
-      `/admin/agents/${AGENT_ID}/extensions?success=mcp_connected`,
+      `/admin/agents/${AGENT_ID}/integrations?success=mcp_connected`,
     );
     expect(t.authorized).toHaveLength(1);
     const { html } = await t.page("?success=mcp_connected");

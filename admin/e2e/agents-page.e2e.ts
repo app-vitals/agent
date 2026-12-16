@@ -308,7 +308,7 @@ test.describe("agent section sidebar", () => {
 
     await nav.getByRole("link", { name: "Extensions" }).click();
     await expect(page).toHaveURL(
-      `${BASE_URL}/admin/agents/${AGENT_ID}/extensions`,
+      `${BASE_URL}/admin/agents/${AGENT_ID}/integrations`,
     );
     await expect(nav.locator('a[aria-current="page"]')).toHaveText(
       "Extensions",

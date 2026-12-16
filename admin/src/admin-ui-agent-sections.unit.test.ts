@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import {
   AGENT_POST_SECTIONS,
   AGENT_SECTIONS,
+  RETIRED_AGENT_SECTION_REDIRECTS,
   agentSectionPath,
 } from "./admin-ui-pages.ts";
 
@@ -90,6 +91,41 @@ describe("agent POST handler to section table (SGL-1.3)", () => {
       expect(url.searchParams.get("error")).toBe("bad thing");
       expect(url.searchParams.get("success")).toBe("ok");
       expect(url.pathname).toBe(agentSectionPath("a1", section));
+    }
+  });
+
+  test("six sections in order", () => {
+    expect([...AGENT_SECTIONS]).toEqual([
+      "general",
+      "automation",
+      "environment",
+      "integrations",
+      "access",
+      "policy",
+    ]);
+  });
+
+  test("POST map sends each card's handlers to its new tab", () => {
+    expect(AGENT_POST_SECTIONS["/envs"]).toBe("environment");
+    expect(AGENT_POST_SECTIONS["/image"]).toBe("environment");
+    expect(AGENT_POST_SECTIONS["/repos/add"]).toBe("environment");
+    expect(AGENT_POST_SECTIONS["/services"]).toBe("environment");
+    expect(AGENT_POST_SECTIONS["/template/detach"]).toBe("general");
+    expect(AGENT_POST_SECTIONS["/template/apply-settings"]).toBe("general");
+    expect(AGENT_POST_SECTIONS["/tools"]).toBe("integrations");
+    expect(AGENT_POST_SECTIONS["/plugins"]).toBe("integrations");
+    expect(AGENT_POST_SECTIONS["/mcp-servers"]).toBe("integrations");
+    expect(AGENT_POST_SECTIONS["/settings"]).toBe("policy");
+    expect(AGENT_POST_SECTIONS["/members"]).toBe("access");
+  });
+
+  test("retired paths map to environment and integrations", () => {
+    expect(RETIRED_AGENT_SECTION_REDIRECTS).toEqual({
+      configuration: "environment",
+      extensions: "integrations",
+    });
+    for (const k of Object.keys(RETIRED_AGENT_SECTION_REDIRECTS)) {
+      expect(AGENT_SECTIONS as readonly string[]).not.toContain(k);
     }
   });
 });

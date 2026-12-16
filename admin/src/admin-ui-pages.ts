@@ -1240,9 +1240,10 @@ export function renderAgentSetupPage(
 export const AGENT_SECTIONS = [
   "general",
   "automation",
-  "configuration",
+  "environment",
+  "integrations",
   "access",
-  "extensions",
+  "policy",
 ] as const;
 export type AgentSection = (typeof AGENT_SECTIONS)[number];
 
@@ -1251,11 +1252,23 @@ export function isAgentSection(value: string): value is AgentSection {
 }
 
 const AGENT_SECTION_LABELS: Record<AgentSection, string> = {
-  general: "General",
+  general: "Overview",
   automation: "Automation",
-  configuration: "Configuration",
-  access: "Access",
-  extensions: "Extensions",
+  environment: "Environment & repos",
+  integrations: "Integrations",
+  access: "Access & identity",
+  policy: "Policy",
+};
+
+/**
+ * Retired section paths and the section each now redirects to (302, query
+ * string kept). Their cards were regrouped into the six current sections.
+ */
+export const RETIRED_AGENT_SECTION_REDIRECTS: Readonly<
+  Record<string, AgentSection>
+> = {
+  configuration: "environment",
+  extensions: "integrations",
 };
 
 /**
@@ -1294,43 +1307,43 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/github-apps/new": "access",
   "/github-apps/:rowId/update": "access",
   "/github-apps/:rowId/remove": "access",
-  "/repos/remove-confirmed": "configuration",
-  "/envs": "configuration",
-  "/template/detach": "configuration",
-  "/template/reattach": "configuration",
-  "/template/reset": "configuration",
-  "/template/apply-settings": "configuration",
-  "/envs/delete": "configuration",
-  "/services": "configuration",
-  "/services/:service/reset": "configuration",
-  "/repos/add": "configuration",
-  "/repos/delete": "configuration",
+  "/repos/remove-confirmed": "environment",
+  "/envs": "environment",
+  "/template/detach": "general",
+  "/template/reattach": "general",
+  "/template/reset": "general",
+  "/template/apply-settings": "general",
+  "/envs/delete": "environment",
+  "/services": "environment",
+  "/services/:service/reset": "environment",
+  "/repos/add": "environment",
+  "/repos/delete": "environment",
   "/review-author-allowlist/add": "access",
   "/review-author-allowlist/delete": "access",
   "/patch-author-allowlist/add": "access",
   "/patch-author-allowlist/delete": "access",
   // Shared by the Slack card (access) and the Agent Policy card
-  // (configuration); see settingsRedirectSection.
-  "/settings": "configuration",
-  "/image": "configuration",
+  // (policy); see settingsRedirectSection.
+  "/settings": "policy",
+  "/image": "environment",
   "/crons": "automation",
   "/crons/:cronId/toggle": "automation",
   "/crons/:cronId/update": "automation",
   "/crons/:cronId/delete": "automation",
-  "/tools": "extensions",
-  "/tools/:toolId/toggle": "extensions",
-  "/tools/:toolId/delete": "extensions",
-  "/marketplaces": "extensions",
-  "/marketplaces/delete": "extensions",
-  "/mcp-servers": "extensions",
-  "/mcp-servers/probe": "extensions",
-  "/mcp-servers/:serverId/oauth/start": "extensions",
-  "/mcp-servers/:serverId/oauth/disconnect": "extensions",
-  "/mcp-servers/:serverId/update": "extensions",
-  "/mcp-servers/:serverId/toggle": "extensions",
-  "/mcp-servers/:serverId/delete": "extensions",
-  "/plugins": "extensions",
-  "/plugins/delete": "extensions",
+  "/tools": "integrations",
+  "/tools/:toolId/toggle": "integrations",
+  "/tools/:toolId/delete": "integrations",
+  "/marketplaces": "integrations",
+  "/marketplaces/delete": "integrations",
+  "/mcp-servers": "integrations",
+  "/mcp-servers/probe": "integrations",
+  "/mcp-servers/:serverId/oauth/start": "integrations",
+  "/mcp-servers/:serverId/oauth/disconnect": "integrations",
+  "/mcp-servers/:serverId/update": "integrations",
+  "/mcp-servers/:serverId/toggle": "integrations",
+  "/mcp-servers/:serverId/delete": "integrations",
+  "/plugins": "integrations",
+  "/plugins/delete": "integrations",
   "/tokens": "access",
   "/tokens/:tokenId/revoke": "access",
   "/sync-manifest": "general",
@@ -1347,7 +1360,7 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
  * restrictSlackToMembers) and Agent Policy (configuration section).
  */
 export function settingsRedirectSection(formData: FormData): AgentSection {
-  return formData.has("restrictSlackToMembers") ? "access" : "configuration";
+  return formData.has("restrictSlackToMembers") ? "access" : "policy";
 }
 
 /**
@@ -2563,8 +2576,8 @@ export function renderAgentDetailPage(
 
   // One GitHub card, always rendered for admins: connect actions, Sync (disabled
   // with its reason when the App is missing), the Apps list and add forms, and
-  // a link to the repo list on the Configuration tab.
-  const reposLinkHtml = `<div style="margin-top:16px"><a id="github-repos-link" href="${escapeHtml(agentSectionPath(agent.id, "configuration"))}#agent-repos">Manage this agent's repos on the Configuration tab</a></div>`;
+  // a link to the repo list on the Environment & repos tab.
+  const reposLinkHtml = `<div style="margin-top:16px"><a id="github-repos-link" href="${escapeHtml(agentSectionPath(agent.id, "environment"))}#agent-repos">Manage this agent's repos on the Environment &amp; repos tab</a></div>`;
   const githubCardBody = isAdmin
     ? `${githubConnectActionsHtml}${renderGithubSyncCard(agent.id, { hasAppId: hasGithubApp, githubUsername: agent.githubUsername, ...(appsState === "both" ? {} : { appsState }) })}${renderGithubAppsCard(agent.id, opts?.githubApps ?? [], opts?.githubInstallations ?? [], appsState)}${reposLinkHtml}`
     : githubConnectActionsHtml;
@@ -2741,6 +2754,7 @@ export function renderAgentDetailPage(
         <a href="/admin/agents" style="font-size:13px;color:var(--vos-text-muted);text-decoration:none">← Agents</a>
         <div style="margin-top:4px">
           <span style="font-size:13px;color:var(--vos-text-muted)">Type: <span class="mono">${escapeHtml(agent.specialty)}</span></span>
+          <span data-agent-runtime style="font-size:13px;color:var(--vos-text-muted);margin-left:12px">Runtime: <span class="mono">${agent.selfHosted ? "self-hosted" : "in-cluster"}</span></span>
           ${agent.slackId ? `<span style="font-size:13px;color:var(--vos-text-muted)">Slack ID: <span class="mono">${escapeHtml(agent.slackId)}</span></span>` : ""}
           ${opts?.pageHelp ? `<span data-page-help="agent-detail" style="font-size:13px;color:var(--vos-text-muted);margin-left:12px">About this page ${renderPageHelpTip(opts.pageHelp, "agent-detail", "the agent page")}</span>` : ""}
         </div>
@@ -2774,17 +2788,16 @@ export function renderAgentDetailPage(
     general: `${headerInfoHtml}
     ${(opts?.extensionCardsHtml ?? []).join("\n    ")}
 
-    ${statStripHtml}
+    ${templateCard}${statStripHtml}
 
     ${dangerZoneSection}`,
     automation: cronJobsSection,
-    configuration: `${templateCard}${envVarsSection}${
+    environment: `${envVarsSection}${
       opts?.credentialRoutes
         ? renderCredentialRoutesCard(opts.credentialRoutes, isAdmin)
         : ""
-    }${opts?.servicesCard ? renderAgentServicesCard(agent.id, opts.servicesCard) : ""}${reposSection}${(opts?.configurationCardsHtml ?? []).join("")}${agentPolicySection}`,
-    access: `${identitySection}${canManage ? membersSection : ""}${authorAllowlistReviewSection}${authorAllowlistPatchSection}${slackSection}${githubSection}${tokensSection}`,
-    extensions: `${toolsSection}${pluginsSection}${marketplacesSection}${
+    }${opts?.servicesCard ? renderAgentServicesCard(agent.id, opts.servicesCard) : ""}${reposSection}${(opts?.configurationCardsHtml ?? []).join("")}`,
+    integrations: `${toolsSection}${pluginsSection}${marketplacesSection}${
       opts?.mcpServers
         ? renderMcpServersCard(
             agent.id,
@@ -2794,6 +2807,8 @@ export function renderAgentDetailPage(
           )
         : ""
     }`,
+    access: `${identitySection}${canManage ? membersSection : ""}${authorAllowlistReviewSection}${authorAllowlistPatchSection}${slackSection}${githubSection}${tokensSection}`,
+    policy: agentPolicySection,
   };
 
   // Members use the agent but do not manage it: no POST form (add/remove/

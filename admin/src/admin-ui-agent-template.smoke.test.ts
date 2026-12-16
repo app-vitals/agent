@@ -145,7 +145,14 @@ async function allSectionsHtml(
   app: ReturnType<typeof createAdminUIApp>,
 ): Promise<string> {
   const pages = await Promise.all(
-    ["", "/automation", "/configuration", "/extensions"].map(async (s) =>
+    [
+      "",
+      "/automation",
+      "/environment",
+      "/integrations",
+      "/access",
+      "/policy",
+    ].map(async (s) =>
       (await get(app, `/admin/agents/${AGENT_ID}${s}`)).text(),
     ),
   );
@@ -466,7 +473,7 @@ describe("agent Marketplaces card (TMK-3.1)", () => {
 
   async function card(): Promise<string> {
     const html = await (
-      await get(marketplaceApp(), `/admin/agents/${AGENT_ID}/extensions`)
+      await get(marketplaceApp(), `/admin/agents/${AGENT_ID}/integrations`)
     ).text();
     const start = html.indexOf('id="marketplaces-table"');
     return html.slice(start, html.indexOf("</table>", start));
@@ -503,7 +510,7 @@ describe("agent Marketplaces card (TMK-3.1)", () => {
 
   it("suggests template-sourced marketplace names for the plugin field, not tombstones", async () => {
     const html = await (
-      await get(marketplaceApp(), `/admin/agents/${AGENT_ID}/extensions`)
+      await get(marketplaceApp(), `/admin/agents/${AGENT_ID}/integrations`)
     ).text();
     const list = html.slice(html.indexOf('id="plugin-marketplaces"'));
     const datalist = list.slice(0, list.indexOf("</datalist>"));
@@ -573,9 +580,7 @@ describe("apply template settings (manual sync)", () => {
 
   it("page shows note and button when values differ", async () => {
     const { app } = setup();
-    const html = await (
-      await get(app, `/admin/agents/${AGENT_ID}/configuration`)
-    ).text();
+    const html = await (await get(app, `/admin/agents/${AGENT_ID}`)).text();
     expect(html).toContain("template-setting-drift");
     expect(html).toContain(APPLY);
     // The provisioning-only key is not an agent field: never listed as drift.
@@ -585,17 +590,13 @@ describe("apply template settings (manual sync)", () => {
 
   it("page hides them when values match", async () => {
     const { app } = setup({ agentValue: true });
-    const html = await (
-      await get(app, `/admin/agents/${AGENT_ID}/configuration`)
-    ).text();
+    const html = await (await get(app, `/admin/agents/${AGENT_ID}`)).text();
     expect(html).not.toContain(APPLY);
   });
 
   it("page hides them when detached", async () => {
     const { app } = setup({ detached: true });
-    const html = await (
-      await get(app, `/admin/agents/${AGENT_ID}/configuration`)
-    ).text();
+    const html = await (await get(app, `/admin/agents/${AGENT_ID}`)).text();
     expect(html).not.toContain(APPLY);
   });
 

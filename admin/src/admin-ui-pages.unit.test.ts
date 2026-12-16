@@ -2400,28 +2400,28 @@ describe("renderAgentDetailPage — sections", () => {
     expect(
       agentSectionPath("a1", "access", { success: "ok", warning: "a&b=c" }),
     ).toBe("/admin/agents/a1/access?success=ok&warning=a%26b%3Dc");
-    expect(agentSectionPath("a1", "extensions", { error: undefined })).toBe(
-      "/admin/agents/a1/extensions",
+    expect(agentSectionPath("a1", "integrations", { error: undefined })).toBe(
+      "/admin/agents/a1/integrations",
     );
     expect(agentSectionPath("a1", "automation", {})).toBe(
       "/admin/agents/a1/automation",
     );
   });
 
-  test("settingsRedirectSection: Slack access form goes to access, policy form to configuration", () => {
+  test("settingsRedirectSection: Slack access form goes to access, policy form to policy", () => {
     const slack = new FormData();
     slack.set("restrictSlackToMembers", "false");
     expect(settingsRedirectSection(slack)).toBe("access");
     const policy = new FormData();
     policy.set("minConfidence", "70");
-    expect(settingsRedirectSection(policy)).toBe("configuration");
+    expect(settingsRedirectSection(policy)).toBe("policy");
   });
 
-  test("defaults to General", () => {
+  test("defaults to Overview", () => {
     expect(render(undefined)).toBe(render("general"));
   });
 
-  test("General: header info, Sync Manifest, stat strip, header extension cards, Danger zone", () => {
+  test("Overview: header info, Sync Manifest, stat strip, header extension cards, Danger zone", () => {
     const html = render("general");
     expect(html).toContain("Sync Manifest");
     expect(html).toContain('class="stat-strip"');
@@ -2432,16 +2432,18 @@ describe("renderAgentDetailPage — sections", () => {
     expect(html).not.toContain('id="env-vars"');
     expect(html).not.toContain('id="ext-config"');
     expect(html).not.toContain("Agent Policy");
+    expect(html).toContain("Runtime:");
+    expect(html).toContain("Type:");
   });
 
-  test("General: Danger zone is last, after the stat strip", () => {
+  test("Overview: Danger zone is last, after the stat strip", () => {
     const html = render("general");
     expect(html.indexOf("Danger Zone")).toBeGreaterThan(
       html.indexOf('class="stat-strip"'),
     );
   });
 
-  test("General: Danger zone hidden when canManage is false", () => {
+  test("Overview: Danger zone hidden when canManage is false", () => {
     const html = render("general", { canManage: false }, false);
     expect(html).not.toContain("Danger Zone");
   });
@@ -2456,13 +2458,12 @@ describe("renderAgentDetailPage — sections", () => {
     expect(html).not.toContain("Agent Policy");
   });
 
-  test("Configuration renders env vars, repos, config extension cards, policy in order", () => {
-    const html = render("configuration");
+  test("Environment & repos renders env vars, repos and config extension cards, no policy", () => {
+    const html = render("environment");
     const idx = [
       'id="env-vars"',
       '<div class="card-title">Repos',
       'id="ext-config"',
-      '<div class="card-title">Agent Policy',
     ].map((m) => html.indexOf(m));
     expect(idx.every((i) => i > -1)).toBe(true);
     expect([...idx].sort((x, y) => x - y)).toEqual(idx);
@@ -2470,6 +2471,47 @@ describe("renderAgentDetailPage — sections", () => {
     expect(html).not.toContain('class="stat-strip"');
     expect(html).not.toContain("Danger Zone");
     expect(html).not.toContain('id="ext-header"');
+    expect(html).not.toContain('<div class="card-title">Agent Policy');
+    expect(html).not.toContain('<div class="card-title">Tools');
+  });
+
+  test("Policy renders only the Agent Policy card", () => {
+    const html = render("policy");
+    expect(html).toContain('<div class="card-title">Agent Policy');
+    expect(html).toContain('action="/admin/agents/agent-123/settings"');
+    expect(html).not.toContain('id="env-vars"');
+    expect(html).not.toContain("Danger Zone");
+    expect(html).not.toContain("Task Store Tokens");
+  });
+
+  test("Overview holds the Agent template card, no other tab does", () => {
+    const withTpl = { template: { detached: false } };
+    for (const section of AGENT_SECTIONS) {
+      const html = render(section, withTpl);
+      const has = html.includes("template/detach");
+      expect(has).toBe(section === "general");
+    }
+  });
+
+  test("no tab names a retired section", () => {
+    for (const section of AGENT_SECTIONS) {
+      const html = render(section);
+      expect(html).not.toContain("Configuration tab");
+      expect(html).not.toContain("Extensions tab");
+      expect(html).not.toContain("/agent-123/configuration");
+      expect(html).not.toContain("/agent-123/extensions");
+    }
+  });
+
+  test("section list and labels", () => {
+    expect([...AGENT_SECTIONS]).toEqual([
+      "general",
+      "automation",
+      "environment",
+      "integrations",
+      "access",
+      "policy",
+    ]);
   });
 
   test("Access renders identity, members, allowlists, Slack, GitHub and tokens", () => {
@@ -2501,8 +2543,8 @@ describe("renderAgentDetailPage — sections", () => {
     expect(html).toContain("Task Store Tokens");
   });
 
-  test("Extensions renders tools, plugins, marketplaces", () => {
-    const html = render("extensions");
+  test("Integrations renders tools, plugins, marketplaces", () => {
+    const html = render("integrations");
     expect(html).toContain('action="/admin/agents/agent-123/tools"');
     expect(html).toContain('action="/admin/agents/agent-123/plugins"');
     expect(html).toContain('action="/admin/agents/agent-123/marketplaces"');
@@ -2512,15 +2554,16 @@ describe("renderAgentDetailPage — sections", () => {
     expect(html).not.toContain("Task Store Tokens");
   });
 
-  test("sidebar lists all five sections with the current one active", () => {
+  test("sidebar lists all six sections with the current one active", () => {
     for (const section of AGENT_SECTIONS) {
       const html = render(section);
       for (const label of [
-        "General",
+        "Overview",
         "Automation",
-        "Configuration",
-        "Access",
-        "Extensions",
+        "Environment &amp; repos",
+        "Integrations",
+        "Access &amp; identity",
+        "Policy",
       ]) {
         expect(html).toContain(`>${label}</a>`);
       }
@@ -4393,7 +4436,7 @@ describe("renderAgentDetailPage — canManage gating (SSP-4.3)", () => {
   test("member (canManage, no canAdminister) sees MCP add form and no delete-agent form", () => {
     const html = render(false, {
       canManage: true,
-      section: "extensions",
+      section: "integrations",
       mcpServers: [],
     });
     expect(html).toMatch(
@@ -4406,9 +4449,10 @@ describe("renderAgentDetailPage — canManage gating (SSP-4.3)", () => {
     const sections = [
       "general",
       "automation",
-      "configuration",
+      "environment",
+      "integrations",
       "access",
-      "extensions",
+      "policy",
     ] as const;
     for (const section of sections) {
       const member = render(false, { section });
@@ -4637,11 +4681,12 @@ describe("renderAgentDetailPage — platform-only page (no extension cards)", ()
 
   test("still renders every platform section nav entry", () => {
     for (const group of [
-      "General",
+      "Overview",
       "Automation",
-      "Configuration",
-      "Access",
-      "Extensions",
+      "Environment &amp; repos",
+      "Integrations",
+      "Access &amp; identity",
+      "Policy",
     ]) {
       expect(html).toContain(`>${group}</a>`);
     }
@@ -5072,21 +5117,17 @@ describe("renderAgentDetailPage — help tooltips", () => {
     );
   const count = (html: string, needle: string) => html.split(needle).length - 1;
   const EXPECTED: Record<(typeof AGENT_SECTIONS)[number], string[]> = {
-    general: [],
+    general: ["template-following-detached", "template-row-source"],
     automation: [
       "cron-system-vs-custom",
       "cron-schedule",
       "cron-precheck",
       "cron-target",
     ],
-    configuration: [
-      "template-following-detached",
-      "template-row-source",
-      "repo-uncovered",
-      "agent-policy",
-    ],
+    environment: ["repo-uncovered"],
     access: ["owner-identities", "task-store-tokens"],
-    extensions: [
+    policy: ["agent-policy"],
+    integrations: [
       "tools-pattern",
       "plugins",
       "marketplace-ref",
@@ -5102,8 +5143,8 @@ describe("renderAgentDetailPage — help tooltips", () => {
     }
   }
 
-  test("extensions section tools-pattern tip carries the unscoped Bash warning", () => {
-    const html = renderSection("extensions");
+  test("integrations section tools-pattern tip carries the unscoped Bash warning", () => {
+    const html = renderSection("integrations");
     expect(html).toContain("Unscoped Bash and the web tools");
   });
 
@@ -5143,7 +5184,7 @@ describe("renderAgentDetailSection: template setting drift", () => {
       timezone: "UTC",
       template: { detached: template.detached },
       templateSettingDrift: template.settingDrift,
-      section: "configuration",
+      section: "general",
     });
   const DRIFT = [
     {

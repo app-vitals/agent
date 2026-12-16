@@ -102,9 +102,9 @@ const activePill = (page: Page) =>
 const SECTIONS = [
   { label: "General", path: AGENT_BASE },
   { label: "Automation", path: `${AGENT_BASE}/automation` },
-  { label: "Configuration", path: `${AGENT_BASE}/configuration` },
+  { label: "Configuration", path: `${AGENT_BASE}/environment` },
   { label: "Access", path: `${AGENT_BASE}/access` },
-  { label: "Extensions", path: `${AGENT_BASE}/extensions` },
+  { label: "Extensions", path: `${AGENT_BASE}/integrations` },
 ];
 
 test.describe("agent detail sections", () => {
@@ -166,7 +166,7 @@ test.describe("agent detail sections", () => {
       .locator('form[action$="/envs"] input[name="value"]')
       .fill("e2e-value");
     await page.locator('form[action$="/envs"] button[type="submit"]').click();
-    await page.waitForURL(`${BASE_URL}${AGENT_BASE}/configuration`);
+    await page.waitForURL(`${BASE_URL}${AGENT_BASE}/environment`);
     await expect(activePill(page)).toHaveText("Configuration");
 
     // Access: add a review-author allowlist entry.
@@ -188,7 +188,7 @@ test.describe("agent detail sections", () => {
       .locator("#add-plugin-form input[name='spec']")
       .fill("nav-e2e@seeded-remote");
     await page.locator("#add-plugin-form").getByRole("button").click();
-    await page.waitForURL(`${BASE_URL}${AGENT_BASE}/extensions`);
+    await page.waitForURL(`${BASE_URL}${AGENT_BASE}/integrations`);
     await expect(activePill(page)).toHaveText("Extensions");
     await expect(page.locator("body")).toContainText("nav-e2e@seeded-remote");
   });

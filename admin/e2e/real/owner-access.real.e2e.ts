@@ -103,7 +103,7 @@ for (const mode of MODES) {
           await expect(page.getByText(label)).toHaveCount(0);
         }
         await page.goto(
-          `${harness.adminUrl}/admin/agents/${AGENTS.alpha.id}/configuration`,
+          `${harness.adminUrl}/admin/agents/${AGENTS.alpha.id}/environment`,
         );
         await expect(page.getByText("Platform-managed routes")).toHaveCount(0);
       });
@@ -439,7 +439,7 @@ for (const mode of MODES) {
         await harness.signIn(context, EMAILS.owner1);
         const base = harness.adminUrl;
         const beta = AGENTS.beta;
-        await page.goto(`${base}/admin/agents/${beta.id}/configuration`);
+        await page.goto(`${base}/admin/agents/${beta.id}/environment`);
 
         const env = page.locator("#env-vars");
         await expect(env).toBeVisible();

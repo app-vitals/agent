@@ -1133,13 +1133,13 @@ describe("admin UI — authenticated pages", () => {
     expect(general.status).toBe(200);
     expect(await general.text()).toContain("admin@example.com");
     expect(await (await get("/general")).text()).toContain("Danger Zone");
-    expect(await (await get("/configuration")).text()).toContain("Env Vars");
+    expect(await (await get("/environment")).text()).toContain("Env Vars");
     expect(await (await get("/automation")).text()).toContain("Cron Jobs");
     const access = await (await get("/access")).text();
     expect(access).toContain("Tokens");
-    const extensions = await (await get("/extensions")).text();
-    expect(extensions).toContain("Tools");
-    expect(extensions).toContain("Plugins");
+    const integrations = await (await get("/integrations")).text();
+    expect(integrations).toContain("Tools");
+    expect(integrations).toContain("Plugins");
   });
 
   it("section routes: sidebar active item follows the section; unknown section 404s", async () => {
@@ -1151,9 +1151,10 @@ describe("admin UI — authenticated pages", () => {
     for (const section of [
       "general",
       "automation",
-      "configuration",
+      "environment",
+      "integrations",
       "access",
-      "extensions",
+      "policy",
     ]) {
       const html = await (await get(`/${section}`)).text();
       const active = html.match(/href="([^"]*)" aria-current="page"/);
@@ -1688,16 +1689,13 @@ describe("admin UI — authenticated pages", () => {
     // Redirects back to the Configuration section that owns the env card
     expect(postRes.status).toBe(302);
     expect(postRes.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/configuration`,
+      `/admin/agents/${AGENT_ID}/environment`,
     );
 
     // Fetch the agent detail page — the mock getByAgentId returns the secret key
-    const getRes = await app.request(
-      `/admin/agents/${AGENT_ID}/configuration`,
-      {
-        headers: { Cookie: `admin_session=${cookie}` },
-      },
-    );
+    const getRes = await app.request(`/admin/agents/${AGENT_ID}/environment`, {
+      headers: { Cookie: `admin_session=${cookie}` },
+    });
     expect(getRes.status).toBe(200);
     const html = await getRes.text();
     // Lock icon should appear for secret keys
@@ -1740,7 +1738,7 @@ describe("admin UI — authenticated pages", () => {
 
     it("managed agent (selfHosted=false) shows Env Vars card", async () => {
       const app = createAdminUIApp(makeMockDeps());
-      const res = await app.request(`/admin/agents/${AGENT_ID}/configuration`, {
+      const res = await app.request(`/admin/agents/${AGENT_ID}/environment`, {
         headers: { Cookie: `admin_session=${cookie}` },
       });
       expect(res.status).toBe(200);
@@ -1788,7 +1786,7 @@ describe("admin UI — authenticated pages", () => {
 
     it("managed agent (selfHosted=false) shows Tools card", async () => {
       const app = createAdminUIApp(makeMockDeps());
-      const res = await app.request(`/admin/agents/${AGENT_ID}/extensions`, {
+      const res = await app.request(`/admin/agents/${AGENT_ID}/integrations`, {
         headers: { Cookie: `admin_session=${cookie}` },
       });
       expect(res.status).toBe(200);
@@ -1964,7 +1962,7 @@ describe("admin UI — authenticated pages", () => {
         }),
       );
       const res = await app.request(
-        `/admin/agents/${SELFHOSTED_AGENT_ID}/extensions`,
+        `/admin/agents/${SELFHOSTED_AGENT_ID}/integrations`,
         {
           headers: { Cookie: `admin_session=${cookie}` },
         },
@@ -2288,7 +2286,7 @@ describe("admin UI — tool mutation routes", () => {
     });
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/extensions`,
+      `/admin/agents/${AGENT_ID}/integrations`,
     );
   });
 
@@ -2305,7 +2303,7 @@ describe("admin UI — tool mutation routes", () => {
     });
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/extensions?error=missing_fields`,
+      `/admin/agents/${AGENT_ID}/integrations?error=missing_fields`,
     );
   });
 
@@ -2320,7 +2318,7 @@ describe("admin UI — tool mutation routes", () => {
     );
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/extensions`,
+      `/admin/agents/${AGENT_ID}/integrations`,
     );
   });
 
@@ -2340,7 +2338,7 @@ describe("admin UI — tool mutation routes", () => {
     );
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/extensions`,
+      `/admin/agents/${AGENT_ID}/integrations`,
     );
   });
 });
@@ -2498,7 +2496,7 @@ describe("admin UI — agent policy fields", () => {
 
   it("GET /admin/agents/:id renders the Agent Policy card with default field values", async () => {
     const app = createAdminUIApp(makeMockDeps());
-    const res = await app.request(`/admin/agents/${AGENT_ID}/configuration`, {
+    const res = await app.request(`/admin/agents/${AGENT_ID}/policy`, {
       headers: { Cookie: `admin_session=${cookie}` },
     });
     expect(res.status).toBe(200);
@@ -2573,7 +2571,7 @@ describe("admin UI — agent policy fields", () => {
         },
       }),
     );
-    const res = await app.request(`/admin/agents/${AGENT_ID}/configuration`, {
+    const res = await app.request(`/admin/agents/${AGENT_ID}/policy`, {
       headers: { Cookie: `admin_session=${cookie}` },
     });
     expect(res.status).toBe(200);
@@ -2620,7 +2618,7 @@ describe("admin UI — agent policy fields", () => {
         },
       }),
     );
-    const res = await app.request(`/admin/agents/${AGENT_ID}/configuration`, {
+    const res = await app.request(`/admin/agents/${AGENT_ID}/policy`, {
       headers: { Cookie: `admin_session=${cookie}` },
     });
     const html = await res.text();
@@ -2731,7 +2729,7 @@ describe("admin UI — agent policy fields", () => {
     });
     expect(res.status).toBe(302);
     const location = res.headers.get("location") ?? "";
-    expect(location).toContain(`/admin/agents/${AGENT_ID}/configuration`);
+    expect(location).toContain(`/admin/agents/${AGENT_ID}/policy`);
     expect(decodeURIComponent(location)).toContain(
       "error=minConfidence must be an integer between 0 and 100",
     );
@@ -2744,7 +2742,7 @@ describe("admin UI — agent policy fields", () => {
     // test below that exercises the actual two-entries-same-key submission
     // order a browser produces.
     const app = createAdminUIApp(makeMockDeps());
-    const res = await app.request(`/admin/agents/${AGENT_ID}/configuration`, {
+    const res = await app.request(`/admin/agents/${AGENT_ID}/policy`, {
       headers: { Cookie: `admin_session=${cookie}` },
     });
     const html = await res.text();
@@ -4405,7 +4403,7 @@ describe("admin UI — plugin add/remove (PUI-1.2)", () => {
     );
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe(
-      `/admin/agents/${AGENT_ID}/extensions`,
+      `/admin/agents/${AGENT_ID}/integrations`,
     );
     expect(calls).toEqual([[AGENT_ID, "foo@mkt"]]);
   });
@@ -4455,7 +4453,7 @@ describe("admin UI — plugin add/remove (PUI-1.2)", () => {
       form({ spec: "foo@bar" }, await makeSessionCookie()),
     );
     expect(res.headers.get("location")).toContain(
-      `/admin/agents/${AGENT_ID}/extensions?error=bad%20plugin%20spec`,
+      `/admin/agents/${AGENT_ID}/integrations?error=bad%20plugin%20spec`,
     );
   });
 
@@ -4470,7 +4468,7 @@ describe("admin UI — plugin add/remove (PUI-1.2)", () => {
     );
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe(
-      `/admin/agents/${AGENT_ID}/extensions`,
+      `/admin/agents/${AGENT_ID}/integrations`,
     );
     expect(removed).toEqual(["pl1"]);
   });
@@ -6615,7 +6613,7 @@ describe("admin UI — repos mutation routes", () => {
     });
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/configuration?error=invalid_repo_format`,
+      `/admin/agents/${AGENT_ID}/environment?error=invalid_repo_format`,
     );
   });
 
@@ -6697,7 +6695,7 @@ describe("admin UI — repos mutation routes", () => {
     });
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/configuration`,
+      `/admin/agents/${AGENT_ID}/environment`,
     );
   });
 
@@ -6769,7 +6767,7 @@ describe("admin UI — repos mutation routes", () => {
     });
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/configuration`,
+      `/admin/agents/${AGENT_ID}/environment`,
     );
   });
 });
@@ -7481,7 +7479,7 @@ describe("admin UI — Slack access settings route (restrictSlackToMembers)", ()
     });
     expect(res.status).toBe(302);
     expect(res.headers.get("Location")).toBe(
-      `/admin/agents/${AGENT_ID}/configuration`,
+      `/admin/agents/${AGENT_ID}/policy`,
     );
   });
 
@@ -8533,7 +8531,7 @@ describe("admin UI — Anthropic federation credential guards (WIF-2.1)", () => 
     expect(res.status).toBe(302);
     const location = res.headers.get("Location") ?? "";
     expect(location).toContain(
-      `/admin/agents/${FED_COOKIE_AGENT}/configuration?error=`,
+      `/admin/agents/${FED_COOKIE_AGENT}/environment?error=`,
     );
     expect(decodeURIComponent(location)).toContain(
       "anthropic_credentials_blocked_federation",
