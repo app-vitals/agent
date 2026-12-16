@@ -145,7 +145,14 @@ async function allSectionsHtml(
   app: ReturnType<typeof createAdminUIApp>,
 ): Promise<string> {
   const pages = await Promise.all(
-    ["", "/automation", "/configuration", "/extensions"].map(async (s) =>
+    [
+      "",
+      "/automation",
+      "/environment",
+      "/integrations",
+      "/access",
+      "/policy",
+    ].map(async (s) =>
       (await get(app, `/admin/agents/${AGENT_ID}${s}`)).text(),
     ),
   );
@@ -216,7 +223,7 @@ describe("detach / reattach (ATP-2.4)", () => {
 
     const res = await post(app, `/admin/agents/${AGENT_ID}/template/detach`);
     expect(res.status).toBe(302);
-    expect(res.headers.get("Location")).toContain(`/admin/agents/${AGENT_ID}`);
+    expect(res.headers.get("Location")).toBe(`/admin/agents/${AGENT_ID}`);
     expect(calls).toEqual([
       {
         path: `/agents/${AGENT_ID}/template/detach`,
@@ -240,6 +247,7 @@ describe("detach / reattach (ATP-2.4)", () => {
 
     const res = await post(app, `/admin/agents/${AGENT_ID}/template/reattach`);
     expect(res.status).toBe(302);
+    expect(res.headers.get("Location")).toBe(`/admin/agents/${AGENT_ID}`);
     expect(calls.map((c) => c.path)).toEqual([
       `/agents/${AGENT_ID}/template/reattach`,
     ]);
@@ -296,8 +304,30 @@ describe("reset to template (ATP-2.4)", () => {
   it("POST without kind/key resets everything", async () => {
     const { api, calls } = fakeAgentsApi();
     const app = createAdminUIApp(detailDeps({ agentsApi: api }));
-    await post(app, `/admin/agents/${AGENT_ID}/template/reset`);
+    const res = await post(app, `/admin/agents/${AGENT_ID}/template/reset`);
+    expect(res.headers.get("Location")).toBe(`/admin/agents/${AGENT_ID}`);
     expect(calls[0]?.body).toEqual({});
+  });
+
+  it("a per-item reset redirects to the section that owns the row", async () => {
+    const { api } = fakeAgentsApi();
+    const app = createAdminUIApp(detailDeps({ agentsApi: api }));
+    const cases: Array<[string, string]> = [
+      ["env", "/environment"],
+      ["tool", "/integrations"],
+      ["plugin", "/integrations"],
+      ["cron", "/automation"],
+    ];
+    for (const [kind, suffix] of cases) {
+      const res = await post(app, `/admin/agents/${AGENT_ID}/template/reset`, {
+        kind,
+        key: "k",
+      });
+      expect(res.status).toBe(302);
+      expect(res.headers.get("Location")).toBe(
+        `/admin/agents/${AGENT_ID}${suffix}`,
+      );
+    }
   });
 
   it("rejects an unknown kind without calling the API", async () => {
@@ -466,7 +496,7 @@ describe("agent Marketplaces card (TMK-3.1)", () => {
 
   async function card(): Promise<string> {
     const html = await (
-      await get(marketplaceApp(), `/admin/agents/${AGENT_ID}/extensions`)
+      await get(marketplaceApp(), `/admin/agents/${AGENT_ID}/integrations`)
     ).text();
     const start = html.indexOf('id="marketplaces-table"');
     return html.slice(start, html.indexOf("</table>", start));
@@ -503,7 +533,7 @@ describe("agent Marketplaces card (TMK-3.1)", () => {
 
   it("suggests template-sourced marketplace names for the plugin field, not tombstones", async () => {
     const html = await (
-      await get(marketplaceApp(), `/admin/agents/${AGENT_ID}/extensions`)
+      await get(marketplaceApp(), `/admin/agents/${AGENT_ID}/integrations`)
     ).text();
     const list = html.slice(html.indexOf('id="plugin-marketplaces"'));
     const datalist = list.slice(0, list.indexOf("</datalist>"));
@@ -573,9 +603,7 @@ describe("apply template settings (manual sync)", () => {
 
   it("page shows note and button when values differ", async () => {
     const { app } = setup();
-    const html = await (
-      await get(app, `/admin/agents/${AGENT_ID}/configuration`)
-    ).text();
+    const html = await (await get(app, `/admin/agents/${AGENT_ID}`)).text();
     expect(html).toContain("template-setting-drift");
     expect(html).toContain(APPLY);
     // The provisioning-only key is not an agent field: never listed as drift.
@@ -585,17 +613,13 @@ describe("apply template settings (manual sync)", () => {
 
   it("page hides them when values match", async () => {
     const { app } = setup({ agentValue: true });
-    const html = await (
-      await get(app, `/admin/agents/${AGENT_ID}/configuration`)
-    ).text();
+    const html = await (await get(app, `/admin/agents/${AGENT_ID}`)).text();
     expect(html).not.toContain(APPLY);
   });
 
   it("page hides them when detached", async () => {
     const { app } = setup({ detached: true });
-    const html = await (
-      await get(app, `/admin/agents/${AGENT_ID}/configuration`)
-    ).text();
+    const html = await (await get(app, `/admin/agents/${AGENT_ID}`)).text();
     expect(html).not.toContain(APPLY);
   });
 

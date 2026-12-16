@@ -103,7 +103,7 @@ describe("auditOutcome", () => {
     expect(o(302, "/admin/login?returnTo=%2Fadmin")).toBeNull();
   });
   it("a redirect carrying an error is skipped (validation)", () => {
-    expect(o(302, "/admin/agents/a1/configuration?error=bad")).toBeNull();
+    expect(o(302, "/admin/agents/a1/environment?error=bad")).toBeNull();
   });
   it("honours a custom login path", () => {
     expect(

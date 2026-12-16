@@ -129,7 +129,7 @@ const post = async (b: ReturnType<typeof build>, imageId: string) =>
   });
 
 const getConfig = async (b: ReturnType<typeof build>) =>
-  b.app.request(`/admin/agents/${AGENT_ID}/configuration`, {
+  b.app.request(`/admin/agents/${AGENT_ID}/environment`, {
     headers: {
       cookie: `admin_session=${(await b.callerCookie()).replace(/^admin_session=/, "")}`,
     },

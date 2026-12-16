@@ -82,7 +82,7 @@ describeOrSkip("Credential routes card (real DB)", () => {
   });
 
   const card = async () => {
-    const res = await get(`/admin/agents/${agentId}/configuration`);
+    const res = await get(`/admin/agents/${agentId}/environment`);
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).not.toContain(ENV_SECRET);

@@ -284,7 +284,7 @@ test.describe("member, self-serve off: configures their own agent", () => {
   }) => {
     await harness.signIn(context, EMAILS.member1);
     const base = harness.adminUrl;
-    await page.goto(`${base}/admin/agents/${alpha.id}/configuration`);
+    await page.goto(`${base}/admin/agents/${alpha.id}/environment`);
     const card = page.locator("#env-vars");
     await expect(card).toBeVisible();
     await card.locator('input[name="key"][type="text"]').fill("MEMBER_UI_KEY");
@@ -303,7 +303,7 @@ test.describe("member, self-serve off: configures their own agent", () => {
   }) => {
     await harness.signIn(context, EMAILS.member1);
     const base = harness.adminUrl;
-    await page.goto(`${base}/admin/agents/${alpha.id}/configuration`);
+    await page.goto(`${base}/admin/agents/${alpha.id}/environment`);
     const card = page.locator("#agent-image-card");
     await expect(card).toBeVisible();
     await card.locator("select#agent-image").selectOption(IMAGES.own.id);
@@ -342,7 +342,7 @@ test.describe("member, self-serve off: configures their own agent", () => {
   }) => {
     await harness.signIn(context, EMAILS.member1);
     const base = harness.adminUrl;
-    for (const path of ["", "/configuration", "/access"]) {
+    for (const path of ["", "/environment", "/access"]) {
       const res = await page.goto(`${base}/admin/agents/${alpha.id}${path}`);
       expect(res?.status(), path).toBe(200);
       await expect(page.getByText("Danger Zone")).toHaveCount(0);
@@ -376,9 +376,7 @@ test.describe("member, self-serve off: configures their own agent", () => {
   }) => {
     await harness.signIn(context, EMAILS.member1);
     const base = harness.adminUrl;
-    const res = await page.goto(
-      `${base}/admin/agents/${beta.id}/configuration`,
-    );
+    const res = await page.goto(`${base}/admin/agents/${beta.id}/environment`);
     expect(REFUSED).toContain(res?.status());
     await expect(page.locator("#env-vars")).toHaveCount(0);
     await expect(page.locator("#agent-image-card")).toHaveCount(0);

@@ -94,7 +94,7 @@ function setup(opts: { scope?: CallerScope } = {}) {
 }
 
 const page = (app: ReturnType<typeof setup>["app"], c = cookie) =>
-  app.request(`/admin/agents/${AGENT_ID}/configuration`, {
+  app.request(`/admin/agents/${AGENT_ID}/environment`, {
     headers: { Cookie: `admin_session=${c}` },
   });
 

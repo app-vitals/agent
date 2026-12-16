@@ -431,7 +431,7 @@ describe("agent services form", () => {
     cookie: string,
     qs = "",
   ) =>
-    app.request(`/admin/agents/${AGENT_ID}/configuration${qs}`, {
+    app.request(`/admin/agents/${AGENT_ID}/environment${qs}`, {
       headers: { Cookie: `admin_session=${cookie}` },
     });
 
@@ -467,6 +467,74 @@ describe("agent services form", () => {
       expect(JSON.parse(String(calls.at(-1)?.init?.body))).toEqual({
         services: "services:\n  db:\n    image: postgres:16",
       });
+    });
+
+    it(`${caller}: services save and reset land on the environment tab`, async () => {
+      const { app } = agentSetup(() => json({}), caller);
+      const saved = await post(
+        app,
+        cookieFor(caller),
+        "services:\n  db:\n    image: postgres:16",
+      );
+      expect(saved.headers.get("location")).toStartWith(
+        `/admin/agents/${AGENT_ID}/environment?`,
+      );
+      const res = await reset(app, cookieFor(caller));
+      expect(res.headers.get("location")).toStartWith(
+        `/admin/agents/${AGENT_ID}/environment`,
+      );
+    });
+
+    it(`${caller}: retired /configuration and /extensions redirect with the query kept`, async () => {
+      const { app } = agentSetup(() => json({}), caller);
+      for (const [old, now] of [
+        ["configuration", "environment"],
+        ["extensions", "integrations"],
+      ]) {
+        const res = await app.request(
+          `/admin/agents/${AGENT_ID}/${old}?error=boom&success=ok`,
+          { headers: { Cookie: `admin_session=${cookieFor(caller)}` } },
+        );
+        expect(res.status).toBe(302);
+        expect(res.headers.get("location")).toBe(
+          `/admin/agents/${AGENT_ID}/${now}?error=boom&success=ok`,
+        );
+        const bare = await app.request(`/admin/agents/${AGENT_ID}/${old}`, {
+          headers: { Cookie: `admin_session=${cookieFor(caller)}` },
+        });
+        expect(bare.headers.get("location")).toBe(
+          `/admin/agents/${AGENT_ID}/${now}`,
+        );
+      }
+    });
+
+    it(`${caller}: all six tabs render with the new labels`, async () => {
+      const { app } = agentSetup(() => json({}), caller);
+      for (const sec of [
+        "",
+        "/automation",
+        "/environment",
+        "/integrations",
+        "/access",
+        "/policy",
+      ]) {
+        const res = await app.request(`/admin/agents/${AGENT_ID}${sec}`, {
+          headers: { Cookie: `admin_session=${cookieFor(caller)}` },
+        });
+        expect(res.status).toBe(200);
+        const html = await res.text();
+        for (const l of [
+          "Overview",
+          "Automation",
+          "Environment &amp; repos",
+          "Integrations",
+          "Access &amp; identity",
+          "Policy",
+        ]) {
+          expect(html).toContain(`>${l}</a>`);
+        }
+        expect(html).not.toContain("Configuration tab");
+      }
     });
 
     it(`${caller} resets a service through the API and redirects`, async () => {

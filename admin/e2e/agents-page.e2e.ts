@@ -275,22 +275,23 @@ test.describe("GET /admin/agents/:id — authenticated", () => {
 // ─── Section sidebar navigation (SGL-1.2) ────────────────────────────────────
 
 test.describe("agent section sidebar", () => {
-  test("lists all five sections and marks General current on /:id", async ({
+  test("lists all six sections and marks Overview current on /:id", async ({
     page,
     context,
   }) => {
     await loadAgentDetailPage(page, context);
     const nav = page.locator("nav.settings-sidebar");
     for (const label of [
-      "General",
+      "Overview",
       "Automation",
-      "Configuration",
-      "Access",
-      "Extensions",
+      "Environment & repos",
+      "Integrations",
+      "Access & identity",
+      "Policy",
     ]) {
       await expect(nav.getByRole("link", { name: label })).toBeVisible();
     }
-    await expect(nav.locator('a[aria-current="page"]')).toHaveText("General");
+    await expect(nav.locator('a[aria-current="page"]')).toHaveText("Overview");
   });
 
   test("clicking a sidebar link navigates to that section", async ({
@@ -306,12 +307,12 @@ test.describe("agent section sidebar", () => {
     );
     await expect(page.locator("body")).toContainText("0 9 * * 1");
 
-    await nav.getByRole("link", { name: "Extensions" }).click();
+    await nav.getByRole("link", { name: "Integrations" }).click();
     await expect(page).toHaveURL(
-      `${BASE_URL}/admin/agents/${AGENT_ID}/extensions`,
+      `${BASE_URL}/admin/agents/${AGENT_ID}/integrations`,
     );
     await expect(nav.locator('a[aria-current="page"]')).toHaveText(
-      "Extensions",
+      "Integrations",
     );
   });
 });

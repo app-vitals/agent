@@ -114,6 +114,7 @@ import {
 } from "./admin-ui-mcp-servers.ts";
 import {
   AGENT_SECTIONS,
+  RETIRED_AGENT_SECTION_REDIRECTS,
   type AgentDetail,
   type AgentOption,
   type AgentSection,
@@ -554,7 +555,7 @@ export interface AdminUIDeps {
     "list" | "upsert" | "remove"
   >;
   /**
-   * MCP servers card on the Extensions section. Optional (additive to the
+   * MCP servers card on the Integrations section. Optional (additive to the
    * exported AdminUIDeps); absent hides the card and 404s its routes.
    */
   agentMcpServerService?: Pick<
@@ -562,7 +563,7 @@ export interface AdminUIDeps {
     "list" | "create" | "update" | "delete"
   >;
   /**
-   * Credential routes card on the Configuration section. Optional (additive
+   * Credential routes card on the Environment & repos section. Optional (additive
    * to the exported AdminUIDeps); absent hides the card.
    */
   agentCredentialRouteService?: Pick<AgentCredentialRouteService, "list">;
@@ -2777,7 +2778,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     if (res?.ok) {
       stageConfigAudit(c, { keys: ["services"] });
       return c.redirect(
-        agentSectionPath(agentId, "configuration", {
+        agentSectionPath(agentId, "environment", {
           success: "services_saved",
         }),
         302,
@@ -2792,7 +2793,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       // keep the generic message
     }
     return c.redirect(
-      agentSectionPath(agentId, "configuration", {
+      agentSectionPath(agentId, "environment", {
         servicesError: rejection.error,
         servicesImage: rejection.image,
       }),
@@ -2801,7 +2802,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   });
 
   // AENV-3.4: restart one service's pods through the API's reset route (same
-  // access as editing the agent), then land back on the Configuration section.
+  // access as editing the agent), then land back on the Environment & repos section.
   app.post(
     "/admin/agents/:id/services/:service/reset",
     requireAuth,
@@ -2823,14 +2824,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       if (res?.ok) {
         stageConfigAudit(c, { keys: ["serviceReset"], ids: [service] });
         return c.redirect(
-          agentSectionPath(agentId, "configuration", {
+          agentSectionPath(agentId, "environment", {
             success: "service_reset",
           }),
           302,
         );
       }
       return c.redirect(
-        agentSectionPath(agentId, "configuration", {
+        agentSectionPath(agentId, "environment", {
           servicesResetError: `Could not reset ${service}.`,
         }),
         302,
@@ -3848,6 +3849,19 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     );
   };
   app.get("/admin/agents/:id", requireAuth, agentDetailHandler);
+  // Retired section paths keep working: 302 to the section that now holds
+  // their cards, query string (banners, anchors' params) preserved.
+  for (const [retired, target] of Object.entries(
+    RETIRED_AGENT_SECTION_REDIRECTS,
+  )) {
+    app.get(`/admin/agents/:id/${retired}`, requireAuth, (c) => {
+      const qs = new URL(c.req.url).search;
+      return c.redirect(
+        `${agentSectionPath(c.req.param("id") ?? "", target)}${qs}`,
+        302,
+      );
+    });
+  }
   // Constrained to the known sections so other /admin/agents/:id/<x> GET routes
   // (extension-mounted pages) still match; an unknown section falls through to
   // the default 404.
@@ -3944,7 +3958,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       value = formData.get("value")?.toString();
       secretStr = formData.get("secret")?.toString();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "configuration"), 302);
+      return c.redirect(agentSectionPath(agentId, "environment"), 302);
     }
     if (key && value !== undefined) {
       const isSecret = secretStr === "true";
@@ -3961,14 +3975,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         // value) on the agent page instead of a 500.
         if (err instanceof AnthropicCredentialsBlockedError) {
           return c.redirect(
-            agentSectionPath(agentId, "configuration", { error: err.message }),
+            agentSectionPath(agentId, "environment", { error: err.message }),
             302,
           );
         }
         throw err;
       }
     }
-    return c.redirect(agentSectionPath(agentId, "configuration"), 302);
+    return c.redirect(agentSectionPath(agentId, "environment"), 302);
   });
 
   app.post("/admin/agents/:id/envs/delete", requireAuth, async (c) => {
@@ -3983,14 +3997,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const formData = await c.req.formData();
       key = formData.get("key")?.toString();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "configuration"), 302);
+      return c.redirect(agentSectionPath(agentId, "environment"), 302);
     }
     if (key) {
       const before = await snapshotEnv(agentEnvService, agentId);
       await agentEnvService.deleteKey(agentId, key);
       auditDetail(c, describeEnvDelete(before, key));
     }
-    return c.redirect(agentSectionPath(agentId, "configuration"), 302);
+    return c.redirect(agentSectionPath(agentId, "environment"), 302);
   });
 
   // ─── Agent template (ATP-2.4) ─────────────────────────────────────────────
@@ -3999,9 +4013,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   // A per-item reset lands on the section whose row it was clicked from.
   const TEMPLATE_KIND_SECTIONS: Record<string, AgentSection> = {
-    env: "configuration",
-    tool: "extensions",
-    plugin: "extensions",
+    env: "environment",
+    tool: "integrations",
+    plugin: "integrations",
     cron: "automation",
   };
   const TEMPLATE_KINDS = Object.keys(TEMPLATE_KIND_SECTIONS);
@@ -4010,7 +4024,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     c: Context<AdminUIEnv>,
     action: "detach" | "reattach" | "reset",
     body?: Record<string, string>,
-    section: AgentSection = "configuration",
+    section: AgentSection = "general",
   ): Promise<Response> {
     const agentId = c.req.param("id") ?? "";
     if (!agentsApi) return new Response("Not found", { status: 404 });
@@ -4073,7 +4087,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         return new Response("Forbidden", { status: 403 });
       }
       const fail = (error: string) =>
-        c.redirect(agentSectionPath(agentId, "configuration", { error }), 302);
+        c.redirect(agentSectionPath(agentId, "general", { error }), 302);
       const agent = await agentService.getDetail(agentId);
       if (!agent) return new Response("Agent not found", { status: 404 });
       if (agent.templateDetached === true) {
@@ -4087,7 +4101,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         auditSettingsChange(c, agent, updatedAgent);
       }
       return c.redirect(
-        agentSectionPath(agentId, "configuration", {
+        agentSectionPath(agentId, "general", {
           success: "template_settings_applied",
         }),
         302,
@@ -4107,7 +4121,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
     if (kind !== "" && (!TEMPLATE_KINDS.includes(kind) || key === "")) {
       return c.redirect(
-        agentSectionPath(c.req.param("id"), "configuration", {
+        agentSectionPath(c.req.param("id"), "general", {
           error: "Unknown template item to reset.",
         }),
         302,
@@ -4117,7 +4131,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       c,
       "reset",
       kind === "" ? {} : { kind, key },
-      TEMPLATE_KIND_SECTIONS[kind] ?? "configuration",
+      TEMPLATE_KIND_SECTIONS[kind] ?? "general",
     );
   });
 
@@ -4135,11 +4149,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const formData = await c.req.formData();
       repo = formData.get("repo")?.toString()?.trim();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "configuration"), 302);
+      return c.redirect(agentSectionPath(agentId, "environment"), 302);
     }
     if (!repo || !isOrgRepo(repo)) {
       return c.redirect(
-        agentSectionPath(agentId, "configuration", {
+        agentSectionPath(agentId, "environment", {
           error: "invalid_repo_format",
         }),
         302,
@@ -4154,7 +4168,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     const collision = describeRepoNameCollision(deduped);
     if (collision) {
       return c.redirect(
-        agentSectionPath(agentId, "configuration", { error: collision }),
+        agentSectionPath(agentId, "environment", { error: collision }),
         302,
       );
     }
@@ -4162,7 +4176,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       repos: deduped,
     });
     auditSettingsChange(c, agent, updatedAgent, { ids: [repo] });
-    return c.redirect(agentSectionPath(agentId, "configuration"), 302);
+    return c.redirect(agentSectionPath(agentId, "environment"), 302);
   });
 
   app.post("/admin/agents/:id/repos/delete", requireAuth, async (c) => {
@@ -4177,7 +4191,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const formData = await c.req.formData();
       repo = formData.get("repo")?.toString()?.trim();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "configuration"), 302);
+      return c.redirect(agentSectionPath(agentId, "environment"), 302);
     }
     if (repo) {
       const agent = await agentService.getDetail(agentId);
@@ -4190,7 +4204,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       });
       auditSettingsChange(c, agent, updatedAgent, { ids: [repo] });
     }
-    return c.redirect(agentSectionPath(agentId, "configuration"), 302);
+    return c.redirect(agentSectionPath(agentId, "environment"), 302);
   });
 
   // ─── Author allowlist (review) mutations ───────────────────────────────────
@@ -4373,7 +4387,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     try {
       formData = await c.req.formData();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "configuration"), 302);
+      return c.redirect(agentSectionPath(agentId, "policy"), 302);
     }
 
     const readBool = (name: string): boolean | undefined => {
@@ -4487,7 +4501,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     );
     if (!res?.ok) {
       return c.redirect(
-        agentSectionPath(agentId, "configuration", {
+        agentSectionPath(agentId, "environment", {
           error: await gheError(res, "Could not update the agent image."),
         }),
         302,
@@ -4503,7 +4517,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         ? saved.warning
         : undefined;
     return c.redirect(
-      agentSectionPath(agentId, "configuration", {
+      agentSectionPath(agentId, "environment", {
         success: "agent_image_saved",
         ...(imageWarning ? { warning: imageWarning } : {}),
       }),
@@ -4741,11 +4755,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const formData = await c.req.formData();
       pattern = formData.get("pattern")?.toString();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+      return c.redirect(agentSectionPath(agentId, "integrations"), 302);
     }
     if (!pattern) {
       return c.redirect(
-        agentSectionPath(agentId, "extensions", { error: "missing_fields" }),
+        agentSectionPath(agentId, "integrations", { error: "missing_fields" }),
         302,
       );
     }
@@ -4759,7 +4773,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     } catch {
       // ignore errors — redirect back regardless
     }
-    return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+    return c.redirect(agentSectionPath(agentId, "integrations"), 302);
   });
 
   app.post("/admin/agents/:id/tools/:toolId/toggle", requireAuth, async (c) => {
@@ -4789,7 +4803,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     } catch {
       // ignore errors — redirect back regardless
     }
-    return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+    return c.redirect(agentSectionPath(agentId, "integrations"), 302);
   });
 
   app.post("/admin/agents/:id/tools/:toolId/delete", requireAuth, async (c) => {
@@ -4809,7 +4823,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     } catch {
       // ignore errors — redirect back regardless
     }
-    return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+    return c.redirect(agentSectionPath(agentId, "integrations"), 302);
   });
 
   // ─── Marketplace mutations (PMK-1.5) ──────────────────────────────────────
@@ -4832,11 +4846,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       source = formData.get("source")?.toString().trim();
       ref = formData.get("ref")?.toString().trim() || undefined;
     } catch {
-      return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+      return c.redirect(agentSectionPath(agentId, "integrations"), 302);
     }
     if (!name || !source) {
       return c.redirect(
-        agentSectionPath(agentId, "extensions", { error: "missing_fields" }),
+        agentSectionPath(agentId, "integrations", { error: "missing_fields" }),
         302,
       );
     }
@@ -4855,24 +4869,24 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     } catch (err) {
       if (err instanceof UnprocessableEntityError) {
         return c.redirect(
-          agentSectionPath(agentId, "extensions", { error: err.message }),
+          agentSectionPath(agentId, "integrations", { error: err.message }),
           302,
         );
       }
       // other errors — redirect back silently, like the tool routes
-      return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+      return c.redirect(agentSectionPath(agentId, "integrations"), 302);
     }
     // Non-blocking: the marketplace is saved; this only recommends pinning.
     if (isUnpinnedMarketplaceRef(ref)) {
       return c.redirect(
-        agentSectionPath(agentId, "extensions", {
+        agentSectionPath(agentId, "integrations", {
           warning:
             "Marketplace saved without a pinned ref. An empty ref or a branch follows the branch tip, so changes reach this agent without review. Pin a tag or commit sha instead.",
         }),
         302,
       );
     }
-    return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+    return c.redirect(agentSectionPath(agentId, "integrations"), 302);
   });
 
   app.post("/admin/agents/:id/marketplaces/delete", requireAuth, async (c) => {
@@ -4887,7 +4901,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const formData = await c.req.formData();
       marketplaceId = formData.get("marketplaceId")?.toString();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+      return c.redirect(agentSectionPath(agentId, "integrations"), 302);
     }
     if (marketplaceId) {
       try {
@@ -4906,7 +4920,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         // already gone, ignore
       }
     }
-    return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+    return c.redirect(agentSectionPath(agentId, "integrations"), 302);
   });
 
   // ─── MCP server mutations (mcp-proxy 1.2) ─────────────────────────────────
@@ -4917,7 +4931,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   const mcpBack = (
     agentId: string,
     query?: Record<string, string | undefined>,
-  ) => agentSectionPath(agentId, "extensions", query);
+  ) => agentSectionPath(agentId, "integrations", query);
 
   async function mcpServerRoute(
     c: Context<AdminUIEnv>,
@@ -5234,7 +5248,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   );
 
   // The provider redirects the browser here. It completes the sign-in as the
-  // signed-in user and returns to the Extensions section with a flash.
+  // signed-in user and returns to the Integrations section with a flash.
   app.get(
     "/admin/agents/:id/mcp-servers/:serverId/oauth/callback",
     requireAuth,
@@ -5287,11 +5301,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const formData = await c.req.formData();
       raw = formData.get("spec")?.toString().trim();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+      return c.redirect(agentSectionPath(agentId, "integrations"), 302);
     }
     const redirectError = (message: string) =>
       c.redirect(
-        agentSectionPath(agentId, "extensions", { error: message }),
+        agentSectionPath(agentId, "integrations", { error: message }),
         302,
       );
     if (!raw) return redirectError("missing_fields");
@@ -5309,7 +5323,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       }
       // other errors — redirect back silently, like the tool routes
     }
-    return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+    return c.redirect(agentSectionPath(agentId, "integrations"), 302);
   });
 
   app.post("/admin/agents/:id/plugins/delete", requireAuth, async (c) => {
@@ -5324,7 +5338,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const formData = await c.req.formData();
       pluginId = formData.get("pluginId")?.toString();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+      return c.redirect(agentSectionPath(agentId, "integrations"), 302);
     }
     if (pluginId) {
       try {
@@ -5337,7 +5351,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         // already gone, ignore
       }
     }
-    return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+    return c.redirect(agentSectionPath(agentId, "integrations"), 302);
   });
 
   // ─── Token mutations ──────────────────────────────────────────────────────
