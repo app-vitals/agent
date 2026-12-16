@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   type CredentialRouteItem,
+  readCredentialRouteForm,
   renderCredentialRoutesCard,
   toCredentialRouteItem,
 } from "./admin-ui-credential-routes.ts";
@@ -194,5 +195,122 @@ describe("renderCredentialRoutesCard: agent-env deprecation notice", () => {
     ]) {
       expect(renderCredentialRoutesCard(routes, true)).not.toContain(ID);
     }
+  });
+});
+
+describe("renderCredentialRoutesCard: manage controls", () => {
+  const OPTS = { agentId: "agent-1", canManage: true };
+  const custom: CredentialRouteItem = {
+    id: "r-1",
+    name: "widgets",
+    kind: "http",
+    upstream: "https://widgets.example.com",
+    credentialSource: "literal",
+    generated: false,
+    available: true,
+    methods: ["GET", "POST"],
+    paths: ["/v1/**", "/health"],
+  };
+  const generated: CredentialRouteItem = {
+    id: "platform:task-store",
+    name: "task-store",
+    kind: "http",
+    upstream: "http://task-store.example.svc:4000",
+    credentialSource: "agent-env:TS_TOKEN",
+    generated: true,
+    available: true,
+  };
+
+  it("renders an add form and edit/delete per custom route", () => {
+    const html = renderCredentialRoutesCard([custom], false, OPTS);
+    expect(html).toContain('id="add-credential-route-form"');
+    expect(html).toContain('action="/admin/agents/agent-1/credential-routes"');
+    expect(html).toContain(
+      'action="/admin/agents/agent-1/credential-routes/r-1/update"',
+    );
+    expect(html).toContain(
+      'action="/admin/agents/agent-1/credential-routes/r-1/delete"',
+    );
+    expect(html).toContain('name="credentialValue"');
+    expect(html).toContain("GET,POST");
+  });
+
+  it("renders no controls without canManage", () => {
+    const html = renderCredentialRoutesCard([custom], false, {
+      ...OPTS,
+      canManage: false,
+    });
+    expect(html).not.toContain("<form");
+    expect(html).not.toContain("Delete");
+    expect(renderCredentialRoutesCard([custom], false)).not.toContain("<form");
+  });
+
+  it("never gives platform-managed routes a control", () => {
+    const html = renderCredentialRoutesCard([generated], true, OPTS);
+    const platform = html.slice(html.indexOf("<details"));
+    expect(platform).toContain("task-store");
+    expect(platform).not.toContain("<form");
+    expect(platform).not.toContain("platform:task-store");
+  });
+
+  it("never renders a credential value, and the secret input is empty", () => {
+    const html = renderCredentialRoutesCard([custom], false, OPTS);
+    for (const m of html.matchAll(/<input[^>]*name="credentialValue"[^>]*>/g)) {
+      expect(m[0]).not.toContain("value=");
+      expect(m[0]).toContain('type="password"');
+    }
+  });
+
+  it("escapes names, upstreams, paths and the inline error", () => {
+    const evil = '<script>alert("x")</script>';
+    const html = renderCredentialRoutesCard(
+      [{ ...custom, name: evil, upstream: evil, paths: [evil] }],
+      false,
+      { ...OPTS, error: evil },
+    );
+    expect(html).not.toContain(evil);
+    expect(html).toContain("&lt;script&gt;");
+    expect(html).toContain('id="credential-routes-error"');
+  });
+
+  it("omits the error block when there is none", () => {
+    expect(renderCredentialRoutesCard([custom], false, OPTS)).not.toContain(
+      "credential-routes-error",
+    );
+  });
+});
+
+describe("readCredentialRouteForm", () => {
+  const form = (entries: Record<string, string>) => {
+    const f = new FormData();
+    for (const [k, v] of Object.entries(entries)) f.set(k, v);
+    return f;
+  };
+
+  it("parses methods and paths and trims the fields", () => {
+    const r = readCredentialRouteForm(
+      form({
+        name: " widgets ",
+        kind: "http",
+        upstream: " https://w.example.com ",
+        methods: "GET, POST",
+        paths: "/a/**\r\n/b\n",
+        credentialValue: "s3cret",
+      }),
+    );
+    expect(r).toEqual({
+      name: "widgets",
+      kind: "http",
+      upstream: "https://w.example.com",
+      policy: { methods: ["GET", "POST"], paths: ["/a/**", "/b"] },
+      credentialValue: "s3cret",
+    });
+  });
+
+  it("omits a blank secret so an edit keeps the stored one", () => {
+    const r = readCredentialRouteForm(
+      form({ name: "w", methods: "*", paths: "/**", credentialValue: "" }),
+    );
+    expect("credentialValue" in r).toBe(false);
   });
 });
