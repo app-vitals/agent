@@ -324,9 +324,13 @@ for (const mode of MODES) {
           .locator(".card")
           .filter({ hasText: "Agent Policy" })
           .first();
+        // The starting value must differ so a dropped save cannot pass.
+        await expect(policy.locator("#maxFindings")).not.toHaveValue("7");
         await policy.locator("#maxFindings").fill("7");
         await policy.getByRole("button", { name: "Save" }).click();
         await expect(page).toHaveURL(`${agentUrl}/policy`);
+        // Reload so the value is read back from storage, not the typed input.
+        await page.goto(`${agentUrl}/policy`);
         await expect(page.locator("#maxFindings")).toHaveValue("7");
       });
     });
