@@ -665,7 +665,7 @@ describe("SlackProvisioningService.completeConnect", () => {
     });
   });
 
-  it("with the runtime credential record → stores SLACK_BOT_TOKEN there, not in the env bundle", async () => {
+  it("with the runtime credential record → stores SLACK_BOT_TOKEN there and still in the env bundle (older runtime images read only the bundle)", async () => {
     const patchCalls: PatchCall[] = [];
     const runtimeCredentials = new FakeRuntimeCredentials();
     const service = makeService({ patchCalls, runtimeCredentials });
@@ -683,7 +683,11 @@ describe("SlackProvisioningService.completeConnect", () => {
         values: { SLACK_BOT_TOKEN: "xoxb-test-cassette-bot-token" },
       },
     ]);
-    expect(patchCalls).toEqual([]);
+    expect(patchCalls).toHaveLength(1);
+    expect(patchCalls[0].env).toEqual({
+      SLACK_BOT_TOKEN: "xoxb-test-cassette-bot-token",
+    });
+    expect(patchCalls[0].secretKeys).toContain("SLACK_BOT_TOKEN");
   });
 
   it("reinstall detected from the record alone (bundle has no SLACK_APP_TOKEN)", async () => {
@@ -886,7 +890,7 @@ describe("SlackProvisioningService.saveAppToken", () => {
     expect(reconcileCalls).toContain(AGENT_ID);
   });
 
-  it("with the runtime credential record → stores SLACK_APP_TOKEN there, not in the env bundle", async () => {
+  it("with the runtime credential record → stores SLACK_APP_TOKEN there and still in the env bundle (older runtime images read only the bundle)", async () => {
     const patchCalls: PatchCall[] = [];
     const reconcileCalls: string[] = [];
     const runtimeCredentials = new FakeRuntimeCredentials();
@@ -908,7 +912,11 @@ describe("SlackProvisioningService.saveAppToken", () => {
         values: { SLACK_APP_TOKEN: "xapp-1-TEST-fake-socket-token" },
       },
     ]);
-    expect(patchCalls).toEqual([]);
+    expect(patchCalls).toHaveLength(1);
+    expect(patchCalls[0].env).toEqual({
+      SLACK_APP_TOKEN: "xapp-1-TEST-fake-socket-token",
+    });
+    expect(patchCalls[0].secretKeys).toContain("SLACK_APP_TOKEN");
     expect(reconcileCalls).toContain(AGENT_ID);
   });
 

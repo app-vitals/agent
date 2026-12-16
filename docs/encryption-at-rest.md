@@ -25,7 +25,7 @@ Not in the report, because they already use strict crypto and refuse plain text:
 
 ## Slack tokens: moving to the runtime-only record
 
-The Slack bot and app tokens (`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`) move from the agent env bundle into a per-agent runtime-only record (`AgentRuntimeCredential`, `admin/src/agent-runtime-credentials.ts`). Operators can write it (`PUT /agents/{id}/runtime-credentials`) and list names, never values; only the agent's own runtime-kind token reads the decrypted view (`GET /agents/{id}/runtime-credentials/resolved`). Slack connect writes new tokens there. The runtime prefers a record value and falls back to the bundle, so an agent that has not been migrated keeps working. Reinstall detection checks the record or the bundle.
+The Slack bot and app tokens (`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`) move from the agent env bundle into a per-agent runtime-only record (`AgentRuntimeCredential`, `admin/src/agent-runtime-credentials.ts`). Operators can write it (`PUT /agents/{id}/runtime-credentials`) and list names, never values; only the agent's own runtime-kind token reads the decrypted view (`GET /agents/{id}/runtime-credentials/resolved`). Slack connect writes new tokens there and, until every runtime image reads the record (the bundle fallback is dropped later), also to the bundle, so a runtime from before the record still gets them. The runtime prefers a record value and falls back to the bundle, so an agent that has not been migrated keeps working. Reinstall detection checks the record or the bundle.
 
 Copy the existing bundle tokens with the migration tool, in the admin image with `DATABASE_URL_SHIPWRIGHT_ADMIN` and `SHIPWRIGHT_ENCRYPTION_KEY` set:
 

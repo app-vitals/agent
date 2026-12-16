@@ -150,8 +150,9 @@ interface SlackProvisioningServiceDeps {
   slackConfigTokens?: SlackConfigTokenResolver;
   /**
    * Optional runtime-only credential record. When present the bot and app
-   * tokens are written there instead of the env bundle, and reinstall
-   * detection also checks it. Absent keeps the bundle writes.
+   * tokens are written there as well as to the env bundle (older runtime
+   * images read only the bundle), and reinstall detection also checks it.
+   * Absent keeps the bundle-only writes.
    */
   runtimeCredentials?: Pick<AgentRuntimeCredentialService, "set" | "names">;
 }
@@ -348,7 +349,7 @@ export class SlackProvisioningService {
   /**
    * Verifies the provision-state token, exchanges the OAuth `code` for a bot
    * token, and stores SLACK_BOT_TOKEN (runtime credential record when
-   * configured, else the env bundle). Mirrors the legacy
+   * configured, and the env bundle). Mirrors the legacy
    * GET /admin/provision/complete handler exactly.
    *
    * The caller (route handler) is responsible for reading the raw cookie
@@ -509,7 +510,7 @@ export class SlackProvisioningService {
   }
 
   /**
-   * Stores SLACK_APP_TOKEN (record when configured, else the env bundle) and
+   * Stores SLACK_APP_TOKEN (record when configured, and the env bundle) and
    * reconciles system crons. Mirrors the legacy
    * POST /admin/provision/xapp-token handler exactly.
    */
@@ -553,14 +554,20 @@ export class SlackProvisioningService {
     }
   }
 
-  /** Writes to the runtime credential record when configured, else the env bundle. */
+  /**
+   * Writes to the runtime credential record when configured, and always to
+   * the env bundle. The bundle write stays until every runtime image reads the
+   * record (dropped with the bundle fallback, credential-source-cleanup 3.5):
+   * a runtime from before the record reads only the bundle, so a record-only
+   * write would leave it with no token on a new connect, or a stale one on a
+   * reinstall.
+   */
   private async storeSlackToken(
     agentId: string,
     values: Record<string, string>,
   ): Promise<void> {
     if (this.deps.runtimeCredentials) {
       await this.deps.runtimeCredentials.set(agentId, values);
-      return;
     }
     await this.deps.agentEnvService.patch(
       agentId,
