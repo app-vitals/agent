@@ -6383,6 +6383,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         : {}),
       accountCookieName: deps.accountCookieName,
       specialtyRegistry,
+      specialtyDefaults,
       html,
     });
   }
