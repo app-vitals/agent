@@ -41,6 +41,21 @@ bun admin/src/migrate-slack-runtime-credentials.ts --rollback --apply  # restore
 
 Exit codes: `0` done, `1` tokens missing (verify), an agent failed or a row is undecryptable, `2` usage error or refused, `3` unexpected error.
 
+### Task-store admin token
+
+`SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN` uses the same record (`TASK_STORE_ADMIN_TOKEN_CREDENTIAL_NAMES`). Only the runtime reads it, and it is never passed to a child. The runtime prefers a record value and falls back to the bundle value, so runtime admin calls work from either until the agent is migrated. Env writes of the token (`POST`/`PATCH /agents/{id}/envs`, the admin UI env editor) go to the bundle, so a runtime from before the record keeps getting a rotated value, and are mirrored into the record so a stale record value never shadows them. Copy existing values with the same tool, run for this name, in the admin image:
+
+```bash
+bun admin/src/migrate-task-store-admin-token-credential.ts                          # dry run, writes nothing
+bun admin/src/migrate-task-store-admin-token-credential.ts --apply                  # copy bundle values into the record
+bun admin/src/migrate-task-store-admin-token-credential.ts --verify                 # exit 1 while a bundle value is missing from the record
+bun admin/src/migrate-task-store-admin-token-credential.ts --clear-bundle           # preview clearing the bundle copies
+bun admin/src/migrate-task-store-admin-token-credential.ts --clear-bundle --apply  # delete bundle copies the record holds
+bun admin/src/migrate-task-store-admin-token-credential.ts --rollback --apply       # restore the bundle from the record, delete the record rows
+```
+
+The modes, `--agent ID`, exit codes and output rules are those above: values are copied without rotation, `--apply` leaves the bundle unchanged, and nothing prints a value. `--clear-bundle` is a separate step to run once every runtime image reads the record; it deletes a bundle value only where the record holds that name (one transaction per agent) and leaves the rest. `--rollback --apply` restores the bundle from the record, so it works after the bundle was cleared.
+
 ## Ciphertext format
 
 `iv:ciphertext:authTag`, three colon-separated hex parts: a 12-byte IV (24 hex characters), the ciphertext, and a 16-byte tag (32 hex characters). The key is 64 hex characters (32 bytes); generate one with `openssl rand -hex 32`. Any stored value not of this shape counts as plaintext, including values that merely contain colons.

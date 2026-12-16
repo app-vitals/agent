@@ -8884,7 +8884,7 @@ export interface components {
         };
         SetAgentRuntimeCredentialsBody: {
             /**
-             * @description Values by name. Only `SLACK_BOT_TOKEN` and `SLACK_APP_TOKEN` are accepted. Never returned.
+             * @description Values by name. Only `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN` and `SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN` are accepted. Never returned.
              * @example {
              *       "SLACK_BOT_TOKEN": "xoxb-..."
              *     }
