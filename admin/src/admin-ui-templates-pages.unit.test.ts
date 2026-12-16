@@ -147,7 +147,7 @@ describe("renderTemplatesPage setting items", () => {
 });
 
 describe("renderTemplatesPage reviewOnRequest setting", () => {
-  it("shows the key with its label and notes that integers are not template settings", () => {
+  it("shows the key with its label under Policy and notes that integers are not template settings", () => {
     const html = renderTemplatesPage({
       ...base,
       templateExists: true,
@@ -157,7 +157,9 @@ describe("renderTemplatesPage reviewOnRequest setting", () => {
     });
     expect(html).toContain('data-key="reviewOnRequest"');
     expect(html).toContain("Review on request");
-    expect(html).toContain(
+    const policy = html.slice(html.indexOf('id="template-section-policy"'));
+    expect(policy).toContain('data-key="reviewOnRequest"');
+    expect(policy).toContain(
       "reviewRetentionDays</code> cannot be set by a template",
     );
     expect(html).not.toMatch(/name="value"[^>]*value="true"[^>]* checked/);
@@ -168,14 +170,16 @@ describe("renderTemplatesPage GitHub App permissions group", () => {
   const HEADING =
     "GitHub App permissions (used when a GitHub App is created for an agent)";
 
-  it("renders its own heading and checkbox label, apart from agent settings", () => {
+  it("renders its own heading and checkbox label, apart from the split setting cards", () => {
     const html = renderTemplatesPage(base);
     expect(html).toContain(HEADING);
-    expect(html).toContain("Agent settings (applied at creation");
+    expect(html).not.toContain("Agent settings (applied at creation");
     expect(html).toContain('id="template-github-app-permissions"');
+    expect(html).toContain('id="template-setting-restrict-slack"');
+    expect(html).toContain('id="template-setting-review-on-request"');
   });
 
-  it("shows the key under its group and not under agent settings", () => {
+  it("places each setting key only in its own card", () => {
     const html = renderTemplatesPage({
       ...base,
       templateExists: true,
@@ -190,14 +194,95 @@ describe("renderTemplatesPage GitHub App permissions group", () => {
           key: "restrictSlackToMembers",
           payload: { value: false },
         },
+        { kind: "setting", key: "reviewOnRequest", payload: { value: true } },
       ],
     });
-    const [agentPart, appPart] = html.split('id="template-github-app-');
-    expect(agentPart).toContain('data-key="restrictSlackToMembers"');
-    expect(agentPart).not.toContain('data-key="githubAppWorkflows"');
-    expect(appPart).toContain('data-key="githubAppWorkflows"');
-    expect(appPart).toContain("Allow the GitHub App to edit workflow files");
-    expect(appPart).not.toContain('data-key="restrictSlackToMembers"');
+    const card = (id: string): string => {
+      const start = html.indexOf(`id="${id}"`);
+      const next = html.indexOf('<div class="card"', start);
+      return html.slice(start, next === -1 ? undefined : next);
+    };
+    const slack = card("template-setting-restrict-slack");
+    const review = card("template-setting-review-on-request");
+    const app = card("template-github-app-permissions");
+    expect(slack).toContain('data-key="restrictSlackToMembers"');
+    expect(slack).not.toContain('data-key="reviewOnRequest"');
+    expect(slack).not.toContain('data-key="githubAppWorkflows"');
+    expect(slack).toContain('placeholder="restrictSlackToMembers"');
+    expect(review).toContain('data-key="reviewOnRequest"');
+    expect(review).not.toContain('data-key="restrictSlackToMembers"');
+    expect(review).toContain('placeholder="reviewOnRequest"');
+    expect(app).toContain('data-key="githubAppWorkflows"');
+    expect(app).toContain("Allow the GitHub App to edit workflow files");
+    expect(app).not.toContain('data-key="restrictSlackToMembers"');
+    expect(app).not.toContain('data-key="reviewOnRequest"');
+    for (const c of [slack, review, app]) {
+      expect(c).toContain(
+        '<input type="hidden" name="kind" value="setting" />',
+      );
+    }
+  });
+});
+
+describe("renderTemplatesPage section grouping (config-ux 6.4)", () => {
+  const html = renderTemplatesPage(base);
+  const at = (needle: string): number => {
+    const i = html.indexOf(needle);
+    expect(i).toBeGreaterThan(-1);
+    return i;
+  };
+
+  it("has the agent section headings in tab order", () => {
+    const heads = [
+      "automation",
+      "environment",
+      "integrations",
+      "access",
+      "policy",
+    ].map((k) => at(`id="template-section-${k}"`));
+    expect(heads).toEqual([...heads].sort((a, b) => a - b));
+    expect(html).toContain(">Automation</h2>");
+    expect(html).toContain(">Environment &amp; repos</h2>");
+    expect(html).toContain(">Integrations</h2>");
+    expect(html).toContain(">Access &amp; identity</h2>");
+    expect(html).toContain(">Policy</h2>");
+    expect(html).not.toContain('id="template-section-general"');
+  });
+
+  it("orders the cards under their sections", () => {
+    const order = [
+      "template-section-automation",
+      "template-cron",
+      "template-section-environment",
+      "template-env",
+      "template-section-integrations",
+      "template-tool",
+      "template-plugin",
+      "template-marketplace",
+      "template-section-access",
+      "template-github-app-permissions",
+      "template-setting-restrict-slack",
+      "template-section-policy",
+      "template-setting-review-on-request",
+      "template-phaseMethodology",
+    ].map((id) => at(`id="${id}"`));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  it("renders every card exactly once", () => {
+    for (const id of [
+      "template-cron",
+      "template-env",
+      "template-tool",
+      "template-plugin",
+      "template-marketplace",
+      "template-github-app-permissions",
+      "template-setting-restrict-slack",
+      "template-setting-review-on-request",
+      "template-phaseMethodology",
+    ]) {
+      expect(html.split(`id="${id}"`).length - 1).toBe(1);
+    }
   });
 });
 

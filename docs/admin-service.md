@@ -54,7 +54,7 @@ All paths are under `admin/src/`. Most modules have sibling `*.unit.test.ts`,
 | `installation-ports.ts`, `reconcile-open-work.ts` | `installation-ports.ts` holds the ports and adapters behind the installation repos service and Sync: `InstallationAgentsPort` (agent record with all of its own GitHub Apps in priority order, from the `AgentGitHubApp` table; `agentApps()` reads them), `AppInstallationPort` and `createInstallationPort` (list/add/remove scoped to the agent App's installation on an org, found by `matchInstallation` via client id, then slug, then app id, since the enterprise endpoint omits `app_id`; `AppNotInstalledError` names the org), `InstallationAuditPort` and the Prisma adapters (`PrismaInstallationAgents`, `PrismaInstallationAudit` writing `GitHubReconcileAudit` rows), plus `MAX_UNCONFIRMED_REMOVALS` and `MISSING_APP_ID_REASON`. `reconcile-open-work.ts` is the `OpenWorkPort` seam: a consumer like shipwright may supply it so work on repos removed from an agent gets listed and blocked; with no port nothing is listed or blocked and a port failure is a warning. |
 | `github-installation-wiring.ts` | `createGithubInstallationRepos` and `createGithubSync` compose the installation repos and Sync services for admin boot from the stored installer App and the extension's optional `OpenWorkPort`. The agent's Apps are resolved per agent from its `AgentGitHubApp` rows ; the post-Sync re-crawl covers every App. |
 | `installation-repos-service.ts` | IRM-1.2 / GLC-2.2: `InstallationReposService` lists the repos on an agent's own App installation (admin-only `GET /agents/{id}/github-installation/repos`) from the background-synced repo/access cache (`InstallationCachePort`); it makes no GitHub call and reports per-org sync detail. The `userPushHints` per-repo hint is computed from the cached access rows under the agent's own account key. Wired by `createGithubInstallationRepos` in `github-installation-wiring.ts`. |
-| `github-apps-capabilities.ts`, `github-apps-state.ts` | The GitHub capability table and the per-account `GithubAppsState` (`both`, `lookup_only`, `lookup_missing`) it resolves against; drives the Access-tab GitHub card and the API refusal reasons. See `github-enterprise-apps.md`. |
+| `github-apps-capabilities.ts`, `github-apps-state.ts` | The GitHub capability table and the per-account `GithubAppsState` (`both`, `lookup_only`, `lookup_missing`) it resolves against; drives the Access & identity GitHub card and the API refusal reasons. See `github-enterprise-apps.md`. |
 | `github-sync.ts` | IRM-3.1: `planGithubSync` (pure, reusing `repo-access-rules.ts`'s `accessSkipReason` / `orgSkipReason`) and `GithubSyncService`, behind the admin-only `/agents/{id}/github-sync/{preview,apply}` routes: installation adds, installation removes and agent-repo removes for the bound user's push access (agent repos are never added to), one audit row (`GitHubReconcileAudit`, `sync:apply`), then open work blocked via `blockRepoRemovalWork`. GLC-2.3: access comes from the repo/access cache, not a live call, and apply makes one live permission check per removal candidate, dropping any the user can still push to or whose check fails. After the audit row, each changed org's agent-App snapshot is re-crawled (`refreshAgentSnapshot`); a failure is logged and never thrown. Wired by `createGithubSync` in `github-installation-wiring.ts`. |
 | `github-sync-cached-access.ts` | GLC-2.3: `buildCachedAccess()`, a pure builder that turns cached crawl and access rows into the bound user's access result for Sync. An org is usable only when its crawls completed, every repo has an `ok` row, and all data is within the freshness bound; otherwise it is reported `partial` with a reason (incomplete wins over stale), so the shared access rules skip it. No I/O. |
 | `admin-ui-installation-repos-pages.ts` | IRM-1.4, IRM-3.2: Admin UI for the GitHub Sync fragment rendered inside the GitHub card — the read-only list of repos on an agent's GitHub App installation per org, with `userCanPush` hints, and one Sync button that opens a single confirm step for installation adds, installation removes, agent-repo removes and the open work they block. Rendered on the agent detail page only for platform admins; with the installer App missing it shows a lookup-only reason instead of Sync (`lookup_only`), and with the lookup App missing a lookup-missing reason (`lookup_missing`). Otherwise the button is replaced by a reason when the agent has no GitHub App or no bound username, and an app id mismatch message shows when no installation matches. There is no add box. Exported types: `InstallationReposView`, `RepoRemovalPreviewView`, `OpenWorkView`. Also exports `renderUncoveredBadge()` and `uncoveredRepos()` (coverage warning for repos on the configured scope but not yet on the installation). Every dynamic value is escaped; inputs carry repo names and ids only. |
@@ -208,7 +208,7 @@ route modules `admin-ui-account.ts` (`/admin/account`) and `admin-ui-accounts.ts
 #### Agent detail sections
 
 The agent detail page is split into six section pages on the shared settings
-layout (sidebar nav): `GET /admin/agents/:id` (Overview, the bare path) and
+layout (sidebar nav): `GET /admin/agents/:id` (the `general` key, nav label Overview, the bare path) and
 `GET /admin/agents/:id/:section` for `automation`, `environment`, `integrations`,
 `access` and `policy` (`AGENT_SECTIONS` in `admin-ui-pages.ts`). The retired
 `configuration` and `extensions` paths 302 to `environment` and `integrations`
@@ -216,7 +216,7 @@ layout (sidebar nav): `GET /admin/agents/:id` (Overview, the bare path) and
 
 | Section (nav label) | Cards |
 |---|---|
-| Overview | header info and Sync Manifest, header extension cards, stat strip, Danger Zone |
+| Overview | header info (type, runtime, Slack ID) and Sync Manifest, header extension cards, template card, stat strip, Danger Zone |
 | Automation | Cron Jobs |
 | Environment & repos | Env vars, Credential routes, Services, Repos, image, then extension cards placed in `environment` (and the deprecated `configuration` alias, after those) |
 | Integrations | Tools, Plugins, Marketplaces, MCP Servers, then extension cards placed in `integrations` |
@@ -224,6 +224,13 @@ layout (sidebar nav): `GET /admin/agents/:id` (Overview, the bare path) and
 | Policy | Agent Policy, then extension cards placed in `policy` |
 
 An extension card's `AgentDetailCardPlacement` (`admin/src/admin-extension.ts`) is `header` (Overview) or one of the four section names above; `configuration` is a deprecated alias for `environment`. Each section's extension cards render at the end of that tab, in order.
+
+The New Agent form (`renderNewLocalAgentPage`) uses the same grouping as three
+`data-form-section` blocks: Overview (account, type, name, runtime, agent
+template), Environment & repos (repos, Claude credential fields, env overrides)
+and Access & identity (review and patch author allowlists, Slack, GitHub
+authentication, restrict Slack to members). It has no Automation, Integrations
+or Policy group; those are set on the agent page after creation.
 
 Every POST mutation redirects back to the section that owns its card, keeping
 `?error=`, `?success=` and `?warning=` banners (they render on every section).
