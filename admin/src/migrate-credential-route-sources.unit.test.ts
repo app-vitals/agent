@@ -1,0 +1,214 @@
+/**
+ * admin/src/migrate-credential-route-sources.unit.test.ts
+ * Pure parts of the route source migration: argument handling, planning,
+ * exit code and the report (counts, agent ids and key names only).
+ */
+
+import { describe, expect, it } from "bun:test";
+import {
+  formatRouteMigrationReport,
+  parseRouteMigrationArgs,
+  planAgentRoutes,
+  type RouteMigrationReport,
+  RouteMigrationUsageError,
+  type RouteRow,
+  routeMigrationExitCode,
+  runRouteMigrationCli,
+} from "./migrate-credential-route-sources.ts";
+
+const route = (
+  id: string,
+  sourceKind: string,
+  sourceRef: string | null,
+): RouteRow => ({
+  id,
+  agentId: "a1",
+  sourceKind,
+  sourceRef,
+  literalEncrypted: null,
+});
+const env = (key: string, value: string | null, enabled = true) => ({
+  agentId: "a1",
+  key,
+  value,
+  enabled,
+});
+
+describe("parseRouteMigrationArgs", () => {
+  it("defaults to a dry run", () => {
+    expect(parseRouteMigrationArgs([])).toEqual({
+      mode: "migrate",
+      write: false,
+      clear: false,
+      agentId: undefined,
+      help: false,
+    });
+  });
+
+  it("reads --apply, --clear, --rollback and --agent", () => {
+    expect(parseRouteMigrationArgs(["--apply"]).write).toBe(true);
+    expect(parseRouteMigrationArgs(["--apply", "--clear"])).toMatchObject({
+      write: true,
+      clear: true,
+    });
+    expect(parseRouteMigrationArgs(["--rollback", "--apply"])).toMatchObject({
+      mode: "rollback",
+      write: true,
+    });
+    expect(parseRouteMigrationArgs(["--agent", "a1"]).agentId).toBe("a1");
+  });
+
+  it("rejects unknown options without echoing them, and --clear with --rollback", () => {
+    try {
+      parseRouteMigrationArgs(["--sprocket=sk-secret"]);
+      throw new Error("expected a usage error");
+    } catch (err) {
+      expect(err).toBeInstanceOf(RouteMigrationUsageError);
+      expect((err as Error).message).not.toContain("sk-secret");
+    }
+    expect(() => parseRouteMigrationArgs(["--rollback", "--clear"])).toThrow(
+      RouteMigrationUsageError,
+    );
+  });
+});
+
+describe("planAgentRoutes", () => {
+  it("migrates routes whose env var is set and counts the rest as unresolvable", () => {
+    const plan = planAgentRoutes(
+      [
+        route("r1", "agent-env", "K1"),
+        route("r2", "agent-env", "MISSING"),
+        route("r3", "github-app", null),
+      ],
+      [env("K1", "v1")],
+      new Map(),
+      "migrate",
+      false,
+    );
+    expect([...plan.migrate]).toEqual([["r1", "K1"]]);
+    expect(plan.unresolvable).toBe(1);
+    expect(plan.clear).toEqual([]);
+  });
+
+  it("clears a key only when every route naming it is migrated", () => {
+    const routes = [
+      route("r1", "agent-env", "K1"),
+      route("r2", "agent-env", "K1"),
+      route("r3", "agent-env", "K2"),
+      route("r4", "agent-env", "K2"),
+    ];
+    const plan = planAgentRoutes(
+      routes,
+      [env("K1", "v1"), env("K2", "v2"), env("K3", "v3")],
+      new Map(),
+      "migrate",
+      true,
+    );
+    expect(plan.clear).toEqual(["K1", "K2"]);
+    const partial = planAgentRoutes(
+      [route("r1", "agent-env", "K1"), route("r2", "agent-env", "K1")],
+      [env("K1", null)],
+      new Map(),
+      "migrate",
+      true,
+    );
+    expect(partial.clear).toEqual([]);
+  });
+
+  it("clears the key of an already migrated route when asked", () => {
+    const plan = planAgentRoutes(
+      [route("r1", "literal", "K1")],
+      [env("K1", "v1")],
+      new Map([["r1", "v1"]]),
+      "migrate",
+      true,
+    );
+    expect(plan.clear).toEqual(["K1"]);
+  });
+
+  it("rollback restores marked literals only and refuses a conflicting key", () => {
+    const literals = new Map([
+      ["r1", "v1"],
+      ["r2", "v2"],
+      ["r3", "other"],
+    ]);
+    const plan = planAgentRoutes(
+      [
+        route("r1", "literal", "K1"),
+        route("r2", "literal", null),
+        route("r3", "agent-env", "K9"),
+      ],
+      [],
+      literals,
+      "rollback",
+      false,
+    );
+    expect([...plan.restore]).toEqual([["r1", "K1"]]);
+    expect([...plan.restoreValues]).toEqual([["K1", "v1"]]);
+    const conflict = planAgentRoutes(
+      [route("r1", "literal", "K1"), route("r2", "literal", "K1")],
+      [],
+      new Map([
+        ["r1", "v1"],
+        ["r2", "v2"],
+      ]),
+      "rollback",
+      false,
+    );
+    expect(conflict.restore.size).toBe(0);
+    expect(conflict.unresolvable).toBe(2);
+  });
+});
+
+describe("report", () => {
+  const plan = planAgentRoutes(
+    [route("r1", "agent-env", "K1")],
+    [env("K1", "super-secret")],
+    new Map(),
+    "migrate",
+    true,
+  );
+  const base: RouteMigrationReport = {
+    mode: "migrate",
+    write: false,
+    clear: true,
+    plans: new Map([["a1", plan]]),
+    undecryptable: [],
+    routesWritten: 0,
+    envsCleared: 0,
+    envsRestored: 0,
+    failedAgents: [],
+  };
+
+  it("prints counts and agent ids, never a value", () => {
+    const text = formatRouteMigrationReport(base);
+    expect(text).toContain("DRY RUN");
+    expect(text).toContain("to switch: 1 route(s) for 1 agent(s): a1");
+    expect(text).not.toContain("super-secret");
+    expect(routeMigrationExitCode(base)).toBe(0);
+  });
+
+  it("exits 1 when an agent failed", () => {
+    expect(routeMigrationExitCode({ ...base, failedAgents: ["a1"] })).toBe(1);
+  });
+});
+
+describe("runRouteMigrationCli", () => {
+  it("prints usage for --help and refuses without a valid key", async () => {
+    const out: string[] = [];
+    expect(
+      await runRouteMigrationCli(["--help"], { stdout: (l) => out.push(l) }),
+    ).toBe(0);
+    expect(out.join("\n")).toContain("Usage:");
+    const errs: string[] = [];
+    expect(
+      await runRouteMigrationCli(["--apply"], {
+        keyHex: "short",
+        stderr: (l) => errs.push(l),
+      }),
+    ).toBe(2);
+    expect(
+      await runRouteMigrationCli(["--bogus"], { stderr: (l) => errs.push(l) }),
+    ).toBe(2);
+  });
+});

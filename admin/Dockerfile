@@ -60,6 +60,7 @@ RUN bun admin/src/secret-crypto-report.ts --help > /dev/null
 # image; loading its --help fails the build if the script or anything it
 # imports is missing.
 RUN bun admin/src/migrate-slack-runtime-credentials.ts --help > /dev/null
+RUN bun admin/src/migrate-credential-route-sources.ts --help > /dev/null
 
 EXPOSE 3000
 

@@ -41,6 +41,20 @@ bun admin/src/migrate-slack-runtime-credentials.ts --rollback --apply  # restore
 
 Exit codes: `0` done, `1` tokens missing (verify), an agent failed or a row is undecryptable, `2` usage error or refused, `3` unexpected error.
 
+## Credential routes: moving from `agent-env:KEY` to a literal
+
+`admin/src/migrate-credential-route-sources.ts` moves each agent's `agent-env:KEY` credential routes to an encrypted literal without rotating the value. Same environment as the Slack tool (`DATABASE_URL_SHIPWRIGHT_ADMIN`, `SHIPWRIGHT_ENCRYPTION_KEY`); every mode needs the key because values are decrypted to verify.
+
+```bash
+bun admin/src/migrate-credential-route-sources.ts                      # dry run, writes nothing
+bun admin/src/migrate-credential-route-sources.ts --apply              # copy, switch to literal, verify
+bun admin/src/migrate-credential-route-sources.ts --apply --clear      # also remove env vars no agent-env route uses
+bun admin/src/migrate-credential-route-sources.ts --rollback           # preview the rollback
+bun admin/src/migrate-credential-route-sources.ts --rollback --apply   # routes back to agent-env:KEY, env var re-set from the literal
+```
+
+`--agent ID` limits any mode to one agent; `--clear` alone previews. A migrated route keeps its former key in `sourceRef` as the rollback marker, so rollback works after a clear, re-setting the env var (as a secret) from the stored literal; editing a route through the API drops the marker and rollback then leaves it alone. Clearing only removes a key once no route of that agent still names it, and a route whose env var is unset is skipped and reported (exit 1). One transaction per agent, verified by decrypting. Output carries counts, agent ids and env key names only, never a value. Exit codes as above.
+
 ## Ciphertext format
 
 `iv:ciphertext:authTag`, three colon-separated hex parts: a 12-byte IV (24 hex characters), the ciphertext, and a 16-byte tag (32 hex characters). The key is 64 hex characters (32 bytes); generate one with `openssl rand -hex 32`. Any stored value not of this shape counts as plaintext, including values that merely contain colons.
