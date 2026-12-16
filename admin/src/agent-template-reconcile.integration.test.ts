@@ -1259,6 +1259,298 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
     });
   });
 
+  // ─── preview / sync ───────────────────────────────────────────────────────
+
+  describe("preview and sync", () => {
+    /** One agent with every kind in play: creates, adoptions, orphans, custom. */
+    async function mixedAgent(detached = false): Promise<string> {
+      const agentId = await agent({ templateDetached: detached });
+      await template(home, null, [
+        { kind: "env", key: "NEW", payload: { value: "n" } },
+        { kind: "env", key: "ADOPT", payload: { value: "same" } },
+        { kind: "env", key: "CUST", payload: { value: "template" } },
+        { kind: "tool", key: "Write" },
+        { kind: "tool", key: "Bash", payload: { enabled: true } },
+        { kind: "plugin", key: "x@y", payload: { version: "1" } },
+        { kind: "plugin", key: "gone@m", payload: { version: "1" } },
+        {
+          kind: "cron",
+          key: "digest",
+          payload: { schedule: "0 9 * * *", prompt: "/digest" },
+        },
+        {
+          kind: "cron",
+          key: "clash",
+          payload: { schedule: "0 9 * * *", prompt: "/a" },
+        },
+        {
+          kind: "marketplace",
+          key: "mk",
+          payload: { source: "example-org/plugins" },
+        },
+        {
+          kind: "marketplace",
+          key: "mk2",
+          payload: { source: "example-org/plugins" },
+        },
+        {
+          kind: "setting",
+          key: "restrictSlackToMembers",
+          payload: { value: true },
+        },
+        { kind: "setting", key: "reviewOnRequest", payload: { value: false } },
+      ]);
+      await prisma.agentEnv.createMany({
+        data: [
+          {
+            agentId,
+            key: "ADOPT",
+            value: crypto.encrypt("same"),
+            source: "custom",
+          },
+          {
+            agentId,
+            key: "CUST",
+            value: crypto.encrypt("mine"),
+            source: "custom",
+          },
+          {
+            agentId,
+            key: "ORPHAN",
+            value: crypto.encrypt("o"),
+            source: "template",
+          },
+        ],
+      });
+      // A tombstone for a template tool, a custom row for an unrelated one.
+      await prisma.agentTool.createMany({
+        data: [
+          { agentId, pattern: "Bash", enabled: false, source: "custom" },
+          { agentId, pattern: "Unrelated", enabled: true, source: "custom" },
+        ],
+      });
+      await prisma.agentPlugin.createMany({
+        data: [
+          { agentId, name: "gone@m", enabled: false, source: "custom" },
+          { agentId, name: "stale@m", enabled: true, source: "template" },
+        ],
+      });
+      await prisma.agentCronJob.create({
+        data: {
+          agentId,
+          name: "clash",
+          system: false,
+          source: "custom",
+          schedule: "0 1 * * *",
+          prompt: "/mine",
+        },
+      });
+      await prisma.agentMarketplace.create({
+        data: { agentId, name: "mk2", source: "someone/else" },
+      });
+      return agentId;
+    }
+
+    async function fullSnapshot(agentId: string) {
+      return {
+        ...(await snapshot(agentId)),
+        marketplaces: await prisma.agentMarketplace.findMany({
+          where: { agentId },
+          orderBy: { name: "asc" },
+        }),
+        agent: await prisma.agent.findUnique({ where: { id: agentId } }),
+      };
+    }
+
+    const withoutPhases = (r: {
+      counts: Record<string, unknown>;
+    }): Record<string, unknown> => {
+      const { phaseMethodology: _p, ...counts } = r.counts;
+      return counts;
+    };
+
+    it("preview writes nothing", async () => {
+      const agentId = await mixedAgent();
+      const before = await fullSnapshot(agentId);
+      const preview = await service.preview(agentId);
+      expect(await fullSnapshot(agentId)).toEqual(before);
+      expect(preview.status).toBe("reconciled");
+      expect(preview.counts.env.created).toBe(1);
+      expect(preview.counts.phaseMethodology).toBeUndefined();
+    });
+
+    it("preview counts equal what sync then produces", async () => {
+      const agentId = await mixedAgent();
+      const preview = await service.preview(agentId);
+      const sync = await service.sync(agentId);
+
+      expect(withoutPhases(sync)).toEqual(withoutPhases(preview));
+      expect(sync.systemCrons).toEqual(preview.systemCrons);
+      expect(sync.conflicts).toEqual(preview.conflicts);
+      expect(sync.toolsEmptyGuarded).toBe(preview.toolsEmptyGuarded);
+      expect(sync.settingDrift).toEqual(preview.settingDrift);
+
+      expect(preview.counts.env).toMatchObject({
+        created: 1,
+        adopted: 1,
+        deleted: 1,
+      });
+      expect(preview.counts.tool.created).toBe(2); // Read + Write
+      expect(preview.counts.plugin.created).toBe(3); // platform, fx@m, x@y
+      expect(preview.counts.plugin.deleted).toBe(1); // stale@m
+      expect(preview.counts.cron.created).toBe(1);
+      expect(preview.counts.marketplace?.created).toBe(1);
+      expect(preview.conflicts).toEqual(
+        expect.arrayContaining([
+          { kind: "cron", key: "clash", reason: "cron_name_conflict" },
+          { kind: "marketplace", key: "mk2", reason: "marketplace_conflict" },
+        ]),
+      );
+      expect(preview.settingDrift).toEqual([
+        {
+          key: "restrictSlackToMembers",
+          agentValue: false,
+          templateValue: true,
+        },
+        { key: "reviewOnRequest", agentValue: true, templateValue: false },
+      ]);
+      // CUST override, Bash tombstone, gone@m tombstone, clash, mk2.
+      expect(preview.leftAlone).toEqual({
+        env: 1,
+        tool: 1,
+        plugin: 1,
+        cron: 1,
+        marketplace: 1,
+      });
+      // Preview again after the sync: custom rows are untouched, so the
+      // left-alone counts match and nothing is left to do.
+      const again = await service.preview(agentId);
+      expect(again.leftAlone).toEqual(preview.leftAlone);
+      expect(again.settingDrift).toEqual([]);
+      expect(again.counts.env).toEqual({
+        created: 0,
+        updated: 0,
+        adopted: 0,
+        deleted: 0,
+      });
+    });
+
+    it("sync never modifies custom rows or tombstones", async () => {
+      const agentId = await mixedAgent();
+      await service.sync(agentId);
+      expect((await env(agentId)).CUST).toBe("mine|custom");
+      const tools = await prisma.agentTool.findMany({ where: { agentId } });
+      const bash = tools.find((t) => t.pattern === "Bash");
+      expect(bash).toMatchObject({ enabled: false, source: "custom" });
+      expect(tools.find((t) => t.pattern === "Unrelated")?.source).toBe(
+        "custom",
+      );
+      expect(await plugin(agentId, "gone@m")).toMatchObject({
+        enabled: false,
+        source: "custom",
+      });
+      const clash = await prisma.agentCronJob.findFirst({
+        where: { agentId, name: "clash" },
+      });
+      expect(clash).toMatchObject({ schedule: "0 1 * * *", source: "custom" });
+      expect(
+        await prisma.agentMarketplace.findUnique({
+          where: { agentId_name: { agentId, name: "mk2" } },
+        }),
+      ).toMatchObject({ source: "someone/else", rowSource: "custom" });
+    });
+
+    it("sync applies the setting drift to the agent", async () => {
+      const agentId = await mixedAgent();
+      await service.sync(agentId);
+      expect(
+        await prisma.agent.findUnique({
+          where: { id: agentId },
+          select: {
+            restrictSlackToMembers: true,
+            reviewOnRequest: true,
+            templateDetached: true,
+          },
+        }),
+      ).toEqual({
+        restrictSlackToMembers: true,
+        reviewOnRequest: false,
+        templateDetached: false,
+      });
+    });
+
+    it("sync applies once on a detached agent and leaves it detached", async () => {
+      const agentId = await mixedAgent(true);
+      const before = await fullSnapshot(agentId);
+
+      const preview = await service.preview(agentId);
+      expect(await fullSnapshot(agentId)).toEqual(before);
+      expect(preview.status).toBe("reconciled");
+      expect(preview.counts.env.created).toBe(1);
+
+      // reconcile still skips a detached agent.
+      const skipped = await service.reconcile(agentId);
+      expect(skipped.status).toBe("detached");
+      expect(await fullSnapshot(agentId)).toEqual(before);
+
+      const sync = await service.sync(agentId);
+      expect(withoutPhases(sync)).toEqual(withoutPhases(preview));
+      expect(sync.settingDrift).toEqual(preview.settingDrift);
+      const after = await fullSnapshot(agentId);
+      expect(after.agent?.templateDetached).toBe(true);
+      expect(after.agent?.restrictSlackToMembers).toBe(true);
+      expect((await env(agentId)).NEW).toBe("n|template");
+
+      // Reset on a detached agent is still refused.
+      await expect(service.reset(agentId)).rejects.toThrow(/detached/);
+    });
+
+    it("sync hands the desired phases to the port after commit; preview does not", async () => {
+      const fx = phasePortDouble();
+      service.setPhaseMethodologyPort(fx.port);
+      const agentId = await agent();
+      await template(home, null, [
+        {
+          kind: "phaseMethodology",
+          key: "review",
+          payload: { subagentType: "rev" },
+        },
+      ]);
+      const preview = await service.preview(agentId);
+      expect(fx.calls).toHaveLength(0);
+      expect(preview.counts.phaseMethodology).toBeUndefined();
+      const sync = await service.sync(agentId);
+      expect(fx.calls.map((c) => c.method)).toEqual(["applyTemplate"]);
+      expect(sync.counts.phaseMethodology?.created).toBe(1);
+    });
+
+    it("an unknown specialty gives an empty result and writes nothing", async () => {
+      const agentId = await agent({ specialty: "nope" });
+      const preview = await service.preview(agentId);
+      expect(preview.status).toBe("unknown_specialty");
+      expect(preview.settingDrift).toEqual([]);
+      expect(preview.leftAlone).toEqual({
+        env: 0,
+        tool: 0,
+        plugin: 0,
+        cron: 0,
+        marketplace: 0,
+      });
+      const sync = await service.sync(agentId);
+      expect(sync.status).toBe("unknown_specialty");
+      expect(sync.settingDrift).toEqual([]);
+    });
+
+    it("throws NotFoundError for an unknown agent", async () => {
+      await expect(service.preview("missing")).rejects.toBeInstanceOf(
+        NotFoundError,
+      );
+      await expect(service.sync("missing")).rejects.toBeInstanceOf(
+        NotFoundError,
+      );
+    });
+  });
+
   it("throws NotFoundError for an unknown agent", async () => {
     await expect(service.reconcile("missing")).rejects.toBeInstanceOf(
       NotFoundError,

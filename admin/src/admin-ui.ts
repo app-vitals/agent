@@ -172,7 +172,7 @@ import {
 import type { AgentPluginService } from "./agent-plugins.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
 import {
-  TEMPLATE_SETTING_KEYS,
+  computeTemplateSettingDrift,
   type TemplateSettingKey,
 } from "./agent-template-items.ts";
 import type { AgentTemplateService } from "./agent-templates.ts";
@@ -2171,18 +2171,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         accountId: agent.accountId ?? null,
         specialty: agent.specialty,
       });
-      const drift: TemplateSettingDrift[] = [];
-      for (const key of TEMPLATE_SETTING_KEYS) {
-        const templateValue = wanted[key];
-        const agentValue = agent[key] ?? true;
-        if (
-          typeof templateValue === "boolean" &&
-          templateValue !== agentValue
-        ) {
-          drift.push({ key, agentValue, templateValue });
-        }
-      }
-      return drift;
+      return computeTemplateSettingDrift(agent, wanted);
     } catch {
       return [];
     }
