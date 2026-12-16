@@ -950,6 +950,7 @@ export interface TemplateReconcileDep {
   reconcile: AgentTemplateReconcileService["reconcile"];
   resolveSettings?: AgentTemplateReconcileService["resolveSettings"];
   resolveProvisioningSettings?: AgentTemplateReconcileService["resolveProvisioningSettings"];
+  resolveMerged?: AgentTemplateReconcileService["resolveMerged"];
 }
 
 export interface CreateAgentDeps {

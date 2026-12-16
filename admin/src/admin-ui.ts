@@ -179,6 +179,8 @@ import type { AgentTemplateService } from "./agent-templates.ts";
 import { type AgentTokenService, agentTokenKindOf } from "./agent-tokens.ts";
 import type { AgentToolService } from "./agent-tools.ts";
 import type { ToolsTokenEnsurer } from "./agent-tools-token.ts";
+import type { TemplateLayerLookup } from "./agent-source-label.ts";
+import type { TemplateLayer } from "./agent-template-merge.ts";
 import type { AgentService, TemplateReconcileDep } from "./agents.ts";
 import {
   ACCOUNT_REQUIRED_MESSAGE,
@@ -2176,6 +2178,28 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
   }
 
+  // Winning template layer per (kind, key) for the agent page's source labels.
+  // Resolved once per request; read-only, and an unresolvable template leaves
+  // the lookup empty so rows fall back to their stored source.
+  async function templateLayerLookup(agent: {
+    accountId?: string | null;
+    specialty: string;
+  }): Promise<TemplateLayerLookup> {
+    try {
+      const merged = await templateReconcile?.resolveMerged?.({
+        accountId: agent.accountId ?? null,
+        specialty: agent.specialty,
+      });
+      if (!merged) return () => undefined;
+      return (kind, key) =>
+        (merged as Record<string, Map<string, { layer: TemplateLayer }>>)[
+          kind
+        ]?.get(key)?.layer;
+    } catch {
+      return () => undefined;
+    }
+  }
+
   const ERROR_MESSAGES: Record<string, string> = {
     missing_fields: "Required fields are missing.",
     create_failed: "Failed to create — please try again.",
@@ -3833,7 +3857,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           ...(installationSync ? { installationSync } : {}),
           ...(agentsApi
             ? {
-                template: { detached: agent.templateDetached === true },
+                template: {
+                  detached: agent.templateDetached === true,
+                  layerOf: await templateLayerLookup(agent),
+                },
                 templateSettingDrift: await templateSettingDrift(agent),
               }
             : {}),
@@ -5489,7 +5516,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
               )) === "required",
             ...(agentsApi
               ? {
-                  template: { detached: agent.templateDetached === true },
+                  template: {
+                    detached: agent.templateDetached === true,
+                    layerOf: await templateLayerLookup(agent),
+                  },
                   templateSettingDrift: await templateSettingDrift(agent),
                 }
               : {}),

@@ -629,6 +629,28 @@ export class AgentTemplateReconcileService {
     return [...merged.setting.values()];
   }
 
+  /**
+   * The merged template for a scope, read-only. Undefined for an unknown
+   * specialty. Used to label agent-page rows by winning layer.
+   */
+  async resolveMerged(scope: {
+    accountId: string | null;
+    specialty: string;
+  }): Promise<MergedTemplate | undefined> {
+    const defaults = resolveSpecialtyDefaultSet(
+      scope.specialty,
+      this.specialtyRegistry,
+      this.specialtyDefaults,
+    );
+    if (!defaults) return undefined;
+    return this.resolve(
+      this.prisma as PrismaTransactionClient,
+      scope.accountId,
+      scope.specialty,
+      specialtyDefaultLayer(defaults),
+    );
+  }
+
   /** Set or clear the agent's detach flag (no reconcile). */
   async setDetached(agentId: string, detached: boolean): Promise<void> {
     const { count } = await this.prisma.agent.updateMany({
