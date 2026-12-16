@@ -292,7 +292,11 @@ describe("runtime Dockerfile Piper download", () => {
   });
 
   test("shell mapping selects the right archive and rejects others", () => {
-    const case_ = dockerfile.match(/RUN (case [\s\S]*?esac)/)?.[1] as string;
+    // The Dockerfile has several `RUN case ... esac` blocks (e.g. gitleaks);
+    // pick the Piper one so a new arch-mapped install above it cannot shadow it.
+    const case_ = [...dockerfile.matchAll(/RUN (case [\s\S]*?esac)/g)]
+      .map((m) => m[1])
+      .find((block) => block.includes("PIPER_ARCH")) as string;
     const sh = (arch: string) =>
       Bun.spawnSync(
         [
