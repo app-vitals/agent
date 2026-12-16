@@ -145,6 +145,20 @@ describeOrSkip("AccountTrialWarningSweeper (integration)", () => {
     expect(sends).toHaveLength(1);
   });
 
+  it("posts with the runtime credential record's bot token when one is stored", async () => {
+    const acc = await makeAccount({ trialExpiresAt: days(2) });
+    const agent = await makeAgent(acc);
+    const sweeper = makeSweeper({
+      runtimeCredentials: {
+        resolve: async (id): Promise<Record<string, string>> =>
+          id === agent ? { SLACK_BOT_TOKEN: "xoxb-from-record" } : {},
+      },
+    });
+
+    expect((await sweeper.tick()).warned).toBe(1);
+    expect(sends.map((x) => x.botToken)).toEqual(["xoxb-from-record"]);
+  });
+
   it("posts once via each of the account's agents' own alert channel", async () => {
     const acc = await makeAccount({ trialExpiresAt: days(2) });
     const a1 = await makeAgent(acc, true, "one");

@@ -38,6 +38,7 @@ describe("SECRET_STORE_INVENTORY", () => {
         "AgentGitHubApp.clientSecretEncrypted",
         "AgentMcpServer.credentialsEncrypted",
         "AgentCredentialRoute.literalEncrypted",
+        "AgentRuntimeCredential.valueEncrypted",
         "McpOAuthConnection.clientSecretEncrypted",
         "McpOAuthConnection.accessTokenEncrypted",
         "McpOAuthConnection.refreshTokenEncrypted",

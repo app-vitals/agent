@@ -224,6 +224,19 @@ describe.skipIf(!BASE_IMAGE)("agent base-image contract", () => {
     expect(git).toBe("/app/scripts/bin/git");
   }, 60_000);
 
+  test("piper binary runs on the image's architecture", () => {
+    const run = docker([
+      "run",
+      "--rm",
+      "--entrypoint",
+      "bash",
+      DERIVED_TAG,
+      "-c",
+      "piper --help",
+    ]);
+    expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+  }, 60_000);
+
   test("runtime image ships no devDependency-only packages and keeps the Prisma client", () => {
     const run = docker([
       "run",
@@ -252,5 +265,47 @@ describe("runtime Dockerfile", () => {
     );
     expect(dockerfile).toMatch(/^FROM base AS prod-deps$/m);
     expect(dockerfile).toMatch(/bun install --frozen-lockfile --production/);
+  });
+});
+
+describe("runtime Dockerfile Piper download", () => {
+  const dockerfile = readFileSync(join(import.meta.dir, "Dockerfile"), "utf8");
+
+  test("maps amd64 and arm64 to the matching release archive at the pinned version", () => {
+    expect(dockerfile).toMatch(/^ARG PIPER_VERSION=\S+$/m);
+    expect(dockerfile).toMatch(/dpkg --print-architecture/);
+    expect(dockerfile).toMatch(/amd64\) PIPER_ARCH=x86_64 ;;/);
+    expect(dockerfile).toMatch(/arm64\) PIPER_ARCH=aarch64 ;;/);
+    expect(dockerfile).toContain(
+      "releases/download/${PIPER_VERSION}/piper_linux_${PIPER_ARCH}.tar.gz",
+    );
+    expect(dockerfile).not.toContain("piper_linux_x86_64.tar.gz");
+  });
+
+  test("fails the build on any other architecture and keeps the curl retry flags", () => {
+    expect(dockerfile).toMatch(
+      /\*\) echo "Unsupported architecture[^"]*" >&2; exit 1 ;;/,
+    );
+    expect(dockerfile).toMatch(
+      /curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 15 -o \/tmp\/piper\.tar\.gz/,
+    );
+  });
+
+  test("shell mapping selects the right archive and rejects others", () => {
+    const case_ = dockerfile.match(/RUN (case [\s\S]*?esac)/)?.[1] as string;
+    const sh = (arch: string) =>
+      Bun.spawnSync(
+        [
+          "sh",
+          "-c",
+          `dpkg() { echo ${arch}; }; ${case_.replace(/\\\n/g, "\n")}; echo "$PIPER_ARCH"`,
+        ],
+        { stdout: "pipe", stderr: "pipe" },
+      );
+    expect(sh("amd64").stdout.toString().trim()).toBe("x86_64");
+    expect(sh("arm64").stdout.toString().trim()).toBe("aarch64");
+    const bad = sh("riscv64");
+    expect(bad.exitCode).toBe(1);
+    expect(bad.stderr.toString()).toContain("Unsupported architecture");
   });
 });

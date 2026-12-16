@@ -274,6 +274,30 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
     note: "credential route write",
   },
   {
+    method: "GET",
+    path: "/agents/{id}/runtime-credentials",
+    decision: A,
+    note: "names only",
+  },
+  {
+    method: "GET",
+    path: "/agents/{id}/runtime-credentials/resolved",
+    decision: D,
+    note: "decrypted credentials; runtime-kind token only",
+  },
+  {
+    method: "PUT",
+    path: "/agents/{id}/runtime-credentials",
+    decision: D,
+    note: "runtime credential write",
+  },
+  {
+    method: "DELETE",
+    path: "/agents/{id}/runtime-credentials/{name}",
+    decision: D,
+    note: "runtime credential write",
+  },
+  {
     method: "POST",
     path: "/agents/{id}/mcp-oauth/probe",
     decision: D,
@@ -586,6 +610,12 @@ export const RUNTIME_TOKEN_DENYLIST: readonly ToolsTokenPolicyRule[] = [
     "/agents/{id}/credential-routes/{routeId}",
     "credential route write",
   ),
+  RD("PUT", "/agents/{id}/runtime-credentials", "runtime credential write"),
+  RD(
+    "DELETE",
+    "/agents/{id}/runtime-credentials/{name}",
+    "runtime credential write",
+  ),
   RD("POST", "/agents/{id}/mcp-oauth/probe", "mcp oauth connect"),
   RD(
     "POST",
@@ -637,6 +667,7 @@ export const RUNTIME_TOKEN_POLICY: readonly RoutePolicyRule[] = [
   { method: "GET", path: "/agents/{id}/mcp-servers/resolved" },
   { method: "GET", path: "/agents/{id}/credential-routes" },
   { method: "GET", path: "/agents/{id}/credential-routes/resolved" },
+  { method: "GET", path: "/agents/{id}/runtime-credentials/resolved" },
 ];
 
 /**
