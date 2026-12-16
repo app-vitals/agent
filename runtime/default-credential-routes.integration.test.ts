@@ -6,6 +6,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { platformCredentialSource } from "@app-vitals/agent-lib/credential-source";
 import { validateCredentialRouteInput } from "../admin/src/agent-credential-routes.ts";
 import {
   buildDefaultCredentialRoutes,
@@ -51,8 +52,11 @@ async function setup() {
     ...URLS,
     agentId: AGENT,
   })) {
-    const v = validateCredentialRouteInput(input);
-    const key = (v.sourceRef ?? "") as string;
+    const v = validateCredentialRouteInput(input, {
+      allowPlatform: true,
+    });
+    const name = (v.sourceRef ?? "") as string;
+    const key = platformCredentialSource(name)?.tokenVar ?? "";
     resolved.push({
       id: v.name,
       name: v.name,
@@ -60,7 +64,7 @@ async function setup() {
       upstream: v.upstream,
       policy: v.policy,
       credential: {
-        source: `agent-env:${key}`,
+        source: `platform:${name}`,
         value: ENV_BUNDLE[key] ?? null,
       },
     });
