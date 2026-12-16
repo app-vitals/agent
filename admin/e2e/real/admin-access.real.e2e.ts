@@ -64,6 +64,25 @@ for (const mode of MODES) {
         );
       });
 
+      test("the admin sees the owner email and platform identity rows", async ({
+        page,
+        context,
+      }) => {
+        await harness.signIn(context, EMAILS.admin);
+        const res = await page.goto(
+          `${harness.adminUrl}/admin/agents/${AGENTS.alpha.id}/access`,
+        );
+        expect(res?.status()).toBe(200);
+        for (const label of [
+          "Owner email",
+          "Anthropic identity name",
+          "Service account ID",
+          "Federation rule ID",
+        ]) {
+          await expect(page.getByText(label)).toBeVisible();
+        }
+      });
+
       test("every platform Settings item is in the nav and opens", async ({
         page,
         context,

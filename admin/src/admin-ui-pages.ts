@@ -2526,19 +2526,37 @@ export function renderAgentDetailPage(
   // are user data (owner email) or provider IDs, so every one is escaped.
   const identityPlaceholder =
     '<span style="color:var(--vos-text-faint)">—</span>';
+  // The Anthropic identity rows are platform plumbing: platform admins only.
   const identityRow = (
     label: string,
     value: string | null | undefined,
     mono: boolean,
   ): string =>
     `<tr><td style="color:var(--vos-text-muted);width:200px">${label}</td><td${mono ? ' class="mono"' : ""}>${value ? escapeHtml(value) : identityPlaceholder}</td></tr>`;
+  const adminIdentityRows = isAdmin
+    ? [
+        identityRow(
+          "Anthropic identity name",
+          agent.anthropicIdentityName,
+          true,
+        ),
+        identityRow(
+          "Service account ID",
+          agent.anthropicServiceAccountId,
+          true,
+        ),
+        identityRow(
+          "Federation rule ID",
+          agent.anthropicFederationRuleId,
+          true,
+        ),
+      ].join("\n        ")
+    : "";
   const identitySection = `<div class="card">
       <div class="card-title">Owner &amp; identities${renderHelpTip("owner-identities", "owner and identities")}</div>
       <table class="detail-table"><tbody>
         ${identityRow("Owner email", agent.ownerEmail, false)}
-        ${identityRow("Anthropic identity name", agent.anthropicIdentityName, true)}
-        ${identityRow("Service account ID", agent.anthropicServiceAccountId, true)}
-        ${identityRow("Federation rule ID", agent.anthropicFederationRuleId, true)}
+        ${adminIdentityRows}
         ${isAdmin ? renderGithubUsernameRow(agent.id, agent.githubUsername, usernameReason) : ""}
       </tbody></table>
     </div>`;
@@ -2762,7 +2780,7 @@ export function renderAgentDetailPage(
     automation: cronJobsSection,
     configuration: `${templateCard}${envVarsSection}${
       opts?.credentialRoutes
-        ? renderCredentialRoutesCard(opts.credentialRoutes)
+        ? renderCredentialRoutesCard(opts.credentialRoutes, isAdmin)
         : ""
     }${opts?.servicesCard ? renderAgentServicesCard(agent.id, opts.servicesCard) : ""}${reposSection}${(opts?.configurationCardsHtml ?? []).join("")}${agentPolicySection}`,
     access: `${identitySection}${canManage ? membersSection : ""}${authorAllowlistReviewSection}${authorAllowlistPatchSection}${slackSection}${githubSection}${tokensSection}`,

@@ -146,6 +146,56 @@ describe("Credential routes card", () => {
     expect(html).not.toContain("credential-route-groups/api");
   });
 
+  for (const role of ["owner", "member"] as const) {
+    it(`hides generated routes from a non-admin ${role}, keeps custom ones`, async () => {
+      const { app } = setup({
+        scope: {
+          kind: "scoped",
+          accountId: "acct-1",
+          agentIds: [AGENT_ID],
+          role,
+        },
+      });
+      const html = await (await page(app, memberCookie)).text();
+      const card = html.slice(html.indexOf('id="credential-routes-card"'));
+      expect(card).toContain("widgets");
+      expect(card).not.toContain("task-store");
+      expect(card).not.toContain("http://chat.example.svc:3000");
+      expect(card).not.toContain("Platform-managed routes");
+      expect(card).not.toContain("generated");
+    });
+  }
+
+  it("shows generated routes to a platform admin in a collapsed section", async () => {
+    const { app } = setup();
+    const html = await (await page(app)).text();
+    const card = html.slice(html.indexOf('id="credential-routes-card"'));
+    expect(card).toContain("Platform-managed routes");
+    expect(card).toMatch(/<details id="credential-routes-platform">/);
+    const platform = card.slice(card.indexOf("<details"));
+    expect(platform).toContain("task-store");
+    expect(card.indexOf("widgets")).toBeLessThan(card.indexOf("<details"));
+  });
+
+  it("shows the custom-only empty state to a non-admin when only platform routes exist", async () => {
+    const base = makeMockDeps();
+    const app = createAdminUIApp(
+      makeMockDeps({
+        callerScopeResolver: async () => ({
+          kind: "scoped",
+          accountId: "acct-1",
+          agentIds: [AGENT_ID],
+          role: "owner",
+        }),
+        agentEnvService: base.agentEnvService,
+        agentCredentialRouteService: { list: async () => [ROUTES[2]!] },
+      }),
+    );
+    const html = await (await page(app, memberCookie)).text();
+    expect(html).toContain("No custom credential routes.");
+    expect(html).not.toContain("task-store");
+  });
+
   it("hides the card when the service is not wired", async () => {
     const app = createAdminUIApp(makeMockDeps());
     const html = await (await page(app)).text();

@@ -2412,6 +2412,49 @@ describe("admin UI — owner and Anthropic identity section (PAI-2.5)", () => {
     expect(html).toContain("fdrl_01XYZ");
   });
 
+  for (const role of ["owner", "member"] as const) {
+    it(`GET access hides the identity rows from a non-admin ${role}, keeps owner email`, async () => {
+      const deps = identityDeps({
+        ownerEmail: "jane.doe@example.com",
+        anthropicIdentityName: "shipwright-test-agent",
+        anthropicServiceAccountId: "svac_01ABC",
+        anthropicFederationRuleId: "fdrl_01XYZ",
+      });
+      const app = createAdminUIApp({
+        ...deps,
+        callerScopeResolver: async () => ({
+          kind: "scoped",
+          accountId: "acct-1",
+          agentIds: [AGENT_ID],
+          role,
+        }),
+      });
+      const nonAdminCookie = await makeSessionCookie(
+        undefined,
+        "sub",
+        "member@example.com",
+        false,
+      );
+      const res = await app.request(`/admin/agents/${AGENT_ID}/access`, {
+        headers: { Cookie: `admin_session=${nonAdminCookie}` },
+      });
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      expect(html).toContain("Owner email");
+      expect(html).toContain("jane.doe@example.com");
+      for (const hidden of [
+        "Anthropic identity name",
+        "shipwright-test-agent",
+        "Service account ID",
+        "svac_01ABC",
+        "Federation rule ID",
+        "fdrl_01XYZ",
+      ]) {
+        expect(html).not.toContain(hidden);
+      }
+    });
+  }
+
   it("GET /admin/agents/:id HTML-escapes identity values", async () => {
     const app = createAdminUIApp(
       identityDeps({
