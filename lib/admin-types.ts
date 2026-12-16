@@ -6776,7 +6776,7 @@ export interface paths {
         put?: never;
         /**
          * Re-resolve an image's tag
-         * @description Admin or the account owner. Resolves the stored tag again and records the new digest, resolution time and platform base version (when readable). The stored image is unchanged when resolution fails.
+         * @description Admin, a platform.ops key or the account owner. Resolves the stored tag again and records the new digest, resolution time and platform base version (when readable). The stored image is unchanged when resolution fails.
          */
         post: {
             parameters: {

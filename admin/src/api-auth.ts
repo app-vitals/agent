@@ -144,6 +144,9 @@ export const PLATFORM_OPS_ROUTES: readonly PlatformOpsRoute[] = [
   // Fleet-wide: reconciles every managed agent, and in per-agent identity
   // mode can migrate agent identities. Handler gate: admin or platform.ops.
   { method: "POST", path: "/agents/reconcile" },
+  // Re-reads an image tag's digest; changes no agent. Handler gate: admin,
+  // platform.ops or the account owner. Every other account route stays 403.
+  { method: "POST", path: "/accounts/{accountId}/images/{imageId}/re-resolve" },
 ];
 
 /**

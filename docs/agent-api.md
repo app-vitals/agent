@@ -62,9 +62,10 @@ mutating routes a `platform.ops` key may call:
 | `POST` | `/agents/{id}/chat-credentials` | Also matches deeper paths. Flag-gated. |
 | `DELETE` | `/agents/{id}/chat-credentials` | Also matches deeper paths, e.g. `/agents/{id}/chat-credentials/{tokenId}`. Flag-gated. |
 | `POST` | `/agents/reconcile` | Fleet-wide: reconciles every managed agent. The handler admits admin and `platform.ops` callers. |
+| `POST` | `/accounts/{accountId}/images/{imageId}/re-resolve` | Re-reads the stored tag's digest; changes no agent. The handler admits admin, `platform.ops` and the account owner. The audit event `account.image.re-resolve` records the calling key's name. Every other registry and image write stays 403 for `platform.ops`. |
 
 Every other mutating route (env writes, agent create/delete/provision, tokens,
-federation, accounts) stays 403 for both platform scopes.
+federation, other account routes) stays 403 for both platform scopes.
 
 `AGENT_CROSS_ROUTES` (`POST /agents/{id}/ask`) is the one route an `<agentId>`
 key may call on another agent's path; see [Security posture](#security-posture).

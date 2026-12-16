@@ -1019,6 +1019,12 @@ describe("createAdminAuthMiddleware — platform scopes", () => {
     expect(
       PLATFORM_OPS_ROUTES.map((r) => `${r.method} ${r.path}`),
     ).not.toContain("PUT /agents/{id}/credential-route-groups/{group}");
+    const accounts = PLATFORM_OPS_ROUTES.filter((r) =>
+      r.path.startsWith("/accounts"),
+    ).map((r) => `${r.method} ${r.path}`);
+    expect(accounts).toEqual([
+      "POST /accounts/{accountId}/images/{imageId}/re-resolve",
+    ]);
   });
 });
 

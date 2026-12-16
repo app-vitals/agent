@@ -31,6 +31,7 @@ import {
   createAdminAuthFactory,
   createOwnerAwareAuthFactory,
   isPlatformCaller,
+  isPlatformOpsCaller,
   requireAccountConfigure,
 } from "./api-auth.ts";
 import { stageConfigAudit } from "./audit-config-detail.ts";
@@ -337,7 +338,7 @@ const reResolveImageRoute = createRoute({
   tags: ["accounts"],
   summary: "Re-resolve an image's tag",
   description:
-    "Admin or the account owner. Resolves the stored tag again and records the new digest, resolution time and platform base version (when readable). The stored image is unchanged when resolution fails.",
+    "Admin, a platform.ops key or the account owner. Resolves the stored tag again and records the new digest, resolution time and platform base version (when readable). The stored image is unchanged when resolution fails.",
   request: { params: ImageParamSchema },
   responses: {
     200: {
@@ -532,7 +533,7 @@ export function createAccountImagesApp(
 
   app.openapi(reResolveImageRoute, async (c) => {
     const { accountId, imageId } = c.req.valid("param");
-    requireWrite(c, accountId);
+    if (!isPlatformOpsCaller(c)) requireWrite(c, accountId);
     const image = await registration.reResolve(accountId, imageId);
     return c.json(serializeImage(image), 200);
   });
