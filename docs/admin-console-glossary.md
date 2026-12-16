@@ -237,7 +237,9 @@ The repository is not covered by the GitHub App installation, so the agent canno
 
 Add the repository to the installation in GitHub's settings.
 
-### Settings: accounts
+### Settings: All accounts
+
+The Platform section of the Settings sidebar, visible to platform admins only.
 
 <h4 id="account-status">Status</h4>
 
