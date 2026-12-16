@@ -1,0 +1,136 @@
+/**
+ * runtime/runtime-credentials.unit.test.ts
+ * Fallback order (record first, then the env bundle) and the fetch source's
+ * failure handling: 404/503 mean "no record", other failures keep the last
+ * good values, and nothing logged carries a value.
+ */
+
+import { describe, expect, it } from "bun:test";
+import {
+  RuntimeCredentialSource,
+  withRuntimeCredentials,
+} from "./runtime-credentials.ts";
+
+describe("withRuntimeCredentials", () => {
+  it("prefers a record value over the bundle value", () => {
+    expect(
+      withRuntimeCredentials(
+        { SLACK_BOT_TOKEN: "xoxb-bundle", SLACK_APP_TOKEN: "xapp-bundle" },
+        { SLACK_BOT_TOKEN: "xoxb-record" },
+      ),
+    ).toEqual({
+      SLACK_BOT_TOKEN: "xoxb-record",
+      SLACK_APP_TOKEN: "xapp-bundle",
+    });
+  });
+
+  it("falls back to the bundle when the record is empty or has an empty value", () => {
+    const bundle = { SLACK_BOT_TOKEN: "xoxb-bundle" };
+    expect(withRuntimeCredentials(bundle, {})).toEqual(bundle);
+    expect(withRuntimeCredentials(bundle, { SLACK_BOT_TOKEN: "" })).toEqual(
+      bundle,
+    );
+  });
+
+  it("adds a record-only value the bundle lacks, and leaves the inputs alone", () => {
+    const bundle = { OTHER: "o" };
+    const record = { SLACK_APP_TOKEN: "xapp-record" };
+    expect(withRuntimeCredentials(bundle, record)).toEqual({
+      OTHER: "o",
+      SLACK_APP_TOKEN: "xapp-record",
+    });
+    expect(bundle).toEqual({ OTHER: "o" });
+  });
+});
+
+function source(responses: Array<Response | Error>, logs: string[] = []) {
+  const calls: Array<{ url: string; auth: string | null }> = [];
+  const fetchFn = (async (url: string, init?: RequestInit) => {
+    calls.push({
+      url,
+      auth: new Headers(init?.headers).get("Authorization"),
+    });
+    const next = responses.shift();
+    if (!next || next instanceof Error) throw next ?? new Error("no response");
+    return next;
+  }) as unknown as typeof fetch;
+  const src = new RuntimeCredentialSource({
+    apiUrl: "http://admin.example.test/",
+    agentId: "agent 1",
+    apiKey: "runtime-key",
+    fetch: fetchFn,
+    log: (m) => logs.push(m),
+  });
+  return { src, calls };
+}
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+
+describe("RuntimeCredentialSource", () => {
+  it("fetches the runtime-only resolved view with the runtime key", async () => {
+    const { src, calls } = source([
+      json({ credentials: { SLACK_BOT_TOKEN: "xoxb-record" } }),
+    ]);
+    expect(await src.refresh()).toEqual({ SLACK_BOT_TOKEN: "xoxb-record" });
+    expect(calls).toEqual([
+      {
+        url: "http://admin.example.test/agents/agent%201/runtime-credentials/resolved",
+        auth: "Bearer runtime-key",
+      },
+    ]);
+  });
+
+  it("treats 404 and 503 as no record", async () => {
+    const { src } = source([
+      json({ credentials: { SLACK_BOT_TOKEN: "xoxb-record" } }),
+      json({ error: "not found" }, 404),
+      json({ credentials: { SLACK_BOT_TOKEN: "xoxb-record" } }),
+      json({ error: "not configured" }, 503),
+    ]);
+    await src.refresh();
+    expect(await src.refresh()).toEqual({});
+    await src.refresh();
+    expect(await src.refresh()).toEqual({});
+  });
+
+  it("keeps the last good values on a network error, a 500, non-JSON or a malformed body, logging no value", async () => {
+    const logs: string[] = [];
+    const { src } = source(
+      [
+        json({ credentials: { SLACK_BOT_TOKEN: "xoxb-record" } }),
+        new Error("connect ECONNREFUSED xoxb-record"),
+        json({ error: "boom" }, 500),
+        new Response("not json", { status: 200 }),
+        json({ credentials: { SLACK_BOT_TOKEN: 5 } }),
+      ],
+      logs,
+    );
+    await src.refresh();
+    for (let i = 0; i < 4; i++) {
+      expect(await src.refresh()).toEqual({ SLACK_BOT_TOKEN: "xoxb-record" });
+    }
+    expect(logs).toHaveLength(4);
+    expect(logs.join("\n")).not.toContain("xoxb-record");
+  });
+
+  it("is empty before the first good fetch, and makes no call without a key", async () => {
+    const { src } = source([new Error("down")]);
+    expect(await src.refresh()).toEqual({});
+    let called = false;
+    const keyless = new RuntimeCredentialSource({
+      apiUrl: "http://admin.example.test",
+      agentId: "a",
+      apiKey: "",
+      fetch: (async () => {
+        called = true;
+        return json({ credentials: {} });
+      }) as unknown as typeof fetch,
+    });
+    expect(await keyless.refresh()).toEqual({});
+    expect(called).toBe(false);
+  });
+});

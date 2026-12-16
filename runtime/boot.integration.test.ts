@@ -120,6 +120,8 @@ interface Booted {
 function bootAgent(env: Record<string, string>): Booted {
   // The driver is the equivalent of the repo's index.ts, plus one extension
   // that records onConfigSync calls so we can see the extension seam fire.
+  // onConfigSync runs after syncConfig() applied the env, so it also records
+  // the synced SLACK_BOT_TOKEN (slack-env.log) to observe the real merge.
   const driver = join(tmpRoot, "driver.ts");
   const bootPath = join(import.meta.dir, "boot.ts");
   writeFileSync(
@@ -128,8 +130,10 @@ function bootAgent(env: Record<string, string>): Booted {
 import { startAgent } from ${JSON.stringify(bootPath)};
 await startAgent([
   () => ({
-    onConfigSync: (bundle: { specialty: string }) =>
-      appendFileSync(${JSON.stringify(join(tmpRoot, "ext.log"))}, "onConfigSync:" + bundle.specialty + "\\n"),
+    onConfigSync: (bundle: { specialty: string }) => {
+      appendFileSync(${JSON.stringify(join(tmpRoot, "ext.log"))}, "onConfigSync:" + bundle.specialty + "\\n");
+      appendFileSync(${JSON.stringify(join(tmpRoot, "slack-env.log"))}, "SLACK_BOT_TOKEN=" + (process.env.SLACK_BOT_TOKEN ?? "") + "\\n");
+    },
   }),
 ]);
 `,
@@ -299,6 +303,68 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         expect(b.output()).toContain(
           "[config-sync] updated: BOOT_TEST_SYNCED_VAR",
         );
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "config sync lays the runtime-only credential record over the env bundle (record wins)",
+    async () => {
+      const resolvedAuth: string[] = [];
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () =>
+          Response.json({
+            ...BUNDLE,
+            env: { ...BUNDLE.env, SLACK_BOT_TOKEN: "xoxb-bundle" },
+          }),
+        [`GET /agents/${AGENT_ID}/runtime-credentials/resolved`]: (req) => {
+          resolvedAuth.push(req.headers.get("authorization") ?? "");
+          return Response.json({
+            credentials: { SLACK_BOT_TOKEN: "xoxb-record" },
+          });
+        },
+      });
+      const b = bootAgent(adminEnv(admin));
+      try {
+        await b.waitFor("[agent] cron sync started");
+        expect(admin.requests).toContain(
+          `GET /agents/${AGENT_ID}/runtime-credentials/resolved`,
+        );
+        expect(resolvedAuth).toEqual([`Bearer ${API_KEY}`]);
+        const synced = readFileSync(join(tmpRoot, "slack-env.log"), "utf8");
+        expect(synced).toBe("SLACK_BOT_TOKEN=xoxb-record\n");
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "config sync falls back to the env bundle when the admin has no record (404)",
+    async () => {
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () =>
+          Response.json({
+            ...BUNDLE,
+            env: { ...BUNDLE.env, SLACK_BOT_TOKEN: "xoxb-bundle" },
+          }),
+      });
+      const b = bootAgent(adminEnv(admin));
+      try {
+        await b.waitFor("[agent] cron sync started");
+        expect(admin.requests).toContain(
+          `GET /agents/${AGENT_ID}/runtime-credentials/resolved`,
+        );
+        const synced = readFileSync(join(tmpRoot, "slack-env.log"), "utf8");
+        expect(synced).toBe("SLACK_BOT_TOKEN=xoxb-bundle\n");
       } finally {
         b.proc.kill("SIGKILL");
         await b.exited;

@@ -56,6 +56,11 @@ RUN bun admin/src/move-accounts.ts --help > /dev/null
 # anything it imports is missing.
 RUN bun admin/src/secret-crypto-report.ts --help > /dev/null
 
+# The Slack token migration tool (docs/encryption-at-rest.md) runs inside this
+# image; loading its --help fails the build if the script or anything it
+# imports is missing.
+RUN bun admin/src/migrate-slack-runtime-credentials.ts --help > /dev/null
+
 EXPOSE 3000
 
 USER 1000

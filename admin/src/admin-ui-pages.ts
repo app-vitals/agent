@@ -1182,15 +1182,32 @@ export interface AgentSetupStep {
 }
 
 /**
+ * The env keys with the runtime credential record's names added (masked), so
+ * a connect signal sees a token stored in either place.
+ */
+function withRuntimeCredentialNames<T>(
+  envVars: Record<string, T>,
+  names: readonly string[] | undefined,
+): Record<string, T | string> {
+  if (!names || names.length === 0) return envVars;
+  const out: Record<string, T | string> = { ...envVars };
+  for (const name of names) if (!(name in out)) out[name] = "***";
+  return out;
+}
+
+/**
  * Setup steps derived from the agent's env keys and GitHub App, the same
- * signals the agent page connect cards hide on: SLACK_APP_TOKEN for Slack, a
- * GitHub App row or GH_TOKEN for GitHub. Pure and stateless.
+ * signals the agent page connect cards hide on: SLACK_APP_TOKEN for Slack
+ * (env bundle or runtime credential record), a GitHub App row or GH_TOKEN for
+ * GitHub. Pure and stateless.
  */
 export function deriveAgentSetupSteps(
   agentId: string,
   envVars: Record<string, unknown>,
   githubApp?: GitHubAppPrimary | null,
+  runtimeCredentialNames?: readonly string[],
 ): AgentSetupStep[] {
+  envVars = withRuntimeCredentialNames(envVars, runtimeCredentialNames);
   const hasApp = githubApp != null;
   const href = agentSectionPath(agentId, "access");
   return [
@@ -1633,6 +1650,12 @@ export interface RenderAgentDetailPageOptions {
    */
   slackConfigTokenWorkspaceMismatch?: boolean;
   /**
+   * Names stored in the agent's runtime-only credential record (no values).
+   * A connect action whose env key is here counts as connected, the same as
+   * an env bundle key.
+   */
+  runtimeCredentialNames?: readonly string[];
+  /**
    * IRM-1.4: every repo (owner/repo) on the agent App's installation, when it
    * could be listed. Absent means unknown: no coverage warning is shown.
    */
@@ -1872,15 +1895,20 @@ export function renderAgentDetailPage(
       : `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
         ${items.join("\n        ")}
       </div>`;
+  // A key stored in the runtime credential record counts as set.
+  const connectEnv = withRuntimeCredentialNames(
+    envVars,
+    opts?.runtimeCredentialNames,
+  );
   const slackConnectActionsHtml = connectActionsDiv(
     slackConnectActionConfigs
-      .map((cfg) => renderConnectAction(envVars, cfg, hasGithubApp))
+      .map((cfg) => renderConnectAction(connectEnv, cfg, hasGithubApp))
       .filter(Boolean),
   );
   const githubConnectActionsHtml = connectActionsDiv(
     [
       ...githubConnectActionConfigs.map((cfg) =>
-        renderConnectAction(envVars, cfg, hasGithubApp),
+        renderConnectAction(connectEnv, cfg, hasGithubApp),
       ),
       renderAddAnotherOrgAction(agent.id, opts?.githubApp ?? null),
     ].filter(Boolean),

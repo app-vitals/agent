@@ -134,7 +134,13 @@ See `agent-key-files.md` for each module's contract.
 
 Slack is optional. With no `SLACK_BOT_TOKEN`/`SLACK_APP_TOKEN` the agent runs
 chat-only, and `slack-startup.ts` (`startSlackIfPossible`) starts Bolt exactly
-once whenever a later config sync supplies the credentials.
+once whenever a later config sync supplies the credentials. Each config sync
+also fetches the runtime-only credential record
+(`GET /agents/{id}/runtime-credentials/resolved`, runtime key,
+`runtime-credentials.ts`) and lays its non-empty values over the env bundle
+before applying it to `process.env`: the record wins, the bundle is the
+fallback. A failed fetch keeps the last good values; a 404 or 503 (an admin
+without the record) means no record.
 
 ## Configuration, running Claude and entry points
 

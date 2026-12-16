@@ -112,6 +112,16 @@ export const SECRET_STORE_INVENTORY: readonly SecretStoreEntry[] = [
       "AgentCredentialRouteService (agent-credential-routes.ts) crypto.encrypt, sourceKind 'literal' only",
   },
   {
+    model: "AgentRuntimeCredential",
+    column: "valueEncrypted",
+    storage: { kind: "string-column" },
+    plaintext: "string",
+    reader:
+      "AgentRuntimeCredentialService (agent-runtime-credentials.ts) crypto.decrypt, resolve() only",
+    writer:
+      "AgentRuntimeCredentialService (agent-runtime-credentials.ts) crypto.encrypt",
+  },
+  {
     model: "McpOAuthConnection",
     column: "clientSecretEncrypted",
     storage: { kind: "string-column" },

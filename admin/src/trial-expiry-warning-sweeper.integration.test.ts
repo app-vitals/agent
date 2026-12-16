@@ -236,6 +236,51 @@ describe("TrialExpiryWarningSweeper", () => {
     expect(noChannel.trialExpiryWarnedAt).toBeNull();
   });
 
+  it("prefers the runtime credential record's bot token over the env bundle's", async () => {
+    const agentA = makeAgent({ id: "agent-a", trialExpiresAt: daysFromNow(1) });
+    const deps = buildDeps([agentA]);
+    const sweeper = new TrialExpiryWarningSweeper({
+      ...deps,
+      runtimeCredentials: {
+        resolve: async () => ({ SLACK_BOT_TOKEN: "xoxb-from-record" }),
+      },
+    });
+
+    await sweeper.tick();
+
+    expect(deps.sends.map((x) => x.botToken)).toEqual(["xoxb-from-record"]);
+  });
+
+  it("uses the record's bot token when the bundle has none, and the bundle when the record is unreadable", async () => {
+    const recordOnly = makeAgent({
+      id: "agent-record",
+      trialExpiresAt: daysFromNow(1),
+      slackBotToken: undefined,
+    });
+    const unreadable = makeAgent({
+      id: "agent-unreadable",
+      trialExpiresAt: daysFromNow(1),
+    });
+    const deps = buildDeps([recordOnly, unreadable]);
+    const sweeper = new TrialExpiryWarningSweeper({
+      ...deps,
+      runtimeCredentials: {
+        resolve: async (agentId: string) => {
+          if (agentId === "agent-unreadable") throw new Error("decrypt");
+          return { SLACK_BOT_TOKEN: "xoxb-record-only" };
+        },
+      },
+    });
+
+    const result = await sweeper.tick();
+
+    expect(result.warned).toBe(2);
+    expect(deps.sends.map((x) => x.botToken).sort()).toEqual([
+      "xoxb-fake-token-agent-unreadable",
+      "xoxb-record-only",
+    ]);
+  });
+
   it("does not stamp trialExpiryWarnedAt when the Slack send fails, so the next tick retries", async () => {
     const agentA = makeAgent({ id: "agent-a", trialExpiresAt: daysFromNow(1) });
     const deps = buildDeps([agentA], { sendResult: () => false });
