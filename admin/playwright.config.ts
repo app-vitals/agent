@@ -32,7 +32,7 @@ export default defineConfig({
       retries: 0,
       // `context.request` calls carry neither Sec-Fetch-Site nor Origin, which
       // the console origin check (enforce by default) refuses; a real browser
-      // always sends one. Send the header a same-origin browser would, so the
+      // always sends one. Send the header a same-origin browser sends, so the
       // authz specs that expect 403 from the role checks are not satisfied by
       // the origin check instead.
       use: {
