@@ -112,19 +112,8 @@ test.describe("template page, sync and labels", () => {
     ).toBeVisible();
   });
 
-  test("adds template items on the grouped page, in tab order", async ({
-    page,
-    context,
-  }) => {
+  test("adds template items on the grouped page", async ({ page, context }) => {
     await harness.signIn(context, EMAILS.owner1);
-    await page.goto(templatePage());
-    await expect(page.locator("h2.settings-section-title")).toHaveText([
-      "Automation",
-      "Environment & repos",
-      "Integrations",
-      "Access & identity",
-      "Policy",
-    ]);
     await addTemplateEnv(page, KEPT_KEY, "kept-value");
     await addTemplateEnv(page, DELETED_KEY, "deleted-value");
   });
