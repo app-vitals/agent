@@ -59,6 +59,11 @@ import type {
   TemplateSettingDrift,
   TemplateSettingKey,
 } from "./agent-template-items.ts";
+import type {
+  TemplateLeftAloneKind,
+  TemplateReconcileCounts,
+  TemplateReconcilePreview,
+} from "./agent-template-reconcile.ts";
 import { isAudioFilename } from "./attachment-validation.ts";
 import { parseChatMarkers } from "./chat-markers.ts";
 import type { CronHelpLookup } from "./cron-help.ts";
@@ -1252,6 +1257,123 @@ export function renderAgentSetupPage(
   });
 }
 
+const TEMPLATE_SYNC_KIND_LABELS: Readonly<
+  Record<TemplateLeftAloneKind, string>
+> = {
+  env: "Environment variables",
+  tool: "Tools",
+  plugin: "Plugins",
+  cron: "Crons",
+  marketplace: "Marketplaces",
+};
+
+export interface RenderTemplateSyncPageOptions {
+  agent: RenderAgentSetupPageOptions;
+  preview: TemplateReconcilePreview;
+  detached: boolean;
+}
+
+/** GET /admin/agents/:id/template/sync: the no-write preview and confirm form. */
+export function renderTemplateSyncPage(
+  userName: string,
+  opts: RenderTemplateSyncPageOptions,
+): string {
+  const { agent, preview } = opts;
+  const agentPath = `/admin/agents/${escapeHtml(agent.id)}`;
+  const back = agentSectionPath(agent.id, "general");
+  const kinds = Object.keys(
+    TEMPLATE_SYNC_KIND_LABELS,
+  ) as TemplateLeftAloneKind[];
+  const countsOf = (kind: TemplateLeftAloneKind): TemplateReconcileCounts =>
+    preview.counts[kind] ?? { created: 0, updated: 0, adopted: 0, deleted: 0 };
+  const rows = kinds
+    .map((kind) => {
+      const c = countsOf(kind);
+      const left = preview.leftAlone[kind];
+      return `<tr data-kind="${kind}" data-left-alone="${left}">
+        <td>${TEMPLATE_SYNC_KIND_LABELS[kind]}</td>
+        <td>${c.created}</td><td>${c.updated}</td><td>${c.adopted}</td><td>${c.deleted}</td>
+        <td>${left}</td>
+      </tr>`;
+    })
+    .join("\n");
+  const sc = preview.systemCrons;
+  const settingsHtml =
+    preview.settingDrift.length === 0
+      ? `<p style="font-size:13px">No settings differ from the template.</p>`
+      : `<ul style="font-size:13px">${preview.settingDrift
+          .map(
+            (d) =>
+              `<li><strong>${escapeHtml(TEMPLATE_SETTING_LABELS[d.key])}</strong>: agent ${d.agentValue ? "on" : "off"}, will become ${d.templateValue ? "on" : "off"}</li>`,
+          )
+          .join("")}</ul>`;
+  const conflictsHtml =
+    preview.conflicts.length === 0
+      ? ""
+      : `<h2 style="font-size:15px;margin-top:16px">Conflicts</h2>
+      <p style="font-size:13px">These template items are not applied.</p>
+      <ul id="template-sync-conflicts" style="font-size:13px">${preview.conflicts
+        .map(
+          (x) =>
+            `<li><span class="mono">${escapeHtml(x.kind)}</span> <span class="mono">${escapeHtml(x.key)}</span>: <span class="mono">${escapeHtml(x.reason)}</span></li>`,
+        )
+        .join("")}</ul>`;
+  const nothing = preview.status === "unknown_specialty";
+  const confirmHtml = nothing
+    ? `<div class="alert alert-warning">This agent's type has no template, so there is nothing to sync.</div>
+      <a class="btn btn-secondary" href="${escapeHtml(back)}">Back</a>`
+    : `<form method="POST" action="${agentPath}/template/sync">
+        <button type="submit" class="btn btn-primary">Confirm sync</button>
+        <a class="btn btn-secondary" style="margin-left:8px" href="${escapeHtml(back)}">Cancel</a>
+      </form>`;
+  return renderAdminPage({
+    title: `Sync with template — ${agent.name} — Shipwright Admin`,
+    body: `${renderAdminToolbar(userName, "/admin/agents")}
+  <div class="vos-page">
+    <div class="page-header">
+      <h1 class="page-title">Sync ${escapeHtml(agent.name)} with its template</h1>
+    </div>
+    <div class="card" id="template-sync-preview">
+      <p style="font-size:13px;margin-bottom:12px">Nothing has been changed yet. Custom rows and rows you deleted on purpose are left as they are${opts.detached ? "; the agent stays detached from its template" : ""}.</p>
+      <div class="data-table-wrapper"><table class="data-table">
+        <thead><tr><th>Kind</th><th>To add</th><th>To update</th><th>To adopt</th><th>To remove</th><th>Customized, left alone</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+      <p style="font-size:13px;margin-top:8px">System crons: ${sc.created} to add, ${sc.updated} to update, ${sc.deleted} to remove.</p>
+      <h2 style="font-size:15px;margin-top:16px">Settings</h2>
+      ${settingsHtml}
+      ${conflictsHtml}
+      <p style="font-size:13px;margin:16px 0">Phase methodology is applied after sync and is not shown here.</p>
+      ${confirmHtml}
+    </div>
+  </div>`,
+  });
+}
+
+/** GET /admin/agents/:id/template/reset: confirm before dropping every override. */
+export function renderTemplateResetConfirmPage(
+  userName: string,
+  agent: RenderAgentSetupPageOptions,
+): string {
+  const agentPath = `/admin/agents/${escapeHtml(agent.id)}`;
+  return renderAdminPage({
+    title: `Reset to template — ${agent.name} — Shipwright Admin`,
+    body: `${renderAdminToolbar(userName, "/admin/agents")}
+  <div class="vos-page">
+    <div class="page-header">
+      <h1 class="page-title">Reset ${escapeHtml(agent.name)} to its template</h1>
+    </div>
+    <div class="card">
+      <p style="font-size:13px;margin-bottom:12px">This drops every override of a key the template defines, so those rows return to the template value. Rows for keys the template does not define are kept.</p>
+      <form method="POST" action="${agentPath}/template/reset">
+        <button type="submit" class="btn btn-danger">Reset to template</button>
+        <a class="btn btn-secondary" style="margin-left:8px" href="${escapeHtml(agentSectionPath(agent.id, "general"))}">Cancel</a>
+      </form>
+    </div>
+  </div>`,
+  });
+}
+
 // biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const AGENT_SECTIONS = [
   "general",
@@ -1267,7 +1389,7 @@ export function isAgentSection(value: string): value is AgentSection {
   return (AGENT_SECTIONS as readonly string[]).includes(value);
 }
 
-const AGENT_SECTION_LABELS: Record<AgentSection, string> = {
+export const AGENT_SECTION_LABELS: Record<AgentSection, string> = {
   general: "Overview",
   automation: "Automation",
   environment: "Environment & repos",
@@ -1328,7 +1450,7 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/template/detach": "general",
   "/template/reattach": "general",
   "/template/reset": "general",
-  "/template/apply-settings": "general",
+  "/template/sync": "general",
   "/envs/delete": "environment",
   "/services": "environment",
   "/services/:service/reset": "environment",
@@ -1623,37 +1745,31 @@ export function renderAgentDetailPage(
   const settingDriftHtml =
     drift.length === 0
       ? ""
-      : `<div id="template-setting-drift" style="margin-top:12px">
-        <p style="font-size:13px;margin-bottom:8px">The template sets different values for: ${drift
+      : `<p id="template-setting-drift" style="font-size:13px;margin-top:12px">The template sets different values for: ${drift
           .map(
             (d) =>
               `<strong>${escapeHtml(TEMPLATE_SETTING_LABELS[d.key])}</strong> (agent ${onOff(d.agentValue)}, template ${onOff(d.templateValue)})`,
           )
-          .join(
-            "; ",
-          )}. Template settings apply only when an agent is created; they are not synced automatically.</p>
-        <form method="POST" action="${agentPath}/template/apply-settings">
-          <button type="submit" class="btn btn-secondary">Apply template settings</button>
-        </form>
-      </div>`;
+          .join("; ")}. Sync with template applies them.</p>`;
+  const syncButton = `<a class="btn btn-primary" href="${agentPath}/template/sync">Sync with template</a>`;
   const templateCard = tpl
     ? `<div class="card" id="template">
       <div class="card-title">Agent template${renderHelpTip("template-following-detached", "template following and detached")}${renderHelpTip("template-row-source", "template row sources")}</div>
       ${
         tpl.detached
           ? `<p style="font-size:13px;margin-bottom:12px"><span class="badge badge-gray">Detached from template</span>
-        Template changes no longer reach this agent. Reattaching reconciles it against the template now; your custom rows are kept.</p>
-      <form method="POST" action="${agentPath}/template/reattach">
-        <button type="submit" class="btn btn-primary">Reattach to template</button>
+        Template changes no longer reach this agent. Sync with template applies them once and keeps it detached; your custom rows are kept.</p>
+      ${syncButton}
+      <form method="POST" action="${agentPath}/template/reattach" style="display:inline;margin-left:8px">
+        <button type="submit" class="btn btn-secondary">Follow template again</button>
       </form>`
           : `<p style="font-size:13px;margin-bottom:12px"><span class="badge badge-template">Following template</span>
         Rows marked <em>Template</em> or <em>Built-in</em> are managed from Settings &gt; Templates; editing one makes it <em>Custom</em>.</p>
-      <form method="POST" action="${agentPath}/template/detach" style="display:inline">
-        <button type="submit" class="btn btn-secondary">Detach from template</button>
-      </form>${settingDriftHtml}
-      <form method="POST" action="${agentPath}/template/reset" style="display:inline;margin-left:8px">
-        <button type="submit" class="btn btn-secondary" title="Drop every override of a key the template defines">Reset all to template</button>
-      </form>`
+      ${syncButton}
+      <a class="btn btn-secondary" style="margin-left:8px" href="${agentPath}/template/reset" title="Drop every override of a key the template defines">Reset to template</a>
+      <form method="POST" action="${agentPath}/template/detach" style="display:inline;margin-left:8px">
+        <button type="submit" class="btn btn-secondary">Stop following template</button>
+      </form>${settingDriftHtml}`
       }
     </div>`
     : "";
