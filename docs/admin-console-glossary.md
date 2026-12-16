@@ -89,9 +89,13 @@ Following means a cron still tracks its template, so template changes flow into 
 
 Resetting a detached cron to its template makes it follow again and discards your local edits.
 
+On the agent's template card, Stop following template detaches the whole agent and Follow template again re-attaches it. Both are secondary to Sync with template, which works on a detached agent too and leaves it detached. Reset to template asks for confirmation first because it discards local edits.
+
 <h4 id="template-row-source">Row source</h4>
 
-Where a row on the agent page comes from. template: inherited from the agent template. custom: set on this agent and overrides the template. disabled: removed from this agent and not re-added by the template. from image: baked into the agent image.
+Where a row on the agent page comes from. Built-in: a default of the agent's specialist, such as the system crons. Template: inherited from an account template, which wins over the Built-in default of the same name. Custom: set on this agent and overrides the template. disabled: removed from this agent and not re-added by the template. from image: baked into the agent image.
+
+Sync with template shows a preview first, per kind: rows to add, update, adopt and remove, settings that would change, customized rows left alone, and conflicts. Nothing is written until you confirm. It never changes Custom rows or rows you deleted on purpose.
 
 Only an image update changes a from image row. See also [Badges](#badge-template).
 
@@ -193,9 +197,9 @@ See [not on installation](#badge-not-on-installation).
 
 <h4 id="badge-template">template</h4>
 
-The item came from a shared template rather than being created by hand on this agent.
+The item came from an account template rather than being created by hand on this agent. Rows that come from the specialist's own defaults are labeled Built-in instead.
 
-It follows the template until you detach it.
+It follows the template until you edit it (it then becomes Custom) or stop following the template.
 
 <h4 id="badge-custom">custom</h4>
 
