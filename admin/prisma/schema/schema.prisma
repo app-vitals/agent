@@ -1,5 +1,6 @@
 // Shipwright — Admin Service Schema
 // Owns: Agent, AgentEnv, AgentGitHubApp, AgentMcpServer, AgentCredentialRoute,
+// AgentRuntimeCredential,
 // McpOAuthConnection,
 // McpOAuthRequest, AgentCronJob, AgentTool, AgentToken,
 // AgentPlugin, AgentMarketplace, AgentTemplate, AgentTemplateItem, SlackConfigToken,
@@ -114,6 +115,7 @@ model Agent {
   githubApps       AgentGitHubApp[]
   mcpServers       AgentMcpServer[]
   credentialRoutes AgentCredentialRoute[]
+  runtimeCredentials AgentRuntimeCredential[]
   cronJobs         AgentCronJob[]
   tools            AgentTool[]
   tokens           AgentToken[]
@@ -244,6 +246,25 @@ model AgentCredentialRoute {
   enabled          Boolean  @default(true)
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
+
+  @@unique([agentId, name])
+  @@index([agentId])
+}
+
+// ─── Agent runtime credentials ───────────────────────────────────────────────
+// Secrets only the agent's runtime reads (the Slack bot/app tokens first),
+// one row per name. `valueEncrypted` is AES-256-GCM with the same TokenCrypto
+// as AgentEnv. Write-only for operators: reads return names only; the
+// decrypted values are served only by the runtime-only resolved endpoint.
+
+model AgentRuntimeCredential {
+  id             String   @id @default(cuid())
+  agentId        String
+  agent          Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  name           String   // e.g. 'SLACK_BOT_TOKEN'
+  valueEncrypted String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
   @@unique([agentId, name])
   @@index([agentId])

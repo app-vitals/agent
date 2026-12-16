@@ -1,0 +1,198 @@
+/**
+ * admin/src/agent-runtime-credentials.ts
+ * AgentRuntimeCredentialService — per-agent secrets that only the agent's
+ * runtime reads (the Slack bot and app tokens first).
+ *
+ * One row per (agent, name). Values are encrypted with the same TokenCrypto
+ * (AES-256-GCM via SHIPWRIGHT_ENCRYPTION_KEY) as AgentEnvService. The record is
+ * write-only for operators: list() and names() return names and timestamps,
+ * never a value; only resolve() decrypts, for the runtime-only resolved
+ * endpoint (and admin-side senders that already held the env value). A name
+ * must be on RUNTIME_CREDENTIAL_NAMES. Values never appear in an error message
+ * or log line.
+ *
+ * While the env bundle fallback exists, the runtime prefers a record value and
+ * falls back to the bundle (runtime/runtime-credentials.ts).
+ */
+
+import type { PrismaClient } from "../prisma/client/client.ts";
+import { type Clock, SystemClock } from "./clock.ts";
+import { ApiError, UnprocessableEntityError } from "./errors.ts";
+import {
+  failSecretRead,
+  SecretDecryptError,
+  type TokenCrypto,
+} from "./token-crypto.ts";
+
+/** The Slack tokens the runtime reads from the record. */
+export const SLACK_RUNTIME_CREDENTIAL_NAMES: readonly string[] = [
+  "SLACK_BOT_TOKEN",
+  "SLACK_APP_TOKEN",
+];
+
+/** Every name the record accepts. */
+export const RUNTIME_CREDENTIAL_NAMES: readonly string[] = [
+  ...SLACK_RUNTIME_CREDENTIAL_NAMES,
+];
+
+/** A stored runtime credential as operators see it: no value. */
+export interface AgentRuntimeCredentialView {
+  name: string;
+  updatedAt: string;
+}
+
+/** Whether `name` may be stored in the record. */
+export function isRuntimeCredentialName(name: string): boolean {
+  return RUNTIME_CREDENTIAL_NAMES.includes(name);
+}
+
+/**
+ * Validates a write. Names must be allowlisted and values non-empty strings.
+ * Messages name fields, never values.
+ */
+export function validateRuntimeCredentialValues(
+  values: Record<string, unknown>,
+): Record<string, string> {
+  const entries = Object.entries(values);
+  if (entries.length === 0) {
+    throw new UnprocessableEntityError(
+      "values must name at least one credential",
+    );
+  }
+  const out: Record<string, string> = {};
+  for (const [name, value] of entries) {
+    if (!isRuntimeCredentialName(name)) {
+      throw new UnprocessableEntityError(
+        `${name} is not a runtime credential; allowed: ${RUNTIME_CREDENTIAL_NAMES.join(", ")}`,
+      );
+    }
+    if (typeof value !== "string" || value.trim() === "") {
+      throw new UnprocessableEntityError(`${name} must be a non-empty string`);
+    }
+    out[name] = value;
+  }
+  return out;
+}
+
+/**
+ * The env a reader should use: the bundle env with every non-empty record
+ * value laid over it (record first, bundle as the fallback). Pure.
+ */
+export function withRuntimeCredentials(
+  bundleEnv: Readonly<Record<string, string>> | undefined,
+  record: Readonly<Record<string, string>> | undefined,
+): Record<string, string> {
+  const out: Record<string, string> = { ...(bundleEnv ?? {}) };
+  for (const [name, value] of Object.entries(record ?? {})) {
+    if (value) out[name] = value;
+  }
+  return out;
+}
+
+/**
+ * The record's decrypted values for an admin-side reader, or `{}` when no
+ * record is configured or it cannot be read (the bundle stays the fallback).
+ */
+export async function resolveRuntimeCredentialsOrEmpty(
+  service: Pick<AgentRuntimeCredentialService, "resolve"> | undefined,
+  agentId: string,
+): Promise<Record<string, string>> {
+  if (!service) return {};
+  try {
+    return await service.resolve(agentId);
+  } catch {
+    return {};
+  }
+}
+
+export class AgentRuntimeCredentialService {
+  constructor(
+    private prisma: PrismaClient,
+    private crypto: TokenCrypto,
+    private clock: Clock = SystemClock(),
+  ) {}
+
+  /** The agent's stored credentials by name. Names and timestamps only. */
+  async list(agentId: string): Promise<AgentRuntimeCredentialView[]> {
+    const rows = await this.prisma.agentRuntimeCredential.findMany({
+      where: { agentId },
+      select: { name: true, updatedAt: true },
+      orderBy: { name: "asc" },
+    });
+    return rows.map((r) => ({
+      name: r.name,
+      updatedAt: r.updatedAt.toISOString(),
+    }));
+  }
+
+  /** The names stored for the agent. */
+  async names(agentId: string): Promise<string[]> {
+    return (await this.list(agentId)).map((r) => r.name);
+  }
+
+  /**
+   * Upserts the given names (other stored names are unchanged). 422 for an
+   * unknown agent, an unknown name or an empty value.
+   */
+  async set(
+    agentId: string,
+    values: Record<string, string>,
+  ): Promise<AgentRuntimeCredentialView[]> {
+    const valid = validateRuntimeCredentialValues(values);
+    const agent = await this.prisma.agent.findUnique({
+      where: { id: agentId },
+      select: { id: true },
+    });
+    if (!agent) throw new UnprocessableEntityError("agent not found");
+    const now = this.clock.now();
+    await this.prisma.$transaction(
+      Object.entries(valid).map(([name, value]) => {
+        const valueEncrypted = this.crypto.encrypt(value);
+        return this.prisma.agentRuntimeCredential.upsert({
+          where: { agentId_name: { agentId, name } },
+          create: { agentId, name, valueEncrypted, updatedAt: now },
+          update: { valueEncrypted, updatedAt: now },
+        });
+      }),
+    );
+    return this.list(agentId);
+  }
+
+  /** Deletes the given names. Returns how many rows were removed. */
+  async delete(agentId: string, names: readonly string[]): Promise<number> {
+    const result = await this.prisma.agentRuntimeCredential.deleteMany({
+      where: { agentId, name: { in: [...names] } },
+    });
+    return result.count;
+  }
+
+  /**
+   * The decrypted values by name, for the runtime-only resolved endpoint.
+   * Throws a generic 500 (no ciphertext, no values) when a row cannot be
+   * decrypted.
+   */
+  async resolve(agentId: string): Promise<Record<string, string>> {
+    const rows = await this.prisma.agentRuntimeCredential.findMany({
+      where: { agentId },
+      select: { name: true, valueEncrypted: true },
+      orderBy: { name: "asc" },
+    });
+    const out: Record<string, string> = {};
+    try {
+      for (const row of rows) {
+        out[row.name] = this.crypto.decrypt(row.valueEncrypted);
+      }
+    } catch (err) {
+      if (err instanceof SecretDecryptError) {
+        failSecretRead(
+          err,
+          "AgentRuntimeCredential",
+          agentId,
+          "failed to decrypt runtime credentials",
+        );
+      }
+      throw new ApiError(500, "failed to decrypt runtime credentials");
+    }
+    return out;
+  }
+}

@@ -6,7 +6,10 @@
  */
 import { describe, expect, it } from "bun:test";
 import { sign } from "hono/jwt";
-import { SlackProvisioningService } from "./slack-provisioning-service.ts";
+import {
+  isSlackReinstall,
+  SlackProvisioningService,
+} from "./slack-provisioning-service.ts";
 
 const SECRET = "test-admin-session-secret-32-bytes!";
 const AGENT_ID = "agent-1";
@@ -120,5 +123,26 @@ describe("SlackProvisioningService deferred GitHub state", () => {
     expect(out.githubOrg).toBeUndefined();
     expect(out.ghAppPublic).toBeUndefined();
     expect(out.resumeGithub).toBeUndefined();
+  });
+});
+
+describe("isSlackReinstall", () => {
+  it("is false when neither the record nor the bundle has the app token", () => {
+    expect(isSlackReinstall(undefined, [])).toBe(false);
+    expect(
+      isSlackReinstall({ SLACK_BOT_TOKEN: "xoxb-a" }, ["SLACK_BOT_TOKEN"]),
+    ).toBe(false);
+  });
+
+  it("is true when the record has the app token", () => {
+    expect(isSlackReinstall(undefined, ["SLACK_APP_TOKEN"])).toBe(true);
+  });
+
+  it("is true when only the bundle has the app token", () => {
+    expect(isSlackReinstall({ SLACK_APP_TOKEN: "xapp-a" }, [])).toBe(true);
+  });
+
+  it("ignores an empty bundle value", () => {
+    expect(isSlackReinstall({ SLACK_APP_TOKEN: "" }, [])).toBe(false);
   });
 });

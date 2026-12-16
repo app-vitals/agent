@@ -131,6 +131,7 @@ function makeService(opts?: {
   } | null>;
   getDetail?: () => Promise<AgentDetail | null>;
   slackConfigTokens?: SlackConfigTokenResolver;
+  runtimeCredentials?: FakeRuntimeCredentials;
 }): SlackProvisioningService {
   const patchCalls = opts?.patchCalls ?? [];
   const reconcileCalls = opts?.reconcileCalls ?? [];
@@ -198,7 +199,27 @@ function makeService(opts?: {
     ...(opts?.slackConfigTokens
       ? { slackConfigTokens: opts.slackConfigTokens }
       : {}),
+    ...(opts?.runtimeCredentials
+      ? { runtimeCredentials: opts.runtimeCredentials }
+      : {}),
   });
+}
+
+/** In-memory runtime credential record double: records every set() call. */
+class FakeRuntimeCredentials {
+  readonly setCalls: Array<{
+    agentId: string;
+    values: Record<string, string>;
+  }> = [];
+  constructor(private stored: string[] = []) {}
+  async names(): Promise<string[]> {
+    return [...this.stored];
+  }
+  async set(agentId: string, values: Record<string, string>) {
+    this.setCalls.push({ agentId, values });
+    this.stored = [...new Set([...this.stored, ...Object.keys(values)])];
+    return this.stored.map((name) => ({ name, updatedAt: "" }));
+  }
 }
 
 /** Records the token each createAppManifest call received; can reject the first. */
@@ -644,6 +665,56 @@ describe("SlackProvisioningService.completeConnect", () => {
     });
   });
 
+  it("with the runtime credential record → stores SLACK_BOT_TOKEN there, not in the env bundle", async () => {
+    const patchCalls: PatchCall[] = [];
+    const runtimeCredentials = new FakeRuntimeCredentials();
+    const service = makeService({ patchCalls, runtimeCredentials });
+
+    const result = await service.completeConnect(
+      await makeProvisionStateToken(),
+      "valid-oauth-code",
+      CONNECT_SLACK_CALLBACK,
+    );
+
+    expect(result.outcome).toBe("needs_app_token");
+    expect(runtimeCredentials.setCalls).toEqual([
+      {
+        agentId: AGENT_ID,
+        values: { SLACK_BOT_TOKEN: "xoxb-test-cassette-bot-token" },
+      },
+    ]);
+    expect(patchCalls).toEqual([]);
+  });
+
+  it("reinstall detected from the record alone (bundle has no SLACK_APP_TOKEN)", async () => {
+    const service = makeService({
+      runtimeCredentials: new FakeRuntimeCredentials(["SLACK_APP_TOKEN"]),
+    });
+    const result = await service.completeConnect(
+      await makeProvisionStateToken(),
+      "valid-oauth-code",
+      CONNECT_SLACK_CALLBACK,
+    );
+    expect(result.outcome).toBe("reinstalled");
+  });
+
+  it("reinstall detected from the bundle alone while the record is configured but empty", async () => {
+    const service = makeService({
+      runtimeCredentials: new FakeRuntimeCredentials(),
+      getConfigBundle: async () => ({
+        env: { SLACK_APP_TOKEN: "xapp-bundle" },
+        agentId: AGENT_ID,
+        allowedTools: [],
+      }),
+    });
+    const result = await service.completeConnect(
+      await makeProvisionStateToken(),
+      "valid-oauth-code",
+      CONNECT_SLACK_CALLBACK,
+    );
+    expect(result.outcome).toBe("reinstalled");
+  });
+
   it("missing state cookie → invalid_state outcome, no Slack call, no env write", async () => {
     const patchCalls: PatchCall[] = [];
     const service = makeService({ patchCalls });
@@ -812,6 +883,32 @@ describe("SlackProvisioningService.saveAppToken", () => {
       "xapp-1-TEST-fake-socket-token",
     );
     expect(patchCalls[0].secretKeys).toContain("SLACK_APP_TOKEN");
+    expect(reconcileCalls).toContain(AGENT_ID);
+  });
+
+  it("with the runtime credential record → stores SLACK_APP_TOKEN there, not in the env bundle", async () => {
+    const patchCalls: PatchCall[] = [];
+    const reconcileCalls: string[] = [];
+    const runtimeCredentials = new FakeRuntimeCredentials();
+    const service = makeService({
+      patchCalls,
+      reconcileCalls,
+      runtimeCredentials,
+    });
+
+    const result = await service.saveAppToken(
+      AGENT_ID,
+      "xapp-1-TEST-fake-socket-token",
+    );
+
+    expect(result.ok).toBe(true);
+    expect(runtimeCredentials.setCalls).toEqual([
+      {
+        agentId: AGENT_ID,
+        values: { SLACK_APP_TOKEN: "xapp-1-TEST-fake-socket-token" },
+      },
+    ]);
+    expect(patchCalls).toEqual([]);
     expect(reconcileCalls).toContain(AGENT_ID);
   });
 

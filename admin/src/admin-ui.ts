@@ -155,6 +155,7 @@ import {
 } from "./admin-ui-slack-config-token.ts";
 import { registerAdminTemplatesRoutes } from "./admin-ui-templates.ts";
 import type { AgentCredentialRouteService } from "./agent-credential-routes.ts";
+import type { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import type { AgentCronJobService } from "./agent-cron-jobs.ts";
 import type { DeleteAgentFullyDeps } from "./agent-deletion.ts";
 import { deleteAgentFully } from "./agent-deletion.ts";
@@ -567,6 +568,15 @@ export interface AdminUIDeps {
    * to the exported AdminUIDeps); absent hides the card.
    */
   agentCredentialRouteService?: Pick<AgentCredentialRouteService, "list">;
+  /**
+   * Runtime-only credential record (Slack tokens). Optional (additive); when
+   * present Slack connect writes the tokens there and the connect signals
+   * also read its names. Absent keeps the env bundle writes.
+   */
+  agentRuntimeCredentialService?: Pick<
+    AgentRuntimeCredentialService,
+    "set" | "names"
+  >;
   /** Records who completed an OAuth sign-in. Optional (additive). */
   mcpServerAuthorizer?: Pick<AgentMcpServerService, "markAuthorized">;
   /**
@@ -1225,6 +1235,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     agentMarketplaceService,
     agentMcpServerService,
     agentCredentialRouteService,
+    agentRuntimeCredentialService,
     mcpServerAuthorizer,
     mcpOAuthConnectService,
     mcpOAuthStore,
@@ -1437,7 +1448,21 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     ...(deps.slackConfigTokens
       ? { slackConfigTokens: deps.slackConfigTokens }
       : {}),
+    ...(agentRuntimeCredentialService
+      ? { runtimeCredentials: agentRuntimeCredentialService }
+      : {}),
   });
+
+  // Names in the runtime credential record (no values), for connect signals.
+  // Best effort: an unreadable record reads as empty.
+  const runtimeCredentialNames = async (agentId: string): Promise<string[]> => {
+    if (!agentRuntimeCredentialService) return [];
+    try {
+      return await agentRuntimeCredentialService.names(agentId);
+    } catch {
+      return [];
+    }
+  };
 
   // Extracted GitHub App manifest-flow/PAT provisioning orchestration
   // (UAP-1.2) — shared by the legacy /admin/provision/* wizard's GitHub
@@ -3841,6 +3866,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
               }
             : {}),
           ...(appsState ? { githubAppsState: appsState } : {}),
+          runtimeCredentialNames: await runtimeCredentialNames(agentId),
           slackConfigTokenStored: await hasStoredSlackConfigToken(
             deps.slackConfigTokens,
             agent.accountId ?? null,
@@ -3906,6 +3932,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       agentId,
       envResult?.env ?? {},
       await primaryGithubApp(agentId),
+      await runtimeCredentialNames(agentId),
     );
     // SWI-17.3: read-and-clear the Slack hand-off cookie. Anything invalid,
     // expired or for another agent degrades to the plain checklist.
@@ -5556,6 +5583,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             ...(await githubAppsState(c, agent.accountId).then((st) =>
               st ? { githubAppsState: st } : {},
             )),
+            runtimeCredentialNames: await runtimeCredentialNames(agentId),
             slackConfigTokenStored: await hasStoredSlackConfigToken(
               deps.slackConfigTokens,
               agent.accountId ?? null,

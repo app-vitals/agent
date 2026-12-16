@@ -5110,6 +5110,26 @@ describe("deriveAgentSetupSteps with the GitHub App table (multi-github-apps 1.5
   });
 });
 
+describe("deriveAgentSetupSteps with the runtime credential record", () => {
+  const slack = (steps: ReturnType<typeof deriveAgentSetupSteps>) =>
+    steps.find((st) => st.id === "slack")?.connected;
+
+  test("SLACK_APP_TOKEN in the record counts as connected", () => {
+    expect(
+      slack(deriveAgentSetupSteps("a1", {}, null, ["SLACK_APP_TOKEN"])),
+    ).toBe(true);
+  });
+
+  test("the bundle key still counts, and neither is not connected", () => {
+    expect(
+      slack(deriveAgentSetupSteps("a1", { SLACK_APP_TOKEN: "***" }, null, [])),
+    ).toBe(true);
+    expect(
+      slack(deriveAgentSetupSteps("a1", {}, null, ["SLACK_BOT_TOKEN"])),
+    ).toBe(false);
+  });
+});
+
 // ─── renderAgentDetailPage — per-cron help tooltips ──────────────────────────
 
 describe("renderAgentDetailPage — cron help tooltips", () => {

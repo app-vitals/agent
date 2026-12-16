@@ -102,6 +102,7 @@ import {
 import { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import { AgentMcpServerService } from "./agent-mcp-servers.ts";
+import { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import { AgentMemberService } from "./agent-members.ts";
 import { AgentPluginService } from "./agent-plugins.ts";
 import { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
@@ -296,6 +297,11 @@ export async function startAdmin(
     crypto,
     SystemClock(),
     mcpOAuthTokenResolver,
+  );
+  const agentRuntimeCredentialService = new AgentRuntimeCredentialService(
+    prisma,
+    crypto,
+    SystemClock(),
   );
   // Extension-supplied specialty defaults (crons/tools/plugins), consulted by
   // the cron reconcile and create-time seeding before the built-in type.
@@ -749,6 +755,7 @@ export async function startAdmin(
         agentGitHubAppService,
         agentMcpServerService,
         agentCredentialRouteService,
+        agentRuntimeCredentialService,
         ...(mcpOAuthConnectService ? { mcpOAuthConnectService } : {}),
         agentCronJobService,
         agentCronRunService,
@@ -925,6 +932,7 @@ export async function startAdmin(
     agentMarketplaceService,
     agentMcpServerService,
     agentCredentialRouteService,
+    agentRuntimeCredentialService,
     ...(mcpOAuthConnectService && mcpOAuthStore
       ? {
           mcpOAuthConnectService,
@@ -1051,6 +1059,7 @@ export async function startAdmin(
       prisma: prisma as never,
       agentService,
       agentEnvService,
+      runtimeCredentials: agentRuntimeCredentialService,
       warningDays: resolveTrialExpiryWarningDays(process.env),
     });
     setInterval(() => {
@@ -1129,6 +1138,7 @@ export async function startAdmin(
     const accountTrialWarningSweeper = new AccountTrialWarningSweeper({
       accounts: accountService,
       agentEnvService,
+      runtimeCredentials: agentRuntimeCredentialService,
       warningDays: resolveTrialExpiryWarningDays(process.env),
     });
     setInterval(() => {

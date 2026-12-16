@@ -78,6 +78,7 @@ import type { AgentGitHubInstallationsService } from "./agent-github-installatio
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import { serializeAgentMcpServer } from "./agent-mcp-server-contract.ts";
 import type { AgentMcpServerService } from "./agent-mcp-servers.ts";
+import type { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import type { AgentMemberService } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
 import {
@@ -337,6 +338,14 @@ export interface AdminDeps {
   agentCredentialRouteService?: Pick<
     AgentCredentialRouteService,
     "list" | "create" | "update" | "delete" | "listResolved"
+  >;
+  /**
+   * Per-agent runtime-only credentials (Slack tokens). Optional (additive);
+   * absent means the /agents/{id}/runtime-credentials routes answer 503.
+   */
+  agentRuntimeCredentialService?: Pick<
+    AgentRuntimeCredentialService,
+    "list" | "set" | "delete" | "resolve"
   >;
   /**
    * MCP OAuth connect flow. Optional (additive); absent means the
@@ -1407,6 +1416,123 @@ const deleteGitHubAppRoute = createRoute({
     204: { description: "GitHub App removed" },
     404: { description: "GitHub App not found", ...jsonError },
     503: { description: "GitHub Apps not configured", ...jsonError },
+  },
+});
+
+const RuntimeCredentialNameParamSchema = z.object({
+  id: z.string().openapi({ example: "clx1234567890" }),
+  name: z.string().openapi({ example: "SLACK_BOT_TOKEN" }),
+});
+
+const AgentRuntimeCredentialSchema = z
+  .object({
+    name: z.string().openapi({ example: "SLACK_BOT_TOKEN" }),
+    updatedAt: z.string(),
+  })
+  .openapi("AgentRuntimeCredential");
+
+const RuntimeCredentialsWrapperSchema = z
+  .object({ credentials: z.array(AgentRuntimeCredentialSchema) })
+  .openapi("AgentRuntimeCredentialsWrapper");
+
+const SetRuntimeCredentialsBodySchema = z
+  .object({
+    values: z.record(z.string(), z.string()).openapi({
+      description:
+        "Values by name. Only `SLACK_BOT_TOKEN` and `SLACK_APP_TOKEN` are accepted. Never returned.",
+      example: { SLACK_BOT_TOKEN: "xoxb-..." },
+    }),
+  })
+  .strict()
+  .openapi("SetAgentRuntimeCredentialsBody");
+
+const RuntimeCredentialsResolvedWrapperSchema = z
+  .object({
+    credentials: z.record(z.string(), z.string()).openapi({
+      description: "Decrypted values by name. Never log.",
+    }),
+  })
+  .openapi("AgentRuntimeCredentialsResolvedWrapper");
+
+const listRuntimeCredentialsRoute = createRoute({
+  method: "get",
+  path: "/agents/{id}/runtime-credentials",
+  summary: "List runtime credentials",
+  description:
+    "Returns the names of the agent's runtime-only credentials (the Slack bot and app tokens) with their update time. Values are never returned.",
+  request: { params: AgentIdParamSchema },
+  responses: {
+    200: {
+      description: "Stored runtime credential names",
+      content: {
+        "application/json": { schema: RuntimeCredentialsWrapperSchema },
+      },
+    },
+    503: { description: "Runtime credentials not configured", ...jsonError },
+  },
+});
+
+const setRuntimeCredentialsRoute = createRoute({
+  method: "put",
+  path: "/agents/{id}/runtime-credentials",
+  summary: "Set runtime credentials",
+  description:
+    "Stores the given runtime-only credentials (other stored names are unchanged). Values are encrypted and never returned; the response lists names only. 422 on an unknown name or an empty value. Only a member of the agent, its account owner or an admin may call this (403 otherwise).",
+  request: {
+    params: AgentIdParamSchema,
+    body: {
+      content: {
+        "application/json": { schema: SetRuntimeCredentialsBodySchema },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "Stored runtime credential names",
+      content: {
+        "application/json": { schema: RuntimeCredentialsWrapperSchema },
+      },
+    },
+    400: { description: "Bad request", ...jsonError },
+    403: { description: "Only the agent owner or an admin", ...jsonError },
+    422: { description: "Unknown name or empty value", ...jsonError },
+    503: { description: "Runtime credentials not configured", ...jsonError },
+  },
+});
+
+const deleteRuntimeCredentialRoute = createRoute({
+  method: "delete",
+  path: "/agents/{id}/runtime-credentials/{name}",
+  summary: "Remove a runtime credential",
+  description:
+    "Removes one runtime-only credential by name. 404 when it is not stored.",
+  request: { params: RuntimeCredentialNameParamSchema },
+  responses: {
+    204: { description: "Runtime credential removed" },
+    403: { description: "Only the agent owner or an admin", ...jsonError },
+    404: { description: "Runtime credential not found", ...jsonError },
+    503: { description: "Runtime credentials not configured", ...jsonError },
+  },
+});
+
+const resolvedRuntimeCredentialsRoute = createRoute({
+  method: "get",
+  path: "/agents/{id}/runtime-credentials/resolved",
+  summary: "Resolve runtime credentials (runtime only)",
+  description:
+    "Returns the agent's runtime-only credentials decrypted, by name. Accepted only for the agent's own runtime-kind token: tools-kind tokens, other agents' tokens, admin keys and sessions get 403.",
+  request: { params: AgentIdParamSchema },
+  responses: {
+    200: {
+      description: "Decrypted runtime credentials by name",
+      content: {
+        "application/json": {
+          schema: RuntimeCredentialsResolvedWrapperSchema,
+        },
+      },
+    },
+    403: { description: "Not a runtime-kind token", ...jsonError },
+    503: { description: "Runtime credentials not configured", ...jsonError },
   },
 });
 
@@ -4542,6 +4668,61 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       throw new NotFoundError("Credential route not found");
     }
     return c.body(null, 204);
+  });
+
+  // ─── Runtime credentials ───────────────────────────────────────────────────
+  // Write-only for operators: reads and writes return names only; only
+  // /resolved returns values, to the agent's own runtime-kind token. Writes
+  // follow the MCP server rule.
+
+  const runtimeCredentialService = () => {
+    if (!deps.agentRuntimeCredentialService) {
+      throw new ApiError(503, "Runtime credentials are not configured");
+    }
+    return deps.agentRuntimeCredentialService;
+  };
+
+  app.openapi(listRuntimeCredentialsRoute, async (c) => {
+    const { id: agentId } = c.req.valid("param");
+    const credentials = await runtimeCredentialService().list(agentId);
+    return c.json({ credentials }, 200);
+  });
+
+  app.openapi(setRuntimeCredentialsRoute, async (c) => {
+    const { id: agentId } = c.req.valid("param");
+    await assertCanManageMcp(c, agentId);
+    const { values } = c.req.valid("json");
+    const credentials = await runtimeCredentialService().set(agentId, values);
+    // Names only, never a value.
+    stageConfigAudit(c, { keys: Object.keys(values).sort() });
+    return c.json({ credentials }, 200);
+  });
+
+  app.openapi(deleteRuntimeCredentialRoute, async (c) => {
+    const { id: agentId, name } = c.req.valid("param");
+    await assertCanManageMcp(c, agentId);
+    stageConfigAudit(c, { keys: [name] });
+    if ((await runtimeCredentialService().delete(agentId, [name])) === 0) {
+      throw new NotFoundError("Runtime credential not found");
+    }
+    return c.body(null, 204);
+  });
+
+  // Runtime-only, like /mcp-servers/resolved.
+  app.openapi(resolvedRuntimeCredentialsRoute, async (c) => {
+    const { id: agentId } = c.req.valid("param");
+    const scope = c.get("scope");
+    if (
+      scope?.kind !== "agent" ||
+      scope.agentId !== agentId ||
+      scope.tokenKind !== "runtime"
+    ) {
+      throw new ForbiddenError(
+        "Only the agent's runtime token can resolve runtime credentials",
+      );
+    }
+    const credentials = await runtimeCredentialService().resolve(agentId);
+    return c.json({ credentials }, 200);
   });
 
   // ─── MCP OAuth connect ────────────────────────────────────────────────────

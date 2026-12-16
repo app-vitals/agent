@@ -20,6 +20,7 @@ import { sign, verify } from "hono/jwt";
 import type { AdminUISlackClient } from "./admin-ui.ts";
 import type { AgentCronJobService } from "./agent-cron-jobs.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
+import type { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import type { AgentService } from "./agents.ts";
 import {
   hasStoredSlackConfigToken,
@@ -92,7 +93,7 @@ export type CompleteConnectResult =
       error: string;
     }
   | {
-      /** Success, and this is a reinstall (SLACK_APP_TOKEN was already set) — redirect straight to the agent page. */
+      /** Success, and this is a reinstall (SLACK_APP_TOKEN was already set in the runtime credential record or the env bundle) — redirect straight to the agent page. */
       outcome: "reinstalled";
       agentId: string;
       /**
@@ -147,6 +148,26 @@ interface SlackProvisioningServiceDeps {
    * whenever no xoxpToken was pasted. Absent keeps the paste-only behavior.
    */
   slackConfigTokens?: SlackConfigTokenResolver;
+  /**
+   * Optional runtime-only credential record. When present the bot and app
+   * tokens are written there instead of the env bundle, and reinstall
+   * detection also checks it. Absent keeps the bundle writes.
+   */
+  runtimeCredentials?: Pick<AgentRuntimeCredentialService, "set" | "names">;
+}
+
+/**
+ * Whether a Slack connect is a reinstall: the app token is already stored in
+ * the runtime credential record or in the env bundle.
+ */
+export function isSlackReinstall(
+  bundleEnv: Record<string, string> | undefined,
+  recordNames: readonly string[],
+): boolean {
+  return (
+    recordNames.includes("SLACK_APP_TOKEN") ||
+    Boolean(bundleEnv?.SLACK_APP_TOKEN)
+  );
 }
 
 // ─── Service ──────────────────────────────────────────────────────────────────
@@ -326,7 +347,8 @@ export class SlackProvisioningService {
 
   /**
    * Verifies the provision-state token, exchanges the OAuth `code` for a bot
-   * token, and stores SLACK_BOT_TOKEN. Mirrors the legacy
+   * token, and stores SLACK_BOT_TOKEN (runtime credential record when
+   * configured, else the env bundle). Mirrors the legacy
    * GET /admin/provision/complete handler exactly.
    *
    * The caller (route handler) is responsible for reading the raw cookie
@@ -452,14 +474,13 @@ export class SlackProvisioningService {
       };
     }
 
-    const existingBundle = await this.deps.agentEnvService.getConfigBundle(
-      provisionState.agentId,
-    );
-    await this.deps.agentEnvService.patch(
-      provisionState.agentId,
-      { SLACK_BOT_TOKEN: botToken },
-      this.deps.secretEnvVars,
-    );
+    const [existingBundle, recordNames] = await Promise.all([
+      this.deps.agentEnvService.getConfigBundle(provisionState.agentId),
+      this.deps.runtimeCredentials?.names(provisionState.agentId) ?? [],
+    ]);
+    await this.storeSlackToken(provisionState.agentId, {
+      SLACK_BOT_TOKEN: botToken,
+    });
 
     // Persist unconditionally on every successful completion (both
     // "reinstalled" and "needs_app_token" outcomes) — a bot reinstall can
@@ -470,7 +491,7 @@ export class SlackProvisioningService {
       slackTeamId: slackTeamId ?? null,
     });
 
-    if (existingBundle?.env.SLACK_APP_TOKEN) {
+    if (isSlackReinstall(existingBundle?.env, recordNames)) {
       return {
         outcome: "reinstalled",
         agentId: provisionState.agentId,
@@ -488,7 +509,8 @@ export class SlackProvisioningService {
   }
 
   /**
-   * Stores SLACK_APP_TOKEN and reconciles system crons. Mirrors the legacy
+   * Stores SLACK_APP_TOKEN (record when configured, else the env bundle) and
+   * reconciles system crons. Mirrors the legacy
    * POST /admin/provision/xapp-token handler exactly.
    */
   async saveAppToken(
@@ -517,11 +539,7 @@ export class SlackProvisioningService {
       // GitHub-backed task-store CLI config instead of a bearer token, so they
       // don't need either key in AgentEnv. Minting them here previously orphaned
       // a second, different, unused live credential per key on every provision.
-      await this.deps.agentEnvService.patch(
-        agentId,
-        { SLACK_APP_TOKEN: xappToken },
-        this.deps.secretEnvVars,
-      );
+      await this.storeSlackToken(agentId, { SLACK_APP_TOKEN: xappToken });
 
       await this.deps.agentCronJobService.reconcileSystemCrons(agentId);
 
@@ -533,5 +551,21 @@ export class SlackProvisioningService {
           : "Unknown error completing provisioning.";
       return { ok: false, agentId, error: msg };
     }
+  }
+
+  /** Writes to the runtime credential record when configured, else the env bundle. */
+  private async storeSlackToken(
+    agentId: string,
+    values: Record<string, string>,
+  ): Promise<void> {
+    if (this.deps.runtimeCredentials) {
+      await this.deps.runtimeCredentials.set(agentId, values);
+      return;
+    }
+    await this.deps.agentEnvService.patch(
+      agentId,
+      values,
+      this.deps.secretEnvVars,
+    );
   }
 }
