@@ -30,7 +30,15 @@ export default defineConfig({
       testMatch: "**/*.real.e2e.ts",
       timeout: 60_000,
       retries: 0,
-      use: { browserName: "chromium" },
+      // `context.request` calls carry neither Sec-Fetch-Site nor Origin, which
+      // the console origin check (enforce by default) refuses; a real browser
+      // always sends one. Send the header a same-origin browser would, so the
+      // authz specs that expect 403 from the role checks are not satisfied by
+      // the origin check instead.
+      use: {
+        browserName: "chromium",
+        extraHTTPHeaders: { "Sec-Fetch-Site": "same-origin" },
+      },
     },
   ],
 });
