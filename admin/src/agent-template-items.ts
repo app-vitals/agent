@@ -57,6 +57,39 @@ export function isTemplateSettingKey(key: string): key is TemplateSettingKey {
   return (TEMPLATE_SETTING_KEYS as readonly string[]).includes(key);
 }
 
+/** One agent setting whose value differs from its resolved template's. */
+export interface TemplateSettingDrift {
+  key: TemplateSettingKey;
+  agentValue: boolean;
+  templateValue: boolean;
+}
+
+/** The agent fields compared against template settings. */
+export interface TemplateSettingAgentFields {
+  restrictSlackToMembers: boolean;
+  reviewOnRequest?: boolean;
+}
+
+/**
+ * The template settings whose boolean value differs from the agent's. An
+ * agent field that is unset counts as true (the column default); a template
+ * value that is not a boolean is ignored.
+ */
+export function computeTemplateSettingDrift(
+  agent: TemplateSettingAgentFields,
+  wanted: Partial<Record<TemplateSettingKey, boolean>>,
+): TemplateSettingDrift[] {
+  const drift: TemplateSettingDrift[] = [];
+  for (const key of TEMPLATE_SETTING_KEYS) {
+    const templateValue = wanted[key];
+    const agentValue = agent[key] ?? true;
+    if (typeof templateValue === "boolean" && templateValue !== agentValue) {
+      drift.push({ key, agentValue, templateValue });
+    }
+  }
+  return drift;
+}
+
 /**
  * Settings a template carries that are not agent fields: they are read when
  * something is provisioned for the agent, never copied onto it. Same item

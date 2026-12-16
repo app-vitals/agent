@@ -50,7 +50,10 @@ import {
 } from "./admin-ui-styles.ts";
 import type { ManualStep } from "./agent-deletion-checklist.ts";
 import type { GitHubAppPrimary } from "./agent-github-apps.ts";
-import type { TemplateSettingKey } from "./agent-template-items.ts";
+import type {
+  TemplateSettingDrift,
+  TemplateSettingKey,
+} from "./agent-template-items.ts";
 import { isAudioFilename } from "./attachment-validation.ts";
 import { parseChatMarkers } from "./chat-markers.ts";
 import type { CronHelpLookup } from "./cron-help.ts";
@@ -1505,12 +1508,7 @@ export interface RenderAgentDetailPageOptions {
   templateSettingDrift?: TemplateSettingDrift[];
 }
 
-/** One agent setting whose value differs from its resolved template's. */
-export interface TemplateSettingDrift {
-  key: TemplateSettingKey;
-  agentValue: boolean;
-  templateValue: boolean;
-}
+export type { TemplateSettingDrift };
 
 /** Label shown beside a template-settable agent field (agent and templates pages). */
 export const TEMPLATE_SETTING_LABELS: Record<TemplateSettingKey, string> = {

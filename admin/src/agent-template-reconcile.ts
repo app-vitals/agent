@@ -40,6 +40,12 @@
  *
  * Only payload fields a cron template item actually sets are tracked on an
  * existing row; unset fields take their defaults on create only.
+ *
+ * preview(agentId) and sync(agentId) are the manual, one-off counterparts:
+ * both run the same per-agent reconcile (ignoring the detach flag) plus the
+ * template `setting` drift. preview() always rolls its transaction back, so it
+ * writes nothing and reports what sync() would do; sync() commits, applying
+ * the drifted settings too, and never touches templateDetached.
  */
 
 import type {
@@ -54,12 +60,14 @@ import { applySystemCronDefaults, isValidCron } from "./agent-cron-jobs.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import {
   type AgentTemplateItemKind,
+  computeTemplateSettingDrift,
   isTemplateProvisioningSettingKey,
   isTemplateSettingKey,
   openTemplateItemPayload,
   TEMPLATE_ENV_DENYLIST,
   type TemplateItemPayload,
   type TemplateProvisioningSettingKey,
+  type TemplateSettingDrift,
   type TemplateSettingKey,
 } from "./agent-template-items.ts";
 import {
@@ -142,6 +150,87 @@ export interface TemplateReconcileResult {
   toolsEmptyGuarded: boolean;
 }
 
+/** Kinds whose custom rows preview() reports as left alone. */
+export type TemplateLeftAloneKind =
+  | "env"
+  | "tool"
+  | "plugin"
+  | "cron"
+  | "marketplace";
+
+/** What preview() reports: the result sync() would produce, minus the port. */
+export interface TemplateReconcilePreview extends TemplateReconcileResult {
+  /** Template settings that differ from the agent's own. */
+  settingDrift: TemplateSettingDrift[];
+  /**
+   * Custom rows (overrides and tombstones) for keys the template defines,
+   * which a reconcile never modifies, per kind.
+   */
+  leftAlone: Record<TemplateLeftAloneKind, number>;
+}
+
+/** What sync() applied: the reconcile result plus the settings it wrote. */
+export interface TemplateReconcileSyncResult extends TemplateReconcileResult {
+  settingDrift: TemplateSettingDrift[];
+}
+
+/** The agent's rows (after a reconcile) that leftAloneCounts() looks at. */
+export interface TemplateLeftAloneRows {
+  env: { key: string; source: string }[];
+  tool: { pattern: string; source: string }[];
+  plugin: { name: string; source: string }[];
+  cron: { name: string | null; source: string; system: boolean }[];
+  marketplace: { name: string; rowSource: string }[];
+}
+
+export const zeroLeftAlone = (): Record<TemplateLeftAloneKind, number> => ({
+  env: 0,
+  tool: 0,
+  plugin: 0,
+  cron: 0,
+  marketplace: 0,
+});
+
+/**
+ * Custom rows whose kind and key the merged template defines. Follows the
+ * exclusions of the reset step: system crons and denylisted env keys are not
+ * template-managed, so they never count.
+ */
+export function leftAloneCounts(
+  merged: Pick<
+    MergedTemplate,
+    "env" | "tool" | "plugin" | "cron" | "marketplace"
+  >,
+  systemCronNames: ReadonlySet<string>,
+  rows: TemplateLeftAloneRows,
+): Record<TemplateLeftAloneKind, number> {
+  const out = zeroLeftAlone();
+  out.env = rows.env.filter(
+    (r) =>
+      r.source === "custom" &&
+      merged.env.has(r.key) &&
+      !TEMPLATE_ENV_DENYLIST.has(r.key.toUpperCase()),
+  ).length;
+  out.tool = rows.tool.filter(
+    (r) => r.source === "custom" && merged.tool.has(r.pattern),
+  ).length;
+  out.plugin = rows.plugin.filter(
+    (r) => r.source === "custom" && merged.plugin.has(r.name),
+  ).length;
+  out.cron = rows.cron.filter(
+    (r) =>
+      !r.system &&
+      r.source === "custom" &&
+      r.name !== null &&
+      merged.cron.has(r.name) &&
+      !systemCronNames.has(r.name),
+  ).length;
+  out.marketplace = rows.marketplace.filter(
+    (r) => r.rowSource === "custom" && merged.marketplace.has(r.name),
+  ).length;
+  return out;
+}
+
 const zeroCounts = (): TemplateReconcileCounts => ({
   created: 0,
   updated: 0,
@@ -221,6 +310,36 @@ interface RunOutput {
   result: TemplateReconcileResult;
   /** Undefined when nothing was reconciled (detached / unknown specialty). */
   desired?: PhaseMethodologyTemplateEntry[];
+  /** Set with `desired`: what preview()/sync() need beyond the result. */
+  merged?: MergedTemplate;
+  defaults?: SpecialtyDefaultSet;
+}
+
+/** Internal run() switches. */
+interface RunOptions {
+  /** preview()/sync(): reconcile a detached agent too. */
+  ignoreDetached?: boolean;
+}
+
+/** Thrown by preview() to roll its transaction back; carries the payload. */
+class PreviewRollback {
+  constructor(readonly preview: TemplateReconcilePreview) {}
+}
+
+/** The merged `setting` items that carry a boolean value. */
+function settingsOf(
+  items: Iterable<MergedTemplateItem>,
+): Partial<Record<TemplateSettingKey, boolean>> {
+  const out: Partial<Record<TemplateSettingKey, boolean>> = {};
+  for (const item of items) {
+    if (
+      isTemplateSettingKey(item.key) &&
+      typeof item.payload.value === "boolean"
+    ) {
+      out[item.key] = item.payload.value;
+    }
+  }
+  return out;
 }
 
 /**
@@ -270,6 +389,105 @@ export class AgentTemplateReconcileService {
     const out = await this.prisma.$transaction((t) => this.run(t, agentId));
     await this.applyPhases(out, "applyTemplate");
     return out.result;
+  }
+
+  /**
+   * What sync() would do for this agent, without writing anything: the same
+   * reconcile (a detached agent included) and setting drift run in a
+   * transaction that always rolls back. Phase methodology is not previewed.
+   */
+  async preview(agentId: string): Promise<TemplateReconcilePreview> {
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const { out, settingDrift } = await this.runWithSettings(tx, agentId);
+        const { merged, defaults } = out;
+        const leftAlone =
+          merged && defaults
+            ? await this.leftAloneFor(tx, agentId, merged, defaults)
+            : zeroLeftAlone();
+        throw new PreviewRollback({ ...out.result, settingDrift, leftAlone });
+      });
+    } catch (err) {
+      if (err instanceof PreviewRollback) return err.preview;
+      throw err;
+    }
+    // Unreachable: the callback always throws.
+    throw new Error("template preview: transaction did not roll back");
+  }
+
+  /**
+   * One-off sync: reconcile the agent against its template (a detached agent
+   * included) and apply the drifted settings, in one transaction. Custom rows
+   * and tombstones stay; templateDetached is never changed.
+   */
+  async sync(agentId: string): Promise<TemplateReconcileSyncResult> {
+    const { out, settingDrift } = await this.prisma.$transaction(async (tx) => {
+      const r = await this.runWithSettings(tx, agentId);
+      if (r.settingDrift.length > 0) {
+        const data: Partial<Record<TemplateSettingKey, boolean>> = {};
+        for (const d of r.settingDrift) data[d.key] = d.templateValue;
+        await tx.agent.update({ where: { id: agentId }, data });
+      }
+      return r;
+    });
+    await this.applyPhases(out, "applyTemplate");
+    return { ...out.result, settingDrift };
+  }
+
+  /** Shared by preview() and sync(): the reconcile plus the setting drift. */
+  private async runWithSettings(
+    tx: PrismaTransactionClient,
+    agentId: string,
+  ): Promise<{ out: RunOutput; settingDrift: TemplateSettingDrift[] }> {
+    const out = await this.run(tx, agentId, undefined, {
+      ignoreDetached: true,
+    });
+    if (!out.merged) return { out, settingDrift: [] };
+    // The whole row: the template-settable fields are read by key in the
+    // shared drift function, so no coding-owned column is named here.
+    const agent = await tx.agent.findUnique({ where: { id: agentId } });
+    if (!agent) throw new NotFoundError(`agent ${agentId} not found`);
+    const settingDrift = computeTemplateSettingDrift(
+      agent,
+      settingsOf(out.merged.setting.values()),
+    );
+    return { out, settingDrift };
+  }
+
+  /** Custom rows for template-defined keys, read after the reconcile. */
+  private async leftAloneFor(
+    tx: PrismaTransactionClient,
+    agentId: string,
+    merged: MergedTemplate,
+    defaults: SpecialtyDefaultSet,
+  ): Promise<Record<TemplateLeftAloneKind, number>> {
+    const where = { where: { agentId } };
+    const [env, tool, plugin, cron, marketplace] = await Promise.all([
+      tx.agentEnv.findMany({ ...where, select: { key: true, source: true } }),
+      tx.agentTool.findMany({
+        ...where,
+        select: { pattern: true, source: true },
+      }),
+      tx.agentPlugin.findMany({
+        ...where,
+        select: { name: true, source: true },
+      }),
+      tx.agentCronJob.findMany({
+        ...where,
+        select: { name: true, source: true, system: true },
+      }),
+      tx.agentMarketplace.findMany({
+        ...where,
+        select: { name: true, rowSource: true },
+      }),
+    ]);
+    return leftAloneCounts(merged, new Set(defaults.crons.map((c) => c.name)), {
+      env,
+      tool,
+      plugin,
+      cron,
+      marketplace,
+    });
   }
 
   /**
@@ -366,17 +584,7 @@ export class AgentTemplateReconcileService {
     scope: { accountId: string | null; specialty: string },
     tx?: PrismaTransactionClient,
   ): Promise<Partial<Record<TemplateSettingKey, boolean>>> {
-    const merged = await this.resolveSettingItems(scope, tx);
-    const out: Partial<Record<TemplateSettingKey, boolean>> = {};
-    for (const item of merged) {
-      if (
-        isTemplateSettingKey(item.key) &&
-        typeof item.payload.value === "boolean"
-      ) {
-        out[item.key] = item.payload.value;
-      }
-    }
-    return out;
+    return settingsOf(await this.resolveSettingItems(scope, tx));
   }
 
   /**
@@ -453,6 +661,7 @@ export class AgentTemplateReconcileService {
     tx: PrismaTransactionClient,
     agentId: string,
     reset?: { only?: { kind: AgentTemplateItemKind; key: string } },
+    opts: RunOptions = {},
   ): Promise<RunOutput> {
     // Serialize concurrent reconciles of the same agent.
     await tx.$queryRaw`SELECT "id" FROM "Agent" WHERE "id" = ${agentId} FOR UPDATE`;
@@ -461,7 +670,7 @@ export class AgentTemplateReconcileService {
       select: { specialty: true, accountId: true, templateDetached: true },
     });
     if (!agent) throw new NotFoundError(`agent ${agentId} not found`);
-    if (agent.templateDetached) {
+    if (agent.templateDetached && !opts.ignoreDetached) {
       if (reset) {
         throw new ConflictError(
           `agent ${agentId} is detached from its template; reattach it first`,
@@ -498,7 +707,7 @@ export class AgentTemplateReconcileService {
     await this.reconcilePlugins(tx, agentId, merged, result);
     await this.reconcileCrons(tx, agentId, merged, defaults.crons, result);
     await this.reconcileEnv(tx, agentId, merged, result);
-    return { result, desired: desiredPhases(merged) };
+    return { result, desired: desiredPhases(merged), merged, defaults };
   }
 
   /** Reset step: delete custom rows (incl. tombstones) the template defines. */
