@@ -44,6 +44,7 @@ describe("deriveAdminPolicy", () => {
   it("produces a policy the admin validator accepts", () => {
     const v = validateCredentialRouteInput(
       buildDefaultCredentialRoutes(OPTS).find((r) => r.name === "admin"),
+      { allowPlatform: true },
     );
     expect(v.policy.rules?.length).toBeGreaterThan(0);
   });
@@ -272,12 +273,14 @@ describe("buildDefaultCredentialRoutes", () => {
   it("builds the three http templates sourced from the agent env bundle", () => {
     const routes = buildDefaultCredentialRoutes(OPTS);
     expect(routes.map((r) => [r.name, r.kind, r.credentialSource])).toEqual([
-      ["task-store", "http", "agent-env:SHIPWRIGHT_TASK_STORE_TOKEN"],
-      ["admin", "http", "agent-env:SHIPWRIGHT_AGENT_TOOLS_API_KEY"],
-      ["chat", "http", "agent-env:SHIPWRIGHT_CHAT_SERVICE_TOKEN"],
+      ["task-store", "http", "platform:task-store"],
+      ["admin", "http", "platform:admin"],
+      ["chat", "http", "platform:chat"],
     ]);
     for (const r of routes) {
-      expect(() => validateCredentialRouteInput(r)).not.toThrow();
+      expect(() =>
+        validateCredentialRouteInput(r, { allowPlatform: true }),
+      ).not.toThrow();
     }
   });
 
@@ -323,7 +326,9 @@ describe("generatePlatformCredentialRoutes", () => {
     });
     expect(routes).toEqual(buildDefaultCredentialRoutes(OPTS));
     for (const r of routes) {
-      expect(() => validateCredentialRouteInput(r)).not.toThrow();
+      expect(() =>
+        validateCredentialRouteInput(r, { allowPlatform: true }),
+      ).not.toThrow();
     }
   });
 
@@ -425,7 +430,9 @@ describe("git route generation", () => {
         paths: ["/acme/app", "/globex/tools"],
       },
     });
-    expect(() => validateCredentialRouteInput(route as never)).not.toThrow();
+    expect(() =>
+      validateCredentialRouteInput(route as never, { allowPlatform: true }),
+    ).not.toThrow();
   });
 
   it("normalizes owner/repo and GitHub URL marketplace sources the same way", () => {
@@ -458,7 +465,9 @@ describe("git route generation", () => {
         { method: "POST", path: "/globex/lib/git-upload-pack" },
       ],
     });
-    expect(() => validateCredentialRouteInput(route as never)).not.toThrow();
+    expect(() =>
+      validateCredentialRouteInput(route as never, { allowPlatform: true }),
+    ).not.toThrow();
   });
 
   it("builds a route from marketplaces alone, but not from malformed ones", () => {
@@ -467,7 +476,9 @@ describe("git route generation", () => {
       marketplaceSources: ["globex/lib"],
     });
     expect(route?.policy.paths).toEqual([]);
-    expect(() => validateCredentialRouteInput(route as never)).not.toThrow();
+    expect(() =>
+      validateCredentialRouteInput(route as never, { allowPlatform: true }),
+    ).not.toThrow();
     expect(
       generateGitCredentialRoute({ repos: [], marketplaceSources: ["x"] }),
     ).toBeNull();
@@ -532,7 +543,9 @@ describe("gh route generation", () => {
       credentialSource: "github-app",
       policy: { methods: ["*"], paths: ["/**"] },
     });
-    expect(() => validateCredentialRouteInput(route as never)).not.toThrow();
+    expect(() =>
+      validateCredentialRouteInput(route as never, { allowPlatform: true }),
+    ).not.toThrow();
   });
 
   it("generates the gh group only when it is on", () => {

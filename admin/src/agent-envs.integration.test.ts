@@ -11,8 +11,8 @@ import { AgentEnvService } from "./agent-envs.ts";
 import { AnthropicCredentialsBlockedError } from "./anthropic-credential-guard.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
-import { identityCrypto } from "./token-crypto.ts";
 import { defaultAccountId } from "./test-support/fixture-account.ts";
+import { identityCrypto } from "./token-crypto.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 

@@ -1,8 +1,8 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import {
   type DiscoveredInstallation,
-  GitHubInstallationsManager,
   discoverInstallations,
+  GitHubInstallationsManager,
   mergeInstallationsByOwner,
   selectInstallations,
 } from "./github-installations.ts";

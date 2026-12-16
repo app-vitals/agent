@@ -14,8 +14,8 @@
 
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { Hono, MiddlewareHandler } from "hono";
-import { createAccountImagesApp } from "./account-images-api.ts";
 import { createAccountAllowedServicesApp } from "./account-allowed-services-api.ts";
+import { createAccountImagesApp } from "./account-images-api.ts";
 import { createAccountRepoLookupApp } from "./account-repo-lookup-api.ts";
 import { createAccountsApp } from "./accounts-api.ts";
 import { createAgentTemplatesApp } from "./agent-templates-api.ts";

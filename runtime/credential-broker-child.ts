@@ -14,7 +14,6 @@
  */
 
 import { serveCredentialBroker } from "./credential-broker.ts";
-import { createWorkerSignedPushRunner } from "./credential-broker-signed-push.ts";
 import { AppTokenStore } from "./credential-broker-app-tokens.ts";
 import {
   appTokenGhCredentialSource,
@@ -27,6 +26,7 @@ import {
   parseTokensCommand,
 } from "./credential-broker-protocol.ts";
 import { AdminCredentialRouteRegistry } from "./credential-broker-routes.ts";
+import { createWorkerSignedPushRunner } from "./credential-broker-signed-push.ts";
 import {
   type RunningHardenedService,
   runHardenedChild,

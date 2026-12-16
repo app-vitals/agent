@@ -14,8 +14,8 @@ import {
   type SweepApp,
 } from "@app-vitals/agent-lib/route-auth-sweep";
 import { Hono } from "hono";
-import { type AdminUIDeps, createAdminUIApp } from "./admin-ui.ts";
 import { makeSessionCookie } from "./admin-ui.fixtures.ts";
+import { type AdminUIDeps, createAdminUIApp } from "./admin-ui.ts";
 import type { CallerScope } from "./caller-scope.ts";
 
 const sessionSecret = "s".repeat(32);

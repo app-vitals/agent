@@ -438,6 +438,27 @@ describe("toBrokerRoutes runtime env fallback", () => {
     expect(toBrokerRoutes([route], sneaky)[0]?.credential).toBeNull();
   });
 
+  it("fills platform sources from the runtime env where allowed", () => {
+    const platform = (name: string): ResolvedCredentialRoute => ({
+      ...HTTP_ENV,
+      name,
+      credential: { source: `platform:${name}`, value: null },
+    });
+    const env = {
+      ...runtimeEnv,
+      SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-key",
+    };
+    expect(toBrokerRoutes([platform("task-store")], env)[0]?.credential).toBe(
+      "runtime-ts-token",
+    );
+    expect(toBrokerRoutes([platform("chat")], env)[0]?.credential).toBe(
+      "runtime-chat-token",
+    );
+    // admin has no runtime fallback, and unknown names resolve to nothing.
+    expect(toBrokerRoutes([platform("admin")], env)[0]?.credential).toBeNull();
+    expect(toBrokerRoutes([platform("nope")], env)[0]?.credential).toBeNull();
+  });
+
   it("does not apply to literal sources", () => {
     const lit: ResolvedCredentialRoute = {
       ...HTTP_ENV,

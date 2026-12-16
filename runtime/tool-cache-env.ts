@@ -19,10 +19,10 @@
 
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   symlinkSync,
-  lstatSync,
 } from "node:fs";
 import { delimiter, join } from "node:path";
 

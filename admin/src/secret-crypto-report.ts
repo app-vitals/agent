@@ -23,16 +23,16 @@ import type { PrismaClient } from "../prisma/client/client.ts";
 import { decrypt, encrypt, isValidKeyHex } from "./crypto.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import {
-  type SecretStoreEntry,
-  SECRET_STORE_INVENTORY,
+  classifyStoredSecret,
+  type StoredSecretClass,
+} from "./secret-store-classifier.ts";
+import {
   readStoredCiphertext,
+  SECRET_STORE_INVENTORY,
+  type SecretStoreEntry,
   secretStoreRowLabel,
   writeStoredCiphertext,
 } from "./secret-store-inventory.ts";
-import {
-  type StoredSecretClass,
-  classifyStoredSecret,
-} from "./secret-store-classifier.ts";
 
 export const SECRET_REPORT_USAGE: string = `Report and re-encrypt secrets stored in the admin database.
 

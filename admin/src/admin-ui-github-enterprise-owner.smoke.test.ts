@@ -18,12 +18,12 @@ import { registerAdminGithubEnterpriseRoutes } from "./admin-ui-github-enterpris
 import { parseAdminApiKeys } from "./api-auth.ts";
 import type { CallerScope } from "./caller-scope.ts";
 import { createGithubEnterpriseApp } from "./github-enterprise-api.ts";
-import type { InstallationAuditEntry } from "./installation-ports.ts";
 import type {
   GitHubEnterpriseAppMetadata,
   GitHubEnterpriseAppRole,
   SaveGitHubEnterpriseAppInput,
 } from "./github-enterprise-apps.ts";
+import type { InstallationAuditEntry } from "./installation-ports.ts";
 
 const { privateKey: PEM } = generateKeyPairSync("rsa", {
   modulusLength: 2048,

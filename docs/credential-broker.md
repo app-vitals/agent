@@ -24,6 +24,7 @@ Signed pushes (`scripts/signed-push.ts`) run inside the broker, so the commit-si
 A route names where its credential comes from. Nothing is re-entered: platform-minted tokens keep rotating.
 
 - `agent-env:KEY`: a value from the agent's env bundle. The runtime also supplies its own task-store and chat tokens for those two names.
+- `platform:NAME` (`task-store`, `admin`, `chat`): used only by the generated routes, never accepted as input. It reads the same token var as before (`SHIPWRIGHT_TASK_STORE_TOKEN`, `SHIPWRIGHT_AGENT_TOOLS_API_KEY`, `SHIPWRIGHT_CHAT_SERVICE_TOKEN`) and carries the runtime-fallback rule, so child-env blanking no longer depends on `agent-env:`. Table in `lib/credential-source.ts`.
 - `github-app`: GitHub App installation tokens, minted and refreshed by the runtime and held in broker memory, keyed by org. No token file is written.
 - A personal access token agent: the runtime hands the PAT to the broker as its default token. `gh`, `git` and signed push read it from there.
 - A write-only literal, stored encrypted in admin and never returned by the API.

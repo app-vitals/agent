@@ -19,9 +19,9 @@ import {
 } from "./admin-ui.fixtures.ts";
 import { createAdminUIApp } from "./admin-ui.ts";
 import { registerAdminTemplatesRoutes } from "./admin-ui-templates.ts";
-import { type AdminDeps, createAdminApp } from "./agents-api.ts";
 import type { TemplateView } from "./agent-templates.ts";
 import { createAgentTemplatesApp } from "./agent-templates-api.ts";
+import { type AdminDeps, createAdminApp } from "./agents-api.ts";
 import { parseAdminApiKeys } from "./api-auth.ts";
 import { AUDIT_ACTIONS } from "./audit-actions.ts";
 import { auditContextMiddleware } from "./audit-context.ts";

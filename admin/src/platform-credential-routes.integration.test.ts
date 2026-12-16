@@ -215,21 +215,21 @@ describeOrSkip("platform credential routes (real DB)", () => {
       [
         "admin",
         {
-          source: "agent-env:SHIPWRIGHT_AGENT_TOOLS_API_KEY",
+          source: "platform:admin",
           value: ENV.SHIPWRIGHT_AGENT_TOOLS_API_KEY,
         },
       ],
       [
         "chat",
         {
-          source: "agent-env:SHIPWRIGHT_CHAT_SERVICE_TOKEN",
+          source: "platform:chat",
           value: ENV.SHIPWRIGHT_CHAT_SERVICE_TOKEN,
         },
       ],
       [
         "task-store",
         {
-          source: "agent-env:SHIPWRIGHT_TASK_STORE_TOKEN",
+          source: "platform:task-store",
           value: ENV.SHIPWRIGHT_TASK_STORE_TOKEN,
         },
       ],

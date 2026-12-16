@@ -14,8 +14,8 @@ import {
   type TemplateItemPayload,
 } from "./agent-template-items.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
-import { makeStrictTokenCrypto } from "./token-crypto.ts";
 import { defaultAccountId } from "./test-support/fixture-account.ts";
+import { makeStrictTokenCrypto } from "./token-crypto.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 

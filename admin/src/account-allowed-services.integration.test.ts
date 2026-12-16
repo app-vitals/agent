@@ -8,14 +8,14 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
-import { AccountRegistryService } from "./account-images.ts";
 import { AllowedServiceAdder } from "./account-allowed-services.ts";
-import { AgentServicesPreparer } from "./agent-services-preparer.ts";
+import { AccountRegistryService } from "./account-images.ts";
 import { AccountServiceAllowlist } from "./account-service-allowlist.ts";
+import { AgentServicesPreparer } from "./agent-services-preparer.ts";
+import { AgentService } from "./agents.ts";
 import { ConflictError, NotFoundError } from "./errors.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import type { RegistryFetch } from "./registry-client.ts";
-import { AgentService } from "./agents.ts";
 import { defaultAccountId } from "./test-support/fixture-account.ts";
 import { makeTokenCrypto } from "./token-crypto.ts";
 

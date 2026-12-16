@@ -16,8 +16,8 @@ import {
 import { AccountService } from "./accounts.ts";
 import { FixedClock } from "./clock.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
-import type { SendSlackWarningParams } from "./trial-expiry-warning-sweeper.ts";
 import { defaultAccountId } from "./test-support/fixture-account.ts";
+import type { SendSlackWarningParams } from "./trial-expiry-warning-sweeper.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;

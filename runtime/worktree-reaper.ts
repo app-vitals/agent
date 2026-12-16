@@ -44,7 +44,7 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
-import { dirname as parentDir, join } from "node:path";
+import { join, dirname as parentDir } from "node:path";
 import { promisify } from "node:util";
 import { readCleanupAfterDays } from "./cleanup-after-days-ref.ts";
 import { readCleanupMergedWorktrees } from "./cleanup-merged-worktrees-ref.ts";

@@ -12,8 +12,8 @@ import { runBrokerChild, startBroker } from "./credential-broker-child.ts";
 import { createBrokerAuditReporter } from "./credential-broker-sentry.ts";
 import {
   captureChildFatal,
-  installChildFatalHandlers,
   initChildSentry,
+  installChildFatalHandlers,
   tagChildAgent,
 } from "./hardened-child-sentry.ts";
 import { encodeChildEvent } from "./mcp-proxy-protocol.ts";

@@ -11,7 +11,6 @@
  * gets 403.
  */
 
-import { stageConfigAudit } from "./audit-config-detail.ts";
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { createAccountIdFromScope } from "./account-agent-create.ts";
@@ -27,6 +26,7 @@ import {
   type AdminAuthEnv,
   createAdminAuthFactory,
 } from "./api-auth.ts";
+import { stageConfigAudit } from "./audit-config-detail.ts";
 import type { CallerScopeResolver } from "./caller-scope.ts";
 import { ApiError, ForbiddenError } from "./errors.ts";
 import {

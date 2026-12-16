@@ -19,6 +19,12 @@
 
 import type { components } from "@app-vitals/agent-lib/admin-types";
 import type { ChildEnvBrokerRouting } from "@app-vitals/agent-lib/child-env";
+import {
+  AGENT_ENV_SOURCE_PREFIX,
+  credentialSourceTokenVar,
+  PLATFORM_SOURCE_PREFIX,
+  platformCredentialSource,
+} from "@app-vitals/agent-lib/credential-source";
 import type { BrokerRoute } from "./credential-broker.ts";
 import { BROKER_RUNTIME_ENV_NAMES } from "./credential-broker-protocol.ts";
 
@@ -26,7 +32,11 @@ export type ResolvedCredentialRoute =
   components["schemas"]["AgentCredentialRouteResolved"];
 
 function isServedSource(source: string): boolean {
-  return source === "literal" || source.startsWith("agent-env:");
+  return (
+    source === "literal" ||
+    source.startsWith(AGENT_ENV_SOURCE_PREFIX) ||
+    source.startsWith(PLATFORM_SOURCE_PREFIX)
+  );
 }
 
 function isServed(r: ResolvedCredentialRoute): boolean {
@@ -39,8 +49,6 @@ function isServed(r: ResolvedCredentialRoute): boolean {
   );
 }
 
-const AGENT_ENV_PREFIX = "agent-env:";
-
 /**
  * The credential for a route: the admin-resolved value when set, else (for an
  * `agent-env:NAME` source with an allowlisted NAME) the runtime's own value.
@@ -51,9 +59,20 @@ function credentialFor(
 ): string | null {
   if (r.credential.value) return r.credential.value;
   const source = r.credential.source;
-  if (!runtimeEnv || !source.startsWith(AGENT_ENV_PREFIX)) return null;
-  const name = source.slice(AGENT_ENV_PREFIX.length);
-  if (!BROKER_RUNTIME_ENV_NAMES.includes(name)) return null;
+  if (!runtimeEnv) return null;
+  let name: string;
+  if (source.startsWith(AGENT_ENV_SOURCE_PREFIX)) {
+    name = source.slice(AGENT_ENV_SOURCE_PREFIX.length);
+    if (!BROKER_RUNTIME_ENV_NAMES.includes(name)) return null;
+  } else if (source.startsWith(PLATFORM_SOURCE_PREFIX)) {
+    const platform = platformCredentialSource(
+      source.slice(PLATFORM_SOURCE_PREFIX.length),
+    );
+    if (!platform?.runtimeFallback) return null;
+    name = platform.tokenVar;
+  } else {
+    return null;
+  }
   return Object.hasOwn(runtimeEnv, name) ? runtimeEnv[name] || null : null;
 }
 
@@ -351,7 +370,7 @@ export async function hasEnabledCredentialRoutes(
   );
 }
 
-/** Maps masked routes to child-env routing (token var from `agent-env:KEY`). */
+/** Maps masked routes to child-env routing (token var from `agent-env:KEY` or `platform:NAME`). */
 export function toChildEnvRouting(
   routes: readonly EnabledHttpRoute[],
   port: number,
@@ -362,9 +381,7 @@ export function toChildEnvRouting(
     routes: routes.map((r) => ({
       name: r.name,
       upstream: r.upstream,
-      tokenVar: r.credentialSource.startsWith("agent-env:")
-        ? r.credentialSource.slice("agent-env:".length)
-        : null,
+      tokenVar: credentialSourceTokenVar(r.credentialSource),
     })),
   };
 }

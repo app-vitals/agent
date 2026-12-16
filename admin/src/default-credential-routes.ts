@@ -2,7 +2,8 @@
  * admin/src/default-credential-routes.ts
  * Default `http` credential-route templates for the platform APIs an agent's
  * skills call with curl: the task-store, the admin API and the chat service.
- * Credentials come from the agent env bundle (`agent-env:KEY`), so tokens the
+ * Credentials use the platform-managed `platform:NAME` source, which reads the
+ * agent env bundle (and the runtime env where allowed), so tokens the
  * platform mints and rotates keep working with nothing re-entered.
  *
  * Platform routes are generated, not stored (CREDENTIAL-HIDING-10.1):
@@ -267,21 +268,21 @@ export function buildDefaultCredentialRoutes(
       name: "task-store",
       kind: "http",
       upstream: opts.taskStoreUrl,
-      credentialSource: "agent-env:SHIPWRIGHT_TASK_STORE_TOKEN",
+      credentialSource: "platform:task-store",
       policy: TASK_STORE_POLICY,
     }),
     admin: () => ({
       name: "admin",
       kind: "http",
       upstream: opts.adminUrl,
-      credentialSource: "agent-env:SHIPWRIGHT_AGENT_TOOLS_API_KEY",
+      credentialSource: "platform:admin",
       policy: deriveAdminPolicy(opts.agentId).policy,
     }),
     chat: () => ({
       name: "chat",
       kind: "http",
       upstream: opts.chatUrl,
-      credentialSource: "agent-env:SHIPWRIGHT_CHAT_SERVICE_TOKEN",
+      credentialSource: "platform:chat",
       policy: CHAT_POLICY,
     }),
   };

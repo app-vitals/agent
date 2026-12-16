@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
   CONTEXT_WINDOW,
-  OPUS_MODEL,
-  RATES,
   calculateCost,
   normalizeModelToRateKey,
+  OPUS_MODEL,
+  RATES,
 } from "./pricing.ts";
 
 const SAMPLE_USAGE = {

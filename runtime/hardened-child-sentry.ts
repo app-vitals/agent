@@ -8,8 +8,8 @@
  * id is only known after the handoff, so it is tagged then.
  */
 
-import * as Sentry from "@sentry/bun";
 import { buildSentryInitOptions } from "@app-vitals/agent-lib/sentry";
+import * as Sentry from "@sentry/bun";
 
 export interface ChildSentryClient {
   init: (options: Record<string, unknown>) => void;

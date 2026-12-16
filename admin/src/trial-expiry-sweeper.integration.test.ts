@@ -13,8 +13,8 @@ import type { PrismaClient } from "../prisma/client/client.ts";
 import { AgentCronJobService } from "./agent-cron-jobs.ts";
 import { FixedClock } from "./clock.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
-import { TrialExpirySweeper } from "./trial-expiry-sweeper.ts";
 import { defaultAccountId } from "./test-support/fixture-account.ts";
+import { TrialExpirySweeper } from "./trial-expiry-sweeper.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 

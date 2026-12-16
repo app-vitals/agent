@@ -43,6 +43,7 @@ import {
 import * as Sentry from "@sentry/bun";
 import { sentry } from "@sentry/hono/bun";
 import { Hono } from "hono";
+import { AllowedServiceAdder } from "./account-allowed-services.ts";
 import { createAccountCreatedNotifier } from "./account-created-notifier.ts";
 import { AccountImageRegistration } from "./account-image-registration.ts";
 import {
@@ -53,10 +54,8 @@ import { AccountInviteService } from "./account-invites.ts";
 import { AccountLifecycle } from "./account-lifecycle.ts";
 import { AccountMemberService } from "./account-members.ts";
 import { AccountOnboardingService } from "./account-onboarding.ts";
-import { AccountServiceAllowlist } from "./account-service-allowlist.ts";
-import { AllowedServiceAdder } from "./account-allowed-services.ts";
-import { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import { AccountRepoLookupService } from "./account-repo-lookup.ts";
+import { AccountServiceAllowlist } from "./account-service-allowlist.ts";
 import { AccountTrialExpirySweeper } from "./account-trial-expiry-sweeper.ts";
 import { AccountTrialWarningSweeper } from "./account-trial-warning-sweeper.ts";
 import { AccountService } from "./accounts.ts";
@@ -104,6 +103,7 @@ import { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import { AgentMcpServerService } from "./agent-mcp-servers.ts";
 import { AgentMemberService } from "./agent-members.ts";
 import { AgentPluginService } from "./agent-plugins.ts";
+import { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import { AgentTemplateService } from "./agent-templates.ts";
 import { AgentTokenService } from "./agent-tokens.ts";
@@ -116,10 +116,6 @@ import { AUDIT_ACTIONS } from "./audit-actions.ts";
 import { auditContextMiddleware } from "./audit-context.ts";
 import { AuditEventReader } from "./audit-events.ts";
 import { auditMiddleware } from "./audit-middleware.ts";
-import {
-  consoleOriginCheck,
-  parseConsoleOriginMode,
-} from "./console-origin-check.ts";
 import { AuditRecorder } from "./audit-recorder.ts";
 import {
   AUDIT_RETENTION_STARTUP_DELAY_MS,
@@ -134,6 +130,10 @@ import {
 import { parseChatCredentialConfig } from "./chat-credential-config.ts";
 import { HttpChatServiceProvisioningClient } from "./chat-service-provisioning-client.ts";
 import { SystemClock } from "./clock.ts";
+import {
+  consoleOriginCheck,
+  parseConsoleOriginMode,
+} from "./console-origin-check.ts";
 import { CronRunNowService } from "./cron-run-now.ts";
 import { parseCronRunNowConfig } from "./cron-run-now-config.ts";
 import { isDevAuthAllowed } from "./dev-auth-guard.ts";

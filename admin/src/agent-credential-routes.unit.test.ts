@@ -128,6 +128,18 @@ describe("parseCredentialSource", () => {
     });
   });
 
+  it("accepts platform sources only for generated routes", () => {
+    expect(() => parseCredentialSource("platform:task-store")).toThrow(
+      UnprocessableEntityError,
+    );
+    expect(
+      parseCredentialSource("platform:task-store", { allowPlatform: true }),
+    ).toEqual({ kind: "platform", ref: "task-store" });
+    expect(() =>
+      parseCredentialSource("platform:nope", { allowPlatform: true }),
+    ).toThrow(UnprocessableEntityError);
+  });
+
   it("rejects anything else without echoing it", () => {
     for (const bad of [
       "agent-env:",
@@ -628,7 +640,7 @@ describe("AgentCredentialRouteService platform routes", () => {
       name: "task-store",
       kind: "http",
       upstream: URLS.taskStoreUrl,
-      credentialSource: "agent-env:SHIPWRIGHT_TASK_STORE_TOKEN",
+      credentialSource: "platform:task-store",
       hasLiteral: false,
       policy: TASK_STORE_POLICY,
       enabled: true,

@@ -7,20 +7,20 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { brokerPush } from "../scripts/signed-push-client.ts";
 import { fakeGitHub, git } from "../scripts/signed-push.fixtures.ts";
 import { signedPush } from "../scripts/signed-push.ts";
+import { brokerPush } from "../scripts/signed-push-client.ts";
 import {
   type BrokerRoute,
   serveCredentialBroker,
 } from "./credential-broker.ts";
 import { AppTokenStore } from "./credential-broker-app-tokens.ts";
-import { gitBasicAuth } from "./credential-broker-git.ts";
 import {
   appTokenGhCredentialSource,
   type GhSocketServer,
   serveGhSocket,
 } from "./credential-broker-gh-socket.ts";
+import { gitBasicAuth } from "./credential-broker-git.ts";
 import type { SignedPushRunner } from "./credential-broker-signed-push.ts";
 
 const PAT = "it-fake-pat-only-token-4d2b";
