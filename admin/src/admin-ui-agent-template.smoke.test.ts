@@ -53,11 +53,20 @@ function detailDeps(
   over: {
     detached?: boolean;
     agentsApi?: ReturnType<typeof fakeAgentsApi>["api"];
+    resolveMerged?: () => Promise<unknown>;
   } = {},
 ) {
   const base = makeMockDeps();
   return makeMockDeps({
     ...(over.agentsApi ? { agentsApi: over.agentsApi } : {}),
+    ...(over.resolveMerged
+      ? {
+          templateReconcile: {
+            reconcile: async () => {},
+            resolveMerged: over.resolveMerged,
+          } as never,
+        }
+      : {}),
     agentService: {
       ...base.agentService,
       getDetail: async () => ({
@@ -170,6 +179,69 @@ describe("agent page template badges (ATP-2.4)", () => {
     expect(html.match(/data-source="custom"/g)).toHaveLength(2);
     expect(html).toContain("badge-template");
     expect(html).toContain("badge-custom");
+  });
+
+  it("labels rows Built-in, Template or Custom by winning layer", async () => {
+    const { api } = fakeAgentsApi();
+    const layer = (l: string) => new Map([["x", { layer: l }]]);
+    const merged = {
+      env: new Map([["TPL_KEY", { layer: "account" }]]),
+      tool: new Map([["Read", { layer: "specialty-default" }]]),
+      plugin: new Map([["tpl-plugin", { layer: "specialty-default" }]]),
+      cron: new Map([["tpl-cron", { layer: "account-specialty" }]]),
+      marketplace: layer("x"),
+    };
+    const html = await allSectionsHtml(
+      createAdminUIApp(
+        detailDeps({ agentsApi: api, resolveMerged: async () => merged }),
+      ),
+    );
+    // Specialist defaults: tool + plugin. Account items: env + cron. Custom: env + tool.
+    expect(html.match(/data-source="built-in">Built-in</g)).toHaveLength(2);
+    expect(html.match(/data-source="template">Template</g)).toHaveLength(2);
+    expect(html.match(/data-source="custom">Custom</g)).toHaveLength(2);
+    expect(html).not.toContain(">template</span>");
+    expect(html).not.toContain(">custom</span>");
+  });
+
+  it("labels a template cron whose winning layer is a specialist default Built-in", async () => {
+    const { api } = fakeAgentsApi();
+    const empty = new Map<string, { layer: string }>();
+    const merged = {
+      env: empty,
+      tool: empty,
+      plugin: empty,
+      cron: new Map([["tpl-cron", { layer: "specialty-default" }]]),
+      marketplace: empty,
+    };
+    const html = await (
+      await get(
+        createAdminUIApp(
+          detailDeps({ agentsApi: api, resolveMerged: async () => merged }),
+        ),
+        `/admin/agents/${AGENT_ID}/automation`,
+      )
+    ).text();
+    const row = html
+      .slice(html.lastIndexOf("<tr", html.indexOf(">tpl-cron")))
+      .split("</tr>")[0];
+    expect(row).toContain('data-source="built-in">Built-in<');
+  });
+
+  it("falls back to the stored source when the merged template cannot be resolved", async () => {
+    const { api } = fakeAgentsApi();
+    const html = await allSectionsHtml(
+      createAdminUIApp(
+        detailDeps({
+          agentsApi: api,
+          resolveMerged: async () => {
+            throw new Error("boom");
+          },
+        }),
+      ),
+    );
+    expect(html.match(/data-source="template">Template</g)).toHaveLength(4);
+    expect(html.match(/data-source="custom">Custom</g)).toHaveLength(2);
   });
 
   it("shows no template UI when the agents API seam is not wired", async () => {

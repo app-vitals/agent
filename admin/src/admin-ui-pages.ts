@@ -13,6 +13,11 @@
 import { PROGRESS_LABELS } from "@app-vitals/agent-lib/progress-phases";
 import { getOwnerAgentSpecialty } from "./account-agent-create.ts";
 import {
+  SOURCE_LABEL_CUSTOM,
+  sourceLabel,
+  type TemplateLayerLookup,
+} from "./agent-source-label.ts";
+import {
   type AgentServicesCardOptions,
   renderAgentServicesCard,
 } from "./admin-ui-allowed-services-pages.ts";
@@ -1523,6 +1528,8 @@ function stripManagementControls(html: string): string {
 
 export interface RenderAgentDetailPageOptionsTemplate {
   detached: boolean;
+  /** Winning template layer per (kind, key); absent labels by stored source. */
+  layerOf?: TemplateLayerLookup;
 }
 
 export interface RenderAgentDetailPageOptions {
@@ -1700,12 +1707,23 @@ export function renderAgentDetailPage(
   // ATP-2.4: inherited/custom badge, per-item reset and agent-wide controls.
   const tpl = opts?.template;
   const agentPath = `/admin/agents/${escapeHtml(agent.id)}`;
-  const sourceBadge = (source: string | undefined): string =>
-    !tpl || (source !== "template" && source !== "custom")
-      ? ""
-      : source === "template"
-        ? ` <span class="badge badge-template" data-source="template">template</span>`
-        : ` <span class="badge badge-custom" data-source="custom">custom</span>`;
+  const sourceBadge = (
+    kind: string,
+    key: string | null | undefined,
+    source: string | undefined,
+    system = false,
+  ): string => {
+    if (!tpl) return "";
+    const label = sourceLabel({
+      source,
+      system,
+      layer: key ? tpl.layerOf?.(kind, key) : undefined,
+    });
+    if (!label) return "";
+    const cls =
+      label === SOURCE_LABEL_CUSTOM ? "badge-custom" : "badge-template";
+    return ` <span class="badge ${cls}" data-source="${label.toLowerCase()}">${label}</span>`;
+  };
   const resetForm = (
     source: string | undefined,
     kind: string,
@@ -1746,7 +1764,7 @@ export function renderAgentDetailPage(
         <button type="submit" class="btn btn-secondary">Follow template again</button>
       </form>`
           : `<p style="font-size:13px;margin-bottom:12px"><span class="badge badge-template">Following template</span>
-        Rows marked <em>template</em> are managed from Settings &gt; Templates; editing one makes it <em>custom</em>.</p>
+        Rows marked <em>Template</em> or <em>Built-in</em> are managed from Settings &gt; Templates; editing one makes it <em>Custom</em>.</p>
       ${syncButton}
       <a class="btn btn-secondary" style="margin-left:8px" href="${agentPath}/template/reset" title="Drop every override of a key the template defines">Reset to template</a>
       <form method="POST" action="${agentPath}/template/detach" style="display:inline;margin-left:8px">
@@ -1762,7 +1780,7 @@ export function renderAgentDetailPage(
       : Object.entries(envVars)
           .map(
             ([k]) => `<tr>
-      <td class="mono">${escapeHtml(k)}${secretKeySet.has(k) ? ' <span title="Secret">🔒</span>' : ""}${sourceBadge(envSources[k])}</td>
+      <td class="mono">${escapeHtml(k)}${secretKeySet.has(k) ? ' <span title="Secret">🔒</span>' : ""}${sourceBadge("env", k, envSources[k])}</td>
       <td class="mono" style="color:var(--vos-text-muted)">••••••••</td>
       <td>
         <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/envs/delete" style="display:inline">
@@ -2003,7 +2021,7 @@ export function renderAgentDetailPage(
 
     return `<tr>
       <td class="mono">${escapeHtml(c.schedule)}</td>
-      <td style="max-width:280px;overflow-wrap:anywhere">${escapeHtml(c.name ? `${c.name}: ${c.prompt}` : c.prompt)}${renderCronHelpTip(c)}${sourceBadge(c.system ? undefined : c.source)}</td>
+      <td style="max-width:280px;overflow-wrap:anywhere">${escapeHtml(c.name ? `${c.name}: ${c.prompt}` : c.prompt)}${renderCronHelpTip(c)}${sourceBadge("cron", c.name, c.source, c.system)}</td>
       <td class="mono" style="font-size:11px;color:var(--vos-text-muted);max-width:170px;overflow:hidden;text-overflow:ellipsis">${c.preCheck ? escapeHtml(c.preCheck) : "—"}</td>
       <td>${c.channel ? escapeHtml(c.channel) : c.user ? escapeHtml(c.user) : "—"}</td>
       <td><span class="badge ${c.enabled ? "badge-green" : "badge-gray"}">${c.enabled ? "enabled" : "disabled"}</span></td>
@@ -2030,7 +2048,7 @@ export function renderAgentDetailPage(
       : tools
           .map(
             (t) => `<tr>
-      <td class="mono">${escapeHtml(t.pattern)}${sourceBadge(t.source)}</td>
+      <td class="mono">${escapeHtml(t.pattern)}${sourceBadge("tool", t.pattern, t.source)}</td>
       <td><span class="badge ${t.enabled ? "badge-green" : "badge-gray"}">${t.enabled ? "enabled" : "disabled"}</span></td>
       <td>${escapeHtml(new Date(t.createdAt).toLocaleDateString("en-US", { timeZone: timezone }))}</td>
       <td style="white-space:nowrap">
@@ -2073,7 +2091,7 @@ export function renderAgentDetailPage(
       : plugins
           .map(
             (p) => `<tr>
-      <td class="mono">${escapeHtml(p.name)}${sourceBadge(p.source)}</td>
+      <td class="mono">${escapeHtml(p.name)}${sourceBadge("plugin", p.name, p.source)}</td>
       <td class="mono">${p.version ? escapeHtml(p.version) : "latest"}</td>
       <td><span class="badge ${p.enabled ? "badge-green" : "badge-gray"}">${p.enabled ? "enabled" : "disabled"}</span></td>
       <td>${escapeHtml(new Date(p.createdAt).toLocaleDateString("en-US", { timeZone: timezone }))}</td>
@@ -2093,7 +2111,7 @@ export function renderAgentDetailPage(
     .map((m) => {
       const tombstone = m.enabled === false;
       return `<tr${tombstone ? ' data-disabled="true" style="opacity:.6"' : ""}>
-      <td class="mono">${escapeHtml(m.name)}${sourceBadge(m.rowSource)}</td>
+      <td class="mono">${escapeHtml(m.name)}${sourceBadge("marketplace", m.name, m.rowSource)}</td>
       <td class="mono">${escapeHtml(m.source)}</td>
       <td class="mono">${m.ref ? escapeHtml(m.ref) : "default"}</td>
       <td>${

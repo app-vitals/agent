@@ -5356,3 +5356,55 @@ describe("page-level help tooltips", () => {
     expect(detail()).not.toContain("data-page-help");
   });
 });
+
+// ─── renderAgentDetailSection — source labels (config-ux 6.3) ────────────────
+
+describe("renderAgentDetailSection — source labels", () => {
+  const render = (
+    section: (typeof AGENT_SECTIONS)[number],
+    layerOf?: (kind: string, key: string) => never,
+  ) =>
+    renderAgentDetailSection(
+      AGENT,
+      {},
+      [
+        SYSTEM_CRON,
+        { ...CUSTOM_CRON, name: "tpl-cron", source: "template" },
+        { ...CUSTOM_CRON, name: "mine", source: "custom" },
+      ],
+      [{ ...TOOL_ENABLED, source: "template" }],
+      [TOKEN_ACTIVE],
+      [{ ...PLUGIN_ENABLED, source: "custom" }],
+      [],
+      USER_NAME,
+      true,
+      {
+        timezone: "UTC",
+        template: { detached: false, ...(layerOf ? { layerOf } : {}) },
+        section,
+      },
+    );
+
+  test("system crons are Built-in; template and custom crons use the new strings", () => {
+    const html = render(
+      "automation",
+      (kind, key) =>
+        (kind === "cron" && key === "tpl-cron"
+          ? "account"
+          : undefined) as never,
+    );
+    expect(html).toContain('data-source="built-in">Built-in<');
+    expect(html).toContain('data-source="template">Template<');
+    expect(html).toContain('data-source="custom">Custom<');
+    expect(html).not.toContain(">template</span>");
+    expect(html).not.toContain(">custom</span>");
+  });
+
+  test("a template tool won by the specialist default is Built-in", () => {
+    const html = render(
+      "integrations",
+      (kind) => (kind === "tool" ? "specialty-default" : undefined) as never,
+    );
+    expect(html).toContain('data-source="built-in">Built-in<');
+  });
+});

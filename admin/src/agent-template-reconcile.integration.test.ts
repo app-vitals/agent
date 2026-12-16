@@ -298,6 +298,53 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
     expect((await env(agentId)).OTHER).toBeUndefined();
   });
 
+  // ─── resolveMerged (row source labels) ────────────────────────────────────
+
+  it("resolveMerged reports each item's winning layer, scoped to the account and specialty", async () => {
+    const acct = await account();
+    const other = await account("Other");
+    await template(acct, null, [
+      {
+        kind: "cron",
+        key: "digest",
+        payload: { schedule: "0 9 * * *", prompt: "/digest" },
+      },
+    ]);
+    await template(acct, FIXTURE, [{ kind: "tool", key: "Write" }]);
+    // Out of scope: another account's template and this account's template
+    // for another specialty.
+    await template(other, null, [{ kind: "tool", key: "Bash" }]);
+    await template(acct, "specialist", [{ kind: "tool", key: "Grep" }]);
+
+    const merged = await service.resolveMerged({
+      accountId: acct,
+      specialty: FIXTURE,
+    });
+    if (!merged) throw new Error("expected a merged template");
+    expect(merged.tool.get("Read")?.layer).toBe("specialty-default");
+    expect(merged.plugin.get("fx@m")?.layer).toBe("specialty-default");
+    expect(merged.cron.get("fx-loop")?.layer).toBe("specialty-default");
+    expect(merged.cron.get("digest")?.layer).toBe("account");
+    expect(merged.tool.get("Write")?.layer).toBe("account-specialty");
+    expect(merged.tool.has("Bash")).toBe(false);
+    expect(merged.tool.has("Grep")).toBe(false);
+
+    // No account: only the specialty defaults.
+    const noAccount = await service.resolveMerged({
+      accountId: null,
+      specialty: FIXTURE,
+    });
+    expect(noAccount?.tool.get("Read")?.layer).toBe("specialty-default");
+    expect(noAccount?.cron.has("digest")).toBe(false);
+
+    expect(
+      await service.resolveMerged({
+        accountId: acct,
+        specialty: "renamed-type",
+      }),
+    ).toBeUndefined();
+  });
+
   // ─── add / track / remove ─────────────────────────────────────────────────
 
   it("adds every missing item, including the specialty defaults, as template rows", async () => {
