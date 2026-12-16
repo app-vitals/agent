@@ -211,7 +211,7 @@ test.describe("/admin/settings", () => {
     const items = [
       { label: "GitHub Enterprise", path: "/admin/settings/github-enterprise" },
       { label: "Templates", path: "/admin/settings/templates" },
-      { label: "Accounts", path: "/admin/accounts" },
+      { label: "All accounts", path: "/admin/accounts" },
       { label: "Account", path: "/admin/account" },
     ];
     for (const item of items) {

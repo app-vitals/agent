@@ -3,7 +3,7 @@
  *
  * Real-service e2e, self-serve OFF (matches production) and ON: the platform
  * admin (on the allowlist, in no account) sees agents from both accounts,
- * every platform Settings item including Accounts, and can open the agent
+ * every platform Settings item including All accounts, and can open the agent
  * creation form. The pages account owners can now use (registries, images,
  * allowed services, audit events) stay open to the admin for every account.
  */
