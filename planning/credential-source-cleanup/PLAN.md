@@ -46,3 +46,26 @@ Milestones 1 and 3 are independent; only 2.1 waits on the human step 1.5.
 - 3.2/3.3 depend on 3.1 only to reuse its record and resolve pattern.
 - Consumer pairing: only 2.1 is paired (OpenAPI break). 3.5 is left to the breaking-change gate; pairing it now would put two same-branch consumer tasks (`chore/platform-release`) in one bundle, one of them held behind a HITL step.
 - The `@released` edge is valid: tasks in `app-vitals/agent` have non-null `releasedAt`.
+
+## Pass 2 — 2026-12-16 — no new spec (follow-up found during pass 1 execution)
+
+### Goal
+Agents running `dev-task` could not read this plan: task `source` points at `planning/{session}/PLAN.md`, which exists only on the unmerged `docs/plan-{session}` branch. One run (task 1.1) improvised `GET /documents/{planDocumentId}`, which the task-store credential policy rejects (only `GET /documents` and `PATCH /documents/*` are allowed), and blocked. Another run (3.1) found the file only because the planning worktree was on the same machine.
+
+### Design
+- `dev-task` (`plugins/shipwright/commands/dev-task.md`, with its references) never says how to load the plan a task's `source` names. Add an explicit step: read `source` from the worktree; if absent, read it from `origin/docs/plan-{session}` of the session's **home repo** (`GET /sessions/{session}` gives `homeRepo`), using `git fetch` then `git show origin/docs/plan-{session}:{source}`. This also covers cross-repo tasks, whose own repo has no docs branch.
+- The agent must never fetch the plan through `/documents/{id}`. The route policy is unchanged.
+- If the file is on neither `main` nor the docs branch, block the task with a clear reason instead of improvising.
+- `dev-task.content.test.ts` asserts on this text; update it with the change.
+
+### Breaking Change Safety
+Additive instruction text. Safe to deploy standalone: yes.
+
+### Tasks
+| Task | Title | Deps | HITL |
+|---|---|---|---|
+| 4.1 | read the plan from the docs branch when `source` is not on main | — | |
+
+### Decision Log
+- Plan access: defaulted to the docs-branch fallback over a policy change or gating tasks on the docs PR merge (owner's choice, option 1).
+- The single task lives in `app-vitals/shipwright`, the plugin's repo; the session already lists it as a target repo.
