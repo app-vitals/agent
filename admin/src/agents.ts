@@ -354,6 +354,7 @@ const DETAIL_SELECT = {
   anthropicFederationRuleId: true,
   k8sServiceAccountName: true,
   podServiceAccountName: true,
+  templateDetached: true,
 } as const;
 
 // ─── Service ──────────────────────────────────────────────────────────────────
