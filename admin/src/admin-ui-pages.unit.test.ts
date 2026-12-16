@@ -2436,6 +2436,28 @@ describe("renderAgentDetailPage — sections", () => {
     expect(html).toContain("Type:");
   });
 
+  test("Overview: Runtime shows self-hosted or in-cluster from agent.selfHosted", () => {
+    const runtimeOf = (selfHosted: boolean): string | undefined => {
+      const html = renderAgentDetailSection(
+        { ...AGENT, selfHosted },
+        {},
+        [],
+        [],
+        [],
+        [],
+        [],
+        USER_NAME,
+        true,
+        { timezone: "UTC", section: "general" },
+      );
+      return html.match(
+        /<span data-agent-runtime[^>]*>Runtime: <span class="mono">([^<]*)<\/span>/,
+      )?.[1];
+    };
+    expect(runtimeOf(true)).toBe("self-hosted");
+    expect(runtimeOf(false)).toBe("in-cluster");
+  });
+
   test("Overview: Danger zone is last, after the stat strip", () => {
     const html = render("general");
     expect(html.indexOf("Danger Zone")).toBeGreaterThan(

@@ -223,7 +223,7 @@ describe("detach / reattach (ATP-2.4)", () => {
 
     const res = await post(app, `/admin/agents/${AGENT_ID}/template/detach`);
     expect(res.status).toBe(302);
-    expect(res.headers.get("Location")).toContain(`/admin/agents/${AGENT_ID}`);
+    expect(res.headers.get("Location")).toBe(`/admin/agents/${AGENT_ID}`);
     expect(calls).toEqual([
       {
         path: `/agents/${AGENT_ID}/template/detach`,
@@ -247,6 +247,7 @@ describe("detach / reattach (ATP-2.4)", () => {
 
     const res = await post(app, `/admin/agents/${AGENT_ID}/template/reattach`);
     expect(res.status).toBe(302);
+    expect(res.headers.get("Location")).toBe(`/admin/agents/${AGENT_ID}`);
     expect(calls.map((c) => c.path)).toEqual([
       `/agents/${AGENT_ID}/template/reattach`,
     ]);
@@ -303,8 +304,30 @@ describe("reset to template (ATP-2.4)", () => {
   it("POST without kind/key resets everything", async () => {
     const { api, calls } = fakeAgentsApi();
     const app = createAdminUIApp(detailDeps({ agentsApi: api }));
-    await post(app, `/admin/agents/${AGENT_ID}/template/reset`);
+    const res = await post(app, `/admin/agents/${AGENT_ID}/template/reset`);
+    expect(res.headers.get("Location")).toBe(`/admin/agents/${AGENT_ID}`);
     expect(calls[0]?.body).toEqual({});
+  });
+
+  it("a per-item reset redirects to the section that owns the row", async () => {
+    const { api } = fakeAgentsApi();
+    const app = createAdminUIApp(detailDeps({ agentsApi: api }));
+    const cases: Array<[string, string]> = [
+      ["env", "/environment"],
+      ["tool", "/integrations"],
+      ["plugin", "/integrations"],
+      ["cron", "/automation"],
+    ];
+    for (const [kind, suffix] of cases) {
+      const res = await post(app, `/admin/agents/${AGENT_ID}/template/reset`, {
+        kind,
+        key: "k",
+      });
+      expect(res.status).toBe(302);
+      expect(res.headers.get("Location")).toBe(
+        `/admin/agents/${AGENT_ID}${suffix}`,
+      );
+    }
   });
 
   it("rejects an unknown kind without calling the API", async () => {
