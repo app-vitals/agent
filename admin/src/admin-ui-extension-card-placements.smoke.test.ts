@@ -30,17 +30,29 @@ const PLACEMENTS: AgentDetailCardPlacement[] = [
   "policy",
   "configuration",
 ];
+// Placements whose render() ran, so a test can tell "not rendered" apart from
+// "rendered but not shown".
+const rendered: AgentDetailCardPlacement[] = [];
 const slots: AgentDetailCardSlot[] = PLACEMENTS.map((placement) => ({
   name: `fake-${placement}`,
   placement,
-  render: async () => `<div id="fake-card-${placement}">${placement}</div>`,
+  render: async () => {
+    rendered.push(placement);
+    return `<div id="fake-card-${placement}">${placement}</div>`;
+  },
 }));
 
-const page = async (path: string): Promise<string> => {
+const page = async (
+  path: string,
+  init: { method?: string; body?: string; contentType?: string } = {},
+): Promise<string> => {
   const app = createAdminUIApp(makeMockDeps({ agentDetailCards: slots }));
   const res = await app.request(`/admin/agents/${AGENT_ID}${path}`, {
+    method: init.method ?? "GET",
+    ...(init.body !== undefined ? { body: init.body } : {}),
     headers: {
       cookie: `admin_session=${cookie.replace(/^admin_session=/, "")}`,
+      ...(init.contentType ? { "Content-Type": init.contentType } : {}),
     },
   });
   expect(res.status).toBe(200);
@@ -68,4 +80,18 @@ describe("extension card placements", () => {
       expect(present(await page(`/${section}`))).toEqual([section]);
     });
   }
+
+  it("token-created page (POST /tokens) renders only the access card", async () => {
+    rendered.length = 0;
+    const html = await page("/tokens", {
+      method: "POST",
+      body: new URLSearchParams({ label: "placements" }).toString(),
+      contentType: "application/x-www-form-urlencoded",
+    });
+    // Sanity: this is the token-created page, not a redirect target.
+    expect(html).toContain("sw_raw123456");
+    expect(present(html)).toEqual(["access"]);
+    // Cards for other placements are never rendered, not just hidden.
+    expect(rendered).toEqual(["access"]);
+  });
 });
