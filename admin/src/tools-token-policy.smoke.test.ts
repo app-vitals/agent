@@ -103,6 +103,16 @@ function makeRoot() {
         throw new Error("route write must not be reached by a tools token");
       },
     },
+    agentRuntimeCredentialService: {
+      list: async () => [],
+      resolve: async () => ({}),
+      set: async () => {
+        throw new Error("credential write must not be reached by a token");
+      },
+      delete: async () => {
+        throw new Error("credential write must not be reached by a token");
+      },
+    },
     sessionSecret,
     toolsTokenPolicy: extensionRules,
     runtimeTokenPolicy: runtimeExtensionRules,
@@ -210,6 +220,51 @@ describe("tools-kind token through the in-process admin app", () => {
             method,
             path,
             method === "DELETE" ? undefined : {},
+          )
+        ).status,
+      ).toBe(403);
+    }
+  });
+
+  it("runtime credentials: tools-kind is 403 on writes and resolved, may read the names", async () => {
+    const base = `/agents/${ID}/runtime-credentials`;
+    for (const [method, path] of [
+      ["PUT", base],
+      ["DELETE", `${base}/SLACK_BOT_TOKEN`],
+      ["GET", `${base}/resolved`],
+    ] as const) {
+      expect(
+        (
+          await send(
+            root,
+            TOOLS,
+            method,
+            path,
+            method === "PUT" ? { values: {} } : undefined,
+          )
+        ).status,
+      ).toBe(403);
+    }
+    expect((await send(root, TOOLS, "GET", base)).status).toBe(200);
+  });
+
+  it("runtime credentials: runtime-kind reads resolved but cannot write", async () => {
+    const base = `/agents/${ID}/runtime-credentials`;
+    const res = await send(root, RUNTIME, "GET", `${base}/resolved`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ credentials: {} });
+    for (const [method, path] of [
+      ["PUT", base],
+      ["DELETE", `${base}/SLACK_BOT_TOKEN`],
+    ] as const) {
+      expect(
+        (
+          await send(
+            root,
+            RUNTIME,
+            method,
+            path,
+            method === "PUT" ? { values: { SLACK_BOT_TOKEN: "x" } } : undefined,
           )
         ).status,
       ).toBe(403);

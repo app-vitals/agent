@@ -8,7 +8,7 @@ Since the strict-decrypt change, with a key set a stored secret that is still pl
 
 ## What is encrypted
 
-Seven groups of stores use the shared crypto and are covered by the report (`SECRET_STORE_INVENTORY`, `admin/src/secret-store-inventory.ts`):
+Eight groups of stores use the shared crypto and are covered by the report (`SECRET_STORE_INVENTORY`, `admin/src/secret-store-inventory.ts`):
 
 | Store | Column |
 |---|---|
@@ -17,10 +17,29 @@ Seven groups of stores use the shared crypto and are covered by the report (`SEC
 | Agent GitHub apps | `AgentGitHubApp` private key and `clientSecretEncrypted` |
 | MCP server credentials | `AgentMcpServer.credentialsEncrypted` |
 | Credential-route literals | `AgentCredentialRoute.literalEncrypted` |
+| Runtime-only credentials (Slack bot and app tokens) | `AgentRuntimeCredential.valueEncrypted` (write-only on the API; decrypted only for the agent's runtime-kind token and the admin trial-warning senders) |
 | MCP OAuth tokens | `McpOAuthConnection` `clientSecretEncrypted`, `accessTokenEncrypted`, `refreshTokenEncrypted` |
 | Account registry credentials | `AccountRegistry.credentialEncrypted` (write-only on the API, which returns only a `hasCredential` flag; decrypted only by the image-registration path in `admin/src/account-image-registration.ts` to pull from the registry) |
 
 Not in the report, because they already use strict crypto and refuse plain text: the enterprise GitHub App private key, `SlackConfigToken` tokens and the in-flight `McpOAuthRequest` sign-in state. The legacy `Agent.slackBotToken` and `Agent.anthropicApiKey` columns have no reader or writer.
+
+## Slack tokens: moving to the runtime-only record
+
+The Slack bot and app tokens (`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`) move from the agent env bundle into a per-agent runtime-only record (`AgentRuntimeCredential`, `admin/src/agent-runtime-credentials.ts`). Operators can write it (`PUT /agents/{id}/runtime-credentials`) and list names, never values; only the agent's own runtime-kind token reads the decrypted view (`GET /agents/{id}/runtime-credentials/resolved`). Slack connect writes new tokens there and, until every runtime image reads the record (the bundle fallback is dropped later), also to the bundle, so a runtime from before the record still gets them. The runtime prefers a record value and falls back to the bundle, so an agent that has not been migrated keeps working. Reinstall detection checks the record or the bundle.
+
+Copy the existing bundle tokens with the migration tool, in the admin image with `DATABASE_URL_SHIPWRIGHT_ADMIN` and `SHIPWRIGHT_ENCRYPTION_KEY` set:
+
+```bash
+bun admin/src/migrate-slack-runtime-credentials.ts                     # dry run, writes nothing
+bun admin/src/migrate-slack-runtime-credentials.ts --apply             # copy bundle tokens into the record
+bun admin/src/migrate-slack-runtime-credentials.ts --verify            # exit 1 while a bundle token is missing from the record
+bun admin/src/migrate-slack-runtime-credentials.ts --rollback          # preview the rollback
+bun admin/src/migrate-slack-runtime-credentials.ts --rollback --apply  # restore the bundle from the record, delete the record rows
+```
+
+`--agent ID` limits any mode to one agent. Tokens are copied as they are, never rotated, and `--apply` leaves the bundle unchanged. A record value that differs from the bundle was written by a Slack connect after the upgrade, so it is newer and is kept (reported as "record kept"). Each agent is one transaction, verified by decrypting after the write; a failed agent is rolled back and listed. Rollback writes every record value back into the bundle (as a secret) and deletes the record rows, so an agent connected after the upgrade keeps its newest tokens. An agent with a Slack row that cannot be decrypted is reported and left alone. Writes refuse to run (exit 2, nothing written) without a valid 64-hex key. Output carries counts and agent ids only, never a value or a caught error message.
+
+Exit codes: `0` done, `1` tokens missing (verify), an agent failed or a row is undecryptable, `2` usage error or refused, `3` unexpected error.
 
 ## Ciphertext format
 

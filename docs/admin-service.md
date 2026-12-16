@@ -109,6 +109,9 @@ A `tools` token (`AdminScope.tokenKind === "tools"`) is the per-agent token the 
 | Credential routes | `GET /agents/{id}/credential-routes` (masked) | Allowed |
 | Credential routes | `GET /agents/{id}/credential-routes/resolved` (decrypted; runtime-kind token only) | Denied (403) |
 | Credential routes | `POST /agents/{id}/credential-routes`, `PATCH`/`DELETE .../{routeId}` | Denied (403) |
+| Runtime credentials | `GET /agents/{id}/runtime-credentials` (names only) | Allowed |
+| Runtime credentials | `GET /agents/{id}/runtime-credentials/resolved` (decrypted; runtime-kind token only) | Denied (403) |
+| Runtime credentials | `PUT /agents/{id}/runtime-credentials`, `DELETE .../{name}` | Denied (403) |
 | Agent lifecycle | `GET`/`POST /agents`, `GET`/`PATCH`/`DELETE /agents/{id}`, `POST .../provision`, `POST /agents/reconcile`, repo add and remove, federation strip-credentials | Denied (admin only) |
 | Agent images | `GET /agents/{id}/images` | Denied (403) |
 

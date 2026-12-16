@@ -122,6 +122,10 @@ import {
   createRepoAccessTokenFor,
 } from "./repo-access-probe.ts";
 import {
+  RuntimeCredentialSource,
+  withRuntimeCredentials,
+} from "./runtime-credentials.ts";
+import {
   createFileSessionStore,
   startSessionPruner,
   threadKey,
@@ -537,6 +541,13 @@ export async function startAgent(
       ...process.env,
     };
     let bundleVoiceKeys = new Set<string>();
+    // Runtime-only credentials (Slack tokens): the record wins over the env
+    // bundle, which stays the fallback until the agent is migrated.
+    const runtimeCredentialSource = new RuntimeCredentialSource({
+      apiUrl: config.shipwright.apiUrl ?? "",
+      agentId,
+      apiKey: config.shipwright.apiKey ?? "",
+    });
 
     const pluginSyncGate = createPluginSyncGate();
     async function syncConfig() {
@@ -547,8 +558,14 @@ export async function startAgent(
 
         // Apply env vars — log changed keys (mask values). WIF-2.1: under
         // federation the Anthropic credential keys never reach process.env,
-        // even if a stale admin still serves them.
-        const changed = applyEnvToProcess(bundle.env);
+        // even if a stale admin still serves them. Runtime-only credentials
+        // from the record are laid over the bundle (record first).
+        const changed = applyEnvToProcess(
+          withRuntimeCredentials(
+            bundle.env,
+            await runtimeCredentialSource.refresh(),
+          ),
+        );
         changed.push(
           ...revertRemovedVoiceEnv(
             bundleVoiceKeys,
