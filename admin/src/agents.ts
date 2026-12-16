@@ -950,6 +950,10 @@ export interface TemplateReconcileDep {
   reconcile: AgentTemplateReconcileService["reconcile"];
   resolveSettings?: AgentTemplateReconcileService["resolveSettings"];
   resolveProvisioningSettings?: AgentTemplateReconcileService["resolveProvisioningSettings"];
+  /** Config-ux 6.2: the no-write preview behind the Sync with template page. */
+  preview?: AgentTemplateReconcileService["preview"];
+  /** Config-ux 6.2: the one-off sync a confirmed preview runs. */
+  sync?: AgentTemplateReconcileService["sync"];
 }
 
 export interface CreateAgentDeps {

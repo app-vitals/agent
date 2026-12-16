@@ -108,6 +108,25 @@ describe("audit route sweep (API and console apps)", () => {
     expect(keys).toContain("PUT /github-enterprise/apps/:role");
   });
 
+  it("the template sync route is audited as agent.template.sync; apply-settings is retired", () => {
+    const keys = mutatingRouteKeys(buildRoot().routes);
+    expect(keys).toContain("POST /admin/agents/:id/template/sync");
+    expect(keys).not.toContain(
+      "POST /admin/agents/:id/template/apply-settings",
+    );
+    const sync = AUDIT_ACTIONS.find(
+      (a) => a.path === "/admin/agents/:id/template/sync",
+    );
+    expect(sync).toMatchObject({
+      method: "POST",
+      action: "agent.template.sync",
+      targetType: "agent-template",
+    });
+    expect(AUDIT_ACTIONS.map((a) => a.action)).not.toContain(
+      "agent.template.apply-settings",
+    );
+  });
+
   it("every exempt route gives a reason", () => {
     for (const e of AUDIT_EXEMPT_ROUTES) {
       expect(e.reason.trim().length).toBeGreaterThan(0);

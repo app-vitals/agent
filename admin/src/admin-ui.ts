@@ -124,6 +124,8 @@ import {
   type NewAgentTemplateItem,
   renderAgentDetailPage,
   renderAgentSetupPage,
+  renderTemplateResetConfirmPage,
+  renderTemplateSyncPage,
   renderAgentsPage,
   renderChatMessageBubble,
   renderChatPage,
@@ -171,10 +173,7 @@ import {
 } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
-import {
-  computeTemplateSettingDrift,
-  type TemplateSettingKey,
-} from "./agent-template-items.ts";
+import { computeTemplateSettingDrift } from "./agent-template-items.ts";
 import type { AgentTemplateService } from "./agent-templates.ts";
 import { type AgentTokenService, agentTokenKindOf } from "./agent-tokens.ts";
 import type { AgentToolService } from "./agent-tools.ts";
@@ -3596,9 +3595,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                                     ? "MCP server disconnected."
                                     : successParam === "agent_image_saved"
                                       ? "Agent image saved."
-                                      : successParam ===
-                                          "template_settings_applied"
-                                        ? "Template settings applied."
+                                      : successParam === "template_synced"
+                                        ? "Synced with template."
                                         : undefined;
     const warningParam = c.req.query("warning");
     const warning =
@@ -4067,40 +4065,86 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     templateAction(c, "reattach"),
   );
 
-  // Manual sync of the template's `setting` items onto the agent. Not part of
-  // the OpenAPI document; only allowlisted fields are ever written.
-  app.post(
-    "/admin/agents/:id/template/apply-settings",
-    requireAuth,
-    async (c) => {
-      const agentId = c.req.param("id") ?? "";
-      if (
-        !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
-      ) {
-        return new Response("Forbidden", { status: 403 });
-      }
-      const fail = (error: string) =>
-        c.redirect(agentSectionPath(agentId, "general", { error }), 302);
-      const agent = await agentService.getDetail(agentId);
-      if (!agent) return new Response("Agent not found", { status: 404 });
-      if (agent.templateDetached === true) {
-        return fail("Agent is detached from its template.");
-      }
-      const drift = await templateSettingDrift(agent);
-      if (drift.length > 0) {
-        const fields: Partial<Record<TemplateSettingKey, boolean>> = {};
-        for (const d of drift) fields[d.key] = d.templateValue;
-        const updatedAgent = await agentService.updateFields(agentId, fields);
-        auditSettingsChange(c, agent, updatedAgent);
-      }
+  // Config-ux 6.2: Sync with template. GET renders the no-write preview and a
+  // confirm form; POST runs the one-off sync (a detached agent included, and
+  // it stays detached). Not part of the OpenAPI document.
+  app.get("/admin/agents/:id/template/sync", requireAuth, async (c) => {
+    const agentId = c.req.param("id") ?? "";
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const preview = templateReconcile?.preview;
+    if (!preview) return new Response("Not found", { status: 404 });
+    const agent = await agentService.getDetail(agentId);
+    if (!agent) return new Response("Agent not found", { status: 404 });
+    let result: Awaited<ReturnType<typeof preview>>;
+    try {
+      result = await preview.call(templateReconcile, agentId);
+    } catch {
       return c.redirect(
         agentSectionPath(agentId, "general", {
-          success: "template_settings_applied",
+          error: "Could not preview the template sync.",
         }),
         302,
       );
-    },
-  );
+    }
+    return html(
+      renderTemplateSyncPage(c.var.userEmail, {
+        agent: { id: agent.id, name: agent.name },
+        preview: result,
+        detached: agent.templateDetached === true,
+      }),
+    );
+  });
+
+  app.post("/admin/agents/:id/template/sync", requireAuth, async (c) => {
+    const agentId = c.req.param("id") ?? "";
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const sync = templateReconcile?.sync;
+    if (!sync) return new Response("Not found", { status: 404 });
+    try {
+      const result = await sync.call(templateReconcile, agentId);
+      if (result.settingDrift.length > 0) {
+        auditDetail(c, { keys: result.settingDrift.map((d) => d.key) });
+      }
+    } catch {
+      return c.redirect(
+        agentSectionPath(agentId, "general", {
+          error: "Could not sync with the template.",
+        }),
+        302,
+      );
+    }
+    return c.redirect(
+      agentSectionPath(agentId, "general", { success: "template_synced" }),
+      302,
+    );
+  });
+
+  // Reset to template asks for confirmation first; the POST below is the
+  // existing reset, also used by the per-row buttons.
+  app.get("/admin/agents/:id/template/reset", requireAuth, async (c) => {
+    const agentId = c.req.param("id") ?? "";
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const agent = await agentService.getDetail(agentId);
+    if (!agent) return new Response("Agent not found", { status: 404 });
+    return html(
+      renderTemplateResetConfirmPage(c.var.userEmail, {
+        id: agent.id,
+        name: agent.name,
+      }),
+    );
+  });
 
   app.post("/admin/agents/:id/template/reset", requireAuth, async (c) => {
     let kind = "";

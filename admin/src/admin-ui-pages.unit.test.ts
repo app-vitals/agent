@@ -5277,24 +5277,38 @@ describe("renderAgentDetailSection: template setting drift", () => {
     },
   ];
 
-  test("drift shows the note and the apply button", () => {
+  test("drift shows the note and the Sync link, never an apply button", () => {
     const html = render({ detached: false, settingDrift: DRIFT });
     expect(html).toContain('id="template-setting-drift"');
     expect(html).toContain("Restrict Slack to members");
-    expect(html).toContain(`/admin/agents/${AGENT.id}/template/apply-settings`);
-    expect(html).toContain("Apply template settings");
+    expect(html).toContain(`href="/admin/agents/${AGENT.id}/template/sync"`);
+    expect(html).not.toContain("apply-settings");
+    expect(html).not.toContain("Apply template settings");
   });
 
-  test("no drift hides both", () => {
+  test("following shows Sync, Reset and Stop following", () => {
+    const html = render({ detached: false, settingDrift: [] });
+    expect(html).toContain("Sync with template");
+    expect(html).toContain(`href="/admin/agents/${AGENT.id}/template/reset"`);
+    expect(html).toContain("Stop following template");
+    expect(html).not.toContain("Detach from template");
+    expect(html).not.toContain("Reset all to template");
+  });
+
+  test("no drift hides the note", () => {
     const html = render({ detached: false, settingDrift: [] });
     expect(html).not.toContain("template-setting-drift");
     expect(html).not.toContain("apply-settings");
   });
 
-  test("detached hides both even with drift", () => {
+  test("detached hides the note, offers Sync and Follow again", () => {
     const html = render({ detached: true, settingDrift: DRIFT });
     expect(html).not.toContain("template-setting-drift");
     expect(html).not.toContain("apply-settings");
+    expect(html).toContain("Sync with template");
+    expect(html).toContain("Follow template again");
+    expect(html).not.toContain("Stop following template");
+    expect(html).not.toContain(`/template/reset"`);
   });
 });
 
