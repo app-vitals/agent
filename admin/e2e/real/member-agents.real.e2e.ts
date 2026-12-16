@@ -189,7 +189,7 @@ test.describe("member, self-serve off: settings and account", () => {
       await expect(page.locator(`a[href^="${href}"]`)).toHaveCount(0);
     }
 
-    // Admin-only (GitHub Enterprise, Accounts) and owner-only (Templates,
+    // Admin-only (GitHub Enterprise, All accounts) and owner-only (Templates,
     // Slack config token) items, plus the Account page: refused on GET.
     const paths = [
       "/admin/settings/github-enterprise",

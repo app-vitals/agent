@@ -145,7 +145,7 @@ export const SETTINGS_SLACK_CONFIG_TOKEN_PATH: string =
 export interface BuildSettingsNavOptions {
   /** Include the GitHub Enterprise item (its routes are registered). */
   githubEnterprise?: boolean;
-  /** Include Account (members) and, admin-only, Accounts (SGL-2.3). */
+  /** Include the Account item and, admin-only, All accounts (SGL-2.3). */
   accounts?: boolean;
   /** Include the Templates item (its routes are registered). */
   templates?: boolean;
@@ -165,54 +165,71 @@ export interface BuildSettingsNavOptions {
   help?: PageHelp;
 }
 
+/** Canonical order of the built-in sidebar sections; others follow. */
+const SETTINGS_SECTION_ORDER: readonly string[] = [
+  "Personal",
+  "Account",
+  "Platform",
+];
+
 /**
- * Base settings nav: Personal section (Preferences), Account section (Account,
- * admin-only Accounts; SGL-2.3), Platform section (GitHub Enterprise, Templates) plus extension items. Empty
- * sections are dropped.
+ * Base settings nav, grouped by audience: Personal (Preferences), Account
+ * (Account, Templates, Registries, Images, Allowed services, GitHub
+ * Enterprise, Slack config token, Audit events; owners and platform admins)
+ * and Platform (All accounts; platform admins only), plus extension items
+ * merged into the section they name. Empty sections are dropped; built-in
+ * sections keep their order even when only an extension fills them.
  */
 export function buildSettingsNav(
   opts: BuildSettingsNavOptions = {},
 ): SettingsNav {
-  const platform: SettingsNavItem[] = [];
-  if (opts.githubEnterprise) {
-    platform.push({
-      label: "GitHub Enterprise",
-      path: SETTINGS_GHE_PATH,
+  const account: SettingsNavItem[] = [];
+  if (opts.accounts) {
+    account.push({
+      label: "Account",
+      path: SETTINGS_ACCOUNT_PATH,
+      ownerOnly: true,
+    });
+  }
+  if (opts.templates) {
+    account.push({
+      label: "Templates",
+      path: SETTINGS_TEMPLATES_PATH,
       ownerOnly: true,
     });
   }
   if (opts.images) {
-    platform.push(
+    account.push(
       { label: "Registries", path: SETTINGS_REGISTRIES_PATH, ownerOnly: true },
       { label: "Images", path: SETTINGS_IMAGES_PATH, ownerOnly: true },
     );
   }
-  if (opts.auditEvents) {
-    platform.push({
-      label: "Audit events",
-      path: SETTINGS_AUDIT_EVENTS_PATH,
-      ownerOnly: true,
-    });
-  }
   if (opts.allowedServices) {
-    platform.push({
+    account.push({
       label: "Allowed services",
       path: SETTINGS_ALLOWED_SERVICES_PATH,
       ownerOnly: true,
     });
   }
+  if (opts.githubEnterprise) {
+    account.push({
+      label: "GitHub Enterprise",
+      path: SETTINGS_GHE_PATH,
+      ownerOnly: true,
+    });
+  }
   if (opts.slackConfigToken) {
-    // ownerOnly, like Templates: account owners manage their own row.
-    platform.push({
+    // ownerOnly: account owners manage their own row.
+    account.push({
       label: "Slack config token",
       path: SETTINGS_SLACK_CONFIG_TOKEN_PATH,
       ownerOnly: true,
     });
   }
-  if (opts.templates) {
-    platform.push({
-      label: "Templates",
-      path: SETTINGS_TEMPLATES_PATH,
+  if (opts.auditEvents) {
+    account.push({
+      label: "Audit events",
+      path: SETTINGS_AUDIT_EVENTS_PATH,
       ownerOnly: true,
     });
   }
@@ -223,21 +240,34 @@ export function buildSettingsNav(
       items: [{ label: "Preferences", path: SETTINGS_PREFERENCES_PATH }],
     });
   }
+  if (account.length > 0) sections.push({ label: "Account", items: account });
   if (opts.accounts) {
     sections.push({
-      label: "Account",
+      label: "Platform",
       items: [
-        { label: "Account", path: SETTINGS_ACCOUNT_PATH, ownerOnly: true },
-        { label: "Accounts", path: SETTINGS_ACCOUNTS_PATH, adminOnly: true },
+        {
+          label: "All accounts",
+          path: SETTINGS_ACCOUNTS_PATH,
+          adminOnly: true,
+        },
       ],
     });
   }
-  if (platform.length > 0)
-    sections.push({ label: "Platform", items: platform });
   const base: SettingsNav = opts.help
     ? { sections, help: opts.help }
     : { sections };
-  return mergeSettingsNavItems(base, [...(opts.extraItems ?? [])]);
+  const merged = mergeSettingsNavItems(base, [...(opts.extraItems ?? [])]);
+  const rank = (label: string): number => {
+    const i = SETTINGS_SECTION_ORDER.indexOf(label);
+    return i === -1 ? SETTINGS_SECTION_ORDER.length : i;
+  };
+  // Stable sort: built-in sections in canonical order, others keep order.
+  return {
+    ...merged,
+    sections: [...merged.sections].sort(
+      (x, y) => rank(x.label) - rank(y.label),
+    ),
+  };
 }
 
 /** The nav minus the Account item, for a viewer who has no account. */

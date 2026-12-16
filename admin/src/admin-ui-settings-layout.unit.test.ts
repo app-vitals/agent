@@ -111,20 +111,20 @@ describe("renderSettingsLayout", () => {
 
 describe("buildSettingsNav / firstVisibleSettingsItem (SGL-2.2)", () => {
   const both = { githubEnterprise: true, templates: true };
-  test("Platform section lists GHE (ownerOnly) then Templates", () => {
+  test("Account section lists Templates then GHE (ownerOnly)", () => {
     expect(buildSettingsNav(both)).toEqual({
       sections: [
         {
-          label: "Platform",
+          label: "Account",
           items: [
-            {
-              label: "GitHub Enterprise",
-              path: "/admin/settings/github-enterprise",
-              ownerOnly: true,
-            },
             {
               label: "Templates",
               path: "/admin/settings/templates",
+              ownerOnly: true,
+            },
+            {
+              label: "GitHub Enterprise",
+              path: "/admin/settings/github-enterprise",
               ownerOnly: true,
             },
           ],
@@ -132,11 +132,11 @@ describe("buildSettingsNav / firstVisibleSettingsItem (SGL-2.2)", () => {
       ],
     });
   });
-  test("Audit events is an owner-visible Platform item", () => {
+  test("Audit events is an owner-visible Account item", () => {
     expect(buildSettingsNav({ auditEvents: true })).toEqual({
       sections: [
         {
-          label: "Platform",
+          label: "Account",
           items: [
             {
               label: "Audit events",
@@ -156,29 +156,25 @@ describe("buildSettingsNav / firstVisibleSettingsItem (SGL-2.2)", () => {
       ),
     ).toEqual(["Templates"]);
   });
-  test("merges extension items into Platform or new sections", () => {
+  test("merges extension items into Account or new sections", () => {
     const nav = buildSettingsNav({
       ...both,
       extraItems: [
-        { section: "Platform", label: "A", path: "/a" },
+        { section: "Account", label: "A", path: "/a" },
         { section: "Extras", label: "B", path: "/b" },
       ],
     });
-    expect(nav.sections.map((s) => s.label)).toEqual(["Platform", "Extras"]);
+    expect(nav.sections.map((s) => s.label)).toEqual(["Account", "Extras"]);
     expect(nav.sections[0]?.items.map((i) => i.label)).toEqual([
-      "GitHub Enterprise",
       "Templates",
+      "GitHub Enterprise",
       "A",
     ]);
   });
   test("first visible item respects the viewer role", () => {
     const nav = buildSettingsNav(both);
-    expect(firstVisibleSettingsItem(nav, "admin")?.label).toBe(
-      "GitHub Enterprise",
-    );
-    expect(firstVisibleSettingsItem(nav, "owner")?.label).toBe(
-      "GitHub Enterprise",
-    );
+    expect(firstVisibleSettingsItem(nav, "admin")?.label).toBe("Templates");
+    expect(firstVisibleSettingsItem(nav, "owner")?.label).toBe("Templates");
     expect(firstVisibleSettingsItem(nav, "member")).toBeUndefined();
     expect(
       firstVisibleSettingsItem(
@@ -252,27 +248,27 @@ describe("filterSettingsNavForRole (ACM-7.2)", () => {
   test("admin sees every item", () => {
     expect(labels("admin")).toEqual([
       "Account",
-      "Accounts",
-      "Notifications",
-      "GitHub Enterprise",
+      "Templates",
       "Registries",
       "Images",
       "Allowed services",
+      "GitHub Enterprise",
       "Slack config token",
-      "Templates",
+      "Notifications",
+      "All accounts",
       "System crons",
     ]);
   });
   test("owner sees all non-adminOnly items", () => {
     expect(labels("owner")).toEqual([
       "Account",
-      "Notifications",
-      "GitHub Enterprise",
+      "Templates",
       "Registries",
       "Images",
       "Allowed services",
+      "GitHub Enterprise",
       "Slack config token",
-      "Templates",
+      "Notifications",
     ]);
   });
   test("member sees only unflagged items and not Account", () => {
@@ -310,25 +306,57 @@ describe("settings nav reorg: Personal / Account sections", () => {
     expect(section(nav, "Personal")).toContain("Preferences");
     expect(section(nav, "Account")).not.toContain("Preferences");
   });
-  test("Accounts lives under Account, not Platform", () => {
-    expect(section(nav, "Account")).toEqual(["Account", "Accounts"]);
-    expect(section(nav, "Platform")).not.toContain("Accounts");
+  test("All accounts lives under Platform, not Account", () => {
+    expect(section(nav, "Account")).toEqual(["Account", "Templates"]);
+    expect(section(nav, "Platform")).toEqual(["All accounts"]);
   });
-  test("admin sees both Account items; owner sees Account only", () => {
-    expect(section(filterSettingsNavForRole(nav, "admin"), "Account")).toEqual([
-      "Account",
-      "Accounts",
+  test("admin sees all three sections; owner Personal and Account only", () => {
+    const labelsOf = (r: "admin" | "owner" | "member") =>
+      filterSettingsNavForRole(nav, r).sections.map((s) => s.label);
+    expect(labelsOf("admin")).toEqual(["Personal", "Account", "Platform"]);
+    expect(labelsOf("owner")).toEqual(["Personal", "Account"]);
+    expect(labelsOf("member")).toEqual(["Personal"]);
+  });
+  test("no item or section reads Accounts", () => {
+    const all = nav.sections.flatMap((s) => [
+      s.label,
+      ...s.items.map((i) => i.label),
     ]);
-    expect(section(filterSettingsNavForRole(nav, "owner"), "Account")).toEqual([
+    expect(all).not.toContain("Accounts");
+  });
+  test("an extension Account item merges after base Account items", () => {
+    const n = buildSettingsNav({
+      accounts: true,
+      templates: true,
+      extraItems: [{ section: "Account", label: "Ext", path: "/e" }],
+    });
+    expect(section(n, "Account")).toEqual(["Account", "Templates", "Ext"]);
+  });
+  test("an extension Platform item gets a Platform section in order, even without accounts", () => {
+    const n = buildSettingsNav({
+      preferences: true,
+      templates: true,
+      extraItems: [{ section: "Platform", label: "Ext", path: "/e" }],
+    });
+    expect(n.sections.map((s) => s.label)).toEqual([
+      "Personal",
       "Account",
+      "Platform",
     ]);
+    const only = buildSettingsNav({
+      extraItems: [
+        { section: "Platform", label: "P", path: "/p" },
+        { section: "Account", label: "A", path: "/a" },
+      ],
+    });
+    expect(only.sections.map((s) => s.label)).toEqual(["Account", "Platform"]);
   });
   test("a member's resolved nav has no Account section or Accounts item", () => {
     const member = filterSettingsNavForRole(nav, "member");
     expect(member.sections.map((s) => s.label)).not.toContain("Account");
     const labels = member.sections.flatMap((s) => s.items.map((i) => i.label));
     expect(labels).not.toContain("Account");
-    expect(labels).not.toContain("Accounts");
+    expect(labels).not.toContain("All accounts");
     expect(section(member, "Personal")).toContain("Preferences");
   });
   test("an extension item targeting Personal merges into the Preferences section", () => {

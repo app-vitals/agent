@@ -147,7 +147,7 @@ describe("accounts pages in the settings shell (SGL-2.3)", () => {
     });
     expect(html).toContain("settings-sidebar");
     expect(html).toContain(
-      '<a class="settings-nav-link" href="/admin/accounts" aria-current="page">Accounts</a>',
+      '<a class="settings-nav-link" href="/admin/accounts" aria-current="page">All accounts</a>',
     );
   });
 
@@ -162,7 +162,7 @@ describe("accounts pages in the settings shell (SGL-2.3)", () => {
     expect(html).toContain("settings-danger-zone");
     expect(html).toContain("/admin/accounts/a1/suspend");
     expect(html).toContain(
-      '<a class="settings-nav-link" href="/admin/accounts" aria-current="page">Accounts</a>',
+      '<a class="settings-nav-link" href="/admin/accounts" aria-current="page">All accounts</a>',
     );
   });
 });
