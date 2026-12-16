@@ -1,0 +1,48 @@
+# Plan: credential-source-cleanup
+
+Home repo: `app-vitals/agent`. Consumers (from the contract lookup): `app-vitals/shipwright`, `app-vitals/specialists`.
+
+## Pass 1
+
+### Goal
+Credentials a route or integration needs should reach the runtime and broker without living in the user-editable agent env bundle. The bundle stays a fallback for operator vars. Retire the `agent-env:` credential source and move runtime-only secrets (Slack, voice, admin token) out of the bundle.
+
+### Design
+- **Credential routes card.** `admin/src/admin-ui-credential-routes.ts` is read-only today. Add an Add route form, edit and delete over the existing `/agents/{id}/credential-routes` API. Offer `literal` only: `credentialSource` is the bare string `literal` and the secret goes in `credentialValue` (write-only, encrypted, up to 8192 chars; omit on edit to keep it). `github-app` stays API-only (git/gh routes; the platform already generates them).
+- **Platform source.** The three generated routes (task store, admin, chat) use `agent-env:` in `default-credential-routes.ts`; `runtime/credential-broker-routes.ts` derives the child-env `tokenVar` from it. Add a platform-managed source that carries the same token-var information so child-env blanking does not depend on an operator-visible source kind.
+- **Known gap.** A custom `agent-env:KEY` route is not hidden from the `claude -p` child: `applyBrokerRouting` (lib/child-env.ts) blanks a token only when the upstream equals one of three platform URL vars. `literal` never enters the bundle.
+- **Release shape.** Release N: new source, form, deprecation notice, migration script (with rollback). Operators run the script, verify, and move to N+1, which removes `agent-env:`. Docs for customers are written separately by the owner.
+- **Migration script.** Copies each stored `agent-env:KEY` route value into an encrypted literal without rotation. Dry run by default; verifies each route resolves; clearing the env var is a separate flag. Rollback switches the route back to `agent-env:KEY` and re-sets the env var from the stored literal, so it works after clearing.
+- **Runtime-only secrets.** Slack bot/app tokens (written by `slack-provisioning-service.ts`, read by `runtime/config.ts`, `slack-startup.ts`, `boot.ts`), voice keys (`runtime/voice.ts`) and the task-store admin token move to a runtime-key-only record fetched like MCP `resolved`. The runtime prefers the record and falls back to the bundle until migrated. Each has a migration script with rollback.
+- **Denylist.** `buildChildEnv` stays a denylist fallback; it shrinks to leftovers and legacy names after milestone 3.
+
+### Breaking Change Safety
+- Removing `agent-env:` (2.1) changes `credentialSource` in `admin/openapi.platform.json` and the exported surface: breaking. Order is add (1.x) → migrate (1.4, 1.5 HITL) → remove (2.1), with paired consumer tasks 2.2 and 2.3 on `@released`.
+- Dropping the bundle fallback (3.5) follows the same shape (3.1–3.3 add, 3.4 migrate, 3.5 remove). Consumer pairing for 3.5 is left to the breaking-change gate at PR time (see Decision Log).
+
+### Tasks
+| Task | Title | Deps | HITL |
+|---|---|---|---|
+| 1.1 | platform-managed source for generated routes | — | |
+| 1.2 | Add route form + edit/delete (literal only) | — | |
+| 1.3 | deprecate `agent-env:` | 1.1 | |
+| 1.4 | migration script with rollback | 1.1 | |
+| 1.5 | run script on our cluster, verify, clear env | 1.3, 1.4 | ⚠ HITL |
+| 2.1 | remove `agent-env:` | 1.5 | |
+| 2.2 | shipwright consumer bump | 2.1@released | |
+| 2.3 | specialists consumer bump | 2.1@released | |
+| 3.1 | Slack tokens to runtime-only record + script | — | |
+| 3.2 | voice keys, same shape | 3.1 | |
+| 3.3 | task-store admin token, same shape | 3.1 | |
+| 3.4 | run 3.1–3.3 scripts on cluster, verify, clear | 3.1, 3.2, 3.3 | ⚠ HITL |
+| 3.5 | drop bundle fallback, trim lists | 3.4 | |
+
+Milestones 1 and 3 are independent; only 2.1 waits on the human step 1.5.
+
+### Decision Log
+- Form sources: defaulted to `literal` only; `github-app` has no custom use case today.
+- No customer migration guide task: the owner writes it separately.
+- HITL tasks contain only the manual cluster work; dependent tasks proceed when marked done.
+- 3.2/3.3 depend on 3.1 only to reuse its record and resolve pattern.
+- Consumer pairing: only 2.1 is paired (OpenAPI break). 3.5 is left to the breaking-change gate; pairing it now would put two same-branch consumer tasks (`chore/platform-release`) in one bundle, one of them held behind a HITL step.
+- The `@released` edge is valid: tasks in `app-vitals/agent` have non-null `releasedAt`.
