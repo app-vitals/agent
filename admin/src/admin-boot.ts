@@ -613,7 +613,7 @@ export async function startAdmin(
   );
 
   // Same-origin check for the console's cookie-authenticated unsafe requests
-  // (log-only by default; SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK). After the
+  // (enforced by default; SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK). After the
   // audit middleware so an enforced refusal is recorded as denied.
   root.use(
     "/admin/*",

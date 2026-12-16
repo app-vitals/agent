@@ -337,7 +337,7 @@ Read at startup in `admin-boot.ts` and `admin-boot-config.ts`. Highlights; see
 
 | Area | Variables |
 |---|---|
-| Core | `DATABASE_URL_SHIPWRIGHT_ADMIN`, `PORT` (3000), `SHIPWRIGHT_SESSION_SECRET`, `SHIPWRIGHT_ENCRYPTION_KEY`, `SHIPWRIGHT_ADMIN_API_KEYS`, `SHIPWRIGHT_ADMIN_APP_BASE_URL`, `SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK` (`off`, `log` default, `enforce`), `SHIPWRIGHT_ADMIN_TZ` (validated; invalid exits), `SENTRY_DSN` |
+| Core | `DATABASE_URL_SHIPWRIGHT_ADMIN`, `PORT` (3000), `SHIPWRIGHT_SESSION_SECRET`, `SHIPWRIGHT_ENCRYPTION_KEY`, `SHIPWRIGHT_ADMIN_API_KEYS`, `SHIPWRIGHT_ADMIN_APP_BASE_URL`, `SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK` (`off`, `log`, `enforce` default), `SHIPWRIGHT_ADMIN_TZ` (validated; invalid exits), `SENTRY_DSN` |
 | Login | `GOOGLE_CLIENT_ID/SECRET`, `OKTA_ISSUER/CLIENT_ID/CLIENT_SECRET` (Okta only when issuer set), `SHIPWRIGHT_ADMIN_ALLOWED_EMAILS`, `ADMIN_DEV_AUTH` |
 | Self-serve | `SHIPWRIGHT_SELF_SERVE_ENABLED=enabled` (open signup plus tenant pod label and CPU limit only), `_DEFAULT_MAX_AGENTS` |
 | Cron run-now | `SHIPWRIGHT_CRON_RUN_NOW_ENABLED=enabled` (404 when off) |

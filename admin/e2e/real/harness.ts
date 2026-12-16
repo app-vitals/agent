@@ -142,6 +142,11 @@ export async function startHarness(opts: HarnessOptions): Promise<Harness> {
         SHIPWRIGHT_SESSION_SECRET: SESSION_SECRET,
         SHIPWRIGHT_ADMIN_ALLOWED_EMAILS: EMAILS.admin,
         SHIPWRIGHT_ADMIN_APP_BASE_URL: adminUrl,
+        // The specs' `context.request` calls carry neither Sec-Fetch-Site nor
+        // Origin, which the default (enforce) refuses with 403 and would
+        // satisfy the role-check specs that expect 403. The origin check has
+        // its own unit and smoke coverage.
+        SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK: "log",
         SHIPWRIGHT_SELF_SERVE_ENABLED: opts.selfServe ? "enabled" : "disabled",
         SHIPWRIGHT_K8S_PROVISIONING: "disabled",
         SHIPWRIGHT_CHAT_SERVICE_URL: chatUrl,

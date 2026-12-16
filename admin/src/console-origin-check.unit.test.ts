@@ -146,9 +146,9 @@ describe("decideConsoleOrigin decision table", () => {
 });
 
 describe("parseConsoleOriginMode", () => {
-  it("defaults to log when unset or empty", () => {
-    expect(parseConsoleOriginMode(undefined)).toBe("log");
-    expect(parseConsoleOriginMode("")).toBe("log");
+  it("defaults to enforce when unset or empty", () => {
+    expect(parseConsoleOriginMode(undefined)).toBe("enforce");
+    expect(parseConsoleOriginMode("")).toBe("enforce");
   });
   it("accepts off, log and enforce (case-insensitive, trimmed)", () => {
     expect(parseConsoleOriginMode("off")).toBe("off");
