@@ -2533,13 +2533,30 @@ export function renderAgentDetailPage(
     mono: boolean,
   ): string =>
     `<tr><td style="color:var(--vos-text-muted);width:200px">${label}</td><td${mono ? ' class="mono"' : ""}>${value ? escapeHtml(value) : identityPlaceholder}</td></tr>`;
+  const adminIdentityRows = isAdmin
+    ? [
+        identityRow(
+          "Anthropic identity name",
+          agent.anthropicIdentityName,
+          true,
+        ),
+        identityRow(
+          "Service account ID",
+          agent.anthropicServiceAccountId,
+          true,
+        ),
+        identityRow(
+          "Federation rule ID",
+          agent.anthropicFederationRuleId,
+          true,
+        ),
+      ].join("\n        ")
+    : "";
   const identitySection = `<div class="card">
       <div class="card-title">Owner &amp; identities${renderHelpTip("owner-identities", "owner and identities")}</div>
       <table class="detail-table"><tbody>
         ${identityRow("Owner email", agent.ownerEmail, false)}
-        ${isAdmin ? identityRow("Anthropic identity name", agent.anthropicIdentityName, true) : ""}
-        ${isAdmin ? identityRow("Service account ID", agent.anthropicServiceAccountId, true) : ""}
-        ${isAdmin ? identityRow("Federation rule ID", agent.anthropicFederationRuleId, true) : ""}
+        ${adminIdentityRows}
         ${isAdmin ? renderGithubUsernameRow(agent.id, agent.githubUsername, usernameReason) : ""}
       </tbody></table>
     </div>`;
