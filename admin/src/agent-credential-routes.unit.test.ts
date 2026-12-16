@@ -870,4 +870,10 @@ describe("credentialRouteWarnings", () => {
   it("keeps the warning generic and free of values", () => {
     expect(AGENT_ENV_DEPRECATION_WARNING).toContain("deprecated");
   });
+
+  it("names only sources the API accepts as input", () => {
+    expect(AGENT_ENV_DEPRECATION_WARNING).not.toMatch(/platform/i);
+    expect(AGENT_ENV_DEPRECATION_WARNING).toContain("literal");
+    expect(AGENT_ENV_DEPRECATION_WARNING).toContain("github-app");
+  });
 });

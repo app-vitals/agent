@@ -196,6 +196,15 @@ describe("renderCredentialRoutesCard: agent-env deprecation notice", () => {
       expect(renderCredentialRoutesCard(routes, true)).not.toContain(ID);
     }
   });
+
+  it("shows the notice for hidden generated agent-env routes to admins only", () => {
+    const routes = [
+      { ...route("agent-env:SHIPWRIGHT_TASK_STORE_TOKEN"), generated: true },
+      route("literal"),
+    ];
+    expect(renderCredentialRoutesCard(routes, false)).not.toContain(ID);
+    expect(renderCredentialRoutesCard(routes, true)).toContain(ID);
+  });
 });
 
 describe("renderCredentialRoutesCard: manage controls", () => {
