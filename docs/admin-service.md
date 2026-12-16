@@ -218,16 +218,12 @@ layout (sidebar nav): `GET /admin/agents/:id` (the `general` key, nav label Over
 |---|---|
 | Overview | header info (type, runtime, Slack ID) and Sync Manifest, header extension cards, template card, stat strip, Danger Zone |
 | Automation | Cron Jobs |
-| Environment & repos | Env vars, Credential routes, Services, Repos, configuration extension cards (deprecated `configuration` placement), image |
-| Integrations | Tools, Plugins, Marketplaces, MCP Servers |
-| Access & identity | Owner and identities (GitHub username, GitHub Apps, GitHub Sync), Members, review/patch author allowlists, Slack access, Task Store Tokens |
-| Policy | Agent Policy |
+| Environment & repos | Env vars, Credential routes, Services, Repos, image, then extension cards placed in `environment` (and the deprecated `configuration` alias, after those) |
+| Integrations | Tools, Plugins, Marketplaces, MCP Servers, then extension cards placed in `integrations` |
+| Access & identity | Owner and identities (GitHub username, GitHub Apps, GitHub Sync), Members, review/patch author allowlists, Slack access, Task Store Tokens, then extension cards placed in `access` |
+| Policy | Agent Policy, then extension cards placed in `policy` |
 
-Extension cards (`agentDetailCards`, `AgentDetailCardSlot` in `admin-extension.ts`)
-pick a `placement`. `header` (the default) renders on Overview above the stat
-strip. `configuration` is the deprecated placement: it renders on Environment &
-repos after Repos, and the built-in image card is appended after those cards.
-No placement reaches Automation, Integrations, Access & identity or Policy.
+An extension card's `AgentDetailCardPlacement` (`admin/src/admin-extension.ts`) is `header` (Overview) or one of the four section names above; `configuration` is a deprecated alias for `environment`. Each section's extension cards render at the end of that tab, in order.
 
 The New Agent form (`renderNewLocalAgentPage`) uses the same grouping as three
 `data-form-section` blocks: Overview (account, type, name, runtime, agent

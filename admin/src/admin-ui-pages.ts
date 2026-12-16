@@ -1441,9 +1441,20 @@ export interface RenderAgentDetailPageOptions {
    */
   extensionCardsHtml?: readonly string[];
   /**
-   * Pre-rendered extension card HTML for the "configuration" placement
-   * (AEP-3.2), rendered in order inside the Configuration group between
-   * Repos and Agent Policy. Absent or empty adds no card.
+   * Pre-rendered extension card HTML per section placement (admin-extension.ts
+   * AgentDetailCardPlacement), rendered in order at the end of that section's
+   * tab. Cards placed in the deprecated "configuration" placement arrive in
+   * `environment`. Absent or empty adds no card.
+   */
+  sectionCardsHtml?: Partial<
+    Record<
+      "environment" | "integrations" | "access" | "policy",
+      readonly string[]
+    >
+  >;
+  /**
+   * @deprecated Use `sectionCardsHtml.environment`. Still rendered, after any
+   * `sectionCardsHtml.environment` cards, at the end of the environment section.
    */
   configurationCardsHtml?: readonly string[];
   /**
@@ -2790,6 +2801,10 @@ export function renderAgentDetailPage(
       }
     </div>`;
 
+  const sectionCards = (
+    key: "environment" | "integrations" | "access" | "policy",
+  ): string => (opts?.sectionCardsHtml?.[key] ?? []).join("");
+
   const rawSectionBodies: Record<AgentSection, string> = {
     general: `${headerInfoHtml}
     ${(opts?.extensionCardsHtml ?? []).join("\n    ")}
@@ -2802,7 +2817,7 @@ export function renderAgentDetailPage(
       opts?.credentialRoutes
         ? renderCredentialRoutesCard(opts.credentialRoutes, isAdmin)
         : ""
-    }${opts?.servicesCard ? renderAgentServicesCard(agent.id, opts.servicesCard) : ""}${reposSection}${(opts?.configurationCardsHtml ?? []).join("")}`,
+    }${opts?.servicesCard ? renderAgentServicesCard(agent.id, opts.servicesCard) : ""}${reposSection}${sectionCards("environment")}${(opts?.configurationCardsHtml ?? []).join("")}`,
     integrations: `${toolsSection}${pluginsSection}${marketplacesSection}${
       opts?.mcpServers
         ? renderMcpServersCard(
@@ -2812,9 +2827,9 @@ export function renderAgentDetailPage(
             opts.mcpCard,
           )
         : ""
-    }`,
-    access: `${identitySection}${canManage ? membersSection : ""}${authorAllowlistReviewSection}${authorAllowlistPatchSection}${slackSection}${githubSection}${tokensSection}`,
-    policy: agentPolicySection,
+    }${sectionCards("integrations")}`,
+    access: `${identitySection}${canManage ? membersSection : ""}${authorAllowlistReviewSection}${authorAllowlistPatchSection}${slackSection}${githubSection}${tokensSection}${sectionCards("access")}`,
+    policy: `${agentPolicySection}${sectionCards("policy")}`,
   };
 
   // Members use the agent but do not manage it: no POST form (add/remove/
