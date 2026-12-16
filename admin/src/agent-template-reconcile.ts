@@ -443,10 +443,9 @@ export class AgentTemplateReconcileService {
       ignoreDetached: true,
     });
     if (!out.merged) return { out, settingDrift: [] };
-    const agent = await tx.agent.findUnique({
-      where: { id: agentId },
-      select: { restrictSlackToMembers: true, reviewOnRequest: true },
-    });
+    // The whole row: the template-settable fields are read by key in the
+    // shared drift function, so no coding-owned column is named here.
+    const agent = await tx.agent.findUnique({ where: { id: agentId } });
     if (!agent) throw new NotFoundError(`agent ${agentId} not found`);
     const settingDrift = computeTemplateSettingDrift(
       agent,
