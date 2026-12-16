@@ -292,12 +292,10 @@ const TEMPLATE_SECTIONS: {
 ];
 
 function sectionsHtml(o: TemplatesPageOpts): string {
-  return TEMPLATE_SECTIONS.filter((s) => s.cards.length > 0)
-    .map(
-      (s) =>
-        `<h2 class="settings-section-title" id="template-section-${s.section}">${escapeHtml(AGENT_SECTION_LABELS[s.section])}</h2>\n${s.cards.map((c) => kindCard(o, c.kind, c.group)).join("\n")}`,
-    )
-    .join("\n");
+  return TEMPLATE_SECTIONS.map(
+    (s) =>
+      `<h2 class="settings-section-title" id="template-section-${s.section}">${escapeHtml(AGENT_SECTION_LABELS[s.section])}</h2>\n${s.cards.map((c) => kindCard(o, c.kind, c.group)).join("\n")}`,
+  ).join("\n");
 }
 
 export function renderTemplatesPage(o: TemplatesPageOpts): string {
