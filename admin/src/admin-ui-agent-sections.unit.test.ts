@@ -111,7 +111,8 @@ describe("agent POST handler to section table (SGL-1.3)", () => {
     expect(AGENT_POST_SECTIONS["/repos/add"]).toBe("environment");
     expect(AGENT_POST_SECTIONS["/services"]).toBe("environment");
     expect(AGENT_POST_SECTIONS["/template/detach"]).toBe("general");
-    expect(AGENT_POST_SECTIONS["/template/apply-settings"]).toBe("general");
+    expect(AGENT_POST_SECTIONS["/template/sync"]).toBe("general");
+    expect(AGENT_POST_SECTIONS).not.toHaveProperty("/template/apply-settings");
     expect(AGENT_POST_SECTIONS["/tools"]).toBe("integrations");
     expect(AGENT_POST_SECTIONS["/plugins"]).toBe("integrations");
     expect(AGENT_POST_SECTIONS["/mcp-servers"]).toBe("integrations");
