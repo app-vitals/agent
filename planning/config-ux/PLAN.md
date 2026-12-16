@@ -402,3 +402,32 @@ Safe to deploy standalone: yes for every task given the ordering above (the remo
 Not carried: none. Success Criteria map to tasks: template page grouping (6.4), Built-in rows and Override (6.5), labels on the agent page and in the extension (6.3, 6.6), preview, sync, detached sync and the card actions (6.1, 6.2). Priorities and Sequence: preview then card (6.1, 6.2), labels and page layout in parallel (6.3, 6.4), Built-in rows after layout (6.5), shipwright after release (6.6 edge), e2e and docs last (6.7, 6.8).
 
 HITL scan: no tasks require human steps.
+
+## Pass 7 — 2026-12-16 — follow-up to pass 6 (no new spec)
+
+Spec: none new. Unblocks `config-ux-6.6`, which was blocked because `sourceLabel` (task 6.3) ships inside `@app-vitals/agent-admin` 5.29.0 but is not re-exported from any package entrypoint (verified against the published 5.29.0 tarball and agent main: `entrypoints/ui.ts` does not export it). Shipwright is already pinned to 5.29.0, so the fix is an export plus a version bump, not just a bump.
+
+### Design
+
+**Approach.** Add the missing export to the curated `./ui` entrypoint (an addition, so non-breaking), publish, then bump the shipwright pins to that release so 6.6 can import the shared function and strings.
+
+**Export (task 7.1, agent).** In `admin/src/entrypoints/ui.ts` re-export `sourceLabel`, `SOURCE_LABEL_BUILT_IN`, `SOURCE_LABEL_TEMPLATE`, `SOURCE_LABEL_CUSTOM` and the types `SourceLabel`, `SourceLabelInput`, `TemplateLayerLookup` from `../agent-source-label.ts`. Update `entrypoints.surface.unit.test.ts`. The `./ui` entry is already in the package exports; no `package.json` change.
+
+**Bump (task 7.2, shipwright).** Bump `@app-vitals/agent-admin` to the release carrying 7.1 in the root, `admin` and `agent` `package.json` files, and keep `@app-vitals/agent-lib` and `@app-vitals/agent-runtime` on the same version (they release in lockstep: every pin is 5.29.0 today), plus `bun.lock`. Depends on `config-ux-7.1@released`; `@released` was checked against tasks in `app-vitals/agent` (for example `config-ux-1.1` is `released`).
+
+**6.6.** Its edge `config-ux-6.3@released` is already satisfied; it additionally depends on `config-ux-7.2` (merged is enough: the bump is in the repo once 7.2 merges).
+
+### Tasks
+
+| Task | Repo | Depends on | Blocks |
+|---|---|---|---|
+| config-ux-7.1 | app-vitals/agent | — | 7.2 |
+| config-ux-7.2 | app-vitals/shipwright | 7.1@released | 6.6 |
+
+Dependency Map: `config-ux-7.1 → (release) → config-ux-7.2 → config-ux-6.6`.
+
+Safe to deploy standalone: yes for both (7.1 is an additive export; 7.2 changes versions only).
+
+Not carried: none.
+
+HITL scan: no tasks require human steps.
