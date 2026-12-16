@@ -3,8 +3,8 @@ export type { AdminApiKey, AdminAuthEnv } from "../api-auth.ts";
 export {
   createAdminAuthMiddleware,
   createOwnerAwareAuthFactory,
-  requireAccountConfigure,
   publicNoAuthMiddleware,
+  requireAccountConfigure,
 } from "../api-auth.ts";
 export type {
   AccountActor,

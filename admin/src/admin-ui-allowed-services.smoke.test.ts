@@ -10,7 +10,6 @@ import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import type { AllowedServiceAdder } from "./account-allowed-services.ts";
 import type { AllowedServiceView } from "./account-service-allowlist.ts";
-import type { CallerScope } from "./caller-scope.ts";
 import {
   AGENT_ID,
   makeMockDeps,
@@ -18,6 +17,7 @@ import {
 } from "./admin-ui.fixtures.ts";
 import { type AdminUIEnv, createAdminUIApp } from "./admin-ui.ts";
 import { registerAdminAllowedServicesRoutes } from "./admin-ui-allowed-services.ts";
+import type { CallerScope } from "./caller-scope.ts";
 import { ConflictError, NotFoundError } from "./errors.ts";
 import { resolveDefaultSpecialtyName } from "./specialty-types.ts";
 

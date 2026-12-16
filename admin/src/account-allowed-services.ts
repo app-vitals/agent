@@ -10,11 +10,11 @@
  * - SUGGESTED_SERVICES is a static list of common images; it approves nothing.
  */
 
-import { validateServices } from "@app-vitals/agent-lib/services-validator";
 import type {
   NormalizedService,
   ServicesValidationError,
 } from "@app-vitals/agent-lib/services-validator";
+import { validateServices } from "@app-vitals/agent-lib/services-validator";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import {
   type AccountServiceAllowlist,
@@ -30,8 +30,8 @@ import {
 } from "./errors.ts";
 import {
   NotFoundError as ImageNotFoundError,
-  RegistryError,
   type RegistryCredential,
+  RegistryError,
   type RegistryFetch,
   resolveDigest,
   UnsupportedRegistryError,

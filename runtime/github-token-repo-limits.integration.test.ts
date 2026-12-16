@@ -8,10 +8,10 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { createAppAuth } from "@octokit/auth-app";
+import { AppTokenStore } from "./credential-broker-app-tokens.ts";
 import fixtures from "./fixtures/github-installations/access-tokens.json" with {
   type: "json",
 };
-import { AppTokenStore } from "./credential-broker-app-tokens.ts";
 import {
   createGitHubInstallationsManagerRef,
   reconcileGitHubInstallations,

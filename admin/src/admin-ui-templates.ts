@@ -28,6 +28,7 @@ import {
   AGENT_TEMPLATE_ITEM_KINDS,
   type AgentTemplateItemKind,
 } from "./agent-template-items.ts";
+import { resolveSpecialtyDefaultSet } from "./agent-template-merge.ts";
 import type {
   AgentTemplateService,
   TemplateActor,
@@ -37,7 +38,6 @@ import type {
 import { stageConfigAudit } from "./audit-config-detail.ts";
 import type { CallerScopeResolver } from "./caller-scope.ts";
 import { ApiError, ForbiddenError, NotFoundError } from "./errors.ts";
-import { resolveSpecialtyDefaultSet } from "./agent-template-merge.ts";
 import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 

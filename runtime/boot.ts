@@ -72,7 +72,6 @@ import {
   listEnabledCredentialRoutes,
   refreshChildEnvRouting,
 } from "./credential-broker-routes.ts";
-import { applyGhRouting } from "./gh-routing.ts";
 import {
   CredentialBrokerSupervisor,
   resolveCredentialBrokerPort,
@@ -87,6 +86,7 @@ import {
 } from "./cron-run-reporter.ts";
 import { reconcileCronTasks, type ScheduledEntry } from "./cron-sync.ts";
 import { markdownToSlack } from "./format.ts";
+import { applyGhRouting } from "./gh-routing.ts";
 import {
   type AppTokenSink,
   buildGitHubAuthDeps,

@@ -9,6 +9,7 @@
  */
 
 import type { Caller } from "@app-vitals/agent-lib/request-context";
+import type { RoutePolicyRule } from "@app-vitals/agent-lib/route-policy";
 import type { MiddlewareHandler } from "hono";
 import { getCookie } from "hono/cookie";
 import { verify } from "hono/jwt";
@@ -20,7 +21,6 @@ import {
   hashToken,
   lookupAdminApiKey,
 } from "./agent-tokens.ts";
-import type { RoutePolicyRule } from "@app-vitals/agent-lib/route-policy";
 import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,

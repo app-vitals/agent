@@ -19,8 +19,8 @@
  */
 
 import { z } from "zod";
-import { requireSettingAccount } from "./account-scoped-settings.ts";
 import type { PrismaClient } from "../prisma/client/client.ts";
+import { requireSettingAccount } from "./account-scoped-settings.ts";
 import {
   AGENT_TEMPLATE_ITEM_KINDS,
   type AgentTemplateItemKind,
@@ -34,13 +34,13 @@ import {
   TEMPLATE_SETTING_KEYS,
   type TemplateItemPayload,
 } from "./agent-template-items.ts";
+import type { AgentPhaseMethodologyServiceLike } from "./api.ts";
 import {
   ConflictError,
   ForbiddenError,
   NotFoundError,
   UnprocessableEntityError,
 } from "./errors.ts";
-import type { AgentPhaseMethodologyServiceLike } from "./api.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 

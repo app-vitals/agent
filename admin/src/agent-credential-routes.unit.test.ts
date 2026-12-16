@@ -128,6 +128,18 @@ describe("parseCredentialSource", () => {
     });
   });
 
+  it("accepts platform sources only for generated routes", () => {
+    expect(() => parseCredentialSource("platform:task-store")).toThrow(
+      UnprocessableEntityError,
+    );
+    expect(
+      parseCredentialSource("platform:task-store", { allowPlatform: true }),
+    ).toEqual({ kind: "platform", ref: "task-store" });
+    expect(() =>
+      parseCredentialSource("platform:nope", { allowPlatform: true }),
+    ).toThrow(UnprocessableEntityError);
+  });
+
   it("rejects anything else without echoing it", () => {
     for (const bad of [
       "agent-env:",
@@ -490,6 +502,28 @@ describe("AgentCredentialRouteService", () => {
     await expect(
       svc.update("a1", created.id, { credentialValue: SECRET }),
     ).rejects.toThrow(UnprocessableEntityError);
+  });
+
+  it("create and update reject a platform: source (generated routes only)", async () => {
+    const prisma = fakePrisma();
+    const svc = new AgentCredentialRouteService(
+      prisma as never,
+      makeTokenCrypto(KEY),
+    );
+    for (const credentialSource of ["platform:task-store", "platform:admin"]) {
+      await expect(
+        svc.create("a1", { ...httpRoute, name: "sneaky", credentialSource }),
+      ).rejects.toThrow(UnprocessableEntityError);
+    }
+    expect(prisma.rows).toHaveLength(0);
+    const created = await svc.create("a1", httpRoute);
+    await expect(
+      svc.update("a1", created.id, { credentialSource: "platform:task-store" }),
+    ).rejects.toThrow(UnprocessableEntityError);
+    const [after] = await svc
+      .list("a1")
+      .then((l) => l.filter((r) => r.id === created.id));
+    expect(after.credentialSource).toBe(created.credentialSource);
   });
 
   it("loads and updates a legacy row whose stored policy still has publicFetch", async () => {

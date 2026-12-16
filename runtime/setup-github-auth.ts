@@ -19,8 +19,8 @@
  * callers gate repeat calls on that result (github-auth-startup.ts).
  */
 
-import type { AppTokenUpdate } from "./credential-broker-app-tokens.ts";
 import type { GitHubAppSource } from "./agent-github-apps-ref.ts";
+import type { AppTokenUpdate } from "./credential-broker-app-tokens.ts";
 import type { BotIdentity } from "./github-app-auth.ts";
 import type { InstallationsSnapshot } from "./github-installations.ts";
 import { RepoLimitError } from "./github-token-repo-limits.ts";

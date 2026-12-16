@@ -13,11 +13,6 @@
 import { PROGRESS_LABELS } from "@app-vitals/agent-lib/progress-phases";
 import { getOwnerAgentSpecialty } from "./account-agent-create.ts";
 import {
-  SOURCE_LABEL_CUSTOM,
-  sourceLabel,
-  type TemplateLayerLookup,
-} from "./agent-source-label.ts";
-import {
   type AgentServicesCardOptions,
   renderAgentServicesCard,
 } from "./admin-ui-allowed-services-pages.ts";
@@ -55,6 +50,11 @@ import {
 } from "./admin-ui-styles.ts";
 import type { ManualStep } from "./agent-deletion-checklist.ts";
 import type { GitHubAppPrimary } from "./agent-github-apps.ts";
+import {
+  SOURCE_LABEL_CUSTOM,
+  sourceLabel,
+  type TemplateLayerLookup,
+} from "./agent-source-label.ts";
 import type {
   TemplateSettingDrift,
   TemplateSettingKey,

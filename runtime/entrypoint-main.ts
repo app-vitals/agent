@@ -13,20 +13,20 @@
  */
 
 import { join } from "node:path";
-import { makeProcessNonDumpable } from "@app-vitals/agent-runtime/process-hardening";
 import { agentGitHubAppsRef } from "@app-vitals/agent-runtime/agent-github-apps-ref";
 import { applyEnvToProcess } from "@app-vitals/agent-runtime/anthropic-federation-guard";
 import { parseCliArgs } from "@app-vitals/agent-runtime/cli-args";
 import { runEntrypoint } from "@app-vitals/agent-runtime/entrypoint";
 import { buildGitHubAuthDeps } from "@app-vitals/agent-runtime/github-auth-deps";
+import { makeProcessNonDumpable } from "@app-vitals/agent-runtime/process-hardening";
 import {
   ensureDotClaudeSymlink,
   installPlugins,
   runMiseStartup,
 } from "@app-vitals/agent-runtime/setup";
-import { runToolCacheStartup } from "@app-vitals/agent-runtime/tool-cache-env";
 import { setupGitHubAuth } from "@app-vitals/agent-runtime/setup-github-auth";
 import { HttpShipwrightRuntimeClient } from "@app-vitals/agent-runtime/shipwright-runtime-client";
+import { runToolCacheStartup } from "@app-vitals/agent-runtime/tool-cache-env";
 
 // Before any config or secret is read. Static imports above evaluate first,
 // but none of them load config or secrets at module scope.

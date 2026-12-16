@@ -114,7 +114,6 @@ import {
 } from "./admin-ui-mcp-servers.ts";
 import {
   AGENT_SECTIONS,
-  RETIRED_AGENT_SECTION_REDIRECTS,
   type AgentDetail,
   type AgentOption,
   type AgentSection,
@@ -122,10 +121,9 @@ import {
   deriveAgentSetupSteps,
   isAgentSection,
   type NewAgentTemplateItem,
+  RETIRED_AGENT_SECTION_REDIRECTS,
   renderAgentDetailPage,
   renderAgentSetupPage,
-  renderTemplateResetConfirmPage,
-  renderTemplateSyncPage,
   renderAgentsPage,
   renderChatMessageBubble,
   renderChatPage,
@@ -137,6 +135,8 @@ import {
   renderNewLocalAgentPage,
   renderProvisionCompletePage,
   renderProvisionXappTokenPage,
+  renderTemplateResetConfirmPage,
+  renderTemplateSyncPage,
   settingsRedirectSection,
   type TemplateSettingDrift,
 } from "./admin-ui-pages.ts";
@@ -177,13 +177,13 @@ import {
 } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
+import type { TemplateLayerLookup } from "./agent-source-label.ts";
 import { computeTemplateSettingDrift } from "./agent-template-items.ts";
+import type { TemplateLayer } from "./agent-template-merge.ts";
 import type { AgentTemplateService } from "./agent-templates.ts";
 import { type AgentTokenService, agentTokenKindOf } from "./agent-tokens.ts";
 import type { AgentToolService } from "./agent-tools.ts";
 import type { ToolsTokenEnsurer } from "./agent-tools-token.ts";
-import type { TemplateLayerLookup } from "./agent-source-label.ts";
-import type { TemplateLayer } from "./agent-template-merge.ts";
 import type { AgentService, TemplateReconcileDep } from "./agents.ts";
 import {
   ACCOUNT_REQUIRED_MESSAGE,

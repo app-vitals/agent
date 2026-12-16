@@ -7,13 +7,13 @@
  * made itself non-dumpable; see mcp-proxy-child.ts for the sequence.
  */
 
-import { runProxyChild, startProxy } from "./mcp-proxy-child.ts";
 import {
   captureChildFatal,
-  installChildFatalHandlers,
   initChildSentry,
+  installChildFatalHandlers,
   tagChildAgent,
 } from "./hardened-child-sentry.ts";
+import { runProxyChild, startProxy } from "./mcp-proxy-child.ts";
 import { encodeChildEvent } from "./mcp-proxy-protocol.ts";
 import { makeProcessNonDumpable } from "./process-hardening.ts";
 

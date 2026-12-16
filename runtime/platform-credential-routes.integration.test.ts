@@ -15,6 +15,12 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
+  BROKER_PLACEHOLDER_TOKEN,
+  BROKER_ROUTABLE_URL_VARS,
+  buildChildEnv,
+  setChildEnvBrokerRouting,
+} from "@app-vitals/agent-lib/child-env";
+import {
   buildProvisioner,
   platformCredentialRouteUrls,
 } from "../admin/src/admin-boot-config.ts";
@@ -33,12 +39,6 @@ import { createAdminPrismaClient } from "../admin/src/prisma-client.ts";
 import type { ServiceIntegration } from "../admin/src/service-integration.ts";
 import { defaultAccountId } from "../admin/src/test-support/fixture-account.ts";
 import { makeTokenCrypto } from "../admin/src/token-crypto.ts";
-import {
-  BROKER_PLACEHOLDER_TOKEN,
-  BROKER_ROUTABLE_URL_VARS,
-  buildChildEnv,
-  setChildEnvBrokerRouting,
-} from "@app-vitals/agent-lib/child-env";
 import { toChildEnvRouting } from "./credential-broker-routes.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;

@@ -22,7 +22,6 @@
  * Cookie name: admin_session.
  */
 
-import type { RoutePolicyRule } from "@app-vitals/agent-lib/route-policy";
 import {
   isPoolTimeoutError,
   type PoolLike,
@@ -30,6 +29,7 @@ import {
   routeContextMiddleware,
 } from "@app-vitals/agent-lib/pool-observability";
 import { callerLabel } from "@app-vitals/agent-lib/request-context";
+import type { RoutePolicyRule } from "@app-vitals/agent-lib/route-policy";
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";

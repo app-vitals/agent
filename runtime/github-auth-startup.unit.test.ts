@@ -7,8 +7,8 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { createAgentReposRef } from "./agent-repos-ref.ts";
 import type { AgentConfigGitHubApp } from "./agent-github-apps-ref.ts";
+import { createAgentReposRef } from "./agent-repos-ref.ts";
 import {
   createGitHubAuthActiveRef,
   createGitHubAuthStartGuard,

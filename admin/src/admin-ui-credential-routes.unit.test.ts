@@ -50,6 +50,60 @@ describe("toCredentialRouteItem: git and gh availability", () => {
   }
 });
 
+describe("toCredentialRouteItem: env-backed sources", () => {
+  function httpView(
+    credentialSource: string,
+    hasLiteral = false,
+  ): AgentCredentialRouteView {
+    return {
+      ...view("gh"),
+      id: "platform:task-store",
+      name: "task-store",
+      kind: "http",
+      upstream: "http://task-store.example.svc:4000",
+      credentialSource,
+      hasLiteral,
+    } as AgentCredentialRouteView;
+  }
+  const withToken = {
+    envKeys: new Set(["SHIPWRIGHT_TASK_STORE_TOKEN"]),
+    hasGithubApp: false,
+  };
+  const without = { envKeys: new Set(["OTHER"]), hasGithubApp: false };
+
+  for (const source of [
+    "platform:task-store",
+    "agent-env:SHIPWRIGHT_TASK_STORE_TOKEN",
+  ]) {
+    it(`${source}: available when its token var is in the env`, () => {
+      expect(toCredentialRouteItem(httpView(source), withToken).available).toBe(
+        true,
+      );
+    });
+
+    it(`${source}: missing when its token var is not in the env`, () => {
+      expect(toCredentialRouteItem(httpView(source), without).available).toBe(
+        false,
+      );
+    });
+  }
+
+  it("an unknown platform name is missing", () => {
+    expect(
+      toCredentialRouteItem(httpView("platform:nope"), withToken).available,
+    ).toBe(false);
+  });
+
+  it("a literal follows hasLiteral", () => {
+    expect(
+      toCredentialRouteItem(httpView("literal", true), without).available,
+    ).toBe(true);
+    expect(
+      toCredentialRouteItem(httpView("literal"), withToken).available,
+    ).toBe(false);
+  });
+});
+
 describe("renderCredentialRoutesCard: viewer-dependent listing", () => {
   const custom: CredentialRouteItem = {
     name: "widgets",
