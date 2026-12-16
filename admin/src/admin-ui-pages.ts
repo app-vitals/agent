@@ -1262,7 +1262,7 @@ export function isAgentSection(value: string): value is AgentSection {
   return (AGENT_SECTIONS as readonly string[]).includes(value);
 }
 
-const AGENT_SECTION_LABELS: Record<AgentSection, string> = {
+export const AGENT_SECTION_LABELS: Record<AgentSection, string> = {
   general: "Overview",
   automation: "Automation",
   environment: "Environment & repos",

@@ -171,6 +171,21 @@ describe("/admin/settings/templates smoke", () => {
     expect(html).toContain("Acme");
     expect(html).toContain("All agent types");
     expect(html).toContain("Type reviewer");
+    for (const h of [
+      "Automation",
+      "Environment &amp; repos",
+      "Integrations",
+      "Access &amp; identity",
+      "Policy",
+    ]) {
+      expect(html).toContain(`>${h}</h2>`);
+    }
+    expect(html.indexOf('id="template-cron"')).toBeLessThan(
+      html.indexOf('id="template-env"'),
+    );
+    expect(html.indexOf('id="template-setting-restrict-slack"')).toBeLessThan(
+      html.indexOf('id="template-setting-review-on-request"'),
+    );
   });
 
   it("creates an account secret env var and shows it masked", async () => {
