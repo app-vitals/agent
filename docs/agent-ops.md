@@ -162,6 +162,8 @@ Settings are applied at agent creation only:
 
 `TEMPLATE_PROVISIONING_SETTING_KEYS` is a second allowlist of `setting` items that are not agent fields; it currently holds `githubAppWorkflows` (`{ value: boolean }`, default off). It is read by `resolveProvisioningSettings()` when a GitHub App is created for an agent (an account template wins over the deployment one) and decides whether the App manifest requests workflows write; see [github-multi-org.md](github-multi-org.md). Settings > Templates shows it as a "GitHub App permissions" card under the Access & identity heading, next to the Slack access card; the review-on-request setting sits under Policy, matching the agent page's sections. The boot reconcile, `resolveSettings()`, the drift note and "Sync with template" ignore it. An unknown key or non-boolean value is a 422.
 
+The two layers show on Settings > Templates too: the page is grouped under the agent page's section names, the specialist's built-in defaults for crons, tools and plugins appear as read-only `Built-in` rows, and **Override** on one opens that card's add form prefilled for the same kind and key (an account item of that key then wins, and the default shows `Overridden`).
+
 ### Template-managed marketplaces
 
 A `marketplace` template item (key = marketplace name, payload `{source, ref?}`) is applied to each following agent by the template reconcile (`admin/src/agent-template-reconcile.ts`, `reconcileMarketplaces`), before plugins so a template `<plugin>@<marketplace>` item and its marketplace land in the same `GET /agents/:id/config`. The rules mirror plugins, on `rowSource`:
