@@ -146,6 +146,8 @@ describe("accounts pages in the settings shell (SGL-2.3)", () => {
       owners: new Map(),
     });
     expect(html).toContain("settings-sidebar");
+    expect(html).toContain("<title>All accounts — Shipwright Admin</title>");
+    expect(html).toContain("<h1>All accounts</h1>");
     expect(html).toContain(
       '<a class="settings-nav-link" href="/admin/accounts" aria-current="page">All accounts</a>',
     );
@@ -161,6 +163,9 @@ describe("accounts pages in the settings shell (SGL-2.3)", () => {
     });
     expect(html).toContain("settings-danger-zone");
     expect(html).toContain("/admin/accounts/a1/suspend");
+    expect(html).toContain(
+      "<title>Acme &lt;Co&gt; — All accounts — Shipwright Admin</title>",
+    );
     expect(html).toContain(
       '<a class="settings-nav-link" href="/admin/accounts" aria-current="page">All accounts</a>',
     );
