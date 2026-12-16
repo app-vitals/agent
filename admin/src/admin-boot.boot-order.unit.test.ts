@@ -87,6 +87,30 @@ describe("admin-boot.ts boot sequence", () => {
     expect(source).not.toContain("await runTemplateSeed(");
   });
 
+  it("mounts the console origin check on /admin/* after the audit middleware and before the console routes", () => {
+    assertOrdered([
+      "auditMiddleware(",
+      "consoleOriginCheck({",
+      'root.route("/", adminUIApp)',
+    ]);
+    expect(source.split("consoleOriginCheck({").length).toBe(2);
+
+    // The root.use(...) call that wraps consoleOriginCheck({ ... }).
+    const callAt = position("consoleOriginCheck({");
+    const mountStart = source.lastIndexOf("root.use(", callAt);
+    expect(mountStart).toBeGreaterThan(position("auditMiddleware("));
+    const mountEnd = source.indexOf("\n  );", callAt);
+    expect(mountEnd).toBeGreaterThan(callAt);
+    const mount = source.slice(mountStart, mountEnd);
+
+    expect(mount).toMatch(
+      /^root\.use\(\s*"\/admin\/\*",\s*consoleOriginCheck\(\{/,
+    );
+    expect(mount.replace(/\s+/g, "")).toContain(
+      "mode:parseConsoleOriginMode(process.env.SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK,)",
+    );
+  });
+
   it("feeds extension service deps into the platform app factories", () => {
     expect(source).toContain("...resolvedExtensions.apiDeps");
     expect(source).toContain("...resolvedExtensions.uiDeps");
