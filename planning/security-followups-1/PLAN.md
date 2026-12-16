@@ -88,9 +88,9 @@ Checked against the deployed versions' code (platform package 5.14.0, admin 2.14
 |---|---|---|---|---|
 | 3.2 | deployment config | chore: narrow the metrics and task-store keys to platform.read | — | ⚠ |
 | 5.1 | agent | feat: let platform.ops re-resolve account images | — | |
-| 5.2 | deployment config | chore: move the release tool key to platform.ops | 5.1@released | ⚠ |
+| 5.2 | deployment config | chore: move the release tool key to platform.ops | 3.1@released, 5.1@released | ⚠ |
 
-Dependency map: 3.2 independent; 5.1 → 5.2.
+Dependency map: 3.2 independent; 3.1 → 5.2; 5.1 → 5.2.
 
 ### Breaking change safety
 - 5.1 only widens access. Safe to deploy standalone: yes.
