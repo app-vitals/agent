@@ -11,7 +11,7 @@ The headline machine-checkable verdict — computed by `check-coverage-gate.ts`,
 | Field | Value |
 |---|---|
 | Feature coverage | 100% (target 90%) — source: docs/test-readiness/test-inventory.md |
-| Line coverage | 95.1924% (target 90%; repo `minLinePct` 94.9 met) — source: lcov snapshot 251cc1e (https://github.com/app-vitals/agent/actions/runs/48717372562) |
+| Line coverage | 95.4977% (target 90%; repo `minLinePct` 94.9 met) — source: lcov snapshot efabc29 (https://github.com/app-vitals/agent/actions/runs/49732836471) |
 | Branch coverage | not measured (target 80%) — source: not measured |
 | **Verdict** | **READY** |
 
@@ -23,9 +23,9 @@ The READY verdict is against the 90% line-coverage target; merged line coverage 
 
 | Layer | Existing tests | Inventory items | Coverage gap |
 |---|---|---|---|
-| Unit | ~336 files (+15 docs content tests) | ~15 logic families | a handful of modules without a direct test (see test-migration.md Promote / deepen) |
-| Integration | 165 files | ~18 boundary families | the shared hardened-child and credential-broker entry modules without a direct test (exercised through the supervisor tests) |
-| Smoke | 88 files | 2 apps (admin, chat) plus runtime container contract | composition-root boot for chat (runtime entrypoint boot and chat route 401/403/404 paths are already covered) |
+| Unit | ~358 files (+15 docs content tests) | ~15 logic families | a handful of modules without a direct test (see test-migration.md Promote / deepen) |
+| Integration | 181 files | ~18 boundary families | the shared hardened-child and credential-broker entry modules without a direct test (exercised through the supervisor tests) |
+| Smoke | 96 files | 2 apps (admin, chat) plus runtime container contract | composition-root boot for chat (runtime entrypoint boot and chat route 401/403/404 paths are already covered) |
 | E2E | 18 Playwright files | 2 journey groups (mocked, real-stack) | none identified |
 
 ### Local-runnable status
@@ -45,7 +45,7 @@ The READY verdict is against the 90% line-coverage target; merged line coverage 
 
 | Aggregate wall-clock | Budget | Ratio |
 |---|---|---|
-| about 4.4 min | <15 min (Full PR pipeline) | 0.29 |
+| about 4.9 min | <15 min (Full PR pipeline) | 0.33 |
 
 **Tier 2 triggered:** no (yes/no — per speed-budgets' escalation formula)
 
@@ -77,7 +77,7 @@ The suite matches the blueprint: naming convention, per-layer runner configs, ca
 
 | Aggregate wall-clock | Budget | Ratio / time-to-close |
 |---|---|---|
-| about 4.4 min | <15 min (Full PR pipeline) | 0.29; about 10.6 min of headroom |
+| about 4.9 min | <15 min (Full PR pipeline) | 0.33; about 10.1 min of headroom |
 
 **Tier 2 triggered:** no (yes/no)
 
@@ -116,10 +116,9 @@ T-022 | M4 | scripts/, .github/workflows/ | infra | net-new | Design and add a r
 
 ## 6. Open risks
 
-- Merged coverage sits within 0.3 points of the 94.9 minimum, so any PR that adds code without tests may turn `CI` red; consider a minimum with a small tolerance or round-down policy in `scripts/check-coverage-min.ts`.
+- Merged coverage sits within 0.6 points of the 94.9 minimum, so any PR that adds code without tests may turn `CI` red; consider a minimum with a small tolerance or round-down policy in `scripts/check-coverage-min.ts`.
 - Branch coverage is not measured (lcov from bun carries no branch data), so the 80% branch target cannot be checked.
-- A clean-checkout `bun install && bun run test` can still fail the two python-extraction `SKILL.md` content tests on a host whose `python` shim does not resolve to a working interpreter; both pass where Python is installed.
-- Canary: deploy_model is undeclared, so Milestone 3 is skipped. Declare `## Deploy model` in CLAUDE.md to enable.
+- - Canary: deploy_model is undeclared, so Milestone 3 is skipped. Declare `## Deploy model` in CLAUDE.md to enable.
 - T-022 needs a human decision (token handling, cadence, ownership); expect it to route to plan.
 - Tier promotion signals (feature flag removed, traffic ramp to 10% of users, general availability milestone, explicit engineer flag) should trigger re-tiering; out-of-band `/test-inventory` re-run on a new service boundary or top-level journey.
 
