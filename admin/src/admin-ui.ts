@@ -573,8 +573,7 @@ export interface AdminUIDeps {
    * Credential routes card on the Environment & repos section. Optional (additive
    * to the exported AdminUIDeps); absent hides the card.
    */
-  agentCredentialRouteService?: Pick<AgentCredentialRouteService, "list"> &
-    Partial<Pick<AgentCredentialRouteService, "create" | "update" | "delete">>;
+  agentCredentialRouteService?: Pick<AgentCredentialRouteService, "list">;
   /** Records who completed an OAuth sign-in. Optional (additive). */
   mcpServerAuthorizer?: Pick<AgentMcpServerService, "markAuthorized">;
   /**
@@ -1232,7 +1231,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     agentPluginService,
     agentMarketplaceService,
     agentMcpServerService,
-    agentCredentialRouteService,
+    agentCredentialRouteService: agentCredentialRouteServiceDep,
     mcpServerAuthorizer,
     mcpOAuthConnectService,
     mcpOAuthStore,
@@ -1288,6 +1287,15 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     vapidPublicKey = "",
     pushWebhookToken,
   } = deps;
+
+  // admin-boot passes the full service; the exported dep type only requires `list`,
+  // so the write methods are read as optional here to keep that type unchanged.
+  const agentCredentialRouteService = agentCredentialRouteServiceDep as
+    | (Pick<AgentCredentialRouteService, "list"> &
+        Partial<
+          Pick<AgentCredentialRouteService, "create" | "update" | "delete">
+        >)
+    | undefined;
 
   // Push is enabled only when the service was constructed (VAPID fully set) AND
   // a public key is available for the browser. A single derived flag so the
