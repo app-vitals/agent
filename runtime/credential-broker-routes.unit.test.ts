@@ -188,6 +188,23 @@ describe("AdminCredentialRouteRegistry", () => {
     expect(logs.join("\n")).not.toContain(SECRET);
   });
 
+  it("does not log the deprecation for generated platform routes", async () => {
+    const platform = {
+      ...HTTP_ENV,
+      id: "platform:task-store",
+      name: "task-store",
+    };
+    const f = fakeFetch(() => Response.json({ routes: [platform] }));
+    const logs: string[] = [];
+    const reg = new AdminCredentialRouteRegistry({
+      ...base,
+      fetch: f.fn,
+      log: (m) => logs.push(m),
+    });
+    await reg.refresh();
+    expect(logs.filter((m) => m.includes("deprecated"))).toHaveLength(0);
+  });
+
   it("treats 404 (admin without the endpoint) as no routes", async () => {
     const f = fakeFetch(() => new Response("{}", { status: 404 }));
     const reg = new AdminCredentialRouteRegistry({ ...base, fetch: f.fn });

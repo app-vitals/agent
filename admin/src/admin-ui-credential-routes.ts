@@ -203,7 +203,9 @@ export function renderCredentialRoutesCard(
         </div>
       </details>`
       : "";
-  const deprecation = (isAdmin ? [...custom, ...generated] : custom).some((r) =>
+  // Generated routes stay agent-env by design and cannot be edited, so only
+  // custom routes count toward the notice.
+  const deprecation = custom.some((r) =>
     r.credentialSource.startsWith("agent-env:"),
   )
     ? `

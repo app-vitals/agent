@@ -249,6 +249,9 @@ export class AdminCredentialRouteRegistry {
   private logDeprecations(routes: readonly ResolvedCredentialRoute[]): void {
     for (const r of routes) {
       if (!r.credential.source.startsWith(AGENT_ENV_SOURCE_PREFIX)) continue;
+      // Generated platform routes stay agent-env until runtimes understand
+      // `platform:NAME`; operators cannot change them, so do not nag.
+      if (r.id.startsWith("platform:")) continue;
       if (this.deprecationLogged.has(r.name)) continue;
       this.deprecationLogged.add(r.name);
       this.log(
