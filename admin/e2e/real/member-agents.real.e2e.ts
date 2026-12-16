@@ -12,6 +12,7 @@
 
 import { expect, test } from "@playwright/test";
 import { AGENTS, EMAILS, IMAGES } from "./constants.ts";
+import { expectRetiredUrlsRedirect, expectSixTabs } from "./agent-tabs.ts";
 import { RealHarness } from "./fixture.ts";
 
 const harness = new RealHarness({
@@ -295,6 +296,22 @@ test.describe("member, self-serve off: configures their own agent", () => {
     const list = await context.request.get(`${base}/agents/${alpha.id}/envs`);
     expect(list.status()).toBe(200);
     expect(await list.text()).toContain("MEMBER_UI_KEY");
+  });
+
+  test("navigates all six tabs and the retired URLs land on their replacements", async ({
+    page,
+    context,
+  }) => {
+    await harness.signIn(context, EMAILS.member1);
+    // A member manages their own agent: same cards as before the regroup,
+    // plus Members, but no Danger Zone.
+    await expectSixTabs(page, harness.adminUrl, alpha.id, {
+      "Access & identity": ["Members"],
+    });
+    await expectRetiredUrlsRedirect(page, harness.adminUrl, alpha.id);
+    await expect(page.locator("#agent-image-card")).toHaveCount(0);
+    await page.goto(`${harness.adminUrl}/admin/agents/${alpha.id}/environment`);
+    await expect(page.locator("#agent-image-card")).toBeVisible();
   });
 
   test("picks the agent image in the console and through the API", async ({

@@ -1,6 +1,6 @@
 /**
  * admin/e2e/marketplaces-section.e2e.ts
- * Admin UI — Marketplaces section on the agent Extensions section (/admin/agents/:id/extensions) (PMK-1.5)
+ * Admin UI — Marketplaces section on the agent Integrations section (/admin/agents/:id/integrations) (PMK-1.5)
  *
  * Covers: remote rows listed, add and remove of a remote row, and baked rows
  * (reported by the runtime) rendered read-only with no controls.

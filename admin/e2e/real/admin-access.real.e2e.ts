@@ -10,6 +10,7 @@
 
 import { expect, test } from "@playwright/test";
 import { ACCOUNTS, AGENTS, AUDIT_EVENTS, EMAILS } from "./constants.ts";
+import { expectRetiredUrlsRedirect, expectSixTabs } from "./agent-tabs.ts";
 import { RealHarness } from "./fixture.ts";
 
 test.describe.configure({ mode: "serial" });
@@ -61,6 +62,25 @@ for (const mode of MODES) {
           Object.values(AGENTS)
             .map((a) => a.id)
             .sort(),
+        );
+      });
+
+      test("the admin navigates all six tabs, including the platform routes", async ({
+        page,
+        context,
+      }) => {
+        await harness.signIn(context, EMAILS.admin);
+        await expectSixTabs(page, harness.adminUrl, AGENTS.alpha.id, {
+          "Access & identity": ["Members"],
+        });
+        await page.goto(
+          `${harness.adminUrl}/admin/agents/${AGENTS.alpha.id}/environment`,
+        );
+        await expect(page.getByText("Platform-managed routes")).toBeVisible();
+        await expectRetiredUrlsRedirect(
+          page,
+          harness.adminUrl,
+          AGENTS.alpha.id,
         );
       });
 

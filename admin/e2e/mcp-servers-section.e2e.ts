@@ -1,6 +1,6 @@
 /**
  * admin/e2e/mcp-servers-section.e2e.ts
- * Admin UI — MCP Servers card on the agent Extensions section (mcp-proxy 1.2)
+ * Admin UI — MCP Servers card on the agent Integrations section (mcp-proxy 1.2)
  *
  * Happy path: add a stdio and an http server, see both listed with credential
  * names masked and no credential value anywhere in the page.

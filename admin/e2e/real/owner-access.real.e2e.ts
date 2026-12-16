@@ -27,6 +27,7 @@ import {
   IMAGES,
   THREADS,
 } from "./constants.ts";
+import { expectRetiredUrlsRedirect, expectSixTabs } from "./agent-tabs.ts";
 import { RealHarness } from "./fixture.ts";
 
 test.describe.configure({ mode: "serial" });
@@ -83,6 +84,20 @@ for (const mode of MODES) {
           `${harness.adminUrl}/agents/${AGENTS.beta.id}`,
         );
         expect(json.status()).toBe(200);
+      });
+
+      test("owner navigates all six tabs on an agent they are not a member of", async ({
+        page,
+        context,
+      }) => {
+        await harness.signIn(context, EMAILS.owner1);
+        await expectSixTabs(page, harness.adminUrl, AGENTS.beta.id, {
+          "Access & identity": ["Members"],
+        });
+        await expect(page.getByText("Platform-managed routes")).toHaveCount(0);
+        await page.goto(`${harness.adminUrl}/admin/agents/${AGENTS.beta.id}`);
+        await expect(page.getByText("Danger Zone").first()).toBeVisible();
+        await expectRetiredUrlsRedirect(page, harness.adminUrl, AGENTS.beta.id);
       });
 
       test("owner sees the owner email row but not the platform identity rows or platform routes", async ({

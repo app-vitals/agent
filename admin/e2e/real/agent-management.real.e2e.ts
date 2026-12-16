@@ -17,6 +17,7 @@
 
 import { expect, test } from "@playwright/test";
 import { AGENTS, EMAILS } from "./constants.ts";
+import { expectRetiredUrlsRedirect, expectSixTabs } from "./agent-tabs.ts";
 import { RealHarness } from "./fixture.ts";
 
 test.describe.configure({ mode: "serial" });
@@ -245,6 +246,91 @@ for (const mode of MODES) {
       });
     });
 
+    test.describe("owner journeys on the grouped agent page", () => {
+      const name = "Grouped Form Agent";
+
+      test("creates an agent through the grouped New Agent form", async ({
+        page,
+        context,
+      }) => {
+        await harness.signIn(context, EMAILS.owner1);
+        await page.goto(`${harness.adminUrl}/admin/agents/new`);
+        await expect(page.locator(".form-section-title")).toHaveText([
+          "Overview",
+          "Environment & repos",
+          "Access & identity",
+        ]);
+        await page
+          .locator('[data-form-section="overview"] input[name="name"]')
+          .fill(name);
+        await page
+          .locator('[data-form-section="environment"] [name="repos"]')
+          .fill("e2e-org/grouped-form");
+        await page
+          .locator('form[action="/admin/agents"] button[type="submit"]')
+          .click();
+        await page.waitForURL(/\/admin\/agents\/[^/?]+(\?.*)?$/);
+        await expect(page.locator("h1")).toContainText(name);
+        const id = new URL(page.url()).pathname.split("/")[3] as string;
+        const row = (await (
+          await context.request.get(`${harness.adminUrl}/agents/${id}`)
+        ).json()) as { name: string; repos: string[] };
+        expect(row.name).toBe(name);
+        expect(row.repos).toEqual(["e2e-org/grouped-form"]);
+      });
+
+      test("deletes the agent the grouped form created", async ({
+        context,
+      }) => {
+        await harness.signIn(context, EMAILS.owner1);
+        const base = harness.adminUrl;
+        const list = (await (
+          await context.request.get(`${base}/agents`)
+        ).json()) as { id: string; name: string }[];
+        const id = list.find((a) => a.name === name)?.id as string;
+        expect(id).toBeTruthy();
+        const del = await context.request.delete(`${base}/agents/${id}`);
+        expect(del.status()).toBe(200);
+      });
+
+      // The harness has no provisioner, so the form creates a self-hosted
+      // agent, which has no Env Vars card: the env var and policy journeys
+      // use the seeded in-cluster agent.
+      test("adds an env var on Environment & repos and edits Agent Policy on Policy", async ({
+        page,
+        context,
+      }) => {
+        await harness.signIn(context, EMAILS.owner1);
+        const base = harness.adminUrl;
+        const agentUrl = `${base}/admin/agents/${alpha.id}`;
+
+        await page.goto(`${agentUrl}/environment`);
+        const card = page.locator("#env-vars");
+        await card
+          .locator('input[name="key"][type="text"]')
+          .fill("JOURNEY_KEY");
+        await card.locator('input[name="value"]').fill("journey-value");
+        await card.getByRole("button", { name: "Add" }).click();
+        // The add redirects back to Environment & repos (it raises no banner).
+        await expect(page).toHaveURL(`${agentUrl}/environment`);
+        await expect(page.locator("#env-vars")).toContainText("JOURNEY_KEY");
+        const envs = await context.request.get(
+          `${base}/agents/${alpha.id}/envs`,
+        );
+        expect(await envs.text()).toContain("JOURNEY_KEY");
+
+        await page.goto(`${agentUrl}/policy`);
+        const policy = page
+          .locator(".card")
+          .filter({ hasText: "Agent Policy" })
+          .first();
+        await policy.locator("#maxFindings").fill("7");
+        await policy.getByRole("button", { name: "Save" }).click();
+        await expect(page).toHaveURL(`${agentUrl}/policy`);
+        await expect(page.locator("#maxFindings")).toHaveValue("7");
+      });
+    });
+
     test.describe("owner of the agent's account and platform admin manage it", () => {
       for (const [label, email] of [
         ["account owner", EMAILS.owner1],
@@ -266,6 +352,11 @@ for (const mode of MODES) {
           await expect(
             page.locator(`form[action="/admin/agents/${alpha.id}/members"]`),
           ).toHaveCount(1);
+
+          await expectSixTabs(page, base, alpha.id, {
+            "Access & identity": ["Members"],
+          });
+          await expectRetiredUrlsRedirect(page, base, alpha.id);
 
           const patch = await context.request.patch(
             `${base}/agents/${alpha.id}`,

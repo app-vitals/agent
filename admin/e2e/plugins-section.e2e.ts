@@ -1,6 +1,6 @@
 /**
  * admin/e2e/plugins-section.e2e.ts
- * Admin UI — Plugins card add/remove on the agent Extensions section (/admin/agents/:id/extensions) (PUI-1.2)
+ * Admin UI — Plugins card add/remove on the agent Integrations section (/admin/agents/:id/integrations) (PUI-1.2)
  *
  * Covers: seeded row listed, add by spec (explicit and bare), malformed spec
  * error, and remove.
