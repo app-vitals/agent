@@ -14,6 +14,17 @@ export {
 } from "../admin-ui.ts";
 export { renderInfoTip } from "../admin-ui-info-tip.ts";
 export { renderAdminPage } from "../admin-ui-layout.ts";
+export type {
+  SourceLabel,
+  SourceLabelInput,
+  TemplateLayerLookup,
+} from "../agent-source-label.ts";
+export {
+  SOURCE_LABEL_BUILT_IN,
+  SOURCE_LABEL_CUSTOM,
+  SOURCE_LABEL_TEMPLATE,
+  sourceLabel,
+} from "../agent-source-label.ts";
 export type { AgentDetail, AgentOption } from "../admin-ui-pages.ts";
 export {
   cronOutcomeStyle,
