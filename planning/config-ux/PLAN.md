@@ -248,3 +248,79 @@ Safe to deploy standalone: yes for every task (4.1 changes labels and grouping o
 Not carried: none. Success Criteria map to tasks: sidebar per role and the rename (4.1); System crons under Account (4.3); hidden platform routes and identity rows for owners and members, shown to admins (4.2); URLs still resolve (4.1 criteria). Priorities and Sequence: regroup and hiding first (4.1, 4.2), shipwright after release (4.3 edge), docs and e2e last (4.4; e2e is part of 4.1 and 4.2).
 
 HITL scan: no tasks require human steps.
+
+## Pass 5 — 2026-12-16 — specs 5
+
+Spec: `SPEC-0005.md` (spec 5; roadmap phase 4). Passes 1 to 4 are shipped or in flight (the shipwright System crons move, 4.3, is waiting on the sidebar release).
+
+### Design
+
+**Approach.** Replace the five agent sections with six, moving whole cards between section bodies without changing the cards themselves, and keep every old URL and POST redirect working. The New Agent form is regrouped into the same four create-time sections inside its existing single form. Extension cards get new placement names with the old one kept as an alias, so the shipwright consumer migrates after the agent release.
+
+**Sections (task 5.1).** In `admin-ui-pages.ts`, `AGENT_SECTIONS` becomes `general` (label "Overview", still the bare agent path), `automation`, `environment` ("Environment & repos"), `integrations`, `access` ("Access & identity"), `policy`. The internal key `general` is kept for Overview to avoid churning every caller and test; only the label changes. `rawSectionBodies` is rebuilt:
+- general: header info, extension header cards, stat strip, the Agent template card (moved from Configuration), Danger Zone; the header line also shows the specialty (already there) and the runtime.
+- automation: cron jobs (unchanged).
+- environment: environment variables, credential routes, services, repos, the agent image card (the platform-built card now goes into this section) and extension cards placed in this section.
+- integrations: tools, plugins, marketplaces, MCP servers.
+- access: owner and identities, members, review and patch author allowlists, Slack, GitHub (unchanged cards, still here because Slack and GitHub are identities of the agent), task store tokens.
+- policy: Agent Policy and extension cards placed in this section.
+`AGENT_POST_SECTIONS` is updated so each POST lands on the tab that now holds its card: `/template/*` to general; `/envs`, `/envs/delete`, `/services`, `/services/:service/reset`, `/repos/*`, `/repos/remove-confirmed`, `/image` to environment; `/tools*`, `/plugins*`, `/marketplaces*`, `/mcp-servers*` to integrations; `/settings` to access when the form carries `restrictSlackToMembers` and to policy otherwise (`settingsRedirectSection`); everything on access, automation and general stays. The existing unit test that scans `admin-ui.ts` keeps guarding that no handler is missing from the map. The section route resolves the retired slugs `configuration` and `extensions` with a 302 to `environment` and `integrations`, preserving the query string, so bookmarks and any redirect still carrying the old path keep working. In-page links and help text that name the old tabs (the repos link, "View on Access tab" wording on the agent page, help-catalogue text) are updated; the role-based card visibility (`canManage`, `canAdminister`, admin-only cards) moves with each card unchanged.
+
+**Extension placements (task 5.2).** `AgentDetailCardPlacement` (`admin-extension.ts`) gains `environment`, `integrations`, `access` and `policy` next to `header`. The existing `configuration` value stays valid, documented as deprecated, and renders in Environment & repos. `admin-ui.ts` groups extension cards by placement into per-section arrays instead of the single `configuration` array, and the platform image card joins the environment array. Removing `configuration` is a later contract change and is not in this pass.
+
+**New Agent form (task 5.3).** `renderNewLocalAgentPage` keeps one form and one submit. Its fieldsets are reordered and titled to match the tabs: Overview (agent template, account, specialty, name, runtime), Environment & repos (repos, credentials and environment overrides), Integrations (none today; the section heading is omitted when empty), Access & identity (Slack, GitHub authentication, member emails, review and patch author allowlists, restrict Slack to members). Field names, validation and the existing show/hide of the Slack and GitHub sections for self-hosted runtimes are unchanged.
+
+**Shipwright (task 5.4).** The coding extension sets the phase methodology card's placement to `policy`, redirects methodology errors to `/admin/agents/:id/policy?error=...`, and changes the GitHub installations summary text to "View on Access & identity" (its link path `/access` is unchanged). Gated on the released agent change so the placement and path exist.
+
+**Layers/tests.** Per the spec: unit for the section list, labels, POST map, placement mapping (including the alias) and the New Agent sections; smoke for every section route, the retired-path redirects with query strings, POST redirects per handler and per-viewer card visibility; e2e through `agents-page.e2e.ts` and the real specs. Existing assertions on the old tab names are rewritten, not deleted.
+
+**Assumptions to flag.**
+- The internal section key `general` is kept for Overview; labels and paths are what users see.
+- The Agent template card moves to Overview; its Sync UI is reworked in a later phase.
+- The New Agent form stays a single form with titled sections, not a multi-step flow.
+
+### Breaking Change Safety
+
+- Renames and removals found: the section paths `configuration` and `extensions` (consumers: bookmarks, POST redirect targets, the shipwright redirect at `admin-ui-coding.ts:722`, tests); the section labels (tests, docs); the `configuration` placement (consumer: shipwright `admin-ui-agent-cards.ts:240`). Atomic or add-migrate-remove: the retired paths are kept as redirects inside the same task that removes them (atomic for users); the `configuration` placement is kept as an alias, the shipwright consumer migrates in 5.4, and removal is deferred to a later contract task (add, then migrate, then remove).
+- Until 5.4 lands, shipwright's methodology card (placement `configuration`) appears in Environment & repos through the alias, and its error redirect reaches that tab through the retired-path redirect. Both are working states.
+- `docs/platform/*` in shipwright is regenerated by the platform bump PR and is not edited by hand.
+
+### Tasks
+
+| Task | Repo | Depends on | Complexity |
+|---|---|---|---|
+| config-ux-5.1 | agent | — | 4 (sonnet) |
+| config-ux-5.2 | agent | 5.1 | 3 (sonnet) |
+| config-ux-5.3 | agent | 5.1 | 3 (sonnet) |
+| config-ux-5.4 | shipwright | 5.1@released, 5.2@released | 2 (haiku) |
+| config-ux-5.5 | agent | 5.1, 5.2, 5.3 | 3 (sonnet) |
+| config-ux-5.6 | agent | 5.1, 5.3 | 1 (haiku) |
+
+### Dependency Map
+
+```
+[START]
+  └─ config-ux-5.1: six agent sections, card moves, redirects (no deps)
+        ├─ config-ux-5.2: extension card placements, alias (needs 5.1)
+        │     ├─ config-ux-5.4 (shipwright): methodology in Policy (needs 5.1, 5.2 released)
+        │     └─ config-ux-5.5: e2e (needs 5.1, 5.2, 5.3)
+        ├─ config-ux-5.3: New Agent form sections (needs 5.1)
+        │     ├─ config-ux-5.5
+        │     └─ config-ux-5.6: docs (needs 5.1, 5.3)
+        └─ config-ux-5.6
+```
+
+| Task | Depends on | Blocks | HITL |
+|---|---|---|---|
+| config-ux-5.1 | — | 5.2, 5.3, 5.4, 5.5, 5.6 | |
+| config-ux-5.2 | 5.1 | 5.4, 5.5 | |
+| config-ux-5.3 | 5.1 | 5.5, 5.6 | |
+| config-ux-5.4 | 5.1@released, 5.2@released | — | |
+| config-ux-5.5 | 5.1, 5.2, 5.3 | — | |
+| config-ux-5.6 | 5.1, 5.3 | — | |
+
+Safe to deploy standalone: yes for every task given the ordering above (5.1 keeps the retired URLs as redirects; 5.2 keeps the old placement as an alias; 5.4 only adopts the new names).
+
+Not carried: none. Success Criteria map to tasks: six tabs, card placement, redirects and POST landings, Overview specialty and runtime (5.1); extension placements and the alias (5.2); grouped New Agent page (5.3); shipwright methodology card in Policy (5.4). Priorities and Sequence: sections first, then placements and the form (5.1 then 5.2 and 5.3), shipwright after release (5.4 edges), e2e and docs last (5.5, 5.6).
+
+HITL scan: no tasks require human steps.
