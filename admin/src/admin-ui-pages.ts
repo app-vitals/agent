@@ -786,7 +786,7 @@ export function renderNewLocalAgentPage(
           ${
             tplOpts.items.length === 0
               ? `<p style="font-size:13px;color:var(--vos-text-muted);margin-bottom:12px">No template items apply to new agents.</p>`
-              : `<p style="font-size:13px;color:var(--vos-text-muted);margin-bottom:8px">New agents start with these template defaults${tplOpts.allowEnv ? "; anything you enter below overrides them" : ""}:</p>
+              : `<p style="font-size:13px;color:var(--vos-text-muted);margin-bottom:8px">New agents start with these template defaults${tplOpts.allowEnv ? "; env overrides below win over them" : ""}:</p>
           <table class="data-table" style="margin-bottom:12px">
             <thead><tr><th>Kind</th><th>Key</th><th>Default</th><th>Applies to</th></tr></thead>
             <tbody>${tplOpts.items
@@ -796,17 +796,6 @@ export function renderNewLocalAgentPage(
               )
               .join("")}</tbody>
           </table>`
-          }
-          ${
-            tplOpts.allowEnv
-              ? `<div class="form-group">
-            <label class="form-label" for="env">Env overrides (optional)</label>
-            <textarea id="env" name="env" class="form-input mono" rows="3" placeholder="KEY=value (one per line)"></textarea>
-            <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">
-              Values entered here win over the template defaults above and stay fixed when the template changes.
-            </p>
-          </div>`
-              : ""
           }
           <div class="form-group" style="margin-bottom:0">
             <label style="font-size:13px">
@@ -818,6 +807,15 @@ export function renderNewLocalAgentPage(
             </p>
           </div>
         </fieldset>`
+    : "";
+  const envOverridesHtml = tplOpts?.allowEnv
+    ? `<div class="form-group">
+            <label class="form-label" for="env">Env overrides (optional)</label>
+            <textarea id="env" name="env" class="form-input mono" rows="3" placeholder="KEY=value (one per line)"></textarea>
+            <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">
+              Values entered here win over the template defaults and stay fixed when the template changes.
+            </p>
+          </div>`
     : "";
   const accountFieldHtml = opts?.accountChoices
     ? `<div class="form-group">
@@ -856,6 +854,11 @@ export function renderNewLocalAgentPage(
         the agent detail page.
       </p>
       <form method="POST" action="/admin/agents" enctype="multipart/form-data" style="display:flex;flex-direction:column;gap:16px">
+        <section data-form-section="overview" aria-labelledby="section-overview">
+          <h2 id="section-overview" class="form-section-title">Overview</h2>
+        ${templateFieldsetHtml}
+        ${accountFieldHtml}
+        ${typeFieldHtml}
         <div class="form-group">
           <label class="form-label" for="name">Agent name <span style="color:#ef4444">*</span></label>
           <input
@@ -868,8 +871,6 @@ export function renderNewLocalAgentPage(
             autofocus
           />
         </div>
-        ${typeFieldHtml}
-        ${accountFieldHtml}
         <fieldset style="border:1px solid var(--vos-border);border-radius:8px;padding:16px">
           <legend style="font-size:13px;font-weight:600;padding:0 8px">Runtime${renderHelpTip("runtime", "Runtime")}</legend>
           <div class="form-group" style="margin-bottom:0">
@@ -900,7 +901,9 @@ export function renderNewLocalAgentPage(
             }
           </div>
         </fieldset>
-        ${claudeCredentialFields}
+        </section>
+        <section data-form-section="environment" aria-labelledby="section-environment">
+          <h2 id="section-environment" class="form-section-title">Environment &amp; repos</h2>
         <div class="form-group">
           <label class="form-label" for="repos">Repos (optional, one per line)</label>
           <textarea
@@ -912,57 +915,11 @@ export function renderNewLocalAgentPage(
           ></textarea>
           <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Format: <span class="mono">org/repo</span></p>
         </div>
-        <div class="form-group">
-          <label class="form-label" for="authorAllowlist">Author allowlist (review) (optional, one GitHub login per line)</label>${renderHelpTip("review-author-allowlist", "review author allowlist")}
-          <textarea
-            id="authorAllowlist"
-            name="authorAllowlist"
-            class="form-input"
-            rows="4"
-            placeholder="octocat&#10;another-user"
-          ></textarea>
-          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">GitHub login, one per line</p>
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="patchAuthorAllowlist">Patch author allowlist (optional, one GitHub login per line)</label>${renderHelpTip("patch-author-allowlist", "patch author allowlist")}
-          <textarea
-            id="patchAuthorAllowlist"
-            name="patchAuthorAllowlist"
-            class="form-input"
-            rows="4"
-            placeholder="octocat&#10;another-user"
-          ></textarea>
-          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">GitHub login, one per line</p>
-        </div>
-        <div id="restrict-slack-group" style="display:${runtimeSectionsDisplay}">
-          <div class="form-group" style="display:flex;align-items:center;gap:6px">
-            <input
-              id="restrictSlackToMembers"
-              name="restrictSlackToMembers"
-              type="checkbox"
-              value="true"
-              onchange="document.getElementById('member-emails-fields').style.display=this.checked?'block':'none'"
-            />
-            <label class="form-label" for="restrictSlackToMembers" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.restrictSlackToMembers}</label>${renderHelpTip("restrict-slack-to-members", TEMPLATE_SETTING_LABELS.restrictSlackToMembers)}
-          </div>
-          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:-12px">
-            When enabled, only AgentMember emails may message this agent over Slack. If the agent has no
-            members yet, enabling this will block all Slack senders.
-          </p>
-          <div id="member-emails-fields" style="display:none;margin-top:12px">
-            <div class="form-group">
-              <label class="form-label" for="memberEmails">Member emails (optional, one per line)</label>
-              <textarea
-                id="memberEmails"
-                name="memberEmails"
-                class="form-input"
-                rows="4"
-                placeholder="alice@example.com&#10;bob@example.com"
-              ></textarea>
-              <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Email address, one per line</p>
-            </div>
-          </div>
-        </div>
+        ${claudeCredentialFields}
+        ${envOverridesHtml}
+        </section>
+        <section data-form-section="access" aria-labelledby="section-access">
+          <h2 id="section-access" class="form-section-title">Access &amp; identity</h2>
         <fieldset id="slack-section" style="display:${runtimeSectionsDisplay};border:1px solid var(--vos-border);border-radius:8px;padding:16px">
           <legend style="font-size:13px;font-weight:600;padding:0 8px">Slack (optional)</legend>
           <div class="form-group" style="display:flex;align-items:center;gap:6px;margin-bottom:0">
@@ -1064,7 +1021,58 @@ export function renderNewLocalAgentPage(
             </div>
           </div>
         </fieldset>
-        ${templateFieldsetHtml}
+        <div class="form-group">
+          <label class="form-label" for="authorAllowlist">Author allowlist (review) (optional, one GitHub login per line)</label>${renderHelpTip("review-author-allowlist", "review author allowlist")}
+          <textarea
+            id="authorAllowlist"
+            name="authorAllowlist"
+            class="form-input"
+            rows="4"
+            placeholder="octocat&#10;another-user"
+          ></textarea>
+          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">GitHub login, one per line</p>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="patchAuthorAllowlist">Patch author allowlist (optional, one GitHub login per line)</label>${renderHelpTip("patch-author-allowlist", "patch author allowlist")}
+          <textarea
+            id="patchAuthorAllowlist"
+            name="patchAuthorAllowlist"
+            class="form-input"
+            rows="4"
+            placeholder="octocat&#10;another-user"
+          ></textarea>
+          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">GitHub login, one per line</p>
+        </div>
+        <div id="restrict-slack-group" style="display:${runtimeSectionsDisplay}">
+          <div class="form-group" style="display:flex;align-items:center;gap:6px">
+            <input
+              id="restrictSlackToMembers"
+              name="restrictSlackToMembers"
+              type="checkbox"
+              value="true"
+              onchange="document.getElementById('member-emails-fields').style.display=this.checked?'block':'none'"
+            />
+            <label class="form-label" for="restrictSlackToMembers" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.restrictSlackToMembers}</label>${renderHelpTip("restrict-slack-to-members", TEMPLATE_SETTING_LABELS.restrictSlackToMembers)}
+          </div>
+          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:-12px">
+            When enabled, only AgentMember emails may message this agent over Slack. If the agent has no
+            members yet, enabling this will block all Slack senders.
+          </p>
+          <div id="member-emails-fields" style="display:none;margin-top:12px">
+            <div class="form-group">
+              <label class="form-label" for="memberEmails">Member emails (optional, one per line)</label>
+              <textarea
+                id="memberEmails"
+                name="memberEmails"
+                class="form-input"
+                rows="4"
+                placeholder="alice@example.com&#10;bob@example.com"
+              ></textarea>
+              <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Email address, one per line</p>
+            </div>
+          </div>
+        </div>
+        </section>
         <div>
           <button type="submit" class="btn btn-primary">Create agent →</button>
           <a href="/admin/agents" class="btn btn-secondary" style="margin-left:8px">Cancel</a>
