@@ -22,7 +22,8 @@
  *                            before the admin UI (so the UI never shadows them)
  *   adminUiRoutes(ctx)     — admin UI sub-apps, mounted after the platform UI
  *   agentDetailCards(ctx)  — extra cards on the agent detail page, each placed
- *                            in the header or the Configuration group
+ *                            in the header or in one of the section tabs
+ *                            (see AgentDetailCardPlacement)
  *   backgroundPasses(ctx)  — interval loops, started after the platform sweepers
  *   settingsNavItems(ctx)  — extra settings-sidebar entries, each naming the
  *                            section it joins (an unknown section is appended).
@@ -196,9 +197,43 @@ export interface AgentDetailCardContext {
 /**
  * Where a card lands on the agent detail page:
  *   header        — above the stat strip, after the page's alerts (default)
- *   configuration — inside the Configuration group, after Repos
+ *   environment   — end of the Environment & repos tab
+ *   integrations  — end of the Integrations tab
+ *   access        — end of the Access & identity tab
+ *   policy        — end of the Policy tab
+ *   configuration — DEPRECATED alias for "environment" (the old Configuration
+ *                   group became Environment & repos); renders there, after
+ *                   any card placed in "environment". Use "environment".
  */
-export type AgentDetailCardPlacement = "header" | "configuration";
+export type AgentDetailCardPlacement =
+  | "header"
+  | "environment"
+  | "integrations"
+  | "access"
+  | "policy"
+  | "configuration";
+
+/** The placements a card actually renders in ("configuration" is folded into "environment"). */
+export type AgentDetailCardSection = Exclude<
+  AgentDetailCardPlacement,
+  "configuration"
+>;
+
+export const AGENT_DETAIL_CARD_SECTIONS: readonly AgentDetailCardSection[] = [
+  "header",
+  "environment",
+  "integrations",
+  "access",
+  "policy",
+];
+
+/** Maps a slot's placement (default "header") to its rendered section; the deprecated "configuration" maps to "environment". */
+export function cardSectionOf(
+  placement: AgentDetailCardPlacement | undefined,
+): AgentDetailCardSection {
+  if (placement === undefined) return "header";
+  return placement === "configuration" ? "environment" : placement;
+}
 
 /**
  * One extra card on GET /admin/agents/:id. render() returns trusted HTML — the
@@ -691,26 +726,40 @@ export async function renderAgentDetailCards(
 
 /**
  * Renders the slots (renderAgentDetailCards semantics: in order, a throwing
- * slot omitted) and groups the HTML by placement. Slots whose placement is not
- * in `placements` are not rendered: each holds its place as an empty string,
- * so the page lays out exactly as a full render whose cards came back empty.
+ * slot omitted) and groups the HTML by section (cardSectionOf: a legacy
+ * "configuration" card lands in "environment", after the cards placed there
+ * explicitly). Slots whose section is not in `sections` are not rendered: each
+ * holds its place as an empty string, so the page lays out exactly as a full
+ * render whose cards came back empty.
  */
 export async function renderAgentDetailCardSlots(
   slots: readonly AgentDetailCardSlot[],
   ctx: AgentDetailCardContext,
-  placements: readonly AgentDetailCardPlacement[] = ["header", "configuration"],
-): Promise<Record<AgentDetailCardPlacement, string[]>> {
-  const at = async (placement: AgentDetailCardPlacement) => {
+  sections: readonly AgentDetailCardSection[] = AGENT_DETAIL_CARD_SECTIONS,
+): Promise<Record<AgentDetailCardSection, string[]>> {
+  const at = async (section: AgentDetailCardSection) => {
     const placed = slots.filter(
-      (slot) => (slot.placement ?? "header") === placement,
+      (slot) => cardSectionOf(slot.placement) === section,
     );
-    return placements.includes(placement)
-      ? renderAgentDetailCards(placed, ctx)
-      : placed.map(() => "");
+    if (!sections.includes(section)) return placed.map(() => "");
+    // Explicit "environment" cards first, then the deprecated alias.
+    const ordered =
+      section === "environment"
+        ? [
+            ...placed.filter((slot) => slot.placement !== "configuration"),
+            ...placed.filter((slot) => slot.placement === "configuration"),
+          ]
+        : placed;
+    return renderAgentDetailCards(ordered, ctx);
   };
-  const [header, configuration] = await Promise.all([
-    at("header"),
-    at("configuration"),
-  ]);
-  return { header, configuration };
+  const [header, environment, integrations, access, policy] = await Promise.all(
+    AGENT_DETAIL_CARD_SECTIONS.map(at),
+  );
+  return {
+    header: header ?? [],
+    environment: environment ?? [],
+    integrations: integrations ?? [],
+    access: access ?? [],
+    policy: policy ?? [],
+  };
 }

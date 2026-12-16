@@ -508,8 +508,7 @@ export interface AdminUIDeps {
   >;
   /**
    * Optional extension card slots (AEP-2.1, admin-extension.ts) rendered on
-   * the agent detail page at each slot's placement (header or Configuration
-   * group); absent renders none.
+   * the agent detail page at each slot's placement (header or a section tab); absent renders none.
    */
   agentDetailCards?: readonly AgentDetailCardSlot[];
   /**
@@ -3657,7 +3656,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       agent.imageId ?? null,
       canManage,
     );
-    if (imageCard) cards.configuration = [...cards.configuration, imageCard];
+    if (imageCard) cards.environment = [...cards.environment, imageCard];
 
     // IRM-1.4: the repos the agent App's installation covers, for the repos
     // list's coverage warning. Best effort: unknown means no warning.
@@ -3755,7 +3754,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           warning,
           timezone: tzOf(c),
           extensionCardsHtml: cards.header,
-          configurationCardsHtml: cards.configuration,
+          sectionCardsHtml: {
+            environment: cards.environment,
+            integrations: cards.integrations,
+            access: cards.access,
+            policy: cards.policy,
+          },
           queueActivityLinks: deps.queueActivityLinks,
           cronHelp: buildCronHelpLookup(
             specialtyDefaults?.(agentDetail.specialty),
@@ -5433,8 +5437,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             : Promise.resolve([]),
           agentMarketplaceService?.list(agentId) ?? Promise.resolve([]),
         ]);
-      // The token page renders only the Configuration-group extension cards;
-      // header cards keep their place empty, as before the slot split.
+      // The token page renders the Access section, so only access cards are
+      // rendered; other placements keep their place empty.
       const cards = await renderAgentDetailCardSlots(
         deps.agentDetailCards ?? [],
         {
@@ -5444,7 +5448,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           accountId: agent.accountId ?? null,
           timezone: tzOf(c),
         },
-        ["configuration"],
+        ["access"],
       );
       return html(
         renderAgentDetailPage(
@@ -5469,7 +5473,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             newToken: rawToken,
             timezone: tzOf(c),
             extensionCardsHtml: cards.header,
-            configurationCardsHtml: cards.configuration,
+            sectionCardsHtml: {
+              environment: cards.environment,
+              integrations: cards.integrations,
+              access: cards.access,
+              policy: cards.policy,
+            },
             queueActivityLinks: deps.queueActivityLinks,
             cronHelp: buildCronHelpLookup(
               specialtyDefaults?.(agentDetail.specialty),

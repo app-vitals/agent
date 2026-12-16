@@ -12,6 +12,7 @@ import {
   AGENT_SECTIONS,
   type AgentDetail,
   type AgentListItem,
+  type AgentSection,
   agentSectionPath,
   type CronJobItem,
   deriveAgentSetupSteps,
@@ -2378,7 +2379,7 @@ describe("renderAgentDetailPage — sections", () => {
       {
         timezone: "UTC",
         extensionCardsHtml: ['<div id="ext-header">H</div>'],
-        configurationCardsHtml: ['<div id="ext-config">C</div>'],
+        sectionCardsHtml: { environment: ['<div id="ext-config">C</div>'] },
         ...(section ? { section } : {}),
         ...opts,
       },
@@ -4716,11 +4717,11 @@ describe("renderAgentDetailPage — platform-only page (no extension cards)", ()
 });
 
 describe("renderAgentDetailPage — configuration card slots", () => {
-  const render = (configurationCardsHtml?: string[]) =>
+  const render = (environment?: string[]) =>
     renderAgentDetailPage(AGENT, {}, [], [], [], [], [], USER_NAME, true, {
       timezone: "UTC",
       now: new Date("2025-01-15T00:00:00Z"),
-      ...(configurationCardsHtml ? { configurationCardsHtml } : {}),
+      ...(environment ? { sectionCardsHtml: { environment } } : {}),
     });
 
   test("no or empty configuration cards renders the page byte-identically", () => {
@@ -4756,7 +4757,7 @@ describe("renderAgentDetailPage — configuration card slots", () => {
       {
         timezone: "UTC",
         extensionCardsHtml: ['<div class="card">hdr</div>'],
-        configurationCardsHtml: ['<div class="card">cfg</div>'],
+        sectionCardsHtml: { environment: ['<div class="card">cfg</div>'] },
       },
     );
     // Header cards live on General; config cards render only on Configuration.
@@ -4765,6 +4766,39 @@ describe("renderAgentDetailPage — configuration card slots", () => {
     expect(html.indexOf("hdr")).toBeLessThan(statStrip);
     expect(html).not.toContain(">cfg<");
   });
+});
+
+describe("renderAgentDetailSection — extension cards per section", () => {
+  const section = (s: AgentSection) =>
+    renderAgentDetailSection(AGENT, {}, [], [], [], [], [], USER_NAME, true, {
+      timezone: "UTC",
+      section: s,
+      sectionCardsHtml: {
+        environment: ['<div id="x-env">e</div>'],
+        integrations: ['<div id="x-int">i</div>'],
+        access: ['<div id="x-acc">a</div>'],
+        policy: ['<div id="x-pol">p</div>'],
+      },
+    });
+  const ids = ["x-env", "x-int", "x-acc", "x-pol"];
+
+  for (const [s, own] of [
+    ["environment", "x-env"],
+    ["integrations", "x-int"],
+    ["access", "x-acc"],
+    ["policy", "x-pol"],
+  ] as const) {
+    test(`${s}: renders its own card at the end and no other section's`, () => {
+      const html = section(s);
+      expect(html).toContain(`id="${own}"`);
+      for (const id of ids.filter((i) => i !== own)) {
+        expect(html).not.toContain(`id="${id}"`);
+      }
+      expect(html.indexOf(`id="${own}"`)).toBeGreaterThan(
+        html.lastIndexOf('class="card"'),
+      );
+    });
+  }
 });
 
 describe("queue-activity links (AEP-3.6)", () => {
