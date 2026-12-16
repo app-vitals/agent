@@ -5,7 +5,7 @@
  * the provisioning form's template defaults and opt-out. In-memory doubles.
  */
 
-import { beforeAll, describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it, spyOn } from "bun:test";
 import {
   AGENT_ID,
   MOCK_CRON,
@@ -576,6 +576,7 @@ describe("sync with template (preview and apply)", () => {
       drift?: boolean;
       scope?: CallerScope;
       noEngine?: boolean;
+      throws?: boolean;
     } = {},
   ) {
     const syncs: string[] = [];
@@ -604,10 +605,12 @@ describe("sync with template (preview and apply)", () => {
               over.drift === false ? {} : { restrictSlackToMembers: true },
             preview: async (id: string) => {
               previews.push(id);
+              if (over.throws) throw new Error("preview boom");
               return { ...PREVIEW_RESULT, settingDrift: drift };
             },
             sync: async (id: string) => {
               syncs.push(id);
+              if (over.throws) throw new Error("sync boom");
               return { ...PREVIEW_RESULT, settingDrift: drift };
             },
           } as never),
@@ -692,6 +695,35 @@ describe("sync with template (preview and apply)", () => {
       "success=",
     );
     expect(syncs).toEqual([]);
+  });
+
+  it("a failed preview or sync logs the error with the agent id", async () => {
+    const { app, syncs, previews } = setup({ throws: true });
+    const spy = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const pre = await get(app, PREVIEW);
+      expect(pre.status).toBe(302);
+      expect(pre.headers.get("Location") ?? "").toContain("error=");
+      const res = await post(app, PREVIEW);
+      expect(res.status).toBe(302);
+      const loc = res.headers.get("Location") ?? "";
+      expect(loc).toContain("error=");
+      expect(loc).not.toContain("success=");
+      expect(previews).toEqual([AGENT_ID]);
+      expect(syncs).toEqual([AGENT_ID]);
+      const logged = spy.mock.calls.map((c) => ({
+        msg: String(c[0]),
+        err: c[1] as Error,
+      }));
+      const previewLog = logged.find((l) => l.msg.includes("preview failed"));
+      const syncLog = logged.find((l) => l.msg.includes("sync failed"));
+      expect(previewLog?.msg).toContain(AGENT_ID);
+      expect(previewLog?.err.message).toBe("preview boom");
+      expect(syncLog?.msg).toContain(AGENT_ID);
+      expect(syncLog?.err.message).toBe("sync boom");
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("without a template engine both routes are 404", async () => {

@@ -4082,7 +4082,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     let result: Awaited<ReturnType<typeof preview>>;
     try {
       result = await preview.call(templateReconcile, agentId);
-    } catch {
+    } catch (err) {
+      console.error(
+        `[admin-ui] template sync preview failed for agent ${agentId}:`,
+        err,
+      );
       return c.redirect(
         agentSectionPath(agentId, "general", {
           error: "Could not preview the template sync.",
@@ -4113,7 +4117,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       if (result.settingDrift.length > 0) {
         auditDetail(c, { keys: result.settingDrift.map((d) => d.key) });
       }
-    } catch {
+    } catch (err) {
+      console.error(
+        `[admin-ui] template sync failed for agent ${agentId}:`,
+        err,
+      );
       return c.redirect(
         agentSectionPath(agentId, "general", {
           error: "Could not sync with the template.",
