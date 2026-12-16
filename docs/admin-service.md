@@ -218,10 +218,12 @@ layout (sidebar nav): `GET /admin/agents/:id` (Overview, the bare path) and
 |---|---|
 | Overview | header info and Sync Manifest, header extension cards, stat strip, Danger Zone |
 | Automation | Cron Jobs |
-| Environment & repos | Env vars, Credential routes, Services, Repos, image |
-| Integrations | Tools, Plugins, Marketplaces, MCP Servers |
-| Access & identity | Owner and identities (GitHub username, GitHub Apps, GitHub Sync), Members, review/patch author allowlists, Slack access, Task Store Tokens |
-| Policy | Agent Policy |
+| Environment & repos | Env vars, Credential routes, Services, Repos, image, then extension cards placed in `environment` (and the deprecated `configuration` alias, after those) |
+| Integrations | Tools, Plugins, Marketplaces, MCP Servers, then extension cards placed in `integrations` |
+| Access & identity | Owner and identities (GitHub username, GitHub Apps, GitHub Sync), Members, review/patch author allowlists, Slack access, Task Store Tokens, then extension cards placed in `access` |
+| Policy | Agent Policy, then extension cards placed in `policy` |
+
+An extension card's `AgentDetailCardPlacement` (`admin/src/admin-extension.ts`) is `header` (Overview) or one of the four section names above; `configuration` is a deprecated alias for `environment`. Each section's extension cards render at the end of that tab, in order.
 
 Every POST mutation redirects back to the section that owns its card, keeping
 `?error=`, `?success=` and `?warning=` banners (they render on every section).
