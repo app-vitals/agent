@@ -161,7 +161,7 @@ spec:
             {{- if .Values.admin.consoleOriginCheck }}
             # admin.consoleOriginCheck: off|log|enforce same-origin check for
             # the console's cookie-authenticated unsafe requests. Omitted when
-            # empty, so the admin default (log) applies.
+            # empty, so the admin default (enforce) applies.
             - name: SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK
               value: {{ .Values.admin.consoleOriginCheck | quote }}
             {{- end }}
