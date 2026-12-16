@@ -10,7 +10,11 @@
 
 import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
-import { TEMPLATE_SETTING_LABELS } from "./admin-ui-pages.ts";
+import {
+  AGENT_SECTION_LABELS,
+  type AgentSection,
+  TEMPLATE_SETTING_LABELS,
+} from "./admin-ui-pages.ts";
 import {
   buildSettingsNav,
   renderSettingsLayout,
@@ -18,7 +22,6 @@ import {
 } from "./admin-ui-settings-layout.ts";
 import { escapeHtml } from "./admin-ui-styles.ts";
 import {
-  AGENT_TEMPLATE_ITEM_KINDS,
   type AgentTemplateItemKind,
   isTemplateProvisioningSettingKey,
   isTemplateSettingKey,
@@ -155,12 +158,6 @@ const KIND_COPY = {
   plugin: { title: "Plugins", key: "Plugin", ph: "shipwright@shipwright" },
   cron: { title: "Crons", key: "Name", ph: "daily-digest" },
   marketplace: { title: "Marketplaces", key: "Name", ph: "example-plugins" },
-  setting: {
-    title:
-      "Agent settings (applied at creation; agents can apply them manually)",
-    key: "Setting",
-    ph: "restrictSlackToMembers or reviewOnRequest",
-  },
   phaseMethodology: {
     title: "Phase methodology (reviewers per phase)",
     key: "Phase",
@@ -168,14 +165,45 @@ const KIND_COPY = {
   },
 } as const;
 
-/** The second `setting` card: keys read at GitHub App creation, not agent fields. */
-const APP_PERMISSIONS_COPY = {
-  id: "template-github-app-permissions",
-  title:
-    "GitHub App permissions (used when a GitHub App is created for an agent)",
-  key: "Setting",
-  ph: "githubAppWorkflows",
-} as const;
+/**
+ * The `setting` kind is split into one card per setting group, each placed
+ * under the agent section that owns it: keys read at GitHub App creation,
+ * the Slack restriction (Access & identity) and review-on-request (Policy).
+ */
+type SettingGroup = "github-app" | "restrict-slack" | "review-on-request";
+
+const SETTING_CARDS: Record<
+  SettingGroup,
+  { id: string; title: string; key: string; ph: string; keys?: string[] }
+> = {
+  "github-app": {
+    id: "template-github-app-permissions",
+    title:
+      "GitHub App permissions (used when a GitHub App is created for an agent)",
+    key: "Setting",
+    ph: "githubAppWorkflows",
+  },
+  "restrict-slack": {
+    id: "template-setting-restrict-slack",
+    title: "Slack access (applied at creation; agents can apply it manually)",
+    key: "Setting",
+    ph: "restrictSlackToMembers",
+    keys: ["restrictSlackToMembers"],
+  },
+  "review-on-request": {
+    id: "template-setting-review-on-request",
+    title:
+      "Review on request (applied at creation; agents can apply it manually)",
+    key: "Setting",
+    ph: "reviewOnRequest",
+    keys: ["reviewOnRequest"],
+  },
+};
+
+const SETTING_NOTES: Partial<Record<SettingGroup, string>> = {
+  "restrict-slack": `<p class="help-text">On/off setting only: <code>restrictSlackToMembers</code>.</p>`,
+  "review-on-request": `<p class="help-text">On/off setting only: <code>reviewOnRequest</code> (when on, anyone with write access can trigger a review by requesting the agent as reviewer, including for non-allowlisted authors). Number settings such as <code>reviewRetentionDays</code> cannot be set by a template; set them on the agent.</p>`,
+};
 
 function keyField(
   kind: TemplateItemRow["kind"],
@@ -193,18 +221,18 @@ function keyField(
 function kindCard(
   o: TemplatesPageOpts,
   kind: TemplateItemRow["kind"],
-  group: "default" | "github-app" = "default",
+  group?: SettingGroup,
 ): string {
-  const copy = group === "github-app" ? APP_PERMISSIONS_COPY : KIND_COPY[kind];
-  const cardId =
-    group === "github-app" ? APP_PERMISSIONS_COPY.id : `template-${kind}`;
+  const setting = group ? SETTING_CARDS[group] : undefined;
+  const copy = setting ?? KIND_COPY[kind as Exclude<typeof kind, "setting">];
+  const cardId = setting ? setting.id : `template-${kind}`;
+  const inGroup = (key: string): boolean => {
+    if (!group) return true;
+    if (group === "github-app") return isTemplateProvisioningSettingKey(key);
+    return SETTING_CARDS[group].keys?.includes(key) ?? false;
+  };
   const rows = o.items
-    .filter(
-      (i) =>
-        i.kind === kind &&
-        (kind !== "setting" ||
-          isTemplateProvisioningSettingKey(i.key) === (group === "github-app")),
-    )
+    .filter((i) => i.kind === kind && inGroup(i.key))
     .map(
       (
         i,
@@ -217,10 +245,7 @@ function kindCard(
       </form>`,
     )
     .join("");
-  const settingNote =
-    kind === "setting" && group === "default"
-      ? `<p class="help-text">On/off settings only: <code>restrictSlackToMembers</code> and <code>reviewOnRequest</code> (when on, anyone with write access can trigger a review by requesting the agent as reviewer, including for non-allowlisted authors). Number settings such as <code>reviewRetentionDays</code> cannot be set by a template; set them on the agent.</p>`
-      : "";
+  const settingNote = group ? (SETTING_NOTES[group] ?? "") : "";
   const empty = rows ? "" : `<p class="help-text empty-state">None yet.</p>`;
   return `<div class="card" id="${cardId}">
       <div class="card-title">${copy.title}</div>
@@ -232,6 +257,47 @@ function kindCard(
         <div><button type="submit" class="btn btn-primary">Add ${kind}</button></div>
       </form>
     </div>`;
+}
+
+interface TemplateCardSpec {
+  kind: TemplateItemRow["kind"];
+  group?: SettingGroup;
+}
+
+/** Cards under each agent section, in the agent page's tab order. */
+const TEMPLATE_SECTIONS: {
+  section: AgentSection;
+  cards: TemplateCardSpec[];
+}[] = [
+  { section: "automation", cards: [{ kind: "cron" }] },
+  { section: "environment", cards: [{ kind: "env" }] },
+  {
+    section: "integrations",
+    cards: [{ kind: "tool" }, { kind: "plugin" }, { kind: "marketplace" }],
+  },
+  {
+    section: "access",
+    cards: [
+      { kind: "setting", group: "github-app" },
+      { kind: "setting", group: "restrict-slack" },
+    ],
+  },
+  {
+    section: "policy",
+    cards: [
+      { kind: "setting", group: "review-on-request" },
+      { kind: "phaseMethodology" },
+    ],
+  },
+];
+
+function sectionsHtml(o: TemplatesPageOpts): string {
+  return TEMPLATE_SECTIONS.filter((s) => s.cards.length > 0)
+    .map(
+      (s) =>
+        `<h2 class="settings-section-title" id="template-section-${s.section}">${escapeHtml(AGENT_SECTION_LABELS[s.section])}</h2>\n${s.cards.map((c) => kindCard(o, c.kind, c.group)).join("\n")}`,
+    )
+    .join("\n");
 }
 
 export function renderTemplatesPage(o: TemplatesPageOpts): string {
@@ -261,8 +327,7 @@ export function renderTemplatesPage(o: TemplatesPageOpts): string {
       ${scopePicker(o)}
       ${del}
     </div>
-    ${AGENT_TEMPLATE_ITEM_KINDS.map((k) => kindCard(o, k)).join("\n")}
-    ${kindCard(o, "setting", "github-app")}`,
+    ${sectionsHtml(o)}`,
     }),
   });
 }
