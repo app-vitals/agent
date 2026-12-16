@@ -204,6 +204,30 @@ describe("agent page template badges (ATP-2.4)", () => {
     expect(html).not.toContain(">custom</span>");
   });
 
+  it("labels a template cron whose winning layer is a specialist default Built-in", async () => {
+    const { api } = fakeAgentsApi();
+    const empty = new Map<string, { layer: string }>();
+    const merged = {
+      env: empty,
+      tool: empty,
+      plugin: empty,
+      cron: new Map([["tpl-cron", { layer: "specialty-default" }]]),
+      marketplace: empty,
+    };
+    const html = await (
+      await get(
+        createAdminUIApp(
+          detailDeps({ agentsApi: api, resolveMerged: async () => merged }),
+        ),
+        `/admin/agents/${AGENT_ID}/automation`,
+      )
+    ).text();
+    const row = html
+      .slice(html.lastIndexOf("<tr", html.indexOf(">tpl-cron")))
+      .split("</tr>")[0];
+    expect(row).toContain('data-source="built-in">Built-in<');
+  });
+
   it("falls back to the stored source when the merged template cannot be resolved", async () => {
     const { api } = fakeAgentsApi();
     const html = await allSectionsHtml(
