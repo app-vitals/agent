@@ -95,6 +95,8 @@ On the agent's template card, Stop following template detaches the whole agent a
 
 Where a row on the agent page comes from. Built-in: a default of the agent's specialist, such as the system crons. Template: inherited from an account template, which wins over the Built-in default of the same name. Custom: set on this agent and overrides the template. disabled: removed from this agent and not re-added by the template. from image: baked into the agent image.
 
+On Settings > Templates, the page is grouped under the same section names as the agent page. The specialist's Built-in defaults appear as read-only rows; Override opens the add form prefilled so you can set your own account version, after which the default shows Overridden.
+
 Sync with template shows a preview first, per kind: rows to add, update, adopt and remove, settings that would change, customized rows left alone, and conflicts. Nothing is written until you confirm. It never changes Custom rows or rows you deleted on purpose.
 
 Only an image update changes a from image row. See also [Badges](#badge-template).
