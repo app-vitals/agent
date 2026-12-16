@@ -32,7 +32,7 @@ Where an agent has several orgs, the broker picks the org's token from the reque
 
 ## Configuring routes
 
-Platform routes (task store, admin, chat, plus the git and gh routes generated from the agent's repos) are defined in code and generated for every agent, with no operator step. Custom routes live in the admin resource `/agents/{id}/credential-routes`. The agent page's Credential routes card shows one row per custom route with kind, upstream, source and whether the credential is available. Platform-managed routes are listed in a collapsed "Platform-managed routes" section, shown to platform admins only. The card never shows a value.
+Platform routes (task store, admin, chat, plus the git and gh routes generated from the agent's repos) are defined in code and generated for every agent, with no operator step. Custom routes live in the admin resource `/agents/{id}/credential-routes`. The agent page's Credential routes card shows one row per custom route with kind, upstream, source and whether the credential is available. Callers who can manage the agent can add, edit and delete custom routes there; only literal credentials can be entered, and a blank secret on edit keeps the stored one. Platform-managed routes are listed in a collapsed "Platform-managed routes" section, shown to platform admins only. The card never shows a value.
 
 Access to the resource is split by token kind. Tools-kind tokens (what the model holds) get `403` on writes and on the decrypted `resolved` view. Only the runtime key reads `resolved`.
 
