@@ -18,7 +18,11 @@ import type {
   AgentCredentialRouteView,
 } from "./agent-credential-routes.ts";
 import type { CallerScope } from "./caller-scope.ts";
-import { NotFoundError, UnprocessableEntityError } from "./errors.ts";
+import {
+  ConflictError,
+  NotFoundError,
+  UnprocessableEntityError,
+} from "./errors.ts";
 
 const d = new Date("2024-01-01");
 const LITERAL_SECRET = "literal-secret-value-xyz";
@@ -232,6 +236,8 @@ describe("Credential routes card: managing custom routes", () => {
         calls.push({ op: "create", args: [input] });
         if (!input.upstream)
           throw new UnprocessableEntityError("upstream is required");
+        if (rows.some((r) => r.name === input.name))
+          throw new ConflictError(`route ${input.name} already exists`);
         const v = view({
           id: "r-new",
           name: input.name,
@@ -329,6 +335,32 @@ describe("Credential routes card: managing custom routes", () => {
     const card = html.slice(html.indexOf('id="credential-routes-card"'));
     expect(card).toContain('id="credential-routes-error"');
     expect(card).toContain("upstream is required");
+  });
+
+  it("shows a 409 for a duplicate route name inline and keeps the secret out of the redirect", async () => {
+    const { app, calls } = manageSetup();
+    const res = await app.request(
+      base,
+      post(base, {
+        name: "widgets",
+        kind: "http",
+        upstream: "https://widgets.example.com",
+        methods: "GET",
+        paths: "/**",
+        credentialValue: NEW_SECRET,
+      }),
+    );
+    const loc = res.headers.get("location") ?? "";
+    expect(res.status).toBe(302);
+    expect(loc).toContain("routeError=");
+    expect(decodeURIComponent(loc)).toContain("route widgets already exists");
+    expect(loc).not.toContain(NEW_SECRET);
+    expect(calls.map((c) => c.op)).toEqual(["create"]);
+    const html = await (await envPage(app, loc.slice(loc.indexOf("?")))).text();
+    const card = html.slice(html.indexOf('id="credential-routes-card"'));
+    expect(card).toContain('id="credential-routes-error"');
+    expect(card).toContain("route widgets already exists");
+    expect(html).not.toContain(NEW_SECRET);
   });
 
   it("edits without a value to keep the stored secret", async () => {
