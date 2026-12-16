@@ -1,5 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { toCredentialRouteItem } from "./admin-ui-credential-routes.ts";
+import {
+  type CredentialRouteItem,
+  renderCredentialRoutesCard,
+  toCredentialRouteItem,
+} from "./admin-ui-credential-routes.ts";
 import type { AgentCredentialRouteView } from "./agent-credential-routes.ts";
 
 function view(name: "git" | "gh"): AgentCredentialRouteView {
@@ -44,4 +48,67 @@ describe("toCredentialRouteItem: git and gh availability", () => {
       expect(item.available).toBe(false);
     });
   }
+});
+
+describe("renderCredentialRoutesCard: viewer-dependent listing", () => {
+  const custom: CredentialRouteItem = {
+    name: "widgets",
+    kind: "http",
+    upstream: "https://widgets.example.com",
+    credentialSource: "literal",
+    generated: false,
+    available: true,
+  };
+  const generated: CredentialRouteItem = {
+    name: "task-store",
+    kind: "http",
+    upstream: "http://task-store.example.svc:4000",
+    credentialSource: "agent-env:TS_TOKEN",
+    generated: true,
+    available: true,
+  };
+  const EMPTY =
+    "No custom credential routes. Platform routes (task store, admin, chat, git) are managed for you.";
+
+  for (const viewer of ["owner", "member"]) {
+    // Owners and members both render with isAdmin=false.
+    it(`${viewer}: custom routes only, no platform section`, () => {
+      const html = renderCredentialRoutesCard([custom, generated], false);
+      expect(html).toContain('id="credential-routes-card"');
+      expect(html).toContain('id="credential-routes-table"');
+      expect(html).toContain("widgets");
+      expect(html).not.toContain("task-store");
+      expect(html).not.toContain("Platform-managed routes");
+      expect(html).not.toContain("<details");
+    });
+
+    it(`${viewer}: empty state when only platform routes exist`, () => {
+      const html = renderCredentialRoutesCard([generated], false);
+      expect(html).toContain(EMPTY);
+      expect(html).not.toContain("task-store");
+    });
+  }
+
+  it("platform admin: custom routes plus collapsed platform-managed section", () => {
+    const html = renderCredentialRoutesCard([custom, generated], true);
+    expect(html).toContain("widgets");
+    expect(html).toContain("Platform-managed routes");
+    const details = html.slice(html.indexOf("<details"));
+    expect(details).toContain("task-store");
+    expect(details.slice(0, details.indexOf(">"))).not.toContain("open");
+    expect(html.indexOf("widgets")).toBeLessThan(html.indexOf("<details"));
+  });
+
+  it("platform admin: no custom routes still shows the empty state and the section", () => {
+    const html = renderCredentialRoutesCard([generated], true);
+    expect(html).toContain(EMPTY);
+    expect(html).toContain("Platform-managed routes");
+    expect(html).toContain("task-store");
+  });
+
+  it("platform admin: no generated routes omits the section", () => {
+    const html = renderCredentialRoutesCard([custom], true);
+    expect(html).toContain("widgets");
+    expect(html).not.toContain("Platform-managed routes");
+  });
 });

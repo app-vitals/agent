@@ -85,6 +85,29 @@ for (const mode of MODES) {
         expect(json.status()).toBe(200);
       });
 
+      test("owner sees the owner email row but not the platform identity rows or platform routes", async ({
+        page,
+        context,
+      }) => {
+        await harness.signIn(context, EMAILS.owner1);
+        const res = await page.goto(
+          `${harness.adminUrl}/admin/agents/${AGENTS.alpha.id}/access`,
+        );
+        expect(res?.status()).toBe(200);
+        await expect(page.getByText("Owner email")).toBeVisible();
+        for (const label of [
+          "Anthropic identity name",
+          "Service account ID",
+          "Federation rule ID",
+        ]) {
+          await expect(page.getByText(label)).toHaveCount(0);
+        }
+        await page.goto(
+          `${harness.adminUrl}/admin/agents/${AGENTS.alpha.id}/configuration`,
+        );
+        await expect(page.getByText("Platform-managed routes")).toHaveCount(0);
+      });
+
       test("owner Settings, Templates, GitHub Enterprise and Account pages open; admin-only items do not", async ({
         page,
         context,

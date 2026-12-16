@@ -70,17 +70,7 @@ function renderRow(r: CredentialRouteItem): string {
             </tr>`;
 }
 
-export function renderCredentialRoutesCard(
-  routes: readonly CredentialRouteItem[],
-): string {
-  const rows =
-    routes.map(renderRow).join("\n") ||
-    `<tr><td colspan="6" class="empty-state">No credential routes.</td></tr>`;
-  return `<div class="card" id="credential-routes-card">
-      <div class="card-title">Credential routes</div>
-      <div class="data-table-wrapper">
-        <table class="data-table" id="credential-routes-table">
-          <thead>
+const TABLE_HEAD = `<thead>
             <tr>
               <th>Name</th>
               <th>Kind</th>
@@ -89,11 +79,49 @@ export function renderCredentialRoutesCard(
               <th>Origin</th>
               <th>Credential</th>
             </tr>
-          </thead>
+          </thead>`;
+
+const NO_CUSTOM_ROUTES =
+  "No custom credential routes. Platform routes (task store, admin, chat, git) are managed for you.";
+
+/**
+ * Custom routes are shown to everyone. Generated platform routes are shown
+ * only to platform admins, inside a collapsed section. Rendering only: the
+ * route data and list API are unchanged.
+ */
+export function renderCredentialRoutesCard(
+  routes: readonly CredentialRouteItem[],
+  isAdmin: boolean,
+): string {
+  const custom = routes.filter((r) => !r.generated);
+  const generated = routes.filter((r) => r.generated);
+  const rows =
+    custom.map(renderRow).join("\n") ||
+    `<tr><td colspan="6" class="empty-state">${NO_CUSTOM_ROUTES}</td></tr>`;
+  const platformSection =
+    isAdmin && generated.length > 0
+      ? `
+      <details id="credential-routes-platform">
+        <summary>Platform-managed routes</summary>
+        <div class="data-table-wrapper">
+          <table class="data-table" id="credential-routes-platform-table">
+            ${TABLE_HEAD}
+            <tbody>
+              ${generated.map(renderRow).join("\n")}
+            </tbody>
+          </table>
+        </div>
+      </details>`
+      : "";
+  return `<div class="card" id="credential-routes-card">
+      <div class="card-title">Credential routes</div>
+      <div class="data-table-wrapper">
+        <table class="data-table" id="credential-routes-table">
+          ${TABLE_HEAD}
           <tbody>
             ${rows}
           </tbody>
         </table>
-      </div>
+      </div>${platformSection}
     </div>`;
 }
