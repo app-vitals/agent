@@ -9,6 +9,7 @@
  * switch.
  */
 
+import { credentialSourceTokenVar } from "@app-vitals/agent-lib/credential-source";
 import { escapeHtml } from "./admin-ui-styles.ts";
 import type {
   AgentCredentialRouteView,
@@ -21,7 +22,7 @@ export interface CredentialRouteItem {
   name: string;
   kind: CredentialRouteKind;
   upstream: string;
-  /** `agent-env:KEY`, `github-app` or `literal`. */
+  /** `agent-env:KEY`, `platform:NAME`, `github-app` or `literal`. */
   credentialSource: string;
   /** Generated from code (a platform group) rather than stored. */
   generated: boolean;
@@ -46,9 +47,12 @@ export function toCredentialRouteItem(
   // The broker holds a token for an App agent and for a PAT agent alike.
   if (source === "github-app")
     available = input.hasGithubApp || input.envKeys.has("GH_TOKEN");
-  else if (source.startsWith("agent-env:"))
-    available = input.envKeys.has(source.slice("agent-env:".length));
-  else available = view.hasLiteral;
+  else if (source === "literal") available = view.hasLiteral;
+  else {
+    // `agent-env:KEY` or `platform:NAME`: the env var that holds the token.
+    const tokenVar = credentialSourceTokenVar(source);
+    available = tokenVar !== null && input.envKeys.has(tokenVar);
+  }
   return {
     name: view.name,
     kind: view.kind,

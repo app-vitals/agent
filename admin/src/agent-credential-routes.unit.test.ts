@@ -504,6 +504,28 @@ describe("AgentCredentialRouteService", () => {
     ).rejects.toThrow(UnprocessableEntityError);
   });
 
+  it("create and update reject a platform: source (generated routes only)", async () => {
+    const prisma = fakePrisma();
+    const svc = new AgentCredentialRouteService(
+      prisma as never,
+      makeTokenCrypto(KEY),
+    );
+    for (const credentialSource of ["platform:task-store", "platform:admin"]) {
+      await expect(
+        svc.create("a1", { ...httpRoute, name: "sneaky", credentialSource }),
+      ).rejects.toThrow(UnprocessableEntityError);
+    }
+    expect(prisma.rows).toHaveLength(0);
+    const created = await svc.create("a1", httpRoute);
+    await expect(
+      svc.update("a1", created.id, { credentialSource: "platform:task-store" }),
+    ).rejects.toThrow(UnprocessableEntityError);
+    const [after] = await svc
+      .list("a1")
+      .then((l) => l.filter((r) => r.id === created.id));
+    expect(after.credentialSource).toBe(created.credentialSource);
+  });
+
   it("loads and updates a legacy row whose stored policy still has publicFetch", async () => {
     const prisma = fakePrisma();
     const svc = new AgentCredentialRouteService(
@@ -640,7 +662,7 @@ describe("AgentCredentialRouteService platform routes", () => {
       name: "task-store",
       kind: "http",
       upstream: URLS.taskStoreUrl,
-      credentialSource: "platform:task-store",
+      credentialSource: "agent-env:SHIPWRIGHT_TASK_STORE_TOKEN",
       hasLiteral: false,
       policy: TASK_STORE_POLICY,
       enabled: true,
