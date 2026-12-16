@@ -148,6 +148,24 @@ interface AgentCredentialRouteRow {
   updatedAt: Date;
 }
 
+/** Warning returned with a route whose source is the deprecated `agent-env:`. */
+export const AGENT_ENV_DEPRECATION_WARNING: string =
+  "The agent-env credential source is deprecated. Use a literal credential or a platform source instead; agent-env routes keep working for now.";
+
+/** The part of a route the warnings look at. */
+export interface CredentialRouteWarningInput {
+  credentialSource: string;
+}
+
+/** Warnings for a route write: non-empty only for an `agent-env:` source. */
+export function credentialRouteWarnings(
+  view: CredentialRouteWarningInput,
+): string[] {
+  return view.credentialSource.startsWith("agent-env:")
+    ? [AGENT_ENV_DEPRECATION_WARNING]
+    : [];
+}
+
 /** Read shape: never carries the literal. */
 export interface AgentCredentialRouteView {
   id: string;

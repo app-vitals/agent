@@ -166,3 +166,33 @@ describe("renderCredentialRoutesCard: viewer-dependent listing", () => {
     expect(html).not.toContain("Platform-managed routes");
   });
 });
+
+describe("renderCredentialRoutesCard: agent-env deprecation notice", () => {
+  const route = (credentialSource: string): CredentialRouteItem => ({
+    name: "widgets",
+    kind: "http",
+    upstream: "https://widgets.example.com",
+    credentialSource,
+    generated: false,
+    available: true,
+  });
+  const ID = 'id="credential-routes-agent-env-deprecation"';
+
+  it("shows the notice when a route uses an agent-env source", () => {
+    const html = renderCredentialRoutesCard(
+      [route("literal"), route("agent-env:WIDGETS_KEY")],
+      false,
+    );
+    expect(html).toContain(ID);
+    expect(html).toContain("deprecated");
+  });
+
+  it("shows no notice for other sources or no routes", () => {
+    for (const routes of [
+      [route("literal"), route("github-app"), route("platform:admin")],
+      [],
+    ]) {
+      expect(renderCredentialRoutesCard(routes, true)).not.toContain(ID);
+    }
+  });
+});

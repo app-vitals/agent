@@ -59,6 +59,7 @@ import {
 import type { AgentChatTokenService } from "./agent-chat-tokens.ts";
 import {
   type AgentCredentialRouteService,
+  credentialRouteWarnings,
   serializeAgentCredentialRoute,
 } from "./agent-credential-routes.ts";
 import type {
@@ -1541,7 +1542,13 @@ const resolvedRuntimeCredentialsRoute = createRoute({
 });
 
 const CredentialRouteWrapperSchema = z
-  .object({ route: AgentCredentialRouteSchema })
+  .object({
+    route: AgentCredentialRouteSchema,
+    warnings: z.array(z.string()).optional().openapi({
+      description:
+        "Present only when the write needs attention, for example a deprecated `agent-env:` credential source.",
+    }),
+  })
   .openapi("AgentCredentialRouteWrapper");
 
 const CredentialRoutesWrapperSchema = z
@@ -4655,7 +4662,14 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       agentId,
       c.req.valid("json") as never,
     );
-    return c.json({ route: serializeAgentCredentialRoute(row) }, 201);
+    const warnings = credentialRouteWarnings(row);
+    return c.json(
+      {
+        route: serializeAgentCredentialRoute(row),
+        ...(warnings.length > 0 ? { warnings } : {}),
+      },
+      201,
+    );
   });
 
   app.openapi(resolvedCredentialRoutesRoute, async (c) => {
@@ -4682,7 +4696,14 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       routeId,
       c.req.valid("json") as never,
     );
-    return c.json({ route: serializeAgentCredentialRoute(row) }, 200);
+    const warnings = credentialRouteWarnings(row);
+    return c.json(
+      {
+        route: serializeAgentCredentialRoute(row),
+        ...(warnings.length > 0 ? { warnings } : {}),
+      },
+      200,
+    );
   });
 
   app.openapi(deleteCredentialRouteRoute, async (c) => {

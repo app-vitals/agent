@@ -7,7 +7,9 @@
 
 import { describe, expect, it } from "bun:test";
 import {
+  AGENT_ENV_DEPRECATION_WARNING,
   AgentCredentialRouteService,
+  credentialRouteWarnings,
   parseCredentialRoutePolicy,
   parseCredentialSource,
   serializeAgentCredentialRoute,
@@ -852,5 +854,20 @@ describe("parseCredentialRoutePolicy rules", () => {
         rules: [{ method: "GET", path: "a" }],
       }),
     ).toThrow();
+  });
+});
+
+describe("credentialRouteWarnings", () => {
+  it("warns for an agent-env source only", () => {
+    expect(
+      credentialRouteWarnings({ credentialSource: "agent-env:K" }),
+    ).toEqual([AGENT_ENV_DEPRECATION_WARNING]);
+    for (const source of ["literal", "github-app", "platform:admin"]) {
+      expect(credentialRouteWarnings({ credentialSource: source })).toEqual([]);
+    }
+  });
+
+  it("keeps the warning generic and free of values", () => {
+    expect(AGENT_ENV_DEPRECATION_WARNING).toContain("deprecated");
   });
 });

@@ -166,6 +166,28 @@ describe("AdminCredentialRouteRegistry", () => {
     expect(logs.join("\n")).not.toContain(SECRET);
   });
 
+  it("logs the agent-env deprecation once per route name, never a value", async () => {
+    const literal = {
+      ...HTTP_ENV,
+      id: "r2",
+      name: "lit",
+      credential: { source: "literal", value: SECRET },
+    };
+    const f = fakeFetch(() => Response.json({ routes: [HTTP_ENV, literal] }));
+    const logs: string[] = [];
+    const reg = new AdminCredentialRouteRegistry({
+      ...base,
+      fetch: f.fn,
+      log: (m) => logs.push(m),
+    });
+    await reg.refresh();
+    await reg.refresh();
+    const dep = logs.filter((m) => m.includes("deprecated"));
+    expect(dep).toHaveLength(1);
+    expect(dep[0]).toContain('"tasks"');
+    expect(logs.join("\n")).not.toContain(SECRET);
+  });
+
   it("treats 404 (admin without the endpoint) as no routes", async () => {
     const f = fakeFetch(() => new Response("{}", { status: 404 }));
     const reg = new AdminCredentialRouteRegistry({ ...base, fetch: f.fn });
