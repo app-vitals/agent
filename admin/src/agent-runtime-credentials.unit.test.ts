@@ -12,18 +12,27 @@ import {
   RUNTIME_CREDENTIAL_NAMES,
   resolveRuntimeCredentialsOrEmpty,
   SLACK_RUNTIME_CREDENTIAL_NAMES,
+  VOICE_RUNTIME_CREDENTIAL_NAMES,
   validateRuntimeCredentialValues,
   withRuntimeCredentials,
 } from "./agent-runtime-credentials.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 
 describe("runtime credential names", () => {
-  it("accepts the Slack bot and app tokens only", () => {
+  it("accepts the Slack tokens and the voice API keys only", () => {
     expect([...SLACK_RUNTIME_CREDENTIAL_NAMES]).toEqual([
       "SLACK_BOT_TOKEN",
       "SLACK_APP_TOKEN",
     ]);
     expect(RUNTIME_CREDENTIAL_NAMES).toContain("SLACK_APP_TOKEN");
+    expect([...VOICE_RUNTIME_CREDENTIAL_NAMES]).toEqual([
+      "GROQ_API_KEY",
+      "ELEVENLABS_API_KEY",
+    ]);
+    expect(isRuntimeCredentialName("GROQ_API_KEY")).toBe(true);
+    expect(isRuntimeCredentialName("ELEVENLABS_API_KEY")).toBe(true);
+    // The voice id is a setting, not a secret.
+    expect(isRuntimeCredentialName("ELEVENLABS_VOICE_ID")).toBe(false);
     expect(isRuntimeCredentialName("SLACK_BOT_TOKEN")).toBe(true);
     expect(isRuntimeCredentialName("WIDGET_KEY")).toBe(false);
   });

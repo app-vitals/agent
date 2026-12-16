@@ -260,14 +260,17 @@ export function formatSlackMigrationReport(
 // Database part
 // ---------------------------------------------------------------------------
 
-const NAMES: string[] = [...SLACK_RUNTIME_CREDENTIAL_NAMES];
-
-/** Reads and decrypts the Slack rows of both stores. */
+/**
+ * Reads and decrypts the rows of both stores for `names` (the Slack tokens by
+ * default; the voice migration passes its own list).
+ */
 export async function readSlackMigrationState(
   db: PrismaClient,
   crypto: TokenCrypto,
   agentId?: string,
+  names: readonly string[] = SLACK_RUNTIME_CREDENTIAL_NAMES,
 ): Promise<SlackMigrationState> {
+  const NAMES = [...names];
   const scope = agentId ? { agentId } : {};
   const [envRows, recordRows] = await Promise.all([
     db.agentEnv.findMany({
@@ -324,6 +327,8 @@ export interface SlackMigrationOptions {
   mode: SlackMigrationMode;
   write: boolean;
   agentId?: string;
+  /** Credential names to move. Defaults to the Slack tokens. */
+  names?: readonly string[];
 }
 
 /** Runs one mode against the database. Never throws for a single agent's failure. */
@@ -332,7 +337,12 @@ export async function runSlackMigration(
   options: SlackMigrationOptions,
 ): Promise<SlackMigrationReport> {
   const { crypto } = options;
-  const state = await readSlackMigrationState(db, crypto, options.agentId);
+  const state = await readSlackMigrationState(
+    db,
+    crypto,
+    options.agentId,
+    options.names,
+  );
   const plan = planSlackMigration(state);
   const report: SlackMigrationReport = {
     mode: options.mode,
@@ -440,6 +450,10 @@ export interface SlackMigrationCliDeps {
   keyHex?: string;
   stdout?: (line: string) => void;
   stderr?: (line: string) => void;
+  /** Credential names to move. Defaults to the Slack tokens. */
+  names?: readonly string[];
+  /** Text printed for --help. Defaults to the Slack usage. */
+  usage?: string;
 }
 
 export async function runSlackMigrationCli(
@@ -453,7 +467,7 @@ export async function runSlackMigrationCli(
   try {
     const args = parseSlackMigrationArgs(argv);
     if (args.help) {
-      out(SLACK_MIGRATION_USAGE);
+      out(deps.usage ?? SLACK_MIGRATION_USAGE);
       return 0;
     }
     const keyHex =
@@ -488,6 +502,7 @@ export async function runSlackMigrationCli(
       mode: args.mode,
       write: args.write,
       agentId: args.agentId,
+      names: deps.names,
     });
     out(formatSlackMigrationReport(report));
     return slackMigrationExitCode(report);

@@ -17,7 +17,7 @@ Eight groups of stores use the shared crypto and are covered by the report (`SEC
 | Agent GitHub apps | `AgentGitHubApp` private key and `clientSecretEncrypted` |
 | MCP server credentials | `AgentMcpServer.credentialsEncrypted` |
 | Credential-route literals | `AgentCredentialRoute.literalEncrypted` |
-| Runtime-only credentials (Slack bot and app tokens) | `AgentRuntimeCredential.valueEncrypted` (write-only on the API; decrypted only for the agent's runtime-kind token and the admin trial-warning senders) |
+| Runtime-only credentials (Slack bot and app tokens, Groq and ElevenLabs API keys) | `AgentRuntimeCredential.valueEncrypted` (write-only on the API; decrypted only for the agent's runtime-kind token and the admin trial-warning senders) |
 | MCP OAuth tokens | `McpOAuthConnection` `clientSecretEncrypted`, `accessTokenEncrypted`, `refreshTokenEncrypted` |
 | Account registry credentials | `AccountRegistry.credentialEncrypted` (write-only on the API, which returns only a `hasCredential` flag; decrypted only by the image-registration path in `admin/src/account-image-registration.ts` to pull from the registry) |
 
@@ -40,6 +40,20 @@ bun admin/src/migrate-slack-runtime-credentials.ts --rollback --apply  # restore
 `--agent ID` limits any mode to one agent. Tokens are copied as they are, never rotated, and `--apply` leaves the bundle unchanged. A record value that differs from the bundle was written by a Slack connect after the upgrade, so it is newer and is kept (reported as "record kept"). Each agent is one transaction, verified by decrypting after the write; a failed agent is rolled back and listed. Rollback writes every record value back into the bundle (as a secret) and deletes the record rows, so an agent connected after the upgrade keeps its newest tokens. An agent with a Slack row that cannot be decrypted is reported and left alone. Writes refuse to run (exit 2, nothing written) without a valid 64-hex key. Output carries counts and agent ids only, never a value or a caught error message.
 
 Exit codes: `0` done, `1` tokens missing (verify), an agent failed or a row is undecryptable, `2` usage error or refused, `3` unexpected error.
+
+## Voice API keys: moving to the runtime-only record
+
+`GROQ_API_KEY` and `ELEVENLABS_API_KEY` use the same runtime-only record as the Slack tokens (`VOICE_RUNTIME_CREDENTIAL_NAMES`). `ELEVENLABS_VOICE_ID` is not a secret and stays in the env bundle. The runtime lays non-empty record values over the bundle before applying it to `process.env`, so voice (`buildVoiceConfig()`) uses the record when present and the bundle otherwise; a key supplied only by the record is not reverted by the voice env cleanup. Env writes of these keys also set or delete the record row, so a rotation is not shadowed by a stale record value.
+
+```bash
+bun admin/src/migrate-voice-runtime-credentials.ts                     # dry run, writes nothing
+bun admin/src/migrate-voice-runtime-credentials.ts --apply             # copy bundle keys into the record
+bun admin/src/migrate-voice-runtime-credentials.ts --verify            # exit 1 while a bundle key is missing from the record
+bun admin/src/migrate-voice-runtime-credentials.ts --rollback          # preview the rollback
+bun admin/src/migrate-voice-runtime-credentials.ts --rollback --apply  # restore the bundle from the record, delete the record rows
+```
+
+It shares its implementation, options (`--agent ID`), exit codes and output rules (counts and agent ids only) with the Slack tool above.
 
 ## Ciphertext format
 

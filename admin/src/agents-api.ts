@@ -1443,7 +1443,7 @@ const SetRuntimeCredentialsBodySchema = z
   .object({
     values: z.record(z.string(), z.string()).openapi({
       description:
-        "Values by name. Only `SLACK_BOT_TOKEN` and `SLACK_APP_TOKEN` are accepted. Never returned.",
+        "Values by name. Only `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `GROQ_API_KEY` and `ELEVENLABS_API_KEY` are accepted. Never returned.",
       example: { SLACK_BOT_TOKEN: "xoxb-..." },
     }),
   })
@@ -1463,7 +1463,7 @@ const listRuntimeCredentialsRoute = createRoute({
   path: "/agents/{id}/runtime-credentials",
   summary: "List runtime credentials",
   description:
-    "Returns the names of the agent's runtime-only credentials (the Slack bot and app tokens) with their update time. Values are never returned.",
+    "Returns the names of the agent's runtime-only credentials (the Slack bot and app tokens, the Groq and ElevenLabs API keys) with their update time. Values are never returned.",
   request: { params: AgentIdParamSchema },
   responses: {
     200: {
