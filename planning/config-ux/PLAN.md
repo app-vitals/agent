@@ -324,3 +324,81 @@ Safe to deploy standalone: yes for every task given the ordering above (5.1 keep
 Not carried: none. Success Criteria map to tasks: six tabs, card placement, redirects and POST landings, Overview specialty and runtime (5.1); extension placements and the alias (5.2); grouped New Agent page (5.3); shipwright methodology card in Policy (5.4). Priorities and Sequence: sections first, then placements and the form (5.1 then 5.2 and 5.3), shipwright after release (5.4 edges), e2e and docs last (5.5, 5.6).
 
 HITL scan: no tasks require human steps.
+
+## Pass 6 — 2026-12-16 — specs 6
+
+Spec: `SPEC-0006.md` (spec 6; roadmap phase 6). Roadmap phase 5 (docs and reels) is skipped: the reel build needs the reference Mac's system voice and the sizzle plugin, which agents do not have, and agent docs ride with each phase. Passes 1 to 5 are shipped or in flight (phase 4's tasks 5.2 to 5.6 are still queued).
+
+### Design
+
+**Approach.** Make the reconcile engine previewable without changing what it does, put a Sync action on the agent's template card that shows that preview first, compute one Built-in / Template / Custom label for every row from the merged template, and lay the template editor out like the agent page with the specialist layer visible. The engine's behavior (automatic fan-out on template edits, boot reconcile, source markers) is untouched.
+
+**Preview and sync service (task 6.1).** `agent-template-reconcile.ts` runs everything for one agent in a single transaction (`run(tx, agentId)`), so a preview runs the same code and then rolls the transaction back, returning the result it computed. New `preview(agentId)` runs `run` inside a transaction that is always rolled back and returns `TemplateReconcileResult` plus two additions computed in the same transaction: the template `setting` drift (reusing the logic behind `templateSettingDrift` in `admin-ui.ts`, moved to a shared function) and the count, per kind, of rows left alone because they are Custom or tombstones whose (kind, key) the merged template defines. New `sync(agentId)` runs `run` and then applies setting drift for an explicit user action, ignoring `templateDetached` (today a detached agent is skipped) without changing the flag. Phase methodology runs through its port after the commit, so it is not previewed; the preview reports it as "applied after sync". Nothing else about `reconcile`, `reconcileScope` or `reset` changes. Concurrency: a preview in a rolled-back transaction takes the same row locks a reconcile would for its duration; it is short and never blocks beyond that.
+
+**Agent template card (task 6.2).** On the Overview card, replace the buttons with: a primary **Sync with template** (a GET page `/admin/agents/:id/template/sync` that renders the preview and a confirm form; `POST /admin/agents/:id/template/sync` applies and redirects to Overview with a banner); **Reset to template** (existing `/template/reset`, now with a confirm step); and **Stop following template** / **Follow template again** (existing detach and reattach, as secondary links). The "Apply template settings" button and its route are removed because Sync applies the same drift; `AGENT_POST_SECTIONS` and the audit action registry are updated in the same change (a new `agent.template.sync` action; the historical `agent.template.apply-settings` event name is only a string in stored events and stays readable). Permission: the configure check, like the existing template routes.
+
+**Source labels (task 6.3).** One function turns (row source, winning layer) into Built-in, Template or Custom: stored source `custom` is Custom; stored source `template` is Built-in when the merged template's winning layer for that (kind, key) is the specialist default and Template for any account layer; system crons (`system = true`) are Built-in. The agent page handler resolves the agent's merged template once per request and passes a lookup to the row renderers (environment variables, tools, plugins, marketplaces, crons). Stored data and the engine are unchanged. The existing "from image" marketplace marker is kept. The same function and strings are exported so the coding extension can reuse them.
+
+**Template page (tasks 6.4 and 6.5).** `admin-ui-templates-pages.ts` renders its eight cards today. Regroup them under headings that use the agent section names in tab order (Automation: crons; Environment & repos: environment variables; Integrations: tools, plugins, marketplaces; Access & identity: GitHub App permissions and the restrict-Slack setting; Policy: review-on-request and phase methodology), splitting the Agent settings card by setting, with every form and field name unchanged. Then, when an agent type is selected, resolve the specialist default set for it (`resolveSpecialtyDefaultSet` with the extension's `specialtyDefaults` hook, falling back to the built-in type) and show its crons, tools and plugins as read-only "Built-in" rows above the account rows with an Override action that opens the existing add form prefilled with that row's key and value. Overriding creates an ordinary account item, which the merge already ranks above the specialist layer.
+
+**Shipwright (task 6.6).** `renderPhaseMethodologyCard` and the system crons page switch their badge strings to Built-in, Template and Custom through the exported function once it is released.
+
+**Layers/tests.** Unit for the preview and sync result shapes, the label function, the template page grouping and the card states; integration with a real database that preview writes nothing and equals what sync then does, that Custom rows and tombstones survive sync, and that sync on a detached agent applies once and stays detached; smoke for the sync routes and the template page per viewer; e2e through the existing real specs.
+
+**Assumptions to flag.**
+- The preview shows counts per kind and the lists of drifting settings and conflicts, not one line per row; a per-row preview is a later refinement.
+- Template edits keep propagating automatically to agents that follow (engine unchanged); whether that should change is decided after real use.
+- The apply-settings route is removed, not kept; nothing outside the agent card calls it (verified by grep in both repos).
+
+### Breaking Change Safety
+
+- Removal found: `POST /admin/agents/:id/template/apply-settings` and its button. Callers: the agent template card only (grep in both repos; its audit action registry entry and the `AGENT_POST_SECTIONS` entry). Removed in the same task that adds Sync (atomic).
+- Renames: badge strings "template"/"custom" to "Template"/"Custom" and "Built-in" for specialist-default rows. Consumers: tests and docs in the agent repo (updated in 6.3, 6.7, 6.8) and the coding extension's own badges (6.6, gated on the 6.3 release). Until 6.6 lands the extension's rows say "template" and "custom" next to the new labels: a working but inconsistent interim.
+- Everything else is additive (new service methods, new routes, new rendering).
+- Files shared with phase 4 (`admin-ui.ts`, `admin-ui-pages.ts`): 6.2 and 6.3 depend on 5.2 and 5.3 so the edits land in order.
+
+### Tasks
+
+| Task | Repo | Depends on | Complexity |
+|---|---|---|---|
+| config-ux-6.1 | agent | — | 4 (sonnet) |
+| config-ux-6.2 | agent | 6.1, 5.2, 5.3 | 4 (sonnet) |
+| config-ux-6.3 | agent | 5.2, 5.3 | 4 (sonnet) |
+| config-ux-6.4 | agent | — | 3 (sonnet) |
+| config-ux-6.5 | agent | 6.4 | 3 (sonnet) |
+| config-ux-6.6 | shipwright | 6.3@released | 2 (haiku) |
+| config-ux-6.7 | agent | 6.2, 6.3, 6.5 | 3 (sonnet) |
+| config-ux-6.8 | agent | 6.2, 6.3, 6.5 | 1 (haiku) |
+
+### Dependency Map
+
+```
+[START]
+  ├─ config-ux-6.1: preview and forced sync in the reconciler (no deps)
+  │     └─ config-ux-6.2: Sync with template card and preview (needs 6.1, 5.2, 5.3)
+  ├─ config-ux-6.4: template page grouped by agent section (no deps)
+  │     └─ config-ux-6.5: Built-in rows with Override (needs 6.4)
+  └─ (phase 4) config-ux-5.2, 5.3
+        ├─ config-ux-6.2
+        └─ config-ux-6.3: Built-in / Template / Custom labels (needs 5.2, 5.3)
+              └─ config-ux-6.6 (shipwright): same labels in the extension (needs 6.3@released)
+  config-ux-6.7: e2e (needs 6.2, 6.3, 6.5)
+  config-ux-6.8: docs (needs 6.2, 6.3, 6.5)
+```
+
+| Task | Depends on | Blocks | HITL |
+|---|---|---|---|
+| config-ux-6.1 | — | 6.2 | |
+| config-ux-6.2 | 6.1, 5.2, 5.3 | 6.7, 6.8 | |
+| config-ux-6.3 | 5.2, 5.3 | 6.6, 6.7, 6.8 | |
+| config-ux-6.4 | — | 6.5 | |
+| config-ux-6.5 | 6.4 | 6.7, 6.8 | |
+| config-ux-6.6 | 6.3@released | — | |
+| config-ux-6.7 | 6.2, 6.3, 6.5 | — | |
+| config-ux-6.8 | 6.2, 6.3, 6.5 | — | |
+
+Safe to deploy standalone: yes for every task given the ordering above (the removed route is replaced in the same task).
+
+Not carried: none. Success Criteria map to tasks: template page grouping (6.4), Built-in rows and Override (6.5), labels on the agent page and in the extension (6.3, 6.6), preview, sync, detached sync and the card actions (6.1, 6.2). Priorities and Sequence: preview then card (6.1, 6.2), labels and page layout in parallel (6.3, 6.4), Built-in rows after layout (6.5), shipwright after release (6.6 edge), e2e and docs last (6.7, 6.8).
+
+HITL scan: no tasks require human steps.
