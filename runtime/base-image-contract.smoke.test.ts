@@ -322,8 +322,12 @@ describe("runtime Dockerfile gitleaks download", () => {
     expect(dockerfile).toMatch(/^ARG GITLEAKS_VERSION=\S+$/m);
     expect(dockerfile).toMatch(/^ARG GITLEAKS_SHA256_AMD64=[0-9a-f]{64}$/m);
     expect(dockerfile).toMatch(/^ARG GITLEAKS_SHA256_ARM64=[0-9a-f]{64}$/m);
-    const verify = dockerfile.indexOf('echo "${GL_SHA256}  /tmp/${archive}" | sha256sum -c -');
-    const extract = dockerfile.indexOf("tar -xzf \"/tmp/${archive}\" -C /usr/local/bin gitleaks");
+    const verify = dockerfile.indexOf(
+      'echo "${GL_SHA256}  /tmp/${archive}" | sha256sum -c -',
+    );
+    const extract = dockerfile.indexOf(
+      'tar -xzf "/tmp/${archive}" -C /usr/local/bin gitleaks',
+    );
     expect(verify).toBeGreaterThan(-1);
     expect(extract).toBeGreaterThan(verify);
   });
