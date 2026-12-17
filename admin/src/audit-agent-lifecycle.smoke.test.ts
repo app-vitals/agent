@@ -54,7 +54,9 @@ type Row = Record<string, unknown>;
 
 const detailOf = (row: Row | undefined): Row => (row?.detail ?? {}) as Row;
 
-function makeRoot(): { root: Hono; rows: Row[]; calls: string[] } {
+function makeRoot(
+  opts: { syncSettings?: { key: string; action: string }[] } = {},
+): { root: Hono; rows: Row[]; calls: string[] } {
   const rows: Row[] = [];
   const calls: string[] = [];
   const recorder = new AuditRecorder({
@@ -163,6 +165,16 @@ function makeRoot(): { root: Hono; rows: Row[]; calls: string[] } {
           return { ...baseAgent, ...input };
         },
       },
+      ...(opts.syncSettings
+        ? {
+            templateReconcile: {
+              sync: async (id: string) => {
+                calls.push(`sync:${id}`);
+                return { settings: opts.syncSettings };
+              },
+            },
+          }
+        : {}),
     } as never),
   );
   return { root, rows, calls };
@@ -328,6 +340,30 @@ describe("agent lifecycle audit: console", () => {
       "agent.template.reset",
     ]);
     expect(calls).toHaveLength(3);
+  });
+
+  it("template sync audits only the settings it wrote (apply and adopt)", async () => {
+    const { root, rows, calls } = makeRoot({
+      syncSettings: [
+        { key: "restrictSlackToMembers", action: "apply" },
+        { key: "autoPostReviews", action: "leave" },
+        { key: "minConfidence", action: "adopt" },
+        { key: "reviewAuthorAllowlist", action: "unchanged" },
+      ],
+    });
+    const res = await form(root, `/admin/agents/${AGENT_ID}/template/sync`);
+    expect(res.status).toBe(302);
+    expect(calls).toEqual([`sync:${AGENT_ID}`]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      action: "agent.template.sync",
+      agentId: AGENT_ID,
+      outcome: "success",
+    });
+    expect(detailOf(rows[0]).keys).toEqual([
+      "restrictSlackToMembers",
+      "minConfidence",
+    ]);
   });
 
   it("create records the new agent as the target; delete records the agent", async () => {
