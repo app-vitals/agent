@@ -1061,3 +1061,50 @@ describe("agent image card Template/Custom label (CFGUX-8.5)", () => {
     expect(labelOf(await page(imageDeps("img-1", null)))).toBe("custom");
   });
 });
+
+describe("agent services card Template/Custom label (CFGUX-8.6)", () => {
+  const pinned = { db: { image: "ghcr.io/acme/db@sha256:abc" } };
+
+  function servicesDeps(
+    services: Record<string, unknown> | null,
+    templateApplied: Record<string, unknown> | null,
+  ) {
+    const base = detailDeps();
+    return makeMockDeps({
+      agentsApi: async () => Response.json({ ok: true }),
+      agentService: {
+        ...base.agentService,
+        getDetail: (async () => ({
+          ...(await base.agentService.getDetail(AGENT_ID)),
+          accountId: "acct-1",
+          services,
+          templateApplied,
+        })) as never,
+      },
+    });
+  }
+
+  const labelOf = (html: string) =>
+    /data-services-source="(\w+)"/.exec(
+      html.slice(html.indexOf('id="agent-services-card"')),
+    )?.[1];
+  const page = async (deps: ReturnType<typeof servicesDeps>) =>
+    (
+      await get(createAdminUIApp(deps), `/admin/agents/${AGENT_ID}/environment`)
+    ).text();
+
+  it("shows Template while the agent still holds the services the template applied", async () => {
+    const html = await page(servicesDeps(pinned, { services: { ...pinned } }));
+    expect(labelOf(html)).toBe("template");
+  });
+
+  it("shows Custom for changed or cleared services, or no record", async () => {
+    expect(
+      labelOf(await page(servicesDeps(pinned, { services: { other: {} } }))),
+    ).toBe("custom");
+    expect(labelOf(await page(servicesDeps(null, { services: pinned })))).toBe(
+      "custom",
+    );
+    expect(labelOf(await page(servicesDeps(pinned, null)))).toBe("custom");
+  });
+});

@@ -8,6 +8,7 @@
  * validation, TEMPLATE_SETTING_KEYS and creation seeding all derive from it.
  */
 
+import { validateServices } from "@app-vitals/agent-lib/services-validator";
 import {
   type PolicyBooleanKey,
   type PolicyIntegerKey,
@@ -100,6 +101,32 @@ function imageIdField(): TemplateField & { key: "imageId" } {
   };
 }
 
+/**
+ * CFGUX-8.6: the agent's services as the compose-style text the agent API
+ * accepts. The template save checks the text parses and every image is on the
+ * account allowlist; applying (creation and Sync) runs the same parse,
+ * allowlist and digest-pinning pipeline as the agent API, so what is compared
+ * with and written to the agent is the pinned services map, not the text.
+ */
+function servicesField(): TemplateField & { key: "services" } {
+  return {
+    key: "services",
+    type: "text",
+    parse: (v) =>
+      typeof v === "string" && v.trim() !== "" && validateServices(v).ok
+        ? v
+        : undefined,
+    // An agent with no services has null: it never equals a pinned template map.
+    read: (agent) => {
+      const v = agent.services;
+      return v !== null && typeof v === "object" && !Array.isArray(v)
+        ? v
+        : null;
+    },
+    toUpdate: (v) => ({ services: v }),
+  };
+}
+
 export const TEMPLATE_FIELDS = [
   booleanField("restrictSlackToMembers", true),
   booleanField("reviewOnRequest", true),
@@ -112,6 +139,7 @@ export const TEMPLATE_FIELDS = [
   policyIntegerField("cleanupAfterDays", 14),
   policyIntegerField("reviewRetentionDays", 30),
   imageIdField(),
+  servicesField(),
 ] as const satisfies readonly TemplateField[];
 
 const FIELDS_BY_KEY: ReadonlyMap<string, TemplateField> = new Map(

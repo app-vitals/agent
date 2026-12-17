@@ -876,3 +876,48 @@ describe("/admin/settings/templates image select (CFGUX-8.5)", () => {
     expect(html).not.toContain("template-setting-image");
   });
 });
+
+describe("/admin/settings/templates services editor (CFGUX-8.6)", () => {
+  const TEXT = "services:\n  db:\n    image: ghcr.io/acme/db:1\n";
+  const envSection = (html: string) => {
+    const from = html.slice(html.indexOf('id="template-section-environment"'));
+    return from.slice(0, from.indexOf('id="template-section-integrations"'));
+  };
+  const saveServices = (value: string) =>
+    form({
+      accountId: "acct-1",
+      specialty: "",
+      kind: "setting",
+      key: "services",
+      value,
+    });
+  const page = async (app: ReturnType<typeof setup>["app"]) =>
+    (await app.request(`${BASE}?accountId=acct-1&specialty=`)).text();
+
+  it("shows an empty services editor on the Environment card", async () => {
+    const { app } = setup();
+    const card = envSection(await page(app));
+    expect(card).toContain('id="template-setting-services"');
+    expect(card).toContain('id="template-services"');
+  });
+
+  it("saves the text as typed (indentation kept) and shows it back", async () => {
+    const { app, rows } = setup();
+    expect(
+      (await app.request(`${BASE}/items`, saveServices(TEXT))).status,
+    ).toBe(302);
+    expect(rows[0]?.items).toMatchObject([
+      { key: "services", payload: { value: TEXT.trimEnd() } },
+    ]);
+    expect(envSection(await page(app))).toContain("image: ghcr.io/acme/db:1");
+  });
+
+  it("saving it empty removes the item", async () => {
+    const { app, rows } = setup();
+    await app.request(`${BASE}/items`, saveServices(TEXT));
+    expect((await app.request(`${BASE}/items`, saveServices(""))).status).toBe(
+      302,
+    );
+    expect(rows[0]?.items).toEqual([]);
+  });
+});

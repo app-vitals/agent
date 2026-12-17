@@ -1933,6 +1933,7 @@ const TemplateReconcileResultSchema = z
           "marketplace_conflict",
           "phase_methodology_conflict",
           "image_deleted",
+          "services_not_allowed",
         ]),
       }),
     ),

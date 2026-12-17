@@ -75,6 +75,8 @@ interface CreateAgentInput {
   cleanupAfterDays?: number;
   /** CFGUX-8.5: template-seeded account image id; omitted means the platform default. */
   imageId?: string;
+  /** CFGUX-8.6: template-seeded pinned services map; omitted means none. */
+  services?: Record<string, unknown>;
   /** Owning Account. Required: an agent always belongs to an account. */
   accountId: string;
   /** Owner's email (PAI-1.2). Already normalized by createAgent(); omitted means no owner. */
@@ -450,6 +452,9 @@ export class AgentService {
           ? { cleanupAfterDays: input.cleanupAfterDays }
           : {}),
         ...(input.imageId !== undefined ? { imageId: input.imageId } : {}),
+        ...(input.services !== undefined
+          ? { services: input.services as Prisma.InputJsonObject }
+          : {}),
         accountId: input.accountId,
         ...(input.ownerEmail !== undefined
           ? { ownerEmail: input.ownerEmail }
