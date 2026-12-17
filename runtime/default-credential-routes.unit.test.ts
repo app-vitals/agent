@@ -1,15 +1,20 @@
 import { describe, expect, it } from "bun:test";
 import {
   brokerDecision,
-  deriveAdminPolicy,
+  buildDefaultCredentialRoutes,
 } from "../admin/src/default-credential-routes.ts";
 import { policyAllows } from "./credential-broker-policy.ts";
 
 const AGENT = "agent-abc123";
 
-describe("default admin route policy", () => {
+describe("default route policy", () => {
   it("agrees with the runtime broker's own policy check", () => {
-    const { policy } = deriveAdminPolicy(AGENT);
+    const routes = buildDefaultCredentialRoutes({
+      agentId: AGENT,
+      taskStoreUrl: "http://task-store",
+      adminUrl: "http://admin",
+      chatUrl: "http://chat",
+    });
     const probes: Array<[string, string]> = [
       ["GET", `/agents/${AGENT}/config`],
       ["POST", `/agents/${AGENT}/tokens`],
@@ -18,10 +23,12 @@ describe("default admin route policy", () => {
       ["GET", `/agents/${AGENT}/crons/c1/runs`],
       ["GET", "/agents/other/config"],
     ];
-    for (const [m, p] of probes) {
-      expect(brokerDecision(policy, m, p) === "allow").toBe(
-        policyAllows(policy, m, p),
-      );
+    expect(routes.map((r) => r.name)).toEqual(["task-store", "admin", "chat"]);
+    for (const { policy } of routes) {
+      for (const [m, p] of probes) {
+        expect(brokerDecision(policy, m, p)).toBe("allow");
+        expect(policyAllows(policy, m, p)).toBe(true);
+      }
     }
   });
 });
