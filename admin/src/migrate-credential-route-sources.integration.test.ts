@@ -162,6 +162,10 @@ describeOrSkip("migrate-credential-route-sources", () => {
 
     expect(await run(["--rollback", "--apply"])).toBe(0);
     expect(await envs.getValue(one, "WIDGET_KEY")).toBe("tok-widget-one");
+    // Restored as a masked secret, not a plain env var.
+    const row = await envRow(one, "WIDGET_KEY");
+    expect(row?.secret).toBe(true);
+    expect(row?.enabled).toBe(true);
     const r = await resolved(one);
     expect(r.alpha).toEqual({
       source: "agent-env:WIDGET_KEY",
