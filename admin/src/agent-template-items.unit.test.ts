@@ -141,15 +141,49 @@ describe("marketplace template items", () => {
   });
 });
 
+describe("policy setting template items (CFGUX-8.3)", () => {
+  const save = (key: string, value: unknown) =>
+    normalizeTemplateItem({ kind: "setting", key, payload: { value } });
+
+  it("accepts valid booleans and integers", () => {
+    expect(save("autoPostReviews", false).payload).toEqual({ value: false });
+    expect(save("minConfidence", 0).payload).toEqual({ value: 0 });
+    expect(save("maxFindings", 12).payload).toEqual({ value: 12 });
+    expect(save("cleanupAfterDays", 0).payload).toEqual({ value: 0 });
+  });
+
+  it("rejects the values the agent update API rejects", () => {
+    for (const [key, value] of [
+      ["autoPostReviews", "true"],
+      ["allowSelfReview", 1],
+      ["cleanupMergedWorktrees", null],
+      ["minConfidence", 101],
+      ["minConfidence", 1.5],
+      ["maxFindings", 0],
+      ["cleanupAfterDays", -1],
+      ["reviewRetentionDays", 3651],
+    ] as const) {
+      expect(() => save(key, value)).toThrow(UnprocessableEntityError);
+    }
+  });
+});
+
 describe("setting template items", () => {
   it("lists setting as an item kind and allowlists restrictSlackToMembers", () => {
     expect(AGENT_TEMPLATE_ITEM_KINDS).toContain("setting");
     expect(TEMPLATE_SETTING_KEYS).toEqual([
       "restrictSlackToMembers",
       "reviewOnRequest",
+      "autoPostReviews",
+      "allowSelfReview",
+      "cleanupMergedWorktrees",
+      "minConfidence",
+      "maxFindings",
+      "cleanupAfterDays",
+      "reviewRetentionDays",
     ]);
     expect(isTemplateSettingKey("reviewOnRequest")).toBe(true);
-    expect(isTemplateSettingKey("reviewRetentionDays")).toBe(false);
+    expect(isTemplateSettingKey("reviewRetentionDays")).toBe(true);
     expect(isTemplateSettingKey("restrictSlackToMembers")).toBe(true);
     expect(isTemplateSettingKey("name")).toBe(false);
   });
@@ -168,7 +202,7 @@ describe("setting template items", () => {
     });
   });
 
-  it("accepts reviewOnRequest and rejects the integer reviewRetentionDays", () => {
+  it("accepts reviewOnRequest and an in-range reviewRetentionDays, rejecting an out-of-range one", () => {
     expect(
       normalizeTemplateItem({
         kind: "setting",
@@ -184,9 +218,16 @@ describe("setting template items", () => {
       normalizeTemplateItem({
         kind: "setting",
         key: "reviewRetentionDays",
-        payload: { value: 30 },
+        payload: { value: 3651 },
       }),
     ).toThrow(UnprocessableEntityError);
+    expect(
+      normalizeTemplateItem({
+        kind: "setting",
+        key: "reviewRetentionDays",
+        payload: { value: 30 },
+      }).payload,
+    ).toEqual({ value: 30 });
   });
 
   it("rejects an unknown key with 422", () => {
@@ -260,7 +301,7 @@ describe("provisioning setting template items", () => {
         payload: { value: true },
       }),
     ).toThrow(
-      "allowed: restrictSlackToMembers, reviewOnRequest, githubAppWorkflows",
+      "allowed: restrictSlackToMembers, reviewOnRequest, autoPostReviews, allowSelfReview, cleanupMergedWorktrees, minConfidence, maxFindings, cleanupAfterDays, reviewRetentionDays, githubAppWorkflows",
     );
   });
 });

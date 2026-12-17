@@ -26,6 +26,7 @@ import {
   AGENT_TEMPLATE_COVERAGE,
   type TemplateCoverageEntry,
 } from "./agent-template-coverage.ts";
+import { getTemplateField } from "./agent-template-fields.ts";
 import {
   type AgentTemplateItemKind,
   isTemplateProvisioningSettingKey,
@@ -96,6 +97,8 @@ export interface TemplatesPageOpts {
 }
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
+const valueText = (v: unknown): string =>
+  typeof v === "number" || typeof v === "boolean" ? String(v) : str(v);
 
 function options(opts: TemplateScopeOption[], selected: string): string {
   return opts
@@ -136,6 +139,7 @@ function itemFields(
   kind: TemplateItemRow["kind"],
   p: Record<string, unknown>,
   key = "",
+  freeValue = false,
 ): string {
   switch (kind) {
     case "env":
@@ -149,7 +153,19 @@ function itemFields(
     case "marketplace":
       return `<label>Source <input name="source" class="form-input" value="${escapeHtml(str(p.source))}" placeholder="owner/repo" /></label>
         <label>Ref <input name="ref" class="form-input" value="${escapeHtml(str(p.ref))}" placeholder="default branch" /></label>`;
-    case "setting":
+    case "setting": {
+      const fieldId = escapeHtml(`setting-${key || "new"}`);
+      // The add form of the policy card takes any of its fields: a plain
+      // value ("true"/"false" or a whole number), parsed by the field's type.
+      if (freeValue) {
+        return `<label>Value <input name="value" class="form-input" autocomplete="off" placeholder="true, false or a whole number" value="${escapeHtml(valueText(p.value))}" /></label>`;
+      }
+      if (getTemplateField(key)?.type === "integer") {
+        return `<div style="display:flex;align-items:center;gap:6px">
+        <label class="form-label" for="${fieldId}" style="margin-bottom:0">${escapeHtml(settingLabel(key))}</label>
+        <input type="number" step="1" id="${fieldId}" name="value" class="form-input" value="${escapeHtml(valueText(p.value))}" />
+      </div>`;
+      }
       // Same checkbox and label as the agent page's Slack card; the hidden
       // "false" (after the checkbox, so FormData.get sees "true" first when
       // checked) lets an unchecked box submit "off".
@@ -158,6 +174,7 @@ function itemFields(
         <input type="hidden" name="value" value="false" />
         <label class="form-label" for="${escapeHtml(`setting-${key || "new"}`)}" style="margin-bottom:0">${escapeHtml(settingLabel(key))}</label>
       </div>`;
+    }
     case "phaseMethodology":
       return `<label>Reviewers (comma-separated, optional @model suffix) <input name="subagentType" class="form-input" value="${escapeHtml(str(p.subagentType))}" placeholder="base:code-reviewer,extra:deploy-reviewer@opus" /></label>`;
     case "cron":
@@ -189,7 +206,22 @@ const KIND_COPY = {
  * under the agent section that owns it: keys read at GitHub App creation,
  * the Slack restriction (Access & identity) and review-on-request (Policy).
  */
-type SettingGroup = "github-app" | "restrict-slack" | "review-on-request";
+type SettingGroup =
+  | "github-app"
+  | "restrict-slack"
+  | "review-on-request"
+  | "policy-settings";
+
+/** The policy fields the Policy section's settings card edits (CFGUX-8.3). */
+const POLICY_SETTING_KEYS: string[] = [
+  "autoPostReviews",
+  "allowSelfReview",
+  "cleanupMergedWorktrees",
+  "minConfidence",
+  "maxFindings",
+  "cleanupAfterDays",
+  "reviewRetentionDays",
+];
 
 const SETTING_CARDS: Record<
   SettingGroup,
@@ -217,18 +249,34 @@ const SETTING_CARDS: Record<
     ph: "reviewOnRequest",
     keys: ["reviewOnRequest"],
   },
+  "policy-settings": {
+    id: "template-setting-policy",
+    title:
+      "Review and cleanup policy (applied at creation; Sync updates agents that still hold the last applied value)",
+    key: "Setting",
+    ph: "autoPostReviews",
+    keys: POLICY_SETTING_KEYS,
+  },
 };
 
 const SETTING_NOTES: Partial<Record<SettingGroup, string>> = {
   "restrict-slack": `<p class="help-text">On/off setting only: <code>restrictSlackToMembers</code>.</p>`,
-  "review-on-request": `<p class="help-text">On/off setting only: <code>reviewOnRequest</code> (when on, anyone with write access can trigger a review by requesting the agent as reviewer, including for non-allowlisted authors). Number settings such as <code>reviewRetentionDays</code> cannot be set by a template; set them on the agent.</p>`,
+  "review-on-request": `<p class="help-text">On/off setting only: <code>reviewOnRequest</code> (when on, anyone with write access can trigger a review by requesting the agent as reviewer, including for non-allowlisted authors).</p>`,
+  "policy-settings": `<p class="help-text">Review and cleanup policy: on/off settings (<code>autoPostReviews</code>, <code>allowSelfReview</code>, <code>cleanupMergedWorktrees</code>) and whole numbers (<code>minConfidence</code> 0-100, <code>maxFindings</code> at least 1, <code>cleanupAfterDays</code> at least 0, <code>reviewRetentionDays</code> 0-3650). The same limits apply as on an agent.</p>`,
 };
 
 function keyField(
   kind: TemplateItemRow["kind"],
   copy: { key: string; ph: string },
   value = "",
+  group?: SettingGroup,
 ): string {
+  if (group === "policy-settings") {
+    const options = POLICY_SETTING_KEYS.map(
+      (k) => `<option value="${escapeHtml(k)}">${escapeHtml(k)}</option>`,
+    ).join("");
+    return `<label>${copy.key} <select name="key" class="form-input" required>${options}</select></label>`;
+  }
   if (kind === "phaseMethodology") {
     const options = AGENT_PHASES.map(
       (p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`,
@@ -343,8 +391,8 @@ function kindCard(
       ${settingNote}${builtin}${rows}${empty}
       <form method="POST" action="${BASE}/items" class="template-add" style="display:grid;gap:6px;margin-top:12px;max-width:480px">
         ${scopeFields(o)}<input type="hidden" name="kind" value="${kind}" />
-        ${keyField(kind, copy, target?.key)}
-        ${itemFields(kind, target?.payload ?? {})}
+        ${keyField(kind, copy, target?.key, group)}
+        ${itemFields(kind, target?.payload ?? {}, "", group === "policy-settings")}
         <div><button type="submit" class="btn btn-primary">Add ${kind}</button></div>
       </form>
     </div>`;
@@ -377,6 +425,7 @@ const TEMPLATE_SECTIONS: {
     section: "policy",
     cards: [
       { kind: "setting", group: "review-on-request" },
+      { kind: "setting", group: "policy-settings" },
       { kind: "phaseMethodology" },
     ],
   },

@@ -149,7 +149,7 @@ describe("renderTemplatesPage setting items", () => {
 });
 
 describe("renderTemplatesPage reviewOnRequest setting", () => {
-  it("shows the key with its label under Policy and notes that integers are not template settings", () => {
+  it("shows the key with its label under Policy", () => {
     const html = renderTemplatesPage({
       ...base,
       templateExists: true,
@@ -161,10 +161,42 @@ describe("renderTemplatesPage reviewOnRequest setting", () => {
     expect(html).toContain("Review on request");
     const policy = html.slice(html.indexOf('id="template-section-policy"'));
     expect(policy).toContain('data-key="reviewOnRequest"');
-    expect(policy).toContain(
-      "reviewRetentionDays</code> cannot be set by a template",
-    );
     expect(html).not.toMatch(/name="value"[^>]*value="true"[^>]* checked/);
+  });
+});
+
+describe("renderTemplatesPage policy settings card (CFGUX-8.3)", () => {
+  const html = renderTemplatesPage({
+    ...base,
+    templateExists: true,
+    items: [
+      { kind: "setting", key: "autoPostReviews", payload: { value: false } },
+      { kind: "setting", key: "minConfidence", payload: { value: 80 } },
+    ],
+  });
+  const card = html.slice(html.indexOf('id="template-setting-policy"'));
+
+  it("renders under Policy with a checkbox for booleans and a number input for integers", () => {
+    const policy = html.slice(html.indexOf('id="template-section-policy"'));
+    expect(policy).toContain('id="template-setting-policy"');
+    expect(card).toContain('data-key="autoPostReviews"');
+    expect(card).toContain('data-key="minConfidence"');
+    expect(card).toMatch(/type="number"[^>]*name="value"[^>]*value="80"/);
+    expect(card).not.toMatch(/id="setting-autoPostReviews"[^>]* checked/);
+  });
+
+  it("offers every policy field in the add form", () => {
+    for (const key of [
+      "autoPostReviews",
+      "allowSelfReview",
+      "cleanupMergedWorktrees",
+      "minConfidence",
+      "maxFindings",
+      "cleanupAfterDays",
+      "reviewRetentionDays",
+    ]) {
+      expect(card).toContain(`<option value="${key}">`);
+    }
   });
 });
 

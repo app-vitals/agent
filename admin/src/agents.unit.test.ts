@@ -1033,6 +1033,39 @@ describe("AgentService.listOptions", () => {
 
 // ─── updateFields ───────────────────────────────────────────────────────────
 
+describe("AgentService.updateFields policy validation (CFGUX-8.3)", () => {
+  const service = () =>
+    new AgentService(
+      makeFakePrisma([seedRow({ id: "a1" })]) as never,
+      fakeRegistry({}),
+    );
+
+  it("rejects the values the template registry rejects", async () => {
+    for (const input of [
+      { minConfidence: 101 },
+      { maxFindings: 0 },
+      { cleanupAfterDays: -1 },
+      { cleanupAfterDays: 1.5 },
+      { reviewRetentionDays: 3651 },
+      { autoPostReviews: "yes" },
+      { allowSelfReview: 1 },
+    ]) {
+      await expect(
+        service().updateFields("a1", input as never),
+      ).rejects.toBeInstanceOf(UnprocessableEntityError);
+    }
+  });
+
+  it("accepts in-range values", async () => {
+    const updated = await service().updateFields("a1", {
+      minConfidence: 0,
+      cleanupAfterDays: 0,
+      maxFindings: 1,
+    });
+    expect(updated.cleanupAfterDays).toBe(0);
+  });
+});
+
 describe("AgentService.updateFields", () => {
   it("updates only the provided fields and returns the full detail record", async () => {
     const row = seedRow({
@@ -1218,6 +1251,13 @@ interface CreateAgentHarnessCalls {
     selfHosted?: boolean;
     accountId?: string;
     reviewOnRequest?: boolean;
+    autoPostReviews?: boolean;
+    allowSelfReview?: boolean;
+    cleanupMergedWorktrees?: boolean;
+    minConfidence?: number;
+    maxFindings?: number;
+    cleanupAfterDays?: number;
+    reviewRetentionDays?: number;
     templateApplied?: Record<string, unknown>;
   }>;
   deleted: string[];
@@ -1282,6 +1322,13 @@ function makeCreateAgentHarness(
         selfHosted: input.selfHosted,
         accountId: input.accountId,
         reviewOnRequest: input.reviewOnRequest,
+        autoPostReviews: input.autoPostReviews,
+        allowSelfReview: input.allowSelfReview,
+        cleanupMergedWorktrees: input.cleanupMergedWorktrees,
+        minConfidence: input.minConfidence,
+        maxFindings: input.maxFindings,
+        cleanupAfterDays: input.cleanupAfterDays,
+        reviewRetentionDays: input.reviewRetentionDays,
         templateApplied: input.templateApplied,
       });
       return detail;
@@ -1392,7 +1439,7 @@ function baseCreateAgentInput(
 describe("createAgent() reviewOnRequest template setting", () => {
   function withTemplate(
     harness: ReturnType<typeof makeCreateAgentHarness>,
-    settings: Record<string, boolean>,
+    settings: Record<string, unknown>,
   ) {
     const resolveCalls: unknown[] = [];
     harness.deps.templateReconcile = {
@@ -1452,6 +1499,35 @@ describe("createAgent() reviewOnRequest template setting", () => {
     withTemplate(h2, {});
     await createAgent(h2.deps, baseCreateAgentInput());
     expect(h2.calls.created[0]?.templateApplied).toBeUndefined();
+  });
+
+  it("seeds the policy fields from the template and records them (CFGUX-8.3)", async () => {
+    const h = makeCreateAgentHarness();
+    const policy = {
+      autoPostReviews: false,
+      allowSelfReview: true,
+      cleanupMergedWorktrees: false,
+      minConfidence: 90,
+      maxFindings: 9,
+      cleanupAfterDays: 3,
+      reviewRetentionDays: 7,
+    };
+    withTemplate(h, policy);
+    await createAgent(h.deps, baseCreateAgentInput());
+    expect(h.calls.created[0]).toMatchObject(policy);
+    expect(h.calls.created[0]?.templateApplied).toEqual(policy);
+  });
+
+  it("an explicit reviewRetentionDays wins over the template and is not recorded", async () => {
+    const h = makeCreateAgentHarness();
+    withTemplate(h, { reviewRetentionDays: 7, maxFindings: 9 });
+    await createAgent(
+      h.deps,
+      baseCreateAgentInput({ reviewRetentionDays: 45 }),
+    );
+    expect(h.calls.created[0]?.reviewRetentionDays).toBe(45);
+    expect(h.calls.created[0]?.maxFindings).toBe(9);
+    expect(h.calls.created[0]?.templateApplied).toEqual({ maxFindings: 9 });
   });
 
   it("a detached agent ignores the template", async () => {

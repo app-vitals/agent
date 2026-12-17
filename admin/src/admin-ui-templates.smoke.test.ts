@@ -729,3 +729,53 @@ describe("/admin/settings/templates Built-in specialist defaults", () => {
     expect(bad).not.toContain('value="K"');
   });
 });
+
+describe("/admin/settings/templates policy settings (CFGUX-8.3)", () => {
+  const save = (key: string, value: string) =>
+    form({ accountId: "acct-1", specialty: "", kind: "setting", key, value });
+
+  it("saves an integer policy field as a number and a boolean as a flag", async () => {
+    const { app, rows } = setup();
+    expect(
+      (await app.request(`${BASE}/items`, save("minConfidence", "80"))).status,
+    ).toBe(302);
+    expect(
+      (await app.request(`${BASE}/items`, save("autoPostReviews", "false")))
+        .status,
+    ).toBe(302);
+    expect(rows[0]?.items).toMatchObject([
+      { key: "minConfidence", payload: { value: 80 } },
+      { key: "autoPostReviews", payload: { value: false } },
+    ]);
+  });
+
+  it("rejects the values the agent update API rejects with an inline error", async () => {
+    for (const [key, value] of [
+      ["minConfidence", "101"],
+      ["maxFindings", "0"],
+      ["cleanupAfterDays", "-1"],
+      ["reviewRetentionDays", "3651"],
+      ["minConfidence", "abc"],
+      ["minConfidence", ""],
+      ["maxFindings", "2.5"],
+    ] as const) {
+      const { app, rows } = setup();
+      const res = await app.request(`${BASE}/items`, save(key, value));
+      expect(res.status).toBe(422);
+      expect(await res.text()).toContain(`invalid setting ${key}`);
+      expect(rows).toHaveLength(0);
+    }
+  });
+
+  it("renders the saved values in the Policy section's policy card", async () => {
+    const { app } = setup();
+    await app.request(`${BASE}/items`, save("minConfidence", "80"));
+    const html = await (
+      await app.request(`${BASE}?accountId=acct-1&specialty=`)
+    ).text();
+    const policy = html.slice(html.indexOf('id="template-section-policy"'));
+    const card = policy.slice(policy.indexOf('id="template-setting-policy"'));
+    expect(card).toContain('data-key="minConfidence"');
+    expect(card).toMatch(/type="number"[^>]*name="value"[^>]*value="80"/);
+  });
+});

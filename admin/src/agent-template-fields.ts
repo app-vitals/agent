@@ -8,6 +8,13 @@
  * validation, TEMPLATE_SETTING_KEYS and creation seeding all derive from it.
  */
 
+import {
+  type PolicyBooleanKey,
+  type PolicyIntegerKey,
+  policyBooleanError,
+  policyIntegerError,
+} from "./agent-policy-validators.ts";
+
 export type TemplateFieldType =
   | "boolean"
   | "integer"
@@ -45,9 +52,45 @@ function booleanField<K extends string>(
   };
 }
 
+/** A boolean policy field: validated by the same function the agent update API uses. */
+function policyBooleanField<K extends PolicyBooleanKey>(
+  key: K,
+  unsetDefault: boolean,
+): TemplateField & { key: K } {
+  return {
+    ...booleanField(key, unsetDefault),
+    parse: (v) => (policyBooleanError(key, v) === undefined ? v : undefined),
+  };
+}
+
+/** An integer policy field: validated by the same function the agent update API uses. */
+function policyIntegerField<K extends PolicyIntegerKey>(
+  key: K,
+  unsetDefault: number,
+): TemplateField & { key: K } {
+  return {
+    key,
+    type: "integer",
+    parse: (v) => (policyIntegerError(key, v) === undefined ? v : undefined),
+    read: (agent) => {
+      const v = agent[key];
+      return typeof v === "number" ? v : unsetDefault;
+    },
+    toUpdate: (v) => ({ [key]: v }),
+  };
+}
+
 export const TEMPLATE_FIELDS = [
   booleanField("restrictSlackToMembers", true),
   booleanField("reviewOnRequest", true),
+  // CFGUX-8.3: the agent policy fields; defaults match the column defaults.
+  policyBooleanField("autoPostReviews", true),
+  policyBooleanField("allowSelfReview", false),
+  policyBooleanField("cleanupMergedWorktrees", true),
+  policyIntegerField("minConfidence", 75),
+  policyIntegerField("maxFindings", 5),
+  policyIntegerField("cleanupAfterDays", 14),
+  policyIntegerField("reviewRetentionDays", 30),
 ] as const satisfies readonly TemplateField[];
 
 const FIELDS_BY_KEY: ReadonlyMap<string, TemplateField> = new Map(

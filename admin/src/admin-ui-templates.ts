@@ -24,6 +24,7 @@ import {
   type TemplateItemRow,
   type TemplateScopeOption,
 } from "./admin-ui-templates-pages.ts";
+import { getTemplateField } from "./agent-template-fields.ts";
 import {
   AGENT_TEMPLATE_ITEM_KINDS,
   type AgentTemplateItemKind,
@@ -257,12 +258,18 @@ export function registerAdminTemplatesRoutes(
             ref: orNull(field(form, "ref")),
           },
         };
-      case "setting":
-        return {
-          kind,
-          key,
-          payload: { value: form.get("value")?.toString() === "true" },
-        };
+      case "setting": {
+        const raw = form.get("value")?.toString() ?? "";
+        // An integer field takes the typed number (NaN or blank fails the
+        // registry validation); every other setting is on/off.
+        const value =
+          getTemplateField(key)?.type === "integer"
+            ? raw.trim() === ""
+              ? Number.NaN
+              : Number(raw)
+            : raw === "true";
+        return { kind, key, payload: { value } };
+      }
       case "phaseMethodology":
         return {
           kind,
