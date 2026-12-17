@@ -158,6 +158,34 @@ describeOrSkip("template repos (integration)", () => {
     expect(await read(agent.id)).toEqual({ repos: [], templateApplied: null });
   });
 
+  it("keeps the repos record when the template also seeds a setting", async () => {
+    await templates.replace({ kind: "admin" }, { accountId: home }, [
+      { kind: "repo" as const, key: "acme/app", payload: {} },
+      {
+        kind: "setting" as const,
+        key: "reviewOnRequest",
+        payload: { value: false },
+      },
+    ]);
+    const agent = await create({ name: "repos-and-setting" });
+    expect(await read(agent.id)).toEqual({
+      repos: ["acme/app"],
+      templateApplied: { repos: ["acme/app"], reviewOnRequest: false },
+    });
+  });
+
+  it("skips a template repo whose folder name collides with an explicit repo", async () => {
+    await setRepos("other/app");
+    const agent = await create({
+      name: "repos-collision",
+      reposRaw: "acme/app",
+    });
+    expect(await read(agent.id)).toEqual({
+      repos: ["acme/app"],
+      templateApplied: null,
+    });
+  });
+
   it("rejects an invalid repo name on template save", async () => {
     await expect(setRepos("not-a-repo")).rejects.toBeInstanceOf(
       UnprocessableEntityError,
