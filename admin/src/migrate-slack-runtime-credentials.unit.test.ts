@@ -220,6 +220,7 @@ describe("voice migration CLI", () => {
     ).toBe(0);
     expect(out.join("\n")).toContain("GROQ_API_KEY");
     expect(out.join("\n")).toContain("--rollback --apply");
+    expect(out.join("\n")).toContain("--clear-bundle --apply");
   });
 
   it("the image build loads its --help", () => {

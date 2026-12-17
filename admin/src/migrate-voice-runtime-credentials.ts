@@ -10,6 +10,8 @@
  *   bun admin/src/migrate-voice-runtime-credentials.ts                     # dry run (default)
  *   bun admin/src/migrate-voice-runtime-credentials.ts --apply             # copy into the record
  *   bun admin/src/migrate-voice-runtime-credentials.ts --verify            # check the copy
+ *   bun admin/src/migrate-voice-runtime-credentials.ts --clear-bundle      # preview clearing bundle copies
+ *   bun admin/src/migrate-voice-runtime-credentials.ts --clear-bundle --apply  # delete bundle copies the record holds
  *   bun admin/src/migrate-voice-runtime-credentials.ts --rollback          # preview the rollback
  *   bun admin/src/migrate-voice-runtime-credentials.ts --rollback --apply  # restore the bundle, drop the record rows
  *
@@ -30,6 +32,8 @@ Usage:
   migrate-voice-runtime-credentials                     dry run (default, writes nothing)
   migrate-voice-runtime-credentials --apply             copy bundle keys missing from the record
   migrate-voice-runtime-credentials --verify            check every bundle key is in the record
+  migrate-voice-runtime-credentials --clear-bundle      preview clearing bundle copies the record holds (writes nothing)
+  migrate-voice-runtime-credentials --clear-bundle --apply  delete those bundle copies (rollback restores them)
   migrate-voice-runtime-credentials --rollback          preview the rollback (writes nothing)
   migrate-voice-runtime-credentials --rollback --apply  restore the bundle from the record, delete the record rows
   --agent ID                                            limit to one agent (any mode)

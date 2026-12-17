@@ -64,13 +64,15 @@ The modes, `--agent ID`, exit codes and output rules are those above: values are
 bun admin/src/migrate-voice-runtime-credentials.ts                     # dry run, writes nothing
 bun admin/src/migrate-voice-runtime-credentials.ts --apply             # copy bundle keys into the record
 bun admin/src/migrate-voice-runtime-credentials.ts --verify            # exit 1 while a bundle key is missing from the record
+bun admin/src/migrate-voice-runtime-credentials.ts --clear-bundle      # preview clearing the bundle copies
+bun admin/src/migrate-voice-runtime-credentials.ts --clear-bundle --apply  # delete bundle copies the record holds
 bun admin/src/migrate-voice-runtime-credentials.ts --rollback          # preview the rollback
 bun admin/src/migrate-voice-runtime-credentials.ts --rollback --apply  # restore the bundle from the record, delete the record rows
 ```
 
 It shares its implementation, options (`--agent ID`), exit codes and output rules (counts and agent ids only) with the Slack tool above.
 
-Templates can no longer carry these keys (they are on the template env denylist, so a template write returns 422 and reconcile reports `denylisted_env_key`). A bundle row a template wrote before that (`source: "template"`) is kept by template reconcile until the record holds the same name, so a reconcile that runs before `--apply` does not drop the agent's only copy; once `--apply` has copied it, the next reconcile deletes the template row. Run `--apply` after deploying to clear those rows promptly.
+Templates can no longer carry these keys (they are on the template env denylist, so a template write returns 422 and reconcile reports `denylisted_env_key`). A bundle row a template wrote before that (`source: "template"`) is never deleted by template reconcile, before or after `--apply`, because runtimes that do not read the record still use it. As for the task-store token, `--clear-bundle --apply` is the separate step that removes those bundle copies (any source) once every runtime image reads the record.
 
 ## Credential routes: moving from `agent-env:KEY` to a literal
 

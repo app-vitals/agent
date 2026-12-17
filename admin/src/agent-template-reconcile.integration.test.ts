@@ -952,7 +952,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
     ]);
   });
 
-  it("keeps a template-sourced voice key until the record holds it", async () => {
+  it("keeps a template-sourced voice key until --clear-bundle", async () => {
     const agentId = await agent();
     // A template-written GROQ_API_KEY from before the name was denylisted.
     await prisma.agentEnv.create({
@@ -977,7 +977,8 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
       GROQ_API_KEY: "gsk-old|template",
     });
 
-    // Once migrated into the record, the next reconcile drops the bundle row.
+    // Still kept once the record holds it (after --apply): only the explicit
+    // --clear-bundle step removes the bundle copy that older runtimes read.
     await prisma.agentRuntimeCredential.create({
       data: {
         agentId,
@@ -986,8 +987,10 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
       },
     });
     const after = await service.reconcile(agentId);
-    expect(after.counts.env.deleted).toBe(1);
-    expect(await env(agentId)).toEqual({});
+    expect(after.counts.env.deleted).toBe(0);
+    expect(await env(agentId)).toEqual({
+      GROQ_API_KEY: "gsk-old|template",
+    });
   });
 
   // ─── marketplaces (TMK-2.3) ───────────────────────────────────────────────

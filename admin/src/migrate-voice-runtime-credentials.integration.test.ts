@@ -3,9 +3,10 @@
  * The voice key migration CLI against a real PostgreSQL DB with real
  * AES-256-GCM crypto: dry run writes nothing, apply copies GROQ_API_KEY and
  * ELEVENLABS_API_KEY into the record (ELEVENLABS_VOICE_ID and the Slack tokens
- * are left alone, the bundle is unchanged), verify passes once copied, and
- * rollback restores the record values into the bundle and drops the rows. No
- * key value ever appears in the output.
+ * are left alone, the bundle is unchanged), verify passes once copied,
+ * clear-bundle deletes the bundle copies the record holds (template-sourced
+ * ones included), and rollback restores the record values into the bundle and
+ * drops the rows. No key value ever appears in the output.
  *
  * Requires DATABASE_URL_ADMIN_TEST to be set; skips otherwise.
  */
@@ -119,6 +120,27 @@ describeOrSkip("migrate-voice-runtime-credentials", () => {
     expect(await runFor(["--verify"])).toBe(0);
     expect(await run(["--apply", "--agent", one])).toBe(0);
     expect(output()).toContain("copied: 0 token(s)");
+    expectNoValues();
+  });
+
+  it("clear-bundle previews, then deletes bundle copies the record holds, template-sourced ones included", async () => {
+    // A key a template wrote before the name was denylisted.
+    await prisma.agentEnv.update({
+      where: { agentId_key: { agentId: one, key: "GROQ_API_KEY" } },
+      data: { source: "template" },
+    });
+    await runFor(["--apply"]);
+
+    out = [];
+    expect(await run(["--clear-bundle", "--agent", one])).toBe(0);
+    expect((await bundleOf(one)).GROQ_API_KEY).toBe("groq-gizmo-one");
+
+    expect(await run(["--clear-bundle", "--apply", "--agent", one])).toBe(0);
+    const bundle = await bundleOf(one);
+    expect(bundle.GROQ_API_KEY).toBeUndefined();
+    expect(bundle.ELEVENLABS_API_KEY).toBeUndefined();
+    expect(bundle.ELEVENLABS_VOICE_ID).toBe("voice-kept");
+    expect(bundle.SLACK_BOT_TOKEN).toBe("xoxb-gizmo-one");
     expectNoValues();
   });
 
