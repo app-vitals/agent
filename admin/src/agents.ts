@@ -174,6 +174,12 @@ export interface AgentDetail extends Partial<AgentAnthropicIdentity> {
   reviewRetentionDays?: number;
   /** ATP-2.4: the agent no longer follows its template. Optional for fixture compat. */
   templateDetached?: boolean;
+  /**
+   * CFGUX-8.1: template setting values last applied to this agent (JSON
+   * object, null when none). Feeds the three-way setting classification.
+   * Optional for fixture compat.
+   */
+  templateApplied?: unknown;
 }
 
 interface UpdateSelfHostedInput {
@@ -357,6 +363,7 @@ const DETAIL_SELECT = {
   k8sServiceAccountName: true,
   podServiceAccountName: true,
   templateDetached: true,
+  templateApplied: true,
 } as const;
 
 // ─── Service ──────────────────────────────────────────────────────────────────

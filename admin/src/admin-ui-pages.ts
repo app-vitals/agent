@@ -1690,8 +1690,20 @@ export interface RenderAgentDetailPageOptions {
    * reset controls.
    */
   template?: RenderAgentDetailPageOptionsTemplate;
-  /** Each template setting classified against the agent (apply/leave/adopt/unchanged). */
-  templateSettingDrift?: TemplateSettingClassification[];
+  /**
+   * Each template setting classified against the agent
+   * (apply/leave/adopt/unchanged). An entry without `action` counts as
+   * apply, so callers built before the three-way classification keep working.
+   */
+  templateSettingDrift?: TemplateSettingDrift[];
+}
+
+/** A template setting on the agent page; a missing `action` means apply. */
+export interface TemplateSettingDrift {
+  key: string;
+  action?: TemplateSettingClassification["action"];
+  agentValue: unknown;
+  templateValue: unknown;
 }
 
 export type { TemplateSettingClassification };
@@ -1785,7 +1797,9 @@ export function renderAgentDetailPage(
       : {};
   const drift =
     tpl && !tpl.detached
-      ? (opts?.templateSettingDrift ?? []).filter((d) => d.action === "apply")
+      ? (opts?.templateSettingDrift ?? []).filter(
+          (d) => (d.action ?? "apply") === "apply",
+        )
       : [];
   const settingDriftHtml =
     drift.length === 0

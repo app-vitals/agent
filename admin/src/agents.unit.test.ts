@@ -45,6 +45,8 @@ interface FakeAgentRow {
   cleanupAfterDays: number;
   reviewOnRequest: boolean;
   reviewRetentionDays: number;
+  /** CFGUX-8.1: template setting values last applied (JSON object). */
+  templateApplied?: Record<string, unknown> | null;
 }
 
 /** Projects a row down to just the keys named in a Prisma-style `select` object. */
@@ -88,6 +90,7 @@ function makeFakePrisma(
         reviewAuthorAllowlist?: string[];
         patchAuthorAllowlist?: string[];
         restrictSlackToMembers?: boolean;
+        templateApplied?: Record<string, unknown>;
       };
     }): Promise<FakeAgentRow> {
       const row: FakeAgentRow = {
@@ -110,6 +113,9 @@ function makeFakePrisma(
         cleanupAfterDays: 14,
         reviewOnRequest: true,
         reviewRetentionDays: 30,
+        ...(data.templateApplied !== undefined
+          ? { templateApplied: data.templateApplied }
+          : {}),
       };
       rows.set(row.id, row);
       return row;
@@ -335,6 +341,24 @@ describe("AgentService.create", () => {
     expect(agent.id).toBeDefined();
   });
 
+  it("persists templateApplied so getDetail returns it", async () => {
+    const prisma = makeFakePrisma() as unknown as FakePrisma;
+    const service = new AgentService(
+      prisma as never,
+      fakeRegistry({ coding: [] }),
+    );
+
+    const agent = await service.create({
+      accountId: "acct-1",
+      name: "Templated",
+      templateApplied: { restrictSlackToMembers: true },
+    });
+
+    expect((await service.getDetail(agent.id))?.templateApplied).toEqual({
+      restrictSlackToMembers: true,
+    });
+  });
+
   it("defaults slackId to null and selfHosted to false when omitted", async () => {
     const prisma = makeFakePrisma() as unknown as FakePrisma;
     const service = new AgentService(prisma as never);
@@ -546,6 +570,22 @@ describe("AgentService.getDetail", () => {
     expect(detail?.maxFindings).toBe(3);
     expect(detail?.cleanupMergedWorktrees).toBe(false);
     expect(detail?.cleanupAfterDays).toBe(30);
+  });
+
+  it("returns templateApplied so the template setting drift can classify apply", async () => {
+    const row = seedRow({
+      id: "a1",
+      templateApplied: { restrictSlackToMembers: false },
+    });
+    const prisma = makeFakePrisma([row]) as unknown as FakePrisma;
+    const service = new AgentService(
+      prisma as never,
+      fakeRegistry({ coding: [] }),
+    );
+
+    const detail = await service.getDetail("a1");
+
+    expect(detail?.templateApplied).toEqual({ restrictSlackToMembers: false });
   });
 
   it("defaults specialty to 'coding' when the row was seeded without an explicit value", async () => {

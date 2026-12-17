@@ -32,11 +32,13 @@ import {
   renderNewLocalAgentPage,
   renderProvisionCompletePage,
   renderProvisionXappTokenPage,
+  renderTemplateSyncPage,
   settingsRedirectSection,
   type TokenItem,
   type ToolItem,
 } from "./admin-ui-pages.ts";
 import { baseStyles, renderAdminToolbar } from "./admin-ui-styles.ts";
+import type { TemplateReconcilePreview } from "./agent-template-reconcile.ts";
 import type { ChatMessage, ChatThread } from "./http-chat-client.ts";
 
 /**
@@ -5339,6 +5341,90 @@ describe("renderAgentDetailSection: template setting drift", () => {
     expect(html).toContain("Follow template again");
     expect(html).not.toContain("Stop following template");
     expect(html).not.toContain(`/template/reset"`);
+  });
+
+  test("an entry without an action counts as apply", () => {
+    const html = render({
+      detached: false,
+      settingDrift: DRIFT.map(({ action: _a, ...d }) => d) as never,
+    });
+    expect(html).toContain('id="template-setting-drift"');
+  });
+});
+
+// ─── renderTemplateSyncPage: settings ─────────────────────────────────────────
+
+describe("renderTemplateSyncPage: settings", () => {
+  const zero = { created: 0, updated: 0, adopted: 0, deleted: 0 };
+  const render = (settings: TemplateReconcilePreview["settings"]) =>
+    renderTemplateSyncPage(USER_NAME, {
+      agent: { id: AGENT.id, name: AGENT.name },
+      detached: false,
+      preview: {
+        agentId: AGENT.id,
+        status: "reconciled",
+        counts: { env: zero, tool: zero, plugin: zero, cron: zero },
+        systemCrons: { created: 0, updated: 0, deleted: 0 },
+        conflicts: [],
+        toolsEmptyGuarded: false,
+        settings,
+        leftAlone: { env: 0, tool: 0, plugin: 0, cron: 0, marketplace: 0 },
+      },
+    });
+
+  test("shows apply, leave and adopt and hides unchanged", () => {
+    const html = render([
+      {
+        key: "restrictSlackToMembers",
+        action: "apply",
+        agentValue: false,
+        templateValue: true,
+      },
+      {
+        key: "reviewOnRequest",
+        action: "leave",
+        agentValue: false,
+        templateValue: true,
+      },
+      {
+        key: "restrictSlackToMembers",
+        action: "adopt",
+        agentValue: true,
+        templateValue: true,
+      },
+      {
+        key: "reviewOnRequest",
+        action: "unchanged",
+        agentValue: true,
+        templateValue: true,
+      },
+    ]);
+    const items = html.match(/<li data-setting-action="[^"]+">.*?<\/li>/g);
+    expect(items?.length).toBe(3);
+    expect(items?.[0]).toContain('data-setting-action="apply"');
+    expect(items?.[0]).toContain("Restrict Slack to members");
+    expect(items?.[0]).toContain("will become");
+    expect(items?.[1]).toContain('data-setting-action="leave"');
+    expect(items?.[1]).toContain("Review on request");
+    expect(items?.[1]).toContain("customized on the agent");
+    expect(items?.[1]).toContain("left as is");
+    expect(items?.[2]).toContain('data-setting-action="adopt"');
+    expect(items?.[2]).toContain("recorded as applied");
+    expect(html).not.toContain('data-setting-action="unchanged"');
+    expect(html).not.toContain("No settings differ from the template.");
+  });
+
+  test("only unchanged settings show the no-difference note", () => {
+    const html = render([
+      {
+        key: "reviewOnRequest",
+        action: "unchanged",
+        agentValue: true,
+        templateValue: true,
+      },
+    ]);
+    expect(html).toContain("No settings differ from the template.");
+    expect(html).not.toContain("data-setting-action");
   });
 });
 
