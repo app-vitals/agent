@@ -20,6 +20,7 @@
 
 import { z } from "zod";
 import type { PrismaClient } from "../prisma/client/client.ts";
+import type { AccountImageService } from "./account-images.ts";
 import { requireSettingAccount } from "./account-scoped-settings.ts";
 import { getTemplateField } from "./agent-template-fields.ts";
 import { assertTemplateRepoKey } from "./agent-template-repos.ts";
@@ -241,6 +242,41 @@ export function normalizeTemplateItem(
   return { kind: item.kind, key, payload: parsed.data };
 }
 
+/**
+ * CFGUX-8.5: throws UnprocessableEntityError (422) unless every `imageId`
+ * setting among `items` names an image of `accountId`. A foreign, unknown or
+ * deleted id is the same 422; with no image service wired, an image cannot be
+ * templated at all.
+ */
+export async function assertTemplateImagesInAccount(
+  items: readonly { kind: string; key: string; payload: unknown }[],
+  accountId: string,
+  images: Pick<AccountImageService, "get"> | undefined,
+): Promise<void> {
+  for (const item of items) {
+    if (item.kind !== "setting" || item.key !== "imageId") continue;
+    const id = (item.payload as { value?: unknown }).value;
+    if (typeof id !== "string") continue;
+    if (!images) {
+      throw new UnprocessableEntityError(
+        "image templates are not configured on this deployment",
+      );
+    }
+    const found = await images.get(accountId, id).then(
+      () => true,
+      (err: unknown) => {
+        if (err instanceof NotFoundError) return false;
+        throw err;
+      },
+    );
+    if (!found) {
+      throw new UnprocessableEntityError(
+        "imageId must name an image of the template's account",
+      );
+    }
+  }
+}
+
 // ─── Service ──────────────────────────────────────────────────────────────────
 
 type TemplateRow = {
@@ -281,6 +317,12 @@ export class AgentTemplateService {
       AgentPhaseMethodologyServiceLike,
       "validate"
     >,
+    /**
+     * CFGUX-8.5: resolves an account image so a template can only carry an
+     * image of its own account. Optional (additive); absent means an image
+     * setting is rejected.
+     */
+    private accountImages?: Pick<AccountImageService, "get">,
   ) {}
 
   /** Best-effort fan-out: the template write already committed. */
@@ -474,6 +516,7 @@ export class AgentTemplateService {
     });
 
     await this.assertAccountExists(accountId);
+    await assertTemplateImagesInAccount(items, accountId, this.accountImages);
 
     let outcome: { template: TemplateView; created: boolean };
     try {
@@ -539,6 +582,11 @@ export class AgentTemplateService {
   ): Promise<TemplateView> {
     const existing = await this.load(actor, templateId);
     const item = normalizeTemplateItem(input, this.phaseMethodology);
+    await assertTemplateImagesInAccount(
+      [item],
+      existing.accountId,
+      this.accountImages,
+    );
     const prior = existing.items.find(
       (it) => it.kind === item.kind && it.key === item.key,
     );
@@ -628,6 +676,7 @@ export class AgentTemplateService {
     });
 
     await this.assertAccountExists(accountId);
+    await assertTemplateImagesInAccount(items, accountId, this.accountImages);
     const result = await this.prisma.$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT pg_advisory_xact_lock(${MANAGED_ITEMS_LOCK_KEY}::bigint)::text`;

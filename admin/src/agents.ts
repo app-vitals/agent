@@ -77,6 +77,8 @@ interface CreateAgentInput {
   minConfidence?: number;
   maxFindings?: number;
   cleanupAfterDays?: number;
+  /** CFGUX-8.5: template-seeded account image id; omitted means the platform default. */
+  imageId?: string;
   /** Owning Account. Required: an agent always belongs to an account. */
   accountId: string;
   /** Owner's email (PAI-1.2). Already normalized by createAgent(); omitted means no owner. */
@@ -451,6 +453,7 @@ export class AgentService {
         ...(input.cleanupAfterDays !== undefined
           ? { cleanupAfterDays: input.cleanupAfterDays }
           : {}),
+        ...(input.imageId !== undefined ? { imageId: input.imageId } : {}),
         accountId: input.accountId,
         ...(input.ownerEmail !== undefined
           ? { ownerEmail: input.ownerEmail }

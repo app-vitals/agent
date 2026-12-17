@@ -58,6 +58,7 @@ import type {
   PrismaClient,
 } from "../prisma/client/client.ts";
 import { applySystemCronDefaults, isValidCron } from "./agent-cron-jobs.ts";
+import type { AgentImageApplier } from "./agent-image-assignment.ts";
 import { isOrgRepo } from "@app-vitals/agent-lib/org-repo";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import { isRuntimeCredentialName } from "./agent-runtime-credentials.ts";
@@ -123,7 +124,9 @@ export interface TemplateReconcileConflict {
     | "invalid_cron_schedule"
     | "denylisted_env_key"
     | "marketplace_conflict"
-    | "phase_methodology_conflict";
+    | "phase_methodology_conflict"
+    /** CFGUX-8.5: the template's image no longer exists in the agent's account. */
+    | "image_deleted";
 }
 
 export interface TemplateReconcilePhaseMethodology
@@ -193,6 +196,8 @@ export interface TemplateReconcileSyncResult extends TemplateReconcileResult {
   settings: TemplateFieldClassification[];
   /** CFGUX-8.4: the repos Sync added and what it left alone. */
   repos?: TemplateRepoPlan;
+  /** CFGUX-8.5: the image assignment's workload warning, when it had one. */
+  warning?: string;
 }
 
 /** The agent's rows (after a reconcile) that leftAloneCounts() looks at. */
@@ -366,6 +371,20 @@ function settingsOf(
   return out;
 }
 
+/** True when `imageId` is an image of `accountId` (CFGUX-8.5). */
+async function imageInAccount(
+  db: PrismaTransactionClient,
+  accountId: string | null | undefined,
+  imageId: string,
+): Promise<boolean> {
+  if (!accountId) return false;
+  const row = await db.accountImage.findFirst({
+    where: { id: imageId, accountId },
+    select: { id: true },
+  });
+  return row !== null;
+}
+
 /**
  * The merged phaseMethodology items as port entries. Always the full list,
  * even for a narrowed reset: the port deletes template rows not in it.
@@ -391,6 +410,17 @@ export class AgentTemplateReconcileService {
     private specialtyDefaults: SpecialtyDefaultsResolver = () => undefined,
     private phaseMethodology?: AgentPhaseMethodologyServiceLike,
   ) {}
+
+  /**
+   * CFGUX-8.5: the service Sync assigns a template image through (the one the
+   * agent image API uses, so the workload update and warning match). Absent,
+   * Sync writes the column only.
+   */
+  private imageApplier?: AgentImageApplier;
+
+  setImageApplier(applier?: AgentImageApplier): void {
+    this.imageApplier = applier;
+  }
 
   /** Late-bind the port: extensions resolve after this service is built. */
   setPhaseMethodologyPort(port?: AgentPhaseMethodologyServiceLike): void {
@@ -453,26 +483,38 @@ export class AgentTemplateReconcileService {
    * and tombstones stay; templateDetached is never changed.
    */
   async sync(agentId: string): Promise<TemplateReconcileSyncResult> {
+    let imageToApply: string | undefined;
     const { out, settings, repos } = await this.prisma.$transaction(
       async (tx) => {
         const r = await this.runWithSettings(tx, agentId);
+        // The image goes through the agent image service after this commit
+        // (it writes the same row and reconciles the workload); its record
+        // entry is written once it has been applied.
+        const viaService = (c: TemplateFieldClassification): boolean =>
+          c.action === "apply" &&
+          c.key === "imageId" &&
+          this.imageApplier !== undefined;
         const apply = r.settings.filter((c) => c.action === "apply");
         const adopt = r.settings.filter((c) => c.action === "adopt");
+        const direct = apply.filter((c) => !viaService(c));
+        imageToApply = apply.find(viaService)?.templateValue as
+          | string
+          | undefined;
         const repoChanged =
           r.repos.add.length > 0 ||
           !sameRepoList(r.repos.nextApplied, appliedRepos(r.applied));
-        if (apply.length > 0 || adopt.length > 0 || repoChanged) {
+        if (direct.length > 0 || adopt.length > 0 || repoChanged) {
           const data: Record<string, unknown> = {};
           const applied: Record<string, unknown> = {
             ...r.applied,
           };
-          for (const c of apply) {
+          for (const c of direct) {
             Object.assign(
               data,
               getTemplateField(c.key)?.toUpdate(c.templateValue),
             );
           }
-          for (const c of [...apply, ...adopt])
+          for (const c of [...direct, ...adopt])
             applied[c.key] = c.templateValue;
           if (repoChanged) {
             if (r.repos.add.length > 0) {
@@ -491,8 +533,33 @@ export class AgentTemplateReconcileService {
         return r;
       },
     );
+    let warning: string | undefined;
+    if (imageToApply !== undefined && this.imageApplier) {
+      warning = await this.imageApplier(agentId, imageToApply);
+      const row = await this.prisma.agent.findUnique({
+        where: { id: agentId },
+        select: { templateApplied: true },
+      });
+      const record = row?.templateApplied;
+      await this.prisma.agent.update({
+        where: { id: agentId },
+        data: {
+          templateApplied: {
+            ...(record && typeof record === "object" && !Array.isArray(record)
+              ? (record as Record<string, unknown>)
+              : {}),
+            imageId: imageToApply,
+          } as Prisma.InputJsonObject,
+        },
+      });
+    }
     await this.applyPhases(out, "applyTemplate");
-    return { ...out.result, settings, repos };
+    return {
+      ...out.result,
+      settings,
+      repos,
+      ...(warning ? { warning } : {}),
+    };
   }
 
   /** Shared by preview() and sync(): the reconcile plus the setting classification. */
@@ -522,9 +589,23 @@ export class AgentTemplateReconcileService {
     // registry, so no coding-owned column is named here.
     const agent = await tx.agent.findUnique({ where: { id: agentId } });
     if (!agent) throw new NotFoundError(`agent ${agentId} not found`);
+    const wanted = settingsOf(out.merged.setting.values());
+    // CFGUX-8.5: a template image deleted from the account is a conflict,
+    // not applied (preview and sync alike).
+    if (
+      typeof wanted.imageId === "string" &&
+      !(await imageInAccount(tx, agent.accountId, wanted.imageId))
+    ) {
+      delete wanted.imageId;
+      out.result.conflicts.push({
+        kind: "setting",
+        key: "imageId",
+        reason: "image_deleted",
+      });
+    }
     const settings = classifyTemplateSettings(
       agent,
-      settingsOf(out.merged.setting.values()),
+      wanted,
       agent.templateApplied,
     );
     const rec = agent.templateApplied;
@@ -671,7 +752,19 @@ export class AgentTemplateReconcileService {
     scope: { accountId: string | null; specialty: string },
     tx?: PrismaTransactionClient,
   ): Promise<TemplateSettingValues> {
-    return settingsOf(await this.resolveSettingItems(scope, tx));
+    const settings = settingsOf(await this.resolveSettingItems(scope, tx));
+    // CFGUX-8.5: a template image deleted from the account is not seeded.
+    if (
+      typeof settings.imageId === "string" &&
+      !(await imageInAccount(
+        (tx ?? this.prisma) as PrismaTransactionClient,
+        scope.accountId,
+        settings.imageId,
+      ))
+    ) {
+      delete settings.imageId;
+    }
+    return settings;
   }
 
   /**

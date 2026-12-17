@@ -47,6 +47,13 @@ export interface TemplateScopeOption {
   label: string;
 }
 
+export interface TemplateImageOption {
+  id: string;
+  label: string;
+  /** False for an image that has no resolved digest yet (cannot be assigned). */
+  selectable: boolean;
+}
+
 export interface TemplateItemRow {
   kind: AgentTemplateItemKind;
   key: string;
@@ -82,6 +89,11 @@ export interface TemplatesPageOpts {
   /** Items of the template at the selected scope (empty when none exists yet). */
   items: TemplateItemRow[];
   templateExists: boolean;
+  /**
+   * CFGUX-8.5: the selected account's images for the image select. Absent
+   * (no image service) hides the select.
+   */
+  accountImages?: TemplateImageOption[];
   /**
    * The selected agent type's specialist defaults, shown as read-only
    * "Built-in" rows (crons, tools, plugins). Absent with no type selected.
@@ -218,7 +230,8 @@ type SettingGroup =
   | "github-app"
   | "restrict-slack"
   | "review-on-request"
-  | "policy-settings";
+  | "policy-settings"
+  | "image";
 
 /** The policy fields the Policy section's settings card edits (CFGUX-8.3). */
 const POLICY_SETTING_KEYS: string[] = [
@@ -256,6 +269,14 @@ const SETTING_CARDS: Record<
     key: "Setting",
     ph: "reviewOnRequest",
     keys: ["reviewOnRequest"],
+  },
+  image: {
+    id: "template-setting-image",
+    title:
+      "Agent image (applied at creation; Sync updates agents that still hold the last applied image)",
+    key: "Setting",
+    ph: "imageId",
+    keys: ["imageId"],
   },
   "policy-settings": {
     id: "template-setting-policy",
@@ -406,6 +427,40 @@ function kindCard(
     </div>`;
 }
 
+/**
+ * CFGUX-8.5: the agent image select on the Environment & repos card: the
+ * account's images plus the platform default (which stores no image).
+ */
+function imageCard(o: TemplatesPageOpts): string {
+  if (!o.accountImages) return "";
+  const card = SETTING_CARDS.image;
+  const current = str(
+    o.items.find((i) => i.kind === "setting" && i.key === "imageId")?.payload
+      .value,
+  );
+  const known = new Set(o.accountImages.map((i) => i.id));
+  const opts = o.accountImages
+    .filter((i) => i.selectable || i.id === current)
+    .map(
+      (i) =>
+        `<option value="${escapeHtml(i.id)}"${i.id === current ? " selected" : ""}>${escapeHtml(i.label)}</option>`,
+    )
+    .join("");
+  const deleted =
+    current !== "" && !known.has(current)
+      ? `<option value="${escapeHtml(current)}" selected>Deleted image (${escapeHtml(current)})</option>`
+      : "";
+  return `<div class="card" id="${card.id}">
+      <div class="card-title">${card.title}</div>
+      <form method="POST" action="${BASE}/items" class="template-item" data-kind="setting" data-key="imageId" style="display:grid;gap:6px;max-width:480px">
+        ${scopeFields(o)}<input type="hidden" name="kind" value="setting" /><input type="hidden" name="key" value="imageId" />
+        <label class="form-label" for="template-image">Image</label>
+        <select id="template-image" name="value" class="form-input"><option value=""${current === "" ? " selected" : ""}>Platform default</option>${opts}${deleted}</select>
+        <div><button type="submit" class="btn btn-primary">Save image</button></div>
+      </form>
+    </div>`;
+}
+
 interface TemplateCardSpec {
   kind: TemplateItemRow["kind"];
   group?: SettingGroup;
@@ -417,7 +472,14 @@ const TEMPLATE_SECTIONS: {
   cards: TemplateCardSpec[];
 }[] = [
   { section: "automation", cards: [{ kind: "cron" }] },
-  { section: "environment", cards: [{ kind: "env" }, { kind: "repo" }] },
+  {
+    section: "environment",
+    cards: [
+      { kind: "env" },
+      { kind: "repo" },
+      { kind: "setting", group: "image" },
+    ],
+  },
   {
     section: "integrations",
     cards: [{ kind: "tool" }, { kind: "plugin" }, { kind: "marketplace" }],
@@ -442,7 +504,7 @@ const TEMPLATE_SECTIONS: {
 function sectionsHtml(o: TemplatesPageOpts): string {
   return TEMPLATE_SECTIONS.map(
     (s) =>
-      `<h2 class="settings-section-title" id="template-section-${s.section}">${escapeHtml(AGENT_SECTION_LABELS[s.section])}</h2>\n${s.cards.map((c) => kindCard(o, c.kind, c.group)).join("\n")}`,
+      `<h2 class="settings-section-title" id="template-section-${s.section}">${escapeHtml(AGENT_SECTION_LABELS[s.section])}</h2>\n${s.cards.map((c) => (c.group === "image" ? imageCard(o) : kindCard(o, c.kind, c.group))).join("\n")}`,
   ).join("\n");
 }
 

@@ -23,21 +23,12 @@
  * the credential and routes to the upstream; route limits live upstream: the
  * admin tools-token table (tools-token-policy.ts), the task-store token scope
  * and chat ownership.
- *
- * `deriveAdminPolicy`, `TASK_STORE_POLICY` and `CHAT_POLICY` remain exported
- * but no generated route uses them.
  */
 
-import { ruleMatches } from "@app-vitals/agent-lib/route-policy";
 import type {
   CreateAgentCredentialRouteInput,
   CredentialRoutePolicy,
-  CredentialRouteRule,
 } from "./agent-credential-routes.ts";
-import {
-  TOOLS_TOKEN_POLICY,
-  type ToolsTokenPolicyRule,
-} from "./tools-token-policy.ts";
 
 // biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const DEFAULT_CREDENTIAL_ROUTE_NAMES = [
@@ -74,184 +65,7 @@ export interface DefaultCredentialRoutesOptions {
   names?: readonly DefaultCredentialRouteName[];
 }
 
-// ─── Admin policy derived from the tools-token table (unused by generated routes) ─────────────────────
-
 const AGENT_ID_RE = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
-
-/** One allow rule that the broker policy cannot carry without allowing a denied call. */
-export interface NarrowedRule {
-  rule: ToolsTokenPolicyRule;
-  /** The explicit deny rule it collided with. */
-  conflictsWith: ToolsTokenPolicyRule;
-}
-
-export interface DerivedAdminPolicy {
-  policy: CredentialRoutePolicy;
-  /** Allow rules left out of the policy (deny wins). */
-  narrowed: NarrowedRule[];
-}
-
-function concretize(path: string, agentId: string): string {
-  return path
-    .split("/")
-    .map((seg) =>
-      seg === "{id}" ? agentId : /^\{[^}]+\}$/.test(seg) ? "{}" : seg,
-    )
-    .join("/");
-}
-
-/** True when some concrete path matches both templates (`{}` is one segment). */
-function templatesOverlap(
-  a: { path: string; subpaths?: boolean },
-  b: { path: string; subpaths?: boolean },
-): boolean {
-  const as = a.path.split("/");
-  const bs = b.path.split("/");
-  const common = Math.min(as.length, bs.length);
-  for (let i = 0; i < common; i++) {
-    if (as[i] !== bs[i] && as[i] !== "{}" && bs[i] !== "{}") return false;
-  }
-  if (as.length === bs.length) return true;
-  // Different depth: the shorter one must cover the longer with subpaths.
-  return as.length < bs.length ? !!a.subpaths : !!b.subpaths;
-}
-
-function toBrokerPattern(rule: ToolsTokenPolicyRule, agentId: string): string {
-  const base = rule.path
-    .split("/")
-    .map((seg) =>
-      seg === "{id}" ? agentId : /^\{[^}]+\}$/.test(seg) ? "*" : seg,
-    )
-    .join("/");
-  return rule.subpaths ? `${base}/**` : base;
-}
-
-/**
- * A broker policy for one agent's admin route derived from TOOLS_TOKEN_POLICY.
- * No longer applied to generated routes (route limits live in the upstream's
- * tools-token table). Throws when the agent id is not a plain path segment.
- */
-export function deriveAdminPolicy(
-  agentId: string,
-  table: readonly ToolsTokenPolicyRule[] = TOOLS_TOKEN_POLICY,
-): DerivedAdminPolicy {
-  if (!AGENT_ID_RE.test(agentId)) {
-    throw new Error("agentId must be a plain path segment");
-  }
-  const allows = table.filter((r) => r.decision === "allow");
-  const denies = table.filter((r) => r.decision === "deny");
-  const narrowed: NarrowedRule[] = [];
-  const rules: CredentialRouteRule[] = [];
-  for (const rule of allows) {
-    const method = rule.method.toUpperCase();
-    const mine = {
-      path: concretize(rule.path, agentId),
-      subpaths: rule.subpaths,
-    };
-    // Pairs are exact, so only a deny on the same method can collide (deny wins).
-    const conflict = denies.find(
-      (d) =>
-        d.method.toUpperCase() === method &&
-        templatesOverlap(mine, {
-          path: concretize(d.path, agentId),
-          subpaths: d.subpaths,
-        }),
-    );
-    if (conflict) {
-      narrowed.push({ rule, conflictsWith: conflict });
-      continue;
-    }
-    const path = toBrokerPattern(rule, agentId);
-    if (!rules.some((r) => r.method === method && r.path === path)) {
-      rules.push({ method, path });
-    }
-  }
-  // Pairs only: the methods x paths grid stays empty so nothing is allowed
-  // on a path the table does not list under that method.
-  return { policy: { methods: [], paths: [], rules }, narrowed };
-}
-
-// ─── Task-store and chat allowlists ──────────────────────────────────────────
-
-/**
- * Not applied by the generated task-store route (limits live in the
- * task-store token scope). Task-store calls made by the shipped skills (GET/POST/PATCH on the path
- * list, plus one PUT pair). `*` is one segment. Assumption: the task-store
- * spec is not in this repo, so this is the evidenced set, not the full API;
- * extend it when a skill needs more.
- *
- * Absent on purpose:
- * - `/tokens` (minting) and `/admin/**`.
- * - system-cron fire/patch: scheduler-only.
- * - DELETE on every path: the plugin never sends one. The plan lock is taken
- *   with POST on the session lock path and released by the plan POST or by
- *   expiry (plan-session Step 0.5 has no release step).
- * - PUT everywhere except the review-id write below.
- */
-export const TASK_STORE_POLICY: CredentialRoutePolicy = {
-  methods: ["GET", "POST", "PATCH"],
-  paths: [
-    "/tasks",
-    "/tasks/bulk",
-    "/tasks/*",
-    "/tasks/*/claim",
-    "/tasks/*/heartbeat",
-    "/tasks/*/release",
-    "/tasks/*/unblock",
-    "/prs",
-    "/prs/claim",
-    "/prs/*",
-    "/prs/*/heartbeat",
-    "/prs/*/release",
-    "/prs/*/findings",
-    "/prs/*/patch",
-    "/prs/*/unblock",
-    "/prs/*/complete",
-    "/sessions",
-    "/sessions/*",
-    "/sessions/*/plan",
-    "/sessions/*/lock",
-    "/verification-checks",
-    "/patrol-findings",
-    "/patrol-findings/batch",
-    "/documents",
-    "/cron-runs",
-    "/system-crons",
-    "/system-crons/*/last-trigger",
-    "/system-crons/*/triggers",
-  ],
-  // Exact method/path pairs, so each allows one method on one path: the
-  // review-pass record, the posted review id (the only PUT), plan document
-  // updates and task completion, plus three GET-only calls: the plan scope
-  // check, the agent's own record and the health probe.
-  //
-  // Keeping this list complete: grep the plugin's task-store calls
-  // (`$SHIPWRIGHT_TASK_STORE_URL/...` in plugins/shipwright commands, skills and
-  // references) and compare each method/path against this table. Paths built
-  // from a shell variable are easy to miss (`/sessions/preflight/scope` was),
-  // so also search for the variable's assignments. Do not allow a wildcard
-  // under `/sessions` or `/agents`; list each pair.
-  rules: [
-    { method: "GET", path: "/sessions/preflight/scope" },
-    { method: "GET", path: "/agents" },
-    { method: "GET", path: "/health" },
-    { method: "POST", path: "/prs/*/review-passes" },
-    { method: "PUT", path: "/prs/*/review-passes/*/github-review-id" },
-    { method: "PATCH", path: "/documents/*" },
-    { method: "POST", path: "/tasks/*/complete" },
-  ],
-};
-
-/**
- * Not applied by the generated chat route (limits live in chat ownership).
- * Chat service: every non-token route in chat/openapi.json lives under
- * `/threads`. Token routes (`/tokens`, `/tokens/{id}`) are outside it, and
- * DELETE is not allowed.
- */
-export const CHAT_POLICY: CredentialRoutePolicy = {
-  methods: ["GET", "POST", "PATCH"],
-  paths: ["/threads", "/threads/**"],
-};
 
 /** Policy of the generated api routes: every method and path. */
 const ALLOW_ALL_POLICY: CredentialRoutePolicy = {
@@ -528,42 +342,4 @@ export function generatePlatformCredentialRoutes(
     routes.push(generateGhCredentialRoute());
   }
   return routes;
-}
-
-// ─── Policy decisions (used by tests and operators) ──────────────────────────
-
-/** The broker's decision for method+path under a route policy. */
-export function brokerDecision(
-  policy: CredentialRoutePolicy,
-  method: string,
-  path: string,
-): "allow" | "deny" {
-  // Same translation the broker applies (runtime/credential-broker-policy.ts).
-  return policyAllowsLocal(policy, method, path) ? "allow" : "deny";
-}
-
-function policyAllowsLocal(
-  policy: CredentialRoutePolicy,
-  method: string,
-  path: string,
-): boolean {
-  const upper = method.toUpperCase();
-  const matches = (p: string, m: string): boolean => {
-    if (m !== "*" && m.toUpperCase() !== upper) return false;
-    const subpaths = p.endsWith("/**");
-    const base = subpaths ? p.slice(0, -3) : p;
-    const template = base
-      .split("/")
-      .map((s) => (s === "*" ? "{seg}" : s))
-      .join("/");
-    return ruleMatches(
-      { method: upper, path: template, subpaths },
-      upper,
-      path,
-    );
-  };
-  return (
-    policy.paths.some((p) => policy.methods.some((m) => matches(p, m))) ||
-    (policy.rules ?? []).some((r) => matches(r.path, r.method))
-  );
 }

@@ -51,6 +51,7 @@ import {
 } from "./account-service-allowlist.ts";
 import type { IsAdminSession } from "./admin-session.ts";
 import { reconcileAgentAfterWorkloadChange } from "./agent-account-assignment.ts";
+import { IMAGE_UPDATED_REASON } from "./agent-image-assignment.ts";
 import {
   type AgentAskDeps,
   type AskChatClient,
@@ -1933,6 +1934,7 @@ const TemplateReconcileResultSchema = z
           "denylisted_env_key",
           "marketplace_conflict",
           "phase_methodology_conflict",
+          "image_deleted",
         ]),
       }),
     ),
@@ -3465,7 +3467,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const workloadReasons = [
       ...(body.accountId !== undefined ? ["account updated"] : []),
       ...(body.imageId !== undefined && body.imageId !== previousImageId
-        ? ["image updated"]
+        ? [IMAGE_UPDATED_REASON]
         : []),
       ...(services !== undefined ? ["services updated"] : []),
       ...(previousSpecialty !== undefined ? ["specialty updated"] : []),

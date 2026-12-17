@@ -129,6 +129,27 @@ RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
     && apt-get install -y --no-install-recommends gh \
     && rm -rf /var/lib/apt/lists/*
 
+# Install gitleaks (secret scanner) from a pinned release, sha256-verified per
+# architecture. Same version and amd64 checksum as the CI secret-scan step
+# (.github/workflows/ci.yml); keep them in step. Installed as root into
+# /usr/local/bin so the non-root runtime user can run it.
+# renovate: datasource=github-releases depName=gitleaks/gitleaks
+ARG GITLEAKS_VERSION=8.30.1
+ARG GITLEAKS_SHA256_AMD64=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+ARG GITLEAKS_SHA256_ARM64=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
+RUN case "$(dpkg --print-architecture)" in \
+      amd64) GL_ARCH=x64; GL_SHA256="${GITLEAKS_SHA256_AMD64}" ;; \
+      arm64) GL_ARCH=arm64; GL_SHA256="${GITLEAKS_SHA256_ARM64}" ;; \
+      *) echo "Unsupported architecture for gitleaks: $(dpkg --print-architecture) (supported: amd64, arm64)" >&2; exit 1 ;; \
+    esac \
+    && archive="gitleaks_${GITLEAKS_VERSION}_linux_${GL_ARCH}.tar.gz" \
+    && curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 15 -o "/tmp/${archive}" \
+      "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}" \
+    && echo "${GL_SHA256}  /tmp/${archive}" | sha256sum -c - \
+    && tar -xzf "/tmp/${archive}" -C /usr/local/bin gitleaks \
+    && rm "/tmp/${archive}" \
+    && gitleaks version
+
 # Install the mise binary to a world-executable location (NOT /root, so the
 # non-root runtime user can invoke it). Downloaded to a file first (rather than
 # piped straight into sh) so curl's own exit code gates the step — dash (this
