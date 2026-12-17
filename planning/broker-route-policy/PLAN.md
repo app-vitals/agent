@@ -73,3 +73,36 @@ Task 1.1 re-runs this with `file:line` and checks each against the handler gate.
 
 Not carried: the merged eligible-queue endpoint (see Design); task-store and chat
 service rule audits (decided out of scope); follow-up verification tasks.
+
+## Pass 2 — 2026-12-17 — no spec (amendment)
+
+### Why
+
+Task 1.3 removes exported names from the agent package, which the
+breaking-change gate classifies as breaking. The gate requires a downstream task
+for every consumer the conductor lookup returns, gated on `1.3@released`.
+
+### Tasks
+
+The lookup returned two consumers. Each gets one task that bumps the platform
+dependency and adapts to the removal in a single PR, on the branch the lookup
+named.
+
+| Task | Repo | Branch | Depends on |
+|------|------|--------|------------|
+| broker-route-policy-3.1 | app-vitals/specialists | chore/agent-base-tag | 1.3@released |
+| broker-route-policy-3.2 | app-vitals/shipwright | chore/platform-release | 1.3@released |
+
+The `@released` flag was verified before use: tasks with a non-null `releasedAt`
+exist in both consumer repos (45 and 197).
+
+```
+1.3 remove derivation + exports ──@released──┬─ 3.1 specialists bump
+                                             └─ 3.2 shipwright bump
+```
+
+### Breaking Change Safety
+
+Both tasks are the migrate step for 1.3's removal. 2.1 already removes
+shipwright's use of the removed exports, so 3.2 is the dependency bump only.
+Safe to deploy standalone: yes.
