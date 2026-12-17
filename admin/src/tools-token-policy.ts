@@ -549,6 +549,13 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
     decision: A,
     note: "allowed with env blanked (blankEnvForToolsToken)",
   },
+  // Outside /agents/**: denied by default, so a tools-token read here needs a rule.
+  {
+    method: "GET",
+    path: "/doc",
+    decision: A,
+    note: "platform OpenAPI document (flag-gated); the agent-admin skill reads it",
+  },
 ];
 
 // ─── Runtime-kind denylist ────────────────────────────────────────────────────

@@ -123,6 +123,16 @@ describe("toolsTokenDecision", () => {
     }
   });
 
+  it("allows GET /doc only; other methods and sibling paths stay denied", () => {
+    expect(toolsTokenDecision("GET", "/doc")).toBe("allow");
+    expect(toolsTokenDecision("GET", "/doc/")).toBe("allow");
+    for (const m of ["POST", "PUT", "PATCH", "DELETE"]) {
+      expect(toolsTokenDecision(m, "/doc")).toBe("deny");
+    }
+    expect(toolsTokenDecision("GET", "/doc/other")).toBe("deny");
+    expect(toolsTokenDecision("GET", "/docs")).toBe("deny");
+  });
+
   it("an extension allow rule counts as a declaration; deny wins over allow", () => {
     const allow = {
       method: "GET",

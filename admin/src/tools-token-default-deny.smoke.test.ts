@@ -63,4 +63,9 @@ describe("tools token default-deny outside /agents", () => {
   it("tools token passes where a rule allows it", async () => {
     expect((await call("/allowed-thing", TOOLS)).status).toBe(200);
   });
+
+  it("tools token can GET /doc (platform table rule) but not write it", async () => {
+    expect((await call("/doc", TOOLS)).status).toBe(200);
+    expect((await call("/doc", TOOLS, "POST")).status).toBe(403);
+  });
 });
