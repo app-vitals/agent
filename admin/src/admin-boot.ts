@@ -93,6 +93,7 @@ import { AgentCronJobService } from "./agent-cron-jobs.ts";
 import { AgentCronRunStatsService } from "./agent-cron-run-stats.ts";
 import { AgentCronRunService } from "./agent-cron-runs.ts";
 import { AgentEnvService } from "./agent-envs.ts";
+import { agentImageApplier } from "./agent-image-assignment.ts";
 import {
   AgentGitHubAppService,
   backfillAgentGitHubAppsFromEnv,
@@ -689,6 +690,11 @@ export async function startAdmin(
     specialtyRegistry,
     templateReconcileService,
     resolvedExtensions.agentPhaseMethodologyService,
+    accountImageService,
+  );
+  // CFGUX-8.5: Sync assigns a template image through the agent image service.
+  templateReconcileService.setImageApplier(
+    agentImageApplier({ agentService, provisioner }),
   );
   const accountImagesDeps = accountRegistryService
     ? {
@@ -949,6 +955,7 @@ export async function startAdmin(
     specialtyDefaults,
     pageHelp: collectPageHelp(extensions),
     templateService,
+    accountImageService,
     allowedServices: {
       allowlist: accountServiceAllowlist,
       adder: allowedServiceAdder,

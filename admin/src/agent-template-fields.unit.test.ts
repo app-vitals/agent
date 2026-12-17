@@ -35,6 +35,37 @@ describe("registry validators", () => {
   });
 });
 
+describe("imageId registry entry (CFGUX-8.5)", () => {
+  const f = getTemplateField("imageId");
+  test("is a text field that accepts a non-empty string only", () => {
+    expect(f?.type).toBe("text");
+    expect(f?.parse("img-1")).toBe("img-1");
+    for (const bad of ["", "  ", " img-1 ", null, 1, true, {}]) {
+      expect(f?.parse(bad)).toBeUndefined();
+    }
+  });
+  test("reads an unset image as null and writes the imageId column", () => {
+    expect(f?.read({})).toBeNull();
+    expect(f?.read({ imageId: null })).toBeNull();
+    expect(f?.read({ imageId: "img-1" })).toBe("img-1");
+    expect(f?.toUpdate("img-2")).toEqual({ imageId: "img-2" });
+  });
+  test("classifies three ways like every other field", () => {
+    const at = (agent: unknown, recorded: unknown) =>
+      classifyTemplateSettings(
+        { imageId: agent },
+        { imageId: "new" },
+        recorded === undefined ? null : { imageId: recorded },
+      )[0]?.action;
+    expect(at("old", "old")).toBe("apply");
+    expect(at("changed", "old")).toBe("leave");
+    expect(at(null, "old")).toBe("leave");
+    expect(at("new", "old")).toBe("adopt");
+    expect(at("new", "new")).toBe("unchanged");
+    expect(at("old", undefined)).toBe("leave");
+  });
+});
+
 describe("templateValuesEqual", () => {
   test("deep, key-order independent", () => {
     expect(templateValuesEqual({ a: 1, b: [1, 2] }, { b: [1, 2], a: 1 })).toBe(

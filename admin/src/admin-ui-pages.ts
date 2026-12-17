@@ -1731,6 +1731,7 @@ export const TEMPLATE_SETTING_LABELS: Record<TemplateSettingKey, string> = {
   maxFindings: "Max findings",
   cleanupAfterDays: "Cleanup after days",
   reviewRetentionDays: "Review retention days",
+  imageId: "Agent image",
 };
 
 export function renderAgentDetailPage(
