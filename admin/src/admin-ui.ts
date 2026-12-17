@@ -4278,8 +4278,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
     const sync = templateReconcile?.sync;
     if (!sync) return new Response("Not found", { status: 404 });
+    let syncWarning: string | undefined;
     try {
       const result = await sync.call(templateReconcile, agentId);
+      // CFGUX-8.5: the template image is saved even when applying it to the
+      // workload failed; surface that as a warning next to the banner.
+      if (typeof result.warning === "string" && result.warning !== "") {
+        syncWarning = result.warning;
+      }
       const written = result.settings.filter(
         (s) => s.action === "apply" || s.action === "adopt",
       );
@@ -4299,7 +4305,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       );
     }
     return c.redirect(
-      agentSectionPath(agentId, "general", { success: "template_synced" }),
+      agentSectionPath(agentId, "general", {
+        success: "template_synced",
+        ...(syncWarning ? { warning: syncWarning } : {}),
+      }),
       302,
     );
   });

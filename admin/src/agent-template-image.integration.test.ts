@@ -310,6 +310,40 @@ describeOrSkip("template agent image (integration)", () => {
       expect(provisioner.reconciled).toEqual([untouched.id]);
     });
 
+    it("keeps the other recorded settings when it records the applied image", async () => {
+      const v1 = await image("1.0");
+      const v2 = await image("2.0");
+      const setBoth = (imageId: string, minConfidence: number) =>
+        templates.replace({ kind: "admin" }, { accountId: home }, [
+          { kind: "setting", key: "imageId", payload: { value: imageId } },
+          {
+            kind: "setting",
+            key: "minConfidence",
+            payload: { value: minConfidence },
+          },
+        ]);
+      await setBoth(v1, 60);
+      const agent = await create({ name: "both-settings" });
+      await inCluster(agent.id);
+      expect((await read(agent.id)).templateApplied).toEqual({
+        imageId: v1,
+        minConfidence: 60,
+      });
+      await setBoth(v2, 70);
+
+      await engine.sync(agent.id);
+      const after = await prisma.agent.findUniqueOrThrow({
+        where: { id: agent.id },
+        select: { imageId: true, minConfidence: true, templateApplied: true },
+      });
+      expect(after).toEqual({
+        imageId: v2,
+        minConfidence: 70,
+        templateApplied: { imageId: v2, minConfidence: 70 },
+      });
+      expect(provisioner.reconciled).toEqual([agent.id]);
+    });
+
     it("adopts an agent that already runs the new template image, without a workload update", async () => {
       const v1 = await image("1.0");
       const v2 = await image("2.0");

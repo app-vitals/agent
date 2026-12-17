@@ -650,6 +650,7 @@ describe("sync with template (preview and apply)", () => {
       scope?: CallerScope;
       noEngine?: boolean;
       throws?: boolean;
+      warning?: string;
     } = {},
   ) {
     const syncs: string[] = [];
@@ -691,7 +692,11 @@ describe("sync with template (preview and apply)", () => {
             sync: async (id: string) => {
               syncs.push(id);
               if (over.throws) throw new Error("sync boom");
-              return { ...PREVIEW_RESULT, settings: drift };
+              return {
+                ...PREVIEW_RESULT,
+                settings: drift,
+                ...(over.warning ? { warning: over.warning } : {}),
+              };
             },
           } as never),
     } as never);
@@ -730,6 +735,27 @@ describe("sync with template (preview and apply)", () => {
     expect(syncs).toEqual([AGENT_ID]);
     const page = await (await get(app, loc)).text();
     expect(page).toContain("Synced with template.");
+  });
+
+  it("a sync whose workload update failed shows the warning next to the banner", async () => {
+    const warning =
+      "image updated, but reconciling the agent workload failed: cluster unreachable";
+    const { app, syncs } = setup({ warning });
+    const res = await post(app, PREVIEW);
+    expect(res.status).toBe(302);
+    const loc = res.headers.get("Location") ?? "";
+    expect(loc).toContain("success=template_synced");
+    expect(new URL(loc, "http://x").searchParams.get("warning")).toBe(warning);
+    expect(syncs).toEqual([AGENT_ID]);
+    const page = await (await get(app, loc)).text();
+    expect(page).toContain("Synced with template.");
+    expect(page).toContain("cluster unreachable");
+  });
+
+  it("a sync without a warning adds no warning to the redirect", async () => {
+    const { app } = setup();
+    const loc = (await post(app, PREVIEW)).headers.get("Location") ?? "";
+    expect(loc).not.toContain("warning=");
   });
 
   it("a detached agent can be synced and stays detached", async () => {
