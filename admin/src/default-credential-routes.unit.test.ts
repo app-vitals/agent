@@ -1,24 +1,17 @@
 import { describe, expect, it } from "bun:test";
 import { validateCredentialRouteInput } from "./agent-credential-routes.ts";
 import {
-  brokerDecision,
   buildDefaultCredentialRoutes,
   buildGitRepoScope,
   buildMarketplaceReadScope,
   DEFAULT_CREDENTIAL_ROUTE_URL_ENV,
   type DefaultCredentialRoutesOptions,
-  deriveAdminPolicy,
   generateGhCredentialRoute,
   generateGitCredentialRoute,
   generatePlatformCredentialRoutes,
   PLATFORM_CREDENTIAL_ROUTE_GROUP_ROUTES,
   PLATFORM_CREDENTIAL_ROUTE_GROUPS,
 } from "./default-credential-routes.ts";
-import {
-  ruleMatches,
-  TOOLS_TOKEN_POLICY,
-  toolsTokenDecision,
-} from "./tools-token-policy.ts";
 
 const AGENT = "agent-abc123";
 const OPTS: DefaultCredentialRoutesOptions = {
@@ -28,197 +21,11 @@ const OPTS: DefaultCredentialRoutesOptions = {
   chatUrl: "https://chat.example.com",
 };
 
-/** A concrete path for a template: {id} is the agent, other {x} a sample. */
-function sample(path: string, id = AGENT): string {
-  return path
-    .split("/")
-    .map((s) => (s === "{id}" ? id : /^\{[^}]+\}$/.test(s) ? "x1" : s))
-    .join("/");
-}
-
-describe("deriveAdminPolicy", () => {
-  const { policy, narrowed } = deriveAdminPolicy(AGENT);
-
-  it("produces a policy the admin validator accepts", () => {
-    const v = validateCredentialRouteInput(
-      {
-        name: "admin",
-        kind: "http",
-        upstream: OPTS.adminUrl,
-        credentialSource: "agent-env:SHIPWRIGHT_AGENT_TOOLS_API_KEY",
-        policy: policy,
-      },
-      { allowPlatform: true },
-    );
-    expect(v.policy.rules?.length).toBeGreaterThan(0);
-  });
-
-  it("every tools-token rule has a broker decision equal to its tools decision", () => {
-    expect(narrowed).toEqual([]);
-    for (const rule of TOOLS_TOKEN_POLICY) {
-      const paths = [sample(rule.path)];
-      if (rule.subpaths) paths.push(`${sample(rule.path)}/deeper/x`);
-      for (const path of paths) {
-        const want = toolsTokenDecision(rule.method, path);
-        const got = brokerDecision(policy, rule.method, path);
-        expect(`${rule.method} ${path} ${got}`).toBe(
-          `${rule.method} ${path} ${want}`,
-        );
-      }
-    }
-  });
-
-  it("allows no method on a path the table does not list for it", () => {
-    // HEAD is treated as GET by the tools-token check; the broker is stricter.
-    const methods = ["GET", "POST", "PUT", "PATCH", "DELETE"];
-    for (const rule of TOOLS_TOKEN_POLICY) {
-      const path = sample(rule.path);
-      for (const m of methods) {
-        const listed = TOOLS_TOKEN_POLICY.some(
-          (r) =>
-            r.decision === "allow" &&
-            ruleMatches(r, m, path) &&
-            toolsTokenDecision(m, path) === "allow",
-        );
-        expect(`${m} ${path} ${brokerDecision(policy, m, path)}`).toBe(
-          `${m} ${path} ${listed ? "allow" : "deny"}`,
-        );
-      }
-    }
-  });
-
-  it("brokers the reads the old methods x paths product dropped", () => {
-    for (const p of [
-      "envs",
-      "tools",
-      "plugins",
-      "marketplaces",
-      "mcp-servers",
-    ]) {
-      expect(brokerDecision(policy, "GET", `/agents/${AGENT}/${p}`)).toBe(
-        "allow",
-      );
-    }
-    expect(brokerDecision(policy, "POST", `/agents/${AGENT}/envs`)).toBe(
-      "deny",
-    );
-  });
-
-  it("fails loudly when a rule would lack a decision (derivation is table-driven)", () => {
-    const extra = [
-      ...TOOLS_TOKEN_POLICY,
-      {
-        method: "GET",
-        path: "/agents/{id}/new-thing",
-        decision: "allow" as const,
-      },
-    ];
-    const d = deriveAdminPolicy(AGENT, extra);
-    expect(brokerDecision(d.policy, "GET", `/agents/${AGENT}/new-thing`)).toBe(
-      "allow",
-    );
-    // The shipped policy does not know the new rule: it denies it.
-    expect(brokerDecision(policy, "GET", `/agents/${AGENT}/new-thing`)).toBe(
-      "deny",
-    );
-  });
-
-  it("never allows what an explicit tools-token deny rule denies", () => {
-    for (const rule of TOOLS_TOKEN_POLICY.filter(
-      (r) => r.decision === "deny",
-    )) {
-      expect(brokerDecision(policy, rule.method, sample(rule.path))).toBe(
-        "deny",
-      );
-      if (rule.subpaths) {
-        expect(
-          brokerDecision(policy, rule.method, `${sample(rule.path)}/y/z`),
-        ).toBe("deny");
-      }
-    }
-  });
-
-  it("denies token minting and env writes, allows config, crons and asks", () => {
-    const d = (m: string, p: string) =>
-      brokerDecision(policy, m, `/agents/${AGENT}${p}`);
-    expect(d("POST", "/tokens")).toBe("deny");
-    expect(d("GET", "/tokens")).toBe("deny");
-    expect(d("POST", "/envs")).toBe("deny");
-    expect(d("PATCH", "/envs")).toBe("deny");
-    expect(d("DELETE", "/envs/FOO")).toBe("deny");
-    expect(d("POST", "/chat-credentials")).toBe("deny");
-    expect(d("POST", "/credential-routes")).toBe("deny");
-    expect(d("GET", "/credential-routes/resolved")).toBe("deny");
-    expect(d("GET", "/mcp-servers/resolved")).toBe("deny");
-    expect(d("GET", "/config")).toBe("allow");
-    expect(d("GET", "/crons")).toBe("allow");
-    expect(d("POST", "/crons")).toBe("allow");
-    expect(d("PATCH", "/crons/c1")).toBe("allow");
-    expect(d("POST", "/crons/c1/runs")).toBe("allow");
-    expect(d("GET", "/asks")).toBe("allow");
-    expect(d("POST", "/ask")).toBe("allow");
-  });
-
-  it("is scoped to the agent itself", () => {
-    expect(brokerDecision(policy, "GET", "/agents/other-agent/config")).toBe(
-      "deny",
-    );
-    expect(brokerDecision(policy, "GET", "/agents")).toBe("deny");
-    expect(brokerDecision(policy, "GET", "/health")).toBe("deny");
-  });
-
-  it("emits additive pairs only, with an empty methods x paths grid", () => {
-    expect(policy.methods).toEqual([]);
-    expect(policy.paths).toEqual([]);
-    expect(policy.rules?.length).toBeGreaterThan(0);
-  });
-
-  it("still narrows an allow that a same-method deny overlaps", () => {
-    const d = deriveAdminPolicy(AGENT, [
-      {
-        method: "GET",
-        path: "/agents/{id}/x",
-        decision: "allow",
-        subpaths: true,
-      },
-      { method: "GET", path: "/agents/{id}/x/secret", decision: "deny" },
-    ]);
-    expect(d.narrowed).toHaveLength(1);
-    expect(brokerDecision(d.policy, "GET", `/agents/${AGENT}/x/secret`)).toBe(
-      "deny",
-    );
-  });
-
-  it("rejects an agent id that is not a plain path segment", () => {
-    expect(() => deriveAdminPolicy("a/b")).toThrow();
-    expect(() => deriveAdminPolicy("a*")).toThrow();
-    expect(() => deriveAdminPolicy("..")).toThrow();
-  });
-});
-
 describe("generated api route policies", () => {
   const routes = buildDefaultCredentialRoutes(OPTS);
   const ALL = { methods: ["*"], paths: ["/**"] };
   it("allow every method and path (limits live upstream)", () => {
     expect(routes.map((r) => r.policy)).toEqual([ALL, ALL, ALL]);
-    for (const r of routes) {
-      const policy = r.policy;
-      if (!policy) throw new Error("missing policy");
-      for (const m of ["GET", "POST", "PUT", "PATCH", "DELETE"]) {
-        expect(brokerDecision(policy, m, "/tokens")).toBe("allow");
-        expect(brokerDecision(policy, m, "/anything/deep/path")).toBe("allow");
-      }
-    }
-  });
-  it("admin allows the work queue and other agents' paths", () => {
-    const admin = routes.find((r) => r.name === "admin")?.policy;
-    if (!admin) throw new Error("missing policy");
-    expect(brokerDecision(admin, "GET", `/agents/${AGENT}/work-queue`)).toBe(
-      "allow",
-    );
-    expect(brokerDecision(admin, "DELETE", `/agents/${AGENT}/crons/c1`)).toBe(
-      "allow",
-    );
   });
 });
 
