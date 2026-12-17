@@ -184,6 +184,16 @@ describeOrSkip("migrate-credential-route-sources", () => {
     expect(await envs.getValue(one, "WIDGET_KEY")).toBe("tok-widget-one");
   });
 
+  it("rollback over an existing non-secret env row marks it secret again", async () => {
+    await run(["--apply"]);
+    // An empty secretKeys set rewrites the row as a plain (non-secret) var.
+    await envs.patch(one, { WIDGET_KEY: "x" }, new Set());
+    expect((await envRow(one, "WIDGET_KEY"))?.secret).toBe(false);
+    expect(await run(["--rollback", "--apply"])).toBe(0);
+    expect(await envs.getValue(one, "WIDGET_KEY")).toBe("tok-widget-one");
+    expect((await envRow(one, "WIDGET_KEY"))?.secret).toBe(true);
+  });
+
   it("clear tombstones a template-sourced key so a template reconcile does not re-create it", async () => {
     await envs.patchFromTemplate(
       one,
