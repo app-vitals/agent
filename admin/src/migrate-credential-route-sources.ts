@@ -17,6 +17,10 @@
  * route a plain literal that rollback leaves alone. Rollback re-sets the env
  * var from the stored literal whether or not it was cleared since.
  *
+ * --clear removes a custom env row; a template-sourced row becomes a disabled
+ * custom tombstone with a blanked value (as AgentEnvService.deleteKey), so a
+ * later template reconcile does not bring the credential back.
+ *
  * Reads DATABASE_URL_SHIPWRIGHT_ADMIN and SHIPWRIGHT_ENCRYPTION_KEY. Exit
  * codes: 0 done (or nothing to do), 1 an agent failed or a value could not be
  * read, 2 usage error or refused (nothing written), 3 unexpected error.
@@ -460,8 +464,23 @@ export async function runRouteMigration(
               where: { agentId, sourceKind: "agent-env", sourceRef: key },
             });
             if (left > 0) continue;
-            await tx.agentEnv.deleteMany({ where: { agentId, key } });
-            report.envsCleared++;
+            // As AgentEnvService.deleteKey: a custom row is removed, a
+            // template row becomes a disabled custom tombstone so a later
+            // template reconcile does not re-create it. The tombstone's
+            // value is blanked so the credential is not left behind.
+            const removed = await tx.agentEnv.deleteMany({
+              where: { agentId, key, source: "custom", enabled: true },
+            });
+            const tombstoned = await tx.agentEnv.updateMany({
+              where: { agentId, key, source: "template" },
+              data: {
+                enabled: false,
+                source: "custom",
+                value: crypto.encrypt(""),
+                updatedAt: now,
+              },
+            });
+            if (removed.count + tombstoned.count > 0) report.envsCleared++;
           }
         });
         report.routesWritten += plan.migrate.size;

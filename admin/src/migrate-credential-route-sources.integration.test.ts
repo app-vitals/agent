@@ -13,16 +13,28 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import { AgentEnvService } from "./agent-envs.ts";
-import { runRouteMigrationCli } from "./migrate-credential-route-sources.ts";
+import {
+  runRouteMigration,
+  runRouteMigrationCli,
+} from "./migrate-credential-route-sources.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { defaultAccountId } from "./test-support/fixture-account.ts";
-import { makeSecretTokenCrypto } from "./token-crypto.ts";
+import { makeSecretTokenCrypto, type TokenCrypto } from "./token-crypto.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
 
 const KEY = "0000000000000000000000000000000000000000000000000000000000000001";
-const VALUES = ["tok-widget-one", "tok-widget-two", "tok-widget-lit"];
+const OTHER_KEY =
+  "0000000000000000000000000000000000000000000000000000000000000002";
+const VALUES = [
+  "tok-widget-one",
+  "tok-widget-two",
+  "tok-widget-lit",
+  "tok-widget-tpl",
+  "tok-shared-one",
+  "tok-shared-two",
+];
 const POLICY = { methods: ["GET"], paths: ["/**"] };
 
 describeOrSkip("migrate-credential-route-sources", () => {
@@ -34,8 +46,10 @@ describeOrSkip("migrate-credential-route-sources", () => {
   let out: string[];
   let errs: string[];
 
-  const run = (argv: string[], agent = one) =>
-    runRouteMigrationCli([...argv, "--agent", agent], {
+  let crypto: TokenCrypto;
+  /** Pass agent null to run over every agent (no --agent). */
+  const run = (argv: string[], agent: string | null = one) =>
+    runRouteMigrationCli(agent === null ? argv : [...argv, "--agent", agent], {
       db: prisma,
       keyHex: KEY,
       stdout: (l) => out.push(l),
@@ -65,7 +79,7 @@ describeOrSkip("migrate-credential-route-sources", () => {
 
   beforeEach(async () => {
     prisma = createAdminPrismaClient(TEST_DB as string);
-    const crypto = makeSecretTokenCrypto({ key: KEY, env: {} });
+    crypto = makeSecretTokenCrypto({ key: KEY, env: {} });
     envs = new AgentEnvService(prisma, crypto);
     routes = new AgentCredentialRouteService(prisma, crypto, undefined, envs);
     out = [];
@@ -92,6 +106,8 @@ describeOrSkip("migrate-credential-route-sources", () => {
   const expectNoValues = () => {
     for (const v of VALUES) expect(output()).not.toContain(v);
   };
+  const envRow = (agentId: string, key: string) =>
+    prisma.agentEnv.findUnique({ where: { agentId_key: { agentId, key } } });
 
   it("dry run reports the changes and writes nothing", async () => {
     expect(await run([])).toBe(0);
@@ -161,6 +177,108 @@ describeOrSkip("migrate-credential-route-sources", () => {
     await run(["--apply"]);
     await envs.patch(one, { WIDGET_KEY: "drifted" });
     expect(await run(["--rollback", "--apply"])).toBe(0);
+    expect(await envs.getValue(one, "WIDGET_KEY")).toBe("tok-widget-one");
+  });
+
+  it("clear tombstones a template-sourced key so a template reconcile does not re-create it", async () => {
+    await envs.patchFromTemplate(
+      one,
+      { TPL_KEY: "tok-widget-tpl" },
+      new Set(["TPL_KEY"]),
+    );
+    await mk(one, "tpl", "agent-env:TPL_KEY");
+    expect(await run(["--apply", "--clear"])).toBe(0);
+    expect(output()).toContain("env vars cleared: 2");
+    expect(await envs.getValue(one, "TPL_KEY")).toBeNull();
+    const row = await envRow(one, "TPL_KEY");
+    expect(row?.enabled).toBe(false);
+    expect(row?.source).toBe("custom");
+    expect(crypto.decrypt(row?.value as string)).toBe("");
+    // The custom key is removed outright.
+    expect(await envRow(one, "WIDGET_KEY")).toBeNull();
+
+    await envs.patchFromTemplate(
+      one,
+      { TPL_KEY: "tok-widget-tpl" },
+      new Set(["TPL_KEY"]),
+    );
+    expect(await envs.getValue(one, "TPL_KEY")).toBeNull();
+    expect((await resolved(one)).tpl).toEqual({
+      source: "literal",
+      value: "tok-widget-tpl",
+    });
+
+    // Rollback still restores it.
+    expect(await run(["--rollback", "--apply"])).toBe(0);
+    expect(await envs.getValue(one, "TPL_KEY")).toBe("tok-widget-tpl");
+    expect((await resolved(one)).tpl.source).toBe("agent-env:TPL_KEY");
+    expectNoValues();
+  });
+
+  it("without --agent, each agent's route takes its own value for a shared key name", async () => {
+    await envs.patch(one, { SHARED_KEY: "tok-shared-one" });
+    await envs.patch(two, { SHARED_KEY: "tok-shared-two" });
+    await mk(one, "shared", "agent-env:SHARED_KEY");
+    await mk(two, "shared", "agent-env:SHARED_KEY");
+    // Exit 1: agent two's UNSET_KEY route is skipped.
+    expect(await run(["--apply"], null)).toBe(1);
+    expect((await resolved(one)).shared).toEqual({
+      source: "literal",
+      value: "tok-shared-one",
+    });
+    expect((await resolved(two)).shared).toEqual({
+      source: "literal",
+      value: "tok-shared-two",
+    });
+    expect((await resolved(two)).gamma.value).toBe("tok-widget-two");
+    expectNoValues();
+  });
+
+  it("skips an agent with an undecryptable literal and leaves its env var", async () => {
+    expect(await run(["--apply"])).toBe(0);
+    const alpha = await prisma.agentCredentialRoute.findFirstOrThrow({
+      where: { agentId: one, name: "alpha" },
+    });
+    const otherCrypto = makeSecretTokenCrypto({ key: OTHER_KEY, env: {} });
+    await prisma.agentCredentialRoute.update({
+      where: { id: alpha.id },
+      data: { literalEncrypted: otherCrypto.encrypt("tok-widget-one") },
+    });
+    out = [];
+    expect(await run(["--apply", "--clear"])).toBe(1);
+    expect(output()).toContain("undecryptable (skipped): 1 agent(s)");
+    expect(output()).toContain("env vars cleared: 0");
+    expect(await envs.getValue(one, "WIDGET_KEY")).toBe("tok-widget-one");
+    expectNoValues();
+  });
+
+  it("rolls the agent back when the written literal does not verify", async () => {
+    // Decrypts every ciphertext it did not write itself correctly, and
+    // the ones it wrote to a different value, so the check after the
+    // write fails.
+    const written = new Set<string>();
+    const lying: TokenCrypto = {
+      encrypt: (v) => {
+        const c = crypto.encrypt(v);
+        written.add(c);
+        return c;
+      },
+      decrypt: (c) => (written.has(c) ? "not-the-value" : crypto.decrypt(c)),
+    };
+    const report = await runRouteMigration(prisma, {
+      crypto: lying,
+      mode: "migrate",
+      write: true,
+      clear: true,
+      agentId: one,
+    });
+    expect(written.size).toBeGreaterThan(0);
+    expect(report.failedAgents).toEqual([one]);
+    expect(report.routesWritten).toBe(0);
+    expect(report.envsCleared).toBe(0);
+    const r = await resolved(one);
+    expect(r.alpha.source).toBe("agent-env:WIDGET_KEY");
+    expect(r.beta.source).toBe("agent-env:WIDGET_KEY");
     expect(await envs.getValue(one, "WIDGET_KEY")).toBe("tok-widget-one");
   });
 });

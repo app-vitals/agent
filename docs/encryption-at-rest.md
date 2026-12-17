@@ -53,7 +53,7 @@ bun admin/src/migrate-credential-route-sources.ts --rollback           # preview
 bun admin/src/migrate-credential-route-sources.ts --rollback --apply   # routes back to agent-env:KEY, env var re-set from the literal
 ```
 
-`--agent ID` limits any mode to one agent; `--clear` alone previews. A migrated route keeps its former key in `sourceRef` as the rollback marker, so rollback works after a clear, re-setting the env var (as a secret) from the stored literal; editing a route through the API drops the marker and rollback then leaves it alone. Clearing only removes a key once no route of that agent still names it, and a route whose env var is unset is skipped and reported (exit 1). One transaction per agent, verified by decrypting. Output carries counts, agent ids and env key names only, never a value. Exit codes as above.
+`--agent ID` limits any mode to one agent; `--clear` alone previews. A migrated route keeps its former key in `sourceRef` as the rollback marker, so rollback works after a clear, re-setting the env var (as a secret) from the stored literal; editing a route through the API drops the marker and rollback then leaves it alone. Clearing only removes a key once no route of that agent still names it (a template-sourced key becomes a disabled tombstone with a blanked value, as deleting it through the API does, so a later template reconcile does not re-create it), and a route whose env var is unset is skipped and reported (exit 1). One transaction per agent, verified by decrypting. Output carries counts, agent ids and env key names only, never a value. Exit codes as above.
 
 ## Ciphertext format
 

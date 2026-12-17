@@ -90,6 +90,19 @@ describe("planAgentRoutes", () => {
     expect(plan.clear).toEqual([]);
   });
 
+  it("skips a route whose env var is disabled and does not clear it", () => {
+    const plan = planAgentRoutes(
+      [route("r1", "agent-env", "K1")],
+      [env("K1", "v1", false)],
+      new Map(),
+      "migrate",
+      true,
+    );
+    expect(plan.migrate.size).toBe(0);
+    expect(plan.unresolvable).toBe(1);
+    expect(plan.clear).toEqual([]);
+  });
+
   it("clears a key only when every route naming it is migrated", () => {
     const routes = [
       route("r1", "agent-env", "K1"),
