@@ -1,8 +1,9 @@
 /**
  * admin/src/agent-image-assignment.ts
- * CFGUX-8.5: the one way an account image is assigned to an agent, shared by
- * the agent image API (PATCH /agents/{id} imageId) and template Sync, so both
- * produce the same workload update and the same warning.
+ * CFGUX-8.5: assigns an account image to an agent for template Sync. It uses
+ * the same reconcile call and the same "image updated" reason as the agent
+ * image API (PATCH /agents/{id} imageId, see agents-api.ts), so both produce
+ * the same workload update and warning.
  */
 
 import { reconcileAgentAfterWorkloadChange } from "./agent-account-assignment.ts";
