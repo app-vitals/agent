@@ -2,8 +2,8 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AppTokenStore } from "./credential-broker-app-tokens.ts";
 import { createCredentialBrokerHandler } from "./credential-broker.ts";
+import { AppTokenStore } from "./credential-broker-app-tokens.ts";
 import {
   createWorkerSignedPushRunner,
   handleSignedPush,
@@ -12,20 +12,19 @@ import {
   type SignedPushRunner,
 } from "./credential-broker-signed-push.ts";
 
-const good = { cwd: "/tmp/work", args: ["origin", "feat/x"], owner: "Acme" };
+const good = { cwd: "/tmp/work", args: ["origin", "feat/x"] };
 
 describe("parseSignedPushRequest", () => {
-  test("accepts a valid request and lowercases the owner", () => {
+  test("accepts a valid request", () => {
     expect(parseSignedPushRequest({ ...good, maxBytes: 5 })).toEqual({
       cwd: "/tmp/work",
       args: ["origin", "feat/x"],
-      owner: "acme",
       maxBytes: 5,
     });
   });
 
-  test("owner is optional", () => {
-    expect(parseSignedPushRequest({ cwd: "/w", args: [] })?.owner).toBeNull();
+  test("ignores a stray owner field", () => {
+    expect(parseSignedPushRequest({ ...good, owner: "acme" })).toEqual(good);
   });
 
   test.each([
@@ -36,8 +35,6 @@ describe("parseSignedPushRequest", () => {
     { ...good, args: "origin" },
     { ...good, args: [1] },
     { ...good, args: new Array(300).fill("a") },
-    { ...good, owner: "../etc" },
-    { ...good, owner: 5 },
     { ...good, maxBytes: -1 },
     { ...good, maxBytes: 1.5 },
   ])("rejects %p", (body) => {
@@ -58,6 +55,7 @@ function deps(run: SignedPushRunner, store = new AppTokenStore()) {
     appTokens: store,
     run,
     isRepo: async () => true,
+    remoteOwner: async () => "acme",
     redact: (s: string) => s.split("tok-acme").join("[REDACTED]"),
   };
 }
@@ -85,7 +83,6 @@ describe("handleSignedPush", () => {
     expect(seen).toEqual([
       {
         ...good,
-        owner: "acme",
         token: "tok-acme",
         routes: [],
         brokerOrigin: "http://127.0.0.1:1",
@@ -119,43 +116,26 @@ describe("handleSignedPush", () => {
     expect(text).toContain("[REDACTED]");
   });
 
-  test("an owner with no token fails without running", async () => {
-    let ran = false;
-    const res = await handleSignedPush(
-      post({ ...good, owner: "nobody" }),
-      deps(async () => {
-        ran = true;
-        return { message: "" };
-      }, store()),
-    );
-    const body = (await res.json()) as { exitCode: number; stderr: string };
-    expect(ran).toBe(false);
-    expect(body.exitCode).toBe(1);
-    expect(body.stderr).toContain(
-      "no GitHub App installation token for org 'nobody'",
-    );
-  });
-
-  test("without a hint the push remote's org picks the token", async () => {
-    const seen: { owner: unknown; token: unknown }[] = [];
-    const res = await handleSignedPush(post({ ...good, owner: undefined }), {
+  test("the push remote's org picks the token", async () => {
+    const seen: unknown[] = [];
+    const res = await handleSignedPush(post(good), {
       ...deps(async (r) => {
-        seen.push({ owner: r.owner, token: r.token });
+        seen.push(r.token);
         return { message: "ok" };
       }, store()),
       remoteOwner: async () => "other",
     });
     expect(((await res.json()) as { exitCode: number }).exitCode).toBe(0);
-    expect(seen).toEqual([{ owner: "other", token: "tok-other" }]);
+    expect(seen).toEqual(["tok-other"]);
   });
 
-  test("without a hint, a non-GitHub remote or an org with no token refuses", async () => {
+  test("a non-GitHub remote or an org with no token refuses without running", async () => {
     for (const [remote, expected] of [
       [null, "not an https://github.com URL"],
       ["nobody", "no GitHub App installation token for org 'nobody'"],
     ] as const) {
       let ran = false;
-      const res = await handleSignedPush(post({ ...good, owner: undefined }), {
+      const res = await handleSignedPush(post(good), {
         ...deps(async () => {
           ran = true;
           return { message: "" };
@@ -211,7 +191,7 @@ describe("createCredentialBrokerHandler signed-push wiring", () => {
       new Request(`http://127.0.0.1:1${SIGNED_PUSH_PATH}`, {
         method: "POST",
         headers: { host: "127.0.0.1:1" },
-        body: JSON.stringify({ cwd: "/", args: [], owner: "acme" }),
+        body: JSON.stringify({ cwd: "/", args: [] }),
       }),
     );
     // "/" is not a git repo in the sandbox of this test: 400, not 404.
@@ -220,6 +200,13 @@ describe("createCredentialBrokerHandler signed-push wiring", () => {
 
   test("passes only the GitHub App git routes and the broker origin", async () => {
     const seen: Parameters<SignedPushRunner>[0][] = [];
+    const repo = mkdtempSync(join(tmpdir(), "signed-push-wiring-"));
+    for (const args of [
+      ["init", "-q"],
+      ["remote", "add", "origin", "https://github.com/acme/widgets"],
+    ]) {
+      Bun.spawnSync(["git", ...args], { cwd: repo });
+    }
     const policy = { methods: ["*"], paths: ["/acme/**"] };
     const res = await make({
       routes: () => [
@@ -253,13 +240,14 @@ describe("createCredentialBrokerHandler signed-push wiring", () => {
       new Request(`http://127.0.0.1:1${SIGNED_PUSH_PATH}`, {
         method: "POST",
         headers: { host: "127.0.0.1:1" },
-        body: JSON.stringify({ cwd: process.cwd(), args: [], owner: "acme" }),
+        body: JSON.stringify({ cwd: repo, args: [] }),
       }),
     );
     expect(res.status).toBe(200);
     expect(seen).toHaveLength(1);
     expect(seen[0]?.routes).toEqual([{ name: "gh", policy }]);
     expect(seen[0]?.brokerOrigin).toBe("http://127.0.0.1:1");
+    rmSync(repo, { recursive: true, force: true });
   });
 
   test("404s as an unknown route when not configured", async () => {
@@ -296,7 +284,6 @@ describe("createWorkerSignedPushRunner", () => {
   const request = {
     cwd: "/tmp/work",
     args: ["origin", "main"],
-    owner: "acme",
     token: "t",
     routes: [],
     brokerOrigin: "http://127.0.0.1:1",

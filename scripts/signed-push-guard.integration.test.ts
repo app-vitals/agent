@@ -1,11 +1,12 @@
 // guardSignedPush against real repos: the repo config allowlist, the https
-// github.com remote requirement, the owner match and the route policy, and
+// github.com remote requirement and the route policy, and
 // that a repo-level command never runs.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   rmSync,
   writeFileSync,
@@ -36,14 +37,10 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function guard(
-  argv: string[] = ["origin", "main"],
-  owner: string | null = "acme",
-) {
+function guard(argv: string[] = ["origin", "main"]) {
   return guardSignedPush({
     argv,
     cwd: work,
-    owner,
     routes,
     brokerOrigin: "http://127.0.0.1:4100",
     env: { PATH: process.env.PATH },
@@ -57,13 +54,6 @@ describe("guardSignedPush", () => {
     // The hardened env resolves the remote through the broker route.
     expect(git(work, ["remote", "get-url", "origin"], gitEnv)).toBe(
       "http://127.0.0.1:4100/gh/acme/widgets.git",
-    );
-  });
-
-  test("the owner is optional but must match when given", () => {
-    expect(guard(undefined, null).repo).toBe("acme/widgets");
-    expect(() => guard(undefined, "other")).toThrow(
-      "is in org 'acme', not 'other'",
     );
   });
 
@@ -84,7 +74,6 @@ describe("guardSignedPush", () => {
       guardSignedPush({
         argv: ["origin", "main"],
         cwd: work,
-        owner: "acme",
         routes: [],
         brokerOrigin: "http://127.0.0.1:4100",
         env: { PATH: process.env.PATH },
@@ -123,6 +112,27 @@ describe("guardSignedPush", () => {
       /refusing .*'core\.sshcommand'.*'url\.https:\/\/github\.com\/acme\/widgets\.insteadof'/,
     );
     expect(existsSync(marker)).toBe(false);
+  });
+
+  test("allows core.hooksPath and never runs a hook from it", () => {
+    const hooks = join(root, "hooks");
+    const marker = join(root, "hook-ran");
+    mkdirSync(hooks);
+    for (const name of ["pre-push", "reference-transaction", "post-checkout"]) {
+      writeFileSync(join(hooks, name), `#!/bin/sh\ntouch ${marker}\n`);
+      chmodSync(join(hooks, name), 0o755);
+    }
+    git(work, ["config", "core.hooksPath", hooks]);
+    const { gitEnv } = guard();
+    Bun.spawnSync(["git", "-C", work, "status"], { env: gitEnv });
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  test("still refuses other disallowed keys next to core.hooksPath", () => {
+    git(work, ["config", "core.hooksPath", join(root, "hooks")]);
+    git(work, ["config", "core.fsmonitor", "true"]);
+    expect(() => guard()).toThrow(/'core\.fsmonitor'/);
+    expect(() => guard()).not.toThrow(/core\.hookspath/);
   });
 
   test("refuses an include, whatever it points at", () => {

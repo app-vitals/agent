@@ -6,8 +6,10 @@ import {
   type AdminExtension,
   type AdminExtensionContext,
   type AdminPlatformServices,
+  type AgentDetailCardPlacement,
   type AgentDetailCardSlot,
   applyOpenApiContributions,
+  cardSectionOf,
   collectOpenApiContributions,
   collectServiceIntegrations,
   collectSpecialtyDefaults,
@@ -57,6 +59,7 @@ describe("resolveAdminExtensions", () => {
       backgroundPasses: [],
       settingsNavItems: [],
       toolsTokenPolicy: [],
+      runtimeTokenPolicy: [],
     });
   });
 
@@ -543,33 +546,70 @@ describe("renderAgentDetailCardSlots", () => {
   const cardCtx = { agentId: "agent-1", userEmail: "a@b.c", isAdmin: true };
   const slot = (
     name: string,
-    placement?: "header" | "configuration",
+    placement?: AgentDetailCardPlacement,
   ): AgentDetailCardSlot => ({
     name,
     ...(placement ? { placement } : {}),
     render: async () => `<div>${name}</div>`,
   });
+  const empty = {
+    header: [],
+    environment: [],
+    integrations: [],
+    access: [],
+    policy: [],
+  };
 
-  it("no slots renders nothing in either placement", async () => {
-    expect(await renderAgentDetailCardSlots([], cardCtx)).toEqual({
-      header: [],
-      configuration: [],
-    });
+  it("cardSectionOf defaults to header and folds configuration into environment", () => {
+    expect(cardSectionOf(undefined)).toBe("header");
+    expect(cardSectionOf("configuration")).toBe("environment");
+    for (const p of [
+      "header",
+      "environment",
+      "integrations",
+      "access",
+      "policy",
+    ] as const) {
+      expect(cardSectionOf(p)).toBe(p);
+    }
   });
 
-  it("groups slots by placement, defaulting to header, keeping order", async () => {
+  it("no slots renders nothing in any placement", async () => {
+    expect(await renderAgentDetailCardSlots([], cardCtx)).toEqual(empty);
+  });
+
+  it("groups one card per placement, defaulting to header", async () => {
     const html = await renderAgentDetailCardSlots(
       [
         slot("a"),
+        slot("env", "environment"),
+        slot("int", "integrations"),
+        slot("acc", "access"),
+        slot("pol", "policy"),
+      ],
+      cardCtx,
+    );
+    expect(html).toEqual({
+      header: ["<div>a</div>"],
+      environment: ["<div>env</div>"],
+      integrations: ["<div>int</div>"],
+      access: ["<div>acc</div>"],
+      policy: ["<div>pol</div>"],
+    });
+  });
+
+  it("the deprecated configuration alias lands in environment, after explicit environment cards", async () => {
+    const html = await renderAgentDetailCardSlots(
+      [
         slot("cfg-1", "configuration"),
-        slot("b", "header"),
+        slot("env-1", "environment"),
         slot("cfg-2", "configuration"),
       ],
       cardCtx,
     );
     expect(html).toEqual({
-      header: ["<div>a</div>", "<div>b</div>"],
-      configuration: ["<div>cfg-1</div>", "<div>cfg-2</div>"],
+      ...empty,
+      environment: ["<div>env-1</div>", "<div>cfg-1</div>", "<div>cfg-2</div>"],
     });
   });
 
@@ -589,17 +629,17 @@ describe("renderAgentDetailCardSlots", () => {
         ],
         cardCtx,
       );
-      expect(html).toEqual({ header: ["<div>a</div>"], configuration: [] });
+      expect(html).toEqual({ ...empty, header: ["<div>a</div>"] });
     } finally {
       errors.mockRestore();
     }
   });
 
-  it("slots outside the requested placements hold their place empty, unrendered", async () => {
+  it("slots outside the requested sections hold their place empty, unrendered", async () => {
     let rendered = 0;
     const counted = (
       name: string,
-      placement?: "header" | "configuration",
+      placement?: AgentDetailCardPlacement,
     ): AgentDetailCardSlot => ({
       name,
       ...(placement ? { placement } : {}),
@@ -609,13 +649,14 @@ describe("renderAgentDetailCardSlots", () => {
       },
     });
     const html = await renderAgentDetailCardSlots(
-      [counted("a"), counted("b"), counted("cfg", "configuration")],
+      [counted("a"), counted("b"), counted("acc", "access")],
       cardCtx,
-      ["configuration"],
+      ["access"],
     );
     expect(html).toEqual({
+      ...empty,
       header: ["", ""],
-      configuration: ["<div>cfg</div>"],
+      access: ["<div>acc</div>"],
     });
     expect(rendered).toBe(1);
   });

@@ -5,11 +5,14 @@
  * (member1, an AgentMember of Alpha only) sees and what is refused on the
  * Agents pages, Settings, Account pages and agent creation. Checks direct URLs
  * and requests, not only navigation, and that each refusal changed nothing
- * (verified as the platform admin afterwards).
+ * (verified as the platform admin afterwards). Also what the member may now do
+ * on their own agent: edit an env var and pick the image (UI and API), with no
+ * Danger Zone, and the same controls refused on an agent they are not on.
  */
 
 import { expect, test } from "@playwright/test";
-import { AGENTS, EMAILS } from "./constants.ts";
+import { AGENTS, EMAILS, IMAGES } from "./constants.ts";
+import { expectRetiredUrlsRedirect, expectSixTabs } from "./agent-tabs.ts";
 import { RealHarness } from "./fixture.ts";
 
 const harness = new RealHarness({
@@ -187,7 +190,7 @@ test.describe("member, self-serve off: settings and account", () => {
       await expect(page.locator(`a[href^="${href}"]`)).toHaveCount(0);
     }
 
-    // Admin-only (GitHub Enterprise, Accounts) and owner-only (Templates,
+    // Admin-only (GitHub Enterprise, All accounts) and owner-only (Templates,
     // Slack config token) items, plus the Account page: refused on GET.
     const paths = [
       "/admin/settings/github-enterprise",
@@ -269,5 +272,158 @@ test.describe("member, self-serve off: agent creation", () => {
     );
     await page.goto(`${harness.adminUrl}/admin/agents`);
     await expect(page.getByText("Hax Agent")).toHaveCount(0);
+  });
+});
+
+test.describe("member, self-serve off: configures their own agent", () => {
+  const alpha = AGENTS.alpha;
+  const beta = AGENTS.beta;
+
+  test("edits an env var in the console and sees it listed", async ({
+    page,
+    context,
+  }) => {
+    await harness.signIn(context, EMAILS.member1);
+    const base = harness.adminUrl;
+    await page.goto(`${base}/admin/agents/${alpha.id}/environment`);
+    const card = page.locator("#env-vars");
+    await expect(card).toBeVisible();
+    await card.locator('input[name="key"][type="text"]').fill("MEMBER_UI_KEY");
+    await card.locator('input[name="value"]').fill("member-ui-value");
+    await card.getByRole("button", { name: "Add" }).click();
+    await expect(page.locator("#env-vars")).toContainText("MEMBER_UI_KEY");
+
+    const list = await context.request.get(`${base}/agents/${alpha.id}/envs`);
+    expect(list.status()).toBe(200);
+    expect(await list.text()).toContain("MEMBER_UI_KEY");
+  });
+
+  test("navigates all six tabs and the retired URLs land on their replacements", async ({
+    page,
+    context,
+  }) => {
+    await harness.signIn(context, EMAILS.member1);
+    // A member manages their own agent: same cards as before the regroup,
+    // plus Members, but no Danger Zone.
+    await expectSixTabs(page, harness.adminUrl, alpha.id, {
+      "Access & identity": ["Members"],
+    });
+    await expectRetiredUrlsRedirect(page, harness.adminUrl, alpha.id);
+    await expect(page.locator("#agent-image-card")).toHaveCount(0);
+    await page.goto(`${harness.adminUrl}/admin/agents/${alpha.id}/environment`);
+    await expect(page.locator("#agent-image-card")).toBeVisible();
+  });
+
+  test("picks the agent image in the console and through the API", async ({
+    page,
+    context,
+  }) => {
+    await harness.signIn(context, EMAILS.member1);
+    const base = harness.adminUrl;
+    await page.goto(`${base}/admin/agents/${alpha.id}/environment`);
+    const card = page.locator("#agent-image-card");
+    await expect(card).toBeVisible();
+    await card.locator("select#agent-image").selectOption(IMAGES.own.id);
+    await card.getByRole("button", { name: "Save image" }).click();
+    await expect(page.getByText("Agent image saved.")).toBeVisible();
+
+    const read = async () =>
+      (await (await context.request.get(`${base}/agents/${alpha.id}`)).json())
+        .imageId as string | null;
+    expect(await read()).toBe(IMAGES.own.id);
+
+    // The member lists the account's images, never another account's.
+    const images = await context.request.get(
+      `${base}/agents/${alpha.id}/images`,
+    );
+    expect(images.status()).toBe(200);
+    const ids = ((await images.json()) as { images: { id: string }[] }).images;
+    expect(ids.map((i) => i.id)).toEqual([IMAGES.own.id]);
+
+    // API: another account's image is rejected, clearing works.
+    const foreign = await context.request.patch(`${base}/agents/${alpha.id}`, {
+      data: { imageId: IMAGES.foreign.id },
+    });
+    expect(foreign.status()).toBe(422);
+    expect(await read()).toBe(IMAGES.own.id);
+    const clear = await context.request.patch(`${base}/agents/${alpha.id}`, {
+      data: { imageId: null },
+    });
+    expect(clear.status()).toBe(200);
+    expect(await read()).toBeNull();
+  });
+
+  test("no Danger Zone, and deleting the agent is refused", async ({
+    page,
+    context,
+  }) => {
+    await harness.signIn(context, EMAILS.member1);
+    const base = harness.adminUrl;
+    for (const path of ["", "/environment", "/access"]) {
+      const res = await page.goto(`${base}/admin/agents/${alpha.id}${path}`);
+      expect(res?.status(), path).toBe(200);
+      await expect(page.getByText("Danger Zone")).toHaveCount(0);
+      await expect(
+        page.locator(`form[action="/admin/agents/${alpha.id}/delete"]`),
+      ).toHaveCount(0);
+    }
+    const ui = await context.request.post(
+      `${base}/admin/agents/${alpha.id}/delete`,
+      { form: {}, maxRedirects: 0 },
+    );
+    expect(ui.status()).toBe(403);
+    const api = await context.request.delete(`${base}/agents/${alpha.id}`);
+    expect(api.status()).toBe(403);
+    const still = await context.request.get(`${base}/agents/${alpha.id}`);
+    expect(still.status()).toBe(200);
+  });
+
+  test("platform-admin-only fields stay rejected", async ({ context }) => {
+    await harness.signIn(context, EMAILS.member1);
+    const res = await context.request.patch(
+      `${harness.adminUrl}/agents/${alpha.id}`,
+      { data: { githubUsername: "someone" } },
+    );
+    expect(res.status()).toBe(403);
+  });
+
+  test("an agent the member is not on has no configure controls", async ({
+    page,
+    context,
+  }) => {
+    await harness.signIn(context, EMAILS.member1);
+    const base = harness.adminUrl;
+    const res = await page.goto(`${base}/admin/agents/${beta.id}/environment`);
+    expect(REFUSED).toContain(res?.status());
+    await expect(page.locator("#env-vars")).toHaveCount(0);
+    await expect(page.locator("#agent-image-card")).toHaveCount(0);
+
+    for (const [method, path, data] of [
+      ["GET", `/agents/${beta.id}/images`],
+      ["PATCH", `/agents/${beta.id}`, { imageId: IMAGES.own.id }],
+      ["POST", `/agents/${beta.id}/envs`, { key: "MEMBER_KEY", value: "V" }],
+    ] as [string, string, unknown?][]) {
+      const r = await context.request.fetch(`${base}${path}`, {
+        method,
+        ...(data ? { data } : {}),
+      });
+      expect(REFUSED, `${method} ${path}`).toContain(r.status());
+    }
+    const image = await context.request.post(
+      `${base}/admin/agents/${beta.id}/image`,
+      { form: { imageId: IMAGES.own.id }, maxRedirects: 0 },
+    );
+    expect(REFUSED).toContain(image.status());
+  });
+
+  test("the other agent was not changed", async ({ context }) => {
+    await harness.signIn(context, EMAILS.admin);
+    const base = harness.adminUrl;
+    const row = (await (
+      await context.request.get(`${base}/agents/${beta.id}`)
+    ).json()) as { imageId: string | null };
+    expect(row.imageId).toBeNull();
+    const envs = await context.request.get(`${base}/agents/${beta.id}/envs`);
+    expect(await envs.text()).not.toContain("MEMBER_KEY");
   });
 });

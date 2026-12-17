@@ -16,8 +16,8 @@ import {
 import { AccountService } from "./accounts.ts";
 import { FixedClock } from "./clock.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
-import type { SendSlackWarningParams } from "./trial-expiry-warning-sweeper.ts";
 import { defaultAccountId } from "./test-support/fixture-account.ts";
+import type { SendSlackWarningParams } from "./trial-expiry-warning-sweeper.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -143,6 +143,20 @@ describeOrSkip("AccountTrialWarningSweeper (integration)", () => {
       expect((await sweeper.tick()).warned).toBe(0);
     }
     expect(sends).toHaveLength(1);
+  });
+
+  it("posts with the runtime credential record's bot token when one is stored", async () => {
+    const acc = await makeAccount({ trialExpiresAt: days(2) });
+    const agent = await makeAgent(acc);
+    const sweeper = makeSweeper({
+      runtimeCredentials: {
+        resolve: async (id): Promise<Record<string, string>> =>
+          id === agent ? { SLACK_BOT_TOKEN: "xoxb-from-record" } : {},
+      },
+    });
+
+    expect((await sweeper.tick()).warned).toBe(1);
+    expect(sends.map((x) => x.botToken)).toEqual(["xoxb-from-record"]);
   });
 
   it("posts once via each of the account's agents' own alert channel", async () => {

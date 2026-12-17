@@ -92,6 +92,11 @@ function deps(): AdminUIDeps {
     accountServices: {
       accounts: {
         getByMemberEmail: async () => null,
+        getWithCounts: async (id: string) => ({
+          id,
+          agentCount: 0,
+          maxAgents: 10,
+        }),
         listWithCounts: async () => ACCOUNTS,
       },
       members: {

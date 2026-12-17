@@ -1,7 +1,7 @@
 /**
  * admin/e2e/real/seed.ts
  *
- * Seeds the admin database for the real-service e2e layer: two accounts, a
+ * Seeds the admin database for the real-service e2e layer: two accounts (one image each), a
  * platform admin (allowlist only, no row), an owner and a member in account
  * one, an owner in account two, and three agents with different repos. The
  * member is on `alpha` only; `beta` (same account) and `gamma` (other account)
@@ -14,8 +14,10 @@ import { createAdminPrismaClient } from "../../src/prisma-client.ts";
 import {
   ACCOUNTS,
   AGENTS,
+  AUDIT_EVENTS,
   CHAT_ADMIN_TOKEN,
   EMAILS,
+  IMAGES,
   THREADS,
 } from "./constants.ts";
 
@@ -48,6 +50,46 @@ export async function seedAdminDb(databaseUrl: string): Promise<void> {
           name: agent.name,
           repos: [...agent.repos],
           accountId: agent.accountId,
+        },
+      });
+    }
+    for (const image of Object.values(IMAGES)) {
+      await prisma.accountRegistry.create({
+        data: {
+          id: image.registryId,
+          accountId: image.accountId,
+          name: `registry-${image.id}`,
+          host: image.host,
+        },
+      });
+      await prisma.accountImage.create({
+        data: {
+          id: image.id,
+          accountId: image.accountId,
+          registryId: image.registryId,
+          repository: image.repository,
+          tag: image.tag,
+          digest: `sha256:${"a".repeat(64)}`,
+        },
+      });
+    }
+    for (const event of Object.values(AUDIT_EVENTS)) {
+      await prisma.adminAuditEvent.create({
+        data: {
+          id: event.id,
+          actorKind: "admin",
+          actorName: "seed-actor",
+          actorScope: "*",
+          action: event.action,
+          targetType: "account",
+          targetId: event.accountId,
+          accountId: event.accountId,
+          outcome: "success",
+          statusCode: 200,
+          ip: "127.0.0.1",
+          userAgent: "e2e-seed",
+          requestId: `req-${event.id}`,
+          detail: {},
         },
       });
     }

@@ -2,14 +2,11 @@
  * Integration tests for multi-app discovery: GitHubInstallationsManager with
  * several apps (each its own injected auth) behind one injected fetchFn that
  * answers GET /app/installations per app JWT, plus setupGitHubAuth writing
- * real token files into a temp agent home. No real network or timers.
+ * tokens into an in-memory broker token store. No real network or timers.
  */
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { writeTokenFiles } from "./gh-token-files.ts";
+import { AppTokenStore } from "./credential-broker-app-tokens.ts";
 import {
   GitHubInstallationsManager,
   type InstallationEvent,
@@ -222,19 +219,18 @@ describe("GitHubInstallationsManager — multiple apps", () => {
 describe("setupGitHubAuth — multiple apps", () => {
   let logSpy: ReturnType<typeof spyOn>;
   let errSpy: ReturnType<typeof spyOn>;
-  let home: string;
+  let store: AppTokenStore;
   beforeEach(() => {
     logSpy = spyOn(console, "log").mockImplementation(() => {});
     errSpy = spyOn(console, "error").mockImplementation(() => {});
-    home = mkdtempSync(join(tmpdir(), "multi-app-"));
+    store = new AppTokenStore();
   });
   afterEach(() => {
     logSpy.mockRestore();
     errSpy.mockRestore();
-    rmSync(home, { recursive: true, force: true });
   });
 
-  it("writes the winning app's token to gh-token.d/<owner> and nothing for the shadowed installation", async () => {
+  it("publishes the winning app's token per owner and nothing for the shadowed installation", async () => {
     const h = makeMultiAppHarness();
     h.setApps([
       { appId: "100", priority: 1, auth: h.authFor("100") },
@@ -265,30 +261,20 @@ describe("setupGitHubAuth — multiple apps", () => {
         userId: 1,
       }),
       spawnSync: () => ({ status: 0 }),
-      writeToken: () => {
-        throw new Error("should not be called");
-      },
-      tokenPath: join(home, "gh-token"),
-      credentialHelperPath: "/tmp/test-bin/git-credential-sample.sh",
       installations: {
         createManager: (onTokensChanged) => h.newManager(onTokensChanged),
         getScopeOwners: () => ["acme", "beta"],
-        writeTokenFiles: (input) => writeTokenFiles(home, input),
+        publishTokens: (input) => store.apply(input),
       },
     });
 
     expect(activated).toBe(true);
-    expect(readFileSync(join(home, "gh-token"), "utf8")).toBe("ghs_100_50");
-    expect(readdirSync(join(home, "gh-token.d")).sort()).toEqual([
-      "acme",
-      "beta",
-    ]);
-    expect(readFileSync(join(home, "gh-token.d", "acme"), "utf8")).toBe(
-      "ghs_100_50",
-    );
-    expect(readFileSync(join(home, "gh-token.d", "beta"), "utf8")).toBe(
-      "ghs_200_60",
-    );
+    const held = store.snapshot();
+    expect(held.defaultToken).toBe("ghs_100_50");
+    expect(held.ownerTokens).toEqual({
+      acme: "ghs_100_50",
+      beta: "ghs_200_60",
+    });
     expect(h.mintCalls.some((c) => c.installationId === 10)).toBe(false);
   });
 });

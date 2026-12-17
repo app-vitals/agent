@@ -101,6 +101,8 @@ function setup(
     role?: "owner" | "member";
     /** Number of accounts listed; default 2. */
     accounts?: number;
+    /** Extension defaults for "specialist" (else the built-in type). */
+    withDefaults?: boolean;
   } = {},
 ): { app: Hono<AdminUIEnv> } & ReturnType<typeof fakeService> {
   const svc = fakeService();
@@ -134,10 +136,33 @@ function setup(
       getWithCounts: async (id: string) =>
         ({ id, name: id === "acct-1" ? "Acme" : "Globex" }) as never,
     },
+    accountCookieName: "admin_account",
     specialtyRegistry: {
       listTypes: () =>
         SPECIALTIES.map((name) => ({ name, displayName: `Type ${name}` })),
+      tryGetType: (name: string) =>
+        SPECIALTIES.includes(name)
+          ? ({ name, displayName: `Type ${name}`, tools: [] } as never)
+          : undefined,
     },
+    ...(opts.withDefaults
+      ? {
+          specialtyDefaults: (name: string) =>
+            name === "specialist"
+              ? {
+                  tools: ["Bash(ls *)"],
+                  plugins: ["demo@market"],
+                  crons: [
+                    {
+                      name: "daily-digest",
+                      schedule: "0 9 * * *",
+                      prompt: "Summarize <b>work</b>",
+                    },
+                  ],
+                }
+              : undefined,
+        }
+      : {}),
     html: (content, o) =>
       new Response(content, {
         status: o?.status ?? 200,
@@ -166,10 +191,25 @@ describe("/admin/settings/templates smoke", () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).not.toContain("Deployment-wide");
+    expect(html).not.toContain('<select name="accountId"');
     expect(html).toContain("Acme");
-    expect(html).toContain("Globex");
     expect(html).toContain("All agent types");
     expect(html).toContain("Type reviewer");
+    for (const h of [
+      "Automation",
+      "Environment &amp; repos",
+      "Integrations",
+      "Access &amp; identity",
+      "Policy",
+    ]) {
+      expect(html).toContain(`>${h}</h2>`);
+    }
+    expect(html.indexOf('id="template-cron"')).toBeLessThan(
+      html.indexOf('id="template-env"'),
+    );
+    expect(html.indexOf('id="template-setting-restrict-slack"')).toBeLessThan(
+      html.indexOf('id="template-setting-review-on-request"'),
+    );
   });
 
   it("creates an account secret env var and shows it masked", async () => {
@@ -337,6 +377,22 @@ describe("/admin/settings/templates smoke", () => {
     expect(seeded).toContain("Remove");
   });
 
+  it("shows the collapsed not-in-templates note to an owner and a platform admin (CFGUX-8.2)", async () => {
+    for (const opts of [
+      { isAdmin: true },
+      { isAdmin: false, scope: ownerScope },
+    ]) {
+      const { app } = setup(opts);
+      const html = await (await app.request(BASE)).text();
+      expect(html).toContain(
+        '<details class="card" id="template-not-included"',
+      );
+      expect(html).toContain("Not in templates, and why");
+      expect(html).toContain("<code>slackBotToken</code>");
+      expect(html).not.toContain("<details open");
+    }
+  });
+
   it("403s a plain account member on GET and every mutating route (ACM-7.2)", async () => {
     const { app, rows } = setup({
       isAdmin: false,
@@ -454,10 +510,74 @@ describe("/admin/settings/templates with several accounts", () => {
   it("opens the first account when none is named; no deployment-wide option", async () => {
     const { app } = setup();
     const html = await (await app.request(BASE)).text();
-    expect(html).toContain('<option value="acct-1" selected>Acme</option>');
-    expect(html).toContain('<option value="acct-2">Globex</option>');
+    expect(html).not.toContain('<select name="accountId"');
+    expect(html).toContain(
+      '<input type="hidden" name="accountId" value="acct-1" />',
+    );
     expect(html).not.toContain("Deployment-wide");
     expect(html).not.toContain("cannot be created or changed");
+  });
+
+  const withCookie = (v: string) => ({
+    headers: { Cookie: `admin_account=${v}` },
+  });
+  const hidden = (id: string) =>
+    `<input type="hidden" name="accountId" value="${id}" />`;
+
+  it("follows the navbar account cookie", async () => {
+    const { app } = setup();
+    const html = await (await app.request(BASE, withCookie("acct-2"))).text();
+    expect(html).toContain(hidden("acct-2"));
+    expect(html).toContain("Globex");
+  });
+
+  it("an explicit accountId overrides the cookie", async () => {
+    const { app } = setup();
+    const html = await (
+      await app.request(`${BASE}?accountId=acct-1`, withCookie("acct-2"))
+    ).text();
+    expect(html).toContain(hidden("acct-1"));
+    expect(html).not.toContain(hidden("acct-2"));
+  });
+
+  it("all accounts (empty param) falls back to the first account by name", async () => {
+    const { app } = setup();
+    const html = await (
+      await app.request(`${BASE}?accountId=`, withCookie("acct-2"))
+    ).text();
+    expect(html).toContain(hidden("acct-1"));
+  });
+
+  it("a form post with the hidden field edits that account", async () => {
+    const { app, rows } = setup();
+    await app.request(`${BASE}/items`, {
+      ...form({
+        accountId: "acct-2",
+        specialty: "",
+        kind: "tool",
+        key: "Bash",
+      }),
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Cookie: "admin_account=acct-1",
+      },
+    });
+    expect(rows[0]?.accountId).toBe("acct-2");
+  });
+
+  it("a stale form naming a deleted account 404s and writes nothing", async () => {
+    const { app, rows } = setup();
+    const res = await app.request(
+      `${BASE}/items`,
+      form({
+        accountId: "acct-gone",
+        specialty: "",
+        kind: "tool",
+        key: "Bash",
+      }),
+    );
+    expect(res.status).toBe(404);
+    expect(rows).toEqual([]);
   });
 
   it("edits one account at a time and keeps the other untouched", async () => {
@@ -477,5 +597,135 @@ describe("/admin/settings/templates with several accounts", () => {
     const two = await (await app.request(`${BASE}?accountId=acct-2`)).text();
     expect(one).not.toContain("ZedTool");
     expect(two).toContain("ZedTool");
+  });
+});
+
+describe("/admin/settings/templates phaseMethodology items", () => {
+  const scope = { accountId: "acct-1", specialty: "" };
+
+  it("adds, edits and removes a phaseMethodology item", async () => {
+    const { app, rows } = setup({ accounts: 1 });
+    const add = await app.request(
+      `${BASE}/items`,
+      form({
+        ...scope,
+        kind: "phaseMethodology",
+        key: "review",
+        subagentType: "base:code-reviewer",
+      }),
+    );
+    expect(add.status).toBe(302);
+    expect(rows[0]?.items[0]).toMatchObject({
+      kind: "phaseMethodology",
+      key: "review",
+      payload: { subagentType: "base:code-reviewer" },
+    });
+    let html = await (await app.request(BASE)).text();
+    expect(html).toContain('data-kind="phaseMethodology" data-key="review"');
+    expect(html).toContain('value="base:code-reviewer"');
+
+    const edit = await app.request(
+      `${BASE}/items`,
+      form({
+        ...scope,
+        kind: "phaseMethodology",
+        key: "review",
+        subagentType: "base:code-reviewer,extra:deploy-reviewer@opus",
+      }),
+    );
+    expect(edit.status).toBe(302);
+    expect(rows[0]?.items).toHaveLength(1);
+    expect(rows[0]?.items[0]?.payload).toEqual({
+      subagentType: "base:code-reviewer,extra:deploy-reviewer@opus",
+    });
+    html = await (await app.request(BASE)).text();
+    expect(html).toContain(
+      'value="base:code-reviewer,extra:deploy-reviewer@opus"',
+    );
+
+    const del = await app.request(
+      `${BASE}/items/delete`,
+      form({ ...scope, kind: "phaseMethodology", key: "review" }),
+    );
+    expect(del.status).toBe(302);
+    expect(rows[0]?.items).toHaveLength(0);
+  });
+
+  it("shows an invalid value as an inline 422 and creates nothing", async () => {
+    const { app, rows } = setup();
+    const res = await app.request(
+      `${BASE}/items`,
+      form({
+        ...scope,
+        kind: "phaseMethodology",
+        key: "review",
+        subagentType: "",
+      }),
+    );
+    expect(res.status).toBe(422);
+    const html = await res.text();
+    expect(html).toContain("alert-error");
+    expect(rows).toHaveLength(0);
+  });
+});
+
+describe("/admin/settings/templates Built-in specialist defaults", () => {
+  const q = (extra = "") =>
+    `${BASE}?accountId=acct-1&specialty=specialist${extra}`;
+
+  for (const [label, opts] of [
+    ["admin", { withDefaults: true }],
+    [
+      "account owner",
+      { withDefaults: true, isAdmin: false, scope: ownerScope },
+    ],
+  ] as const) {
+    it(`shows Built-in rows with Override for a ${label}, none without a type`, async () => {
+      const { app } = setup(opts);
+      const html = await (await app.request(q())).text();
+      expect(html).toContain('data-kind="cron" data-key="daily-digest"');
+      expect(html).toContain('data-kind="tool" data-key="Bash(ls *)"');
+      expect(html).toContain('data-kind="plugin" data-key="demo@market"');
+      expect(html).toContain("Built-in");
+      expect(html).toContain("Summarize &lt;b&gt;work&lt;/b&gt;");
+      expect(html).toContain("override=cron%3Adaily-digest");
+      const none = await (await app.request(`${BASE}?accountId=acct-1`)).text();
+      expect(none).not.toContain("template-builtin");
+    });
+  }
+
+  it("prefills the add form from Override and saving creates an account item", async () => {
+    const { app, rows } = setup({ withDefaults: true });
+    const html = await (
+      await app.request(q("&override=cron:daily-digest"))
+    ).text();
+    expect(html).toContain('name="key" class="form-input" required');
+    expect(html).toContain('value="daily-digest"');
+    expect(html).toContain('value="0 9 * * *"');
+    const res = await app.request(
+      `${BASE}/items`,
+      form({
+        accountId: "acct-1",
+        specialty: "specialist",
+        kind: "cron",
+        key: "daily-digest",
+        schedule: "0 9 * * *",
+        prompt: "mine",
+        enabled: "1",
+      }),
+    );
+    expect(res.status).toBe(302);
+    expect(rows[0]?.items.map((i) => i.key)).toEqual(["daily-digest"]);
+    const after = await (await app.request(q())).text();
+    expect(after).toContain("Overridden");
+    expect(after).not.toContain("override=cron%3Adaily-digest");
+  });
+
+  it("ignores an unknown override", async () => {
+    const { app } = setup({ withDefaults: true });
+    const html = await (await app.request(q("&override=cron:nope&x=1"))).text();
+    expect(html).not.toContain('value="nope"');
+    const bad = await (await app.request(q("&override=env:K"))).text();
+    expect(bad).not.toContain('value="K"');
   });
 });

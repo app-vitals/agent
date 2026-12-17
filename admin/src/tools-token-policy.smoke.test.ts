@@ -7,7 +7,7 @@
  * the config bundle carries env {}, and a runtime-kind token is unchanged.
  */
 
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { Hono } from "hono";
 import { type AdminDeps, createAdminApp } from "./agents-api.ts";
 import { createAgentRuntimeApp } from "./api.ts";
@@ -60,6 +60,9 @@ function makeRoot() {
     { method: "PUT", path: "/agents/{id}/widgets/{w}", decision: "deny" },
     { method: "GET", path: "/agents/{id}/sprockets", decision: "allow" },
   ] as const;
+  const runtimeExtensionRules = [
+    { method: "PUT", path: "/agents/{id}/widgets/{w}" },
+  ];
   const runtime = createAgentRuntimeApp({
     agentEnvService: {
       getConfigBundle: async () => ({
@@ -73,6 +76,7 @@ function makeRoot() {
     agentTokenService,
     sessionSecret,
     toolsTokenPolicy: extensionRules,
+    runtimeTokenPolicy: runtimeExtensionRules,
   } as unknown as Parameters<typeof createAgentRuntimeApp>[0]);
   const admin = createAdminApp({
     agentService: { exists: async () => true },
@@ -99,8 +103,19 @@ function makeRoot() {
         throw new Error("route write must not be reached by a tools token");
       },
     },
+    agentRuntimeCredentialService: {
+      list: async () => [],
+      resolve: async () => ({}),
+      set: async () => {
+        throw new Error("credential write must not be reached by a token");
+      },
+      delete: async () => {
+        throw new Error("credential write must not be reached by a token");
+      },
+    },
     sessionSecret,
     toolsTokenPolicy: extensionRules,
+    runtimeTokenPolicy: runtimeExtensionRules,
   } as unknown as AdminDeps);
 
   const root = new Hono();
@@ -112,6 +127,7 @@ function makeRoot() {
     createToolsTokenGuard({
       agentTokenService,
       extensionRules: [...extensionRules],
+      runtimeRules: runtimeExtensionRules,
     }),
   );
   root.put("/agents/:id/widgets/:w", (c) => c.json({ ok: true }));
@@ -210,11 +226,47 @@ describe("tools-kind token through the in-process admin app", () => {
     }
   });
 
-  it("credential route group switch: tools-kind and runtime-kind are 403", async () => {
-    const path = `/agents/${ID}/credential-route-groups/api`;
-    for (const token of [TOOLS, RUNTIME]) {
+  it("runtime credentials: tools-kind is 403 on writes and resolved, may read the names", async () => {
+    const base = `/agents/${ID}/runtime-credentials`;
+    for (const [method, path] of [
+      ["PUT", base],
+      ["DELETE", `${base}/SLACK_BOT_TOKEN`],
+      ["GET", `${base}/resolved`],
+    ] as const) {
       expect(
-        (await send(root, token, "PUT", path, { enabled: true })).status,
+        (
+          await send(
+            root,
+            TOOLS,
+            method,
+            path,
+            method === "PUT" ? { values: {} } : undefined,
+          )
+        ).status,
+      ).toBe(403);
+    }
+    expect((await send(root, TOOLS, "GET", base)).status).toBe(200);
+  });
+
+  it("runtime credentials: runtime-kind reads resolved but cannot write", async () => {
+    const base = `/agents/${ID}/runtime-credentials`;
+    const res = await send(root, RUNTIME, "GET", `${base}/resolved`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ credentials: {} });
+    for (const [method, path] of [
+      ["PUT", base],
+      ["DELETE", `${base}/SLACK_BOT_TOKEN`],
+    ] as const) {
+      expect(
+        (
+          await send(
+            root,
+            RUNTIME,
+            method,
+            path,
+            method === "PUT" ? { values: { SLACK_BOT_TOKEN: "x" } } : undefined,
+          )
+        ).status,
       ).toBe(403);
     }
   });
@@ -267,5 +319,51 @@ describe("tools-kind token through the in-process admin app", () => {
       preCheck: "/usr/bin/true",
     });
     expect(bad.status).toBe(403);
+  });
+});
+
+describe("runtime-kind token policy mode through the in-process app", () => {
+  const saved = process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
+  afterEach(() => {
+    if (saved === undefined)
+      delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
+    else process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = saved;
+  });
+  const root = makeRoot();
+
+  it("log mode: an undeclared extension route works and is logged", async () => {
+    process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "log";
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const res = await send(root, RUNTIME, "PUT", `/agents/${ID}/gadgets/g`);
+      expect(res.status).toBe(200);
+      // One line from the admin app's auth middleware, one from the
+      // extension-route guard; each carries the calling agent id.
+      const line = `[token-policy] runtime token unlisted PUT "/agents/${ID}/gadgets/g" caller="${ID}" mode=log`;
+      expect(warn.mock.calls.map((c) => c[0])).toEqual([line, line]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("enforce mode: undeclared extension route is 403, declared one passes, denylist stays refused", async () => {
+    process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "enforce";
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(
+        (await send(root, RUNTIME, "PUT", `/agents/${ID}/gadgets/g`)).status,
+      ).toBe(403);
+      expect(
+        (await send(root, RUNTIME, "PUT", `/agents/${ID}/widgets/w`)).status,
+      ).toBe(200);
+      expect(
+        (await send(root, RUNTIME, "POST", `/agents/${ID}/tokens`, {})).status,
+      ).toBe(403);
+      expect(
+        (await send(root, RUNTIME, "GET", `/agents/${ID}/config`)).status,
+      ).toBe(200);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

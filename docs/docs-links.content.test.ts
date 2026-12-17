@@ -29,10 +29,12 @@ const DOCS = [
   "chat-service.md",
   "library-chart.md",
   "mcp-proxy.md",
+  "credential-broker.md",
   "mcp-connectors.md",
   "slack-proxy.md",
   "admin-console-glossary.md",
   "audit-trail.md",
+  "encryption-at-rest.md",
 ];
 
 /** Remove fenced code blocks so links inside examples are not checked. */

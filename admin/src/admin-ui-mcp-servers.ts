@@ -11,7 +11,7 @@
  */
 
 import { escapeHtml } from "./admin-ui-styles.ts";
-import { MASKED_CREDENTIAL } from "./agent-mcp-servers.ts";
+import { MASKED_CREDENTIAL } from "./agent-mcp-server-contract.ts";
 import {
   SLACK_BUILTIN_TOOLS,
   type SlackBuiltinSettings,

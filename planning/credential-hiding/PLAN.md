@@ -230,3 +230,290 @@ Change to an earlier task: 3.4 also depends on 12.2, 12.3, 12.4, 12.5; the pass 
 - Unnamed org: refuse with an explicit override.
 - No gh write allowlist: whatever the token permits (a deliberate loosening of the 4.1 allowlist).
 - One cleanup task after 5.1 for the command broker, token files and owner hint, to pair consumers once.
+
+## Pass 5 — 2026-12-10 — specs none (git and gh cutover findings)
+
+### Findings from the 3.4 cutover (platform 2.10.0, a two-org App agent)
+
+Worked: git and gh for both orgs with the right token each, signed pushes, writes that name their target by ID, CI log download without the credential, refusal of out-of-scope repos and of requests that name no org, and real dev-task, patch and merge runs.
+
+Failed:
+- Signed push is refused when the repo config sets `core.hooksPath`; the agent unset it, disabling the repo's hooks.
+- Plain `gh pr create` and bare `gh repo view` fail: `insteadOf` makes git list the loopback URL as the remote.
+- The plugin's login lookup (`viewer { login }`) names no org and is refused on multi-org agents.
+- A session running when the groups were switched on lost gh auth (token files removed).
+- Signed push fails on an empty commit; its audit line does not name the repo.
+- Planning: 3.4 depended on releases in this repo only, not on deployment. Consumer tasks sharing a bump branch are one bundle, and any open one makes Bump Agent defer, which blocked the release 3.4 needed.
+
+### Design
+
+- **Signed push.** Allow `core.hooksPath` (the broker already overrides it), handle an empty tree list, name the repo and result in the audit line.
+- **Remotes.** The git wrapper, which outlives the cleanup, lists remotes in their `https://github.com/` form; network traffic stays rewritten. Checked locally with a shim and gh 2.102.0.
+- **Login lookup.** Add the target repository to the query so the broker picks the org. No broker change and no owner variable. Checked live on both orgs.
+- **Switching mid-session.** The gh wrapper and credential helper check before each command and use the current credentials. No retries. Removed with the switch (11.2).
+- **Self-hosted.** No separate path: where the broker cannot be hardened it runs anyway and warns.
+- **Bump branches.** All consumer tasks except the last per repo move to their own branches and bump by hand. 13.2 and 13.3 stay, so automated bumps remain deferred until the rollout ends.
+
+### Tasks
+
+| ID | Title | Repo | Branch | Deps | Cx / Model |
+|----|-------|------|--------|------|-----------|
+| credential-hiding-14.1 | fix: accept hooks config and empty commits in brokered signed push | agent | fix/credential-hiding-14-1-signed-push-gaps | — | 3 / sonnet |
+| credential-hiding-14.2 | fix: report github.com remote URLs while git is routed through the broker | agent | fix/credential-hiding-14-2-github-remote-urls | — | 3 / sonnet |
+| credential-hiding-14.3 | fix: use current GitHub credentials when routes change during a session | agent | fix/credential-hiding-14-3-mid-session-credentials | 14.2 | 3 / sonnet |
+| credential-hiding-14.4 | fix: name the repo in the GitHub login lookup | shipwright | fix/credential-hiding-14-4-login-lookup-repo | — | 3 / sonnet |
+| credential-hiding-14.5 | chore: bump the platform with the git and gh cutover fixes | shipwright | chore/credential-hiding-14-5-platform-bump | 14.1-14.3@released | 2 / haiku |
+| credential-hiding-14.6 | chore: bump the agent base tag with the git and gh cutover fixes | specialists | chore/credential-hiding-14-6-base-tag-bump | 14.1-14.3@released | 1 / haiku |
+
+Changes to earlier tasks:
+- 3.4 also depends on 14.4, 14.5, 14.6; it now starts with a deployment check and adds a review run, token refresh after an hour, marketplace sync, a PAT agent and a specialist agent.
+- 11.1: agents whose broker cannot be hardened run it with a warning.
+- 11.2: also removes the 14.3 fallback.
+- 13.1: no longer conditional on excluded self-hosted agents; plain gh must keep working without the wrapper.
+- 6.1, 6.2, 11.3, 11.4: own branches. 13.2 and 13.3 unchanged.
+
+### Dependency Map
+
+```
+14.1 ───────────┐
+14.2 ─> 14.3 ───┴─(@released)─> 14.5, 14.6 ─┐
+14.4 ───────────────────────────────────────┴─> 3.4 (HITL) ─> 11.1 ─> 5.1
+```
+
+### Breaking Change Safety
+
+14.1 to 14.4 are fixes with additive changes only and apply to routed agents (14.4 sends the same lookup with one more field): safe to deploy standalone. 14.5 and 14.6 only consume the release.
+
+### Decision Log
+
+- Bump deadlock: no code fix in this session; the deferral logic will be reconsidered separately. Bumps are done by hand meanwhile.
+- Remote URLs fixed in the git wrapper instead of extending the gh wrapper, so 13.1 can still remove the gh wrapper.
+- Login org detected from the repo in the query instead of passing an owner variable or override.
+- Mid-session switching: fall back to current credentials before running, rather than retrying after a failure.
+- Deployment is covered by ordinary bump tasks plus a first step in 3.4, not a separate HITL task.
+- Self-hosted agents: one code path over protection on hosts that cannot be hardened.
+
+## Pass 6 — 2026-12-11 — specs none (PAT agents)
+
+### Finding
+
+Cutting a hosted agent that authenticates with a personal token over to the broker failed: with the git and gh groups on, every `gh` call got `503 credential broker: no credential available for this request`, while task-store and admin calls were fine. The groups were switched off after about a minute. The `git` route was not exercised in that window.
+
+Cause: the broker's gh socket serves tokens only from its App token store. Its own comment says a default-only store covers a PAT, but the runtime's PAT path installs a git credential helper and never gives the broker the token. The generated git and gh routes for an agent with no App name the source `agent-env:GH_TOKEN`, which the broker fills only for its two allowlisted runtime names, so those routes have no credential either.
+
+### Design
+
+- **One holder for every agent type.** The runtime publishes the agent's PAT to the broker as its default token through the sink App tokens use. gh, git and signed push read it from there, for every repo the PAT covers, with no per-org selection.
+- **Hide it from the model.** A routed PAT agent's sessions get the placeholder environment App agents get, never the PAT. The runtime keeps its own copy for its own checks.
+- **Routes.** The generated git and gh routes use the broker-held token source for every agent; the PAT-specific source and its selection logic are removed, and the Credential routes card counts a PAT as a credential.
+- **Cleanup.** 13.1 also removes the PAT-only legacy paths.
+
+### Tasks
+
+| ID | Title | Repo | Branch | Deps | Cx / Model |
+|----|-------|------|--------|------|-----------|
+| credential-hiding-15.1 | fix: give the broker a PAT agent's token and hide GH_TOKEN from its sessions | agent | fix/credential-hiding-15-1-pat-to-broker | — | 4 / sonnet |
+| credential-hiding-15.2 | fix: PAT agents' git and gh routes use the broker-held token | agent | fix/credential-hiding-15-2-pat-route-source | 15.1 | 3 / sonnet |
+| credential-hiding-15.3 | chore: bump the platform with the PAT credential fix | shipwright | chore/credential-hiding-15-3-platform-bump | 15.1, 15.2 @released | 2 / haiku |
+| credential-hiding-15.4 | chore: bump the agent base tag with the PAT credential fix | specialists | chore/credential-hiding-15-4-base-tag-bump | 15.1, 15.2 @released | 1 / haiku |
+
+Changes to earlier tasks:
+- 3.4 also depends on 15.3 and 15.4; its PAT step re-runs on the same agent and checks gh, git and a signed push.
+- 13.1 also removes the PAT-only legacy paths.
+
+### Dependency Map
+
+```
+15.1 ─> 15.2 ─(@released)─> 15.3, 15.4 ─> 3.4 (HITL) ─> 11.1 ─> 5.1
+```
+
+### Breaking Change Safety
+
+15.1 and 15.2 are additive for existing agents: App agents and agents with the groups off behave as before, and only the generated routes' source value for agents with no App changes. Safe to deploy standalone: yes. 15.3 and 15.4 only consume the release.
+
+### Decision Log
+
+- The git route for a PAT agent uses the broker-held token (not `agent-env:GH_TOKEN`): one credential holder across agent types and signed push works; more work than `gh` alone, chosen as the long-term shape.
+- Bump tasks on their own branches (as in pass 5); 13.2 and 13.3 stay on the shared bump branches.
+
+## Pass 7 — 2026-12-12 — specs none (task-store route policy)
+
+### Finding
+
+After a hosted agent that authenticates with a personal token was cut over, it reviewed four PRs. The reviews posted, but the broker denied 7 task-store requests: the review-pass record and the posted review id (new endpoints from the plugin's review-pass change), and updates to plan documents. The default task-store route policy allows only GET, POST and PATCH on a fixed path list, and the list was written from the calls the skills made at the time.
+
+Sibling-site scan of every task-store call in the plugin and runtime against the policy found four calls it does not allow: `POST /prs/{id}/review-passes`, `PUT /prs/{id}/review-passes/{commit}/github-review-id` (the PUT method is also missing), `PATCH /documents/{id}` (only `/documents` is listed) and `POST /tasks/{id}/complete` (only `/prs/*/complete` is listed). Token minting and system-cron fire are blocked on purpose. Not caused by the git and gh cutover: the api group has been on for every hosted agent since 2.2. Review pass records and review ids have not reached the task store for any routed agent running the new plugin.
+
+### Design
+
+- **Fix the policy.** Allow the four calls, PUT only on the one path that needs it, and check the plugin version the agents run for any other call outside it (the plan-lock release method). Everything else stays denied.
+- **Export the policy** from the admin package (additive) so another repo can check against it.
+- **Guard in shipwright CI.** The plugin's call sites and the task-store routes live in shipwright, so a check there extracts every task-store method and path the plugin calls and fails when the exported policy does not allow it, with a short list of calls excluded on purpose. A new endpoint then fails before it merges.
+
+### Tasks
+
+| ID | Title | Repo | Branch | Deps | Cx / Model |
+|----|-------|------|--------|------|-----------|
+| credential-hiding-16.1 | fix: allow the plugin's task-store calls in the default route policy | agent | fix/credential-hiding-16-1-task-store-policy | — | 3 / sonnet |
+| credential-hiding-16.2 | test: fail CI when the plugin calls a task-store path the route policy does not allow | shipwright | test/credential-hiding-16-2-route-policy-guard | 16.3 | 3 / sonnet |
+| credential-hiding-16.3 | chore: bump the platform with the task-store route policy fix | shipwright | chore/credential-hiding-16-3-platform-bump | 16.1 @released | 2 / haiku |
+| credential-hiding-16.4 | chore: bump the agent base tag with the task-store route policy fix | specialists | chore/credential-hiding-16-4-base-tag-bump | 16.1 @released | 1 / haiku |
+
+Changes to earlier tasks:
+- 3.4 also depends on 16.3 and 16.4, and adds a check that a review, a patch and a merge tick leave no denied task-store request in the broker audit log.
+
+### Dependency Map
+
+```
+16.1 ─(@released)─> 16.3, 16.4 ─> 3.4 (HITL)
+16.3 ─> 16.2
+```
+
+### Breaking Change Safety
+
+16.1 only allows more calls and adds an export, so it is additive. Safe to deploy standalone: yes. 16.2 adds a check and no behavior. 16.3 and 16.4 only consume the release.
+
+### Decision Log
+
+- Guard lives in shipwright CI against the agent package's exported policy, not a snapshot in the agent repo: a new endpoint fails before it merges.
+- Not caused by the cutover: the policy was already in force; the cutover only surfaced it on a review run.
+- Bump tasks on their own branches, as in passes 5 and 6.
+
+## Pass 8 — 2026-12-13 — specs none (error reporting for the helper processes)
+
+### Finding
+
+While checking whether pass 7's fix worked, the only evidence was the broker's audit lines in pod logs. Nothing reaches Sentry from the credential broker or the MCP proxy. Each runs as a separate hardened child process with its own entry point and a locked-down environment. Only the agent server (and the admin service) initialize Sentry, so a policy gap like pass 7's, or a broker crash, is invisible outside pod logs.
+
+Process inventory (one pod): the entrypoint (one-time setup, then starts the agent server), the agent server (initializes Sentry), the MCP proxy child (no Sentry), the credential broker child (no Sentry; its gh socket handler and signed-push helper run inside it), and short-lived children of the agent server (the Claude CLI per run and cron, gh and git calls, small helpers), which report through the server. The two blind spots are the broker and the proxy.
+
+### Design
+
+- **Plumbing.** Pass the Sentry DSN and environment name through the hardened child env allowlist. The DSN is an ingest-only key; the allowlist comment and test are updated to say so. No other variable is added.
+- **Init.** Both child entry points initialize Sentry with their own service tag and the agent id, and capture startup failures and uncaught errors. A no-op without a DSN.
+- **Broker events.** Denied, unavailable and error decisions and signed-push failures are captured from the redacted audit line, grouped by route, method and path pattern with ids collapsed, and rate-limited. Allowed requests are never sent.
+
+### Tasks
+
+| ID | Title | Repo | Branch | Deps | Cx / Model |
+|----|-------|------|--------|------|-----------|
+| credential-hiding-17.1 | feat: initialize Sentry in the broker and MCP proxy children | agent | feat/credential-hiding-17-1-child-sentry-init | — | 3 / sonnet |
+| credential-hiding-17.2 | feat: report denied and failed broker decisions to Sentry | agent | feat/credential-hiding-17-2-broker-sentry-events | 17.1 | 3 / sonnet |
+| credential-hiding-17.3 | chore: bump the platform with broker Sentry reporting | shipwright | chore/credential-hiding-17-3-platform-bump | 17.2 @released | 2 / haiku |
+| credential-hiding-17.4 | chore: bump the agent base tag with broker Sentry reporting | specialists | chore/credential-hiding-17-4-base-tag-bump | 17.2 @released | 1 / haiku |
+
+No changes to earlier tasks. 3.4 does not depend on these; its review step can use Sentry once they are deployed.
+
+### Dependency Map
+
+```
+17.1 -> 17.2 -(@released)-> 17.3, 17.4
+```
+
+### Breaking Change Safety
+
+Everything is additive: a new env allowlist entry, new initialization that does nothing without a DSN, and new events. Safe to deploy standalone: yes. 17.3 and 17.4 only consume the release.
+
+### Decision Log
+
+- Scoped to the broker and proxy children; the agent server and admin already report, and short-lived children report through the server.
+- Only failed decisions are sent, never allowed requests, to keep volume and noise down.
+- Kept in this session rather than a separate one, since the credential cutover review benefits from it; no dependency edge so the cutover does not wait on monitoring.
+- Other spawned processes were inventoried from code only; the admin service's children were not checked.
+
+## Pass 9 — 2026-12-13 — specs none (marketplace fetches and two more policy paths)
+
+### Finding
+
+One hour after the hosted agents were switched to the git and gh routes, the broker audit logs showed two kinds of denial.
+
+- **Marketplace fetches.** The generated git route allows only the repos in the agent's repo list. Two agents have a plugin marketplace repo outside that list (one specialist, one coding agent), so every fetch of it is denied and the runtime's once-a-minute `claude plugin marketplace update` exits 1. Their cached plugins keep working but stop updating. The first denial came after the switch, so the switch caused it. A comparison of all 13 hosted agents' marketplaces with their repo lists found only these two.
+- **Three more task-store paths.** `GET /sessions/preflight/scope` (the plan-session scope check), `GET /agents` and `GET /health` (an hourly probe) are not in the default policy, which lists `/sessions` and `/sessions/*`. The pass 7 scan missed the first because the call builds its path from a variable. `GET /agents` was seen once; for an agent token it returns only the agent's own record, so allowing it is low risk.
+
+Decision: roll forward. The two affected agents stay on the broker until the fix ships.
+
+### Design
+
+- **Marketplace repos on the git route.** Add the agent's configured marketplace repos as read-only entries: fetch only (`GET info/refs` for upload-pack and `POST git-upload-pack`), never push. Sources arrive as `owner/repo` or a GitHub URL; both normalize to the route's pattern, malformed entries are skipped, and the list is read when the route is generated. A repo already in the repo list keeps full access.
+- **Task-store policy.** Allow the three paths as GET only, with no wildcard under `/sessions` or `/agents`.
+
+### Tasks
+
+| ID | Title | Repo | Branch | Deps | Cx / Model |
+|----|-------|------|--------|------|-----------|
+| credential-hiding-18.1 | fix: let the git route fetch the agent's marketplace repos read-only | agent | fix/credential-hiding-18-1-marketplace-git-routes | — | 3 / sonnet |
+| credential-hiding-18.2 | fix: allow the plan scope check, the agent list and the health probe in the default task-store policy | agent | fix/credential-hiding-18-2-task-store-policy-paths | — | 2 / haiku |
+| credential-hiding-18.3 | chore: bump the platform with the marketplace route and policy fixes | shipwright | chore/credential-hiding-18-3-platform-bump | 18.1, 18.2 @released | 2 / haiku |
+| credential-hiding-18.4 | chore: bump the agent base tag with the marketplace route and policy fixes | specialists | chore/credential-hiding-18-4-base-tag-bump | 18.1, 18.2 @released | 1 / haiku |
+
+Changes to earlier tasks:
+- 3.4 also depends on 18.3 and 18.4, and adds a check that marketplace updates succeed on the two affected agents and the audit log shows no denied marketplace fetch, plan scope check, agent list or health probe.
+
+### Dependency Map
+
+```
+18.1, 18.2 -(@released)-> 18.3, 18.4 -> 3.4 (HITL)
+```
+
+### Breaking Change Safety
+
+Both fixes only allow more read access, with push still denied for marketplace-only repos. Safe to deploy standalone: yes. 18.3 and 18.4 only consume the release.
+
+### Decision Log
+
+- Roll forward rather than roll back the two affected agents: their cached plugins keep working, and rolling git back alone would break gh.
+- Marketplace repos are read-only, so a marketplace entry never grants push.
+- `GET /agents` is included: it sees only the calling agent for an agent token, so allowing it is low risk.
+- The review-pass wrapper (pass 7 follow-up) is not part of this pass.
+
+## Pass 10 — 2026-12-14 — specs none (verbal)
+
+### Goal
+
+A per-agent switch, off by default, that lets a brokered agent fetch public repos that are not on its repo list. Today the broker's git route refuses every unlisted repo, so git package installs, tool plugins that clone and reading open-source code fail.
+
+### Design
+
+**Proxy (`runtime/credential-broker*.ts`).** The git route policy gets an optional `publicFetch` flag. When set, an upload-pack request (`info/refs?service=git-upload-pack` and the upload-pack POST) for a repo outside the policy is forwarded with **no** `Authorization` header: no token lookup, and any client-supplied header stays stripped. Receive-pack is refused as today. Listed and fetch-only repos are unchanged and keep their credential. Redirects stay manual. The audit line marks an anonymous fetch.
+
+Widening `paths`/`rules` with a wildcard is rejected as a design: it would attach the GitHub App token and open private repos the installation can see but the agent does not list.
+
+**Setting (admin).** `Agent.publicRepoFetch` nullable boolean: null means follow the template, true/false is an override. Set only by a signed-in admin or an admin key; agent keys of every kind and platform.ops get 403. Audited. The generated git route carries `publicFetch: true` only when the effective value is true; hand-written routes cannot set it. An agent with no git route already reaches GitHub directly and is unaffected.
+
+**Template.** `AgentTemplate.publicRepoFetch` nullable boolean. Effective value: agent override, else the specialty template, else the any-specialty template, else false. Template changes reach following agents. A detached agent keeps the value it had at detach; resetting to the template clears the override.
+
+**Compatibility.** All additions. The policy is read without strict parsing, so an older runtime ignores `publicFetch` and keeps refusing (fails closed); 20.1 verifies this.
+
+**Security note.** Fetching without a credential lets an agent send requests naming arbitrary public repos. Agents already have general internet access, so this adds little; pushes and private repos stay closed.
+
+### Test reasoning
+
+unit: policy matching (on/off, fetch/push), header handling, effective-value precedence. integration: real git clone and push through the broker against a fake upstream; admin API, template reconcile and audit against the real DB. No tests retired.
+
+### Tasks
+
+| Task | Title | Depends on | HITL |
+|---|---|---|---|
+| credential-hiding-20.1 | feat: let the git proxy fetch unlisted repos without a token | — | |
+| credential-hiding-20.2 | feat: add an admin-only public repo fetch setting per agent | 20.1 | |
+| credential-hiding-20.3 | feat: let agent templates set public repo fetch | 20.2 | |
+
+### Dependency Map
+
+```
+credential-hiding-20.1 -> credential-hiding-20.2 -> credential-hiding-20.3
+```
+
+### Breaking Change Safety
+
+All three add optional fields, nullable columns and new controls. Safe to deploy standalone: yes. No consumer pairing: the downstream lookup is not configured in this environment, and nothing is renamed or removed.
+
+### Decision Log
+
+- Switch is on/off for any public repo, not a list of owners (owner decision).
+- Only the admin app or an admin key can change it, never the agent (owner decision).
+- Included on agent templates; agents follow the template unless overridden or detached (owner decision).
+
+### Withdrawn — 2026-12-15
+
+Pass 10 was withdrawn. The git route serves only repos on the agent's list, plus read-only marketplace repos; an unlisted repo is refused whatever the route policy contains. The `publicFetch` flag shipped by 20.1 is removed by credential-hiding-21.1, and 20.2 and 20.3 are cancelled. A stored route that still carries the field loads, and the field has no effect.

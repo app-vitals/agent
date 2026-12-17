@@ -160,8 +160,7 @@ export function renderAccountPage(opts: AccountPageOpts): string {
   });
 }
 
-/** Shown on /admin/agents in place of the create button when maxAgents = 0. */
+/** Shown on /admin/agents in place of the create button when count >= maxAgents. */
 export function renderZeroQuotaNotice(): string {
-  return `<div class="alert alert-warning" id="zero-quota-notice">This account has reached its agent limit.</div>
-    <button type="button" class="btn btn-primary" disabled aria-disabled="true">+ New agent</button>`;
+  return `<div class="alert alert-warning" id="zero-quota-notice">This account has reached its agent limit.</div>`;
 }

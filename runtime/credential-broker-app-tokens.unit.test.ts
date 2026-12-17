@@ -44,6 +44,15 @@ describe("AppTokenStore", () => {
     expect(s.secrets().sort()).toEqual(["unit-new-acme", DEFAULT].sort());
   });
 
+  it("keeps a failed owner's token across repeated refreshes but never one that is omitted", () => {
+    const s = new AppTokenStore();
+    s.apply({ ownerTokens: { acme: ACME, beta: BETA, shadow: "unit-shadow" } });
+    s.apply({ ownerTokens: { acme: ACME }, failedOwners: ["beta"] });
+    s.apply({ ownerTokens: { acme: ACME }, failedOwners: ["beta"] });
+    expect(s.tokenFor("beta")).toBe(BETA);
+    expect(s.tokenFor("shadow")).toBeNull();
+  });
+
   it("serves the default token for every owner while it holds no per-owner tokens", () => {
     const s = new AppTokenStore();
     expect(s.tokenFor("acme")).toBeNull();
@@ -59,6 +68,18 @@ describe("AppTokenStore", () => {
     s.apply({ defaultToken: "unit-pinned-refresh" });
     expect(s.tokenFor("acme")).toBe("unit-pinned-refresh");
     expect(s.tokenFor("beta")).toBe("unit-pinned-refresh");
+  });
+
+  it("drops the default token on clearDefault (a refused default owner)", () => {
+    const s = new AppTokenStore();
+    s.apply({ defaultToken: DEFAULT, ownerTokens: { acme: ACME } });
+    s.apply({ ownerTokens: {}, clearDefault: true });
+    expect(s.isEmpty).toBe(true);
+    expect(s.tokenFor("acme")).toBeNull();
+    expect(s.tokenFor(null)).toBeNull();
+    // A minted default wins over clearDefault.
+    s.apply({ defaultToken: DEFAULT, clearDefault: true });
+    expect(s.tokenFor(null)).toBe(DEFAULT);
   });
 
   it("rejects an invalid owner name", () => {

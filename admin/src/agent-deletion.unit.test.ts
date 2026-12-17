@@ -13,6 +13,7 @@ import {
   deleteAgentFully,
 } from "./agent-deletion.ts";
 import { NotFoundError } from "./errors.ts";
+import { SecretDecryptError } from "./token-crypto.ts";
 
 // ─── In-memory doubles ──────────────────────────────────────────────────────
 
@@ -356,6 +357,40 @@ describe("deleteAgentFully — Slack app without a token", () => {
     expect(result.failed).toEqual([
       { step: "slack-app", error: "slack rejected" },
     ]);
+  });
+});
+
+describe("deleteAgentFully — unreadable SLACK_APP_ID", () => {
+  it("records slack-app as failed with the failure class and still returns a result", async () => {
+    const prisma = new FakePrisma(AGENT, [
+      { key: "SLACK_APP_ID", value: "A-legacy", secret: true },
+      { key: "GH_TOKEN", value: "ghp_x", secret: true },
+    ]);
+    const { deps, log } = makeDeps({ prisma, tsTokens: [{ id: "ts-1" }] });
+    deps.decrypt = () => {
+      throw new SecretDecryptError("plaintext");
+    };
+
+    const result = await deleteAgentFully(AGENT.id, deps, {
+      xoxpToken: "xoxp-user",
+    });
+
+    expect(result.agentDeleted).toBe(false);
+    expect(prisma.deleted).toBe(false);
+    expect(result.completed).toEqual([
+      "k8s",
+      "task-store-tokens",
+      "chat-service-tokens-and-threads",
+    ]);
+    expect(result.failed).toEqual([
+      {
+        step: "slack-app",
+        error: "could not read stored SLACK_APP_ID (class=plaintext)",
+      },
+    ]);
+    expect(result.failed[0]?.error).not.toContain("A-legacy");
+    expect(log.slackDeleted).toEqual([]);
+    expect(result.manualStepsRequired.map((s) => s.key)).toEqual(["GH_TOKEN"]);
   });
 });
 

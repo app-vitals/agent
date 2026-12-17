@@ -39,6 +39,7 @@ import {
   schemaExportNames,
   scrubbedBreakCheckEnv,
   selectAffectedSubpaths,
+  workspacePaths,
 } from "./check-breaking-change-exports.ts";
 
 const tmp: string[] = [];
@@ -105,14 +106,6 @@ describe("which changed files feed the classifier", () => {
       "admin/src/fixtures/k8s-cassette.json",
       "lib/test-support/a.ts",
       "lib/types.d.ts",
-      "runtime/workspace/BOOTSTRAP.md.template",
-      "runtime/workspace/IDENTITY.md.template",
-      "runtime/workspace/RUNTIME.md.template",
-      "runtime/workspace/SOUL.md.template",
-      "runtime/workspace/SPECIALTY.md.template",
-      "runtime/workspace/VOICE.md.template",
-      "runtime/workspace/mise.toml.template",
-      "runtime/workspace/requirements.txt.template",
     ]) {
       expect(isIgnorableUnderExportDirs(f)).toBe(true);
     }
@@ -123,6 +116,7 @@ describe("which changed files feed the classifier", () => {
       "admin/src/brand-tokens.json",
       "lib/web/app.js",
       "runtime/workspace/nested/x.template",
+      "runtime/workspace/RUNTIME.md.template",
     ]) {
       expect(isIgnorableUnderExportDirs(f)).toBe(false);
     }
@@ -367,6 +361,32 @@ describe("classifyExportedTs with injected tools", () => {
     }
     expect(detect?.args).toContain("--baseline");
     expect(snap?.args.indexOf("--output")).toBeGreaterThan(-1);
+  });
+
+  test("each side's emit resolves the generated subpath to its own checkout, outside the compared surface", () => {
+    const { deps, calls } = fakeDeps({
+      extraLibExport: "./admin-types",
+      bc: () => ({ status: 0 }),
+    });
+    const seen: Record<string, ReturnType<typeof JSON.parse>> = {};
+    const emit = deps.emit;
+    deps.emit = (tsconfigPath) => {
+      const cfg = JSON.parse(readFileSync(tsconfigPath, "utf8"));
+      seen[tsconfigPath.includes("base-") ? "base" : "head"] = cfg;
+      return emit(tsconfigPath);
+    };
+    expect(classifyExportedTs("mb", "head", deps)).toBe("clean");
+    expect(calls.emits).toBe(2);
+    for (const side of ["base", "head"]) {
+      const cfg = seen[side];
+      const root = cfg.compilerOptions.rootDir as string;
+      expect(root).toContain(`${side}-src`);
+      expect(
+        cfg.compilerOptions.paths["@app-vitals/agent-lib/admin-types"],
+      ).toEqual([join(root, "lib", "extra.ts")]);
+      // not compared: absent from the emitted entry files
+      expect(cfg.files).not.toContain(join(root, "lib", "extra.ts"));
+    }
   });
 
   test("breaking: exit 1 with hasBreakingChanges in the report", () => {
@@ -1180,4 +1200,37 @@ test("makeLinkIntoCheckout times prisma generate under its own phase", () => {
   expect(diag.timingLines().join("\n")).toContain(
     "phase prisma generate: 1.0s",
   );
+});
+
+describe("workspacePaths", () => {
+  const plan = { entries: { "./x": "./x.ts" }, excluded: {} };
+  test("maps generated subpaths to this side's own file; they stay out of the plan entries", () => {
+    const paths = workspacePaths("/s", [
+      {
+        name: "p-lib",
+        dir: "lib",
+        plan,
+        exportsMap: { "./x": "./x.ts", "./admin-types": "./admin-types.ts" },
+        generated: ["./admin-types"],
+      },
+    ]);
+    expect(paths).toEqual({
+      "p-lib/x": ["/s/lib/x.ts"],
+      "p-lib/admin-types": ["/s/lib/admin-types.ts"],
+    });
+    expect(Object.keys(plan.entries)).toEqual(["./x"]);
+  });
+
+  test("a generated subpath with a non-TS or missing target is not mapped", () => {
+    const paths = workspacePaths("/s", [
+      {
+        name: "p-lib",
+        dir: "lib",
+        plan,
+        exportsMap: { "./a": "./a.json" },
+        generated: ["./a", "./gone"],
+      },
+    ]);
+    expect(Object.keys(paths)).toEqual(["p-lib/x"]);
+  });
 });

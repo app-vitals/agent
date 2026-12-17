@@ -5,18 +5,18 @@
  * Credentials come from the agent env bundle (`agent-env:KEY`), so tokens the
  * platform mints and rotates keep working with nothing re-entered.
  *
- * Platform routes are generated, not stored (CREDENTIAL-HIDING-10.1): while a
- * platform route group is switched on for an agent (an
- * AgentCredentialRouteGroup row), AgentCredentialRouteService.list and
- * listResolved add the group's routes, built here by
- * `generatePlatformCredentialRoutes` from this one definition with the
- * agent's id and the upstream URLs the agent's pod receives. Nothing per
- * route is stored, so a change to a template reaches every agent on the next
- * read. The `api` group is the three routes below.
+ * Rolling deploys: runtimes run per-agent images that can lag admin, and a
+ * runtime built before `platform:NAME` support drops a route with that source
+ * (no broker route, real token left in child env). So these templates keep
+ * emitting `agent-env:KEY` until every runtime understands `platform:NAME`
+ * (lib/credential-source.ts); switch them then.
  *
- * `applyDefaultCredentialRoutes(service, agentId, opts)` still writes the same
- * templates as stored rows for operators who applied them by hand before the
- * switch existed; it is removed with the switch at the end of the migration.
+ * Platform routes are generated, not stored (CREDENTIAL-HIDING-10.1):
+ * AgentCredentialRouteService.list and listResolved add every group's routes
+ * for every agent, built here by `generatePlatformCredentialRoutes` from this
+ * one definition with the agent's id and the upstream URLs the agent's pod
+ * receives. Nothing per route is stored, so a change to a template reaches
+ * every agent on the next read. The `api` group is the three routes below.
  *
  * The admin route's method/path policy is derived from TOOLS_TOKEN_POLICY
  * (tools-token-policy.ts), never copied: every allow rule becomes one broker
@@ -32,8 +32,8 @@
  * (task-store skill: tasks, prs, sessions, verification-checks,
  * patrol-findings, documents, cron-runs, system-crons reads; chat service
  * OpenAPI: threads and messages). Token routes (`/tokens`) are never listed,
- * so minting is denied. Only methods the skills use are allowed (no DELETE,
- * no PUT).
+ * so minting is denied. Only methods the skills use are allowed (no DELETE;
+ * PUT only on the review-id path).
  */
 
 import { ruleMatches } from "@app-vitals/agent-lib/route-policy";
@@ -42,7 +42,6 @@ import type {
   CredentialRoutePolicy,
   CredentialRouteRule,
 } from "./agent-credential-routes.ts";
-import { ConflictError } from "./errors.ts";
 import {
   TOOLS_TOKEN_POLICY,
   type ToolsTokenPolicyRule,
@@ -182,10 +181,18 @@ export function deriveAdminPolicy(
 // ─── Task-store and chat allowlists ──────────────────────────────────────────
 
 /**
- * Task-store calls made by the shipped skills (GET/POST/PATCH only). `*` is one
- * segment. Assumption: the task-store spec is not in this repo, so this is the
- * evidenced set, not the full API; extend it when a skill needs more. Absent
- * on purpose: `/tokens` (minting), `/admin/**`, system-cron fire/patch.
+ * Task-store calls made by the shipped skills (GET/POST/PATCH on the path
+ * list, plus one PUT pair). `*` is one segment. Assumption: the task-store
+ * spec is not in this repo, so this is the evidenced set, not the full API;
+ * extend it when a skill needs more.
+ *
+ * Absent on purpose:
+ * - `/tokens` (minting) and `/admin/**`.
+ * - system-cron fire/patch: scheduler-only.
+ * - DELETE on every path: the plugin never sends one. The plan lock is taken
+ *   with POST on the session lock path and released by the plan POST or by
+ *   expiry (plan-session Step 0.5 has no release step).
+ * - PUT everywhere except the review-id write below.
  */
 export const TASK_STORE_POLICY: CredentialRoutePolicy = {
   methods: ["GET", "POST", "PATCH"],
@@ -218,6 +225,26 @@ export const TASK_STORE_POLICY: CredentialRoutePolicy = {
     "/system-crons",
     "/system-crons/*/last-trigger",
     "/system-crons/*/triggers",
+  ],
+  // Exact method/path pairs, so each allows one method on one path: the
+  // review-pass record, the posted review id (the only PUT), plan document
+  // updates and task completion, plus three GET-only calls: the plan scope
+  // check, the agent's own record and the health probe.
+  //
+  // Keeping this list complete: grep the plugin's task-store calls
+  // (`$SHIPWRIGHT_TASK_STORE_URL/...` in plugins/shipwright commands, skills and
+  // references) and compare each method/path against this table. Paths built
+  // from a shell variable are easy to miss (`/sessions/preflight/scope` was),
+  // so also search for the variable's assignments. Do not allow a wildcard
+  // under `/sessions` or `/agents`; list each pair.
+  rules: [
+    { method: "GET", path: "/sessions/preflight/scope" },
+    { method: "GET", path: "/agents" },
+    { method: "GET", path: "/health" },
+    { method: "POST", path: "/prs/*/review-passes" },
+    { method: "PUT", path: "/prs/*/review-passes/*/github-review-id" },
+    { method: "PATCH", path: "/documents/*" },
+    { method: "POST", path: "/tasks/*/complete" },
   ],
 };
 
@@ -272,20 +299,22 @@ export function buildDefaultCredentialRoutes(
 // ─── Generated platform routes ───────────────────────────────────────────────
 
 // biome-ignore lint/plugin: literal type kept on purpose: PlatformCredentialRouteGroup derives from it (typeof).
-export const PLATFORM_CREDENTIAL_ROUTE_GROUPS = ["api", "git"] as const;
+export const PLATFORM_CREDENTIAL_ROUTE_GROUPS = ["api", "git", "gh"] as const;
 export type PlatformCredentialRouteGroup =
   (typeof PLATFORM_CREDENTIAL_ROUTE_GROUPS)[number];
 
 /**
  * The default http routes each platform group generates, in order. The `git`
  * group generates one `git` route from the agent's repos instead
- * (`generateGitCredentialRoute`), so it lists none here.
+ * (`generateGitCredentialRoute`) and the `gh` group one `gh` route
+ * (`generateGhCredentialRoute`), so both list none here.
  */
 export const PLATFORM_CREDENTIAL_ROUTE_GROUP_ROUTES: Readonly<
   Record<PlatformCredentialRouteGroup, readonly DefaultCredentialRouteName[]>
 > = {
   api: DEFAULT_CREDENTIAL_ROUTE_NAMES,
   git: [],
+  gh: [],
 };
 
 // ─── Generated git route ─────────────────────────────────────────────────────
@@ -296,18 +325,22 @@ export const GIT_CREDENTIAL_ROUTE_NAME: string = "git";
 /** Upstream of the generated git route. */
 export const GIT_CREDENTIAL_ROUTE_UPSTREAM: string = "https://github.com";
 
-/** Credential source of an agent that authenticates with a GitHub App. */
+/**
+ * Credential source of the generated git and gh routes: the token the broker
+ * holds for the agent, whether it came from a GitHub App or a personal token.
+ */
 export const GIT_APP_CREDENTIAL_SOURCE: string = "github-app";
-
-/** Credential source of an agent that authenticates with a personal token. */
-export const GIT_PAT_CREDENTIAL_SOURCE: string = "agent-env:GH_TOKEN";
 
 /** What the generated git route is built from. */
 export interface PlatformGitRouteOptions {
   /** The agent's repo list (`Agent.repos`), as stored. */
   repos: readonly string[];
-  /** True when the agent has at least one GitHub App registered. */
-  hasGitHubApp: boolean;
+  /**
+   * The agent's plugin marketplace sources (`owner/repo` or a GitHub URL).
+   * Fetch-only: a repo here that is not in `repos` can be fetched, never
+   * pushed to; a repo in `repos` keeps full access.
+   */
+  marketplaceSources?: readonly string[];
 }
 
 const GIT_NAME_RE = /^[A-Za-z0-9_.-]+$/;
@@ -341,26 +374,80 @@ export function buildGitRepoScope(repos: readonly string[]): string[] {
   return out;
 }
 
-/** `github-app` for an agent with a GitHub App, else the `GH_TOKEN` env value. */
-export function selectGitCredentialSource(hasGitHubApp: boolean): string {
-  return hasGitHubApp ? GIT_APP_CREDENTIAL_SOURCE : GIT_PAT_CREDENTIAL_SOURCE;
+/**
+ * Fetch-only repo patterns for the marketplace sources: the same normalized
+ * `/<owner>/<repo>` as the repo scope, minus any repo already in `repos`
+ * (those keep full access). Malformed sources are skipped.
+ */
+export function buildMarketplaceReadScope(
+  sources: readonly string[],
+  repoScope: readonly string[],
+): string[] {
+  return buildGitRepoScope(sources).filter((p) => !repoScope.includes(p));
 }
 
 /**
- * The agent's `git` route, or null with no valid repo (fail closed: an empty
- * policy would not validate, and a missing route allows nothing).
+ * The agent's `git` route, or null with no valid repo or marketplace (fail
+ * closed: an empty policy would not validate, and a missing route allows
+ * nothing). Marketplace-only repos get `rules` on their upload-pack path, so
+ * fetch works and push is denied.
  */
 export function generateGitCredentialRoute(
   opts: PlatformGitRouteOptions,
 ): CreateAgentCredentialRouteInput | null {
   const paths = buildGitRepoScope(opts.repos);
-  if (paths.length === 0) return null;
+  const readOnly = buildMarketplaceReadScope(
+    opts.marketplaceSources ?? [],
+    paths,
+  );
+  if (paths.length === 0 && readOnly.length === 0) return null;
+  if (readOnly.length > 0) {
+    return {
+      name: GIT_CREDENTIAL_ROUTE_NAME,
+      kind: "git",
+      upstream: GIT_CREDENTIAL_ROUTE_UPSTREAM,
+      credentialSource: GIT_APP_CREDENTIAL_SOURCE,
+      policy: {
+        methods: ["GET", "POST"],
+        paths,
+        rules: readOnly.flatMap((p) =>
+          ["GET", "POST"].map((method) => ({
+            method,
+            path: `${p}/git-upload-pack`,
+          })),
+        ),
+      },
+    };
+  }
   return {
     name: GIT_CREDENTIAL_ROUTE_NAME,
     kind: "git",
     upstream: GIT_CREDENTIAL_ROUTE_UPSTREAM,
-    credentialSource: selectGitCredentialSource(opts.hasGitHubApp),
+    credentialSource: GIT_APP_CREDENTIAL_SOURCE,
     policy: { methods: ["GET", "POST"], paths },
+  };
+}
+
+// ─── Generated gh route ──────────────────────────────────────────────────────
+
+/** Name of the route the `gh` group generates. */
+export const GH_CREDENTIAL_ROUTE_NAME: string = "gh";
+
+/** Upstream of the generated gh route: the GitHub API. */
+export const GH_CREDENTIAL_ROUTE_UPSTREAM: string = "https://api.github.com";
+
+/**
+ * The agent's `gh` route. It has no request policy (whatever the token
+ * permits is allowed; the repo limit is the token's), so the policy matches
+ * every method and path.
+ */
+export function generateGhCredentialRoute(): CreateAgentCredentialRouteInput {
+  return {
+    name: GH_CREDENTIAL_ROUTE_NAME,
+    kind: "gh",
+    upstream: GH_CREDENTIAL_ROUTE_UPSTREAM,
+    credentialSource: GIT_APP_CREDENTIAL_SOURCE,
+    policy: { methods: ["*"], paths: ["/**"] },
   };
 }
 
@@ -387,6 +474,7 @@ export interface GeneratePlatformCredentialRoutesOptions {
   urls: PlatformCredentialRouteUrls;
   /** Inputs of the `git` group; without them that group generates nothing. */
   git?: PlatformGitRouteOptions;
+  /** Inputs of the `gh` group; without them that group generates nothing. */
 }
 
 function isPlatformGroup(name: string): name is PlatformCredentialRouteGroup {
@@ -432,6 +520,9 @@ export function generatePlatformCredentialRoutes(
     const git = generateGitCredentialRoute(opts.git);
     if (git) routes.push(git);
   }
+  if (opts.groups.includes("gh")) {
+    routes.push(generateGhCredentialRoute());
+  }
   return routes;
 }
 
@@ -471,44 +562,4 @@ function policyAllowsLocal(
     policy.paths.some((p) => policy.methods.some((m) => matches(p, m))) ||
     (policy.rules ?? []).some((r) => matches(r.path, r.method))
   );
-}
-
-// ─── Apply ───────────────────────────────────────────────────────────────────
-
-/** The slice of AgentCredentialRouteService the apply step needs. */
-export interface DefaultCredentialRouteWriter {
-  create(
-    agentId: string,
-    input: CreateAgentCredentialRouteInput,
-  ): Promise<unknown>;
-}
-
-export interface ApplyDefaultCredentialRoutesResult {
-  created: string[];
-  skipped: string[];
-}
-
-/**
- * Creates the requested default routes for one agent. A name the agent already
- * has (409) is skipped, never overwritten, so it is safe to re-run.
- */
-export async function applyDefaultCredentialRoutes(
-  service: DefaultCredentialRouteWriter,
-  agentId: string,
-  opts: Omit<DefaultCredentialRoutesOptions, "agentId">,
-): Promise<ApplyDefaultCredentialRoutesResult> {
-  const result: ApplyDefaultCredentialRoutesResult = {
-    created: [],
-    skipped: [],
-  };
-  for (const input of buildDefaultCredentialRoutes({ ...opts, agentId })) {
-    try {
-      await service.create(agentId, input);
-      result.created.push(input.name);
-    } catch (err) {
-      if (!(err instanceof ConflictError)) throw err;
-      result.skipped.push(input.name);
-    }
-  }
-  return result;
 }

@@ -128,7 +128,7 @@ export const HELP_CATALOGUE = defineHelp({
   },
   "agent-policy": {
     summary:
-      "Per-agent rules for how reviews are posted, whether the agent may review its own pull requests, and how long finished work is kept.",
+      "Per-agent rules for how reviews are posted, whether the agent may review its own PRs, and how long work is kept. Review on request lets anyone with write access trigger a review, bypassing the allowlists. Retention 0 keeps review files forever.",
     anchor: "agent-policy",
   },
   "task-store-tokens": {
@@ -176,10 +176,35 @@ export const HELP_CATALOGUE = defineHelp({
       "not on installation: the agent's GitHub App installation does not cover this repo. Nothing is changed automatically.",
     anchor: "repo-uncovered",
   },
+  "allowed-services": {
+    summary:
+      "Service images agents may run beside them. Each entry records the tag you approved and the digest it resolved to; services always run that digest, even if the tag moves later.",
+    anchor: "allowed-services",
+  },
+  "agent-services": {
+    summary:
+      "A compose-style block of services (such as a database) started with the agent. Every image must be on the account's allowed services; saved images are pinned to the approved digest.",
+    anchor: "agent-services",
+  },
   "template-managed-by": {
     summary:
       "from Helm values: an item with this badge is set by admin.templateSeed in the Helm values, and edits to it are overwritten on the next admin restart. Items without the badge are not affected.",
     anchor: "template-managed-by",
+  },
+  "image-registries": {
+    summary:
+      "Container registries an account pulls agent images from. The pull credential is write-only: it is stored encrypted and never shown again.",
+    anchor: "image-registries",
+  },
+  "account-images": {
+    summary:
+      "Images registered by reference. The tag you enter is resolved to a digest, and agents run that digest. Re-resolve to pick up a moved tag. Images whose platform base version is behind the latest release are flagged.",
+    anchor: "account-images",
+  },
+  "agent-image": {
+    summary:
+      "The registered image this agent runs, pinned by digest. Platform default runs the deployment's standard agent image.",
+    anchor: "agent-image",
   },
 });
 

@@ -9,7 +9,7 @@
  *   3. Apply env vars from config bundle to process.env
  *   4. Symlink ~/.claude → $AGENT_HOME/dot-claude
  *   5. Setup GitHub auth
- *   6. Run mise startup (install tools, prepend shims to PATH)
+ *   6. Pin tool caches to the volume, then mise startup (shims, no install)
  *   7. Install plugins from config
  *   8. Spawn the agent server process
  *
@@ -40,6 +40,8 @@ export interface EntrypointDeps {
   symlinkDotClaude: (target: string, linkPath: string) => void;
   setupGitHubAuth: () => Promise<void>;
   runMiseStartup: (home: string, execFn?: ExecFn) => Promise<void>;
+  /** Pins tool caches and data dirs to the volume; independent of mise. */
+  runToolCacheStartup?: (home: string) => void;
   installPlugins: (
     execFn?: ExecFn,
     cwd?: string,
@@ -58,12 +60,12 @@ export interface EntrypointDeps {
 
 // ─── Main entrypoint ──────────────────────────────────────────────────────────
 
-// 180s, not 60s: `mise install` during startup can take well over a minute on a
-// cold or contended node (e.g. during a GKE node rotation), and the original 60s
-// budget crash-looped agents that were otherwise healthy. Overridable per-agent
-// via SHIPWRIGHT_STARTUP_TIMEOUT_MS. Keep this aligned with the manifest
-// startupProbe grace window in admin/src/agent-manifest.ts.
-const DEFAULT_STARTUP_TIMEOUT_MS = 180_000;
+// 120s: startup no longer installs tools (config fetch, GitHub auth and plugin
+// registration remain), but plugin install can still take a while on a cold or
+// contended node. Overridable per-agent via SHIPWRIGHT_STARTUP_TIMEOUT_MS. Keep
+// this aligned with the manifest startupProbe grace window in
+// admin/src/agent-manifest.ts.
+const DEFAULT_STARTUP_TIMEOUT_MS = 120_000;
 
 export async function runEntrypoint(deps: EntrypointDeps): Promise<void> {
   const {
@@ -76,6 +78,7 @@ export async function runEntrypoint(deps: EntrypointDeps): Promise<void> {
     symlinkDotClaude,
     setupGitHubAuth,
     runMiseStartup,
+    runToolCacheStartup,
     installPlugins,
     spawnAgentServer,
     exit,
@@ -133,7 +136,8 @@ export async function runEntrypoint(deps: EntrypointDeps): Promise<void> {
     // Step 5: GitHub auth
     await setupGitHubAuth();
 
-    // Step 6: Mise startup
+    // Step 6: Tool caches on the volume (always), then mise shims (no install)
+    runToolCacheStartup?.(agentHome);
     await runMiseStartup(agentHome);
 
     // Step 7: Install plugins

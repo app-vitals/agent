@@ -9,7 +9,7 @@
  * Boot order:
  *  1. ensureAgentHome
  *  2. Health server — binds immediately so kubelet probes stay green during setup
- *  3. runMiseStartup + installPlugins (defaults)
+ *  3. runToolCacheStartup + runMiseStartup + installPlugins (defaults)
  *  4. Config sync — fetch AgentConfigBundle, apply env, install agent plugins (await first);
  *     each tick also (re)starts and refreshes the MCP proxy child
  *  5. reconcileTemplate + reconcileSystemCrons — best-effort, non-fatal
@@ -20,7 +20,10 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { setChildEnvBrokerRouting } from "@app-vitals/agent-lib/child-env";
+import {
+  setChildEnvBrokerRouting,
+  setChildEnvPatHidden,
+} from "@app-vitals/agent-lib/child-env";
 import { initSentry } from "@app-vitals/agent-lib/sentry";
 import * as Sentry from "@sentry/bun";
 import { WebClient } from "@slack/web-api";
@@ -35,6 +38,7 @@ import {
 } from "./agent-extension.ts";
 import { agentFeaturesRef } from "./agent-features-ref.ts";
 import { agentGitHubAppsRef } from "./agent-github-apps-ref.ts";
+import { agentMarketplaceSourcesRef } from "./agent-marketplace-sources-ref.ts";
 import { agentReposRef } from "./agent-repos-ref.ts";
 import {
   agentSlackMembershipRef,
@@ -64,12 +68,8 @@ import {
   type GitRewriteState,
 } from "./credential-broker-git.ts";
 import {
-  fetchCredentialedRouteNames,
   hasEnabledCredentialRoutes,
-  hasGitHubAppRoute,
-  keepCredentialedRoutes,
   listEnabledCredentialRoutes,
-  probeEnabledCredentialRoutes,
   refreshChildEnvRouting,
 } from "./credential-broker-routes.ts";
 import {
@@ -86,7 +86,13 @@ import {
 } from "./cron-run-reporter.ts";
 import { reconcileCronTasks, type ScheduledEntry } from "./cron-sync.ts";
 import { markdownToSlack } from "./format.ts";
-import { type AppTokenSink, buildGitHubAuthDeps } from "./github-auth-deps.ts";
+import { applyGhRouting } from "./gh-routing.ts";
+import {
+  type AppTokenSink,
+  buildGitHubAuthDeps,
+  createPatBrokerPublisher,
+  syncBrokerPatHiding,
+} from "./github-auth-deps.ts";
 import {
   githubAuthActiveRef,
   githubInstallationsManagerRef,
@@ -115,7 +121,10 @@ import {
   createRepoAccessProbe,
   createRepoAccessTokenFor,
 } from "./repo-access-probe.ts";
-import { SCRIPTS_BIN } from "./scripts-bin.ts";
+import {
+  RuntimeCredentialSource,
+  withRuntimeCredentials,
+} from "./runtime-credentials.ts";
 import {
   createFileSessionStore,
   startSessionPruner,
@@ -127,7 +136,7 @@ import {
   installPlugins,
   runMiseStartup,
 } from "./setup.ts";
-import { checkCredentialHelper, setupGitHubAuth } from "./setup-github-auth.ts";
+import { setupGitHubAuth } from "./setup-github-auth.ts";
 import { HttpShipwrightRuntimeClient } from "./shipwright-runtime-client.ts";
 import { singleFlight } from "./single-flight.ts";
 import { createSlackApp, hasSlackCredentials } from "./slack.ts";
@@ -136,13 +145,13 @@ import {
   slackClientRef,
   startSlackIfPossible,
 } from "./slack-startup.ts";
-import { defaultOwnerOf } from "./spawn-env.ts";
 import { sendBackOnlineDm } from "./startup-dm.ts";
 import {
   buildProductionDeps as buildSyncConfigCloneDeps,
   syncClonedRepos,
 } from "./sync-config-clone.ts";
 import { runToolCacheCap } from "./tool-cache-cap.ts";
+import { runToolCacheStartup } from "./tool-cache-env.ts";
 import { resolveDisplayName, resolveUserEmail } from "./users.ts";
 import {
   buildVoiceConfig,
@@ -288,10 +297,6 @@ export async function startAgent(
           apiUrl: config.shipwright.apiUrl,
           agentId: config.shipwright.agentId,
           apiKey: config.shipwright.apiKey,
-          checkCredentialHelper: () =>
-            checkCredentialHelper(
-              join(SCRIPTS_BIN, "git-credential-shipwright.sh"),
-            ),
           repoAccessProbe: createRepoAccessProbe({
             fetch,
             clock: SystemClock(),
@@ -373,9 +378,6 @@ export async function startAgent(
     cronRunReporter,
     agentId: config.shipwright.agentId,
     contextStamp,
-    // GOR-1.3: cron spawns carry the default installation's org as the gh hint.
-    getDefaultOwner: () =>
-      defaultOwnerOf(githubInstallationsManagerRef.get()?.getState?.()),
   };
 
   // ARD-3.1: the specialty extension seam (agent-extension.ts). The consumer
@@ -449,31 +451,32 @@ export async function startAgent(
 
   // ABF-2.1: shared GitHub-App-auth-start deps, built once so syncConfig()'s
   // retry call site (below) reuses the same live process.env reference and
-  // production wiring (spawnSync/writeToken/tokenPath/credentialHelperPath)
+  // production wiring (spawnSync/token sink)
   // as entrypoint-main.ts's one-shot boot call — see github-auth-deps.ts.
   // Unlike Slack, there is no boot-time call site here: entrypoint-main.ts
   // already runs setupGitHubAuth() once at boot in its own (separate)
   // process, and this process's first syncConfig() tick (awaited below,
   // before Step 5) is this process's own "boot" for GitHub App auth.
-  // Credential-broker routing (credential-broker-supervisor.ts): true while the
-  // agent has a git route using the github-app credential, set by
-  // syncCredentialBroker below. Its App tokens then go to the broker's memory
-  // and no token files are written.
+  // The agent's GitHub tokens go to the credential broker's memory
+  // (credential-broker-supervisor.ts), never to disk.
   const gitHubTokenRouting: {
-    routed: boolean;
     broker: CredentialBrokerSupervisor | undefined;
-  } = { routed: false, broker: undefined };
+  } = { broker: undefined };
   const appTokenSink: AppTokenSink = {
-    isRouted: () => gitHubTokenRouting.routed,
     publish: (input) => gitHubTokenRouting.broker?.setAppTokens(input),
   };
+  const publishPatToBroker = createPatBrokerPublisher({
+    sink: appTokenSink,
+    env: process.env as Record<string, string | undefined>,
+    isAppActive: githubAuthActiveRef.isActive,
+  });
   const githubAuthStartDeps = {
     getApps: agentGitHubAppsRef.get,
     isActive: githubAuthActiveRef.isActive,
     markActive: () => githubAuthActiveRef.setActive(true),
     setupGitHubAuth: () =>
       setupGitHubAuth(
-        buildGitHubAuthDeps(agentHome, SCRIPTS_BIN, {
+        buildGitHubAuthDeps({
           withInstallations: true,
           appTokenSink,
           installationsReporter: githubInstallationsReporter,
@@ -499,8 +502,10 @@ export async function startAgent(
   startHealthServer(healthPort, slackClock);
   console.log(`[agent] health server on port ${healthPort}`);
 
-  // ─── Step 3: mise + default plugins ──────────────────────────────────────────
+  // ─── Step 3: tool caches, mise shims + default plugins ──────────────────────────────────────────
 
+  runToolCacheStartup(config.paths.home);
+  console.log("[agent] tool caches pinned to the persistent volume");
   await runMiseStartup(config.paths.home);
   console.log("[agent] mise startup complete");
 
@@ -536,6 +541,13 @@ export async function startAgent(
       ...process.env,
     };
     let bundleVoiceKeys = new Set<string>();
+    // Runtime-only credentials (Slack tokens): the record wins over the env
+    // bundle, which stays the fallback until the agent is migrated.
+    const runtimeCredentialSource = new RuntimeCredentialSource({
+      apiUrl: config.shipwright.apiUrl ?? "",
+      agentId,
+      apiKey: config.shipwright.apiKey ?? "",
+    });
 
     const pluginSyncGate = createPluginSyncGate();
     async function syncConfig() {
@@ -546,17 +558,24 @@ export async function startAgent(
 
         // Apply env vars — log changed keys (mask values). WIF-2.1: under
         // federation the Anthropic credential keys never reach process.env,
-        // even if a stale admin still serves them.
-        const changed = applyEnvToProcess(bundle.env);
+        // even if a stale admin still serves them. Runtime-only credentials
+        // from the record are laid over the bundle (record first).
+        // The voice revert works on the merged env too: a voice key that only
+        // the record supplies (bundle copy removed) must not be reverted.
+        const effectiveEnv = withRuntimeCredentials(
+          bundle.env,
+          await runtimeCredentialSource.refresh(),
+        );
+        const changed = applyEnvToProcess(effectiveEnv);
         changed.push(
           ...revertRemovedVoiceEnv(
             bundleVoiceKeys,
-            bundle.env,
+            effectiveEnv,
             voiceEnvBaseline,
           ),
         );
         bundleVoiceKeys = new Set(
-          VOICE_ENV_KEYS.filter((k) => k in bundle.env),
+          VOICE_ENV_KEYS.filter((k) => k in effectiveEnv),
         );
         if (changed.length > 0) {
           console.log(`[config-sync] updated: ${changed.join(", ")}`);
@@ -614,6 +633,10 @@ export async function startAgent(
 
         // Sync the agent's scoped repos live ref
         agentReposRef.set(bundle.repos);
+        // Marketplace repos join the repos in a routed agent's token limit.
+        agentMarketplaceSourcesRef.set(
+          (bundle.marketplaces ?? []).map((m) => m.source),
+        );
         // The agent's GitHub Apps (multi-github-apps): read by the
         // installations manager on the reconcile below.
         agentGitHubAppsRef.set(bundle.apps);
@@ -768,12 +791,16 @@ export async function startAgent(
       agentId,
       apiKey: config.shipwright.apiKey ?? "",
     };
+    // The broker's gh socket and the gh config the model's (and the runtime's
+    // own) gh reads; both outside the workspace, in the agent's home.
+    const ghSocketPath = join(agentHome, ".shipwright", "gh-broker", "gh.sock");
+    const ghConfigDir = join(agentHome, ".shipwright", "gh-config");
     credentialBroker = new CredentialBrokerSupervisor({
       ...brokerOptions,
       port: resolveCredentialBrokerPort(
         process.env.SHIPWRIGHT_CREDENTIAL_BROKER_PORT,
       ),
-      workspaceDir: config.paths.workspace,
+      ghSocketPath,
       shouldRun: () => hasEnabledCredentialRoutes(brokerOptions),
     });
     const broker = credentialBroker;
@@ -782,69 +809,82 @@ export async function startAgent(
     // Same contract as syncMcpProxy: independent of the bundle fetch, never
     // throws, and a no-op until the agent has credential routes.
     const gitRewriteState: GitRewriteState = { applied: null };
+    // The publisher's result this tick; the PAT is hidden from sessions only
+    // once the sync below confirms the broker serves their routes.
+    let patPublished = false;
     async function syncCredentialBroker() {
-      try {
-        await broker.refresh();
-        // Child envs point at the broker only while it is actually serving.
-        // A failed route fetch keeps the previous routing (see
-        // refreshChildEnvRouting); only a successful empty list clears it.
-        const updated = await refreshChildEnvRouting({
-          ...brokerOptions,
-          port: broker.port,
-          apply: setChildEnvBrokerRouting,
-        });
-        if (!updated) {
-          console.warn(
-            "[credential-broker] route list fetch failed; keeping current child-env routing",
-          );
-        }
-        // Re-asserted every sync; unrouted agents (no running broker) are
-        // left on the credential helper.
-        const port = broker.port;
-        const credentialed =
-          port === null ? null : await fetchCredentialedRouteNames(port);
-        // Unknown answer: keep the current rewrite rather than flip it.
-        if (port !== null && credentialed === null) return;
-        const gitRoute =
-          port === null || credentialed === null
-            ? undefined
-            : keepCredentialedRoutes(
-                (await listEnabledCredentialRoutes(brokerOptions)).filter(
-                  (r) => r.kind === "git",
-                ),
-                credentialed,
-              )[0];
-        applyGitBrokerRewrite({
-          routeName: gitRoute?.name ?? null,
-          port,
-          state: gitRewriteState,
-          spawnSync: (cmd, args) => {
-            const r = Bun.spawnSync([cmd, ...args], {
-              stdout: "pipe",
-              stderr: "ignore",
-            });
-            return { status: r.exitCode, stdout: r.stdout.toString() };
-          },
-        });
-      } catch (err) {
-        console.error(
-          "[credential-broker] start/refresh failed (non-fatal, retried next sync):",
-          err instanceof Error ? err.message : String(err),
-        );
-      }
-    }
-
-    // Before syncConfig mints: a routed agent's tokens must never reach disk.
-    // An unknown answer keeps the last state.
-    async function syncTokenRouting() {
-      const routes = await probeEnabledCredentialRoutes(brokerOptions);
-      if (routes !== null)
-        gitHubTokenRouting.routed = hasGitHubAppRoute(routes);
+      // The broker port read once per tick, after the refresh.
+      let port: number | null = null;
+      await syncBrokerPatHiding({
+        refresh: async () => {
+          await broker.refresh();
+          // Child envs point at the broker only while it is actually serving.
+          // A failed route fetch keeps the previous routing (see
+          // refreshChildEnvRouting); only a successful empty list clears it.
+          const updated = await refreshChildEnvRouting({
+            ...brokerOptions,
+            port: broker.port,
+            apply: setChildEnvBrokerRouting,
+          });
+          if (!updated) {
+            console.warn(
+              "[credential-broker] route list fetch failed; keeping current child-env routing",
+            );
+          }
+          // Re-asserted every sync; with no running broker git is left direct.
+          port = broker.port;
+          const enabled =
+            port === null
+              ? []
+              : await listEnabledCredentialRoutes(brokerOptions);
+          const routeOf = (kind: string) =>
+            enabled.find((r) => r.kind === kind);
+          return {
+            ghRouteEnabled: enabled.some((r) => r.kind === "gh"),
+            ghRouteName: routeOf("gh")?.name ?? null,
+            gitRouteName: routeOf("git")?.name ?? null,
+          };
+        },
+        applyGhRouting: (routeName) =>
+          applyGhRouting({
+            routeName,
+            port,
+            configDir: ghConfigDir,
+            socketPath: ghSocketPath,
+          }),
+        applyGitRouting: (routeName) => {
+          applyGitBrokerRewrite({
+            routeName,
+            port,
+            state: gitRewriteState,
+            spawnSync: (cmd, args) => {
+              const r = Bun.spawnSync([cmd, ...args], {
+                stdout: "pipe",
+                stderr: "ignore",
+              });
+              return { status: r.exitCode, stdout: r.stdout.toString() };
+            },
+          });
+          return gitRewriteState.applied !== null;
+        },
+        isPatPublished: () => patPublished,
+        setPatHidden: setChildEnvPatHidden,
+        onError: (err) =>
+          console.error(
+            "[credential-broker] start/refresh failed (non-fatal, retried next sync):",
+            err instanceof Error ? err.message : String(err),
+          ),
+      });
     }
 
     async function syncConfigAndProxy() {
-      await syncTokenRouting();
       await syncConfig();
+      // After the env sync (the PAT is read from it), before the broker
+      // refresh reports which routes it holds a credential for. A PAT the
+      // broker no longer holds is unhidden at once; hiding waits for
+      // syncCredentialBroker to confirm the routes are served.
+      patPublished = publishPatToBroker();
+      if (!patPublished) setChildEnvPatHidden(false);
       await syncMcpProxy();
       await syncCredentialBroker();
     }

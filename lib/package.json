@@ -21,6 +21,7 @@
     "./github-login": "./github-login.ts",
     "./graceful-shutdown": "./graceful-shutdown.ts",
     "./http": "./http.ts",
+    "./logger": "./logger.ts",
     "./org-repo": "./org-repo.ts",
     "./pg-sslmode": "./pg-sslmode.ts",
     "./pool-observability": "./pool-observability.ts",
@@ -31,15 +32,19 @@
     "./route-policy": "./route-policy.ts",
     "./request-context": "./request-context.ts",
     "./secret-env-vars": "./secret-env-vars.ts",
+    "./credential-source": "./credential-source.ts",
     "./default-agent-env": "./default-agent-env.ts",
     "./default-plugins": "./default-plugins.ts",
     "./default-specialty": "./default-specialty.ts",
     "./specialist-type": "./specialist-type.ts",
     "./sentry": "./sentry.ts",
+    "./services-validator": "./services-validator.ts",
     "./untrusted-text": "./untrusted-text.ts",
     "./web/*": "./web/*"
   },
   "dependencies": {
-    "@sentry/bun": "^10.63.0"
+    "@sentry/bun": "^10.63.0",
+    "js-yaml": "^5.0.0",
+    "pino": "^10.1.0"
   }
 }

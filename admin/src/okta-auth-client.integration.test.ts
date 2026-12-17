@@ -122,6 +122,30 @@ describe("HttpOktaAuthClient — getAuthorizationUrl", () => {
     expect(parsed.searchParams.get("state")).toBe("state-xyz");
   });
 
+  it("adds S256 code_challenge and nonce when provided, and omits them otherwise", () => {
+    const client = new HttpOktaAuthClient({ issuer: TEST_ISSUER });
+    const base = {
+      clientId: "client-id-abc",
+      redirectUri: "https://example.com/callback",
+      state: "state-xyz",
+    };
+    const parsed = new URL(
+      client.getAuthorizationUrl({
+        ...base,
+        codeChallenge: "challenge-1",
+        nonce: "nonce-1",
+      }),
+    );
+    expect(parsed.searchParams.get("code_challenge")).toBe("challenge-1");
+    expect(parsed.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(parsed.searchParams.get("nonce")).toBe("nonce-1");
+
+    const plain = new URL(client.getAuthorizationUrl(base));
+    expect(plain.searchParams.has("code_challenge")).toBe(false);
+    expect(plain.searchParams.has("code_challenge_method")).toBe(false);
+    expect(plain.searchParams.has("nonce")).toBe(false);
+  });
+
   it("defaults scope to 'openid profile email' when not provided", () => {
     const client = new HttpOktaAuthClient({ issuer: TEST_ISSUER });
     const url = client.getAuthorizationUrl({
@@ -207,6 +231,30 @@ describe("HttpOktaAuthClient — exchangeCode", () => {
         redirectUri: "https://example.com/callback",
       }),
     ).rejects.toThrow(/Token exchange failed: 400/);
+  });
+
+  it("sends code_verifier when provided and omits it otherwise", async () => {
+    const withV = makeClient("exchangeCode_success");
+    await withV.client.exchangeCode({
+      code: "c",
+      clientId: "i",
+      clientSecret: "s",
+      redirectUri: "https://example.com/callback",
+      codeVerifier: "verifier-123",
+    });
+    expect(
+      new URLSearchParams(withV.lastRequest().body).get("code_verifier"),
+    ).toBe("verifier-123");
+    const without = makeClient("exchangeCode_success");
+    await without.client.exchangeCode({
+      code: "c",
+      clientId: "i",
+      clientSecret: "s",
+      redirectUri: "https://example.com/callback",
+    });
+    expect(
+      new URLSearchParams(without.lastRequest().body).has("code_verifier"),
+    ).toBe(false);
   });
 
   it("normalizes an issuer with a trailing slash for the token endpoint", async () => {

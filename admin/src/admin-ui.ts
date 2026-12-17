@@ -31,6 +31,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { sign, verify } from "hono/jwt";
 import {
   accountIdFromScope,
+  canCreateAgent,
   createAccountIdFromScope,
   getOwnerAgentSpecialty,
 } from "./account-agent-create.ts";
@@ -40,8 +41,8 @@ import type { AccountInviteService } from "./account-invites.ts";
 import type { AccountLifecycle } from "./account-lifecycle.ts";
 import type { AccountMemberService } from "./account-members.ts";
 import type { AccountOnboardingService } from "./account-onboarding.ts";
+import { toServicesMap } from "./account-service-allowlist.ts";
 import type { AccountService } from "./accounts.ts";
-import { resolveAdminAccountId } from "./admin-ui-account-selection.ts";
 import {
   type AgentDetailCardSlot,
   renderAgentDetailCardSlots,
@@ -55,11 +56,19 @@ import {
   runWithToolbarAudience,
 } from "./admin-ui-account-nav.ts";
 import { renderZeroQuotaNotice } from "./admin-ui-account-pages.ts";
+import { resolveAdminAccountId } from "./admin-ui-account-selection.ts";
 import { registerAdminAccountsRoutes } from "./admin-ui-accounts.ts";
+import {
+  type AdminAllowedServicesRouteDeps,
+  registerAdminAllowedServicesRoutes,
+} from "./admin-ui-allowed-services.ts";
+import {
+  type ParsedServicesRejection,
+  parseServicesRejection,
+} from "./admin-ui-allowed-services-pages.ts";
 import { registerAdminAuditEventsRoutes } from "./admin-ui-audit-events.ts";
 import {
-  type CredentialRouteGroupItem,
-  type CredentialRoutesCardOptions,
+  readCredentialRouteForm,
   toCredentialRouteItem,
 } from "./admin-ui-credential-routes.ts";
 import type {
@@ -75,6 +84,14 @@ import {
   renderGithubOrgsFragment,
   renderGithubUninstallConfirm,
 } from "./admin-ui-github-identity-pages.ts";
+import {
+  type AccountImagesApi,
+  registerAdminImagesRoutes,
+} from "./admin-ui-images.ts";
+import {
+  type AgentImageOption,
+  renderAgentImageCard,
+} from "./admin-ui-images-pages.ts";
 import {
   actuallyBlockedWork,
   type GithubSyncApplyView,
@@ -107,6 +124,7 @@ import {
   deriveAgentSetupSteps,
   isAgentSection,
   type NewAgentTemplateItem,
+  RETIRED_AGENT_SECTION_REDIRECTS,
   renderAgentDetailPage,
   renderAgentSetupPage,
   renderAgentsPage,
@@ -120,8 +138,10 @@ import {
   renderNewLocalAgentPage,
   renderProvisionCompletePage,
   renderProvisionXappTokenPage,
+  renderTemplateResetConfirmPage,
+  renderTemplateSyncPage,
   settingsRedirectSection,
-  type TemplateSettingDrift,
+  type TemplateSettingClassification,
 } from "./admin-ui-pages.ts";
 import { registerAdminPreferencesRoutes } from "./admin-ui-preferences.ts";
 import {
@@ -137,7 +157,10 @@ import {
   registerAdminSlackConfigTokenRoutes,
 } from "./admin-ui-slack-config-token.ts";
 import { registerAdminTemplatesRoutes } from "./admin-ui-templates.ts";
-import type { AgentCredentialRouteService } from "./agent-credential-routes.ts";
+import type {
+  AgentCredentialRouteService,
+  CredentialRouteKind,
+} from "./agent-credential-routes.ts";
 import type { AgentCronJobService } from "./agent-cron-jobs.ts";
 import type { DeleteAgentFullyDeps } from "./agent-deletion.ts";
 import { deleteAgentFully } from "./agent-deletion.ts";
@@ -148,10 +171,8 @@ import {
   type AgentMarketplaceService,
   isUnpinnedMarketplaceRef,
 } from "./agent-marketplaces.ts";
-import {
-  type AgentMcpServerService,
-  serializeAgentMcpServer,
-} from "./agent-mcp-servers.ts";
+import { serializeAgentMcpServer } from "./agent-mcp-server-contract.ts";
+import type { AgentMcpServerService } from "./agent-mcp-servers.ts";
 import {
   type AgentMemberService,
   NoAccountMemberError,
@@ -159,9 +180,12 @@ import {
 import type { AgentPluginService } from "./agent-plugins.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
 import {
-  TEMPLATE_SETTING_KEYS,
-  type TemplateSettingKey,
-} from "./agent-template-items.ts";
+  type AgentRuntimeCredentialService,
+  mirrorEnvWriteToRuntimeCredentials,
+} from "./agent-runtime-credentials.ts";
+import type { TemplateLayerLookup } from "./agent-source-label.ts";
+import { classifyTemplateSettings } from "./agent-template-fields.ts";
+import type { TemplateLayer } from "./agent-template-merge.ts";
 import type { AgentTemplateService } from "./agent-templates.ts";
 import { type AgentTokenService, agentTokenKindOf } from "./agent-tokens.ts";
 import type { AgentToolService } from "./agent-tools.ts";
@@ -198,12 +222,14 @@ import {
 import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
-  scopeCanManageAgent,
+  scopeCanAdministerAgent,
+  scopeCanConfigureAccount,
+  scopeCanConfigureAgent,
   scopeIncludesAgent,
   type ViewerRole,
 } from "./caller-scope.ts";
 import { buildCronHelpLookup } from "./cron-help.ts";
-import { PLATFORM_CREDENTIAL_ROUTE_GROUPS } from "./default-credential-routes.ts";
+import { PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX } from "./default-credential-routes.ts";
 import {
   creatorFromScope,
   type EnsureAccountMemberResult,
@@ -236,6 +262,22 @@ import { parseByteRange } from "./http-range.ts";
 import { SLACK_BUILTIN_NAME } from "./mcp-builtin-slack.ts";
 import type { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
 import type { McpOAuthStore } from "./mcp-oauth-store.ts";
+import {
+  googleKeySource as defaultGoogleKeySource,
+  GOOGLE_ISSUERS,
+  oktaKeySource as makeOktaKeySource,
+  OidcIdTokenError,
+  OidcKeyCache,
+  type OidcKeySource,
+  validateIdToken,
+} from "./oidc-id-token.ts";
+import {
+  deriveCodeChallenge,
+  generateCodeVerifier,
+  generateOidcNonce,
+  type OAuthStatePayload,
+  parseOAuthStateCookie,
+} from "./oidc-pkce.ts";
 import type { OktaAuthClient } from "./okta-auth-client.ts";
 import type { PageHelpLookup } from "./page-help.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
@@ -252,6 +294,8 @@ import {
 } from "./pwa.ts";
 import { secretsEqual } from "./secrets-equal.ts";
 import type { SelfServeConfig } from "./self-serve-config.ts";
+import type { ServiceReadiness } from "./service-readiness.ts";
+import { servicesToComposeText } from "./services-compose-text.ts";
 import {
   SETUP_RESUME_COOKIE,
   SETUP_RESUME_TTL_SECONDS,
@@ -292,6 +336,8 @@ export interface AdminUIEnvVariables {
   userEmail: string;
   isAdmin: boolean;
   settingsNav?: SettingsNav;
+  /** Account an owner is pinned to; set only by owner-aware routes. */
+  ownedAccountId?: string;
   /** Display timezone resolved for this request (user, cookie, default). */
   timezone?: string;
 }
@@ -474,8 +520,7 @@ export interface AdminUIDeps {
   >;
   /**
    * Optional extension card slots (AEP-2.1, admin-extension.ts) rendered on
-   * the agent detail page at each slot's placement (header or Configuration
-   * group); absent renders none.
+   * the agent detail page at each slot's placement (header or a section tab); absent renders none.
    */
   agentDetailCards?: readonly AgentDetailCardSlot[];
   /**
@@ -521,7 +566,7 @@ export interface AdminUIDeps {
     "list" | "upsert" | "remove"
   >;
   /**
-   * MCP servers card on the Extensions section. Optional (additive to the
+   * MCP servers card on the Integrations section. Optional (additive to the
    * exported AdminUIDeps); absent hides the card and 404s its routes.
    */
   agentMcpServerService?: Pick<
@@ -529,14 +574,19 @@ export interface AdminUIDeps {
     "list" | "create" | "update" | "delete"
   >;
   /**
-   * Credential routes card on the Configuration section. Optional (additive
-   * to the exported AdminUIDeps); absent hides the card and 404s the group
-   * switch. `listPlatformGroups` and `setPlatformGroup` serve the TEMPORARY
-   * group switch (task 11.2 removes them).
+   * Credential routes card on the Environment & repos section. Optional (additive
+   * to the exported AdminUIDeps); absent hides the card.
    */
-  agentCredentialRouteService?: Pick<
-    AgentCredentialRouteService,
-    "list" | "listPlatformGroups" | "setPlatformGroup"
+  agentCredentialRouteService?: Pick<AgentCredentialRouteService, "list">;
+  /**
+   * Runtime-only credential record (Slack tokens). Optional (additive); when
+   * present Slack connect writes the tokens there and the connect signals
+   * also read its names, and env editor writes of those names are mirrored
+   * into it. Absent keeps the env bundle writes.
+   */
+  agentRuntimeCredentialService?: Pick<
+    AgentRuntimeCredentialService,
+    "set" | "names" | "delete"
   >;
   /** Records who completed an OAuth sign-in. Optional (additive). */
   mcpServerAuthorizer?: Pick<AgentMcpServerService, "markAuthorized">;
@@ -631,6 +681,17 @@ export interface AdminUIDeps {
   oktaClientId?: string;
   oktaClientSecret?: string;
   oktaIssuer?: string;
+  /**
+   * Optional OIDC signing-key cache used to validate the ID token on the
+   * Google and Okta login callbacks (additive). Defaults to a shared
+   * in-memory `OidcKeyCache` that fetches over the network; tests inject one
+   * whose fetch function serves a test key set.
+   */
+  oidcKeyCache?: OidcKeyCache;
+  /** Optional override of Google's ID-token key source (default: pinned Google JWKS). */
+  googleKeySource?: OidcKeySource;
+  /** Optional override of Okta's ID-token key source (default: discovery from `oktaIssuer`). */
+  oktaKeySource?: OidcKeySource;
   adminAllowedEmails: string[];
   slackClient: AdminUISlackClient;
   /**
@@ -678,6 +739,15 @@ export interface AdminUIDeps {
     "list" | "replace" | "putItem" | "deleteItem" | "delete"
   >;
   /**
+   * AENV-2.4: Settings > Allowed services. Optional; absent → no
+   * /admin/settings/allowed-services routes and no nav entry (also needs
+   * accountServices to pick the account).
+   */
+  allowedServices?: Pick<
+    AdminAllowedServicesRouteDeps,
+    "allowlist" | "adder" | "registries"
+  >;
+  /**
    * SCT-3.1: Settings > Slack config token. Optional; absent → no
    * /admin/settings/slack-config-token routes and no nav entry.
    */
@@ -698,6 +768,13 @@ export interface AdminUIDeps {
    * Optional (additive): absent = no route and no nav entry.
    */
   auditEvents?: Pick<AuditEventReader, "list">;
+  /**
+   * AENV-1.5: calls the account registries/images API app. Optional
+   * (additive): absent = no registry/image pages and no agent image card.
+   */
+  accountImagesApi?: AccountImagesApi;
+  /** Latest platform release version, for the image drift flag. */
+  latestPlatformVersion?: string;
   githubEnterpriseApi?: (
     path: string,
     init?: RequestInit,
@@ -1168,7 +1245,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     agentPluginService,
     agentMarketplaceService,
     agentMcpServerService,
-    agentCredentialRouteService,
+    agentCredentialRouteService: agentCredentialRouteServiceDep,
+    agentRuntimeCredentialService,
     mcpServerAuthorizer,
     mcpOAuthConnectService,
     mcpOAuthStore,
@@ -1182,8 +1260,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     ensureAccountMember,
     accountServices,
     githubEnterpriseApi,
+    accountImagesApi,
+    latestPlatformVersion,
     installRepoChoices,
     templateService,
+    allowedServices,
     slackConfigToken,
     templateReconcile,
     toolsTokenService,
@@ -1203,6 +1284,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     oktaClientId = "",
     oktaClientSecret = "",
     oktaIssuer = "",
+    oidcKeyCache = new OidcKeyCache(),
+    googleKeySource = defaultGoogleKeySource,
+    oktaKeySource = oktaIssuer
+      ? makeOktaKeySource(oktaIssuer, oidcKeyCache)
+      : undefined,
     adminAllowedEmails,
     slackClient,
     githubAppClient,
@@ -1216,6 +1302,15 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     vapidPublicKey = "",
     pushWebhookToken,
   } = deps;
+
+  // admin-boot passes the full service; the exported dep type only requires `list`,
+  // so the write methods are read as optional here to keep that type unchanged.
+  const agentCredentialRouteService = agentCredentialRouteServiceDep as
+    | (Pick<AgentCredentialRouteService, "list"> &
+        Partial<
+          Pick<AgentCredentialRouteService, "create" | "update" | "delete">
+        >)
+    | undefined;
 
   // Push is enabled only when the service was constructed (VAPID fully set) AND
   // a public key is available for the browser. A single derived flag so the
@@ -1246,7 +1341,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   const settingsNav = buildSettingsNav({
     githubEnterprise: Boolean(githubEnterpriseApi),
+    images: Boolean(accountImagesApi && accountServices),
     templates: Boolean(templateService),
+    allowedServices: Boolean(allowedServices && accountServices),
     auditEvents: Boolean(deps.auditEvents),
     slackConfigToken: Boolean(slackConfigToken),
     accounts: accountNavEnabled,
@@ -1315,6 +1412,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   // GHE-1.4: per-request toolbar audience; TOOLBAR_NAV_ITEMS decides visibility.
   if (
     githubEnterpriseApi ||
+    accountImagesApi ||
     templateService ||
     slackConfigToken ||
     deps.auditEvents ||
@@ -1370,7 +1468,21 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     ...(deps.slackConfigTokens
       ? { slackConfigTokens: deps.slackConfigTokens }
       : {}),
+    ...(agentRuntimeCredentialService
+      ? { runtimeCredentials: agentRuntimeCredentialService }
+      : {}),
   });
+
+  // Names in the runtime credential record (no values), for connect signals.
+  // Best effort: an unreadable record reads as empty.
+  const runtimeCredentialNames = async (agentId: string): Promise<string[]> => {
+    if (!agentRuntimeCredentialService) return [];
+    try {
+      return await agentRuntimeCredentialService.names(agentId);
+    } catch {
+      return [];
+    }
+  };
 
   // Extracted GitHub App manifest-flow/PAT provisioning orchestration
   // (UAP-1.2) — shared by the legacy /admin/provision/* wizard's GitHub
@@ -1414,17 +1526,67 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   const html = createHtmlResponder(appBaseUrl);
 
+  // ─── Credential route mutations ───────────────────────────────────────────
+  // Custom routes only, literal credentials only. The secret is read from the
+  // form, handed to the service and never logged, echoed or put in a redirect:
+  // errors carry only service messages, which name fields and never values.
+  // Generated platform routes have no stored row, so update/delete answer 404.
+
+  const routesBack = (agentId: string, error?: string) =>
+    agentSectionPath(
+      agentId,
+      "environment",
+      error ? { routeError: error } : undefined,
+    );
+
+  async function credentialRouteRoute(
+    c: Context<AdminUIEnv>,
+    run: (
+      agentId: string,
+      service: NonNullable<typeof agentCredentialRouteService>,
+      form: FormData,
+    ) => Promise<void>,
+  ): Promise<Response> {
+    const agentId = c.req.param("id") ?? "";
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const service = agentCredentialRouteService;
+    if (!service?.create || !service.update || !service.delete) {
+      return new Response("Not found", { status: 404 });
+    }
+    let form: FormData;
+    try {
+      form = await c.req.formData();
+    } catch {
+      return c.redirect(routesBack(agentId), 302);
+    }
+    try {
+      await run(agentId, service, form);
+    } catch (err) {
+      if (
+        err instanceof UnprocessableEntityError ||
+        err instanceof ConflictError ||
+        err instanceof NotFoundError
+      ) {
+        return c.redirect(routesBack(agentId, err.message), 302);
+      }
+      throw err;
+    }
+    return c.redirect(routesBack(agentId), 302);
+  }
+
   // The Credential routes card's data: routes with availability (never a
-  // value). `groups` feeds the TEMPORARY switch and is admin-only.
+  // value).
   async function credentialRoutesView(
     service: NonNullable<typeof agentCredentialRouteService>,
     agentId: string,
     envResult: { env: Record<string, unknown> },
     hasGithubApp: boolean,
-    isAdmin: boolean,
   ): Promise<{
     credentialRoutes: ReturnType<typeof toCredentialRouteItem>[];
-    credentialRoutesCard?: CredentialRoutesCardOptions;
   }> {
     const input = {
       envKeys: new Set(Object.keys(envResult.env)),
@@ -1433,14 +1595,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     const routes = (await service.list(agentId)).map((v) =>
       toCredentialRouteItem(v, input),
     );
-    if (!isAdmin) return { credentialRoutes: routes };
-    const on = new Set<string>(await service.listPlatformGroups(agentId));
-    const groups: CredentialRouteGroupItem[] =
-      PLATFORM_CREDENTIAL_ROUTE_GROUPS.map((name) => ({
-        name,
-        enabled: on.has(name),
-      }));
-    return { credentialRoutes: routes, credentialRoutesCard: { groups } };
+    return { credentialRoutes: routes };
   }
 
   // ─── Login / OAuth / Logout ───────────────────────────────────────────────
@@ -1573,20 +1728,35 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   /**
    * Shared OAuth-start step for every provider (Google, Okta): mints a CSRF
-   * nonce, validates `returnTo` as a same-origin relative path (dropping
-   * malformed/absolute values), and stores both in the oauth_state cookie.
+   * value, a PKCE code verifier + S256 challenge and a separate OIDC nonce,
+   * validates `returnTo` as a same-origin relative path (dropping
+   * malformed/absolute values), and stores the CSRF value, verifier, OIDC
+   * nonce and returnTo in the oauth_state cookie.
    */
   function beginOAuthFlow(
     // biome-ignore lint/suspicious/noExplicitAny: matches each OAuth start route's own path-string literal type; the path itself is irrelevant here.
     c: Context<AdminUIEnv, any>,
-  ): { nonce: string; returnTo: string | undefined } {
+  ): {
+    nonce: string;
+    returnTo: string | undefined;
+    codeChallenge: string;
+    oidcNonce: string;
+  } {
     const nonce = crypto.randomUUID();
+    const codeVerifier = generateCodeVerifier();
+    const codeChallenge = deriveCodeChallenge(codeVerifier);
+    const oidcNonce = generateOidcNonce();
 
     const rawReturnTo = c.req.query("returnTo");
     const returnTo = validateReturnTo(rawReturnTo);
 
-    const oauthState = JSON.stringify({ nonce, returnTo });
-    setCookie(c, OAUTH_STATE_COOKIE, oauthState, {
+    const payload: OAuthStatePayload = {
+      nonce,
+      codeVerifier,
+      oidcNonce,
+      returnTo,
+    };
+    setCookie(c, OAUTH_STATE_COOKIE, JSON.stringify(payload), {
       httpOnly: true,
       secure: secureCookie,
       sameSite: "Lax",
@@ -1594,45 +1764,77 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       path: "/admin/auth",
     });
 
-    return { nonce, returnTo };
+    return { nonce, returnTo, codeChallenge, oidcNonce };
   }
 
   /**
    * Shared OAuth-callback CSRF check for every provider: reads + clears the
-   * oauth_state cookie, and confirms its nonce matches the `state` query
-   * param. Returns the carried `returnTo` on success, or `null` if the
-   * cookie is missing/malformed or the nonce doesn't match.
+   * oauth_state cookie, and confirms its CSRF value matches the `state` query
+   * param. Returns the carried `returnTo`, PKCE verifier and OIDC nonce on
+   * success, or `null` if the cookie is missing/malformed/lacks the verifier
+   * or nonce (login started before PKCE) or the CSRF value doesn't match.
    */
   function validateOAuthState(
     // biome-ignore lint/suspicious/noExplicitAny: matches each OAuth callback route's own path-string literal type; the path itself is irrelevant here.
     c: Context<AdminUIEnv, any>,
     state: string | undefined,
-  ): { returnTo: string | undefined } | null {
+  ): {
+    returnTo: string | undefined;
+    codeVerifier: string;
+    oidcNonce: string;
+  } | null {
     const storedStateCookie = getCookie(c, OAUTH_STATE_COOKIE);
     deleteCookie(c, OAUTH_STATE_COOKIE, {
       path: "/admin/auth",
       secure: secureCookie,
     });
 
-    let storedNonce: string | undefined;
-    let returnTo: string | undefined;
-    try {
-      if (storedStateCookie) {
-        const parsed = JSON.parse(storedStateCookie) as {
-          nonce?: string;
-          returnTo?: string;
-        };
-        storedNonce = parsed.nonce;
-        returnTo = parsed.returnTo;
-      }
-    } catch {
-      // Malformed cookie — treat as missing
-    }
-
-    if (!storedNonce || !state || storedNonce !== state) {
+    const stored = parseOAuthStateCookie(storedStateCookie);
+    if (!stored || !state || stored.nonce !== state) {
       return null;
     }
-    return { returnTo };
+    return {
+      returnTo: stored.returnTo,
+      codeVerifier: stored.codeVerifier,
+      oidcNonce: stored.oidcNonce,
+    };
+  }
+
+  /**
+   * Validates the ID token returned by a login code exchange. Returns the
+   * verified `sub`, or null (after logging a token-free reason) when the token
+   * is missing or fails validation. Never logs the token or any claim value.
+   */
+  async function verifyLoginIdToken(
+    provider: "google" | "okta",
+    idToken: string | undefined,
+    params: {
+      clientId: string;
+      issuers: readonly string[];
+      keySource: OidcKeySource | undefined;
+      expectedNonce: string;
+    },
+  ): Promise<string | null> {
+    if (!idToken || !params.keySource) {
+      console.warn(`[admin-ui] OIDC login rejected (${provider}): no ID token`);
+      return null;
+    }
+    try {
+      const claims = await validateIdToken({
+        token: idToken,
+        issuers: params.issuers,
+        clientId: params.clientId,
+        expectedNonce: params.expectedNonce,
+        keySource: params.keySource,
+        keyCache: oidcKeyCache,
+      });
+      return claims.sub;
+    } catch (err) {
+      const reason =
+        err instanceof OidcIdTokenError ? err.message : "validation error";
+      console.warn(`[admin-ui] OIDC login rejected (${provider}): ${reason}`);
+      return null;
+    }
   }
 
   // ─── PWA shell (manifest, service worker, icons, offline page) ───────────
@@ -1724,7 +1926,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       return c.redirect("/admin/login?error=server_error", 302);
     }
 
-    const { nonce } = beginOAuthFlow(c);
+    const { nonce, codeChallenge, oidcNonce } = beginOAuthFlow(c);
 
     const params = new URLSearchParams({
       client_id: googleClientId,
@@ -1732,6 +1934,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       response_type: "code",
       scope: "openid profile email",
       state: nonce,
+      code_challenge: codeChallenge,
+      code_challenge_method: "S256",
+      nonce: oidcNonce,
       prompt: "select_account",
     });
 
@@ -1748,12 +1953,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       return c.redirect(`/admin/login?error=${slug}`, 302);
     }
 
-    // CSRF: validate state nonce. The oauth_state cookie is JSON: {nonce, returnTo?}.
+    // CSRF: validate state nonce. The oauth_state cookie is JSON: {nonce, codeVerifier, oidcNonce, returnTo?}.
     const validated = validateOAuthState(c, state);
     if (!validated) {
       return c.redirect("/admin/login?error=invalid_state", 302);
     }
-    const { returnTo } = validated;
+    const { returnTo, codeVerifier, oidcNonce } = validated;
 
     if (!googleClientId || !googleClientSecret) {
       return c.redirect("/admin/login?error=server_error", 302);
@@ -1765,15 +1970,28 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
     // Exchange authorization code for tokens
     let accessToken: string;
+    let idToken: string | undefined;
     try {
       const tokens = await googleClient.exchangeCode({
         code,
         clientId: googleClientId,
         clientSecret: googleClientSecret,
         redirectUri: `${appBaseUrl}/admin/auth/callback`,
+        codeVerifier,
       });
       accessToken = tokens.accessToken;
+      idToken = tokens.idToken;
     } catch {
+      return c.redirect("/admin/login?error=auth_failed", 302);
+    }
+
+    const idTokenSub = await verifyLoginIdToken("google", idToken, {
+      clientId: googleClientId,
+      issuers: GOOGLE_ISSUERS,
+      keySource: googleKeySource,
+      expectedNonce: oidcNonce,
+    });
+    if (!idTokenSub) {
       return c.redirect("/admin/login?error=auth_failed", 302);
     }
 
@@ -1789,6 +2007,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     } catch {
       return c.redirect("/admin/login?error=auth_failed", 302);
     }
+    if (userInfo.sub !== idTokenSub) {
+      console.warn(
+        "[admin-ui] OIDC login rejected (google): userinfo subject does not match ID token",
+      );
+      return c.redirect("/admin/login?error=auth_failed", 302);
+    }
 
     return completeLogin(c, userInfo, returnTo, { accountSignIn: true });
   });
@@ -1798,13 +2022,15 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       return c.redirect("/admin/login?error=server_error", 302);
     }
 
-    const { nonce } = beginOAuthFlow(c);
+    const { nonce, codeChallenge, oidcNonce } = beginOAuthFlow(c);
 
     const authUrl = oktaClient.getAuthorizationUrl({
       clientId: oktaClientId,
       redirectUri: `${appBaseUrl}/admin/auth/okta/callback`,
       state: nonce,
       scope: "openid profile email",
+      codeChallenge,
+      nonce: oidcNonce,
     });
 
     return c.redirect(authUrl, 302);
@@ -1820,12 +2046,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       return c.redirect(`/admin/login?error=${slug}`, 302);
     }
 
-    // CSRF: validate state nonce. The oauth_state cookie is JSON: {nonce, returnTo?}.
+    // CSRF: validate state nonce. The oauth_state cookie is JSON: {nonce, codeVerifier, oidcNonce, returnTo?}.
     const validated = validateOAuthState(c, state);
     if (!validated) {
       return c.redirect("/admin/login?error=invalid_state", 302);
     }
-    const { returnTo } = validated;
+    const { returnTo, codeVerifier, oidcNonce } = validated;
 
     if (!oktaClientId || !oktaClientSecret || !oktaIssuer || !oktaClient) {
       return c.redirect("/admin/login?error=server_error", 302);
@@ -1837,15 +2063,28 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
     // Exchange authorization code for tokens
     let accessToken: string;
+    let idToken: string | undefined;
     try {
       const tokens = await oktaClient.exchangeCode({
         code,
         clientId: oktaClientId,
         clientSecret: oktaClientSecret,
         redirectUri: `${appBaseUrl}/admin/auth/okta/callback`,
+        codeVerifier,
       });
       accessToken = tokens.accessToken;
+      idToken = tokens.idToken;
     } catch {
+      return c.redirect("/admin/login?error=auth_failed", 302);
+    }
+
+    const idTokenSub = await verifyLoginIdToken("okta", idToken, {
+      clientId: oktaClientId,
+      issuers: [oktaIssuer],
+      keySource: oktaKeySource,
+      expectedNonce: oidcNonce,
+    });
+    if (!idTokenSub) {
       return c.redirect("/admin/login?error=auth_failed", 302);
     }
 
@@ -1860,6 +2099,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     try {
       userInfo = await oktaClient.getUserInfo(accessToken);
     } catch {
+      return c.redirect("/admin/login?error=auth_failed", 302);
+    }
+    if (userInfo.sub !== idTokenSub) {
+      console.warn(
+        "[admin-ui] OIDC login rejected (okta): userinfo subject does not match ID token",
+      );
       return c.redirect("/admin/login?error=auth_failed", 302);
     }
 
@@ -1924,14 +2169,24 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         // malformed/tampered query param — render without the panel
       }
     }
-    // SSP-3.2: a zero-quota account sees a limit message and a disabled
-    // create button instead of the create CTA. Platform admins are not limited.
-    let zeroQuota = false;
-    if (accountServices && !c.var.isAdmin) {
-      const account = await accountServices.accounts.getByMemberEmail(
-        c.var.userEmail,
-      );
-      zeroQuota = account?.maxAgents === 0;
+    // Create CTA (task 2.6): platform admins always; owners only while the
+    // account's agent count is below maxAgents (same rule as the create
+    // route's checkAccountQuota); members never. An owner at the limit sees
+    // the limit notice instead of a button.
+    let canCreate = c.var.isAdmin;
+    let atLimit = false;
+    if (!c.var.isAdmin) {
+      const scope = await callerScopeResolver(c.var.userEmail, false);
+      canCreate = canCreateAgent(scope);
+      if (canCreate && accountServices && scope.kind === "scoped") {
+        const account = scope.accountId
+          ? await accountServices.accounts.getWithCounts(scope.accountId)
+          : null;
+        if (account && account.agentCount >= account.maxAgents) {
+          atLimit = true;
+          canCreate = false;
+        }
+      }
     }
     // SSP-5.2: admins get an Account column.
     let accountNames: Map<string, string> | undefined;
@@ -1954,7 +2209,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         queueActivityLinks: deps.queueActivityLinks,
         successMsg,
         manualSteps,
-        zeroQuotaNotice: zeroQuota ? renderZeroQuotaNotice() : undefined,
+        canCreateAgent: canCreate,
+        zeroQuotaNotice: atLimit ? renderZeroQuotaNotice() : undefined,
       }),
     );
   });
@@ -1962,9 +2218,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   // ─── Agent detail ─────────────────────────────────────────────────────────
 
   /**
-   * Agent management (settings, members, credentials, tools, crons, tokens,
-   * delete) is limited to platform admins and the owner of the agent's own
-   * account (scopeCanManageAgent). Members keep using the agent (read, chat).
+   * Agent configuration (settings, members, credentials, tools, crons, tokens)
+   * is open to platform admins, the owner of the agent's own account, and
+   * members of that agent (scopeCanConfigureAgent). Destructive administration
+   * (delete) stays with admins and owners: see assertCanAdministerAgent.
    */
   async function assertCanManageAgent(
     agentId: string,
@@ -1976,18 +2233,34 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       callerScopeResolver(userEmail, false),
       agentService.getDetail(agentId),
     ]);
-    return scopeCanManageAgent(scope, agent?.accountId);
+    return scopeCanConfigureAgent(scope, agentId, agent?.accountId);
   }
 
-  // Template `setting` values for an agent that differ from its own. Settings
-  // are applied only at creation, so this is the manual-sync drift view.
-  // Empty for a detached agent or when the resolver is not wired.
+  /** Delete-level administration: platform admins and the account owner only. */
+  async function assertCanAdministerAgent(
+    agentId: string,
+    userEmail: string,
+    isAdmin: boolean,
+  ): Promise<boolean> {
+    if (isAdmin) return true;
+    const [scope, agent] = await Promise.all([
+      callerScopeResolver(userEmail, false),
+      agentService.getDetail(agentId),
+    ]);
+    return scopeCanAdministerAgent(scope, agent?.accountId);
+  }
+
+  // Each template `setting` classified for an agent (apply, leave, adopt,
+  // unchanged) from the template, agent and last-applied values. Empty for a
+  // detached agent or when the resolver is not wired.
   async function templateSettingDrift(agent: {
+    templateApplied?: unknown;
     accountId?: string | null;
     specialty: string;
     templateDetached?: boolean;
     restrictSlackToMembers: boolean;
-  }): Promise<TemplateSettingDrift[]> {
+    reviewOnRequest?: boolean;
+  }): Promise<TemplateSettingClassification[]> {
     if (agent.templateDetached === true) return [];
     const resolve = templateReconcile?.resolveSettings;
     if (!resolve) return [];
@@ -1996,19 +2269,31 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         accountId: agent.accountId ?? null,
         specialty: agent.specialty,
       });
-      const drift: TemplateSettingDrift[] = [];
-      for (const key of TEMPLATE_SETTING_KEYS) {
-        const templateValue = wanted[key];
-        if (
-          typeof templateValue === "boolean" &&
-          templateValue !== agent[key]
-        ) {
-          drift.push({ key, agentValue: agent[key], templateValue });
-        }
-      }
-      return drift;
+      return classifyTemplateSettings(agent, wanted, agent.templateApplied);
     } catch {
       return [];
+    }
+  }
+
+  // Winning template layer per (kind, key) for the agent page's source labels.
+  // Resolved once per request; read-only, and an unresolvable template leaves
+  // the lookup empty so rows fall back to their stored source.
+  async function templateLayerLookup(agent: {
+    accountId?: string | null;
+    specialty: string;
+  }): Promise<TemplateLayerLookup> {
+    try {
+      const merged = await templateReconcile?.resolveMerged?.({
+        accountId: agent.accountId ?? null,
+        specialty: agent.specialty,
+      });
+      if (!merged) return () => undefined;
+      return (kind, key) =>
+        (merged as Record<string, Map<string, { layer: TemplateLayer }>>)[
+          kind
+        ]?.get(key)?.layer;
+    } catch {
+      return () => undefined;
     }
   }
 
@@ -2498,6 +2783,37 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
   };
 
+  // AENV-1.5: the agent image selector card; "" unless the caller can
+  // configure the agent and the agents API seam is wired. Reads the agent's
+  // own images route (no account routes). Best effort: an unreadable list
+  // hides the card.
+  async function agentImageCard(
+    c: Context<AdminUIEnv>,
+    agentId: string,
+    accountId: string | null,
+    imageId: string | null,
+    canManage: boolean,
+  ): Promise<string> {
+    if (!canManage || !agentsApi || !accountId) return "";
+    const res = await callApi(
+      c,
+      agentsApi,
+      `/agents/${encodeURIComponent(agentId)}/images`,
+    );
+    if (!res?.ok) return "";
+    const data = (await res.json().catch(() => null)) as {
+      images?: AgentImageOption[];
+    } | null;
+    return renderAgentImageCard({
+      agentId,
+      imageId,
+      images: data?.images ?? [],
+      ...(latestPlatformVersion
+        ? { latestVersion: latestPlatformVersion }
+        : {}),
+    });
+  }
+
   // Which enterprise GitHub Apps are usable for the agent's account, for a
   // platform admin with the agents API seam and the state probe wired. The
   // probe is fallback-aware per role: the account's own App wins, else the
@@ -2517,6 +2833,120 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       return "lookup_missing";
     }
   };
+
+  // AENV-3.4: per-service readiness from the status read (GET /agents/:id).
+  // Best effort: an unreadable status hides the list.
+  async function readServiceReadiness(
+    c: Context<AdminUIEnv>,
+    agentId: string,
+  ): Promise<ServiceReadiness[]> {
+    if (!agentsApi) return [];
+    const res = await callApi(
+      c,
+      agentsApi,
+      `/agents/${encodeURIComponent(agentId)}`,
+    );
+    if (!res?.ok) return [];
+    try {
+      const body = (await res.json()) as { serviceReadiness?: unknown };
+      return Array.isArray(body.serviceReadiness)
+        ? (body.serviceReadiness as ServiceReadiness[])
+        : [];
+    } catch {
+      return [];
+    }
+  }
+
+  // AENV-2.4: save the agent's services block through PATCH /agents/:id so the
+  // allowlist check and digest pinning are the API's. A rejection comes back
+  // structured (code, image, add_to_allowlist action); nothing is saved.
+  app.post("/admin/agents/:id/services", requireAuth, async (c) => {
+    const agentId = c.req.param("id");
+    if (
+      !agentsApi ||
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    let text = "";
+    try {
+      text = (await c.req.formData()).get("services")?.toString() ?? "";
+    } catch {
+      // treated as empty (clear)
+    }
+    const res = await callApi(
+      c,
+      agentsApi,
+      `/agents/${encodeURIComponent(agentId)}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ services: text.trim() === "" ? null : text }),
+      },
+    );
+    if (res?.ok) {
+      stageConfigAudit(c, { keys: ["services"] });
+      return c.redirect(
+        agentSectionPath(agentId, "environment", {
+          success: "services_saved",
+        }),
+        302,
+      );
+    }
+    let rejection: ParsedServicesRejection = {
+      error: "Could not save the services.",
+    };
+    try {
+      rejection = parseServicesRejection(await res?.json(), rejection.error);
+    } catch {
+      // keep the generic message
+    }
+    return c.redirect(
+      agentSectionPath(agentId, "environment", {
+        servicesError: rejection.error,
+        servicesImage: rejection.image,
+      }),
+      302,
+    );
+  });
+
+  // AENV-3.4: restart one service's pods through the API's reset route (same
+  // access as editing the agent), then land back on the Environment & repos section.
+  app.post(
+    "/admin/agents/:id/services/:service/reset",
+    requireAuth,
+    async (c) => {
+      const agentId = c.req.param("id");
+      const service = c.req.param("service");
+      if (
+        !agentsApi ||
+        !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+      ) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      const res = await callApi(
+        c,
+        agentsApi,
+        `/agents/${encodeURIComponent(agentId)}/services/${encodeURIComponent(service)}/reset`,
+        { method: "POST" },
+      );
+      if (res?.ok) {
+        stageConfigAudit(c, { keys: ["serviceReset"], ids: [service] });
+        return c.redirect(
+          agentSectionPath(agentId, "environment", {
+            success: "service_reset",
+          }),
+          302,
+        );
+      }
+      return c.redirect(
+        agentSectionPath(agentId, "environment", {
+          servicesResetError: `Could not reset ${service}.`,
+        }),
+        302,
+      );
+    },
+  );
 
   app.post("/admin/agents/:id/github-username", requireAuth, async (c) => {
     const agentId = c.req.param("id");
@@ -3226,6 +3656,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       maxFindings: agent.maxFindings ?? 5,
       cleanupMergedWorktrees: agent.cleanupMergedWorktrees ?? true,
       cleanupAfterDays: agent.cleanupAfterDays ?? 14,
+      reviewOnRequest: agent.reviewOnRequest ?? true,
+      reviewRetentionDays: agent.reviewRetentionDays ?? 30,
       ownerEmail: agent.ownerEmail ?? null,
       githubUsername: agent.githubUsername ?? null,
       anthropicIdentityName: agent.anthropicIdentityName ?? null,
@@ -3242,45 +3674,52 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       c.var.userEmail,
       c.var.isAdmin,
     );
+    const canAdminister = await assertCanAdministerAgent(
+      agentId,
+      c.var.userEmail,
+      c.var.isAdmin,
+    );
 
     const rawError = c.req.query("error") ?? undefined;
     const error = rawError ? (ERROR_MESSAGES[rawError] ?? rawError) : undefined;
     const newToken = c.req.query("newToken") ?? undefined;
     const successParam = c.req.query("success");
     const successMsg =
-      successParam === "manifest_synced"
-        ? "Manifest synced successfully."
-        : successParam === "reinstalled"
-          ? "Slack app reinstalled successfully."
-          : successParam === "github_username_saved"
-            ? "GitHub username saved."
-            : successParam === "github_username_cleared"
-              ? "GitHub username cleared."
-              : successParam === "github_refresh_requested"
-                ? "Refresh requested. Reload the page to see progress."
-                : successParam === "github_app_installed"
-                  ? "Agent app installed."
-                  : successParam === "github_app_already_installed"
-                    ? "The agent app was already installed on that organization."
-                    : successParam === "github_app_uninstalled"
-                      ? "Agent app uninstalled."
-                      : successParam === "github_app_updated"
-                        ? "GitHub App updated."
-                        : successParam === "github_app_removed"
-                          ? "GitHub App removed."
-                          : successParam === "github_app_added"
-                            ? "GitHub App added."
-                            : successParam === "mcp_connected"
-                              ? "MCP server connected."
-                              : successParam === "mcp_disconnected"
-                                ? "MCP server disconnected."
-                                : successParam === "template_settings_applied"
-                                  ? "Template settings applied."
-                                  : successParam === "credential_group_on"
-                                    ? "Platform route group switched on."
-                                    : successParam === "credential_group_off"
-                                      ? "Platform route group switched off."
-                                      : undefined;
+      successParam === "services_saved"
+        ? "Services saved."
+        : successParam === "service_reset"
+          ? "Service restarted."
+          : successParam === "manifest_synced"
+            ? "Manifest synced successfully."
+            : successParam === "reinstalled"
+              ? "Slack app reinstalled successfully."
+              : successParam === "github_username_saved"
+                ? "GitHub username saved."
+                : successParam === "github_username_cleared"
+                  ? "GitHub username cleared."
+                  : successParam === "github_refresh_requested"
+                    ? "Refresh requested. Reload the page to see progress."
+                    : successParam === "github_app_installed"
+                      ? "Agent app installed."
+                      : successParam === "github_app_already_installed"
+                        ? "The agent app was already installed on that organization."
+                        : successParam === "github_app_uninstalled"
+                          ? "Agent app uninstalled."
+                          : successParam === "github_app_updated"
+                            ? "GitHub App updated."
+                            : successParam === "github_app_removed"
+                              ? "GitHub App removed."
+                              : successParam === "github_app_added"
+                                ? "GitHub App added."
+                                : successParam === "mcp_connected"
+                                  ? "MCP server connected."
+                                  : successParam === "mcp_disconnected"
+                                    ? "MCP server disconnected."
+                                    : successParam === "agent_image_saved"
+                                      ? "Agent image saved."
+                                      : successParam === "template_synced"
+                                        ? "Synced with template."
+                                        : undefined;
     const warningParam = c.req.query("warning");
     const warning =
       warningParam === "restrict_slack_no_members"
@@ -3317,6 +3756,16 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         timezone: tzOf(c),
       },
     );
+
+    // AENV-1.5: image selector for callers who can configure the agent.
+    const imageCard = await agentImageCard(
+      c,
+      agentId,
+      agent.accountId ?? null,
+      agent.imageId ?? null,
+      canManage,
+    );
+    if (imageCard) cards.environment = [...cards.environment, imageCard];
 
     // IRM-1.4: the repos the agent App's installation covers, for the repos
     // list's coverage warning. Best effort: unknown means no warning.
@@ -3407,26 +3856,42 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           ...(githubInstallations ? { githubInstallations } : {}),
           section,
           canManage,
+          canAdminister,
           error,
           newToken,
           successMsg,
           warning,
           timezone: tzOf(c),
           extensionCardsHtml: cards.header,
-          configurationCardsHtml: cards.configuration,
+          sectionCardsHtml: {
+            environment: cards.environment,
+            integrations: cards.integrations,
+            access: cards.access,
+            policy: cards.policy,
+          },
           queueActivityLinks: deps.queueActivityLinks,
           cronHelp: buildCronHelpLookup(
             specialtyDefaults?.(agentDetail.specialty),
           ),
           pageHelp: deps.pageHelp?.("agent-detail"),
           marketplaces,
+          credentialRoutesCard: {
+            agentId,
+            canManage:
+              canManage &&
+              !!agentCredentialRouteService?.create &&
+              !!agentCredentialRouteService.update &&
+              !!agentCredentialRouteService.delete,
+            ...(c.req.query("routeError")
+              ? { error: c.req.query("routeError") as string }
+              : {}),
+          },
           ...(agentCredentialRouteService
             ? await credentialRoutesView(
                 agentCredentialRouteService,
                 agentId,
                 envResult,
                 githubApp !== null,
-                c.var.isAdmin,
               )
             : {}),
           ...(agentMcpServerService
@@ -3457,7 +3922,35 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                   : {}),
               }
             : {}),
+          ...(canManage && agentsApi
+            ? {
+                servicesCard: {
+                  text: servicesToComposeText(toServicesMap(agent.services)),
+                  accountId: agent.accountId ?? null,
+                  canConfigureAccount:
+                    c.var.isAdmin ||
+                    scopeCanConfigureAccount(
+                      await callerScopeResolver(c.var.userEmail, false),
+                      agent.accountId,
+                    ),
+                  readiness:
+                    Object.keys(toServicesMap(agent.services) ?? {}).length > 0
+                      ? await readServiceReadiness(c, agentId)
+                      : [],
+                  ...(c.req.query("servicesResetError")
+                    ? { resetError: c.req.query("servicesResetError") }
+                    : {}),
+                  ...(c.req.query("servicesError")
+                    ? { error: c.req.query("servicesError") }
+                    : {}),
+                  ...(c.req.query("servicesImage")
+                    ? { rejectedImage: c.req.query("servicesImage") }
+                    : {}),
+                },
+              }
+            : {}),
           ...(appsState ? { githubAppsState: appsState } : {}),
+          runtimeCredentialNames: await runtimeCredentialNames(agentId),
           slackConfigTokenStored: await hasStoredSlackConfigToken(
             deps.slackConfigTokens,
             agent.accountId ?? null,
@@ -3472,7 +3965,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           ...(installationSync ? { installationSync } : {}),
           ...(agentsApi
             ? {
-                template: { detached: agent.templateDetached === true },
+                template: {
+                  detached: agent.templateDetached === true,
+                  layerOf: await templateLayerLookup(agent),
+                },
                 templateSettingDrift: await templateSettingDrift(agent),
               }
             : {}),
@@ -3481,6 +3977,19 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     );
   };
   app.get("/admin/agents/:id", requireAuth, agentDetailHandler);
+  // Retired section paths keep working: 302 to the section that now holds
+  // their cards, query string (banners, anchors' params) preserved.
+  for (const [retired, target] of Object.entries(
+    RETIRED_AGENT_SECTION_REDIRECTS,
+  )) {
+    app.get(`/admin/agents/:id/${retired}`, requireAuth, (c) => {
+      const qs = new URL(c.req.url).search;
+      return c.redirect(
+        `${agentSectionPath(c.req.param("id") ?? "", target)}${qs}`,
+        302,
+      );
+    });
+  }
   // Constrained to the known sections so other /admin/agents/:id/<x> GET routes
   // (extension-mounted pages) still match; an unknown section falls through to
   // the default 404.
@@ -3507,6 +4016,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       agentId,
       envResult?.env ?? {},
       await primaryGithubApp(agentId),
+      await runtimeCredentialNames(agentId),
     );
     // SWI-17.3: read-and-clear the Slack hand-off cookie. Anything invalid,
     // expired or for another agent degrades to the plain checklist.
@@ -3577,7 +4087,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       value = formData.get("value")?.toString();
       secretStr = formData.get("secret")?.toString();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "configuration"), 302);
+      return c.redirect(agentSectionPath(agentId, "environment"), 302);
     }
     if (key && value !== undefined) {
       const isSecret = secretStr === "true";
@@ -3585,6 +4095,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const before = await snapshotEnv(agentEnvService, agentId);
       try {
         await agentEnvService.patch(agentId, { [key]: value }, secretSet);
+        // The record wins over the bundle: keep it in step for its names.
+        await mirrorEnvWriteToRuntimeCredentials(
+          agentRuntimeCredentialService,
+          agentId,
+          { set: { [key]: value } },
+        );
         auditDetail(
           c,
           describeEnvWrite(before, { keys: [key], secretKeys: secretSet }),
@@ -3594,14 +4110,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         // value) on the agent page instead of a 500.
         if (err instanceof AnthropicCredentialsBlockedError) {
           return c.redirect(
-            agentSectionPath(agentId, "configuration", { error: err.message }),
+            agentSectionPath(agentId, "environment", { error: err.message }),
             302,
           );
         }
         throw err;
       }
     }
-    return c.redirect(agentSectionPath(agentId, "configuration"), 302);
+    return c.redirect(agentSectionPath(agentId, "environment"), 302);
   });
 
   app.post("/admin/agents/:id/envs/delete", requireAuth, async (c) => {
@@ -3616,14 +4132,19 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const formData = await c.req.formData();
       key = formData.get("key")?.toString();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "configuration"), 302);
+      return c.redirect(agentSectionPath(agentId, "environment"), 302);
     }
     if (key) {
       const before = await snapshotEnv(agentEnvService, agentId);
       await agentEnvService.deleteKey(agentId, key);
+      await mirrorEnvWriteToRuntimeCredentials(
+        agentRuntimeCredentialService,
+        agentId,
+        { removed: [key] },
+      );
       auditDetail(c, describeEnvDelete(before, key));
     }
-    return c.redirect(agentSectionPath(agentId, "configuration"), 302);
+    return c.redirect(agentSectionPath(agentId, "environment"), 302);
   });
 
   // ─── Agent template (ATP-2.4) ─────────────────────────────────────────────
@@ -3632,9 +4153,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
 
   // A per-item reset lands on the section whose row it was clicked from.
   const TEMPLATE_KIND_SECTIONS: Record<string, AgentSection> = {
-    env: "configuration",
-    tool: "extensions",
-    plugin: "extensions",
+    env: "environment",
+    tool: "integrations",
+    plugin: "integrations",
     cron: "automation",
   };
   const TEMPLATE_KINDS = Object.keys(TEMPLATE_KIND_SECTIONS);
@@ -3643,7 +4164,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     c: Context<AdminUIEnv>,
     action: "detach" | "reattach" | "reset",
     body?: Record<string, string>,
-    section: AgentSection = "configuration",
+    section: AgentSection = "general",
   ): Promise<Response> {
     const agentId = c.req.param("id") ?? "";
     if (!agentsApi) return new Response("Not found", { status: 404 });
@@ -3693,40 +4214,97 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     templateAction(c, "reattach"),
   );
 
-  // Manual sync of the template's `setting` items onto the agent. Not part of
-  // the OpenAPI document; only allowlisted fields are ever written.
-  app.post(
-    "/admin/agents/:id/template/apply-settings",
-    requireAuth,
-    async (c) => {
-      const agentId = c.req.param("id") ?? "";
-      if (
-        !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
-      ) {
-        return new Response("Forbidden", { status: 403 });
-      }
-      const fail = (error: string) =>
-        c.redirect(agentSectionPath(agentId, "configuration", { error }), 302);
-      const agent = await agentService.getDetail(agentId);
-      if (!agent) return new Response("Agent not found", { status: 404 });
-      if (agent.templateDetached === true) {
-        return fail("Agent is detached from its template.");
-      }
-      const drift = await templateSettingDrift(agent);
-      if (drift.length > 0) {
-        const fields: Partial<Record<TemplateSettingKey, boolean>> = {};
-        for (const d of drift) fields[d.key] = d.templateValue;
-        const updatedAgent = await agentService.updateFields(agentId, fields);
-        auditSettingsChange(c, agent, updatedAgent);
-      }
+  // Config-ux 6.2: Sync with template. GET renders the no-write preview and a
+  // confirm form; POST runs the one-off sync (a detached agent included, and
+  // it stays detached). Not part of the OpenAPI document.
+  app.get("/admin/agents/:id/template/sync", requireAuth, async (c) => {
+    const agentId = c.req.param("id") ?? "";
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const preview = templateReconcile?.preview;
+    if (!preview) return new Response("Not found", { status: 404 });
+    const agent = await agentService.getDetail(agentId);
+    if (!agent) return new Response("Agent not found", { status: 404 });
+    let result: Awaited<ReturnType<typeof preview>>;
+    try {
+      result = await preview.call(templateReconcile, agentId);
+    } catch (err) {
+      console.error(
+        `[admin-ui] template sync preview failed for agent ${agentId}:`,
+        err,
+      );
       return c.redirect(
-        agentSectionPath(agentId, "configuration", {
-          success: "template_settings_applied",
+        agentSectionPath(agentId, "general", {
+          error: "Could not preview the template sync.",
         }),
         302,
       );
-    },
-  );
+    }
+    return html(
+      renderTemplateSyncPage(c.var.userEmail, {
+        agent: { id: agent.id, name: agent.name },
+        preview: result,
+        detached: agent.templateDetached === true,
+      }),
+    );
+  });
+
+  app.post("/admin/agents/:id/template/sync", requireAuth, async (c) => {
+    const agentId = c.req.param("id") ?? "";
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const sync = templateReconcile?.sync;
+    if (!sync) return new Response("Not found", { status: 404 });
+    try {
+      const result = await sync.call(templateReconcile, agentId);
+      const written = result.settings.filter(
+        (s) => s.action === "apply" || s.action === "adopt",
+      );
+      if (written.length > 0) {
+        auditDetail(c, { keys: written.map((s) => s.key) });
+      }
+    } catch (err) {
+      console.error(
+        `[admin-ui] template sync failed for agent ${agentId}:`,
+        err,
+      );
+      return c.redirect(
+        agentSectionPath(agentId, "general", {
+          error: "Could not sync with the template.",
+        }),
+        302,
+      );
+    }
+    return c.redirect(
+      agentSectionPath(agentId, "general", { success: "template_synced" }),
+      302,
+    );
+  });
+
+  // Reset to template asks for confirmation first; the POST below is the
+  // existing reset, also used by the per-row buttons.
+  app.get("/admin/agents/:id/template/reset", requireAuth, async (c) => {
+    const agentId = c.req.param("id") ?? "";
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const agent = await agentService.getDetail(agentId);
+    if (!agent) return new Response("Agent not found", { status: 404 });
+    return html(
+      renderTemplateResetConfirmPage(c.var.userEmail, {
+        id: agent.id,
+        name: agent.name,
+      }),
+    );
+  });
 
   app.post("/admin/agents/:id/template/reset", requireAuth, async (c) => {
     let kind = "";
@@ -3740,7 +4318,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
     if (kind !== "" && (!TEMPLATE_KINDS.includes(kind) || key === "")) {
       return c.redirect(
-        agentSectionPath(c.req.param("id"), "configuration", {
+        agentSectionPath(c.req.param("id"), "general", {
           error: "Unknown template item to reset.",
         }),
         302,
@@ -3750,7 +4328,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       c,
       "reset",
       kind === "" ? {} : { kind, key },
-      TEMPLATE_KIND_SECTIONS[kind] ?? "configuration",
+      TEMPLATE_KIND_SECTIONS[kind] ?? "general",
     );
   });
 
@@ -3768,11 +4346,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const formData = await c.req.formData();
       repo = formData.get("repo")?.toString()?.trim();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "configuration"), 302);
+      return c.redirect(agentSectionPath(agentId, "environment"), 302);
     }
     if (!repo || !isOrgRepo(repo)) {
       return c.redirect(
-        agentSectionPath(agentId, "configuration", {
+        agentSectionPath(agentId, "environment", {
           error: "invalid_repo_format",
         }),
         302,
@@ -3787,7 +4365,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     const collision = describeRepoNameCollision(deduped);
     if (collision) {
       return c.redirect(
-        agentSectionPath(agentId, "configuration", { error: collision }),
+        agentSectionPath(agentId, "environment", { error: collision }),
         302,
       );
     }
@@ -3795,7 +4373,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       repos: deduped,
     });
     auditSettingsChange(c, agent, updatedAgent, { ids: [repo] });
-    return c.redirect(agentSectionPath(agentId, "configuration"), 302);
+    return c.redirect(agentSectionPath(agentId, "environment"), 302);
   });
 
   app.post("/admin/agents/:id/repos/delete", requireAuth, async (c) => {
@@ -3810,7 +4388,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const formData = await c.req.formData();
       repo = formData.get("repo")?.toString()?.trim();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "configuration"), 302);
+      return c.redirect(agentSectionPath(agentId, "environment"), 302);
     }
     if (repo) {
       const agent = await agentService.getDetail(agentId);
@@ -3823,7 +4401,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       });
       auditSettingsChange(c, agent, updatedAgent, { ids: [repo] });
     }
-    return c.redirect(agentSectionPath(agentId, "configuration"), 302);
+    return c.redirect(agentSectionPath(agentId, "environment"), 302);
   });
 
   // ─── Author allowlist (review) mutations ───────────────────────────────────
@@ -4006,7 +4584,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     try {
       formData = await c.req.formData();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "configuration"), 302);
+      return c.redirect(agentSectionPath(agentId, "policy"), 302);
     }
 
     const readBool = (name: string): boolean | undefined => {
@@ -4030,6 +4608,14 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     const autoPostReviews = readBool("autoPostReviews");
     const allowSelfReview = readBool("allowSelfReview");
     const cleanupMergedWorktrees = readBool("cleanupMergedWorktrees");
+    const reviewOnRequest = readBool("reviewOnRequest");
+    // Unlike readInt, an invalid value is passed through (NaN included) so the
+    // service rejects it with a validation error instead of silently skipping.
+    const reviewRetentionRaw = formData.get("reviewRetentionDays")?.toString();
+    const reviewRetentionDays =
+      reviewRetentionRaw === undefined || reviewRetentionRaw.trim() === ""
+        ? undefined
+        : Number(reviewRetentionRaw);
     const minConfidence = readInt("minConfidence");
     const maxFindings = readInt("maxFindings");
     const cleanupAfterDays = readInt("cleanupAfterDays");
@@ -4057,6 +4643,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         ...(minConfidence !== undefined && { minConfidence }),
         ...(maxFindings !== undefined && { maxFindings }),
         ...(cleanupAfterDays !== undefined && { cleanupAfterDays }),
+        ...(reviewOnRequest !== undefined && { reviewOnRequest }),
+        ...(reviewRetentionDays !== undefined && { reviewRetentionDays }),
       });
     } catch (err) {
       if (err instanceof UnprocessableEntityError) {
@@ -4083,6 +4671,54 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       agent.id,
       agent.restrictSlackToMembers,
       settingsRedirectSection(formData),
+    );
+  });
+
+  // AENV-1.5: assign (or clear) the agent's account image through the agents
+  // API, which checks the image belongs to the agent's account.
+  app.post("/admin/agents/:id/image", requireAuth, async (c) => {
+    const agentId = c.req.param("id");
+    if (
+      !agentsApi ||
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const form = await c.req.formData().catch(() => new FormData());
+    const raw = (form.get("imageId")?.toString() ?? "").trim();
+    const res = await callApi(
+      c,
+      agentsApi,
+      `/agents/${encodeURIComponent(agentId)}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ imageId: raw === "" ? null : raw }),
+      },
+    );
+    if (!res?.ok) {
+      return c.redirect(
+        agentSectionPath(agentId, "environment", {
+          error: await gheError(res, "Could not update the agent image."),
+        }),
+        302,
+      );
+    }
+    // AENV-9.1: the image is saved even when applying it to the workload
+    // failed; surface that as a warning next to the success banner.
+    const saved = (await res.json().catch(() => null)) as {
+      warning?: unknown;
+    } | null;
+    const imageWarning =
+      typeof saved?.warning === "string" && saved.warning !== ""
+        ? saved.warning
+        : undefined;
+    return c.redirect(
+      agentSectionPath(agentId, "environment", {
+        success: "agent_image_saved",
+        ...(imageWarning ? { warning: imageWarning } : {}),
+      }),
+      302,
     );
   });
 
@@ -4316,11 +4952,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const formData = await c.req.formData();
       pattern = formData.get("pattern")?.toString();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+      return c.redirect(agentSectionPath(agentId, "integrations"), 302);
     }
     if (!pattern) {
       return c.redirect(
-        agentSectionPath(agentId, "extensions", { error: "missing_fields" }),
+        agentSectionPath(agentId, "integrations", { error: "missing_fields" }),
         302,
       );
     }
@@ -4334,7 +4970,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     } catch {
       // ignore errors — redirect back regardless
     }
-    return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+    return c.redirect(agentSectionPath(agentId, "integrations"), 302);
   });
 
   app.post("/admin/agents/:id/tools/:toolId/toggle", requireAuth, async (c) => {
@@ -4364,7 +5000,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     } catch {
       // ignore errors — redirect back regardless
     }
-    return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+    return c.redirect(agentSectionPath(agentId, "integrations"), 302);
   });
 
   app.post("/admin/agents/:id/tools/:toolId/delete", requireAuth, async (c) => {
@@ -4384,7 +5020,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     } catch {
       // ignore errors — redirect back regardless
     }
-    return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+    return c.redirect(agentSectionPath(agentId, "integrations"), 302);
   });
 
   // ─── Marketplace mutations (PMK-1.5) ──────────────────────────────────────
@@ -4407,11 +5043,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       source = formData.get("source")?.toString().trim();
       ref = formData.get("ref")?.toString().trim() || undefined;
     } catch {
-      return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+      return c.redirect(agentSectionPath(agentId, "integrations"), 302);
     }
     if (!name || !source) {
       return c.redirect(
-        agentSectionPath(agentId, "extensions", { error: "missing_fields" }),
+        agentSectionPath(agentId, "integrations", { error: "missing_fields" }),
         302,
       );
     }
@@ -4430,24 +5066,24 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     } catch (err) {
       if (err instanceof UnprocessableEntityError) {
         return c.redirect(
-          agentSectionPath(agentId, "extensions", { error: err.message }),
+          agentSectionPath(agentId, "integrations", { error: err.message }),
           302,
         );
       }
       // other errors — redirect back silently, like the tool routes
-      return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+      return c.redirect(agentSectionPath(agentId, "integrations"), 302);
     }
     // Non-blocking: the marketplace is saved; this only recommends pinning.
     if (isUnpinnedMarketplaceRef(ref)) {
       return c.redirect(
-        agentSectionPath(agentId, "extensions", {
+        agentSectionPath(agentId, "integrations", {
           warning:
             "Marketplace saved without a pinned ref. An empty ref or a branch follows the branch tip, so changes reach this agent without review. Pin a tag or commit sha instead.",
         }),
         302,
       );
     }
-    return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+    return c.redirect(agentSectionPath(agentId, "integrations"), 302);
   });
 
   app.post("/admin/agents/:id/marketplaces/delete", requireAuth, async (c) => {
@@ -4462,7 +5098,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const formData = await c.req.formData();
       marketplaceId = formData.get("marketplaceId")?.toString();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+      return c.redirect(agentSectionPath(agentId, "integrations"), 302);
     }
     if (marketplaceId) {
       try {
@@ -4481,7 +5117,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         // already gone, ignore
       }
     }
-    return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+    return c.redirect(agentSectionPath(agentId, "integrations"), 302);
   });
 
   // ─── MCP server mutations (mcp-proxy 1.2) ─────────────────────────────────
@@ -4492,7 +5128,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   const mcpBack = (
     agentId: string,
     query?: Record<string, string | undefined>,
-  ) => agentSectionPath(agentId, "extensions", query);
+  ) => agentSectionPath(agentId, "integrations", query);
 
   async function mcpServerRoute(
     c: Context<AdminUIEnv>,
@@ -4530,61 +5166,6 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }
     return c.redirect(mcpBack(agentId), 302);
   }
-
-  // ─── Platform route group switch (TEMPORARY, task 11.2 removes it) ─────────
-  // Operator-only (admin session), unlike the other card routes: a
-  // non-admin account owner may see the card but not switch a group. The
-  // change is audited with the group name as target (no values involved).
-  app.post(
-    "/admin/agents/:id/credential-route-groups/:group",
-    requireAuth,
-    async (c) => {
-      const agentId = c.req.param("id") ?? "";
-      const group = c.req.param("group") ?? "";
-      if (c.var.isAdmin !== true) {
-        return new Response("Forbidden", { status: 403 });
-      }
-      if (!agentCredentialRouteService) {
-        return new Response("Not found", { status: 404 });
-      }
-      const back = (query: Record<string, string>) =>
-        c.redirect(agentSectionPath(agentId, "configuration", query), 302);
-      if (
-        !(PLATFORM_CREDENTIAL_ROUTE_GROUPS as readonly string[]).includes(group)
-      ) {
-        return back({ error: "unknown route group" });
-      }
-      let enabled: boolean;
-      try {
-        const flag = (await c.req.formData()).get("enabled")?.toString();
-        if (flag !== "true" && flag !== "false") {
-          return back({ error: "enabled must be true or false" });
-        }
-        enabled = flag === "true";
-      } catch {
-        return back({ error: "enabled must be true or false" });
-      }
-      try {
-        await agentCredentialRouteService.setPlatformGroup(
-          agentId,
-          group,
-          enabled,
-        );
-      } catch (err) {
-        if (
-          err instanceof UnprocessableEntityError ||
-          err instanceof NotFoundError
-        ) {
-          return back({ error: err.message });
-        }
-        throw err;
-      }
-      stageConfigAudit(c, { keys: [group], changed: { enabled } });
-      return back({
-        success: enabled ? "credential_group_on" : "credential_group_off",
-      });
-    },
-  );
 
   app.post("/admin/agents/:id/mcp-servers", requireAuth, (c) =>
     mcpServerRoute(c, async (agentId, service, form) => {
@@ -4747,6 +5328,79 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     }),
   );
 
+  app.post("/admin/agents/:id/credential-routes", requireAuth, (c) =>
+    credentialRouteRoute(c, async (agentId, service, form) => {
+      const f = readCredentialRouteForm(form);
+      const created = await service.create?.(agentId, {
+        name: f.name,
+        kind: f.kind as CredentialRouteKind,
+        upstream: f.upstream,
+        credentialSource: "literal",
+        ...(f.credentialValue !== undefined
+          ? { credentialValue: f.credentialValue }
+          : {}),
+        policy: f.policy,
+      });
+      stageConfigAudit(
+        c,
+        { label: f.name, keys: presentKeys(f) },
+        { targetId: created?.id },
+      );
+    }),
+  );
+
+  app.post(
+    "/admin/agents/:id/credential-routes/:routeId/update",
+    requireAuth,
+    (c) =>
+      credentialRouteRoute(c, async (agentId, service, form) => {
+        const routeId = c.req.param("routeId") ?? "";
+        const existing = (await service.list(agentId)).find(
+          (r) => r.id === routeId,
+        );
+        if (
+          !existing ||
+          existing.id.startsWith(PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX)
+        ) {
+          throw new NotFoundError("credential route not found");
+        }
+        const f = readCredentialRouteForm(form);
+        // Keep the stored additive rules: the form edits methods and paths only.
+        const policy = existing.policy.rules
+          ? { ...f.policy, rules: existing.policy.rules }
+          : f.policy;
+        await service.update?.(agentId, routeId, {
+          name: f.name,
+          kind: f.kind as CredentialRouteKind,
+          upstream: f.upstream,
+          policy,
+          // Only a literal route takes a value; blank was dropped by the reader.
+          ...(f.credentialValue !== undefined &&
+          existing.credentialSource === "literal"
+            ? { credentialValue: f.credentialValue }
+            : {}),
+        });
+        stageConfigAudit(c, { label: existing.name, keys: presentKeys(f) });
+      }),
+  );
+
+  app.post(
+    "/admin/agents/:id/credential-routes/:routeId/delete",
+    requireAuth,
+    (c) =>
+      credentialRouteRoute(c, async (agentId, service) => {
+        const routeId = c.req.param("routeId") ?? "";
+        const before = (await safeRead(() => service.list(agentId)))?.find(
+          (r) => r.id === routeId,
+        );
+        if (before?.id.startsWith(PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX)) {
+          throw new NotFoundError("credential route not found");
+        }
+        await service.delete?.(agentId, routeId);
+        stageConfigAudit(c, { label: before?.name });
+      }),
+  );
+
   // ─── MCP OAuth connect (mcp-oauth 1.3) ────────────────────────────────────
   // Probe a URL, then branch: oauth -> Connect, header -> masked token form
   // (the create route above), none -> plain save. Client secrets, codes and
@@ -4864,7 +5518,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   );
 
   // The provider redirects the browser here. It completes the sign-in as the
-  // signed-in user and returns to the Extensions section with a flash.
+  // signed-in user and returns to the Integrations section with a flash.
   app.get(
     "/admin/agents/:id/mcp-servers/:serverId/oauth/callback",
     requireAuth,
@@ -4917,11 +5571,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const formData = await c.req.formData();
       raw = formData.get("spec")?.toString().trim();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+      return c.redirect(agentSectionPath(agentId, "integrations"), 302);
     }
     const redirectError = (message: string) =>
       c.redirect(
-        agentSectionPath(agentId, "extensions", { error: message }),
+        agentSectionPath(agentId, "integrations", { error: message }),
         302,
       );
     if (!raw) return redirectError("missing_fields");
@@ -4939,7 +5593,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       }
       // other errors — redirect back silently, like the tool routes
     }
-    return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+    return c.redirect(agentSectionPath(agentId, "integrations"), 302);
   });
 
   app.post("/admin/agents/:id/plugins/delete", requireAuth, async (c) => {
@@ -4954,7 +5608,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const formData = await c.req.formData();
       pluginId = formData.get("pluginId")?.toString();
     } catch {
-      return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+      return c.redirect(agentSectionPath(agentId, "integrations"), 302);
     }
     if (pluginId) {
       try {
@@ -4967,7 +5621,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         // already gone, ignore
       }
     }
-    return c.redirect(agentSectionPath(agentId, "extensions"), 302);
+    return c.redirect(agentSectionPath(agentId, "integrations"), 302);
   });
 
   // ─── Token mutations ──────────────────────────────────────────────────────
@@ -5010,6 +5664,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       maxFindings: agent.maxFindings ?? 5,
       cleanupMergedWorktrees: agent.cleanupMergedWorktrees ?? true,
       cleanupAfterDays: agent.cleanupAfterDays ?? 14,
+      reviewOnRequest: agent.reviewOnRequest ?? true,
+      reviewRetentionDays: agent.reviewRetentionDays ?? 30,
       ownerEmail: agent.ownerEmail ?? null,
       githubUsername: agent.githubUsername ?? null,
       anthropicIdentityName: agent.anthropicIdentityName ?? null,
@@ -5047,8 +5703,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             : Promise.resolve([]),
           agentMarketplaceService?.list(agentId) ?? Promise.resolve([]),
         ]);
-      // The token page renders only the Configuration-group extension cards;
-      // header cards keep their place empty, as before the slot split.
+      // The token page renders the Access section, so only access cards are
+      // rendered; other placements keep their place empty.
       const cards = await renderAgentDetailCardSlots(
         deps.agentDetailCards ?? [],
         {
@@ -5058,7 +5714,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           accountId: agent.accountId ?? null,
           timezone: tzOf(c),
         },
-        ["configuration"],
+        ["access"],
       );
       return html(
         renderAgentDetailPage(
@@ -5075,10 +5731,20 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             githubApp: await primaryGithubApp(agentId),
             section: "access",
             canManage,
+            canAdminister: await assertCanAdministerAgent(
+              agentId,
+              c.var.userEmail,
+              c.var.isAdmin,
+            ),
             newToken: rawToken,
             timezone: tzOf(c),
             extensionCardsHtml: cards.header,
-            configurationCardsHtml: cards.configuration,
+            sectionCardsHtml: {
+              environment: cards.environment,
+              integrations: cards.integrations,
+              access: cards.access,
+              policy: cards.policy,
+            },
             queueActivityLinks: deps.queueActivityLinks,
             cronHelp: buildCronHelpLookup(
               specialtyDefaults?.(agentDetail.specialty),
@@ -5088,6 +5754,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             ...(await githubAppsState(c, agent.accountId).then((st) =>
               st ? { githubAppsState: st } : {},
             )),
+            runtimeCredentialNames: await runtimeCredentialNames(agentId),
             slackConfigTokenStored: await hasStoredSlackConfigToken(
               deps.slackConfigTokens,
               agent.accountId ?? null,
@@ -5100,7 +5767,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
               )) === "required",
             ...(agentsApi
               ? {
-                  template: { detached: agent.templateDetached === true },
+                  template: {
+                    detached: agent.templateDetached === true,
+                    layerOf: await templateLayerLookup(agent),
+                  },
                   templateSettingDrift: await templateSettingDrift(agent),
                 }
               : {}),
@@ -5918,7 +6588,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   // SGL-2.2: /admin/settings lands on the first nav item the viewer can see.
   if (
     githubEnterpriseApi ||
+    accountImagesApi ||
     templateService ||
+    allowedServices ||
     slackConfigToken ||
     accountNavEnabled ||
     preferencesEnabled
@@ -5949,12 +6621,29 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     });
   }
 
+  if (accountImagesApi && accountServices) {
+    registerAdminImagesRoutes(app, {
+      requireAuth,
+      api: accountImagesApi,
+      accounts: accountServices.accounts,
+      callerScopeResolver,
+      accountCookieName: deps.accountCookieName,
+      settingsNav,
+      ...(latestPlatformVersion
+        ? { latestVersion: latestPlatformVersion }
+        : {}),
+      html,
+    });
+  }
+
   if (githubEnterpriseApi) {
     registerAdminGithubEnterpriseRoutes(app, {
       requireAuth,
       settingsNav,
       api: githubEnterpriseApi,
       ...(accountServices ? { accounts: accountServices.accounts } : {}),
+      accountCookieName: deps.accountCookieName,
+      callerScopeResolver,
       html,
     });
   }
@@ -5973,7 +6662,23 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             members: accountServices.members,
           }
         : {}),
+      accountCookieName: deps.accountCookieName,
       specialtyRegistry,
+      specialtyDefaults,
+      html,
+    });
+  }
+
+  // ─── Allowed services (AENV-2.4) ─────────────────────────────────────────
+
+  if (allowedServices && accountServices) {
+    registerAdminAllowedServicesRoutes(app, {
+      requireAuth,
+      ...allowedServices,
+      accounts: accountServices.accounts,
+      members: accountServices.members,
+      accountCookieName: deps.accountCookieName,
+      settingsNav,
       html,
     });
   }
@@ -6030,12 +6735,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     });
   }
 
-  // ─── Audit events (platform admins only) ─────────────────────────────────
+  // ─── Audit events (platform admins and account owners) ───────────────────
 
   if (deps.auditEvents) {
     registerAdminAuditEventsRoutes(app, {
       requireAuth,
       reader: deps.auditEvents,
+      callerScopeResolver,
       ...(accountServices
         ? {
             defaultAccountId: async (c: Context<AdminUIEnv>) =>
@@ -6848,7 +7554,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   app.post("/admin/agents/:id/delete", requireAuth, async (c) => {
     const agentId = c.req.param("id");
     if (
-      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+      !(await assertCanAdministerAgent(agentId, c.var.userEmail, c.var.isAdmin))
     ) {
       return new Response("Forbidden", { status: 403 });
     }

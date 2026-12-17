@@ -21,6 +21,8 @@ export interface AuditAgentSettings {
   maxFindings?: number;
   cleanupMergedWorktrees?: boolean;
   cleanupAfterDays?: number;
+  reviewOnRequest?: boolean;
+  reviewRetentionDays?: number;
   repos?: string[];
   reviewAuthorAllowlist?: string[];
   patchAuthorAllowlist?: string[];
@@ -36,6 +38,8 @@ const SCALAR_FIELDS = [
   "maxFindings",
   "cleanupMergedWorktrees",
   "cleanupAfterDays",
+  "reviewOnRequest",
+  "reviewRetentionDays",
 ] as const;
 
 const COUNT_FIELDS = [

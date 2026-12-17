@@ -1,0 +1,325 @@
+import { describe, expect, it } from "bun:test";
+import {
+  type CredentialRouteItem,
+  readCredentialRouteForm,
+  renderCredentialRoutesCard,
+  toCredentialRouteItem,
+} from "./admin-ui-credential-routes.ts";
+import type { AgentCredentialRouteView } from "./agent-credential-routes.ts";
+
+function view(name: "git" | "gh"): AgentCredentialRouteView {
+  return {
+    id: `platform:${name}`,
+    agentId: "a1",
+    name,
+    kind: name,
+    upstream: "https://github.com",
+    credentialSource: "github-app",
+    hasLiteral: false,
+    policy: { methods: ["*"], paths: ["/**"] },
+    enabled: true,
+    createdAt: new Date(0),
+    updatedAt: new Date(0),
+  } as AgentCredentialRouteView;
+}
+
+describe("toCredentialRouteItem: git and gh availability", () => {
+  for (const name of ["git", "gh"] as const) {
+    it(`${name}: available for an App agent`, () => {
+      const item = toCredentialRouteItem(view(name), {
+        envKeys: new Set(),
+        hasGithubApp: true,
+      });
+      expect(item.available).toBe(true);
+    });
+
+    it(`${name}: available for a PAT agent (GH_TOKEN, no App)`, () => {
+      const item = toCredentialRouteItem(view(name), {
+        envKeys: new Set(["GH_TOKEN"]),
+        hasGithubApp: false,
+      });
+      expect(item.available).toBe(true);
+    });
+
+    it(`${name}: missing with neither an App nor a PAT`, () => {
+      const item = toCredentialRouteItem(view(name), {
+        envKeys: new Set(["OTHER"]),
+        hasGithubApp: false,
+      });
+      expect(item.available).toBe(false);
+    });
+  }
+});
+
+describe("toCredentialRouteItem: env-backed sources", () => {
+  function httpView(
+    credentialSource: string,
+    hasLiteral = false,
+  ): AgentCredentialRouteView {
+    return {
+      ...view("gh"),
+      id: "platform:task-store",
+      name: "task-store",
+      kind: "http",
+      upstream: "http://task-store.example.svc:4000",
+      credentialSource,
+      hasLiteral,
+    } as AgentCredentialRouteView;
+  }
+  const withToken = {
+    envKeys: new Set(["SHIPWRIGHT_TASK_STORE_TOKEN"]),
+    hasGithubApp: false,
+  };
+  const without = { envKeys: new Set(["OTHER"]), hasGithubApp: false };
+
+  for (const source of [
+    "platform:task-store",
+    "agent-env:SHIPWRIGHT_TASK_STORE_TOKEN",
+  ]) {
+    it(`${source}: available when its token var is in the env`, () => {
+      expect(toCredentialRouteItem(httpView(source), withToken).available).toBe(
+        true,
+      );
+    });
+
+    it(`${source}: missing when its token var is not in the env`, () => {
+      expect(toCredentialRouteItem(httpView(source), without).available).toBe(
+        false,
+      );
+    });
+  }
+
+  it("an unknown platform name is missing", () => {
+    expect(
+      toCredentialRouteItem(httpView("platform:nope"), withToken).available,
+    ).toBe(false);
+  });
+
+  it("a literal follows hasLiteral", () => {
+    expect(
+      toCredentialRouteItem(httpView("literal", true), without).available,
+    ).toBe(true);
+    expect(
+      toCredentialRouteItem(httpView("literal"), withToken).available,
+    ).toBe(false);
+  });
+});
+
+describe("renderCredentialRoutesCard: viewer-dependent listing", () => {
+  const custom: CredentialRouteItem = {
+    name: "widgets",
+    kind: "http",
+    upstream: "https://widgets.example.com",
+    credentialSource: "literal",
+    generated: false,
+    available: true,
+  };
+  const generated: CredentialRouteItem = {
+    name: "task-store",
+    kind: "http",
+    upstream: "http://task-store.example.svc:4000",
+    credentialSource: "agent-env:TS_TOKEN",
+    generated: true,
+    available: true,
+  };
+  const EMPTY =
+    "No custom credential routes. Platform routes (task store, admin, chat, git) are managed for you.";
+
+  for (const viewer of ["owner", "member"]) {
+    // Owners and members both render with isAdmin=false.
+    it(`${viewer}: custom routes only, no platform section`, () => {
+      const html = renderCredentialRoutesCard([custom, generated], false);
+      expect(html).toContain('id="credential-routes-card"');
+      expect(html).toContain('id="credential-routes-table"');
+      expect(html).toContain("widgets");
+      expect(html).not.toContain("task-store");
+      expect(html).not.toContain("Platform-managed routes");
+      expect(html).not.toContain("<details");
+    });
+
+    it(`${viewer}: empty state when only platform routes exist`, () => {
+      const html = renderCredentialRoutesCard([generated], false);
+      expect(html).toContain(EMPTY);
+      expect(html).not.toContain("task-store");
+    });
+  }
+
+  it("platform admin: custom routes plus collapsed platform-managed section", () => {
+    const html = renderCredentialRoutesCard([custom, generated], true);
+    expect(html).toContain("widgets");
+    expect(html).toContain("Platform-managed routes");
+    const details = html.slice(html.indexOf("<details"));
+    expect(details).toContain("task-store");
+    expect(details.slice(0, details.indexOf(">"))).not.toContain("open");
+    expect(html.indexOf("widgets")).toBeLessThan(html.indexOf("<details"));
+  });
+
+  it("platform admin: no custom routes still shows the empty state and the section", () => {
+    const html = renderCredentialRoutesCard([generated], true);
+    expect(html).toContain(EMPTY);
+    expect(html).toContain("Platform-managed routes");
+    expect(html).toContain("task-store");
+  });
+
+  it("platform admin: no generated routes omits the section", () => {
+    const html = renderCredentialRoutesCard([custom], true);
+    expect(html).toContain("widgets");
+    expect(html).not.toContain("Platform-managed routes");
+  });
+});
+
+describe("renderCredentialRoutesCard: agent-env deprecation notice", () => {
+  const route = (credentialSource: string): CredentialRouteItem => ({
+    name: "widgets",
+    kind: "http",
+    upstream: "https://widgets.example.com",
+    credentialSource,
+    generated: false,
+    available: true,
+  });
+  const ID = 'id="credential-routes-agent-env-deprecation"';
+
+  it("shows the notice when a route uses an agent-env source", () => {
+    const html = renderCredentialRoutesCard(
+      [route("literal"), route("agent-env:WIDGETS_KEY")],
+      false,
+    );
+    expect(html).toContain(ID);
+    expect(html).toContain("deprecated");
+  });
+
+  it("shows no notice for other sources or no routes", () => {
+    for (const routes of [
+      [route("literal"), route("github-app"), route("platform:admin")],
+      [],
+    ]) {
+      expect(renderCredentialRoutesCard(routes, true)).not.toContain(ID);
+    }
+  });
+
+  it("ignores generated agent-env routes, for admins too", () => {
+    const routes = [
+      { ...route("agent-env:SHIPWRIGHT_TASK_STORE_TOKEN"), generated: true },
+      route("literal"),
+    ];
+    expect(renderCredentialRoutesCard(routes, false)).not.toContain(ID);
+    expect(renderCredentialRoutesCard(routes, true)).not.toContain(ID);
+  });
+});
+
+describe("renderCredentialRoutesCard: manage controls", () => {
+  const OPTS = { agentId: "agent-1", canManage: true };
+  const custom: CredentialRouteItem = {
+    id: "r-1",
+    name: "widgets",
+    kind: "http",
+    upstream: "https://widgets.example.com",
+    credentialSource: "literal",
+    generated: false,
+    available: true,
+    methods: ["GET", "POST"],
+    paths: ["/v1/**", "/health"],
+  };
+  const generated: CredentialRouteItem = {
+    id: "platform:task-store",
+    name: "task-store",
+    kind: "http",
+    upstream: "http://task-store.example.svc:4000",
+    credentialSource: "agent-env:TS_TOKEN",
+    generated: true,
+    available: true,
+  };
+
+  it("renders an add form and edit/delete per custom route", () => {
+    const html = renderCredentialRoutesCard([custom], false, OPTS);
+    expect(html).toContain('id="add-credential-route-form"');
+    expect(html).toContain('action="/admin/agents/agent-1/credential-routes"');
+    expect(html).toContain(
+      'action="/admin/agents/agent-1/credential-routes/r-1/update"',
+    );
+    expect(html).toContain(
+      'action="/admin/agents/agent-1/credential-routes/r-1/delete"',
+    );
+    expect(html).toContain('name="credentialValue"');
+    expect(html).toContain("GET,POST");
+  });
+
+  it("renders no controls without canManage", () => {
+    const html = renderCredentialRoutesCard([custom], false, {
+      ...OPTS,
+      canManage: false,
+    });
+    expect(html).not.toContain("<form");
+    expect(html).not.toContain("Delete");
+    expect(renderCredentialRoutesCard([custom], false)).not.toContain("<form");
+  });
+
+  it("never gives platform-managed routes a control", () => {
+    const html = renderCredentialRoutesCard([generated], true, OPTS);
+    const platform = html.slice(html.indexOf("<details"));
+    expect(platform).toContain("task-store");
+    expect(platform).not.toContain("<form");
+    expect(platform).not.toContain("platform:task-store");
+  });
+
+  it("never renders a credential value, and the secret input is empty", () => {
+    const html = renderCredentialRoutesCard([custom], false, OPTS);
+    for (const m of html.matchAll(/<input[^>]*name="credentialValue"[^>]*>/g)) {
+      expect(m[0]).not.toContain("value=");
+      expect(m[0]).toContain('type="password"');
+    }
+  });
+
+  it("escapes names, upstreams, paths and the inline error", () => {
+    const evil = '<script>alert("x")</script>';
+    const html = renderCredentialRoutesCard(
+      [{ ...custom, name: evil, upstream: evil, paths: [evil] }],
+      false,
+      { ...OPTS, error: evil },
+    );
+    expect(html).not.toContain(evil);
+    expect(html).toContain("&lt;script&gt;");
+    expect(html).toContain('id="credential-routes-error"');
+  });
+
+  it("omits the error block when there is none", () => {
+    expect(renderCredentialRoutesCard([custom], false, OPTS)).not.toContain(
+      "credential-routes-error",
+    );
+  });
+});
+
+describe("readCredentialRouteForm", () => {
+  const form = (entries: Record<string, string>) => {
+    const f = new FormData();
+    for (const [k, v] of Object.entries(entries)) f.set(k, v);
+    return f;
+  };
+
+  it("parses methods and paths and trims the fields", () => {
+    const r = readCredentialRouteForm(
+      form({
+        name: " widgets ",
+        kind: "http",
+        upstream: " https://w.example.com ",
+        methods: "GET, POST",
+        paths: "/a/**\r\n/b\n",
+        credentialValue: "s3cret",
+      }),
+    );
+    expect(r).toEqual({
+      name: "widgets",
+      kind: "http",
+      upstream: "https://w.example.com",
+      policy: { methods: ["GET", "POST"], paths: ["/a/**", "/b"] },
+      credentialValue: "s3cret",
+    });
+  });
+
+  it("omits a blank secret so an edit keeps the stored one", () => {
+    const r = readCredentialRouteForm(
+      form({ name: "w", methods: "*", paths: "/**", credentialValue: "" }),
+    );
+    expect("credentialValue" in r).toBe(false);
+  });
+});

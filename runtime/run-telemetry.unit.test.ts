@@ -128,6 +128,7 @@ describe("RunTelemetryAccumulator — skill attribution", () => {
         cacheReadTokens: 0,
         cacheCreationTokens: 0,
         invokeContextDelta: null,
+        model: null,
       },
       {
         kind: "skill",
@@ -139,6 +140,7 @@ describe("RunTelemetryAccumulator — skill attribution", () => {
         cacheReadTokens: 0,
         cacheCreationTokens: 9_000,
         invokeContextDelta: 20 + 9_000,
+        model: null,
       },
     ]);
   });
@@ -231,5 +233,74 @@ describe("RunTelemetryAccumulator — sub-agent attribution", () => {
     expect(acc.snapshot().skillUsage).toEqual([
       expect.objectContaining({ kind: "agent", name: "unknown", turns: 1 }),
     ]);
+  });
+});
+
+describe("RunTelemetryAccumulator — per-dispatch model", () => {
+  function agentBlockWithModel(
+    id: string,
+    subagentType: string,
+    model: unknown,
+    name: "Agent" | "Task" = "Agent",
+  ): ContentBlock {
+    return {
+      type: "tool_use",
+      id,
+      name,
+      input: { subagent_type: subagentType, model, prompt: "go" },
+    } as ContentBlock;
+  }
+
+  test("an Agent dispatch carrying a model stores it on the agent bucket", () => {
+    const acc = new RunTelemetryAccumulator();
+    acc.observeContent([agentBlockWithModel("tu_1", "Explore", "haiku")]);
+
+    const row = acc.snapshot().skillUsage.find((r) => r.name === "Explore");
+    expect(row?.model).toBe("haiku");
+  });
+
+  test("a Task dispatch carrying a model stores it the same way", () => {
+    const acc = new RunTelemetryAccumulator();
+    acc.observeContent([agentBlockWithModel("tu_1", "Plan", "sonnet", "Task")]);
+
+    const row = acc.snapshot().skillUsage.find((r) => r.name === "Plan");
+    expect(row?.model).toBe("sonnet");
+  });
+
+  test("a dispatch with no model leaves the bucket's model null", () => {
+    const acc = new RunTelemetryAccumulator();
+    acc.observeContent([agentBlock("tu_1", "Explore")]);
+
+    const row = acc.snapshot().skillUsage.find((r) => r.name === "Explore");
+    expect(row?.model).toBeNull();
+  });
+
+  test("a non-string or empty model is ignored", () => {
+    const acc = new RunTelemetryAccumulator();
+    acc.observeContent([
+      agentBlockWithModel("tu_1", "Explore", 42),
+      agentBlockWithModel("tu_2", "Plan", ""),
+    ]);
+
+    for (const row of acc.snapshot().skillUsage) expect(row.model).toBeNull();
+  });
+
+  test("a later dispatch without a model keeps the earlier model", () => {
+    const acc = new RunTelemetryAccumulator();
+    acc.observeContent([agentBlockWithModel("tu_1", "Explore", "opus")]);
+    acc.observeContent([agentBlock("tu_2", "Explore")]);
+
+    const row = acc.snapshot().skillUsage.find((r) => r.name === "Explore");
+    expect(row?.model).toBe("opus");
+    expect(row?.invocations).toBe(2);
+  });
+
+  test("skill and root buckets carry a null model", () => {
+    const acc = new RunTelemetryAccumulator();
+    acc.observeUsage("msg_0", MODEL, usage(1, 1));
+    acc.observeContent([skillBlock("tu_s", "shipwright:task-store")]);
+    acc.observeUsage("msg_1", MODEL, usage(1, 1));
+
+    for (const row of acc.snapshot().skillUsage) expect(row.model).toBeNull();
   });
 });

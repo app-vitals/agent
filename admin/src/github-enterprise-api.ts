@@ -1,6 +1,6 @@
 /**
  * admin/src/github-enterprise-api.ts
- * Admin-only /github-enterprise API (GHE-1.3): configure the two optional
+ * Admin and account-owner /github-enterprise API (GHE-1.3): configure the two optional
  * admin-level GitHub Apps ('installer' and 'lookup'), validate them, list the
  * enterprise's installable organizations, and install an agent's App on one.
  *
@@ -27,13 +27,15 @@ import {
   type AdminApiKey,
   type AdminAuthEnv,
   createAdminAuthFactory,
+  createOwnerAwareAuthFactory,
+  requireAccountConfigure,
 } from "./api-auth.ts";
 import { auditCallerLabel } from "./audit-context.ts";
+import type { CallerScopeResolver } from "./caller-scope.ts";
 import {
   ApiError,
   BadGatewayError,
   ConflictError,
-  ForbiddenError,
   NotFoundError,
   UnprocessableEntityError,
 } from "./errors.ts";
@@ -106,6 +108,12 @@ export interface GithubEnterpriseApiDeps {
   /** Re-derives the session admin flag from the allow-list per request. */
   isAdminSession?: IsAdminSession;
   agentTokenService: Pick<AgentTokenService, "validate">;
+  /**
+   * Resolves a session caller's account and role. When set, the owner of an
+   * account may use these routes for that account (browser session only); when
+   * absent the routes stay admin-only.
+   */
+  callerScopeResolver?: CallerScopeResolver;
   /**
    * GLC-2.4: marks the GitHub cache stale. Backs POST /github-enterprise/refresh
    * and runs (best effort) after an App is saved or an agent App is installed.
@@ -381,7 +389,7 @@ const statusRoute = createRoute({
   tags,
   summary: "GitHub Enterprise App status",
   description:
-    "Admin-only. Metadata and key-set flag per role; never the key. Returns configured=false with null roles when nothing is set.",
+    "Admin, or the owner of the account (browser session). Metadata and key-set flag per role; never the key. Returns configured=false with null roles when nothing is set.",
   request: { query: AccountQuerySchema },
   responses: {
     200: {
@@ -398,7 +406,7 @@ const putRoute = createRoute({
   tags,
   summary: "Create or replace the App for a role",
   description:
-    "Admin-only. Stores the App id, slug, enterprise slug (installer) and the encrypted private key, and resets validation state. 422 when SHIPWRIGHT_ENCRYPTION_KEY is not configured.",
+    "Admin, or the owner of the account (browser session). Stores the App id, slug, enterprise slug (installer) and the encrypted private key, and resets validation state. 422 when SHIPWRIGHT_ENCRYPTION_KEY is not configured.",
   request: {
     params: RoleParamSchema,
     query: AccountQuerySchema,
@@ -423,7 +431,8 @@ const deleteRoute = createRoute({
   path: "/github-enterprise/apps/{role}",
   tags,
   summary: "Remove the App for a role",
-  description: "Admin-only. No-op when the role is not configured.",
+  description:
+    "Admin, or the owner of the account (browser session). No-op when the role is not configured.",
   request: { params: RoleParamSchema, query: AccountQuerySchema },
   responses: {
     204: { description: "Removed" },
@@ -437,7 +446,7 @@ const validateRoute = createRoute({
   tags,
   summary: "Validate the App for a role",
   description:
-    "Admin-only. Authenticates as the App and checks the required permission (installer: enterprise_organization_installations write; lookup: metadata read). The outcome is persisted and returned; GitHub failures are reported as status=error with a generic message.",
+    "Admin, or the owner of the account (browser session). Authenticates as the App and checks the required permission (installer: enterprise_organization_installations write; lookup: metadata read). The outcome is persisted and returned; GitHub failures are reported as status=error with a generic message.",
   request: { params: RoleParamSchema, query: AccountQuerySchema },
   responses: {
     200: {
@@ -455,7 +464,7 @@ const orgsRoute = createRoute({
   tags,
   summary: "List installable organizations",
   description:
-    "Admin-only. Lists the enterprise's installable organizations, whether each has the lookup App installed, and (with agentId) whether each has that agent's App installed. Returns configured=false and no orgs when the installer App is not set.",
+    "Admin, or the owner of the account (browser session). Lists the enterprise's installable organizations, whether each has the lookup App installed, and (with agentId) whether each has that agent's App installed. Returns configured=false and no orgs when the installer App is not set.",
   request: { query: OrgsQuerySchema },
   responses: {
     200: {
@@ -473,7 +482,7 @@ const refreshRoute = createRoute({
   tags,
   summary: "Request a refresh of the GitHub cache",
   description:
-    "Admin-only. Marks the cached GitHub repo lists stale and clears retry waits so the background refresher works them next, then returns at once. It makes no GitHub call and does not wait for the refresher; reload the page to see progress. The refresher still honours its per-org lease and rate-limit window.",
+    "Admin, or the owner of the account (browser session). Marks the cached GitHub repo lists stale and clears retry waits so the background refresher works them next, then returns at once. It makes no GitHub call and does not wait for the refresher; reload the page to see progress. The refresher still honours its per-org lease and rate-limit window.",
   responses: {
     202: {
       description: "Refresh requested",
@@ -498,7 +507,7 @@ const installRoute = createRoute({
   tags,
   summary: "Install an agent's App on an organization",
   description:
-    "Admin-only. The App is chosen with `appId` (required, 422, when the agent has more than one App; 404 when the agent has no such App). Uses the App's stored client id when set; otherwise resolves the stored slug and looks the App up through the public GET /apps/{slug} to get its client id. Installs it on the org with the installer App. 422 for an agent with neither a stored client id nor a slug, and for a private App (not visible to the public lookup) with no stored client id; 409 when the installer App is not configured.",
+    "Admin, or the owner of the account (browser session). The App is chosen with `appId` (required, 422, when the agent has more than one App; 404 when the agent has no such App). Uses the App's stored client id when set; otherwise resolves the stored slug and looks the App up through the public GET /apps/{slug} to get its client id. Installs it on the org with the installer App. 422 for an agent with neither a stored client id nor a slug, and for a private App (not visible to the public lookup) with no stored client id; 409 when the installer App is not configured.",
   request: {
     params: OrgParamSchema,
     query: AccountQuerySchema,
@@ -522,7 +531,7 @@ const uninstallRoute = createRoute({
   tags,
   summary: "Uninstall an agent's App from an organization",
   description:
-    "Admin-only. Finds the named App's installation on the org (`appId` is required when the agent has several Apps; the agent's other Apps' installations are untouched; matched by client id, slug or app id) and deletes it with the installer App, removes that org's repos from the agent's repos, blocks the agent's open tasks and PRs on them (both skipped when another App of the agent is still installed on the org) through the open-work port (a port failure is a warning) and writes one audit row (uninstall:org). `preview=true` lists the repos and open work that would be affected and changes nothing. 404 when the App is not installed on the org; 422 when more than 10 repos would be removed without `confirmRemovals=true`; 502 (with a failed audit row) when GitHub refuses.",
+    "Admin, or the owner of the account (browser session). Finds the named App's installation on the org (`appId` is required when the agent has several Apps; the agent's other Apps' installations are untouched; matched by client id, slug or app id) and deletes it with the installer App, removes that org's repos from the agent's repos, blocks the agent's open tasks and PRs on them (both skipped when another App of the agent is still installed on the org) through the open-work port (a port failure is a warning) and writes one audit row (uninstall:org). `preview=true` lists the repos and open work that would be affected and changes nothing. 404 when the App is not installed on the org; 422 when more than 10 repos would be removed without `confirmRemovals=true`; 502 (with a failed audit row) when GitHub refuses.",
   request: { params: OrgParamSchema, query: UninstallQuerySchema },
   responses: {
     200: {
@@ -758,20 +767,38 @@ export function createGithubEnterpriseApp(
     return c.json({ error: "Internal server error" }, 500);
   });
 
+  const authCommon = {
+    sessionSecret: deps.sessionSecret,
+    agentTokenService: deps.agentTokenService,
+    adminApiKeys: deps.adminApiKeys,
+    isAdminSession: deps.isAdminSession,
+  };
   app.use(
     "/github-enterprise/*",
-    createAdminAuthFactory({
-      sessionSecret: deps.sessionSecret,
-      agentTokenService: deps.agentTokenService,
-      adminApiKeys: deps.adminApiKeys,
-      isAdminSession: deps.isAdminSession,
-    })(),
+    deps.callerScopeResolver
+      ? createOwnerAwareAuthFactory(authCommon)({
+          callerScopeResolver: deps.callerScopeResolver,
+        })
+      : createAdminAuthFactory(authCommon)(),
   );
 
-  const requireAdmin = (c: { get: (k: "isAdmin") => unknown }) => {
-    if (c.get("isAdmin") !== true) {
-      throw new ForbiddenError("Admin access required");
-    }
+  /**
+   * The account a request acts on. Admins act on the `accountId` query value
+   * (undefined reads nothing and refuses writes, as before). An owner acts on
+   * their own account: it is the default when the query omits it, and naming
+   * any other account is 403. The deployment-wide fallback has no account, so
+   * it is unreachable for owners.
+   */
+  const accountFor = (
+    c: { get: (k: "isAdmin" | "ownedAccountId") => unknown },
+    requested: string | undefined,
+  ): string | undefined => {
+    if (c.get("isAdmin") === true) return requested;
+    const owned = c.get("ownedAccountId");
+    const target =
+      requested ?? (typeof owned === "string" && owned ? owned : undefined);
+    requireAccountConfigure(c, target);
+    return target;
   };
 
   const clientFor = async (
@@ -820,8 +847,12 @@ export function createGithubEnterpriseApp(
    * only App when none is named, 422 when several exist and none is named,
    * 404 when the name matches none. An agent without Apps resolves to an
    * empty App (no slug or client id). `others` are the agent's remaining Apps.
+   * A non-admin caller only reaches agents in the account it acts on
+   * (`accountId`); another account's agent is 404, as if it did not exist.
    */
   const resolveAgentApp = async (
+    c: { get: (k: "isAdmin") => unknown },
+    accountId: string | undefined,
     agentId: string,
     appId: string | undefined,
   ): Promise<{
@@ -831,7 +862,12 @@ export function createGithubEnterpriseApp(
     appId: number | null;
     others: AgentAppIdentity[];
   }> => {
-    if (!(await deps.agentService.getSummary(agentId))) {
+    const summary = await deps.agentService.getSummary(agentId);
+    if (
+      !summary ||
+      (c.get("isAdmin") !== true &&
+        (!accountId || summary.accountId !== accountId))
+    ) {
       throw new NotFoundError(`agent ${agentId} not found`);
     }
     const rows = await deps.agentGitHubAppService.list(agentId);
@@ -884,8 +920,7 @@ export function createGithubEnterpriseApp(
     `the agent's App '${slug}' is private (not visible to the public lookup) and cannot be installed through the enterprise API; store its client id on the agent app`;
 
   app.openapi(statusRoute, async (c) => {
-    requireAdmin(c);
-    const { accountId } = c.req.valid("query");
+    const accountId = accountFor(c, c.req.valid("query").accountId);
     const rows = await appService.list(accountId);
     const byRole = (role: string) => {
       const r = rows.find((x) => x.role === role);
@@ -902,9 +937,8 @@ export function createGithubEnterpriseApp(
   });
 
   app.openapi(putRoute, async (c) => {
-    requireAdmin(c);
     const { role } = c.req.valid("param");
-    const { accountId } = c.req.valid("query");
+    const accountId = accountFor(c, c.req.valid("query").accountId);
     const body = c.req.valid("json");
     if (role === "installer" && !body.enterpriseSlug) {
       throw new UnprocessableEntityError(
@@ -941,7 +975,7 @@ export function createGithubEnterpriseApp(
   };
 
   app.openapi(refreshRoute, async (c) => {
-    requireAdmin(c);
+    accountFor(c, undefined);
     if (!deps.refreshAction) {
       return c.json({ error: "GitHub cache refresh is not available" }, 503);
     }
@@ -950,18 +984,14 @@ export function createGithubEnterpriseApp(
   });
 
   app.openapi(deleteRoute, async (c) => {
-    requireAdmin(c);
-    await appService.delete(
-      c.req.valid("param").role,
-      c.req.valid("query").accountId,
-    );
+    const accountId = accountFor(c, c.req.valid("query").accountId);
+    await appService.delete(c.req.valid("param").role, accountId);
     return c.body(null, 204);
   });
 
   app.openapi(validateRoute, async (c) => {
-    requireAdmin(c);
     const { role } = c.req.valid("param");
-    const { accountId } = c.req.valid("query");
+    const accountId = accountFor(c, c.req.valid("query").accountId);
     const meta = await appService.get(role, accountId);
     if (!meta) throw new NotFoundError(`no '${role}' App is configured`);
     const privateKey = await appService.getPrivateKey(role, accountId);
@@ -1044,15 +1074,15 @@ export function createGithubEnterpriseApp(
   });
 
   app.openapi(orgsRoute, async (c) => {
-    requireAdmin(c);
-    const { agentId, appId, accountId } = c.req.valid("query");
+    const { agentId, appId } = c.req.valid("query");
+    const accountId = accountFor(c, c.req.valid("query").accountId);
     const installer = await appService.get("installer", accountId);
     if (!installer) return c.json({ configured: false, orgs: [] }, 200);
 
     let agentAppSlug: string | null = null;
     let agentAppReason: string | null = null;
     if (agentId) {
-      const agent = await resolveAgentApp(agentId, appId);
+      const agent = await resolveAgentApp(c, accountId, agentId, appId);
       agentAppSlug = agent.slug;
       if (!agent.clientId) {
         if (!agent.slug) {
@@ -1103,10 +1133,9 @@ export function createGithubEnterpriseApp(
   });
 
   app.openapi(installRoute, async (c) => {
-    requireAdmin(c);
     const { org } = c.req.valid("param");
     const body = c.req.valid("json");
-    const { accountId } = c.req.valid("query");
+    const accountId = accountFor(c, c.req.valid("query").accountId);
 
     if (
       body.repositorySelection === "selected" &&
@@ -1125,7 +1154,7 @@ export function createGithubEnterpriseApp(
     if (!installer) {
       throw new ConflictError(INSTALLER_APP_NOT_CONFIGURED_REASON);
     }
-    const agent = await resolveAgentApp(body.agentId, body.appId);
+    const agent = await resolveAgentApp(c, accountId, body.agentId, body.appId);
     let clientId = agent.clientId;
     if (!clientId) {
       if (agent.invalid) {
@@ -1173,10 +1202,10 @@ export function createGithubEnterpriseApp(
   });
 
   app.openapi(uninstallRoute, async (c) => {
-    requireAdmin(c);
     const { org } = c.req.valid("param");
     const query = c.req.valid("query");
-    const { accountId, agentId } = query;
+    const { agentId } = query;
+    const accountId = accountFor(c, query.accountId);
     const port = deps.uninstall;
     if (!port) {
       return c.json({ error: "App uninstall is not available" }, 503);
@@ -1186,7 +1215,7 @@ export function createGithubEnterpriseApp(
     if (!installer) {
       throw new ConflictError(INSTALLER_APP_NOT_CONFIGURED_REASON);
     }
-    const agent = await resolveAgentApp(agentId, query.appId);
+    const agent = await resolveAgentApp(c, accountId, agentId, query.appId);
     const record = await port.agents.get(agentId);
     if (!record) throw new NotFoundError(`agent ${agentId} not found`);
 

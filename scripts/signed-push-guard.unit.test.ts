@@ -125,6 +125,7 @@ describe("isAllowedRepoConfigKey", () => {
     "branch.main.remote",
     "user.email",
     "extensions.worktreeconfig",
+    "core.hookspath",
   ])("allows %s", (key) => {
     expect(isAllowedRepoConfigKey(key)).toBe(true);
   });
@@ -133,7 +134,6 @@ describe("isAllowedRepoConfigKey", () => {
     "core.sshcommand",
     "core.gitproxy",
     "core.fsmonitor",
-    "core.hookspath",
     "core.worktree",
     "http.proxy",
     "http.extraheader",

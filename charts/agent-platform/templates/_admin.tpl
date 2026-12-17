@@ -48,7 +48,7 @@ spec:
       initContainers:
       {{- if .Values.postgresql.enabled }}
         - name: wait-for-postgres
-          image: busybox:1.36
+          image: ghcr.io/app-vitals/mirror/library/busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
           command: ['sh', '-c', 'until nc -z {{ include "agent-platform.postgresql.fullname" . }} 5432; do echo "waiting for postgresql..."; sleep 2; done']
           securityContext:
             runAsUser: 65534
@@ -157,6 +157,13 @@ spec:
             # ClusterIP/NodePort/LoadBalancer.
             - name: SHIPWRIGHT_ADMIN_APP_BASE_URL
               value: {{ $adminAppBaseUrl | quote }}
+            {{- end }}
+            {{- if .Values.admin.consoleOriginCheck }}
+            # admin.consoleOriginCheck: off|log|enforce same-origin check for
+            # the console's cookie-authenticated unsafe requests. Omitted when
+            # empty, so the admin default (enforce) applies.
+            - name: SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK
+              value: {{ .Values.admin.consoleOriginCheck | quote }}
             {{- end }}
             {{- if or (eq .Values.auth.mode "open") (eq .Values.auth.mode "none") }}
             # auth.mode=open (or deprecated alias "none") — dev auth, NO OAuth.

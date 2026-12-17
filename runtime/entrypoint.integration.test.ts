@@ -10,10 +10,10 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentConfigResponse } from "@app-vitals/agent-admin";
-import type { EntrypointDeps } from "./entrypoint.ts";
-import { runEntrypoint } from "./entrypoint.ts";
 import type { AgentConfigClient } from "./agent-config-client.ts";
 import { RecordedAgentConfigClient } from "./agent-config-client.ts";
+import type { EntrypointDeps } from "./entrypoint.ts";
+import { runEntrypoint } from "./entrypoint.ts";
 
 // ─── Test fixtures ─────────────────────────────────────────────────────────────
 
@@ -191,6 +191,23 @@ describe("runEntrypoint — happy path", () => {
 
     expect(miseCalls.length).toBe(1);
     expect(miseCalls[0][1]).toBe(testHome);
+  });
+
+  it("pins tool caches before mise startup", async () => {
+    const order: string[] = [];
+    const configClient = new RecordedAgentConfigClient(SAMPLE_CONFIG);
+    const { deps } = makeDeps(configClient, {
+      runToolCacheStartup: (home: string) => {
+        order.push(`cache:${home}`);
+      },
+      runMiseStartup: async (home: string) => {
+        order.push(`mise:${home}`);
+      },
+    });
+
+    await runEntrypoint(deps);
+
+    expect(order).toEqual([`cache:${testHome}`, `mise:${testHome}`]);
   });
 
   it("calls installPlugins with plugins from config", async () => {

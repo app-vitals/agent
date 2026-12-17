@@ -8,6 +8,7 @@
 
 import type { AgentAnthropicIdentity } from "./agent-anthropic-identity.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
+import { normalizeStoredServices } from "./service-manifests.ts";
 
 /**
  * Reconciles the agent's K8s workload after its accountId changed. Self-hosted
@@ -22,6 +23,8 @@ type ReconcilableAgent = Partial<AgentAnthropicIdentity> & {
   accountId?: string | null;
   podServiceAccountName?: string | null;
   specialty?: string;
+  /** Stored services map (AENV-2.3); absent leaves the agent's services alone. */
+  services?: unknown;
 };
 
 export function reconcileAgentAfterAccountChange(
@@ -44,6 +47,17 @@ export function reconcileAgentAfterSpecialtyChange(
 }
 
 /**
+ * AENV-3.3: reconciles the workload after the agent's services changed, so the
+ * service pods and the injected connection env match the stored services.
+ */
+export function reconcileAgentAfterServicesChange(
+  provisioner: Pick<AgentProvisioner, "reconcile">,
+  agent: ReconcilableAgent,
+): Promise<string | undefined> {
+  return reconcileAgentWorkload(provisioner, agent, "services updated");
+}
+
+/**
  * COS-49.1: reconciles the workload after podServiceAccountName changed.
  * `previous` is the column value before the update; the provisioner uses it to
  * clear the live ServiceAccount only when it is still the one it applied.
@@ -58,6 +72,27 @@ export function reconcileAgentAfterPodServiceAccountChange(
     agent,
     "pod service account updated",
     previous,
+  );
+}
+
+/**
+ * AENV-9.1: reconciles the workload once after one PATCH changed several
+ * workload inputs (account, image, services, specialty, pod service account).
+ * `reasons` name what changed, e.g. "image updated"; they are joined into the
+ * warning. `previousPodServiceAccountName` is passed only when that column
+ * changed.
+ */
+export function reconcileAgentAfterWorkloadChange(
+  provisioner: Pick<AgentProvisioner, "reconcile">,
+  agent: ReconcilableAgent,
+  reasons: readonly string[],
+  previousPodServiceAccountName?: string | null,
+): Promise<string | undefined> {
+  return reconcileAgentWorkload(
+    provisioner,
+    agent,
+    reasons.join(", "),
+    previousPodServiceAccountName,
   );
 }
 
@@ -83,6 +118,9 @@ async function reconcileAgentWorkload(
         anthropicFederationRuleId: agent.anthropicFederationRuleId,
         k8sServiceAccountName: agent.k8sServiceAccountName,
         podServiceAccountName: agent.podServiceAccountName,
+        ...(agent.services !== undefined
+          ? { services: normalizeStoredServices(agent.services) }
+          : {}),
         ...(previousPodServiceAccountName !== undefined
           ? { previousPodServiceAccountName }
           : {}),

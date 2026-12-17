@@ -29,8 +29,8 @@ import {
   PrismaInstallationAudit,
 } from "./installation-ports.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
-import { identityCrypto, makeStrictTokenCrypto } from "./token-crypto.ts";
 import { defaultAccountId } from "./test-support/fixture-account.ts";
+import { identityCrypto, makeStrictTokenCrypto } from "./token-crypto.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -147,6 +147,9 @@ describeOrSkip("github-enterprise API (integration)", () => {
         c.set("isAdmin", true);
         await next();
       }) as MiddlewareHandler<AdminUIEnv>,
+      // The settings UI resolves its account against the known accounts
+      // (navbar selection), as admin-ui.ts wires it in production.
+      accounts: { listWithCounts: async () => [{ id: acct, name: "GHE" }] },
       html: (content, o) => new Response(content, { status: o?.status ?? 200 }),
       api: (path, init) =>
         api.request(path, {

@@ -19,8 +19,8 @@
  */
 
 import type { PrismaClient } from "../prisma/client/client.ts";
-import { type Clock, SystemClock } from "./clock.ts";
 import { requireSettingAccount } from "./account-scoped-settings.ts";
+import { type Clock, SystemClock } from "./clock.ts";
 import {
   BadGatewayError,
   NotFoundError,

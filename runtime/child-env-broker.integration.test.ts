@@ -4,10 +4,7 @@ import {
   resetChildEnvWarning,
   setChildEnvBrokerRouting,
 } from "@app-vitals/agent-lib/child-env";
-import {
-  keepCredentialedRoutes,
-  toChildEnvRouting,
-} from "./credential-broker-routes.ts";
+import { toChildEnvRouting } from "./credential-broker-routes.ts";
 
 const BASE = {
   PATH: process.env.PATH,
@@ -59,33 +56,45 @@ describe("child env broker routing in a real child", () => {
     }
   });
 
-  test("credential-less route keeps direct access in a real child", async () => {
+  test("platform source yields the same child env as agent-env", async () => {
     resetChildEnvWarning();
-    const routes = [
-      {
-        name: "task-store",
-        upstream: "https://ts.example.com/",
-        credentialSource: "agent-env:SHIPWRIGHT_TASK_STORE_TOKEN",
-      },
-    ];
-    for (const [credentialed, redirected] of [
-      [new Set<string>(), false],
-      [new Set(["task-store"]), true],
-    ] as const) {
+    const run = async (credentialSource: string) => {
       setChildEnvBrokerRouting(
         toChildEnvRouting(
-          keepCredentialedRoutes(routes, credentialed, () => {}),
+          [
+            {
+              name: "task-store",
+              upstream: "https://ts.example.com/",
+              credentialSource,
+            },
+          ],
           3462,
         ),
       );
-      const [url, token] = await printEnv(buildChildEnv(BASE));
-      expect(url).toBe(
-        redirected
-          ? "http://127.0.0.1:3462/task-store"
-          : "https://ts.example.com",
-      );
-      expect(token).toBe(redirected ? "broker-managed" : "real-token");
-    }
+      return printEnv(buildChildEnv(BASE));
+    };
+    expect(await run("platform:task-store")).toEqual(
+      await run("agent-env:SHIPWRIGHT_TASK_STORE_TOKEN"),
+    );
+  });
+
+  test("an enabled route is always redirected to the broker in a real child", async () => {
+    resetChildEnvWarning();
+    setChildEnvBrokerRouting(
+      toChildEnvRouting(
+        [
+          {
+            name: "task-store",
+            upstream: "https://ts.example.com/",
+            credentialSource: "agent-env:SHIPWRIGHT_TASK_STORE_TOKEN",
+          },
+        ],
+        3462,
+      ),
+    );
+    const [url, token] = await printEnv(buildChildEnv(BASE));
+    expect(url).toBe("http://127.0.0.1:3462/task-store");
+    expect(token).toBe("broker-managed");
   });
 
   test("unrouted agent: child env keeps real values", async () => {

@@ -198,6 +198,9 @@ tests:
               secretKeyRef:
                 name: r-shipwright-admin
                 key: DATABASE_URL_SHIPWRIGHT_ADMIN
+      - equal:
+          path: spec.template.spec.initContainers[0].image
+          value: ghcr.io/app-vitals/mirror/library/busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
 
   - it: fails with a clear error when postgresql is disabled and no external secret is set
     template: templates/admin-deployment.yaml
@@ -437,6 +440,27 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: SHIPWRIGHT_ADMIN_APP_BASE_URL
+
+  # ── admin.consoleOriginCheck ──────────────────────────────────────────────
+
+  - it: injects SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK when admin.consoleOriginCheck is set
+    template: templates/admin-deployment.yaml
+    set:
+      admin.consoleOriginCheck: "enforce"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK
+            value: "enforce"
+
+  - it: omits SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK when admin.consoleOriginCheck is empty (default)
+    template: templates/admin-deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK
 
   # ── CNH-9.1: admin.appBaseUrl auto-derivation from the public host ────────
   # explicit admin.appBaseUrl always wins; when empty and networking.type is

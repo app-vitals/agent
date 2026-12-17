@@ -1,22 +1,21 @@
 import { describe, expect, it } from "bun:test";
 import { validateCredentialRouteInput } from "./agent-credential-routes.ts";
 import {
-  applyDefaultCredentialRoutes,
   brokerDecision,
   buildDefaultCredentialRoutes,
+  buildGitRepoScope,
+  buildMarketplaceReadScope,
   CHAT_POLICY,
   DEFAULT_CREDENTIAL_ROUTE_URL_ENV,
   type DefaultCredentialRoutesOptions,
-  buildGitRepoScope,
   deriveAdminPolicy,
+  generateGhCredentialRoute,
   generateGitCredentialRoute,
   generatePlatformCredentialRoutes,
   PLATFORM_CREDENTIAL_ROUTE_GROUP_ROUTES,
   PLATFORM_CREDENTIAL_ROUTE_GROUPS,
-  selectGitCredentialSource,
   TASK_STORE_POLICY,
 } from "./default-credential-routes.ts";
-import { ConflictError } from "./errors.ts";
 import {
   ruleMatches,
   TOOLS_TOKEN_POLICY,
@@ -45,6 +44,7 @@ describe("deriveAdminPolicy", () => {
   it("produces a policy the admin validator accepts", () => {
     const v = validateCredentialRouteInput(
       buildDefaultCredentialRoutes(OPTS).find((r) => r.name === "admin"),
+      { allowPlatform: true },
     );
     expect(v.policy.rules?.length).toBeGreaterThan(0);
   });
@@ -205,6 +205,54 @@ describe("task-store and chat policies", () => {
     expect(ts("GET", "/sessions/slug")).toBe("allow");
     expect(ts("GET", "/verification-checks")).toBe("allow");
   });
+  it("allows the review-pass, document, task-complete and review-id calls", () => {
+    expect(ts("POST", "/prs/p1/review-passes")).toBe("allow");
+    expect(
+      ts("PUT", "/prs/p1/review-passes/commit%3Aabc123/github-review-id"),
+    ).toBe("allow");
+    expect(ts("PATCH", "/documents/d1")).toBe("allow");
+    expect(ts("POST", "/tasks/t-1/complete")).toBe("allow");
+  });
+  it("allows only the listed method on each new path", () => {
+    expect(ts("GET", "/prs/p1/review-passes")).toBe("deny");
+    expect(ts("PATCH", "/prs/p1/review-passes")).toBe("deny");
+    expect(ts("GET", "/documents/d1")).toBe("deny");
+    expect(ts("POST", "/documents/d1")).toBe("deny");
+    expect(ts("GET", "/tasks/t-1/complete")).toBe("deny");
+    expect(ts("PATCH", "/tasks/t-1/complete")).toBe("deny");
+  });
+  it("allows PUT only on the review-id path", () => {
+    expect(ts("PUT", "/prs/p1/review-passes")).toBe("deny");
+    expect(ts("PUT", "/prs/p1/review-passes/c1")).toBe("deny");
+    expect(ts("PUT", "/prs/p1")).toBe("deny");
+    expect(ts("PUT", "/tasks/t-1")).toBe("deny");
+    expect(ts("PUT", "/documents/d1")).toBe("deny");
+    expect(ts("PUT", "/tokens")).toBe("deny");
+  });
+  it("allows GET on the plan scope check, agent list and health probe", () => {
+    expect(ts("GET", "/sessions/preflight/scope")).toBe("allow");
+    expect(ts("GET", "/agents")).toBe("allow");
+    expect(ts("GET", "/health")).toBe("allow");
+  });
+  it("denies other methods on them, GET /agents/* and unlisted /sessions/*/*", () => {
+    for (const p of ["/sessions/preflight/scope", "/agents", "/health"]) {
+      expect(ts("POST", p)).toBe("deny");
+      expect(ts("PATCH", p)).toBe("deny");
+      expect(ts("PUT", p)).toBe("deny");
+      expect(ts("DELETE", p)).toBe("deny");
+    }
+    expect(ts("GET", "/agents/a1")).toBe("deny");
+    expect(ts("GET", "/sessions/s1/other")).toBe("deny");
+    expect(ts("GET", "/sessions/preflight/other")).toBe("deny");
+  });
+  it("denies DELETE on the new and lock paths", () => {
+    expect(ts("DELETE", "/sessions/s1/lock")).toBe("deny");
+    expect(ts("DELETE", "/documents/d1")).toBe("deny");
+    expect(ts("DELETE", "/prs/p1/review-passes")).toBe("deny");
+    expect(ts("DELETE", "/prs/p1/review-passes/c1/github-review-id")).toBe(
+      "deny",
+    );
+  });
   it("denies token minting, admin routes and deletes", () => {
     expect(ts("POST", "/tokens")).toBe("deny");
     expect(ts("GET", "/tokens")).toBe("deny");
@@ -230,45 +278,15 @@ describe("buildDefaultCredentialRoutes", () => {
       ["chat", "http", "agent-env:SHIPWRIGHT_CHAT_SERVICE_TOKEN"],
     ]);
     for (const r of routes) {
-      expect(() => validateCredentialRouteInput(r)).not.toThrow();
+      expect(() =>
+        validateCredentialRouteInput(r, { allowPlatform: true }),
+      ).not.toThrow();
     }
   });
 
   it("builds only the requested names", () => {
     const routes = buildDefaultCredentialRoutes({ ...OPTS, names: ["chat"] });
     expect(routes.map((r) => r.name)).toEqual(["chat"]);
-  });
-});
-
-describe("applyDefaultCredentialRoutes", () => {
-  it("creates missing routes and skips existing ones", async () => {
-    const calls: string[] = [];
-    const service = {
-      async create(_agentId: string, input: { name: string }) {
-        calls.push(input.name);
-        if (input.name === "admin") throw new ConflictError("exists");
-        return {};
-      },
-    };
-    const { agentId: _a, ...rest } = OPTS;
-    const result = await applyDefaultCredentialRoutes(service, AGENT, rest);
-    expect(result).toEqual({
-      created: ["task-store", "chat"],
-      skipped: ["admin"],
-    });
-    expect(calls).toEqual(["task-store", "admin", "chat"]);
-  });
-
-  it("propagates other errors", async () => {
-    const service = {
-      async create(): Promise<unknown> {
-        throw new Error("db down");
-      },
-    };
-    const { agentId: _a, ...rest } = OPTS;
-    await expect(
-      applyDefaultCredentialRoutes(service, AGENT, rest),
-    ).rejects.toThrow("db down");
   });
 });
 
@@ -280,8 +298,9 @@ describe("generatePlatformCredentialRoutes", () => {
   };
 
   it("has the api group (three default routes) and the git group (generated from repos)", () => {
-    expect([...PLATFORM_CREDENTIAL_ROUTE_GROUPS]).toEqual(["api", "git"]);
+    expect([...PLATFORM_CREDENTIAL_ROUTE_GROUPS]).toEqual(["api", "git", "gh"]);
     expect([...PLATFORM_CREDENTIAL_ROUTE_GROUP_ROUTES.git]).toEqual([]);
+    expect([...PLATFORM_CREDENTIAL_ROUTE_GROUP_ROUTES.gh]).toEqual([]);
     expect([...PLATFORM_CREDENTIAL_ROUTE_GROUP_ROUTES.api]).toEqual([
       "task-store",
       "admin",
@@ -307,7 +326,9 @@ describe("generatePlatformCredentialRoutes", () => {
     });
     expect(routes).toEqual(buildDefaultCredentialRoutes(OPTS));
     for (const r of routes) {
-      expect(() => validateCredentialRouteInput(r)).not.toThrow();
+      expect(() =>
+        validateCredentialRouteInput(r, { allowPlatform: true }),
+      ).not.toThrow();
     }
   });
 
@@ -395,15 +416,9 @@ describe("git route generation", () => {
     ).toEqual([]);
   });
 
-  it("selects github-app for App agents and agent-env:GH_TOKEN for PAT agents", () => {
-    expect(selectGitCredentialSource(true)).toBe("github-app");
-    expect(selectGitCredentialSource(false)).toBe("agent-env:GH_TOKEN");
-  });
-
   it("builds a valid git route on github.com", () => {
     const route = generateGitCredentialRoute({
       repos: ["acme/app", "globex/tools"],
-      hasGitHubApp: true,
     });
     expect(route).toEqual({
       name: "git",
@@ -415,25 +430,83 @@ describe("git route generation", () => {
         paths: ["/acme/app", "/globex/tools"],
       },
     });
-    expect(() => validateCredentialRouteInput(route as never)).not.toThrow();
+    expect(() =>
+      validateCredentialRouteInput(route as never, { allowPlatform: true }),
+    ).not.toThrow();
+  });
+
+  it("normalizes owner/repo and GitHub URL marketplace sources the same way", () => {
+    expect(
+      buildMarketplaceReadScope(
+        [
+          "Globex/Lib",
+          "https://github.com/globex/lib.git",
+          "https://github.com/initech/plugins/",
+          "https://gitlab.com/x/y",
+          "bad",
+          "a/b/c",
+          "",
+        ],
+        [],
+      ),
+    ).toEqual(["/globex/lib", "/initech/plugins"]);
+  });
+
+  it("adds marketplace repos as fetch-only rules and leaves repo-list repos full", () => {
+    const route = generateGitCredentialRoute({
+      repos: ["acme/app"],
+      marketplaceSources: ["globex/lib", "ACME/app", "nope"],
+    });
+    expect(route?.policy).toEqual({
+      methods: ["GET", "POST"],
+      paths: ["/acme/app"],
+      rules: [
+        { method: "GET", path: "/globex/lib/git-upload-pack" },
+        { method: "POST", path: "/globex/lib/git-upload-pack" },
+      ],
+    });
+    expect(() =>
+      validateCredentialRouteInput(route as never, { allowPlatform: true }),
+    ).not.toThrow();
+  });
+
+  it("builds a route from marketplaces alone, but not from malformed ones", () => {
+    const route = generateGitCredentialRoute({
+      repos: [],
+      marketplaceSources: ["globex/lib"],
+    });
+    expect(route?.policy.paths).toEqual([]);
+    expect(() =>
+      validateCredentialRouteInput(route as never, { allowPlatform: true }),
+    ).not.toThrow();
+    expect(
+      generateGitCredentialRoute({ repos: [], marketplaceSources: ["x"] }),
+    ).toBeNull();
+  });
+
+  it("is unchanged with no marketplaces", () => {
+    expect(
+      generateGitCredentialRoute({
+        repos: ["acme/app"],
+        marketplaceSources: [],
+      }),
+    ).toEqual(generateGitCredentialRoute({ repos: ["acme/app"] }));
   });
 
   it("generates no route with no valid repo (fail closed)", () => {
-    expect(
-      generateGitCredentialRoute({ repos: ["nope"], hasGitHubApp: false }),
-    ).toBeNull();
+    expect(generateGitCredentialRoute({ repos: ["nope"] })).toBeNull();
     expect(
       generatePlatformCredentialRoutes({
         agentId: AGENT,
         groups: ["git"],
         urls: {},
-        git: { repos: [], hasGitHubApp: false },
+        git: { repos: [] },
       }),
     ).toEqual([]);
   });
 
   it("generates the git group only when it is on and given inputs", () => {
-    const git = { repos: ["acme/app"], hasGitHubApp: false };
+    const git = { repos: ["acme/app"] };
     const on = generatePlatformCredentialRoutes({
       agentId: AGENT,
       groups: ["git"],
@@ -441,7 +514,7 @@ describe("git route generation", () => {
       git,
     });
     expect(on.map((r) => r.name)).toEqual(["git"]);
-    expect(on[0]?.credentialSource).toBe("agent-env:GH_TOKEN");
+    expect(on[0]?.credentialSource).toBe("github-app");
     expect(
       generatePlatformCredentialRoutes({
         agentId: AGENT,
@@ -454,6 +527,39 @@ describe("git route generation", () => {
       generatePlatformCredentialRoutes({
         agentId: AGENT,
         groups: ["git"],
+        urls: {},
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe("gh route generation", () => {
+  it("builds a valid gh route on the GitHub API with no request policy", () => {
+    const route = generateGhCredentialRoute();
+    expect(route).toEqual({
+      name: "gh",
+      kind: "gh",
+      upstream: "https://api.github.com",
+      credentialSource: "github-app",
+      policy: { methods: ["*"], paths: ["/**"] },
+    });
+    expect(() =>
+      validateCredentialRouteInput(route as never, { allowPlatform: true }),
+    ).not.toThrow();
+  });
+
+  it("generates the gh group only when it is on", () => {
+    const on = generatePlatformCredentialRoutes({
+      agentId: AGENT,
+      groups: ["gh"],
+      urls: {},
+    });
+    expect(on.map((r) => r.name)).toEqual(["gh"]);
+    expect(on[0]?.credentialSource).toBe("github-app");
+    expect(
+      generatePlatformCredentialRoutes({
+        agentId: AGENT,
+        groups: ["api", "git"],
         urls: {},
       }),
     ).toEqual([]);

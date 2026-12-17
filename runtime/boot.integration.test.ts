@@ -117,19 +117,45 @@ interface Booted {
   exited: Promise<number>;
 }
 
-function bootAgent(env: Record<string, string>): Booted {
+interface BootOptions {
+  /**
+   * Shortens the 60s sync intervals inside the child (config sync and cron
+   * sync both use 60_000) so a test can observe later config-sync ticks.
+   */
+  syncIntervalMs?: number;
+}
+
+function bootAgent(
+  env: Record<string, string>,
+  options: BootOptions = {},
+): Booted {
   // The driver is the equivalent of the repo's index.ts, plus one extension
   // that records onConfigSync calls so we can see the extension seam fire.
+  // onConfigSync runs after syncConfig() applied the env, so it also records
+  // the synced SLACK_BOT_TOKEN (slack-env.log) and GROQ_API_KEY
+  // (voice-env.log) to observe the real merge on every tick.
   const driver = join(tmpRoot, "driver.ts");
   const bootPath = join(import.meta.dir, "boot.ts");
+  // The interval override lives in the child only; this process is untouched.
+  const intervalPatch =
+    options.syncIntervalMs === undefined
+      ? ""
+      : `const realSetInterval = globalThis.setInterval;
+globalThis.setInterval = ((fn: () => void, ms?: number, ...rest: unknown[]) =>
+  realSetInterval(fn, ms === 60_000 ? ${options.syncIntervalMs} : ms, ...rest)) as typeof setInterval;
+`;
   writeFileSync(
     driver,
     `import { appendFileSync } from "node:fs";
 import { startAgent } from ${JSON.stringify(bootPath)};
-await startAgent([
+${intervalPatch}await startAgent([
   () => ({
-    onConfigSync: (bundle: { specialty: string }) =>
-      appendFileSync(${JSON.stringify(join(tmpRoot, "ext.log"))}, "onConfigSync:" + bundle.specialty + "\\n"),
+    onConfigSync: (bundle: { specialty: string }) => {
+      appendFileSync(${JSON.stringify(join(tmpRoot, "ext.log"))}, "onConfigSync:" + bundle.specialty + "\\n");
+      appendFileSync(${JSON.stringify(join(tmpRoot, "slack-env.log"))}, "SLACK_BOT_TOKEN=" + (process.env.SLACK_BOT_TOKEN ?? "") + "\\n");
+      appendFileSync(${JSON.stringify(join(tmpRoot, "voice-env.log"))}, "GROQ_API_KEY=" + (process.env.GROQ_API_KEY ?? "") + "\\n");
+      appendFileSync(${JSON.stringify(join(tmpRoot, "admin-token-env.log"))}, "TOKEN=" + (process.env.SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN ?? "") + "\\n");
+    },
   }),
 ]);
 `,
@@ -245,6 +271,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         const order = [
           "[agent] agent home initialized",
           "[agent] health server on port",
+          "[agent] tool caches pinned to the persistent volume",
           "[agent] mise startup complete",
           "[agent] default plugin install complete",
           "[agent] config sync started (60s interval)",
@@ -298,6 +325,200 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         expect(b.output()).toContain(
           "[config-sync] updated: BOOT_TEST_SYNCED_VAR",
         );
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "config sync lays the runtime-only credential record over the env bundle (record wins)",
+    async () => {
+      const resolvedAuth: string[] = [];
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () =>
+          Response.json({
+            ...BUNDLE,
+            env: { ...BUNDLE.env, SLACK_BOT_TOKEN: "xoxb-bundle" },
+          }),
+        [`GET /agents/${AGENT_ID}/runtime-credentials/resolved`]: (req) => {
+          resolvedAuth.push(req.headers.get("authorization") ?? "");
+          return Response.json({
+            credentials: { SLACK_BOT_TOKEN: "xoxb-record" },
+          });
+        },
+      });
+      const b = bootAgent(adminEnv(admin));
+      try {
+        await b.waitFor("[agent] cron sync started");
+        expect(admin.requests).toContain(
+          `GET /agents/${AGENT_ID}/runtime-credentials/resolved`,
+        );
+        expect(resolvedAuth).toEqual([`Bearer ${API_KEY}`]);
+        const synced = readFileSync(join(tmpRoot, "slack-env.log"), "utf8");
+        expect(synced).toBe("SLACK_BOT_TOKEN=xoxb-record\n");
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "the task-store admin token comes from the record when present, else from the bundle",
+    async () => {
+      const cases: Array<[Record<string, string> | null, string]> = [
+        [
+          { SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "ts-record" },
+          "TOKEN=ts-record\n",
+        ],
+        [null, "TOKEN=ts-bundle\n"],
+      ];
+      for (const [credentials, expected] of cases) {
+        rmSync(join(tmpRoot, "admin-token-env.log"), { force: true });
+        const admin = startFakeAdmin({
+          [`GET /agents/${AGENT_ID}/config`]: () =>
+            Response.json({
+              ...BUNDLE,
+              env: {
+                ...BUNDLE.env,
+                SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "ts-bundle",
+              },
+            }),
+          ...(credentials
+            ? {
+                [`GET /agents/${AGENT_ID}/runtime-credentials/resolved`]: () =>
+                  Response.json({ credentials }),
+              }
+            : {}),
+        });
+        const b = bootAgent(adminEnv(admin));
+        try {
+          await b.waitFor("[agent] cron sync started");
+          expect(
+            readFileSync(join(tmpRoot, "admin-token-env.log"), "utf8"),
+          ).toBe(expected);
+        } finally {
+          b.proc.kill("SIGKILL");
+          await b.exited;
+          admin.stop();
+        }
+      }
+    },
+    BOOT_TIMEOUT_MS * 2,
+  );
+
+  it(
+    "config sync falls back to the env bundle when the admin has no record (404)",
+    async () => {
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () =>
+          Response.json({
+            ...BUNDLE,
+            env: { ...BUNDLE.env, SLACK_BOT_TOKEN: "xoxb-bundle" },
+          }),
+      });
+      const b = bootAgent(adminEnv(admin));
+      try {
+        await b.waitFor("[agent] cron sync started");
+        expect(admin.requests).toContain(
+          `GET /agents/${AGENT_ID}/runtime-credentials/resolved`,
+        );
+        const synced = readFileSync(join(tmpRoot, "slack-env.log"), "utf8");
+        expect(synced).toBe("SLACK_BOT_TOKEN=xoxb-bundle\n");
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "config sync keeps a voice key the record still supplies after the bundle copy is removed",
+    async () => {
+      // Migration path: tick 1 serves GROQ_API_KEY in the bundle; from tick 2
+      // the bundle omits it and only the runtime credential record has it. The
+      // voice revert must look at the merged env, or tick 2 deletes the key.
+      let configCalls = 0;
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () => {
+          configCalls++;
+          return Response.json(
+            configCalls === 1
+              ? { ...BUNDLE, env: { ...BUNDLE.env, GROQ_API_KEY: "gsk-test" } }
+              : BUNDLE,
+          );
+        },
+        [`GET /agents/${AGENT_ID}/runtime-credentials/resolved`]: () =>
+          Response.json({ credentials: { GROQ_API_KEY: "gsk-test" } }),
+      });
+      const b = bootAgent(adminEnv(admin), { syncIntervalMs: 200 });
+      const logPath = join(tmpRoot, "voice-env.log");
+      const ticks = () =>
+        existsSync(logPath)
+          ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
+          : [];
+      try {
+        await b.waitFor("[agent] config sync started");
+        const deadline = Date.now() + 15_000;
+        while (ticks().length < 3 && Date.now() < deadline) {
+          await Bun.sleep(50);
+        }
+        const seen = ticks();
+        expect(configCalls).toBeGreaterThanOrEqual(3);
+        expect(seen.length).toBeGreaterThanOrEqual(3);
+        expect(seen.every((l) => l === "GROQ_API_KEY=gsk-test")).toBe(true);
+        expect(b.output()).not.toContain("[config-sync] updated: GROQ_API_KEY");
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "config sync reverts a voice key the record supplied and then dropped",
+    async () => {
+      // The bundle never has GROQ_API_KEY. The record supplies it on tick 1
+      // and drops it from tick 2. applyEnvToProcess never deletes, so only the
+      // voice revert (tracking keys from the merged env) can clear it.
+      let credentialCalls = 0;
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () => Response.json(BUNDLE),
+        [`GET /agents/${AGENT_ID}/runtime-credentials/resolved`]: () => {
+          credentialCalls++;
+          return Response.json({
+            credentials:
+              credentialCalls === 1 ? { GROQ_API_KEY: "gsk-record" } : {},
+          });
+        },
+      });
+      const b = bootAgent(adminEnv(admin), { syncIntervalMs: 200 });
+      const logPath = join(tmpRoot, "voice-env.log");
+      const ticks = () =>
+        existsSync(logPath)
+          ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
+          : [];
+      try {
+        await b.waitFor("[agent] config sync started");
+        const deadline = Date.now() + 15_000;
+        while (ticks().length < 3 && Date.now() < deadline) {
+          await Bun.sleep(50);
+        }
+        const seen = ticks();
+        expect(credentialCalls).toBeGreaterThanOrEqual(3);
+        expect(seen.length).toBeGreaterThanOrEqual(3);
+        expect(seen[0]).toBe("GROQ_API_KEY=gsk-record");
+        expect(seen.slice(1).every((l) => l === "GROQ_API_KEY=")).toBe(true);
       } finally {
         b.proc.kill("SIGKILL");
         await b.exited;

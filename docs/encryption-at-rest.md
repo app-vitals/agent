@@ -1,0 +1,135 @@
+# Encryption at rest and migration
+
+The admin service encrypts the secrets it stores in its database with AES-256-GCM, keyed by `SHIPWRIGHT_ENCRYPTION_KEY`. This page covers what is encrypted, how a missing key and old plaintext rows are handled, and how to migrate. Variable reference: [`configuration-agent.md`](./configuration-agent.md). File map: [`agent-key-files.md`](./agent-key-files.md). Service overview: [`admin-service.md`](./admin-service.md).
+
+## Upgrade note
+
+Since the strict-decrypt change, with a key set a stored secret that is still plaintext makes that read fail (the agent config bundle returns 500). **Before upgrading a deployment that has plaintext rows**, run the report (below) against its database. If it exits 1, run `--apply`, or set `SHIPWRIGHT_ALLOW_LEGACY_PLAINTEXT_SECRETS=true` temporarily and unset it once the report is clean. Deployments that already ran with a key and only ever wrote through admin have nothing to migrate.
+
+## What is encrypted
+
+Eight groups of stores use the shared crypto and are covered by the report (`SECRET_STORE_INVENTORY`, `admin/src/secret-store-inventory.ts`):
+
+| Store | Column |
+|---|---|
+| Agent env values | `AgentEnv.value` |
+| Template env items | `AgentTemplateItem.payload` (the `value` property, env items only) |
+| Agent GitHub apps | `AgentGitHubApp` private key and `clientSecretEncrypted` |
+| MCP server credentials | `AgentMcpServer.credentialsEncrypted` |
+| Credential-route literals | `AgentCredentialRoute.literalEncrypted` |
+| Runtime-only credentials (Slack bot and app tokens, Groq and ElevenLabs API keys) | `AgentRuntimeCredential.valueEncrypted` (write-only on the API; decrypted only for the agent's runtime-kind token and the admin trial-warning senders) |
+| MCP OAuth tokens | `McpOAuthConnection` `clientSecretEncrypted`, `accessTokenEncrypted`, `refreshTokenEncrypted` |
+| Account registry credentials | `AccountRegistry.credentialEncrypted` (write-only on the API, which returns only a `hasCredential` flag; decrypted only by the image-registration path in `admin/src/account-image-registration.ts` to pull from the registry) |
+
+Not in the report, because they already use strict crypto and refuse plain text: the enterprise GitHub App private key, `SlackConfigToken` tokens and the in-flight `McpOAuthRequest` sign-in state. The legacy `Agent.slackBotToken` and `Agent.anthropicApiKey` columns have no reader or writer.
+
+## Slack tokens: moving to the runtime-only record
+
+The Slack bot and app tokens (`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`) move from the agent env bundle into a per-agent runtime-only record (`AgentRuntimeCredential`, `admin/src/agent-runtime-credentials.ts`). Operators can write it (`PUT /agents/{id}/runtime-credentials`) and list names, never values; only the agent's own runtime-kind token reads the decrypted view (`GET /agents/{id}/runtime-credentials/resolved`). Slack connect writes new tokens there and, until every runtime image reads the record (the bundle fallback is dropped later), also to the bundle, so a runtime from before the record still gets them. The runtime prefers a record value and falls back to the bundle, so an agent that has not been migrated keeps working. Reinstall detection checks the record or the bundle.
+
+Copy the existing bundle tokens with the migration tool, in the admin image with `DATABASE_URL_SHIPWRIGHT_ADMIN` and `SHIPWRIGHT_ENCRYPTION_KEY` set:
+
+```bash
+bun admin/src/migrate-slack-runtime-credentials.ts                     # dry run, writes nothing
+bun admin/src/migrate-slack-runtime-credentials.ts --apply             # copy bundle tokens into the record
+bun admin/src/migrate-slack-runtime-credentials.ts --verify            # exit 1 while a bundle token is missing from the record
+bun admin/src/migrate-slack-runtime-credentials.ts --rollback          # preview the rollback
+bun admin/src/migrate-slack-runtime-credentials.ts --rollback --apply  # restore the bundle from the record, delete the record rows
+```
+
+`--agent ID` limits any mode to one agent. Tokens are copied as they are, never rotated, and `--apply` leaves the bundle unchanged. A record value that differs from the bundle was written by a Slack connect after the upgrade, so it is newer and is kept (reported as "record kept"). Each agent is one transaction, verified by decrypting after the write; a failed agent is rolled back and listed. Rollback writes every record value back into the bundle (as a secret) and deletes the record rows, so an agent connected after the upgrade keeps its newest tokens. An agent with a Slack row that cannot be decrypted is reported and left alone. Writes refuse to run (exit 2, nothing written) without a valid 64-hex key. Output carries counts and agent ids only, never a value or a caught error message.
+
+Exit codes: `0` done, `1` tokens missing (verify), an agent failed or a row is undecryptable, `2` usage error or refused, `3` unexpected error.
+
+### Task-store admin token
+
+`SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN` uses the same record (`TASK_STORE_ADMIN_TOKEN_CREDENTIAL_NAMES`). Only the runtime reads it, and it is never passed to a child. The runtime prefers a record value and falls back to the bundle value, so runtime admin calls work from either until the agent is migrated. Env writes of the token (`POST`/`PATCH`/`DELETE /agents/{id}/envs`, the admin UI env editor) go to the bundle, so a runtime from before the record keeps getting a rotated value, and are mirrored into the record (an upsert, or a delete on removal) so a stale record value never shadows them. Copy existing values with the same tool, run for this name, in the admin image:
+
+```bash
+bun admin/src/migrate-task-store-admin-token-credential.ts                          # dry run, writes nothing
+bun admin/src/migrate-task-store-admin-token-credential.ts --apply                  # copy bundle values into the record
+bun admin/src/migrate-task-store-admin-token-credential.ts --verify                 # exit 1 while a bundle value is missing from the record
+bun admin/src/migrate-task-store-admin-token-credential.ts --clear-bundle           # preview clearing the bundle copies
+bun admin/src/migrate-task-store-admin-token-credential.ts --clear-bundle --apply  # delete bundle copies the record holds
+bun admin/src/migrate-task-store-admin-token-credential.ts --rollback --apply       # restore the bundle from the record, delete the record rows
+```
+
+The modes, `--agent ID`, exit codes and output rules are those above: values are copied without rotation, `--apply` leaves the bundle unchanged, and nothing prints a value. `--clear-bundle` is a separate step to run once every runtime image reads the record; it deletes a bundle value only where the record holds that name (one transaction per agent) and leaves the rest. `--rollback --apply` restores the bundle from the record, so it works after the bundle was cleared.
+
+## Voice API keys: moving to the runtime-only record
+
+`GROQ_API_KEY` and `ELEVENLABS_API_KEY` use the same runtime-only record as the Slack tokens (`VOICE_RUNTIME_CREDENTIAL_NAMES`). `ELEVENLABS_VOICE_ID` is not a secret and stays in the env bundle. The runtime lays non-empty record values over the bundle before applying it to `process.env`, so voice (`buildVoiceConfig()`) uses the record when present and the bundle otherwise; a key supplied only by the record is not reverted by the voice env cleanup. Env writes of these keys also set or delete the record row, so a rotation is not shadowed by a stale record value.
+
+```bash
+bun admin/src/migrate-voice-runtime-credentials.ts                     # dry run, writes nothing
+bun admin/src/migrate-voice-runtime-credentials.ts --apply             # copy bundle keys into the record
+bun admin/src/migrate-voice-runtime-credentials.ts --verify            # exit 1 while a bundle key is missing from the record
+bun admin/src/migrate-voice-runtime-credentials.ts --clear-bundle      # preview clearing the bundle copies
+bun admin/src/migrate-voice-runtime-credentials.ts --clear-bundle --apply  # delete bundle copies the record holds
+bun admin/src/migrate-voice-runtime-credentials.ts --rollback          # preview the rollback
+bun admin/src/migrate-voice-runtime-credentials.ts --rollback --apply  # restore the bundle from the record, delete the record rows
+```
+
+It shares its implementation, options (`--agent ID`), exit codes and output rules (counts and agent ids only) with the Slack tool above.
+
+Templates can no longer carry these keys (they are on the template env denylist, so a template write returns 422 and reconcile reports `denylisted_env_key`). A bundle row a template wrote before that (`source: "template"`) is never deleted by template reconcile, before or after `--apply`, because runtimes that do not read the record still use it. As for the task-store token, `--clear-bundle --apply` is the separate step that removes those bundle copies (any source) once every runtime image reads the record.
+
+## Credential routes: moving from `agent-env:KEY` to a literal
+
+`admin/src/migrate-credential-route-sources.ts` moves each agent's `agent-env:KEY` credential routes to an encrypted literal without rotating the value. Same environment as the Slack tool (`DATABASE_URL_SHIPWRIGHT_ADMIN`, `SHIPWRIGHT_ENCRYPTION_KEY`); every mode needs the key because values are decrypted to verify.
+
+```bash
+bun admin/src/migrate-credential-route-sources.ts                      # dry run, writes nothing
+bun admin/src/migrate-credential-route-sources.ts --apply              # copy, switch to literal, verify
+bun admin/src/migrate-credential-route-sources.ts --apply --clear      # also remove env vars no agent-env route uses
+bun admin/src/migrate-credential-route-sources.ts --rollback           # preview the rollback
+bun admin/src/migrate-credential-route-sources.ts --rollback --apply   # routes back to agent-env:KEY, env var re-set from the literal
+```
+
+`--agent ID` limits any mode to one agent; `--clear` alone previews. A migrated route keeps its former key in `sourceRef` as the rollback marker, so rollback works after a clear, re-setting the env var (as a secret) from the stored literal; editing a route through the API drops the marker and rollback then leaves it alone. Clearing only removes a key once no route of that agent still names it (a template-sourced key becomes a disabled tombstone with a blanked value, as deleting it through the API does, so a later template reconcile does not re-create it). A platform token var (`SHIPWRIGHT_TASK_STORE_TOKEN`, `SHIPWRIGHT_AGENT_TOOLS_API_KEY`, `SHIPWRIGHT_CHAT_SERVICE_TOKEN`) is never cleared, because the generated task-store, admin and chat routes read it from the env. Until `--clear` removes it, a migrated key's env var stays set and reaches child processes unmasked: a literal route has no token var, so child-env no longer swaps it for the broker placeholder (the report says so after a switch without `--clear`). A route whose env var is unset is skipped and reported (exit 1). One transaction per agent, verified by decrypting. Output carries counts, agent ids and env key names only, never a value. Exit codes as above.
+
+## Ciphertext format
+
+`iv:ciphertext:authTag`, three colon-separated hex parts: a 12-byte IV (24 hex characters), the ciphertext, and a 16-byte tag (32 hex characters). The key is 64 hex characters (32 bytes); generate one with `openssl rand -hex 32`. Any stored value not of this shape counts as plaintext, including values that merely contain colons.
+
+## Missing key and strict default
+
+- **No key, `NODE_ENV=production`:** admin refuses to start. `SHIPWRIGHT_ALLOW_PLAINTEXT_ENV=true` opts out; secrets are then stored in plain text and a warning is logged. Not for real deployments.
+- **No key, other environments:** secrets are stored in plain text, with a warning.
+- **Key set (strict by default):** reading a plaintext-shaped value, or any value that fails to decrypt, throws `SecretDecryptError` (failure class `plaintext` or `undecryptable`, never the value). The read becomes a 500 and the log line names the store and agent id.
+- **Opt-out:** `SHIPWRIGHT_ALLOW_LEGACY_PLAINTEXT_SECRETS=true` passes plaintext-shaped values through as-is, logs one warning per process and counts such reads. A ciphertext-shaped value that cannot be decrypted (for example a different key) is always an error. Without a key the variable has no effect.
+
+## Report and re-encrypt tool
+
+Run it in the admin image with `DATABASE_URL_SHIPWRIGHT_ADMIN` and `SHIPWRIGHT_ENCRYPTION_KEY` set:
+
+```bash
+bun admin/src/secret-crypto-report.ts            # dry run, writes nothing
+bun admin/src/secret-crypto-report.ts --apply    # re-encrypt plaintext rows
+```
+
+`--apply` works in batches of 100 (one transaction each), decrypts each row after writing to verify it, is idempotent, and never touches undecryptable rows. It refuses to run (exit 2, nothing written) without a valid 64-hex key.
+
+### Reading the output
+
+```
+DRY RUN (nothing written; add --apply to re-encrypt plaintext rows):
+AgentEnv.value: empty 0, decryptable 41, undecryptable 1, plaintext 3
+  undecryptable row <row id>, agent <agent id>
+...
+ATTENTION: plaintext or undecryptable rows remain, or a batch failed.
+```
+
+One line per store with counts by class (`empty`, `decryptable`, `undecryptable`, `plaintext`). Undecryptable rows are listed by row id and agent id only. After `--apply` the output adds `re-encrypted: N` and, for a failed batch (rolled back), `FAILED batch` with row labels. The last line is `OK: no plaintext or undecryptable rows.` when clean. No stored value or caught error message is ever printed.
+
+Exit codes: `0` clean, `1` plaintext or undecryptable rows remain or a batch failed, `2` usage error or refused, `3` unexpected error.
+
+### Undecryptable rows
+
+They are ciphertext-shaped but do not decrypt with the configured key: a different key, or corruption. The tool will not change them. First check that the deployed key is the one the rows were written with. If the original key is gone, the values are unrecoverable: re-enter each affected secret (for an agent env value, set it again for that agent) or delete the row.
+
+## Key loss and rotation
+
+- Never regenerate or replace `SHIPWRIGHT_ENCRYPTION_KEY` on a live database. Every existing row becomes undecryptable and nothing in admin re-keys them.
+- Back the key up with the database; one does not help without the other.
+- There is no key-rotation tool. Rotating means re-entering the secrets under the new key.

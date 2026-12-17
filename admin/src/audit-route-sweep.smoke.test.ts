@@ -73,6 +73,8 @@ function buildRoot(): Hono {
     adminApi: allDeps,
     accounts: allDeps,
     principals: allDeps,
+    accountImages: allDeps,
+    accountAllowedServices: allDeps,
     accountRepoLookup: allDeps,
     templates: allDeps,
     githubEnterprise: allDeps,
@@ -104,6 +106,25 @@ describe("audit route sweep (API and console apps)", () => {
     expect(keys).toContain("POST /agents/:id/tokens");
     expect(keys).toContain("POST /admin/agents/:id/tokens/:tokenId/revoke");
     expect(keys).toContain("PUT /github-enterprise/apps/:role");
+  });
+
+  it("the template sync route is audited as agent.template.sync; apply-settings is retired", () => {
+    const keys = mutatingRouteKeys(buildRoot().routes);
+    expect(keys).toContain("POST /admin/agents/:id/template/sync");
+    expect(keys).not.toContain(
+      "POST /admin/agents/:id/template/apply-settings",
+    );
+    const sync = AUDIT_ACTIONS.find(
+      (a) => a.path === "/admin/agents/:id/template/sync",
+    );
+    expect(sync).toMatchObject({
+      method: "POST",
+      action: "agent.template.sync",
+      targetType: "agent-template",
+    });
+    expect(AUDIT_ACTIONS.map((a) => a.action)).not.toContain(
+      "agent.template.apply-settings",
+    );
   });
 
   it("every exempt route gives a reason", () => {

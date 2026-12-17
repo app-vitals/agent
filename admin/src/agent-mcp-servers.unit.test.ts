@@ -6,11 +6,11 @@
 
 import { describe, expect, it } from "bun:test";
 import {
-  AgentMcpServerService,
   serializeAgentMcpServer,
   toAgentMcpServerView,
   validateMcpServerInput,
-} from "./agent-mcp-servers.ts";
+} from "./agent-mcp-server-contract.ts";
+import { AgentMcpServerService } from "./agent-mcp-servers.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import { makeTokenCrypto } from "./token-crypto.ts";
 

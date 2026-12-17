@@ -44,9 +44,26 @@ spec:
       volumes:
         - name: cache
           emptyDir: {}
+      {{- /*
+        Same fully-qualified-repository check as agent-platform.imageRef: only a
+        bare image (first "/" segment has no "." or ":") gets the
+        global.imageRegistry prefix, so the ghcr.io mirror default is not
+        double-prefixed into <registry>/ghcr.io/... This value carries its own
+        tag/digest, so a single-segment image ("name:tag") is always bare.
+      */}}
+      {{- $whisperImage := .Values.agent.voice.whisper.image }}
+      {{- $whisperSegments := $whisperImage | splitList "/" }}
+      {{- $whisperFirstSegment := "" }}
+      {{- if gt (len $whisperSegments) 1 }}
+      {{- $whisperFirstSegment = first $whisperSegments }}
+      {{- end }}
       containers:
         - name: whisper
-          image: "{{ with .Values.global.imageRegistry }}{{ . }}/{{ end }}{{ .Values.agent.voice.whisper.image }}"
+          {{- if and .Values.global.imageRegistry (not (or (contains "." $whisperFirstSegment) (contains ":" $whisperFirstSegment))) }}
+          image: "{{ .Values.global.imageRegistry }}/{{ $whisperImage }}"
+          {{- else }}
+          image: "{{ $whisperImage }}"
+          {{- end }}
           imagePullPolicy: {{ .Values.imagePullPolicy }}
           securityContext:
             allowPrivilegeEscalation: false

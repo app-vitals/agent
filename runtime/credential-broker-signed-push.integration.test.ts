@@ -12,9 +12,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { brokerPush } from "../scripts/signed-push-client.ts";
 import { fakeGitHub, git } from "../scripts/signed-push.fixtures.ts";
 import { signedPush } from "../scripts/signed-push.ts";
+import { brokerPush } from "../scripts/signed-push-client.ts";
 import {
   type BrokerRoute,
   serveCredentialBroker,
@@ -58,13 +58,14 @@ function start(
   run: SignedPushRunner,
   tokens = { acme: "broker-held-token" },
   routes: BrokerRoute[] = [],
+  write: (line: string) => void = () => {},
 ) {
   server = serveCredentialBroker({
     routes: () => routes,
     appTokens: new AppTokenStore({ ownerTokens: tokens }),
     signedPush: run,
     port: 0,
-    write: () => {},
+    write,
   });
   return `http://127.0.0.1:${server.port}`;
 }
@@ -79,17 +80,37 @@ const appRoute: BrokerRoute = {
   credentialSource: "github-app",
 };
 
-/** The child's view: no token in env, only the owner hint. */
-const childEnv = { SHIPWRIGHT_GH_OWNER: "Acme", PATH: process.env.PATH };
+/** The child's view: no token in env. */
+const childEnv = { PATH: process.env.PATH };
+
+/**
+ * Points the fixture repo's origin at an org's github.com URL (the broker
+ * takes the token's org from it).
+ */
+function setGithubRemote(url = "https://github.com/acme/widgets") {
+  git(work, ["remote", "set-url", "origin", url]);
+}
+
+/** git env that serves the github.com fixture URL from the local bare repo. */
+function fixtureGitEnv(): Record<string, string | undefined> {
+  return {
+    ...process.env,
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: `url.${bare}.insteadOf`,
+    GIT_CONFIG_VALUE_0: "https://github.com/acme/widgets",
+  };
+}
 
 describe("signed push via the broker", () => {
   test("lands signed commits with the broker's token and none in the child", async () => {
+    setGithubRemote();
     const gh = fakeGitHub(bare);
     const runner: SignedPushRunner = (r) =>
       signedPush({
         argv: r.args,
         cwd: r.cwd,
         env: {},
+        gitEnv: fixtureGitEnv(),
         fetch: gh.fetch,
         repo: "acme/widgets",
         token: r.token,
@@ -122,12 +143,14 @@ describe("signed push via the broker", () => {
     ["multiple refspecs", ["origin", "feat/x", "other"]],
     ["force", ["-f", "origin", "feat/x"]],
   ])("refuses %s exactly as the local helper does", async (_n, argv) => {
+    setGithubRemote();
     const gh = fakeGitHub(bare);
     const runner: SignedPushRunner = (r) =>
       signedPush({
         argv: r.args,
         cwd: r.cwd,
         env: {},
+        gitEnv: fixtureGitEnv(),
         fetch: gh.fetch,
         repo: "acme/widgets",
         token: r.token,
@@ -146,6 +169,7 @@ describe("signed push via the broker", () => {
         argv,
         cwd: work,
         env: {},
+        gitEnv: fixtureGitEnv(),
         fetch: gh.fetch,
         repo: "acme/widgets",
         token: "t",
@@ -160,7 +184,45 @@ describe("signed push via the broker", () => {
     expect(gh.requests).toHaveLength(0);
   });
 
+  test("the audit line names the target repo and the outcome, with no secret", async () => {
+    git(work, [
+      "remote",
+      "set-url",
+      "origin",
+      "https://github.com/Acme/Widgets.git",
+    ]);
+    const lines: Record<string, unknown>[] = [];
+    let fail = false;
+    const url = start(
+      async () => {
+        if (fail) throw new Error("boom");
+        return { message: "ok" };
+      },
+      { acme: "broker-held-token" },
+      [],
+      (l) => lines.push(JSON.parse(l)),
+    );
+    const push = () =>
+      brokerPush({
+        url,
+        argv: ["origin", "feat/x"],
+        cwd: work,
+        env: childEnv,
+        fetch,
+      });
+    await push();
+    fail = true;
+    await push();
+    const audits = lines.filter((l) => l.target !== undefined);
+    expect(audits.map((l) => [l.target, l.outcome])).toEqual([
+      ["acme/widgets", "pushed"],
+      ["acme/widgets", "failed"],
+    ]);
+    expect(JSON.stringify(lines)).not.toContain("broker-held-token");
+  });
+
   test("an oversized push is refused with the cap forwarded from the child env", async () => {
+    setGithubRemote();
     const gh = fakeGitHub(bare);
     const runner: SignedPushRunner = (r) =>
       signedPush({
@@ -169,6 +231,7 @@ describe("signed push via the broker", () => {
         env: r.maxBytes
           ? { SHIPWRIGHT_SIGNED_COMMITS_MAX_BYTES: String(r.maxBytes) }
           : {},
+        gitEnv: fixtureGitEnv(),
         fetch: gh.fetch,
         repo: "acme/widgets",
         token: r.token,
@@ -188,13 +251,14 @@ describe("signed push via the broker", () => {
     );
   });
 
-  test("an owner without a token fails; a non-repo cwd is rejected", async () => {
+  test("an org without a token fails; a non-repo cwd is rejected", async () => {
+    setGithubRemote("https://github.com/nobody/widgets");
     const url = start(async () => ({ message: "" }));
     const noToken = await brokerPush({
       url,
       argv: ["origin", "feat/x"],
       cwd: work,
-      env: { SHIPWRIGHT_GH_OWNER: "nobody" },
+      env: childEnv,
       fetch,
     });
     expect(noToken.exitCode).toBe(1);
@@ -269,12 +333,7 @@ describe("signed push via the broker", () => {
 
   test("the real worker never runs a repo-level ssh command", async () => {
     const marker = join(root, "ran");
-    git(work, [
-      "remote",
-      "set-url",
-      "origin",
-      "git@github.com:acme/widgets.git",
-    ]);
+    setGithubRemote();
     git(work, ["config", "core.sshCommand", `touch ${marker}`]);
     const url = start(createWorkerSignedPushRunner(), undefined, [appRoute]);
     const r = await brokerPush({
@@ -290,9 +349,9 @@ describe("signed push via the broker", () => {
   });
 });
 
-describe("signed push via the broker — org from the push remote", () => {
+describe("signed push via the broker — several orgs", () => {
   const twoOwners = { acme: "acme-held-token", beta: "beta-held-token" };
-  const noHint = { PATH: process.env.PATH };
+  const childEnvOnly = { PATH: process.env.PATH };
 
   function runner(gh: ReturnType<typeof fakeGitHub>): SignedPushRunner {
     return (r) =>
@@ -323,7 +382,7 @@ describe("signed push via the broker — org from the push remote", () => {
       url,
       argv: ["origin", "feat/x"],
       cwd: work,
-      env: noHint,
+      env: childEnvOnly,
       fetch,
     });
     // The remote has no server behind it, so only the trailing `git fetch`
@@ -338,34 +397,13 @@ describe("signed push via the broker — org from the push remote", () => {
     );
   });
 
-  test("a hint that disagrees with the remote still refuses", async () => {
-    git(work, [
-      "remote",
-      "set-url",
-      "origin",
-      "https://github.com/beta/widgets",
-    ]);
-    const gh = fakeGitHub(bare);
-    const url = start(createWorkerSignedPushRunner(), twoOwners, [appRoute]);
-    const r = await brokerPush({
-      url,
-      argv: ["origin", "feat/x"],
-      cwd: work,
-      env: { ...noHint, SHIPWRIGHT_GH_OWNER: "acme" },
-      fetch,
-    });
-    expect(r.exitCode).toBe(1);
-    expect(r.stderr).toContain("in org 'beta', not 'acme'");
-    expect(gh.requests).toHaveLength(0);
-  });
-
   test("a non-GitHub remote refuses clearly", async () => {
     const url = start(async () => ({ message: "" }), twoOwners);
     const r = await brokerPush({
       url,
       argv: ["origin", "feat/x"],
       cwd: work,
-      env: noHint,
+      env: childEnvOnly,
       fetch,
     });
     expect(r.exitCode).toBe(1);
@@ -384,7 +422,7 @@ describe("signed push via the broker — org from the push remote", () => {
       url,
       argv: ["origin", "feat/x"],
       cwd: work,
-      env: noHint,
+      env: childEnvOnly,
       fetch,
     });
     expect(r.exitCode).toBe(1);

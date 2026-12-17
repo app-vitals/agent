@@ -362,10 +362,10 @@ export function pluginEnv(
 const DEFAULT_EXEC_TIMEOUT_MS = 5 * 60 * 1000;
 
 /**
- * Max wall time for the boot-time `mise install` (30 minutes). A cold install
- * can compile tools such as python or ruby from source, which outlasts the
- * default cap; killing it would leave the workspace's tools missing on every
- * boot that cannot finish in one run.
+ * Max wall time for a `mise install` (30 minutes).
+ *
+ * @deprecated Startup no longer runs `mise install`; tools install on demand.
+ * Kept so the exported surface stays additive-only.
  */
 export const MISE_INSTALL_TIMEOUT_MS = 30 * 60 * 1000;
 
@@ -586,14 +586,12 @@ async function reconcileRemoteMarketplace(
     }
   }
 
-  // Under GitHub App auth the git credential helper only answers when
-  // SHIPWRIGHT_GH_OWNER is set, so hand it the owner of a GitHub source.
+  // The failure hint names the owner of a GitHub source.
   const slug = githubRepoSlugOfSource(row.source);
   const owner = githubOwnerOfSource(row.source);
   const gh =
     owner !== null
       ? {
-          env: pluginEnv({ SHIPWRIGHT_GH_OWNER: owner }),
           failureHint: `remote marketplace ${row.name} (${slug}) could not be cloned or updated: install the GitHub App on ${owner} or add a repo from ${owner} to the agent's repo scope; under PAT auth, check the token can read ${slug}`,
         }
       : {};
@@ -1109,11 +1107,9 @@ export function ensureAgentHome(
     readTemplate("IDENTITY.md.template", templatesDir),
   );
 
-  // Seed workspace/mise.toml — user-editable tool declarations; seeded once (wx)
-  seedFile(
-    join(workspaceDir, "mise.toml"),
-    readOptionalTemplate("mise.toml.template", templatesDir),
-  );
+  // workspace/mise.toml is deliberately NOT seeded: tools come from the agent
+  // image, and mise is for repos that pin versions and one-off tools. An
+  // existing mise.toml on the volume is never touched.
 
   // Seed workspace/requirements.txt — Python package dependencies; seeded once (wx)
   seedFile(
@@ -1152,15 +1148,16 @@ export function ensureAgentHome(
 // ---------------------------------------------------------------------------
 
 /**
- * Configures mise for the agent workspace:
- * - Sets MISE_DATA_DIR so installs land on the PVC
- * - Sets MISE_CACHE_DIR + XDG_CACHE_HOME so download tarballs and tool caches
- *   land on the PVC instead of ephemeral storage
- * - Sets GOPATH/GOMODCACHE + npm/bun cache dirs, which ignore XDG, for the same
- *   reason — an unpinned Go module cache alone can exceed the pod's
- *   ephemeral-storage limit and get it evicted mid-run
- * - Runs `mise install` when workspace/mise.toml is present (idempotent)
- * - Prepends mise shim paths to process.env.PATH so subprocesses find tools
+ * Wires mise into the agent's shells. It never installs anything:
+ * - Puts `$MISE_DATA_DIR/shims` (default `<home>/mise/shims`) on process.env.PATH
+ * - Activates mise in bash (`~/.bashrc`)
+ * - When workspace/mise.toml exists, logs the tools it declares that are not
+ *   installed yet, so a missing tool is never silent. They install on first
+ *   use (`mise exec`, or the not-found handler of the activated shell; see
+ *   runToolCacheStartup) or with `mise install`.
+ *
+ * Cache and data directories are set by runToolCacheStartup, which runs before
+ * this and does not depend on mise.
  *
  * Non-fatal: mise failures are logged but do not abort startup.
  */
@@ -1170,50 +1167,20 @@ export async function runMiseStartup(
 ): Promise<void> {
   const workspaceDir = join(home, "workspace");
 
-  // Pin mise + XDG cache/data dirs to the PVC before any mise calls so installs
-  // and download tarballs land on persistent storage, not ephemeral. node and
-  // claude are system-wide binaries (installed in the image, on /usr/bin), NOT
-  // mise tools — so repointing MISE_DATA_DIR at the PVC does NOT affect them.
-  // MISE_DATA_DIR holds only workspace-declared runtime tools.
-  //
-  // (Do NOT seed/copy the image mise dir onto the PVC here — that hack existed
-  // when node+claude were mise-managed; on a reused PVC the copy was skipped and
-  // claude resolved to a shim with no install: "claude is not a valid shim".)
-  process.env.MISE_DATA_DIR = join(home, "mise");
-  process.env.MISE_CACHE_DIR = join(home, "mise", "cache");
-  process.env.XDG_CACHE_HOME = join(home, "cache");
-  mkdirSync(process.env.MISE_CACHE_DIR, { recursive: true });
-  mkdirSync(process.env.XDG_CACHE_HOME, { recursive: true });
-
-  // XDG_CACHE_HOME covers most tooling, but three package managers ignore XDG
-  // and default to fixed paths under $HOME — which is the container's ephemeral
-  // overlay, not the PVC. Left unpinned they are charged against the pod's
-  // ephemeral-storage limit and evict it mid-run ("Pod ephemeral local storage
-  // usage exceeds the total limit of containers"). Go is the worst offender:
-  // GOMODCACHE defaults to $GOPATH/pkg/mod (NOT $XDG_CACHE_HOME), and a single
-  // `go mod download` on a Terratest module fetches ~1.7GiB. Note GOCACHE (the
-  // build cache) already follows XDG_CACHE_HOME, so only the module cache leaks.
-  //
-  // Pinning these to the PVC also means the caches survive a pod restart
-  // instead of being re-downloaded from scratch on every boot.
-  //
-  // CARGO_HOME is deliberately NOT pinned here: mise manages the Rust toolchain
-  // for workspaces that declare it and sets CARGO_HOME itself, so pre-setting it
-  // would fight the toolchain install.
-  process.env.GOPATH = join(home, "go");
-  process.env.GOMODCACHE = join(home, "go", "pkg", "mod");
-  process.env.npm_config_cache = join(home, "cache", "npm");
-  process.env.BUN_INSTALL_CACHE_DIR = join(home, "cache", "bun");
-  mkdirSync(process.env.GOMODCACHE, { recursive: true });
-  mkdirSync(process.env.npm_config_cache, { recursive: true });
-  mkdirSync(process.env.BUN_INSTALL_CACHE_DIR, { recursive: true });
+  // Shims first: an account image may set its own MISE_DATA_DIR.
+  const shimsDir = join(
+    process.env.MISE_DATA_DIR || join(home, "mise"),
+    "shims",
+  );
+  const pathParts = (process.env.PATH ?? "").split(":").filter(Boolean);
+  if (!pathParts.includes(shimsDir)) {
+    process.env.PATH = [shimsDir, ...pathParts].join(":");
+  }
 
   // Activate mise in any bash session the agent spawns (e.g. Claude Code's Bash
-  // tool). The shims-on-PATH prepend below only reaches direct subprocesses;
-  // login/interactive shells re-source profile files that reset PATH, so
-  // workspace-declared tools (e.g. a Rust toolchain) would be missing
-  // without this. Unconditional (before the mise.toml check) so it's ready for
-  // any workspace tools; idempotent so repeated boots don't stack duplicate lines.
+  // tool). The shims-on-PATH prepend only reaches direct subprocesses;
+  // login/interactive shells re-source profile files that reset PATH.
+  // Idempotent so repeated boots don't stack duplicate lines.
   const bashrc = join(process.env.HOME ?? home, ".bashrc");
   if (
     !existsSync(bashrc) ||
@@ -1223,43 +1190,22 @@ export async function runMiseStartup(
     console.log(`[agent] mise activation appended to ${bashrc}`);
   }
 
-  // Skip mise install if no mise.toml declared
-  const miseTomlPath = join(workspaceDir, "mise.toml");
-  if (!existsSync(miseTomlPath)) {
-    return;
-  }
+  if (!existsSync(join(workspaceDir, "mise.toml"))) return;
 
-  // Trust the workspace config so mise doesn't prompt interactively
+  // Report only; never install at startup.
   try {
-    await execFn("mise", ["trust", miseTomlPath], { cwd: workspaceDir });
-  } catch (err) {
-    console.warn(
-      `[agent] mise trust failed — tools may be unavailable: ${(err as Error).message}`,
-    );
-    return;
-  }
-
-  // Run mise install (idempotent — no-op when tools already cached)
-  let install: { stdout: string; exitCode: number };
-  try {
-    install = await execFn("mise", ["install"], {
+    const missing = await execFn("mise", ["ls", "--missing"], {
       cwd: workspaceDir,
-      timeoutMs: MISE_INSTALL_TIMEOUT_MS,
     });
+    const list = missing.stdout.trim();
+    if (missing.exitCode === 0 && list) {
+      console.log(
+        `[agent] mise tools declared but not installed (installed on first use, or run \`mise install\`): ${list.split("\n").join("; ")}`,
+      );
+    }
   } catch (err) {
     console.warn(
-      `[agent] mise install failed — tools may be unavailable: ${(err as Error).message}`,
+      `[agent] could not check declared mise tools: ${(err as Error).message}`,
     );
-    return;
   }
-
-  if (install.exitCode !== 0) {
-    console.warn("[agent] mise install failed — tools may be unavailable");
-    return;
-  }
-
-  // Prepend MISE_DATA_DIR/shims to PATH so workspace-declared tools are found
-  // in non-interactive bash sessions.
-  const shimsDir = join(process.env.MISE_DATA_DIR, "shims");
-  process.env.PATH = [shimsDir, process.env.PATH ?? ""].join(":");
 }

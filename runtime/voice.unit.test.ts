@@ -18,6 +18,7 @@
  */
 
 import { describe, expect, mock, test } from "bun:test";
+import { withRuntimeCredentials } from "./runtime-credentials.ts";
 import {
   buildVoiceConfig,
   makeWhisperSvcClient,
@@ -126,6 +127,53 @@ describe("buildVoiceConfig — live env (COS-62.1)", () => {
     expect(buildVoiceConfig(env).elevenLabsApiKey).toBeUndefined();
     env.ELEVENLABS_API_KEY = "";
     expect(buildVoiceConfig(env).elevenLabsApiKey).toBeUndefined();
+  });
+});
+
+describe("voice keys: record first, bundle fallback", () => {
+  const bundle = {
+    GROQ_API_KEY: "groq-bundle",
+    ELEVENLABS_API_KEY: "xi-bundle",
+    ELEVENLABS_VOICE_ID: "voice-1",
+  };
+
+  test("the record value wins over the bundle value", () => {
+    const cfg = buildVoiceConfig(
+      withRuntimeCredentials(bundle, {
+        GROQ_API_KEY: "groq-record",
+        ELEVENLABS_API_KEY: "xi-record",
+      }),
+    );
+    expect(cfg.groqApiKey).toBe("groq-record");
+    expect(cfg.elevenLabsApiKey).toBe("xi-record");
+    expect(cfg.voiceId).toBe("voice-1");
+  });
+
+  test("the bundle is used when there is no record or the value is empty", () => {
+    for (const record of [{}, { GROQ_API_KEY: "" }] as Record<
+      string,
+      string
+    >[]) {
+      const cfg = buildVoiceConfig(withRuntimeCredentials(bundle, record));
+      expect(cfg.groqApiKey).toBe("groq-bundle");
+      expect(cfg.elevenLabsApiKey).toBe("xi-bundle");
+    }
+  });
+
+  test("a record-only key (bundle copy removed) is not reverted", () => {
+    const merged = withRuntimeCredentials(
+      { ELEVENLABS_VOICE_ID: "voice-1" },
+      { GROQ_API_KEY: "groq-record" },
+    );
+    const processEnv: Record<string, string | undefined> = { ...merged };
+    const reverted = revertRemovedVoiceEnv(
+      new Set(["GROQ_API_KEY", "ELEVENLABS_VOICE_ID"]),
+      merged,
+      {},
+      processEnv,
+    );
+    expect(reverted).toEqual([]);
+    expect(buildVoiceConfig(processEnv).groqApiKey).toBe("groq-record");
   });
 });
 

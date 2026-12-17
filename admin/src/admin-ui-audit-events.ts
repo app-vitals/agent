@@ -1,11 +1,14 @@
 /**
  * admin/src/admin-ui-audit-events.ts
- * GET /admin/audit-events: platform-admin audit trail viewer. Admin only (403
- * otherwise). Same filters as GET /audit-events; a read that never records an
- * audit event.
+ * GET /admin/audit-events: audit trail viewer for platform admins and account
+ * owners (403 otherwise). An owner is pinned to their own account: `account`,
+ * `accountId` (even empty) and the navbar cookie are ignored and events
+ * without that account id are never read. Same filters as GET /audit-events;
+ * a read that never records an audit event.
  */
 
 import type { Context, Hono, MiddlewareHandler } from "hono";
+import { accountIdFromScope } from "./account-agent-create.ts";
 import type { AdminUIEnv } from "./admin-ui.ts";
 import {
   ADMIN_AUDIT_EVENTS_PATH,
@@ -18,11 +21,14 @@ import {
   type AuditEventReader,
   type ListAuditEventsOptions,
 } from "./audit-events.ts";
+import type { CallerScopeResolver } from "./caller-scope.ts";
 import { BadRequestError } from "./errors.ts";
 
 export interface AdminAuditEventsRouteDeps {
   requireAuth: MiddlewareHandler<AdminUIEnv>;
   reader: Pick<AuditEventReader, "list">;
+  /** Lets account owners in; absent = platform admins only. */
+  callerScopeResolver?: CallerScopeResolver;
   /** Settings sidebar nav. */
   settingsNav?: SettingsNav;
   /**
@@ -100,29 +106,48 @@ export function registerAdminAuditEventsRoutes(
   app: Hono<AdminUIEnv>,
   deps: AdminAuditEventsRouteDeps,
 ): void {
-  const requireAdmin: MiddlewareHandler<AdminUIEnv> = async (c, next) =>
-    c.var.isAdmin === true
-      ? next()
-      : new Response("Forbidden", { status: 403 });
+  // Admin, or the owner of an account (pinned to it via `ownedAccountId`).
+  const requireAdminOrOwner: MiddlewareHandler<AdminUIEnv> = async (
+    c,
+    next,
+  ) => {
+    if (c.var.isAdmin === true) return next();
+    if (deps.callerScopeResolver) {
+      const scope = await deps.callerScopeResolver(c.var.userEmail, false);
+      if (scope.kind === "scoped" && scope.role === "owner") {
+        const own = accountIdFromScope(scope);
+        if (own) {
+          c.set("ownedAccountId", own);
+          return next();
+        }
+      }
+    }
+    return new Response("Forbidden", { status: 403 });
+  };
 
   app.get(
     ADMIN_AUDIT_EVENTS_PATH,
     deps.requireAuth,
-    requireAdmin,
+    requireAdminOrOwner,
     async (c) => {
       const nav = deps.settingsNav ? { nav: deps.settingsNav } : {};
+      const owned = c.var.isAdmin === true ? undefined : c.var.ownedAccountId;
       let parsed: ReturnType<typeof parseQuery>;
       // An explicit `account` / `accountId` (even empty = all accounts) wins
       // over the navbar selection.
       const explicitAccount =
         c.req.query("account") ?? c.req.query("accountId");
       const allAccounts =
-        explicitAccount !== undefined && !explicitAccount.trim();
+        !owned && explicitAccount !== undefined && !explicitAccount.trim();
       try {
         parsed = parseQuery((name) =>
           name === "accountId" ? explicitAccount : c.req.query(name),
         );
-        if (explicitAccount === undefined && deps.defaultAccountId) {
+        if (owned) {
+          // Forced: no query parameter or cookie can widen or move it.
+          parsed.filters.accountId = owned;
+          parsed.query.accountId = owned;
+        } else if (explicitAccount === undefined && deps.defaultAccountId) {
           const selected = await deps.defaultAccountId(c);
           if (selected) {
             parsed.filters.accountId = selected;
@@ -138,6 +163,7 @@ export function registerAdminAuditEventsRoutes(
             filters: {},
             nextCursor: null,
             error: err.message,
+            ...(owned ? { ownerView: true } : {}),
             ...nav,
           }),
           { status: 400 },
@@ -152,6 +178,7 @@ export function registerAdminAuditEventsRoutes(
             filters: parsed.filters,
             nextCursor: page.nextCursor,
             ...(allAccounts ? { allAccounts } : {}),
+            ...(owned ? { ownerView: true } : {}),
             ...nav,
           }),
         );
@@ -164,6 +191,7 @@ export function registerAdminAuditEventsRoutes(
             filters: parsed.filters,
             nextCursor: null,
             error: err.message,
+            ...(owned ? { ownerView: true } : {}),
             ...nav,
           }),
           { status: 400 },

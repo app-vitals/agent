@@ -19,8 +19,9 @@
  */
 
 import { z } from "zod";
-import { requireSettingAccount } from "./account-scoped-settings.ts";
 import type { PrismaClient } from "../prisma/client/client.ts";
+import { requireSettingAccount } from "./account-scoped-settings.ts";
+import { getTemplateField } from "./agent-template-fields.ts";
 import {
   AGENT_TEMPLATE_ITEM_KINDS,
   type AgentTemplateItemKind,
@@ -34,6 +35,7 @@ import {
   TEMPLATE_SETTING_KEYS,
   type TemplateItemPayload,
 } from "./agent-template-items.ts";
+import type { AgentPhaseMethodologyServiceLike } from "./api.ts";
 import {
   ConflictError,
   ForbiddenError,
@@ -145,12 +147,20 @@ const PAYLOAD_SCHEMAS = {
     source: z.string(),
     ref: z.string().nullable().optional(),
   }),
-  setting: z.object({ value: z.boolean() }).strict(),
+  // The value's type depends on the key: checked against the field registry (or
+  // boolean for a provisioning key) in validateTemplateItem.
+  setting: z
+    .object({
+      value: z.custom<unknown>((v) => v !== undefined, "value is required"),
+    })
+    .strict(),
+  phaseMethodology: z.object({ subagentType: z.string().min(1) }).strict(),
 } satisfies Record<AgentTemplateItemKind, z.ZodType>;
 
 /** Validates one item and returns its normalized (still plaintext) payload. */
 export function normalizeTemplateItem(
   item: TemplateItemInput,
+  phaseMethodology?: Pick<AgentPhaseMethodologyServiceLike, "validate">,
 ): TemplateItemInput & { payload: Record<string, unknown> } {
   if (!AGENT_TEMPLATE_ITEM_KINDS.includes(item.kind)) {
     throw new UnprocessableEntityError(`unknown item kind ${item.kind}`);
@@ -195,11 +205,35 @@ export function normalizeTemplateItem(
       `invalid ${item.kind} item ${key}: ${detail}`,
     );
   }
+  if (item.kind === "setting") {
+    const value = (parsed.data as { value: unknown }).value;
+    const field = getTemplateField(key);
+    const valid = field
+      ? field.parse(value) !== undefined
+      : typeof value === "boolean";
+    if (!valid) {
+      throw new UnprocessableEntityError(
+        `invalid setting ${key}: value must be a valid ${field?.type ?? "boolean"}`,
+      );
+    }
+  }
   if (item.kind === "marketplace") {
     assertMarketplaceTemplateItem(
       key,
       parsed.data as { source: string; ref?: string | null },
     );
+  }
+  if (item.kind === "phaseMethodology" && phaseMethodology?.validate) {
+    try {
+      phaseMethodology.validate(
+        key,
+        (parsed.data as { subagentType: string }).subagentType,
+      );
+    } catch (err) {
+      throw new UnprocessableEntityError(
+        err instanceof Error ? err.message : String(err),
+      );
+    }
   }
   return { kind: item.kind, key, payload: parsed.data };
 }
@@ -236,6 +270,14 @@ export class AgentTemplateService {
         specialty: string | null;
       }): Promise<unknown>;
     },
+    /**
+     * Optional (additive): the extension's phase-methodology port, used to
+     * validate phaseMethodology items. Absent means they are accepted.
+     */
+    private phaseMethodology?: Pick<
+      AgentPhaseMethodologyServiceLike,
+      "validate"
+    >,
   ) {}
 
   /** Best-effort fan-out: the template write already committed. */
@@ -417,7 +459,7 @@ export class AgentTemplateService {
 
     const seen = new Set<string>();
     const items = itemsInput.map((raw) => {
-      const item = normalizeTemplateItem(raw);
+      const item = normalizeTemplateItem(raw, this.phaseMethodology);
       const id = `${item.kind}:${item.key}`;
       if (seen.has(id)) {
         throw new UnprocessableEntityError(
@@ -493,7 +535,7 @@ export class AgentTemplateService {
     input: TemplateItemInput,
   ): Promise<TemplateView> {
     const existing = await this.load(actor, templateId);
-    const item = normalizeTemplateItem(input);
+    const item = normalizeTemplateItem(input, this.phaseMethodology);
     const prior = existing.items.find(
       (it) => it.kind === item.kind && it.key === item.key,
     );
@@ -566,7 +608,7 @@ export class AgentTemplateService {
   ): Promise<ManagedItemsResult> {
     const seen = new Set<string>();
     const items = itemsInput.map((raw) => {
-      const item = normalizeTemplateItem(raw);
+      const item = normalizeTemplateItem(raw, this.phaseMethodology);
       if (!kinds.includes(item.kind)) {
         throw new UnprocessableEntityError(
           `${item.kind} item ${item.key} is not a managed kind`,

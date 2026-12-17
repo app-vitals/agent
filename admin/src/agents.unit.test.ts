@@ -43,6 +43,10 @@ interface FakeAgentRow {
   maxFindings: number;
   cleanupMergedWorktrees: boolean;
   cleanupAfterDays: number;
+  reviewOnRequest: boolean;
+  reviewRetentionDays: number;
+  /** CFGUX-8.1: template setting values last applied (JSON object). */
+  templateApplied?: Record<string, unknown> | null;
 }
 
 /** Projects a row down to just the keys named in a Prisma-style `select` object. */
@@ -86,6 +90,7 @@ function makeFakePrisma(
         reviewAuthorAllowlist?: string[];
         patchAuthorAllowlist?: string[];
         restrictSlackToMembers?: boolean;
+        templateApplied?: Record<string, unknown>;
       };
     }): Promise<FakeAgentRow> {
       const row: FakeAgentRow = {
@@ -106,6 +111,11 @@ function makeFakePrisma(
         maxFindings: 5,
         cleanupMergedWorktrees: true,
         cleanupAfterDays: 14,
+        reviewOnRequest: true,
+        reviewRetentionDays: 30,
+        ...(data.templateApplied !== undefined
+          ? { templateApplied: data.templateApplied }
+          : {}),
       };
       rows.set(row.id, row);
       return row;
@@ -181,6 +191,8 @@ function makeFakePrisma(
         maxFindings?: number;
         cleanupMergedWorktrees?: boolean;
         cleanupAfterDays?: number;
+        reviewOnRequest?: boolean;
+        reviewRetentionDays?: number;
       };
       select?: Partial<Record<keyof FakeAgentRow, boolean>>;
     }): Promise<FakeAgentRow> {
@@ -218,6 +230,12 @@ function makeFakePrisma(
         }),
         ...(data.cleanupAfterDays !== undefined && {
           cleanupAfterDays: data.cleanupAfterDays,
+        }),
+        ...(data.reviewOnRequest !== undefined && {
+          reviewOnRequest: data.reviewOnRequest,
+        }),
+        ...(data.reviewRetentionDays !== undefined && {
+          reviewRetentionDays: data.reviewRetentionDays,
         }),
         updatedAt: new Date("2024-01-02"),
       };
@@ -297,6 +315,8 @@ function seedRow(overrides: Partial<FakeAgentRow> = {}): FakeAgentRow {
     maxFindings: 5,
     cleanupMergedWorktrees: true,
     cleanupAfterDays: 14,
+    reviewOnRequest: true,
+    reviewRetentionDays: 30,
     ...overrides,
   };
 }
@@ -319,6 +339,24 @@ describe("AgentService.create", () => {
     expect(agent.slackId).toBe("U123");
     expect(agent.selfHosted).toBe(true);
     expect(agent.id).toBeDefined();
+  });
+
+  it("persists templateApplied so getDetail returns it", async () => {
+    const prisma = makeFakePrisma() as unknown as FakePrisma;
+    const service = new AgentService(
+      prisma as never,
+      fakeRegistry({ coding: [] }),
+    );
+
+    const agent = await service.create({
+      accountId: "acct-1",
+      name: "Templated",
+      templateApplied: { restrictSlackToMembers: true },
+    });
+
+    expect((await service.getDetail(agent.id))?.templateApplied).toEqual({
+      restrictSlackToMembers: true,
+    });
   });
 
   it("defaults slackId to null and selfHosted to false when omitted", async () => {
@@ -503,6 +541,8 @@ describe("AgentService.getDetail", () => {
       maxFindings: 5,
       cleanupMergedWorktrees: true,
       cleanupAfterDays: 14,
+      reviewOnRequest: true,
+      reviewRetentionDays: 30,
     });
   });
 
@@ -530,6 +570,22 @@ describe("AgentService.getDetail", () => {
     expect(detail?.maxFindings).toBe(3);
     expect(detail?.cleanupMergedWorktrees).toBe(false);
     expect(detail?.cleanupAfterDays).toBe(30);
+  });
+
+  it("returns templateApplied so the template setting drift can classify apply", async () => {
+    const row = seedRow({
+      id: "a1",
+      templateApplied: { restrictSlackToMembers: false },
+    });
+    const prisma = makeFakePrisma([row]) as unknown as FakePrisma;
+    const service = new AgentService(
+      prisma as never,
+      fakeRegistry({ coding: [] }),
+    );
+
+    const detail = await service.getDetail("a1");
+
+    expect(detail?.templateApplied).toEqual({ restrictSlackToMembers: false });
   });
 
   it("defaults specialty to 'coding' when the row was seeded without an explicit value", async () => {
@@ -762,6 +818,8 @@ describe("AgentService.getById", () => {
       maxFindings: 5,
       cleanupMergedWorktrees: true,
       cleanupAfterDays: 14,
+      reviewOnRequest: true,
+      reviewRetentionDays: 30,
     });
   });
 
@@ -799,6 +857,8 @@ describe("AgentService.getById", () => {
       maxFindings: 5,
       cleanupMergedWorktrees: true,
       cleanupAfterDays: 14,
+      reviewOnRequest: true,
+      reviewRetentionDays: 30,
     });
   });
 
@@ -1073,6 +1133,8 @@ describe("AgentService.updateFields", () => {
       maxFindings: 5,
       cleanupMergedWorktrees: true,
       cleanupAfterDays: 14,
+      reviewOnRequest: true,
+      reviewRetentionDays: 30,
     });
   });
 
@@ -1155,6 +1217,8 @@ interface CreateAgentHarnessCalls {
     specialty?: string;
     selfHosted?: boolean;
     accountId?: string;
+    reviewOnRequest?: boolean;
+    templateApplied?: Record<string, unknown>;
   }>;
   deleted: string[];
   toolsAdded: Array<{ agentId: string; pattern: string }>;
@@ -1217,6 +1281,8 @@ function makeCreateAgentHarness(
         specialty: input.specialty,
         selfHosted: input.selfHosted,
         accountId: input.accountId,
+        reviewOnRequest: input.reviewOnRequest,
+        templateApplied: input.templateApplied,
       });
       return detail;
     },
@@ -1322,6 +1388,87 @@ function baseCreateAgentInput(
     ...overrides,
   };
 }
+
+describe("createAgent() reviewOnRequest template setting", () => {
+  function withTemplate(
+    harness: ReturnType<typeof makeCreateAgentHarness>,
+    settings: Record<string, boolean>,
+  ) {
+    const resolveCalls: unknown[] = [];
+    harness.deps.templateReconcile = {
+      resolveSettings: async (scope: unknown) => {
+        resolveCalls.push(scope);
+        return settings;
+      },
+      reconcile: async () => ({}),
+    } as never;
+    return resolveCalls;
+  }
+
+  it("a new agent takes the template's reviewOnRequest value", async () => {
+    const h = makeCreateAgentHarness();
+    withTemplate(h, { reviewOnRequest: false });
+    const result = await createAgent(h.deps, baseCreateAgentInput());
+    expect(result.ok).toBe(true);
+    expect(h.calls.created[0]?.reviewOnRequest).toBe(false);
+  });
+
+  it("an explicit reviewOnRequest wins over the template", async () => {
+    const h = makeCreateAgentHarness();
+    withTemplate(h, { reviewOnRequest: false });
+    await createAgent(h.deps, baseCreateAgentInput({ reviewOnRequest: true }));
+    expect(h.calls.created[0]?.reviewOnRequest).toBe(true);
+  });
+
+  it("an explicit restrictSlackToMembers is not overridden by the template", async () => {
+    const h = makeCreateAgentHarness();
+    withTemplate(h, { restrictSlackToMembers: true, reviewOnRequest: false });
+    const result = await createAgent(
+      h.deps,
+      baseCreateAgentInput({ restrictSlackToMembersRaw: "false" }),
+    );
+    if (!result.ok) throw new Error("expected success");
+    expect(result.restrictSlackToMembers).toBe(false);
+  });
+
+  it("records the seeded template values as the applied record", async () => {
+    const h = makeCreateAgentHarness();
+    withTemplate(h, { restrictSlackToMembers: true, reviewOnRequest: false });
+    await createAgent(h.deps, baseCreateAgentInput());
+    expect(h.calls.created[0]?.templateApplied).toEqual({
+      restrictSlackToMembers: true,
+      reviewOnRequest: false,
+    });
+  });
+
+  it("does not record a key an explicit value overrode, nor any without a template", async () => {
+    const h = makeCreateAgentHarness();
+    withTemplate(h, { restrictSlackToMembers: true, reviewOnRequest: false });
+    await createAgent(h.deps, baseCreateAgentInput({ reviewOnRequest: true }));
+    expect(h.calls.created[0]?.templateApplied).toEqual({
+      restrictSlackToMembers: true,
+    });
+    const h2 = makeCreateAgentHarness();
+    withTemplate(h2, {});
+    await createAgent(h2.deps, baseCreateAgentInput());
+    expect(h2.calls.created[0]?.templateApplied).toBeUndefined();
+  });
+
+  it("a detached agent ignores the template", async () => {
+    const h = makeCreateAgentHarness();
+    const resolveCalls = withTemplate(h, { reviewOnRequest: false });
+    await createAgent(h.deps, baseCreateAgentInput({ templateDetached: true }));
+    expect(resolveCalls).toEqual([]);
+    expect(h.calls.created[0]?.reviewOnRequest).toBeUndefined();
+  });
+
+  it("without a template setting the column default applies (unset)", async () => {
+    const h = makeCreateAgentHarness();
+    withTemplate(h, {});
+    await createAgent(h.deps, baseCreateAgentInput());
+    expect(h.calls.created[0]?.reviewOnRequest).toBeUndefined();
+  });
+});
 
 describe("createAgent() specialtyDefaults hook", () => {
   it("seeds tools and plugins from the hook instead of the type", async () => {
@@ -1906,7 +2053,7 @@ describe("review threshold validation", () => {
         const row = seedRow({ id: "a1" });
         const prisma = makeFakePrisma([row]) as unknown as FakePrisma;
         const service = new AgentService(prisma as never, fakeRegistry({}));
-        const call = (input: Record<string, number>) =>
+        const call = (input: Record<string, number | boolean>) =>
           method === "updateFields"
             ? service.updateFields("a1", input)
             : service.updateSelfHosted("a1", { selfHosted: false, ...input });
@@ -1950,6 +2097,34 @@ describe("review threshold validation", () => {
           expect(updated.maxFindings).toBe(ok);
         });
       }
+
+      for (const bad of [-1, 3651, 1.5, Number.NaN]) {
+        it(`rejects reviewRetentionDays ${bad}`, async () => {
+          const { call, row } = setup();
+          const before = row.reviewRetentionDays;
+          await expect(
+            call({ reviewRetentionDays: bad }),
+          ).rejects.toBeInstanceOf(UnprocessableEntityError);
+          expect(row.reviewRetentionDays).toBe(before);
+        });
+      }
+
+      for (const ok of [0, 1, 30, 3650]) {
+        it(`accepts reviewRetentionDays ${ok}`, async () => {
+          const { call } = setup();
+          const updated = await call({ reviewRetentionDays: ok });
+          expect(updated.reviewRetentionDays).toBe(ok);
+        });
+      }
+
+      it("updates reviewOnRequest, and leaves both review settings untouched when omitted", async () => {
+        const { call } = setup();
+        const updated = await call({ reviewOnRequest: false });
+        expect(updated.reviewOnRequest).toBe(false);
+        expect(updated.reviewRetentionDays).toBe(30);
+        const unchanged = await call({});
+        expect(unchanged.reviewOnRequest).toBe(false);
+      });
 
       it("leaves thresholds untouched when omitted", async () => {
         const { call, row } = setup();

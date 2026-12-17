@@ -18,6 +18,7 @@ import type {
   KubernetesEnvVar,
   KubernetesPvc,
   KubernetesSecret,
+  SecretSpec,
 } from "./kubernetes-client.ts";
 import type { ServiceEnvSpec } from "./service-integration.ts";
 
@@ -102,7 +103,7 @@ const DEFAULT_TENANT_CPU_LIMIT = "2";
  * no room for a single build step's scratch space, and agents were evicted
  * mid-run ("Pod ephemeral local storage usage exceeds the total limit of
  * containers 1Gi"), losing the in-flight task. Tool caches are pinned to the
- * PVC in the agent's runMiseStartup, so this budget only has to cover
+ * PVC by the agent's runToolCacheStartup, so this budget only has to cover
  * genuinely transient writes — e.g. a scan skill staging tool binaries in a
  * mktemp dir. Requests and limits are kept equal because Autopilot bills the
  * request either way.
@@ -266,8 +267,12 @@ export interface AgentDeploymentOpts {
   namespace: string;
   /** Agent container image (without tag). */
   image: string;
-  /** Image tag, joined as `image:tag`. */
+  /** Image tag, joined as `image:tag`. Ignored when `imageDigest` is set. */
   imageTag: string;
+  /** Run the image by digest: `image@digest` (e.g. `sha256:<hex>`). */
+  imageDigest?: string;
+  /** Name of a pull Secret the pod references as `imagePullSecrets`. */
+  imagePullSecretName?: string;
   /** In-cluster admin/API base URL the agent calls home to. */
   apiUrl: string;
   /** Name of the pre-provisioned PersistentVolumeClaim for the agent home. */
@@ -560,6 +565,9 @@ export function buildAgentDeploymentManifest(
             : opts.podServiceAccountName
               ? { serviceAccountName: opts.podServiceAccountName }
               : {}),
+          ...(opts.imagePullSecretName
+            ? { imagePullSecrets: [{ name: opts.imagePullSecretName }] }
+            : {}),
           // The agent never reads the default API token; federation uses its own
           // explicit projected volume, which this setting does not affect.
           automountServiceAccountToken: false,
@@ -620,7 +628,9 @@ export function buildAgentDeploymentManifest(
           containers: [
             {
               name: AGENT_APP_NAME,
-              image: `${opts.image}:${opts.imageTag}`,
+              image: opts.imageDigest
+                ? `${opts.image}@${opts.imageDigest}`
+                : `${opts.image}:${opts.imageTag}`,
               ports: [{ containerPort: AGENT_HEALTH_PORT, protocol: "TCP" }],
               resources: resolveAgentContainerResources(opts.resources, tenant),
               env: [
@@ -690,15 +700,17 @@ export function buildAgentDeploymentManifest(
                   : []),
               ],
               // Gate liveness/readiness until the agent's health server binds.
-              // Startup runs `mise install` + plugin install, which can exceed a
-              // minute on a cold/contended node; without this, liveness would
-              // restart the container (~75s in) before startup ever finished.
-              // 18 × 10s = 180s grace, aligned with the entrypoint startup
-              // watchdog (DEFAULT_STARTUP_TIMEOUT_MS in agent/src/runtime/entrypoint.ts).
+              // Startup no longer installs tools (they come from the image or
+              // on demand); config fetch, GitHub auth and plugin install remain
+              // and can still take a while on a cold/contended node. Without
+              // this, liveness would restart the container (~75s in) before
+              // startup finished. 12 × 10s = 120s grace, aligned with the
+              // entrypoint startup watchdog (DEFAULT_STARTUP_TIMEOUT_MS in
+              // runtime/entrypoint.ts).
               startupProbe: {
                 httpGet: { path: "/health", port: AGENT_HEALTH_PORT },
                 periodSeconds: 10,
-                failureThreshold: 18,
+                failureThreshold: 12,
               },
               livenessProbe: {
                 httpGet: { path: "/health", port: AGENT_HEALTH_PORT },
@@ -761,6 +773,39 @@ export function buildAgentSecretManifest(
     },
     data: {
       [tokenKey]: Buffer.from(opts.token).toString("base64"),
+    },
+  };
+}
+
+// ─── Image pull Secret builder ──────────────────────────────────────────────
+
+export interface ImagePullSecretOpts {
+  name: string;
+  registry: string;
+  username: string;
+  password: string;
+}
+
+/** A `kubernetes.io/dockerconfigjson` Secret spec for one registry. */
+export function buildImagePullSecretSpec(
+  opts: ImagePullSecretOpts,
+): SecretSpec {
+  const auth = Buffer.from(`${opts.username}:${opts.password}`).toString(
+    "base64",
+  );
+  return {
+    name: opts.name,
+    type: "kubernetes.io/dockerconfigjson",
+    stringData: {
+      ".dockerconfigjson": JSON.stringify({
+        auths: {
+          [opts.registry]: {
+            username: opts.username,
+            password: opts.password,
+            auth,
+          },
+        },
+      }),
     },
   };
 }

@@ -21,8 +21,7 @@
  *   (`remote.<name>.url` / `.pushurl` reset then set, `.proxy` empty), so a
  *   URL the child swaps into the repo config mid-replay is never fetched;
  *   `recheck` also confirms git resolves the remote to the pinned URL only;
- * - the remote must be an `https://github.com/<owner>/<repo>` URL, its owner
- *   must match the requested owner, and `<owner>/<repo>` must be allowed for
+ * - the remote must be an `https://github.com/<owner>/<repo>` URL, and `<owner>/<repo>` must be allowed for
  *   push (`POST git-receive-pack`) by one of the agent's GitHub App git
  *   routes. The push's own `git fetch` goes through that route.
  */
@@ -186,6 +185,9 @@ const ALLOWED_EXACT = new Set([
   "core.untrackedcache",
   "core.sparsecheckout",
   "core.sparsecheckoutcone",
+  // Safe to allow: every broker git call overrides it to /dev/null (HARDENED_GIT_CONFIG),
+  // so no hook from the repo's path runs inside the broker.
+  "core.hookspath",
   "extensions.worktreeconfig",
   "extensions.objectformat",
   "init.defaultbranch",
@@ -234,8 +236,6 @@ const REMOTE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export interface GuardSignedPushOptions {
   argv: string[];
   cwd: string;
-  /** The requested owner (lowercased), or null. */
-  owner: string | null;
   /** The agent's git routes that use GitHub App tokens. */
   routes: readonly SignedPushGuardRoute[];
   /** The broker's own origin, for the fetch rewrite. */
@@ -335,11 +335,6 @@ export function guardSignedPush(
   }
   const owner = m[1] as string;
   const name = m[2] as string;
-  if (options.owner !== null && owner.toLowerCase() !== options.owner) {
-    throw new Error(
-      `signed-push: remote '${remote}' is in org '${owner}', not '${options.owner}' (SHIPWRIGHT_GH_OWNER).`,
-    );
-  }
   const route = options.routes.find((r) =>
     gitRequestAllowed(
       r.policy,

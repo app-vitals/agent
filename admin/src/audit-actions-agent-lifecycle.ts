@@ -95,6 +95,13 @@ export const AUDIT_ACTIONS_AGENT_LIFECYCLE: readonly AuditActionEntry[] = [
   },
   {
     method: "POST",
+    path: "/agents/:id/services/:service/reset",
+    action: "agent.services.reset",
+    targetType: "agent-services",
+    agentParam: "id",
+  },
+  {
+    method: "POST",
     path: "/admin/agents",
     action: "agent.create",
     targetType: "agent",
@@ -117,8 +124,8 @@ export const AUDIT_ACTIONS_AGENT_LIFECYCLE: readonly AuditActionEntry[] = [
   },
   {
     method: "POST",
-    path: "/admin/agents/:id/template/apply-settings",
-    action: "agent.template.apply-settings",
+    path: "/admin/agents/:id/template/sync",
+    action: "agent.template.sync",
     targetType: "agent-template",
     targetParam: "id",
     agentParam: "id",

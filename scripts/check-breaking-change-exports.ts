@@ -83,21 +83,18 @@ export function isExportedSurfaceInput(file: string): boolean {
   return EXPORT_SOURCE_DIRS.some((d) => file.startsWith(`${d}/`));
 }
 
-const WORKSPACE_TEMPLATE = /^runtime\/workspace\/[^/]+\.template$/;
-
 const IGNORABLE_DIR_SEGMENTS = ["test-support", "fixtures", "__tests__"];
 
 /**
  * Test-only files under a source dir (tests, fixtures, test-support,
- * declaration files) and the runtime workspace templates (prose/config seeds,
- * no API surface): ignored, not a contract change. An explicit list: every
+ * declaration files): ignored, not a contract change. Workspace templates are
+ * not ignored: the gate classifies them itself. An explicit list: every
  * other file there (JSON tokens, assets, runtime/Dockerfile) stays a contract
  * change and, having no classifier, needs the pairing.
  */
 export function isIgnorableUnderExportDirs(file: string): boolean {
   if (!EXPORT_SOURCE_DIRS.some((d) => file.startsWith(`${d}/`))) return false;
   if (TEST_FILE.test(file) || GENERATED_FILES.includes(file)) return true;
-  if (WORKSPACE_TEMPLATE.test(file)) return true;
   const dirs = file.split("/").slice(0, -1);
   return dirs.some((seg) => IGNORABLE_DIR_SEGMENTS.includes(seg));
 }
@@ -363,16 +360,39 @@ export function emitTsconfig(opts: EmitTsconfigOptions): string {
   );
 }
 
-/** Maps each workspace import specifier to the raw source of THIS side, so a side never sees the other's types. */
+export interface WorkspacePathsPlan {
+  name: string;
+  dir: string;
+  plan: SubpathPlan;
+  /** The package's raw `exports` map; needed to resolve generated subpaths. */
+  exportsMap?: Record<string, unknown>;
+  /** Generated subpaths: left out of the compared surface but still resolvable. */
+  generated?: readonly string[];
+}
+
+/**
+ * Maps each workspace import specifier to the raw source of THIS side, so a side never sees the other's types.
+ * Generated subpaths are not part of the compared surface (`plan.entries`) but are
+ * mapped too: otherwise they resolve through node_modules to the head's copy.
+ */
 export function workspacePaths(
   srcRoot: string,
-  plans: { name: string; dir: string; plan: SubpathPlan; main?: string }[],
+  plans: WorkspacePathsPlan[],
 ): Record<string, string[]> {
   const paths: Record<string, string[]> = {};
-  for (const { name, dir, plan } of plans) {
+  const add = (name: string, dir: string, sub: string, target: string) => {
+    const spec = sub === "." ? name : `${name}/${sub.slice(2)}`;
+    paths[spec] = [join(srcRoot, dir, target)];
+  };
+  for (const { name, dir, plan, exportsMap, generated } of plans) {
     for (const [sub, target] of Object.entries(plan.entries)) {
-      const spec = sub === "." ? name : `${name}/${sub.slice(2)}`;
-      paths[spec] = [join(srcRoot, dir, target)];
+      add(name, dir, sub, target);
+    }
+    for (const sub of generated ?? []) {
+      const target = exportsMap?.[sub];
+      if (typeof target === "string" && target.endsWith(".ts")) {
+        add(name, dir, sub, target);
+      }
     }
   }
   return paths;
@@ -431,7 +451,10 @@ function emitSide(
       srcRoot,
       outDir: declRoot,
       files,
-      paths: workspacePaths(srcRoot, plans),
+      paths: workspacePaths(
+        srcRoot,
+        plans.map((p) => ({ ...p, generated: GENERATED_SUBPATHS[p.dir] })),
+      ),
     }),
   );
   const emitPhase = `emit ${label}`;

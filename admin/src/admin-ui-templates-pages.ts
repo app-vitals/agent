@@ -10,7 +10,12 @@
 
 import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
-import { TEMPLATE_SETTING_LABELS } from "./admin-ui-pages.ts";
+import {
+  AGENT_SECTION_LABELS,
+  AGENT_SECTIONS,
+  type AgentSection,
+  TEMPLATE_SETTING_LABELS,
+} from "./admin-ui-pages.ts";
 import {
   buildSettingsNav,
   renderSettingsLayout,
@@ -18,11 +23,19 @@ import {
 } from "./admin-ui-settings-layout.ts";
 import { escapeHtml } from "./admin-ui-styles.ts";
 import {
-  AGENT_TEMPLATE_ITEM_KINDS,
+  AGENT_TEMPLATE_COVERAGE,
+  type TemplateCoverageEntry,
+} from "./agent-template-coverage.ts";
+import {
   type AgentTemplateItemKind,
   isTemplateProvisioningSettingKey,
   isTemplateSettingKey,
 } from "./agent-template-items.ts";
+import {
+  type SpecialtyDefaultSet,
+  specialtyDefaultLayer,
+} from "./agent-template-merge.ts";
+import { AGENT_PHASES } from "./openapi-schemas.ts";
 
 export const ADMIN_TEMPLATES_PATH: string = "/admin/settings/templates";
 
@@ -59,7 +72,7 @@ export interface TemplatesPageOpts {
   isAdmin?: boolean;
   /** Settings sidebar nav; defaults to the base Platform nav. */
   nav?: SettingsNav;
-  /** Accounts the caller may pick. */
+  /** Accounts known to the caller; names the selected one (picked in the navbar). */
   accountOptions: TemplateScopeOption[];
   specialtyOptions: TemplateScopeOption[];
   /** The account being edited (specialty "" = all agent types). */
@@ -68,6 +81,16 @@ export interface TemplatesPageOpts {
   /** Items of the template at the selected scope (empty when none exists yet). */
   items: TemplateItemRow[];
   templateExists: boolean;
+  /**
+   * The selected agent type's specialist defaults, shown as read-only
+   * "Built-in" rows (crons, tools, plugins). Absent with no type selected.
+   */
+  builtinDefaults?: SpecialtyDefaultSet;
+  /**
+   * "kind:key" of a Built-in row whose Override was clicked: that card's add
+   * form is prefilled from the default. Ignored unless it names a default.
+   */
+  override?: string;
   error?: string;
   notice?: string;
 }
@@ -85,7 +108,8 @@ function options(opts: TemplateScopeOption[], selected: string): string {
 
 function scopePicker(o: TemplatesPageOpts): string {
   return `<form method="GET" action="${BASE}" class="template-scope" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">
-      <label>Account <select name="accountId" class="form-input">${options(o.accountOptions, o.accountId)}</select></label>
+      <input type="hidden" name="accountId" value="${escapeHtml(o.accountId)}" />
+      <div class="template-account"><span class="help-text">Account</span> <strong>${escapeHtml(o.accountOptions.find((a) => a.value === o.accountId)?.label ?? o.accountId)}</strong></div>
       <label>Agent type <select name="specialty" class="form-input">${options(o.specialtyOptions, o.specialty)}</select></label>
       <button type="submit" class="btn btn-secondary">Open template</button>
     </form>`;
@@ -134,6 +158,8 @@ function itemFields(
         <input type="hidden" name="value" value="false" />
         <label class="form-label" for="${escapeHtml(`setting-${key || "new"}`)}" style="margin-bottom:0">${escapeHtml(settingLabel(key))}</label>
       </div>`;
+    case "phaseMethodology":
+      return `<label>Reviewers (comma-separated, optional @model suffix) <input name="subagentType" class="form-input" value="${escapeHtml(str(p.subagentType))}" placeholder="base:code-reviewer,extra:deploy-reviewer@opus" /></label>`;
     case "cron":
       return `<label>Schedule <input name="schedule" class="form-input" value="${escapeHtml(str(p.schedule))}" placeholder="0 9 * * 1-5" /></label>
         <label>Prompt <textarea name="prompt" class="form-input" rows="2">${escapeHtml(str(p.prompt))}</textarea></label>
@@ -151,38 +177,150 @@ const KIND_COPY = {
   plugin: { title: "Plugins", key: "Plugin", ph: "shipwright@shipwright" },
   cron: { title: "Crons", key: "Name", ph: "daily-digest" },
   marketplace: { title: "Marketplaces", key: "Name", ph: "example-plugins" },
-  setting: {
-    title:
-      "Agent settings (applied at creation; agents can apply them manually)",
-    key: "Setting",
-    ph: "restrictSlackToMembers",
+  phaseMethodology: {
+    title: "Phase methodology (reviewers per phase)",
+    key: "Phase",
+    ph: "review",
   },
 } as const;
 
-/** The second `setting` card: keys read at GitHub App creation, not agent fields. */
-const APP_PERMISSIONS_COPY = {
-  id: "template-github-app-permissions",
-  title:
-    "GitHub App permissions (used when a GitHub App is created for an agent)",
-  key: "Setting",
-  ph: "githubAppWorkflows",
-} as const;
+/**
+ * The `setting` kind is split into one card per setting group, each placed
+ * under the agent section that owns it: keys read at GitHub App creation,
+ * the Slack restriction (Access & identity) and review-on-request (Policy).
+ */
+type SettingGroup = "github-app" | "restrict-slack" | "review-on-request";
+
+const SETTING_CARDS: Record<
+  SettingGroup,
+  { id: string; title: string; key: string; ph: string; keys?: string[] }
+> = {
+  "github-app": {
+    id: "template-github-app-permissions",
+    title:
+      "GitHub App permissions (used when a GitHub App is created for an agent)",
+    key: "Setting",
+    ph: "githubAppWorkflows",
+  },
+  "restrict-slack": {
+    id: "template-setting-restrict-slack",
+    title: "Slack access (applied at creation; agents can apply it manually)",
+    key: "Setting",
+    ph: "restrictSlackToMembers",
+    keys: ["restrictSlackToMembers"],
+  },
+  "review-on-request": {
+    id: "template-setting-review-on-request",
+    title:
+      "Review on request (applied at creation; agents can apply it manually)",
+    key: "Setting",
+    ph: "reviewOnRequest",
+    keys: ["reviewOnRequest"],
+  },
+};
+
+const SETTING_NOTES: Partial<Record<SettingGroup, string>> = {
+  "restrict-slack": `<p class="help-text">On/off setting only: <code>restrictSlackToMembers</code>.</p>`,
+  "review-on-request": `<p class="help-text">On/off setting only: <code>reviewOnRequest</code> (when on, anyone with write access can trigger a review by requesting the agent as reviewer, including for non-allowlisted authors). Number settings such as <code>reviewRetentionDays</code> cannot be set by a template; set them on the agent.</p>`,
+};
+
+function keyField(
+  kind: TemplateItemRow["kind"],
+  copy: { key: string; ph: string },
+  value = "",
+): string {
+  if (kind === "phaseMethodology") {
+    const options = AGENT_PHASES.map(
+      (p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`,
+    ).join("");
+    return `<label>${copy.key} <select name="key" class="form-input" required>${options}</select></label>`;
+  }
+  return `<label>${copy.key} <input name="key" class="form-input" required placeholder="${escapeHtml(copy.ph)}"${value ? ` value="${escapeHtml(value)}"` : ""} /></label>`;
+}
+
+const BUILTIN_KINDS: readonly string[] = ["cron", "tool", "plugin"];
+
+interface BuiltinRow {
+  key: string;
+  payload: Record<string, unknown>;
+}
+
+/** The specialist defaults of one kind, as the merge sees them (layer 0). */
+function builtinRows(o: TemplatesPageOpts, kind: string): BuiltinRow[] {
+  if (!o.builtinDefaults || !BUILTIN_KINDS.includes(kind)) return [];
+  return specialtyDefaultLayer(o.builtinDefaults)
+    .items.filter((i) => i.kind === kind)
+    .map((i) => ({ key: i.key, payload: i.payload }));
+}
+
+/** The default named by `override` ("kind:key"), else undefined. */
+function overrideTarget(
+  o: TemplatesPageOpts,
+  kind: string,
+): BuiltinRow | undefined {
+  const raw = o.override ?? "";
+  const at = raw.indexOf(":");
+  if (at < 0 || raw.slice(0, at) !== kind) return undefined;
+  const key = raw.slice(at + 1);
+  return builtinRows(o, kind).find((r) => r.key === key);
+}
+
+function builtinSummary(kind: string, p: Record<string, unknown>): string {
+  if (kind === "cron") {
+    return `<code>${escapeHtml(str(p.schedule))}</code> ${escapeHtml(str(p.prompt))}`;
+  }
+  if (kind === "plugin") {
+    return p.version ? `version ${escapeHtml(str(p.version))}` : "latest";
+  }
+  return "";
+}
+
+/**
+ * Read-only default rows (no edit or delete). A default an account item of
+ * the same kind and key already overrides stays visible, marked
+ * "Overridden", without an Override control.
+ */
+function builtinRowsHtml(
+  o: TemplatesPageOpts,
+  kind: string,
+  cardId: string,
+): string {
+  return builtinRows(o, kind)
+    .map((r) => {
+      const overridden = o.items.some(
+        (i) => i.kind === kind && i.key === r.key,
+      );
+      const qs = new URLSearchParams({
+        ...(o.accountId !== "" ? { accountId: o.accountId } : {}),
+        specialty: o.specialty,
+        override: `${kind}:${r.key}`,
+      });
+      const action = overridden
+        ? `<span class="badge">Overridden</span>`
+        : `<a class="btn btn-secondary" style="font-size:12px;padding:4px 10px" href="${escapeHtml(`${BASE}?${qs}`)}#${cardId}">Override</a>`;
+      return `<div class="template-builtin" data-kind="${kind}" data-key="${escapeHtml(r.key)}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--vos-border)">
+        <strong>${escapeHtml(r.key)}</strong> <span class="badge badge-template">Built-in</span>
+        <span class="help-text">${builtinSummary(kind, r.payload)}</span>${action}
+      </div>`;
+    })
+    .join("");
+}
 
 function kindCard(
   o: TemplatesPageOpts,
   kind: TemplateItemRow["kind"],
-  group: "default" | "github-app" = "default",
+  group?: SettingGroup,
 ): string {
-  const copy = group === "github-app" ? APP_PERMISSIONS_COPY : KIND_COPY[kind];
-  const cardId =
-    group === "github-app" ? APP_PERMISSIONS_COPY.id : `template-${kind}`;
+  const setting = group ? SETTING_CARDS[group] : undefined;
+  const copy = setting ?? KIND_COPY[kind as Exclude<typeof kind, "setting">];
+  const cardId = setting ? setting.id : `template-${kind}`;
+  const inGroup = (key: string): boolean => {
+    if (!group) return true;
+    if (group === "github-app") return isTemplateProvisioningSettingKey(key);
+    return SETTING_CARDS[group].keys?.includes(key) ?? false;
+  };
   const rows = o.items
-    .filter(
-      (i) =>
-        i.kind === kind &&
-        (kind !== "setting" ||
-          isTemplateProvisioningSettingKey(i.key) === (group === "github-app")),
-    )
+    .filter((i) => i.kind === kind && inGroup(i.key))
     .map(
       (
         i,
@@ -195,17 +333,91 @@ function kindCard(
       </form>`,
     )
     .join("");
-  const empty = rows ? "" : `<p class="help-text empty-state">None yet.</p>`;
+  const builtin = builtinRowsHtml(o, kind, cardId);
+  const target = overrideTarget(o, kind);
+  const settingNote = group ? (SETTING_NOTES[group] ?? "") : "";
+  const empty =
+    rows || builtin ? "" : `<p class="help-text empty-state">None yet.</p>`;
   return `<div class="card" id="${cardId}">
       <div class="card-title">${copy.title}</div>
-      ${rows}${empty}
+      ${settingNote}${builtin}${rows}${empty}
       <form method="POST" action="${BASE}/items" class="template-add" style="display:grid;gap:6px;margin-top:12px;max-width:480px">
         ${scopeFields(o)}<input type="hidden" name="kind" value="${kind}" />
-        <label>${copy.key} <input name="key" class="form-input" required placeholder="${escapeHtml(copy.ph)}" /></label>
-        ${itemFields(kind, {})}
+        ${keyField(kind, copy, target?.key)}
+        ${itemFields(kind, target?.payload ?? {})}
         <div><button type="submit" class="btn btn-primary">Add ${kind}</button></div>
       </form>
     </div>`;
+}
+
+interface TemplateCardSpec {
+  kind: TemplateItemRow["kind"];
+  group?: SettingGroup;
+}
+
+/** Cards under each agent section, in the agent page's tab order. */
+const TEMPLATE_SECTIONS: {
+  section: AgentSection;
+  cards: TemplateCardSpec[];
+}[] = [
+  { section: "automation", cards: [{ kind: "cron" }] },
+  { section: "environment", cards: [{ kind: "env" }] },
+  {
+    section: "integrations",
+    cards: [{ kind: "tool" }, { kind: "plugin" }, { kind: "marketplace" }],
+  },
+  {
+    section: "access",
+    cards: [
+      { kind: "setting", group: "github-app" },
+      { kind: "setting", group: "restrict-slack" },
+    ],
+  },
+  {
+    section: "policy",
+    cards: [
+      { kind: "setting", group: "review-on-request" },
+      { kind: "phaseMethodology" },
+    ],
+  },
+];
+
+function sectionsHtml(o: TemplatesPageOpts): string {
+  return TEMPLATE_SECTIONS.map(
+    (s) =>
+      `<h2 class="settings-section-title" id="template-section-${s.section}">${escapeHtml(AGENT_SECTION_LABELS[s.section])}</h2>\n${s.cards.map((c) => kindCard(o, c.kind, c.group)).join("\n")}`,
+  ).join("\n");
+}
+
+/**
+ * CFGUX-8.2: the collapsed "Not in templates, and why" note, built from the
+ * coverage manifest: excluded entries only, grouped by agent tab, each with
+ * its reason. Empty string when nothing is excluded.
+ */
+export function renderNotInTemplatesNote(
+  manifest: readonly TemplateCoverageEntry[] = AGENT_TEMPLATE_COVERAGE,
+): string {
+  const groups = [...AGENT_SECTIONS, "none" as const]
+    .map((tab) => ({
+      tab,
+      entries: manifest.filter((e) => e.status === "excluded" && e.tab === tab),
+    }))
+    .filter((g) => g.entries.length > 0);
+  if (groups.length === 0) return "";
+  const body = groups
+    .map((g) => {
+      const label =
+        g.tab === "none" ? "Not on a tab" : AGENT_SECTION_LABELS[g.tab];
+      const items = g.entries
+        .map(
+          (e) =>
+            `<li><code>${escapeHtml(e.name)}</code>: ${escapeHtml(e.reason ?? "")}</li>`,
+        )
+        .join("");
+      return `<h3 data-tab="${g.tab}" style="font-size:14px;margin:12px 0 4px">${escapeHtml(label)}</h3><ul class="help-text">${items}</ul>`;
+    })
+    .join("");
+  return `<details class="card" id="template-not-included"><summary class="card-title" style="cursor:pointer">Not in templates, and why</summary>${body}</details>`;
 }
 
 export function renderTemplatesPage(o: TemplatesPageOpts): string {
@@ -235,8 +447,8 @@ export function renderTemplatesPage(o: TemplatesPageOpts): string {
       ${scopePicker(o)}
       ${del}
     </div>
-    ${AGENT_TEMPLATE_ITEM_KINDS.map((k) => kindCard(o, k)).join("\n")}
-    ${kindCard(o, "setting", "github-app")}`,
+    ${sectionsHtml(o)}
+    ${renderNotInTemplatesNote()}`,
     }),
   });
 }

@@ -1,6 +1,6 @@
 /**
  * admin/src/admin-ui-audit-events-pages.ts
- * Render function for the platform-admin Audit events page. Pure
+ * Render function for the Audit events page (platform admins and account owners). Pure
  * string -> string; the route lives in admin-ui-audit-events.ts. Every stored
  * value, including the detail JSON, goes through escapeHtml.
  */
@@ -41,6 +41,8 @@ export interface AuditEventsPageOptions {
   allAccounts?: boolean;
   /** Settings sidebar nav; defaults to the audit-events-only nav. */
   nav?: SettingsNav;
+  /** An account owner's view: pinned to their account, no account filter. */
+  ownerView?: boolean;
 }
 
 const FILTER_KEYS = [
@@ -64,13 +66,15 @@ function olderHref(
   filters: AuditEventsFilterValues,
   cursor: string,
   allAccounts = false,
+  ownerView = false,
 ): string {
   const params = new URLSearchParams();
   for (const k of FILTER_KEYS) {
     const v = filters[k];
-    if (v) params.set(k, v);
+    if (v && !(ownerView && k === "accountId")) params.set(k, v);
   }
-  if (allAccounts && !filters.accountId) params.set("accountId", "");
+  if (!ownerView && allAccounts && !filters.accountId)
+    params.set("accountId", "");
   params.set("cursor", cursor);
   return `${ADMIN_AUDIT_EVENTS_PATH}?${params.toString()}`;
 }
@@ -87,6 +91,7 @@ function textInput(
 function renderFilterForm(
   filters: AuditEventsFilterValues,
   allAccounts = false,
+  ownerView = false,
 ): string {
   const options = ["", ...OUTCOMES]
     .map(
@@ -96,7 +101,7 @@ function renderFilterForm(
     .join("");
   return `<form method="GET" action="${ADMIN_AUDIT_EVENTS_PATH}" class="card" style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-bottom:12px">
     ${textInput("agentId", "Agent ID", filters)}
-    ${filters.accountId || allAccounts ? `<input type="hidden" name="accountId" value="${escapeHtml(filters.accountId ?? "")}" />` : ""}
+    ${!ownerView && (filters.accountId || allAccounts) ? `<input type="hidden" name="accountId" value="${escapeHtml(filters.accountId ?? "")}" />` : ""}
     ${textInput("actorName", "Actor", filters)}
     ${textInput("action", "Action", filters)}
     <label>Outcome <select name="outcome" class="form-input">${options}</select></label>
@@ -155,7 +160,7 @@ export function renderAuditEventsPage(opts: AuditEventsPageOptions): string {
     ? `<div class="alert alert-error">${escapeHtml(opts.error)}</div>`
     : "";
   const older = opts.nextCursor
-    ? `<p><a class="btn btn-secondary" href="${escapeHtml(olderHref(opts.filters, opts.nextCursor, opts.allAccounts))}">Older</a></p>`
+    ? `<p><a class="btn btn-secondary" href="${escapeHtml(olderHref(opts.filters, opts.nextCursor, opts.allAccounts, opts.ownerView))}">Older</a></p>`
     : "";
 
   return renderAdminPage({
@@ -166,8 +171,8 @@ export function renderAuditEventsPage(opts: AuditEventsPageOptions): string {
       nav: opts.nav ?? buildSettingsNav({ auditEvents: true }),
       active: ADMIN_AUDIT_EVENTS_PATH,
       toolbarPath: "/admin/settings",
-      isAdmin: true,
-      body: `${error}${renderFilterForm(opts.filters, opts.allAccounts)}<div class="card">
+      ...(opts.ownerView ? { isOwner: true } : { isAdmin: true }),
+      body: `${error}${renderFilterForm(opts.filters, opts.allAccounts, opts.ownerView)}<div class="card">
       <table class="data-table">
         <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Outcome${renderHelpTip("audit-event-outcome", "Outcome")}</th><th>IP</th><th>Request ID</th></tr></thead>
         <tbody>${rows}</tbody>

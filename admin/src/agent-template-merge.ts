@@ -51,9 +51,12 @@ export interface MergedTemplateItem extends TemplateLayerItem {
 
 /** The resolved template: per kind, key → winning item (first-seen order). */
 export type MergedTemplate = Record<
-  AgentTemplateItemKind,
+  Exclude<AgentTemplateItemKind, "phaseMethodology">,
   Map<string, MergedTemplateItem>
->;
+> & {
+  /** Optional so the exported shape stays additive for consumers. */
+  phaseMethodology?: Map<string, MergedTemplateItem>;
+};
 
 export interface TemplateLayerForScopeOptions {
   accountId: string | null;
@@ -74,13 +77,17 @@ export function templateLayerForScope(
 export function mergeTemplateLayers(
   layers: readonly TemplateLayerInput[],
 ): MergedTemplate {
-  const merged: MergedTemplate = {
+  const merged: Record<
+    AgentTemplateItemKind,
+    Map<string, MergedTemplateItem>
+  > = {
     env: new Map(),
     tool: new Map(),
     plugin: new Map(),
     cron: new Map(),
     marketplace: new Map(),
     setting: new Map(),
+    phaseMethodology: new Map(),
   };
   const ordered = [...layers].sort(
     (a, b) =>

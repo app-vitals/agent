@@ -3,11 +3,9 @@ import type { PrismaClient } from "../prisma/client/client.ts";
 import {
   buildProvisioner,
   checkDbReady,
-  DEFAULT_SESSION_ALERT_INTERVAL_MS,
   isAnthropicFederationEnabled,
   parseAnthropicFederation,
   resolvePublicRepo,
-  resolveSessionAlertIntervalMs,
   resolveTrialExpiryWarningDays,
   runMigrations,
 } from "./admin-boot-config.ts";
@@ -505,43 +503,11 @@ describe("buildProvisioner", () => {
   });
 });
 
-// ─── resolveSessionAlertIntervalMs ──────────────────────────────────────────
-
-// The pure env rule behind the session-alert sweeper's setInterval cadence in
-// startServer() (SESH-7.4). Tested without touching process.env.
-describe("resolveSessionAlertIntervalMs", () => {
-  it("defaults to 60s when unset", () => {
-    expect(resolveSessionAlertIntervalMs({})).toBe(
-      DEFAULT_SESSION_ALERT_INTERVAL_MS,
-    );
-    expect(DEFAULT_SESSION_ALERT_INTERVAL_MS).toBe(60_000);
-  });
-
-  it("uses an explicit positive override", () => {
-    expect(
-      resolveSessionAlertIntervalMs({
-        SHIPWRIGHT_ADMIN_SESSION_ALERT_INTERVAL_MS: "5000",
-      }),
-    ).toBe(5000);
-  });
-
-  it("falls back to the default for blank, non-numeric, zero, or negative values", () => {
-    for (const raw of ["", "   ", "soon", "0", "-1"]) {
-      expect(
-        resolveSessionAlertIntervalMs({
-          SHIPWRIGHT_ADMIN_SESSION_ALERT_INTERVAL_MS: raw,
-        }),
-      ).toBe(DEFAULT_SESSION_ALERT_INTERVAL_MS);
-    }
-  });
-});
-
 // ─── resolveTrialExpiryWarningDays ──────────────────────────────────────────
 
 // The pure env rule behind the trial-expiry sweeper's warning window
-// (ATE-2.1). Tested without touching process.env. Unlike
-// resolveSessionAlertIntervalMs, returning `undefined` on an unset/invalid
-// override is intentional: TrialExpiryWarningSweeper's own constructor
+// (ATE-2.1). Tested without touching process.env. Returning `undefined` on
+// an unset/invalid override is intentional: TrialExpiryWarningSweeper's own constructor
 // applies DEFAULT_TRIAL_EXPIRY_WARNING_DAYS when its `warningDays` option is
 // omitted, so this resolver stays a thin env-parsing layer rather than
 // duplicating that default.

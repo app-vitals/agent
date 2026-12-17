@@ -258,7 +258,17 @@ describe("settings shell wrapper (SGL-2.2)", () => {
   test("drops the ad hoc Agent templates cross-link button", () => {
     expect(html).not.toContain('btn btn-secondary">Agent templates');
   });
-  test("hides the adminOnly GHE item from non-admins", () => {
+  test("shows the GHE item to owners", () => {
+    const h = renderGithubEnterpriseSettingsPage({
+      userEmail: "a@x.com",
+      isOwner: true,
+      status: { configured: false, installer: null, lookup: null },
+    });
+    expect(h).toContain(
+      'class="settings-nav-link" href="/admin/settings/github-enterprise"',
+    );
+  });
+  test("hides the GHE item from members", () => {
     const h = renderGithubEnterpriseSettingsPage({
       userEmail: "a@x.com",
       status: { configured: false, installer: null, lookup: null },

@@ -6,7 +6,8 @@
  * the declared action map (audit-actions.ts) and passes one event to the
  * recorder. Outcome rules (auditOutcome): 2xx and console redirects are
  * success, 403 is denied, 5xx is failed; 401, a redirect to login or carrying
- * an `error` query parameter, and every other 4xx record nothing.
+ * an error query parameter (`error`, or a card-scoped one such as
+ * `routeError`), and every other 4xx record nothing.
  *
  * Handlers may attach typed detail with `auditDetail(c, detail)`; the detail
  * passes through the guard in audit-detail.ts inside the recorder. Nothing in
@@ -163,6 +164,12 @@ export function extractPathParams(
   return out;
 }
 
+/**
+ * Query parameters that mark a console redirect as a rejected submission.
+ * `error` is the page banner; the others are card-scoped inline errors.
+ */
+const REJECTED_REDIRECT_PARAMS = ["error", "routeError"] as const;
+
 function isLoginLocation(location: string, loginPath: string): boolean {
   return location === loginPath || location.startsWith(`${loginPath}/`);
 }
@@ -172,8 +179,9 @@ export function auditOutcome(input: AuditOutcomeInput): AuditOutcome | null {
   if (status >= 200 && status < 300) return "success";
   if (status >= 300 && status < 400) {
     // Console form posts answer with a redirect on success. A redirect to the
-    // login page means unauthenticated; one carrying `error` is a rejected
-    // submission. Both are skipped like 401 and 4xx.
+    // login page means unauthenticated; one carrying an error parameter
+    // (REJECTED_REDIRECT_PARAMS) is a rejected submission. Both are skipped
+    // like 401 and 4xx.
     if (!input.location) return "success";
     let url: URL;
     try {
@@ -186,7 +194,9 @@ export function auditOutcome(input: AuditOutcomeInput): AuditOutcome | null {
     ) {
       return null;
     }
-    if (url.searchParams.has("error")) return null;
+    if (REJECTED_REDIRECT_PARAMS.some((k) => url.searchParams.has(k))) {
+      return null;
+    }
     return "success";
   }
   if (status === 403) return "denied";

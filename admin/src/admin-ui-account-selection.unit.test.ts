@@ -5,7 +5,11 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { resolveAdminAccountId } from "./admin-ui-account-selection.ts";
+import {
+  isUnknownAccountId,
+  resolveAdminAccountId,
+  resolveSingleAdminAccountId,
+} from "./admin-ui-account-selection.ts";
 
 const ACCOUNTS = [{ id: "a1" }, { id: "a2" }];
 
@@ -67,5 +71,55 @@ describe("resolveAdminAccountId", () => {
     expect(
       resolveAdminAccountId({ accounts: ACCOUNTS, account: "", cookie: "a2" }),
     ).toBeUndefined();
+  });
+});
+
+describe("resolveSingleAdminAccountId", () => {
+  const named = [
+    { id: "a1", name: "Zeta" },
+    { id: "a2", name: "Alpha" },
+  ];
+
+  it("falls back to the first account by name, not by order", () => {
+    expect(resolveSingleAdminAccountId({ accounts: named })).toBe("a2");
+  });
+
+  it("uses the cookie, and an explicit param overrides it", () => {
+    expect(resolveSingleAdminAccountId({ accounts: named, cookie: "a1" })).toBe(
+      "a1",
+    );
+    expect(
+      resolveSingleAdminAccountId({
+        accounts: named,
+        accountId: "a2",
+        cookie: "a1",
+      }),
+    ).toBe("a2");
+  });
+
+  it("an unknown or empty selection falls back to the first by name", () => {
+    expect(resolveSingleAdminAccountId({ accounts: named, cookie: "x" })).toBe(
+      "a2",
+    );
+    expect(
+      resolveSingleAdminAccountId({
+        accounts: named,
+        accountId: "",
+        cookie: "a1",
+      }),
+    ).toBe("a2");
+  });
+
+  it("is undefined with no accounts", () => {
+    expect(resolveSingleAdminAccountId({ accounts: [] })).toBeUndefined();
+  });
+});
+
+describe("isUnknownAccountId", () => {
+  it("flags only a non-empty id that matches no account", () => {
+    expect(isUnknownAccountId(ACCOUNTS, "nope")).toBe(true);
+    expect(isUnknownAccountId(ACCOUNTS, "a1")).toBe(false);
+    expect(isUnknownAccountId(ACCOUNTS, "")).toBe(false);
+    expect(isUnknownAccountId(ACCOUNTS, undefined)).toBe(false);
   });
 });

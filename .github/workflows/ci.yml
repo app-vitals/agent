@@ -163,7 +163,10 @@ jobs:
       # and head; additive changes pass). Passes on push
       # events and when no contract path changed.
       # Fork PRs receive no secrets, so they fail closed only when a contract
-      # path changed. Output carries counts only, never repo names.
+      # path changed. A PR the gate classifies breaking must also carry a major
+      # marker (`!` after the type in the title, or a `BREAKING CHANGE:` footer
+      # in the body), read from PR_TITLE/PR_BODY; this job reruns on `edited`.
+      # Output carries counts only, never repo names.
       - name: Breaking-change gate
         env:
           SHIPWRIGHT_TASK_STORE_URL: ${{ secrets.SHIPWRIGHT_TASK_STORE_URL }}
@@ -173,6 +176,8 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
           # The gate writes break-check's report.json and its log here, and
           # mirrors its output to $GITHUB_STEP_SUMMARY (counts only).
           BREAKING_CHANGE_ARTIFACT_DIR: ${{ runner.temp }}/breaking-change
@@ -256,7 +261,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        image: ghcr.io/app-vitals/mirror/library/postgres:18@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1
         env:
           POSTGRES_USER: agent
           POSTGRES_PASSWORD: agent
@@ -268,10 +273,6 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-    env:
-      DATABASE_URL_ADMIN_TEST: postgres://agent:agent@localhost:5432/agent_admin_test
-      DATABASE_URL_SHIPWRIGHT_ADMIN: postgres://agent:agent@localhost:5432/agent_admin_test
-      DATABASE_URL_SHIPWRIGHT_CHAT: postgres://agent:agent@localhost:5432/shipwright_chat_test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -286,30 +287,23 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Sync test DB schema
-        run: cd admin && bunx prisma migrate deploy --schema=prisma/schema
-
-      # Dedicated chat database (DATABASE_URL_SHIPWRIGHT_CHAT above).
-      - name: Create chat test database
-        run: createdb -h localhost -U agent shipwright_chat_test
-        env:
-          PGPASSWORD: agent
-
-      - name: Sync chat test DB schema
-        run: cd chat && bunx prisma migrate deploy
-
       # Needed by runtime/browser*.integration.test.ts only.
+      # Drops the packages.microsoft.com apt source first and retries (see script).
       - name: Install Playwright chromium-headless-shell
-        run: bunx playwright install --with-deps chromium-headless-shell
+        run: scripts/ci-install-playwright.sh
 
+      # test:integration:env creates per-run admin and chat databases next to
+      # DATABASE_URL, migrates them, runs the integration layer and drops them.
       - name: Integration tests
         timeout-minutes: 5
+        env:
+          DATABASE_URL: postgres://agent:agent@localhost:5432/agent_admin_test
         run: |
           echo "| Layer | Wall-clock |" >> "$GITHUB_STEP_SUMMARY"
           echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
           start=$(date +%s)
           rc=0
-          bun run test:integration --coverage --coverage-reporter=lcov --coverage-dir=coverage/integration || rc=$?
+          bun run test:integration:env --coverage --coverage-reporter=lcov --coverage-dir=coverage/integration || rc=$?
           end=$(date +%s)
           echo "| integration | $((end - start))s (exit $rc) |" >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
@@ -331,7 +325,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        image: ghcr.io/app-vitals/mirror/library/postgres:18@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1
         env:
           POSTGRES_USER: agent
           POSTGRES_PASSWORD: agent
@@ -632,7 +626,7 @@ jobs:
     # temporary admin and chat database per run on this server and drops them.
     services:
       postgres:
-        image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        image: ghcr.io/app-vitals/mirror/library/postgres:18@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1
         env:
           POSTGRES_USER: agent
           POSTGRES_PASSWORD: agent
@@ -660,8 +654,9 @@ jobs:
 
       # Run from admin/ so the browser revision matches admin's @playwright/test
       # (the root playwright pin can resolve a different chromium revision).
+      # Drops the packages.microsoft.com apt source first and retries (see script).
       - name: Install Playwright chromium-headless-shell
-        run: cd admin && bunx playwright install --with-deps chromium-headless-shell
+        run: scripts/ci-install-playwright.sh admin
 
       # Boots admin/e2e/test-server.ts (in-memory deps, no database) per spec
       # file and drives it with headless Chromium. `bun test` does not pick
@@ -681,7 +676,7 @@ jobs:
           persist-credentials: false
 
       - name: actionlint
-        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color
+        run: docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/app-vitals/mirror/rhysd/actionlint:1.7.7 -color
 
       - name: zizmor
         run: pipx run zizmor==1.5.2 --format plain .github/workflows

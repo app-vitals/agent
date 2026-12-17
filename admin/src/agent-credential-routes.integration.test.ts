@@ -16,8 +16,8 @@ import { AgentTokenService } from "./agent-tokens.ts";
 import { AgentService } from "./agents.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
-import { makeTokenCrypto } from "./token-crypto.ts";
 import { defaultAccountId } from "./test-support/fixture-account.ts";
+import { makeTokenCrypto } from "./token-crypto.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -139,6 +139,31 @@ describeOrSkip("agent credential routes", () => {
     expect(text).toContain("***");
   });
 
+  it("returns a deprecation warning for agent-env on create and update only", async () => {
+    const created = await create(envBody);
+    expect(created.status).toBe(201);
+    const body = (await created.json()) as {
+      route: { id: string };
+      warnings?: string[];
+    };
+    expect(body.warnings).toEqual([expect.stringContaining("deprecated")]);
+
+    const patched = await call(
+      ADMIN_KEY,
+      "PATCH",
+      `${base()}/${body.route.id}`,
+      { enabled: true },
+    );
+    expect(patched.status).toBe(200);
+    expect(
+      ((await patched.json()) as { warnings?: string[] }).warnings,
+    ).toEqual([expect.stringContaining("deprecated")]);
+
+    const literal = await create();
+    expect(literal.status).toBe(201);
+    expect(await literal.json()).not.toHaveProperty("warnings");
+  });
+
   it("answers 409 for a duplicate name and 422 for invalid or unknown fields", async () => {
     expect((await create()).status).toBe(201);
     expect((await create()).status).toBe(409);
@@ -174,9 +199,11 @@ describeOrSkip("agent credential routes", () => {
     expect(unknown.status).toBe(422);
     const resolved = await call(runtimeKey, "GET", `${base()}/resolved`);
     const body = (await resolved.json()) as {
-      routes: Array<{ credential: { value: string } }>;
+      routes: Array<{ name: string; credential: { value: string } }>;
     };
-    expect(body.routes[0]?.credential.value).toBe("rotated-value");
+    expect(
+      body.routes.find((r) => r.name === "widgets-api")?.credential.value,
+    ).toBe("rotated-value");
 
     expect(
       (
@@ -208,12 +235,17 @@ describeOrSkip("agent credential routes", () => {
           credential: { source: string; value: string | null };
         }>;
       };
-      expect(routes.map((r) => r.name)).toEqual(["env-api", "widgets-api"]);
+      // gh is a generated platform route (on for every agent).
+      expect(routes.map((r) => r.name)).toEqual([
+        "env-api",
+        "gh",
+        "widgets-api",
+      ]);
       expect(routes[0]?.credential).toEqual({
         source: "agent-env:WIDGETS_KEY",
         value: ENV_SECRET,
       });
-      expect(routes[1]?.credential).toEqual({
+      expect(routes[2]?.credential).toEqual({
         source: "literal",
         value: SECRET,
       });

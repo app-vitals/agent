@@ -13,6 +13,10 @@ import { accountIdFromScope } from "./account-agent-create.ts";
 import type { AccountMemberService } from "./account-members.ts";
 import type { AccountService } from "./accounts.ts";
 import type { AdminUIEnv } from "./admin-ui.ts";
+import {
+  isUnknownAccountId,
+  selectedSingleAdminAccountId,
+} from "./admin-ui-account-selection.ts";
 import type { SettingsNav } from "./admin-ui-settings-layout.ts";
 import {
   ADMIN_TEMPLATES_PATH as BASE,
@@ -24,6 +28,7 @@ import {
   AGENT_TEMPLATE_ITEM_KINDS,
   type AgentTemplateItemKind,
 } from "./agent-template-items.ts";
+import { resolveSpecialtyDefaultSet } from "./agent-template-merge.ts";
 import type {
   AgentTemplateService,
   TemplateActor,
@@ -32,8 +37,16 @@ import type {
 } from "./agent-templates.ts";
 import { stageConfigAudit } from "./audit-config-detail.ts";
 import type { CallerScopeResolver } from "./caller-scope.ts";
-import { ApiError, ForbiddenError } from "./errors.ts";
+import { ApiError, ForbiddenError, NotFoundError } from "./errors.ts";
+import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
+
+/** Maps the phaseMethodology form fields to the item payload (pure). */
+export function phaseMethodologyPayloadFromForm(form: FormData): {
+  subagentType: string;
+} {
+  return { subagentType: (form.get("subagentType")?.toString() ?? "").trim() };
+}
 
 export interface AdminTemplatesRouteDeps {
   requireAuth: MiddlewareHandler<AdminUIEnv>;
@@ -48,7 +61,11 @@ export interface AdminTemplatesRouteDeps {
   settingsNav?: SettingsNav;
   /** Optional: without it admins have no account to pick. */
   accounts?: Pick<AccountService, "listWithCounts" | "getWithCounts">;
-  specialtyRegistry: Pick<SpecialtyTypeResolver, "listTypes">;
+  /** Navbar account cookie name; the page follows that selection. */
+  accountCookieName?: string;
+  specialtyRegistry: Pick<SpecialtyTypeResolver, "listTypes" | "tryGetType">;
+  /** Extension specialist defaults; falls back to the built-in type. */
+  specialtyDefaults?: SpecialtyDefaultsResolver;
   html: (content: string, opts?: { status?: number }) => Response;
 }
 
@@ -117,14 +134,31 @@ export function registerAdminTemplatesRoutes(
     );
   }
 
-  /** An admin who did not name an account lands on the first one. */
+  /**
+   * An admin edits one account: explicit param (or the form's hidden field),
+   * else the navbar cookie, else the first account by name.
+   */
   async function defaultedAccount(
+    c: Context<AdminUIEnv>,
     actor: TemplateActor,
     requested: string | undefined,
+    /** Writes: an unknown named account is a 404, not the first account. */
+    strict = false,
   ): Promise<string> {
-    if (requested || actor.kind === "account") return requested ?? "";
-    const accounts = (await deps.accounts?.listWithCounts()) ?? [];
-    return accounts[0]?.id ?? "";
+    if (actor.kind === "account") return requested ?? "";
+    if (!deps.accounts) return requested ?? "";
+    const accounts = await deps.accounts.listWithCounts();
+    if (strict && isUnknownAccountId(accounts, requested)) {
+      throw new NotFoundError("account not found");
+    }
+    return (
+      selectedSingleAdminAccountId(
+        c,
+        accounts,
+        deps.accountCookieName,
+        requested || undefined,
+      ) ?? ""
+    );
   }
 
   async function accountOptions(
@@ -152,8 +186,17 @@ export function registerAdminTemplatesRoutes(
     actor: TemplateActor,
     scope: Scope,
     flash: { error?: string; notice?: string; status?: number } = {},
+    override?: string,
   ): Promise<Response> {
     const template = await findTemplate(actor, scope);
+    const builtinDefaults =
+      scope.specialty === ""
+        ? undefined
+        : resolveSpecialtyDefaultSet(
+            scope.specialty,
+            deps.specialtyRegistry,
+            deps.specialtyDefaults,
+          );
     return deps.html(
       renderTemplatesPage({
         userEmail: c.var.userEmail,
@@ -165,6 +208,8 @@ export function registerAdminTemplatesRoutes(
         specialty: scope.specialty,
         items: (template?.items ?? []) as TemplateItemRow[],
         templateExists: template !== undefined,
+        ...(builtinDefaults ? { builtinDefaults } : {}),
+        ...(override ? { override } : {}),
         ...(flash.error ? { error: flash.error } : {}),
         ...(flash.notice ? { notice: flash.notice } : {}),
       }),
@@ -218,6 +263,12 @@ export function registerAdminTemplatesRoutes(
           key,
           payload: { value: form.get("value")?.toString() === "true" },
         };
+      case "phaseMethodology":
+        return {
+          kind,
+          key,
+          payload: phaseMethodologyPayloadFromForm(form),
+        };
       case "cron":
         return {
           kind,
@@ -259,8 +310,15 @@ export function registerAdminTemplatesRoutes(
     };
     let scope: Scope;
     try {
-      scope = resolveScope(actor, requested.accountId, requested.specialty);
-    } catch {
+      scope = resolveScope(
+        actor,
+        await defaultedAccount(c, actor, requested.accountId, true),
+        requested.specialty,
+      );
+    } catch (err) {
+      if (err instanceof NotFoundError) {
+        return new Response("Account not found", { status: 404 });
+      }
       return new Response("Forbidden", { status: 403 });
     }
     try {
@@ -293,16 +351,24 @@ export function registerAdminTemplatesRoutes(
     try {
       scope = resolveScope(
         actor,
-        await defaultedAccount(actor, c.req.query("accountId")?.trim()),
+        await defaultedAccount(
+          c,
+          actor,
+          c.req.query("account")?.trim() ?? c.req.query("accountId")?.trim(),
+        ),
         c.req.query("specialty")?.trim() ?? "",
       );
     } catch {
       return new Response("Forbidden", { status: 403 });
     }
     const key = c.req.query("notice");
-    return renderPage(c, actor, scope, {
-      ...(key && NOTICES[key] ? { notice: NOTICES[key] } : {}),
-    });
+    return renderPage(
+      c,
+      actor,
+      scope,
+      { ...(key && NOTICES[key] ? { notice: NOTICES[key] } : {}) },
+      c.req.query("override"),
+    );
   });
 
   app.post(`${BASE}/items`, deps.requireAuth, (c) =>

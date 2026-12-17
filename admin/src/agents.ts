@@ -12,7 +12,7 @@ import { resolveDefaultPlugins } from "@app-vitals/agent-lib/default-plugins";
 import { isGithubLogin } from "@app-vitals/agent-lib/github-login";
 import { isOrgRepo } from "@app-vitals/agent-lib/org-repo";
 import { SECRET_ENV_VARS } from "@app-vitals/agent-lib/secret-env-vars";
-import type { PrismaClient } from "../prisma/client/client.ts";
+import type { Prisma, PrismaClient } from "../prisma/client/client.ts";
 import type { AgentAnthropicIdentity } from "./agent-anthropic-identity.ts";
 import type { AgentCronJobService } from "./agent-cron-jobs.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
@@ -55,12 +55,18 @@ interface CreateAgentInput {
   patchAuthorAllowlist?: string[];
   /** Initial restrictSlackToMembers flag. Omitted means the column default (false) applies. */
   restrictSlackToMembers?: boolean;
+  /** Initial reviewOnRequest flag. Omitted means the column default (true) applies. */
+  reviewOnRequest?: boolean;
+  /** Initial reviewRetentionDays. Omitted means the column default (30) applies. */
+  reviewRetentionDays?: number;
   /** Owning Account. Required: an agent always belongs to an account. */
   accountId: string;
   /** Owner's email (PAI-1.2). Already normalized by createAgent(); omitted means no owner. */
   ownerEmail?: string;
   /** ATP-2.2: create the agent detached from the agent template. */
   templateDetached?: boolean;
+  /** Template value last applied per setting key (seeded at creation). */
+  templateApplied?: Record<string, unknown>;
 }
 
 export interface AgentRecord {
@@ -99,6 +105,8 @@ export interface AgentSummary extends Partial<AgentAnthropicIdentity> {
   specialty: string;
   /** Owning account. Always set by the database; optional only so narrow test-double literals still compile. */
   accountId?: string;
+  /** AENV-2.3: stored services map, null when none. Optional for fixture compat. */
+  services?: unknown;
 }
 
 export interface AgentDetail extends Partial<AgentAnthropicIdentity> {
@@ -139,6 +147,10 @@ export interface AgentDetail extends Partial<AgentAnthropicIdentity> {
   trialExpiryWarnedAt?: Date | null;
   /** GHE-2.1: nullable GitHub login (lower-cased). Optional for fixture compat. */
   githubUsername?: string | null;
+  /** AENV-1.3: the assigned account image id; null when none. Optional for fixture compat. */
+  imageId?: string | null;
+  /** AENV-2.3: the normalized services map, null when none. Optional for fixture compat. */
+  services?: unknown;
   /**
    * PMK-1.4: marketplace names baked into the agent's image, as last reported
    * by the runtime. Read-only here; written only by setBakedMarketplaces().
@@ -157,8 +169,17 @@ export interface AgentDetail extends Partial<AgentAnthropicIdentity> {
   maxFindings?: number;
   cleanupMergedWorktrees?: boolean;
   cleanupAfterDays?: number;
+  /** Review request/retention settings (coding-owned). Optional for fixture compat. */
+  reviewOnRequest?: boolean;
+  reviewRetentionDays?: number;
   /** ATP-2.4: the agent no longer follows its template. Optional for fixture compat. */
   templateDetached?: boolean;
+  /**
+   * CFGUX-8.1: template setting values last applied to this agent (JSON
+   * object, null when none). Feeds the three-way setting classification.
+   * Optional for fixture compat.
+   */
+  templateApplied?: unknown;
 }
 
 interface UpdateSelfHostedInput {
@@ -168,6 +189,8 @@ interface UpdateSelfHostedInput {
   podServiceAccountName?: string | null;
   /** SSP-5.3: reassign the agent to another account. An agent always has one. */
   accountId?: string;
+  /** AENV-1.3: assign an account image; null unassigns. Callers check ownership. */
+  imageId?: string | null;
   /**
    * Optional to mirror Prisma's generated AgentUpdateInput shape (undefined
    * means "leave unchanged"); callers such as PATCH /agents/:id currently
@@ -198,6 +221,8 @@ interface UpdateSelfHostedInput {
   maxFindings?: number;
   cleanupMergedWorktrees?: boolean;
   cleanupAfterDays?: number;
+  reviewOnRequest?: boolean;
+  reviewRetentionDays?: number;
 }
 
 interface AgentIdAndRepos {
@@ -242,6 +267,8 @@ interface AgentIdAndRepos {
   maxFindings: number;
   cleanupMergedWorktrees: boolean;
   cleanupAfterDays: number;
+  reviewOnRequest?: boolean;
+  reviewRetentionDays?: number;
 }
 
 export interface AgentOption {
@@ -276,6 +303,8 @@ export interface UpdateAgentFieldsInput {
   maxFindings?: number;
   cleanupMergedWorktrees?: boolean;
   cleanupAfterDays?: number;
+  reviewOnRequest?: boolean;
+  reviewRetentionDays?: number;
 }
 
 // ─── Select shapes ────────────────────────────────────────────────────────────
@@ -312,6 +341,8 @@ const DETAIL_SELECT = {
   trialExpiresAt: true,
   trialExpiryWarnedAt: true,
   githubUsername: true,
+  imageId: true,
+  services: true,
   bakedMarketplaces: true,
   autoPostReviews: true,
   allowSelfReview: true,
@@ -319,6 +350,8 @@ const DETAIL_SELECT = {
   maxFindings: true,
   cleanupMergedWorktrees: true,
   cleanupAfterDays: true,
+  reviewOnRequest: true,
+  reviewRetentionDays: true,
   // ownerEmail and the three Anthropic identity fields are returned by GET
   // /agents/:id (serializeAgent picks them explicitly). k8sServiceAccountName
   // stays out of the API response; the post-PATCH reconcile of the agent's
@@ -329,6 +362,8 @@ const DETAIL_SELECT = {
   anthropicFederationRuleId: true,
   k8sServiceAccountName: true,
   podServiceAccountName: true,
+  templateDetached: true,
+  templateApplied: true,
 } as const;
 
 // ─── Service ──────────────────────────────────────────────────────────────────
@@ -374,9 +409,18 @@ export class AgentService {
         ...(input.restrictSlackToMembers !== undefined
           ? { restrictSlackToMembers: input.restrictSlackToMembers }
           : {}),
+        ...(input.reviewOnRequest !== undefined
+          ? { reviewOnRequest: input.reviewOnRequest }
+          : {}),
+        ...(input.reviewRetentionDays !== undefined
+          ? { reviewRetentionDays: input.reviewRetentionDays }
+          : {}),
         accountId: input.accountId,
         ...(input.ownerEmail !== undefined
           ? { ownerEmail: input.ownerEmail }
+          : {}),
+        ...(input.templateApplied !== undefined
+          ? { templateApplied: input.templateApplied as Prisma.InputJsonObject }
           : {}),
         ...(input.templateDetached !== undefined
           ? { templateDetached: input.templateDetached }
@@ -537,6 +581,7 @@ export class AgentService {
         ...(input.podServiceAccountName !== undefined
           ? { podServiceAccountName: input.podServiceAccountName }
           : {}),
+        ...(input.imageId !== undefined ? { imageId: input.imageId } : {}),
         ...(input.repos !== undefined ? { repos: input.repos } : {}),
         ...(input.reviewAuthorAllowlist !== undefined
           ? { reviewAuthorAllowlist: input.reviewAuthorAllowlist }
@@ -571,6 +616,12 @@ export class AgentService {
           : {}),
         ...(input.cleanupAfterDays !== undefined
           ? { cleanupAfterDays: input.cleanupAfterDays }
+          : {}),
+        ...(input.reviewOnRequest !== undefined
+          ? { reviewOnRequest: input.reviewOnRequest }
+          : {}),
+        ...(input.reviewRetentionDays !== undefined
+          ? { reviewRetentionDays: input.reviewRetentionDays }
           : {}),
       },
       select: DETAIL_SELECT,
@@ -607,6 +658,8 @@ export class AgentService {
         maxFindings: true,
         cleanupMergedWorktrees: true,
         cleanupAfterDays: true,
+        reviewOnRequest: true,
+        reviewRetentionDays: true,
       },
     });
     if (!row) return null;
@@ -721,6 +774,12 @@ export class AgentService {
         ...(input.cleanupAfterDays !== undefined && {
           cleanupAfterDays: input.cleanupAfterDays,
         }),
+        ...(input.reviewOnRequest !== undefined && {
+          reviewOnRequest: input.reviewOnRequest,
+        }),
+        ...(input.reviewRetentionDays !== undefined && {
+          reviewRetentionDays: input.reviewRetentionDays,
+        }),
       },
       select: DETAIL_SELECT,
     });
@@ -736,13 +795,15 @@ export class AgentService {
 /**
  * Reject review thresholds that would silently disable review output:
  * `minConfidence` must be an integer in 0..100 and `maxFindings` an integer
- * >= 1. Omitted (undefined) values are left alone.
+ * >= 1. `reviewRetentionDays` must be an integer in 0..3650 (0 keeps review
+ * files forever). Omitted (undefined) values are left alone.
  */
 function assertReviewThresholds(input: {
   minConfidence?: number;
   maxFindings?: number;
+  reviewRetentionDays?: number;
 }): void {
-  const { minConfidence, maxFindings } = input;
+  const { minConfidence, maxFindings, reviewRetentionDays } = input;
   if (
     minConfidence !== undefined &&
     (!Number.isInteger(minConfidence) ||
@@ -759,6 +820,16 @@ function assertReviewThresholds(input: {
   ) {
     throw new UnprocessableEntityError(
       "maxFindings must be an integer of at least 1",
+    );
+  }
+  if (
+    reviewRetentionDays !== undefined &&
+    (!Number.isInteger(reviewRetentionDays) ||
+      reviewRetentionDays < 0 ||
+      reviewRetentionDays > 3650)
+  ) {
+    throw new UnprocessableEntityError(
+      "reviewRetentionDays must be an integer between 0 and 3650",
     );
   }
 }
@@ -787,6 +858,9 @@ export interface CreateAgentFormInput {
   memberEmailsRaw: string | undefined;
   /** Raw "true"/"false" form value — only the literal string "true" enables it. */
   restrictSlackToMembersRaw: string | undefined;
+  /** Optional coding review settings; omitted means the column defaults. */
+  reviewOnRequest?: boolean;
+  reviewRetentionDays?: number;
   claudeCodeOauthToken: string | undefined;
   anthropicApiKey: string | undefined;
   /**
@@ -889,6 +963,11 @@ export interface TemplateReconcileDep {
   reconcile: AgentTemplateReconcileService["reconcile"];
   resolveSettings?: AgentTemplateReconcileService["resolveSettings"];
   resolveProvisioningSettings?: AgentTemplateReconcileService["resolveProvisioningSettings"];
+  resolveMerged?: AgentTemplateReconcileService["resolveMerged"];
+  /** Config-ux 6.2: the no-write preview behind the Sync with template page. */
+  preview?: AgentTemplateReconcileService["preview"];
+  /** Config-ux 6.2: the one-off sync a confirmed preview runs. */
+  sync?: AgentTemplateReconcileService["sync"];
 }
 
 export interface CreateAgentDeps {
@@ -1077,6 +1156,11 @@ export async function createAgent(
       ? undefined
       : input.restrictSlackToMembersRaw === "true";
   let restrictSlackToMembers = explicitRestrictSlack ?? false;
+  // Same precedence for reviewOnRequest: an explicit value wins, else the
+  // template's setting, else the column default (left unset).
+  let reviewOnRequest: boolean | undefined = input.reviewOnRequest;
+  // Template values this create actually seeded, recorded as last applied.
+  let templateApplied: Record<string, unknown> | undefined;
   const ownerEmail = input.ownerEmail?.trim().toLowerCase() || undefined;
 
   let txResult: CreateAgentTxOutcome;
@@ -1118,7 +1202,8 @@ export async function createAgent(
         }
 
         if (
-          explicitRestrictSlack === undefined &&
+          (explicitRestrictSlack === undefined ||
+            input.reviewOnRequest === undefined) &&
           !input.templateDetached &&
           deps.templateReconcile?.resolveSettings
         ) {
@@ -1126,8 +1211,22 @@ export async function createAgent(
             { accountId, specialty },
             tx,
           );
-          restrictSlackToMembers =
-            settings.restrictSlackToMembers ?? restrictSlackToMembers;
+          const applied: Record<string, unknown> = {};
+          if (
+            explicitRestrictSlack === undefined &&
+            typeof settings.restrictSlackToMembers === "boolean"
+          ) {
+            restrictSlackToMembers = settings.restrictSlackToMembers;
+            applied.restrictSlackToMembers = settings.restrictSlackToMembers;
+          }
+          if (
+            input.reviewOnRequest === undefined &&
+            typeof settings.reviewOnRequest === "boolean"
+          ) {
+            reviewOnRequest = settings.reviewOnRequest;
+            applied.reviewOnRequest = settings.reviewOnRequest;
+          }
+          if (Object.keys(applied).length > 0) templateApplied = applied;
         }
 
         const agent = await deps.agentService.create(
@@ -1136,8 +1235,13 @@ export async function createAgent(
             selfHosted: !inCluster,
             specialty,
             restrictSlackToMembers,
+            ...(reviewOnRequest !== undefined ? { reviewOnRequest } : {}),
+            ...(input.reviewRetentionDays !== undefined
+              ? { reviewRetentionDays: input.reviewRetentionDays }
+              : {}),
             accountId,
             ...(ownerEmail !== undefined ? { ownerEmail } : {}),
+            ...(templateApplied ? { templateApplied } : {}),
             ...(input.templateDetached ? { templateDetached: true } : {}),
           },
           tx,

@@ -1,0 +1,131 @@
+/**
+ * runtime/runtime-credentials.ts
+ *
+ * The agent's runtime-only credentials (the Slack bot and app tokens first),
+ * fetched from the admin API's `GET /agents/{id}/runtime-credentials/resolved`
+ * with the runtime-kind key (admin/src/agent-runtime-credentials.ts), the same
+ * way the MCP proxy fetches `mcp-servers/resolved`.
+ *
+ * Resolution order: a non-empty record value wins; otherwise the env bundle
+ * value is used (withRuntimeCredentials). syncConfig() applies the merged env
+ * to process.env, so every reader of SLACK_BOT_TOKEN/SLACK_APP_TOKEN (Slack
+ * startup, the Slack MCP backend) sees the record value when there is one and
+ * the bundle value until the agent is migrated.
+ *
+ * Log lines carry a status code at most, never a value.
+ */
+
+export type RuntimeCredentialValues = Record<string, string>;
+
+/**
+ * The env a reader should use: the bundle env with every non-empty record
+ * value laid over it. Record first, bundle as the fallback. Pure.
+ */
+export function withRuntimeCredentials(
+  bundleEnv: Readonly<Record<string, string>>,
+  record: Readonly<RuntimeCredentialValues>,
+): Record<string, string> {
+  const out: Record<string, string> = { ...bundleEnv };
+  for (const [name, value] of Object.entries(record)) {
+    if (typeof value === "string" && value !== "") out[name] = value;
+  }
+  return out;
+}
+
+function isStringRecord(v: unknown): v is RuntimeCredentialValues {
+  return (
+    typeof v === "object" &&
+    v !== null &&
+    !Array.isArray(v) &&
+    Object.values(v).every((x) => typeof x === "string")
+  );
+}
+
+export interface RuntimeCredentialSourceOptions {
+  apiUrl: string;
+  agentId: string;
+  /** The runtime-kind key. Held in memory only. */
+  apiKey: string;
+  fetch?: typeof fetch;
+  log?: (message: string) => void;
+}
+
+/**
+ * Fetches the record and remembers the last good answer, so a failed fetch
+ * keeps the current values instead of falling back to a stale bundle value.
+ */
+export class RuntimeCredentialSource {
+  private readonly url: string;
+  private readonly apiKey: string;
+  private readonly fetchFn: typeof fetch;
+  private readonly log: (message: string) => void;
+  private current: RuntimeCredentialValues = {};
+
+  constructor(options: RuntimeCredentialSourceOptions) {
+    this.url = `${options.apiUrl.replace(/\/+$/, "")}/agents/${encodeURIComponent(options.agentId)}/runtime-credentials/resolved`;
+    this.apiKey = options.apiKey;
+    this.fetchFn = options.fetch ?? fetch;
+    this.log = options.log ?? ((m) => console.warn(m));
+  }
+
+  /** The last good values (empty before the first successful fetch). */
+  values(): RuntimeCredentialValues {
+    return { ...this.current };
+  }
+
+  /**
+   * Fetches the record and returns the values to use. A 404 or 503 (an admin
+   * without the record) means no record: `{}`. Any other failure keeps the
+   * last good values. Never throws.
+   */
+  async refresh(): Promise<RuntimeCredentialValues> {
+    const next = await this.fetchValues();
+    if (next !== null) this.current = next;
+    return this.values();
+  }
+
+  private async fetchValues(): Promise<RuntimeCredentialValues | null> {
+    if (!this.apiKey) return null;
+    let response: Response;
+    try {
+      response = await this.fetchFn(this.url, {
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`,
+          Accept: "application/json",
+        },
+      });
+    } catch {
+      // The error text may echo request details; log nothing more.
+      this.log("[runtime-credentials] fetch failed; keeping current values");
+      return null;
+    }
+    if (response.status === 404 || response.status === 503) {
+      await response.body?.cancel().catch(() => {});
+      return {};
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      this.log(
+        `[runtime-credentials] fetch returned ${response.status}; keeping current values`,
+      );
+      return null;
+    }
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      this.log(
+        "[runtime-credentials] response is not JSON; keeping current values",
+      );
+      return null;
+    }
+    const credentials = (body as { credentials?: unknown } | null)?.credentials;
+    if (!isStringRecord(credentials)) {
+      this.log(
+        "[runtime-credentials] response is malformed; keeping current values",
+      );
+      return null;
+    }
+    return { ...credentials };
+  }
+}

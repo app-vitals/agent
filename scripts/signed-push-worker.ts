@@ -22,8 +22,6 @@ export interface SignedPushWorkerRequest {
   argv: string[];
   cwd: string;
   token: string;
-  /** The requested owner (lowercased), or null. */
-  owner: string | null;
   /** The agent's GitHub App git routes (name and policy). */
   routes: SignedPushGuardRoute[];
   /** The broker's loopback origin, for the fetch rewrite. */
@@ -42,13 +40,11 @@ declare const self: {
 };
 
 self.onmessage = async (event) => {
-  const { argv, cwd, token, owner, routes, brokerOrigin, maxBytes } =
-    event.data;
+  const { argv, cwd, token, routes, brokerOrigin, maxBytes } = event.data;
   try {
     const { repo, gitEnv, recheck } = guardSignedPush({
       argv,
       cwd,
-      owner,
       routes,
       brokerOrigin,
       env: process.env,

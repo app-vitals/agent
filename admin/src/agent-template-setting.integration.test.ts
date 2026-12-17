@@ -145,6 +145,17 @@ describeOrSkip("template setting items (integration)", () => {
     ).toBe(true);
   });
 
+  it("a new agent records the template value it took as applied", async () => {
+    await setSetting(true);
+    const agent = await create({ name: "applied-record" });
+    expect(agent.templateApplied).toEqual({ [SETTING]: true });
+    // getDetail (what the agent page's drift check reads) returns it too.
+    const detail = await new AgentService(prisma, registry as never).getDetail(
+      agent.id,
+    );
+    expect(detail?.templateApplied).toEqual({ [SETTING]: true });
+  });
+
   it("another account's template never applies; the agent's own account's does", async () => {
     const acct = await prisma.account.create({
       data: { name: "A", status: "active", maxAgents: 5 },

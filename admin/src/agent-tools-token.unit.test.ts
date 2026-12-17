@@ -4,6 +4,7 @@ import {
   AgentToolsTokenService,
   TOOLS_TOKEN_ENV_KEY,
 } from "./agent-tools-token.ts";
+import { ApiError } from "./errors.ts";
 
 function setup() {
   const active = new Map<string, { agentId: string; kind: AgentTokenKind }>();
@@ -13,6 +14,7 @@ function setup() {
   const errors: string[] = [];
   let n = 0;
   const failFor = new Set<string>();
+  const unreadable = new Set<string>();
   const svc = new AgentToolsTokenService(
     {
       create: async (agentId: string, _l?: string, kind = "runtime") => {
@@ -25,7 +27,12 @@ function setup() {
       validate: async (raw: string) => active.get(raw) ?? null,
     },
     {
-      getValue: async (agentId: string) => env.get(agentId) ?? null,
+      getValue: async (agentId: string) => {
+        if (unreadable.has(agentId)) {
+          throw new ApiError(500, "failed to decrypt agent env var");
+        }
+        return env.get(agentId) ?? null;
+      },
       patch: async (
         agentId: string,
         e: Record<string, string>,
@@ -39,7 +46,16 @@ function setup() {
     },
     { error: (m: string) => void errors.push(m) },
   );
-  return { svc, active, env, created, patches, errors, failFor };
+  return {
+    svc,
+    active,
+    env,
+    created,
+    patches,
+    errors,
+    failFor,
+    unreadable,
+  };
 }
 
 describe("AgentToolsTokenService.ensureToolsToken", () => {
@@ -77,6 +93,25 @@ describe("AgentToolsTokenService.ensureToolsToken", () => {
     t.active.set("rt", { agentId: "a1", kind: "runtime" });
     t.env.set("a1", "rt");
     expect(await t.svc.ensureToolsToken("a1")).toBe("created");
+  });
+
+  it("does not overwrite a stored value that cannot be decrypted", async () => {
+    const t = setup();
+    t.unreadable.add("a1");
+    await expect(t.svc.ensureToolsToken("a1")).rejects.toBeInstanceOf(ApiError);
+    expect(t.created).toHaveLength(0);
+    expect(t.patches).toHaveLength(0);
+  });
+
+  it("ensureAll records an unreadable stored value as failed", async () => {
+    const t = setup();
+    t.unreadable.add("bad");
+    const r = await t.svc.ensureAll([{ id: "bad" }, { id: "a1" }]);
+    expect(r.created).toEqual(["a1"]);
+    expect(r.failed).toEqual([
+      { agentId: "bad", error: "failed to decrypt agent env var" },
+    ]);
+    expect(t.created.map((c) => c.agentId)).toEqual(["a1"]);
   });
 
   it("ensureAll logs a failure without stopping the rest or leaking tokens", async () => {

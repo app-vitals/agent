@@ -30,13 +30,17 @@ export interface GoogleUserInfo {
 
 // ─── Interface ──────────────────────────────────────────────────────────────
 
+export interface GoogleExchangeCodeParams {
+  code: string;
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+  /** PKCE code verifier matching the challenge sent at login start. */
+  codeVerifier?: string;
+}
+
 export interface GoogleAuthClient {
-  exchangeCode(params: {
-    code: string;
-    clientId: string;
-    clientSecret: string;
-    redirectUri: string;
-  }): Promise<GoogleTokenResponse>;
+  exchangeCode(params: GoogleExchangeCodeParams): Promise<GoogleTokenResponse>;
 
   getUserInfo(accessToken: string): Promise<GoogleUserInfo>;
 }
@@ -62,28 +66,27 @@ export class HttpGoogleAuthClient implements GoogleAuthClient {
     this.fetchFn = opts?.fetchFn ?? fetch;
   }
 
-  async exchangeCode(params: {
-    code: string;
-    clientId: string;
-    clientSecret: string;
-    redirectUri: string;
-  }): Promise<GoogleTokenResponse> {
+  async exchangeCode(
+    params: GoogleExchangeCodeParams,
+  ): Promise<GoogleTokenResponse> {
+    const body = new URLSearchParams({
+      code: params.code,
+      client_id: params.clientId,
+      client_secret: params.clientSecret,
+      redirect_uri: params.redirectUri,
+      grant_type: "authorization_code",
+    });
+    if (params.codeVerifier) body.set("code_verifier", params.codeVerifier);
     const res = await this.fetchFn(GOOGLE_TOKEN_URL, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        code: params.code,
-        client_id: params.clientId,
-        client_secret: params.clientSecret,
-        redirect_uri: params.redirectUri,
-        grant_type: "authorization_code",
-      }),
+      body,
     });
 
     if (!res.ok) {
-      const body = await res.text();
+      const errBody = await res.text();
       throw new GoogleAuthClientError(
-        `Token exchange failed: ${res.status} ${body}`,
+        `Token exchange failed: ${res.status} ${errBody}`,
         res.status,
       );
     }

@@ -376,3 +376,50 @@ describe("getBotIdentity() — missing credential errors", () => {
     ).toThrow(/missing its id/);
   });
 });
+
+describe("GitHubTokenManager repo limit", () => {
+  function limited(names: () => string[] | undefined) {
+    const calls: (string[] | undefined)[] = [];
+    let n = 0;
+    const manager = new GitHubTokenManager({
+      auth: async (p) => {
+        calls.push(p?.repositoryNames);
+        return {
+          token: `t${++n}`,
+          expiresAt: "2099-01-01T00:00:00Z",
+          type: "token",
+          tokenType: "installation",
+        };
+      },
+      installationId: 1,
+      getRepositoryNames: names,
+    });
+    return { manager, calls };
+  }
+
+  it("passes the names, caches while unchanged, re-mints on change", async () => {
+    let names: string[] | undefined = ["b", "a"];
+    const { manager, calls } = limited(() => names);
+    expect(await manager.getToken()).toBe("t1");
+    expect(await manager.getToken()).toBe("t1");
+    names = ["a", "b"]; // reorder only: same limit
+    expect(await manager.getToken()).toBe("t1");
+    names = ["a", "b", "c"];
+    expect(await manager.getToken()).toBe("t2");
+    names = undefined;
+    expect(await manager.getToken()).toBe("t3");
+    expect(calls).toEqual([["b", "a"], ["a", "b", "c"], undefined]);
+  });
+
+  it("a refusal mints nothing and keeps no wider token reachable", async () => {
+    let refuse = false;
+    const { manager, calls } = limited(() => {
+      if (refuse) throw new Error("refused");
+      return ["a"];
+    });
+    await manager.getToken();
+    refuse = true;
+    await expect(manager.getToken()).rejects.toThrow("refused");
+    expect(calls).toHaveLength(1);
+  });
+});

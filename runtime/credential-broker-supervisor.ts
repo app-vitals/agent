@@ -54,8 +54,6 @@ export interface CredentialBrokerSupervisorOptions {
   apiKey: string;
   /** Loopback port for the broker; 0 picks an ephemeral one. */
   port?: number;
-  /** The agent workspace; `gh` route commands must run inside it. */
-  workspaceDir?: string;
   /**
    * Absolute path of the gh unix socket the broker serves
    * (credential-broker-gh-socket.ts). Absent: no socket.
@@ -99,9 +97,6 @@ export class CredentialBrokerSupervisor {
           agentId: options.agentId,
           apiKey: options.apiKey,
           port: options.port ?? CREDENTIAL_BROKER_DEFAULT_PORT,
-          ...(options.workspaceDir
-            ? { workspaceDir: options.workspaceDir }
-            : {}),
           runtimeEnv: pickBrokerRuntimeEnv(options.runtimeEnv ?? process.env),
           ...(options.ghSocketPath
             ? { ghSocketPath: options.ghSocketPath }

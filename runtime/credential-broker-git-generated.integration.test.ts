@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { generateGitCredentialRoute } from "@app-vitals/agent-admin/default-credential-routes";
+import { generateGitCredentialRoute } from "../admin/src/default-credential-routes.ts";
 import {
   type BrokerRoute,
   createCredentialBrokerHandler,
@@ -129,7 +129,6 @@ beforeAll(async () => {
 
   const generated = generateGitCredentialRoute({
     repos: REPOS,
-    hasGitHubApp: false,
   });
   if (!generated) throw new Error("expected a generated git route");
   const route: BrokerRoute = {

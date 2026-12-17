@@ -2,9 +2,8 @@
  * runtime/credential-broker-signed-push.ts
  *
  * The broker's signed-push endpoint: `POST /_signed-push` with
- * `{ cwd, args, owner?, maxBytes? }`. The git wrapper (scripts/bin/git) sends
- * it instead of running scripts/signed-push.ts with the org token, so the
- * Git Data API replay runs here with the owner's token from the in-memory
+ * `{ cwd, args, maxBytes? }`. The git wrapper (scripts/bin/git) sends
+ * it, so the Git Data API replay runs here with the owner's token from the in-memory
  * AppTokenStore and the child never holds a token. The response is
  * `{ exitCode, stdout, stderr }` with the helper's text verbatim (refusals
  * included), run through the credential redactor.
@@ -23,7 +22,7 @@
 import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { CredentialRoutePolicy } from "./credential-broker-policy.ts";
-import { ownerFromRemoteUrl, validateOwner } from "./gh-token-files.ts";
+import { ownerFromRemoteUrl, repoSlugFromRemoteUrl } from "./github-remote.ts";
 
 export const SIGNED_PUSH_PATH: string = "/_signed-push";
 
@@ -34,7 +33,6 @@ const MAX_ARG_LENGTH = 4096;
 export interface SignedPushRequest {
   cwd: string;
   args: string[];
-  owner: string | null;
   maxBytes?: number;
 }
 
@@ -92,15 +90,6 @@ export function parseSignedPushRequest(
   ) {
     return null;
   }
-  let owner: string | null = null;
-  if (b.owner !== undefined && b.owner !== null && b.owner !== "") {
-    if (typeof b.owner !== "string") return null;
-    try {
-      owner = validateOwner(b.owner);
-    } catch {
-      return null;
-    }
-  }
   let maxBytes: number | undefined;
   if (b.maxBytes !== undefined) {
     if (
@@ -115,7 +104,6 @@ export function parseSignedPushRequest(
   return {
     cwd: b.cwd,
     args: b.args as string[],
-    owner,
     ...(maxBytes !== undefined ? { maxBytes } : {}),
   };
 }
@@ -141,12 +129,8 @@ export async function isGitRepoDir(cwd: string): Promise<boolean> {
   }
 }
 
-/**
- * The org of the push's remote (first positional argument, else `origin`), or
- * null when the remote is missing or not an https://github.com URL. The worker's
- * guard re-checks the remote authoritatively.
- */
-export async function pushRemoteOwner(
+/** The push remote's URL (first positional argument, else `origin`), or null. */
+async function pushRemoteUrl(
   cwd: string,
   args: string[],
 ): Promise<string | null> {
@@ -164,10 +148,39 @@ export async function pushRemoteOwner(
       },
     });
     const out = await new Response(proc.stdout).text();
-    return (await proc.exited) === 0 ? ownerFromRemoteUrl(out) : null;
+    return (await proc.exited) === 0 ? out : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * The org of the push's remote (first positional argument, else `origin`), or
+ * null when the remote is missing or not an https://github.com URL. The worker's
+ * guard re-checks the remote authoritatively.
+ */
+export async function pushRemoteOwner(
+  cwd: string,
+  args: string[],
+): Promise<string | null> {
+  const url = await pushRemoteUrl(cwd, args);
+  return url === null ? null : ownerFromRemoteUrl(url);
+}
+
+/** The `owner/repo` of the push's remote, or null; for the audit line only. */
+export async function pushRemoteTarget(
+  cwd: string,
+  args: string[],
+): Promise<string | null> {
+  const url = await pushRemoteUrl(cwd, args);
+  return url === null ? null : repoSlugFromRemoteUrl(url);
+}
+
+/** What a signed push reports to the broker's audit line. */
+export interface SignedPushAudit {
+  /** `owner/repo` of the push remote; null when it could not be resolved. */
+  target: string | null;
+  outcome: "pushed" | "failed";
 }
 
 export interface SignedPushHandlerOptions {
@@ -175,13 +188,17 @@ export interface SignedPushHandlerOptions {
   run: SignedPushRunner;
   /** Defaults to isGitRepoDir. */
   isRepo?: (cwd: string) => Promise<boolean>;
-  /** Org of the push remote, used when the request carries no owner hint. Defaults to pushRemoteOwner. */
+  /** Org of the push remote. Defaults to pushRemoteOwner. */
   remoteOwner?: (cwd: string, args: string[]) => Promise<string | null>;
   redact: (s: string) => string;
   /** The agent's GitHub App git routes. Defaults to none (every push refused by the worker guard). */
   routes?: readonly SignedPushRoute[];
   /** The broker's origin. Defaults to the request URL's origin. */
   brokerOrigin?: string;
+  /** `owner/repo` of the push remote, for the audit line. Defaults to pushRemoteTarget. */
+  remoteTarget?: (cwd: string, args: string[]) => Promise<string | null>;
+  /** Called once per push that reached the runner stage or failed for lack of a token. */
+  onAudit?: (audit: SignedPushAudit) => void;
 }
 
 function reply(status: number, body: SignedPushResponse | { error: string }) {
@@ -228,50 +245,44 @@ export async function handleSignedPush(
       stderr: options.redact(stderr),
     });
 
-  if (parsed.owner === null && options.appTokens.isEmpty) {
+  if (options.appTokens.isEmpty) {
     return reply(200, { exitCode: 0, stdout: "", stderr: "", fallback: true });
   }
-  // The push remote names the org; a hint that disagrees is refused by the guard.
-  let owner = parsed.owner;
+  // The push remote names the org.
+  const owner = await (options.remoteOwner ?? pushRemoteOwner)(
+    parsed.cwd,
+    parsed.args,
+  );
   if (owner === null) {
-    owner = await (options.remoteOwner ?? pushRemoteOwner)(
-      parsed.cwd,
-      parsed.args,
+    return out(
+      1,
+      "",
+      "signed-push: the push remote is not an https://github.com URL\n",
     );
-    if (owner === null) {
-      return out(
-        1,
-        "",
-        "signed-push: the push remote is not an https://github.com URL\n",
-      );
-    }
   }
   const token = options.appTokens.tokenFor(owner);
   if (token === null) {
-    if (options.appTokens.isEmpty) {
-      return reply(200, {
-        exitCode: 0,
-        stdout: "",
-        stderr: "",
-        fallback: true,
-      });
-    }
     return out(
       1,
       "",
       `signed-push: no GitHub App installation token for org '${owner}' held by the credential broker.`,
     );
   }
+  const target = await (options.remoteTarget ?? pushRemoteTarget)(
+    parsed.cwd,
+    parsed.args,
+  ).catch(() => null);
   try {
     const { message } = await options.run({
       ...parsed,
-      owner,
       token,
       routes: [...(options.routes ?? [])],
       brokerOrigin: options.brokerOrigin ?? new URL(req.url).origin,
     });
+    options.onAudit?.({ target, outcome: "pushed" });
     return out(0, `${message}\n`, "");
   } catch (err) {
+    options.onAudit?.({ target, outcome: "failed" });
     const message = err instanceof Error ? err.message : String(err);
     return out(1, "", `${message}\n`);
   }
@@ -353,7 +364,6 @@ export function createWorkerSignedPushRunner(
         argv: request.args,
         cwd: request.cwd,
         token: request.token,
-        owner: request.owner,
         routes: request.routes,
         brokerOrigin: request.brokerOrigin,
         ...(request.maxBytes !== undefined

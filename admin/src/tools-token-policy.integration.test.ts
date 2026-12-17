@@ -23,8 +23,9 @@ import { type AdminDeps, createAdminApp } from "./agents-api.ts";
 import { createAgentRuntimeApp } from "./api.ts";
 import { NoopChatServiceProvisioningClient } from "./chat-service-provisioning-client.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
-import { makeTokenCrypto } from "./token-crypto.ts";
 import { defaultAccountId } from "./test-support/fixture-account.ts";
+import { makeTokenCrypto } from "./token-crypto.ts";
+import { RUNTIME_TOKEN_POLICY } from "./tools-token-policy.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -264,6 +265,39 @@ describeOrSkip("tools-kind token policy (integration)", () => {
         {},
       );
       expect(patch.status).not.toBe(403);
+    });
+  });
+
+  describe("runtime-kind policy in enforce mode", () => {
+    const saved = process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
+    beforeEach(() => {
+      process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "enforce";
+    });
+    afterEach(() => {
+      if (saved === undefined)
+        delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
+      else process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = saved;
+    });
+
+    it("every call the runtime makes passes the policy", async () => {
+      for (const r of RUNTIME_TOKEN_POLICY) {
+        const path = r.path
+          .replace("{id}", agentId)
+          .replace(/\{[^}]+\}/g, "some-id");
+        const res = await call(runtimeToken, r.method, path, {});
+        expect(`${r.method} ${r.path} ${res.status}`).not.toEndWith(" 403");
+      }
+    });
+
+    it("an unlisted route and old denylist entries are 403", async () => {
+      expect(
+        (await call(runtimeToken, "GET", `/agents/${agentId}/cron-runs/stats`))
+          .status,
+      ).toBe(403);
+      expect(
+        (await call(runtimeToken, "POST", `/agents/${agentId}/tokens`, {}))
+          .status,
+      ).toBe(403);
     });
   });
 });

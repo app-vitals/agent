@@ -12,30 +12,34 @@
  * runtime-only resolved endpoint. Validation messages name fields, never
  * values.
  *
- * Platform routes (CREDENTIAL-HIDING-10.1): list() and listResolved() also
- * return the routes of every platform group switched on for the agent (an
- * AgentCredentialRouteGroup row; off by default), generated from code by
+ * Platform routes (CREDENTIAL-HIDING-10.1, on for every agent since 11.1):
+ * list() and listResolved() also return the routes of every platform group
+ * for every agent, new or existing, with no operator step and no per-agent
+ * switch, generated from code by
  * generatePlatformCredentialRoutes (default-credential-routes.ts). They have
  * no stored row: their id is `platform:<name>`, so update and delete answer
- * 404, and createdAt/updatedAt are when the group was switched on. The `api`
+ * 404, and createdAt/updatedAt are the agent's createdAt. The `api`
  * group's routes need the platform upstream URLs (a route with no URL is left
- * out); the `git` group's upstream is fixed, so it needs none.
+ * out); the `git` and `gh` groups' upstreams are fixed, so they need none.
  *
  * Collision rule: a generated route wins over a stored route of the same
- * name. While the group is on, the stored row is left out of both views
+ * name. Since the groups are always on, the stored row is left out of both views
  * (kept in the DB, unchanged, still updatable and deletable by id) and it
- * returns when the group is switched off. Who may call `resolved` is decided
+ * is not served while a generated route of that name exists. Who may call `resolved` is decided
  * by the endpoint and is the same for generated and stored routes.
  */
 
+import {
+  PLATFORM_SOURCE_PREFIX,
+  platformCredentialSource,
+} from "@app-vitals/agent-lib/credential-source";
 import type { Prisma, PrismaClient } from "../prisma/client/client.ts";
-import { MASKED_CREDENTIAL } from "./agent-mcp-servers.ts";
+import { MASKED_CREDENTIAL } from "./agent-mcp-server-contract.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 import {
   generatePlatformCredentialRoutes,
   PLATFORM_CREDENTIAL_ROUTE_GROUPS,
   PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX,
-  type PlatformCredentialRouteGroup,
   type PlatformCredentialRouteUrls,
   type PlatformGitRouteOptions,
 } from "./default-credential-routes.ts";
@@ -45,7 +49,11 @@ import {
   NotFoundError,
   UnprocessableEntityError,
 } from "./errors.ts";
-import type { TokenCrypto } from "./token-crypto.ts";
+import {
+  failSecretRead,
+  SecretDecryptError,
+  type TokenCrypto,
+} from "./token-crypto.ts";
 
 export { MASKED_CREDENTIAL };
 
@@ -58,6 +66,7 @@ export type CredentialRouteKind = (typeof CREDENTIAL_ROUTE_KINDS)[number];
 // biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const CREDENTIAL_SOURCE_KINDS = [
   "agent-env",
+  "platform",
   "github-app",
   "literal",
 ] as const;
@@ -120,6 +129,8 @@ export interface ValidatedCredentialRoute {
 export interface ValidateCredentialRouteOptions {
   /** A literal is already stored and may be kept when no value is sent. */
   keepLiteral?: boolean;
+  /** Accept `platform:NAME`: for checking generated routes, never request input. */
+  allowPlatform?: boolean;
 }
 
 interface AgentCredentialRouteRow {
@@ -135,6 +146,24 @@ interface AgentCredentialRouteRow {
   enabled: boolean;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/** Warning returned with a route whose source is the deprecated `agent-env:`. */
+export const AGENT_ENV_DEPRECATION_WARNING: string =
+  "The agent-env credential source is deprecated. Use a literal credential (or github-app for git and gh routes) instead; agent-env routes keep working for now.";
+
+/** The part of a route the warnings look at. */
+export interface CredentialRouteWarningInput {
+  credentialSource: string;
+}
+
+/** Warnings for a route write: non-empty only for an `agent-env:` source. */
+export function credentialRouteWarnings(
+  view: CredentialRouteWarningInput,
+): string[] {
+  return view.credentialSource.startsWith("agent-env:")
+    ? [AGENT_ENV_DEPRECATION_WARNING]
+    : [];
 }
 
 /** Read shape: never carries the literal. */
@@ -336,8 +365,19 @@ export function parseCredentialRoutePolicy(
     : { methods: outMethods, paths: outPaths };
 }
 
-/** Parses `agent-env:KEY`, `github-app` or `literal`; throws 422. */
-export function parseCredentialSource(raw: unknown): {
+export interface ParseCredentialSourceOptions {
+  /** Accept `platform:NAME` (generated routes only). */
+  allowPlatform?: boolean;
+}
+
+/**
+ * Parses `agent-env:KEY`, `github-app` or `literal`; throws 422. `platform:NAME`
+ * is accepted only with `allowPlatform` (generated routes), never from input.
+ */
+export function parseCredentialSource(
+  raw: unknown,
+  opts: ParseCredentialSourceOptions = {},
+): {
   kind: CredentialSourceKind;
   ref: string | null;
 } {
@@ -354,6 +394,13 @@ export function parseCredentialSource(raw: unknown): {
       );
     }
     return { kind: "agent-env", ref: key };
+  }
+  if (opts.allowPlatform && raw.startsWith(PLATFORM_SOURCE_PREFIX)) {
+    const name = raw.slice(PLATFORM_SOURCE_PREFIX.length);
+    if (!platformCredentialSource(name)) {
+      return fail("credentialSource platform name is not recognised");
+    }
+    return { kind: "platform", ref: name };
   }
   return fail(fmt);
 }
@@ -407,7 +454,9 @@ export function validateCredentialRouteInput(
   }
   const routeKind = kind as CredentialRouteKind;
   const upstream = validateUpstream(routeKind, input.upstream);
-  const source = parseCredentialSource(input.credentialSource);
+  const source = parseCredentialSource(input.credentialSource, {
+    allowPlatform: opts.allowPlatform,
+  });
   if (source.kind === "github-app" && routeKind === "http") {
     fail("credentialSource github-app is only allowed for git and gh routes");
   }
@@ -447,7 +496,9 @@ export function validateCredentialRouteInput(
 // ─── Serializers ──────────────────────────────────────────────────────────────
 
 function sourceString(kind: string, ref: string | null): string {
-  return kind === "agent-env" ? `agent-env:${ref ?? ""}` : kind;
+  return kind === "agent-env" || kind === "platform"
+    ? `${kind}:${ref ?? ""}`
+    : kind;
 }
 
 /** The policy as the JSON column value. */
@@ -528,101 +579,51 @@ export class AgentCredentialRouteService {
     private platform?: AgentCredentialRoutePlatformOptions,
   ) {}
 
-  /** Platform groups switched on for the agent, by name. */
-  async listPlatformGroups(
-    agentId: string,
-  ): Promise<PlatformCredentialRouteGroup[]> {
-    const rows = await this.prisma.agentCredentialRouteGroup.findMany({
-      where: { agentId },
-      orderBy: { name: "asc" },
-    });
-    return rows
-      .map((r) => r.name)
-      .filter((n): n is PlatformCredentialRouteGroup =>
-        (PLATFORM_CREDENTIAL_ROUTE_GROUPS as readonly string[]).includes(n),
-      );
-  }
-
-  /**
-   * Switches a platform group on or off for the agent (idempotent) and
-   * returns the groups now on. 422 on an unknown group or agent.
-   */
-  async setPlatformGroup(
-    agentId: string,
-    group: string,
-    enabled: boolean,
-  ): Promise<PlatformCredentialRouteGroup[]> {
-    if (
-      !(PLATFORM_CREDENTIAL_ROUTE_GROUPS as readonly string[]).includes(group)
-    ) {
-      fail(
-        `group must be one of ${PLATFORM_CREDENTIAL_ROUTE_GROUPS.join(", ")}`,
-      );
-    }
-    if (enabled) {
-      const agent = await this.prisma.agent.findUnique({
-        where: { id: agentId },
-        select: { id: true },
-      });
-      if (!agent) fail("agent not found");
-      await this.prisma.agentCredentialRouteGroup.upsert({
-        where: { agentId_name: { agentId, name: group } },
-        create: { agentId, name: group, createdAt: this.clock.now() },
-        update: {},
-      });
-    } else {
-      await this.prisma.agentCredentialRouteGroup.deleteMany({
-        where: { agentId, name: group },
-      });
-    }
-    return this.listPlatformGroups(agentId);
-  }
-
-  /** The agent's repos and whether it has a GitHub App, for the git group. */
+  /** The agent's repos and marketplace sources, for the git group. */
   private async gitRouteOptions(
     agentId: string,
+    repos: string[],
   ): Promise<PlatformGitRouteOptions> {
-    const [agent, apps] = await Promise.all([
-      this.prisma.agent.findUnique({
-        where: { id: agentId },
-        select: { repos: true },
-      }),
-      this.prisma.agentGitHubApp.count({ where: { agentId } }),
-    ]);
-    return { repos: agent?.repos ?? [], hasGitHubApp: apps > 0 };
+    // Marketplace repos are fetch-only; read now so a change shows on the next read.
+    const marketplaces = await this.prisma.agentMarketplace.findMany({
+      where: { agentId, enabled: true },
+      select: { source: true },
+    });
+    return {
+      repos,
+      marketplaceSources: marketplaces.map((m) => m.source),
+    };
   }
 
   /**
    * The generated routes of the agent's switched-on groups, as read views.
    * Without platform URLs the `api` group generates nothing, while the
-   * `git` group (fixed upstream) is still generated. A route whose
+   * `git` and `gh` groups (fixed upstreams) are still generated. A route whose
    * definition does not validate (e.g. a malformed URL) is left out.
    */
   private async platformViews(
     agentId: string,
   ): Promise<AgentCredentialRouteView[]> {
-    const groups = await this.prisma.agentCredentialRouteGroup.findMany({
-      where: { agentId },
-      orderBy: { name: "asc" },
+    const agent = await this.prisma.agent.findUnique({
+      where: { id: agentId },
+      select: { repos: true, createdAt: true },
     });
+    if (!agent) return [];
     const views: AgentCredentialRouteView[] = [];
-    // The git group is built from the agent's repo list and how it
-    // authenticates, read now so a list change shows on the next read.
-    const git = groups.some((g) => g.name === "git")
-      ? await this.gitRouteOptions(agentId)
-      : undefined;
-    for (const group of groups) {
+    // The git group is built from the agent's repo list, read now so a list change shows on the next read.
+    const git = await this.gitRouteOptions(agentId, agent.repos ?? []);
+    for (const group of PLATFORM_CREDENTIAL_ROUTE_GROUPS) {
       const inputs = generatePlatformCredentialRoutes({
         agentId,
-        groups: [group.name],
+        groups: [group],
         urls: this.platform?.urls ?? {},
-        ...(git ? { git } : {}),
+        git,
       });
       for (const input of inputs) {
         if (views.some((v) => v.name === input.name)) continue;
         let v: ValidatedCredentialRoute;
         try {
-          v = validateCredentialRouteInput(input);
+          v = validateCredentialRouteInput(input, { allowPlatform: true });
         } catch {
           continue;
         }
@@ -637,8 +638,8 @@ export class AgentCredentialRouteService {
           hasLiteral: false,
           policy: v.policy,
           enabled: true,
-          createdAt: group.createdAt,
-          updatedAt: group.createdAt,
+          createdAt: agent.createdAt,
+          updatedAt: agent.createdAt,
         });
       }
     }
@@ -820,7 +821,15 @@ export class AgentCredentialRouteService {
           },
         })),
       );
-    } catch {
+    } catch (err) {
+      if (err instanceof SecretDecryptError) {
+        failSecretRead(
+          err,
+          "AgentCredentialRoute",
+          agentId,
+          "failed to resolve credential routes",
+        );
+      }
       throw new ApiError(500, "failed to resolve credential routes");
     }
   }
@@ -834,7 +843,7 @@ export class AgentCredentialRouteService {
     const row = rows.get(view.id);
     const source = row
       ? { kind: row.sourceKind, ref: row.sourceRef }
-      : parseCredentialSource(view.credentialSource);
+      : parseCredentialSource(view.credentialSource, { allowPlatform: true });
     if (source.kind === "literal") {
       return row?.literalEncrypted
         ? this.crypto.decrypt(row.literalEncrypted)
@@ -842,6 +851,10 @@ export class AgentCredentialRouteService {
     }
     if (source.kind === "agent-env" && source.ref && this.envs) {
       return this.envs.getValue(agentId, source.ref);
+    }
+    if (source.kind === "platform" && source.ref && this.envs) {
+      const platform = platformCredentialSource(source.ref);
+      return platform ? this.envs.getValue(agentId, platform.tokenVar) : null;
     }
     return null;
   }

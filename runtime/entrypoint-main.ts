@@ -13,20 +13,20 @@
  */
 
 import { join } from "node:path";
-import { makeProcessNonDumpable } from "@app-vitals/agent-runtime/process-hardening";
 import { agentGitHubAppsRef } from "@app-vitals/agent-runtime/agent-github-apps-ref";
 import { applyEnvToProcess } from "@app-vitals/agent-runtime/anthropic-federation-guard";
 import { parseCliArgs } from "@app-vitals/agent-runtime/cli-args";
 import { runEntrypoint } from "@app-vitals/agent-runtime/entrypoint";
 import { buildGitHubAuthDeps } from "@app-vitals/agent-runtime/github-auth-deps";
+import { makeProcessNonDumpable } from "@app-vitals/agent-runtime/process-hardening";
 import {
   ensureDotClaudeSymlink,
   installPlugins,
   runMiseStartup,
 } from "@app-vitals/agent-runtime/setup";
-import { SCRIPTS_BIN } from "@app-vitals/agent-runtime/scripts-bin";
 import { setupGitHubAuth } from "@app-vitals/agent-runtime/setup-github-auth";
 import { HttpShipwrightRuntimeClient } from "@app-vitals/agent-runtime/shipwright-runtime-client";
+import { runToolCacheStartup } from "@app-vitals/agent-runtime/tool-cache-env";
 
 // Before any config or secret is read. Static imports above evaluate first,
 // but none of them load config or secrets at module scope.
@@ -64,9 +64,10 @@ await runEntrypoint({
   applyEnv: (env: Record<string, string>) => applyEnvToProcess(env),
   symlinkDotClaude: ensureDotClaudeSymlink,
   setupGitHubAuth: async () => {
-    await setupGitHubAuth(buildGitHubAuthDeps(agentHome, SCRIPTS_BIN));
+    await setupGitHubAuth(buildGitHubAuthDeps());
   },
   runMiseStartup,
+  runToolCacheStartup: (home: string) => runToolCacheStartup(home),
   installPlugins,
   spawnAgentServer: (cmd: string, args: string[]) => {
     // Detach — let the agent server run as the main process

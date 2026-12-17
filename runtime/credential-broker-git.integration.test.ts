@@ -65,7 +65,7 @@ function pkt(s: string): string {
 
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), "git-forwarder-"));
-  for (const name of ["app", "other"]) {
+  for (const name of ["app", "other", "ro"]) {
     Bun.spawnSync([
       "git",
       "init",
@@ -135,7 +135,15 @@ beforeAll(async () => {
     name: "git",
     kind: "git",
     upstream: `http://127.0.0.1:${upstream.port}`,
-    policy: { methods: ["*"], paths: ["/acme/app"] },
+    policy: {
+      methods: ["*"],
+      paths: ["/acme/app"],
+      // /acme/ro is a fetch-only (marketplace) repo.
+      rules: [
+        { method: "GET", path: "/acme/ro/git-upload-pack" },
+        { method: "POST", path: "/acme/ro/git-upload-pack" },
+      ],
+    },
     credential: SECRET,
   };
   broker = Bun.serve({
@@ -263,5 +271,42 @@ describe("git smart-HTTP forwarder", () => {
       status: 403,
       path: "/acme/other.git/info/refs",
     });
+  });
+
+  it("lets a fetch-only repo be listed and cloned but denies a push", async () => {
+    const ls = await git(["ls-remote", "https://github.com/acme/ro.git"]);
+    expect(ls.status).toBe(0);
+    expect(
+      (
+        await git([
+          "clone",
+          "https://github.com/acme/ro.git",
+          join(root, "ro-clone"),
+        ])
+      ).status,
+    ).toBe(0);
+
+    const work = join(root, "ro-work");
+    Bun.spawnSync(["mkdir", "-p", work]);
+    await git(["init", "-b", "main"], work);
+    writeFileSync(join(work, "x.txt"), "x\n");
+    await git(["add", "."], work);
+    await git(["commit", "-m", "x"], work);
+    await git(
+      ["remote", "add", "origin", "https://github.com/acme/ro.git"],
+      work,
+    );
+    const push = await git(["push", "origin", "main"], work);
+    expect(push.status).not.toBe(0);
+    expect(push.err).toContain("403");
+    const bare = Bun.spawnSync([
+      "git",
+      "-C",
+      join(root, "ro.git"),
+      "rev-parse",
+      "--verify",
+      "main",
+    ]);
+    expect(bare.exitCode).not.toBe(0);
   });
 });

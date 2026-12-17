@@ -169,6 +169,23 @@ describe("credential broker: policy", () => {
     });
   });
 
+  it("does not serve a gh route over HTTP (it is served on the gh socket)", async () => {
+    const h = harness({
+      routes: [
+        {
+          ...ROUTE,
+          name: "gh",
+          kind: "gh",
+          policy: { methods: ["*"], paths: ["/**"] },
+        },
+      ],
+    });
+    const res = await h.call("/gh/exec", { method: "POST", body: "{}" });
+    expect(res.status).toBe(404);
+    expect(h.seen).toHaveLength(0);
+    expect(h.audit[0]).toMatchObject({ decision: "unknown-route" });
+  });
+
   it("returns 503 when the route has no credential value", async () => {
     const h = harness({ routes: [{ ...ROUTE, credential: null }] });
     const res = await h.call("/tasks/tasks");
@@ -340,15 +357,21 @@ describe("git routes", () => {
   });
 });
 
-describe("GET /_status", () => {
-  it("lists only routes holding a credential, never a value", async () => {
-    const { call } = harness({
-      routes: [ROUTE, { ...ROUTE, name: "empty", credential: null }],
+describe("a route without a credential", () => {
+  it("answers 503 with a clear error naming the route, never calling upstream", async () => {
+    const h = harness({ routes: [{ ...ROUTE, credential: null }] });
+    const res = await h.call("/tasks/tasks", { method: "GET" });
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({
+      error: 'credential not available for route "tasks"',
     });
-    const res = await call("/_status");
-    expect(res.status).toBe(200);
-    const text = await res.text();
-    expect(JSON.parse(text)).toEqual({ credentialed: ["tasks"] });
-    expect(text).not.toContain(SECRET);
+    expect(h.seen).toEqual([]);
+    expect(h.audit[0]).toMatchObject({ decision: "unavailable", status: 503 });
+  });
+
+  it("has no status endpoint listing credentialed routes", async () => {
+    const h = harness();
+    const res = await h.call("/_status");
+    expect(res.status).toBe(404);
   });
 });

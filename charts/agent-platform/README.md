@@ -6,7 +6,7 @@ It renders nothing on its own; consumers add it as a dependency (see [docs/libra
 ```yaml
 dependencies:
   - name: agent-platform
-    version: 0.5.1
+    version: 0.6.0
     repository: https://app-vitals.github.io/agent
 ```
 
@@ -51,6 +51,13 @@ release-derived names are whatever the consumer defines.
   `agent.claudePolicy.configMapName`, `agent.claudePolicy.json`,
   `validate`, `validate.claudePolicy`, `validate.anthropicFederation`,
   `validate.templateSeed`
+
+## Console origin check
+
+`admin.consoleOriginCheck` (`off`, `log` or `enforce`; empty uses the service default, `enforce`) sets
+`SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK`: the same-origin check on the console's cookie-authenticated
+POST/PUT/PATCH/DELETE routes. `log` allows every request and logs each one `enforce` would refuse. Set
+`admin.appBaseUrl` when the public origin differs from the request host (`enforce` is the default; `log` or `off` opt out).
 
 ## Manifests
 
@@ -115,7 +122,7 @@ off). A consumer calls it from a one-line file under its own `templates/`, e.g.
   `whisper.service`. The pod runs non-root with `HOME=/cache` on an `emptyDir`
   and a readiness probe on `GET /health`, so an `agent.voice.whisper.image`
   override must serve `/health` (the default is
-  `onerahmet/openai-whisper-asr-webservice:v2.0.1`).
+  `ghcr.io/app-vitals/mirror/onerahmet/openai-whisper-asr-webservice:v2.0.1`).
 - Voice (`agent.voice.enabled`): `voice.secret`
 
 They read the consumer's `chat.*`, `agent.voice.*`, `cloudSqlProxy.*`,

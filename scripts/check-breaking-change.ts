@@ -18,7 +18,9 @@
  * (`squawk --reporter json`), and only findings whose rule is in
  * SQUAWK_BREAKING_RULES count as breaking, plus any `CREATE UNIQUE INDEX`
  * on a table the migration does not itself create (checked directly; squawk
- * does not flag it as a unique constraint). Lock,
+ * does not flag it as a unique constraint), plus any data-changing UPDATE,
+ * DELETE or TRUNCATE (ON DELETE / ON UPDATE referential actions excepted, as
+ * is an unconditional backfill of a column the same migration adds). Lock,
  * downtime and style rules are
  * never consulted: they flag purely additive migrations. A Prisma schema
  * change (PRISMA_SCHEMA_PATHS) is covered when the same PR changes a migration
@@ -39,11 +41,24 @@
  * Summary-only or no changes pass; a file unreadable or unparseable at either
  * revision fails closed.
  *
+ * Workspace templates (runtime/workspace/*.template and
+ * agent-types/<type>/templates/*) are classified by classifyTemplates: a
+ * removed or renamed template file, or a removed required `{{NAME}}`
+ * placeholder, is breaking; any other edit (wording, additions, a new file) is
+ * non-breaking. An unreadable template at either revision fails closed.
+ *
+ * Major marker: when any classifier verdict is "breaking" (not merely
+ * unclassified, clean or failed), the PR must also carry a major marker: a
+ * `!` after the type in the title (`feat!:`, `feat(x)!:`) or a
+ * `BREAKING CHANGE:` footer line in the body (hasMajorMarker). A missing
+ * marker fails the gate next to the pairing result; a missing PR_TITLE or
+ * PR_BODY input fails closed. Clean and non-contract PRs never read them.
+ *
  * Public repo: output only ever says HOW MANY downstream tasks are missing,
  * never which repos, and no URL or response body is ever printed.
  *
  * Env: GITHUB_EVENT_NAME, GITHUB_REPOSITORY, PR_NUMBER, PR_BASE_SHA,
- * PR_HEAD_SHA, SHIPWRIGHT_TASK_STORE_URL, SHIPWRIGHT_TASK_STORE_TOKEN,
+ * PR_HEAD_SHA, PR_TITLE, PR_BODY (read only for a breaking PR), SHIPWRIGHT_TASK_STORE_URL, SHIPWRIGHT_TASK_STORE_TOKEN,
  * DOWNSTREAM_CONSUMERS_URL, DOWNSTREAM_CONSUMERS_KEY (bearer key for the
  * conductor's /api/consumers; optional, sent when set). Fork PRs receive no secrets: when a contract path
  * changed they fail closed (a maintainer re-runs from a branch in this repo);
@@ -149,6 +164,12 @@ export const SQUAWK_BREAKING_RULES: readonly string[] = [
 export const UNIQUE_INDEX_RULE: string = "create-unique-index";
 
 /**
+ * Pseudo-rule reported for data-changing statements (`UPDATE`, `DELETE`,
+ * `TRUNCATE`), which squawk's breaking rules do not flag. Checked directly.
+ */
+export const DATA_CHANGE_RULE: string = "data-changing-statement";
+
+/**
  * Removes `--` line comments and (nested) block comments, leaving quoted
  * strings, quoted identifiers and dollar-quoted bodies intact. An unterminated
  * comment swallows the rest of the input; Postgres rejects that SQL anyway and
@@ -249,6 +270,39 @@ export function hasUniqueIndexCreation(sql: string): boolean {
   return targets.some((t) => !created.has(t));
 }
 
+/**
+ * True when the migration (outside comments) changes data: `UPDATE`,
+ * `DELETE` or `TRUNCATE`. `ON DELETE` / `ON UPDATE` referential actions are
+ * not data changes. The one exemption is an unconditional backfill
+ * `UPDATE "T" SET "new" = "other"` of a column the same migration adds with
+ * `ADD COLUMN`. Single-quoted strings and quoted identifiers are not scanned.
+ */
+export function hasDataChange(sql: string): boolean {
+  const s = stripSqlComments(sql).replace(/'(?:[^']|'')*'/g, "''");
+  const added = new Set(
+    [
+      ...s.matchAll(
+        new RegExp(
+          String.raw`\bADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?(${IDENT})`,
+          "gi",
+        ),
+      ),
+    ].map((m) => normalizeIdent(m[1])),
+  );
+  const backfill = new RegExp(
+    String.raw`^\s*UPDATE\s+(?:ONLY\s+)?${QIDENT}\s+SET\s+(${IDENT})\s*=\s*${IDENT}\s*$`,
+    "i",
+  );
+  return s.split(";").some((stmt) => {
+    const kw = stmt.replace(/"(?:[^"]|"")*"/g, '""');
+    if (/\bTRUNCATE\b/i.test(kw)) return true;
+    if (/(?<!\bON\s+)\bDELETE\b/i.test(kw)) return true;
+    if (!/(?<!\bON\s+)\bUPDATE\b/i.test(kw)) return false;
+    const col = backfill.exec(stmt)?.[1];
+    return col === undefined || !added.has(normalizeIdent(col));
+  });
+}
+
 /** Prisma packages: migrations are classified by squawk, schema by coverage. */
 export const PRISMA_PACKAGES: readonly {
   name: string;
@@ -317,6 +371,29 @@ export function interpretSquawk(
     : { kind: "clean" };
 }
 
+const MAJOR_TITLE = /^\w+(\([^)]*\))?!:/;
+const MAJOR_FOOTER = /^BREAKING[ -]CHANGE:/m;
+
+/** True when the title has `!` before the colon or the body has a BREAKING CHANGE footer line. */
+export function hasMajorMarker(title: string, body: string): boolean {
+  return MAJOR_TITLE.test(title) || MAJOR_FOOTER.test(body.replace(/\r/g, ""));
+}
+
+const MAJOR_FIX =
+  "add `!` after the type in the PR title (for example `feat!: ...`) or a `BREAKING CHANGE:` footer line in the PR body";
+
+/** Marker failure message for a breaking PR, or null when the marker is present. */
+function majorMarkerFailure(
+  env: Record<string, string | undefined>,
+): string | null {
+  const { PR_TITLE: title, PR_BODY: body } = env;
+  if (title === undefined || body === undefined) {
+    return `breaking-change gate: this PR is breaking but the PR title/body input was unavailable, so the major marker could not be checked; failing closed. To pass: ${MAJOR_FIX}.`;
+  }
+  if (hasMajorMarker(title, body)) return null;
+  return `breaking-change gate: this PR is breaking and needs a major marker: ${MAJOR_FIX}.`;
+}
+
 export type Result = { ok: boolean; messages: string[] };
 
 const GENERIC_LOOKUP_FAILURE =
@@ -339,6 +416,15 @@ export function matchContractFiles(files: string[], paths: string[]): string[] {
   return files.filter((f) =>
     norm.some((p) => f === p || f.startsWith(`${p}/`)),
   );
+}
+
+/**
+ * `git diff` args for the changed-file list. `--no-renames` is load-bearing: a
+ * renamed template must list its old path (a delete) so classifyTemplates sees
+ * it gone at head; with rename detection only the new path would be listed.
+ */
+export function changedFilesGitArgs(base: string, head: string): string[] {
+  return ["diff", "--name-only", "--no-renames", `${base}...${head}`];
 }
 
 export function parseDiffNames(output: string): string[] {
@@ -577,6 +663,64 @@ function classifyHelpAnchors(
   }
 }
 
+/** Workspace template files: runtime/workspace/*.template, agent-types/<type>/templates/*. */
+const TEMPLATE_FILE =
+  /^(?:runtime\/workspace\/[^/]+\.template|agent-types\/[^/]+\/templates\/[^/]+)$/;
+
+export function isTemplateFile(file: string): boolean {
+  return TEMPLATE_FILE.test(file);
+}
+
+/** Required placeholders: `{{NAME}}` tokens (whitespace inside the braces ignored). */
+export function templatePlaceholders(source: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of source.matchAll(/\{\{\s*([A-Za-z_][\w.-]*)\s*\}\}/g)) {
+    out.add(m[1] as string);
+  }
+  return out;
+}
+
+export interface TemplateDeps {
+  mergeBase?: (base: string, head: string) => string;
+  readSpec?: (rev: string, path: string) => string | null;
+}
+
+/**
+ * "breaking" when a template file is gone at head (deleted or renamed: the
+ * changed-file list carries both paths) or lost a placeholder it had at the
+ * merge base; "clean" for any other edit or a new file; "failed" on error.
+ * Callers must list renames as a delete plus an add (`--no-renames`).
+ */
+export function classifyTemplates(
+  files: string[],
+  base: string,
+  head: string,
+  deps: TemplateDeps,
+): Classification {
+  const { mergeBase, readSpec } = deps;
+  if (!mergeBase || !readSpec) return "failed";
+  try {
+    const mb = mergeBase(base, head);
+    let verdict: Classification = "clean";
+    for (const f of files) {
+      const before = readSpec(mb, f);
+      const after = readSpec(head, f);
+      if (before === null) continue; // new file
+      if (after === null) {
+        verdict = "breaking";
+        continue;
+      }
+      const now = templatePlaceholders(after);
+      for (const p of templatePlaceholders(before)) {
+        if (!now.has(p)) verdict = "breaking";
+      }
+    }
+    return verdict;
+  } catch {
+    return "failed";
+  }
+}
+
 function classifyExportsTs(
   base: string,
   head: string,
@@ -657,6 +801,7 @@ function classifyMigrations(
       }
       if (v.kind === "breaking") for (const r of v.rules) rules.add(r);
       if (hasUniqueIndexCreation(sql)) rules.add(UNIQUE_INDEX_RULE);
+      if (hasDataChange(sql)) rules.add(DATA_CHANGE_RULE);
     }
   } catch (err) {
     diag?.failWith(err, "squawk");
@@ -756,7 +901,7 @@ async function runGate(
   let touched: string[];
   try {
     // Tests, fixtures, test-support and .d.ts files beneath the exported-source
-    // dirs, and runtime/workspace/*.template files, are not contract changes.
+    // dirs, are not contract changes.
     // Other non-TS files there (JSON tokens, assets, runtime/Dockerfile) stay
     // touched and, unclassified, need pairing.
     touched = matchContractFiles(
@@ -783,6 +928,7 @@ async function runGate(
   const migrations = touched.filter(isMigrationSql);
   const schemas = touched.filter(isSchemaFile);
   const tsInputs = touched.filter(isExportedSurfaceInput);
+  const templates = touched.filter(isTemplateFile);
   // A schema change is classified by a migration in its package (deleted
   // migrations do not count: they are not applied). Without one it is
   // unclassified and needs the normal pairing rule.
@@ -799,9 +945,11 @@ async function runGate(
       !specs.includes(f) &&
       !migrations.includes(f) &&
       !isExportedSurfaceInput(f) &&
+      !templates.includes(f) &&
       (!isSchemaFile(f) || uncovered.includes(f)),
   );
   const lines: string[] = [];
+  let isBreaking = false;
   const failClosed = (message: string) => ({
     code: 1,
     messages: [...lines, message],
@@ -865,6 +1013,19 @@ async function runGate(
         "breaking-change gate: exported TypeScript surface change is non-breaking; no pairing needed.",
       );
     }
+    if (templates.length > 0) {
+      const v = classifyTemplates(templates, base, head, deps);
+      lines.push(verdictLine("templates", v));
+      if (v === "failed") {
+        return failClosed(
+          "breaking-change gate: could not read the workspace templates at the merge base or head; failing closed.",
+        );
+      }
+      verdicts.push(v);
+      clean.push(
+        "breaking-change gate: workspace template change is non-breaking; no pairing needed.",
+      );
+    }
     if (touched.includes(HELP_CATALOGUE_PATH)) {
       const v = classifyHelpAnchors(base, head, deps);
       lines.push(verdictLine("help anchors", v));
@@ -878,6 +1039,7 @@ async function runGate(
         "breaking-change gate: help catalogue adds no anchors; no pairing needed.",
       );
     }
+    isBreaking = verdicts.includes("breaking");
     if (verdicts.every((v) => v === "clean")) {
       return {
         code: 0,
@@ -889,6 +1051,8 @@ async function runGate(
       };
     }
   }
+  const markerFailure = isBreaking ? majorMarkerFailure(env) : null;
+  const markerLines = markerFailure === null ? [] : [markerFailure];
   const prNumber = Number(env.PR_NUMBER);
   const {
     SHIPWRIGHT_TASK_STORE_URL: tsUrl,
@@ -905,7 +1069,7 @@ async function runGate(
     !Number.isInteger(prNumber) ||
     prNumber <= 0
   ) {
-    return { code: 1, messages: [GENERIC_LOOKUP_FAILURE] };
+    return { code: 1, messages: [GENERIC_LOOKUP_FAILURE, ...markerLines] };
   }
   const clients = deps.makeClients?.(env) ?? {
     taskStore: createTaskStoreClient(tsUrl, tsToken),
@@ -915,11 +1079,12 @@ async function runGate(
     evaluate({ repo, prNumber, ...clients }),
   );
   return {
-    code: result.ok ? 0 : 1,
+    code: result.ok && markerFailure === null ? 0 : 1,
     messages: [
       `${touched.length} contract file(s) changed.`,
       ...lines,
       ...result.messages,
+      ...markerLines,
     ],
   };
 }
@@ -1019,7 +1184,7 @@ if (import.meta.main) {
       }
     },
     changedFiles: (base, head) => {
-      const r = spawnSync("git", ["diff", "--name-only", `${base}...${head}`], {
+      const r = spawnSync("git", changedFilesGitArgs(base, head), {
         encoding: "utf8",
         ...child,
       });

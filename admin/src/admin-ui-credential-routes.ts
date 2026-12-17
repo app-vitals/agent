@@ -5,25 +5,36 @@
  * kind, upstream, credential source and whether a credential is available.
  * It never renders a credential value: only the source name and a yes/no.
  *
- * The listing is the end state. The platform group switch rendered under it
- * (`renderCredentialRouteGroupControl`) is TEMPORARY migration tooling and is
- * removed with the rollout (task 11.2): delete that function, its call below,
- * the `groups` field and the POST route in admin-ui.ts.
+ * Custom routes can be added, edited and deleted by callers who can manage
+ * the agent (literal credentials only). The secret is write-only: an input
+ * never carries a value, and leaving it blank on edit keeps the stored one.
+ * Platform-managed routes are never editable. Platform groups are always on,
+ * so there is no switch.
  */
 
+import { credentialSourceTokenVar } from "@app-vitals/agent-lib/credential-source";
 import { escapeHtml } from "./admin-ui-styles.ts";
-import type {
-  AgentCredentialRouteView,
-  CredentialRouteKind,
+import {
+  AGENT_ENV_DEPRECATION_WARNING,
+  type AgentCredentialRouteView,
+  CREDENTIAL_ROUTE_KINDS,
+  type CredentialRouteKind,
+  type CredentialRoutePolicy,
 } from "./agent-credential-routes.ts";
 import { PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX } from "./default-credential-routes.ts";
 
 /** One route as the card renders it. Carries no credential value. */
 export interface CredentialRouteItem {
+  /** Route id; the edit and delete forms address a stored route by it. */
+  id?: string;
+  /** Method allowlist of the policy. */
+  methods?: string[];
+  /** Path allowlist of the policy. */
+  paths?: string[];
   name: string;
   kind: CredentialRouteKind;
   upstream: string;
-  /** `agent-env:KEY`, `github-app` or `literal`. */
+  /** `agent-env:KEY`, `platform:NAME`, `github-app` or `literal`. */
   credentialSource: string;
   /** Generated from code (a platform group) rather than stored. */
   generated: boolean;
@@ -39,28 +50,25 @@ export interface CredentialAvailabilityInput {
   hasGithubApp: boolean;
 }
 
-/** TEMPORARY (task 11.2): a platform group and whether it is on. */
-export interface CredentialRouteGroupItem {
-  name: string;
-  enabled: boolean;
-}
-
-export interface CredentialRoutesCardOptions {
-  /** TEMPORARY (task 11.2): groups with the switch; absent hides the switch. */
-  groups?: readonly CredentialRouteGroupItem[];
-}
-
 export function toCredentialRouteItem(
   view: AgentCredentialRouteView,
   input: CredentialAvailabilityInput,
 ): CredentialRouteItem {
   const source = view.credentialSource;
   let available: boolean;
-  if (source === "github-app") available = input.hasGithubApp;
-  else if (source.startsWith("agent-env:"))
-    available = input.envKeys.has(source.slice("agent-env:".length));
-  else available = view.hasLiteral;
+  // The broker holds a token for an App agent and for a PAT agent alike.
+  if (source === "github-app")
+    available = input.hasGithubApp || input.envKeys.has("GH_TOKEN");
+  else if (source === "literal") available = view.hasLiteral;
+  else {
+    // `agent-env:KEY` or `platform:NAME`: the env var that holds the token.
+    const tokenVar = credentialSourceTokenVar(source);
+    available = tokenVar !== null && input.envKeys.has(tokenVar);
+  }
   return {
+    id: view.id,
+    methods: view.policy.methods,
+    paths: view.policy.paths,
     name: view.name,
     kind: view.kind,
     upstream: view.upstream,
@@ -70,71 +78,184 @@ export function toCredentialRouteItem(
   };
 }
 
-function renderRow(r: CredentialRouteItem): string {
-  return `<tr>
+/** What the card needs to render its controls. */
+export interface CredentialRoutesCardOptions {
+  /** The agent the forms post to. */
+  agentId: string;
+  /** Caller may add, edit and delete custom routes. */
+  canManage: boolean;
+  /** Validation or conflict message from the last submit, shown inline. */
+  error?: string;
+}
+
+const BTN = 'style="font-size:11px;padding:3px 8px"';
+
+function routeKindOptions(selected?: string): string {
+  return CREDENTIAL_ROUTE_KINDS.map(
+    (k) =>
+      `<option value="${k}"${k === selected ? " selected" : ""}>${k}</option>`,
+  ).join("");
+}
+
+/** Shared fields of the add and edit forms. Never renders a secret value. */
+function routeFields(r?: CredentialRouteItem): string {
+  const literal = !r || r.credentialSource === "literal";
+  const valueField = literal
+    ? `<input name="credentialValue" type="password" class="form-input mono" placeholder="${r ? "secret (blank keeps the stored one)" : "secret (write-only)"}" autocomplete="new-password"${r ? "" : " required"} />`
+    : "";
+  return `<input name="name" type="text" class="form-input mono" placeholder="name (e.g. widgets)" value="${escapeHtml(r?.name ?? "")}" required />
+        <select name="kind" class="form-input">${routeKindOptions(r?.kind)}</select>
+        <input name="upstream" type="text" class="form-input mono" placeholder="https://api.example.com" value="${escapeHtml(r?.upstream ?? "")}" required />
+        <input name="methods" type="text" class="form-input mono" placeholder="methods, comma separated (e.g. GET,POST or *)" value="${escapeHtml((r?.methods ?? ["GET"]).join(","))}" required />
+        <textarea name="paths" class="form-input mono" rows="2" placeholder="paths, one per line (e.g. /v1/**)" required>${escapeHtml((r?.paths ?? ["/**"]).join("\n"))}</textarea>
+        ${valueField}`;
+}
+
+function renderRow(
+  r: CredentialRouteItem,
+  opts: CredentialRoutesCardOptions | undefined,
+  editable: boolean,
+): string {
+  let actions = "";
+  if (editable && opts?.canManage && r.id) {
+    const base = `/admin/agents/${escapeHtml(opts.agentId)}/credential-routes/${escapeHtml(r.id)}`;
+    actions = `
+        <form method="POST" action="${base}/delete" style="display:inline">
+          <button type="submit" class="btn btn-danger" ${BTN}>Delete</button>
+        </form>
+        <details style="margin-top:6px">
+          <summary class="btn btn-secondary" style="cursor:pointer;font-size:11px;padding:3px 8px;list-style:none;display:inline-block">Edit</summary>
+          <form method="POST" action="${base}/update" class="edit-credential-route-form" style="display:flex;flex-direction:column;gap:6px;margin-top:6px;min-width:280px">
+            ${routeFields(r)}
+            <button type="submit" class="btn btn-primary" style="align-self:flex-start;font-size:12px">Save</button>
+          </form>
+        </details>`;
+  }
+  const actionCell = editable && opts?.canManage ? `<td>${actions}</td>` : "";
+  return `<tr data-credential-route="${escapeHtml(r.name)}">
               <td>${escapeHtml(r.name)}</td>
               <td>${escapeHtml(r.kind)}</td>
               <td>${escapeHtml(r.upstream)}</td>
               <td>${escapeHtml(r.credentialSource)}</td>
               <td>${r.generated ? "generated" : "custom"}</td>
-              <td data-credential="${r.available ? "available" : "missing"}">${r.available ? "available" : "missing"}</td>
+              <td data-credential="${r.available ? "available" : "missing"}">${r.available ? "available" : "missing"}</td>${actionCell}
             </tr>`;
 }
 
-export function renderCredentialRoutesCard(
-  agentId: string,
-  routes: readonly CredentialRouteItem[],
-  opts?: CredentialRoutesCardOptions,
-): string {
-  const rows =
-    routes.map(renderRow).join("\n") ||
-    `<tr><td colspan="6" class="empty-state">No credential routes.</td></tr>`;
-  return `<div class="card" id="credential-routes-card">
-      <div class="card-title">Credential routes</div>
-      <div class="data-table-wrapper">
-        <table class="data-table" id="credential-routes-table">
-          <thead>
+function tableHead(withActions: boolean): string {
+  return `<thead>
             <tr>
               <th>Name</th>
               <th>Kind</th>
               <th>Upstream</th>
               <th>Source</th>
               <th>Origin</th>
-              <th>Credential</th>
+              <th>Credential</th>${withActions ? "\n              <th></th>" : ""}
             </tr>
-          </thead>
+          </thead>`;
+}
+
+const NO_CUSTOM_ROUTES =
+  "No custom credential routes. Platform routes (task store, admin, chat, git) are managed for you.";
+
+const ADD_HELP =
+  "Literal credentials only. The secret is write-only and never shown again; leave it blank when editing to keep the stored one.";
+
+function renderAddForm(agentId: string): string {
+  const action = `/admin/agents/${escapeHtml(agentId)}/credential-routes`;
+  return `
+      <form method="POST" action="${action}" id="add-credential-route-form" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:flex-start">
+        ${routeFields()}
+        <button type="submit" class="btn btn-primary">Add route</button>
+      </form>
+      <p style="color:var(--vos-text-muted);font-size:12px;margin-top:8px">${escapeHtml(ADD_HELP)}</p>`;
+}
+
+/**
+ * Custom routes are shown to everyone. Generated platform routes are shown
+ * only to platform admins, inside a collapsed section, and are never
+ * editable. Add, edit and delete controls render only when `opts.canManage`.
+ */
+export function renderCredentialRoutesCard(
+  routes: readonly CredentialRouteItem[],
+  isAdmin: boolean,
+  opts?: CredentialRoutesCardOptions,
+): string {
+  const custom = routes.filter((r) => !r.generated);
+  const generated = routes.filter((r) => r.generated);
+  const manage = opts?.canManage === true;
+  const cols = manage ? 7 : 6;
+  const rows =
+    custom.map((r) => renderRow(r, opts, true)).join("\n") ||
+    `<tr><td colspan="${cols}" class="empty-state">${NO_CUSTOM_ROUTES}</td></tr>`;
+  const platformSection =
+    isAdmin && generated.length > 0
+      ? `
+      <details id="credential-routes-platform">
+        <summary>Platform-managed routes</summary>
+        <div class="data-table-wrapper">
+          <table class="data-table" id="credential-routes-platform-table">
+            ${tableHead(false)}
+            <tbody>
+              ${generated.map((r) => renderRow(r, opts, false)).join("\n")}
+            </tbody>
+          </table>
+        </div>
+      </details>`
+      : "";
+  // Generated routes stay agent-env by design and cannot be edited, so only
+  // custom routes count toward the notice.
+  const deprecation = custom.some((r) =>
+    r.credentialSource.startsWith("agent-env:"),
+  )
+    ? `
+      <p class="empty-state" id="credential-routes-agent-env-deprecation">${AGENT_ENV_DEPRECATION_WARNING}</p>`
+    : "";
+  const error = opts?.error
+    ? `<div class="alert alert-error" id="credential-routes-error">${escapeHtml(opts.error)}</div>`
+    : "";
+  return `<div class="card" id="credential-routes-card">
+      <div class="card-title">Credential routes</div>${deprecation}${error}
+      <div class="data-table-wrapper">
+        <table class="data-table" id="credential-routes-table">
+          ${tableHead(manage)}
           <tbody>
             ${rows}
           </tbody>
         </table>
-      </div>
-      ${opts?.groups ? renderCredentialRouteGroupControl(agentId, opts.groups) : ""}
+      </div>${manage && opts ? renderAddForm(opts.agentId) : ""}${platformSection}
     </div>`;
 }
 
-/**
- * TEMPORARY (task 11.2): the on/off control for each platform route group.
- * Posts to POST /admin/agents/:id/credential-route-groups/:group, which only
- * an admin may use. Remove with the rollout; the listing above stays.
- */
-export function renderCredentialRouteGroupControl(
-  agentId: string,
-  groups: readonly CredentialRouteGroupItem[],
-): string {
-  if (groups.length === 0) return "";
-  const forms = groups
-    .map(
-      (
-        g,
-      ) => `<form method="POST" action="/admin/agents/${encodeURIComponent(agentId)}/credential-route-groups/${encodeURIComponent(g.name)}" style="display:inline-block;margin-right:12px">
-          <span>Platform group <strong>${escapeHtml(g.name)}</strong>: ${g.enabled ? "on" : "off"}</span>
-          <input type="hidden" name="enabled" value="${g.enabled ? "false" : "true"}">
-          <button type="submit" class="btn btn-secondary" style="font-size:11px;padding:3px 8px">${g.enabled ? "Switch off" : "Switch on"}</button>
-        </form>`,
-    )
-    .join("\n        ");
-  return `<div id="credential-route-groups" style="margin-top:12px">
-        <div class="field-hint">TEMPORARY migration control: switching a group on generates its routes for this agent; switching it off restores direct access.</div>
-        ${forms}
-      </div>`;
+/** Fields of the add and edit forms, parsed. Carries the secret only in memory. */
+export interface CredentialRouteFormFields {
+  name: string;
+  kind: string;
+  upstream: string;
+  policy: CredentialRoutePolicy;
+  /** Blank input is omitted so an edit keeps the stored secret. */
+  credentialValue?: string;
+}
+
+/** Reads the add/edit form. Validation is left to the service (422). */
+export function readCredentialRouteForm(
+  form: FormData,
+): CredentialRouteFormFields {
+  const text = (k: string) => form.get(k)?.toString() ?? "";
+  const list = (raw: string, sep: RegExp) =>
+    raw
+      .split(sep)
+      .map((v) => v.trim())
+      .filter((v) => v !== "");
+  const value = text("credentialValue");
+  return {
+    name: text("name").trim(),
+    kind: text("kind").trim(),
+    upstream: text("upstream").trim(),
+    policy: {
+      methods: list(text("methods"), /[,\s]+/),
+      paths: list(text("paths"), /\r?\n/),
+    },
+    ...(value === "" ? {} : { credentialValue: value }),
+  };
 }

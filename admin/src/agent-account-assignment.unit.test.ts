@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   reconcileAgentAfterAccountChange,
+  reconcileAgentAfterServicesChange,
   reconcileAgentAfterSpecialtyChange,
 } from "./agent-account-assignment.ts";
 
@@ -128,6 +129,39 @@ describe("reconcileAgentAfterSpecialtyChange", () => {
     });
     expect(await reconcileAgentAfterSpecialtyChange(p, agent)).toContain(
       "specialty updated",
+    );
+  });
+});
+
+describe("services in reconcile targets", () => {
+  it("passes stored services as a normalized list, null as empty", async () => {
+    const p = makeProvisioner();
+    await reconcileAgentAfterServicesChange(p, {
+      ...agent,
+      services: { db: { image: "postgres:16" } },
+    });
+    await reconcileAgentAfterAccountChange(p, { ...agent, services: null });
+    await reconcileAgentAfterAccountChange(p, agent);
+    const targets = p.calls.map((c) => c[0] as Record<string, unknown>);
+    expect(targets[0]?.services).toEqual([
+      {
+        name: "db",
+        image: "postgres:16",
+        environment: {},
+        ports: [],
+        volumes: [],
+      },
+    ]);
+    expect(targets[1]?.services).toEqual([]);
+    expect("services" in (targets[2] ?? {})).toBe(false);
+  });
+
+  it("warns when the services reconcile fails", async () => {
+    const p = makeProvisioner(async () => {
+      throw new Error("boom");
+    });
+    expect(await reconcileAgentAfterServicesChange(p, agent)).toBe(
+      "services updated, but reconciling the agent workload failed: boom",
     );
   });
 });

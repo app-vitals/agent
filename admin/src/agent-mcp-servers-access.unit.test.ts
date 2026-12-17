@@ -1,5 +1,5 @@
 /**
- * Owner-or-admin access matrix for the per-agent MCP server write routes, and
+ * Configure-access matrix (member, owner, admin) for the per-agent MCP server write routes, and
  * server-side authorizedBy. Fakes the services; real auth middleware.
  */
 import { describe, expect, it } from "bun:test";
@@ -33,6 +33,12 @@ const SCOPES: Record<string, CallerScope> = {
     kind: "scoped",
     accountId: "acc1",
     agentIds: [AGENT],
+    role: "member",
+  },
+  "nonmember@example.com": {
+    kind: "scoped",
+    accountId: "acc1",
+    agentIds: [],
     role: "member",
   },
   "other-owner@example.com": {
@@ -124,6 +130,7 @@ describe("MCP server write access", () => {
   const writers: [string, { bearer?: string; email?: string }][] = [
     ["platform admin key", { bearer: "tok-admin" }],
     ["account owner session", { email: "owner@example.com" }],
+    ["member of the agent", { email: "member@example.com" }],
   ];
   for (const [label, auth] of writers) {
     it(`${label} can create, edit and delete`, async () => {
@@ -138,7 +145,7 @@ describe("MCP server write access", () => {
   }
 
   const deniedCallers: [string, { bearer?: string; email?: string }][] = [
-    ["account member", { email: "member@example.com" }],
+    ["account member of a different agent", { email: "nonmember@example.com" }],
     ["owner of another account", { email: "other-owner@example.com" }],
     ["the agent's own key", { bearer: "tok-agent" }],
   ];
@@ -154,7 +161,7 @@ describe("MCP server write access", () => {
     });
   }
 
-  it("builtin Slack writes follow the same owner-or-admin rule", async () => {
+  it("builtin Slack writes follow the same configure rule", async () => {
     const builtin = {
       name: "slack",
       transport: "builtin",
@@ -164,6 +171,7 @@ describe("MCP server write access", () => {
     for (const auth of [
       { bearer: "tok-admin" },
       { email: "owner@example.com" },
+      { email: "member@example.com" },
     ]) {
       const { req, calls } = build();
       expect((await req(auth, "POST", base, builtin)).status).toBe(201);
@@ -178,7 +186,7 @@ describe("MCP server write access", () => {
       expect(calls[0]?.body).toMatchObject({ builtin: "slack" });
     }
     for (const auth of [
-      { email: "member@example.com" },
+      { email: "nonmember@example.com" },
       { email: "other-owner@example.com" },
       { bearer: "tok-agent" },
     ]) {

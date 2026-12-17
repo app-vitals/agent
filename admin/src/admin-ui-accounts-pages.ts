@@ -1,6 +1,6 @@
 /**
  * admin/src/admin-ui-accounts-pages.ts
- * Render functions for the platform-admin Accounts pages (SSP-5.2). Pure
+ * Render functions for the platform-admin All accounts pages (SSP-5.2). Pure
  * string -> string; routes live in admin-ui-accounts.ts.
  */
 
@@ -45,7 +45,7 @@ interface AccountsListPageOpts {
   owners: Map<string, string[]>;
   /** Account selected in the navbar; its row is marked. */
   selectedAccountId?: string;
-  /** Settings sidebar nav; defaults to the base Account/Accounts nav. */
+  /** Settings sidebar nav; defaults to the base Account/All accounts nav. */
   nav?: SettingsNav;
 }
 
@@ -71,10 +71,10 @@ export function renderAccountsListPage(opts: AccountsListPageOpts): string {
           .join("\n");
 
   return renderAdminPage({
-    title: "Accounts — Shipwright Admin",
+    title: "All accounts — Shipwright Admin",
     body: renderSettingsLayout({
       userName: opts.userEmail,
-      title: "Accounts",
+      title: "All accounts",
       nav: opts.nav ?? buildSettingsNav({ accounts: true }),
       active: ADMIN_ACCOUNTS_PATH,
       toolbarPath: "/admin/settings",
@@ -96,7 +96,7 @@ interface AccountDetailPageOpts {
   members: AccountMember[];
   invites: AccountInvite[];
   error?: string;
-  /** Settings sidebar nav; defaults to the base Account/Accounts nav. */
+  /** Settings sidebar nav; defaults to the base Account/All accounts nav. */
   nav?: SettingsNav;
 }
 
@@ -182,7 +182,7 @@ export function renderAccountDetailPage(opts: AccountDetailPageOpts): string {
           .join("\n");
 
   return renderAdminPage({
-    title: `${account.name} — Accounts — Shipwright Admin`,
+    title: `${account.name} — All accounts — Shipwright Admin`,
     body: renderSettingsLayout({
       userName: opts.userEmail,
       title: account.name,

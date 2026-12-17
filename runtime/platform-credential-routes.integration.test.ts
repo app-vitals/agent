@@ -15,30 +15,30 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
-  buildProvisioner,
-  platformCredentialRouteUrls,
-} from "@app-vitals/agent-admin/admin-boot-config";
-import {
-  AgentCredentialRouteService,
-  serializeAgentCredentialRoute,
-} from "@app-vitals/agent-admin/agent-credential-routes";
-import { sanitizeAgentName } from "@app-vitals/agent-admin/agent-manifest";
-import {
-  KubernetesAgentProvisioner,
-  type KubernetesAgentProvisionerConfig,
-} from "@app-vitals/agent-admin/agent-provisioner";
-import { AgentTokenService } from "@app-vitals/agent-admin/agent-tokens";
-import { RecordedKubernetesClient } from "@app-vitals/agent-admin/kubernetes-client";
-import { createAdminPrismaClient } from "@app-vitals/agent-admin/prisma-client";
-import type { ServiceIntegration } from "@app-vitals/agent-admin/service-integration";
-import { defaultAccountId } from "@app-vitals/agent-admin/test-support/fixture-account";
-import { makeTokenCrypto } from "@app-vitals/agent-admin/token-crypto";
-import {
   BROKER_PLACEHOLDER_TOKEN,
   BROKER_ROUTABLE_URL_VARS,
   buildChildEnv,
   setChildEnvBrokerRouting,
 } from "@app-vitals/agent-lib/child-env";
+import {
+  buildProvisioner,
+  platformCredentialRouteUrls,
+} from "../admin/src/admin-boot-config.ts";
+import {
+  AgentCredentialRouteService,
+  serializeAgentCredentialRoute,
+} from "../admin/src/agent-credential-routes.ts";
+import { sanitizeAgentName } from "../admin/src/agent-manifest.ts";
+import {
+  KubernetesAgentProvisioner,
+  type KubernetesAgentProvisionerConfig,
+} from "../admin/src/agent-provisioner.ts";
+import { AgentTokenService } from "../admin/src/agent-tokens.ts";
+import { RecordedKubernetesClient } from "../admin/src/kubernetes-client.ts";
+import { createAdminPrismaClient } from "../admin/src/prisma-client.ts";
+import type { ServiceIntegration } from "../admin/src/service-integration.ts";
+import { defaultAccountId } from "../admin/src/test-support/fixture-account.ts";
+import { makeTokenCrypto } from "../admin/src/token-crypto.ts";
 import { toChildEnvRouting } from "./credential-broker-routes.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
@@ -143,24 +143,34 @@ describeOrSkip("generated platform routes vs the provisioned pod env", () => {
       undefined,
       { urls: platformCredentialRouteUrls(ADMIN_ENV, integrations) },
     );
-    await service.setPlatformGroup(agentId, "api", true);
     // The masked list exactly as the runtime reads it over HTTP.
     const wire = JSON.parse(
       JSON.stringify(
         (await service.list(agentId)).map(serializeAgentCredentialRoute),
       ),
-    ) as Array<{ name: string; upstream: string; credentialSource: string }>;
+    ) as Array<{
+      name: string;
+      kind: string;
+      upstream: string;
+      credentialSource: string;
+    }>;
+    // gh/git are generated too (no repos here: gh only); env routing is http-only.
+    expect(wire.filter((r) => r.kind !== "http").map((r) => r.name)).toEqual([
+      "gh",
+    ]);
     const routing = toChildEnvRouting(
-      wire.map((r) => ({
-        name: r.name,
-        upstream: r.upstream,
-        credentialSource: r.credentialSource,
-      })),
+      wire
+        .filter((r) => r.kind === "http")
+        .map((r) => ({
+          name: r.name,
+          upstream: r.upstream,
+          credentialSource: r.credentialSource,
+        })),
       PORT,
     );
     setChildEnvBrokerRouting(routing);
     return {
-      wire,
+      wire: wire.filter((r) => r.kind === "http"),
       child: buildChildEnv({
         ...podEnv,
         // The tools key reaches the pod env through the agent env bundle.

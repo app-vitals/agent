@@ -13,8 +13,10 @@ import {
   openTemplateItemPayload,
   sealTemplateItemPayload,
   TEMPLATE_PROVISIONING_SETTING_KEYS,
+  TEMPLATE_ENV_DENYLIST,
   TEMPLATE_SETTING_KEYS,
 } from "./agent-template-items.ts";
+import { RUNTIME_CREDENTIAL_NAMES } from "./agent-runtime-credentials.ts";
 import { normalizeTemplateItem } from "./agent-templates.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import { makeStrictTokenCrypto } from "./token-crypto.ts";
@@ -74,6 +76,18 @@ describe("assertTemplateEnvKeyAllowed", () => {
   it("allows ordinary keys", () => {
     expect(() => assertTemplateEnvKeyAllowed("LINEAR_API_KEY")).not.toThrow();
   });
+
+  it("denylists every runtime credential name", () => {
+    expect(RUNTIME_CREDENTIAL_NAMES).toContain(
+      "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
+    );
+    for (const name of RUNTIME_CREDENTIAL_NAMES) {
+      expect(TEMPLATE_ENV_DENYLIST.has(name)).toBe(true);
+      expect(() => assertTemplateEnvKeyAllowed(name.toLowerCase())).toThrow(
+        UnprocessableEntityError,
+      );
+    }
+  });
 });
 
 describe("marketplace template items", () => {
@@ -130,7 +144,12 @@ describe("marketplace template items", () => {
 describe("setting template items", () => {
   it("lists setting as an item kind and allowlists restrictSlackToMembers", () => {
     expect(AGENT_TEMPLATE_ITEM_KINDS).toContain("setting");
-    expect(TEMPLATE_SETTING_KEYS).toEqual(["restrictSlackToMembers"]);
+    expect(TEMPLATE_SETTING_KEYS).toEqual([
+      "restrictSlackToMembers",
+      "reviewOnRequest",
+    ]);
+    expect(isTemplateSettingKey("reviewOnRequest")).toBe(true);
+    expect(isTemplateSettingKey("reviewRetentionDays")).toBe(false);
     expect(isTemplateSettingKey("restrictSlackToMembers")).toBe(true);
     expect(isTemplateSettingKey("name")).toBe(false);
   });
@@ -147,6 +166,27 @@ describe("setting template items", () => {
       key: "restrictSlackToMembers",
       payload: { value: true },
     });
+  });
+
+  it("accepts reviewOnRequest and rejects the integer reviewRetentionDays", () => {
+    expect(
+      normalizeTemplateItem({
+        kind: "setting",
+        key: "reviewOnRequest",
+        payload: { value: false },
+      }),
+    ).toEqual({
+      kind: "setting",
+      key: "reviewOnRequest",
+      payload: { value: false },
+    });
+    expect(() =>
+      normalizeTemplateItem({
+        kind: "setting",
+        key: "reviewRetentionDays",
+        payload: { value: 30 },
+      }),
+    ).toThrow(UnprocessableEntityError);
   });
 
   it("rejects an unknown key with 422", () => {
@@ -219,6 +259,59 @@ describe("provisioning setting template items", () => {
         key: "nope",
         payload: { value: true },
       }),
-    ).toThrow("allowed: restrictSlackToMembers, githubAppWorkflows");
+    ).toThrow(
+      "allowed: restrictSlackToMembers, reviewOnRequest, githubAppWorkflows",
+    );
+  });
+});
+
+describe("phaseMethodology template items", () => {
+  const item = {
+    kind: "phaseMethodology" as const,
+    key: "dev-task",
+    payload: { subagentType: "reviewer" },
+  };
+
+  it("lists phaseMethodology as an item kind", () => {
+    expect(AGENT_TEMPLATE_ITEM_KINDS).toContain("phaseMethodology");
+  });
+
+  it("is accepted with no validate method supplied", () => {
+    expect(normalizeTemplateItem(item)).toEqual(item);
+    expect(normalizeTemplateItem(item, {})).toEqual(item);
+    expect(normalizeTemplateItem(item, { validate: undefined })).toEqual(item);
+  });
+
+  it("calls the extension's validate with the phase and subagent type", () => {
+    const calls: Array<[string, string]> = [];
+    normalizeTemplateItem(item, {
+      validate: (phase, value) => {
+        calls.push([phase, value]);
+      },
+    });
+    expect(calls).toEqual([["dev-task", "reviewer"]]);
+  });
+
+  it("turns a validate failure into a 422 with the extension's message", () => {
+    const port = {
+      validate: () => {
+        throw new Error("unknown phase dev-task");
+      },
+    };
+    expect(() => normalizeTemplateItem(item, port)).toThrow(
+      UnprocessableEntityError,
+    );
+    expect(() => normalizeTemplateItem(item, port)).toThrow(
+      "unknown phase dev-task",
+    );
+  });
+
+  it("rejects a payload without a string subagentType", () => {
+    expect(() =>
+      normalizeTemplateItem({ ...item, payload: { subagentType: 3 } }),
+    ).toThrow(UnprocessableEntityError);
+    expect(() => normalizeTemplateItem({ ...item, payload: {} })).toThrow(
+      UnprocessableEntityError,
+    );
   });
 });

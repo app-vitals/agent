@@ -53,6 +53,10 @@ const app = createAgentRuntimeApp({
       { appId: "1", privateKey: "pem", installationId: "2" },
     ],
   },
+  // Mounted at /{id}/config here (production: /agents/{id}/config, allowed for tools tokens).
+  toolsTokenPolicy: [
+    { method: "GET", path: "/{id}/config", decision: "allow" },
+  ],
   agentTokenService: {
     validate: async (raw: string) =>
       raw === "runtime-token"

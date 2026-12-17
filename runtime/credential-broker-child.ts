@@ -14,7 +14,6 @@
  */
 
 import { serveCredentialBroker } from "./credential-broker.ts";
-import { createWorkerSignedPushRunner } from "./credential-broker-signed-push.ts";
 import { AppTokenStore } from "./credential-broker-app-tokens.ts";
 import {
   appTokenGhCredentialSource,
@@ -27,6 +26,7 @@ import {
   parseTokensCommand,
 } from "./credential-broker-protocol.ts";
 import { AdminCredentialRouteRegistry } from "./credential-broker-routes.ts";
+import { createWorkerSignedPushRunner } from "./credential-broker-signed-push.ts";
 import {
   type RunningHardenedService,
   runHardenedChild,
@@ -55,6 +55,8 @@ export interface StartBrokerOptions {
   log?: (message: string) => void;
   /** Audit-line sink; defaults to stderr (stdout is the protocol channel). */
   write?: (line: string) => void;
+  /** Also receives each audit line (Sentry reporting); absent: none. */
+  reportAudit?: (line: string) => void;
 }
 
 /** Builds the real broker: admin-backed routes and the loopback forwarder. */
@@ -63,6 +65,17 @@ export async function startBroker(
   options: StartBrokerOptions = {},
 ): Promise<RunningHardenedService> {
   const log = options.log ?? ((m: string) => console.error(m));
+  const baseWrite =
+    options.write ?? ((line: string) => process.stderr.write(`${line}\n`));
+  const write = options.reportAudit
+    ? (line: string) => {
+        try {
+          baseWrite(line);
+        } finally {
+          options.reportAudit?.(line);
+        }
+      }
+    : baseWrite;
   const registry = new AdminCredentialRouteRegistry({
     apiUrl: handoff.apiUrl,
     agentId: handoff.agentId,
@@ -80,8 +93,7 @@ export async function startBroker(
     signedPush: createWorkerSignedPushRunner(),
     port: handoff.port,
     fetch: options.fetch,
-    write: options.write,
-    ghWorkspaceDir: handoff.workspaceDir,
+    write,
   });
   // The gh socket only when configured; a failure leaves the HTTP broker up.
   let ghSocket: GhSocketServer | null = null;
@@ -93,7 +105,7 @@ export async function startBroker(
           fetch: options.fetch,
         }),
         fetch: options.fetch,
-        write: options.write,
+        write,
       });
       log(`[credential-broker] gh socket listening at ${ghSocket.path}`);
     } catch (err) {

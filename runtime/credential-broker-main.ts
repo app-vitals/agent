@@ -9,15 +9,30 @@
  */
 
 import { runBrokerChild, startBroker } from "./credential-broker-child.ts";
+import { createBrokerAuditReporter } from "./credential-broker-sentry.ts";
+import {
+  captureChildFatal,
+  initChildSentry,
+  installChildFatalHandlers,
+  tagChildAgent,
+} from "./hardened-child-sentry.ts";
 import { encodeChildEvent } from "./mcp-proxy-protocol.ts";
-import { makeProcessNonDumpable } from "./process-hardening.ts";
+import { hardenBrokerProcess } from "./process-hardening.ts";
+
+const sentryOn = initChildSentry("credential-broker");
+installChildFatalHandlers();
 
 try {
   await runBrokerChild({
-    harden: () => makeProcessNonDumpable(),
+    harden: () => hardenBrokerProcess(),
     stdin: Bun.stdin.stream(),
     emit: (event) => process.stdout.write(encodeChildEvent(event)),
-    start: (handoff) => startBroker(handoff),
+    start: (handoff) => {
+      tagChildAgent(handoff);
+      return startBroker(handoff, {
+        reportAudit: sentryOn ? createBrokerAuditReporter() : undefined,
+      });
+    },
   });
   process.exit(0);
 } catch (err) {
@@ -25,5 +40,6 @@ try {
   console.error(
     `[credential-broker] exiting: ${err instanceof Error ? err.message : String(err)}`,
   );
+  await captureChildFatal(err);
   process.exit(1);
 }

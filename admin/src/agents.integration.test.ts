@@ -34,8 +34,8 @@ import type {
   SpecialtyType,
   SpecialtyTypeResolver,
 } from "./specialty-types.ts";
-import { makeTokenCrypto } from "./token-crypto.ts";
 import { defaultAccountId } from "./test-support/fixture-account.ts";
+import { makeTokenCrypto } from "./token-crypto.ts";
 
 const FIXTURE_DEFAULTS = () => ({ plugins: ["shipwright"] });
 

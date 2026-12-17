@@ -1,9 +1,9 @@
 /**
  * admin/src/platform-credential-routes.integration.test.ts
  * Generated platform credential routes (CREDENTIAL-HIDING-10.1) against a real
- * PostgreSQL DB: the per-agent group switch (AgentCredentialRouteGroup), the
- * masked and resolved views over the admin API with the `api` group on and
- * off, the collision rule with a stored route of a platform name, and the
+ * PostgreSQL DB: every group is on for every agent with no group rows
+ * (CREDENTIAL-HIDING-11.1), the masked and resolved views over the admin
+ * API, the collision rule with a stored route of a platform name, and the
  * unchanged runtime-key rule for `resolved`.
  *
  * Requires DATABASE_URL_ADMIN_TEST to be set; skips otherwise.
@@ -116,7 +116,6 @@ describeOrSkip("platform credential routes (real DB)", () => {
       agentEnvService: envs,
       agentTokenService: tokens,
       agentCredentialRouteService: service,
-      agentCredentialRouteGroupService: service,
       sessionSecret: SESSION_SECRET,
       adminApiKeys: parseAdminApiKeys(
         `admin:${ADMIN_KEY}:*,ops:${OPS_KEY}:platform.ops,read:${READ_KEY}:platform.read`,
@@ -145,30 +144,18 @@ describeOrSkip("platform credential routes (real DB)", () => {
     await prisma.$disconnect();
   });
 
-  it("is off by default: both views hold the stored route only", async () => {
-    expect(await service.listPlatformGroups(agentId)).toEqual([]);
-    expect((await masked()).map((r) => r.name)).toEqual(["widgets-api"]);
-    expect((await resolved()).map((r) => r.name)).toEqual(["widgets-api"]);
-  });
-
-  it("api group on: masked view adds the three routes, nothing stored per route", async () => {
-    await service.setPlatformGroup(agentId, "api", true);
-    expect(
-      await prisma.agentCredentialRouteGroup.findMany({
-        where: { agentId },
-        select: { name: true },
-      }),
-    ).toEqual([{ name: "api" }]);
+  it("is on by default: every platform route is generated", async () => {
     expect(
       await prisma.agentCredentialRoute.count({ where: { agentId } }),
     ).toBe(1);
 
     const routes = await masked();
-    expect(routes.map((r) => [r.id, r.name, r.upstream])).toEqual([
-      ["platform:admin", "admin", URLS.adminUrl],
-      ["platform:chat", "chat", URLS.chatUrl],
-      ["platform:task-store", "task-store", URLS.taskStoreUrl],
-      [expect.any(String), "widgets-api", "https://widgets.example.com/"],
+    expect(routes.map((r) => [r.id, r.name])).toEqual([
+      ["platform:admin", "admin"],
+      ["platform:chat", "chat"],
+      ["platform:gh", "gh"],
+      ["platform:task-store", "task-store"],
+      [expect.any(String), "widgets-api"],
     ]);
     expect(routes.find((r) => r.name === "admin")?.policy).toEqual(
       deriveAdminPolicy(agentId).policy,
@@ -181,10 +168,50 @@ describeOrSkip("platform credential routes (real DB)", () => {
     );
   });
 
-  it("api group on: resolved view carries the generated routes with env values", async () => {
-    await service.setPlatformGroup(agentId, "api", true);
+  it("fresh provisioning: an agent created through AgentService gets task-store, admin, chat, git and gh with no operator step", async () => {
+    const created = await new AgentService(prisma).create({
+      name: "Fresh Platform Agent",
+      repos: ["acme/app"],
+      accountId: await defaultAccountId(prisma),
+    });
+    try {
+      const res = await call(
+        ADMIN_KEY,
+        "GET",
+        `/agents/${created.id}/credential-routes`,
+      );
+      expect(res.status).toBe(200);
+      const routes = ((await res.json()) as { routes: WireRoute[] }).routes;
+      expect(routes.map((r) => r.id)).toEqual([
+        "platform:admin",
+        "platform:chat",
+        "platform:gh",
+        "platform:git",
+        "platform:task-store",
+      ]);
+      expect(routes.find((r) => r.name === "git")?.policy.paths).toEqual([
+        "/acme/app",
+      ]);
+    } finally {
+      await prisma.agent.delete({ where: { id: created.id } });
+    }
+  });
+
+  it("git routes follow the agent's repo list", async () => {
+    await prisma.agent.update({
+      where: { id: agentId },
+      data: { repos: ["acme/app"] },
+    });
+    const git = (await masked()).find((r) => r.name === "git");
+    expect(git?.id).toBe("platform:git");
+    expect(git?.policy.paths).toEqual(["/acme/app"]);
+  });
+
+  it("resolved view carries the generated routes with env values", async () => {
     const routes = await resolved();
-    expect(routes.map((r) => [r.name, r.credential])).toEqual([
+    expect(
+      routes.filter((r) => r.name !== "gh").map((r) => [r.name, r.credential]),
+    ).toEqual([
       [
         "admin",
         {
@@ -208,40 +235,32 @@ describeOrSkip("platform credential routes (real DB)", () => {
       ],
       ["widgets-api", { source: "literal", value: "widgets-literal-secret" }],
     ]);
+    expect(routes.find((r) => r.name === "gh")?.credential).toEqual({
+      source: "github-app",
+      value: null,
+    });
   });
 
-  it("switching off returns both views to the stored routes", async () => {
-    await service.setPlatformGroup(agentId, "api", true);
-    await service.setPlatformGroup(agentId, "api", true); // idempotent
-    expect(await service.setPlatformGroup(agentId, "api", false)).toEqual([]);
-    expect(
-      await prisma.agentCredentialRouteGroup.count({ where: { agentId } }),
-    ).toBe(0);
-    expect((await masked()).map((r) => r.name)).toEqual(["widgets-api"]);
-    expect((await resolved()).map((r) => r.name)).toEqual(["widgets-api"]);
-  });
-
-  it("is per agent and cascades with the agent", async () => {
-    await service.setPlatformGroup(agentId, "api", true);
-    expect(await service.listPlatformGroups(otherAgentId)).toEqual([]);
-    expect(
-      (
-        (await (
-          await call(
-            ADMIN_KEY,
-            "GET",
-            `/agents/${otherAgentId}/credential-routes`,
-          )
-        ).json()) as { routes: WireRoute[] }
-      ).routes,
-    ).toEqual([]);
+  it("applies to every agent and cascades with nothing to clean up", async () => {
+    const other = (
+      (await (
+        await call(
+          ADMIN_KEY,
+          "GET",
+          `/agents/${otherAgentId}/credential-routes`,
+        )
+      ).json()) as { routes: WireRoute[] }
+    ).routes;
+    expect(other.map((r) => r.name)).toEqual([
+      "admin",
+      "chat",
+      "gh",
+      "task-store",
+    ]);
     await prisma.agent.delete({ where: { id: agentId } });
-    expect(
-      await prisma.agentCredentialRouteGroup.count({ where: { agentId } }),
-    ).toBe(0);
   });
 
-  it("collision: the generated route hides a stored one of the same name until the group is off", async () => {
+  it("collision: the generated route hides a stored one of the same name", async () => {
     const created = await call(ADMIN_KEY, "POST", base(), {
       name: "chat",
       kind: "http",
@@ -253,7 +272,6 @@ describeOrSkip("platform credential routes (real DB)", () => {
     expect(created.status).toBe(201);
     const storedId = ((await created.json()) as { route: { id: string } }).route
       .id;
-    await service.setPlatformGroup(agentId, "api", true);
 
     const chats = (await masked()).filter((r) => r.name === "chat");
     expect(chats.map((r) => [r.id, r.upstream])).toEqual([
@@ -270,15 +288,9 @@ describeOrSkip("platform credential routes (real DB)", () => {
     expect(
       await prisma.agentCredentialRoute.count({ where: { id: storedId } }),
     ).toBe(1);
-
-    await service.setPlatformGroup(agentId, "api", false);
-    expect(
-      (await masked()).filter((r) => r.name === "chat").map((r) => r.id),
-    ).toEqual([storedId]);
   });
 
   it("generated routes cannot be updated or deleted (404)", async () => {
-    await service.setPlatformGroup(agentId, "api", true);
     expect(
       (
         await call(ADMIN_KEY, "PATCH", `${base()}/platform:admin`, {
@@ -292,8 +304,7 @@ describeOrSkip("platform credential routes (real DB)", () => {
     expect((await masked()).map((r) => r.name)).toContain("admin");
   });
 
-  it("resolved stays runtime-key only with the group on", async () => {
-    await service.setPlatformGroup(agentId, "api", true);
+  it("resolved stays runtime-key only", async () => {
     for (const key of [toolsKey, otherRuntimeKey, ADMIN_KEY]) {
       const res = await call(key, "GET", `${base()}/resolved`);
       expect(res.status).toBe(403);
@@ -303,70 +314,16 @@ describeOrSkip("platform credential routes (real DB)", () => {
     expect((await call(null, "GET", `${base()}/resolved`)).status).toBe(401);
   });
 
-  it("rejects an unknown group or agent (422)", async () => {
-    await expect(
-      service.setPlatformGroup(agentId, "nope", true),
-    ).rejects.toThrow("group must be one of api");
-    await expect(
-      service.setPlatformGroup("no-such-agent", "api", true),
-    ).rejects.toThrow("agent not found");
-  });
-
-  describe("operator switch endpoint (10.2)", () => {
-    const sw = (token: string | null, group: string, enabled: unknown) =>
-      call(
-        token,
+  it("the group switch endpoint is gone", async () => {
+    for (const key of [ADMIN_KEY, OPS_KEY]) {
+      const res = await call(
+        key,
         "PUT",
-        `/agents/${agentId}/credential-route-groups/${group}`,
-        { enabled },
+        `/agents/${agentId}/credential-route-groups/api`,
+        { enabled: false },
       );
-
-    it("an operator key switches the group on, the next list and resolve follow, and off restores direct access", async () => {
-      const on = await sw(OPS_KEY, "api", true);
-      expect(on.status).toBe(200);
-      expect(await on.json()).toEqual({ groups: ["api"] });
-      expect(await service.listPlatformGroups(agentId)).toEqual(["api"]);
-      expect((await masked()).map((r) => r.name)).toContain("task-store");
-      expect((await resolved()).map((r) => r.name)).toContain("task-store");
-      // Idempotent.
-      expect((await sw(ADMIN_KEY, "api", true)).status).toBe(200);
-      expect(
-        await prisma.agentCredentialRouteGroup.count({ where: { agentId } }),
-      ).toBe(1);
-
-      const off = await sw(OPS_KEY, "api", false);
-      expect(off.status).toBe(200);
-      expect(await off.json()).toEqual({ groups: [] });
-      expect((await masked()).map((r) => r.name)).toEqual(["widgets-api"]);
-      expect((await resolved()).map((r) => r.name)).toEqual(["widgets-api"]);
-    });
-
-    it("only the target agent is affected", async () => {
-      expect((await sw(ADMIN_KEY, "api", true)).status).toBe(200);
-      expect(await service.listPlatformGroups(otherAgentId)).toEqual([]);
-    });
-
-    it("tools, runtime and platform.read tokens are 403 and change nothing", async () => {
-      for (const token of [toolsKey, runtimeKey, otherRuntimeKey, READ_KEY]) {
-        expect((await sw(token, "api", true)).status).toBe(403);
-      }
-      expect((await sw(null, "api", true)).status).toBe(401);
-      expect(await service.listPlatformGroups(agentId)).toEqual([]);
-    });
-
-    it("422 on an unknown group or agent; 400 on a bad body", async () => {
-      expect((await sw(ADMIN_KEY, "nope", true)).status).toBe(422);
-      expect(
-        (
-          await call(
-            ADMIN_KEY,
-            "PUT",
-            "/agents/no-such-agent/credential-route-groups/api",
-            { enabled: true },
-          )
-        ).status,
-      ).toBe(422);
-      expect((await sw(ADMIN_KEY, "api", "yes")).status).toBe(400);
-    });
+      expect([403, 404, 405]).toContain(res.status);
+    }
+    expect((await masked()).map((r) => r.name)).toContain("task-store");
   });
 });

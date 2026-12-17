@@ -15,10 +15,12 @@ import {
   isPluginScriptPreCheck,
   normalizePolicyPath,
   RUNTIME_TOKEN_DENYLIST,
+  RUNTIME_TOKEN_POLICY,
   resolveMintKind,
   ruleMatches,
   runtimeTokenDecision,
   runtimeTokenDenied,
+  runtimeTokenPolicyMode,
   TOOLS_TOKEN_POLICY,
   type ToolsTokenPolicyRule,
   toolsTokenDecision,
@@ -59,7 +61,9 @@ describe("toolsTokenDecision", () => {
     ["PATCH", `/agents/${ID}/credential-routes/r1`],
     ["DELETE", `/agents/${ID}/credential-routes/r1`],
     ["GET", `/agents/${ID}/credential-routes/resolved`],
-    ["PUT", `/agents/${ID}/credential-route-groups/api`],
+    ["PUT", `/agents/${ID}/runtime-credentials`],
+    ["DELETE", `/agents/${ID}/runtime-credentials/SLACK_BOT_TOKEN`],
+    ["GET", `/agents/${ID}/runtime-credentials/resolved`],
   ];
   for (const [method, path] of denied) {
     it(`denies ${method} ${path}`, () => {
@@ -71,6 +75,7 @@ describe("toolsTokenDecision", () => {
     ["GET", `/agents/${ID}/config`],
     ["GET", `/agents/${ID}/envs`],
     ["GET", `/agents/${ID}/credential-routes`],
+    ["GET", `/agents/${ID}/runtime-credentials`],
     ["GET", `/agents/${ID}/crons`],
     ["POST", `/agents/${ID}/crons`],
     ["PATCH", `/agents/${ID}/crons/c1`],
@@ -95,15 +100,37 @@ describe("toolsTokenDecision", () => {
     expect(toolsTokenDecision("post", `/agents/${ID}/tokens`)).toBe("deny");
   });
 
-  it("denies a route under /agents/** that matches no rule, allows outside it", () => {
+  it("denies a route that matches no rule, under /agents/** or outside it", () => {
     expect(toolsTokenDecision("GET", `/agents/${ID}/something-new`)).toBe(
       "deny",
     );
     expect(toolsTokenDecision("GET", `/agents//${ID}//something-new/`)).toBe(
       "deny",
     );
-    expect(toolsTokenDecision("GET", "/other/thing")).toBe("allow");
-    expect(toolsTokenDecision("GET", "/agentsx/thing")).toBe("allow");
+    expect(toolsTokenDecision("GET", "/other/thing")).toBe("deny");
+    expect(toolsTokenDecision("GET", "/agentsx/thing")).toBe("deny");
+  });
+
+  it("denies non-agent admin paths by default and allows them when a rule exists", () => {
+    for (const path of ["/accounts/acct-1/images", "/github-enterprise/apps"]) {
+      expect(toolsTokenDecision("GET", path)).toBe("deny");
+      expect(toolsTokenDecision("POST", path)).toBe("deny");
+      expect(
+        toolsTokenDecision("GET", path, [
+          { method: "GET", path, decision: "allow" },
+        ]),
+      ).toBe("allow");
+    }
+  });
+
+  it("allows GET /doc only; other methods and sibling paths stay denied", () => {
+    expect(toolsTokenDecision("GET", "/doc")).toBe("allow");
+    expect(toolsTokenDecision("GET", "/doc/")).toBe("allow");
+    for (const m of ["POST", "PUT", "PATCH", "DELETE"]) {
+      expect(toolsTokenDecision(m, "/doc")).toBe("deny");
+    }
+    expect(toolsTokenDecision("GET", "/doc/other")).toBe("deny");
+    expect(toolsTokenDecision("GET", "/docs")).toBe("deny");
   });
 
   it("an extension allow rule counts as a declaration; deny wins over allow", () => {
@@ -229,6 +256,45 @@ describe("AdminExtension.toolsTokenPolicy hook", () => {
   });
 });
 
+describe("AdminExtension.runtimeTokenPolicy hook", () => {
+  const rules = [
+    { method: "PUT", path: "/agents/{id}/gizmos/{g}" },
+    { method: "GET", path: "/agents/{id}/gizmos" },
+  ];
+  const other = [{ method: "POST", path: "/agents/{id}/doohickeys" }];
+  const resolved = resolveAdminExtensions(
+    [
+      { runtimeTokenPolicy: () => rules },
+      {},
+      { runtimeTokenPolicy: () => other },
+    ],
+    ctx,
+  ).runtimeTokenPolicy;
+  afterEach(() => spyOn(console, "warn").mockRestore());
+
+  it("is optional: extensions without it resolve to no rules", () => {
+    expect(resolveAdminExtensions([{}], ctx).runtimeTokenPolicy).toEqual([]);
+  });
+
+  it("collects declared rules across extensions, in order", () => {
+    expect(resolved).toEqual([...rules, ...other]);
+  });
+
+  it("collected rules allow their routes in enforce mode", () => {
+    spyOn(console, "warn").mockImplementation(() => {});
+    const opts = { mode: "enforce" as const, extensionRules: resolved };
+    expect(runtimeTokenDenied("PUT", `/agents/${ID}/gizmos/g1`, opts)).toBe(
+      false,
+    );
+    expect(runtimeTokenDenied("POST", `/agents/${ID}/doohickeys`, opts)).toBe(
+      false,
+    );
+    expect(runtimeTokenDenied("PUT", `/agents/${ID}/other/g1`, opts)).toBe(
+      true,
+    );
+  });
+});
+
 const TOOLS_KEY = "tools-key";
 const RUNTIME_KEY = "runtime-key";
 const tokenService = {
@@ -337,7 +403,8 @@ describe("runtime-kind denylist", () => {
     ["POST", `/agents/${ID}/credential-routes`],
     ["PATCH", `/agents/${ID}/credential-routes/r1`],
     ["DELETE", `/agents/${ID}/credential-routes/r1`],
-    ["PUT", `/agents/${ID}/credential-route-groups/api`],
+    ["PUT", `/agents/${ID}/runtime-credentials`],
+    ["DELETE", `/agents/${ID}/runtime-credentials/SLACK_BOT_TOKEN`],
   ];
   const allowed: Array<[string, string]> = [
     ["GET", `/agents/${ID}/config`],
@@ -357,6 +424,8 @@ describe("runtime-kind denylist", () => {
     ["GET", `/agents/${ID}/envs`],
     ["GET", `/agents/${ID}/credential-routes`],
     ["GET", `/agents/${ID}/credential-routes/resolved`],
+    ["GET", `/agents/${ID}/runtime-credentials`],
+    ["GET", `/agents/${ID}/runtime-credentials/resolved`],
   ];
   for (const [m, p] of denied)
     it(`denies ${m} ${p}`, () =>
@@ -530,4 +599,87 @@ describe("resolveMintKind", () => {
       });
     });
   }
+});
+
+describe("runtime token policy: log vs enforce", () => {
+  const unlisted = ["GET", "/agents/a1/nothing"] as const;
+  afterEach(() => spyOn(console, "warn").mockRestore());
+
+  it("log mode allows an unlisted route and logs it once with the caller", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    expect(runtimeTokenDenied(...unlisted, { mode: "log", caller: "a1" })).toBe(
+      false,
+    );
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toBe(
+      '[token-policy] runtime token unlisted GET "/agents/a1/nothing" caller="a1" mode=log',
+    );
+  });
+
+  it("enforce mode denies an unlisted route", () => {
+    spyOn(console, "warn").mockImplementation(() => {});
+    expect(runtimeTokenDenied(...unlisted, { mode: "enforce" })).toBe(true);
+  });
+
+  it("listed routes are allowed silently in both modes", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    for (const r of RUNTIME_TOKEN_POLICY) {
+      const path = r.path.replace(/\{[^}]+\}/g, "x");
+      for (const mode of ["log", "enforce"] as const) {
+        expect(runtimeTokenDenied(r.method, path, { mode })).toBe(false);
+      }
+    }
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("every denylist entry is refused in both modes", () => {
+    spyOn(console, "warn").mockImplementation(() => {});
+    for (const r of RUNTIME_TOKEN_DENYLIST) {
+      const path = r.path.replace(/\{[^}]+\}/g, "x");
+      for (const mode of ["log", "enforce"] as const) {
+        expect(runtimeTokenDenied(r.method, path, { mode })).toBe(true);
+      }
+    }
+  });
+
+  it("an extension rule declares a route; a deny still wins over it", () => {
+    spyOn(console, "warn").mockImplementation(() => {});
+    const ext = [
+      { method: "GET", path: "/agents/{id}/nothing" },
+      { method: "POST", path: "/agents/{id}/envs" },
+    ];
+    expect(
+      runtimeTokenDenied(...unlisted, { mode: "enforce", extensionRules: ext }),
+    ).toBe(false);
+    expect(
+      runtimeTokenDenied("POST", "/agents/a1/envs", {
+        mode: "enforce",
+        extensionRules: ext,
+      }),
+    ).toBe(true);
+  });
+
+  it("paths outside /agents/** are never unlisted", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    expect(runtimeTokenDenied("POST", "/work-queue", { mode: "enforce" })).toBe(
+      false,
+    );
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("mode comes from SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE, default log", () => {
+    const saved = process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
+    try {
+      delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
+      expect(runtimeTokenPolicyMode()).toBe("log");
+      process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "bogus";
+      expect(runtimeTokenPolicyMode()).toBe("log");
+      process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "enforce";
+      expect(runtimeTokenPolicyMode()).toBe("enforce");
+    } finally {
+      if (saved === undefined)
+        delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
+      else process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = saved;
+    }
+  });
 });

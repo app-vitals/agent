@@ -20,8 +20,8 @@
  */
 
 import type { PrismaClient } from "../prisma/client/client.ts";
-import { type Clock, SystemClock } from "./clock.ts";
 import { requireSettingAccount } from "./account-scoped-settings.ts";
+import { type Clock, SystemClock } from "./clock.ts";
 import { ApiError, UnprocessableEntityError } from "./errors.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 

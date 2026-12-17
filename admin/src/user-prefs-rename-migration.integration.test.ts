@@ -46,8 +46,8 @@ describeOrSkip("rename UserNotificationPrefs to UserPrefs migration", () => {
 
   it("renames in place, preserving rows, and adds a nullable timezone", async () => {
     await client.query(
-      `INSERT INTO "UserNotificationPrefs" ("memberId","reminderHourLocal","updatedAt")
-       VALUES ('m1',7,now()),('m2',9,now())`,
+      `INSERT INTO "UserNotificationPrefs" ("memberId","updatedAt")
+       VALUES ('m1',now()),('m2',now())`,
     );
     await client.query(migrationSql(RENAME));
 
@@ -56,11 +56,11 @@ describeOrSkip("rename UserNotificationPrefs to UserPrefs migration", () => {
     );
     expect(old.rows[0].t).toBeNull();
     const { rows } = await client.query(
-      `SELECT "memberId","reminderHourLocal","timezone" FROM "UserPrefs" ORDER BY "memberId"`,
+      `SELECT "memberId","timezone" FROM "UserPrefs" ORDER BY "memberId"`,
     );
     expect(rows).toEqual([
-      { memberId: "m1", reminderHourLocal: 7, timezone: null },
-      { memberId: "m2", reminderHourLocal: 9, timezone: null },
+      { memberId: "m1", timezone: null },
+      { memberId: "m2", timezone: null },
     ]);
     await expect(
       client.query(

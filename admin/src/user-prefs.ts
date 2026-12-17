@@ -29,9 +29,6 @@ export function isValidIanaTimezone(tz: string): boolean {
 }
 
 export interface UserPrefsPatch {
-  autoFollowSessions?: boolean;
-  reminderHourLocal?: number;
-  autoFollowSince?: Date | null;
   /** IANA zone name, or null to clear. */
   timezone?: string | null;
 }
@@ -70,26 +67,6 @@ export class UserPrefsService {
       where: { memberId },
       create: { memberId, ...patch },
       update: patch,
-    });
-  }
-
-  /**
-   * Members with auto-follow on, each with their email resolved through the
-   * lookup. Members that no longer resolve are skipped.
-   */
-  async listAutoFollowers(): Promise<
-    Array<{ memberId: string; email: string; prefs: UserPrefs }>
-  > {
-    const rows = await this.prisma.userPrefs.findMany({
-      where: { autoFollowSessions: true },
-    });
-    const { principals } = await this.lookup.resolveMany(
-      rows.map((r) => r.memberId),
-    );
-    const emails = new Map(principals.map((p) => [p.id, p.email]));
-    return rows.flatMap((prefs) => {
-      const email = emails.get(prefs.memberId);
-      return email ? [{ memberId: prefs.memberId, email, prefs }] : [];
     });
   }
 }

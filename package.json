@@ -14,6 +14,7 @@
     "test": "NODE_ENV=test bun test",
     "test:unit": "NODE_ENV=test bun test",
     "test:integration": "NODE_ENV=test bun test --config=bunfig.integration.toml .integration.test.ts",
+    "test:integration:env": "bun scripts/test-integration-env.ts",
     "test:smoke": "NODE_ENV=test bun test --config=bunfig.smoke.toml .smoke.test.ts",
     "test:canary": "NODE_ENV=test bun test --config=bunfig.canary.toml .canary.test.ts",
     "lint": "bunx biome lint .",

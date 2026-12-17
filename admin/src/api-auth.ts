@@ -9,6 +9,7 @@
  */
 
 import type { Caller } from "@app-vitals/agent-lib/request-context";
+import type { RoutePolicyRule } from "@app-vitals/agent-lib/route-policy";
 import type { MiddlewareHandler } from "hono";
 import { getCookie } from "hono/cookie";
 import { verify } from "hono/jwt";
@@ -23,7 +24,8 @@ import {
 import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
-  scopeCanManageAgent,
+  scopeCanAdministerAgent,
+  scopeCanConfigureAgent,
   scopeIncludesAgent,
 } from "./caller-scope.ts";
 import { ForbiddenError } from "./errors.ts";
@@ -67,6 +69,11 @@ export interface AdminAuthEnvVariables {
    * middleware has already verified AgentMember access to the route's agent.
    */
   callerEmail?: string;
+  /**
+   * Account the caller owns. Set only by the owner-aware middleware, for a
+   * non-admin browser session whose AccountMember.role is `owner`.
+   */
+  ownedAccountId?: string;
 }
 
 export type AdminAuthEnv = {
@@ -96,6 +103,11 @@ const AGENT_ROUTE_RE = /^\/agents\/([^/]+)/;
  * no agent segment. Static segments (reconcile, all, chat-tokens) are returned
  * as-is; they never match an AgentMember row, so scoped callers are denied.
  */
+/** True for exactly `/agents/{id}` (optionally with a trailing slash). */
+function isAgentRootPath(path: string): boolean {
+  return /^\/agents\/[^/]+\/?$/.test(path);
+}
+
 export function extractAgentId(path: string): string | null {
   return AGENT_ROUTE_RE.exec(path)?.[1] ?? null;
 }
@@ -121,6 +133,7 @@ export interface PlatformOpsRoute {
  */
 export const PLATFORM_OPS_ROUTES: readonly PlatformOpsRoute[] = [
   { method: "PATCH", path: "/agents/{id}" },
+  { method: "POST", path: "/agents/{id}/services/{service}/reset" },
   { method: "POST", path: "/agents/{id}/repos", subpaths: true },
   { method: "DELETE", path: "/agents/{id}/repos", subpaths: true },
   { method: "PATCH", path: "/agents/{id}/crons/{cronId}" },
@@ -128,7 +141,12 @@ export const PLATFORM_OPS_ROUTES: readonly PlatformOpsRoute[] = [
   { method: "POST", path: "/agents/{id}/crons/{cronId}/run-now" },
   { method: "POST", path: "/agents/{id}/chat-credentials", subpaths: true },
   { method: "DELETE", path: "/agents/{id}/chat-credentials", subpaths: true },
-  { method: "PUT", path: "/agents/{id}/credential-route-groups/{group}" },
+  // Fleet-wide: reconciles every managed agent, and in per-agent identity
+  // mode can migrate agent identities. Handler gate: admin or platform.ops.
+  { method: "POST", path: "/agents/reconcile" },
+  // Re-reads an image tag's digest; changes no agent. Handler gate: admin,
+  // platform.ops or the account owner. Every other account route stays 403.
+  { method: "POST", path: "/accounts/{accountId}/images/{imageId}/re-resolve" },
 ];
 
 /**
@@ -165,7 +183,7 @@ function routeMatchers(routes: readonly PlatformOpsRoute[]) {
 /**
  * Routes a non-admin session caller who merely has access to an agent may
  * use: reads, and asking the agent (chat-style use). Every other method/path
- * on an agent is management and needs scopeCanManageAgent.
+ * on an agent is management and needs scopeCanConfigureAgent.
  */
 export const MEMBER_USE_ROUTES: readonly PlatformOpsRoute[] = [
   { method: "POST", path: "/agents/{id}/ask" },
@@ -206,6 +224,46 @@ export function requireAdminOrPlatformReader(c: AdminOrScopeReader): void {
   if (c.get("isAdmin") !== true && !isPlatformCaller(c)) {
     throw new ForbiddenError("Admin access required");
   }
+}
+
+/** True for a `platform.ops` bearer caller. */
+export function isPlatformOpsCaller(c: ScopeReader): boolean {
+  return (c.get("scope") as AdminScope | undefined)?.kind === "platform-ops";
+}
+
+/**
+ * Handler guard for fleet-wide admin routes that a `platform.ops` key may also
+ * call: passes for an admin or a platform.ops caller; 403 for platform.read,
+ * agent tokens of any kind and non-admin sessions.
+ */
+export function requireAdminOrPlatformOps(
+  c: AdminOrScopeReader,
+  message: string,
+): void {
+  if (c.get("isAdmin") !== true && !isPlatformOpsCaller(c)) {
+    throw new ForbiddenError(message);
+  }
+}
+
+/** Minimal context reader needed by {@link requireAccountConfigure}. */
+export interface AccountConfigureReader {
+  get: (k: "isAdmin" | "ownedAccountId") => unknown;
+}
+
+/**
+ * Handler guard used in place of an admin-only check on owner-facing account
+ * routes: passes for an admin, or when the owned account recorded by the
+ * owner-aware middleware equals `accountId` (the account in the path or
+ * query). Throws ForbiddenError otherwise, including for an empty id.
+ */
+export function requireAccountConfigure(
+  c: AccountConfigureReader,
+  accountId: string | null | undefined,
+): void {
+  if (c.get("isAdmin") === true) return;
+  const owned = c.get("ownedAccountId");
+  if (typeof owned === "string" && owned !== "" && owned === accountId) return;
+  throw new ForbiddenError("Account owner or admin access required");
 }
 
 export interface RequireScopeOptions {
@@ -309,6 +367,11 @@ export interface CreateAdminAuthMiddlewareOptions {
    * platform table (tools-token-policy.ts). An undeclared /agents/** route is denied.
    */
   toolsTokenPolicy?: readonly ToolsTokenPolicyRule[];
+  /**
+   * Extension-declared allow rules for runtime-kind tokens, merged with the
+   * platform table (RUNTIME_TOKEN_POLICY).
+   */
+  runtimeTokenPolicy?: readonly RoutePolicyRule[];
 }
 
 /**
@@ -357,10 +420,15 @@ export function createAdminAuthMiddleware(
     const scope = await callerScopeResolver(email, false);
     if (!scopeIncludesAgent(scope, agentId)) return false;
     if (isMemberUseRoute(method, path)) return true;
-    // Everything else on an agent is management: admins (handled earlier) and
-    // the owner of the agent's own account only.
+    // Everything else on an agent is configuration: members of the agent, the
+    // owner of its account (and admins, handled earlier). Deleting the agent
+    // stays on the stricter administer check.
     if (!deps.getAgentAccountId) return false;
-    return scopeCanManageAgent(scope, await deps.getAgentAccountId(agentId));
+    const accountId = await deps.getAgentAccountId(agentId);
+    if (method === "DELETE" && isAgentRootPath(path)) {
+      return scopeCanAdministerAgent(scope, accountId);
+    }
+    return scopeCanConfigureAgent(scope, agentId, accountId);
   }
 
   return async (c, next) => {
@@ -465,7 +533,10 @@ export function createAdminAuthMiddleware(
             deps.toolsTokenPolicy,
           ) === "deny") ||
         (result.kind === "runtime" &&
-          runtimeTokenDenied(c.req.method, c.req.path))
+          runtimeTokenDenied(c.req.method, c.req.path, {
+            extensionRules: deps.runtimeTokenPolicy,
+            caller: result.agentId,
+          }))
       ) {
         return c.json({ error: "Forbidden" }, 403);
       }
@@ -543,4 +614,96 @@ export function createAdminAuthFactory(common: AdminAuthCommonDeps) {
     extra?: Omit<AdminAuthDeps, keyof AdminAuthCommonDeps>,
   ): MiddlewareHandler<AdminAuthEnv> =>
     createAdminAuthMiddleware({ ...common, ...extra });
+}
+
+/** Extra dependencies of the owner-aware middleware. */
+export type OwnerAwareAuthExtra = Omit<
+  AdminAuthDeps,
+  keyof AdminAuthCommonDeps
+> & {
+  /** Required: resolves the session caller's account and role. */
+  callerScopeResolver: CallerScopeResolver;
+};
+
+/**
+ * Like createAdminAuthFactory, but the middleware also admits a browser
+ * session whose caller owns an account, recording it as `ownedAccountId` for
+ * handlers to check with requireAccountConfigure. Admin keys and admin
+ * sessions behave exactly as with createAdminAuthMiddleware. Every other
+ * caller is denied: non-admin bearer keys and agent tokens (403), member
+ * sessions and sessions with no account (403), no credentials or a bad
+ * session (401).
+ */
+export function createOwnerAwareAuthFactory(common: AdminAuthCommonDeps) {
+  return (extra: OwnerAwareAuthExtra): MiddlewareHandler<AdminAuthEnv> => {
+    const inner = createAdminAuthMiddleware({ ...common, ...extra });
+    return async (c, next) => {
+      const bearer = c.req.header("Authorization") !== undefined;
+      let session: { email: string; isAdmin: boolean } | null = null;
+      if (!bearer) {
+        session = await readSession(c, { ...common, ...extra });
+        if (!session) return c.json({ error: "Unauthorized" }, 401);
+      }
+      if (bearer || session?.isAdmin) {
+        let admitted = false;
+        const res = await inner(c, async () => {
+          admitted = true;
+        });
+        if (!admitted) return res;
+        // Only an admin bearer key passes; agent tokens and scoped keys do not.
+        if (c.get("isAdmin") !== true)
+          return c.json({ error: "Forbidden" }, 403);
+        return next();
+      }
+      const email = session?.email ?? "";
+      const scope = await extra.callerScopeResolver(email, false);
+      if (
+        scope.kind !== "scoped" ||
+        scope.role !== "owner" ||
+        !scope.accountId
+      ) {
+        return c.json({ error: "Forbidden" }, 403);
+      }
+      c.set("isAdmin", false);
+      c.set("caller", { name: email, scope: "session" });
+      c.set("callerEmail", email);
+      c.set("ownedAccountId", scope.accountId);
+      return next();
+    };
+  };
+}
+
+/** Verified session cookie → email and admin flag, or null when invalid. */
+async function readSession(
+  c: Parameters<MiddlewareHandler<AdminAuthEnv>>[0],
+  deps: Pick<AdminAuthDeps, "sessionSecret" | "isAdminSession">,
+): Promise<{ email: string; isAdmin: boolean } | null> {
+  const token = getCookie(c, SESSION_COOKIE);
+  if (!token) return null;
+  try {
+    const payload = (await verify(
+      token,
+      deps.sessionSecret,
+      "HS256",
+    )) as Record<string, unknown>;
+    if (
+      typeof payload.userId !== "string" ||
+      !payload.userId ||
+      typeof payload.email !== "string" ||
+      !payload.email
+    ) {
+      return null;
+    }
+    const email = payload.email.toLowerCase();
+    const isAdmin = deps.isAdminSession
+      ? deps.isAdminSession({
+          userId: payload.userId,
+          email,
+          isAdmin: payload.isAdmin === true,
+        })
+      : payload.isAdmin === true;
+    return { email, isAdmin };
+  } catch {
+    return null;
+  }
 }

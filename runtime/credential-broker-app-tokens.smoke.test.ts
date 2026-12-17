@@ -1,26 +1,22 @@
 /**
- * Smoke: a routed App agent holds no token file. The writer a routed agent
- * gets (createTokenWriter) publishes to the real broker child and leaves the
- * agent home empty, while a real `git ls-remote` through the broker
- * authenticates per owner. Earlier token files are removed on the first
- * routed write, and the tokens are not in the broker's argv.
+ * Smoke: an App agent holds no token file. Tokens published to the real
+ * broker child leave the agent home empty, while a real `git ls-remote`
+ * through the broker authenticates per owner, and the tokens are not in the
+ * broker's argv.
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitBasicAuth, gitInsteadOfKey } from "./credential-broker-git.ts";
 import { CredentialBrokerSupervisor } from "./credential-broker-supervisor.ts";
-import { createTokenWriter } from "./github-auth-deps.ts";
 
 const KEY = "smoke-fake-runtime-key-44cd";
 const TOKEN_ACME = "smoke-fake-acme-token-17";
@@ -114,17 +110,8 @@ describe.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(
       return proc.exited;
     }
 
-    test("no token file exists and git authenticates per owner", async () => {
-      // Files left from before the agent was routed.
-      writeFileSync(join(home, "gh-token"), "stale");
-      mkdirSync(join(home, "gh-token.d"));
-      writeFileSync(join(home, "gh-token.d", "acme"), "stale");
-
-      const write = createTokenWriter(home, {
-        isRouted: () => true,
-        publish: (input) => sup.setAppTokens(input),
-      });
-      write({
+    test("no token file is written and git authenticates per owner", async () => {
+      sup.setAppTokens({
         defaultToken: TOKEN_ACME,
         ownerTokens: { acme: TOKEN_ACME, beta: TOKEN_BETA },
       });

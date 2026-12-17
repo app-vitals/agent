@@ -125,6 +125,30 @@ describe("HttpGoogleAuthClient — exchangeCode", () => {
     });
   });
 
+  it("sends code_verifier when provided and omits it otherwise", async () => {
+    const withV = makeClient("exchangeCode_success");
+    await withV.client.exchangeCode({
+      code: "c",
+      clientId: "i",
+      clientSecret: "s",
+      redirectUri: "https://example.com/callback",
+      codeVerifier: "verifier-123",
+    });
+    expect(
+      new URLSearchParams(withV.lastRequest().body).get("code_verifier"),
+    ).toBe("verifier-123");
+    const without = makeClient("exchangeCode_success");
+    await without.client.exchangeCode({
+      code: "c",
+      clientId: "i",
+      clientSecret: "s",
+      redirectUri: "https://example.com/callback",
+    });
+    expect(
+      new URLSearchParams(without.lastRequest().body).has("code_verifier"),
+    ).toBe(false);
+  });
+
   it("maps a response missing optional fields (no refresh/id token)", async () => {
     const { client } = makeClient("exchangeCode_success_no_optional_fields");
     const result = await client.exchangeCode({

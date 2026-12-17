@@ -11,6 +11,7 @@
 
 import { join } from "node:path";
 import type { PrismaClient } from "../prisma/client/client.ts";
+import { PrismaAccountImageSource } from "./account-image-source.ts";
 import { AgentAnthropicIdentityService } from "./agent-anthropic-identity.ts";
 import { parseAgentImageMap } from "./agent-image-map.ts";
 import type { AgentAnthropicFederation } from "./agent-manifest.ts";
@@ -36,12 +37,18 @@ import {
   DEFAULT_CREDENTIAL_ROUTE_URL_ENV,
   type PlatformCredentialRouteUrls,
 } from "./default-credential-routes.ts";
-import { HttpKubernetesClient } from "./kubernetes-client.ts";
+import {
+  HttpKubernetesClient,
+  type KubernetesClient,
+  type KubernetesNetworkingClient,
+} from "./kubernetes-client.ts";
 import { parsePodServiceAccountConfig } from "./pod-service-account-config.ts";
 import {
   provisionableIntegrations,
   type ServiceIntegration,
 } from "./service-integration.ts";
+import { RandomServiceCredentialGenerator } from "./service-manifests.ts";
+import { makeStrictTokenCrypto } from "./token-crypto.ts";
 
 // ─── Migration preflight ──────────────────────────────────────────────────────
 
@@ -114,13 +121,15 @@ export async function runMigrations(): Promise<void> {
  * needing a real Prisma connection or K8s cluster.
  *
  * `serviceIntegrations` are the extension-registered integrations (see
- * service-integration.ts); the platform names none of them.
+ * service-integration.ts); the platform names none of them. `kubernetesClient` is the
+ * Kubernetes client (workloads and service pods); tests inject a recorded one.
  */
 export function buildProvisioner(
   env: NodeJS.ProcessEnv,
   agentTokenService: AgentTokenService,
   prisma?: PrismaClient,
   serviceIntegrations: readonly ServiceIntegration[] = [],
+  kubernetesClient?: KubernetesClient & KubernetesNetworkingClient,
 ): AgentProvisioner {
   if (env.SHIPWRIGHT_K8S_PROVISIONING !== "enabled") {
     return new NoopAgentProvisioner();
@@ -207,7 +216,7 @@ export function buildProvisioner(
         )
       : undefined;
 
-  const k8s = new HttpKubernetesClient();
+  const k8s = kubernetesClient ?? new HttpKubernetesClient();
 
   return new KubernetesAgentProvisioner(k8s, agentTokenService, {
     namespace,
@@ -216,6 +225,14 @@ export function buildProvisioner(
     image,
     imageTag,
     ...(images ? { images } : {}),
+    ...(prisma
+      ? {
+          accountImages: new PrismaAccountImageSource(
+            prisma,
+            makeStrictTokenCrypto(),
+          ),
+        }
+      : {}),
     ...(podLabels ? { podLabels } : {}),
     apiUrl,
     ...(replicas !== undefined && Number.isFinite(replicas)
@@ -230,6 +247,12 @@ export function buildProvisioner(
     ...(anthropicFederation ? { anthropicFederation } : {}),
     ...(perAgentIdentity ? { perAgentIdentity } : {}),
     podServiceAccount: parsePodServiceAccountConfig(env),
+    // Per-agent service pods (postgres, redis, ...): agents without stored
+    // services make no extra Kubernetes calls.
+    serviceEnvironment: {
+      networking: k8s,
+      credentialGenerator: new RandomServiceCredentialGenerator(),
+    },
     // Off by default; only the literal "enabled" turns it on.
     ...(env.SHIPWRIGHT_K8S_AGENT_READ_ONLY_ROOTFS === "enabled"
       ? { readOnlyRootFilesystem: true }
@@ -368,6 +391,40 @@ export function isAnthropicFederationEnabled(env: NodeJS.ProcessEnv): boolean {
     resolveFederationIdentityMode(env) === "perAgent" ||
     Boolean(env[`${FEDERATION_ENV_PREFIX}RULE_ID`])
   );
+}
+
+/**
+ * What admin's one-shot startup reconcile patches on existing agent
+ * Deployments: "policy" (the default) patches only policy, federation, pod
+ * identity and configured labels; "full" also applies the image, env,
+ * resources and probes, like POST /agents/reconcile, so agents move to a new
+ * agent image when admin restarts after an upgrade.
+ */
+export type StartupReconcileMode = "policy" | "full";
+
+const STARTUP_RECONCILE_ENV = "SHIPWRIGHT_K8S_AGENT_STARTUP_RECONCILE";
+
+/**
+ * Resolve SHIPWRIGHT_K8S_AGENT_STARTUP_RECONCILE (default "policy"). Throws on
+ * an unknown value, and on "full" in perAgent identity mode: there a full pass
+ * also creates per-agent Anthropic and Kubernetes identities, which must never
+ * happen as a side effect of a boot (run POST /agents/reconcile instead).
+ */
+export function resolveStartupReconcileMode(
+  env: NodeJS.ProcessEnv,
+): StartupReconcileMode {
+  const mode = env[STARTUP_RECONCILE_ENV] || "policy";
+  if (mode !== "policy" && mode !== "full") {
+    throw new Error(
+      `${STARTUP_RECONCILE_ENV} must be "policy" or "full", got "${mode}".`,
+    );
+  }
+  if (mode === "full" && resolveFederationIdentityMode(env) === "perAgent") {
+    throw new Error(
+      `${STARTUP_RECONCILE_ENV}=full is not supported with ${FEDERATION_ENV_PREFIX}IDENTITY_MODE=perAgent: a full pass would create per-agent identities at boot. Use POST /agents/reconcile instead.`,
+    );
+  }
+  return mode;
 }
 
 /** Kubernetes rejects projected service-account tokens shorter than this. */
@@ -569,39 +626,9 @@ export function resolvePublicRepo(
   return env.SHIPWRIGHT_ADMIN_PUBLIC_REPO?.trim() || undefined;
 }
 
-/** Default cadence of the session-alert sweeper — matches chat's stall reaper. */
-export const DEFAULT_SESSION_ALERT_INTERVAL_MS: number = 60_000;
-
 /**
- * Hard timeout on the sweeper's task-store `GET /sessions` calls. Longer than
- * the repo's usual 5s auth-lookup timeout because this fetches up to 500
- * sessions, but still well inside the default 60s tick so a stalled
- * task-store can't wedge the sweep loop behind its in-flight guard.
- */
-export const SESSION_ALERT_FETCH_TIMEOUT_MS: number = 10_000;
-
-/**
- * Resolve the session-alert sweeper's tick interval from the environment.
- * Reads SHIPWRIGHT_ADMIN_SESSION_ALERT_INTERVAL_MS; anything unset, blank,
- * non-numeric, or non-positive falls back to the default rather than
- * producing a setInterval that spins (0/NaN) or never fires.
- */
-export function resolveSessionAlertIntervalMs(
-  env: Record<string, string | undefined>,
-): number {
-  const raw = env.SHIPWRIGHT_ADMIN_SESSION_ALERT_INTERVAL_MS?.trim();
-  if (!raw) return DEFAULT_SESSION_ALERT_INTERVAL_MS;
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    return DEFAULT_SESSION_ALERT_INTERVAL_MS;
-  }
-  return parsed;
-}
-
-/**
- * Cadence of the trial-expiry *warning* sweeper (ATE-2.1). Coarser than the
- * session-alert sweeper's 60s default: a trial-expiry warning window is
- * measured in days, not seconds, so hourly polling still leaves enormous
+ * Cadence of the trial-expiry *warning* sweeper (ATE-2.1). A trial-expiry
+ * warning window is measured in days, not seconds, so hourly polling still leaves enormous
  * margin against ever missing the window.
  *
  * Distinct from trial-expiry-sweeper.ts's own

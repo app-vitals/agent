@@ -18,6 +18,8 @@ describe("help catalogue", () => {
     expect(ids.sort()).toEqual(
       [
         "account-status",
+        "allowed-services",
+        "agent-services",
         "account-trial-expires",
         "audit-event-outcome",
         "badge-from-helm-values",
@@ -41,6 +43,9 @@ describe("help catalogue", () => {
         "repo-user-push",
         "repo-uncovered",
         "template-managed-by",
+        "image-registries",
+        "account-images",
+        "agent-image",
         "github-installation-id",
         "github-pat-vs-app",
         "patch-author-allowlist",

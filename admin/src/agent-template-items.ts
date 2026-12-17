@@ -16,6 +16,8 @@ import {
   validateMarketplaceRef,
   validateMarketplaceSource,
 } from "./agent-marketplaces.ts";
+import { RUNTIME_CREDENTIAL_NAMES } from "./agent-runtime-credentials.ts";
+import { getTemplateField, TEMPLATE_FIELDS } from "./agent-template-fields.ts";
 import { ANTHROPIC_CREDENTIAL_KEYS } from "./anthropic-credential-guard.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
@@ -28,22 +30,31 @@ export const AGENT_TEMPLATE_ITEM_KINDS = [
   "cron",
   "marketplace",
   "setting",
+  "phaseMethodology",
 ] as const;
+/**
+ * A `phaseMethodology` item (key = phase name, payload `{ subagentType }`)
+ * names the subagent type an agent uses for one pipeline phase. Phases and
+ * values are owned by the extension that supplies the phase-methodology port;
+ * the platform only validates through that port's optional `validate`.
+ */
 export type AgentTemplateItemKind = (typeof AGENT_TEMPLATE_ITEM_KINDS)[number];
 
 /**
  * Agent fields a `setting` template item may carry (key = field name,
- * payload = `{ value: boolean }`). A setting is applied once, when an agent is
- * created from the template; it never changes an existing agent (the boot
- * reconcile and template-write fan-out skip it). Extend this allowlist to
- * expose another boolean agent field.
+ * payload = `{ value }`, typed by the field). Derived from the registry in
+ * agent-template-fields.ts: add a field there to expose it. A setting is
+ * applied when an agent is created from the template; Sync later applies a
+ * changed template value only to an agent that still holds the last applied
+ * value (see classifyTemplateSettings).
  */
-// biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
-export const TEMPLATE_SETTING_KEYS = ["restrictSlackToMembers"] as const;
-export type TemplateSettingKey = (typeof TEMPLATE_SETTING_KEYS)[number];
+export type TemplateSettingKey = (typeof TEMPLATE_FIELDS)[number]["key"];
+
+export const TEMPLATE_SETTING_KEYS: readonly TemplateSettingKey[] =
+  TEMPLATE_FIELDS.map((f) => f.key);
 
 export function isTemplateSettingKey(key: string): key is TemplateSettingKey {
-  return (TEMPLATE_SETTING_KEYS as readonly string[]).includes(key);
+  return getTemplateField(key) !== undefined;
 }
 
 /**
@@ -124,7 +135,9 @@ export function assertMarketplaceTemplateItem(
 /**
  * Env keys a template may never carry (ATP-1.3): per-agent credentials that
  * are minted for, or provisioned onto, one specific agent. Copying them from a
- * template would hand every agent the same identity.
+ * template would hand every agent the same identity. Every runtime credential
+ * name is included: the runtime prefers the record over the env bundle, so a
+ * template-written env copy would be shadowed by a stale record value.
  */
 export const TEMPLATE_ENV_DENYLIST: ReadonlySet<string> = new Set([
   "SLACK_BOT_TOKEN",
@@ -137,6 +150,7 @@ export const TEMPLATE_ENV_DENYLIST: ReadonlySet<string> = new Set([
   "SHIPWRIGHT_TASK_STORE_URL",
   "SHIPWRIGHT_TASK_STORE_TOKEN",
   ...ANTHROPIC_CREDENTIAL_KEYS,
+  ...RUNTIME_CREDENTIAL_NAMES,
 ]);
 
 /** Throws UnprocessableEntityError (422) for a denylisted env key (case-insensitive). */

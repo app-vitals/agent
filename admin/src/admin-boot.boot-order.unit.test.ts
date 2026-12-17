@@ -28,7 +28,7 @@ describe("admin-boot.ts boot sequence", () => {
       'initSentry({ service: "admin" })',
       "await runMigrations();",
       "createAdminPrismaClient(",
-      "makeTokenCrypto()",
+      "makeSecretTokenCrypto()",
       "new AgentService(prisma)",
       "const provisioner = buildProvisioner(",
       "const resolvedExtensions = resolveAdminExtensions(",
@@ -57,7 +57,7 @@ describe("admin-boot.ts boot sequence", () => {
   it("backfills GitHub Apps from GH_APP_* env after migrations, non-fatal and without blocking serving (multi-github-apps 1.1)", () => {
     assertOrdered([
       "await runMigrations();",
-      "const crypto = makeTokenCrypto();",
+      "const crypto = makeSecretTokenCrypto();",
       "const server = Bun.serve(",
       "void backfillAgentGitHubAppsFromEnv(",
       "dropCoveredLegacyGitHubAppEnv(",
@@ -85,6 +85,30 @@ describe("admin-boot.ts boot sequence", () => {
     ]);
     expect(source).toContain("raw: process.env.SHIPWRIGHT_TEMPLATE_SEED");
     expect(source).not.toContain("await runTemplateSeed(");
+  });
+
+  it("mounts the console origin check on /admin/* after the audit middleware and before the console routes", () => {
+    assertOrdered([
+      "auditMiddleware(",
+      "consoleOriginCheck({",
+      'root.route("/", adminUIApp)',
+    ]);
+    expect(source.split("consoleOriginCheck({").length).toBe(2);
+
+    // The root.use(...) call that wraps consoleOriginCheck({ ... }).
+    const callAt = position("consoleOriginCheck({");
+    const mountStart = source.lastIndexOf("root.use(", callAt);
+    expect(mountStart).toBeGreaterThan(position("auditMiddleware("));
+    const mountEnd = source.indexOf("\n  );", callAt);
+    expect(mountEnd).toBeGreaterThan(callAt);
+    const mount = source.slice(mountStart, mountEnd);
+
+    expect(mount).toMatch(
+      /^root\.use\(\s*"\/admin\/\*",\s*consoleOriginCheck\(\{/,
+    );
+    expect(mount.replace(/\s+/g, "")).toContain(
+      "mode:parseConsoleOriginMode(process.env.SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK,)",
+    );
   });
 
   it("feeds extension service deps into the platform app factories", () => {

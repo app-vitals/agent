@@ -8,7 +8,7 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { GITHUB_CAPABILITY_IDS } from "@app-vitals/agent-admin/github-apps-capabilities";
+import { GITHUB_CAPABILITY_IDS } from "../admin/src/github-apps-capabilities.ts";
 
 const DOC = readFileSync(
   join(import.meta.dir, "github-enterprise-apps.md"),
@@ -23,14 +23,14 @@ describe("docs/github-enterprise-apps.md", () => {
     },
   );
 
-  it("names the Access and Configuration tabs in the placement map", () => {
-    for (const tab of ["Access", "Configuration"]) {
+  it("names the Access & identity and Environment & repos tabs in the placement map", () => {
+    for (const tab of ["Access & identity", "Environment & repos"]) {
       expect(DOC).toContain(`| ${tab} |`);
     }
   });
 
-  it("does not claim GitHub installations on the General tab", () => {
-    const row = DOC.split("\n").find((l) => l.startsWith("| General |"));
+  it("does not claim GitHub installations on the Overview tab", () => {
+    const row = DOC.split("\n").find((l) => l.startsWith("| Overview |"));
     expect(row ?? "").not.toMatch(/install|connect|Sync/i);
   });
 });

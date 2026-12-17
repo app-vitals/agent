@@ -23,12 +23,12 @@ import {
   createSlackApp as _createSlackApp,
   dispatchMarkers,
   formatSenderPrefix,
-  sanitizeReactionName,
-  sanitizeSenderLabel,
   hasSlackCredentials,
   isAllowedSlackSender,
-  shouldDropUserlessEvent,
   resolveSenderEmail,
+  sanitizeReactionName,
+  sanitizeSenderLabel,
+  shouldDropUserlessEvent,
 } from "./slack.ts";
 
 describe("hasSlackCredentials", () => {

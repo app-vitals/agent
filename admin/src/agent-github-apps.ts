@@ -28,7 +28,7 @@ import {
   UnprocessableEntityError,
 } from "./errors.ts";
 import { CLIENT_ID_RE, SLUG_RE } from "./installation-ports.ts";
-import type { TokenCrypto } from "./token-crypto.ts";
+import { failSecretRead, type TokenCrypto } from "./token-crypto.ts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -613,19 +613,28 @@ export class AgentGitHubAppService {
     const rows = await this.prisma.agentGitHubApp.findMany({
       where: { agentId },
     });
-    return sortAgentGitHubApps(rows).map((row) => ({
-      id: row.id,
-      appId: row.appId,
-      slug: row.slug,
-      clientId: row.clientId,
-      installationId: row.installationId,
-      priority: row.priority,
-      privateKey: this.crypto.decrypt(row.privateKeyEncrypted),
-      clientSecret:
-        row.clientSecretEncrypted === null
-          ? null
-          : this.crypto.decrypt(row.clientSecretEncrypted),
-    }));
+    try {
+      return sortAgentGitHubApps(rows).map((row) => ({
+        id: row.id,
+        appId: row.appId,
+        slug: row.slug,
+        clientId: row.clientId,
+        installationId: row.installationId,
+        priority: row.priority,
+        privateKey: this.crypto.decrypt(row.privateKeyEncrypted),
+        clientSecret:
+          row.clientSecretEncrypted === null
+            ? null
+            : this.crypto.decrypt(row.clientSecretEncrypted),
+      }));
+    } catch (err) {
+      return failSecretRead(
+        err,
+        "AgentGitHubApp",
+        agentId,
+        "failed to decrypt GitHub App credentials",
+      );
+    }
   }
 }
 

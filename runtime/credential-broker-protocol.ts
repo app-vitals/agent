@@ -41,8 +41,6 @@ export interface BrokerHandoff {
   port: number;
   /** GitHub App tokens held so far (secrets); later ones arrive as `tokens` lines. */
   appTokens?: AppTokenSnapshot;
-  /** The agent workspace, for the `gh` route kind's cwd check (non-secret). */
-  workspaceDir?: string;
   /** Allowlisted runtime env values (secrets); see BROKER_RUNTIME_ENV_NAMES. */
   runtimeEnv?: Record<string, string>;
   /**
@@ -97,7 +95,6 @@ export function encodeBrokerHandoff(handoff: BrokerHandoff): string {
     apiKey: handoff.apiKey,
     port: handoff.port,
     ...(handoff.appTokens ? { appTokens: handoff.appTokens } : {}),
-    ...(handoff.workspaceDir ? { workspaceDir: handoff.workspaceDir } : {}),
     ...(hasKeys(runtimeEnv) ? { runtimeEnv } : {}),
     ...(handoff.ghSocketPath ? { ghSocketPath: handoff.ghSocketPath } : {}),
   })}\n`;
@@ -135,14 +132,6 @@ export function parseBrokerHandoff(line: string): BrokerHandoff {
     throw new Error("credential-broker: handoff.appTokens is malformed");
   }
   if (
-    v.workspaceDir !== undefined &&
-    (typeof v.workspaceDir !== "string" || !v.workspaceDir.startsWith("/"))
-  ) {
-    throw new Error(
-      "credential-broker: handoff.workspaceDir must be an absolute path",
-    );
-  }
-  if (
     v.ghSocketPath !== undefined &&
     (typeof v.ghSocketPath !== "string" || !v.ghSocketPath.startsWith("/"))
   ) {
@@ -170,7 +159,6 @@ export function parseBrokerHandoff(line: string): BrokerHandoff {
     apiKey: v.apiKey as string,
     port,
     ...(v.appTokens ? { appTokens: v.appTokens as AppTokenSnapshot } : {}),
-    ...(v.workspaceDir ? { workspaceDir: v.workspaceDir as string } : {}),
     ...(hasKeys(runtimeEnv) ? { runtimeEnv } : {}),
     ...(v.ghSocketPath ? { ghSocketPath: v.ghSocketPath as string } : {}),
   };

@@ -19,14 +19,24 @@
 
 import type { components } from "@app-vitals/agent-lib/admin-types";
 import type { ChildEnvBrokerRouting } from "@app-vitals/agent-lib/child-env";
-import { BROKER_STATUS_PATH, type BrokerRoute } from "./credential-broker.ts";
+import {
+  AGENT_ENV_SOURCE_PREFIX,
+  credentialSourceTokenVar,
+  PLATFORM_SOURCE_PREFIX,
+  platformCredentialSource,
+} from "@app-vitals/agent-lib/credential-source";
+import type { BrokerRoute } from "./credential-broker.ts";
 import { BROKER_RUNTIME_ENV_NAMES } from "./credential-broker-protocol.ts";
 
 export type ResolvedCredentialRoute =
   components["schemas"]["AgentCredentialRouteResolved"];
 
 function isServedSource(source: string): boolean {
-  return source === "literal" || source.startsWith("agent-env:");
+  return (
+    source === "literal" ||
+    source.startsWith(AGENT_ENV_SOURCE_PREFIX) ||
+    source.startsWith(PLATFORM_SOURCE_PREFIX)
+  );
 }
 
 function isServed(r: ResolvedCredentialRoute): boolean {
@@ -39,8 +49,6 @@ function isServed(r: ResolvedCredentialRoute): boolean {
   );
 }
 
-const AGENT_ENV_PREFIX = "agent-env:";
-
 /**
  * The credential for a route: the admin-resolved value when set, else (for an
  * `agent-env:NAME` source with an allowlisted NAME) the runtime's own value.
@@ -51,9 +59,20 @@ function credentialFor(
 ): string | null {
   if (r.credential.value) return r.credential.value;
   const source = r.credential.source;
-  if (!runtimeEnv || !source.startsWith(AGENT_ENV_PREFIX)) return null;
-  const name = source.slice(AGENT_ENV_PREFIX.length);
-  if (!BROKER_RUNTIME_ENV_NAMES.includes(name)) return null;
+  if (!runtimeEnv) return null;
+  let name: string;
+  if (source.startsWith(AGENT_ENV_SOURCE_PREFIX)) {
+    name = source.slice(AGENT_ENV_SOURCE_PREFIX.length);
+    if (!BROKER_RUNTIME_ENV_NAMES.includes(name)) return null;
+  } else if (source.startsWith(PLATFORM_SOURCE_PREFIX)) {
+    const platform = platformCredentialSource(
+      source.slice(PLATFORM_SOURCE_PREFIX.length),
+    );
+    if (!platform?.runtimeFallback) return null;
+    name = platform.tokenVar;
+  } else {
+    return null;
+  }
   return Object.hasOwn(runtimeEnv, name) ? runtimeEnv[name] || null : null;
 }
 
@@ -142,6 +161,7 @@ export class AdminCredentialRouteRegistry {
   private readonly runtimeEnv?: Readonly<Record<string, string>>;
   private readonly fetchFn: typeof fetch;
   private readonly log: (message: string) => void;
+  private readonly deprecationLogged = new Set<string>();
   private current: BrokerRoute[] = [];
   private key = JSON.stringify([]);
 
@@ -221,7 +241,23 @@ export class AdminCredentialRouteRegistry {
       );
       return null;
     }
+    this.logDeprecations(routes);
     return toBrokerRoutes(routes, this.runtimeEnv);
+  }
+
+  /** One line per route name, once per registry; names only, never values. */
+  private logDeprecations(routes: readonly ResolvedCredentialRoute[]): void {
+    for (const r of routes) {
+      if (!r.credential.source.startsWith(AGENT_ENV_SOURCE_PREFIX)) continue;
+      // Generated platform routes stay agent-env until runtimes understand
+      // `platform:NAME`; operators cannot change them, so do not nag.
+      if (r.id.startsWith("platform:")) continue;
+      if (this.deprecationLogged.has(r.name)) continue;
+      this.deprecationLogged.add(r.name);
+      this.log(
+        `credential-broker: route "${r.name}" uses the deprecated agent-env credential source`,
+      );
+    }
   }
 }
 
@@ -309,35 +345,6 @@ async function fetchEnabledCredentialRoutes(
 }
 
 /**
- * The agent's enabled routes with their credential source, or null when the
- * answer is unknown (network error, other failure, malformed body), so a
- * caller can keep its last state.
- */
-export async function probeEnabledCredentialRoutes(
-  options: HasEnabledCredentialRoutesOptions,
-): Promise<EnabledCredentialRoute[] | null> {
-  const routes = await fetchEnabledCredentialRoutes(options);
-  if (routes === null) return null;
-  return routes.map((r) => ({
-    name: r.name,
-    kind: r.kind,
-    credentialSource: r.credentialSource,
-  }));
-}
-
-/**
- * True when the agent has an enabled `git` route that uses the `github-app`
- * credential: its App tokens then live in broker memory, not in token files.
- */
-export function hasGitHubAppRoute(
-  routes: readonly EnabledCredentialRoute[],
-): boolean {
-  return routes.some(
-    (r) => r.kind === "git" && r.credentialSource === "github-app",
-  );
-}
-
-/**
  * The agent's enabled routes from the masked
  * `GET /agents/{id}/credential-routes`. Empty on any error, 404 (older admin)
  * or 503 (routes not configured).
@@ -380,7 +387,7 @@ export async function hasEnabledCredentialRoutes(
   );
 }
 
-/** Maps masked routes to child-env routing (token var from `agent-env:KEY`). */
+/** Maps masked routes to child-env routing (token var from `agent-env:KEY` or `platform:NAME`). */
 export function toChildEnvRouting(
   routes: readonly EnabledHttpRoute[],
   port: number,
@@ -391,63 +398,15 @@ export function toChildEnvRouting(
     routes: routes.map((r) => ({
       name: r.name,
       upstream: r.upstream,
-      tokenVar: r.credentialSource.startsWith("agent-env:")
-        ? r.credentialSource.slice("agent-env:".length)
-        : null,
+      tokenVar: credentialSourceTokenVar(r.credentialSource),
     })),
   };
-}
-
-/**
- * The names of the routes the broker at `port` currently holds a credential
- * for, or null when it cannot say (network error, non-2xx, malformed body).
- */
-export async function fetchCredentialedRouteNames(
-  port: number,
-  fetchFn: typeof fetch = fetch,
-): Promise<ReadonlySet<string> | null> {
-  try {
-    const response = await fetchFn(
-      `http://127.0.0.1:${port}${BROKER_STATUS_PATH}`,
-    );
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => {});
-      return null;
-    }
-    const body = (await response.json()) as { credentialed?: unknown } | null;
-    return isStringArray(body?.credentialed)
-      ? new Set(body.credentialed)
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Keeps the routes the broker can serve; each dropped route stays on direct
- * access and is logged by name (never a URL, token or value).
- * Temporary: removed once the broker is the only path.
- */
-export function keepCredentialedRoutes<T extends { name: string }>(
-  routes: readonly T[],
-  credentialed: ReadonlySet<string>,
-  warn: (message: string) => void = (m) => console.warn(m),
-): T[] {
-  return routes.filter((r) => {
-    if (credentialed.has(r.name)) return true;
-    warn(
-      `[credential-broker] route "${r.name}" has no credential in the broker; leaving direct access`,
-    );
-    return false;
-  });
 }
 
 export interface RefreshChildEnvRoutingOptions
   extends HasEnabledCredentialRoutesOptions {
   /** The broker's port, or null while it is not serving. */
   port: number | null;
-  /** Names of routes the broker holds a credential for; null when unknown. */
-  credentialed?: (port: number) => Promise<ReadonlySet<string> | null>;
   /** Installs the routing (setChildEnvBrokerRouting in the runtime). */
   apply: (routing: ChildEnvBrokerRouting | null) => void;
 }
@@ -467,15 +426,6 @@ export async function refreshChildEnvRouting(
   }
   const routes = await fetchEnabledHttpCredentialRoutes(options);
   if (routes === null) return false;
-  const credentialed = await (
-    options.credentialed ?? fetchCredentialedRouteNames
-  )(options.port);
-  if (credentialed === null) return false;
-  options.apply(
-    toChildEnvRouting(
-      keepCredentialedRoutes(routes, credentialed),
-      options.port,
-    ),
-  );
+  options.apply(toChildEnvRouting(routes, options.port));
   return true;
 }

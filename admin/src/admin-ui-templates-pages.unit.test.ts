@@ -4,8 +4,11 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { phaseMethodologyPayloadFromForm } from "./admin-ui-templates.ts";
+import type { TemplateCoverageEntry } from "./agent-template-coverage.ts";
 import {
   managedByBadge,
+  renderNotInTemplatesNote,
   renderTemplatesPage,
   type TemplatesPageOpts,
 } from "./admin-ui-templates-pages.ts";
@@ -54,7 +57,10 @@ describe("renderTemplatesPage", () => {
       ],
     });
     expect(html).toContain("&lt;b&gt;Acme&lt;/b&gt;");
-    expect(html).toContain('<option value="a1" selected>');
+    expect(html).not.toContain('<select name="accountId"');
+    expect(html).toContain(
+      '<input type="hidden" name="accountId" value="a1" />',
+    );
     expect(html).toContain("&lt;script&gt;x&lt;/script&gt;");
     expect(html).toContain('value="***"');
     expect(html).toContain("Delete this template");
@@ -72,9 +78,9 @@ describe("renderTemplatesPage settings shell (SGL-2.2)", () => {
     expect(html).toContain("Agent templates");
   });
 
-  it("hides the adminOnly GitHub Enterprise item from non-admins", () => {
-    const member = renderTemplatesPage(base);
-    expect(member).not.toContain(
+  it("shows the ownerOnly GitHub Enterprise item to owners and admins", () => {
+    const owner = renderTemplatesPage(base);
+    expect(owner).toContain(
       'class="settings-nav-link" href="/admin/settings/github-enterprise"',
     );
     const admin = renderTemplatesPage({ ...base, isAdmin: true });
@@ -142,18 +148,40 @@ describe("renderTemplatesPage setting items", () => {
   });
 });
 
+describe("renderTemplatesPage reviewOnRequest setting", () => {
+  it("shows the key with its label under Policy and notes that integers are not template settings", () => {
+    const html = renderTemplatesPage({
+      ...base,
+      templateExists: true,
+      items: [
+        { kind: "setting", key: "reviewOnRequest", payload: { value: false } },
+      ],
+    });
+    expect(html).toContain('data-key="reviewOnRequest"');
+    expect(html).toContain("Review on request");
+    const policy = html.slice(html.indexOf('id="template-section-policy"'));
+    expect(policy).toContain('data-key="reviewOnRequest"');
+    expect(policy).toContain(
+      "reviewRetentionDays</code> cannot be set by a template",
+    );
+    expect(html).not.toMatch(/name="value"[^>]*value="true"[^>]* checked/);
+  });
+});
+
 describe("renderTemplatesPage GitHub App permissions group", () => {
   const HEADING =
     "GitHub App permissions (used when a GitHub App is created for an agent)";
 
-  it("renders its own heading and checkbox label, apart from agent settings", () => {
+  it("renders its own heading and checkbox label, apart from the split setting cards", () => {
     const html = renderTemplatesPage(base);
     expect(html).toContain(HEADING);
-    expect(html).toContain("Agent settings (applied at creation");
+    expect(html).not.toContain("Agent settings (applied at creation");
     expect(html).toContain('id="template-github-app-permissions"');
+    expect(html).toContain('id="template-setting-restrict-slack"');
+    expect(html).toContain('id="template-setting-review-on-request"');
   });
 
-  it("shows the key under its group and not under agent settings", () => {
+  it("places each setting key only in its own card", () => {
     const html = renderTemplatesPage({
       ...base,
       templateExists: true,
@@ -168,13 +196,298 @@ describe("renderTemplatesPage GitHub App permissions group", () => {
           key: "restrictSlackToMembers",
           payload: { value: false },
         },
+        { kind: "setting", key: "reviewOnRequest", payload: { value: true } },
       ],
     });
-    const [agentPart, appPart] = html.split('id="template-github-app-');
-    expect(agentPart).toContain('data-key="restrictSlackToMembers"');
-    expect(agentPart).not.toContain('data-key="githubAppWorkflows"');
-    expect(appPart).toContain('data-key="githubAppWorkflows"');
-    expect(appPart).toContain("Allow the GitHub App to edit workflow files");
-    expect(appPart).not.toContain('data-key="restrictSlackToMembers"');
+    const card = (id: string): string => {
+      const start = html.indexOf(`id="${id}"`);
+      const next = html.indexOf('<div class="card"', start);
+      return html.slice(start, next === -1 ? undefined : next);
+    };
+    const slack = card("template-setting-restrict-slack");
+    const review = card("template-setting-review-on-request");
+    const app = card("template-github-app-permissions");
+    expect(slack).toContain('data-key="restrictSlackToMembers"');
+    expect(slack).not.toContain('data-key="reviewOnRequest"');
+    expect(slack).not.toContain('data-key="githubAppWorkflows"');
+    expect(slack).toContain('placeholder="restrictSlackToMembers"');
+    expect(review).toContain('data-key="reviewOnRequest"');
+    expect(review).not.toContain('data-key="restrictSlackToMembers"');
+    expect(review).toContain('placeholder="reviewOnRequest"');
+    expect(app).toContain('data-key="githubAppWorkflows"');
+    expect(app).toContain("Allow the GitHub App to edit workflow files");
+    expect(app).not.toContain('data-key="restrictSlackToMembers"');
+    expect(app).not.toContain('data-key="reviewOnRequest"');
+    for (const c of [slack, review, app]) {
+      expect(c).toContain(
+        '<input type="hidden" name="kind" value="setting" />',
+      );
+    }
+  });
+});
+
+describe("renderTemplatesPage section grouping (config-ux 6.4)", () => {
+  const html = renderTemplatesPage(base);
+  const at = (needle: string): number => {
+    const i = html.indexOf(needle);
+    expect(i).toBeGreaterThan(-1);
+    return i;
+  };
+
+  it("has the agent section headings in tab order", () => {
+    const heads = [
+      "automation",
+      "environment",
+      "integrations",
+      "access",
+      "policy",
+    ].map((k) => at(`id="template-section-${k}"`));
+    expect(heads).toEqual([...heads].sort((a, b) => a - b));
+    expect(html).toContain(">Automation</h2>");
+    expect(html).toContain(">Environment &amp; repos</h2>");
+    expect(html).toContain(">Integrations</h2>");
+    expect(html).toContain(">Access &amp; identity</h2>");
+    expect(html).toContain(">Policy</h2>");
+    expect(html).not.toContain('id="template-section-general"');
+  });
+
+  it("orders the cards under their sections", () => {
+    const order = [
+      "template-section-automation",
+      "template-cron",
+      "template-section-environment",
+      "template-env",
+      "template-section-integrations",
+      "template-tool",
+      "template-plugin",
+      "template-marketplace",
+      "template-section-access",
+      "template-github-app-permissions",
+      "template-setting-restrict-slack",
+      "template-section-policy",
+      "template-setting-review-on-request",
+      "template-phaseMethodology",
+    ].map((id) => at(`id="${id}"`));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  it("renders every card exactly once", () => {
+    for (const id of [
+      "template-cron",
+      "template-env",
+      "template-tool",
+      "template-plugin",
+      "template-marketplace",
+      "template-github-app-permissions",
+      "template-setting-restrict-slack",
+      "template-setting-review-on-request",
+      "template-phaseMethodology",
+    ]) {
+      expect(html.split(`id="${id}"`).length - 1).toBe(1);
+    }
+  });
+});
+
+describe("renderTemplatesPage phaseMethodology kind", () => {
+  const html = renderTemplatesPage({
+    ...base,
+    templateExists: true,
+    items: [
+      {
+        kind: "phaseMethodology",
+        key: "review",
+        payload: { subagentType: "base:code-reviewer@opus" },
+      },
+    ],
+  });
+  const card = html.slice(html.indexOf('id="template-phaseMethodology"'));
+  const addForm = card.slice(card.indexOf('class="template-add"'));
+
+  it("uses a select of the six phases for the add form key", () => {
+    expect(addForm).toMatch(/<select[^>]*name="key"/);
+    for (const p of [
+      "prd",
+      "plan-session",
+      "review",
+      "patch",
+      "deploy",
+      "dev-task",
+    ]) {
+      expect(addForm).toContain(`<option value="${p}">${p}</option>`);
+    }
+    expect(addForm.slice(0, addForm.indexOf("</form>"))).not.toMatch(
+      /<input[^>]*name="key"/,
+    );
+  });
+
+  it("keeps the free-text key input for other kinds", () => {
+    const tool = html.slice(html.indexOf('id="template-tool"'));
+    expect(tool).toMatch(/<input[^>]*name="key"[^>]*required/);
+  });
+
+  it("renders an existing row with hidden key, name, labelled reviewer field, save and remove", () => {
+    const row = card.slice(0, card.indexOf('class="template-add"'));
+    expect(row).toContain('data-kind="phaseMethodology" data-key="review"');
+    expect(row).toContain('<input type="hidden" name="key" value="review" />');
+    expect(row).toContain("<strong>review");
+    expect(row).toContain(
+      "Reviewers (comma-separated, optional @model suffix)",
+    );
+    expect(row).toContain('name="subagentType"');
+    expect(row).toContain('value="base:code-reviewer@opus"');
+    expect(row).toContain(">Save<");
+    expect(row).toContain("items/delete");
+    expect(addForm).toContain(
+      'placeholder="base:code-reviewer,extra:deploy-reviewer@opus"',
+    );
+  });
+});
+
+describe("phaseMethodologyPayloadFromForm", () => {
+  it("maps and trims the reviewer list", () => {
+    const form = new FormData();
+    form.set("subagentType", "  base:code-reviewer@opus ");
+    expect(phaseMethodologyPayloadFromForm(form)).toEqual({
+      subagentType: "base:code-reviewer@opus",
+    });
+  });
+
+  it("maps a missing field to an empty string", () => {
+    expect(phaseMethodologyPayloadFromForm(new FormData())).toEqual({
+      subagentType: "",
+    });
+  });
+});
+
+describe("renderTemplatesPage Built-in rows", () => {
+  const builtinDefaults = {
+    tools: ["Bash(ls *)"],
+    plugins: ["demo@market"],
+    crons: [{ name: "digest", schedule: "0 9 * * *", prompt: "Say <hi>" }],
+  };
+  const typed: TemplatesPageOpts = { ...base, specialty: "specialist" };
+
+  it("shows no Built-in rows without defaults (no type selected)", () => {
+    const html = renderTemplatesPage(base);
+    expect(html).not.toContain("template-builtin");
+    expect(html).not.toContain(">Override<");
+  });
+
+  it("lists cron, tool and plugin defaults read-only with Override links", () => {
+    const html = renderTemplatesPage({ ...typed, builtinDefaults });
+    expect(html.match(/class="template-builtin"/g)?.length).toBe(3);
+    expect(html).toContain("Say &lt;hi&gt;");
+    expect(html).not.toContain("Say <hi>");
+    expect(html).toContain(
+      "specialty=specialist&amp;override=cron%3Adigest#template-cron",
+    );
+    const row = html.slice(html.indexOf('class="template-builtin"'));
+    expect(row.slice(0, row.indexOf("</div>"))).not.toContain("Remove");
+    expect(html).not.toContain('data-key="digest" style="display:grid');
+  });
+
+  it("keeps account rows editable beside Built-in rows", () => {
+    const html = renderTemplatesPage({
+      ...typed,
+      builtinDefaults,
+      items: [{ kind: "tool", key: "Bash(git *)", payload: { enabled: true } }],
+    });
+    expect(html).toContain('class="template-item" data-kind="tool"');
+    expect(html).toContain("Remove");
+    expect(html.indexOf("template-builtin")).toBeLessThan(
+      html.indexOf('class="template-item"'),
+    );
+  });
+
+  it("marks an already-overridden default and drops its Override link", () => {
+    const html = renderTemplatesPage({
+      ...typed,
+      builtinDefaults,
+      items: [{ kind: "plugin", key: "demo@market", payload: {} }],
+    });
+    expect(html).toContain("Overridden");
+    expect(html).not.toContain("override=plugin%3Ademo%40market");
+  });
+
+  it("prefills only the add form named by a valid override", () => {
+    const html = renderTemplatesPage({
+      ...typed,
+      builtinDefaults,
+      override: "cron:digest",
+    });
+    expect(html).toContain('placeholder="daily-digest" value="digest"');
+    expect(html).toContain('value="0 9 * * *"');
+    const bad = renderTemplatesPage({
+      ...typed,
+      builtinDefaults,
+      override: "cron:missing",
+    });
+    expect(bad).not.toContain('value="missing"');
+  });
+});
+
+describe("renderNotInTemplatesNote (CFGUX-8.2)", () => {
+  const manifest: TemplateCoverageEntry[] = [
+    {
+      name: "slackId",
+      kind: "column",
+      status: "excluded",
+      tab: "general",
+      reason: "Agent <identity>",
+    },
+    {
+      name: "tokens",
+      kind: "relation",
+      status: "excluded",
+      tab: "access",
+      reason: "Per-agent credentials",
+    },
+    {
+      name: "snap",
+      kind: "relation",
+      status: "excluded",
+      tab: "none",
+      reason: "Runtime state",
+    },
+    { name: "repos", kind: "column", status: "planned", tab: "environment" },
+    {
+      name: "tools",
+      kind: "relation",
+      status: "template",
+      tab: "integrations",
+      itemKind: "tool",
+    },
+  ];
+
+  it("renders a collapsed details with excluded entries grouped by tab", () => {
+    const html = renderNotInTemplatesNote(manifest);
+    expect(html).toContain("<details");
+    expect(html).not.toContain("<details open");
+    expect(html).toContain("Not in templates, and why");
+    expect(html.indexOf("Overview")).toBeLessThan(
+      html.indexOf("Access &amp; identity"),
+    );
+    expect(html.indexOf("Access &amp; identity")).toBeLessThan(
+      html.indexOf("Not on a tab"),
+    );
+    expect(html).toContain("<code>slackId</code>: Agent &lt;identity&gt;");
+    expect(html).toContain("Runtime state");
+  });
+
+  it("lists neither planned nor template entries, nor empty tabs", () => {
+    const html = renderNotInTemplatesNote(manifest);
+    expect(html).not.toContain("repos");
+    expect(html).not.toContain("tools");
+    expect(html).not.toContain("Policy");
+  });
+
+  it("renders nothing when nothing is excluded", () => {
+    expect(renderNotInTemplatesNote([])).toBe("");
+  });
+
+  it("is on the template page, from the real manifest", () => {
+    const html = renderTemplatesPage(base);
+    expect(html).toContain('id="template-not-included"');
+    expect(html).toContain("<code>slackBotToken</code>");
   });
 });

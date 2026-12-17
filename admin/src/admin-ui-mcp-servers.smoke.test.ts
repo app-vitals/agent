@@ -16,7 +16,7 @@ import {
   type CreateAgentMcpServerInput,
   type UpdateAgentMcpServerInput,
   validateMcpServerInput,
-} from "./agent-mcp-servers.ts";
+} from "./agent-mcp-server-contract.ts";
 import { ConflictError, NotFoundError } from "./errors.ts";
 
 const SECRET = "s3cr3t-value-do-not-render";
@@ -114,7 +114,7 @@ function setup() {
     makeMockDeps({ agentMcpServerService: fake.service }),
   );
   const page = async () => {
-    const res = await app.request(`/admin/agents/${AGENT_ID}/extensions`, {
+    const res = await app.request(`/admin/agents/${AGENT_ID}/integrations`, {
       headers: { Cookie: `admin_session=${cookie}` },
     });
     return { res, html: await res.text() };
@@ -287,7 +287,7 @@ describe("admin UI: MCP servers", () => {
 
   it("without the service the card is hidden and routes 404", async () => {
     const app = createAdminUIApp(makeMockDeps());
-    const res = await app.request(`/admin/agents/${AGENT_ID}/extensions`, {
+    const res = await app.request(`/admin/agents/${AGENT_ID}/integrations`, {
       headers: { Cookie: `admin_session=${cookie}` },
     });
     expect(await res.text()).not.toContain("mcp-servers-card");

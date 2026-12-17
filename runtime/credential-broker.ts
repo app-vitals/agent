@@ -23,7 +23,6 @@ import {
   type AppTokenStore,
   ownerFromRequest,
 } from "./credential-broker-app-tokens.ts";
-import { handleGhExec } from "./credential-broker-gh.ts";
 import { gitBasicAuth, gitRequestAllowed } from "./credential-broker-git.ts";
 import {
   type CredentialRoutePolicy,
@@ -34,6 +33,7 @@ import { createRedactor } from "./credential-broker-redact.ts";
 import {
   handleSignedPush,
   SIGNED_PUSH_PATH,
+  type SignedPushAudit,
   type SignedPushRunner,
 } from "./credential-broker-signed-push.ts";
 import { assertLoopbackHost, loopbackHostHeaders } from "./hardened-child.ts";
@@ -50,8 +50,8 @@ export interface BrokerRoute {
    * `git`: smart-HTTP forwarder (credential-broker-git.ts), Basic credential,
    * policy paths are repo scope, response bodies are passed through
    * unredacted (packfiles are binary; headers are still redacted).
-   * `gh`: command broker (credential-broker-gh.ts): `POST /<route>/exec`
-   * runs the real `gh` with the owner's token and streams framed output.
+   * `gh`: served on the broker's gh unix socket
+   * (credential-broker-gh-socket.ts), never over this HTTP listener.
    */
   kind?: "http" | "git" | "gh";
   /** Base URL; the request path below the route name is appended to it. */
@@ -84,8 +84,10 @@ export interface CredentialBrokerAuditLine {
   decision: CredentialBrokerDecision;
   status: number;
   durationMs: number;
-  /** `gh` routes only: the matched subcommand form (`pr view`); never an argument. */
-  command?: string;
+  /** Signed pushes only: the target `owner/repo` (never a secret). */
+  target?: string;
+  /** Signed pushes only: whether the push succeeded. */
+  outcome?: "pushed" | "failed";
 }
 
 export interface CreateCredentialBrokerHandlerOptions {
@@ -104,10 +106,6 @@ export interface CreateCredentialBrokerHandlerOptions {
    */
   allowedHosts?: () => readonly string[];
   fetch?: typeof fetch;
-  /** Path of the real `gh` for `gh` routes; resolved from PATH when absent. */
-  ghBinary?: string;
-  /** The agent workspace; a `gh` request cwd must be inside it (unset: denied). */
-  ghWorkspaceDir?: string;
   /** Audit-line sink (one JSON object per call). */
   write?: (line: string) => void;
   now?: () => number;
@@ -143,9 +141,6 @@ export const BROKER_DROP_RESPONSE_HEADERS: ReadonlySet<string> = new Set([
 ]);
 
 const MAX_AUDIT_PATH = 512;
-
-/** `GET` path listing the routes that currently hold a credential. */
-export const BROKER_STATUS_PATH: string = "/_status";
 
 function jsonError(status: number, error: string): Response {
   return Response.json({ error }, { status });
@@ -187,7 +182,7 @@ export function createCredentialBrokerHandler(
       decision: CredentialBrokerDecision,
       status: number,
       route: string | null,
-      command?: string | null,
+      push?: SignedPushAudit,
     ) => {
       const line: CredentialBrokerAuditLine = {
         ts: new Date(started).toISOString(),
@@ -198,7 +193,14 @@ export function createCredentialBrokerHandler(
         decision,
         status,
         durationMs: Math.max(0, now() - started),
-        ...(command ? { command: command.slice(0, 64) } : {}),
+        ...(push
+          ? {
+              ...(push.target
+                ? { target: redactor.text(push.target).slice(0, 140) }
+                : {}),
+              outcome: push.outcome,
+            }
+          : {}),
       };
       try {
         write(JSON.stringify(line));
@@ -216,25 +218,16 @@ export function createCredentialBrokerHandler(
       return jsonError(403, "host not allowed");
     }
 
-    if (method === "GET" && url.pathname === BROKER_STATUS_PATH) {
-      // Route names only, never a credential: lets the runtime redirect a
-      // child to a route only when the broker can serve it.
-      const tokensHeld = !(options.appTokens?.isEmpty ?? true);
-      const names = routes
-        .filter((r) =>
-          r.credentialSource === "github-app" ? tokensHeld : !!r.credential,
-        )
-        .map((r) => r.name);
-      finish("allowed", 200, null);
-      return Response.json({ credentialed: names });
-    }
-
     if (
       options.signedPush &&
       options.appTokens &&
       url.pathname === SIGNED_PUSH_PATH
     ) {
+      let pushAudit: SignedPushAudit | undefined;
       const response = await handleSignedPush(req, {
+        onAudit: (a) => {
+          pushAudit = a;
+        },
         appTokens: options.appTokens,
         run: options.signedPush,
         redact: (s) => redactor.text(s),
@@ -245,27 +238,14 @@ export function createCredentialBrokerHandler(
           .map((r) => ({ name: r.name, policy: r.policy })),
         brokerOrigin: url.origin,
       });
-      finish("allowed", response.status, null);
+      finish("allowed", response.status, null, pushAudit);
       return response;
     }
 
-    const route = routes.find((r) => r.name === routeName);
+    const route = routes.find((r) => r.name === routeName && r.kind !== "gh");
     if (!route) {
       finish("unknown-route", 404, routeName || null);
       return jsonError(404, "unknown credential route");
-    }
-    if (route.kind === "gh") {
-      const out = await handleGhExec({
-        route,
-        req,
-        path,
-        appTokens: options.appTokens,
-        redactor,
-        ghBinary: options.ghBinary,
-        workspaceDir: options.ghWorkspaceDir,
-      });
-      finish(out.decision, out.status, route.name, out.command);
-      return out.response;
     }
     const isGit = route.kind === "git";
     const allowed =
@@ -285,7 +265,10 @@ export function createCredentialBrokerHandler(
         : route.credential;
     if (!credential) {
       finish("unavailable", 503, route.name);
-      return jsonError(503, "credential not available for this route");
+      return jsonError(
+        503,
+        `credential not available for route "${route.name}"`,
+      );
     }
 
     const headers = new Headers();
@@ -344,8 +327,6 @@ export interface ServeCredentialBrokerOptions {
   appTokens?: CreateCredentialBrokerHandlerOptions["appTokens"];
   signedPush?: CreateCredentialBrokerHandlerOptions["signedPush"];
   fetch?: CreateCredentialBrokerHandlerOptions["fetch"];
-  ghBinary?: CreateCredentialBrokerHandlerOptions["ghBinary"];
-  ghWorkspaceDir?: CreateCredentialBrokerHandlerOptions["ghWorkspaceDir"];
   write?: CreateCredentialBrokerHandlerOptions["write"];
   now?: CreateCredentialBrokerHandlerOptions["now"];
   host?: string;

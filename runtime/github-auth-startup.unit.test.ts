@@ -7,8 +7,8 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { createAgentReposRef } from "./agent-repos-ref.ts";
 import type { AgentConfigGitHubApp } from "./agent-github-apps-ref.ts";
+import { createAgentReposRef } from "./agent-repos-ref.ts";
 import {
   createGitHubAuthActiveRef,
   createGitHubAuthStartGuard,
@@ -302,5 +302,20 @@ describe("reconcileGitHubInstallations", () => {
     expect(await reconcileGitHubInstallations(managerRef, reposRef)).toBe(true);
 
     expect(seen).toEqual([null, ["acme"]]);
+  });
+
+  it("refreshes the manager after reconciling so a changed repo limit re-mints", async () => {
+    const managerRef = createGitHubInstallationsManagerRef();
+    const order: string[] = [];
+    managerRef.set({
+      reconcile: async () => {
+        order.push("reconcile");
+      },
+      refresh: async () => {
+        order.push("refresh");
+      },
+    });
+    await reconcileGitHubInstallations(managerRef, createAgentReposRef());
+    expect(order).toEqual(["reconcile", "refresh"]);
   });
 });

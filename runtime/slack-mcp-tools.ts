@@ -6,7 +6,7 @@ import {
   type AgentSlackMembershipRef,
   createAgentSlackMembershipRef,
 } from "./agent-slack-membership-ref.ts";
-import { type SlackClient, SlackApiError } from "./slack-mcp-client.ts";
+import { SlackApiError, type SlackClient } from "./slack-mcp-client.ts";
 import { type SlackPolicy, SlackPolicyError } from "./slack-mcp-policy.ts";
 
 /** Scopes the agent bot is provisioned with (mirrors AGENT_BOT_SCOPES in admin). */

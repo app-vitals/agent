@@ -50,6 +50,8 @@ interface MockAgent {
   maxFindings: number;
   cleanupMergedWorktrees: boolean;
   cleanupAfterDays: number;
+  reviewOnRequest?: boolean;
+  reviewRetentionDays?: number;
 }
 
 // ─── Mock factories ───────────────────────────────────────────────────────────
@@ -105,6 +107,8 @@ function makeMockAgentService(agents: Map<string, MockAgent>): {
     maxFindings: number;
     cleanupMergedWorktrees: boolean;
     cleanupAfterDays: number;
+    reviewOnRequest?: boolean;
+    reviewRetentionDays?: number;
   } | null>;
 } {
   return {
@@ -124,6 +128,8 @@ function makeMockAgentService(agents: Map<string, MockAgent>): {
       maxFindings: number;
       cleanupMergedWorktrees: boolean;
       cleanupAfterDays: number;
+      reviewOnRequest?: boolean;
+      reviewRetentionDays?: number;
     } | null> {
       const agent = agents.get(agentId);
       return agent
@@ -143,6 +149,8 @@ function makeMockAgentService(agents: Map<string, MockAgent>): {
             maxFindings: agent.maxFindings,
             cleanupMergedWorktrees: agent.cleanupMergedWorktrees,
             cleanupAfterDays: agent.cleanupAfterDays,
+            reviewOnRequest: agent.reviewOnRequest,
+            reviewRetentionDays: agent.reviewRetentionDays,
           }
         : null;
     },
@@ -247,6 +255,8 @@ function buildApp(opts?: {
   maxFindings?: number;
   cleanupMergedWorktrees?: boolean;
   cleanupAfterDays?: number;
+  reviewOnRequest?: boolean;
+  reviewRetentionDays?: number;
   repoAccessCheckEnabled?: boolean;
 }) {
   const hasAgent = opts?.hasAgent ?? true;
@@ -299,6 +309,8 @@ function buildApp(opts?: {
       maxFindings,
       cleanupMergedWorktrees,
       cleanupAfterDays,
+      reviewOnRequest: opts?.reviewOnRequest,
+      reviewRetentionDays: opts?.reviewRetentionDays,
     });
     bundles.set(KNOWN_AGENT_ID, bundle);
     pluginMap.set(KNOWN_AGENT_ID, plugins);
@@ -409,6 +421,20 @@ describe("GET /:id/config (mounted as GET /agents/:id/config from root)", () => 
     expect(body.maxFindings).toBe(5);
     expect(body.cleanupMergedWorktrees).toBe(true);
     expect(body.cleanupAfterDays).toBe(14);
+    // Review settings fall back to their defaults when the stored value is absent.
+    expect(body.reviewOnRequest).toBe(true);
+    expect(body.reviewRetentionDays).toBe(30);
+  });
+
+  test("200 returns stored review request and retention settings in the bundle", async () => {
+    const app = buildApp({ reviewOnRequest: false, reviewRetentionDays: 0 });
+    const res = await app.request(`/${KNOWN_AGENT_ID}/config`, {
+      headers: { Authorization: `Bearer ${VALID_ADMIN_KEY}` },
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.reviewOnRequest).toBe(false);
+    expect(body.reviewRetentionDays).toBe(0);
   });
 
   test("200 returns the 6 agent-policy fields exactly as stored on the agent (APM-1.5)", async () => {

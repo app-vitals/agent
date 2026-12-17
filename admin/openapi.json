@@ -275,6 +275,14 @@
             "type": "integer",
             "example": 14
           },
+          "reviewOnRequest": {
+            "type": "boolean",
+            "example": true
+          },
+          "reviewRetentionDays": {
+            "type": "integer",
+            "example": 30
+          },
           "ownerEmail": {
             "type": [
               "string",
@@ -324,6 +332,8 @@
           "maxFindings",
           "cleanupMergedWorktrees",
           "cleanupAfterDays",
+          "reviewOnRequest",
+          "reviewRetentionDays",
           "ownerEmail",
           "anthropicIdentityName",
           "anthropicServiceAccountId",
@@ -432,6 +442,16 @@
           "cleanupAfterDays": {
             "type": "integer",
             "example": 14
+          },
+          "reviewOnRequest": {
+            "type": "boolean",
+            "example": true
+          },
+          "reviewRetentionDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3650,
+            "example": 30
           }
         }
       },
@@ -585,6 +605,16 @@
           },
           "anthropicApiKey": {
             "type": "string"
+          },
+          "reviewOnRequest": {
+            "type": "boolean",
+            "example": true
+          },
+          "reviewRetentionDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3650,
+            "example": 30
           }
         },
         "required": [
@@ -1580,6 +1610,14 @@
             ],
             "example": 9103,
             "description": "input + cacheCreation of the first usage-bearing turn after the skill's first invoke — the new context admitted when its body loaded. Null for root/agent rows."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "haiku",
+            "description": "Model an Agent/Task dispatch requested via its `model` input. Null when no dispatch of this subagent type carried one, and for skill/root rows."
           }
         },
         "required": [
@@ -2874,6 +2912,14 @@
             "type": "integer",
             "example": 14
           },
+          "reviewOnRequest": {
+            "type": "boolean",
+            "example": true
+          },
+          "reviewRetentionDays": {
+            "type": "integer",
+            "example": 30
+          },
           "restrictSlackToMembers": {
             "type": "boolean",
             "example": false
@@ -3761,7 +3807,7 @@
     "/agents/reconcile": {
       "post": {
         "summary": "Reconcile all agents' K8s state",
-        "description": "Admin-only. Reconciles Kubernetes Deployment state against all managed (non-self-hosted) agents in the DB, returning the recreated/updated deployments plus any orphaned deployments or per-agent failures. In perAgent Anthropic identity mode it also creates the missing identity of each existing agent that has an owner and moves its Deployment off the shared ServiceAccount (`migrated`); agents with no owner are listed in `noOwner` and left alone. Pass `dryRun=true` to only report: nothing is created, saved or patched.",
+        "description": "Admin or `platform.ops` key (`platform.read` keys, agent tokens and non-admin sessions get 403). Fleet-wide: reconciles Kubernetes Deployment state against all managed (non-self-hosted) agents in the DB, returning the recreated/updated deployments plus any orphaned deployments or per-agent failures. In perAgent Anthropic identity mode it also creates the missing identity of each existing agent that has an owner and moves its Deployment off the shared ServiceAccount (`migrated`); agents with no owner are listed in `noOwner` and left alone. Pass `dryRun=true` to only report: nothing is created, saved or patched.",
         "parameters": [
           {
             "schema": {
@@ -6860,7 +6906,7 @@
           "github-enterprise"
         ],
         "summary": "GitHub Enterprise App status",
-        "description": "Admin-only. Metadata and key-set flag per role; never the key. Returns configured=false with null roles when nothing is set.",
+        "description": "Admin, or the owner of the account (browser session). Metadata and key-set flag per role; never the key. Returns configured=false with null roles when nothing is set.",
         "responses": {
           "200": {
             "description": "Status",
@@ -6901,7 +6947,7 @@
           "github-enterprise"
         ],
         "summary": "Create or replace the App for a role",
-        "description": "Admin-only. Stores the App id, slug, enterprise slug (installer) and the encrypted private key, and resets validation state. 422 when SHIPWRIGHT_ENCRYPTION_KEY is not configured.",
+        "description": "Admin, or the owner of the account (browser session). Stores the App id, slug, enterprise slug (installer) and the encrypted private key, and resets validation state. 422 when SHIPWRIGHT_ENCRYPTION_KEY is not configured.",
         "parameters": [
           {
             "schema": {
@@ -6984,7 +7030,7 @@
           "github-enterprise"
         ],
         "summary": "Remove the App for a role",
-        "description": "Admin-only. No-op when the role is not configured.",
+        "description": "Admin, or the owner of the account (browser session). No-op when the role is not configured.",
         "parameters": [
           {
             "schema": {
@@ -7033,7 +7079,7 @@
           "github-enterprise"
         ],
         "summary": "Validate the App for a role",
-        "description": "Admin-only. Authenticates as the App and checks the required permission (installer: enterprise_organization_installations write; lookup: metadata read). The outcome is persisted and returned; GitHub failures are reported as status=error with a generic message.",
+        "description": "Admin, or the owner of the account (browser session). Authenticates as the App and checks the required permission (installer: enterprise_organization_installations write; lookup: metadata read). The outcome is persisted and returned; GitHub failures are reported as status=error with a generic message.",
         "parameters": [
           {
             "schema": {
@@ -7099,7 +7145,7 @@
           "github-enterprise"
         ],
         "summary": "List installable organizations",
-        "description": "Admin-only. Lists the enterprise's installable organizations, whether each has the lookup App installed, and (with agentId) whether each has that agent's App installed. Returns configured=false and no orgs when the installer App is not set.",
+        "description": "Admin, or the owner of the account (browser session). Lists the enterprise's installable organizations, whether each has the lookup App installed, and (with agentId) whether each has that agent's App installed. Returns configured=false and no orgs when the installer App is not set.",
         "parameters": [
           {
             "schema": {
@@ -7211,7 +7257,7 @@
           "github-enterprise"
         ],
         "summary": "Install an agent's App on an organization",
-        "description": "Admin-only. Resolves the agent's stored slug, looks the App up through the public GET /apps/{slug} to get its client id, and installs it on the org with the installer App. 422 for an agent with no slug and for a private App (not visible to the public lookup); 409 when the installer App is not configured.",
+        "description": "Admin, or the owner of the account (browser session). The App is chosen with `appId` (required, 422, when the agent has more than one App; 404 when the agent has no such App). Uses the App's stored client id when set; otherwise resolves the stored slug and looks the App up through the public GET /apps/{slug} to get its client id. Installs it on the org with the installer App. 422 for an agent with neither a stored client id nor a slug, and for a private App (not visible to the public lookup) with no stored client id; 409 when the installer App is not configured.",
         "parameters": [
           {
             "schema": {
@@ -7351,7 +7397,7 @@
           "github-enterprise"
         ],
         "summary": "Uninstall an agent's App from an organization",
-        "description": "Admin-only. Finds the agent App's installation on the org (client id, slug or app id) and deletes it with the installer App, removes that org's repos from the agent's repos, blocks the agent's open tasks and PRs on them through the open-work port (a port failure is a warning) and writes one audit row (uninstall:org). `preview=true` lists the repos and open work that would be affected and changes nothing. 404 when the App is not installed on the org; 422 when more than 10 repos would be removed without `confirmRemovals=true`; 502 (with a failed audit row) when GitHub refuses.",
+        "description": "Admin, or the owner of the account (browser session). Finds the named App's installation on the org (`appId` is required when the agent has several Apps; the agent's other Apps' installations are untouched; matched by client id, slug or app id) and deletes it with the installer App, removes that org's repos from the agent's repos, blocks the agent's open tasks and PRs on them (both skipped when another App of the agent is still installed on the org) through the open-work port (a port failure is a warning) and writes one audit row (uninstall:org). `preview=true` lists the repos and open work that would be affected and changes nothing. 404 when the App is not installed on the org; 422 when more than 10 repos would be removed without `confirmRemovals=true`; 502 (with a failed audit row) when GitHub refuses.",
         "parameters": [
           {
             "schema": {

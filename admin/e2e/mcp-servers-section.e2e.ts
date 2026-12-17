@@ -1,6 +1,6 @@
 /**
  * admin/e2e/mcp-servers-section.e2e.ts
- * Admin UI — MCP Servers card on the agent Extensions section (mcp-proxy 1.2)
+ * Admin UI — MCP Servers card on the agent Integrations section (mcp-proxy 1.2)
  *
  * Happy path: add a stdio and an http server, see both listed with credential
  * names masked and no credential value anywhere in the page.
@@ -88,7 +88,7 @@ async function loadExtensions(page: Page, context: BrowserContext) {
       sameSite: "Lax",
     },
   ]);
-  await page.goto(`${BASE_URL}/admin/agents/${AGENT_ID}/extensions`);
+  await page.goto(`${BASE_URL}/admin/agents/${AGENT_ID}/integrations`);
 }
 
 test("adds a stdio and an http server and lists them with masked credentials", async ({
@@ -104,7 +104,7 @@ test("adds a stdio and an http server and lists them with masked credentials", a
   await stdio.locator('textarea[name="args"]').fill("-y\ndocs-server");
   await stdio.locator('textarea[name="credentials"]').fill(`API_KEY=${SECRET}`);
   await stdio.getByRole("button", { name: "Add stdio server" }).click();
-  await page.waitForURL(`${BASE_URL}/admin/agents/${AGENT_ID}/extensions`);
+  await page.waitForURL(`${BASE_URL}/admin/agents/${AGENT_ID}/integrations`);
 
   const http = page.locator("#add-mcp-http-form");
   await http.locator('input[name="name"]').fill("remote");
@@ -113,7 +113,7 @@ test("adds a stdio and an http server and lists them with masked credentials", a
     .locator('textarea[name="credentials"]')
     .fill(`Authorization=Bearer ${SECRET}`);
   await http.getByRole("button", { name: "Add http server" }).click();
-  await page.waitForURL(`${BASE_URL}/admin/agents/${AGENT_ID}/extensions`);
+  await page.waitForURL(`${BASE_URL}/admin/agents/${AGENT_ID}/integrations`);
 
   const docs = table(page).locator('tr[data-mcp-server="docs"]');
   await expect(docs).toContainText("stdio");

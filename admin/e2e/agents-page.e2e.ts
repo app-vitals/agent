@@ -3,8 +3,9 @@
  * Admin UI — Agents Page E2E Tests (ADM-3.2)
  *
  * Tests the agent detail page at GET /admin/agents/:id, covering:
- * Sections (SGL-1.2): general = /:id, automation, configuration, access,
- * extensions = /:id/<section>. Each check loads the section owning the element.
+ * Sections (SGL-1.2): general = /:id, automation, environment, integrations,
+ * access, policy = /:id/<section>; the retired configuration and extensions
+ * paths redirect to environment and integrations. Each check loads the section owning the element.
  *
  *   1.  Unauthenticated GET /admin/agents → redirects to /admin/login
  *   2.  Authenticated → page title contains agent name
@@ -112,7 +113,13 @@ async function mintSession(
 async function loadAgentDetailPage(
   page: Page,
   context: BrowserContext,
-  section: "" | "automation" | "configuration" | "access" | "extensions" = "",
+  section:
+    | ""
+    | "automation"
+    | "environment"
+    | "integrations"
+    | "access"
+    | "policy" = "",
 ): Promise<void> {
   const token = await mintSession();
   await context.addCookies([
@@ -164,7 +171,7 @@ test.describe("GET /admin/agents/:id — authenticated", () => {
     page,
     context,
   }) => {
-    await loadAgentDetailPage(page, context, "configuration");
+    await loadAgentDetailPage(page, context, "environment");
     await expect(page.locator("body")).toContainText("SLACK_BOT_TOKEN");
   });
 
@@ -172,7 +179,7 @@ test.describe("GET /admin/agents/:id — authenticated", () => {
     page,
     context,
   }) => {
-    await loadAgentDetailPage(page, context, "configuration");
+    await loadAgentDetailPage(page, context, "environment");
     const body = await page.locator("body").textContent();
     expect(body).toContain("••••••••");
     expect(body).not.toContain("xoxb-secret-value");
@@ -203,7 +210,7 @@ test.describe("GET /admin/agents/:id — authenticated", () => {
     page,
     context,
   }) => {
-    await loadAgentDetailPage(page, context, "configuration");
+    await loadAgentDetailPage(page, context, "environment");
     const envForm = page.locator('form[action*="/envs"]').first();
     await expect(envForm).toBeAttached();
   });
@@ -257,7 +264,7 @@ test.describe("GET /admin/agents/:id — authenticated", () => {
     context,
   }) => {
     await page.setViewportSize({ width: 375, height: 812 });
-    await loadAgentDetailPage(page, context, "configuration");
+    await loadAgentDetailPage(page, context, "environment");
 
     const deleteBtn = page
       .locator("#env-vars .data-table .btn", { hasText: "Delete" })
@@ -275,22 +282,23 @@ test.describe("GET /admin/agents/:id — authenticated", () => {
 // ─── Section sidebar navigation (SGL-1.2) ────────────────────────────────────
 
 test.describe("agent section sidebar", () => {
-  test("lists all five sections and marks General current on /:id", async ({
+  test("lists all six sections and marks Overview current on /:id", async ({
     page,
     context,
   }) => {
     await loadAgentDetailPage(page, context);
     const nav = page.locator("nav.settings-sidebar");
     for (const label of [
-      "General",
+      "Overview",
       "Automation",
-      "Configuration",
-      "Access",
-      "Extensions",
+      "Environment & repos",
+      "Integrations",
+      "Access & identity",
+      "Policy",
     ]) {
       await expect(nav.getByRole("link", { name: label })).toBeVisible();
     }
-    await expect(nav.locator('a[aria-current="page"]')).toHaveText("General");
+    await expect(nav.locator('a[aria-current="page"]')).toHaveText("Overview");
   });
 
   test("clicking a sidebar link navigates to that section", async ({
@@ -306,14 +314,78 @@ test.describe("agent section sidebar", () => {
     );
     await expect(page.locator("body")).toContainText("0 9 * * 1");
 
-    await nav.getByRole("link", { name: "Extensions" }).click();
+    await nav.getByRole("link", { name: "Integrations" }).click();
     await expect(page).toHaveURL(
-      `${BASE_URL}/admin/agents/${AGENT_ID}/extensions`,
+      `${BASE_URL}/admin/agents/${AGENT_ID}/integrations`,
     );
     await expect(nav.locator('a[aria-current="page"]')).toHaveText(
-      "Extensions",
+      "Integrations",
     );
   });
+});
+
+// ─── Six agent tabs and retired section URLs (config-ux 5.5) ─────────────────
+
+const SIX_TABS = [
+  { label: "Overview", path: "", card: "Danger Zone" },
+  { label: "Automation", path: "/automation", card: "Cron Jobs" },
+  { label: "Environment & repos", path: "/environment", card: "Env Vars" },
+  { label: "Integrations", path: "/integrations", card: "Tools" },
+  { label: "Access & identity", path: "/access", card: "Task Store Tokens" },
+  { label: "Policy", path: "/policy", card: "Agent Policy" },
+] as const;
+
+test.describe("agent tabs and retired section URLs", () => {
+  test("every tab is reachable from the sidebar, is marked current and shows its card", async ({
+    page,
+    context,
+  }) => {
+    await loadAgentDetailPage(page, context);
+    const nav = page.locator("nav.settings-sidebar");
+    for (const tab of SIX_TABS) {
+      await nav.getByRole("link", { name: tab.label, exact: true }).click();
+      await expect(page).toHaveURL(
+        `${BASE_URL}/admin/agents/${AGENT_ID}${tab.path}`,
+      );
+      await expect(nav.locator('a[aria-current="page"]')).toHaveText(tab.label);
+      const card =
+        tab.card === "Danger Zone"
+          ? page.getByText("Danger Zone").first()
+          : page.locator(".card-title", { hasText: tab.card }).first();
+      await expect(card).toBeVisible();
+    }
+  });
+
+  for (const [retired, target, label] of [
+    ["configuration", "environment", "Environment & repos"],
+    ["extensions", "integrations", "Integrations"],
+  ] as const) {
+    test(`/${retired} lands on ${label} with its query preserved`, async ({
+      page,
+      context,
+    }) => {
+      await context.addCookies([
+        {
+          name: SESSION_COOKIE,
+          value: await mintSession(),
+          domain: "localhost",
+          path: "/",
+          httpOnly: true,
+          sameSite: "Lax",
+        },
+      ]);
+      await page.goto(
+        `${BASE_URL}/admin/agents/${AGENT_ID}/${retired}?success=services_saved`,
+      );
+      await expect(page).toHaveURL(
+        `${BASE_URL}/admin/agents/${AGENT_ID}/${target}?success=services_saved`,
+      );
+      await expect(
+        page.locator('nav.settings-sidebar a[aria-current="page"]'),
+      ).toHaveText(label);
+      await expect(page.locator("body")).toContainText("Services saved.");
+    });
+  }
 });
 
 // ─── New-specialty picker (ATS-4.1) ──────────────────────────────────────────
@@ -342,6 +414,27 @@ test.describe("GET /admin/agents/new — type picker", () => {
     const typeSelect = page.locator('select[name="type"]');
     await expect(typeSelect).toBeAttached();
     await expect(typeSelect).toHaveAttribute("required", "");
+  });
+
+  test("the form is grouped into Overview, Environment & repos and Access & identity sections", async ({
+    page,
+    context,
+  }) => {
+    await loadNewAgentPage(page, context);
+    await expect(page.locator(".form-section-title")).toHaveText([
+      "Overview",
+      "Environment & repos",
+      "Access & identity",
+    ]);
+    await expect(
+      page.locator('[data-form-section="overview"] input[name="name"]'),
+    ).toBeAttached();
+    await expect(
+      page.locator('[data-form-section="environment"] [name="repos"]'),
+    ).toBeAttached();
+    await expect(
+      page.locator('[data-form-section="access"] [name="memberEmails"]'),
+    ).toBeAttached();
   });
 
   test('the select lists the configured default type "specialist"', async ({
@@ -374,5 +467,104 @@ test.describe("POST /admin/agents — create-with-type journey", () => {
 
     await page.waitForURL(/\/admin\/agents\/[^/]+$/);
     await expect(page.locator("body")).toContainText("specialist");
+  });
+});
+
+// ─── "+ New agent" button on the Agents list ─────────────────────────────────
+// The platform admin always sees it; an account owner sees it while the
+// account is below its agent limit and a limit notice (no button) at it.
+
+// The owner fixtures add account services, which makes the create form ask
+// the admin for an account, so they run on their own server.
+const OWNERS_PORT = 3540;
+const OWNERS_URL = `http://localhost:${OWNERS_PORT}`;
+let ownersServer: ChildProcess | null = null;
+
+async function loadAgentsList(
+  page: Page,
+  context: BrowserContext,
+  who: { email: string; isAdmin: boolean },
+): Promise<void> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const token = await sign(
+    {
+      userId: `sub-${who.email}`,
+      email: who.email,
+      isAdmin: who.isAdmin,
+      iat: nowSec,
+      exp: nowSec + 3600,
+    },
+    SESSION_SECRET,
+    "HS256",
+  );
+  await context.addCookies([
+    {
+      name: SESSION_COOKIE,
+      value: token,
+      domain: "localhost",
+      path: "/",
+      httpOnly: true,
+      sameSite: "Lax",
+    },
+  ]);
+  await page.goto(`${OWNERS_URL}/admin/agents`);
+}
+
+test.describe('GET /admin/agents — "+ New agent" button', () => {
+  test.beforeAll(async () => {
+    ownersServer = spawn("bun", ["run", resolve(__dirname, "test-server.ts")], {
+      env: {
+        ...process.env,
+        ADMIN_E2E_PORT: String(OWNERS_PORT),
+        ADMIN_E2E_SESSION_SECRET: SESSION_SECRET,
+        ADMIN_E2E_OWNERS: "1",
+      },
+      stdio: "pipe",
+      cwd: resolve(__dirname, "../.."),
+    });
+    await waitForServer(`${OWNERS_URL}/health`, 15_000);
+  });
+
+  test.afterAll(() => {
+    ownersServer?.kill("SIGTERM");
+    ownersServer = null;
+  });
+
+  const newAgent = (page: Page) =>
+    page.getByRole("link", { name: "+ New agent" });
+
+  test("the platform admin sees the button", async ({ page, context }) => {
+    await loadAgentsList(page, context, {
+      email: "admin@example.com",
+      isAdmin: true,
+    });
+    await expect(newAgent(page)).toHaveAttribute("href", "/admin/agents/new");
+    await expect(page.locator("#zero-quota-notice")).toHaveCount(0);
+  });
+
+  test("an owner below the agent limit sees the button", async ({
+    page,
+    context,
+  }) => {
+    await loadAgentsList(page, context, {
+      email: "owner-below@example.com",
+      isAdmin: false,
+    });
+    await expect(newAgent(page)).toHaveAttribute("href", "/admin/agents/new");
+    await expect(page.locator("#zero-quota-notice")).toHaveCount(0);
+  });
+
+  test("an owner at the agent limit sees the limit notice and no button", async ({
+    page,
+    context,
+  }) => {
+    await loadAgentsList(page, context, {
+      email: "owner-limit@example.com",
+      isAdmin: false,
+    });
+    await expect(page.locator("#zero-quota-notice")).toContainText(
+      "reached its agent limit",
+    );
+    await expect(newAgent(page)).toHaveCount(0);
   });
 });

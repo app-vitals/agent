@@ -40,7 +40,9 @@ Agent-provisioning RBAC (Role/RoleBinding in the provisioning namespace).
 # HD-1.4 wiring) exercises: create + get + list + patch + update + delete on
 # Deployments (apps) — patch/update are required by the reconcile path, which
 # strategic-merge-patches existing Deployments — and create + get + delete on
-# Secrets (core), PersistentVolumeClaims (core) and ServiceAccounts (core).
+# Secrets (core), PersistentVolumeClaims (core) and ServiceAccounts (core), and
+# create + get + list + patch + delete on Services (core) and NetworkPolicies
+# (networking.k8s.io), which the provisioner reconciles by label selector.
 {{- $ns := default .Release.Namespace .Values.agent.provisioning.namespace }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -62,6 +64,12 @@ rules:
   - apiGroups: [""]
     resources: ["serviceaccounts"]
     verbs: ["create", "get", "delete"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["create", "get", "list", "patch", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["create", "get", "list", "patch", "delete"]
 ---
 # RoleBinding granting the admin ServiceAccount (release namespace) the Role above.
 apiVersion: rbac.authorization.k8s.io/v1

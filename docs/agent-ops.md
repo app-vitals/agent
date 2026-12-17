@@ -62,6 +62,10 @@ When a cron fires, `runtime/cron-handler.ts` handles it as described in [agent-r
 
 Coding-specific crons (the loop and pipeline crons, patrol crons, and their prechecks) are documented in the [shipwright repository](https://github.com/app-vitals/shipwright/blob/main/docs/agent-ops.md).
 
+## Credential exposure and leak-scan
+
+Credentials routed through the [credential broker](./credential-broker.md) are not in the model's environment, so they do not land in its transcripts. The child env holds the placeholder `broker-managed`, which is not a secret. A leak scan (`/shipwright:leak-scan`) that looks for the exact values of the agent's secret env vars finds nothing for a routed credential, so a hit means a route is not enabled or a value reached the model another way. Rotation is still needed for any credential the model could read, such as a token still passed through the env; a broker-held credential is not a routine rotation case. See the [isolation model](./credential-broker.md#isolation-model-and-its-limits).
+
 ## Environment
 
 The table lists the variables an operator sets for the admin service and the agent container. [admin-service.md](./admin-service.md#configuration) groups the admin variables by area and [agent-runtime-claude.md](./agent-runtime-claude.md#configuration) covers runtime tuning; the full agent runtime reference is [configuration-agent.md](./configuration-agent.md).
@@ -78,10 +82,11 @@ The table lists the variables an operator sets for the admin service and the age
 | `SHIPWRIGHT_SESSION_SECRET` | admin | Secret that signs and verifies the `admin_session` JWT cookie. |
 | `SHIPWRIGHT_ADMIN_API_KEYS` | admin | Comma-separated `name:token:scope` tuples for env-based bearer auth on `/agents/*`. Scope is `*` (admin), an agent id (restricted to that agent), `platform.read` or `platform.ops`; see [agent-api.md](./agent-api.md). Optional: when absent only DB tokens and session cookies are accepted. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | admin UI | Google OAuth 2.0 credentials for the login flow (optional when Okta is used). |
-| `OKTA_ISSUER`, `OKTA_CLIENT_ID`, `OKTA_CLIENT_SECRET` | admin UI | Okta OIDC credentials. Okta login is enabled only when `OKTA_ISSUER` is set; Google login is unaffected either way. |
+| `OKTA_ISSUER`, `OKTA_CLIENT_ID`, `OKTA_CLIENT_SECRET` | admin UI | Okta OIDC credentials. Okta login is enabled only when `OKTA_ISSUER` is set; Google login is unaffected either way. Login uses PKCE, a nonce and ID token validation; see [admin-service.md](admin-service.md#admin-login-hardening-google-and-okta). |
 | `SHIPWRIGHT_ADMIN_TRUSTED_PROXY_HOPS` | admin | Positive integer N: the audit `ip` becomes the Nth address from the right of `X-Forwarded-For` (falls back to the socket peer when the chain is shorter). Unset or invalid: `ip` is always the socket peer and the forwarded header is only recorded, unverified, as `forwardedFor`. Set it to the number of trusted proxies in front of the admin. |
 | `SHIPWRIGHT_ADMIN_ALLOWED_EMAILS` | admin UI | Comma-separated emails allowed to log in with Google or Okta. |
 | `SHIPWRIGHT_ADMIN_APP_BASE_URL` | admin UI | Public base URL of the admin service, used to build the OAuth/OIDC redirect URIs and to decide whether the PWA tags are emitted (see [agent-web-ui.md](./agent-web-ui.md#pwa-shell)). Defaults to `http://localhost:{PORT}`. |
+| `SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK` | admin UI | `off`, `log` or `enforce` (default). Checks that console form posts and fetches come from the console's own origin (`Sec-Fetch-Site` same-origin or none, or a matching `Origin`). In `log` mode a request that would be refused is allowed and logged as a `console_origin_check` JSON line; `enforce` returns 403. Bearer requests and OAuth callbacks are exempt. To preview refusals before enforcing, set `log` and check for `console_origin_check` lines. Helm: `admin.consoleOriginCheck`. |
 | `SHIPWRIGHT_ENCRYPTION_KEY` | secrets at rest | 64-character hex key (32 bytes) for AES-256-GCM. **If unset, secrets are stored in plain text**; set it in any real deployment. |
 | `GH_TOKEN` | GitHub PAT auth | Personal access token for the `gh auth setup-git` path, used only when the agent has no GitHub App (apps are stored per agent in admin, not in env vars; see [github-multi-org.md](./github-multi-org.md)). |
 | `ADMIN_DEV_AUTH` | dev only | `"true"` enables `GET /admin/dev-login`. Always off when `NODE_ENV=production` (`dev-auth-guard.ts`). |
@@ -148,14 +153,16 @@ An `AgentMarketplace` row is `id`, `agentId`, `name`, `source`, `ref` (nullable)
 
 ### Template settings
 
-A `setting` template item (key = an agent field name, payload `{ value: boolean }`) gives new agents an initial value for that field. The allowlist is `TEMPLATE_SETTING_KEYS` in `admin/src/agent-template-items.ts`; it currently holds `restrictSlackToMembers`. An unknown key or a non-boolean payload is a 422 on `PUT /templates` and on the Settings > Templates page.
+A `setting` template item (key = an agent field name, payload `{ value: boolean }`) gives new agents an initial value for that field. The allowlist is `TEMPLATE_SETTING_KEYS` in `admin/src/agent-template-items.ts`; it currently holds `restrictSlackToMembers` and `reviewOnRequest`. Integer fields such as `reviewRetentionDays` cannot be template settings (the payload is boolean). An unknown key or a non-boolean payload is a 422 on `PUT /templates` and on the Settings > Templates page.
 
-Settings are applied at agent creation only:
+Settings are applied at agent creation, and by Sync with template (below):
 
 - `createAgent()` resolves the template the same way as the other kinds (account over deployment) and uses the value as the agent's initial one. An explicit value on the create request (`restrictSlackToMembersRaw`) wins, and an agent created with `templateDetached` ignores the template.
-- The reconcile (boot, template-write fan-out, `POST /agents/:id/template/reconcile`, reset) never reads settings. Changing a template setting does not change existing agents; sync them by hand with `PATCH /agents/:id`, or from the agent page: when an attached agent's value differs from its resolved template's, the Configuration section shows a note and an "Apply template settings" button (`POST /admin/agents/:id/template/apply-settings`, admin UI only, not in the OpenAPI document; platform admins and the agent's account owner; writes only allowlisted fields). Settings > Templates edits a setting with the same checkbox and label as the agent page.
+- The reconcile (boot, template-write fan-out, `POST /agents/:id/template/reconcile`, reset) never reads settings. Changing a template setting does not change existing agents; sync them by hand with `PATCH /agents/:id`, or from the agent page: when an attached agent's value differs from its resolved template's, the Overview section shows a note, and "Sync with template" applies those settings along with the rows (`GET /admin/agents/:id/template/sync` previews, `POST` applies and returns to Overview with a banner; admin UI only, not in the OpenAPI document; anyone who can configure the agent; audited as `agent.template.sync`; writes only allowlisted fields). The preview lists, per kind, the rows to add, update, adopt and remove, each template setting's action, the count of customized rows left alone and any conflicts, and notes that phase methodology is applied after sync. It writes nothing. A setting's action is classified against the agent's value and the `templateApplied` record: `apply` (the agent still holds the value last applied from the template, so Sync writes the new one), `leave` (the agent was customized, so it is never overwritten), `adopt` (the agent already matches the template; Sync records it and changes nothing) or `unchanged`. Custom rows and deliberate deletions are never modified, and a detached agent can be synced and stays detached. The card also has "Reset to template" (behind a confirm step), "Stop following template" and "Follow template again". The retired `apply-settings` route and its `agent.template.apply-settings` audit action no longer exist; stored events with that name still display. Settings > Templates edits a setting with the same checkbox and label as the agent page.
 
-`TEMPLATE_PROVISIONING_SETTING_KEYS` is a second allowlist of `setting` items that are not agent fields; it currently holds `githubAppWorkflows` (`{ value: boolean }`, default off). It is read by `resolveProvisioningSettings()` when a GitHub App is created for an agent (an account template wins over the deployment one) and decides whether the App manifest requests workflows write; see [github-multi-org.md](github-multi-org.md). Settings > Templates shows it under its own "GitHub App permissions" heading. The boot reconcile, `resolveSettings()`, the drift note and "Apply template settings" ignore it. An unknown key or non-boolean value is a 422.
+`TEMPLATE_PROVISIONING_SETTING_KEYS` is a second allowlist of `setting` items that are not agent fields; it currently holds `githubAppWorkflows` (`{ value: boolean }`, default off). It is read by `resolveProvisioningSettings()` when a GitHub App is created for an agent (an account template wins over the deployment one) and decides whether the App manifest requests workflows write; see [github-multi-org.md](github-multi-org.md). Settings > Templates shows it as a "GitHub App permissions" card under the Access & identity heading, next to the Slack access card; the review-on-request setting sits under Policy, matching the agent page's sections. The boot reconcile, `resolveSettings()`, the drift note and "Sync with template" ignore it. An unknown key or non-boolean value is a 422.
+
+The two layers show on Settings > Templates too: the page is grouped under the agent page's section names, the specialist's built-in defaults for crons, tools and plugins appear as read-only `Built-in` rows, and **Override** on one opens that card's add form prefilled for the same kind and key (an account item of that key then wins, and the default shows `Overridden`).
 
 ### Template-managed marketplaces
 
@@ -169,6 +176,20 @@ A `marketplace` template item (key = marketplace name, payload `{source, ref?}`)
 - A `template` row that no layer defines any more is deleted; `custom` rows are never deleted.
 
 Reset-to-template for kind `marketplace` drops the agent's custom rows and tombstones for template-defined names, then re-creates them from the template. Detached agents and unknown specialties are untouched. The reconcile result gains an optional `counts.marketplace` (`created`, `updated`, `adopted`, `deleted`).
+
+### Template-managed phase methodology
+
+A `phaseMethodology` template item (key = pipeline phase name, payload `{ subagentType: string }`, no other fields) sets the subagent type an agent uses for one phase. The platform owns the item shape only: the allowed phases and subagent types belong to the extension that supplies the `agentPhaseMethodologyService` port (the six pipeline phases the runtime config knows are listed as `AGENT_PHASES` in `admin/src/openapi-schemas.ts`). The port's optional `validate(phase, value)` runs on `PUT /templates` and on the Settings > Templates page; a throw is a 422 carrying the extension's message. With no port or no `validate`, any non-empty `subagentType` is accepted. Layers merge like the other kinds (most specific layer wins per phase).
+
+The template reconcile applies these items after the agent's own transaction commits, not inside it, because the port owns its rows:
+
+- The reconcile hands the port the full merged list of `{ phase, subagentType }` entries through `applyTemplate(agentId, desired)`. The port may return `{ created, updated, adopted, deleted, conflicts }`; returning nothing reports zero counts.
+- Reset-to-template calls `resetTemplate(agentId, desired, only?)`. `desired` is always the full merged list, because the port deletes template rows missing from it. `only` (a phase name, set when the reset is narrowed to one `phaseMethodology` item) narrows just the drop of the agent's custom rows. A reset narrowed to another kind does not call the port.
+- A phase the port leaves alone because a custom row differs from the template is reported in `conflicts` as `{ kind: "phaseMethodology", key: <phase>, reason: "phase_methodology_conflict" }`. How custom rows and tombstones are stored and adopted is up to the port.
+- The result gains an optional `counts.phaseMethodology` (`created`, `updated`, `adopted`, `deleted`, plus `failed` and `noop`). `failed` holds the error message when a port call throws: the error is logged, never fails or rolls back the other kinds, and the next reconcile retries it. `noop: true` means the port is absent or lacks the method, so nothing was applied.
+- `createAgent()` joins the caller's transaction, which has not committed, so it skips the port. The agent's phase rows are applied by the next standalone reconcile. Detached agents and unknown specialties are untouched, and `counts.phaseMethodology` is not set for them.
+
+The Helm seed does not support this kind: `SHIPWRIGHT_TEMPLATE_SEED` accepts only `marketplaces` and `plugins` (below).
 
 ### Seeding the bootstrap account's template from Helm values
 
@@ -228,9 +249,9 @@ Each remote marketplace row has `name`, `source` (a GitHub `owner/repo` or https
 
 All marketplace operations are non-fatal: a non-zero exit from `claude` is logged as a warning and reconciliation continues. Operators can enable or remove remote marketplaces at any time via the admin UI or API; changes take effect within one config-sync tick (≤60 s) without a pod restart.
 
-### Remote marketplaces: private repos and the owner hint
+### Remote marketplaces: private repos
 
-Under GitHub App auth the git credential helper only answers when `SHIPWRIGHT_GH_OWNER` is set. For a GitHub source (`owner/repo` or `https://github.com/owner/repo[.git]`), reconciliation runs `claude plugin marketplace add` and `update` with `SHIPWRIGHT_GH_OWNER` set to that owner, so a marketplace in a private repo can be cloned and updated. Other hosts, `remove`, and baked marketplaces run with the plain environment.
+For a GitHub source (`owner/repo` or `https://github.com/owner/repo[.git]`), reconciliation runs `claude plugin marketplace add` and `update` with the plain environment: git reaches GitHub through the credential broker, so a marketplace in a private repo can be cloned and updated when the agent's token covers it. A failure names the owner in its remediation hint. Other hosts, `remove`, and baked marketplaces run the same way.
 
 If `add` or `update` fails for a GitHub source, the log has one warning naming the marketplace and `owner/repo`. Fix it by installing the GitHub App on the owner or adding a repo from that owner to the agent's repo scope. Under PAT auth, check that the token can read the repo.
 

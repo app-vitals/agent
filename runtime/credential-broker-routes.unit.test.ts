@@ -2,10 +2,8 @@ import { describe, expect, it } from "bun:test";
 import type { ChildEnvBrokerRouting } from "@app-vitals/agent-lib/child-env";
 import {
   AdminCredentialRouteRegistry,
-  fetchCredentialedRouteNames,
   fetchEnabledHttpCredentialRoutes,
   hasEnabledCredentialRoutes,
-  keepCredentialedRoutes,
   listEnabledCredentialRoutes,
   type ResolvedCredentialRoute,
   refreshChildEnvRouting,
@@ -166,6 +164,45 @@ describe("AdminCredentialRouteRegistry", () => {
     expect(reg.secrets()).toEqual([SECRET]);
     expect(await reg.refresh()).toBe(false); // unchanged
     expect(logs.join("\n")).not.toContain(SECRET);
+  });
+
+  it("logs the agent-env deprecation once per route name, never a value", async () => {
+    const literal = {
+      ...HTTP_ENV,
+      id: "r2",
+      name: "lit",
+      credential: { source: "literal", value: SECRET },
+    };
+    const f = fakeFetch(() => Response.json({ routes: [HTTP_ENV, literal] }));
+    const logs: string[] = [];
+    const reg = new AdminCredentialRouteRegistry({
+      ...base,
+      fetch: f.fn,
+      log: (m) => logs.push(m),
+    });
+    await reg.refresh();
+    await reg.refresh();
+    const dep = logs.filter((m) => m.includes("deprecated"));
+    expect(dep).toHaveLength(1);
+    expect(dep[0]).toContain('"tasks"');
+    expect(logs.join("\n")).not.toContain(SECRET);
+  });
+
+  it("does not log the deprecation for generated platform routes", async () => {
+    const platform = {
+      ...HTTP_ENV,
+      id: "platform:task-store",
+      name: "task-store",
+    };
+    const f = fakeFetch(() => Response.json({ routes: [platform] }));
+    const logs: string[] = [];
+    const reg = new AdminCredentialRouteRegistry({
+      ...base,
+      fetch: f.fn,
+      log: (m) => logs.push(m),
+    });
+    await reg.refresh();
+    expect(logs.filter((m) => m.includes("deprecated"))).toHaveLength(0);
   });
 
   it("treats 404 (admin without the endpoint) as no routes", async () => {
@@ -336,7 +373,6 @@ describe("refreshChildEnvRouting", () => {
       ...base,
       fetch: f.fn,
       port: 3462,
-      credentialed: async () => new Set(["t"]) as ReadonlySet<string>,
       apply: (r: ChildEnvBrokerRouting | null) => applied.push(r),
     };
 
@@ -376,7 +412,7 @@ describe("refreshChildEnvRouting", () => {
   });
 });
 
-describe("credential-less routes keep direct access", () => {
+describe("routes without a credential", () => {
   const base = { apiUrl: "http://admin.test", agentId: "a1", apiKey: KEY };
   const routeNamed = (name: string) => ({
     name,
@@ -386,71 +422,18 @@ describe("credential-less routes keep direct access", () => {
     credentialSource: `agent-env:${name.toUpperCase()}_TOKEN`,
   });
 
-  it("keepCredentialedRoutes drops routes without a credential and warns by name only", () => {
-    const warnings: string[] = [];
-    const kept = keepCredentialedRoutes(
-      [{ name: "a" }, { name: "b" }],
-      new Set(["a"]),
-      (m) => warnings.push(m),
-    );
-    expect(kept).toEqual([{ name: "a" }]);
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain('"b"');
-  });
-
-  it("redirects only credentialed routes and follows a route gaining a credential", async () => {
+  it("redirects every enabled route to the broker, which reports a missing credential", async () => {
     const f = fakeFetch(() =>
       Response.json({ routes: [routeNamed("a"), routeNamed("b")] }),
     );
-    let have = new Set(["a"]);
     const applied: Array<ChildEnvBrokerRouting | null> = [];
-    const opts = {
+    await refreshChildEnvRouting({
       ...base,
       fetch: f.fn,
       port: 3462,
-      credentialed: async () => have as ReadonlySet<string>,
-      apply: (r: ChildEnvBrokerRouting | null) => applied.push(r),
-    };
-    await refreshChildEnvRouting(opts);
-    expect(applied.at(-1)?.routes.map((r) => r.name)).toEqual(["a"]);
-    have = new Set(["a", "b"]);
-    await refreshChildEnvRouting(opts);
-    expect(applied.at(-1)?.routes.map((r) => r.name)).toEqual(["a", "b"]);
-    have = new Set();
-    await refreshChildEnvRouting(opts);
-    expect(applied.at(-1)).toBeNull();
-  });
-
-  it("keeps the previous routing when the broker cannot say", async () => {
-    const f = fakeFetch(() => Response.json({ routes: [routeNamed("a")] }));
-    const applied: Array<ChildEnvBrokerRouting | null> = [];
-    const ok = await refreshChildEnvRouting({
-      ...base,
-      fetch: f.fn,
-      port: 3462,
-      credentialed: async () => null,
       apply: (r) => applied.push(r),
     });
-    expect(ok).toBe(false);
-    expect(applied).toHaveLength(0);
-  });
-
-  it("fetchCredentialedRouteNames reads names and returns null on failure", async () => {
-    const good = fakeFetch(() => Response.json({ credentialed: ["a"] }));
-    expect(await fetchCredentialedRouteNames(1, good.fn)).toEqual(
-      new Set(["a"]),
-    );
-    for (const respond of [
-      () => new Response("x", { status: 503 }),
-      () => Response.json({ credentialed: "a" }),
-      () => {
-        throw new Error("down");
-      },
-    ]) {
-      expect(
-        await fetchCredentialedRouteNames(1, fakeFetch(respond).fn),
-      ).toBeNull();
-    }
+    expect(applied.at(-1)?.routes.map((r) => r.name)).toEqual(["a", "b"]);
   });
 });
 
@@ -492,6 +475,27 @@ describe("toBrokerRoutes runtime env fallback", () => {
       credential: { source: "agent-env:SHIPWRIGHT_AGENT_API_KEY", value: null },
     };
     expect(toBrokerRoutes([route], sneaky)[0]?.credential).toBeNull();
+  });
+
+  it("fills platform sources from the runtime env where allowed", () => {
+    const platform = (name: string): ResolvedCredentialRoute => ({
+      ...HTTP_ENV,
+      name,
+      credential: { source: `platform:${name}`, value: null },
+    });
+    const env = {
+      ...runtimeEnv,
+      SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-key",
+    };
+    expect(toBrokerRoutes([platform("task-store")], env)[0]?.credential).toBe(
+      "runtime-ts-token",
+    );
+    expect(toBrokerRoutes([platform("chat")], env)[0]?.credential).toBe(
+      "runtime-chat-token",
+    );
+    // admin has no runtime fallback, and unknown names resolve to nothing.
+    expect(toBrokerRoutes([platform("admin")], env)[0]?.credential).toBeNull();
+    expect(toBrokerRoutes([platform("nope")], env)[0]?.credential).toBeNull();
   });
 
   it("does not apply to literal sources", () => {

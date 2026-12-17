@@ -29,6 +29,7 @@ import {
   routeContextMiddleware,
 } from "@app-vitals/agent-lib/pool-observability";
 import { callerLabel } from "@app-vitals/agent-lib/request-context";
+import type { RoutePolicyRule } from "@app-vitals/agent-lib/route-policy";
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
@@ -40,12 +41,16 @@ import {
   getOwnerAgentSpecialty,
   isAccountCreateErrorCode,
 } from "./account-agent-create.ts";
-import type { IsAdminSession } from "./admin-session.ts";
+import type {
+  AccountImageService,
+  AccountRegistryService,
+} from "./account-images.ts";
 import {
-  reconcileAgentAfterAccountChange,
-  reconcileAgentAfterPodServiceAccountChange,
-  reconcileAgentAfterSpecialtyChange,
-} from "./agent-account-assignment.ts";
+  type ServicesMap,
+  toServicesMap,
+} from "./account-service-allowlist.ts";
+import type { IsAdminSession } from "./admin-session.ts";
+import { reconcileAgentAfterWorkloadChange } from "./agent-account-assignment.ts";
 import {
   type AgentAskDeps,
   type AskChatClient,
@@ -54,6 +59,7 @@ import {
 import type { AgentChatTokenService } from "./agent-chat-tokens.ts";
 import {
   type AgentCredentialRouteService,
+  credentialRouteWarnings,
   serializeAgentCredentialRoute,
 } from "./agent-credential-routes.ts";
 import type {
@@ -71,16 +77,20 @@ import {
 } from "./agent-github-apps.ts";
 import type { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
+import { serializeAgentMcpServer } from "./agent-mcp-server-contract.ts";
+import type { AgentMcpServerService } from "./agent-mcp-servers.ts";
 import {
-  type AgentMcpServerService,
-  serializeAgentMcpServer,
-} from "./agent-mcp-servers.ts";
+  type AgentRuntimeCredentialService,
+  mirrorEnvWriteToRuntimeCredentials,
+  RUNTIME_CREDENTIAL_NAMES,
+} from "./agent-runtime-credentials.ts";
 import type { AgentMemberService } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
 import {
   type AgentProvisioner,
   hasPerAgentIdentity,
 } from "./agent-provisioner.ts";
+import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import { AGENT_TEMPLATE_ITEM_KINDS } from "./agent-template-items.ts";
 import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import { type AgentTokenService, agentTokenKindOf } from "./agent-tokens.ts";
@@ -105,6 +115,7 @@ import {
   createAdminAuthFactory,
   isPlatformCaller,
   parseAdminApiKeys,
+  requireAdminOrPlatformOps,
   requireAdminOrPlatformReader,
   requireScope,
 } from "./api-auth.ts";
@@ -128,7 +139,8 @@ import {
 import {
   type CallerScopeResolver,
   memberOnlyCallerScopeResolver,
-  scopeCanManageAgent,
+  scopeCanAdministerAgent,
+  scopeCanConfigureAgent,
 } from "./caller-scope.ts";
 import type { ChatServiceProvisioningClient } from "./chat-service-provisioning-client.ts";
 import {
@@ -155,7 +167,6 @@ import type { McpOAuthConnectService } from "./mcp-oauth-connect.ts";
 import {
   AddAgentReposBodySchema,
   AgentChatTokenUsageDailySchema,
-  AgentCredentialRouteGroupParamSchema,
   AgentCredentialRouteIdParamSchema,
   AgentCredentialRouteResolvedSchema,
   AgentCredentialRouteSchema,
@@ -192,7 +203,6 @@ import {
   CreateAgentToolBodySchema,
   CreateChatCredentialBodySchema,
   CreateChatCredentialResponseSchema,
-  CredentialRouteGroupsWrapperSchema,
   CronIdParamSchema,
   CronRunIdParamSchema,
   CronRunOutcomesSchema,
@@ -222,7 +232,7 @@ import {
   PluginNameQuerySchema,
   PutBakedMarketplacesBodySchema,
   PutGitHubInstallationsBodySchema,
-  SetCredentialRouteGroupBodySchema,
+  ServicesRejectionSchema,
   TokenIdParamSchema,
   ToolIdParamSchema,
   UpdateAgentCredentialRouteBodySchema,
@@ -237,6 +247,8 @@ import {
   previewRepoRemovalWork,
 } from "./repo-removal-open-work.ts";
 import type { SelfServeConfig } from "./self-serve-config.ts";
+import { normalizeStoredServices } from "./service-manifests.ts";
+import type { ServiceReadinessState } from "./service-readiness.ts";
 import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
 import type { SpecialtyTypeResolver } from "./specialty-types.ts";
 import { managedReconcileTargets } from "./startup-policy-reconcile.ts";
@@ -333,13 +345,12 @@ export interface AdminDeps {
     "list" | "create" | "update" | "delete" | "listResolved"
   >;
   /**
-   * Platform route group switch (temporary migration tooling). Optional
-   * (additive); absent means PUT /agents/{id}/credential-route-groups/{group}
-   * answers 503.
+   * Per-agent runtime-only credentials (Slack tokens). Optional (additive);
+   * absent means the /agents/{id}/runtime-credentials routes answer 503.
    */
-  agentCredentialRouteGroupService?: Pick<
-    AgentCredentialRouteService,
-    "setPlatformGroup"
+  agentRuntimeCredentialService?: Pick<
+    AgentRuntimeCredentialService,
+    "list" | "set" | "delete" | "resolve"
   >;
   /**
    * MCP OAuth connect flow. Optional (additive); absent means the
@@ -353,6 +364,18 @@ export interface AdminDeps {
     AgentMemberService,
     "add" | "listByAgentId" | "exists" | "listByEmail"
   >;
+  /**
+   * AENV-1.3: resolves an account image for PATCH /agents/{id} imageId.
+   * Optional (additive); absent means an image cannot be assigned (409).
+   */
+  accountImageService?: Pick<AccountImageService, "get">;
+  /** Lists an account's images for GET /agents/{id}/images; absent, the list is empty. */
+  accountImageListService?: Pick<AccountImageService, "list">;
+  /**
+   * Resolves registry hosts for GET /agents/{id}/images. Optional: absent
+   * (e.g. no encryption key), the host is reported as null.
+   */
+  accountRegistryService?: Pick<AccountRegistryService, "list">;
   /** Account-aware caller-scope resolver (SSP-2.1); defaults to AgentMember-only. */
   callerScopeResolver?: CallerScopeResolver;
   /**
@@ -416,6 +439,11 @@ export interface AdminDeps {
    */
   prisma: Pick<PrismaClient, "agent" | "agentEnv">;
   /**
+   * AENV-2.3: validates a services block against the account allowlist.
+   * Optional (additive); PATCH with a non-null `services` is 422 without it.
+   */
+  agentServices?: Pick<AgentServicesPreparer, "prepare" | "save">;
+  /**
    * Provisions (and tears down) the workload backing an agent. Defaults to a
    * no-op when Kubernetes provisioning is disabled (preserving create/delete
    * behavior without a cluster). See `agent-provisioner.ts`.
@@ -448,6 +476,8 @@ export interface AdminDeps {
   isAdminSession?: IsAdminSession;
   /** Extension-declared tools-token rules (tools-token-policy.ts). */
   toolsTokenPolicy?: readonly ToolsTokenPolicyRule[];
+  /** Extension-declared runtime-token allow rules (tools-token-policy.ts). */
+  runtimeTokenPolicy?: readonly RoutePolicyRule[];
   /**
    * Optional Sentry client for reporting unhandled errors. Undefined means
    * Sentry is not initialized (SENTRY_DSN unset) — onError simply skips the
@@ -579,6 +609,13 @@ const ProvisionSkippedResultSchema = z
   })
   .openapi("ProvisionSkippedResult");
 
+const ServiceReadinessSchema = z
+  .object({
+    service: z.string().openapi({ example: "db" }),
+    state: z.enum(["ready", "not_ready", "missing"]),
+  })
+  .openapi("ServiceReadiness");
+
 const GetAgentResultSchema = z
   .object({
     id: z.string(),
@@ -622,6 +659,19 @@ const GetAgentResultSchema = z
       .nullable()
       .optional()
       .openapi({ example: "octocat" }),
+    /** AENV-1.3: the assigned account image; null when none. */
+    imageId: z.string().nullable().optional().openapi({ example: "clx3ghi" }),
+    /** AENV-2.3: normalized services map ({ name: { image: pinned ref, ... } }); null when none. */
+    services: z.record(z.string(), z.unknown()).nullable().optional(),
+    /**
+     * AENV-3.4: readiness of each configured service pod, in services order.
+     * Empty when the agent has no services. Only the GET /agents/{id} status
+     * read fills it; a service whose state cannot be read is reported not_ready.
+     */
+    serviceReadiness: z
+      .array(ServiceReadinessSchema)
+      .optional()
+      .openapi({ example: [{ service: "db", state: "ready" }] }),
     /**
      * PMK-1.4: names of the marketplaces baked into the agent's image, as last
      * reported by the runtime at boot. Read-only: only the runtime-authenticated
@@ -638,6 +688,8 @@ const GetAgentResultSchema = z
     maxFindings: z.number().int().openapi({ example: 5 }),
     cleanupMergedWorktrees: z.boolean().openapi({ example: true }),
     cleanupAfterDays: z.number().int().openapi({ example: 14 }),
+    reviewOnRequest: z.boolean().openapi({ example: true }),
+    reviewRetentionDays: z.number().int().openapi({ example: 30 }),
     /**
      * PAI-2.5: owner and Anthropic identity, so Platform and IT can trace an
      * agent to its Anthropic identity. Null when unset. k8sServiceAccountName
@@ -913,7 +965,7 @@ const reconcileAgentsRoute = createRoute({
   path: "/agents/reconcile",
   summary: "Reconcile all agents' K8s state",
   description:
-    "Admin-only. Reconciles Kubernetes Deployment state against all managed (non-self-hosted) agents in the DB, returning the recreated/updated deployments plus any orphaned deployments or per-agent failures. In perAgent Anthropic identity mode it also creates the missing identity of each existing agent that has an owner and moves its Deployment off the shared ServiceAccount (`migrated`); agents with no owner are listed in `noOwner` and left alone. Pass `dryRun=true` to only report: nothing is created, saved or patched.",
+    "Admin or `platform.ops` key (`platform.read` keys, agent tokens and non-admin sessions get 403). Fleet-wide: reconciles Kubernetes Deployment state against all managed (non-self-hosted) agents in the DB, returning the recreated/updated deployments plus any orphaned deployments or per-agent failures. In perAgent Anthropic identity mode it also creates the missing identity of each existing agent that has an owner and moves its Deployment off the shared ServiceAccount (`migrated`); agents with no owner are listed in `noOwner` and left alone. Pass `dryRun=true` to only report: nothing is created, saved or patched.",
   request: { query: ReconcileAgentsQuerySchema },
   responses: {
     200: {
@@ -1029,12 +1081,71 @@ const getAgentRoute = createRoute({
   },
 });
 
+const AgentImageSchema = z
+  .object({
+    id: z.string(),
+    registryHost: z.string().nullable().openapi({ example: "ghcr.io" }),
+    repository: z.string().openapi({ example: "my-org/agent" }),
+    tag: z.string().openapi({ example: "1.2.3" }),
+    digest: z.string().nullable(),
+    digestState: z.enum(["resolved", "unresolved"]).openapi({
+      description: "`resolved` once the tag has been pinned to a digest.",
+    }),
+    platformBaseVersion: z.string().nullable(),
+  })
+  .openapi("AgentImage");
+
+const listAgentImagesRoute = createRoute({
+  method: "get",
+  path: "/agents/{id}/images",
+  summary: "List the images available to an agent",
+  description:
+    "Read-only. Lists the images registered for the agent's account (the ones `imageId` on PATCH /agents/{id} accepts). Follows the generic agent read rule: anyone with access to the agent. Never returns credentials.",
+  request: { params: AgentIdParamSchema },
+  responses: {
+    200: {
+      description: "Images of the agent's account",
+      content: {
+        "application/json": {
+          schema: z
+            .object({ images: z.array(AgentImageSchema) })
+            .openapi("AgentImageList"),
+        },
+      },
+    },
+    403: { description: "Forbidden", ...jsonError },
+    404: { description: "Agent not found", ...jsonError },
+  },
+});
+
+const resetAgentServiceRoute = createRoute({
+  method: "post",
+  path: "/agents/{id}/services/{service}/reset",
+  summary: "Reset one of the agent's services",
+  description:
+    "Platform admins, agent members and the account owner (same access as PATCH /agents/{id}). Restarts the service's pods (a rollout restart), discarding its ephemeral data, and returns the service's readiness as read right after the restart (typically not_ready until the new pod is up; poll GET /agents/{id} `serviceReadiness`). 404 when the agent or the service is not found; 503 when this deployment has no service pods.",
+  request: {
+    params: AgentIdParamSchema.extend({
+      service: z.string().openapi({ example: "db" }),
+    }),
+  },
+  responses: {
+    200: {
+      description: "Service restarted",
+      content: { "application/json": { schema: ServiceReadinessSchema } },
+    },
+    403: { description: "Forbidden", ...jsonError },
+    404: { description: "Agent or service not found", ...jsonError },
+    503: { description: "Service pods are not available", ...jsonError },
+  },
+});
+
 const patchAgentRoute = createRoute({
   method: "patch",
   path: "/agents/{id}",
   summary: "Update an agent",
   description:
-    "Admin-only. Updates `selfHosted` (platform admin only to change — 403 otherwise; sending the current value is a no-op), `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `slackId`, `trialExpiresAt`, `githubUsername` (platform admin only — 403 otherwise; `null` clears it; lower-cased on save; 422 for invalid GitHub login syntax; no GitHub call), `accountId` (platform admin only — 403 for session members; reassigns the agent, it cannot be cleared; reconciles the workload of in-cluster agents; does not move historical task-store rows), and/or `podServiceAccountName` (platform admin only — 403 otherwise; `null` clears it; 409 unless SHIPWRIGHT_K8S_AGENT_POD_SERVICE_ACCOUNT_ENABLED is on; 422 for agents with a per-agent federated identity; reconciles the workload so the pod is recreated under the new ServiceAccount). `specialty` (platform admin only — 403 otherwise; 422 when the type is unknown; a no-op when unchanged; otherwise persists the new type, reconciles the agent's system crons against it — system crons the new type does not declare are deleted, user crons survive — and reconciles the workload of in-cluster agents so the pod runs the image mapped to the new specialty). `trialExpiryWarnedAt` is not updatable via this route. `repos` here REPLACES the whole list; for incremental changes use `POST /agents/{id}/repos` (add) and `DELETE /agents/{id}/repos/{owner}/{name}` (remove). Returns the updated agent, including a `warning` field when `restrictSlackToMembers` is set true on an agent with zero members.",
+    "Updates `services` (platform admins, agent members and the account owner — a `platform.ops` key gets 403; a compose-style YAML document, or `null` to clear; every image must be on the account allowlist and is stored pinned to its approved digest), `selfHosted` (platform admin only to change — 403 otherwise; sending the current value is a no-op), `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `slackId`, `trialExpiresAt`, `githubUsername` (platform admin only — 403 otherwise; `null` clears it; lower-cased on save; 422 for invalid GitHub login syntax; no GitHub call), `accountId` (platform admin only — 403 for session members; reassigns the agent, it cannot be cleared; reconciles the workload of in-cluster agents; does not move historical task-store rows), `imageId` (platform admins, agent members and the account owner — a `platform.ops` key gets 403; an image of the agent's effective account or `null` to clear; 422 otherwise), and/or `podServiceAccountName` (platform admin only — 403 otherwise; `null` clears it; 409 unless SHIPWRIGHT_K8S_AGENT_POD_SERVICE_ACCOUNT_ENABLED is on; 422 for agents with a per-agent federated identity; reconciles the workload so the pod is recreated under the new ServiceAccount). `specialty` (platform admin only — 403 otherwise; 422 when the type is unknown; a no-op when unchanged; otherwise persists the new type, reconciles the agent's system crons against it — system crons the new type does not declare are deleted, user crons survive — and reconciles the workload of in-cluster agents so the pod runs the image mapped to the new specialty). `trialExpiryWarnedAt` is not updatable via this route. `repos` here REPLACES the whole list; for incremental changes use `POST /agents/{id}/repos` (add) and `DELETE /agents/{id}/repos/{owner}/{name}` (remove). Returns the updated agent, including a `warning` field when `restrictSlackToMembers` is set true on an agent with zero members.",
   request: {
     params: AgentIdParamSchema,
     body: {
@@ -1056,8 +1167,8 @@ const patchAgentRoute = createRoute({
     },
     422: {
       description:
-        "podServiceAccountName supplied for an agent with a per-agent federated identity, or `specialty` naming an unknown type",
-      ...jsonError,
+        "podServiceAccountName supplied for an agent with a per-agent federated identity, `specialty` naming an unknown type, or a `services` block that is invalid or names an image not on the account allowlist (code image_not_allowlisted, with the image and an add_to_allowlist action)",
+      content: { "application/json": { schema: ServicesRejectionSchema } },
     },
   },
 });
@@ -1313,8 +1424,131 @@ const deleteGitHubAppRoute = createRoute({
   },
 });
 
+const RuntimeCredentialNameParamSchema = z.object({
+  id: z.string().openapi({ example: "clx1234567890" }),
+  name: z.string().openapi({ example: "SLACK_BOT_TOKEN" }),
+});
+
+const AgentRuntimeCredentialSchema = z
+  .object({
+    name: z.string().openapi({ example: "SLACK_BOT_TOKEN" }),
+    updatedAt: z.string(),
+  })
+  .openapi("AgentRuntimeCredential");
+
+const RuntimeCredentialsWrapperSchema = z
+  .object({ credentials: z.array(AgentRuntimeCredentialSchema) })
+  .openapi("AgentRuntimeCredentialsWrapper");
+
+const SetRuntimeCredentialsBodySchema = z
+  .object({
+    values: z.record(z.string(), z.string()).openapi({
+      description:
+        "Values by name. Only `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `GROQ_API_KEY`, `ELEVENLABS_API_KEY` and `SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN` are accepted. Never returned.",
+      example: { SLACK_BOT_TOKEN: "xoxb-..." },
+    }),
+  })
+  .strict()
+  .openapi("SetAgentRuntimeCredentialsBody");
+
+const RuntimeCredentialsResolvedWrapperSchema = z
+  .object({
+    credentials: z.record(z.string(), z.string()).openapi({
+      description: "Decrypted values by name. Never log.",
+    }),
+  })
+  .openapi("AgentRuntimeCredentialsResolvedWrapper");
+
+const listRuntimeCredentialsRoute = createRoute({
+  method: "get",
+  path: "/agents/{id}/runtime-credentials",
+  summary: "List runtime credentials",
+  description:
+    "Returns the names of the agent's runtime-only credentials (the Slack bot and app tokens, the Groq and ElevenLabs API keys) with their update time. Values are never returned.",
+  request: { params: AgentIdParamSchema },
+  responses: {
+    200: {
+      description: "Stored runtime credential names",
+      content: {
+        "application/json": { schema: RuntimeCredentialsWrapperSchema },
+      },
+    },
+    503: { description: "Runtime credentials not configured", ...jsonError },
+  },
+});
+
+const setRuntimeCredentialsRoute = createRoute({
+  method: "put",
+  path: "/agents/{id}/runtime-credentials",
+  summary: "Set runtime credentials",
+  description:
+    "Stores the given runtime-only credentials (other stored names are unchanged). Values are encrypted and never returned; the response lists names only. 422 on an unknown name or an empty value. Only a member of the agent, its account owner or an admin may call this (403 otherwise).",
+  request: {
+    params: AgentIdParamSchema,
+    body: {
+      content: {
+        "application/json": { schema: SetRuntimeCredentialsBodySchema },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "Stored runtime credential names",
+      content: {
+        "application/json": { schema: RuntimeCredentialsWrapperSchema },
+      },
+    },
+    400: { description: "Bad request", ...jsonError },
+    403: { description: "Only the agent owner or an admin", ...jsonError },
+    422: { description: "Unknown name or empty value", ...jsonError },
+    503: { description: "Runtime credentials not configured", ...jsonError },
+  },
+});
+
+const deleteRuntimeCredentialRoute = createRoute({
+  method: "delete",
+  path: "/agents/{id}/runtime-credentials/{name}",
+  summary: "Remove a runtime credential",
+  description:
+    "Removes one runtime-only credential by name. 404 when it is not stored.",
+  request: { params: RuntimeCredentialNameParamSchema },
+  responses: {
+    204: { description: "Runtime credential removed" },
+    403: { description: "Only the agent owner or an admin", ...jsonError },
+    404: { description: "Runtime credential not found", ...jsonError },
+    503: { description: "Runtime credentials not configured", ...jsonError },
+  },
+});
+
+const resolvedRuntimeCredentialsRoute = createRoute({
+  method: "get",
+  path: "/agents/{id}/runtime-credentials/resolved",
+  summary: "Resolve runtime credentials (runtime only)",
+  description:
+    "Returns the agent's runtime-only credentials decrypted, by name. Accepted only for the agent's own runtime-kind token: tools-kind tokens, other agents' tokens, admin keys and sessions get 403.",
+  request: { params: AgentIdParamSchema },
+  responses: {
+    200: {
+      description: "Decrypted runtime credentials by name",
+      content: {
+        "application/json": {
+          schema: RuntimeCredentialsResolvedWrapperSchema,
+        },
+      },
+    },
+    403: { description: "Not a runtime-kind token", ...jsonError },
+    503: { description: "Runtime credentials not configured", ...jsonError },
+  },
+});
+
 const CredentialRouteWrapperSchema = z
-  .object({ route: AgentCredentialRouteSchema })
+  .object({
+    route: AgentCredentialRouteSchema,
+    warnings: z.array(z.string()).optional().openapi({
+      description:
+        "Present only when the write needs attention, for example a deprecated `agent-env:` credential source.",
+    }),
+  })
   .openapi("AgentCredentialRouteWrapper");
 
 const CredentialRoutesWrapperSchema = z
@@ -1330,7 +1564,7 @@ const listCredentialRoutesRoute = createRoute({
   path: "/agents/{id}/credential-routes",
   summary: "List credential routes",
   description:
-    "Returns the agent's credential routes by name. A literal credential is shown as `***`; its value is never returned. While a platform route group is switched on for the agent, the group's routes (`api`: `task-store`, `admin`, `chat`; `git`: `git`, scoped to the agent's repos) are generated from code and listed with the id `platform:<name>`; they have no stored row (update and delete answer 404), and a stored route of the same name is left out until the group is switched off.",
+    "Returns the agent's credential routes by name. A literal credential is shown as `***`; its value is never returned. The platform route groups are on for every agent, with no operator step: the groups' routes (`api`: `task-store`, `admin`, `chat`; `git`: `git`, scoped to the agent's repos; `gh`: `gh`, on the GitHub API) are generated from code and listed with the id `platform:<name>`; they have no stored row (update and delete answer 404), and a stored route of the same name is left out.",
   request: { params: AgentIdParamSchema },
   responses: {
     200: {
@@ -1428,35 +1662,6 @@ const deleteCredentialRouteRoute = createRoute({
     204: { description: "Credential route removed" },
     403: { description: "Only the agent owner or an admin", ...jsonError },
     404: { description: "Credential route not found", ...jsonError },
-    503: { description: "Credential routes not configured", ...jsonError },
-  },
-});
-
-const setCredentialRouteGroupRoute = createRoute({
-  method: "put",
-  path: "/agents/{id}/credential-route-groups/{group}",
-  summary: "Switch a platform credential route group on or off",
-  description:
-    "Temporary migration tooling (removed with the credential-hiding rollout). Switches one platform route group (`api` or `git`) on or off for the agent and returns the groups now on; the agent's generated routes follow on its next sync, and switching off restores direct access. Idempotent. Only an admin or a `platform.ops` key may call this: agent tokens (runtime and tools), `platform.read` keys and non-admin session members get 403. 422 on an unknown group or agent.",
-  request: {
-    params: AgentCredentialRouteGroupParamSchema,
-    body: {
-      content: {
-        "application/json": { schema: SetCredentialRouteGroupBodySchema },
-      },
-    },
-  },
-  responses: {
-    200: {
-      description: "Platform groups now switched on for the agent",
-      content: {
-        "application/json": { schema: CredentialRouteGroupsWrapperSchema },
-      },
-    },
-    400: { description: "Bad request", ...jsonError },
-    403: { description: "Admin or platform.ops key required", ...jsonError },
-    404: { description: "Agent not found", ...jsonError },
-    422: { description: "Unknown group or agent", ...jsonError },
     503: { description: "Credential routes not configured", ...jsonError },
   },
 });
@@ -1706,6 +1911,10 @@ const TemplateReconcileResultSchema = z
       plugin: TemplateReconcileCountsSchema,
       cron: TemplateReconcileCountsSchema,
       marketplace: TemplateReconcileCountsSchema.optional(),
+      phaseMethodology: TemplateReconcileCountsSchema.extend({
+        failed: z.string().optional(),
+        noop: z.boolean().optional(),
+      }).optional(),
     }),
     systemCrons: z.object({
       created: z.number().int(),
@@ -1721,6 +1930,7 @@ const TemplateReconcileResultSchema = z
           "invalid_cron_schedule",
           "denylisted_env_key",
           "marketplace_conflict",
+          "phase_methodology_conflict",
         ]),
       }),
     ),
@@ -2716,6 +2926,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     getAgentAccountId: async (id) =>
       (await agentService.getDetail(id))?.accountId,
     toolsTokenPolicy: deps.toolsTokenPolicy,
+    runtimeTokenPolicy: deps.runtimeTokenPolicy,
   });
 
   // Platform readers/operators (platform.read / platform.ops admin keys): the
@@ -2745,13 +2956,12 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
 
   // ─── Agents ────────────────────────────────────────────────────────────────
 
-  // POST /agents/reconcile — reconcile K8s Deployment state against the DB (admin only)
+  // POST /agents/reconcile — reconcile K8s Deployment state against the DB (admin or platform.ops)
   app.openapi(reconcileAgentsRoute, async (c) => {
-    if (c.get("isAdmin") !== true) {
-      throw new ForbiddenError(
-        "Only admin bearers and session users can reconcile agents",
-      );
-    }
+    requireAdminOrPlatformOps(
+      c,
+      "Only admin bearers, platform.ops keys and admin session users can reconcile agents",
+    );
     const dryRun = c.req.valid("query").dryRun === "true";
     const agents = await agentService.list();
     const result = await provisioner.reconcile(
@@ -2815,12 +3025,20 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       return c.json({ skipped: true as const, reason: "self-hosted" }, 200);
     }
 
+    const provisionOpts = {
+      slug: agent.name,
+      accountId: agent.accountId,
+      specialty: agent.specialty,
+    };
+    // Stored services (AENV-3.3) go through provisionWithServices, which
+    // creates their pods before the agent Deployment.
     const { resourceName, secretName, deploymentName } =
-      await provisioner.provision(agent.id, {
-        slug: agent.name,
-        accountId: agent.accountId,
-        specialty: agent.specialty,
-      });
+      agent.services !== undefined && provisioner.provisionWithServices
+        ? await provisioner.provisionWithServices(agent.id, {
+            ...provisionOpts,
+            services: normalizeStoredServices(agent.services),
+          })
+        : await provisioner.provision(agent.id, provisionOpts);
     return c.json({ resourceName, secretName, deploymentName }, 200);
   });
 
@@ -2834,7 +3052,94 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     if (!agent) {
       throw new NotFoundError(`agent ${agentId} not found`);
     }
-    return c.json(serializeAgent(agent), 200);
+    const serviceNames = Object.keys(toServicesMap(agent.services) ?? {});
+    return c.json(
+      {
+        ...serializeAgent(agent),
+        serviceReadiness: await readServiceReadiness(agentId, serviceNames),
+      },
+      200,
+    );
+  });
+
+  // GET /agents/:id/images — images registered for the agent's account.
+  app.openapi(listAgentImagesRoute, async (c) => {
+    if (!isAdminOrSessionMember(c)) {
+      throw new ForbiddenError("Admin access required to list agent images");
+    }
+    const { id: agentId } = c.req.valid("param");
+    const agent = await agentService.getDetail(agentId);
+    if (!agent) {
+      throw new NotFoundError(`agent ${agentId} not found`);
+    }
+    if (!agent.accountId || !deps.accountImageListService) {
+      return c.json({ images: [] }, 200);
+    }
+    const [images, registries] = await Promise.all([
+      deps.accountImageListService.list(agent.accountId),
+      deps.accountRegistryService?.list(agent.accountId) ?? [],
+    ]);
+    const hosts = new Map(registries.map((r) => [r.id, r.host]));
+    return c.json(
+      {
+        images: images.map((i) => ({
+          id: i.id,
+          registryHost: hosts.get(i.registryId) ?? null,
+          repository: i.repository,
+          tag: i.tag,
+          digest: i.digest,
+          digestState: i.digest
+            ? ("resolved" as const)
+            : ("unresolved" as const),
+          platformBaseVersion: i.platformBaseVersion,
+        })),
+      },
+      200,
+    );
+  });
+
+  // AENV-3.4: readiness of each configured service. A provisioner that cannot
+  // report, or a failed read, never fails the status read: the services are
+  // reported not_ready (not confirmed ready) rather than dropped.
+  async function readServiceReadiness(
+    agentId: string,
+    serviceNames: string[],
+  ): Promise<Array<{ service: string; state: ServiceReadinessState }>> {
+    if (serviceNames.length === 0) return [];
+    try {
+      if (provisioner.serviceReadiness) {
+        return await provisioner.serviceReadiness(agentId, serviceNames);
+      }
+    } catch {
+      // fall through to not_ready
+    }
+    return serviceNames.map((service) => ({
+      service,
+      state: "not_ready" as const,
+    }));
+  }
+
+  // POST /agents/:id/services/:service/reset — AENV-3.4. Same gate as PATCH;
+  // the auth middleware already scopes session members to the agent's account.
+  app.openapi(resetAgentServiceRoute, async (c) => {
+    if (!isAdminOrSessionMember(c)) {
+      throw new ForbiddenError("Admin access required to reset a service");
+    }
+    requireScope(c, "ops");
+    const { id: agentId, service } = c.req.valid("param");
+    const agent = await agentService.getDetail(agentId);
+    if (!agent) {
+      throw new NotFoundError(`agent ${agentId} not found`);
+    }
+    if (!Object.hasOwn(toServicesMap(agent.services) ?? {}, service)) {
+      throw new NotFoundError(`agent ${agentId} has no service ${service}`);
+    }
+    if (!provisioner.resetService) {
+      throw new ApiError(503, "service pods are not available");
+    }
+    await provisioner.resetService(agentId, service);
+    const [readiness] = await readServiceReadiness(agentId, [service]);
+    return c.json(readiness ?? { service, state: "not_ready" as const }, 200);
   });
 
   // PATCH /agents/:id — update agent fields (selfHosted, repos)
@@ -2846,6 +3151,17 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
 
+    // `services` and `imageId` choose what code the agent runs: a platform.ops
+    // key (not admin, no session) is refused before any DB work.
+    if (c.get("isAdmin") !== true && c.get("callerEmail") === undefined) {
+      if (body.services !== undefined) {
+        throw new ForbiddenError("Access required to change services");
+      }
+      if (body.imageId !== undefined) {
+        throw new ForbiddenError("Access required to change imageId");
+      }
+    }
+
     const existing = await agentService.exists(agentId);
     if (!existing) {
       throw new NotFoundError(`agent ${agentId} not found`);
@@ -2856,6 +3172,51 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     if (body.accountId !== undefined) {
       if (c.get("isAdmin") !== true) {
         throw new ForbiddenError("Admin access required to change accountId");
+      }
+    }
+    // AENV-1.3: image assignment — platform admins and session callers the
+    // auth middleware admitted for management (members, account owner); the
+    // image must belong to the agent's effective account (the one in the body
+    // when it moves the agent). A foreign or unknown id is the same 422.
+    if (body.imageId !== undefined) {
+      if (c.get("isAdmin") !== true && c.get("callerEmail") === undefined) {
+        throw new ForbiddenError("Access required to change imageId");
+      }
+      if (body.imageId !== null) {
+        const current = await agentService.getDetail(agentId);
+        if (!current) {
+          throw new NotFoundError(`agent ${agentId} not found`);
+        }
+        if (!deps.accountImageService) {
+          throw new ConflictError("image assignment is not configured");
+        }
+        const effectiveAccountId = body.accountId ?? current.accountId;
+        const found = await deps.accountImageService
+          .get(effectiveAccountId as string, body.imageId)
+          .then(
+            () => true,
+            (err: unknown) => {
+              if (err instanceof NotFoundError) return false;
+              throw err;
+            },
+          );
+        if (!found) {
+          throw new UnprocessableEntityError(
+            "imageId must name an image of the agent's account",
+          );
+        }
+      }
+    } else if (body.accountId !== undefined) {
+      // Moving an agent that has an image would leave it pointing at the old
+      // account's image: the caller must set or clear imageId in the same PATCH.
+      const current = await agentService.getDetail(agentId);
+      if (!current) {
+        throw new NotFoundError(`agent ${agentId} not found`);
+      }
+      if (current.imageId != null && body.accountId !== current.accountId) {
+        throw new UnprocessableEntityError(
+          "changing accountId requires imageId (set or null) while the agent has an image assigned",
+        );
       }
     }
     // selfHosted — platform-admin only to change: a self-hosted agent may mint
@@ -2943,6 +3304,30 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       }
       previousPodServiceAccountName = current.podServiceAccountName ?? null;
     }
+    // AENV-2.3: validate the services block and pin every image to its
+    // allowlisted digest before anything is written.
+    let services: ServicesMap | null | undefined;
+    if (body.services !== undefined) {
+      if (!deps.agentServices) {
+        throw new UnprocessableEntityError(
+          "services are not available on this deployment",
+        );
+      }
+      if (body.services === null) {
+        services = null;
+      } else {
+        const current = await agentService.getDetail(agentId);
+        if (!current?.accountId) {
+          throw new NotFoundError(`agent ${agentId} not found`);
+        }
+        const prepared = await deps.agentServices.prepare(
+          current.accountId,
+          body.services,
+        );
+        if (!prepared.ok) return c.json(prepared.rejection, 422);
+        services = prepared.services;
+      }
+    }
     const collision =
       body.repos !== undefined ? describeRepoNameCollision(body.repos) : null;
     if (collision) {
@@ -2957,13 +3342,20 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const before = await readBeforeSettings(() =>
       agentService.getDetail(agentId),
     );
-    const agent = await agentService
+    // AENV-9.1: a saved image only reaches the pod through a reconcile, so
+    // remember the value being replaced.
+    const previousImageId =
+      body.imageId !== undefined
+        ? ((await agentService.getDetail(agentId))?.imageId ?? null)
+        : undefined;
+    const updated = await agentService
       .updateSelfHosted(agentId, {
         selfHosted: body.selfHosted,
         ...(body.podServiceAccountName !== undefined
           ? { podServiceAccountName: body.podServiceAccountName }
           : {}),
         ...(body.accountId !== undefined ? { accountId: body.accountId } : {}),
+        ...(body.imageId !== undefined ? { imageId: body.imageId } : {}),
         ...(previousSpecialty !== undefined
           ? { specialty: body.specialty }
           : {}),
@@ -3004,6 +3396,12 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         ...(body.cleanupAfterDays !== undefined
           ? { cleanupAfterDays: body.cleanupAfterDays }
           : {}),
+        ...(body.reviewOnRequest !== undefined
+          ? { reviewOnRequest: body.reviewOnRequest }
+          : {}),
+        ...(body.reviewRetentionDays !== undefined
+          ? { reviewRetentionDays: body.reviewRetentionDays }
+          : {}),
       })
       .catch((err: unknown) => {
         // FK violation: Agent.accountId references a nonexistent Account.
@@ -3012,6 +3410,13 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         }
         throw err;
       });
+    const agent =
+      services !== undefined && deps.agentServices
+        ? {
+            ...updated,
+            services: await deps.agentServices.save(agentId, services),
+          }
+        : updated;
     auditSettingsChange(c, before, agent, {
       keys: Object.keys(body).filter(
         (k) => body[k as keyof typeof body] !== undefined,
@@ -3022,10 +3427,6 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       agentId,
       agent.restrictSlackToMembers,
     );
-    const reconcileWarning =
-      body.accountId !== undefined
-        ? await reconcileAgentAfterAccountChange(provisioner, agent)
-        : undefined;
     if (githubUsername !== undefined) {
       // Audit: caller name and agent id only — never the username value.
       console.info(
@@ -3047,40 +3448,43 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
           `specialty updated, but reconciling system crons failed: ${message}`,
         );
       }
-      const workloadWarning = await reconcileAgentAfterSpecialtyChange(
-        provisioner,
-        agent,
-      );
-      if (workloadWarning) warnings.push(workloadWarning);
       specialtyWarning = warnings.join("; ") || undefined;
     }
-    let podSaWarning: string | undefined;
+    const podSaChanged =
+      body.podServiceAccountName !== undefined &&
+      body.podServiceAccountName !== previousPodServiceAccountName;
     if (body.podServiceAccountName !== undefined) {
       // Audit: ids and names only — never the caller's key.
       console.info(
         `[agents-api] podServiceAccountName changed: agent=${agentId} old=${previousPodServiceAccountName ?? "null"} new=${body.podServiceAccountName ?? "null"} caller=${c.get("caller")?.name ?? "anonymous"}`,
       );
-      if (body.podServiceAccountName !== previousPodServiceAccountName) {
-        podSaWarning = await reconcileAgentAfterPodServiceAccountChange(
-          provisioner,
-          agent,
-          previousPodServiceAccountName,
-        );
-      }
     }
+    // One reconcile for everything that changed the workload inputs.
+    const workloadReasons = [
+      ...(body.accountId !== undefined ? ["account updated"] : []),
+      ...(body.imageId !== undefined && body.imageId !== previousImageId
+        ? ["image updated"]
+        : []),
+      ...(services !== undefined ? ["services updated"] : []),
+      ...(previousSpecialty !== undefined ? ["specialty updated"] : []),
+      ...(podSaChanged ? ["pod service account updated"] : []),
+    ];
+    const workloadWarning =
+      workloadReasons.length > 0
+        ? await reconcileAgentAfterWorkloadChange(
+            provisioner,
+            agent,
+            workloadReasons,
+            podSaChanged ? previousPodServiceAccountName : undefined,
+          )
+        : undefined;
     const blockWarnings = await blockRepoRemovalWork(
       deps.openWork,
       agentId,
       droppedRepos,
     );
     const warning =
-      [
-        slackWarning,
-        reconcileWarning,
-        specialtyWarning,
-        podSaWarning,
-        ...blockWarnings,
-      ]
+      [slackWarning, workloadWarning, specialtyWarning, ...blockWarnings]
         .filter(Boolean)
         .join("; ") || undefined;
     return c.json(serializeAgent(agent, warning), 200);
@@ -3337,6 +3741,12 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         patchAuthorAllowlistRaw: body.patchAuthorAllowlistRaw,
         memberEmailsRaw: body.memberEmailsRaw,
         restrictSlackToMembersRaw: body.restrictSlackToMembersRaw,
+        ...(body.reviewOnRequest !== undefined
+          ? { reviewOnRequest: body.reviewOnRequest }
+          : {}),
+        ...(body.reviewRetentionDays !== undefined
+          ? { reviewRetentionDays: body.reviewRetentionDays }
+          : {}),
         claudeCodeOauthToken: body.claudeCodeOauthToken,
         anthropicApiKey: body.anthropicApiKey,
         memberCreator,
@@ -3382,6 +3792,16 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const body = c.req.valid("json");
     const before = await snapshotEnv(agentEnvService, agentId);
     await agentEnvService.upsert(agentId, body);
+    // A replace drops omitted keys from the bundle, so drop them from the
+    // runtime credential record too (it would otherwise shadow the bundle).
+    await mirrorEnvWriteToRuntimeCredentials(
+      deps.agentRuntimeCredentialService,
+      agentId,
+      {
+        set: body,
+        removed: RUNTIME_CREDENTIAL_NAMES.filter((name) => !(name in body)),
+      },
+    );
     auditDetail(
       c,
       describeEnvWrite(before, { keys: Object.keys(body), replaceAll: true }),
@@ -3406,6 +3826,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const secretSet = secretKeys ? new Set(secretKeys) : undefined;
     const before = await snapshotEnv(agentEnvService, agentId);
     await agentEnvService.patch(agentId, env, secretSet);
+    await mirrorEnvWriteToRuntimeCredentials(
+      deps.agentRuntimeCredentialService,
+      agentId,
+      { set: env },
+    );
     auditDetail(
       c,
       describeEnvWrite(before, {
@@ -3421,6 +3846,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { id: agentId, key } = c.req.valid("param");
     const before = await snapshotEnv(agentEnvService, agentId);
     await agentEnvService.deleteKey(agentId, key);
+    await mirrorEnvWriteToRuntimeCredentials(
+      deps.agentRuntimeCredentialService,
+      agentId,
+      { removed: [key] },
+    );
     auditDetail(c, describeEnvDelete(before, key));
     return c.body(null, 204);
   });
@@ -3768,9 +4198,21 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     const { id: agentId } = c.req.valid("param");
     const body = c.req.valid("json");
     const agent = await agentService.getDetail(agentId);
+    // Runtime tokens read decrypted env and GitHub App credentials and outlive
+    // a membership, so on a self-hosted agent a non-admin session caller gets
+    // one only if they administer it (account owner). Members get tools tokens.
+    const email = c.get("callerEmail");
+    const isAdmin = c.get("isAdmin") === true;
+    const sessionCanMintRuntime =
+      isAdmin ||
+      email === undefined ||
+      scopeCanAdministerAgent(
+        await callerScopeResolver(email, false),
+        agent?.accountId,
+      );
     const kind = resolveMintKind({
-      isAdmin: c.get("isAdmin") === true,
-      selfHosted: agent?.selfHosted === true,
+      isAdmin,
+      selfHosted: agent?.selfHosted === true && sessionCanMintRuntime,
       requested: body?.kind,
     });
     const { token, rawToken } = await agentTokenService.create(
@@ -4094,9 +4536,9 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     return c.json({ servers: rows.map(serializeAgentMcpServer) }, 200);
   });
 
-  // Writes: the agent's owning-account owner or a platform admin only (the
-  // same predicate as the rest of agent management). Agent tokens, platform
-  // keys and members get 403. Reads follow the generic agent read rules.
+  // Writes: anyone who may configure the agent (a member of it, the owning
+  // account's owner, or a platform admin). Agent tokens, platform keys and
+  // non-members get 403. Reads follow the generic agent read rules.
   const assertCanManageMcp = async (
     c: {
       get: (k: "isAdmin" | "callerEmail") => unknown;
@@ -4110,10 +4552,10 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         callerScopeResolver(email, false),
         agentService.getDetail(agentId),
       ]);
-      if (scopeCanManageAgent(scope, agent?.accountId)) return;
+      if (scopeCanConfigureAgent(scope, agentId, agent?.accountId)) return;
     }
     throw new ForbiddenError(
-      "Only the agent's owner or an admin can change MCP servers",
+      "Only a member of the agent, its account owner or an admin can change MCP servers",
     );
   };
 
@@ -4220,7 +4662,14 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       agentId,
       c.req.valid("json") as never,
     );
-    return c.json({ route: serializeAgentCredentialRoute(row) }, 201);
+    const warnings = credentialRouteWarnings(row);
+    return c.json(
+      {
+        route: serializeAgentCredentialRoute(row),
+        ...(warnings.length > 0 ? { warnings } : {}),
+      },
+      201,
+    );
   });
 
   app.openapi(resolvedCredentialRoutesRoute, async (c) => {
@@ -4247,7 +4696,14 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       routeId,
       c.req.valid("json") as never,
     );
-    return c.json({ route: serializeAgentCredentialRoute(row) }, 200);
+    const warnings = credentialRouteWarnings(row);
+    return c.json(
+      {
+        route: serializeAgentCredentialRoute(row),
+        ...(warnings.length > 0 ? { warnings } : {}),
+      },
+      200,
+    );
   });
 
   app.openapi(deleteCredentialRouteRoute, async (c) => {
@@ -4259,23 +4715,59 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     return c.body(null, 204);
   });
 
-  app.openapi(setCredentialRouteGroupRoute, async (c) => {
-    const { id: agentId, group } = c.req.valid("param");
+  // ─── Runtime credentials ───────────────────────────────────────────────────
+  // Write-only for operators: reads and writes return names only; only
+  // /resolved returns values, to the agent's own runtime-kind token. Writes
+  // follow the MCP server rule.
+
+  const runtimeCredentialService = () => {
+    if (!deps.agentRuntimeCredentialService) {
+      throw new ApiError(503, "Runtime credentials are not configured");
+    }
+    return deps.agentRuntimeCredentialService;
+  };
+
+  app.openapi(listRuntimeCredentialsRoute, async (c) => {
+    const { id: agentId } = c.req.valid("param");
+    const credentials = await runtimeCredentialService().list(agentId);
+    return c.json({ credentials }, 200);
+  });
+
+  app.openapi(setRuntimeCredentialsRoute, async (c) => {
+    const { id: agentId } = c.req.valid("param");
+    await assertCanManageMcp(c, agentId);
+    const { values } = c.req.valid("json");
+    const credentials = await runtimeCredentialService().set(agentId, values);
+    // Names only, never a value.
+    stageConfigAudit(c, { keys: Object.keys(values).sort() });
+    return c.json({ credentials }, 200);
+  });
+
+  app.openapi(deleteRuntimeCredentialRoute, async (c) => {
+    const { id: agentId, name } = c.req.valid("param");
+    await assertCanManageMcp(c, agentId);
+    stageConfigAudit(c, { keys: [name] });
+    if ((await runtimeCredentialService().delete(agentId, [name])) === 0) {
+      throw new NotFoundError("Runtime credential not found");
+    }
+    return c.body(null, 204);
+  });
+
+  // Runtime-only, like /mcp-servers/resolved.
+  app.openapi(resolvedRuntimeCredentialsRoute, async (c) => {
+    const { id: agentId } = c.req.valid("param");
     const scope = c.get("scope");
-    if (c.get("isAdmin") !== true && scope?.kind !== "platform-ops") {
-      throw new ForbiddenError("Admin or platform.ops access required");
+    if (
+      scope?.kind !== "agent" ||
+      scope.agentId !== agentId ||
+      scope.tokenKind !== "runtime"
+    ) {
+      throw new ForbiddenError(
+        "Only the agent's runtime token can resolve runtime credentials",
+      );
     }
-    const { enabled } = c.req.valid("json");
-    if (!deps.agentCredentialRouteGroupService) {
-      throw new ApiError(503, "Credential route groups are not configured");
-    }
-    const groups = await deps.agentCredentialRouteGroupService.setPlatformGroup(
-      agentId,
-      group,
-      enabled,
-    );
-    stageConfigAudit(c, { keys: [group], changed: { enabled } });
-    return c.json({ groups }, 200);
+    const credentials = await runtimeCredentialService().resolve(agentId);
+    return c.json({ credentials }, 200);
   });
 
   // ─── MCP OAuth connect ────────────────────────────────────────────────────
@@ -4874,6 +5366,8 @@ function serializeAgent(
     trialExpiresAt?: Date | null;
     trialExpiryWarnedAt?: Date | null;
     githubUsername?: string | null;
+    imageId?: string | null;
+    services?: unknown;
     bakedMarketplaces?: string[];
     autoPostReviews?: boolean;
     allowSelfReview?: boolean;
@@ -4881,6 +5375,8 @@ function serializeAgent(
     maxFindings?: number;
     cleanupMergedWorktrees?: boolean;
     cleanupAfterDays?: number;
+    reviewOnRequest?: boolean;
+    reviewRetentionDays?: number;
     ownerEmail?: string | null;
     anthropicIdentityName?: string | null;
     anthropicServiceAccountId?: string | null;
@@ -4911,6 +5407,8 @@ function serializeAgent(
       ? agent.trialExpiryWarnedAt.toISOString()
       : null,
     githubUsername: agent.githubUsername ?? null,
+    imageId: agent.imageId ?? null,
+    services: toServicesMap(agent.services),
     bakedMarketplaces: agent.bakedMarketplaces ?? [],
     autoPostReviews: agent.autoPostReviews ?? true,
     allowSelfReview: agent.allowSelfReview ?? false,
@@ -4918,6 +5416,8 @@ function serializeAgent(
     maxFindings: agent.maxFindings ?? 5,
     cleanupMergedWorktrees: agent.cleanupMergedWorktrees ?? true,
     cleanupAfterDays: agent.cleanupAfterDays ?? 14,
+    reviewOnRequest: agent.reviewOnRequest ?? true,
+    reviewRetentionDays: agent.reviewRetentionDays ?? 30,
     ownerEmail: agent.ownerEmail ?? null,
     anthropicIdentityName: agent.anthropicIdentityName ?? null,
     anthropicServiceAccountId: agent.anthropicServiceAccountId ?? null,

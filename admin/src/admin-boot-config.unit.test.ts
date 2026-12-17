@@ -4,6 +4,7 @@ import {
   buildProvisioner,
   checkEncryptionKeyForProduction,
   platformCredentialRouteUrls,
+  resolveStartupReconcileMode,
 } from "./admin-boot-config.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
 import {
@@ -194,5 +195,63 @@ describe("buildProvisioner read-only root filesystem", () => {
         .readOnlyRootFilesystem,
     ).toBeUndefined();
     expect(config({}).readOnlyRootFilesystem).toBeUndefined();
+  });
+});
+
+describe("resolveStartupReconcileMode", () => {
+  it("defaults to policy when unset or empty", () => {
+    expect(resolveStartupReconcileMode({})).toBe("policy");
+    expect(
+      resolveStartupReconcileMode({
+        SHIPWRIGHT_K8S_AGENT_STARTUP_RECONCILE: "",
+      }),
+    ).toBe("policy");
+  });
+
+  it("accepts policy and full", () => {
+    expect(
+      resolveStartupReconcileMode({
+        SHIPWRIGHT_K8S_AGENT_STARTUP_RECONCILE: "policy",
+      }),
+    ).toBe("policy");
+    expect(
+      resolveStartupReconcileMode({
+        SHIPWRIGHT_K8S_AGENT_STARTUP_RECONCILE: "full",
+      }),
+    ).toBe("full");
+  });
+
+  it("allows full in explicit shared identity mode", () => {
+    expect(
+      resolveStartupReconcileMode({
+        SHIPWRIGHT_K8S_AGENT_STARTUP_RECONCILE: "full",
+        SHIPWRIGHT_K8S_AGENT_ANTHROPIC_FEDERATION_IDENTITY_MODE: "shared",
+      }),
+    ).toBe("full");
+  });
+
+  it("throws on an unknown value", () => {
+    expect(() =>
+      resolveStartupReconcileMode({
+        SHIPWRIGHT_K8S_AGENT_STARTUP_RECONCILE: "images",
+      }),
+    ).toThrow(/must be "policy" or "full", got "images"/);
+  });
+
+  it("refuses full in perAgent identity mode", () => {
+    expect(() =>
+      resolveStartupReconcileMode({
+        SHIPWRIGHT_K8S_AGENT_STARTUP_RECONCILE: "full",
+        SHIPWRIGHT_K8S_AGENT_ANTHROPIC_FEDERATION_IDENTITY_MODE: "perAgent",
+      }),
+    ).toThrow(/not supported with .*IDENTITY_MODE=perAgent/);
+  });
+
+  it("keeps policy mode valid in perAgent identity mode", () => {
+    expect(
+      resolveStartupReconcileMode({
+        SHIPWRIGHT_K8S_AGENT_ANTHROPIC_FEDERATION_IDENTITY_MODE: "perAgent",
+      }),
+    ).toBe("policy");
   });
 });

@@ -11,6 +11,21 @@ import { isOrgRepo } from "@app-vitals/agent-lib/org-repo";
 import { z } from "@hono/zod-openapi";
 import { AGENT_TEMPLATE_ITEM_KINDS } from "./agent-template-items.ts";
 
+/** Retention bounds for `reviewRetentionDays` (0 keeps review files forever). */
+const REVIEW_RETENTION_DAYS_MAX = 3650;
+
+/** Whether a review is started when one is requested; default true. */
+const reviewOnRequestField = z.boolean().optional().openapi({ example: true });
+
+/** Days review files are kept; integer 0..3650, 0 keeps them forever; default 30. */
+const reviewRetentionDaysField = z
+  .number()
+  .int()
+  .min(0)
+  .max(REVIEW_RETENTION_DAYS_MAX)
+  .optional()
+  .openapi({ example: 30 });
+
 // ─── Common ───────────────────────────────────────────────────────────────────
 
 export const ErrorSchema = z
@@ -38,6 +53,31 @@ export const AgentSummarySchema = z
     specialty: z.string().openapi({ example: "specialist" }),
   })
   .openapi("AgentSummary");
+
+/** AENV-2.3: a rejected services save (superset of ErrorSchema). */
+export const ServicesRejectionSchema = z
+  .object({
+    error: z.string().openapi({ example: "not found" }),
+    code: z.string().optional().openapi({ example: "image_not_allowlisted" }),
+    image: z.string().optional().openapi({ example: "postgres:16" }),
+    action: z
+      .object({
+        type: z.literal("add_to_allowlist"),
+        image: z.string(),
+      })
+      .optional(),
+    errors: z
+      .array(
+        z.object({
+          code: z.string(),
+          service: z.string().optional(),
+          key: z.string().optional(),
+          message: z.string(),
+        }),
+      )
+      .optional(),
+  })
+  .openapi("ServicesRejection");
 
 export const PatchAgentBodySchema = z
   .object({
@@ -90,11 +130,30 @@ export const PatchAgentBodySchema = z
       .openapi({ example: ["octocat"] }),
     restrictSlackToMembers: z.boolean().optional().openapi({ example: false }),
     /**
+     * AENV-2.3: the agent's compose-style services document (YAML text).
+     * Validated, and every image must be on the account allowlist (422 with an
+     * add-to-allowlist action otherwise). `null` clears the services.
+     */
+    services: z
+      .string()
+      .nullable()
+      .optional()
+      .openapi({ example: "services:\n  db:\n    image: postgres:16\n" }),
+    /**
      * SSP-5.3: reassign the agent to another account (an agent always has
      * one, so it cannot be cleared). Platform admin only. Does not move
      * historical task-store rows.
      */
     accountId: z.string().min(1).optional().openapi({ example: "acct_123" }),
+    /**
+     * AENV-1.3: the account image the agent runs, or `null` to unassign.
+     * Platform admin only. The image must belong to the agent's account (422).
+     */
+    imageId: z.string().min(1).nullable().optional().openapi({
+      example: "clx3ghi",
+      description:
+        "Account image to assign; null unassigns. Must belong to the agent's account.",
+    }),
     /**
      * COS-49.1: the Kubernetes ServiceAccount the agent's pod runs as
      * (RFC 1123 label). Platform admin only; `null` clears it. Rejected 409
@@ -144,6 +203,8 @@ export const PatchAgentBodySchema = z
     maxFindings: z.number().int().optional().openapi({ example: 5 }),
     cleanupMergedWorktrees: z.boolean().optional().openapi({ example: true }),
     cleanupAfterDays: z.number().int().optional().openapi({ example: 14 }),
+    reviewOnRequest: reviewOnRequestField,
+    reviewRetentionDays: reviewRetentionDaysField,
   })
   .openapi("PatchAgentBody");
 
@@ -204,6 +265,8 @@ export const CreateAgentBodySchema = z
      * specialty defaults and no later template writes.
      */
     templateDetached: z.boolean().optional().openapi({ example: false }),
+    reviewOnRequest: reviewOnRequestField,
+    reviewRetentionDays: reviewRetentionDaysField,
   })
   .openapi("CreateAgentBody");
 
@@ -379,6 +442,11 @@ const SkillUsageEntrySchema = z
       example: 9103,
       description:
         "input + cacheCreation of the first usage-bearing turn after the skill's first invoke — the new context admitted when its body loaded. Null for root/agent rows.",
+    }),
+    model: z.string().nullable().optional().openapi({
+      example: "haiku",
+      description:
+        "Model an Agent/Task dispatch requested via its `model` input. Null when no dispatch of this subagent type carried one, and for skill/root rows.",
     }),
   })
   .openapi("SkillUsageEntry");
@@ -1275,7 +1343,7 @@ export const CredentialRoutePolicySchema = z
   .openapi("CredentialRoutePolicy");
 
 const credentialSourceDescription =
-  "`agent-env:KEY` (an agent env var), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`).";
+  "`agent-env:KEY` (an agent env var; deprecated, still works), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`).";
 
 /** Read shape: a literal credential is masked as `***`, never returned. */
 export const AgentCredentialRouteSchema = z
@@ -1353,19 +1421,6 @@ export const AgentCredentialRouteIdParamSchema = z.object({
   id: z.string().openapi({ example: "clx1234567890" }),
   routeId: z.string().openapi({ example: "clx0987654321" }),
 });
-
-export const AgentCredentialRouteGroupParamSchema = z.object({
-  id: z.string().openapi({ example: "clx1234567890" }),
-  group: z.string().openapi({ example: "api" }),
-});
-
-export const SetCredentialRouteGroupBodySchema = z
-  .object({ enabled: z.boolean() })
-  .openapi("SetCredentialRouteGroupBody");
-
-export const CredentialRouteGroupsWrapperSchema = z
-  .object({ groups: z.array(z.string()) })
-  .openapi("CredentialRouteGroupsWrapper");
 
 /** One route with its decrypted credential: runtime-kind agent token only. */
 export const AgentCredentialRouteResolvedSchema = z
@@ -1887,6 +1942,8 @@ export const AgentConfigResponseSchema = z
     maxFindings: z.number().int().openapi({ example: 5 }),
     cleanupMergedWorktrees: z.boolean().openapi({ example: true }),
     cleanupAfterDays: z.number().int().openapi({ example: 14 }),
+    reviewOnRequest: z.boolean().optional().openapi({ example: true }),
+    reviewRetentionDays: z.number().int().optional().openapi({ example: 30 }),
     restrictSlackToMembers: z.boolean().openapi({ example: false }),
     memberEmails: z.array(z.string()).openapi({ example: ["dev@example.com"] }),
     /**
@@ -2032,7 +2089,7 @@ const TemplateItemBaseSchema = z.object({
     .optional()
     .openapi({
       description:
-        "Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents).",
+        "Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents); phaseMethodology: {subagentType: string} (key = phase name; validated by the coding extension when installed, 422 for an unknown phase or invalid value).",
       example: { value: "lin_abc", secret: true },
     }),
 });

@@ -6,11 +6,11 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { validateCredentialRouteInput } from "@app-vitals/agent-admin/agent-credential-routes";
+import { validateCredentialRouteInput } from "../admin/src/agent-credential-routes.ts";
 import {
-  applyDefaultCredentialRoutes,
+  buildDefaultCredentialRoutes,
   type DefaultCredentialRoutesOptions,
-} from "@app-vitals/agent-admin/default-credential-routes";
+} from "../admin/src/default-credential-routes.ts";
 import {
   type BrokerRoute,
   createCredentialBrokerHandler,
@@ -45,30 +45,26 @@ const URLS: Omit<DefaultCredentialRoutesOptions, "agentId"> = {
 };
 
 async function setup() {
-  // Apply through a writer that validates and stores like the service does.
+  // Validate and resolve the templates like the service does.
   const resolved: ResolvedCredentialRoute[] = [];
-  await applyDefaultCredentialRoutes(
-    {
-      async create(_id, input) {
-        const v = validateCredentialRouteInput(input);
-        const key = (v.sourceRef ?? "") as string;
-        resolved.push({
-          id: v.name,
-          name: v.name,
-          kind: "http",
-          upstream: v.upstream,
-          policy: v.policy,
-          credential: {
-            source: `agent-env:${key}`,
-            value: ENV_BUNDLE[key] ?? null,
-          },
-        });
-        return {};
+  for (const input of buildDefaultCredentialRoutes({
+    ...URLS,
+    agentId: AGENT,
+  })) {
+    const v = validateCredentialRouteInput(input);
+    const key = (v.sourceRef ?? "") as string;
+    resolved.push({
+      id: v.name,
+      name: v.name,
+      kind: "http",
+      upstream: v.upstream,
+      policy: v.policy,
+      credential: {
+        source: `agent-env:${key}`,
+        value: ENV_BUNDLE[key] ?? null,
       },
-    },
-    AGENT,
-    URLS,
-  );
+    });
+  }
   const stored: BrokerRoute[] = toBrokerRoutes(
     resolved,
     pickBrokerRuntimeEnv(RUNTIME_ENV),
@@ -127,6 +123,37 @@ describe("default credential routes through the broker", () => {
     for (const s of seen) {
       expect(s.auth).toBe(`Bearer ${SECRETS.SHIPWRIGHT_TASK_STORE_TOKEN}`);
     }
+  });
+
+  it("forwards the review-pass calls and denies PUT elsewhere", async () => {
+    const { seen, call } = await setup();
+    const key = "/task-store/prs/p1/review-passes";
+    expect((await call("POST", key)).status).toBe(200);
+    expect(
+      (await call("PUT", `${key}/commit%3Aabc/github-review-id`)).status,
+    ).toBe(200);
+    expect((await call("PATCH", "/task-store/documents/d1")).status).toBe(200);
+    expect((await call("POST", "/task-store/tasks/t-1/complete")).status).toBe(
+      200,
+    );
+    expect(seen.map((s) => [s.method, s.url])).toEqual([
+      ["POST", "https://tasks.upstream.test/prs/p1/review-passes"],
+      [
+        "PUT",
+        "https://tasks.upstream.test/prs/p1/review-passes/commit%3Aabc/github-review-id",
+      ],
+      ["PATCH", "https://tasks.upstream.test/documents/d1"],
+      ["POST", "https://tasks.upstream.test/tasks/t-1/complete"],
+    ]);
+    for (const s of seen) {
+      expect(s.auth).toBe(`Bearer ${SECRETS.SHIPWRIGHT_TASK_STORE_TOKEN}`);
+    }
+    seen.length = 0;
+    expect((await call("PUT", "/task-store/tasks/t-1")).status).toBe(403);
+    expect((await call("DELETE", "/task-store/sessions/s1/lock")).status).toBe(
+      403,
+    );
+    expect(seen).toHaveLength(0);
   });
 
   it("forwards admin config, cron and ask calls; denies tokens and env writes", async () => {

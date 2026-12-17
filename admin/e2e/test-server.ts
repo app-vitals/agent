@@ -26,7 +26,7 @@ import { createAdminUIApp } from "../src/admin-ui.ts";
 import {
   type AgentMcpServerView,
   validateMcpServerInput,
-} from "../src/agent-mcp-servers.ts";
+} from "../src/agent-mcp-server-contract.ts";
 import type {
   ChatClient,
   ChatMessage,
@@ -341,6 +341,85 @@ function buildSettingsDeps(): Partial<AdminUIDeps> {
   };
 }
 
+// ─── Account owner fixtures (+ New agent button) ─────────────────────────────
+// When ADMIN_E2E_OWNERS=1 two account owners can sign in: one whose account is
+// below its agent limit and one at it. They own the mock agent, so the Agents
+// list shows it, and the account services report each account's agent count.
+const OWNERS_MODE = process.env.ADMIN_E2E_OWNERS === "1";
+const OWNER_ACCOUNTS: Record<
+  string,
+  { id: string; agentCount: number; email: string }
+> = {
+  "owner-below@example.com": {
+    id: "acct-e2e-below",
+    agentCount: 1,
+    email: "owner-below@example.com",
+  },
+  "owner-limit@example.com": {
+    id: "acct-e2e-limit",
+    agentCount: 5,
+    email: "owner-limit@example.com",
+  },
+};
+
+function buildOwnerDeps(): Partial<AdminUIDeps> {
+  const byAccount = (id: string) =>
+    Object.values(OWNER_ACCOUNTS).find((a) => a.id === id);
+  const counts = (id: string) => ({
+    ...MOCK_ACCOUNT,
+    id,
+    maxAgents: 5,
+    agentCount: byAccount(id)?.agentCount ?? 0,
+    memberCount: 1,
+  });
+  return {
+    callerScopeResolver: async (email: string) => {
+      const owner = OWNER_ACCOUNTS[email];
+      return owner
+        ? {
+            kind: "scoped",
+            accountId: owner.id,
+            agentIds: [ADMIN_E2E_AGENT.id],
+            role: "owner",
+          }
+        : { kind: "scoped", accountId: null, agentIds: [] };
+    },
+    accountServices: {
+      accounts: {
+        getByMemberEmail: async (email: string) => {
+          const owner = OWNER_ACCOUNTS[email];
+          return owner ? counts(owner.id) : null;
+        },
+        update: async () => MOCK_ACCOUNT,
+        countAgents: async (id: string) => byAccount(id)?.agentCount ?? 0,
+        listWithCounts: async () =>
+          Object.values(OWNER_ACCOUNTS).map((a) => counts(a.id)),
+        getWithCounts: async (id: string) => counts(id),
+        listAgents: async () => [],
+      },
+      members: {
+        listByAccount: async () => [],
+        getByEmail: async (email: string) => {
+          const owner = OWNER_ACCOUNTS[email];
+          return owner
+            ? {
+                id: `am-${owner.id}`,
+                accountId: owner.id,
+                email,
+                role: "owner",
+                createdAt: new Date("2024-01-01"),
+              }
+            : null;
+        },
+        add: async () => ({}),
+        remove: async () => {},
+        promote: async () => {},
+        demote: async () => {},
+      },
+    } as unknown as AdminUIDeps["accountServices"],
+  };
+}
+
 // ─── Mock deps factory ────────────────────────────────────────────────────────
 
 function buildMockDeps(chatClient: ChatClient | undefined): AdminUIDeps {
@@ -631,6 +710,7 @@ function buildMockDeps(chatClient: ChatClient | undefined): AdminUIDeps {
     appBaseUrl: `http://localhost:${ADMIN_E2E_PORT}`,
     chatClient,
     ...(SETTINGS_MODE ? buildSettingsDeps() : {}),
+    ...(OWNERS_MODE ? buildOwnerDeps() : {}),
   };
 }
 

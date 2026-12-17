@@ -1,10 +1,9 @@
 /**
  * admin/src/admin-ui-credential-routes.smoke.test.ts
- * The Credential routes card on the agent page (Configuration section) and its
- * temporary group switch (POST /admin/agents/:id/credential-route-groups/:group),
+ * The Credential routes card on the agent page (Configuration section),
  * through createAdminUIApp via app.request(): the listing (kind, upstream,
- * source, credential availability, never a secret), the switch and its audit
- * entry, and who may use it. In-memory doubles.
+ * source, credential availability, never a secret), no group switch, and the
+ * add, edit and delete forms for custom routes. In-memory doubles.
  */
 
 import { beforeAll, describe, expect, it } from "bun:test";
@@ -14,8 +13,16 @@ import {
   makeSessionCookie,
 } from "./admin-ui.fixtures.ts";
 import { createAdminUIApp } from "./admin-ui.ts";
-import type { AgentCredentialRouteView } from "./agent-credential-routes.ts";
+import type {
+  AgentCredentialRouteService,
+  AgentCredentialRouteView,
+} from "./agent-credential-routes.ts";
 import type { CallerScope } from "./caller-scope.ts";
+import {
+  ConflictError,
+  NotFoundError,
+  UnprocessableEntityError,
+} from "./errors.ts";
 
 const d = new Date("2024-01-01");
 const LITERAL_SECRET = "literal-secret-value-xyz";
@@ -74,9 +81,7 @@ beforeAll(async () => {
   );
 });
 
-function setup(opts: { groupsOn?: string[]; scope?: CallerScope } = {}) {
-  const on = new Set(opts.groupsOn ?? []);
-  const calls: Array<[string, string, boolean]> = [];
+function setup(opts: { scope?: CallerScope } = {}) {
   const base = makeMockDeps();
   const deps = makeMockDeps({
     ...(opts.scope
@@ -91,41 +96,19 @@ function setup(opts: { groupsOn?: string[]; scope?: CallerScope } = {}) {
     },
     agentCredentialRouteService: {
       list: async () => ROUTES,
-      listPlatformGroups: async () => [...on] as "api"[],
-      setPlatformGroup: async (id: string, group: string, enabled: boolean) => {
-        calls.push([id, group, enabled]);
-        if (enabled) on.add(group);
-        else on.delete(group);
-        return [...on] as "api"[];
-      },
     },
   });
-  return { app: createAdminUIApp(deps), calls, on };
+  return { app: createAdminUIApp(deps) };
 }
 
 const page = (app: ReturnType<typeof setup>["app"], c = cookie) =>
-  app.request(`/admin/agents/${AGENT_ID}/configuration`, {
+  app.request(`/admin/agents/${AGENT_ID}/environment`, {
     headers: { Cookie: `admin_session=${c}` },
-  });
-
-const post = (
-  app: ReturnType<typeof setup>["app"],
-  group: string,
-  enabled: string,
-  c = cookie,
-) =>
-  app.request(`/admin/agents/${AGENT_ID}/credential-route-groups/${group}`, {
-    method: "POST",
-    body: new URLSearchParams({ enabled }).toString(),
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      Cookie: `admin_session=${c}`,
-    },
   });
 
 describe("Credential routes card", () => {
   it("lists each route with kind, upstream, source, origin and availability, never a value", async () => {
-    const { app } = setup({ groupsOn: ["api"] });
+    const { app } = setup();
     const res = await page(app);
     expect(res.status).toBe(200);
     const html = await res.text();
@@ -149,23 +132,14 @@ describe("Credential routes card", () => {
     expect(html).not.toContain(ENV_SECRET);
   });
 
-  it("shows the group state and a switch for an admin", async () => {
-    const { app } = setup({ groupsOn: ["api"] });
-    const html = await (await page(app)).text();
-    expect(html).toContain(
-      `action="/admin/agents/${AGENT_ID}/credential-route-groups/api"`,
-    );
-    expect(html).toContain('name="enabled" value="false"');
-    expect(html).toContain("TEMPORARY");
-  });
-
-  it("offers to switch a group on when it is off", async () => {
+  it("renders no group switch, for an admin or anyone else", async () => {
     const { app } = setup();
     const html = await (await page(app)).text();
-    expect(html).toContain('name="enabled" value="true"');
+    expect(html).not.toContain("credential-route-groups");
+    expect(html).not.toContain("TEMPORARY");
   });
 
-  it("renders the listing without the switch for a non-admin account owner", async () => {
+  it("renders the listing for a non-admin account owner", async () => {
     const { app } = setup({
       scope: {
         kind: "scoped",
@@ -180,6 +154,56 @@ describe("Credential routes card", () => {
     expect(html).not.toContain("credential-route-groups/api");
   });
 
+  for (const role of ["owner", "member"] as const) {
+    it(`hides generated routes from a non-admin ${role}, keeps custom ones`, async () => {
+      const { app } = setup({
+        scope: {
+          kind: "scoped",
+          accountId: "acct-1",
+          agentIds: [AGENT_ID],
+          role,
+        },
+      });
+      const html = await (await page(app, memberCookie)).text();
+      const card = html.slice(html.indexOf('id="credential-routes-card"'));
+      expect(card).toContain("widgets");
+      expect(card).not.toContain("task-store");
+      expect(card).not.toContain("http://chat.example.svc:3000");
+      expect(card).not.toContain("Platform-managed routes");
+      expect(card).not.toContain("generated");
+    });
+  }
+
+  it("shows generated routes to a platform admin in a collapsed section", async () => {
+    const { app } = setup();
+    const html = await (await page(app)).text();
+    const card = html.slice(html.indexOf('id="credential-routes-card"'));
+    expect(card).toContain("Platform-managed routes");
+    expect(card).toMatch(/<details id="credential-routes-platform">/);
+    const platform = card.slice(card.indexOf("<details"));
+    expect(platform).toContain("task-store");
+    expect(card.indexOf("widgets")).toBeLessThan(card.indexOf("<details"));
+  });
+
+  it("shows the custom-only empty state to a non-admin when only platform routes exist", async () => {
+    const base = makeMockDeps();
+    const app = createAdminUIApp(
+      makeMockDeps({
+        callerScopeResolver: async () => ({
+          kind: "scoped",
+          accountId: "acct-1",
+          agentIds: [AGENT_ID],
+          role: "owner",
+        }),
+        agentEnvService: base.agentEnvService,
+        agentCredentialRouteService: { list: async () => [ROUTES[2]!] },
+      }),
+    );
+    const html = await (await page(app, memberCookie)).text();
+    expect(html).toContain("No custom credential routes.");
+    expect(html).not.toContain("task-store");
+  });
+
   it("hides the card when the service is not wired", async () => {
     const app = createAdminUIApp(makeMockDeps());
     const html = await (await page(app)).text();
@@ -187,81 +211,220 @@ describe("Credential routes card", () => {
   });
 });
 
-describe("POST /admin/agents/:id/credential-route-groups/:group", () => {
-  it("switches a group on and shows the result", async () => {
-    const { app, calls, on } = setup();
-    const res = await post(app, "api", "true");
-    expect(res.status).toBe(302);
-    expect(calls).toEqual([[AGENT_ID, "api", true]]);
-    expect(on.has("api")).toBe(true);
-    const loc = res.headers.get("Location") ?? "";
-    expect(loc.startsWith(`/admin/agents/${AGENT_ID}/configuration`)).toBe(
-      true,
+describe("Credential routes card: managing custom routes", () => {
+  const NEW_SECRET = "new-literal-secret-qrs";
+  const base = `/admin/agents/${AGENT_ID}/credential-routes`;
+  const post = (
+    _path: string,
+    fields: Record<string, string>,
+    c: string = cookie,
+  ) => ({
+    method: "POST",
+    body: new URLSearchParams(fields).toString(),
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Cookie: `admin_session=${c}`,
+    },
+  });
+
+  function manageSetup(opts: { scope?: CallerScope } = {}) {
+    const rows = ROUTES.map((r) => ({ ...r }));
+    const calls: Array<{ op: string; args: unknown[] }> = [];
+    const service = {
+      list: async () => rows,
+      create: async (_a: string, input: { upstream: string; name: string }) => {
+        calls.push({ op: "create", args: [input] });
+        if (!input.upstream)
+          throw new UnprocessableEntityError("upstream is required");
+        if (rows.some((r) => r.name === input.name))
+          throw new ConflictError(`route ${input.name} already exists`);
+        const v = view({
+          id: "r-new",
+          name: input.name,
+          upstream: input.upstream,
+        });
+        rows.push(v);
+        return v;
+      },
+      update: async (_a: string, id: string, input: unknown) => {
+        calls.push({ op: "update", args: [id, input] });
+        if (!rows.some((r) => r.id === id)) throw new NotFoundError("nope");
+        return view({ id });
+      },
+      delete: async (_a: string, id: string) => {
+        calls.push({ op: "delete", args: [id] });
+      },
+    } as unknown as AgentCredentialRouteService;
+    const app = createAdminUIApp(
+      makeMockDeps({
+        agentCredentialRouteService: service,
+        ...(opts.scope
+          ? { callerScopeResolver: async () => opts.scope as CallerScope }
+          : {}),
+      }),
     );
-    const follow = await app.request(loc, {
+    return { app, calls };
+  }
+
+  const envPage = (app: ReturnType<typeof manageSetup>["app"], q = "") =>
+    app.request(`/admin/agents/${AGENT_ID}/environment${q}`, {
       headers: { Cookie: `admin_session=${cookie}` },
     });
-    expect(await follow.text()).toContain("switched on");
+
+  it("renders add, edit and delete controls for custom routes only", async () => {
+    const { app } = manageSetup();
+    const html = await (await envPage(app)).text();
+    const card = html.slice(html.indexOf('id="credential-routes-card"'));
+    expect(card).toContain('id="add-credential-route-form"');
+    expect(card).toContain(`${base}/r-1/update`);
+    expect(card).toContain(`${base}/r-1/delete`);
+    expect(card).not.toContain("platform:task-store/");
+    expect(card).not.toContain(LITERAL_SECRET);
   });
 
-  it("switches a group off", async () => {
-    const { app, calls, on } = setup({ groupsOn: ["api"] });
-    const res = await post(app, "api", "false");
+  it("creates a literal route and never echoes the secret", async () => {
+    const { app, calls } = manageSetup();
+    const res = await app.request(
+      base,
+      post(base, {
+        name: "gadgets",
+        kind: "http",
+        upstream: "https://gadgets.example.com",
+        methods: "GET",
+        paths: "/**",
+        credentialValue: NEW_SECRET,
+      }),
+    );
     expect(res.status).toBe(302);
-    expect(calls).toEqual([[AGENT_ID, "api", false]]);
-    expect(on.has("api")).toBe(false);
-  });
-
-  it("rejects an unknown group or a bad flag without calling the service", async () => {
-    const { app, calls } = setup();
-    const bad = await post(app, "nope", "true");
-    expect(bad.headers.get("Location")).toContain("error=");
-    const flag = await post(app, "api", "maybe");
-    expect(flag.headers.get("Location")).toContain("error=");
-    expect(calls).toEqual([]);
-  });
-
-  it("denies a non-admin account owner with 403: nothing changed", async () => {
-    const { app, calls } = setup({
-      scope: {
-        kind: "scoped",
-        accountId: "acct-1",
-        agentIds: [AGENT_ID],
-        role: "owner",
-      },
+    expect(res.headers.get("location")).not.toContain("routeError");
+    expect(res.headers.get("location")).not.toContain(NEW_SECRET);
+    expect(calls[0]).toMatchObject({
+      op: "create",
+      args: [
+        {
+          name: "gadgets",
+          credentialSource: "literal",
+          credentialValue: NEW_SECRET,
+          policy: { methods: ["GET"], paths: ["/**"] },
+        },
+      ],
     });
-    const res = await post(app, "api", "true", memberCookie);
-    expect(res.status).toBe(403);
+    const html = await (await envPage(app)).text();
+    expect(html).toContain("gadgets");
+    expect(html).not.toContain(NEW_SECRET);
+  });
+
+  it("shows a 422 inline and keeps the secret out of the redirect", async () => {
+    const { app } = manageSetup();
+    const res = await app.request(
+      base,
+      post(base, {
+        name: "bad",
+        kind: "http",
+        upstream: "",
+        methods: "GET",
+        paths: "/**",
+        credentialValue: NEW_SECRET,
+      }),
+    );
+    const loc = res.headers.get("location") ?? "";
+    expect(res.status).toBe(302);
+    expect(decodeURIComponent(loc)).toContain("upstream is required");
+    expect(loc).not.toContain(NEW_SECRET);
+    const html = await (await envPage(app, loc.slice(loc.indexOf("?")))).text();
+    const card = html.slice(html.indexOf('id="credential-routes-card"'));
+    expect(card).toContain('id="credential-routes-error"');
+    expect(card).toContain("upstream is required");
+  });
+
+  it("shows a 409 for a duplicate route name inline and keeps the secret out of the redirect", async () => {
+    const { app, calls } = manageSetup();
+    const res = await app.request(
+      base,
+      post(base, {
+        name: "widgets",
+        kind: "http",
+        upstream: "https://widgets.example.com",
+        methods: "GET",
+        paths: "/**",
+        credentialValue: NEW_SECRET,
+      }),
+    );
+    const loc = res.headers.get("location") ?? "";
+    expect(res.status).toBe(302);
+    expect(loc).toContain("routeError=");
+    expect(decodeURIComponent(loc)).toContain("route widgets already exists");
+    expect(loc).not.toContain(NEW_SECRET);
+    expect(calls.map((c) => c.op)).toEqual(["create"]);
+    const html = await (await envPage(app, loc.slice(loc.indexOf("?")))).text();
+    const card = html.slice(html.indexOf('id="credential-routes-card"'));
+    expect(card).toContain('id="credential-routes-error"');
+    expect(card).toContain("route widgets already exists");
+    expect(html).not.toContain(NEW_SECRET);
+  });
+
+  it("edits without a value to keep the stored secret", async () => {
+    const { app, calls } = manageSetup();
+    const res = await app.request(
+      `${base}/r-1/update`,
+      post(base, {
+        name: "widgets",
+        kind: "http",
+        upstream: "https://widgets2.example.com",
+        methods: "GET,POST",
+        paths: "/v1/**",
+        credentialValue: "",
+      }),
+    );
+    expect(res.status).toBe(302);
+    const sent = calls[0]?.args[1] as Record<string, unknown>;
+    expect(sent.upstream).toBe("https://widgets2.example.com");
+    expect("credentialValue" in sent).toBe(false);
+  });
+
+  it("deletes a custom route", async () => {
+    const { app, calls } = manageSetup();
+    const res = await app.request(`${base}/r-1/delete`, post(base, {}));
+    expect(res.status).toBe(302);
+    expect(calls).toEqual([{ op: "delete", args: ["r-1"] }]);
+  });
+
+  it("answers 404 inline for a platform-managed route without calling the service", async () => {
+    const { app, calls } = manageSetup();
+    for (const op of ["update", "delete"]) {
+      const res = await app.request(
+        `${base}/platform:task-store/${op}`,
+        post(base, { name: "task-store" }),
+      );
+      expect(res.status).toBe(302);
+      expect(decodeURIComponent(res.headers.get("location") ?? "")).toContain(
+        "not found",
+      );
+    }
     expect(calls).toEqual([]);
   });
 
-  it("denies a plain member with 403", async () => {
-    const { app, calls } = setup({
+  it("answers 403 to a member with no scope on this agent, calling no service write", async () => {
+    const { app, calls } = manageSetup({
       scope: {
         kind: "scoped",
-        accountId: "acct-1",
-        agentIds: [AGENT_ID],
+        accountId: "acct-other",
+        agentIds: [],
         role: "member",
       },
     });
-    const res = await post(app, "api", "true", memberCookie);
-    expect(res.status).toBe(403);
+    const fields = {
+      name: "gadgets",
+      kind: "http",
+      upstream: "https://gadgets.example.com",
+      methods: "GET",
+      paths: "/**",
+      credentialValue: NEW_SECRET,
+    };
+    for (const path of [base, `${base}/r-1/update`, `${base}/r-1/delete`]) {
+      const res = await app.request(path, post(path, fields, memberCookie));
+      expect(res.status).toBe(403);
+    }
     expect(calls).toEqual([]);
-  });
-
-  it("redirects an unauthenticated caller to login", async () => {
-    const { app, calls } = setup();
-    const res = await app.request(
-      `/admin/agents/${AGENT_ID}/credential-route-groups/api`,
-      { method: "POST", body: "enabled=true" },
-    );
-    expect([301, 302, 401, 403]).toContain(res.status);
-    expect(calls).toEqual([]);
-  });
-
-  it("404s when the service is not wired", async () => {
-    const app = createAdminUIApp(makeMockDeps());
-    const res = await post(app, "api", "true");
-    expect(res.status).toBe(404);
   });
 });

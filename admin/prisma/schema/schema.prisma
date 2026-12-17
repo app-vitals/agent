@@ -1,10 +1,11 @@
 // Shipwright — Admin Service Schema
 // Owns: Agent, AgentEnv, AgentGitHubApp, AgentMcpServer, AgentCredentialRoute,
-// AgentCredentialRouteGroup, McpOAuthConnection,
+// AgentRuntimeCredential,
+// McpOAuthConnection,
 // McpOAuthRequest, AgentCronJob, AgentTool, AgentToken,
 // AgentPlugin, AgentMarketplace, AgentTemplate, AgentTemplateItem, SlackConfigToken,
 // plus the coding-owned models in coding.prisma (AgentWorkQueueSnapshot,
-// AgentPhaseMethodology, SessionFollow, SessionAlertState).
+// AgentPhaseMethodology).
 // Agent is a first-class model (standalone, not embedded in a User model).
 //
 // WARNING: This schema uses DATABASE_URL_SHIPWRIGHT_ADMIN — a dedicated database
@@ -88,6 +89,10 @@ model Agent {
   maxFindings            Int      @default(5)
   cleanupMergedWorktrees Boolean  @default(true)
   cleanupAfterDays       Int      @default(14)
+  // CODING-OWNED: review request/retention settings. reviewRetentionDays 0
+  // keeps review files forever; valid range 0..3650 (enforced at the API).
+  reviewOnRequest        Boolean  @default(true)
+  reviewRetentionDays    Int      @default(30)
   // PMK-1.4: names of the marketplaces baked into the agent's image, as last
   // reported by the runtime at boot (overwritten each report). Written ONLY by
   // PUT /agents/:id/baked-marketplaces; never by PATCH or any UI.
@@ -95,6 +100,17 @@ model Agent {
   // ATP-1.1: true once the agent stops following its template (template
   // changes no longer reach its source="template" rows). Additive, default false.
   templateDetached       Boolean  @default(false)
+  // CFGUX-8.1: the template value last applied per setting key (JSON object,
+  // key -> value). Null for agents with no record. Additive, nullable, no backfill.
+  templateApplied        Json?
+  // AENV-1.1: the account image this agent runs, if one is assigned. Nullable/
+  // additive; deleting the image is refused at the service layer while any
+  // agent points at it (the FK only nulls this as a backstop).
+  imageId                String?
+  image                  AccountImage? @relation(fields: [imageId], references: [id], onDelete: Restrict)
+  // AENV-2.1: the agent's compose-style services map, normalized at save
+  // ({ [serviceName]: { image, ... } }). Null = no services. Nullable/additive.
+  services               Json?
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt
 
@@ -102,7 +118,7 @@ model Agent {
   githubApps       AgentGitHubApp[]
   mcpServers       AgentMcpServer[]
   credentialRoutes AgentCredentialRoute[]
-  credentialRouteGroups AgentCredentialRouteGroup[]
+  runtimeCredentials AgentRuntimeCredential[]
   cronJobs         AgentCronJob[]
   tools            AgentTool[]
   tokens           AgentToken[]
@@ -238,20 +254,23 @@ model AgentCredentialRoute {
   @@index([agentId])
 }
 
-// CREDENTIAL-HIDING-10.1: which platform route groups are switched on for an
-// agent. The platform routes themselves (task-store, admin, chat for the
-// `api` group) are generated in code (admin/src/default-credential-routes.ts)
-// on every list/resolve and never stored. Off by default: no row, no routes.
-// `name` is a group name ('api').
+// ─── Agent runtime credentials ───────────────────────────────────────────────
+// Secrets only the agent's runtime reads (the Slack bot/app tokens first),
+// one row per name. `valueEncrypted` is AES-256-GCM with the same TokenCrypto
+// as AgentEnv. Write-only for operators: reads return names only; the
+// decrypted values are served only by the runtime-only resolved endpoint.
 
-model AgentCredentialRouteGroup {
-  id        String   @id @default(cuid())
-  agentId   String
-  agent     Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
-  name      String
-  createdAt DateTime @default(now())
+model AgentRuntimeCredential {
+  id             String   @id @default(cuid())
+  agentId        String
+  agent          Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  name           String   // e.g. 'SLACK_BOT_TOKEN'
+  valueEncrypted String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
   @@unique([agentId, name])
+  @@index([agentId])
 }
 
 // ─── MCP OAuth ────────────────────────────────────────────────────────────────
@@ -469,6 +488,9 @@ model Account {
   templates AgentTemplate[]
   githubEnterpriseApps GitHubEnterpriseApp[]
   slackConfigTokens SlackConfigToken[]
+  registries AccountRegistry[]
+  images     AccountImage[]
+  allowedServices AccountAllowedService[]
 }
 
 // ─── Agent Templates ──────────────────────────────────────────────────────────
@@ -543,6 +565,78 @@ model SlackConfigToken {
   lastError              String?
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
+}
+
+// ─── Account registries and images ───────────────────────────────────────────
+// AENV-1.1: a container registry an account pulls agent images from, and the
+// images registered against it. credentialEncrypted is the read-only pull
+// credential, AES-256-GCM encrypted at the service layer (TokenCrypto) and
+// never returned by a read path. scanStatus is 'not_scanned' | 'scanning' |
+// 'clean' | 'findings' | 'failed' (see account-images.ts); no scanner exists
+// yet. digest/resolvedAt record what the entered tag resolved to.
+// platformBaseVersion is the platform base version the image is built on,
+// when known.
+
+model AccountRegistry {
+  id                  String   @id @default(cuid())
+  accountId           String
+  account             Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  name                String
+  host                String
+  repositoryPrefix    String?
+  credentialEncrypted String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  images AccountImage[]
+  allowedServices AccountAllowedService[]
+
+  @@unique([accountId, name])
+}
+
+model AccountImage {
+  id                  String          @id @default(cuid())
+  accountId           String
+  account             Account         @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  registryId          String
+  registry            AccountRegistry @relation(fields: [registryId], references: [id], onDelete: Restrict)
+  repository          String
+  tag                 String
+  digest              String?
+  resolvedAt          DateTime?
+  scanStatus          String          @default("not_scanned")
+  platformBaseVersion String?
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  agents Agent[]
+
+  @@unique([registryId, repository, tag])
+  @@index([accountId])
+}
+
+// AENV-2.1: the service-image allowlist. An entry approves one image for use
+// in agent services blocks; services run at the resolved digest, whatever tag
+// the block names. tag is the tag as entered. scanStatus follows the same set
+// as AccountImage (see account-images.ts); no scanner exists yet.
+
+model AccountAllowedService {
+  id         String          @id @default(cuid())
+  accountId  String
+  account    Account         @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  registryId String
+  registry   AccountRegistry @relation(fields: [registryId], references: [id], onDelete: Restrict)
+  repository String
+  tag        String
+  digest     String
+  scanStatus String          @default("not_scanned")
+  approvedAt DateTime        @default(now())
+  approvedBy String?
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+
+  @@unique([accountId, repository, digest])
+  @@index([accountId])
 }
 
 model AccountMember {
@@ -650,7 +744,9 @@ model AgentCronRun {
 // last-wins: every turn after an invoke is charged to the most recently
 // invoked skill. invokeContextDelta is input + cacheCreation of the first
 // turn after the skill's first invoke — the new context admitted when its
-// body loaded. The unique constraint on [cronRunId, kind, name] allows upsert.
+// body loaded. model is the model an Agent/Task dispatch requested (agent rows
+// only; null when the dispatch inherited the parent's model). The unique
+// constraint on [cronRunId, kind, name] allows upsert.
 
 model AgentCronRunSkillUsage {
   id                  String       @id @default(cuid())
@@ -664,6 +760,7 @@ model AgentCronRunSkillUsage {
   cacheReadTokens     Int          @default(0)
   cacheCreationTokens Int          @default(0)
   invokeContextDelta  Int?
+  model               String?
   cronRun             AgentCronRun @relation(fields: [cronRunId], references: [id], onDelete: Cascade)
 
   @@unique([cronRunId, kind, name])
@@ -813,27 +910,17 @@ model ChatThreadWatch {
 
 // ─── User Notification Prefs ─────────────────────────────────────────────────
 // One row per user, holding their notification preferences. `memberId` (AccountMember.id) is
-// the primary key (one row per user, not per session). `autoFollowSessions`
-// controls whether sessions *visible to* the user (any session in an agent or
-// repo they can see — not only sessions they started) are auto-followed by
-// session-alert-sweeper.ts; `autoFollowSince` records when that behavior was
-// turned on (null if never explicitly set), and the sweeper skips
-// auto-following sessions that were already waiting before that moment. When
-// it is null the sweeper falls back to this row's `createdAt` as the boundary
-// — `autoFollowSessions` defaults to true and a row is created just by loading
-// the settings page, so "null" must not mean "no boundary", or the first sweep
-// would back-follow and immediately push the whole waiting backlog. Rows that
-// predate the sweeper were stamped once by
-// 20260911000000_backfill_auto_follow_since.
-// `reminderHourLocal` is validated to be an integer in
-// [0, 23] at the service layer (session-follow-service.ts), not here — Prisma
-// has no native CHECK constraint support in this schema style.
+// the primary key (one row per user, not per session).
+// `autoFollowSessions`, `reminderHourLocal` and `autoFollowSince` are retired:
+// nothing reads or writes them. They stay declared (and in the database) for
+// one release so a rolling update or an image rollback to a build that still
+// selects them keeps working; a follow-up migration drops them.
 model UserPrefs {
   memberId           String    @id // AccountMember.id
   timezone           String? // IANA zone name, validated in UserPrefsService
-  autoFollowSessions Boolean   @default(true)
-  reminderHourLocal  Int       @default(9)
-  autoFollowSince    DateTime?
+  autoFollowSessions Boolean   @default(true) // retired, dropped in a follow-up release
+  reminderHourLocal  Int       @default(9) // retired, dropped in a follow-up release
+  autoFollowSince    DateTime? // retired, dropped in a follow-up release
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 

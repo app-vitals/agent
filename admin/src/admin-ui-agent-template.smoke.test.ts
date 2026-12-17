@@ -5,7 +5,7 @@
  * the provisioning form's template defaults and opt-out. In-memory doubles.
  */
 
-import { beforeAll, describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it, spyOn } from "bun:test";
 import {
   AGENT_ID,
   MOCK_CRON,
@@ -53,11 +53,20 @@ function detailDeps(
   over: {
     detached?: boolean;
     agentsApi?: ReturnType<typeof fakeAgentsApi>["api"];
+    resolveMerged?: () => Promise<unknown>;
   } = {},
 ) {
   const base = makeMockDeps();
   return makeMockDeps({
     ...(over.agentsApi ? { agentsApi: over.agentsApi } : {}),
+    ...(over.resolveMerged
+      ? {
+          templateReconcile: {
+            reconcile: async () => {},
+            resolveMerged: over.resolveMerged,
+          } as never,
+        }
+      : {}),
     agentService: {
       ...base.agentService,
       getDetail: async () => ({
@@ -145,7 +154,14 @@ async function allSectionsHtml(
   app: ReturnType<typeof createAdminUIApp>,
 ): Promise<string> {
   const pages = await Promise.all(
-    ["", "/automation", "/configuration", "/extensions"].map(async (s) =>
+    [
+      "",
+      "/automation",
+      "/environment",
+      "/integrations",
+      "/access",
+      "/policy",
+    ].map(async (s) =>
       (await get(app, `/admin/agents/${AGENT_ID}${s}`)).text(),
     ),
   );
@@ -163,6 +179,69 @@ describe("agent page template badges (ATP-2.4)", () => {
     expect(html.match(/data-source="custom"/g)).toHaveLength(2);
     expect(html).toContain("badge-template");
     expect(html).toContain("badge-custom");
+  });
+
+  it("labels rows Built-in, Template or Custom by winning layer", async () => {
+    const { api } = fakeAgentsApi();
+    const layer = (l: string) => new Map([["x", { layer: l }]]);
+    const merged = {
+      env: new Map([["TPL_KEY", { layer: "account" }]]),
+      tool: new Map([["Read", { layer: "specialty-default" }]]),
+      plugin: new Map([["tpl-plugin", { layer: "specialty-default" }]]),
+      cron: new Map([["tpl-cron", { layer: "account-specialty" }]]),
+      marketplace: layer("x"),
+    };
+    const html = await allSectionsHtml(
+      createAdminUIApp(
+        detailDeps({ agentsApi: api, resolveMerged: async () => merged }),
+      ),
+    );
+    // Specialist defaults: tool + plugin. Account items: env + cron. Custom: env + tool.
+    expect(html.match(/data-source="built-in">Built-in</g)).toHaveLength(2);
+    expect(html.match(/data-source="template">Template</g)).toHaveLength(2);
+    expect(html.match(/data-source="custom">Custom</g)).toHaveLength(2);
+    expect(html).not.toContain(">template</span>");
+    expect(html).not.toContain(">custom</span>");
+  });
+
+  it("labels a template cron whose winning layer is a specialist default Built-in", async () => {
+    const { api } = fakeAgentsApi();
+    const empty = new Map<string, { layer: string }>();
+    const merged = {
+      env: empty,
+      tool: empty,
+      plugin: empty,
+      cron: new Map([["tpl-cron", { layer: "specialty-default" }]]),
+      marketplace: empty,
+    };
+    const html = await (
+      await get(
+        createAdminUIApp(
+          detailDeps({ agentsApi: api, resolveMerged: async () => merged }),
+        ),
+        `/admin/agents/${AGENT_ID}/automation`,
+      )
+    ).text();
+    const row = html
+      .slice(html.lastIndexOf("<tr", html.indexOf(">tpl-cron")))
+      .split("</tr>")[0];
+    expect(row).toContain('data-source="built-in">Built-in<');
+  });
+
+  it("falls back to the stored source when the merged template cannot be resolved", async () => {
+    const { api } = fakeAgentsApi();
+    const html = await allSectionsHtml(
+      createAdminUIApp(
+        detailDeps({
+          agentsApi: api,
+          resolveMerged: async () => {
+            throw new Error("boom");
+          },
+        }),
+      ),
+    );
+    expect(html.match(/data-source="template">Template</g)).toHaveLength(4);
+    expect(html.match(/data-source="custom">Custom</g)).toHaveLength(2);
   });
 
   it("shows no template UI when the agents API seam is not wired", async () => {
@@ -216,7 +295,7 @@ describe("detach / reattach (ATP-2.4)", () => {
 
     const res = await post(app, `/admin/agents/${AGENT_ID}/template/detach`);
     expect(res.status).toBe(302);
-    expect(res.headers.get("Location")).toContain(`/admin/agents/${AGENT_ID}`);
+    expect(res.headers.get("Location")).toBe(`/admin/agents/${AGENT_ID}`);
     expect(calls).toEqual([
       {
         path: `/agents/${AGENT_ID}/template/detach`,
@@ -240,6 +319,7 @@ describe("detach / reattach (ATP-2.4)", () => {
 
     const res = await post(app, `/admin/agents/${AGENT_ID}/template/reattach`);
     expect(res.status).toBe(302);
+    expect(res.headers.get("Location")).toBe(`/admin/agents/${AGENT_ID}`);
     expect(calls.map((c) => c.path)).toEqual([
       `/agents/${AGENT_ID}/template/reattach`,
     ]);
@@ -296,8 +376,30 @@ describe("reset to template (ATP-2.4)", () => {
   it("POST without kind/key resets everything", async () => {
     const { api, calls } = fakeAgentsApi();
     const app = createAdminUIApp(detailDeps({ agentsApi: api }));
-    await post(app, `/admin/agents/${AGENT_ID}/template/reset`);
+    const res = await post(app, `/admin/agents/${AGENT_ID}/template/reset`);
+    expect(res.headers.get("Location")).toBe(`/admin/agents/${AGENT_ID}`);
     expect(calls[0]?.body).toEqual({});
+  });
+
+  it("a per-item reset redirects to the section that owns the row", async () => {
+    const { api } = fakeAgentsApi();
+    const app = createAdminUIApp(detailDeps({ agentsApi: api }));
+    const cases: Array<[string, string]> = [
+      ["env", "/environment"],
+      ["tool", "/integrations"],
+      ["plugin", "/integrations"],
+      ["cron", "/automation"],
+    ];
+    for (const [kind, suffix] of cases) {
+      const res = await post(app, `/admin/agents/${AGENT_ID}/template/reset`, {
+        kind,
+        key: "k",
+      });
+      expect(res.status).toBe(302);
+      expect(res.headers.get("Location")).toBe(
+        `/admin/agents/${AGENT_ID}${suffix}`,
+      );
+    }
   });
 
   it("rejects an unknown kind without calling the API", async () => {
@@ -466,7 +568,7 @@ describe("agent Marketplaces card (TMK-3.1)", () => {
 
   async function card(): Promise<string> {
     const html = await (
-      await get(marketplaceApp(), `/admin/agents/${AGENT_ID}/extensions`)
+      await get(marketplaceApp(), `/admin/agents/${AGENT_ID}/integrations`)
     ).text();
     const start = html.indexOf('id="marketplaces-table"');
     return html.slice(start, html.indexOf("</table>", start));
@@ -503,7 +605,7 @@ describe("agent Marketplaces card (TMK-3.1)", () => {
 
   it("suggests template-sourced marketplace names for the plugin field, not tombstones", async () => {
     const html = await (
-      await get(marketplaceApp(), `/admin/agents/${AGENT_ID}/extensions`)
+      await get(marketplaceApp(), `/admin/agents/${AGENT_ID}/integrations`)
     ).text();
     const list = html.slice(html.indexOf('id="plugin-marketplaces"'));
     const datalist = list.slice(0, list.indexOf("</datalist>"));
@@ -514,27 +616,50 @@ describe("agent Marketplaces card (TMK-3.1)", () => {
   });
 });
 
-describe("apply template settings (manual sync)", () => {
-  const APPLY = `/admin/agents/${AGENT_ID}/template/apply-settings`;
+describe("sync with template (preview and apply)", () => {
+  const PREVIEW = `/admin/agents/${AGENT_ID}/template/sync`;
+  const zero = () => ({ created: 0, updated: 0, adopted: 0, deleted: 0 });
+  const PREVIEW_RESULT = {
+    agentId: AGENT_ID,
+    status: "reconciled" as const,
+    counts: {
+      env: { created: 2, updated: 0, adopted: 0, deleted: 0 },
+      tool: { ...zero(), updated: 3 },
+      plugin: { ...zero(), adopted: 4 },
+      cron: { ...zero(), deleted: 5 },
+      marketplace: zero(),
+    },
+    systemCrons: { created: 0, updated: 0, deleted: 0 },
+    conflicts: [{ kind: "cron", key: "nightly", reason: "cron_name_conflict" }],
+    toolsEmptyGuarded: false,
+    settings: [
+      {
+        key: "restrictSlackToMembers",
+        action: "apply",
+        agentValue: false,
+        templateValue: true,
+      },
+    ],
+    leftAlone: { env: 6, tool: 0, plugin: 0, cron: 0, marketplace: 0 },
+  };
 
   function setup(
     over: {
       detached?: boolean;
-      agentValue?: boolean;
-      templateValue?: boolean | null;
+      drift?: boolean;
       scope?: CallerScope;
+      noEngine?: boolean;
+      throws?: boolean;
     } = {},
   ) {
-    const updates: Record<string, unknown>[] = [];
-    const resolveCalls: unknown[] = [];
-    const base = detailDeps({
-      agentsApi: fakeAgentsApi().api,
-      detached: over.detached,
-    });
-    const tv = over.templateValue === undefined ? true : over.templateValue;
+    const syncs: string[] = [];
+    const previews: string[] = [];
+    const fake = fakeAgentsApi();
+    const base = detailDeps({ agentsApi: fake.api, detached: over.detached });
+    const drift = over.drift === false ? [] : PREVIEW_RESULT.settings.slice();
     const deps = makeMockDeps({
       ...base,
-      agentsApi: fakeAgentsApi().api,
+      agentsApi: fake.api,
       ...(over.scope
         ? { callerScopeResolver: async () => over.scope as CallerScope }
         : {}),
@@ -542,136 +667,224 @@ describe("apply template settings (manual sync)", () => {
         ...base.agentService,
         getDetail: async (id: string) => {
           const detail = await base.agentService.getDetail(id);
+          // The agent still holds the value last applied from the template,
+          // so the template's differing value is an "apply".
           return (
             detail && {
               ...detail,
               accountId: "acct-1",
-              restrictSlackToMembers: over.agentValue ?? false,
+              templateApplied: { restrictSlackToMembers: false },
             }
           );
         },
-        updateFields: async (_id: string, fields: Record<string, unknown>) => {
-          updates.push(fields);
-          return (await base.agentService.getDetail(AGENT_ID)) as never;
-        },
       },
-      templateReconcile: {
-        resolveSettings: async (scope: unknown) => {
-          resolveCalls.push(scope);
-          return tv === null
-            ? {}
-            : {
-                restrictSlackToMembers: tv,
-                selfHosted: true,
-                githubAppWorkflows: true,
-              };
-        },
-      } as never,
+      templateReconcile: over.noEngine
+        ? undefined
+        : ({
+            resolveSettings: async () =>
+              over.drift === false ? {} : { restrictSlackToMembers: true },
+            preview: async (id: string) => {
+              previews.push(id);
+              if (over.throws) throw new Error("preview boom");
+              return { ...PREVIEW_RESULT, settings: drift };
+            },
+            sync: async (id: string) => {
+              syncs.push(id);
+              if (over.throws) throw new Error("sync boom");
+              return { ...PREVIEW_RESULT, settings: drift };
+            },
+          } as never),
     } as never);
-    return { app: createAdminUIApp(deps), updates, resolveCalls };
+    return { app: createAdminUIApp(deps), syncs, previews, calls: fake.calls };
   }
 
-  it("page shows note and button when values differ", async () => {
-    const { app } = setup();
-    const html = await (
-      await get(app, `/admin/agents/${AGENT_ID}/configuration`)
-    ).text();
-    expect(html).toContain("template-setting-drift");
-    expect(html).toContain(APPLY);
-    // The provisioning-only key is not an agent field: never listed as drift.
-    expect(html).not.toContain("githubAppWorkflows");
-    expect(html).not.toContain("edit workflow files");
+  const asEmail = async (email: string) => ({
+    Cookie: `admin_session=${await makeSessionCookie(undefined, "sub", email, false)}`,
+  });
+  const scoped = (role: "owner" | "member", agentIds = [AGENT_ID]) =>
+    ({ kind: "scoped", accountId: "acct-1", agentIds, role }) as CallerScope;
+
+  it("the preview lists the changes per kind and writes nothing", async () => {
+    const { app, syncs, previews } = setup();
+    const res = await get(app, PREVIEW);
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('data-kind="env"');
+    expect(html).toContain('data-kind="plugin"');
+    expect(html).toContain("Restrict Slack to members");
+    expect(html).toContain("cron_name_conflict");
+    expect(html).toContain('data-left-alone="6"');
+    expect(html).toContain("applied after");
+    expect(html).toContain(`action="${PREVIEW}"`);
+    expect(previews).toEqual([AGENT_ID]);
+    expect(syncs).toEqual([]);
   });
 
-  it("page hides them when values match", async () => {
-    const { app } = setup({ agentValue: true });
-    const html = await (
-      await get(app, `/admin/agents/${AGENT_ID}/configuration`)
-    ).text();
-    expect(html).not.toContain(APPLY);
-  });
-
-  it("page hides them when detached", async () => {
-    const { app } = setup({ detached: true });
-    const html = await (
-      await get(app, `/admin/agents/${AGENT_ID}/configuration`)
-    ).text();
-    expect(html).not.toContain(APPLY);
-  });
-
-  it("admin applies only allowlisted settings and is redirected with a confirmation", async () => {
-    const { app, updates } = setup();
-    const res = await post(app, APPLY);
+  it("the confirm applies the sync and returns to Overview with a banner", async () => {
+    const { app, syncs } = setup();
+    const res = await post(app, PREVIEW);
     expect(res.status).toBe(302);
-    expect(res.headers.get("Location")).toContain(
-      "success=template_settings_applied",
-    );
-    expect(updates).toEqual([{ restrictSlackToMembers: true }]);
+    const loc = res.headers.get("Location") ?? "";
+    expect(loc).toContain(`/admin/agents/${AGENT_ID}`);
+    expect(loc).toContain("success=template_synced");
+    expect(syncs).toEqual([AGENT_ID]);
+    const page = await (await get(app, loc)).text();
+    expect(page).toContain("Synced with template.");
   });
 
-  it("owner of the agent's account can apply", async () => {
-    const { app, updates } = setup({
-      scope: {
-        kind: "scoped",
-        accountId: "acct-1",
-        agentIds: [AGENT_ID],
-        role: "owner",
-      },
-    });
-    const ownerCookie = await makeSessionCookie(
-      undefined,
-      "sub",
-      "owner@example.com",
-      false,
-    );
-    const res = await app.request(APPLY, {
-      method: "POST",
-      headers: { Cookie: `admin_session=${ownerCookie}` },
-    });
-    expect(res.status).toBe(302);
-    expect(updates).toEqual([{ restrictSlackToMembers: true }]);
+  it("a detached agent can be synced and stays detached", async () => {
+    const { app, syncs, calls } = setup({ detached: true });
+    expect((await get(app, PREVIEW)).status).toBe(200);
+    expect((await post(app, PREVIEW)).status).toBe(302);
+    expect(syncs).toEqual([AGENT_ID]);
+    expect(calls).toEqual([]);
   });
 
-  it("member gets 403 and nothing is written", async () => {
-    const { app, updates } = setup({
-      scope: {
-        kind: "scoped",
-        accountId: "acct-1",
-        agentIds: [AGENT_ID],
-        role: "member",
-      },
+  for (const [name, scope, email] of [
+    ["owner", scoped("owner"), "owner@example.com"],
+    ["member", scoped("member"), "member@example.com"],
+  ] as const) {
+    it(`${name} of the agent can preview and sync`, async () => {
+      const { app, syncs } = setup({ scope });
+      const headers = await asEmail(email);
+      expect((await app.request(PREVIEW, { headers })).status).toBe(200);
+      const res = await app.request(PREVIEW, { method: "POST", headers });
+      expect(res.status).toBe(302);
+      expect(syncs).toEqual([AGENT_ID]);
     });
-    const c = await makeSessionCookie(
-      undefined,
-      "sub",
-      "member@example.com",
-      false,
-    );
-    const res = await app.request(APPLY, {
-      method: "POST",
-      headers: { Cookie: `admin_session=${c}` },
+  }
+
+  it("a non-member gets 403 on both routes and nothing runs", async () => {
+    const { app, syncs, previews } = setup({
+      scope: scoped("member", ["other-agent"]),
     });
-    expect(res.status).toBe(403);
-    expect(updates).toEqual([]);
+    const headers = await asEmail("stranger@example.com");
+    expect((await app.request(PREVIEW, { headers })).status).toBe(403);
+    expect(
+      (await app.request(PREVIEW, { method: "POST", headers })).status,
+    ).toBe(403);
+    expect(syncs).toEqual([]);
+    expect(previews).toEqual([]);
   });
 
-  it("unauthenticated is not allowed and nothing is written", async () => {
-    const { app, updates } = setup();
-    const res = await app.request(APPLY, { method: "POST" });
+  it("unauthenticated is not allowed and nothing runs", async () => {
+    const { app, syncs } = setup();
+    const res = await app.request(PREVIEW, { method: "POST" });
     expect([301, 302, 401, 403]).toContain(res.status);
     expect(res.status === 302 ? res.headers.get("Location") : "").not.toContain(
       "success=",
     );
-    expect(updates).toEqual([]);
+    expect(syncs).toEqual([]);
   });
 
-  it("a detached agent is not written", async () => {
-    const { app, updates } = setup({ detached: true });
-    const res = await post(app, APPLY);
-    expect(res.status).toBe(302);
-    expect(decodeURIComponent(res.headers.get("Location") ?? "")).toContain(
-      "detached",
+  it("a failed preview or sync logs the error with the agent id", async () => {
+    const { app, syncs, previews } = setup({ throws: true });
+    const spy = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const pre = await get(app, PREVIEW);
+      expect(pre.status).toBe(302);
+      expect(pre.headers.get("Location") ?? "").toContain("error=");
+      const res = await post(app, PREVIEW);
+      expect(res.status).toBe(302);
+      const loc = res.headers.get("Location") ?? "";
+      expect(loc).toContain("error=");
+      expect(loc).not.toContain("success=");
+      expect(previews).toEqual([AGENT_ID]);
+      expect(syncs).toEqual([AGENT_ID]);
+      const logged = spy.mock.calls.map((c) => ({
+        msg: String(c[0]),
+        err: c[1] as Error,
+      }));
+      const previewLog = logged.find((l) => l.msg.includes("preview failed"));
+      const syncLog = logged.find((l) => l.msg.includes("sync failed"));
+      expect(previewLog?.msg).toContain(AGENT_ID);
+      expect(previewLog?.err.message).toBe("preview boom");
+      expect(syncLog?.msg).toContain(AGENT_ID);
+      expect(syncLog?.err.message).toBe("sync boom");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("without a template engine both routes are 404", async () => {
+    const { app } = setup({ noEngine: true });
+    expect((await get(app, PREVIEW)).status).toBe(404);
+    expect((await post(app, PREVIEW)).status).toBe(404);
+  });
+
+  it("the retired apply-settings route is gone", async () => {
+    const { app, syncs } = setup();
+    const res = await post(
+      app,
+      `/admin/agents/${AGENT_ID}/template/apply-settings`,
     );
-    expect(updates).toEqual([]);
+    expect(res.status).toBe(404);
+    expect(syncs).toEqual([]);
+  });
+
+  describe("card states", () => {
+    const card = async (o: Parameters<typeof setup>[0]) => {
+      const { app } = setup(o);
+      return (
+        await (await get(app, `/admin/agents/${AGENT_ID}`)).text()
+      ).toString();
+    };
+
+    it("following: sync, reset and stop-following; no apply-settings", async () => {
+      const html = await card({ drift: false });
+      expect(html).toContain(`href="${PREVIEW}"`);
+      expect(html).toContain("Sync with template");
+      expect(html).toContain(`href="/admin/agents/${AGENT_ID}/template/reset"`);
+      expect(html).toContain(`/admin/agents/${AGENT_ID}/template/detach`);
+      expect(html).toContain("Stop following template");
+      expect(html).not.toContain("apply-settings");
+      expect(html).not.toContain("template-setting-drift");
+    });
+
+    it("drifted: the card notes the differing settings and links to Sync", async () => {
+      const html = await card({ drift: true });
+      expect(html).toContain("template-setting-drift");
+      expect(html).toContain("Restrict Slack to members");
+      expect(html).not.toContain("apply-settings");
+    });
+
+    it("detached: sync and follow-again, no reset or stop-following", async () => {
+      const html = await card({ detached: true });
+      expect(html).toContain(`href="${PREVIEW}"`);
+      expect(html).toContain("Follow template again");
+      expect(html).toContain(`/admin/agents/${AGENT_ID}/template/reattach`);
+      expect(html).not.toContain("Stop following template");
+      expect(html).not.toContain(`/template/reset"`);
+    });
+  });
+
+  describe("reset to template", () => {
+    it("asks for confirmation first, then resets", async () => {
+      const { app, calls } = setup();
+      const page = await (
+        await get(app, `/admin/agents/${AGENT_ID}/template/reset`)
+      ).text();
+      expect(page).toContain(
+        `action="/admin/agents/${AGENT_ID}/template/reset"`,
+      );
+      expect(calls).toEqual([]);
+      const res = await post(app, `/admin/agents/${AGENT_ID}/template/reset`);
+      expect(res.status).toBe(302);
+      expect(calls.map((c) => c.path)).toEqual([
+        `/agents/${AGENT_ID}/template/reset`,
+      ]);
+    });
+
+    it("the confirm page is 403 for a non-member", async () => {
+      const { app } = setup({ scope: scoped("member", ["other-agent"]) });
+      const headers = await asEmail("stranger@example.com");
+      const res = await app.request(
+        `/admin/agents/${AGENT_ID}/template/reset`,
+        {
+          headers,
+        },
+      );
+      expect(res.status).toBe(403);
+    });
   });
 });

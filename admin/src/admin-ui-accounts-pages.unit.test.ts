@@ -139,15 +139,17 @@ describe("renderAgentsPage Account column", () => {
 });
 
 describe("accounts pages in the settings shell (SGL-2.3)", () => {
-  test("list page renders in the layout with Accounts active", () => {
+  test("list page renders in the layout with All accounts active", () => {
     const html = renderAccountsListPage({
       userEmail: "a@x.com",
       accounts: [],
       owners: new Map(),
     });
     expect(html).toContain("settings-sidebar");
+    expect(html).toContain("<title>All accounts — Shipwright Admin</title>");
+    expect(html).toContain("<h1>All accounts</h1>");
     expect(html).toContain(
-      '<a class="settings-nav-link" href="/admin/accounts" aria-current="page">Accounts</a>',
+      '<a class="settings-nav-link" href="/admin/accounts" aria-current="page">All accounts</a>',
     );
   });
 
@@ -162,7 +164,10 @@ describe("accounts pages in the settings shell (SGL-2.3)", () => {
     expect(html).toContain("settings-danger-zone");
     expect(html).toContain("/admin/accounts/a1/suspend");
     expect(html).toContain(
-      '<a class="settings-nav-link" href="/admin/accounts" aria-current="page">Accounts</a>',
+      "<title>Acme &lt;Co&gt; — All accounts — Shipwright Admin</title>",
+    );
+    expect(html).toContain(
+      '<a class="settings-nav-link" href="/admin/accounts" aria-current="page">All accounts</a>',
     );
   });
 });

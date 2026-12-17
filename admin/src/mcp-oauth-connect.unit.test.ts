@@ -3,7 +3,7 @@
  * probe outcomes, start, callback ordering and storage rules, disconnect.
  */
 import { describe, expect, it } from "bun:test";
-import type { AgentMcpServerView } from "./agent-mcp-servers.ts";
+import type { AgentMcpServerView } from "./agent-mcp-server-contract.ts";
 import { ApiError } from "./errors.ts";
 import {
   defaultMcpOAuthFlowCore,

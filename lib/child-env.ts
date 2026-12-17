@@ -31,6 +31,8 @@ export const RUNTIME_ONLY_ENV_VARS: readonly string[] = [
   "SENTRY_DSN",
   "GROQ_API_KEY",
   "ELEVENLABS_API_KEY",
+  // Its minting recipe is operator-only; skills no longer mint tokens.
+  "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
 ] satisfies readonly (SecretEnvVar | "SENTRY_DSN")[];
 
 /**
@@ -42,13 +44,6 @@ export const RUNTIME_ONLY_ENV_VARS: readonly string[] = [
 export const CHILD_ALLOWED_SECRET_ENV_VARS: readonly string[] = [
   "ANTHROPIC_API_KEY",
   "CLAUDE_CODE_OAUTH_TOKEN",
-  "GH_TOKEN",
-  "SHIPWRIGHT_AGENT_API_KEY",
-  "SHIPWRIGHT_TASK_STORE_TOKEN",
-  "SHIPWRIGHT_CHAT_SERVICE_TOKEN",
-  // The shipped shipwright task-store skill still mints scoped tokens with
-  // this admin token.
-  "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
   // Service-side secrets, never provisioned onto an agent (operator-set only).
   "SLACK_ADMIN_TOKEN",
   "SHIPWRIGHT_ADMIN_API_KEYS",
@@ -59,6 +54,19 @@ export const CHILD_ALLOWED_SECRET_ENV_VARS: readonly string[] = [
   "SHIPWRIGHT_CHAT_PUSH_WEBHOOK_TOKEN",
   "SHIPWRIGHT_CHAT_SERVICE_ADMIN_TOKEN",
   "GOOGLE_CLIENT_SECRET",
+] satisfies readonly SecretEnvVar[];
+
+/**
+ * Credentials a broker route serves. Not passed through: a routed child gets
+ * the placeholder (applyBrokerRouting, applyGhRouting, setChildEnvPatHidden),
+ * so `-z $TOKEN` checks pass without the real value. A credential whose route
+ * is not enabled keeps today's direct access.
+ */
+export const BROKER_PLACEHOLDER_ENV_VARS: readonly string[] = [
+  "GH_TOKEN",
+  "SHIPWRIGHT_AGENT_API_KEY",
+  "SHIPWRIGHT_TASK_STORE_TOKEN",
+  "SHIPWRIGHT_CHAT_SERVICE_TOKEN",
 ] satisfies readonly SecretEnvVar[];
 
 /**
@@ -140,6 +148,66 @@ function applyBrokerRouting(
   }
 }
 
+/** Where the model's `gh` finds its socket config (see setChildEnvGhRouting). */
+export interface ChildEnvGhRouting {
+  /** A `GH_CONFIG_DIR` whose config sets `http_unix_socket` to the broker. */
+  configDir: string;
+}
+
+let ghRouting: ChildEnvGhRouting | null = null;
+
+/**
+ * Set by the runtime while the agent's `gh` goes through the credential
+ * broker's socket; null (the default) leaves the gh vars of every child env
+ * untouched.
+ */
+export function setChildEnvGhRouting(routing: ChildEnvGhRouting | null): void {
+  ghRouting = routing;
+}
+
+let patHidden = false;
+
+/**
+ * Set by the runtime while a PAT agent's token is held by the credential
+ * broker: a child env then carries the placeholder instead of the PAT (when
+ * the runtime has one), whether or not gh itself is routed. False (the
+ * default) leaves GH_TOKEN untouched.
+ */
+export function setChildEnvPatHidden(hidden: boolean): void {
+  patHidden = hidden;
+}
+
+/** Points gh at the socket config and drops every real or file-based token. */
+function applyGhRouting(
+  child: Record<string, string | undefined>,
+  routing: ChildEnvGhRouting,
+  token: string,
+): void {
+  child.GH_CONFIG_DIR = routing.configDir;
+  child.GH_TOKEN = token;
+}
+
+/**
+ * The env for a `gh` call the runtime makes itself for `owner`'s org. While
+ * gh is routed the call goes through the broker socket too, because the
+ * broker holds the only tokens: the placeholder is built per call and carries
+ * the org (`broker-managed:<org>`), so its own process.env is not changed.
+ */
+export function buildRuntimeGhEnv(
+  env: Record<string, string | undefined>,
+  owner: string,
+): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = { ...env };
+  if (ghRouting) {
+    applyGhRouting(
+      out,
+      ghRouting,
+      `${BROKER_PLACEHOLDER_TOKEN}:${owner.toLowerCase()}`,
+    );
+  }
+  return out;
+}
+
 /** Test hook: re-arm the once-per-process missing-key error. */
 export function resetChildEnvWarning(): void {
   warnedMissingToolsKey = false;
@@ -151,7 +219,10 @@ export function resetChildEnvWarning(): void {
  * still wins.
  *
  * While broker routing is set, routed upstream URLs become broker URLs and
- * their tokens a placeholder; with none set the output is unchanged.
+ * their tokens a placeholder; with none set the output is unchanged. While gh
+ * routing is set, gh gets the socket config dir and a placeholder GH_TOKEN
+ * and no token file. While a PAT is hidden (setChildEnvPatHidden) a present
+ * GH_TOKEN becomes the placeholder.
  *
  * Fails closed: with no tools token the child gets no SHIPWRIGHT_AGENT_API_KEY
  * at all (the runtime token never reaches the model's process) and one error is
@@ -177,5 +248,7 @@ export function buildChildEnv(
     }
   }
   if (brokerRouting) applyBrokerRouting(child, brokerRouting);
+  if (patHidden && child.GH_TOKEN) child.GH_TOKEN = BROKER_PLACEHOLDER_TOKEN;
+  if (ghRouting) applyGhRouting(child, ghRouting, BROKER_PLACEHOLDER_TOKEN);
   return { ...child, ...extra };
 }
