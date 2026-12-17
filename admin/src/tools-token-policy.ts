@@ -21,13 +21,14 @@
  *
  * Runtime-kind tokens are restricted by a smaller denylist
  * (RUNTIME_TOKEN_DENYLIST, see below). Admin keys, platform keys and session
- * callers are never touched. A route under /agents/** that matches no rule at
- * all (allow or deny), including an extension route that does not declare a
- * policy, is denied for tools tokens (deny by default); a matching deny
- * always wins over a matching allow.
+ * callers are never touched. A route that matches no rule at all (allow or
+ * deny), under /agents/** or outside it, including an extension route that does
+ * not declare a policy, is denied for tools tokens (deny by default); a
+ * matching deny always wins over a matching allow. Blocking a route for a tools
+ * token is done here, by a rule in the table.
  *
- * Known limit: an extension route mounted outside /agents/* is not covered
- * (tools tokens are per-agent and every agent route lives under /agents).
+ * Known limit: an extension route mounted outside /agents/* is only covered by
+ * the auth middleware, not by createToolsTokenGuard (mounted on /agents/*).
  */
 
 import {
@@ -548,6 +549,13 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
     decision: A,
     note: "allowed with env blanked (blankEnvForToolsToken)",
   },
+  // Outside /agents/**: denied by default, so a tools-token read here needs a rule.
+  {
+    method: "GET",
+    path: "/doc",
+    decision: A,
+    note: "platform OpenAPI document (flag-gated); the agent-admin skill reads it",
+  },
 ];
 
 // ─── Runtime-kind denylist ────────────────────────────────────────────────────
@@ -758,8 +766,8 @@ export function runtimeTokenDenied(
 /**
  * The decision for a tools-kind caller on method+path. Any matching rule
  * (platform table or extension rule) counts as a declaration, and a matching
- * deny wins over a matching allow. A path under /agents/** matching no rule is
- * denied. Paths outside /agents/** stay allowed (known limit).
+ * deny wins over a matching allow. A path matching no rule is denied, under
+ * /agents/** or outside it.
  */
 export function toolsTokenDecision(
   method: string,
@@ -771,7 +779,7 @@ export function toolsTokenDecision(
   );
   if (matched.some((r) => r.decision === D)) return D;
   if (matched.length > 0) return A;
-  return normalizePolicyPath(path).startsWith("/agents/") ? D : A;
+  return D;
 }
 
 export function isToolsKindScope(scope: AdminScope | undefined): boolean {

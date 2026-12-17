@@ -100,15 +100,37 @@ describe("toolsTokenDecision", () => {
     expect(toolsTokenDecision("post", `/agents/${ID}/tokens`)).toBe("deny");
   });
 
-  it("denies a route under /agents/** that matches no rule, allows outside it", () => {
+  it("denies a route that matches no rule, under /agents/** or outside it", () => {
     expect(toolsTokenDecision("GET", `/agents/${ID}/something-new`)).toBe(
       "deny",
     );
     expect(toolsTokenDecision("GET", `/agents//${ID}//something-new/`)).toBe(
       "deny",
     );
-    expect(toolsTokenDecision("GET", "/other/thing")).toBe("allow");
-    expect(toolsTokenDecision("GET", "/agentsx/thing")).toBe("allow");
+    expect(toolsTokenDecision("GET", "/other/thing")).toBe("deny");
+    expect(toolsTokenDecision("GET", "/agentsx/thing")).toBe("deny");
+  });
+
+  it("denies non-agent admin paths by default and allows them when a rule exists", () => {
+    for (const path of ["/accounts/acct-1/images", "/github-enterprise/apps"]) {
+      expect(toolsTokenDecision("GET", path)).toBe("deny");
+      expect(toolsTokenDecision("POST", path)).toBe("deny");
+      expect(
+        toolsTokenDecision("GET", path, [
+          { method: "GET", path, decision: "allow" },
+        ]),
+      ).toBe("allow");
+    }
+  });
+
+  it("allows GET /doc only; other methods and sibling paths stay denied", () => {
+    expect(toolsTokenDecision("GET", "/doc")).toBe("allow");
+    expect(toolsTokenDecision("GET", "/doc/")).toBe("allow");
+    for (const m of ["POST", "PUT", "PATCH", "DELETE"]) {
+      expect(toolsTokenDecision(m, "/doc")).toBe("deny");
+    }
+    expect(toolsTokenDecision("GET", "/doc/other")).toBe("deny");
+    expect(toolsTokenDecision("GET", "/docs")).toBe("deny");
   });
 
   it("an extension allow rule counts as a declaration; deny wins over allow", () => {

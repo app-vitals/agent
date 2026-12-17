@@ -167,6 +167,9 @@ describe("createAdminAuthMiddleware — bearer token", () => {
         createAdminAuthMiddleware({
           sessionSecret: SESSION_SECRET,
           agentTokenService: mock,
+          toolsTokenPolicy: [
+            { method: "GET", path: "/test", decision: "allow" },
+          ],
         }),
       );
       app.get("/test", (c) => {
