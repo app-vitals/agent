@@ -59,6 +59,10 @@ import type {
 import { applySystemCronDefaults, isValidCron } from "./agent-cron-jobs.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import {
+  isRuntimeCredentialName,
+  RUNTIME_CREDENTIAL_NAMES,
+} from "./agent-runtime-credentials.ts";
+import {
   type AgentTemplateItemKind,
   computeTemplateSettingDrift,
   isTemplateProvisioningSettingKey,
@@ -1189,8 +1193,23 @@ export class AgentTemplateReconcileService {
         counts.adopted++;
       }
     }
+    // A template row for a runtime-credential name (now denylisted) is kept
+    // until the record holds that name: deleting it before the migration
+    // copied it (migrate-voice-runtime-credentials.ts --apply) would drop the
+    // agent's only copy of the key.
+    const recorded = new Set(
+      (
+        await tx.agentRuntimeCredential.findMany({
+          where: { agentId, name: { in: [...RUNTIME_CREDENTIAL_NAMES] } },
+          select: { name: true },
+        })
+      ).map((r) => r.name),
+    );
     for (const row of rows) {
       if (row.source === "template" && !applied.has(row.key)) {
+        if (isRuntimeCredentialName(row.key) && !recorded.has(row.key)) {
+          continue;
+        }
         await tx.agentEnv.delete({ where: { id: row.id } });
         counts.deleted++;
       }

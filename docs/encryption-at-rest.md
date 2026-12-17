@@ -70,6 +70,8 @@ bun admin/src/migrate-voice-runtime-credentials.ts --rollback --apply  # restore
 
 It shares its implementation, options (`--agent ID`), exit codes and output rules (counts and agent ids only) with the Slack tool above.
 
+Templates can no longer carry these keys (they are on the template env denylist, so a template write returns 422 and reconcile reports `denylisted_env_key`). A bundle row a template wrote before that (`source: "template"`) is kept by template reconcile until the record holds the same name, so a reconcile that runs before `--apply` does not drop the agent's only copy; once `--apply` has copied it, the next reconcile deletes the template row. Run `--apply` after deploying to clear those rows promptly.
+
 ## Credential routes: moving from `agent-env:KEY` to a literal
 
 `admin/src/migrate-credential-route-sources.ts` moves each agent's `agent-env:KEY` credential routes to an encrypted literal without rotating the value. Same environment as the Slack tool (`DATABASE_URL_SHIPWRIGHT_ADMIN`, `SHIPWRIGHT_ENCRYPTION_KEY`); every mode needs the key because values are decrypted to verify.

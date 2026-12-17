@@ -148,6 +148,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
     await prisma.agentMarketplace.deleteMany();
     await prisma.agentPlugin.deleteMany();
     await prisma.agentEnv.deleteMany();
+    await prisma.agentRuntimeCredential.deleteMany();
     await prisma.agentToken.deleteMany();
     await prisma.agent.deleteMany();
     await prisma.accountInvite.deleteMany();
@@ -937,6 +938,44 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
     expect(result.conflicts).toEqual([
       { kind: "env", key: "GH_TOKEN", reason: "denylisted_env_key" },
     ]);
+  });
+
+  it("keeps a template-sourced voice key until the record holds it", async () => {
+    const agentId = await agent();
+    // A template-written GROQ_API_KEY from before the name was denylisted.
+    await prisma.agentEnv.create({
+      data: {
+        agentId,
+        key: "GROQ_API_KEY",
+        value: crypto.encrypt("gsk-old"),
+        secret: true,
+        source: "template",
+      },
+    });
+    await template(home, null, [
+      { kind: "env", key: "GROQ_API_KEY", payload: { value: "gsk-old" } },
+    ]);
+
+    const result = await service.reconcile(agentId);
+    expect(result.conflicts).toEqual([
+      { kind: "env", key: "GROQ_API_KEY", reason: "denylisted_env_key" },
+    ]);
+    expect(result.counts.env.deleted).toBe(0);
+    expect(await env(agentId)).toEqual({
+      GROQ_API_KEY: "gsk-old|template",
+    });
+
+    // Once migrated into the record, the next reconcile drops the bundle row.
+    await prisma.agentRuntimeCredential.create({
+      data: {
+        agentId,
+        name: "GROQ_API_KEY",
+        valueEncrypted: crypto.encrypt("gsk-old"),
+      },
+    });
+    const after = await service.reconcile(agentId);
+    expect(after.counts.env.deleted).toBe(1);
+    expect(await env(agentId)).toEqual({});
   });
 
   // ─── marketplaces (TMK-2.3) ───────────────────────────────────────────────
