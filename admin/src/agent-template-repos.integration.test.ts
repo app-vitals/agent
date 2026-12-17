@@ -248,6 +248,32 @@ describeOrSkip("template repos (integration)", () => {
       expect((await read(agent.id)).repos).toEqual(["acme/app"]);
     });
 
+    it("prunes a recorded repo that left both the template and the agent, adding nothing", async () => {
+      const setting = {
+        kind: "setting" as const,
+        key: "reviewOnRequest",
+        payload: { value: false },
+      };
+      await templates.replace({ kind: "admin" }, { accountId: home }, [
+        { kind: "repo" as const, key: "acme/app", payload: {} },
+        setting,
+      ]);
+      const agent = await create({ name: "prune-record" });
+      await prisma.agent.update({
+        where: { id: agent.id },
+        data: { repos: [] },
+      });
+      await templates.replace({ kind: "admin" }, { accountId: home }, [
+        setting,
+      ]);
+      const sync = await engine.sync(agent.id);
+      expect(sync.repos?.add).toEqual([]);
+      expect(await read(agent.id)).toEqual({
+        repos: [],
+        templateApplied: { repos: [], reviewOnRequest: false },
+      });
+    });
+
     it("does not touch a repo added by hand that the template later lists", async () => {
       await setRepos("acme/app");
       const agent = await create({ name: "custom-repo" });
