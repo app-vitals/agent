@@ -15,8 +15,8 @@ import { AgentEnvService } from "./agent-envs.ts";
 import { AgentGitHubAppService } from "./agent-github-apps.ts";
 import { GithubProvisioningService } from "./github-provisioning-service.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
-import { makeTokenCrypto } from "./token-crypto.ts";
 import { defaultAccountId } from "./test-support/fixture-account.ts";
+import { makeTokenCrypto } from "./token-crypto.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;

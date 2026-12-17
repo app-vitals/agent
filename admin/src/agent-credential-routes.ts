@@ -29,6 +29,10 @@
  * by the endpoint and is the same for generated and stored routes.
  */
 
+import {
+  PLATFORM_SOURCE_PREFIX,
+  platformCredentialSource,
+} from "@app-vitals/agent-lib/credential-source";
 import type { Prisma, PrismaClient } from "../prisma/client/client.ts";
 import { MASKED_CREDENTIAL } from "./agent-mcp-server-contract.ts";
 import { type Clock, SystemClock } from "./clock.ts";
@@ -62,6 +66,7 @@ export type CredentialRouteKind = (typeof CREDENTIAL_ROUTE_KINDS)[number];
 // biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const CREDENTIAL_SOURCE_KINDS = [
   "agent-env",
+  "platform",
   "github-app",
   "literal",
 ] as const;
@@ -124,6 +129,8 @@ export interface ValidatedCredentialRoute {
 export interface ValidateCredentialRouteOptions {
   /** A literal is already stored and may be kept when no value is sent. */
   keepLiteral?: boolean;
+  /** Accept `platform:NAME`: for checking generated routes, never request input. */
+  allowPlatform?: boolean;
 }
 
 interface AgentCredentialRouteRow {
@@ -139,6 +146,24 @@ interface AgentCredentialRouteRow {
   enabled: boolean;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/** Warning returned with a route whose source is the deprecated `agent-env:`. */
+export const AGENT_ENV_DEPRECATION_WARNING: string =
+  "The agent-env credential source is deprecated. Use a literal credential (or github-app for git and gh routes) instead; agent-env routes keep working for now.";
+
+/** The part of a route the warnings look at. */
+export interface CredentialRouteWarningInput {
+  credentialSource: string;
+}
+
+/** Warnings for a route write: non-empty only for an `agent-env:` source. */
+export function credentialRouteWarnings(
+  view: CredentialRouteWarningInput,
+): string[] {
+  return view.credentialSource.startsWith("agent-env:")
+    ? [AGENT_ENV_DEPRECATION_WARNING]
+    : [];
 }
 
 /** Read shape: never carries the literal. */
@@ -340,8 +365,19 @@ export function parseCredentialRoutePolicy(
     : { methods: outMethods, paths: outPaths };
 }
 
-/** Parses `agent-env:KEY`, `github-app` or `literal`; throws 422. */
-export function parseCredentialSource(raw: unknown): {
+export interface ParseCredentialSourceOptions {
+  /** Accept `platform:NAME` (generated routes only). */
+  allowPlatform?: boolean;
+}
+
+/**
+ * Parses `agent-env:KEY`, `github-app` or `literal`; throws 422. `platform:NAME`
+ * is accepted only with `allowPlatform` (generated routes), never from input.
+ */
+export function parseCredentialSource(
+  raw: unknown,
+  opts: ParseCredentialSourceOptions = {},
+): {
   kind: CredentialSourceKind;
   ref: string | null;
 } {
@@ -358,6 +394,13 @@ export function parseCredentialSource(raw: unknown): {
       );
     }
     return { kind: "agent-env", ref: key };
+  }
+  if (opts.allowPlatform && raw.startsWith(PLATFORM_SOURCE_PREFIX)) {
+    const name = raw.slice(PLATFORM_SOURCE_PREFIX.length);
+    if (!platformCredentialSource(name)) {
+      return fail("credentialSource platform name is not recognised");
+    }
+    return { kind: "platform", ref: name };
   }
   return fail(fmt);
 }
@@ -411,7 +454,9 @@ export function validateCredentialRouteInput(
   }
   const routeKind = kind as CredentialRouteKind;
   const upstream = validateUpstream(routeKind, input.upstream);
-  const source = parseCredentialSource(input.credentialSource);
+  const source = parseCredentialSource(input.credentialSource, {
+    allowPlatform: opts.allowPlatform,
+  });
   if (source.kind === "github-app" && routeKind === "http") {
     fail("credentialSource github-app is only allowed for git and gh routes");
   }
@@ -451,7 +496,9 @@ export function validateCredentialRouteInput(
 // ─── Serializers ──────────────────────────────────────────────────────────────
 
 function sourceString(kind: string, ref: string | null): string {
-  return kind === "agent-env" ? `agent-env:${ref ?? ""}` : kind;
+  return kind === "agent-env" || kind === "platform"
+    ? `${kind}:${ref ?? ""}`
+    : kind;
 }
 
 /** The policy as the JSON column value. */
@@ -576,7 +623,7 @@ export class AgentCredentialRouteService {
         if (views.some((v) => v.name === input.name)) continue;
         let v: ValidatedCredentialRoute;
         try {
-          v = validateCredentialRouteInput(input);
+          v = validateCredentialRouteInput(input, { allowPlatform: true });
         } catch {
           continue;
         }
@@ -796,7 +843,7 @@ export class AgentCredentialRouteService {
     const row = rows.get(view.id);
     const source = row
       ? { kind: row.sourceKind, ref: row.sourceRef }
-      : parseCredentialSource(view.credentialSource);
+      : parseCredentialSource(view.credentialSource, { allowPlatform: true });
     if (source.kind === "literal") {
       return row?.literalEncrypted
         ? this.crypto.decrypt(row.literalEncrypted)
@@ -804,6 +851,10 @@ export class AgentCredentialRouteService {
     }
     if (source.kind === "agent-env" && source.ref && this.envs) {
       return this.envs.getValue(agentId, source.ref);
+    }
+    if (source.kind === "platform" && source.ref && this.envs) {
+      const platform = platformCredentialSource(source.ref);
+      return platform ? this.envs.getValue(agentId, platform.tokenVar) : null;
     }
     return null;
   }

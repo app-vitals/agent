@@ -58,6 +58,7 @@
  * (the composition root) is the only file that wires a concrete extension in.
  */
 
+export { getSettingsNav } from "./admin-ui-settings-layout.ts";
 export {
   SOURCE_LABEL_BUILT_IN,
   SOURCE_LABEL_CUSTOM,
@@ -65,7 +66,6 @@ export {
   type SourceLabel,
   sourceLabel,
 } from "./agent-source-label.ts";
-export { getSettingsNav } from "./admin-ui-settings-layout.ts";
 
 import type { PoolLike } from "@app-vitals/agent-lib/pool-observability";
 import {

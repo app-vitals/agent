@@ -16,6 +16,7 @@ import { AgentPluginService } from "./agent-plugins.ts";
 import { AgentTokenService } from "./agent-tokens.ts";
 import { AgentService } from "./agents.ts";
 import { createAgentRuntimeApp } from "./api.ts";
+import { encrypt } from "./crypto.ts";
 import { ApiError } from "./errors.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { defaultAccountId } from "./test-support/fixture-account.ts";
@@ -24,7 +25,6 @@ import {
   resetLegacyPlaintextStateForTest,
   SecretDecryptError,
 } from "./token-crypto.ts";
-import { encrypt } from "./crypto.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;

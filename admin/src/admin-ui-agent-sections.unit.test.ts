@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import {
   AGENT_POST_SECTIONS,
   AGENT_SECTIONS,
-  RETIRED_AGENT_SECTION_REDIRECTS,
   agentSectionPath,
+  RETIRED_AGENT_SECTION_REDIRECTS,
 } from "./admin-ui-pages.ts";
 
 const source = readFileSync(new URL("./admin-ui.ts", import.meta.url), "utf8");

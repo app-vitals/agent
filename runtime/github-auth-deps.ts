@@ -33,10 +33,6 @@ import {
   scopeOwnersOf,
 } from "./github-auth-startup.ts";
 import {
-  buildRepoLimits,
-  type RepoLimits,
-} from "./github-token-repo-limits.ts";
-import {
   GitHubInstallationsManager,
   type ManagedGitHubApp,
 } from "./github-installations.ts";
@@ -45,6 +41,10 @@ import {
   NoopGitHubInstallationsReporter,
   startInstallationsHeartbeat,
 } from "./github-installations-reporter.ts";
+import {
+  buildRepoLimits,
+  type RepoLimits,
+} from "./github-token-repo-limits.ts";
 import type {
   GitHubAuthDeps,
   GitHubInstallationsDeps,

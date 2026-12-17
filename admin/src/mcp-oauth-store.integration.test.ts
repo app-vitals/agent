@@ -12,8 +12,8 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { McpOAuthStore } from "./mcp-oauth-store.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
-import { makeTokenCrypto } from "./token-crypto.ts";
 import { defaultAccountId } from "./test-support/fixture-account.ts";
+import { makeTokenCrypto } from "./token-crypto.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;

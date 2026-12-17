@@ -154,6 +154,7 @@ ${intervalPatch}await startAgent([
       appendFileSync(${JSON.stringify(join(tmpRoot, "ext.log"))}, "onConfigSync:" + bundle.specialty + "\\n");
       appendFileSync(${JSON.stringify(join(tmpRoot, "slack-env.log"))}, "SLACK_BOT_TOKEN=" + (process.env.SLACK_BOT_TOKEN ?? "") + "\\n");
       appendFileSync(${JSON.stringify(join(tmpRoot, "voice-env.log"))}, "GROQ_API_KEY=" + (process.env.GROQ_API_KEY ?? "") + "\\n");
+      appendFileSync(${JSON.stringify(join(tmpRoot, "admin-token-env.log"))}, "TOKEN=" + (process.env.SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN ?? "") + "\\n");
     },
   }),
 ]);
@@ -366,6 +367,50 @@ describe("startAgent — startup sequencing (admin wired)", () => {
       }
     },
     BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "the task-store admin token comes from the record when present, else from the bundle",
+    async () => {
+      const cases: Array<[Record<string, string> | null, string]> = [
+        [
+          { SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "ts-record" },
+          "TOKEN=ts-record\n",
+        ],
+        [null, "TOKEN=ts-bundle\n"],
+      ];
+      for (const [credentials, expected] of cases) {
+        rmSync(join(tmpRoot, "admin-token-env.log"), { force: true });
+        const admin = startFakeAdmin({
+          [`GET /agents/${AGENT_ID}/config`]: () =>
+            Response.json({
+              ...BUNDLE,
+              env: {
+                ...BUNDLE.env,
+                SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "ts-bundle",
+              },
+            }),
+          ...(credentials
+            ? {
+                [`GET /agents/${AGENT_ID}/runtime-credentials/resolved`]: () =>
+                  Response.json({ credentials }),
+              }
+            : {}),
+        });
+        const b = bootAgent(adminEnv(admin));
+        try {
+          await b.waitFor("[agent] cron sync started");
+          expect(
+            readFileSync(join(tmpRoot, "admin-token-env.log"), "utf8"),
+          ).toBe(expected);
+        } finally {
+          b.proc.kill("SIGKILL");
+          await b.exited;
+          admin.stop();
+        }
+      }
+    },
+    BOOT_TIMEOUT_MS * 2,
   );
 
   it(

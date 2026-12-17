@@ -13,6 +13,7 @@ import {
   resolveRuntimeCredentialsOrEmpty,
   SLACK_RUNTIME_CREDENTIAL_NAMES,
   VOICE_RUNTIME_CREDENTIAL_NAMES,
+  TASK_STORE_ADMIN_TOKEN_CREDENTIAL_NAMES,
   validateRuntimeCredentialValues,
   withRuntimeCredentials,
 } from "./agent-runtime-credentials.ts";
@@ -35,6 +36,58 @@ describe("runtime credential names", () => {
     expect(isRuntimeCredentialName("ELEVENLABS_VOICE_ID")).toBe(false);
     expect(isRuntimeCredentialName("SLACK_BOT_TOKEN")).toBe(true);
     expect(isRuntimeCredentialName("WIDGET_KEY")).toBe(false);
+  });
+});
+
+describe("task-store admin token credential name", () => {
+  it("is on the record allowlist next to the Slack tokens", () => {
+    expect([...TASK_STORE_ADMIN_TOKEN_CREDENTIAL_NAMES]).toEqual([
+      "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
+    ]);
+    expect(isRuntimeCredentialName("SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN")).toBe(
+      true,
+    );
+    expect(
+      validateRuntimeCredentialValues({
+        SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "ts-admin-fake",
+      }),
+    ).toEqual({ SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "ts-admin-fake" });
+  });
+
+  it("prefers the record value and falls back to the bundle value", () => {
+    const bundle = { SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "bundle-token" };
+    expect(
+      withRuntimeCredentials(bundle, {
+        SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "record-token",
+      }).SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN,
+    ).toBe("record-token");
+    expect(
+      withRuntimeCredentials(bundle, {}).SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN,
+    ).toBe("bundle-token");
+    expect(
+      withRuntimeCredentials(bundle, {
+        SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "",
+      }).SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN,
+    ).toBe("bundle-token");
+  });
+
+  it("mirrors an env write of the token into the record", async () => {
+    const calls: string[] = [];
+    await mirrorEnvWriteToRuntimeCredentials(
+      {
+        set: async (_a, v) => {
+          calls.push(`set:${Object.keys(v).join(",")}`);
+          return [];
+        },
+        delete: async (_a, n) => {
+          calls.push(`delete:${n.join(",")}`);
+          return 1;
+        },
+      },
+      "agent-1",
+      { set: { SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "ts-admin-fake" } },
+    );
+    expect(calls).toEqual(["set:SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN"]);
   });
 });
 

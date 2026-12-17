@@ -2,8 +2,8 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AppTokenStore } from "./credential-broker-app-tokens.ts";
 import { createCredentialBrokerHandler } from "./credential-broker.ts";
+import { AppTokenStore } from "./credential-broker-app-tokens.ts";
 import {
   createWorkerSignedPushRunner,
   handleSignedPush,

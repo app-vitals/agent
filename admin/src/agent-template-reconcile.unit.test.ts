@@ -8,12 +8,12 @@
 import { describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { computeTemplateSettingDrift } from "./agent-template-items.ts";
+import type { MergedTemplate } from "./agent-template-merge.ts";
 import {
   AgentTemplateReconcileService,
   leftAloneCounts,
   type TemplateLeftAloneRows,
 } from "./agent-template-reconcile.ts";
-import type { MergedTemplate } from "./agent-template-merge.ts";
 import { NotFoundError } from "./errors.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 

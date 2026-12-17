@@ -41,6 +41,21 @@ bun admin/src/migrate-slack-runtime-credentials.ts --rollback --apply  # restore
 
 Exit codes: `0` done, `1` tokens missing (verify), an agent failed or a row is undecryptable, `2` usage error or refused, `3` unexpected error.
 
+### Task-store admin token
+
+`SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN` uses the same record (`TASK_STORE_ADMIN_TOKEN_CREDENTIAL_NAMES`). Only the runtime reads it, and it is never passed to a child. The runtime prefers a record value and falls back to the bundle value, so runtime admin calls work from either until the agent is migrated. Env writes of the token (`POST`/`PATCH`/`DELETE /agents/{id}/envs`, the admin UI env editor) go to the bundle, so a runtime from before the record keeps getting a rotated value, and are mirrored into the record (an upsert, or a delete on removal) so a stale record value never shadows them. Copy existing values with the same tool, run for this name, in the admin image:
+
+```bash
+bun admin/src/migrate-task-store-admin-token-credential.ts                          # dry run, writes nothing
+bun admin/src/migrate-task-store-admin-token-credential.ts --apply                  # copy bundle values into the record
+bun admin/src/migrate-task-store-admin-token-credential.ts --verify                 # exit 1 while a bundle value is missing from the record
+bun admin/src/migrate-task-store-admin-token-credential.ts --clear-bundle           # preview clearing the bundle copies
+bun admin/src/migrate-task-store-admin-token-credential.ts --clear-bundle --apply  # delete bundle copies the record holds
+bun admin/src/migrate-task-store-admin-token-credential.ts --rollback --apply       # restore the bundle from the record, delete the record rows
+```
+
+The modes, `--agent ID`, exit codes and output rules are those above: values are copied without rotation, `--apply` leaves the bundle unchanged, and nothing prints a value. `--clear-bundle` is a separate step to run once every runtime image reads the record; it deletes a bundle value only where the record holds that name (one transaction per agent) and leaves the rest. `--rollback --apply` restores the bundle from the record, so it works after the bundle was cleared.
+
 ## Voice API keys: moving to the runtime-only record
 
 `GROQ_API_KEY` and `ELEVENLABS_API_KEY` use the same runtime-only record as the Slack tokens (`VOICE_RUNTIME_CREDENTIAL_NAMES`). `ELEVENLABS_VOICE_ID` is not a secret and stays in the env bundle. The runtime lays non-empty record values over the bundle before applying it to `process.env`, so voice (`buildVoiceConfig()`) uses the record when present and the bundle otherwise; a key supplied only by the record is not reverted by the voice env cleanup. Env writes of these keys also set or delete the record row, so a rotation is not shadowed by a stale record value.
@@ -54,6 +69,20 @@ bun admin/src/migrate-voice-runtime-credentials.ts --rollback --apply  # restore
 ```
 
 It shares its implementation, options (`--agent ID`), exit codes and output rules (counts and agent ids only) with the Slack tool above.
+
+## Credential routes: moving from `agent-env:KEY` to a literal
+
+`admin/src/migrate-credential-route-sources.ts` moves each agent's `agent-env:KEY` credential routes to an encrypted literal without rotating the value. Same environment as the Slack tool (`DATABASE_URL_SHIPWRIGHT_ADMIN`, `SHIPWRIGHT_ENCRYPTION_KEY`); every mode needs the key because values are decrypted to verify.
+
+```bash
+bun admin/src/migrate-credential-route-sources.ts                      # dry run, writes nothing
+bun admin/src/migrate-credential-route-sources.ts --apply              # copy, switch to literal, verify
+bun admin/src/migrate-credential-route-sources.ts --apply --clear      # also remove env vars no agent-env route uses
+bun admin/src/migrate-credential-route-sources.ts --rollback           # preview the rollback
+bun admin/src/migrate-credential-route-sources.ts --rollback --apply   # routes back to agent-env:KEY, env var re-set from the literal
+```
+
+`--agent ID` limits any mode to one agent; `--clear` alone previews. A migrated route keeps its former key in `sourceRef` as the rollback marker, so rollback works after a clear, re-setting the env var (as a secret) from the stored literal; editing a route through the API drops the marker and rollback then leaves it alone. Clearing only removes a key once no route of that agent still names it (a template-sourced key becomes a disabled tombstone with a blanked value, as deleting it through the API does, so a later template reconcile does not re-create it). A platform token var (`SHIPWRIGHT_TASK_STORE_TOKEN`, `SHIPWRIGHT_AGENT_TOOLS_API_KEY`, `SHIPWRIGHT_CHAT_SERVICE_TOKEN`) is never cleared, because the generated task-store, admin and chat routes read it from the env. Until `--clear` removes it, a migrated key's env var stays set and reaches child processes unmasked: a literal route has no token var, so child-env no longer swaps it for the broker placeholder (the report says so after a switch without `--clear`). A route whose env var is unset is skipped and reported (exit 1). One transaction per agent, verified by decrypting. Output carries counts, agent ids and env key names only, never a value. Exit codes as above.
 
 ## Ciphertext format
 

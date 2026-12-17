@@ -67,7 +67,10 @@ import {
   parseServicesRejection,
 } from "./admin-ui-allowed-services-pages.ts";
 import { registerAdminAuditEventsRoutes } from "./admin-ui-audit-events.ts";
-import { toCredentialRouteItem } from "./admin-ui-credential-routes.ts";
+import {
+  readCredentialRouteForm,
+  toCredentialRouteItem,
+} from "./admin-ui-credential-routes.ts";
 import type {
   GithubAppCardApp,
   GithubAppCardInstallation,
@@ -114,7 +117,6 @@ import {
 } from "./admin-ui-mcp-servers.ts";
 import {
   AGENT_SECTIONS,
-  RETIRED_AGENT_SECTION_REDIRECTS,
   type AgentDetail,
   type AgentOption,
   type AgentSection,
@@ -122,10 +124,9 @@ import {
   deriveAgentSetupSteps,
   isAgentSection,
   type NewAgentTemplateItem,
+  RETIRED_AGENT_SECTION_REDIRECTS,
   renderAgentDetailPage,
   renderAgentSetupPage,
-  renderTemplateResetConfirmPage,
-  renderTemplateSyncPage,
   renderAgentsPage,
   renderChatMessageBubble,
   renderChatPage,
@@ -137,6 +138,8 @@ import {
   renderNewLocalAgentPage,
   renderProvisionCompletePage,
   renderProvisionXappTokenPage,
+  renderTemplateResetConfirmPage,
+  renderTemplateSyncPage,
   settingsRedirectSection,
   type TemplateSettingDrift,
 } from "./admin-ui-pages.ts";
@@ -154,11 +157,15 @@ import {
   registerAdminSlackConfigTokenRoutes,
 } from "./admin-ui-slack-config-token.ts";
 import { registerAdminTemplatesRoutes } from "./admin-ui-templates.ts";
-import type { AgentCredentialRouteService } from "./agent-credential-routes.ts";
+import type {
+  AgentCredentialRouteService,
+  CredentialRouteKind,
+} from "./agent-credential-routes.ts";
 import {
   type AgentRuntimeCredentialService,
   mirrorEnvWriteToRuntimeCredentials,
 } from "./agent-runtime-credentials.ts";
+import { PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX } from "./default-credential-routes.ts";
 import type { AgentCronJobService } from "./agent-cron-jobs.ts";
 import type { DeleteAgentFullyDeps } from "./agent-deletion.ts";
 import { deleteAgentFully } from "./agent-deletion.ts";
@@ -177,13 +184,13 @@ import {
 } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
+import type { TemplateLayerLookup } from "./agent-source-label.ts";
 import { computeTemplateSettingDrift } from "./agent-template-items.ts";
+import type { TemplateLayer } from "./agent-template-merge.ts";
 import type { AgentTemplateService } from "./agent-templates.ts";
 import { type AgentTokenService, agentTokenKindOf } from "./agent-tokens.ts";
 import type { AgentToolService } from "./agent-tools.ts";
 import type { ToolsTokenEnsurer } from "./agent-tools-token.ts";
-import type { TemplateLayerLookup } from "./agent-source-label.ts";
-import type { TemplateLayer } from "./agent-template-merge.ts";
 import type { AgentService, TemplateReconcileDep } from "./agents.ts";
 import {
   ACCOUNT_REQUIRED_MESSAGE,
@@ -1238,7 +1245,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     agentPluginService,
     agentMarketplaceService,
     agentMcpServerService,
-    agentCredentialRouteService,
+    agentCredentialRouteService: agentCredentialRouteServiceDep,
     agentRuntimeCredentialService,
     mcpServerAuthorizer,
     mcpOAuthConnectService,
@@ -1295,6 +1302,15 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     vapidPublicKey = "",
     pushWebhookToken,
   } = deps;
+
+  // admin-boot passes the full service; the exported dep type only requires `list`,
+  // so the write methods are read as optional here to keep that type unchanged.
+  const agentCredentialRouteService = agentCredentialRouteServiceDep as
+    | (Pick<AgentCredentialRouteService, "list"> &
+        Partial<
+          Pick<AgentCredentialRouteService, "create" | "update" | "delete">
+        >)
+    | undefined;
 
   // Push is enabled only when the service was constructed (VAPID fully set) AND
   // a public key is available for the browser. A single derived flag so the
@@ -1509,6 +1525,58 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
   };
 
   const html = createHtmlResponder(appBaseUrl);
+
+  // ─── Credential route mutations ───────────────────────────────────────────
+  // Custom routes only, literal credentials only. The secret is read from the
+  // form, handed to the service and never logged, echoed or put in a redirect:
+  // errors carry only service messages, which name fields and never values.
+  // Generated platform routes have no stored row, so update/delete answer 404.
+
+  const routesBack = (agentId: string, error?: string) =>
+    agentSectionPath(
+      agentId,
+      "environment",
+      error ? { routeError: error } : undefined,
+    );
+
+  async function credentialRouteRoute(
+    c: Context<AdminUIEnv>,
+    run: (
+      agentId: string,
+      service: NonNullable<typeof agentCredentialRouteService>,
+      form: FormData,
+    ) => Promise<void>,
+  ): Promise<Response> {
+    const agentId = c.req.param("id") ?? "";
+    if (
+      !(await assertCanManageAgent(agentId, c.var.userEmail, c.var.isAdmin))
+    ) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const service = agentCredentialRouteService;
+    if (!service?.create || !service.update || !service.delete) {
+      return new Response("Not found", { status: 404 });
+    }
+    let form: FormData;
+    try {
+      form = await c.req.formData();
+    } catch {
+      return c.redirect(routesBack(agentId), 302);
+    }
+    try {
+      await run(agentId, service, form);
+    } catch (err) {
+      if (
+        err instanceof UnprocessableEntityError ||
+        err instanceof ConflictError ||
+        err instanceof NotFoundError
+      ) {
+        return c.redirect(routesBack(agentId, err.message), 302);
+      }
+      throw err;
+    }
+    return c.redirect(routesBack(agentId), 302);
+  }
 
   // The Credential routes card's data: routes with availability (never a
   // value).
@@ -3806,6 +3874,17 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           ),
           pageHelp: deps.pageHelp?.("agent-detail"),
           marketplaces,
+          credentialRoutesCard: {
+            agentId,
+            canManage:
+              canManage &&
+              !!agentCredentialRouteService?.create &&
+              !!agentCredentialRouteService.update &&
+              !!agentCredentialRouteService.delete,
+            ...(c.req.query("routeError")
+              ? { error: c.req.query("routeError") as string }
+              : {}),
+          },
           ...(agentCredentialRouteService
             ? await credentialRoutesView(
                 agentCredentialRouteService,
@@ -5243,6 +5322,79 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       await service.delete(agentId, serverId);
       stageConfigAudit(c, { label: before?.name });
     }),
+  );
+
+  app.post("/admin/agents/:id/credential-routes", requireAuth, (c) =>
+    credentialRouteRoute(c, async (agentId, service, form) => {
+      const f = readCredentialRouteForm(form);
+      const created = await service.create?.(agentId, {
+        name: f.name,
+        kind: f.kind as CredentialRouteKind,
+        upstream: f.upstream,
+        credentialSource: "literal",
+        ...(f.credentialValue !== undefined
+          ? { credentialValue: f.credentialValue }
+          : {}),
+        policy: f.policy,
+      });
+      stageConfigAudit(
+        c,
+        { label: f.name, keys: presentKeys(f) },
+        { targetId: created?.id },
+      );
+    }),
+  );
+
+  app.post(
+    "/admin/agents/:id/credential-routes/:routeId/update",
+    requireAuth,
+    (c) =>
+      credentialRouteRoute(c, async (agentId, service, form) => {
+        const routeId = c.req.param("routeId") ?? "";
+        const existing = (await service.list(agentId)).find(
+          (r) => r.id === routeId,
+        );
+        if (
+          !existing ||
+          existing.id.startsWith(PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX)
+        ) {
+          throw new NotFoundError("credential route not found");
+        }
+        const f = readCredentialRouteForm(form);
+        // Keep the stored additive rules: the form edits methods and paths only.
+        const policy = existing.policy.rules
+          ? { ...f.policy, rules: existing.policy.rules }
+          : f.policy;
+        await service.update?.(agentId, routeId, {
+          name: f.name,
+          kind: f.kind as CredentialRouteKind,
+          upstream: f.upstream,
+          policy,
+          // Only a literal route takes a value; blank was dropped by the reader.
+          ...(f.credentialValue !== undefined &&
+          existing.credentialSource === "literal"
+            ? { credentialValue: f.credentialValue }
+            : {}),
+        });
+        stageConfigAudit(c, { label: existing.name, keys: presentKeys(f) });
+      }),
+  );
+
+  app.post(
+    "/admin/agents/:id/credential-routes/:routeId/delete",
+    requireAuth,
+    (c) =>
+      credentialRouteRoute(c, async (agentId, service) => {
+        const routeId = c.req.param("routeId") ?? "";
+        const before = (await safeRead(() => service.list(agentId)))?.find(
+          (r) => r.id === routeId,
+        );
+        if (before?.id.startsWith(PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX)) {
+          throw new NotFoundError("credential route not found");
+        }
+        await service.delete?.(agentId, routeId);
+        stageConfigAudit(c, { label: before?.name });
+      }),
   );
 
   // ─── MCP OAuth connect (mcp-oauth 1.3) ────────────────────────────────────

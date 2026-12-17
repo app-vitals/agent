@@ -9,11 +9,11 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
+import { PrismaAccountImageSource } from "./account-image-source.ts";
 import {
   AccountImageService,
   AccountRegistryService,
 } from "./account-images.ts";
-import { PrismaAccountImageSource } from "./account-image-source.ts";
 import { KubernetesAgentProvisioner } from "./agent-provisioner.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
 import { AgentService } from "./agents.ts";

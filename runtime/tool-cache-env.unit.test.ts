@@ -11,9 +11,9 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  runToolCacheStartup,
   TOOL_CACHE_DIRS,
   type ToolCacheEnv,
-  runToolCacheStartup,
 } from "./tool-cache-env.ts";
 
 let home: string;

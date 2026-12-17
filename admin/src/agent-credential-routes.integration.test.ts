@@ -16,8 +16,8 @@ import { AgentTokenService } from "./agent-tokens.ts";
 import { AgentService } from "./agents.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
-import { makeTokenCrypto } from "./token-crypto.ts";
 import { defaultAccountId } from "./test-support/fixture-account.ts";
+import { makeTokenCrypto } from "./token-crypto.ts";
 
 const TEST_DB = process.env.DATABASE_URL_ADMIN_TEST;
 const describeOrSkip = TEST_DB ? describe : describe.skip;
@@ -137,6 +137,31 @@ describeOrSkip("agent credential routes", () => {
     const text = await list.text();
     expect(text).not.toContain(SECRET);
     expect(text).toContain("***");
+  });
+
+  it("returns a deprecation warning for agent-env on create and update only", async () => {
+    const created = await create(envBody);
+    expect(created.status).toBe(201);
+    const body = (await created.json()) as {
+      route: { id: string };
+      warnings?: string[];
+    };
+    expect(body.warnings).toEqual([expect.stringContaining("deprecated")]);
+
+    const patched = await call(
+      ADMIN_KEY,
+      "PATCH",
+      `${base()}/${body.route.id}`,
+      { enabled: true },
+    );
+    expect(patched.status).toBe(200);
+    expect(
+      ((await patched.json()) as { warnings?: string[] }).warnings,
+    ).toEqual([expect.stringContaining("deprecated")]);
+
+    const literal = await create();
+    expect(literal.status).toBe(201);
+    expect(await literal.json()).not.toHaveProperty("warnings");
   });
 
   it("answers 409 for a duplicate name and 422 for invalid or unknown fields", async () => {

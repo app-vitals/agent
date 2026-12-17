@@ -5,6 +5,12 @@
  * Credentials come from the agent env bundle (`agent-env:KEY`), so tokens the
  * platform mints and rotates keep working with nothing re-entered.
  *
+ * Rolling deploys: runtimes run per-agent images that can lag admin, and a
+ * runtime built before `platform:NAME` support drops a route with that source
+ * (no broker route, real token left in child env). So these templates keep
+ * emitting `agent-env:KEY` until every runtime understands `platform:NAME`
+ * (lib/credential-source.ts); switch them then.
+ *
  * Platform routes are generated, not stored (CREDENTIAL-HIDING-10.1):
  * AgentCredentialRouteService.list and listResolved add every group's routes
  * for every agent, built here by `generatePlatformCredentialRoutes` from this

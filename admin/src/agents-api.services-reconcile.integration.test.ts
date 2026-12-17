@@ -15,12 +15,12 @@ import type { AdminDeps } from "./agents-api.ts";
 import { createAdminApp } from "./agents-api.ts";
 import { NotFoundError } from "./errors.ts";
 import { RecordedKubernetesClient } from "./kubernetes-client.ts";
-import { managedReconcileTargets } from "./startup-policy-reconcile.ts";
 import {
   serviceConnectionSecretName,
   serviceCredentialSecretName,
   serviceResourceName,
 } from "./service-manifests.ts";
+import { managedReconcileTargets } from "./startup-policy-reconcile.ts";
 
 const NS = "ns";
 const AGENT = "agent-a";

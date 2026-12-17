@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
-  captureChildFatal,
   type ChildSentryClient,
+  captureChildFatal,
   initChildSentry,
   installChildFatalHandlers,
   stripChildEvent,

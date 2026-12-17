@@ -166,6 +166,45 @@ describe("AdminCredentialRouteRegistry", () => {
     expect(logs.join("\n")).not.toContain(SECRET);
   });
 
+  it("logs the agent-env deprecation once per route name, never a value", async () => {
+    const literal = {
+      ...HTTP_ENV,
+      id: "r2",
+      name: "lit",
+      credential: { source: "literal", value: SECRET },
+    };
+    const f = fakeFetch(() => Response.json({ routes: [HTTP_ENV, literal] }));
+    const logs: string[] = [];
+    const reg = new AdminCredentialRouteRegistry({
+      ...base,
+      fetch: f.fn,
+      log: (m) => logs.push(m),
+    });
+    await reg.refresh();
+    await reg.refresh();
+    const dep = logs.filter((m) => m.includes("deprecated"));
+    expect(dep).toHaveLength(1);
+    expect(dep[0]).toContain('"tasks"');
+    expect(logs.join("\n")).not.toContain(SECRET);
+  });
+
+  it("does not log the deprecation for generated platform routes", async () => {
+    const platform = {
+      ...HTTP_ENV,
+      id: "platform:task-store",
+      name: "task-store",
+    };
+    const f = fakeFetch(() => Response.json({ routes: [platform] }));
+    const logs: string[] = [];
+    const reg = new AdminCredentialRouteRegistry({
+      ...base,
+      fetch: f.fn,
+      log: (m) => logs.push(m),
+    });
+    await reg.refresh();
+    expect(logs.filter((m) => m.includes("deprecated"))).toHaveLength(0);
+  });
+
   it("treats 404 (admin without the endpoint) as no routes", async () => {
     const f = fakeFetch(() => new Response("{}", { status: 404 }));
     const reg = new AdminCredentialRouteRegistry({ ...base, fetch: f.fn });
@@ -436,6 +475,27 @@ describe("toBrokerRoutes runtime env fallback", () => {
       credential: { source: "agent-env:SHIPWRIGHT_AGENT_API_KEY", value: null },
     };
     expect(toBrokerRoutes([route], sneaky)[0]?.credential).toBeNull();
+  });
+
+  it("fills platform sources from the runtime env where allowed", () => {
+    const platform = (name: string): ResolvedCredentialRoute => ({
+      ...HTTP_ENV,
+      name,
+      credential: { source: `platform:${name}`, value: null },
+    });
+    const env = {
+      ...runtimeEnv,
+      SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-key",
+    };
+    expect(toBrokerRoutes([platform("task-store")], env)[0]?.credential).toBe(
+      "runtime-ts-token",
+    );
+    expect(toBrokerRoutes([platform("chat")], env)[0]?.credential).toBe(
+      "runtime-chat-token",
+    );
+    // admin has no runtime fallback, and unknown names resolve to nothing.
+    expect(toBrokerRoutes([platform("admin")], env)[0]?.credential).toBeNull();
+    expect(toBrokerRoutes([platform("nope")], env)[0]?.credential).toBeNull();
   });
 
   it("does not apply to literal sources", () => {

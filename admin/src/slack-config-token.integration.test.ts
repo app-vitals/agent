@@ -6,9 +6,9 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
+import { SettingAccountRequiredError } from "./account-scoped-settings.ts";
 import type { Clock } from "./clock.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
-import { SettingAccountRequiredError } from "./account-scoped-settings.ts";
 import {
   isSlackConfigTokenRevokedError,
   SlackConfigRefreshTokenInvalidError,

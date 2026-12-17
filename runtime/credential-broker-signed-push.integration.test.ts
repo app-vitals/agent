@@ -12,9 +12,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { brokerPush } from "../scripts/signed-push-client.ts";
 import { fakeGitHub, git } from "../scripts/signed-push.fixtures.ts";
 import { signedPush } from "../scripts/signed-push.ts";
+import { brokerPush } from "../scripts/signed-push-client.ts";
 import {
   type BrokerRoute,
   serveCredentialBroker,

@@ -11,6 +11,14 @@
  *   bun admin/src/migrate-slack-runtime-credentials.ts --verify            # check the copy
  *   bun admin/src/migrate-slack-runtime-credentials.ts --rollback          # preview the rollback
  *   bun admin/src/migrate-slack-runtime-credentials.ts --rollback --apply  # restore the bundle, drop the record rows
+ *   bun admin/src/migrate-slack-runtime-credentials.ts --clear-bundle      # preview clearing bundle copies
+ *   bun admin/src/migrate-slack-runtime-credentials.ts --clear-bundle --apply  # delete bundle copies the record holds
+ *
+ * The same tool serves any record name: migrate-task-store-admin-token-credential.ts
+ * runs it for SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN through the `names`, `usage`
+ * and `label` options. --clear-bundle (a separate step, preview by default,
+ * --clear-bundle --apply to write) deletes a bundle copy only where the record
+ * already holds that name, once every runtime reads the record.
  *
  * The env bundle is left as it is by --apply: the runtime prefers the record
  * and falls back to the bundle. A record value that already differs from the
@@ -42,6 +50,8 @@ Usage:
   migrate-slack-runtime-credentials --verify            check every bundle token is in the record
   migrate-slack-runtime-credentials --rollback          preview the rollback (writes nothing)
   migrate-slack-runtime-credentials --rollback --apply  restore the bundle from the record, delete the record rows
+  migrate-slack-runtime-credentials --clear-bundle      preview clearing bundle copies the record holds (writes nothing)
+  migrate-slack-runtime-credentials --clear-bundle --apply  delete those bundle copies (rollback restores them)
   --agent ID                                            limit to one agent (any mode)
 
 Tokens (SLACK_BOT_TOKEN, SLACK_APP_TOKEN) are copied as they are, never
@@ -56,7 +66,12 @@ Exit codes: 0 done, 1 work remains or a check or agent failed,
 
 export class SlackMigrationUsageError extends Error {}
 
-export type SlackMigrationMode = "dry-run" | "apply" | "verify" | "rollback";
+export type SlackMigrationMode =
+  | "dry-run"
+  | "apply"
+  | "verify"
+  | "rollback"
+  | "clear-bundle";
 
 export interface SlackMigrationArgs {
   mode: SlackMigrationMode;
@@ -72,6 +87,7 @@ export function parseSlackMigrationArgs(argv: string[]): SlackMigrationArgs {
     apply?: boolean;
     verify?: boolean;
     rollback?: boolean;
+    "clear-bundle"?: boolean;
     agent?: string;
     help?: boolean;
   };
@@ -82,6 +98,7 @@ export function parseSlackMigrationArgs(argv: string[]): SlackMigrationArgs {
         apply: { type: "boolean", default: false },
         verify: { type: "boolean", default: false },
         rollback: { type: "boolean", default: false },
+        "clear-bundle": { type: "boolean", default: false },
         agent: { type: "string" },
         help: { type: "boolean", short: "h", default: false },
       },
@@ -98,6 +115,20 @@ export function parseSlackMigrationArgs(argv: string[]): SlackMigrationArgs {
     throw new SlackMigrationUsageError(
       "--verify cannot be combined with --apply or --rollback",
     );
+  }
+  const clear = values["clear-bundle"] === true;
+  if (clear && (values.verify || values.rollback)) {
+    throw new SlackMigrationUsageError(
+      "--clear-bundle cannot be combined with --verify or --rollback",
+    );
+  }
+  if (clear) {
+    return {
+      mode: "clear-bundle",
+      write: values.apply === true,
+      agentId,
+      help,
+    };
   }
   if (values.rollback) {
     return { mode: "rollback", write: values.apply === true, agentId, help };
@@ -130,6 +161,14 @@ export interface SlackMigrationPlan {
   differs: string[];
   /** Agents with record rows, for rollback: agent id -> values to restore. */
   toRestore: ValuesByAgent;
+  /** Bundle names the record already holds, for --clear-bundle: agent id -> names. */
+  toClear?: Map<string, string[]>;
+}
+
+function nameCount(names: Map<string, string[]> | undefined): number {
+  let n = 0;
+  for (const v of names?.values() ?? []) n += v.length;
+  return n;
 }
 
 function tokenCount(values: ValuesByAgent): number {
@@ -159,11 +198,18 @@ export function planSlackMigration(
       }
     }
   }
+  const toClear = new Map<string, string[]>();
+  for (const [agentId, bundleValues] of state.bundle) {
+    const held = Object.keys(bundleValues).filter(
+      (name) => state.record.get(agentId)?.[name] !== undefined,
+    );
+    if (held.length > 0) toClear.set(agentId, held.sort());
+  }
   const toRestore: ValuesByAgent = new Map();
   for (const [agentId, values] of state.record) {
     if (Object.keys(values).length > 0) toRestore.set(agentId, { ...values });
   }
-  return { toCopy, same, differs: [...differs].sort(), toRestore };
+  return { toCopy, same, differs: [...differs].sort(), toRestore, toClear };
 }
 
 export interface SlackMigrationReport {
@@ -218,6 +264,20 @@ export function formatSlackMigrationReport(
         `missing from the record: ${copyCount} token(s) for ${plan.toCopy.size} agent(s): ${ids(plan.toCopy.keys())}`,
       );
       break;
+    case "clear-bundle": {
+      const toClear = plan.toClear ?? new Map<string, string[]>();
+      lines.push(
+        report.write
+          ? "CLEARED (bundle copies deleted; the record holds the values, --rollback --apply restores them):"
+          : "CLEAR PREVIEW (nothing written; add --apply to clear the bundle copies):",
+      );
+      lines.push(
+        report.write
+          ? `cleared: ${report.written} bundle value(s) for ${toClear.size - report.failedAgents.length} agent(s): ${ids([...toClear.keys()].filter((a) => !report.failedAgents.includes(a)))}`
+          : `to clear: ${nameCount(toClear)} bundle value(s) for ${toClear.size} agent(s): ${ids(toClear.keys())}`,
+      );
+      break;
+    }
     case "rollback":
       lines.push(
         report.write
@@ -231,7 +291,7 @@ export function formatSlackMigrationReport(
       );
       break;
   }
-  if (report.mode !== "rollback") {
+  if (report.mode !== "rollback" && report.mode !== "clear-bundle") {
     lines.push(`already in the record: ${plan.same} token(s)`);
     lines.push(
       `record differs from the bundle (record kept): ${plan.differs.length} agent(s): ${ids(plan.differs)}`,
@@ -260,10 +320,7 @@ export function formatSlackMigrationReport(
 // Database part
 // ---------------------------------------------------------------------------
 
-/**
- * Reads and decrypts the rows of both stores for `names` (the Slack tokens by
- * default; the voice migration passes its own list).
- */
+/** Reads and decrypts the rows of both stores for `names` (default: the Slack tokens). */
 export async function readSlackMigrationState(
   db: PrismaClient,
   crypto: TokenCrypto,
@@ -327,7 +384,7 @@ export interface SlackMigrationOptions {
   mode: SlackMigrationMode;
   write: boolean;
   agentId?: string;
-  /** Credential names to move. Defaults to the Slack tokens. */
+  /** Record names to migrate; defaults to the Slack tokens. */
   names?: readonly string[];
 }
 
@@ -384,6 +441,30 @@ export async function runSlackMigration(
         report.written += Object.keys(values).length;
       } catch {
         // The error is dropped on purpose: a driver error can echo a value.
+        report.failedAgents.push(agentId);
+      }
+    }
+  }
+
+  if (options.mode === "clear-bundle" && options.write) {
+    for (const [agentId, names] of plan.toClear ?? []) {
+      try {
+        await db.$transaction(async (tx) => {
+          // Only names the record still holds: a record row deleted since the
+          // scan keeps its bundle copy.
+          const held = await tx.agentRuntimeCredential.findMany({
+            where: { agentId, name: { in: names } },
+            select: { name: true },
+          });
+          if (held.length !== names.length) {
+            throw new Error("record changed");
+          }
+          await tx.agentEnv.deleteMany({
+            where: { agentId, key: { in: names } },
+          });
+        });
+        report.written += names.length;
+      } catch {
         report.failedAgents.push(agentId);
       }
     }
@@ -450,9 +531,9 @@ export interface SlackMigrationCliDeps {
   keyHex?: string;
   stdout?: (line: string) => void;
   stderr?: (line: string) => void;
-  /** Credential names to move. Defaults to the Slack tokens. */
+  /** Record names to migrate; defaults to the Slack tokens. */
   names?: readonly string[];
-  /** Text printed for --help. Defaults to the Slack usage. */
+  /** Usage text for --help; defaults to the Slack usage. */
   usage?: string;
 }
 

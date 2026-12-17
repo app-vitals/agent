@@ -13,16 +13,12 @@
 import { PROGRESS_LABELS } from "@app-vitals/agent-lib/progress-phases";
 import { getOwnerAgentSpecialty } from "./account-agent-create.ts";
 import {
-  SOURCE_LABEL_CUSTOM,
-  sourceLabel,
-  type TemplateLayerLookup,
-} from "./agent-source-label.ts";
-import {
   type AgentServicesCardOptions,
   renderAgentServicesCard,
 } from "./admin-ui-allowed-services-pages.ts";
 import {
   type CredentialRouteItem,
+  type CredentialRoutesCardOptions,
   renderCredentialRoutesCard,
 } from "./admin-ui-credential-routes.ts";
 import {
@@ -55,6 +51,11 @@ import {
 } from "./admin-ui-styles.ts";
 import type { ManualStep } from "./agent-deletion-checklist.ts";
 import type { GitHubAppPrimary } from "./agent-github-apps.ts";
+import {
+  SOURCE_LABEL_CUSTOM,
+  sourceLabel,
+  type TemplateLayerLookup,
+} from "./agent-source-label.ts";
 import type {
   TemplateSettingDrift,
   TemplateSettingKey,
@@ -1490,6 +1491,9 @@ export const AGENT_POST_SECTIONS: Readonly<Record<string, AgentSection>> = {
   "/tools/:toolId/delete": "integrations",
   "/marketplaces": "integrations",
   "/marketplaces/delete": "integrations",
+  "/credential-routes": "environment",
+  "/credential-routes/:routeId/update": "environment",
+  "/credential-routes/:routeId/delete": "environment",
   "/mcp-servers": "integrations",
   "/mcp-servers/probe": "integrations",
   "/mcp-servers/:serverId/oauth/start": "integrations",
@@ -1622,6 +1626,8 @@ export interface RenderAgentDetailPageOptions {
   mcpServers?: McpServerItem[];
   /** The agent's credential routes; absent hides the Credential routes card. */
   credentialRoutes?: CredentialRouteItem[];
+  /** Controls and inline error of the Credential routes card. */
+  credentialRoutesCard?: CredentialRoutesCardOptions;
   /** Services card (AENV-2.4); absent hides it. */
   servicesCard?: AgentServicesCardOptions;
   /** OAuth probe/connect options for the MCP Servers card. */
@@ -2977,7 +2983,11 @@ export function renderAgentDetailPage(
     automation: cronJobsSection,
     environment: `${envVarsSection}${
       opts?.credentialRoutes
-        ? renderCredentialRoutesCard(opts.credentialRoutes, isAdmin)
+        ? renderCredentialRoutesCard(
+            opts.credentialRoutes,
+            isAdmin,
+            opts.credentialRoutesCard,
+          )
         : ""
     }${opts?.servicesCard ? renderAgentServicesCard(agent.id, opts.servicesCard) : ""}${reposSection}${sectionCards("environment")}${(opts?.configurationCardsHtml ?? []).join("")}`,
     integrations: `${toolsSection}${pluginsSection}${marketplacesSection}${

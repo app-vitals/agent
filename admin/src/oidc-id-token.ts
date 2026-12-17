@@ -12,8 +12,8 @@
  * as OidcIdTokenError. Error messages never include the token.
  */
 
-import { decodeHeader, verifyWithJwks } from "hono/utils/jwt/jwt";
 import type { HonoJsonWebKey } from "hono/utils/jwt/jws";
+import { decodeHeader, verifyWithJwks } from "hono/utils/jwt/jwt";
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 

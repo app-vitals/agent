@@ -15,15 +15,15 @@ import {
   sweepRouteAuth,
 } from "@app-vitals/agent-lib/route-auth-sweep";
 import { sign } from "hono/jwt";
-import { createAccountImagesApp } from "./account-images-api.ts";
 import { createAccountAllowedServicesApp } from "./account-allowed-services-api.ts";
+import { createAccountImagesApp } from "./account-images-api.ts";
 import { createAccountRepoLookupApp } from "./account-repo-lookup-api.ts";
 import { createAccountsApp } from "./accounts-api.ts";
 import { createAgentTemplatesApp } from "./agent-templates-api.ts";
-import { createAuditEventsApp } from "./audit-events-api.ts";
-import { createGithubEnterpriseApp } from "./github-enterprise-api.ts";
 import { parseAdminApiKeys } from "./api-auth.ts";
+import { createAuditEventsApp } from "./audit-events-api.ts";
 import type { CallerScope } from "./caller-scope.ts";
+import { createGithubEnterpriseApp } from "./github-enterprise-api.ts";
 import { createPrincipalsApp } from "./principals-api.ts";
 
 const sessionSecret = "s".repeat(32);

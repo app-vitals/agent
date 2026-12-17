@@ -17,8 +17,8 @@ import {
   SUGGESTED_SERVICES,
 } from "./account-allowed-services.ts";
 import type { AccountRegistryService } from "./account-images.ts";
-import type { AccountServiceAllowlist } from "./account-service-allowlist.ts";
 import type { AccountMemberService } from "./account-members.ts";
+import type { AccountServiceAllowlist } from "./account-service-allowlist.ts";
 import type { AccountService } from "./accounts.ts";
 import type { AdminUIEnv } from "./admin-ui.ts";
 import {
@@ -26,9 +26,9 @@ import {
   selectedSingleAdminAccountId,
 } from "./admin-ui-account-selection.ts";
 import {
-  ADMIN_ALLOWED_SERVICES_PATH as BASE,
   type AllowedServicePreview,
   type AllowedServicesPageOpts,
+  ADMIN_ALLOWED_SERVICES_PATH as BASE,
   renderAllowedServicesPage,
 } from "./admin-ui-allowed-services-pages.ts";
 import type { SettingsNav } from "./admin-ui-settings-layout.ts";

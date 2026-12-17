@@ -56,6 +56,28 @@ describe("child env broker routing in a real child", () => {
     }
   });
 
+  test("platform source yields the same child env as agent-env", async () => {
+    resetChildEnvWarning();
+    const run = async (credentialSource: string) => {
+      setChildEnvBrokerRouting(
+        toChildEnvRouting(
+          [
+            {
+              name: "task-store",
+              upstream: "https://ts.example.com/",
+              credentialSource,
+            },
+          ],
+          3462,
+        ),
+      );
+      return printEnv(buildChildEnv(BASE));
+    };
+    expect(await run("platform:task-store")).toEqual(
+      await run("agent-env:SHIPWRIGHT_TASK_STORE_TOKEN"),
+    );
+  });
+
   test("an enabled route is always redirected to the broker in a real child", async () => {
     resetChildEnvWarning();
     setChildEnvBrokerRouting(
