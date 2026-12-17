@@ -431,3 +431,80 @@ Safe to deploy standalone: yes for both (7.1 is an additive export; 7.2 changes 
 Not carried: none.
 
 HITL scan: no tasks require human steps.
+
+## Pass 8 — 2026-12-16 — specs 7
+
+Spec: `SPEC-0007.md` (spec 7; roadmap phase 7). Task ids use milestone 8 because pass 7 (a no-spec follow-up after phase 6, tasks 7.1 and 7.2) took milestone 7. Phases 1 to 6 are shipped.
+
+### Design
+
+**Approach.** Generalize the template `setting` item from a boolean to a typed value through one field registry, record per agent which template value was last applied, and let Sync decide per field with a three-way comparison so nothing changed on the agent is overwritten. Then add the policy fields, repos, image and services to the registry one at a time, and add a coverage manifest that classifies every agent column and child table, with a test that fails on an unclassified one.
+
+**Registry, payload and record (task 8.1).** A new module `admin/src/agent-template-fields.ts` holds one entry per template-able agent field: key, value type (boolean, integer, text, list or structured), a validator, how to read the field from an agent and how to build the agent update that writes it. `agent-template-items.ts` derives `TEMPLATE_SETTING_KEYS`, `isTemplateSettingKey` and the item validation from it (the exports stay, so nothing outside changes), and the template API validates a `setting` item's value with the field's validator (422 on invalid). The two existing boolean settings move into it unchanged. A new nullable column on `Agent` (for example `templateApplied`, JSON) stores the template value last applied per key; the migration is additive and nullable with no backfill. `createAgent` seeding (`resolveSettings`) writes the field values and the record. A pure function classifies each field from the template value, the agent value and the recorded value: apply (agent equals recorded, template differs), leave (agent differs from recorded: changed on the agent), adopt (no record and agent equals template: record it), unchanged. `computeTemplateSettingDrift` (used by the reconcile preview and sync from spec 6 and by the agent page's drift notice) is superseded by this classification (the internal function is replaced; the public type is kept, see Breaking Change Safety); sync applies only apply and adopt, the preview lists all four with the left-alone ones counted as customized. This closes the gap where sync overwrote a setting changed on purpose.
+
+**Coverage manifest (task 8.2).** `admin/src/agent-template-coverage.ts` lists every `Agent` scalar and relation (read from the Prisma model at test time) with a status (`template`, `planned` for phase 8 items, or `excluded`), the agent tab it appears on and, for excluded entries, a reason. A unit test enumerates the Prisma datamodel for `Agent` and fails when a field or child relation is missing from the manifest, when an entry names a field that no longer exists, when an excluded entry has no reason, and when a `template` entry has no registry field or template item kind behind it. The template page gains a collapsed "Not in templates, and why" note rendered from the manifest, grouped by tab. The inventory in the spec is the initial content.
+
+**Fields (tasks 8.3 to 8.6).** Each field is a registry entry plus a template page editor, a line in the preview and sync classification, a label on the agent page, and a flip of its manifest row to `template`.
+- 8.3 policy fields: auto-post reviews, allow self-review, cleanup merged worktrees, minimum confidence, maximum findings, cleanup after days, review retention days. The validators are extracted from the agent update schema in `agents-api.ts` and shared, so the template save and the agent API cannot disagree. Editors go on the Policy card of the template page; the agent Policy card shows Template or Custom per field from the applied record.
+- 8.4 repos: a new `repo` item kind (key `org/repo`, validated like the agent's repo list). Creation adds the template repos. The applied record holds the repo list last applied. Sync adds only template repos that are missing from the agent and not in the applied record; a repo that is in the record but missing on the agent was removed on the agent on purpose and is reported as left alone (removed on the agent), never re-added. Sync never removes a repo; a repo applied earlier and no longer in the template shows in the preview as "no longer in template; remove it manually", so the repo removal open-work check is never bypassed. The Environment & repos card of the template page gets the repo editor; the agent repos card labels each repo Template (in the applied list) or Custom.
+- 8.5 image: registry field `imageId`. Saving the template checks the image belongs to the template's account (422 otherwise). Creation passes the value into the existing create path; sync and the "apply" path reuse the same service the agent image API uses, including the workload update and its warning. An image later deleted from the account is a preview conflict and is not applied. The template page gets an image select (account images only).
+- 8.6 services: registry field `services` (the compose-style text the agent API accepts). Saving checks it parses and passes the account allowlist; applying re-runs the existing parse, allowlist and digest-pinning pipeline, and an image no longer allowed is a preview conflict. The template page gets a text editor on the Environment & repos card.
+
+**Layers/tests.** Per the spec: unit for the registry validators, the classification function and the manifest guard; integration with a real database for creation seeding with the record, sync classification outcomes, image account check, services allowlist conflict, repos add-only, and preview equals sync; smoke for the template save routes and page per viewer; e2e through the existing real specs. Existing tests that assume a boolean-only `setting` payload are updated, not deleted.
+
+**Assumptions to flag.**
+- Settings stay creation-time plus manual Sync; template edits still do not propagate to existing agents' settings automatically (unchanged).
+- With no record (all existing agents), a differing value is treated as changed on the agent and left alone; a matching value is recorded. The first sync therefore changes nothing that differs.
+- The applied-values record is one JSON column, not one column per field, so adding a field later needs no migration.
+
+### Breaking Change Safety
+
+- Additive: a nullable column, a new item kind, new registry exports. The existing `setting` payload `{ value: boolean }` stays valid for the two existing keys. `TEMPLATE_SETTING_KEYS` and `isTemplateSettingKey` stay exported and are derived from the registry; `computeTemplateSettingDrift` is replaced internally by the classification, with its callers updated in 8.1 in the same change (atomic): `admin-ui.ts` (`templateSettingDrift`, two call sites), `admin-ui-pages.ts` (drift notice), `agent-template-reconcile.ts`, and their tests. The `TemplateSettingDrift` type and the optional `templateSettingDrift?` member of `RenderAgentDetailPageOptions` are public: `renderAgentDetailPage` and the type are exported from the `./ui` entrypoint (`admin-ui-pages.ts`, `entrypoints/ui.ts`). They are therefore kept, with `templateSettingDrift?` marked `@deprecated`, and the new classification is added alongside as a new optional member, so existing callers of `renderAgentDetailPage` keep compiling; removal is left to a later breaking release. No hit in the shipwright repo (grep).
+- The new column is nullable with no constraint and no backfill, so no live-data check is needed; existing rows read as "no record".
+- New `repo` kind: it is introduced together with the code that validates, seeds and reconciles it (8.4), so no release has to read a `repo` item without handling it.
+
+### Tasks
+
+| Task | Repo | Depends on | Complexity |
+|---|---|---|---|
+| config-ux-8.1 | agent | — | 5 (opus) |
+| config-ux-8.2 | agent | 8.1 | 3 (sonnet) |
+| config-ux-8.3 | agent | 8.2 | 4 (sonnet) |
+| config-ux-8.4 | agent | 8.3 | 4 (sonnet) |
+| config-ux-8.5 | agent | 8.3 | 4 (sonnet) |
+| config-ux-8.6 | agent | 8.5 | 4 (sonnet) |
+| config-ux-8.7 | agent | 8.4, 8.6 | 3 (sonnet) |
+| config-ux-8.8 | agent | 8.4, 8.6 | 2 (haiku) |
+
+### Dependency Map
+
+```
+[START]
+  └─ config-ux-8.1: typed settings, applied-values record, three-way sync (no deps)
+        └─ config-ux-8.2: coverage manifest, guard test, note (needs 8.1)
+              └─ config-ux-8.3: policy fields (needs 8.2)
+                    ├─ config-ux-8.4: repos (needs 8.3)
+                    │     ├─ config-ux-8.7: e2e (needs 8.4, 8.6)
+                    │     └─ config-ux-8.8: docs (needs 8.4, 8.6)
+                    └─ config-ux-8.5: image (needs 8.3)
+                          └─ config-ux-8.6: services (needs 8.5)
+                                ├─ config-ux-8.7
+                                └─ config-ux-8.8
+```
+
+| Task | Depends on | Blocks | HITL |
+|---|---|---|---|
+| config-ux-8.1 | — | 8.2 | |
+| config-ux-8.2 | 8.1 | 8.3 | |
+| config-ux-8.3 | 8.2 | 8.4, 8.5 | |
+| config-ux-8.4 | 8.3 | 8.7, 8.8 | |
+| config-ux-8.5 | 8.3 | 8.6 | |
+| config-ux-8.6 | 8.5 | 8.7, 8.8 | |
+| config-ux-8.7 | 8.4, 8.6 | — | |
+| config-ux-8.8 | 8.4, 8.6 | — | |
+
+Safe to deploy standalone: yes for every task given the ordering above (additive; the internal drift function is replaced together with its callers in 8.1, and the public `templateSettingDrift?` option stays as a deprecated member).
+
+Not carried: none. Success Criteria map to tasks: typed settings, record and no-overwrite sync (8.1); manifest and reasons for exclusions (8.2); policy fields (8.3); repos add-only (8.4); image account check and conflict (8.5); services allowlist conflict (8.6); preview equals sync and end-to-end behavior (8.1 integration tests, 8.7). Priorities and Sequence: registry and record first (8.1), manifest next (8.2), then the fields in order policy, repos, image, services, e2e and docs last (8.7, 8.8).
+
+HITL scan: no tasks require human steps.
