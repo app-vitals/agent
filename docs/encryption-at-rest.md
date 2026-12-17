@@ -56,6 +56,20 @@ bun admin/src/migrate-task-store-admin-token-credential.ts --rollback --apply   
 
 The modes, `--agent ID`, exit codes and output rules are those above: values are copied without rotation, `--apply` leaves the bundle unchanged, and nothing prints a value. `--clear-bundle` is a separate step to run once every runtime image reads the record; it deletes a bundle value only where the record holds that name (one transaction per agent) and leaves the rest. `--rollback --apply` restores the bundle from the record, so it works after the bundle was cleared.
 
+## Credential routes: moving from `agent-env:KEY` to a literal
+
+`admin/src/migrate-credential-route-sources.ts` moves each agent's `agent-env:KEY` credential routes to an encrypted literal without rotating the value. Same environment as the Slack tool (`DATABASE_URL_SHIPWRIGHT_ADMIN`, `SHIPWRIGHT_ENCRYPTION_KEY`); every mode needs the key because values are decrypted to verify.
+
+```bash
+bun admin/src/migrate-credential-route-sources.ts                      # dry run, writes nothing
+bun admin/src/migrate-credential-route-sources.ts --apply              # copy, switch to literal, verify
+bun admin/src/migrate-credential-route-sources.ts --apply --clear      # also remove env vars no agent-env route uses
+bun admin/src/migrate-credential-route-sources.ts --rollback           # preview the rollback
+bun admin/src/migrate-credential-route-sources.ts --rollback --apply   # routes back to agent-env:KEY, env var re-set from the literal
+```
+
+`--agent ID` limits any mode to one agent; `--clear` alone previews. A migrated route keeps its former key in `sourceRef` as the rollback marker, so rollback works after a clear, re-setting the env var (as a secret) from the stored literal; editing a route through the API drops the marker and rollback then leaves it alone. Clearing only removes a key once no route of that agent still names it (a template-sourced key becomes a disabled tombstone with a blanked value, as deleting it through the API does, so a later template reconcile does not re-create it). A platform token var (`SHIPWRIGHT_TASK_STORE_TOKEN`, `SHIPWRIGHT_AGENT_TOOLS_API_KEY`, `SHIPWRIGHT_CHAT_SERVICE_TOKEN`) is never cleared, because the generated task-store, admin and chat routes read it from the env. Until `--clear` removes it, a migrated key's env var stays set and reaches child processes unmasked: a literal route has no token var, so child-env no longer swaps it for the broker placeholder (the report says so after a switch without `--clear`). A route whose env var is unset is skipped and reported (exit 1). One transaction per agent, verified by decrypting. Output carries counts, agent ids and env key names only, never a value. Exit codes as above.
+
 ## Ciphertext format
 
 `iv:ciphertext:authTag`, three colon-separated hex parts: a 12-byte IV (24 hex characters), the ciphertext, and a 16-byte tag (32 hex characters). The key is 64 hex characters (32 bytes); generate one with `openssl rand -hex 32`. Any stored value not of this shape counts as plaintext, including values that merely contain colons.
