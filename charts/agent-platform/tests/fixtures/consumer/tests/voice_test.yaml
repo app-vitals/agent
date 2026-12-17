@@ -44,7 +44,7 @@ tests:
           value: r-shipwright-whisper
       - equal:
           path: spec.template.spec.containers[0].image
-          value: onerahmet/openai-whisper-asr-webservice:v2.0.1
+          value: ghcr.io/app-vitals/mirror/onerahmet/openai-whisper-asr-webservice:v2.0.1@sha256:fd36d1c44e4509720b0c4c578e62b62d72b76be194a79a680958b2a548d4070b
       - equal:
           path: spec.template.spec.containers[0].ports[0].containerPort
           value: 9000

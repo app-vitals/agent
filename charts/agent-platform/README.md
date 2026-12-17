@@ -122,7 +122,7 @@ off). A consumer calls it from a one-line file under its own `templates/`, e.g.
   `whisper.service`. The pod runs non-root with `HOME=/cache` on an `emptyDir`
   and a readiness probe on `GET /health`, so an `agent.voice.whisper.image`
   override must serve `/health` (the default is
-  `onerahmet/openai-whisper-asr-webservice:v2.0.1`).
+  `ghcr.io/app-vitals/mirror/onerahmet/openai-whisper-asr-webservice:v2.0.1`).
 - Voice (`agent.voice.enabled`): `voice.secret`
 
 They read the consumer's `chat.*`, `agent.voice.*`, `cloudSqlProxy.*`,
