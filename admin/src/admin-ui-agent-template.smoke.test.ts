@@ -632,9 +632,10 @@ describe("sync with template (preview and apply)", () => {
     systemCrons: { created: 0, updated: 0, deleted: 0 },
     conflicts: [{ kind: "cron", key: "nightly", reason: "cron_name_conflict" }],
     toolsEmptyGuarded: false,
-    settingDrift: [
+    settings: [
       {
         key: "restrictSlackToMembers",
+        action: "apply",
         agentValue: false,
         templateValue: true,
       },
@@ -655,8 +656,7 @@ describe("sync with template (preview and apply)", () => {
     const previews: string[] = [];
     const fake = fakeAgentsApi();
     const base = detailDeps({ agentsApi: fake.api, detached: over.detached });
-    const drift =
-      over.drift === false ? [] : PREVIEW_RESULT.settingDrift.slice();
+    const drift = over.drift === false ? [] : PREVIEW_RESULT.settings.slice();
     const deps = makeMockDeps({
       ...base,
       agentsApi: fake.api,
@@ -667,7 +667,15 @@ describe("sync with template (preview and apply)", () => {
         ...base.agentService,
         getDetail: async (id: string) => {
           const detail = await base.agentService.getDetail(id);
-          return detail && { ...detail, accountId: "acct-1" };
+          // The agent still holds the value last applied from the template,
+          // so the template's differing value is an "apply".
+          return (
+            detail && {
+              ...detail,
+              accountId: "acct-1",
+              templateApplied: { restrictSlackToMembers: false },
+            }
+          );
         },
       },
       templateReconcile: over.noEngine
@@ -678,12 +686,12 @@ describe("sync with template (preview and apply)", () => {
             preview: async (id: string) => {
               previews.push(id);
               if (over.throws) throw new Error("preview boom");
-              return { ...PREVIEW_RESULT, settingDrift: drift };
+              return { ...PREVIEW_RESULT, settings: drift };
             },
             sync: async (id: string) => {
               syncs.push(id);
               if (over.throws) throw new Error("sync boom");
-              return { ...PREVIEW_RESULT, settingDrift: drift };
+              return { ...PREVIEW_RESULT, settings: drift };
             },
           } as never),
     } as never);

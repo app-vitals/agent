@@ -100,6 +100,9 @@ model Agent {
   // ATP-1.1: true once the agent stops following its template (template
   // changes no longer reach its source="template" rows). Additive, default false.
   templateDetached       Boolean  @default(false)
+  // CFGUX-8.1: the template value last applied per setting key (JSON object,
+  // key -> value). Null for agents with no record. Additive, nullable, no backfill.
+  templateApplied        Json?
   // AENV-1.1: the account image this agent runs, if one is assigned. Nullable/
   // additive; deleting the image is refused at the service layer while any
   // agent points at it (the FK only nulls this as a backstop).
