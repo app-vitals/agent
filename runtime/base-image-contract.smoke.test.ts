@@ -138,7 +138,7 @@ describe.skipIf(!BASE_IMAGE)("agent base-image contract", () => {
     );
   }, 60_000);
 
-  test("image ships the base tools (python3 pip/venv/uv, pnpm, yarn, ripgrep, yq, wget, zip, procps, file, bc, xxd, psql, redis-cli)", () => {
+  test("image ships the base tools (python3 pip/venv/uv, pnpm, yarn, ripgrep, yq, wget, zip, procps, file, bc, xxd, psql, redis-cli, gitleaks)", () => {
     const checks = [
       "python3 --version",
       "python3 -m pip --version",
@@ -157,6 +157,7 @@ describe.skipIf(!BASE_IMAGE)("agent base-image contract", () => {
       "xxd -v",
       "psql --version",
       "redis-cli --version",
+      "gitleaks version",
     ];
     for (const check of checks) {
       const run = docker([
@@ -308,6 +309,40 @@ describe("runtime Dockerfile Piper download", () => {
       );
     expect(sh("amd64").stdout.toString().trim()).toBe("x86_64");
     expect(sh("arm64").stdout.toString().trim()).toBe("aarch64");
+    const bad = sh("riscv64");
+    expect(bad.exitCode).toBe(1);
+    expect(bad.stderr.toString()).toContain("Unsupported architecture");
+  });
+});
+
+describe("runtime Dockerfile gitleaks download", () => {
+  const dockerfile = readFileSync(join(import.meta.dir, "Dockerfile"), "utf8");
+
+  test("verifies the sha256 checksum before extracting the archive", () => {
+    expect(dockerfile).toMatch(/^ARG GITLEAKS_VERSION=\S+$/m);
+    expect(dockerfile).toMatch(/^ARG GITLEAKS_SHA256_AMD64=[0-9a-f]{64}$/m);
+    expect(dockerfile).toMatch(/^ARG GITLEAKS_SHA256_ARM64=[0-9a-f]{64}$/m);
+    const verify = dockerfile.indexOf('echo "${GL_SHA256}  /tmp/${archive}" | sha256sum -c -');
+    const extract = dockerfile.indexOf("tar -xzf \"/tmp/${archive}\" -C /usr/local/bin gitleaks");
+    expect(verify).toBeGreaterThan(-1);
+    expect(extract).toBeGreaterThan(verify);
+  });
+
+  test("shell mapping selects the right archive and checksum and rejects others", () => {
+    const case_ = [...dockerfile.matchAll(/RUN (case [\s\S]*?esac)/g)]
+      .map((m) => m[1])
+      .find((block) => block.includes("GL_ARCH")) as string;
+    const sh = (arch: string) =>
+      Bun.spawnSync(
+        [
+          "sh",
+          "-c",
+          `GITLEAKS_SHA256_AMD64=sha-amd64; GITLEAKS_SHA256_ARM64=sha-arm64; dpkg() { echo ${arch}; }; ${case_.replace(/\\\n/g, "\n")}; echo "$GL_ARCH $GL_SHA256"`,
+        ],
+        { stdout: "pipe", stderr: "pipe" },
+      );
+    expect(sh("amd64").stdout.toString().trim()).toBe("x64 sha-amd64");
+    expect(sh("arm64").stdout.toString().trim()).toBe("arm64 sha-arm64");
     const bad = sh("riscv64");
     expect(bad.exitCode).toBe(1);
     expect(bad.stderr.toString()).toContain("Unsupported architecture");
