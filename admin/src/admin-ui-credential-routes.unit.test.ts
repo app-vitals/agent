@@ -168,6 +168,45 @@ describe("renderCredentialRoutesCard: viewer-dependent listing", () => {
   });
 });
 
+describe("renderCredentialRoutesCard: agent-env deprecation notice", () => {
+  const route = (credentialSource: string): CredentialRouteItem => ({
+    name: "widgets",
+    kind: "http",
+    upstream: "https://widgets.example.com",
+    credentialSource,
+    generated: false,
+    available: true,
+  });
+  const ID = 'id="credential-routes-agent-env-deprecation"';
+
+  it("shows the notice when a route uses an agent-env source", () => {
+    const html = renderCredentialRoutesCard(
+      [route("literal"), route("agent-env:WIDGETS_KEY")],
+      false,
+    );
+    expect(html).toContain(ID);
+    expect(html).toContain("deprecated");
+  });
+
+  it("shows no notice for other sources or no routes", () => {
+    for (const routes of [
+      [route("literal"), route("github-app"), route("platform:admin")],
+      [],
+    ]) {
+      expect(renderCredentialRoutesCard(routes, true)).not.toContain(ID);
+    }
+  });
+
+  it("ignores generated agent-env routes, for admins too", () => {
+    const routes = [
+      { ...route("agent-env:SHIPWRIGHT_TASK_STORE_TOKEN"), generated: true },
+      route("literal"),
+    ];
+    expect(renderCredentialRoutesCard(routes, false)).not.toContain(ID);
+    expect(renderCredentialRoutesCard(routes, true)).not.toContain(ID);
+  });
+});
+
 describe("renderCredentialRoutesCard: manage controls", () => {
   const OPTS = { agentId: "agent-1", canManage: true };
   const custom: CredentialRouteItem = {

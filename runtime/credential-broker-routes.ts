@@ -161,6 +161,7 @@ export class AdminCredentialRouteRegistry {
   private readonly runtimeEnv?: Readonly<Record<string, string>>;
   private readonly fetchFn: typeof fetch;
   private readonly log: (message: string) => void;
+  private readonly deprecationLogged = new Set<string>();
   private current: BrokerRoute[] = [];
   private key = JSON.stringify([]);
 
@@ -240,7 +241,23 @@ export class AdminCredentialRouteRegistry {
       );
       return null;
     }
+    this.logDeprecations(routes);
     return toBrokerRoutes(routes, this.runtimeEnv);
+  }
+
+  /** One line per route name, once per registry; names only, never values. */
+  private logDeprecations(routes: readonly ResolvedCredentialRoute[]): void {
+    for (const r of routes) {
+      if (!r.credential.source.startsWith(AGENT_ENV_SOURCE_PREFIX)) continue;
+      // Generated platform routes stay agent-env until runtimes understand
+      // `platform:NAME`; operators cannot change them, so do not nag.
+      if (r.id.startsWith("platform:")) continue;
+      if (this.deprecationLogged.has(r.name)) continue;
+      this.deprecationLogged.add(r.name);
+      this.log(
+        `credential-broker: route "${r.name}" uses the deprecated agent-env credential source`,
+      );
+    }
   }
 }
 

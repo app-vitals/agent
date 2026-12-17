@@ -15,6 +15,7 @@
 import { credentialSourceTokenVar } from "@app-vitals/agent-lib/credential-source";
 import { escapeHtml } from "./admin-ui-styles.ts";
 import {
+  AGENT_ENV_DEPRECATION_WARNING,
   type AgentCredentialRouteView,
   CREDENTIAL_ROUTE_KINDS,
   type CredentialRouteKind,
@@ -202,11 +203,19 @@ export function renderCredentialRoutesCard(
         </div>
       </details>`
       : "";
+  // Generated routes stay agent-env by design and cannot be edited, so only
+  // custom routes count toward the notice.
+  const deprecation = custom.some((r) =>
+    r.credentialSource.startsWith("agent-env:"),
+  )
+    ? `
+      <p class="empty-state" id="credential-routes-agent-env-deprecation">${AGENT_ENV_DEPRECATION_WARNING}</p>`
+    : "";
   const error = opts?.error
     ? `<div class="alert alert-error" id="credential-routes-error">${escapeHtml(opts.error)}</div>`
     : "";
   return `<div class="card" id="credential-routes-card">
-      <div class="card-title">Credential routes</div>${error}
+      <div class="card-title">Credential routes</div>${deprecation}${error}
       <div class="data-table-wrapper">
         <table class="data-table" id="credential-routes-table">
           ${tableHead(manage)}
