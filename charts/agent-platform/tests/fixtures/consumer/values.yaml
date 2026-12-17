@@ -24,7 +24,8 @@ global:
   # "docker.io", "localhost:5000"). This avoids double-prefixing the
   # ghcr.io/app-vitals defaults (which would render registry/ghcr.io/...). Only
   # BARE repository names (no registry host, e.g. an override like
-  # "shipwright-admin", or the whisper "onerahmet/..." image) receive the prefix.
+  # "shipwright-admin" or a whisper override like "onerahmet/...") receive the
+  # prefix. The whisper image follows the same rule.
   imageRegistry: ""
   # -- Global image pull secrets (list of secret names) applied to all pods.
   imagePullSecrets: []
@@ -676,7 +677,7 @@ agent:
       # not float to :latest; the plain-text /asr contract is tightly coupled to
       # this tag and a silent image update on helm upgrade can break it.
       # An override must serve GET /health (the readiness probe targets it).
-      image: onerahmet/openai-whisper-asr-webservice:v2.0.1
+      image: ghcr.io/app-vitals/mirror/onerahmet/openai-whisper-asr-webservice:v2.0.1@sha256:fd36d1c44e4509720b0c4c578e62b62d72b76be194a79a680958b2a548d4070b
       # -- Service exposing the Whisper pod in-cluster. The container listens on
       # 9000 (the image default); the Service port becomes WHISPER_SERVICE_URL.
       service:
@@ -832,8 +833,8 @@ postgresql:
   # target. See README "Bitnami registry risk" for the full explanation and how
   # to re-pin when bumping further.
   image:
-    registry: docker.io
-    repository: bitnami/postgresql
+    registry: ghcr.io
+    repository: app-vitals/mirror/bitnami/postgresql
     digest: sha256:b69d1fca390fb131639e86e820f248acfc5d911339dc884796f8009260c598d7
   auth:
     # -- Default database name created on first boot.
