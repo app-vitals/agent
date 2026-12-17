@@ -105,6 +105,11 @@ describe("auditOutcome", () => {
   it("a redirect carrying an error is skipped (validation)", () => {
     expect(o(302, "/admin/agents/a1/environment?error=bad")).toBeNull();
   });
+  it("a redirect carrying a card-scoped routeError is skipped", () => {
+    expect(
+      o(302, "/admin/agents/a1/environment?routeError=upstream+is+required"),
+    ).toBeNull();
+  });
   it("honours a custom login path", () => {
     expect(
       auditOutcome({ status: 302, location: "/signin", loginPath: "/signin" }),
