@@ -508,3 +508,31 @@ Safe to deploy standalone: yes for every task given the ordering above (additive
 Not carried: none. Success Criteria map to tasks: typed settings, record and no-overwrite sync (8.1); manifest and reasons for exclusions (8.2); policy fields (8.3); repos add-only (8.4); image account check and conflict (8.5); services allowlist conflict (8.6); preview equals sync and end-to-end behavior (8.1 integration tests, 8.7). Priorities and Sequence: registry and record first (8.1), manifest next (8.2), then the fields in order policy, repos, image, services, e2e and docs last (8.7, 8.8).
 
 HITL scan: no tasks require human steps.
+
+## Pass 9 — 2026-12-17 — follow-up to pass 8 (no new spec)
+
+Dependency-contract follow-up for the breaking contract changes in 8.4 (repos template kind, openapi enum `repo`, `resolveRepos` on the admin deps) and 8.5 (`image_deleted` conflict reason). The breaking-change gate requires one task per downstream consumer repo that depends on the originating task `@released`. Consumers come from the conductor lookup for this repo.
+
+### Design
+
+Each consumer upgrades to the first platform release that contains both 8.4 and 8.5. No code in this repo changes.
+
+- `app-vitals/shipwright` pins `@app-vitals/agent-*` in its package.json files and keeps `PLATFORM_VERSION` in `agent/Dockerfile` equal to the `@app-vitals/agent-lib` pin. Both move together.
+- `app-vitals/specialists` builds `FROM ghcr.io/app-vitals/agent:${BASE_TAG}` in `image/Dockerfile`. Only `BASE_TAG` moves.
+
+### Tasks
+
+| Task | Repo | Branch | Depends on |
+|---|---|---|---|
+| config-ux-9.1 | app-vitals/shipwright | chore/platform-release | config-ux-8.4@released, config-ux-8.5@released |
+| config-ux-9.2 | app-vitals/specialists | chore/agent-base-tag | config-ux-8.4@released, config-ux-8.5@released |
+
+Safe to deploy standalone: yes (version bumps only; each waits for both releases).
+
+### Decision Log
+
+- Gate edges: `@released` verified reachable, since tasks in this repo reach released (for example config-ux-1.1).
+- Spec link: every config-ux spec is already planned; tasks attach to spec 7 as pass 8 did, with no new spec.
+- Priority: medium on both.
+
+HITL scan: no tasks require human steps.
