@@ -34,6 +34,7 @@ const COLUMN_ALLOWLIST = new Set([
   "admin/src/admin-ui-pages.ts",
   "admin/src/admin-ui-templates-pages.ts",
   "admin/src/admin-ui.ts",
+  "admin/src/agent-template-coverage.ts",
   "admin/src/agent-template-fields.ts",
   "admin/src/agents-api.ts",
   "admin/src/agents.ts",

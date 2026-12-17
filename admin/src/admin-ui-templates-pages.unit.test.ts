@@ -5,8 +5,10 @@
 
 import { describe, expect, it } from "bun:test";
 import { phaseMethodologyPayloadFromForm } from "./admin-ui-templates.ts";
+import type { TemplateCoverageEntry } from "./agent-template-coverage.ts";
 import {
   managedByBadge,
+  renderNotInTemplatesNote,
   renderTemplatesPage,
   type TemplatesPageOpts,
 } from "./admin-ui-templates-pages.ts";
@@ -421,5 +423,71 @@ describe("renderTemplatesPage Built-in rows", () => {
       override: "cron:missing",
     });
     expect(bad).not.toContain('value="missing"');
+  });
+});
+
+describe("renderNotInTemplatesNote (CFGUX-8.2)", () => {
+  const manifest: TemplateCoverageEntry[] = [
+    {
+      name: "slackId",
+      kind: "column",
+      status: "excluded",
+      tab: "general",
+      reason: "Agent <identity>",
+    },
+    {
+      name: "tokens",
+      kind: "relation",
+      status: "excluded",
+      tab: "access",
+      reason: "Per-agent credentials",
+    },
+    {
+      name: "snap",
+      kind: "relation",
+      status: "excluded",
+      tab: "none",
+      reason: "Runtime state",
+    },
+    { name: "repos", kind: "column", status: "planned", tab: "environment" },
+    {
+      name: "tools",
+      kind: "relation",
+      status: "template",
+      tab: "integrations",
+      itemKind: "tool",
+    },
+  ];
+
+  it("renders a collapsed details with excluded entries grouped by tab", () => {
+    const html = renderNotInTemplatesNote(manifest);
+    expect(html).toContain("<details");
+    expect(html).not.toContain("<details open");
+    expect(html).toContain("Not in templates, and why");
+    expect(html.indexOf("Overview")).toBeLessThan(
+      html.indexOf("Access &amp; identity"),
+    );
+    expect(html.indexOf("Access &amp; identity")).toBeLessThan(
+      html.indexOf("Not on a tab"),
+    );
+    expect(html).toContain("<code>slackId</code>: Agent &lt;identity&gt;");
+    expect(html).toContain("Runtime state");
+  });
+
+  it("lists neither planned nor template entries, nor empty tabs", () => {
+    const html = renderNotInTemplatesNote(manifest);
+    expect(html).not.toContain("repos");
+    expect(html).not.toContain("tools");
+    expect(html).not.toContain("Policy");
+  });
+
+  it("renders nothing when nothing is excluded", () => {
+    expect(renderNotInTemplatesNote([])).toBe("");
+  });
+
+  it("is on the template page, from the real manifest", () => {
+    const html = renderTemplatesPage(base);
+    expect(html).toContain('id="template-not-included"');
+    expect(html).toContain("<code>slackBotToken</code>");
   });
 });

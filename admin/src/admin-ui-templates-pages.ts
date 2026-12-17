@@ -12,6 +12,7 @@ import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
 import {
   AGENT_SECTION_LABELS,
+  AGENT_SECTIONS,
   type AgentSection,
   TEMPLATE_SETTING_LABELS,
 } from "./admin-ui-pages.ts";
@@ -21,6 +22,10 @@ import {
   type SettingsNav,
 } from "./admin-ui-settings-layout.ts";
 import { escapeHtml } from "./admin-ui-styles.ts";
+import {
+  AGENT_TEMPLATE_COVERAGE,
+  type TemplateCoverageEntry,
+} from "./agent-template-coverage.ts";
 import {
   type AgentTemplateItemKind,
   isTemplateProvisioningSettingKey,
@@ -384,6 +389,37 @@ function sectionsHtml(o: TemplatesPageOpts): string {
   ).join("\n");
 }
 
+/**
+ * CFGUX-8.2: the collapsed "Not in templates, and why" note, built from the
+ * coverage manifest: excluded entries only, grouped by agent tab, each with
+ * its reason. Empty string when nothing is excluded.
+ */
+export function renderNotInTemplatesNote(
+  manifest: readonly TemplateCoverageEntry[] = AGENT_TEMPLATE_COVERAGE,
+): string {
+  const groups = [...AGENT_SECTIONS, "none" as const]
+    .map((tab) => ({
+      tab,
+      entries: manifest.filter((e) => e.status === "excluded" && e.tab === tab),
+    }))
+    .filter((g) => g.entries.length > 0);
+  if (groups.length === 0) return "";
+  const body = groups
+    .map((g) => {
+      const label =
+        g.tab === "none" ? "Not on a tab" : AGENT_SECTION_LABELS[g.tab];
+      const items = g.entries
+        .map(
+          (e) =>
+            `<li><code>${escapeHtml(e.name)}</code>: ${escapeHtml(e.reason ?? "")}</li>`,
+        )
+        .join("");
+      return `<h3 data-tab="${g.tab}" style="font-size:14px;margin:12px 0 4px">${escapeHtml(label)}</h3><ul class="help-text">${items}</ul>`;
+    })
+    .join("");
+  return `<details class="card" id="template-not-included"><summary class="card-title" style="cursor:pointer">Not in templates, and why</summary>${body}</details>`;
+}
+
 export function renderTemplatesPage(o: TemplatesPageOpts): string {
   const error = o.error
     ? `<div class="alert alert-error">${escapeHtml(o.error)}</div>`
@@ -411,7 +447,8 @@ export function renderTemplatesPage(o: TemplatesPageOpts): string {
       ${scopePicker(o)}
       ${del}
     </div>
-    ${sectionsHtml(o)}`,
+    ${sectionsHtml(o)}
+    ${renderNotInTemplatesNote()}`,
     }),
   });
 }

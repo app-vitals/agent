@@ -377,6 +377,22 @@ describe("/admin/settings/templates smoke", () => {
     expect(seeded).toContain("Remove");
   });
 
+  it("shows the collapsed not-in-templates note to an owner and a platform admin (CFGUX-8.2)", async () => {
+    for (const opts of [
+      { isAdmin: true },
+      { isAdmin: false, scope: ownerScope },
+    ]) {
+      const { app } = setup(opts);
+      const html = await (await app.request(BASE)).text();
+      expect(html).toContain(
+        '<details class="card" id="template-not-included"',
+      );
+      expect(html).toContain("Not in templates, and why");
+      expect(html).toContain("<code>slackBotToken</code>");
+      expect(html).not.toContain("<details open");
+    }
+  });
+
   it("403s a plain account member on GET and every mutating route (ACM-7.2)", async () => {
     const { app, rows } = setup({
       isAdmin: false,
