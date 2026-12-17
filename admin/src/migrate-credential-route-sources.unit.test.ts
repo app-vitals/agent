@@ -5,6 +5,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import type { PrismaClient } from "../prisma/client/client.ts";
 import {
   formatRouteMigrationReport,
   parseRouteMigrationArgs,
@@ -139,6 +140,28 @@ describe("planAgentRoutes", () => {
     expect(plan.clear).toEqual(["K1"]);
   });
 
+  it("never clears a platform token var the generated routes read", () => {
+    const plan = planAgentRoutes(
+      [
+        route("r1", "agent-env", "SHIPWRIGHT_TASK_STORE_TOKEN"),
+        route("r2", "agent-env", "SHIPWRIGHT_AGENT_TOOLS_API_KEY"),
+        route("r3", "literal", "SHIPWRIGHT_CHAT_SERVICE_TOKEN"),
+        route("r4", "agent-env", "K1"),
+      ],
+      [
+        env("SHIPWRIGHT_TASK_STORE_TOKEN", "v1"),
+        env("SHIPWRIGHT_AGENT_TOOLS_API_KEY", "v2"),
+        env("SHIPWRIGHT_CHAT_SERVICE_TOKEN", "v3"),
+        env("K1", "v4"),
+      ],
+      new Map([["r3", "v3"]]),
+      "migrate",
+      true,
+    );
+    expect(plan.migrate.size).toBe(3);
+    expect(plan.clear).toEqual(["K1"]);
+  });
+
   it("rollback restores marked literals only and refuses a conflicting key", () => {
     const literals = new Map([
       ["r1", "v1"],
@@ -201,6 +224,14 @@ describe("report", () => {
     expect(routeMigrationExitCode(base)).toBe(0);
   });
 
+  it("notes that the env var stays unmasked until --clear", () => {
+    const note = "unmasked until --clear";
+    expect(formatRouteMigrationReport({ ...base, clear: false })).toContain(
+      note,
+    );
+    expect(formatRouteMigrationReport(base)).not.toContain(note);
+  });
+
   it("exits 1 when an agent failed", () => {
     expect(routeMigrationExitCode({ ...base, failedAgents: ["a1"] })).toBe(1);
   });
@@ -223,5 +254,24 @@ describe("runRouteMigrationCli", () => {
     expect(
       await runRouteMigrationCli(["--bogus"], { stderr: (l) => errs.push(l) }),
     ).toBe(2);
+  });
+
+  it("exits 3 on an unexpected error without printing its message", async () => {
+    const lines: string[] = [];
+    const db = {
+      agentCredentialRoute: {
+        findMany: () => Promise.reject(new Error("leak tok-secret-x")),
+      },
+    } as unknown as PrismaClient;
+    expect(
+      await runRouteMigrationCli(["--apply"], {
+        db,
+        keyHex: `${"0".repeat(63)}1`,
+        stdout: (l) => lines.push(l),
+        stderr: (l) => lines.push(l),
+      }),
+    ).toBe(3);
+    expect(lines.join("\n")).toContain("unexpected failure");
+    expect(lines.join("\n")).not.toContain("tok-secret-x");
   });
 });

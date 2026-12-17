@@ -19,7 +19,14 @@
  *
  * --clear removes a custom env row; a template-sourced row becomes a disabled
  * custom tombstone with a blanked value (as AgentEnvService.deleteKey), so a
- * later template reconcile does not bring the credential back.
+ * later template reconcile does not bring the credential back. It never
+ * clears a platform token var (PLATFORM_CREDENTIAL_SOURCES[*].tokenVar): the
+ * generated task-store, admin and chat routes read those through the env, so
+ * removing one would leave a platform route with no value.
+ *
+ * Until --clear removes it, the env var stays set and reaches child processes
+ * as it is: a literal route has no token var, so child-env no longer swaps it
+ * for the broker placeholder.
  *
  * Reads DATABASE_URL_SHIPWRIGHT_ADMIN and SHIPWRIGHT_ENCRYPTION_KEY. Exit
  * codes: 0 done (or nothing to do), 1 an agent failed or a value could not be
@@ -31,6 +38,7 @@
  */
 
 import { parseArgs } from "node:util";
+import { PLATFORM_CREDENTIAL_SOURCES } from "@app-vitals/agent-lib/credential-source";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { isValidKeyHex } from "./crypto.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
@@ -48,8 +56,11 @@ Usage:
   --agent ID                                               limit to one agent (any mode)
 
 Values are copied as they are, never rotated. Clearing is only done when asked
-and only for a key no remaining agent-env route uses. Output carries counts,
-agent ids and env key names only, never a value.
+and only for a key no remaining agent-env route uses; a platform token var
+(read by the generated task-store, admin and chat routes) is never cleared.
+Until --clear removes it, a migrated key's env var stays set and is passed to
+child processes unmasked (a literal route has no token var to mask). Output
+carries counts, agent ids and env key names only, never a value.
 
 Writes need a valid SHIPWRIGHT_ENCRYPTION_KEY (64 hex characters).
 Reads DATABASE_URL_SHIPWRIGHT_ADMIN. See docs/encryption-at-rest.md.
@@ -57,6 +68,15 @@ Exit codes: 0 done, 1 an agent failed or a value could not be read,
 2 usage error or refused (nothing written), 3 unexpected error.`;
 
 export class RouteMigrationUsageError extends Error {}
+
+/**
+ * Env vars the generated platform routes (task-store, admin, chat) read. They
+ * are never cleared: those routes are not stored, so the agent-env route count
+ * cannot see that they still use the key.
+ */
+const PLATFORM_TOKEN_VARS: ReadonlySet<string> = new Set(
+  Object.values(PLATFORM_CREDENTIAL_SOURCES).map((p) => p.tokenVar),
+);
 
 export type RouteMigrationMode = "migrate" | "rollback";
 
@@ -192,14 +212,20 @@ export function planAgentRoutes(
   }
   if (clear) {
     // A key is cleared once every route that named it is (or will be) a
-    // literal. Keys named by an unresolvable route stay.
+    // literal. Keys named by an unresolvable route stay, and so do the
+    // platform token vars the generated routes read.
     const migratedKeys = new Set<string>(plan.migrate.values());
     for (const r of routes) {
       if (r.sourceKind === "literal" && r.sourceRef)
         migratedKeys.add(r.sourceRef);
     }
     plan.clear = [...migratedKeys]
-      .filter((k) => !stillOnEnv.has(k) && envByKey.get(k)?.enabled)
+      .filter(
+        (k) =>
+          !stillOnEnv.has(k) &&
+          !PLATFORM_TOKEN_VARS.has(k) &&
+          envByKey.get(k)?.enabled,
+      )
       .sort();
   }
   return plan;
@@ -295,6 +321,15 @@ export function formatRouteMigrationReport(
         `to restore: ${routes} route(s) for ${withRoutes.length} agent(s): ${ids(withRoutes)}`,
       );
     }
+  }
+  if (
+    report.mode === "migrate" &&
+    !report.clear &&
+    sumOf(report, (p) => p.migrate.size) > 0
+  ) {
+    lines.push(
+      "note: the env vars stay set and reach child processes unmasked until --clear removes them",
+    );
   }
   const unresolvable = sumOf(report, (p) => p.unresolvable);
   if (unresolvable > 0) {
@@ -459,7 +494,9 @@ export async function runRouteMigration(
             }
           }
           for (const key of plan.clear) {
-            // Re-check inside the transaction: never clear a key a route still names.
+            // Re-check inside the transaction: never clear a key a route
+            // still names, stored or generated (platform token vars).
+            if (PLATFORM_TOKEN_VARS.has(key)) continue;
             const left = await tx.agentCredentialRoute.count({
               where: { agentId, sourceKind: "agent-env", sourceRef: key },
             });
