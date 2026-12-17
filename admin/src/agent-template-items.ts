@@ -16,6 +16,7 @@ import {
   validateMarketplaceRef,
   validateMarketplaceSource,
 } from "./agent-marketplaces.ts";
+import { RUNTIME_CREDENTIAL_NAMES } from "./agent-runtime-credentials.ts";
 import { ANTHROPIC_CREDENTIAL_KEYS } from "./anthropic-credential-guard.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
@@ -168,7 +169,9 @@ export function assertMarketplaceTemplateItem(
 /**
  * Env keys a template may never carry (ATP-1.3): per-agent credentials that
  * are minted for, or provisioned onto, one specific agent. Copying them from a
- * template would hand every agent the same identity.
+ * template would hand every agent the same identity. Every runtime credential
+ * name is included: the runtime prefers the record over the env bundle, so a
+ * template-written env copy would be shadowed by a stale record value.
  */
 export const TEMPLATE_ENV_DENYLIST: ReadonlySet<string> = new Set([
   "SLACK_BOT_TOKEN",
@@ -181,6 +184,7 @@ export const TEMPLATE_ENV_DENYLIST: ReadonlySet<string> = new Set([
   "SHIPWRIGHT_TASK_STORE_URL",
   "SHIPWRIGHT_TASK_STORE_TOKEN",
   ...ANTHROPIC_CREDENTIAL_KEYS,
+  ...RUNTIME_CREDENTIAL_NAMES,
 ]);
 
 /** Throws UnprocessableEntityError (422) for a denylisted env key (case-insensitive). */
