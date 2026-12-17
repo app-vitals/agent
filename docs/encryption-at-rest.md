@@ -17,7 +17,7 @@ Eight groups of stores use the shared crypto and are covered by the report (`SEC
 | Agent GitHub apps | `AgentGitHubApp` private key and `clientSecretEncrypted` |
 | MCP server credentials | `AgentMcpServer.credentialsEncrypted` |
 | Credential-route literals | `AgentCredentialRoute.literalEncrypted` |
-| Runtime-only credentials (Slack bot and app tokens) | `AgentRuntimeCredential.valueEncrypted` (write-only on the API; decrypted only for the agent's runtime-kind token and the admin trial-warning senders) |
+| Runtime-only credentials (Slack bot and app tokens, Groq and ElevenLabs API keys) | `AgentRuntimeCredential.valueEncrypted` (write-only on the API; decrypted only for the agent's runtime-kind token and the admin trial-warning senders) |
 | MCP OAuth tokens | `McpOAuthConnection` `clientSecretEncrypted`, `accessTokenEncrypted`, `refreshTokenEncrypted` |
 | Account registry credentials | `AccountRegistry.credentialEncrypted` (write-only on the API, which returns only a `hasCredential` flag; decrypted only by the image-registration path in `admin/src/account-image-registration.ts` to pull from the registry) |
 
@@ -55,6 +55,24 @@ bun admin/src/migrate-task-store-admin-token-credential.ts --rollback --apply   
 ```
 
 The modes, `--agent ID`, exit codes and output rules are those above: values are copied without rotation, `--apply` leaves the bundle unchanged, and nothing prints a value. `--clear-bundle` is a separate step to run once every runtime image reads the record; it deletes a bundle value only where the record holds that name (one transaction per agent) and leaves the rest. `--rollback --apply` restores the bundle from the record, so it works after the bundle was cleared.
+
+## Voice API keys: moving to the runtime-only record
+
+`GROQ_API_KEY` and `ELEVENLABS_API_KEY` use the same runtime-only record as the Slack tokens (`VOICE_RUNTIME_CREDENTIAL_NAMES`). `ELEVENLABS_VOICE_ID` is not a secret and stays in the env bundle. The runtime lays non-empty record values over the bundle before applying it to `process.env`, so voice (`buildVoiceConfig()`) uses the record when present and the bundle otherwise; a key supplied only by the record is not reverted by the voice env cleanup. Env writes of these keys also set or delete the record row, so a rotation is not shadowed by a stale record value.
+
+```bash
+bun admin/src/migrate-voice-runtime-credentials.ts                     # dry run, writes nothing
+bun admin/src/migrate-voice-runtime-credentials.ts --apply             # copy bundle keys into the record
+bun admin/src/migrate-voice-runtime-credentials.ts --verify            # exit 1 while a bundle key is missing from the record
+bun admin/src/migrate-voice-runtime-credentials.ts --clear-bundle      # preview clearing the bundle copies
+bun admin/src/migrate-voice-runtime-credentials.ts --clear-bundle --apply  # delete bundle copies the record holds
+bun admin/src/migrate-voice-runtime-credentials.ts --rollback          # preview the rollback
+bun admin/src/migrate-voice-runtime-credentials.ts --rollback --apply  # restore the bundle from the record, delete the record rows
+```
+
+It shares its implementation, options (`--agent ID`), exit codes and output rules (counts and agent ids only) with the Slack tool above.
+
+Templates can no longer carry these keys (they are on the template env denylist, so a template write returns 422 and reconcile reports `denylisted_env_key`). A bundle row a template wrote before that (`source: "template"`) is never deleted by template reconcile, before or after `--apply`, because runtimes that do not read the record still use it. As for the task-store token, `--clear-bundle --apply` is the separate step that removes those bundle copies (any source) once every runtime image reads the record.
 
 ## Credential routes: moving from `agent-env:KEY` to a literal
 

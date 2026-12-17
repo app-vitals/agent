@@ -140,7 +140,9 @@ also fetches the runtime-only credential record
 `runtime-credentials.ts`) and lays its non-empty values over the env bundle
 before applying it to `process.env`: the record wins, the bundle is the
 fallback. A failed fetch keeps the last good values; a 404 or 503 (an admin
-without the record) means no record.
+without the record) means no record. The Groq and ElevenLabs API keys
+resolve the same way, so voice uses the record when present and the bundle
+otherwise.
 
 ## Configuration, running Claude and entry points
 

@@ -560,21 +560,22 @@ export async function startAgent(
         // federation the Anthropic credential keys never reach process.env,
         // even if a stale admin still serves them. Runtime-only credentials
         // from the record are laid over the bundle (record first).
-        const changed = applyEnvToProcess(
-          withRuntimeCredentials(
-            bundle.env,
-            await runtimeCredentialSource.refresh(),
-          ),
+        // The voice revert works on the merged env too: a voice key that only
+        // the record supplies (bundle copy removed) must not be reverted.
+        const effectiveEnv = withRuntimeCredentials(
+          bundle.env,
+          await runtimeCredentialSource.refresh(),
         );
+        const changed = applyEnvToProcess(effectiveEnv);
         changed.push(
           ...revertRemovedVoiceEnv(
             bundleVoiceKeys,
-            bundle.env,
+            effectiveEnv,
             voiceEnvBaseline,
           ),
         );
         bundleVoiceKeys = new Set(
-          VOICE_ENV_KEYS.filter((k) => k in bundle.env),
+          VOICE_ENV_KEYS.filter((k) => k in effectiveEnv),
         );
         if (changed.length > 0) {
           console.log(`[config-sync] updated: ${changed.join(", ")}`);

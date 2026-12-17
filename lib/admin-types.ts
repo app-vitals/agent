@@ -3453,7 +3453,7 @@ export interface paths {
         };
         /**
          * List runtime credentials
-         * @description Returns the names of the agent's runtime-only credentials (the Slack bot and app tokens) with their update time. Values are never returned.
+         * @description Returns the names of the agent's runtime-only credentials (the Slack bot and app tokens, the Groq and ElevenLabs API keys) with their update time. Values are never returned.
          */
         get: {
             parameters: {
@@ -8886,7 +8886,7 @@ export interface components {
         };
         SetAgentRuntimeCredentialsBody: {
             /**
-             * @description Values by name. Only `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN` and `SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN` are accepted. Never returned.
+             * @description Values by name. Only `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `GROQ_API_KEY`, `ELEVENLABS_API_KEY` and `SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN` are accepted. Never returned.
              * @example {
              *       "SLACK_BOT_TOKEN": "xoxb-..."
              *     }

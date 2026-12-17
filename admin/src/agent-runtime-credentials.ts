@@ -1,7 +1,8 @@
 /**
  * admin/src/agent-runtime-credentials.ts
  * AgentRuntimeCredentialService — per-agent secrets that only the agent's
- * runtime reads (the Slack bot and app tokens, the task-store admin token).
+ * runtime reads (the Slack bot and app tokens, the Groq and ElevenLabs API keys,
+ * the task-store admin token).
  *
  * One row per (agent, name). Values are encrypted with the same TokenCrypto
  * (AES-256-GCM via SHIPWRIGHT_ENCRYPTION_KEY) as AgentEnvService. The record is
@@ -31,6 +32,15 @@ export const SLACK_RUNTIME_CREDENTIAL_NAMES: readonly string[] = [
 ];
 
 /**
+ * The voice API keys the runtime reads from the record. ELEVENLABS_VOICE_ID is
+ * a voice choice, not a secret, and stays in the env bundle.
+ */
+export const VOICE_RUNTIME_CREDENTIAL_NAMES: readonly string[] = [
+  "GROQ_API_KEY",
+  "ELEVENLABS_API_KEY",
+];
+
+/**
  * The task-store admin token. Only the runtime reads it, so it lives in the
  * record; the env bundle copy stays as the fallback until it is cleared
  * (migrate-task-store-admin-token-credential.ts).
@@ -42,6 +52,7 @@ export const TASK_STORE_ADMIN_TOKEN_CREDENTIAL_NAMES: readonly string[] = [
 /** Every name the record accepts. */
 export const RUNTIME_CREDENTIAL_NAMES: readonly string[] = [
   ...SLACK_RUNTIME_CREDENTIAL_NAMES,
+  ...VOICE_RUNTIME_CREDENTIAL_NAMES,
   ...TASK_STORE_ADMIN_TOKEN_CREDENTIAL_NAMES,
 ];
 

@@ -59,6 +59,7 @@ import type {
 } from "../prisma/client/client.ts";
 import { applySystemCronDefaults, isValidCron } from "./agent-cron-jobs.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
+import { isRuntimeCredentialName } from "./agent-runtime-credentials.ts";
 import {
   classifyTemplateSettings,
   getTemplateField,
@@ -1223,8 +1224,15 @@ export class AgentTemplateReconcileService {
         counts.adopted++;
       }
     }
+    // A template row for a runtime-credential name (now denylisted) is never
+    // deleted here. It is the bundle copy that runtimes which do not read the
+    // record still use, so only the explicit migration step
+    // (migrate-voice-runtime-credentials.ts --clear-bundle --apply, run once
+    // every runtime reads the record) removes it, as for the Slack and
+    // task-store tokens.
     for (const row of rows) {
       if (row.source === "template" && !applied.has(row.key)) {
+        if (isRuntimeCredentialName(row.key)) continue;
         await tx.agentEnv.delete({ where: { id: row.id } });
         counts.deleted++;
       }

@@ -17,6 +17,7 @@ import {
   slackMigrationExitCode,
   type ValuesByAgent,
 } from "./migrate-slack-runtime-credentials.ts";
+import { runVoiceMigrationCli } from "./migrate-voice-runtime-credentials.ts";
 
 const map = (o: Record<string, Record<string, string>>): ValuesByAgent =>
   new Map(Object.entries(o));
@@ -207,6 +208,28 @@ describe("migration tool in the admin image", () => {
     );
     expect(dockerfile).toContain(
       "RUN bun admin/src/migrate-slack-runtime-credentials.ts --help > /dev/null",
+    );
+  });
+});
+
+describe("voice migration CLI", () => {
+  it("prints its own usage for --help", async () => {
+    const out: string[] = [];
+    expect(
+      await runVoiceMigrationCli(["--help"], { stdout: (l) => out.push(l) }),
+    ).toBe(0);
+    expect(out.join("\n")).toContain("GROQ_API_KEY");
+    expect(out.join("\n")).toContain("--rollback --apply");
+    expect(out.join("\n")).toContain("--clear-bundle --apply");
+  });
+
+  it("the image build loads its --help", () => {
+    const dockerfile = readFileSync(
+      join(import.meta.dir, "..", "Dockerfile"),
+      "utf8",
+    );
+    expect(dockerfile).toContain(
+      "RUN bun admin/src/migrate-voice-runtime-credentials.ts --help > /dev/null",
     );
   });
 });

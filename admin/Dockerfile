@@ -66,6 +66,9 @@ RUN bun admin/src/migrate-credential-route-sources.ts --help > /dev/null
 # that script; loading its --help fails the build if either is missing.
 RUN bun admin/src/migrate-task-store-admin-token-credential.ts --help > /dev/null
 
+# The voice key migration tool shares that implementation; same build check.
+RUN bun admin/src/migrate-voice-runtime-credentials.ts --help > /dev/null
+
 EXPOSE 3000
 
 USER 1000
