@@ -13,8 +13,10 @@ import {
   openTemplateItemPayload,
   sealTemplateItemPayload,
   TEMPLATE_PROVISIONING_SETTING_KEYS,
+  TEMPLATE_ENV_DENYLIST,
   TEMPLATE_SETTING_KEYS,
 } from "./agent-template-items.ts";
+import { RUNTIME_CREDENTIAL_NAMES } from "./agent-runtime-credentials.ts";
 import { normalizeTemplateItem } from "./agent-templates.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import { makeStrictTokenCrypto } from "./token-crypto.ts";
@@ -73,6 +75,18 @@ describe("assertTemplateEnvKeyAllowed", () => {
 
   it("allows ordinary keys", () => {
     expect(() => assertTemplateEnvKeyAllowed("LINEAR_API_KEY")).not.toThrow();
+  });
+
+  it("denylists every runtime credential name", () => {
+    expect(RUNTIME_CREDENTIAL_NAMES).toContain(
+      "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
+    );
+    for (const name of RUNTIME_CREDENTIAL_NAMES) {
+      expect(TEMPLATE_ENV_DENYLIST.has(name)).toBe(true);
+      expect(() => assertTemplateEnvKeyAllowed(name.toLowerCase())).toThrow(
+        UnprocessableEntityError,
+      );
+    }
   });
 });
 
