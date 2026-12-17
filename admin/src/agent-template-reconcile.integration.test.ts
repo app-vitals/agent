@@ -7,7 +7,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { AGENT_PLATFORM_PLUGIN } from "@app-vitals/agent-lib/default-plugins";
-import type { PrismaClient } from "../prisma/client/client.ts";
+import type { Prisma, PrismaClient } from "../prisma/client/client.ts";
 import {
   type AgentTemplateItemKind,
   sealTemplateItemPayload,
@@ -200,6 +200,9 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
       specialty?: string;
       accountId?: string;
       templateDetached?: boolean;
+      templateApplied?: Record<string, unknown>;
+      restrictSlackToMembers?: boolean;
+      reviewOnRequest?: boolean;
     } = {},
   ): Promise<string> {
     const a = await prisma.agent.create({
@@ -208,6 +211,15 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
         specialty: opts.specialty ?? FIXTURE,
         accountId: opts.accountId ?? home,
         templateDetached: opts.templateDetached ?? false,
+        ...(opts.templateApplied
+          ? { templateApplied: opts.templateApplied as Prisma.InputJsonObject }
+          : {}),
+        ...(opts.restrictSlackToMembers !== undefined
+          ? { restrictSlackToMembers: opts.restrictSlackToMembers }
+          : {}),
+        ...(opts.reviewOnRequest !== undefined
+          ? { reviewOnRequest: opts.reviewOnRequest }
+          : {}),
       },
     });
     return a.id;
@@ -1350,7 +1362,17 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
   describe("preview and sync", () => {
     /** One agent with every kind in play: creates, adoptions, orphans, custom. */
     async function mixedAgent(detached = false): Promise<string> {
-      const agentId = await agent({ templateDetached: detached });
+      // The agent still holds the values last applied from the template, so the
+      // template's differing setting values are applied by sync.
+      const agentId = await agent({
+        templateDetached: detached,
+        templateApplied: {
+          restrictSlackToMembers: false,
+          reviewOnRequest: true,
+        },
+        restrictSlackToMembers: false,
+        reviewOnRequest: true,
+      });
       await template(home, null, [
         { kind: "env", key: "NEW", payload: { value: "n" } },
         { kind: "env", key: "ADOPT", payload: { value: "same" } },
@@ -1474,7 +1496,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
       expect(sync.systemCrons).toEqual(preview.systemCrons);
       expect(sync.conflicts).toEqual(preview.conflicts);
       expect(sync.toolsEmptyGuarded).toBe(preview.toolsEmptyGuarded);
-      expect(sync.settingDrift).toEqual(preview.settingDrift);
+      expect(sync.settings).toEqual(preview.settings);
 
       expect(preview.counts.env).toMatchObject({
         created: 1,
@@ -1492,13 +1514,19 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
           { kind: "marketplace", key: "mk2", reason: "marketplace_conflict" },
         ]),
       );
-      expect(preview.settingDrift).toEqual([
+      expect(preview.settings).toEqual([
         {
           key: "restrictSlackToMembers",
+          action: "apply",
           agentValue: false,
           templateValue: true,
         },
-        { key: "reviewOnRequest", agentValue: true, templateValue: false },
+        {
+          key: "reviewOnRequest",
+          action: "apply",
+          agentValue: true,
+          templateValue: false,
+        },
       ]);
       // CUST override, Bash tombstone, gone@m tombstone, clash, mk2.
       expect(preview.leftAlone).toEqual({
@@ -1512,7 +1540,10 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
       // left-alone counts match and nothing is left to do.
       const again = await service.preview(agentId);
       expect(again.leftAlone).toEqual(preview.leftAlone);
-      expect(again.settingDrift).toEqual([]);
+      expect(again.settings.map((c) => c.action)).toEqual([
+        "unchanged",
+        "unchanged",
+      ]);
       expect(again.counts.env).toEqual({
         created: 0,
         updated: 0,
@@ -1565,6 +1596,86 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
       });
     });
 
+    describe("three-way setting sync", () => {
+      const settingItems = (restrict: boolean, review: boolean) => [
+        {
+          kind: "setting" as const,
+          key: "restrictSlackToMembers",
+          payload: { value: restrict },
+        },
+        {
+          kind: "setting" as const,
+          key: "reviewOnRequest",
+          payload: { value: review },
+        },
+      ];
+      const read = (id: string) =>
+        prisma.agent.findUnique({
+          where: { id },
+          select: {
+            restrictSlackToMembers: true,
+            reviewOnRequest: true,
+            templateApplied: true,
+          },
+        });
+
+      it("leaves a setting changed on the agent, applies one still at the record, and the preview matches", async () => {
+        // restrict: agent changed (true) from the recorded false -> leave.
+        // review: agent still at recorded true, template false -> apply.
+        const id = await agent({
+          restrictSlackToMembers: true,
+          reviewOnRequest: true,
+          templateApplied: {
+            restrictSlackToMembers: false,
+            reviewOnRequest: true,
+          },
+        });
+        await template(home, null, settingItems(false, false));
+        const preview = await service.preview(id);
+        expect(preview.settings.map((c) => [c.key, c.action])).toEqual([
+          ["restrictSlackToMembers", "leave"],
+          ["reviewOnRequest", "apply"],
+        ]);
+        const before = await read(id);
+        expect(await read(id)).toEqual(before); // preview wrote nothing
+        const sync = await service.sync(id);
+        expect(sync.settings).toEqual(preview.settings);
+        expect(await read(id)).toEqual({
+          restrictSlackToMembers: true, // customized: untouched
+          reviewOnRequest: false, // applied
+          templateApplied: {
+            restrictSlackToMembers: false,
+            reviewOnRequest: false,
+          },
+        });
+      });
+
+      it("with no record adopts a matching value and leaves a different one", async () => {
+        const id = await agent({
+          restrictSlackToMembers: false,
+          reviewOnRequest: true,
+        });
+        await template(home, null, settingItems(true, true));
+        const preview = await service.preview(id);
+        expect(preview.settings.map((c) => [c.key, c.action])).toEqual([
+          ["restrictSlackToMembers", "leave"],
+          ["reviewOnRequest", "adopt"],
+        ]);
+        await service.sync(id);
+        expect(await read(id)).toEqual({
+          restrictSlackToMembers: false,
+          reviewOnRequest: true,
+          templateApplied: { reviewOnRequest: true },
+        });
+        // A second sync changes nothing more.
+        const again = await service.sync(id);
+        expect(again.settings.map((c) => c.action)).toEqual([
+          "leave",
+          "unchanged",
+        ]);
+      });
+    });
+
     it("sync applies once on a detached agent and leaves it detached", async () => {
       const agentId = await mixedAgent(true);
       const before = await fullSnapshot(agentId);
@@ -1581,7 +1692,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
 
       const sync = await service.sync(agentId);
       expect(withoutPhases(sync)).toEqual(withoutPhases(preview));
-      expect(sync.settingDrift).toEqual(preview.settingDrift);
+      expect(sync.settings).toEqual(preview.settings);
       const after = await fullSnapshot(agentId);
       expect(after.agent?.templateDetached).toBe(true);
       expect(after.agent?.restrictSlackToMembers).toBe(true);
@@ -1614,7 +1725,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
       const agentId = await agent({ specialty: "nope" });
       const preview = await service.preview(agentId);
       expect(preview.status).toBe("unknown_specialty");
-      expect(preview.settingDrift).toEqual([]);
+      expect(preview.settings).toEqual([]);
       expect(preview.leftAlone).toEqual({
         env: 0,
         tool: 0,
@@ -1624,7 +1735,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
       });
       const sync = await service.sync(agentId);
       expect(sync.status).toBe("unknown_specialty");
-      expect(sync.settingDrift).toEqual([]);
+      expect(sync.settings).toEqual([]);
     });
 
     it("throws NotFoundError for an unknown agent", async () => {

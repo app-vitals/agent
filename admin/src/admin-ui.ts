@@ -141,7 +141,7 @@ import {
   renderTemplateResetConfirmPage,
   renderTemplateSyncPage,
   settingsRedirectSection,
-  type TemplateSettingDrift,
+  type TemplateSettingClassification,
 } from "./admin-ui-pages.ts";
 import { registerAdminPreferencesRoutes } from "./admin-ui-preferences.ts";
 import {
@@ -161,11 +161,6 @@ import type {
   AgentCredentialRouteService,
   CredentialRouteKind,
 } from "./agent-credential-routes.ts";
-import {
-  type AgentRuntimeCredentialService,
-  mirrorEnvWriteToRuntimeCredentials,
-} from "./agent-runtime-credentials.ts";
-import { PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX } from "./default-credential-routes.ts";
 import type { AgentCronJobService } from "./agent-cron-jobs.ts";
 import type { DeleteAgentFullyDeps } from "./agent-deletion.ts";
 import { deleteAgentFully } from "./agent-deletion.ts";
@@ -184,8 +179,12 @@ import {
 } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
+import {
+  type AgentRuntimeCredentialService,
+  mirrorEnvWriteToRuntimeCredentials,
+} from "./agent-runtime-credentials.ts";
 import type { TemplateLayerLookup } from "./agent-source-label.ts";
-import { computeTemplateSettingDrift } from "./agent-template-items.ts";
+import { classifyTemplateSettings } from "./agent-template-fields.ts";
 import type { TemplateLayer } from "./agent-template-merge.ts";
 import type { AgentTemplateService } from "./agent-templates.ts";
 import { type AgentTokenService, agentTokenKindOf } from "./agent-tokens.ts";
@@ -230,6 +229,7 @@ import {
   type ViewerRole,
 } from "./caller-scope.ts";
 import { buildCronHelpLookup } from "./cron-help.ts";
+import { PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX } from "./default-credential-routes.ts";
 import {
   creatorFromScope,
   type EnsureAccountMemberResult,
@@ -2250,16 +2250,17 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     return scopeCanAdministerAgent(scope, agent?.accountId);
   }
 
-  // Template `setting` values for an agent that differ from its own. Settings
-  // are applied only at creation, so this is the manual-sync drift view.
-  // Empty for a detached agent or when the resolver is not wired.
+  // Each template `setting` classified for an agent (apply, leave, adopt,
+  // unchanged) from the template, agent and last-applied values. Empty for a
+  // detached agent or when the resolver is not wired.
   async function templateSettingDrift(agent: {
+    templateApplied?: unknown;
     accountId?: string | null;
     specialty: string;
     templateDetached?: boolean;
     restrictSlackToMembers: boolean;
     reviewOnRequest?: boolean;
-  }): Promise<TemplateSettingDrift[]> {
+  }): Promise<TemplateSettingClassification[]> {
     if (agent.templateDetached === true) return [];
     const resolve = templateReconcile?.resolveSettings;
     if (!resolve) return [];
@@ -2268,7 +2269,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         accountId: agent.accountId ?? null,
         specialty: agent.specialty,
       });
-      return computeTemplateSettingDrift(agent, wanted);
+      return classifyTemplateSettings(agent, wanted, agent.templateApplied);
     } catch {
       return [];
     }
@@ -4262,8 +4263,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     if (!sync) return new Response("Not found", { status: 404 });
     try {
       const result = await sync.call(templateReconcile, agentId);
-      if (result.settingDrift.length > 0) {
-        auditDetail(c, { keys: result.settingDrift.map((d) => d.key) });
+      const written = result.settings.filter(
+        (s) => s.action === "apply" || s.action === "adopt",
+      );
+      if (written.length > 0) {
+        auditDetail(c, { keys: written.map((s) => s.key) });
       }
     } catch (err) {
       console.error(
