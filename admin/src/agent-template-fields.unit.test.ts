@@ -132,3 +132,48 @@ describe("template setting item validation (422)", () => {
     );
   });
 });
+
+describe("policy fields (CFGUX-8.3)", () => {
+  const cases: [
+    string,
+    "boolean" | "integer",
+    unknown,
+    unknown[],
+    unknown[],
+  ][] = [
+    ["autoPostReviews", "boolean", true, [false], ["true", 1, null]],
+    ["allowSelfReview", "boolean", false, [true], ["false", 0]],
+    ["cleanupMergedWorktrees", "boolean", true, [false], [undefined, "no"]],
+    ["minConfidence", "integer", 75, [0, 100], [-1, 101, 1.5, "5"]],
+    ["maxFindings", "integer", 5, [1, 50], [0, 2.5, Number.NaN]],
+    ["cleanupAfterDays", "integer", 14, [0, 365], [-1, 0.5]],
+    ["reviewRetentionDays", "integer", 30, [0, 3650], [3651, -1, 1.2]],
+  ];
+
+  for (const [key, type, dflt, good, bad] of cases) {
+    test(`${key}: typed ${type}, validated, read with its default, written by key`, () => {
+      const field = getTemplateField(key);
+      expect(field?.type).toBe(type);
+      for (const v of good) expect(field?.parse(v)).toBe(v);
+      for (const v of bad) expect(field?.parse(v)).toBeUndefined();
+      expect(field?.read({})).toBe(dflt);
+      expect(field?.read({ [key]: good[0] })).toBe(good[0]);
+      expect(field?.toUpdate(good[0])).toEqual({ [key]: good[0] });
+    });
+  }
+
+  test("classifies the three ways for an integer field", () => {
+    const wanted = { minConfidence: 90 };
+    const agent = (v: number) => ({ minConfidence: v });
+    const action = (v: number, rec?: number) =>
+      classifyTemplateSettings(
+        agent(v),
+        wanted,
+        rec === undefined ? null : { minConfidence: rec },
+      )[0]?.action;
+    expect(action(75, 75)).toBe("apply");
+    expect(action(60, 75)).toBe("leave");
+    expect(action(90)).toBe("adopt");
+    expect(action(90, 90)).toBe("unchanged");
+  });
+});

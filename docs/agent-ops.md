@@ -153,7 +153,7 @@ An `AgentMarketplace` row is `id`, `agentId`, `name`, `source`, `ref` (nullable)
 
 ### Template settings
 
-A `setting` template item (key = an agent field name, payload `{ value: boolean }`) gives new agents an initial value for that field. The allowlist is `TEMPLATE_SETTING_KEYS` in `admin/src/agent-template-items.ts`; it currently holds `restrictSlackToMembers` and `reviewOnRequest`. Integer fields such as `reviewRetentionDays` cannot be template settings (the payload is boolean). An unknown key or a non-boolean payload is a 422 on `PUT /templates` and on the Settings > Templates page.
+A `setting` template item (key = an agent field name, payload `{ value }`) gives new agents an initial value for that field. The allowlist is `TEMPLATE_SETTING_KEYS` in `admin/src/agent-template-items.ts`; it currently holds `restrictSlackToMembers`, `reviewOnRequest` and (CFGUX-8.3) the policy fields `autoPostReviews`, `allowSelfReview`, `cleanupMergedWorktrees` (booleans) and `minConfidence`, `maxFindings`, `cleanupAfterDays`, `reviewRetentionDays` (integers). The policy fields are validated by the same functions the agent update API uses (`admin/src/agent-policy-validators.ts`), seeded and recorded at creation, and classified three ways by Sync; the agent Policy card labels each field Template or Custom. An unknown key or an invalid value is a 422 on `PUT /templates` and on the Settings > Templates page.
 
 Settings are applied at agent creation, and by Sync with template (below):
 

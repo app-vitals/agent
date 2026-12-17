@@ -27,7 +27,7 @@ const CODING_COLUMNS = [
 
 /**
  * Agents API plumbing, audit settings detail, template settings plumbing
- * (the template field registry and the templates console page) and the
+ * (the template field registry, its shared policy validators and the templates console page) and the
  * extension seam that may carry coding columns.
  */
 const COLUMN_ALLOWLIST = new Set([
@@ -35,6 +35,7 @@ const COLUMN_ALLOWLIST = new Set([
   "admin/src/admin-ui-templates-pages.ts",
   "admin/src/admin-ui.ts",
   "admin/src/agent-template-coverage.ts",
+  "admin/src/agent-policy-validators.ts",
   "admin/src/agent-template-fields.ts",
   "admin/src/agents-api.ts",
   "admin/src/agents.ts",

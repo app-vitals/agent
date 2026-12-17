@@ -53,10 +53,15 @@ import type { ManualStep } from "./agent-deletion-checklist.ts";
 import type { GitHubAppPrimary } from "./agent-github-apps.ts";
 import {
   SOURCE_LABEL_CUSTOM,
+  SOURCE_LABEL_TEMPLATE,
   sourceLabel,
   type TemplateLayerLookup,
 } from "./agent-source-label.ts";
-import type { TemplateFieldClassification as TemplateSettingClassification } from "./agent-template-fields.ts";
+import {
+  getTemplateField,
+  type TemplateFieldClassification as TemplateSettingClassification,
+  templateValuesEqual,
+} from "./agent-template-fields.ts";
 import type { TemplateSettingKey } from "./agent-template-items.ts";
 import type {
   TemplateLeftAloneKind,
@@ -176,6 +181,8 @@ export interface AgentDetail {
   bakedMarketplaces?: string[];
   /** ATP-2.4: the agent no longer follows its template. */
   templateDetached?: boolean;
+  /** CFGUX-8.3: template values last applied per setting key; drives the Template/Custom label on the Policy card. */
+  templateApplied?: unknown;
 }
 
 export interface CronJobItem {
@@ -1717,6 +1724,13 @@ function formatSettingValue(v: unknown): string {
 export const TEMPLATE_SETTING_LABELS: Record<TemplateSettingKey, string> = {
   restrictSlackToMembers: "Restrict Slack to members",
   reviewOnRequest: "Review on request",
+  autoPostReviews: "Auto-post reviews",
+  allowSelfReview: "Allow self-review",
+  cleanupMergedWorktrees: "Cleanup merged worktrees",
+  minConfidence: "Min confidence (0-100)",
+  maxFindings: "Max findings",
+  cleanupAfterDays: "Cleanup after days",
+  reviewRetentionDays: "Review retention days",
 };
 
 export function renderAgentDetailPage(
@@ -2824,6 +2838,31 @@ export function renderAgentDetailPage(
         </p>`
     : "";
 
+  // CFGUX-8.3: Template when the field still equals the value the template last
+  // applied to it, Custom otherwise (also when no value was ever applied).
+  // Shown only where agent templates are available.
+  const policySourceBadge = (key: TemplateSettingKey): string => {
+    if (!tpl) return "";
+    const record =
+      agent.templateApplied &&
+      typeof agent.templateApplied === "object" &&
+      !Array.isArray(agent.templateApplied)
+        ? (agent.templateApplied as Record<string, unknown>)
+        : {};
+    const field = getTemplateField(key);
+    const recorded = record[key];
+    const isTemplate =
+      field !== undefined &&
+      recorded !== undefined &&
+      templateValuesEqual(
+        field.read(agent as unknown as Record<string, unknown>),
+        recorded,
+      );
+    const label = isTemplate ? SOURCE_LABEL_TEMPLATE : SOURCE_LABEL_CUSTOM;
+    const cls = isTemplate ? "badge-template" : "badge-custom";
+    return ` <span class="badge ${cls}" data-policy-source="${label.toLowerCase()}" data-policy-field="${key}">${label}</span>`;
+  };
+
   const agentPolicySection = `<div class="card">
       <div class="card-title">Agent Policy${renderHelpTip("agent-policy", "agent policy")}</div>
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/settings">
@@ -2838,7 +2877,7 @@ export function renderAgentDetailPage(
           <!-- Hidden "false" fallback so an unchecked box still submits a
                value (see the Slack card's checkbox above for why). -->
           <input type="hidden" name="autoPostReviews" value="false" />
-          <label class="form-label" for="autoPostReviews" style="margin-bottom:0">Auto-post reviews</label>
+          <label class="form-label" for="autoPostReviews" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.autoPostReviews}</label>${policySourceBadge("autoPostReviews")}
         </div>
         <p style="font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px">
           Off stages reviews to state/reviews/ + Slack notify instead of posting directly to GitHub.
@@ -2852,7 +2891,7 @@ export function renderAgentDetailPage(
             ${agent.allowSelfReview ? "checked" : ""}
           />
           <input type="hidden" name="allowSelfReview" value="false" />
-          <label class="form-label" for="allowSelfReview" style="margin-bottom:0">Allow self-review</label>
+          <label class="form-label" for="allowSelfReview" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.allowSelfReview}</label>${policySourceBadge("allowSelfReview")}
         </div>
         <p style="font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px">
           Whether the agent may review its own open PRs.
@@ -2866,7 +2905,7 @@ export function renderAgentDetailPage(
             ${agent.cleanupMergedWorktrees ? "checked" : ""}
           />
           <input type="hidden" name="cleanupMergedWorktrees" value="false" />
-          <label class="form-label" for="cleanupMergedWorktrees" style="margin-bottom:0">Cleanup merged worktrees</label>
+          <label class="form-label" for="cleanupMergedWorktrees" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.cleanupMergedWorktrees}</label>${policySourceBadge("cleanupMergedWorktrees")}
         </div>
         <p style="font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px">
           Remove worktrees for merged PRs each cron cycle.
@@ -2880,32 +2919,32 @@ export function renderAgentDetailPage(
             ${agent.reviewOnRequest !== false ? "checked" : ""}
           />
           <input type="hidden" name="reviewOnRequest" value="false" />
-          <label class="form-label" for="reviewOnRequest" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.reviewOnRequest}</label>
+          <label class="form-label" for="reviewOnRequest" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.reviewOnRequest}</label>${policySourceBadge("reviewOnRequest")}
         </div>
         <p style="font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px">
           When on, anyone with write access can trigger a review of any PR, including by authors who are not on the
           allowlist, by requesting this agent as reviewer. Turn it off and the author allowlists and the self-review
-          exclusion apply to requests too. A template can set this at agent creation.
+          exclusion apply to requests too.
         </p>
         <div class="form-group">
-          <label class="form-label" for="minConfidence">Min confidence (0-100)</label>
+          <label class="form-label" for="minConfidence">${TEMPLATE_SETTING_LABELS.minConfidence}${policySourceBadge("minConfidence")}</label>
           <input id="minConfidence" name="minConfidence" type="number" min="0" max="100" step="1" value="${agent.minConfidence}" class="form-input" />
           <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Minimum finding confidence to surface in a review.</p>
         </div>
         <div class="form-group">
-          <label class="form-label" for="maxFindings">Max findings</label>
+          <label class="form-label" for="maxFindings">${TEMPLATE_SETTING_LABELS.maxFindings}${policySourceBadge("maxFindings")}</label>
           <input id="maxFindings" name="maxFindings" type="number" min="1" step="1" value="${agent.maxFindings}" class="form-input" />
           <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Max findings surfaced per review.</p>
         </div>
         <div class="form-group">
-          <label class="form-label" for="cleanupAfterDays">Cleanup after days</label>
+          <label class="form-label" for="cleanupAfterDays">${TEMPLATE_SETTING_LABELS.cleanupAfterDays}${policySourceBadge("cleanupAfterDays")}</label>
           <input id="cleanupAfterDays" name="cleanupAfterDays" type="number" value="${agent.cleanupAfterDays}" class="form-input" />
           <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Remove worktrees older than N days even if the PR is still open.</p>
         </div>
         <div class="form-group">
-          <label class="form-label" for="reviewRetentionDays">Review retention days</label>
+          <label class="form-label" for="reviewRetentionDays">${TEMPLATE_SETTING_LABELS.reviewRetentionDays}${policySourceBadge("reviewRetentionDays")}</label>
           <input id="reviewRetentionDays" name="reviewRetentionDays" type="number" min="0" max="3650" step="1" value="${agent.reviewRetentionDays ?? 30}" class="form-input" />
-          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Delete review files older than N days (0 to 3650). 0 keeps them forever. Review files for PRs awaiting a human post are never deleted. Not a template setting: templates carry on/off settings only.</p>
+          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Delete review files older than N days (0 to 3650). 0 keeps them forever. Review files for PRs awaiting a human post are never deleted.</p>
         </div>
         ${signedCommitsHtml}
         <button type="submit" class="btn btn-primary">Save</button>

@@ -18,6 +18,13 @@ import type { AgentCronJobService } from "./agent-cron-jobs.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
 import { AgentMemberService } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
+import {
+  POLICY_BOOLEAN_KEYS,
+  POLICY_INTEGER_BOUNDS,
+  type PolicyIntegerKey,
+  policyBooleanError,
+  policyIntegerError,
+} from "./agent-policy-validators.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
 import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import type { AgentToolService } from "./agent-tools.ts";
@@ -59,6 +66,13 @@ interface CreateAgentInput {
   reviewOnRequest?: boolean;
   /** Initial reviewRetentionDays. Omitted means the column default (30) applies. */
   reviewRetentionDays?: number;
+  /** CFGUX-8.3: template-seeded policy values; omitted means the column default applies. */
+  autoPostReviews?: boolean;
+  allowSelfReview?: boolean;
+  cleanupMergedWorktrees?: boolean;
+  minConfidence?: number;
+  maxFindings?: number;
+  cleanupAfterDays?: number;
   /** Owning Account. Required: an agent always belongs to an account. */
   accountId: string;
   /** Owner's email (PAI-1.2). Already normalized by createAgent(); omitted means no owner. */
@@ -415,6 +429,24 @@ export class AgentService {
         ...(input.reviewRetentionDays !== undefined
           ? { reviewRetentionDays: input.reviewRetentionDays }
           : {}),
+        ...(input.autoPostReviews !== undefined
+          ? { autoPostReviews: input.autoPostReviews }
+          : {}),
+        ...(input.allowSelfReview !== undefined
+          ? { allowSelfReview: input.allowSelfReview }
+          : {}),
+        ...(input.cleanupMergedWorktrees !== undefined
+          ? { cleanupMergedWorktrees: input.cleanupMergedWorktrees }
+          : {}),
+        ...(input.minConfidence !== undefined
+          ? { minConfidence: input.minConfidence }
+          : {}),
+        ...(input.maxFindings !== undefined
+          ? { maxFindings: input.maxFindings }
+          : {}),
+        ...(input.cleanupAfterDays !== undefined
+          ? { cleanupAfterDays: input.cleanupAfterDays }
+          : {}),
         accountId: input.accountId,
         ...(input.ownerEmail !== undefined
           ? { ownerEmail: input.ownerEmail }
@@ -567,7 +599,7 @@ export class AgentService {
     id: string,
     input: UpdateSelfHostedInput,
   ): Promise<AgentDetail> {
-    assertReviewThresholds(input);
+    assertPolicyValues(input);
     const row = await this.prisma.agent.update({
       where: { id },
       data: {
@@ -730,7 +762,7 @@ export class AgentService {
     input: UpdateAgentFieldsInput,
     client: PrismaTransactionClient = this.prisma,
   ): Promise<AgentDetail> {
-    assertReviewThresholds(input);
+    assertPolicyValues(input);
     const row = await client.agent.update({
       where: { id },
       data: {
@@ -793,44 +825,21 @@ export class AgentService {
 }
 
 /**
- * Reject review thresholds that would silently disable review output:
- * `minConfidence` must be an integer in 0..100 and `maxFindings` an integer
- * >= 1. `reviewRetentionDays` must be an integer in 0..3650 (0 keeps review
- * files forever). Omitted (undefined) values are left alone.
+ * Reject policy values the template registry would also reject (shared
+ * validators in agent-policy-validators.ts): thresholds and day counts must be
+ * integers in range, flags booleans. Omitted (undefined) values are left alone.
  */
-function assertReviewThresholds(input: {
-  minConfidence?: number;
-  maxFindings?: number;
-  reviewRetentionDays?: number;
-}): void {
-  const { minConfidence, maxFindings, reviewRetentionDays } = input;
-  if (
-    minConfidence !== undefined &&
-    (!Number.isInteger(minConfidence) ||
-      minConfidence < 0 ||
-      minConfidence > 100)
-  ) {
-    throw new UnprocessableEntityError(
-      "minConfidence must be an integer between 0 and 100",
-    );
+function assertPolicyValues(fields: object): void {
+  const input = fields as Record<string, unknown>;
+  for (const key of POLICY_BOOLEAN_KEYS) {
+    if (input[key] === undefined) continue;
+    const error = policyBooleanError(key, input[key]);
+    if (error) throw new UnprocessableEntityError(error);
   }
-  if (
-    maxFindings !== undefined &&
-    (!Number.isInteger(maxFindings) || maxFindings < 1)
-  ) {
-    throw new UnprocessableEntityError(
-      "maxFindings must be an integer of at least 1",
-    );
-  }
-  if (
-    reviewRetentionDays !== undefined &&
-    (!Number.isInteger(reviewRetentionDays) ||
-      reviewRetentionDays < 0 ||
-      reviewRetentionDays > 3650)
-  ) {
-    throw new UnprocessableEntityError(
-      "reviewRetentionDays must be an integer between 0 and 3650",
-    );
+  for (const key of Object.keys(POLICY_INTEGER_BOUNDS) as PolicyIntegerKey[]) {
+    if (input[key] === undefined) continue;
+    const error = policyIntegerError(key, input[key]);
+    if (error) throw new UnprocessableEntityError(error);
   }
 }
 
@@ -1156,9 +1165,17 @@ export async function createAgent(
       ? undefined
       : input.restrictSlackToMembersRaw === "true";
   let restrictSlackToMembers = explicitRestrictSlack ?? false;
-  // Same precedence for reviewOnRequest: an explicit value wins, else the
-  // template's setting, else the column default (left unset).
-  let reviewOnRequest: boolean | undefined = input.reviewOnRequest;
+  // Same precedence for the other template-settable policy fields: an explicit
+  // value wins, else the template's setting, else the column default (left
+  // unset).
+  const policy: Record<string, unknown> = {
+    ...(input.reviewOnRequest !== undefined
+      ? { reviewOnRequest: input.reviewOnRequest }
+      : {}),
+    ...(input.reviewRetentionDays !== undefined
+      ? { reviewRetentionDays: input.reviewRetentionDays }
+      : {}),
+  };
   // Template values this create actually seeded, recorded as last applied.
   let templateApplied: Record<string, unknown> | undefined;
   const ownerEmail = input.ownerEmail?.trim().toLowerCase() || undefined;
@@ -1202,8 +1219,6 @@ export async function createAgent(
         }
 
         if (
-          (explicitRestrictSlack === undefined ||
-            input.reviewOnRequest === undefined) &&
           !input.templateDetached &&
           deps.templateReconcile?.resolveSettings
         ) {
@@ -1219,12 +1234,12 @@ export async function createAgent(
             restrictSlackToMembers = settings.restrictSlackToMembers;
             applied.restrictSlackToMembers = settings.restrictSlackToMembers;
           }
-          if (
-            input.reviewOnRequest === undefined &&
-            typeof settings.reviewOnRequest === "boolean"
-          ) {
-            reviewOnRequest = settings.reviewOnRequest;
-            applied.reviewOnRequest = settings.reviewOnRequest;
+          for (const [key, value] of Object.entries(settings)) {
+            if (key === "restrictSlackToMembers" || policy[key] !== undefined) {
+              continue;
+            }
+            policy[key] = value;
+            applied[key] = value;
           }
           if (Object.keys(applied).length > 0) templateApplied = applied;
         }
@@ -1235,10 +1250,7 @@ export async function createAgent(
             selfHosted: !inCluster,
             specialty,
             restrictSlackToMembers,
-            ...(reviewOnRequest !== undefined ? { reviewOnRequest } : {}),
-            ...(input.reviewRetentionDays !== undefined
-              ? { reviewRetentionDays: input.reviewRetentionDays }
-              : {}),
+            ...(policy as Partial<CreateAgentInput>),
             accountId,
             ...(ownerEmail !== undefined ? { ownerEmail } : {}),
             ...(templateApplied ? { templateApplied } : {}),

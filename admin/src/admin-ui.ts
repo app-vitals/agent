@@ -2260,6 +2260,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     templateDetached?: boolean;
     restrictSlackToMembers: boolean;
     reviewOnRequest?: boolean;
+    autoPostReviews?: boolean;
+    allowSelfReview?: boolean;
+    cleanupMergedWorktrees?: boolean;
+    minConfidence?: number;
+    maxFindings?: number;
+    cleanupAfterDays?: number;
+    reviewRetentionDays?: number;
   }): Promise<TemplateSettingClassification[]> {
     if (agent.templateDetached === true) return [];
     const resolve = templateReconcile?.resolveSettings;
@@ -3658,6 +3665,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       cleanupAfterDays: agent.cleanupAfterDays ?? 14,
       reviewOnRequest: agent.reviewOnRequest ?? true,
       reviewRetentionDays: agent.reviewRetentionDays ?? 30,
+      templateApplied: agent.templateApplied,
       ownerEmail: agent.ownerEmail ?? null,
       githubUsername: agent.githubUsername ?? null,
       anthropicIdentityName: agent.anthropicIdentityName ?? null,
@@ -5666,6 +5674,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       cleanupAfterDays: agent.cleanupAfterDays ?? 14,
       reviewOnRequest: agent.reviewOnRequest ?? true,
       reviewRetentionDays: agent.reviewRetentionDays ?? 30,
+      templateApplied: agent.templateApplied,
       ownerEmail: agent.ownerEmail ?? null,
       githubUsername: agent.githubUsername ?? null,
       anthropicIdentityName: agent.anthropicIdentityName ?? null,

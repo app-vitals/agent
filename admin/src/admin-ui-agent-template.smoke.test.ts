@@ -888,3 +888,90 @@ describe("sync with template (preview and apply)", () => {
     });
   });
 });
+
+describe("agent Policy card Template/Custom labels (CFGUX-8.3)", () => {
+  const FIELDS = [
+    "autoPostReviews",
+    "allowSelfReview",
+    "cleanupMergedWorktrees",
+    "minConfidence",
+    "maxFindings",
+    "cleanupAfterDays",
+    "reviewRetentionDays",
+    "reviewOnRequest",
+  ];
+
+  function policyDeps(
+    templateApplied: Record<string, unknown> | null,
+    wired = true,
+  ) {
+    const base = detailDeps();
+    const { api } = fakeAgentsApi();
+    return makeMockDeps({
+      ...(wired ? { agentsApi: api } : {}),
+      agentService: {
+        ...base.agentService,
+        getDetail: (async () => ({
+          ...(await base.agentService.getDetail(AGENT_ID)),
+          autoPostReviews: true,
+          allowSelfReview: false,
+          cleanupMergedWorktrees: true,
+          minConfidence: 40,
+          maxFindings: 5,
+          cleanupAfterDays: 14,
+          reviewRetentionDays: 30,
+          reviewOnRequest: true,
+          templateApplied,
+        })) as never,
+      },
+    });
+  }
+
+  const labelOf = (html: string, key: string) =>
+    new RegExp(`data-policy-source="(\\w+)" data-policy-field="${key}"`).exec(
+      html,
+    )?.[1];
+
+  it("shows Template when a field equals its recorded value and Custom otherwise", async () => {
+    const html = await (
+      await get(
+        createAdminUIApp(
+          policyDeps({
+            autoPostReviews: true, // equal: Template
+            minConfidence: 90, // agent has 40: Custom
+            maxFindings: 5, // equal: Template
+          }),
+        ),
+        `/admin/agents/${AGENT_ID}/policy`,
+      )
+    ).text();
+    expect(labelOf(html, "autoPostReviews")).toBe("template");
+    expect(labelOf(html, "maxFindings")).toBe("template");
+    expect(labelOf(html, "minConfidence")).toBe("custom");
+    // Never recorded by the template: Custom.
+    expect(labelOf(html, "allowSelfReview")).toBe("custom");
+    for (const f of FIELDS) expect(labelOf(html, f)).toBeDefined();
+    expect(html).toContain(">Template</span>");
+    expect(html).toContain(">Custom</span>");
+  });
+
+  it("labels every field Custom when there is no applied record", async () => {
+    const html = await (
+      await get(
+        createAdminUIApp(policyDeps(null)),
+        `/admin/agents/${AGENT_ID}/policy`,
+      )
+    ).text();
+    for (const f of FIELDS) expect(labelOf(html, f)).toBe("custom");
+  });
+
+  it("shows no labels when templates are not available", async () => {
+    const html = await (
+      await get(
+        createAdminUIApp(policyDeps({ minConfidence: 40 }, false)),
+        `/admin/agents/${AGENT_ID}/policy`,
+      )
+    ).text();
+    expect(html).not.toContain("data-policy-source");
+  });
+});
