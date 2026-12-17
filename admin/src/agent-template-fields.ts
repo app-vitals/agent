@@ -28,7 +28,10 @@ export interface TemplateField {
   toUpdate(value: TemplateFieldValue): Record<string, unknown>;
 }
 
-function booleanField(key: string, unsetDefault: boolean): TemplateField {
+function booleanField<K extends string>(
+  key: K,
+  unsetDefault: boolean,
+): TemplateField & { key: K } {
   return {
     key,
     type: "boolean",

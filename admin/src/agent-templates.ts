@@ -21,6 +21,7 @@
 import { z } from "zod";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { requireSettingAccount } from "./account-scoped-settings.ts";
+import { getTemplateField } from "./agent-template-fields.ts";
 import {
   AGENT_TEMPLATE_ITEM_KINDS,
   type AgentTemplateItemKind,
@@ -146,7 +147,13 @@ const PAYLOAD_SCHEMAS = {
     source: z.string(),
     ref: z.string().nullable().optional(),
   }),
-  setting: z.object({ value: z.boolean() }).strict(),
+  // The value's type depends on the key: checked against the field registry (or
+  // boolean for a provisioning key) in validateTemplateItem.
+  setting: z
+    .object({
+      value: z.custom<unknown>((v) => v !== undefined, "value is required"),
+    })
+    .strict(),
   phaseMethodology: z.object({ subagentType: z.string().min(1) }).strict(),
 } satisfies Record<AgentTemplateItemKind, z.ZodType>;
 
@@ -197,6 +204,18 @@ export function normalizeTemplateItem(
     throw new UnprocessableEntityError(
       `invalid ${item.kind} item ${key}: ${detail}`,
     );
+  }
+  if (item.kind === "setting") {
+    const value = (parsed.data as { value: unknown }).value;
+    const field = getTemplateField(key);
+    const valid = field
+      ? field.parse(value) !== undefined
+      : typeof value === "boolean";
+    if (!valid) {
+      throw new UnprocessableEntityError(
+        `invalid setting ${key}: value must be a valid ${field?.type ?? "boolean"}`,
+      );
+    }
   }
   if (item.kind === "marketplace") {
     assertMarketplaceTemplateItem(

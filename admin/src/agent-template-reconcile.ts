@@ -43,9 +43,9 @@
  *
  * preview(agentId) and sync(agentId) are the manual, one-off counterparts:
  * both run the same per-agent reconcile (ignoring the detach flag) plus the
- * template `setting` drift. preview() always rolls its transaction back, so it
+ * template `setting` classification. preview() always rolls its transaction back, so it
  * writes nothing and reports what sync() would do; sync() commits, applying
- * the drifted settings too, and never touches templateDetached.
+ * the apply/adopt settings too (never a customized one), and never touches templateDetached.
  */
 
 import type {
@@ -54,20 +54,24 @@ import type {
   AgentMarketplace,
   AgentPlugin,
   AgentTool,
+  Prisma,
   PrismaClient,
 } from "../prisma/client/client.ts";
 import { applySystemCronDefaults, isValidCron } from "./agent-cron-jobs.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import {
+  classifyTemplateSettings,
+  getTemplateField,
+  type TemplateFieldClassification,
+} from "./agent-template-fields.ts";
+import {
   type AgentTemplateItemKind,
-  computeTemplateSettingDrift,
   isTemplateProvisioningSettingKey,
   isTemplateSettingKey,
   openTemplateItemPayload,
   TEMPLATE_ENV_DENYLIST,
   type TemplateItemPayload,
   type TemplateProvisioningSettingKey,
-  type TemplateSettingDrift,
   type TemplateSettingKey,
 } from "./agent-template-items.ts";
 import {
@@ -160,8 +164,11 @@ export type TemplateLeftAloneKind =
 
 /** What preview() reports: the result sync() would produce, minus the port. */
 export interface TemplateReconcilePreview extends TemplateReconcileResult {
-  /** Template settings that differ from the agent's own. */
-  settingDrift: TemplateSettingDrift[];
+  /**
+   * Every template setting classified against the agent and its applied
+   * record: apply, leave (customized on the agent), adopt or unchanged.
+   */
+  settings: TemplateFieldClassification[];
   /**
    * Custom rows (overrides and tombstones) for keys the template defines,
    * which a reconcile never modifies, per kind.
@@ -171,7 +178,7 @@ export interface TemplateReconcilePreview extends TemplateReconcileResult {
 
 /** What sync() applied: the reconcile result plus the settings it wrote. */
 export interface TemplateReconcileSyncResult extends TemplateReconcileResult {
-  settingDrift: TemplateSettingDrift[];
+  settings: TemplateFieldClassification[];
 }
 
 /** The agent's rows (after a reconcile) that leftAloneCounts() looks at. */
@@ -326,18 +333,21 @@ class PreviewRollback {
   constructor(readonly preview: TemplateReconcilePreview) {}
 }
 
-/** The merged `setting` items that carry a boolean value. */
+/** Template setting values by field key (each valid for its registry field). */
+export type TemplateSettingValues = Partial<
+  Record<TemplateSettingKey, unknown>
+>;
+
+/** The merged `setting` items whose value is valid for their registry field. */
 function settingsOf(
   items: Iterable<MergedTemplateItem>,
-): Partial<Record<TemplateSettingKey, boolean>> {
-  const out: Partial<Record<TemplateSettingKey, boolean>> = {};
+): TemplateSettingValues {
+  const out: TemplateSettingValues = {};
   for (const item of items) {
-    if (
-      isTemplateSettingKey(item.key) &&
-      typeof item.payload.value === "boolean"
-    ) {
-      out[item.key] = item.payload.value;
-    }
+    const parsed = isTemplateSettingKey(item.key)
+      ? getTemplateField(item.key)?.parse(item.payload.value)
+      : undefined;
+    if (parsed !== undefined) out[item.key as TemplateSettingKey] = parsed;
   }
   return out;
 }
@@ -399,13 +409,13 @@ export class AgentTemplateReconcileService {
   async preview(agentId: string): Promise<TemplateReconcilePreview> {
     try {
       await this.prisma.$transaction(async (tx) => {
-        const { out, settingDrift } = await this.runWithSettings(tx, agentId);
+        const { out, settings } = await this.runWithSettings(tx, agentId);
         const { merged, defaults } = out;
         const leftAlone =
           merged && defaults
             ? await this.leftAloneFor(tx, agentId, merged, defaults)
             : zeroLeftAlone();
-        throw new PreviewRollback({ ...out.result, settingDrift, leftAlone });
+        throw new PreviewRollback({ ...out.result, settings, leftAlone });
       });
     } catch (err) {
       if (err instanceof PreviewRollback) return err.preview;
@@ -421,37 +431,61 @@ export class AgentTemplateReconcileService {
    * and tombstones stay; templateDetached is never changed.
    */
   async sync(agentId: string): Promise<TemplateReconcileSyncResult> {
-    const { out, settingDrift } = await this.prisma.$transaction(async (tx) => {
+    const { out, settings } = await this.prisma.$transaction(async (tx) => {
       const r = await this.runWithSettings(tx, agentId);
-      if (r.settingDrift.length > 0) {
-        const data: Partial<Record<TemplateSettingKey, boolean>> = {};
-        for (const d of r.settingDrift) data[d.key] = d.templateValue;
-        await tx.agent.update({ where: { id: agentId }, data });
+      const apply = r.settings.filter((c) => c.action === "apply");
+      const adopt = r.settings.filter((c) => c.action === "adopt");
+      if (apply.length > 0 || adopt.length > 0) {
+        const data: Record<string, unknown> = {};
+        const applied: Record<string, unknown> = {
+          ...r.applied,
+        };
+        for (const c of apply) {
+          Object.assign(
+            data,
+            getTemplateField(c.key)?.toUpdate(c.templateValue),
+          );
+        }
+        for (const c of [...apply, ...adopt]) applied[c.key] = c.templateValue;
+        await tx.agent.update({
+          where: { id: agentId },
+          data: { ...data, templateApplied: applied as Prisma.InputJsonObject },
+        });
       }
       return r;
     });
     await this.applyPhases(out, "applyTemplate");
-    return { ...out.result, settingDrift };
+    return { ...out.result, settings };
   }
 
-  /** Shared by preview() and sync(): the reconcile plus the setting drift. */
+  /** Shared by preview() and sync(): the reconcile plus the setting classification. */
   private async runWithSettings(
     tx: PrismaTransactionClient,
     agentId: string,
-  ): Promise<{ out: RunOutput; settingDrift: TemplateSettingDrift[] }> {
+  ): Promise<{
+    out: RunOutput;
+    settings: TemplateFieldClassification[];
+    applied: Record<string, unknown>;
+  }> {
     const out = await this.run(tx, agentId, undefined, {
       ignoreDetached: true,
     });
-    if (!out.merged) return { out, settingDrift: [] };
-    // The whole row: the template-settable fields are read by key in the
-    // shared drift function, so no coding-owned column is named here.
+    if (!out.merged) return { out, settings: [], applied: {} };
+    // The whole row: the template-settable fields are read by key through the
+    // registry, so no coding-owned column is named here.
     const agent = await tx.agent.findUnique({ where: { id: agentId } });
     if (!agent) throw new NotFoundError(`agent ${agentId} not found`);
-    const settingDrift = computeTemplateSettingDrift(
+    const settings = classifyTemplateSettings(
       agent,
       settingsOf(out.merged.setting.values()),
+      agent.templateApplied,
     );
-    return { out, settingDrift };
+    const rec = agent.templateApplied;
+    const applied =
+      rec && typeof rec === "object" && !Array.isArray(rec)
+        ? { ...(rec as Record<string, unknown>) }
+        : {};
+    return { out, settings, applied };
   }
 
   /** Custom rows for template-defined keys, read after the reconcile. */
@@ -583,7 +617,7 @@ export class AgentTemplateReconcileService {
   async resolveSettings(
     scope: { accountId: string | null; specialty: string },
     tx?: PrismaTransactionClient,
-  ): Promise<Partial<Record<TemplateSettingKey, boolean>>> {
+  ): Promise<TemplateSettingValues> {
     return settingsOf(await this.resolveSettingItems(scope, tx));
   }
 

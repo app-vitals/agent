@@ -12,7 +12,7 @@ import { resolveDefaultPlugins } from "@app-vitals/agent-lib/default-plugins";
 import { isGithubLogin } from "@app-vitals/agent-lib/github-login";
 import { isOrgRepo } from "@app-vitals/agent-lib/org-repo";
 import { SECRET_ENV_VARS } from "@app-vitals/agent-lib/secret-env-vars";
-import type { PrismaClient } from "../prisma/client/client.ts";
+import type { Prisma, PrismaClient } from "../prisma/client/client.ts";
 import type { AgentAnthropicIdentity } from "./agent-anthropic-identity.ts";
 import type { AgentCronJobService } from "./agent-cron-jobs.ts";
 import type { AgentEnvService } from "./agent-envs.ts";
@@ -65,6 +65,8 @@ interface CreateAgentInput {
   ownerEmail?: string;
   /** ATP-2.2: create the agent detached from the agent template. */
   templateDetached?: boolean;
+  /** Template value last applied per setting key (seeded at creation). */
+  templateApplied?: Record<string, unknown>;
 }
 
 export interface AgentRecord {
@@ -409,6 +411,9 @@ export class AgentService {
         accountId: input.accountId,
         ...(input.ownerEmail !== undefined
           ? { ownerEmail: input.ownerEmail }
+          : {}),
+        ...(input.templateApplied !== undefined
+          ? { templateApplied: input.templateApplied as Prisma.InputJsonObject }
           : {}),
         ...(input.templateDetached !== undefined
           ? { templateDetached: input.templateDetached }
@@ -1147,6 +1152,8 @@ export async function createAgent(
   // Same precedence for reviewOnRequest: an explicit value wins, else the
   // template's setting, else the column default (left unset).
   let reviewOnRequest: boolean | undefined = input.reviewOnRequest;
+  // Template values this create actually seeded, recorded as last applied.
+  let templateApplied: Record<string, unknown> | undefined;
   const ownerEmail = input.ownerEmail?.trim().toLowerCase() || undefined;
 
   let txResult: CreateAgentTxOutcome;
@@ -1197,13 +1204,22 @@ export async function createAgent(
             { accountId, specialty },
             tx,
           );
-          if (explicitRestrictSlack === undefined) {
-            restrictSlackToMembers =
-              settings.restrictSlackToMembers ?? restrictSlackToMembers;
+          const applied: Record<string, unknown> = {};
+          if (
+            explicitRestrictSlack === undefined &&
+            typeof settings.restrictSlackToMembers === "boolean"
+          ) {
+            restrictSlackToMembers = settings.restrictSlackToMembers;
+            applied.restrictSlackToMembers = settings.restrictSlackToMembers;
           }
-          if (input.reviewOnRequest === undefined) {
+          if (
+            input.reviewOnRequest === undefined &&
+            typeof settings.reviewOnRequest === "boolean"
+          ) {
             reviewOnRequest = settings.reviewOnRequest;
+            applied.reviewOnRequest = settings.reviewOnRequest;
           }
+          if (Object.keys(applied).length > 0) templateApplied = applied;
         }
 
         const agent = await deps.agentService.create(
@@ -1218,6 +1234,7 @@ export async function createAgent(
               : {}),
             accountId,
             ...(ownerEmail !== undefined ? { ownerEmail } : {}),
+            ...(templateApplied ? { templateApplied } : {}),
             ...(input.templateDetached ? { templateDetached: true } : {}),
           },
           tx,

@@ -6,6 +6,9 @@ import {
   TEMPLATE_FIELDS,
   templateValuesEqual,
 } from "./agent-template-fields.ts";
+import { TEMPLATE_SETTING_KEYS } from "./agent-template-items.ts";
+import { normalizeTemplateItem } from "./agent-templates.ts";
+import { UnprocessableEntityError } from "./errors.ts";
 
 describe("registry validators", () => {
   test("boolean fields accept booleans only", () => {
@@ -85,5 +88,47 @@ describe("classifyTemplateSettings", () => {
       ["restrictSlackToMembers", "apply"],
       ["reviewOnRequest", "leave"],
     ]);
+  });
+});
+
+describe("template setting item validation (422)", () => {
+  const item = (key: string, value: unknown) => ({
+    kind: "setting" as const,
+    key,
+    payload: { value },
+  });
+  test("accepts a valid boolean for each registry key and a provisioning key", () => {
+    for (const key of ["restrictSlackToMembers", "reviewOnRequest"]) {
+      expect(normalizeTemplateItem(item(key, false)).payload).toEqual({
+        value: false,
+      });
+    }
+    expect(
+      normalizeTemplateItem(item("githubAppWorkflows", true)).payload,
+    ).toEqual({ value: true });
+  });
+  test("rejects an invalid value with UnprocessableEntityError", () => {
+    for (const [key, v] of [
+      ["restrictSlackToMembers", "yes"],
+      ["reviewOnRequest", 1],
+      ["reviewOnRequest", null],
+      ["githubAppWorkflows", "true"],
+    ] as const) {
+      expect(() => normalizeTemplateItem(item(key, v))).toThrow(
+        UnprocessableEntityError,
+      );
+    }
+    expect(() =>
+      normalizeTemplateItem({
+        kind: "setting",
+        key: "reviewOnRequest",
+        payload: {},
+      }),
+    ).toThrow(UnprocessableEntityError);
+  });
+  test("TEMPLATE_SETTING_KEYS is derived from the registry", () => {
+    expect([...TEMPLATE_SETTING_KEYS]).toEqual(
+      TEMPLATE_FIELDS.map((f) => f.key),
+    );
   });
 });

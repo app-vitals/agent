@@ -56,10 +56,8 @@ import {
   sourceLabel,
   type TemplateLayerLookup,
 } from "./agent-source-label.ts";
-import type {
-  TemplateSettingDrift,
-  TemplateSettingKey,
-} from "./agent-template-items.ts";
+import type { TemplateFieldClassification as TemplateSettingClassification } from "./agent-template-fields.ts";
+import type { TemplateSettingKey } from "./agent-template-items.ts";
 import type {
   TemplateLeftAloneKind,
   TemplateReconcileCounts,
@@ -1316,14 +1314,25 @@ export function renderTemplateSyncPage(
     })
     .join("\n");
   const sc = preview.systemCrons;
+  const shown = preview.settings.filter((d) => d.action !== "unchanged");
   const settingsHtml =
-    preview.settingDrift.length === 0
+    shown.length === 0
       ? `<p style="font-size:13px">No settings differ from the template.</p>`
-      : `<ul style="font-size:13px">${preview.settingDrift
-          .map(
-            (d) =>
-              `<li><strong>${escapeHtml(TEMPLATE_SETTING_LABELS[d.key])}</strong>: agent ${d.agentValue ? "on" : "off"}, will become ${d.templateValue ? "on" : "off"}</li>`,
-          )
+      : `<ul style="font-size:13px">${shown
+          .map((d) => {
+            const label = escapeHtml(
+              TEMPLATE_SETTING_LABELS[d.key as TemplateSettingKey],
+            );
+            const was = formatSettingValue(d.agentValue);
+            const want = formatSettingValue(d.templateValue);
+            if (d.action === "leave") {
+              return `<li data-setting-action="leave"><strong>${label}</strong>: customized on the agent (${was}), left as is; template ${want}</li>`;
+            }
+            if (d.action === "adopt") {
+              return `<li data-setting-action="adopt"><strong>${label}</strong>: already ${was}, recorded as applied</li>`;
+            }
+            return `<li data-setting-action="apply"><strong>${label}</strong>: agent ${was}, will become ${want}</li>`;
+          })
           .join("")}</ul>`;
   const conflictsHtml =
     preview.conflicts.length === 0
@@ -1681,11 +1690,16 @@ export interface RenderAgentDetailPageOptions {
    * reset controls.
    */
   template?: RenderAgentDetailPageOptionsTemplate;
-  /** Allowlisted settings whose agent value differs from the template's. */
-  templateSettingDrift?: TemplateSettingDrift[];
+  /** Each template setting classified against the agent (apply/leave/adopt/unchanged). */
+  templateSettingDrift?: TemplateSettingClassification[];
 }
 
-export type { TemplateSettingDrift };
+export type { TemplateSettingClassification };
+
+/** A setting value for display: on/off for booleans, else its JSON text. */
+function formatSettingValue(v: unknown): string {
+  return typeof v === "boolean" ? (v ? "on" : "off") : JSON.stringify(v);
+}
 
 /** Label shown beside a template-settable agent field (agent and templates pages). */
 export const TEMPLATE_SETTING_LABELS: Record<TemplateSettingKey, string> = {
@@ -1769,15 +1783,17 @@ export function renderAgentDetailPage(
     envResult && "sources" in envResult
       ? ((envResult as { sources?: Record<string, string> }).sources ?? {})
       : {};
-  const drift = tpl && !tpl.detached ? (opts?.templateSettingDrift ?? []) : [];
-  const onOff = (b: boolean) => (b ? "on" : "off");
+  const drift =
+    tpl && !tpl.detached
+      ? (opts?.templateSettingDrift ?? []).filter((d) => d.action === "apply")
+      : [];
   const settingDriftHtml =
     drift.length === 0
       ? ""
       : `<p id="template-setting-drift" style="font-size:13px;margin-top:12px">The template sets different values for: ${drift
           .map(
             (d) =>
-              `<strong>${escapeHtml(TEMPLATE_SETTING_LABELS[d.key])}</strong> (agent ${onOff(d.agentValue)}, template ${onOff(d.templateValue)})`,
+              `<strong>${escapeHtml(TEMPLATE_SETTING_LABELS[d.key as TemplateSettingKey])}</strong> (agent ${formatSettingValue(d.agentValue)}, template ${formatSettingValue(d.templateValue)})`,
           )
           .join("; ")}. Sync with template applies them.</p>`;
   const syncButton = `<a class="btn btn-primary" href="${agentPath}/template/sync">Sync with template</a>`;

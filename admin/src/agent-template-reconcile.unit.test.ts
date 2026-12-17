@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
-import { computeTemplateSettingDrift } from "./agent-template-items.ts";
+import { classifyTemplateSettings } from "./agent-template-fields.ts";
 import type { MergedTemplate } from "./agent-template-merge.ts";
 import {
   AgentTemplateReconcileService,
@@ -17,57 +17,67 @@ import {
 import { NotFoundError } from "./errors.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
 
-describe("computeTemplateSettingDrift", () => {
-  it("reports nothing when the agent matches the template", () => {
+describe("classifyTemplateSettings", () => {
+  const actions = (
+    agent: Record<string, unknown>,
+    wanted: Record<string, unknown>,
+    applied: unknown,
+  ) =>
+    classifyTemplateSettings(agent, wanted, applied).map((c) => [
+      c.key,
+      c.action,
+    ]);
+
+  it("is unchanged when the agent and the record match the template", () => {
     expect(
-      computeTemplateSettingDrift(
+      actions(
+        { restrictSlackToMembers: true, reviewOnRequest: false },
         { restrictSlackToMembers: true, reviewOnRequest: false },
         { restrictSlackToMembers: true, reviewOnRequest: false },
       ),
-    ).toEqual([]);
-    expect(
-      computeTemplateSettingDrift({ restrictSlackToMembers: false }, {}),
-    ).toEqual([]);
+    ).toEqual([
+      ["restrictSlackToMembers", "unchanged"],
+      ["reviewOnRequest", "unchanged"],
+    ]);
+    expect(actions({ restrictSlackToMembers: false }, {}, null)).toEqual([]);
   });
 
-  it("reports only the key that differs", () => {
+  it("applies only the key whose agent value still equals the record", () => {
     expect(
-      computeTemplateSettingDrift(
+      actions(
         { restrictSlackToMembers: false, reviewOnRequest: true },
-        { restrictSlackToMembers: true, reviewOnRequest: true },
+        { restrictSlackToMembers: true, reviewOnRequest: false },
+        { restrictSlackToMembers: false, reviewOnRequest: false },
       ),
     ).toEqual([
-      { key: "restrictSlackToMembers", agentValue: false, templateValue: true },
+      ["restrictSlackToMembers", "apply"],
+      ["reviewOnRequest", "leave"],
     ]);
   });
 
-  it("treats an unset reviewOnRequest as true", () => {
+  it("leaves a differing value alone and adopts a matching one when there is no record", () => {
     expect(
-      computeTemplateSettingDrift(
+      actions(
         { restrictSlackToMembers: false },
-        { reviewOnRequest: false },
+        { restrictSlackToMembers: true },
+        null,
       ),
-    ).toEqual([
-      { key: "reviewOnRequest", agentValue: true, templateValue: false },
-    ]);
+    ).toEqual([["restrictSlackToMembers", "leave"]]);
+    // an unset reviewOnRequest reads as true, so a matching template adopts
     expect(
-      computeTemplateSettingDrift(
+      actions(
         { restrictSlackToMembers: false },
         { reviewOnRequest: true },
+        null,
       ),
-    ).toEqual([]);
-  });
-
-  it("ignores a template value that is not a boolean", () => {
+    ).toEqual([["reviewOnRequest", "adopt"]]);
     expect(
-      computeTemplateSettingDrift(
-        { restrictSlackToMembers: false, reviewOnRequest: true },
-        {
-          restrictSlackToMembers: "yes",
-          reviewOnRequest: undefined,
-        } as unknown as Record<string, boolean>,
+      actions(
+        { restrictSlackToMembers: false },
+        { reviewOnRequest: false },
+        null,
       ),
-    ).toEqual([]);
+    ).toEqual([["reviewOnRequest", "leave"]]);
   });
 });
 
@@ -169,13 +179,13 @@ describe("preview / sync result shape (fake prisma)", () => {
       expect(preview).toMatchObject({
         agentId: "a1",
         status: "unknown_specialty",
-        settingDrift: [],
+        settings: [],
         leftAlone: { env: 0, tool: 0, plugin: 0, cron: 0, marketplace: 0 },
         conflicts: [],
       });
       const sync = await svc.sync("a1");
       expect(sync.status).toBe("unknown_specialty");
-      expect(sync.settingDrift).toEqual([]);
+      expect(sync.settings).toEqual([]);
     } finally {
       console.error = quiet;
     }

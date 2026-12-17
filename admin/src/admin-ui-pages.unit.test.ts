@@ -5279,6 +5279,7 @@ describe("renderAgentDetailSection: template setting drift", () => {
     detached: boolean;
     settingDrift?: {
       key: "restrictSlackToMembers";
+      action: "apply" | "leave" | "adopt" | "unchanged";
       agentValue: boolean;
       templateValue: boolean;
     }[];
@@ -5292,6 +5293,7 @@ describe("renderAgentDetailSection: template setting drift", () => {
   const DRIFT = [
     {
       key: "restrictSlackToMembers" as const,
+      action: "apply" as const,
       agentValue: false,
       templateValue: true,
     },
@@ -5304,6 +5306,14 @@ describe("renderAgentDetailSection: template setting drift", () => {
     expect(html).toContain(`href="/admin/agents/${AGENT.id}/template/sync"`);
     expect(html).not.toContain("apply-settings");
     expect(html).not.toContain("Apply template settings");
+  });
+
+  test("a setting customized on the agent does not show the apply note", () => {
+    const html = render({
+      detached: false,
+      settingDrift: DRIFT.map((d) => ({ ...d, action: "leave" as const })),
+    });
+    expect(html).not.toContain("template-setting-drift");
   });
 
   test("following shows Sync, Reset and Stop following", () => {
