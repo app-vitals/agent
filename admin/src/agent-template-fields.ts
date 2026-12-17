@@ -45,7 +45,6 @@ function booleanField<K extends string>(
   };
 }
 
-// biome-ignore lint/plugin: literal type kept on purpose: TemplateSettingKey derives from it (typeof).
 export const TEMPLATE_FIELDS = [
   booleanField("restrictSlackToMembers", true),
   booleanField("reviewOnRequest", true),
