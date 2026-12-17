@@ -18,22 +18,14 @@
  * receives. Nothing per route is stored, so a change to a template reaches
  * every agent on the next read. The `api` group is the three routes below.
  *
- * The admin route's method/path policy is derived from TOOLS_TOKEN_POLICY
- * (tools-token-policy.ts), never copied: every allow rule becomes one broker
- * method/path pair (`policy.rules`) scoped to the agent itself (`{id}`
- * becomes the literal agent id, any other `{x}` becomes `*`, `subpaths`
- * becomes a trailing `/**`). Pairs are additive and exact, so the broker
- * allows no method on a path the table does not list it for. Deny-wins stays
- * intact: an allow is dropped (narrowed) only when an explicit deny rule for
- * the same method overlaps its path. Unlisted routes are denied (allowlist).
+ * The broker applies no route policy to these routes: each one allows every
+ * method and path (`ALLOW_ALL_POLICY`, like the gh route). The broker hides
+ * the credential and routes to the upstream; route limits live upstream: the
+ * admin tools-token table (tools-token-policy.ts), the task-store token scope
+ * and chat ownership.
  *
- * The task-store and chat services live outside this repo, so their policies
- * are small explicit allowlists, built from the calls the shipped skills make
- * (task-store skill: tasks, prs, sessions, verification-checks,
- * patrol-findings, documents, cron-runs, system-crons reads; chat service
- * OpenAPI: threads and messages). Token routes (`/tokens`) are never listed,
- * so minting is denied. Only methods the skills use are allowed (no DELETE;
- * PUT only on the review-id path).
+ * `deriveAdminPolicy`, `TASK_STORE_POLICY` and `CHAT_POLICY` remain exported
+ * but no generated route uses them.
  */
 
 import { ruleMatches } from "@app-vitals/agent-lib/route-policy";
@@ -82,7 +74,7 @@ export interface DefaultCredentialRoutesOptions {
   names?: readonly DefaultCredentialRouteName[];
 }
 
-// ─── Admin policy derived from the tools-token table ─────────────────────────
+// ─── Admin policy derived from the tools-token table (unused by generated routes) ─────────────────────
 
 const AGENT_ID_RE = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
 
@@ -135,8 +127,9 @@ function toBrokerPattern(rule: ToolsTokenPolicyRule, agentId: string): string {
 }
 
 /**
- * The admin route's broker policy for one agent, derived from
- * TOOLS_TOKEN_POLICY. Throws when the agent id is not a plain path segment.
+ * A broker policy for one agent's admin route derived from TOOLS_TOKEN_POLICY.
+ * No longer applied to generated routes (route limits live in the upstream's
+ * tools-token table). Throws when the agent id is not a plain path segment.
  */
 export function deriveAdminPolicy(
   agentId: string,
@@ -181,7 +174,8 @@ export function deriveAdminPolicy(
 // ─── Task-store and chat allowlists ──────────────────────────────────────────
 
 /**
- * Task-store calls made by the shipped skills (GET/POST/PATCH on the path
+ * Not applied by the generated task-store route (limits live in the
+ * task-store token scope). Task-store calls made by the shipped skills (GET/POST/PATCH on the path
  * list, plus one PUT pair). `*` is one segment. Assumption: the task-store
  * spec is not in this repo, so this is the evidenced set, not the full API;
  * extend it when a skill needs more.
@@ -249,6 +243,7 @@ export const TASK_STORE_POLICY: CredentialRoutePolicy = {
 };
 
 /**
+ * Not applied by the generated chat route (limits live in chat ownership).
  * Chat service: every non-token route in chat/openapi.json lives under
  * `/threads`. Token routes (`/tokens`, `/tokens/{id}`) are outside it, and
  * DELETE is not allowed.
@@ -258,9 +253,18 @@ export const CHAT_POLICY: CredentialRoutePolicy = {
   paths: ["/threads", "/threads/**"],
 };
 
+/** Policy of the generated api routes: every method and path. */
+const ALLOW_ALL_POLICY: CredentialRoutePolicy = {
+  methods: ["*"],
+  paths: ["/**"],
+};
+
 // ─── Templates ───────────────────────────────────────────────────────────────
 
-/** The requested default routes for an agent, ready for `create`. */
+/**
+ * The requested default routes for an agent, ready for `create`. Each allows
+ * every method and path; the upstream enforces its own limits.
+ */
 export function buildDefaultCredentialRoutes(
   opts: DefaultCredentialRoutesOptions,
 ): CreateAgentCredentialRouteInput[] {
@@ -274,21 +278,21 @@ export function buildDefaultCredentialRoutes(
       kind: "http",
       upstream: opts.taskStoreUrl,
       credentialSource: "agent-env:SHIPWRIGHT_TASK_STORE_TOKEN",
-      policy: TASK_STORE_POLICY,
+      policy: { ...ALLOW_ALL_POLICY },
     }),
     admin: () => ({
       name: "admin",
       kind: "http",
       upstream: opts.adminUrl,
       credentialSource: "agent-env:SHIPWRIGHT_AGENT_TOOLS_API_KEY",
-      policy: deriveAdminPolicy(opts.agentId).policy,
+      policy: { ...ALLOW_ALL_POLICY },
     }),
     chat: () => ({
       name: "chat",
       kind: "http",
       upstream: opts.chatUrl,
       credentialSource: "agent-env:SHIPWRIGHT_CHAT_SERVICE_TOKEN",
-      policy: CHAT_POLICY,
+      policy: { ...ALLOW_ALL_POLICY },
     }),
   };
   return DEFAULT_CREDENTIAL_ROUTE_NAMES.filter((n) => wanted.has(n)).map((n) =>

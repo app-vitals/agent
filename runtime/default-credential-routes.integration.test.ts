@@ -125,7 +125,7 @@ describe("default credential routes through the broker", () => {
     }
   });
 
-  it("forwards the review-pass calls and denies PUT elsewhere", async () => {
+  it("forwards the review-pass calls and every other method (limits live upstream)", async () => {
     const { seen, call } = await setup();
     const key = "/task-store/prs/p1/review-passes";
     expect((await call("POST", key)).status).toBe(200);
@@ -149,14 +149,14 @@ describe("default credential routes through the broker", () => {
       expect(s.auth).toBe(`Bearer ${SECRETS.SHIPWRIGHT_TASK_STORE_TOKEN}`);
     }
     seen.length = 0;
-    expect((await call("PUT", "/task-store/tasks/t-1")).status).toBe(403);
+    expect((await call("PUT", "/task-store/tasks/t-1")).status).toBe(200);
     expect((await call("DELETE", "/task-store/sessions/s1/lock")).status).toBe(
-      403,
+      200,
     );
-    expect(seen).toHaveLength(0);
+    expect(seen).toHaveLength(2);
   });
 
-  it("forwards admin config, cron and ask calls; denies tokens and env writes", async () => {
+  it("forwards admin calls on every method and path (limits live in the tools-token table)", async () => {
     const { seen, call } = await setup();
     const base = `/admin/agents/${AGENT}`;
     expect((await call("GET", `${base}/config`)).status).toBe(200);
@@ -174,20 +174,19 @@ describe("default credential routes through the broker", () => {
     seen.length = 0;
     for (const [m, p] of [
       ["POST", `${base}/tokens`],
-      ["GET", `${base}/tokens`],
-      ["POST", `${base}/envs`],
-      ["PATCH", `${base}/envs`],
       ["DELETE", `${base}/envs/FOO`],
-      ["POST", `${base}/credential-routes`],
-      ["POST", `${base}/chat-credentials`],
+      ["GET", `${base}/work-queue`],
       ["GET", "/admin/agents/other-agent/config"],
     ] as const) {
-      expect((await call(m, p)).status).toBe(403);
+      expect((await call(m, p)).status).toBe(200);
     }
-    expect(seen).toHaveLength(0);
+    expect(seen).toHaveLength(4);
+    for (const s of seen) {
+      expect(s.auth).toBe(`Bearer ${SECRETS.SHIPWRIGHT_AGENT_TOOLS_API_KEY}`);
+    }
   });
 
-  it("forwards chat calls and denies chat token minting", async () => {
+  it("forwards chat calls on every path", async () => {
     const { seen, call } = await setup();
     expect((await call("GET", "/chat/threads")).status).toBe(200);
     expect(
@@ -196,7 +195,6 @@ describe("default credential routes through the broker", () => {
     expect(seen[0]?.auth).toBe(
       `Bearer ${SECRETS.SHIPWRIGHT_CHAT_SERVICE_TOKEN}`,
     );
-    expect((await call("POST", "/chat/tokens")).status).toBe(403);
-    expect((await call("POST", "/task-store/tokens")).status).toBe(403);
+    expect((await call("DELETE", "/chat/threads/t1")).status).toBe(200);
   });
 });

@@ -5,7 +5,6 @@ import {
   buildDefaultCredentialRoutes,
   buildGitRepoScope,
   buildMarketplaceReadScope,
-  CHAT_POLICY,
   DEFAULT_CREDENTIAL_ROUTE_URL_ENV,
   type DefaultCredentialRoutesOptions,
   deriveAdminPolicy,
@@ -14,7 +13,6 @@ import {
   generatePlatformCredentialRoutes,
   PLATFORM_CREDENTIAL_ROUTE_GROUP_ROUTES,
   PLATFORM_CREDENTIAL_ROUTE_GROUPS,
-  TASK_STORE_POLICY,
 } from "./default-credential-routes.ts";
 import {
   ruleMatches,
@@ -43,7 +41,13 @@ describe("deriveAdminPolicy", () => {
 
   it("produces a policy the admin validator accepts", () => {
     const v = validateCredentialRouteInput(
-      buildDefaultCredentialRoutes(OPTS).find((r) => r.name === "admin"),
+      {
+        name: "admin",
+        kind: "http",
+        upstream: OPTS.adminUrl,
+        credentialSource: "agent-env:SHIPWRIGHT_AGENT_TOOLS_API_KEY",
+        policy: policy,
+      },
       { allowPlatform: true },
     );
     expect(v.policy.rules?.length).toBeGreaterThan(0);
@@ -192,80 +196,29 @@ describe("deriveAdminPolicy", () => {
   });
 });
 
-describe("task-store and chat policies", () => {
-  const ts = (m: string, p: string) => brokerDecision(TASK_STORE_POLICY, m, p);
-  it("allows the skill calls", () => {
-    expect(ts("GET", "/tasks")).toBe("allow");
-    expect(ts("POST", "/tasks/bulk")).toBe("allow");
-    expect(ts("POST", "/tasks/t-1/claim")).toBe("allow");
-    expect(ts("POST", "/tasks/t-1/unblock")).toBe("allow");
-    expect(ts("PATCH", "/tasks/t-1")).toBe("allow");
-    expect(ts("POST", "/prs/claim")).toBe("allow");
-    expect(ts("POST", "/prs/p1/release")).toBe("allow");
-    expect(ts("GET", "/sessions/slug")).toBe("allow");
-    expect(ts("GET", "/verification-checks")).toBe("allow");
-  });
-  it("allows the review-pass, document, task-complete and review-id calls", () => {
-    expect(ts("POST", "/prs/p1/review-passes")).toBe("allow");
-    expect(
-      ts("PUT", "/prs/p1/review-passes/commit%3Aabc123/github-review-id"),
-    ).toBe("allow");
-    expect(ts("PATCH", "/documents/d1")).toBe("allow");
-    expect(ts("POST", "/tasks/t-1/complete")).toBe("allow");
-  });
-  it("allows only the listed method on each new path", () => {
-    expect(ts("GET", "/prs/p1/review-passes")).toBe("deny");
-    expect(ts("PATCH", "/prs/p1/review-passes")).toBe("deny");
-    expect(ts("GET", "/documents/d1")).toBe("deny");
-    expect(ts("POST", "/documents/d1")).toBe("deny");
-    expect(ts("GET", "/tasks/t-1/complete")).toBe("deny");
-    expect(ts("PATCH", "/tasks/t-1/complete")).toBe("deny");
-  });
-  it("allows PUT only on the review-id path", () => {
-    expect(ts("PUT", "/prs/p1/review-passes")).toBe("deny");
-    expect(ts("PUT", "/prs/p1/review-passes/c1")).toBe("deny");
-    expect(ts("PUT", "/prs/p1")).toBe("deny");
-    expect(ts("PUT", "/tasks/t-1")).toBe("deny");
-    expect(ts("PUT", "/documents/d1")).toBe("deny");
-    expect(ts("PUT", "/tokens")).toBe("deny");
-  });
-  it("allows GET on the plan scope check, agent list and health probe", () => {
-    expect(ts("GET", "/sessions/preflight/scope")).toBe("allow");
-    expect(ts("GET", "/agents")).toBe("allow");
-    expect(ts("GET", "/health")).toBe("allow");
-  });
-  it("denies other methods on them, GET /agents/* and unlisted /sessions/*/*", () => {
-    for (const p of ["/sessions/preflight/scope", "/agents", "/health"]) {
-      expect(ts("POST", p)).toBe("deny");
-      expect(ts("PATCH", p)).toBe("deny");
-      expect(ts("PUT", p)).toBe("deny");
-      expect(ts("DELETE", p)).toBe("deny");
+describe("generated api route policies", () => {
+  const routes = buildDefaultCredentialRoutes(OPTS);
+  const ALL = { methods: ["*"], paths: ["/**"] };
+  it("allow every method and path (limits live upstream)", () => {
+    expect(routes.map((r) => r.policy)).toEqual([ALL, ALL, ALL]);
+    for (const r of routes) {
+      const policy = r.policy;
+      if (!policy) throw new Error("missing policy");
+      for (const m of ["GET", "POST", "PUT", "PATCH", "DELETE"]) {
+        expect(brokerDecision(policy, m, "/tokens")).toBe("allow");
+        expect(brokerDecision(policy, m, "/anything/deep/path")).toBe("allow");
+      }
     }
-    expect(ts("GET", "/agents/a1")).toBe("deny");
-    expect(ts("GET", "/sessions/s1/other")).toBe("deny");
-    expect(ts("GET", "/sessions/preflight/other")).toBe("deny");
   });
-  it("denies DELETE on the new and lock paths", () => {
-    expect(ts("DELETE", "/sessions/s1/lock")).toBe("deny");
-    expect(ts("DELETE", "/documents/d1")).toBe("deny");
-    expect(ts("DELETE", "/prs/p1/review-passes")).toBe("deny");
-    expect(ts("DELETE", "/prs/p1/review-passes/c1/github-review-id")).toBe(
-      "deny",
-    );
-  });
-  it("denies token minting, admin routes and deletes", () => {
-    expect(ts("POST", "/tokens")).toBe("deny");
-    expect(ts("GET", "/tokens")).toBe("deny");
-    expect(ts("GET", "/admin/keys")).toBe("deny");
-    expect(ts("DELETE", "/tasks/t-1")).toBe("deny");
-    expect(ts("POST", "/system-crons/abc/fire")).toBe("deny");
-  });
-  it("chat: threads yes, tokens no", () => {
-    expect(brokerDecision(CHAT_POLICY, "POST", "/threads/t1/messages")).toBe(
+  it("admin allows the work queue and other agents' paths", () => {
+    const admin = routes.find((r) => r.name === "admin")?.policy;
+    if (!admin) throw new Error("missing policy");
+    expect(brokerDecision(admin, "GET", `/agents/${AGENT}/work-queue`)).toBe(
       "allow",
     );
-    expect(brokerDecision(CHAT_POLICY, "POST", "/tokens")).toBe("deny");
-    expect(brokerDecision(CHAT_POLICY, "DELETE", "/threads/t1")).toBe("deny");
+    expect(brokerDecision(admin, "DELETE", `/agents/${AGENT}/crons/c1`)).toBe(
+      "allow",
+    );
   });
 });
 
@@ -332,14 +285,14 @@ describe("generatePlatformCredentialRoutes", () => {
     }
   });
 
-  it("fills in the agent id: the admin policy is scoped to this agent", () => {
+  it("fills in the agent id: the admin route is built for this agent", () => {
     const [admin] = generatePlatformCredentialRoutes({
       agentId: "agent-other9",
       groups: ["api"],
       urls: { adminUrl: OPTS.adminUrl },
     });
     expect(admin?.name).toBe("admin");
-    expect(admin?.policy).toEqual(deriveAdminPolicy("agent-other9").policy);
+    expect(admin?.policy).toEqual({ methods: ["*"], paths: ["/**"] });
   });
 
   it("keeps each URL exactly as configured (only trimmed), so it matches the pod env value", () => {

@@ -15,10 +15,6 @@ import {
   serializeAgentCredentialRoute,
   validateCredentialRouteInput,
 } from "./agent-credential-routes.ts";
-import {
-  deriveAdminPolicy,
-  TASK_STORE_POLICY,
-} from "./default-credential-routes.ts";
 import { ConflictError, UnprocessableEntityError } from "./errors.ts";
 import { makeTokenCrypto } from "./token-crypto.ts";
 
@@ -666,14 +662,15 @@ describe("AgentCredentialRouteService platform routes", () => {
       upstream: URLS.taskStoreUrl,
       credentialSource: "agent-env:SHIPWRIGHT_TASK_STORE_TOKEN",
       hasLiteral: false,
-      policy: TASK_STORE_POLICY,
+      policy: { methods: ["*"], paths: ["/**"] },
       enabled: true,
       createdAt: new Date(Date.UTC(2026, 0, 2)),
       updatedAt: new Date(Date.UTC(2026, 0, 2)),
     });
-    expect(list.find((r) => r.name === "admin")?.policy).toEqual(
-      deriveAdminPolicy("a1").policy,
-    );
+    expect(list.find((r) => r.name === "admin")?.policy).toEqual({
+      methods: ["*"],
+      paths: ["/**"],
+    });
     const wire = list.map(serializeAgentCredentialRoute);
     expect(JSON.stringify(wire)).not.toContain("ts-value");
     expect(wire.every((w) => w.credentialValue === null)).toBe(true);
