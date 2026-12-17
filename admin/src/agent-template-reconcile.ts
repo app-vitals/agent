@@ -59,6 +59,7 @@ import type {
 } from "../prisma/client/client.ts";
 import { applySystemCronDefaults, isValidCron } from "./agent-cron-jobs.ts";
 import type { AgentImageApplier } from "./agent-image-assignment.ts";
+import { isOrgRepo } from "@app-vitals/agent-lib/org-repo";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import { isRuntimeCredentialName } from "./agent-runtime-credentials.ts";
 import {
@@ -93,6 +94,14 @@ import type {
 } from "./api.ts";
 import { ConflictError, NotFoundError } from "./errors.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
+import {
+  appliedRepos,
+  planTemplateRepos,
+  repoNameCollides,
+  sameRepoList,
+  TEMPLATE_REPOS_RECORD_KEY,
+  type TemplateRepoPlan,
+} from "./agent-template-repos.ts";
 import type {
   SpecialtyDefaultCron,
   SpecialtyDefaultsResolver,
@@ -142,7 +151,7 @@ export interface TemplateReconcileResult {
   counts: Record<
     Exclude<
       AgentTemplateItemKind,
-      "marketplace" | "setting" | "phaseMethodology"
+      "marketplace" | "setting" | "phaseMethodology" | "repo"
     >,
     TemplateReconcileCounts
   > & {
@@ -173,6 +182,8 @@ export interface TemplateReconcilePreview extends TemplateReconcileResult {
    * record: apply, leave (customized on the agent), adopt or unchanged.
    */
   settings: TemplateFieldClassification[];
+  /** CFGUX-8.4: what Sync does with the template's repos (optional: additive). */
+  repos?: TemplateRepoPlan;
   /**
    * Custom rows (overrides and tombstones) for keys the template defines,
    * which a reconcile never modifies, per kind.
@@ -183,6 +194,8 @@ export interface TemplateReconcilePreview extends TemplateReconcileResult {
 /** What sync() applied: the reconcile result plus the settings it wrote. */
 export interface TemplateReconcileSyncResult extends TemplateReconcileResult {
   settings: TemplateFieldClassification[];
+  /** CFGUX-8.4: the repos Sync added and what it left alone. */
+  repos?: TemplateRepoPlan;
   /** CFGUX-8.5: the image assignment's workload warning, when it had one. */
   warning?: string;
 }
@@ -440,13 +453,21 @@ export class AgentTemplateReconcileService {
   async preview(agentId: string): Promise<TemplateReconcilePreview> {
     try {
       await this.prisma.$transaction(async (tx) => {
-        const { out, settings } = await this.runWithSettings(tx, agentId);
+        const { out, settings, repos } = await this.runWithSettings(
+          tx,
+          agentId,
+        );
         const { merged, defaults } = out;
         const leftAlone =
           merged && defaults
             ? await this.leftAloneFor(tx, agentId, merged, defaults)
             : zeroLeftAlone();
-        throw new PreviewRollback({ ...out.result, settings, leftAlone });
+        throw new PreviewRollback({
+          ...out.result,
+          settings,
+          repos,
+          leftAlone,
+        });
       });
     } catch (err) {
       if (err instanceof PreviewRollback) return err.preview;
@@ -463,40 +484,55 @@ export class AgentTemplateReconcileService {
    */
   async sync(agentId: string): Promise<TemplateReconcileSyncResult> {
     let imageToApply: string | undefined;
-    const { out, settings } = await this.prisma.$transaction(async (tx) => {
-      const r = await this.runWithSettings(tx, agentId);
-      // The image goes through the agent image service after this commit
-      // (it writes the same row and reconciles the workload); its record
-      // entry is written once it has been applied.
-      const viaService = (c: TemplateFieldClassification): boolean =>
-        c.action === "apply" &&
-        c.key === "imageId" &&
-        this.imageApplier !== undefined;
-      const apply = r.settings.filter((c) => c.action === "apply");
-      const adopt = r.settings.filter((c) => c.action === "adopt");
-      const direct = apply.filter((c) => !viaService(c));
-      imageToApply = apply.find(viaService)?.templateValue as
-        | string
-        | undefined;
-      if (direct.length > 0 || adopt.length > 0) {
-        const data: Record<string, unknown> = {};
-        const applied: Record<string, unknown> = {
-          ...r.applied,
-        };
-        for (const c of direct) {
-          Object.assign(
-            data,
-            getTemplateField(c.key)?.toUpdate(c.templateValue),
-          );
+    const { out, settings, repos } = await this.prisma.$transaction(
+      async (tx) => {
+        const r = await this.runWithSettings(tx, agentId);
+        // The image goes through the agent image service after this commit
+        // (it writes the same row and reconciles the workload); its record
+        // entry is written once it has been applied.
+        const viaService = (c: TemplateFieldClassification): boolean =>
+          c.action === "apply" &&
+          c.key === "imageId" &&
+          this.imageApplier !== undefined;
+        const apply = r.settings.filter((c) => c.action === "apply");
+        const adopt = r.settings.filter((c) => c.action === "adopt");
+        const direct = apply.filter((c) => !viaService(c));
+        imageToApply = apply.find(viaService)?.templateValue as
+          | string
+          | undefined;
+        const repoChanged =
+          r.repos.add.length > 0 ||
+          !sameRepoList(r.repos.nextApplied, appliedRepos(r.applied));
+        if (direct.length > 0 || adopt.length > 0 || repoChanged) {
+          const data: Record<string, unknown> = {};
+          const applied: Record<string, unknown> = {
+            ...r.applied,
+          };
+          for (const c of direct) {
+            Object.assign(
+              data,
+              getTemplateField(c.key)?.toUpdate(c.templateValue),
+            );
+          }
+          for (const c of [...direct, ...adopt])
+            applied[c.key] = c.templateValue;
+          if (repoChanged) {
+            if (r.repos.add.length > 0) {
+              data.repos = [...r.agentRepos, ...r.repos.add];
+            }
+            applied[TEMPLATE_REPOS_RECORD_KEY] = r.repos.nextApplied;
+          }
+          await tx.agent.update({
+            where: { id: agentId },
+            data: {
+              ...data,
+              templateApplied: applied as Prisma.InputJsonObject,
+            },
+          });
         }
-        for (const c of [...direct, ...adopt]) applied[c.key] = c.templateValue;
-        await tx.agent.update({
-          where: { id: agentId },
-          data: { ...data, templateApplied: applied as Prisma.InputJsonObject },
-        });
-      }
-      return r;
-    });
+        return r;
+      },
+    );
     let warning: string | undefined;
     if (imageToApply !== undefined && this.imageApplier) {
       warning = await this.imageApplier(agentId, imageToApply);
@@ -518,7 +554,12 @@ export class AgentTemplateReconcileService {
       });
     }
     await this.applyPhases(out, "applyTemplate");
-    return { ...out.result, settings, ...(warning ? { warning } : {}) };
+    return {
+      ...out.result,
+      settings,
+      repos,
+      ...(warning ? { warning } : {}),
+    };
   }
 
   /** Shared by preview() and sync(): the reconcile plus the setting classification. */
@@ -529,11 +570,21 @@ export class AgentTemplateReconcileService {
     out: RunOutput;
     settings: TemplateFieldClassification[];
     applied: Record<string, unknown>;
+    repos: TemplateRepoPlan;
+    agentRepos: string[];
   }> {
     const out = await this.run(tx, agentId, undefined, {
       ignoreDetached: true,
     });
-    if (!out.merged) return { out, settings: [], applied: {} };
+    if (!out.merged) {
+      return {
+        out,
+        settings: [],
+        applied: {},
+        repos: planTemplateRepos({ template: [], agent: [], applied: [] }),
+        agentRepos: [],
+      };
+    }
     // The whole row: the template-settable fields are read by key through the
     // registry, so no coding-owned column is named here.
     const agent = await tx.agent.findUnique({ where: { id: agentId } });
@@ -562,7 +613,13 @@ export class AgentTemplateReconcileService {
       rec && typeof rec === "object" && !Array.isArray(rec)
         ? { ...(rec as Record<string, unknown>) }
         : {};
-    return { out, settings, applied };
+    const repos = planTemplateRepos({
+      template: [...(out.merged.repo?.keys() ?? [])].filter(isOrgRepo),
+      agent: agent.repos,
+      applied: appliedRepos(rec),
+      canAdd: (repo, current) => !repoNameCollides(repo, current),
+    });
+    return { out, settings, applied, repos, agentRepos: agent.repos };
   }
 
   /** Custom rows for template-defined keys, read after the reconcile. */
@@ -730,6 +787,30 @@ export class AgentTemplateReconcileService {
       }
     }
     return out;
+  }
+
+  /**
+   * The `repo` items the account's merged template holds for a new agent of
+   * this scope (valid `org/repo` keys, in first-seen order). Empty for an
+   * unknown specialty. Read at agent creation only.
+   */
+  async resolveRepos(
+    scope: { accountId: string | null; specialty: string },
+    tx?: PrismaTransactionClient,
+  ): Promise<string[]> {
+    const defaults = resolveSpecialtyDefaultSet(
+      scope.specialty,
+      this.specialtyRegistry,
+      this.specialtyDefaults,
+    );
+    if (!defaults) return [];
+    const merged = await this.resolve(
+      (tx ?? this.prisma) as PrismaTransactionClient,
+      scope.accountId,
+      scope.specialty,
+      specialtyDefaultLayer(defaults),
+    );
+    return [...(merged.repo?.keys() ?? [])].filter(isOrgRepo);
   }
 
   private async resolveSettingItems(

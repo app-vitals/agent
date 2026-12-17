@@ -5524,3 +5524,49 @@ describe("renderAgentDetailSection — source labels", () => {
     expect(html).toContain('data-source="built-in">Built-in<');
   });
 });
+
+describe("renderTemplateSyncPage: repos (CFGUX-8.4)", () => {
+  const zero = { created: 0, updated: 0, adopted: 0, deleted: 0 };
+  const render = (repos?: TemplateReconcilePreview["repos"]) =>
+    renderTemplateSyncPage(USER_NAME, {
+      agent: { id: AGENT.id, name: AGENT.name },
+      detached: false,
+      preview: {
+        agentId: AGENT.id,
+        status: "reconciled",
+        counts: { env: zero, tool: zero, plugin: zero, cron: zero },
+        systemCrons: { created: 0, updated: 0, deleted: 0 },
+        conflicts: [],
+        toolsEmptyGuarded: false,
+        settings: [],
+        ...(repos ? { repos } : {}),
+        leftAlone: { env: 0, tool: 0, plugin: 0, cron: 0, marketplace: 0 },
+      },
+    });
+
+  test("lists added, removed-on-agent and no-longer-in-template repos", () => {
+    const html = render({
+      add: ["acme/new"],
+      removedOnAgent: ["acme/gone"],
+      noLongerInTemplate: ["acme/old"],
+      nextApplied: [],
+    });
+    expect(html).toMatch(
+      /data-repo-action="add"[^>]*>.*acme\/new.*will be added/,
+    );
+    expect(html).toContain("left alone (removed on the agent)");
+    expect(html).toContain("no longer in template; remove it manually");
+  });
+
+  test("renders no Repos section when nothing applies", () => {
+    expect(render()).not.toContain("template-sync-repos");
+    expect(
+      render({
+        add: [],
+        removedOnAgent: [],
+        noLongerInTemplate: [],
+        nextApplied: [],
+      }),
+    ).not.toContain("template-sync-repos");
+  });
+});

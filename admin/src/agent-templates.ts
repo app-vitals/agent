@@ -23,6 +23,7 @@ import type { PrismaClient } from "../prisma/client/client.ts";
 import type { AccountImageService } from "./account-images.ts";
 import { requireSettingAccount } from "./account-scoped-settings.ts";
 import { getTemplateField } from "./agent-template-fields.ts";
+import { assertTemplateRepoKey } from "./agent-template-repos.ts";
 import {
   AGENT_TEMPLATE_ITEM_KINDS,
   type AgentTemplateItemKind,
@@ -156,6 +157,7 @@ const PAYLOAD_SCHEMAS = {
     })
     .strict(),
   phaseMethodology: z.object({ subagentType: z.string().min(1) }).strict(),
+  repo: z.object({}).strict(),
 } satisfies Record<AgentTemplateItemKind, z.ZodType>;
 
 /** Validates one item and returns its normalized (still plaintext) payload. */
@@ -218,6 +220,7 @@ export function normalizeTemplateItem(
       );
     }
   }
+  if (item.kind === "repo") assertTemplateRepoKey(key);
   if (item.kind === "marketplace") {
     assertMarketplaceTemplateItem(
       key,

@@ -7905,7 +7905,7 @@ export interface components {
             };
             conflicts: {
                 /** @enum {string} */
-                kind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology";
+                kind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology" | "repo";
                 key: string;
                 /** @enum {string} */
                 reason: "cron_name_conflict" | "invalid_cron_schedule" | "denylisted_env_key" | "marketplace_conflict" | "phase_methodology_conflict" | "image_deleted";
@@ -7917,7 +7917,7 @@ export interface components {
         };
         ResetTemplateBody: {
             /** @enum {string} */
-            kind?: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology";
+            kind?: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology" | "repo";
             key?: string;
         };
         ReconcileCronResult: {
@@ -9638,7 +9638,7 @@ export interface components {
             managedBy?: string;
         };
         /** @enum {string} */
-        TemplateItemKind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology";
+        TemplateItemKind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology" | "repo";
         PutTemplateBody: {
             /** @description Owning account. Templates are per account with no deployment-wide scope: platform admins must name one (422 when null or omitted). Account callers may omit it or send their own account. */
             accountId?: string | null;
