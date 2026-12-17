@@ -24,7 +24,8 @@ global:
   # "docker.io", "localhost:5000"). This avoids double-prefixing the
   # ghcr.io/app-vitals defaults (which would render registry/ghcr.io/...). Only
   # BARE repository names (no registry host, e.g. an override like
-  # "shipwright-admin", or the whisper "onerahmet/..." image) receive the prefix.
+  # "shipwright-admin" or a whisper override like "onerahmet/...") receive the
+  # prefix. The whisper image follows the same rule.
   imageRegistry: ""
   # -- Global image pull secrets (list of secret names) applied to all pods.
   imagePullSecrets: []

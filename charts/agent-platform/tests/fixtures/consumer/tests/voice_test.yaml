@@ -49,6 +49,41 @@ tests:
           path: spec.template.spec.containers[0].ports[0].containerPort
           value: 9000
 
+  - it: does not prefix global.imageRegistry onto the fully-qualified Whisper default
+    template: templates/whisper-deployment.yaml
+    set:
+      agent.voice.enabled: true
+      agent.voice.provider: whisper
+      global.imageRegistry: registry.example.com
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/app-vitals/mirror/onerahmet/openai-whisper-asr-webservice:v2.0.1@sha256:fd36d1c44e4509720b0c4c578e62b62d72b76be194a79a680958b2a548d4070b
+
+  - it: prefixes global.imageRegistry onto a bare Whisper image override
+    template: templates/whisper-deployment.yaml
+    set:
+      agent.voice.enabled: true
+      agent.voice.provider: whisper
+      agent.voice.whisper.image: onerahmet/openai-whisper-asr-webservice:v2.0.1
+      global.imageRegistry: registry.example.com
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: registry.example.com/onerahmet/openai-whisper-asr-webservice:v2.0.1
+
+  - it: prefixes global.imageRegistry onto a single-segment Whisper image override
+    template: templates/whisper-deployment.yaml
+    set:
+      agent.voice.enabled: true
+      agent.voice.provider: whisper
+      agent.voice.whisper.image: whisper-asr:v2.0.1
+      global.imageRegistry: registry.example.com
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: registry.example.com/whisper-asr:v2.0.1
+
   - it: sets ASR_MODEL env on the Whisper container when agent.voice.whisper.model is set
     template: templates/whisper-deployment.yaml
     set:
