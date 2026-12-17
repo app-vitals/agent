@@ -103,6 +103,13 @@ function setup(
     accounts?: number;
     /** Extension defaults for "specialist" (else the built-in type). */
     withDefaults?: boolean;
+    /** Images of acct-1 for the image select (CFGUX-8.5); absent = not wired. */
+    images?: {
+      id: string;
+      repository: string;
+      tag: string;
+      digest: string | null;
+    }[];
   } = {},
 ): { app: Hono<AdminUIEnv> } & ReturnType<typeof fakeService> {
   const svc = fakeService();
@@ -137,6 +144,14 @@ function setup(
         ({ id, name: id === "acct-1" ? "Acme" : "Globex" }) as never,
     },
     accountCookieName: "admin_account",
+    ...(opts.images
+      ? {
+          accountImages: {
+            list: async (accountId: string) =>
+              (accountId === "acct-1" ? opts.images : []) as never,
+          },
+        }
+      : {}),
     specialtyRegistry: {
       listTypes: () =>
         SPECIALTIES.map((name) => ({ name, displayName: `Type ${name}` })),
@@ -777,5 +792,87 @@ describe("/admin/settings/templates policy settings (CFGUX-8.3)", () => {
     const card = policy.slice(policy.indexOf('id="template-setting-policy"'));
     expect(card).toContain('data-key="minConfidence"');
     expect(card).toMatch(/type="number"[^>]*name="value"[^>]*value="80"/);
+  });
+});
+
+describe("/admin/settings/templates image select (CFGUX-8.5)", () => {
+  const IMAGES = [
+    { id: "img-1", repository: "acme/agent", tag: "1.0", digest: "sha256:a" },
+    { id: "img-2", repository: "acme/agent", tag: "2.0", digest: null },
+  ];
+  const envSection = (html: string) => {
+    const from = html.slice(html.indexOf('id="template-section-environment"'));
+    return from.slice(0, from.indexOf('id="template-section-integrations"'));
+  };
+  const saveImage = (value: string) =>
+    form({
+      accountId: "acct-1",
+      specialty: "",
+      kind: "setting",
+      key: "imageId",
+      value,
+    });
+
+  it("lists the account's resolved images plus the platform default on the Environment card", async () => {
+    const { app } = setup({ images: IMAGES });
+    const html = await (
+      await app.request(`${BASE}?accountId=acct-1&specialty=`)
+    ).text();
+    const card = envSection(html);
+    expect(card).toContain('id="template-setting-image"');
+    expect(card).toContain(
+      '<option value="" selected>Platform default</option>',
+    );
+    expect(card).toContain('<option value="img-1">acme/agent:1.0</option>');
+    // No digest yet: it cannot be assigned, so it is not offered.
+    expect(card).not.toContain("img-2");
+  });
+
+  it("saves the chosen image and shows it selected", async () => {
+    const { app, rows } = setup({ images: IMAGES });
+    expect(
+      (await app.request(`${BASE}/items`, saveImage("img-1"))).status,
+    ).toBe(302);
+    expect(rows[0]?.items).toMatchObject([
+      { key: "imageId", payload: { value: "img-1" } },
+    ]);
+    const html = await (
+      await app.request(`${BASE}?accountId=acct-1&specialty=`)
+    ).text();
+    expect(envSection(html)).toContain(
+      '<option value="img-1" selected>acme/agent:1.0</option>',
+    );
+  });
+
+  it("choosing Platform default removes the image from the template", async () => {
+    const { app, rows } = setup({ images: IMAGES });
+    await app.request(`${BASE}/items`, saveImage("img-1"));
+    expect((await app.request(`${BASE}/items`, saveImage(""))).status).toBe(
+      302,
+    );
+    expect(rows[0]?.items).toEqual([]);
+    // With no template at all, Platform default is a no-op, not an error.
+    const fresh = setup({ images: IMAGES });
+    expect(
+      (await fresh.app.request(`${BASE}/items`, saveImage(""))).status,
+    ).toBe(302);
+    expect(fresh.rows).toHaveLength(0);
+  });
+
+  it("marks a saved image that was since deleted from the account", async () => {
+    const { app } = setup({ images: [IMAGES[0] as (typeof IMAGES)[number]] });
+    await app.request(`${BASE}/items`, saveImage("img-gone"));
+    const html = await (
+      await app.request(`${BASE}?accountId=acct-1&specialty=`)
+    ).text();
+    expect(envSection(html)).toContain("Deleted image (img-gone)");
+  });
+
+  it("hides the select when no image service is wired", async () => {
+    const { app } = setup();
+    const html = await (
+      await app.request(`${BASE}?accountId=acct-1&specialty=`)
+    ).text();
+    expect(html).not.toContain("template-setting-image");
   });
 });

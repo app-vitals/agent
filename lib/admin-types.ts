@@ -7908,7 +7908,7 @@ export interface components {
                 kind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology";
                 key: string;
                 /** @enum {string} */
-                reason: "cron_name_conflict" | "invalid_cron_schedule" | "denylisted_env_key" | "marketplace_conflict" | "phase_methodology_conflict";
+                reason: "cron_name_conflict" | "invalid_cron_schedule" | "denylisted_env_key" | "marketplace_conflict" | "phase_methodology_conflict" | "image_deleted";
             }[];
             toolsEmptyGuarded: boolean;
         };

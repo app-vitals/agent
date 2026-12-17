@@ -192,16 +192,16 @@ export const AGENT_TEMPLATE_COVERAGE: readonly TemplateCoverageEntry[] = [
   {
     name: "imageId",
     kind: "column",
-    status: "planned",
+    status: "template",
     tab: "environment",
-    reason: "Must be an image of the template's account",
+    registryField: "imageId",
   },
   {
     name: "image",
     kind: "relation",
-    status: "planned",
+    status: "template",
     tab: "environment",
-    reason: "Must be an image of the template's account",
+    registryField: "imageId",
   },
   {
     name: "bakedMarketplaces",

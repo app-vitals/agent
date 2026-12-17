@@ -80,6 +80,26 @@ function policyIntegerField<K extends PolicyIntegerKey>(
   };
 }
 
+/**
+ * CFGUX-8.5: the agent image (an AccountImage id). The template save checks the
+ * image belongs to the template's account; Sync applies it through the agent
+ * image service, so the workload update and its warning match the image API.
+ */
+function imageIdField(): TemplateField & { key: "imageId" } {
+  return {
+    key: "imageId",
+    type: "text",
+    parse: (v) =>
+      typeof v === "string" && v !== "" && v === v.trim() ? v : undefined,
+    // An agent on the platform default has no image: null never equals a template id.
+    read: (agent) => {
+      const v = agent.imageId;
+      return typeof v === "string" ? v : null;
+    },
+    toUpdate: (v) => ({ imageId: v }),
+  };
+}
+
 export const TEMPLATE_FIELDS = [
   booleanField("restrictSlackToMembers", true),
   booleanField("reviewOnRequest", true),
@@ -91,6 +111,7 @@ export const TEMPLATE_FIELDS = [
   policyIntegerField("maxFindings", 5),
   policyIntegerField("cleanupAfterDays", 14),
   policyIntegerField("reviewRetentionDays", 30),
+  imageIdField(),
 ] as const satisfies readonly TemplateField[];
 
 const FIELDS_BY_KEY: ReadonlyMap<string, TemplateField> = new Map(

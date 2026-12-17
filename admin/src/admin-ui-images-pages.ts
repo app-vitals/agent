@@ -238,6 +238,31 @@ export interface AgentImageCardOpts {
   imageId: string | null;
   images: AgentImageOption[];
   latestVersion?: string;
+  /**
+   * CFGUX-8.5: where the current value comes from. Omitted means no label
+   * (agent templates are not available).
+   */
+  source?: AgentImageSource;
+}
+
+/** The Template/Custom label of the agent's image. */
+export type AgentImageSource = "template" | "custom";
+
+/**
+ * Template when the agent still holds the image the template last applied,
+ * Custom otherwise (also with no image or no applied record).
+ */
+export function agentImageSource(
+  imageId: string | null,
+  templateApplied: unknown,
+): AgentImageSource {
+  const record =
+    templateApplied &&
+    typeof templateApplied === "object" &&
+    !Array.isArray(templateApplied)
+      ? (templateApplied as Record<string, unknown>)
+      : {};
+  return imageId !== null && record.imageId === imageId ? "template" : "custom";
 }
 
 /** The image selector card on the agent settings page. */
@@ -257,8 +282,11 @@ export function renderAgentImageCard(o: AgentImageCardOpts): string {
   const drift = current
     ? renderDriftFlag(current.platformBaseVersion, o.latestVersion)
     : "";
+  const sourceBadge = o.source
+    ? ` <span class="badge ${o.source === "template" ? "badge-template" : "badge-custom"}" data-image-source="${o.source}">${o.source === "template" ? "Template" : "Custom"}</span>`
+    : "";
   return `<div class="card" id="agent-image-card">
-      <div class="card-title">Agent image${renderHelpTip("agent-image", "agent image")}</div>
+      <div class="card-title">Agent image${renderHelpTip("agent-image", "agent image")}${sourceBadge}</div>
       <form method="POST" action="/admin/agents/${encodeURIComponent(o.agentId)}/image">
         <div class="form-group"><label class="form-label" for="agent-image">Image</label>
           <select id="agent-image" name="imageId" class="form-input"><option value=""${o.imageId === null ? " selected" : ""}>Platform default</option>${opts}</select>${drift}</div>

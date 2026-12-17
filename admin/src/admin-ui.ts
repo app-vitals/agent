@@ -37,6 +37,7 @@ import {
 } from "./account-agent-create.ts";
 import type { AccountCreatedNotifier } from "./account-created-notifier.ts";
 import { fireAccountCreatedNotification } from "./account-created-notifier.ts";
+import type { AccountImageService } from "./account-images.ts";
 import type { AccountInviteService } from "./account-invites.ts";
 import type { AccountLifecycle } from "./account-lifecycle.ts";
 import type { AccountMemberService } from "./account-members.ts";
@@ -90,6 +91,7 @@ import {
 } from "./admin-ui-images.ts";
 import {
   type AgentImageOption,
+  agentImageSource,
   renderAgentImageCard,
 } from "./admin-ui-images-pages.ts";
 import {
@@ -773,6 +775,8 @@ export interface AdminUIDeps {
    * (additive): absent = no registry/image pages and no agent image card.
    */
   accountImagesApi?: AccountImagesApi;
+  /** CFGUX-8.5: lists an account's images for the template page's image select. Optional (additive). */
+  accountImageService?: Pick<AccountImageService, "list">;
   /** Latest platform release version, for the image drift flag. */
   latestPlatformVersion?: string;
   githubEnterpriseApi?: (
@@ -1261,6 +1265,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     accountServices,
     githubEnterpriseApi,
     accountImagesApi,
+    accountImageService,
     latestPlatformVersion,
     installRepoChoices,
     templateService,
@@ -2267,6 +2272,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     maxFindings?: number;
     cleanupAfterDays?: number;
     reviewRetentionDays?: number;
+    imageId?: string | null;
   }): Promise<TemplateSettingClassification[]> {
     if (agent.templateDetached === true) return [];
     const resolve = templateReconcile?.resolveSettings;
@@ -2800,6 +2806,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     accountId: string | null,
     imageId: string | null,
     canManage: boolean,
+    templateApplied?: unknown,
   ): Promise<string> {
     if (!canManage || !agentsApi || !accountId) return "";
     const res = await callApi(
@@ -2815,6 +2822,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       agentId,
       imageId,
       images: data?.images ?? [],
+      source: agentImageSource(imageId, templateApplied),
       ...(latestPlatformVersion
         ? { latestVersion: latestPlatformVersion }
         : {}),
@@ -3772,6 +3780,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       agent.accountId ?? null,
       agent.imageId ?? null,
       canManage,
+      agent.templateApplied,
     );
     if (imageCard) cards.environment = [...cards.environment, imageCard];
 
@@ -6674,6 +6683,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       accountCookieName: deps.accountCookieName,
       specialtyRegistry,
       specialtyDefaults,
+      ...(accountImageService ? { accountImages: accountImageService } : {}),
       html,
     });
   }
