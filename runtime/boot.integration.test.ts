@@ -486,6 +486,49 @@ describe("startAgent — startup sequencing (admin wired)", () => {
   );
 
   it(
+    "config sync reverts a voice key the record supplied and then dropped",
+    async () => {
+      // The bundle never has GROQ_API_KEY. The record supplies it on tick 1
+      // and drops it from tick 2. applyEnvToProcess never deletes, so only the
+      // voice revert (tracking keys from the merged env) can clear it.
+      let credentialCalls = 0;
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () => Response.json(BUNDLE),
+        [`GET /agents/${AGENT_ID}/runtime-credentials/resolved`]: () => {
+          credentialCalls++;
+          return Response.json({
+            credentials:
+              credentialCalls === 1 ? { GROQ_API_KEY: "gsk-record" } : {},
+          });
+        },
+      });
+      const b = bootAgent(adminEnv(admin), { syncIntervalMs: 200 });
+      const logPath = join(tmpRoot, "voice-env.log");
+      const ticks = () =>
+        existsSync(logPath)
+          ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
+          : [];
+      try {
+        await b.waitFor("[agent] config sync started");
+        const deadline = Date.now() + 15_000;
+        while (ticks().length < 3 && Date.now() < deadline) {
+          await Bun.sleep(50);
+        }
+        const seen = ticks();
+        expect(credentialCalls).toBeGreaterThanOrEqual(3);
+        expect(seen.length).toBeGreaterThanOrEqual(3);
+        expect(seen[0]).toBe("GROQ_API_KEY=gsk-record");
+        expect(seen.slice(1).every((l) => l === "GROQ_API_KEY=")).toBe(true);
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
     "starts the chat poll loop only when both chat service vars are set",
     async () => {
       const admin = startFakeAdmin();
