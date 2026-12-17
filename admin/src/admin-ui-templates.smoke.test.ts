@@ -779,3 +779,35 @@ describe("/admin/settings/templates policy settings (CFGUX-8.3)", () => {
     expect(card).toMatch(/type="number"[^>]*name="value"[^>]*value="80"/);
   });
 });
+
+describe("/admin/settings/templates repos (CFGUX-8.4)", () => {
+  const save = (key: string) =>
+    form({ accountId: "acct-1", specialty: "", kind: "repo", key });
+
+  it("saves a repo item and renders it in the Environment & repos section", async () => {
+    const { app, rows } = setup();
+    expect((await app.request(`${BASE}/items`, save("acme/app"))).status).toBe(
+      302,
+    );
+    expect(rows[0]?.items).toMatchObject([
+      { kind: "repo", key: "acme/app", payload: {} },
+    ]);
+    const html = await (
+      await app.request(`${BASE}?accountId=acct-1&specialty=`)
+    ).text();
+    const env = html.slice(html.indexOf('id="template-section-environment"'));
+    const card = env.slice(env.indexOf('id="template-repo"'));
+    expect(card).toContain('data-kind="repo" data-key="acme/app"');
+    expect(card).toContain('placeholder="org/repo"');
+  });
+
+  it("rejects an invalid repo name with a 422 and saves nothing", async () => {
+    for (const key of ["acme", "a/b/c", "acme/"]) {
+      const { app, rows } = setup();
+      const res = await app.request(`${BASE}/items`, save(key));
+      expect(res.status).toBe(422);
+      expect(await res.text()).toContain(`repo ${key} must be in org/repo`);
+      expect(rows).toHaveLength(0);
+    }
+  });
+});

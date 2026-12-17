@@ -975,3 +975,46 @@ describe("agent Policy card Template/Custom labels (CFGUX-8.3)", () => {
     expect(html).not.toContain("data-policy-source");
   });
 });
+
+describe("agent repos card Template/Custom labels (CFGUX-8.4)", () => {
+  function repoDeps(templateApplied: Record<string, unknown> | null) {
+    const base = detailDeps();
+    const { api } = fakeAgentsApi();
+    return makeMockDeps({
+      agentsApi: api,
+      agentService: {
+        ...base.agentService,
+        getDetail: (async () => ({
+          ...(await base.agentService.getDetail(AGENT_ID)),
+          repos: ["acme/app", "acme/mine"],
+          templateApplied,
+        })) as never,
+      },
+    });
+  }
+
+  const labelOf = (html: string, repo: string) =>
+    new RegExp(`data-repo-source="(\\w+)" data-repo="${repo}"`).exec(html)?.[1];
+
+  it("labels a repo in the applied list Template and any other Custom", async () => {
+    const html = await (
+      await get(
+        createAdminUIApp(repoDeps({ repos: ["acme/app"] })),
+        `/admin/agents/${AGENT_ID}/environment`,
+      )
+    ).text();
+    expect(labelOf(html, "acme/app")).toBe("template");
+    expect(labelOf(html, "acme/mine")).toBe("custom");
+  });
+
+  it("labels every repo Custom with no applied record", async () => {
+    const html = await (
+      await get(
+        createAdminUIApp(repoDeps(null)),
+        `/admin/agents/${AGENT_ID}/environment`,
+      )
+    ).text();
+    expect(labelOf(html, "acme/app")).toBe("custom");
+    expect(labelOf(html, "acme/mine")).toBe("custom");
+  });
+});

@@ -175,6 +175,8 @@ function itemFields(
         <label class="form-label" for="${escapeHtml(`setting-${key || "new"}`)}" style="margin-bottom:0">${escapeHtml(settingLabel(key))}</label>
       </div>`;
     }
+    case "repo":
+      return "";
     case "phaseMethodology":
       return `<label>Reviewers (comma-separated, optional @model suffix) <input name="subagentType" class="form-input" value="${escapeHtml(str(p.subagentType))}" placeholder="base:code-reviewer,extra:deploy-reviewer@opus" /></label>`;
     case "cron":
@@ -194,6 +196,12 @@ const KIND_COPY = {
   plugin: { title: "Plugins", key: "Plugin", ph: "shipwright@shipwright" },
   cron: { title: "Crons", key: "Name", ph: "daily-digest" },
   marketplace: { title: "Marketplaces", key: "Name", ph: "example-plugins" },
+  repo: {
+    title:
+      "Repos (added at creation; Sync only adds a repo missing from the agent that it has not applied before, and never removes one)",
+    key: "Repo",
+    ph: "org/repo",
+  },
   phaseMethodology: {
     title: "Phase methodology (reviewers per phase)",
     key: "Phase",
@@ -409,7 +417,7 @@ const TEMPLATE_SECTIONS: {
   cards: TemplateCardSpec[];
 }[] = [
   { section: "automation", cards: [{ kind: "cron" }] },
-  { section: "environment", cards: [{ kind: "env" }] },
+  { section: "environment", cards: [{ kind: "env" }, { kind: "repo" }] },
   {
     section: "integrations",
     cards: [{ kind: "tool" }, { kind: "plugin" }, { kind: "marketplace" }],
