@@ -181,6 +181,8 @@ describe("setting template items", () => {
       "maxFindings",
       "cleanupAfterDays",
       "reviewRetentionDays",
+      "imageId",
+      "services",
     ]);
     expect(isTemplateSettingKey("reviewOnRequest")).toBe(true);
     expect(isTemplateSettingKey("reviewRetentionDays")).toBe(true);
@@ -301,7 +303,7 @@ describe("provisioning setting template items", () => {
         payload: { value: true },
       }),
     ).toThrow(
-      "allowed: restrictSlackToMembers, reviewOnRequest, autoPostReviews, allowSelfReview, cleanupMergedWorktrees, minConfidence, maxFindings, cleanupAfterDays, reviewRetentionDays, githubAppWorkflows",
+      "allowed: restrictSlackToMembers, reviewOnRequest, autoPostReviews, allowSelfReview, cleanupMergedWorktrees, minConfidence, maxFindings, cleanupAfterDays, reviewRetentionDays, imageId, services, githubAppWorkflows",
     );
   });
 });

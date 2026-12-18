@@ -26,6 +26,10 @@ import {
   policyIntegerError,
 } from "./agent-policy-validators.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
+import {
+  repoNameCollides,
+  TEMPLATE_REPOS_RECORD_KEY,
+} from "./agent-template-repos.ts";
 import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import type { AgentToolService } from "./agent-tools.ts";
 import type { ToolsTokenEnsurer } from "./agent-tools-token.ts";
@@ -40,6 +44,7 @@ import {
 } from "./ensure-account-member.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
+import { normalizeStoredServices } from "./service-manifests.ts";
 import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
 import {
   type SpecialtyTypeResolver,
@@ -73,6 +78,10 @@ interface CreateAgentInput {
   minConfidence?: number;
   maxFindings?: number;
   cleanupAfterDays?: number;
+  /** CFGUX-8.5: template-seeded account image id; omitted means the platform default. */
+  imageId?: string;
+  /** CFGUX-8.6: template-seeded pinned services map; omitted means none. */
+  services?: Record<string, unknown>;
   /** Owning Account. Required: an agent always belongs to an account. */
   accountId: string;
   /** Owner's email (PAI-1.2). Already normalized by createAgent(); omitted means no owner. */
@@ -446,6 +455,10 @@ export class AgentService {
           : {}),
         ...(input.cleanupAfterDays !== undefined
           ? { cleanupAfterDays: input.cleanupAfterDays }
+          : {}),
+        ...(input.imageId !== undefined ? { imageId: input.imageId } : {}),
+        ...(input.services !== undefined
+          ? { services: input.services as Prisma.InputJsonObject }
           : {}),
         accountId: input.accountId,
         ...(input.ownerEmail !== undefined
@@ -971,6 +984,8 @@ export function describeRepoNameCollision(repos: string[]): string | null {
 export interface TemplateReconcileDep {
   reconcile: AgentTemplateReconcileService["reconcile"];
   resolveSettings?: AgentTemplateReconcileService["resolveSettings"];
+  /** CFGUX-8.4: the template's repos a new agent gets. */
+  resolveRepos?: AgentTemplateReconcileService["resolveRepos"];
   resolveProvisioningSettings?: AgentTemplateReconcileService["resolveProvisioningSettings"];
   resolveMerged?: AgentTemplateReconcileService["resolveMerged"];
   /** Config-ux 6.2: the no-write preview behind the Sync with template page. */
@@ -989,7 +1004,10 @@ export interface CreateAgentDeps {
   agentMemberService: Pick<AgentMemberService, "add">;
   agentEnvService: Pick<AgentEnvService, "patch">;
   agentCronJobService: Pick<AgentCronJobService, "reconcileSystemCrons">;
-  provisioner: Pick<AgentProvisioner, "canProvision" | "provision">;
+  provisioner: Pick<
+    AgentProvisioner,
+    "canProvision" | "provision" | "provisionWithServices"
+  >;
   specialtyRegistry: Pick<
     SpecialtyTypeResolver,
     "tryGetType" | "hasExtensionType"
@@ -1218,6 +1236,32 @@ export async function createAgent(
           if (denied) return { ok: false, errorCode: denied };
         }
 
+        // CFGUX-8.4: the template's repos join the explicit ones (explicit wins
+        // a folder-name collision) and are recorded as last applied.
+        const explicitRepos = input.reposRaw ? parseLines(input.reposRaw) : [];
+        const templateRepos: string[] = [];
+        if (!input.templateDetached && deps.templateReconcile?.resolveRepos) {
+          const wanted = await deps.templateReconcile.resolveRepos(
+            { accountId, specialty },
+            tx,
+          );
+          const onAgent = [...explicitRepos.filter(isOrgRepo)];
+          for (const repo of wanted) {
+            if (onAgent.includes(repo)) {
+              templateRepos.push(repo);
+            } else if (!repoNameCollides(repo, onAgent)) {
+              onAgent.push(repo);
+              templateRepos.push(repo);
+            }
+          }
+          if (templateRepos.length > 0) {
+            templateApplied = {
+              ...(templateApplied ?? {}),
+              [TEMPLATE_REPOS_RECORD_KEY]: templateRepos,
+            };
+          }
+        }
+
         if (
           !input.templateDetached &&
           deps.templateReconcile?.resolveSettings
@@ -1241,7 +1285,9 @@ export async function createAgent(
             policy[key] = value;
             applied[key] = value;
           }
-          if (Object.keys(applied).length > 0) templateApplied = applied;
+          if (Object.keys(applied).length > 0) {
+            templateApplied = { ...(templateApplied ?? {}), ...applied };
+          }
         }
 
         const agent = await deps.agentService.create(
@@ -1312,8 +1358,11 @@ export async function createAgent(
         }
 
         // Attach repos if provided.
-        if (input.reposRaw) {
-          const repos = parseLines(input.reposRaw);
+        if (input.reposRaw || templateRepos.length > 0) {
+          const repos = [
+            ...explicitRepos,
+            ...templateRepos.filter((r) => !explicitRepos.includes(r)),
+          ];
           const invalid = repos.filter((r) => !isOrgRepo(r));
           if (invalid.length > 0) {
             await deps.agentService.delete(agent.id, tx);
@@ -1475,11 +1524,21 @@ export async function createAgent(
     // committed. Roll the row back explicitly on failure so a retry with the
     // same name doesn't collide with a half-created agent.
     try {
-      await deps.provisioner.provision(agent.id, {
+      const provisionOpts = {
         slug: agent.name,
         accountId: agent.accountId,
         specialty: agent.specialty,
-      });
+      };
+      // CFGUX-8.6: template-seeded services are stored on the row above;
+      // provision them with the agent, as POST /agents/{id}/provision does.
+      if (agent.services != null && deps.provisioner.provisionWithServices) {
+        await deps.provisioner.provisionWithServices(agent.id, {
+          ...provisionOpts,
+          services: normalizeStoredServices(agent.services),
+        });
+      } else {
+        await deps.provisioner.provision(agent.id, provisionOpts);
+      }
     } catch (err) {
       console.error(
         "[agents] createAgent: provisioning failed, rolling back:",

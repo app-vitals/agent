@@ -101,6 +101,18 @@ Sync with template shows a preview first, per kind: rows to add, update, adopt a
 
 Only an image update changes a from image row. See also [Badges](#badge-template).
 
+**Template coverage**
+
+What a template can carry, by agent tab. Overview: nothing (identity and sync state are never templated). Automation: cron jobs. Environment & repos: env vars, repos, the agent image and services. Integrations: tools, plugins and marketplaces. Access & identity: Restrict Slack to members. Policy: auto-post reviews, allow self-review, cleanup merged worktrees, minimum confidence, max findings, cleanup after days, review retention days, review on request and phase methodologies.
+
+The agent remembers the template values it last applied (the applied-values record). Sync with template compares three values per setting: the template, the agent and that record. A setting you changed on the agent since the last apply is left alone and shown as customized; only a setting still equal to the record follows the template. Repos sync is add-only: Sync adds a template repo the agent lacks, never removes one, and leaves a repo you removed on purpose.
+
+Not in templates (the reason each is left out):
+
+Agent identity (name, Slack IDs, owner, GitHub username, provisioned Anthropic identities), the owning account, credentials and secrets issued to one agent (the Anthropic API key, runtime credentials, the Slack bot token, task store tokens, GitHub Apps), platform-admin-only settings (specialty, self-hosted, service account names), per-agent lifecycle and billing state (trial dates), derived or read-only state, and runtime state the agent reports. The full list with each reason is in [admin-service.md](admin-service.md#template-coverage).
+
+A few more settings are planned for templates but not available yet: credential routes, MCP servers, default members and the review and patch author allowlists.
+
 <h4 id="template-managed-by">Managed by Helm values</h4>
 
 An item with the from Helm values badge is set by `admin.templateSeed` in the deployment's Helm values. Edits made to it in the console are overwritten on the next admin restart.

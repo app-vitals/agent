@@ -10,6 +10,7 @@
 
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { accountIdFromScope } from "./account-agent-create.ts";
+import type { AccountImageService } from "./account-images.ts";
 import type { AccountMemberService } from "./account-members.ts";
 import type { AccountService } from "./accounts.ts";
 import type { AdminUIEnv } from "./admin-ui.ts";
@@ -65,6 +66,8 @@ export interface AdminTemplatesRouteDeps {
   /** Navbar account cookie name; the page follows that selection. */
   accountCookieName?: string;
   specialtyRegistry: Pick<SpecialtyTypeResolver, "listTypes" | "tryGetType">;
+  /** CFGUX-8.5: the account's images for the image select; absent hides the select. */
+  accountImages?: Pick<AccountImageService, "list">;
   /** Extension specialist defaults; falls back to the built-in type. */
   specialtyDefaults?: SpecialtyDefaultsResolver;
   html: (content: string, opts?: { status?: number }) => Response;
@@ -198,6 +201,14 @@ export function registerAdminTemplatesRoutes(
             deps.specialtyRegistry,
             deps.specialtyDefaults,
           );
+    const accountImages =
+      deps.accountImages && scope.accountId !== ""
+        ? (await deps.accountImages.list(scope.accountId)).map((i) => ({
+            id: i.id,
+            label: `${i.repository}:${i.tag}`,
+            selectable: i.digest !== null,
+          }))
+        : undefined;
     return deps.html(
       renderTemplatesPage({
         userEmail: c.var.userEmail,
@@ -209,6 +220,7 @@ export function registerAdminTemplatesRoutes(
         specialty: scope.specialty,
         items: (template?.items ?? []) as TemplateItemRow[],
         templateExists: template !== undefined,
+        ...(accountImages ? { accountImages } : {}),
         ...(builtinDefaults ? { builtinDefaults } : {}),
         ...(override ? { override } : {}),
         ...(flash.error ? { error: flash.error } : {}),
@@ -261,15 +273,23 @@ export function registerAdminTemplatesRoutes(
       case "setting": {
         const raw = form.get("value")?.toString() ?? "";
         // An integer field takes the typed number (NaN or blank fails the
-        // registry validation); every other setting is on/off.
+        // registry validation); a text field takes the trimmed string; every other setting is on/off.
+        const type = getTemplateField(key)?.type;
+        // Services text keeps its leading indentation: only trailing space goes.
         const value =
-          getTemplateField(key)?.type === "integer"
-            ? raw.trim() === ""
-              ? Number.NaN
-              : Number(raw)
-            : raw === "true";
+          key === "services"
+            ? raw.trimEnd()
+            : type === "integer"
+              ? raw.trim() === ""
+                ? Number.NaN
+                : Number(raw)
+              : type === "text"
+                ? raw.trim()
+                : raw === "true";
         return { kind, key, payload: { value } };
       }
+      case "repo":
+        return { kind, key, payload: {} };
       case "phaseMethodology":
         return {
           kind,
@@ -382,6 +402,32 @@ export function registerAdminTemplatesRoutes(
     mutate(c, "saved", async (actor, scope, form) => {
       const item = itemFromForm(form);
       const template = await findTemplate(actor, scope);
+      // The image select's "Platform default" and an emptied services editor:
+      // the template carries no value, so the item is removed.
+      if (
+        item.kind === "setting" &&
+        (item.key === "imageId" || item.key === "services") &&
+        item.payload?.value === ""
+      ) {
+        if (
+          template?.items.some(
+            (i) => i.kind === "setting" && i.key === item.key,
+          )
+        ) {
+          stageConfigAudit(
+            c,
+            { keys: [item.kind], ids: [item.key] },
+            { targetId: template.id },
+          );
+          await deps.templateService.deleteItem(
+            actor,
+            template.id,
+            "setting",
+            item.key,
+          );
+        }
+        return;
+      }
       stageConfigAudit(
         c,
         { keys: [item.kind], ids: [item.key] },

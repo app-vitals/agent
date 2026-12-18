@@ -93,6 +93,7 @@ import { AgentCronJobService } from "./agent-cron-jobs.ts";
 import { AgentCronRunStatsService } from "./agent-cron-run-stats.ts";
 import { AgentCronRunService } from "./agent-cron-runs.ts";
 import { AgentEnvService } from "./agent-envs.ts";
+import { agentImageApplier } from "./agent-image-assignment.ts";
 import {
   AgentGitHubAppService,
   backfillAgentGitHubAppsFromEnv,
@@ -104,6 +105,7 @@ import { AgentMcpServerService } from "./agent-mcp-servers.ts";
 import { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import { AgentMemberService } from "./agent-members.ts";
 import { AgentPluginService } from "./agent-plugins.ts";
+import { agentServicesApplier } from "./agent-services-assignment.ts";
 import { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import { AgentTemplateService } from "./agent-templates.ts";
@@ -683,12 +685,27 @@ export async function startAdmin(
     access: githubAccess,
     openWork: resolvedExtensions.openWork,
   });
+  // CFGUX-8.6: template services go through the agent API's services pipeline.
+  const templateServicesPreparer = new AgentServicesPreparer({ prisma });
   const templateService = new AgentTemplateService(
     prisma,
     crypto,
     specialtyRegistry,
     templateReconcileService,
     resolvedExtensions.agentPhaseMethodologyService,
+    accountImageService,
+    templateServicesPreparer,
+  );
+  // CFGUX-8.5: Sync assigns a template image through the agent image service.
+  templateReconcileService.setImageApplier(
+    agentImageApplier({ agentService, provisioner }),
+  );
+  templateReconcileService.setServicesApplier(
+    agentServicesApplier({
+      agentService,
+      servicesPreparer: templateServicesPreparer,
+      provisioner,
+    }),
   );
   const accountImagesDeps = accountRegistryService
     ? {
@@ -949,6 +966,7 @@ export async function startAdmin(
     specialtyDefaults,
     pageHelp: collectPageHelp(extensions),
     templateService,
+    accountImageService,
     allowedServices: {
       allowlist: accountServiceAllowlist,
       adder: allowedServiceAdder,

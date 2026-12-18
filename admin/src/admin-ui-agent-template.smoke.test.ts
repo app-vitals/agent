@@ -650,6 +650,7 @@ describe("sync with template (preview and apply)", () => {
       scope?: CallerScope;
       noEngine?: boolean;
       throws?: boolean;
+      warning?: string;
     } = {},
   ) {
     const syncs: string[] = [];
@@ -691,7 +692,11 @@ describe("sync with template (preview and apply)", () => {
             sync: async (id: string) => {
               syncs.push(id);
               if (over.throws) throw new Error("sync boom");
-              return { ...PREVIEW_RESULT, settings: drift };
+              return {
+                ...PREVIEW_RESULT,
+                settings: drift,
+                ...(over.warning ? { warning: over.warning } : {}),
+              };
             },
           } as never),
     } as never);
@@ -730,6 +735,27 @@ describe("sync with template (preview and apply)", () => {
     expect(syncs).toEqual([AGENT_ID]);
     const page = await (await get(app, loc)).text();
     expect(page).toContain("Synced with template.");
+  });
+
+  it("a sync whose workload update failed shows the warning next to the banner", async () => {
+    const warning =
+      "image updated, but reconciling the agent workload failed: cluster unreachable";
+    const { app, syncs } = setup({ warning });
+    const res = await post(app, PREVIEW);
+    expect(res.status).toBe(302);
+    const loc = res.headers.get("Location") ?? "";
+    expect(loc).toContain("success=template_synced");
+    expect(new URL(loc, "http://x").searchParams.get("warning")).toBe(warning);
+    expect(syncs).toEqual([AGENT_ID]);
+    const page = await (await get(app, loc)).text();
+    expect(page).toContain("Synced with template.");
+    expect(page).toContain("cluster unreachable");
+  });
+
+  it("a sync without a warning adds no warning to the redirect", async () => {
+    const { app } = setup();
+    const loc = (await post(app, PREVIEW)).headers.get("Location") ?? "";
+    expect(loc).not.toContain("warning=");
   });
 
   it("a detached agent can be synced and stays detached", async () => {
@@ -973,5 +999,155 @@ describe("agent Policy card Template/Custom labels (CFGUX-8.3)", () => {
       )
     ).text();
     expect(html).not.toContain("data-policy-source");
+  });
+});
+
+describe("agent repos card Template/Custom labels (CFGUX-8.4)", () => {
+  function repoDeps(templateApplied: Record<string, unknown> | null) {
+    const base = detailDeps();
+    const { api } = fakeAgentsApi();
+    return makeMockDeps({
+      agentsApi: api,
+      agentService: {
+        ...base.agentService,
+        getDetail: (async () => ({
+          ...(await base.agentService.getDetail(AGENT_ID)),
+          repos: ["acme/app", "acme/mine"],
+          templateApplied,
+        })) as never,
+      },
+    });
+  }
+
+  const labelOf = (html: string, repo: string) =>
+    new RegExp(`data-repo-source="(\\w+)" data-repo="${repo}"`).exec(html)?.[1];
+
+  it("labels a repo in the applied list Template and any other Custom", async () => {
+    const html = await (
+      await get(
+        createAdminUIApp(repoDeps({ repos: ["acme/app"] })),
+        `/admin/agents/${AGENT_ID}/environment`,
+      )
+    ).text();
+    expect(labelOf(html, "acme/app")).toBe("template");
+    expect(labelOf(html, "acme/mine")).toBe("custom");
+  });
+
+  it("labels every repo Custom with no applied record", async () => {
+    const html = await (
+      await get(
+        createAdminUIApp(repoDeps(null)),
+        `/admin/agents/${AGENT_ID}/environment`,
+      )
+    ).text();
+    expect(labelOf(html, "acme/app")).toBe("custom");
+    expect(labelOf(html, "acme/mine")).toBe("custom");
+  });
+});
+
+describe("agent image card Template/Custom label (CFGUX-8.5)", () => {
+  const images = [
+    {
+      id: "img-1",
+      registryHost: "ghcr.io",
+      repository: "acme/agent",
+      tag: "1.0",
+      digest: "sha256:a",
+      platformBaseVersion: null,
+    },
+  ];
+
+  function imageDeps(
+    imageId: string | null,
+    templateApplied: Record<string, unknown> | null,
+  ) {
+    const base = detailDeps();
+    const api = async (path: string) =>
+      path.endsWith("/images")
+        ? Response.json({ images })
+        : Response.json({ ok: true });
+    return makeMockDeps({
+      agentsApi: api,
+      agentService: {
+        ...base.agentService,
+        getDetail: (async () => ({
+          ...(await base.agentService.getDetail(AGENT_ID)),
+          accountId: "acct-1",
+          imageId,
+          templateApplied,
+        })) as never,
+      },
+    });
+  }
+
+  const labelOf = (html: string) =>
+    /data-image-source="(\w+)"/.exec(
+      html.slice(html.indexOf('id="agent-image-card"')),
+    )?.[1];
+  const page = async (deps: ReturnType<typeof imageDeps>) =>
+    (
+      await get(createAdminUIApp(deps), `/admin/agents/${AGENT_ID}/environment`)
+    ).text();
+
+  it("shows Template while the agent still holds the image the template applied", async () => {
+    const html = await page(imageDeps("img-1", { imageId: "img-1" }));
+    expect(labelOf(html)).toBe("template");
+  });
+
+  it("shows Custom for another image, the platform default or no record", async () => {
+    expect(labelOf(await page(imageDeps("img-1", { imageId: "img-9" })))).toBe(
+      "custom",
+    );
+    expect(labelOf(await page(imageDeps(null, { imageId: "img-1" })))).toBe(
+      "custom",
+    );
+    expect(labelOf(await page(imageDeps("img-1", null)))).toBe("custom");
+  });
+});
+
+describe("agent services card Template/Custom label (CFGUX-8.6)", () => {
+  const pinned = { db: { image: "ghcr.io/acme/db@sha256:abc" } };
+
+  function servicesDeps(
+    services: Record<string, unknown> | null,
+    templateApplied: Record<string, unknown> | null,
+  ) {
+    const base = detailDeps();
+    return makeMockDeps({
+      agentsApi: async () => Response.json({ ok: true }),
+      agentService: {
+        ...base.agentService,
+        getDetail: (async () => ({
+          ...(await base.agentService.getDetail(AGENT_ID)),
+          accountId: "acct-1",
+          services,
+          templateApplied,
+        })) as never,
+      },
+    });
+  }
+
+  const labelOf = (html: string) =>
+    /data-services-source="(\w+)"/.exec(
+      html.slice(html.indexOf('id="agent-services-card"')),
+    )?.[1];
+  const page = async (deps: ReturnType<typeof servicesDeps>) =>
+    (
+      await get(createAdminUIApp(deps), `/admin/agents/${AGENT_ID}/environment`)
+    ).text();
+
+  it("shows Template while the agent still holds the services the template applied", async () => {
+    const html = await page(servicesDeps(pinned, { services: { ...pinned } }));
+    expect(labelOf(html)).toBe("template");
+  });
+
+  it("shows Custom for changed or cleared services, or no record", async () => {
+    expect(
+      labelOf(await page(servicesDeps(pinned, { services: { other: {} } }))),
+    ).toBe("custom");
+    expect(labelOf(await page(servicesDeps(null, { services: pinned })))).toBe(
+      "custom",
+    );
+    expect(labelOf(await page(servicesDeps(pinned, null)))).toBe("custom");
   });
 });

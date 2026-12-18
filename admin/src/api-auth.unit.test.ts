@@ -6,7 +6,7 @@
  * No real DB, no real JWT library calls beyond what Hono's own helpers do.
  */
 
-import { describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { Caller } from "@app-vitals/agent-lib/request-context";
 import { Hono } from "hono";
 import { sign } from "hono/jwt";
@@ -80,6 +80,19 @@ function buildApp(
   );
   return app;
 }
+
+// These tests exercise bearer-scope matching on demo routes that the runtime
+// allow table does not list; pin the unlisted-route mode to log so the policy
+// default (enforce) does not mask what they assert.
+const savedPolicyMode = process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
+beforeAll(() => {
+  process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "log";
+});
+afterAll(() => {
+  if (savedPolicyMode === undefined)
+    delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
+  else process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = savedPolicyMode;
+});
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
 

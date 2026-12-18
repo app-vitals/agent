@@ -57,9 +57,15 @@ import type {
   Prisma,
   PrismaClient,
 } from "../prisma/client/client.ts";
+import { prepareServicesForSave } from "./account-allowed-services.ts";
+import type { ServicesMap } from "./account-service-allowlist.ts";
 import { applySystemCronDefaults, isValidCron } from "./agent-cron-jobs.ts";
+import type { AgentImageApplier } from "./agent-image-assignment.ts";
+import { isOrgRepo } from "@app-vitals/agent-lib/org-repo";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import { isRuntimeCredentialName } from "./agent-runtime-credentials.ts";
+import type { AgentServicesApplier } from "./agent-services-assignment.ts";
+import { loadAllowlistEntries } from "./agent-services-preparer.ts";
 import {
   classifyTemplateSettings,
   getTemplateField,
@@ -92,6 +98,14 @@ import type {
 } from "./api.ts";
 import { ConflictError, NotFoundError } from "./errors.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
+import {
+  appliedRepos,
+  planTemplateRepos,
+  repoNameCollides,
+  sameRepoList,
+  TEMPLATE_REPOS_RECORD_KEY,
+  type TemplateRepoPlan,
+} from "./agent-template-repos.ts";
 import type {
   SpecialtyDefaultCron,
   SpecialtyDefaultsResolver,
@@ -114,7 +128,11 @@ export interface TemplateReconcileConflict {
     | "invalid_cron_schedule"
     | "denylisted_env_key"
     | "marketplace_conflict"
-    | "phase_methodology_conflict";
+    | "phase_methodology_conflict"
+    /** CFGUX-8.5: the template's image no longer exists in the agent's account. */
+    | "image_deleted"
+    /** CFGUX-8.6: the template's services no longer parse or pass the account allowlist. */
+    | "services_not_allowed";
 }
 
 export interface TemplateReconcilePhaseMethodology
@@ -139,7 +157,7 @@ export interface TemplateReconcileResult {
   counts: Record<
     Exclude<
       AgentTemplateItemKind,
-      "marketplace" | "setting" | "phaseMethodology"
+      "marketplace" | "setting" | "phaseMethodology" | "repo"
     >,
     TemplateReconcileCounts
   > & {
@@ -170,6 +188,8 @@ export interface TemplateReconcilePreview extends TemplateReconcileResult {
    * record: apply, leave (customized on the agent), adopt or unchanged.
    */
   settings: TemplateFieldClassification[];
+  /** CFGUX-8.4: what Sync does with the template's repos (optional: additive). */
+  repos?: TemplateRepoPlan;
   /**
    * Custom rows (overrides and tombstones) for keys the template defines,
    * which a reconcile never modifies, per kind.
@@ -180,6 +200,10 @@ export interface TemplateReconcilePreview extends TemplateReconcileResult {
 /** What sync() applied: the reconcile result plus the settings it wrote. */
 export interface TemplateReconcileSyncResult extends TemplateReconcileResult {
   settings: TemplateFieldClassification[];
+  /** CFGUX-8.4: the repos Sync added and what it left alone. */
+  repos?: TemplateRepoPlan;
+  /** CFGUX-8.5: the image assignment's workload warning, when it had one. */
+  warning?: string;
 }
 
 /** The agent's rows (after a reconcile) that leftAloneCounts() looks at. */
@@ -353,6 +377,38 @@ function settingsOf(
   return out;
 }
 
+/** True when `imageId` is an image of `accountId` (CFGUX-8.5). */
+async function imageInAccount(
+  db: PrismaTransactionClient,
+  accountId: string | null | undefined,
+  imageId: string,
+): Promise<boolean> {
+  if (!accountId) return false;
+  const row = await db.accountImage.findFirst({
+    where: { id: imageId, accountId },
+    select: { id: true },
+  });
+  return row !== null;
+}
+
+/**
+ * CFGUX-8.6: the template's services text through the agent API's pipeline
+ * (parse, account allowlist, digest pinning). The pinned map, or undefined
+ * when the text no longer parses or an image is no longer allowed.
+ */
+async function pinTemplateServices(
+  db: PrismaTransactionClient,
+  accountId: string | null | undefined,
+  text: string,
+): Promise<Record<string, unknown> | undefined> {
+  if (!accountId) return undefined;
+  const prepared = prepareServicesForSave(
+    text,
+    await loadAllowlistEntries(db, accountId),
+  );
+  return prepared.ok ? prepared.services : undefined;
+}
+
 /**
  * The merged phaseMethodology items as port entries. Always the full list,
  * even for a narrowed reset: the port deletes template rows not in it.
@@ -378,6 +434,28 @@ export class AgentTemplateReconcileService {
     private specialtyDefaults: SpecialtyDefaultsResolver = () => undefined,
     private phaseMethodology?: AgentPhaseMethodologyServiceLike,
   ) {}
+
+  /**
+   * CFGUX-8.5: the service Sync assigns a template image through (the one the
+   * agent image API uses, so the workload update and warning match). Absent,
+   * Sync writes the column only.
+   */
+  private imageApplier?: AgentImageApplier;
+
+  setImageApplier(applier?: AgentImageApplier): void {
+    this.imageApplier = applier;
+  }
+
+  /**
+   * CFGUX-8.6: the service Sync writes template services through (saves the
+   * pinned map and reconciles the workload like the agent API). Absent, Sync
+   * writes the column only.
+   */
+  private servicesApplier?: AgentServicesApplier;
+
+  setServicesApplier(applier?: AgentServicesApplier): void {
+    this.servicesApplier = applier;
+  }
 
   /** Late-bind the port: extensions resolve after this service is built. */
   setPhaseMethodologyPort(port?: AgentPhaseMethodologyServiceLike): void {
@@ -410,13 +488,21 @@ export class AgentTemplateReconcileService {
   async preview(agentId: string): Promise<TemplateReconcilePreview> {
     try {
       await this.prisma.$transaction(async (tx) => {
-        const { out, settings } = await this.runWithSettings(tx, agentId);
+        const { out, settings, repos } = await this.runWithSettings(
+          tx,
+          agentId,
+        );
         const { merged, defaults } = out;
         const leftAlone =
           merged && defaults
             ? await this.leftAloneFor(tx, agentId, merged, defaults)
             : zeroLeftAlone();
-        throw new PreviewRollback({ ...out.result, settings, leftAlone });
+        throw new PreviewRollback({
+          ...out.result,
+          settings,
+          repos,
+          leftAlone,
+        });
       });
     } catch (err) {
       if (err instanceof PreviewRollback) return err.preview;
@@ -432,31 +518,88 @@ export class AgentTemplateReconcileService {
    * and tombstones stay; templateDetached is never changed.
    */
   async sync(agentId: string): Promise<TemplateReconcileSyncResult> {
-    const { out, settings } = await this.prisma.$transaction(async (tx) => {
-      const r = await this.runWithSettings(tx, agentId);
-      const apply = r.settings.filter((c) => c.action === "apply");
-      const adopt = r.settings.filter((c) => c.action === "adopt");
-      if (apply.length > 0 || adopt.length > 0) {
-        const data: Record<string, unknown> = {};
-        const applied: Record<string, unknown> = {
-          ...r.applied,
-        };
-        for (const c of apply) {
-          Object.assign(
-            data,
-            getTemplateField(c.key)?.toUpdate(c.templateValue),
-          );
+    // Settings with an applier (the image, CFGUX-8.6 services) go through the
+    // service the agent API uses after this commit (it writes the same row and
+    // reconciles the workload); their record entry is written once applied.
+    const viaApplier: { key: string; value: unknown }[] = [];
+    const { out, settings, repos } = await this.prisma.$transaction(
+      async (tx) => {
+        const r = await this.runWithSettings(tx, agentId);
+        const viaService = (c: TemplateFieldClassification): boolean =>
+          c.action === "apply" &&
+          ((c.key === "imageId" && this.imageApplier !== undefined) ||
+            (c.key === "services" && this.servicesApplier !== undefined));
+        const apply = r.settings.filter((c) => c.action === "apply");
+        const adopt = r.settings.filter((c) => c.action === "adopt");
+        const direct = apply.filter((c) => !viaService(c));
+        for (const c of apply.filter(viaService)) {
+          viaApplier.push({ key: c.key, value: c.templateValue });
         }
-        for (const c of [...apply, ...adopt]) applied[c.key] = c.templateValue;
-        await tx.agent.update({
-          where: { id: agentId },
-          data: { ...data, templateApplied: applied as Prisma.InputJsonObject },
-        });
-      }
-      return r;
-    });
+        const repoChanged =
+          r.repos.add.length > 0 ||
+          !sameRepoList(r.repos.nextApplied, appliedRepos(r.applied));
+        if (direct.length > 0 || adopt.length > 0 || repoChanged) {
+          const data: Record<string, unknown> = {};
+          const applied: Record<string, unknown> = {
+            ...r.applied,
+          };
+          for (const c of direct) {
+            Object.assign(
+              data,
+              getTemplateField(c.key)?.toUpdate(c.templateValue),
+            );
+          }
+          for (const c of [...direct, ...adopt])
+            applied[c.key] = c.templateValue;
+          if (repoChanged) {
+            if (r.repos.add.length > 0) {
+              data.repos = [...r.agentRepos, ...r.repos.add];
+            }
+            applied[TEMPLATE_REPOS_RECORD_KEY] = r.repos.nextApplied;
+          }
+          await tx.agent.update({
+            where: { id: agentId },
+            data: {
+              ...data,
+              templateApplied: applied as Prisma.InputJsonObject,
+            },
+          });
+        }
+        return r;
+      },
+    );
+    const warnings: string[] = [];
+    for (const { key, value } of viaApplier) {
+      const w =
+        key === "imageId"
+          ? await this.imageApplier?.(agentId, value as string)
+          : await this.servicesApplier?.(agentId, value as ServicesMap);
+      if (w) warnings.push(w);
+      const row = await this.prisma.agent.findUnique({
+        where: { id: agentId },
+        select: { templateApplied: true },
+      });
+      const record = row?.templateApplied;
+      await this.prisma.agent.update({
+        where: { id: agentId },
+        data: {
+          templateApplied: {
+            ...(record && typeof record === "object" && !Array.isArray(record)
+              ? (record as Record<string, unknown>)
+              : {}),
+            [key]: value,
+          } as Prisma.InputJsonObject,
+        },
+      });
+    }
+    const warning = warnings.join("; ");
     await this.applyPhases(out, "applyTemplate");
-    return { ...out.result, settings };
+    return {
+      ...out.result,
+      settings,
+      repos,
+      ...(warning ? { warning } : {}),
+    };
   }
 
   /** Shared by preview() and sync(): the reconcile plus the setting classification. */
@@ -467,18 +610,61 @@ export class AgentTemplateReconcileService {
     out: RunOutput;
     settings: TemplateFieldClassification[];
     applied: Record<string, unknown>;
+    repos: TemplateRepoPlan;
+    agentRepos: string[];
   }> {
     const out = await this.run(tx, agentId, undefined, {
       ignoreDetached: true,
     });
-    if (!out.merged) return { out, settings: [], applied: {} };
+    if (!out.merged) {
+      return {
+        out,
+        settings: [],
+        applied: {},
+        repos: planTemplateRepos({ template: [], agent: [], applied: [] }),
+        agentRepos: [],
+      };
+    }
     // The whole row: the template-settable fields are read by key through the
     // registry, so no coding-owned column is named here.
     const agent = await tx.agent.findUnique({ where: { id: agentId } });
     if (!agent) throw new NotFoundError(`agent ${agentId} not found`);
+    const wanted = settingsOf(out.merged.setting.values());
+    // CFGUX-8.6: services are re-validated at apply time and compared pinned;
+    // text that no longer parses or passes the allowlist is a conflict.
+    if (typeof wanted.services === "string") {
+      const pinned = await pinTemplateServices(
+        tx,
+        agent.accountId,
+        wanted.services,
+      );
+      if (pinned === undefined) {
+        delete wanted.services;
+        out.result.conflicts.push({
+          kind: "setting",
+          key: "services",
+          reason: "services_not_allowed",
+        });
+      } else {
+        wanted.services = pinned;
+      }
+    }
+    // CFGUX-8.5: a template image deleted from the account is a conflict,
+    // not applied (preview and sync alike).
+    if (
+      typeof wanted.imageId === "string" &&
+      !(await imageInAccount(tx, agent.accountId, wanted.imageId))
+    ) {
+      delete wanted.imageId;
+      out.result.conflicts.push({
+        kind: "setting",
+        key: "imageId",
+        reason: "image_deleted",
+      });
+    }
     const settings = classifyTemplateSettings(
       agent,
-      settingsOf(out.merged.setting.values()),
+      wanted,
       agent.templateApplied,
     );
     const rec = agent.templateApplied;
@@ -486,7 +672,13 @@ export class AgentTemplateReconcileService {
       rec && typeof rec === "object" && !Array.isArray(rec)
         ? { ...(rec as Record<string, unknown>) }
         : {};
-    return { out, settings, applied };
+    const repos = planTemplateRepos({
+      template: [...(out.merged.repo?.keys() ?? [])].filter(isOrgRepo),
+      agent: agent.repos,
+      applied: appliedRepos(rec),
+      canAdd: (repo, current) => !repoNameCollides(repo, current),
+    });
+    return { out, settings, applied, repos, agentRepos: agent.repos };
   }
 
   /** Custom rows for template-defined keys, read after the reconcile. */
@@ -619,7 +811,29 @@ export class AgentTemplateReconcileService {
     scope: { accountId: string | null; specialty: string },
     tx?: PrismaTransactionClient,
   ): Promise<TemplateSettingValues> {
-    return settingsOf(await this.resolveSettingItems(scope, tx));
+    const settings = settingsOf(await this.resolveSettingItems(scope, tx));
+    // CFGUX-8.5: a template image deleted from the account is not seeded.
+    if (
+      typeof settings.imageId === "string" &&
+      !(await imageInAccount(
+        (tx ?? this.prisma) as PrismaTransactionClient,
+        scope.accountId,
+        settings.imageId,
+      ))
+    ) {
+      delete settings.imageId;
+    }
+    // CFGUX-8.6: services seed as the pinned map; text no longer allowed is not seeded.
+    if (typeof settings.services === "string") {
+      const pinned = await pinTemplateServices(
+        (tx ?? this.prisma) as PrismaTransactionClient,
+        scope.accountId,
+        settings.services,
+      );
+      if (pinned === undefined) delete settings.services;
+      else settings.services = pinned;
+    }
+    return settings;
   }
 
   /**
@@ -642,6 +856,30 @@ export class AgentTemplateReconcileService {
       }
     }
     return out;
+  }
+
+  /**
+   * The `repo` items the account's merged template holds for a new agent of
+   * this scope (valid `org/repo` keys, in first-seen order). Empty for an
+   * unknown specialty. Read at agent creation only.
+   */
+  async resolveRepos(
+    scope: { accountId: string | null; specialty: string },
+    tx?: PrismaTransactionClient,
+  ): Promise<string[]> {
+    const defaults = resolveSpecialtyDefaultSet(
+      scope.specialty,
+      this.specialtyRegistry,
+      this.specialtyDefaults,
+    );
+    if (!defaults) return [];
+    const merged = await this.resolve(
+      (tx ?? this.prisma) as PrismaTransactionClient,
+      scope.accountId,
+      scope.specialty,
+      specialtyDefaultLayer(defaults),
+    );
+    return [...(merged.repo?.keys() ?? [])].filter(isOrgRepo);
   }
 
   private async resolveSettingItems(

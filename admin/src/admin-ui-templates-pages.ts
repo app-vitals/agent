@@ -47,6 +47,13 @@ export interface TemplateScopeOption {
   label: string;
 }
 
+export interface TemplateImageOption {
+  id: string;
+  label: string;
+  /** False for an image that has no resolved digest yet (cannot be assigned). */
+  selectable: boolean;
+}
+
 export interface TemplateItemRow {
   kind: AgentTemplateItemKind;
   key: string;
@@ -82,6 +89,11 @@ export interface TemplatesPageOpts {
   /** Items of the template at the selected scope (empty when none exists yet). */
   items: TemplateItemRow[];
   templateExists: boolean;
+  /**
+   * CFGUX-8.5: the selected account's images for the image select. Absent
+   * (no image service) hides the select.
+   */
+  accountImages?: TemplateImageOption[];
   /**
    * The selected agent type's specialist defaults, shown as read-only
    * "Built-in" rows (crons, tools, plugins). Absent with no type selected.
@@ -175,6 +187,8 @@ function itemFields(
         <label class="form-label" for="${escapeHtml(`setting-${key || "new"}`)}" style="margin-bottom:0">${escapeHtml(settingLabel(key))}</label>
       </div>`;
     }
+    case "repo":
+      return "";
     case "phaseMethodology":
       return `<label>Reviewers (comma-separated, optional @model suffix) <input name="subagentType" class="form-input" value="${escapeHtml(str(p.subagentType))}" placeholder="base:code-reviewer,extra:deploy-reviewer@opus" /></label>`;
     case "cron":
@@ -194,6 +208,12 @@ const KIND_COPY = {
   plugin: { title: "Plugins", key: "Plugin", ph: "shipwright@shipwright" },
   cron: { title: "Crons", key: "Name", ph: "daily-digest" },
   marketplace: { title: "Marketplaces", key: "Name", ph: "example-plugins" },
+  repo: {
+    title:
+      "Repos (added at creation; Sync only adds a repo missing from the agent that it has not applied before, and never removes one)",
+    key: "Repo",
+    ph: "org/repo",
+  },
   phaseMethodology: {
     title: "Phase methodology (reviewers per phase)",
     key: "Phase",
@@ -210,7 +230,9 @@ type SettingGroup =
   | "github-app"
   | "restrict-slack"
   | "review-on-request"
-  | "policy-settings";
+  | "policy-settings"
+  | "image"
+  | "services";
 
 /** The policy fields the Policy section's settings card edits (CFGUX-8.3). */
 const POLICY_SETTING_KEYS: string[] = [
@@ -248,6 +270,22 @@ const SETTING_CARDS: Record<
     key: "Setting",
     ph: "reviewOnRequest",
     keys: ["reviewOnRequest"],
+  },
+  image: {
+    id: "template-setting-image",
+    title:
+      "Agent image (applied at creation; Sync updates agents that still hold the last applied image)",
+    key: "Setting",
+    ph: "imageId",
+    keys: ["imageId"],
+  },
+  services: {
+    id: "template-setting-services",
+    title:
+      "Services (compose-style; every image must be on the account's allowed services; Sync updates agents that still hold the last applied services)",
+    key: "Setting",
+    ph: "services",
+    keys: ["services"],
   },
   "policy-settings": {
     id: "template-setting-policy",
@@ -398,6 +436,63 @@ function kindCard(
     </div>`;
 }
 
+/**
+ * CFGUX-8.5: the agent image select on the Environment & repos card: the
+ * account's images plus the platform default (which stores no image).
+ */
+function imageCard(o: TemplatesPageOpts): string {
+  if (!o.accountImages) return "";
+  const card = SETTING_CARDS.image;
+  const current = str(
+    o.items.find((i) => i.kind === "setting" && i.key === "imageId")?.payload
+      .value,
+  );
+  const known = new Set(o.accountImages.map((i) => i.id));
+  const opts = o.accountImages
+    .filter((i) => i.selectable || i.id === current)
+    .map(
+      (i) =>
+        `<option value="${escapeHtml(i.id)}"${i.id === current ? " selected" : ""}>${escapeHtml(i.label)}</option>`,
+    )
+    .join("");
+  const deleted =
+    current !== "" && !known.has(current)
+      ? `<option value="${escapeHtml(current)}" selected>Deleted image (${escapeHtml(current)})</option>`
+      : "";
+  return `<div class="card" id="${card.id}">
+      <div class="card-title">${card.title}</div>
+      <form method="POST" action="${BASE}/items" class="template-item" data-kind="setting" data-key="imageId" style="display:grid;gap:6px;max-width:480px">
+        ${scopeFields(o)}<input type="hidden" name="kind" value="setting" /><input type="hidden" name="key" value="imageId" />
+        <label class="form-label" for="template-image">Image</label>
+        <select id="template-image" name="value" class="form-input"><option value=""${current === "" ? " selected" : ""}>Platform default</option>${opts}${deleted}</select>
+        <div><button type="submit" class="btn btn-primary">Save image</button></div>
+      </form>
+    </div>`;
+}
+
+/**
+ * CFGUX-8.6: the services editor on the Environment & repos card: the same
+ * compose-style text as the agent Services card. Saving it empty removes the
+ * item; the text is checked against the account allowlist on save.
+ */
+function servicesCard(o: TemplatesPageOpts): string {
+  const card = SETTING_CARDS.services;
+  const current = str(
+    o.items.find((i) => i.kind === "setting" && i.key === "services")?.payload
+      .value,
+  );
+  return `<div class="card" id="${card.id}">
+      <div class="card-title">${card.title}</div>
+      <form method="POST" action="${BASE}/items" class="template-item" data-kind="setting" data-key="services" style="display:grid;gap:6px;max-width:640px">
+        ${scopeFields(o)}<input type="hidden" name="kind" value="setting" /><input type="hidden" name="key" value="services" />
+        <label class="form-label" for="template-services">Services</label>
+        <textarea id="template-services" name="value" class="form-input mono" rows="10" placeholder="services:&#10;  db:&#10;    image: postgres:16">${escapeHtml(current)}</textarea>
+        <p class="help-text">Leave empty to remove. Images are pinned to the account's approved digests when an agent is created or synced.</p>
+        <div><button type="submit" class="btn btn-primary">Save services</button></div>
+      </form>
+    </div>`;
+}
+
 interface TemplateCardSpec {
   kind: TemplateItemRow["kind"];
   group?: SettingGroup;
@@ -409,7 +504,15 @@ const TEMPLATE_SECTIONS: {
   cards: TemplateCardSpec[];
 }[] = [
   { section: "automation", cards: [{ kind: "cron" }] },
-  { section: "environment", cards: [{ kind: "env" }] },
+  {
+    section: "environment",
+    cards: [
+      { kind: "env" },
+      { kind: "repo" },
+      { kind: "setting", group: "image" },
+      { kind: "setting", group: "services" },
+    ],
+  },
   {
     section: "integrations",
     cards: [{ kind: "tool" }, { kind: "plugin" }, { kind: "marketplace" }],
@@ -434,7 +537,15 @@ const TEMPLATE_SECTIONS: {
 function sectionsHtml(o: TemplatesPageOpts): string {
   return TEMPLATE_SECTIONS.map(
     (s) =>
-      `<h2 class="settings-section-title" id="template-section-${s.section}">${escapeHtml(AGENT_SECTION_LABELS[s.section])}</h2>\n${s.cards.map((c) => kindCard(o, c.kind, c.group)).join("\n")}`,
+      `<h2 class="settings-section-title" id="template-section-${s.section}">${escapeHtml(AGENT_SECTION_LABELS[s.section])}</h2>\n${s.cards
+        .map((c) =>
+          c.group === "image"
+            ? imageCard(o)
+            : c.group === "services"
+              ? servicesCard(o)
+              : kindCard(o, c.kind, c.group),
+        )
+        .join("\n")}`,
   ).join("\n");
 }
 
