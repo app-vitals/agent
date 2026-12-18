@@ -21,7 +21,7 @@ Make configuring agents and the account easier to understand, by reorganizing, r
 4. Update the phase Status here with the plan PR link when queued; update again when its tasks are done.
 Keep each pass to about 8 tasks.
 
-Spec and task numbers are not phase numbers. The session numbers specs and task milestones in the order they are planned: phase 1 is spec 1 (tasks 1.x), phase 2 is spec 2 (2.x), an unplanned follow-up (agent services access) took spec 3 (3.x), phase 3 is spec 4 (4.x), phase 4 is spec 5 (5.x), phase 6 is spec 6 (6.x) with a no-spec follow-up at milestone 7, and phase 7 is spec 7 (8.x). Each phase row above names its spec. Before writing tasks, probe the task store for the chosen task-id prefix and verify no collision (ids omit the repo).
+Spec and task numbers are not phase numbers. The session numbers specs and task milestones in the order they are planned: phase 1 is spec 1 (tasks 1.x), phase 2 is spec 2 (2.x), an unplanned follow-up (agent services access) took spec 3 (3.x), phase 3 is spec 4 (4.x), phase 4 is spec 5 (5.x), phase 6 is spec 6 (6.x) with a no-spec follow-up at milestone 7, phase 7 is spec 7 (8.x) with a no-spec follow-up at milestone 9, and phase 8 is spec 8 (10.x). Each phase row above names its spec. Before writing tasks, probe the task store for the chosen task-id prefix and verify no collision (ids omit the repo).
 
 ## Every phase must carry (checklist from the blast-radius scan)
 - Agent-repo work lands first; shipwright tasks that consume it depend on it with a dependency edge (no pin/deploy-check tasks). Shipwright's `docs/platform/*` is a generated snapshot refreshed only by the platform bump PR and must not be edited by hand.
@@ -38,8 +38,8 @@ Spec and task numbers are not phase numbers. The session numbers specs and task 
 | 4 | Agent tab regroup and rename; New Agent form uses same groups | agent, shipwright | 3 | Done (spec 5) |
 | 5 | Docs and reels refresh for phases 2-4 | agent, shipwright | 4 | Skipped (reels can only be built on the reference Mac; agent docs ride with each phase) |
 | 6 | Template page layout, two-layer display, one source vocabulary, Sync UI | agent, shipwright | 4 | Done (spec 6, plus a no-spec follow-up at milestone 7) |
-| 7 | Template coverage A: policy, repos, image, services | agent | 6 | Planned (spec 7, tasks config-ux-8.x) |
-| 8 | Template coverage B: allowlists, default members, MCP servers, credential routes | agent | 7 | Not planned |
+| 7 | Template coverage A: policy, repos, image, services | agent | 6 | Done (spec 7, tasks config-ux-8.x, with a no-spec follow-up at milestone 9) |
+| 8 | Template coverage B: allowlists, default members, MCP servers, credential routes | agent | 7 | Planned (spec 8, tasks config-ux-10.x) |
 | 9 | Overview summary, cross-link buttons, inline helper text | agent, shipwright | 4, 6 | Not planned |
 | 10 | Settings search (optional; decide after 9) | agent | 3, 4 | Not planned |
 
@@ -80,8 +80,9 @@ Blast radius: `agent-template-items.ts` (`TEMPLATE_SETTING_KEYS`, boolean-only p
 ### Phase 8: template coverage B (allowlists, default members, MCP servers, credential routes)
 Scope: template-able `reviewAuthorAllowlist`, `patchAuthorAllowlist`, default members, MCP servers, custom credential routes. MCP servers and credential routes can hold secrets: reuse the existing encryption path; never echo values; security review before merge. Not template-able by nature: Slack ids and tokens, GitHub username and installations, task store tokens, identity ids.
 
-### Phase 9: Overview summary, cross-links, inline help
-Scope: one "configured settings" card at the top of Overview built from data already computed (template state, repos, GitHub apps and installations, Slack, missing env vars, crons, plugins), each linking to the tab that fixes it; cross-link buttons for settings that live elsewhere (Slack card to the account Slack config token, env vars to template env vars, GitHub card to GitHub Enterprise, Services to Allowed services); promote key help-catalogue text from tooltips to a sentence under the control (Agent Policy, Services, allowlists, Restrict Slack).
+### Phase 9: Overview summary, cross-links, inline help, collapsible template sections
+Scope: one "configured settings" card at the top of Overview built from data already computed (template state, repos, GitHub apps and installations, Slack, missing env vars, crons, plugins, MCP servers needing authorization), each linking to the tab that fixes it; cross-link buttons for settings that live elsewhere (Slack card to the account Slack config token, env vars to template env vars, GitHub card to GitHub Enterprise, Services to Allowed services); promote key help-catalogue text from tooltips to a sentence under the control (Agent Policy, Services, allowlists, Restrict Slack).
+Added (Dan, 2026-12-18): make the template page sections collapsible, default collapsed. Each section header (`<details>`/`<summary>`, no JavaScript) shows a one-line summary of what is inside (for example "Environment & repos: 4 env vars, 2 repos, image set, services set"), so the collapsed page doubles as an overview of the template. A section opens when the page is reached with its anchor, after a save in one of its cards, or when it has an error; an Expand all / Collapse all control; the account and agent-type picker stays visible; each card keeps its own Save. Plan it after phase 8's template page tasks (config-ux-10.4 and 10.6) so the edits do not collide. Considered and rejected: tabs mirroring the agent tabs (two levels of navigation inside Settings, everything behind clicks).
 
 ### Phase 10: settings search (optional)
 Sidebar search box that filters pages and shows matching sections in place. Defer until phases 3-4 settle; navigation fixes may remove the need.

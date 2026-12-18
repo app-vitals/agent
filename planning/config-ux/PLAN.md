@@ -508,3 +508,181 @@ Safe to deploy standalone: yes for every task given the ordering above (additive
 Not carried: none. Success Criteria map to tasks: typed settings, record and no-overwrite sync (8.1); manifest and reasons for exclusions (8.2); policy fields (8.3); repos add-only (8.4); image account check and conflict (8.5); services allowlist conflict (8.6); preview equals sync and end-to-end behavior (8.1 integration tests, 8.7). Priorities and Sequence: registry and record first (8.1), manifest next (8.2), then the fields in order policy, repos, image, services, e2e and docs last (8.7, 8.8).
 
 HITL scan: no tasks require human steps.
+
+## Pass 9 — 2026-12-17 — follow-up to pass 8 (no new spec)
+
+Dependency-contract follow-up for the breaking contract changes in 8.4 (repos template kind, openapi enum `repo`, `resolveRepos` on the admin deps) and 8.5 (`image_deleted` conflict reason). The breaking-change gate requires one task per downstream consumer repo that depends on the originating task `@released`. Consumers come from the conductor lookup for this repo.
+
+### Design
+
+Each consumer upgrades to the first platform release that contains both 8.4 and 8.5. No code in this repo changes.
+
+- `app-vitals/shipwright` pins `@app-vitals/agent-*` in its package.json files and keeps `PLATFORM_VERSION` in `agent/Dockerfile` equal to the `@app-vitals/agent-lib` pin. Both move together.
+- `app-vitals/specialists` builds `FROM ghcr.io/app-vitals/agent:${BASE_TAG}` in `image/Dockerfile`. Only `BASE_TAG` moves.
+
+### Tasks
+
+| Task | Repo | Branch | Depends on |
+|---|---|---|---|
+| config-ux-9.1 | app-vitals/shipwright | chore/platform-release | config-ux-8.4@released, config-ux-8.5@released |
+| config-ux-9.2 | app-vitals/specialists | chore/agent-base-tag | config-ux-8.4@released, config-ux-8.5@released |
+
+Safe to deploy standalone: yes (version bumps only; each waits for both releases).
+
+### Decision Log
+
+- Gate edges: `@released` verified reachable, since tasks in this repo reach released (for example config-ux-1.1).
+- Spec link: every config-ux spec is already planned; tasks attach to spec 7 as pass 8 did, with no new spec.
+- Priority: medium on both.
+
+HITL scan: no tasks require human steps.
+
+## Pass 10 — 2026-12-18 — specs 8
+
+Spec: `SPEC-0008.md` (spec 8; roadmap phase 8). Task ids use milestone 10 because pass 9 (a no-spec follow-up with build upgrades after phase 7) took milestone 9. Phases 1 to 7 are shipped.
+
+### Design
+
+**Approach.** Reuse what phase 7 built for the simple items and what the original template engine already does for rows. Author allowlists are two more registry fields. Default members follow the add-only pattern repos use. MCP servers and custom credential routes follow the row pattern environment variables, tools and plugins use: a `source` column, a template item kind, reconcile that creates, updates, removes and adopts template rows, and tombstones for rows deleted on an agent. Shared credentials are sealed in the template with the same key and routine as secret environment variables.
+
+**Allowlists (task 10.1).** `reviewAuthorAllowlist` and `patchAuthorAllowlist` are list fields in `agent-template-fields.ts`, validated with the GitHub login rule the agent API uses (shared, not copied). Three-way Sync treats each list as one value: an agent that still has the recorded list takes the template list; one that changed it is left alone.
+
+**Default members (task 10.2).** A `member` item kind (key = email, lowercased and validated) in the same style as the phase 7 `repo` kind (`agent-template-repos.ts`). Creation adds the members through the existing member service path, so account membership and permission rules behave as when a person is added on the agent page. Sync adds missing members and never removes any; a member applied earlier and no longer in the template shows in the preview as "no longer in template; remove manually". An email that cannot be added is a preview conflict, not an error. The editor warns that members can configure the agent.
+
+**MCP servers (task 10.3).** An `mcpServer` item kind (key = server name). Payload: transport (`stdio`, `http` or `builtin`), command, args, URL, tool allowlist, auth type (`none`, `header`, `oauth`), enabled, and for `header` servers a credentials object. Validation reuses `validateMcpServerInput` from `agent-mcp-server-contract.ts`, so the template and the agent API agree; for `builtin` the item must be named `slack` with its tool allowlist and settings, no command, URL or credentials. The credentials object is sealed in the template by extending `sealTemplateItemPayload` (as the env `value` is) and opened and re-sealed when copied onto an agent, so the same encryption key and decrypt-then-encrypt routine apply. `AgentMcpServer` gets an additive `source` column (`template` or `custom`, default `custom`) in one migration. Reconcile gets an `mcpServer` pass modeled on the plugin and tool passes: missing items are created with source `template`; template rows are updated in place and deleted when no layer defines them; custom rows are never modified; a custom row equal to the template is adopted; deleting a template-sourced row on an agent writes a disabled custom tombstone (the pattern in `agent-envs.ts` and `agent-tools.ts`). An `oauth` item creates the row with no connection; `listResolved` already returns no credentials for an unconnected OAuth server, so no authorization header is sent until it is connected. Because template secrets follow the template, rotating one updates every following agent through the existing fan-out; detached agents are skipped as for every kind.
+
+**MCP editors and states (task 10.4).** The template page gets an MCP servers editor under Integrations (header credentials are write-only: the field is never prefilled, the saved state shows names only, and the editor says every agent in the account gets the credential), the built-in Slack entry as its own small form, and Template or Custom labels on the agent MCP card rows. A template-seeded OAuth server shows as not connected with the Connect form ready (the card already has pending, connected and reconnect-needed states; the not-connected state and Connect action for a row with no connection are verified and added if missing). The built-in Slack entry is shown with a note that it works once the agent has its own Slack connection (verified against the runtime in this task). The template never carries tokens, connection, authorizing user, identity label or OAuth client credentials.
+
+**Credential routes (tasks 10.5 and 10.6).** A `credentialRoute` item kind (key = route name) validated with the rules in `agent-credential-routes.ts`: the name may not collide with a platform-generated route name, the source must be a literal (the shared secret, sealed in the template and copied like the MCP credentials), and `agent-env:` and `github-app` sources are rejected with a 422. An additive `source` column on `AgentCredentialRoute` and a reconcile pass with the same semantics and tombstones as MCP servers. The editor under Environment & repos is write-only for the literal, and the agent Credential routes card (custom rows) shows Template or Custom labels.
+
+**Audit and secrecy (all tasks that touch secrets).** No API response, page, audit event, log line or error message contains a shared credential value: validation messages name fields only; audit events for template changes use key names only, as the MCP and route handlers do with `presentKeys`; the template API returns masked values for sealed payloads as it does for env secrets. Editing templates stays with account owners and platform admins (specs 2 and 4 already granted and limited it).
+
+**Coverage manifest.** Each task flips its manifest rows to `template` (allowlists, members, MCP definitions and shared header credentials, built-in Slack MCP, custom credential routes with shared literals); the remaining exclusions keep reasons (OAuth connection, authorizing user, identity label, `agent-env:` and `github-app` route sources, platform-generated routes).
+
+**Layers/tests.** Unit for item validation per kind, secret sealing and redaction, and the row classification; integration with a real database for creation seeding with decrypt-then-encrypt copies, rotation fan-out, custom rows and tombstones untouched, detached agents untouched, OAuth rows created unconnected, member and allowlist sync outcomes, and preview equals sync; smoke for the template routes and pages per viewer with a check that no credential value appears in any response or HTML; e2e through the existing real specs.
+
+**Assumptions to flag.**
+- The OAuth "ready to go" claim holds for providers that register clients automatically. Providers that need a pre-registered client still need per-agent registration, because callback URLs are per agent and server.
+- The built-in Slack MCP's behavior before the agent has a Slack connection is verified in 10.4, and the editor note is written to match.
+- Members and allowlists are creation plus manual Sync (no automatic propagation); MCP servers and credential routes follow the template live like the other row kinds, including secret rotation.
+
+### Breaking Change Safety
+
+- Additive: two nullable-with-default `source` columns (existing rows read as `custom`, so nothing existing is touched and no backfill is needed), three new item kinds, two new registry fields. No route, field or export is removed or renamed. The coverage manifest guard test (phase 7) forces the manifest to be updated in the same tasks.
+- Each new kind is introduced together with the code that validates, seeds and reconciles it.
+- No consumers outside the agent repo (the shipwright repo does not read template kinds or these tables; checked by grep when planning phase 7 and unchanged by these tasks).
+
+### Tasks
+
+| Task | Repo | Depends on | Complexity |
+|---|---|---|---|
+| config-ux-10.1 | agent | — | 3 (sonnet) |
+| config-ux-10.2 | agent | 10.1 | 4 (sonnet) |
+| config-ux-10.3 | agent | 10.2 | 5 (opus) |
+| config-ux-10.4 | agent | 10.3 | 4 (sonnet) |
+| config-ux-10.5 | agent | 10.3 | 5 (opus) |
+| config-ux-10.6 | agent | 10.4, 10.5 | 4 (sonnet) |
+| config-ux-10.7 | agent | 10.4, 10.6 | 3 (sonnet) |
+| config-ux-10.8 | agent | 10.4, 10.6 | 2 (haiku) |
+
+### Dependency Map
+
+```
+[START]
+  └─ config-ux-10.1: author allowlists as template fields (no deps)
+        └─ config-ux-10.2: default members, add-only (needs 10.1)
+              └─ config-ux-10.3: MCP servers kind, source column, reconcile, shared credentials (needs 10.2)
+                    ├─ config-ux-10.4: MCP editors, labels, unconnected OAuth state (needs 10.3)
+                    │     ├─ config-ux-10.6: credential route editors and labels (needs 10.4, 10.5)
+                    │     ├─ config-ux-10.7: e2e (needs 10.4, 10.6)
+                    │     └─ config-ux-10.8: docs (needs 10.4, 10.6)
+                    └─ config-ux-10.5: credential routes kind, source column, reconcile (needs 10.3)
+                          └─ config-ux-10.6
+```
+
+| Task | Depends on | Blocks | HITL |
+|---|---|---|---|
+| config-ux-10.1 | — | 10.2 | |
+| config-ux-10.2 | 10.1 | 10.3 | |
+| config-ux-10.3 | 10.2 | 10.4, 10.5 | |
+| config-ux-10.4 | 10.3 | 10.6, 10.7, 10.8 | |
+| config-ux-10.5 | 10.3 | 10.6 | |
+| config-ux-10.6 | 10.4, 10.5 | 10.7, 10.8 | |
+| config-ux-10.7 | 10.4, 10.6 | — | |
+| config-ux-10.8 | 10.4, 10.6 | — | |
+
+Safe to deploy standalone: yes for every task given the ordering above (additive migrations with defaults; each kind ships with its handling).
+
+Not carried: the roadmap's "security review before merge" for phase 8 (`ROADMAP.md:81`). Nothing in the pipeline can guarantee a human security review, so it is not an acceptance criterion. The standard review includes a security reviewer on every PR, and the secrecy requirement is carried as acceptance criteria instead (10.3 to 10.6, plus a sentinel sweep and value-free rotation previews in 10.5). Everything else maps to tasks: Success Criteria: allowlists (10.1); members add-only (10.2); MCP servers, shared header credentials, built-in Slack entry and rotation (10.3, 10.4); OAuth servers arrive not connected (10.3, 10.4); credential routes and rejected sources (10.5, 10.6); no credential value anywhere (10.3 to 10.6 criteria and the smoke and e2e checks in 10.7); preview and apply behavior (10.1 to 10.6). Priorities and Sequence: allowlists and members first (10.1, 10.2), MCP servers then routes (10.3 to 10.6), e2e and docs last (10.7, 10.8).
+
+HITL scan: no tasks require human steps.
+
+## Pass 11 — 2026-12-18 — follow-up to pass 10 (no new spec)
+
+Dependency-contract follow-up for the breaking contract change in 10.2 (default members on templates). The breaking-change gate on its PR flagged an OpenAPI enum change (template item kind gains `member`, conflict reason gains `member_not_addable`) and an exported-type change (`AdminDeps.agentTemplateReconcileService` gains `resolveMembers`), and reported two downstream tasks missing. It requires one task per downstream consumer repo that depends on the originating task `@released`. Consumers come from the conductor lookup for this repo.
+
+### Design
+
+Each consumer upgrades to the first platform release that contains 10.2. No code in this repo changes.
+
+- `app-vitals/shipwright` pins `@app-vitals/agent-*` in its package.json files and keeps `PLATFORM_VERSION` in `agent/Dockerfile` equal to the `@app-vitals/agent-lib` pin. Both move together. It adapts anything the contract change breaks (exhaustive switches or mocks over the template item kind, conflict reasons or the admin deps).
+- `app-vitals/specialists` builds `FROM ghcr.io/app-vitals/agent:${BASE_TAG}` in `image/Dockerfile`. Only `BASE_TAG` moves.
+
+### Tasks
+
+| Task | Repo | Branch | Depends on |
+|---|---|---|---|
+| config-ux-11.1 | app-vitals/shipwright | chore/platform-release | config-ux-10.2@released |
+| config-ux-11.2 | app-vitals/specialists | chore/agent-base-tag | config-ux-10.2@released |
+
+Dependency Map: `config-ux-10.2 → (release) → config-ux-11.1, config-ux-11.2` (independent of each other).
+
+Safe to deploy standalone: yes (version bumps only; each waits for the 10.2 release).
+
+### Decision Log
+
+- Gate edges: `@released` verified reachable, since tasks in this repo reach released (for example config-ux-8.4, releasedAt set).
+- Spec link: every config-ux spec is already planned; tasks attach to spec 8 as pass 10 did, with no new spec.
+- Scope: only 10.2 is paired here. Later phase-10 tasks that change the contract will need their own pairing.
+- Priority: medium on both.
+
+HITL scan: no tasks require human steps.
+
+## Pass 12 — 2026-12-18 — follow-up to pass 10 (spec 8, no new spec)
+
+Dependency-contract follow-up for the breaking contract changes in 10.3 and 10.5 (MCP servers and custom credential routes on templates), plus one shared secret-handling test. The breaking-change gate on those PRs will flag the same OpenAPI enum change pass 11 paired for 10.2 (the template item kind enum gains `mcpServer` and `credentialRoute`) and any new conflict reasons or admin deps those tasks add. Each downstream consumer from the conductor lookup needs one task depending on the originating task `@released`.
+
+**Correction to pass 10.** Pass 10's Breaking Change Safety says there are "no consumers outside the agent repo". That holds for the database tables, which no other repo reads, but not for the generated OpenAPI contract and the exported admin types, which downstream consumers pin. Pass 10's task 10.3 and 10.5 therefore need consumer pairing exactly as 10.2 did in pass 11. Pass 10 is left as written (passes are append-only); this section supersedes it on that point.
+
+### Design
+
+- Each downstream consumer upgrades once, to the first platform release that contains both 10.3 and 10.5, so each task depends on both `@released` edges. That satisfies the gate for both originating tasks with one bump per consumer (the same shape as pass 9, which paired 8.4, 8.5 and 8.6 in one pair).
+- The first consumer pins the platform packages in its package.json files and keeps `PLATFORM_VERSION` in its Dockerfile equal to the lib pin. It adapts anything the contract change breaks (exhaustive switches or mocks over the template item kind, conflict reasons or the admin deps).
+- The second consumer builds from the platform base image; only its base tag moves.
+- Consumer repos and bump branches come from the conductor lookup and are not named here.
+- One sentinel sweep (12.3) plants a unique credential value in a template and asserts it never appears in any API response, rendered page, audit event, log line or captured error across creation, sync preview, sync, rotation and validation-failure paths, for both MCP servers and credential routes. 10.5 already carries a sweep criterion for credential routes; 12.3 covers MCP servers and the editor pages and shares one helper.
+
+### Tasks
+
+| Task | Layer | Depends on | Priority |
+|---|---|---|---|
+| config-ux-12.1 | Shared | config-ux-10.3@released, config-ux-10.5@released | medium |
+| config-ux-12.2 | Shared | config-ux-10.3@released, config-ux-10.5@released | medium |
+| config-ux-12.3 | Shared | config-ux-10.3, config-ux-10.4, config-ux-10.5, config-ux-10.6 | medium |
+
+Dependency Map: `config-ux-10.3 + config-ux-10.5 → (release) → config-ux-12.1, config-ux-12.2` (independent of each other); `config-ux-10.3 + 10.4 + 10.5 + 10.6 → config-ux-12.3`.
+
+### Breaking Change Safety
+
+Safe to deploy standalone: yes for all three (12.1 and 12.2 are version bumps that each wait for the release; 12.3 adds tests only).
+
+### Decision Log
+
+- Pairing shape: one pair of consumer tasks depending on both 10.3 and 10.5, not one pair per task (confirmed with the owner).
+- Gate edges: `@released` verified reachable, since tasks in this repo reach released (for example config-ux-10.2, releasedAt set).
+- Spec link: tasks attach to spec 8, as passes 10 and 11 did, with no new spec.
+- Scope: 10.4 and 10.6 (editors, labels) add no contract surface the gate classifies, so they are not paired.
+- Pass 10 is not rewritten; the correction above supersedes it (append-only passes).
+- Priority: medium on all three.
+
+HITL scan: no tasks require human steps.
