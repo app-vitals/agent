@@ -242,3 +242,63 @@ describe("policy fields (CFGUX-8.3)", () => {
     expect(action(90, 90)).toBe("unchanged");
   });
 });
+
+describe("author allowlist fields (CFGUX-10.1)", () => {
+  for (const key of ["reviewAuthorAllowlist", "patchAuthorAllowlist"]) {
+    test(`${key}: a list field validated by the shared login rule`, () => {
+      const f = getTemplateField(key);
+      expect(f?.type).toBe("list");
+      expect(f?.parse(["octocat", "app/bot", "dev-user_abc"])).toEqual([
+        "octocat",
+        "app/bot",
+        "dev-user_abc",
+      ]);
+      // Duplicates collapse.
+      expect(f?.parse(["a", "a", "b"])).toEqual(["a", "b"]);
+      for (const bad of [
+        [],
+        ["-bad"],
+        ["a--b"],
+        ["ok", ""],
+        ["x".repeat(40)],
+        [1],
+        "octocat",
+        null,
+        undefined,
+      ]) {
+        expect(f?.parse(bad)).toBeUndefined();
+      }
+    });
+    test(`${key}: read defaults to empty and toUpdate writes the column`, () => {
+      const f = getTemplateField(key);
+      expect(f?.read({})).toEqual([]);
+      expect(f?.read({ [key]: ["a"] })).toEqual(["a"]);
+      expect(f?.toUpdate(["a"])).toEqual({ [key]: ["a"] });
+    });
+    test(`${key}: a template item with an invalid login is a 422`, () => {
+      expect(() =>
+        normalizeTemplateItem({
+          kind: "setting",
+          key,
+          payload: { value: ["-bad"] },
+        }),
+      ).toThrow(UnprocessableEntityError);
+    });
+  }
+
+  test("the whole list is one value in the three-way compare", () => {
+    const at = (agent: string[], recorded?: string[]) =>
+      classifyTemplateSettings(
+        { reviewAuthorAllowlist: agent },
+        { reviewAuthorAllowlist: ["a", "b"] },
+        recorded === undefined ? null : { reviewAuthorAllowlist: recorded },
+      )[0]?.action;
+    expect(at(["a"], ["a"])).toBe("apply");
+    expect(at(["a", "z"], ["a"])).toBe("leave");
+    expect(at(["a"])).toBe("leave");
+    expect(at(["a", "b"], ["a"])).toBe("adopt");
+    expect(at(["a", "b"], ["a", "b"])).toBe("unchanged");
+    // Order matters: it is the stored list.
+    expect(at(["b", "a"], ["a"])).toBe("leave");
+  });
+});

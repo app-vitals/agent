@@ -12,7 +12,11 @@
  * so there is no switch.
  */
 
-import { credentialSourceTokenVar } from "@app-vitals/agent-lib/credential-source";
+import {
+  CUSTOM_PLATFORM_SOURCE_NAMES,
+  credentialSourceTokenVar,
+  generatedRecordNameForTokenVar,
+} from "@app-vitals/agent-lib/credential-source";
 import { escapeHtml } from "./admin-ui-styles.ts";
 import {
   AGENT_ENV_DEPRECATION_WARNING,
@@ -46,6 +50,8 @@ export interface CredentialRouteItem {
 export interface CredentialAvailabilityInput {
   /** Names of the agent's env keys (values are never passed in). */
   envKeys: ReadonlySet<string>;
+  /** Names in the runtime credential record (no values). Optional. */
+  runtimeCredentialNames?: ReadonlySet<string>;
   /** The agent has a GitHub App. */
   hasGithubApp: boolean;
 }
@@ -62,8 +68,16 @@ export function toCredentialRouteItem(
   else if (source === "literal") available = view.hasLiteral;
   else {
     // `agent-env:KEY` or `platform:NAME`: the env var that holds the token.
+    // A platform source, or the tools token's agent-env source, is also
+    // backed by the runtime credential record.
     const tokenVar = credentialSourceTokenVar(source);
-    available = tokenVar !== null && input.envKeys.has(tokenVar);
+    const recordBacked =
+      source.startsWith("platform:") ||
+      (tokenVar !== null && generatedRecordNameForTokenVar(tokenVar) !== null);
+    available =
+      tokenVar !== null &&
+      (input.envKeys.has(tokenVar) ||
+        (recordBacked && input.runtimeCredentialNames?.has(tokenVar) === true));
   }
   return {
     id: view.id,
@@ -101,7 +115,7 @@ function routeKindOptions(selected?: string): string {
 function routeFields(r?: CredentialRouteItem): string {
   const literal = !r || r.credentialSource === "literal";
   const valueField = literal
-    ? `<input name="credentialValue" type="password" class="form-input mono" placeholder="${r ? "secret (blank keeps the stored one)" : "secret (write-only)"}" autocomplete="new-password"${r ? "" : " required"} />`
+    ? `<input name="credentialValue" type="password" class="form-input mono" placeholder="${r ? "secret (blank keeps the stored one)" : "secret (write-only)"}" autocomplete="new-password" />`
     : "";
   return `<input name="name" type="text" class="form-input mono" placeholder="name (e.g. widgets)" value="${escapeHtml(r?.name ?? "")}" required />
         <select name="kind" class="form-input">${routeKindOptions(r?.kind)}</select>
@@ -159,13 +173,16 @@ const NO_CUSTOM_ROUTES =
   "No custom credential routes. Platform routes (task store, admin, chat, git) are managed for you.";
 
 const ADD_HELP =
-  "Literal credentials only. The secret is write-only and never shown again; leave it blank when editing to keep the stored one.";
+  "Use a stored secret, or name a platform-held credential (Slack bot token, Groq or ElevenLabs key) and no secret is needed. The secret is write-only and never shown again; leave it blank when editing to keep the stored one.";
 
 function renderAddForm(agentId: string): string {
   const action = `/admin/agents/${escapeHtml(agentId)}/credential-routes`;
   return `
       <form method="POST" action="${action}" id="add-credential-route-form" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:flex-start">
         ${routeFields()}
+        <select name="platformCredential" class="form-input" title="Credential source">
+          <option value="">stored secret (literal)</option>${CUSTOM_PLATFORM_SOURCE_NAMES.map((n) => `<option value="${escapeHtml(n)}">platform:${escapeHtml(n)}</option>`).join("")}
+        </select>
         <button type="submit" class="btn btn-primary">Add route</button>
       </form>
       <p style="color:var(--vos-text-muted);font-size:12px;margin-top:8px">${escapeHtml(ADD_HELP)}</p>`;
@@ -235,6 +252,8 @@ export interface CredentialRouteFormFields {
   policy: CredentialRoutePolicy;
   /** Blank input is omitted so an edit keeps the stored secret. */
   credentialValue?: string;
+  /** Platform-held credential name chosen in the add form; blank means a literal. */
+  platformCredential?: string;
 }
 
 /** Reads the add/edit form. Validation is left to the service (422). */
@@ -248,6 +267,7 @@ export function readCredentialRouteForm(
       .map((v) => v.trim())
       .filter((v) => v !== "");
   const value = text("credentialValue");
+  const platform = text("platformCredential").trim();
   return {
     name: text("name").trim(),
     kind: text("kind").trim(),
@@ -257,5 +277,6 @@ export function readCredentialRouteForm(
       paths: list(text("paths"), /\r?\n/),
     },
     ...(value === "" ? {} : { credentialValue: value }),
+    ...(platform === "" ? {} : { platformCredential: platform }),
   };
 }

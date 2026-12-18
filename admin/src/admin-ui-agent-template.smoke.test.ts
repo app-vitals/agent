@@ -1151,3 +1151,64 @@ describe("agent services card Template/Custom label (CFGUX-8.6)", () => {
     expect(labelOf(await page(servicesDeps(pinned, null)))).toBe("custom");
   });
 });
+
+describe("agent allowlist cards Template/Custom labels (CFGUX-10.1)", () => {
+  function allowlistDeps(
+    templateApplied: Record<string, unknown> | null,
+    wired = true,
+  ) {
+    const base = detailDeps();
+    const { api } = fakeAgentsApi();
+    return makeMockDeps({
+      ...(wired ? { agentsApi: api } : {}),
+      agentService: {
+        ...base.agentService,
+        getDetail: (async () => ({
+          ...(await base.agentService.getDetail(AGENT_ID)),
+          reviewAuthorAllowlist: ["octocat", "hubot"],
+          patchAuthorAllowlist: ["octocat"],
+          templateApplied,
+        })) as never,
+      },
+    });
+  }
+
+  const labelOf = (html: string, key: string) =>
+    new RegExp(`data-policy-source="(\\w+)" data-policy-field="${key}"`).exec(
+      html,
+    )?.[1];
+  const page = async (deps: ReturnType<typeof allowlistDeps>) =>
+    (
+      await get(createAdminUIApp(deps), `/admin/agents/${AGENT_ID}/access`)
+    ).text();
+
+  it("shows Template for a list equal to its recorded list and Custom otherwise", async () => {
+    const html = await page(
+      allowlistDeps({
+        reviewAuthorAllowlist: ["octocat"], // agent differs: Custom
+        patchAuthorAllowlist: ["octocat"], // equal: Template
+      }),
+    );
+    expect(labelOf(html, "reviewAuthorAllowlist")).toBe("custom");
+    expect(labelOf(html, "patchAuthorAllowlist")).toBe("template");
+  });
+
+  it("shows Template for the review list when it equals the record", async () => {
+    const html = await page(
+      allowlistDeps({ reviewAuthorAllowlist: ["octocat", "hubot"] }),
+    );
+    expect(labelOf(html, "reviewAuthorAllowlist")).toBe("template");
+    // Never recorded: Custom.
+    expect(labelOf(html, "patchAuthorAllowlist")).toBe("custom");
+  });
+
+  it("labels both Custom with no applied record, and shows none without templates", async () => {
+    const html = await page(allowlistDeps(null));
+    expect(labelOf(html, "reviewAuthorAllowlist")).toBe("custom");
+    expect(labelOf(html, "patchAuthorAllowlist")).toBe("custom");
+    const plain = await page(
+      allowlistDeps({ patchAuthorAllowlist: ["octocat"] }, false),
+    );
+    expect(plain).not.toContain("data-policy-source");
+  });
+});

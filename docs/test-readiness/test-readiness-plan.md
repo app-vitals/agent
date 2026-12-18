@@ -11,7 +11,7 @@ The headline machine-checkable verdict — computed by `check-coverage-gate.ts`,
 | Field | Value |
 |---|---|
 | Feature coverage | 100% (target 90%) — source: docs/test-readiness/test-inventory.md |
-| Line coverage | 95.5918% (target 90%; repo `minLinePct` 94.9 met) — source: lcov snapshot e903013 (https://github.com/app-vitals/agent/actions/runs/49977985258) |
+| Line coverage | 95.6347% (target 90%; repo `minLinePct` 94.9 met) — source: lcov snapshot 3ee7c06 (https://github.com/app-vitals/agent/actions/runs/50232393881) |
 | Branch coverage | not measured (target 80%) — source: not measured |
 | **Verdict** | **READY** |
 
@@ -23,10 +23,10 @@ The READY verdict is against the 90% line-coverage target; merged line coverage 
 
 | Layer | Existing tests | Inventory items | Coverage gap |
 |---|---|---|---|
-| Unit | ~370 files (+15 docs content tests) | ~15 logic families | a handful of modules without a direct test (see test-migration.md Promote / deepen) |
-| Integration | 189 files | ~18 boundary families | the shared hardened-child and credential-broker entry modules without a direct test (exercised through the supervisor tests) |
+| Unit | ~374 files (+15 docs content tests) | ~15 logic families | a handful of modules without a direct test (see test-migration.md Promote / deepen) |
+| Integration | 193 files | ~18 boundary families | the shared hardened-child and credential-broker entry modules without a direct test (exercised through the supervisor tests) |
 | Smoke | 99 files | 2 apps (admin, chat) plus runtime container contract | composition-root boot for chat (runtime entrypoint boot and chat route 401/403/404 paths are already covered) |
-| E2E | 19 Playwright files | 2 journey groups (mocked, real-stack) | none identified |
+| E2E | 20 Playwright files | 2 journey groups (mocked, real-stack) | none identified |
 
 ### Local-runnable status
 
@@ -45,7 +45,7 @@ The READY verdict is against the 90% line-coverage target; merged line coverage 
 
 | Aggregate wall-clock | Budget | Ratio |
 |---|---|---|
-| about 4.9 min | <15 min (Full PR pipeline) | 0.33 |
+| about 6.2 min | <15 min (Full PR pipeline) | 0.41 |
 
 **Tier 2 triggered:** no (yes/no — per speed-budgets' escalation formula)
 
@@ -77,7 +77,7 @@ The suite matches the blueprint: naming convention, per-layer runner configs, ca
 
 | Aggregate wall-clock | Budget | Ratio / time-to-close |
 |---|---|---|
-| about 4.9 min | <15 min (Full PR pipeline) | 0.33; about 10.1 min of headroom |
+| about 6.2 min | <15 min (Full PR pipeline) | 0.41; about 8.8 min of headroom |
 
 **Tier 2 triggered:** no (yes/no)
 
@@ -116,7 +116,7 @@ T-022 | M4 | scripts/, .github/workflows/ | infra | net-new | Design and add a r
 
 ## 6. Open risks
 
-- Merged coverage sits within 0.7 points of the 94.9 minimum, so any PR that adds code without tests may turn `CI` red; consider a minimum with a small tolerance or round-down policy in `scripts/check-coverage-min.ts`.
+- Merged coverage sits within 0.8 points of the 94.9 minimum, so any PR that adds code without tests may turn `CI` red; consider a minimum with a small tolerance or round-down policy in `scripts/check-coverage-min.ts`.
 - Branch coverage is not measured (lcov from bun carries no branch data), so the 80% branch target cannot be checked.
 - - Canary: deploy_model is undeclared, so Milestone 3 is skipped. Declare `## Deploy model` in CLAUDE.md to enable.
 - T-022 needs a human decision (token handling, cadence, ownership); expect it to route to plan.

@@ -8,6 +8,7 @@
  * validation, TEMPLATE_SETTING_KEYS and creation seeding all derive from it.
  */
 
+import { githubLoginListError } from "@app-vitals/agent-lib/github-login";
 import { validateServices } from "@app-vitals/agent-lib/services-validator";
 import {
   type PolicyBooleanKey,
@@ -127,6 +128,34 @@ function servicesField(): TemplateField & { key: "services" } {
   };
 }
 
+/** The author allowlist columns a template may carry (CFGUX-10.1). */
+export type AllowlistKey = "reviewAuthorAllowlist" | "patchAuthorAllowlist";
+
+/**
+ * CFGUX-10.1: an author allowlist, one list value for the three-way compare.
+ * Validated by the shared GitHub login list rule the agent API uses. An empty
+ * list is not a template value (remove the item instead); duplicates collapse.
+ */
+function allowlistField<K extends AllowlistKey>(
+  key: K,
+): TemplateField & { key: K } {
+  return {
+    key,
+    type: "list",
+    parse: (v) =>
+      Array.isArray(v) &&
+      v.length > 0 &&
+      githubLoginListError(key, v) === undefined
+        ? [...new Set(v as string[])]
+        : undefined,
+    read: (agent) => {
+      const v = agent[key];
+      return Array.isArray(v) ? v : [];
+    },
+    toUpdate: (v) => ({ [key]: v }),
+  };
+}
+
 export const TEMPLATE_FIELDS = [
   booleanField("restrictSlackToMembers", true),
   booleanField("reviewOnRequest", true),
@@ -140,6 +169,8 @@ export const TEMPLATE_FIELDS = [
   policyIntegerField("reviewRetentionDays", 30),
   imageIdField(),
   servicesField(),
+  allowlistField("reviewAuthorAllowlist"),
+  allowlistField("patchAuthorAllowlist"),
 ] as const satisfies readonly TemplateField[];
 
 const FIELDS_BY_KEY: ReadonlyMap<string, TemplateField> = new Map(

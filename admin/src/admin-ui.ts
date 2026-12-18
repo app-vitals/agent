@@ -1591,11 +1591,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     agentId: string,
     envResult: { env: Record<string, unknown> },
     hasGithubApp: boolean,
+    runtimeNames: readonly string[] = [],
   ): Promise<{
     credentialRoutes: ReturnType<typeof toCredentialRouteItem>[];
   }> {
     const input = {
       envKeys: new Set(Object.keys(envResult.env)),
+      runtimeCredentialNames: new Set(runtimeNames),
       hasGithubApp,
     };
     const routes = (await service.list(agentId)).map((v) =>
@@ -2274,6 +2276,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     cleanupAfterDays?: number;
     reviewRetentionDays?: number;
     imageId?: string | null;
+    reviewAuthorAllowlist?: string[];
+    patchAuthorAllowlist?: string[];
   }): Promise<TemplateSettingClassification[]> {
     if (agent.templateDetached === true) return [];
     const resolve = templateReconcile?.resolveSettings;
@@ -3910,6 +3914,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                 agentId,
                 envResult,
                 githubApp !== null,
+                await runtimeCredentialNames(agentId),
               )
             : {}),
           ...(agentMcpServerService
@@ -5370,8 +5375,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         name: f.name,
         kind: f.kind as CredentialRouteKind,
         upstream: f.upstream,
-        credentialSource: "literal",
-        ...(f.credentialValue !== undefined
+        credentialSource:
+          f.platformCredential !== undefined
+            ? `platform:${f.platformCredential}`
+            : "literal",
+        ...(f.credentialValue !== undefined &&
+        f.platformCredential === undefined
           ? { credentialValue: f.credentialValue }
           : {}),
         policy: f.policy,

@@ -173,8 +173,9 @@ describeOrSkip("generated platform routes vs the provisioned pod env", () => {
       wire: wire.filter((r) => r.kind === "http"),
       child: buildChildEnv({
         ...podEnv,
-        // The tools key reaches the pod env through the agent env bundle.
-        SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-from-bundle",
+        // The tools key reaches the runtime's env from the runtime
+        // credential record (or the env bundle fallback).
+        SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-from-record",
       }),
     };
   }

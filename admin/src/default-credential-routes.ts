@@ -2,14 +2,9 @@
  * admin/src/default-credential-routes.ts
  * Default `http` credential-route templates for the platform APIs an agent's
  * skills call with curl: the task-store, the admin API and the chat service.
- * Credentials come from the agent env bundle (`agent-env:KEY`), so tokens the
- * platform mints and rotates keep working with nothing re-entered.
- *
- * Rolling deploys: runtimes run per-agent images that can lag admin, and a
- * runtime built before `platform:NAME` support drops a route with that source
- * (no broker route, real token left in child env). So these templates keep
- * emitting `agent-env:KEY` until every runtime understands `platform:NAME`
- * (lib/credential-source.ts); switch them then.
+ * Credentials use `platform:NAME` sources (lib/credential-source.ts), which
+ * map to the credential the platform already holds and rotates, so nothing
+ * is re-entered and a rotation reaches the routes with no change here.
  *
  * Platform routes are generated, not stored (CREDENTIAL-HIDING-10.1):
  * AgentCredentialRouteService.list and listResolved add every group's routes
@@ -25,6 +20,7 @@
  * and chat ownership.
  */
 
+import { PLATFORM_SOURCE_PREFIX } from "@app-vitals/agent-lib/credential-source";
 import type {
   CreateAgentCredentialRouteInput,
   CredentialRoutePolicy,
@@ -91,21 +87,21 @@ export function buildDefaultCredentialRoutes(
       name: "task-store",
       kind: "http",
       upstream: opts.taskStoreUrl,
-      credentialSource: "agent-env:SHIPWRIGHT_TASK_STORE_TOKEN",
+      credentialSource: `${PLATFORM_SOURCE_PREFIX}task-store`,
       policy: { ...ALLOW_ALL_POLICY },
     }),
     admin: () => ({
       name: "admin",
       kind: "http",
       upstream: opts.adminUrl,
-      credentialSource: "agent-env:SHIPWRIGHT_AGENT_TOOLS_API_KEY",
+      credentialSource: `${PLATFORM_SOURCE_PREFIX}admin`,
       policy: { ...ALLOW_ALL_POLICY },
     }),
     chat: () => ({
       name: "chat",
       kind: "http",
       upstream: opts.chatUrl,
-      credentialSource: "agent-env:SHIPWRIGHT_CHAT_SERVICE_TOKEN",
+      credentialSource: `${PLATFORM_SOURCE_PREFIX}chat`,
       policy: { ...ALLOW_ALL_POLICY },
     }),
   };

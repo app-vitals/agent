@@ -8,6 +8,7 @@ import { AgentCronJobService } from "./agent-cron-jobs.ts";
 import { AgentEnvService } from "./agent-envs.ts";
 import { AgentMemberService } from "./agent-members.ts";
 import { AgentPluginService } from "./agent-plugins.ts";
+import { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import { AgentTokenService } from "./agent-tokens.ts";
 import { AgentToolService } from "./agent-tools.ts";
 import {
@@ -129,5 +130,83 @@ describeOrSkip("AgentToolsTokenService (integration)", () => {
     const id = (result as { agent: { id: string } }).agent.id;
     const raw = await envs.getValue(id, TOOLS_TOKEN_ENV_KEY);
     expect((await tokens.validate(raw as string))?.kind).toBe("tools");
+  });
+
+  describe("with the runtime credential record", () => {
+    let record: AgentRuntimeCredentialService;
+    let recordSvc: AgentToolsTokenService;
+
+    beforeEach(() => {
+      record = new AgentRuntimeCredentialService(prisma, identityCrypto);
+      recordSvc = new AgentToolsTokenService(
+        tokens,
+        envs,
+        { error: (m: string) => void errors.push(m) },
+        record,
+      );
+    });
+
+    it("a new agent gets its token in the record and none in the env bundle", async () => {
+      const result = await createAgent(
+        {
+          agentService: new AgentService(prisma),
+          agentToolService: new AgentToolService(prisma),
+          agentPluginService: new AgentPluginService(prisma),
+          agentMemberService: new AgentMemberService(prisma),
+          agentEnvService: envs,
+          agentCronJobService: new AgentCronJobService(prisma),
+          provisioner: { canProvision: false, provision: async () => {} },
+          specialtyRegistry: new SpecialtyTypes(),
+          toolsTokenService: recordSvc,
+        } as never,
+        {
+          name: "agent-record",
+          specialty: "specialist",
+          accountId: await defaultAccountId(prisma),
+          runtime: undefined,
+          reposRaw: undefined,
+          authorAllowlistRaw: undefined,
+          patchAuthorAllowlistRaw: undefined,
+          memberEmailsRaw: undefined,
+          restrictSlackToMembersRaw: undefined,
+          claudeCodeOauthToken: undefined,
+          anthropicApiKey: undefined,
+        },
+      );
+      expect(result.ok).toBe(true);
+      const id = (result as { agent: { id: string } }).agent.id;
+      expect(await envs.getValue(id, TOOLS_TOKEN_ENV_KEY)).toBeNull();
+      const bundle = await envs.getConfigBundle(id);
+      expect(bundle?.env ?? {}).not.toHaveProperty(TOOLS_TOKEN_ENV_KEY);
+      const raw = (await record.resolve(id))[TOOLS_TOKEN_ENV_KEY];
+      expect(await tokens.validate(raw as string)).toEqual({
+        agentId: id,
+        kind: "tools",
+      });
+      expect(await recordSvc.ensureToolsToken(id)).toBe("unchanged");
+    });
+
+    it("rotation after a revoke writes the record, not the bundle", async () => {
+      const id = await newAgent("agent-rotate");
+      await recordSvc.ensureToolsToken(id);
+      const before = (await record.resolve(id))[TOOLS_TOKEN_ENV_KEY];
+      const [tok] = await tokens.listForAgent(id);
+      await tokens.revoke((tok as { id: string }).id, id);
+      expect(await recordSvc.ensureToolsToken(id)).toBe("created");
+      const after = (await record.resolve(id))[TOOLS_TOKEN_ENV_KEY];
+      expect(after).not.toBe(before);
+      expect((await tokens.validate(after as string))?.kind).toBe("tools");
+      expect(await envs.getValue(id, TOOLS_TOKEN_ENV_KEY)).toBeNull();
+    });
+
+    it("an existing agent with only a bundle token keeps it (no rotation)", async () => {
+      const id = await newAgent("agent-legacy");
+      await svc.ensureToolsToken(id); // the bundle-writing path, as before
+      const bundled = await envs.getValue(id, TOOLS_TOKEN_ENV_KEY);
+      expect(await recordSvc.ensureToolsToken(id)).toBe("unchanged");
+      expect(await record.names(id)).toEqual([]);
+      expect(await envs.getValue(id, TOOLS_TOKEN_ENV_KEY)).toBe(bundled);
+      expect(await prisma.agentToken.count({ where: { agentId: id } })).toBe(1);
+    });
   });
 });

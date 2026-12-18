@@ -295,4 +295,40 @@ describeOrSkip("migrate-credential-route-sources", () => {
     expect(r.beta.source).toBe("agent-env:WIDGET_KEY");
     expect(await envs.getValue(one, "WIDGET_KEY")).toBe("tok-widget-one");
   });
+
+  it("converts an allowlisted agent-env route to platform:NAME, with dry run and rollback", async () => {
+    await envs.patch(one, { SLACK_BOT_TOKEN: "xoxb-fixture-bot" });
+    await mk(one, "slack", "agent-env:SLACK_BOT_TOKEN");
+    const stored = async () =>
+      (await routes.list(one)).find((r) => r.name === "slack")
+        ?.credentialSource;
+
+    expect(await run([])).toBe(0);
+    expect(await stored()).toBe("agent-env:SLACK_BOT_TOKEN");
+
+    out = [];
+    expect(await run(["--apply", "--clear"])).toBe(0);
+    expect(await stored()).toBe("platform:slack-bot");
+    // Resolved from the bundle until a record value exists; env var kept.
+    expect((await resolved(one)).slack.value).toBe("xoxb-fixture-bot");
+    expect(await envs.getValue(one, "SLACK_BOT_TOKEN")).toBe(
+      "xoxb-fixture-bot",
+    );
+    expect(output()).not.toContain("xoxb-fixture-bot");
+
+    out = [];
+    expect(await run(["--rollback"])).toBe(0);
+    expect(await stored()).toBe("platform:slack-bot");
+    expect(await run(["--rollback", "--apply"])).toBe(0);
+    expect(await stored()).toBe("agent-env:SLACK_BOT_TOKEN");
+
+    // With the bundle value gone, a platform route is left alone.
+    expect(await run(["--apply"])).toBe(0);
+    expect(await stored()).toBe("platform:slack-bot");
+    await prisma.agentEnv.deleteMany({
+      where: { agentId: one, key: "SLACK_BOT_TOKEN" },
+    });
+    expect(await run(["--rollback", "--apply"])).toBe(0);
+    expect(await stored()).toBe("platform:slack-bot");
+  });
 });

@@ -6,6 +6,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { platformCredentialSource } from "@app-vitals/agent-lib/credential-source";
 import { validateCredentialRouteInput } from "../admin/src/agent-credential-routes.ts";
 import {
   buildDefaultCredentialRoutes,
@@ -51,8 +52,8 @@ async function setup() {
     ...URLS,
     agentId: AGENT,
   })) {
-    const v = validateCredentialRouteInput(input);
-    const key = (v.sourceRef ?? "") as string;
+    const v = validateCredentialRouteInput(input, { allowPlatform: true });
+    const key = platformCredentialSource(v.sourceRef ?? "")?.tokenVar ?? "";
     resolved.push({
       id: v.name,
       name: v.name,
@@ -60,7 +61,7 @@ async function setup() {
       upstream: v.upstream,
       policy: v.policy,
       credential: {
-        source: `agent-env:${key}`,
+        source: input.credentialSource,
         value: ENV_BUNDLE[key] ?? null,
       },
     });
@@ -96,6 +97,20 @@ async function setup() {
 }
 
 describe("default credential routes through the broker", () => {
+  it("generates platform:NAME sources for every route", () => {
+    const sources = Object.fromEntries(
+      buildDefaultCredentialRoutes({ ...URLS, agentId: AGENT }).map((r) => [
+        r.name,
+        r.credentialSource,
+      ]),
+    );
+    expect(sources).toEqual({
+      "task-store": "platform:task-store",
+      admin: "platform:admin",
+      chat: "platform:chat",
+    });
+  });
+
   it("applies all three routes", async () => {
     const { stored } = await setup();
     expect(stored.map((r) => r.name)).toEqual(["task-store", "admin", "chat"]);
