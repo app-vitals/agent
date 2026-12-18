@@ -158,7 +158,7 @@ describeOrSkip("template author allowlists (integration)", () => {
     await setLists(LISTS);
     const agent = await create({
       name: "lists-explicit",
-      reviewAuthorAllowlist: ["mine"],
+      authorAllowlistRaw: "mine",
     });
     expect(await read(agent.id)).toEqual({
       reviewAuthorAllowlist: ["mine"],
@@ -202,7 +202,8 @@ describeOrSkip("template author allowlists (integration)", () => {
         },
         body: JSON.stringify({ [key]: ["-bad"] }),
       });
-      expect(res.status).toBe(422);
+      // The API body schema (same isGithubLogin rule) rejects it with 400.
+      expect(res.status).toBe(400);
     }
   });
 
