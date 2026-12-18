@@ -30,8 +30,10 @@
  */
 
 import {
+  generatedRecordNameForTokenVar,
   PLATFORM_SOURCE_PREFIX,
   platformCredentialSource,
+  platformRecordName,
 } from "@app-vitals/agent-lib/credential-source";
 import type { Prisma, PrismaClient } from "../prisma/client/client.ts";
 import { MASKED_CREDENTIAL } from "./agent-mcp-server-contract.ts";
@@ -863,22 +865,43 @@ export class AgentCredentialRouteService {
         : null;
     }
     if (source.kind === "agent-env" && source.ref && this.envs) {
-      return this.envs.getValue(agentId, source.ref);
+      // The tools token's generated route still emits agent-env:KEY; it is
+      // read record first like platform:admin.
+      return this.recordFirst(
+        agentId,
+        generatedRecordNameForTokenVar(source.ref),
+        source.ref,
+      );
     }
     if (source.kind === "platform" && source.ref && this.envs) {
       const platform = platformCredentialSource(source.ref);
       if (!platform) return null;
-      if (platform.runtimeCredential && this.runtimeCredentials) {
-        // Record first; the bundle stays the fallback.
-        const record = await resolveRuntimeCredentialsOrEmpty(
-          this.runtimeCredentials,
-          agentId,
-        );
-        const fromRecord = record[platform.runtimeCredential];
-        if (fromRecord) return fromRecord;
-      }
-      return this.envs.getValue(agentId, platform.tokenVar);
+      return this.recordFirst(
+        agentId,
+        platformRecordName(platform),
+        platform.tokenVar,
+      );
     }
     return null;
+  }
+
+  /**
+   * The runtime credential record value for `recordName` when set and
+   * non-empty, else the env bundle value of `envKey` (the fallback).
+   */
+  private async recordFirst(
+    agentId: string,
+    recordName: string | null,
+    envKey: string,
+  ): Promise<string | null> {
+    if (recordName && this.runtimeCredentials) {
+      const record = await resolveRuntimeCredentialsOrEmpty(
+        this.runtimeCredentials,
+        agentId,
+      );
+      const fromRecord = record[recordName];
+      if (fromRecord) return fromRecord;
+    }
+    return this.envs ? this.envs.getValue(agentId, envKey) : null;
   }
 }

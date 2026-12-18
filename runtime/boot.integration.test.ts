@@ -133,9 +133,11 @@ function bootAgent(
   // that records onConfigSync calls so we can see the extension seam fire.
   // onConfigSync runs after syncConfig() applied the env, so it also records
   // the synced SLACK_BOT_TOKEN (slack-env.log) and GROQ_API_KEY
-  // (voice-env.log) to observe the real merge on every tick.
+  // (voice-env.log) to observe the real merge on every tick, and the
+  // SHIPWRIGHT_AGENT_API_KEY a model child would get (tools-token-env.log).
   const driver = join(tmpRoot, "driver.ts");
   const bootPath = join(import.meta.dir, "boot.ts");
+  const childEnvPath = join(import.meta.dir, "..", "lib", "child-env.ts");
   // The interval override lives in the child only; this process is untouched.
   const intervalPatch =
     options.syncIntervalMs === undefined
@@ -147,6 +149,7 @@ globalThis.setInterval = ((fn: () => void, ms?: number, ...rest: unknown[]) =>
   writeFileSync(
     driver,
     `import { appendFileSync } from "node:fs";
+import { buildChildEnv } from ${JSON.stringify(childEnvPath)};
 import { startAgent } from ${JSON.stringify(bootPath)};
 ${intervalPatch}await startAgent([
   () => ({
@@ -155,6 +158,7 @@ ${intervalPatch}await startAgent([
       appendFileSync(${JSON.stringify(join(tmpRoot, "slack-env.log"))}, "SLACK_BOT_TOKEN=" + (process.env.SLACK_BOT_TOKEN ?? "") + "\\n");
       appendFileSync(${JSON.stringify(join(tmpRoot, "voice-env.log"))}, "GROQ_API_KEY=" + (process.env.GROQ_API_KEY ?? "") + "\\n");
       appendFileSync(${JSON.stringify(join(tmpRoot, "admin-token-env.log"))}, "TOKEN=" + (process.env.SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN ?? "") + "\\n");
+      appendFileSync(${JSON.stringify(join(tmpRoot, "tools-token-env.log"))}, "CHILD_AGENT_KEY=" + (buildChildEnv({ ...process.env }).SHIPWRIGHT_AGENT_API_KEY ?? "") + "\\n");
     },
   }),
 ]);
@@ -411,6 +415,63 @@ describe("startAgent — startup sequencing (admin wired)", () => {
       }
     },
     BOOT_TIMEOUT_MS * 2,
+  );
+
+  it(
+    "the model child's SHIPWRIGHT_AGENT_API_KEY is the record tools token, else the bundle one",
+    async () => {
+      const cases: Array<
+        [Record<string, string> | null, string | null, string]
+      > = [
+        // A new agent: record only, nothing in the bundle.
+        [
+          { SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-record" },
+          null,
+          "CHILD_AGENT_KEY=tools-record\n",
+        ],
+        // A migrated agent with a stale bundle copy: the record wins.
+        [
+          { SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-record" },
+          "tools-bundle",
+          "CHILD_AGENT_KEY=tools-record\n",
+        ],
+        // An agent not migrated yet: the bundle is the fallback.
+        [null, "tools-bundle", "CHILD_AGENT_KEY=tools-bundle\n"],
+      ];
+      for (const [credentials, bundleValue, expected] of cases) {
+        rmSync(join(tmpRoot, "tools-token-env.log"), { force: true });
+        const admin = startFakeAdmin({
+          [`GET /agents/${AGENT_ID}/config`]: () =>
+            Response.json({
+              ...BUNDLE,
+              env: {
+                ...BUNDLE.env,
+                ...(bundleValue
+                  ? { SHIPWRIGHT_AGENT_TOOLS_API_KEY: bundleValue }
+                  : {}),
+              },
+            }),
+          ...(credentials
+            ? {
+                [`GET /agents/${AGENT_ID}/runtime-credentials/resolved`]: () =>
+                  Response.json({ credentials }),
+              }
+            : {}),
+        });
+        const b = bootAgent(adminEnv(admin));
+        try {
+          await b.waitFor("[agent] cron sync started");
+          expect(
+            readFileSync(join(tmpRoot, "tools-token-env.log"), "utf8"),
+          ).toBe(expected);
+        } finally {
+          b.proc.kill("SIGKILL");
+          await b.exited;
+          admin.stop();
+        }
+      }
+    },
+    BOOT_TIMEOUT_MS * 3,
   );
 
   it(

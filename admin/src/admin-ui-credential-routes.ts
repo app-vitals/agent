@@ -15,6 +15,7 @@
 import {
   CUSTOM_PLATFORM_SOURCE_NAMES,
   credentialSourceTokenVar,
+  generatedRecordNameForTokenVar,
 } from "@app-vitals/agent-lib/credential-source";
 import { escapeHtml } from "./admin-ui-styles.ts";
 import {
@@ -67,12 +68,16 @@ export function toCredentialRouteItem(
   else if (source === "literal") available = view.hasLiteral;
   else {
     // `agent-env:KEY` or `platform:NAME`: the env var that holds the token.
+    // A platform source, or the tools token's agent-env source, is also
+    // backed by the runtime credential record.
     const tokenVar = credentialSourceTokenVar(source);
+    const recordBacked =
+      source.startsWith("platform:") ||
+      (tokenVar !== null && generatedRecordNameForTokenVar(tokenVar) !== null);
     available =
       tokenVar !== null &&
       (input.envKeys.has(tokenVar) ||
-        (source.startsWith("platform:") &&
-          input.runtimeCredentialNames?.has(tokenVar) === true));
+        (recordBacked && input.runtimeCredentialNames?.has(tokenVar) === true));
   }
   return {
     id: view.id,

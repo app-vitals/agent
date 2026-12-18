@@ -3,7 +3,9 @@ import {
   CUSTOM_PLATFORM_SOURCE_NAMES,
   credentialSourceTokenVar,
   customPlatformNameForKey,
+  generatedRecordNameForTokenVar,
   platformCredentialSource,
+  platformRecordName,
 } from "./credential-source.ts";
 
 describe("credentialSourceTokenVar", () => {
@@ -70,5 +72,39 @@ describe("custom platform sources", () => {
       customPlatformNameForKey("SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN"),
     ).toBeNull();
     expect(customPlatformNameForKey("constructor")).toBeNull();
+  });
+});
+
+describe("record-backed platform sources", () => {
+  test("admin (the tools token) is read from the record first", () => {
+    const admin = platformCredentialSource("admin");
+    expect(admin && platformRecordName(admin)).toBe(
+      "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
+    );
+    // Still a generated source: no custom route may name it.
+    expect(admin?.runtimeCredential).toBeUndefined();
+    expect(CUSTOM_PLATFORM_SOURCE_NAMES).not.toContain("admin");
+  });
+
+  test("custom runtime-held sources keep their record name", () => {
+    const bot = platformCredentialSource("slack-bot");
+    expect(bot && platformRecordName(bot)).toBe("SLACK_BOT_TOKEN");
+  });
+
+  test("task-store and chat stay bundle-only", () => {
+    for (const name of ["task-store", "chat"]) {
+      const source = platformCredentialSource(name);
+      expect(source && platformRecordName(source)).toBeNull();
+    }
+  });
+
+  test("an agent-env key maps to a record name only for the tools token", () => {
+    expect(
+      generatedRecordNameForTokenVar("SHIPWRIGHT_AGENT_TOOLS_API_KEY"),
+    ).toBe("SHIPWRIGHT_AGENT_TOOLS_API_KEY");
+    expect(generatedRecordNameForTokenVar("SLACK_BOT_TOKEN")).toBeNull();
+    expect(
+      generatedRecordNameForTokenVar("SHIPWRIGHT_TASK_STORE_TOKEN"),
+    ).toBeNull();
   });
 });

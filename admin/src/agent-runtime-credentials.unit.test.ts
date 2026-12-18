@@ -9,11 +9,13 @@ import { describe, expect, it } from "bun:test";
 import {
   isRuntimeCredentialName,
   mirrorEnvWriteToRuntimeCredentials,
+  PLATFORM_MINTED_RUNTIME_CREDENTIAL_NAMES,
   RUNTIME_CREDENTIAL_NAMES,
   resolveRuntimeCredentialsOrEmpty,
   SLACK_RUNTIME_CREDENTIAL_NAMES,
-  VOICE_RUNTIME_CREDENTIAL_NAMES,
   TASK_STORE_ADMIN_TOKEN_CREDENTIAL_NAMES,
+  TOOLS_TOKEN_CREDENTIAL_NAMES,
+  VOICE_RUNTIME_CREDENTIAL_NAMES,
   validateRuntimeCredentialValues,
   withRuntimeCredentials,
 } from "./agent-runtime-credentials.ts";
@@ -88,6 +90,53 @@ describe("task-store admin token credential name", () => {
       { set: { SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "ts-admin-fake" } },
     );
     expect(calls).toEqual(["set:SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN"]);
+  });
+});
+
+describe("tools token credential name", () => {
+  it("is on the record allowlist and is platform-minted", () => {
+    expect([...TOOLS_TOKEN_CREDENTIAL_NAMES]).toEqual([
+      "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
+    ]);
+    expect(isRuntimeCredentialName("SHIPWRIGHT_AGENT_TOOLS_API_KEY")).toBe(
+      true,
+    );
+    expect([...PLATFORM_MINTED_RUNTIME_CREDENTIAL_NAMES]).toEqual([
+      "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
+    ]);
+  });
+
+  it("prefers the record value and falls back to the bundle value", () => {
+    const bundle = { SHIPWRIGHT_AGENT_TOOLS_API_KEY: "bundle-tools" };
+    expect(
+      withRuntimeCredentials(bundle, {
+        SHIPWRIGHT_AGENT_TOOLS_API_KEY: "record-tools",
+      }).SHIPWRIGHT_AGENT_TOOLS_API_KEY,
+    ).toBe("record-tools");
+    expect(
+      withRuntimeCredentials(bundle, {}).SHIPWRIGHT_AGENT_TOOLS_API_KEY,
+    ).toBe("bundle-tools");
+  });
+
+  it("is never mirrored from an env write, so a bulk replace keeps the minted value", async () => {
+    const calls: string[] = [];
+    const service = {
+      set: async (_a: string, v: Record<string, string>) => {
+        calls.push(`set:${Object.keys(v).join(",")}`);
+        return [];
+      },
+      delete: async (_a: string, n: readonly string[]) => {
+        calls.push(`delete:${n.join(",")}`);
+        return 1;
+      },
+    };
+    await mirrorEnvWriteToRuntimeCredentials(service, "agent-1", {
+      set: { SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-fake" },
+    });
+    await mirrorEnvWriteToRuntimeCredentials(service, "agent-1", {
+      removed: ["SHIPWRIGHT_AGENT_TOOLS_API_KEY", "SLACK_BOT_TOKEN"],
+    });
+    expect(calls).toEqual(["delete:SLACK_BOT_TOKEN"]);
   });
 });
 

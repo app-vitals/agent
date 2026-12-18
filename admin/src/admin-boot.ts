@@ -328,9 +328,13 @@ export async function startAdmin(
   const agentCronRunService = new AgentCronRunService(prisma);
   const agentToolService = new AgentToolService(prisma);
   const agentTokenService = new AgentTokenService(prisma);
+  // New and rotated tools tokens go to the runtime-only record, never the
+  // env bundle; a bundle copy is read only as the fallback.
   const toolsTokenService = new AgentToolsTokenService(
     agentTokenService,
     agentEnvService,
+    console,
+    agentRuntimeCredentialService,
   );
   const agentPluginService = new AgentPluginService(prisma);
   const agentMarketplaceService = new AgentMarketplaceService(prisma);

@@ -81,6 +81,29 @@ describe("toCredentialRouteItem: env-backed sources", () => {
     ).toBe(true);
   });
 
+  it("the admin route is available from the tools token in the record alone", () => {
+    const input = {
+      envKeys: new Set<string>(),
+      runtimeCredentialNames: new Set(["SHIPWRIGHT_AGENT_TOOLS_API_KEY"]),
+      hasGithubApp: false,
+    };
+    for (const source of [
+      "platform:admin",
+      "agent-env:SHIPWRIGHT_AGENT_TOOLS_API_KEY",
+    ]) {
+      expect(toCredentialRouteItem(httpView(source), input).available).toBe(
+        true,
+      );
+    }
+    // Any other agent-env key still needs the env bundle.
+    expect(
+      toCredentialRouteItem(httpView("agent-env:SLACK_BOT_TOKEN"), {
+        ...input,
+        runtimeCredentialNames: new Set(["SLACK_BOT_TOKEN"]),
+      }).available,
+    ).toBe(false);
+  });
+
   const without = { envKeys: new Set(["OTHER"]), hasGithubApp: false };
 
   for (const source of [

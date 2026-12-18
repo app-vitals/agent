@@ -10,7 +10,9 @@
  * value is used (withRuntimeCredentials). syncConfig() applies the merged env
  * to process.env, so every reader of SLACK_BOT_TOKEN/SLACK_APP_TOKEN (Slack
  * startup, the Slack MCP backend) sees the record value when there is one and
- * the bundle value until the agent is migrated.
+ * the bundle value until the agent is migrated. The same holds for the tools
+ * token (SHIPWRIGHT_AGENT_TOOLS_API_KEY), which lib/child-env.ts maps to the
+ * model's SHIPWRIGHT_AGENT_API_KEY.
  *
  * Log lines carry a status code at most, never a value.
  */

@@ -2,7 +2,7 @@
  * admin/src/agent-runtime-credentials.ts
  * AgentRuntimeCredentialService — per-agent secrets that only the agent's
  * runtime reads (the Slack bot and app tokens, the Groq and ElevenLabs API keys,
- * the task-store admin token).
+ * the task-store admin token, the tools token).
  *
  * One row per (agent, name). Values are encrypted with the same TokenCrypto
  * (AES-256-GCM via SHIPWRIGHT_ENCRYPTION_KEY) as AgentEnvService. The record is
@@ -49,11 +49,32 @@ export const TASK_STORE_ADMIN_TOKEN_CREDENTIAL_NAMES: readonly string[] = [
   "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
 ];
 
+/**
+ * The agent's tools-kind token (SHIPWRIGHT_AGENT_TOOLS_API_KEY). Admin mints
+ * and rotates it into the record (agent-tools-token.ts); the runtime hands it
+ * to the model's process as SHIPWRIGHT_AGENT_API_KEY (lib/child-env.ts). An
+ * env bundle copy is the fallback until it is cleared
+ * (migrate-tools-token-credential.ts).
+ */
+export const TOOLS_TOKEN_CREDENTIAL_NAMES: readonly string[] = [
+  "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
+];
+
+/**
+ * Names the platform mints itself. An env bundle write never mirrors into the
+ * record for these (a bulk env replace that omits one must not delete the
+ * minted value); only the minting service writes them.
+ */
+export const PLATFORM_MINTED_RUNTIME_CREDENTIAL_NAMES: readonly string[] = [
+  ...TOOLS_TOKEN_CREDENTIAL_NAMES,
+];
+
 /** Every name the record accepts. */
 export const RUNTIME_CREDENTIAL_NAMES: readonly string[] = [
   ...SLACK_RUNTIME_CREDENTIAL_NAMES,
   ...VOICE_RUNTIME_CREDENTIAL_NAMES,
   ...TASK_STORE_ADMIN_TOKEN_CREDENTIAL_NAMES,
+  ...TOOLS_TOKEN_CREDENTIAL_NAMES,
 ];
 
 /** A stored runtime credential as operators see it: no value. */
@@ -134,12 +155,21 @@ export interface RuntimeCredentialEnvWrite {
   removed?: readonly string[];
 }
 
+/** Whether an env bundle write of `name` is mirrored into the record. */
+function isMirroredName(name: string): boolean {
+  return (
+    isRuntimeCredentialName(name) &&
+    !PLATFORM_MINTED_RUNTIME_CREDENTIAL_NAMES.includes(name)
+  );
+}
+
 /**
  * Mirrors an env bundle write of a record name (the Slack tokens) into the
  * record, so a rotate or disconnect through the env routes is not shadowed by
  * a stale record value (the record wins over the bundle). A set with a
  * non-empty value upserts the row; a removal or an empty value deletes it.
- * Other keys are ignored. No-op without a service.
+ * Other keys, and the names the platform mints (the tools token), are
+ * ignored. No-op without a service.
  */
 export async function mirrorEnvWriteToRuntimeCredentials(
   service: Pick<AgentRuntimeCredentialService, "set" | "delete"> | undefined,
@@ -150,12 +180,12 @@ export async function mirrorEnvWriteToRuntimeCredentials(
   const toSet: Record<string, string> = {};
   const toDelete = new Set<string>();
   for (const [name, value] of Object.entries(write.set ?? {})) {
-    if (!isRuntimeCredentialName(name)) continue;
+    if (!isMirroredName(name)) continue;
     if (value.trim() === "") toDelete.add(name);
     else toSet[name] = value;
   }
   for (const name of write.removed ?? []) {
-    if (isRuntimeCredentialName(name) && !(name in toSet)) toDelete.add(name);
+    if (isMirroredName(name) && !(name in toSet)) toDelete.add(name);
   }
   if (Object.keys(toSet).length > 0) await service.set(agentId, toSet);
   if (toDelete.size > 0) await service.delete(agentId, [...toDelete]);
