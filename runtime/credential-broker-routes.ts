@@ -20,23 +20,20 @@
 import type { components } from "@app-vitals/agent-lib/admin-types";
 import type { ChildEnvBrokerRouting } from "@app-vitals/agent-lib/child-env";
 import {
-  AGENT_ENV_SOURCE_PREFIX,
   credentialSourceTokenVar,
   PLATFORM_SOURCE_PREFIX,
   platformCredentialSource,
 } from "@app-vitals/agent-lib/credential-source";
 import type { BrokerRoute } from "./credential-broker.ts";
-import { BROKER_RUNTIME_ENV_NAMES } from "./credential-broker-protocol.ts";
 
 export type ResolvedCredentialRoute =
   components["schemas"]["AgentCredentialRouteResolved"];
 
+/** The retired source; a not yet migrated route may still carry it. */
+const LEGACY_AGENT_ENV_PREFIX = "agent-env:";
+
 function isServedSource(source: string): boolean {
-  return (
-    source === "literal" ||
-    source.startsWith(AGENT_ENV_SOURCE_PREFIX) ||
-    source.startsWith(PLATFORM_SOURCE_PREFIX)
-  );
+  return source === "literal" || source.startsWith(PLATFORM_SOURCE_PREFIX);
 }
 
 function isServed(r: ResolvedCredentialRoute): boolean {
@@ -50,8 +47,8 @@ function isServed(r: ResolvedCredentialRoute): boolean {
 }
 
 /**
- * The credential for a route: the admin-resolved value when set, else (for an
- * `agent-env:NAME` source with an allowlisted NAME) the runtime's own value.
+ * The credential for a route: the admin-resolved value when set, else (for a
+ * `platform:NAME` source whose runtime fallback is on) the runtime's own value.
  */
 function credentialFor(
   r: ResolvedCredentialRoute,
@@ -60,25 +57,18 @@ function credentialFor(
   if (r.credential.value) return r.credential.value;
   const source = r.credential.source;
   if (!runtimeEnv) return null;
-  let name: string;
-  if (source.startsWith(AGENT_ENV_SOURCE_PREFIX)) {
-    name = source.slice(AGENT_ENV_SOURCE_PREFIX.length);
-    if (!BROKER_RUNTIME_ENV_NAMES.includes(name)) return null;
-  } else if (source.startsWith(PLATFORM_SOURCE_PREFIX)) {
-    const platform = platformCredentialSource(
-      source.slice(PLATFORM_SOURCE_PREFIX.length),
-    );
-    if (!platform?.runtimeFallback) return null;
-    name = platform.tokenVar;
-  } else {
-    return null;
-  }
+  if (!source.startsWith(PLATFORM_SOURCE_PREFIX)) return null;
+  const platform = platformCredentialSource(
+    source.slice(PLATFORM_SOURCE_PREFIX.length),
+  );
+  if (!platform?.runtimeFallback) return null;
+  const name = platform.tokenVar;
   return Object.hasOwn(runtimeEnv, name) ? runtimeEnv[name] || null : null;
 }
 
 /**
  * The resolved routes this broker serves, as BrokerRoutes. `runtimeEnv`
- * (allowlisted names only) backs `agent-env:` routes the admin resolved empty.
+ * (allowlisted names only) backs `platform:` routes the admin resolved empty.
  */
 export function toBrokerRoutes(
   routes: readonly ResolvedCredentialRoute[],
@@ -149,7 +139,7 @@ export interface AdminCredentialRouteRegistryOptions {
   agentId: string;
   /** The runtime-kind key. Held in memory only. */
   apiKey: string;
-  /** Runtime env values for allowlisted `agent-env:` names admin resolved empty. */
+  /** Runtime env values for `platform:` names admin resolved empty. */
   runtimeEnv?: Readonly<Record<string, string>>;
   fetch?: typeof fetch;
   log?: (message: string) => void;
@@ -161,7 +151,7 @@ export class AdminCredentialRouteRegistry {
   private readonly runtimeEnv?: Readonly<Record<string, string>>;
   private readonly fetchFn: typeof fetch;
   private readonly log: (message: string) => void;
-  private readonly deprecationLogged = new Set<string>();
+  private readonly droppedLogged = new Set<string>();
   private current: BrokerRoute[] = [];
   private key = JSON.stringify([]);
 
@@ -241,21 +231,21 @@ export class AdminCredentialRouteRegistry {
       );
       return null;
     }
-    this.logDeprecations(routes);
+    this.logDroppedLegacy(routes);
     return toBrokerRoutes(routes, this.runtimeEnv);
   }
 
-  /** One line per route name, once per registry; names only, never values. */
-  private logDeprecations(routes: readonly ResolvedCredentialRoute[]): void {
+  /**
+   * One line per not yet migrated `agent-env:` route, once per registry, so an
+   * unmigrated environment is visible. Route names only, never a key or value.
+   */
+  private logDroppedLegacy(routes: readonly ResolvedCredentialRoute[]): void {
     for (const r of routes) {
-      if (!r.credential.source.startsWith(AGENT_ENV_SOURCE_PREFIX)) continue;
-      // Generated platform routes stay agent-env until runtimes understand
-      // `platform:NAME`; operators cannot change them, so do not nag.
-      if (r.id.startsWith("platform:")) continue;
-      if (this.deprecationLogged.has(r.name)) continue;
-      this.deprecationLogged.add(r.name);
+      if (!r.credential.source.startsWith(LEGACY_AGENT_ENV_PREFIX)) continue;
+      if (this.droppedLogged.has(r.name)) continue;
+      this.droppedLogged.add(r.name);
       this.log(
-        `credential-broker: route "${r.name}" uses the deprecated agent-env credential source`,
+        `credential-broker: route "${r.name}" uses the removed agent-env credential source and is not served; run migrate-credential-route-sources`,
       );
     }
   }
@@ -275,7 +265,7 @@ export interface HasEnabledCredentialRoutesOptions {
 export interface EnabledCredentialRoute {
   name: string;
   kind: string;
-  /** `agent-env:KEY`, `github-app` or `literal`, when the list reports it. */
+  /** `platform:NAME`, `github-app` or `literal`, when the list reports it. */
   credentialSource?: string;
 }
 
@@ -387,15 +377,22 @@ export async function hasEnabledCredentialRoutes(
   );
 }
 
-/** Maps masked routes to child-env routing (token var from `agent-env:KEY` or `platform:NAME`). */
+/**
+ * Maps masked routes to child-env routing (token var from `platform:NAME`).
+ * Skips not yet migrated `agent-env:` routes: the broker does not serve them,
+ * so redirecting a child's URL var there would break its calls.
+ */
 export function toChildEnvRouting(
   routes: readonly EnabledHttpRoute[],
   port: number,
 ): ChildEnvBrokerRouting | null {
-  if (routes.length === 0) return null;
+  const served = routes.filter(
+    (r) => !r.credentialSource.startsWith(LEGACY_AGENT_ENV_PREFIX),
+  );
+  if (served.length === 0) return null;
   return {
     baseUrl: `http://127.0.0.1:${port}`,
-    routes: routes.map((r) => ({
+    routes: served.map((r) => ({
       name: r.name,
       upstream: r.upstream,
       tokenVar: credentialSourceTokenVar(r.credentialSource),

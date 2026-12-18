@@ -8770,8 +8770,8 @@ export interface components {
             /** @example https://api.example.com/ */
             upstream: string;
             /**
-             * @description `agent-env:KEY` (an agent env var; deprecated, still works), `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`).
-             * @example agent-env:WIDGETS_KEY
+             * @description `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`).
+             * @example literal
              */
             credentialSource: string;
             /**
@@ -8815,7 +8815,7 @@ export interface components {
         };
         AgentCredentialRouteWrapper: {
             route: components["schemas"]["AgentCredentialRoute"];
-            /** @description Present only when the write needs attention, for example a deprecated `agent-env:` credential source. */
+            /** @description Present only when the write needs attention. */
             warnings?: string[];
         };
         /** @description Unknown fields are rejected with 422. */
@@ -8829,7 +8829,7 @@ export interface components {
             kind: "http" | "git" | "gh";
             /** @example https://api.example.com */
             upstream: string;
-            /** @description `agent-env:KEY` (an agent env var; deprecated, still works), `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`). */
+            /** @description `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`). */
             credentialSource: string;
             /** @description Required with (and only allowed for) a `literal` source. Write-only: encrypted at rest, shown as `***`. */
             credentialValue?: string;
@@ -8855,7 +8855,7 @@ export interface components {
         };
         AgentCredentialRouteResolvedCredential: {
             source: string;
-            /** @description Decrypted value. Never log. Null for `github-app` or an agent-env key that is not set. */
+            /** @description Decrypted value. Never log. Null for `github-app` or a platform credential that is not set. */
             value: string | null;
         };
         /** @description Partial update. Unknown fields are rejected with 422. */
@@ -8867,7 +8867,7 @@ export interface components {
              */
             kind?: "http" | "git" | "gh";
             upstream?: string;
-            /** @description `agent-env:KEY` (an agent env var; deprecated, still works), `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`). */
+            /** @description `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`). */
             credentialSource?: string;
             /** @description Rotates a stored literal. Write-only. Changing `credentialSource` away from `literal` clears the stored value. */
             credentialValue?: string;

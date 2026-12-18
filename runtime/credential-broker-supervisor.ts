@@ -62,7 +62,7 @@ export interface CredentialBrokerSupervisorOptions {
   /** Gate for starting a broker that is not running (opt-in rollout). */
   shouldRun?: () => Promise<boolean>;
   /**
-   * Source of the values handed to the broker for `agent-env:` routes admin
+   * Source of the values handed to the broker for `platform:` routes admin
    * resolves empty (only BROKER_RUNTIME_ENV_NAMES are taken); read at each
    * (re)start. Defaults to process.env.
    */

@@ -1343,7 +1343,7 @@ export const CredentialRoutePolicySchema = z
   .openapi("CredentialRoutePolicy");
 
 const credentialSourceDescription =
-  "`agent-env:KEY` (an agent env var; deprecated, still works), `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`).";
+  "`platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`).";
 
 /** Read shape: a literal credential is masked as `***`, never returned. */
 export const AgentCredentialRouteSchema = z
@@ -1355,7 +1355,7 @@ export const AgentCredentialRouteSchema = z
     upstream: z.string().openapi({ example: "https://api.example.com/" }),
     credentialSource: z.string().openapi({
       description: credentialSourceDescription,
-      example: "agent-env:WIDGETS_KEY",
+      example: "literal",
     }),
     credentialValue: z.string().nullable().openapi({
       description: "`***` for a literal source; null otherwise.",
@@ -1435,7 +1435,7 @@ export const AgentCredentialRouteResolvedSchema = z
         source: z.string(),
         value: z.string().nullable().openapi({
           description:
-            "Decrypted value. Never log. Null for `github-app` or an agent-env key that is not set.",
+            "Decrypted value. Never log. Null for `github-app` or a platform credential that is not set.",
         }),
       })
       .openapi("AgentCredentialRouteResolvedCredential"),

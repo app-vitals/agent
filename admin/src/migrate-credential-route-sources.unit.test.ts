@@ -10,6 +10,8 @@ import {
   formatRouteMigrationReport,
   parseRouteMigrationArgs,
   planAgentRoutes,
+  ROUTE_MIGRATION_USAGE,
+  ROUTE_ROLLBACK_WARNING,
   type RouteMigrationReport,
   RouteMigrationUsageError,
   type RouteRow,
@@ -235,6 +237,30 @@ describe("planAgentRoutes", () => {
   });
 });
 
+describe("clear mode without the removed credential source parser", () => {
+  it("does not import the route service parser or the source prefix helpers", async () => {
+    const src = await Bun.file(
+      new URL("./migrate-credential-route-sources.ts", import.meta.url),
+    ).text();
+    expect(src).not.toContain("agent-credential-routes");
+    expect(src).not.toContain("parseCredentialSource");
+    expect(src).not.toContain("AGENT_ENV_SOURCE_PREFIX");
+    expect(src).not.toContain("credentialSourceTokenVar");
+  });
+
+  it("plans --clear for stored legacy-kind rows read straight from the DB", () => {
+    const plan = planAgentRoutes(
+      [route("r1", "agent-env", "K1"), route("r2", "agent-env", "K2")],
+      [env("K1", "v1"), env("K2", "v2")],
+      new Map(),
+      "migrate",
+      true,
+    );
+    expect(plan.migrate.size).toBe(2);
+    expect(plan.clear).toEqual(["K1", "K2"]);
+  });
+});
+
 describe("report", () => {
   const plan = planAgentRoutes(
     [route("r1", "agent-env", "K1")],
@@ -293,6 +319,32 @@ describe("runRouteMigrationCli", () => {
     expect(
       await runRouteMigrationCli(["--bogus"], { stderr: (l) => errs.push(l) }),
     ).toBe(2);
+  });
+
+  it("warns on --rollback --apply that agent-env routes are no longer served", async () => {
+    const db = {
+      agentCredentialRoute: {
+        findMany: () => Promise.reject(new Error("stop")),
+      },
+    } as unknown as PrismaClient;
+    const run = async (argv: string[]) => {
+      const errs: string[] = [];
+      await runRouteMigrationCli(argv, {
+        db,
+        keyHex: `${"0".repeat(63)}1`,
+        stdout: () => {},
+        stderr: (l) => errs.push(l),
+      });
+      return errs;
+    };
+    expect(await run(["--rollback", "--apply"])).toContain(
+      ROUTE_ROLLBACK_WARNING,
+    );
+    expect(await run(["--rollback"])).not.toContain(ROUTE_ROLLBACK_WARNING);
+    expect(await run(["--apply"])).not.toContain(ROUTE_ROLLBACK_WARNING);
+    expect(ROUTE_MIGRATION_USAGE).toContain(
+      "--rollback --apply only makes sense",
+    );
   });
 
   it("exits 3 on an unexpected error without printing its message", async () => {

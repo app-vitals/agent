@@ -57,14 +57,14 @@ const ROUTES: AgentCredentialRouteView[] = [
     id: "platform:task-store",
     name: "task-store",
     upstream: "http://task-store.example.svc:4000",
-    credentialSource: "agent-env:TS_TOKEN",
+    credentialSource: "platform:task-store",
     hasLiteral: false,
   }),
   view({
     id: "platform:chat",
     name: "chat",
     upstream: "http://chat.example.svc:3000",
-    credentialSource: "agent-env:CHAT_TOKEN",
+    credentialSource: "platform:chat",
     hasLiteral: false,
   }),
 ];
@@ -90,8 +90,8 @@ function setup(opts: { scope?: CallerScope } = {}) {
     agentEnvService: {
       ...base.agentEnvService,
       getByAgentId: async () => ({
-        env: { TS_TOKEN: ENV_SECRET },
-        secretKeys: ["TS_TOKEN"],
+        env: { SHIPWRIGHT_TASK_STORE_TOKEN: ENV_SECRET },
+        secretKeys: ["SHIPWRIGHT_TASK_STORE_TOKEN"],
       }),
     },
     agentCredentialRouteService: {
@@ -119,7 +119,7 @@ describe("Credential routes card", () => {
       "https://widgets.example.com",
       "task-store",
       "http://task-store.example.svc:4000",
-      "agent-env:TS_TOKEN",
+      "platform:task-store",
       "generated",
       "custom",
     ]) {
