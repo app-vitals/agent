@@ -136,6 +136,49 @@ the tools-kind token `SHIPWRIGHT_AGENT_TOOLS_API_KEY` into the env bundle, via
 
 Template system (ATP-2.1): `agent-template-merge.ts` (pure layer merging: specialty defaults, deployment/all, deployment/type, account/all, account/type; the specialty defaults are the *Built-in* layer and the rest are *account templates*), `agent-source-label.ts` (`sourceLabel()`: turns a row's stored source and the winning layer of its kind and key into the label the agent page shows, `Built-in` for system crons and rows won by the specialty-default layer, `Template` for rows won by any other layer, `Custom` for rows set on the agent; stored data is unchanged), `agent-template-reconcile.ts` (`AgentTemplateReconcileService`: per-agent reconcile in one transaction, tracking source/adoption/conflicts across env, tools, marketplaces, plugins, crons; `phaseMethodology` items are applied after that transaction commits, through the extension's `agentPhaseMethodologyService` port, and a port failure is reported on the result and retried on the next reconcile, with conflicts reported as `phase_methodology_conflict`), `agent-template-items.ts` (item payload encryption/decryption and validation). TMK-2.2: the `marketplace` item kind (key = marketplace name, payload `{source, ref?}`, stored unencrypted) is validated by `assertMarketplaceTemplateItem()`, which reuses `validateMarketplaceName/Source/Ref` from `agent-marketplaces.ts`, so `PUT /templates` returns the same 422 messages as `POST /agents/:id/marketplaces`; it merges with the plugin layer precedence. The `setting` kind (key = an allowlisted agent field such as `restrictSlackToMembers`, payload `{value: boolean}`) is applied once at agent creation by `AgentTemplateReconcileService.resolveSettings()` and is skipped by every reconcile (see [agent-ops.md](./agent-ops.md#template-settings)). The one exception is `imageId` (CFGUX-8.5): Sync applies it through the image applier built by `agent-image-assignment.ts`, which calls the same service as the agent image API, and records it in `templateApplied`. Marketplace items are reconciled per agent before plugins, with conflicts reported as `marketplace_conflict` (see [agent-ops.md](./agent-ops.md#template-managed-marketplaces)).
 
+### Template coverage
+
+`admin/src/agent-template-coverage.ts` (`AGENT_TEMPLATE_COVERAGE`, CFGUX-8.2) classifies every `Agent` column and child relation as `template`, `planned` or `excluded`; `agent-template-coverage.unit.test.ts` fails when the Prisma schema and the manifest drift apart. The rule: a template holds configuration an owner wants identical across agents, never an agent's identity, a credential issued to one agent, platform-admin-only settings, runtime state or actions.
+
+**Template-able fields, by agent tab.** Automation: cron jobs (`cron` items). Environment & repos: env vars (`env`), repos (`repo`), image (`imageId`) and `services`. Integrations: tools, plugins and marketplaces. Access & identity: `restrictSlackToMembers`. Policy: `autoPostReviews`, `allowSelfReview`, `cleanupMergedWorktrees`, `minConfidence`, `maxFindings`, `cleanupAfterDays`, `reviewRetentionDays`, `reviewOnRequest` and phase methodologies. Planned, not yet template-able: `credentialRoutes`, `mcpServers`, `members`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`.
+
+**Sync behavior.** `Agent.templateApplied` records the template value last applied for each setting (the applied-values record). Sync with template compares the template value, the agent's value and that record: a setting changed on the agent since the last apply is customized and left alone, while a setting still equal to the record follows the template. Repos sync is add-only (`planTemplateRepos()`): a template repo the agent lacks is added, a repo removed on the agent on purpose is not re-added, and Sync never removes a repo. See [agent-ops.md](agent-ops.md#template-settings).
+
+**Excluded fields and why.**
+
+| Field | Tab | Reason |
+|---|---|---|
+| `id` | general | Agent identity, generated at creation |
+| `name` | general | Agent identity, unique per agent |
+| `specialty` | general | It is the template's own scope (a template is chosen per account and type); changing it is platform-admin only |
+| `selfHosted` | general | Provisioning choice made at creation; self-hosted agents can mint runtime tokens, so it is platform-admin only |
+| `accountId` | general | Owning account; a template belongs to an account, an agent does not choose it |
+| `account` | general | Owning account; a template belongs to an account, an agent does not choose it |
+| `slackId` | general | Agent identity |
+| `slackTeamId` | general | Agent identity |
+| `templateDetached` | general | The relationship to the template, not a setting |
+| `templateApplied` | general | Sync bookkeeping: the template values last applied, not a setting |
+| `trialExpiresAt` | general | Per-agent lifecycle and billing state managed by the platform |
+| `trialExpiryWarnedAt` | general | Per-agent lifecycle and billing state managed by the platform |
+| `createdAt` | general | Derived or read-only state |
+| `updatedAt` | general | Derived or read-only state |
+| `anthropicApiKey` | environment | Per-agent credential; Anthropic credential keys are denied in templates |
+| `runtimeCredentials` | environment | Per-agent secrets only the agent's runtime reads |
+| `bakedMarketplaces` | environment | Derived from the image and reported by the runtime at boot |
+| `ownerEmail` | access | Agent identity (who owns it) |
+| `anthropicIdentityName` | access | Provisioned identity |
+| `anthropicServiceAccountId` | access | Provisioned identity |
+| `anthropicFederationRuleId` | access | Provisioned identity |
+| `k8sServiceAccountName` | access | Platform runtime identity, platform-admin only |
+| `podServiceAccountName` | access | Platform runtime identity, platform-admin only |
+| `githubUsername` | access | Agent identity, platform-admin only |
+| `githubApps` | access | Agent identity and credentials; the template carries only the permission request for new apps (provisioning setting githubAppWorkflows) |
+| `slackBotToken` | access | Agent identity and secret |
+| `tokens` | access | Task store tokens: per-agent credentials minted for that agent |
+| `chatTokenUsage` | none | Runtime state reported by the agent |
+| `workQueueSnapshot` | none | Runtime state reported by the agent |
+| `githubInstallationsSnapshot` | none | Runtime state reported by the agent |
+
 ### Provisioning and deletion
 
 | File | Role |
