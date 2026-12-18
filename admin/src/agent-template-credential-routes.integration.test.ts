@@ -283,6 +283,15 @@ describeOrSkip("template credential routes (integration)", () => {
     expect(literalOf(await rowOf(a, "widgets"))).toBe(ROTATED);
   });
 
+  it("reports a rotation from a whole-template replace and rotates following agents", async () => {
+    await setItems(ITEMS());
+    const agentId = await create();
+    const out = await setItems(ITEMS(ROTATED));
+    expect(out.template.rotated).toEqual(["widgets"]);
+    expect(JSON.stringify(out)).not.toContain(ROTATED);
+    expect(literalOf(await rowOf(agentId, "widgets"))).toBe(ROTATED);
+  });
+
   it("keeps the stored literal when the mask is sent back, and masks every read", async () => {
     const { template } = await setItems(ITEMS());
     expect(

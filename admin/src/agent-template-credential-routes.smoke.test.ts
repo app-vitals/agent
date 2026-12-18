@@ -50,13 +50,37 @@ function prismaDouble() {
   const items: ItemRow[] = [];
   const withItems = () => ({ ...template, items: [...items] });
   const prisma = {
+    account: {
+      findUnique: async ({ where }: { where: { id: string } }) =>
+        where.id === template.accountId ? { id: where.id } : null,
+    },
     agentTemplate: {
       findUnique: async ({ where }: { where: { id: string } }) =>
         where.id === template.id ? withItems() : null,
+      findFirst: async () => withItems(),
+      findUniqueOrThrow: async () => withItems(),
       findMany: async () => [withItems()],
       update: async () => withItems(),
     },
     agentTemplateItem: {
+      deleteMany: async () => {
+        items.length = 0;
+      },
+      createMany: async ({
+        data,
+      }: {
+        data: Array<Pick<ItemRow, "kind" | "key" | "payload" | "managedBy">>;
+      }) => {
+        for (const d of data) {
+          items.push({
+            ...d,
+            id: `i${items.length + 1}`,
+            templateId: template.id,
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+      },
       upsert: async (args: {
         where: { templateId_kind_key: { kind: string; key: string } };
         create: { kind: string; key: string; payload: unknown };
@@ -82,7 +106,9 @@ function prismaDouble() {
         return row;
       },
     },
-    $transaction: async (ops: Promise<unknown>[]) => Promise.all(ops),
+    $transaction: async (
+      ops: Promise<unknown>[] | ((tx: unknown) => unknown),
+    ) => (typeof ops === "function" ? ops(prisma) : Promise.all(ops)),
   };
   return { prisma: prisma as unknown as PrismaClient, items };
 }
@@ -239,6 +265,45 @@ describe("credentialRoute template literal smoke", () => {
     const rotatedText = await rotated.text();
     expect(rotatedText).not.toContain(SECRET);
     expect(rotatedText).not.toContain(OTHER);
+
+    expect(rows).toHaveLength(3);
+    const details = rows.map((r) => r.detail as Record<string, unknown>);
+    expect(details[0]?.rotated).toBeUndefined();
+    expect(details[1]?.rotated).toBeUndefined();
+    expect(details[2]).toMatchObject({
+      keys: ["credentialRoute"],
+      ids: ["widgets"],
+      rotated: ["widgets"],
+    });
+    const everything = JSON.stringify(rows) + logs.join("\n");
+    expect(everything).not.toContain(SECRET);
+    expect(everything).not.toContain(OTHER);
+  });
+
+  it("audits a rotation through PUT /templates by key name only", async () => {
+    const { api, crypto, items, rows, logs } = setup();
+    const replace = (credentialValue: string) => ({
+      method: "PUT",
+      headers: admin,
+      body: JSON.stringify({
+        accountId: "acct-1",
+        items: [
+          {
+            ...ROUTE_ITEM,
+            payload: { ...ROUTE_ITEM.payload, credentialValue },
+          },
+        ],
+      }),
+    });
+    const first = await api.request("/templates", replace(SECRET));
+    expect(first.status).toBe(200);
+    const masked = await api.request("/templates", replace("***"));
+    expect(masked.status).toBe(200);
+    const res = await api.request("/templates", replace(OTHER));
+    expect(res.status).toBe(200);
+    expect(await res.text()).not.toContain(OTHER);
+    const stored = items[0]?.payload as { credentialValue: string } | undefined;
+    expect(crypto.decrypt(stored?.credentialValue ?? "")).toBe(OTHER);
 
     expect(rows).toHaveLength(3);
     const details = rows.map((r) => r.detail as Record<string, unknown>);
