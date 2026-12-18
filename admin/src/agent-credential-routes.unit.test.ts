@@ -710,7 +710,7 @@ describe("AgentCredentialRouteService platform routes", () => {
       name: "task-store",
       kind: "http",
       upstream: URLS.taskStoreUrl,
-      credentialSource: "agent-env:SHIPWRIGHT_TASK_STORE_TOKEN",
+      credentialSource: "platform:task-store",
       hasLiteral: false,
       policy: { methods: ["*"], paths: ["/**"] },
       enabled: true,

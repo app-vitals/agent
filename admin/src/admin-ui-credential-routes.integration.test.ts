@@ -97,7 +97,7 @@ describeOrSkip("Credential routes card (real DB)", () => {
     expect(html).toContain("custom");
     expect(html).toContain("generated");
     expect(html).toContain(URLS.taskStoreUrl);
-    expect(html).toContain("agent-env:SHIPWRIGHT_TASK_STORE_TOKEN");
+    expect(html).toContain("platform:task-store");
   });
 
   const post = (path: string, fields: Record<string, string>) =>

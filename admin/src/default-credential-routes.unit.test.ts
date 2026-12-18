@@ -30,12 +30,12 @@ describe("generated api route policies", () => {
 });
 
 describe("buildDefaultCredentialRoutes", () => {
-  it("builds the three http templates sourced from the agent env bundle", () => {
+  it("builds the three http templates sourced from platform:NAME", () => {
     const routes = buildDefaultCredentialRoutes(OPTS);
     expect(routes.map((r) => [r.name, r.kind, r.credentialSource])).toEqual([
-      ["task-store", "http", "agent-env:SHIPWRIGHT_TASK_STORE_TOKEN"],
-      ["admin", "http", "agent-env:SHIPWRIGHT_AGENT_TOOLS_API_KEY"],
-      ["chat", "http", "agent-env:SHIPWRIGHT_CHAT_SERVICE_TOKEN"],
+      ["task-store", "http", "platform:task-store"],
+      ["admin", "http", "platform:admin"],
+      ["chat", "http", "platform:chat"],
     ]);
     for (const r of routes) {
       expect(() =>
