@@ -170,3 +170,15 @@ The one-shot migration scripts (`migrate-credential-route-sources.ts`, `migrate-
 ### Decision Log
 - 8.1 is a normal task (owner's choice), not a held one: customers keep the scripts in the releases they already have.
 - Clearing stays scripted across all agents; the console editor is not used for it.
+
+## Pass 8 — 2026-12-18 — no new spec (the tools token leaves the bundle)
+
+Amends Pass 4 (task 6.2) and the verification and cleanup tasks 3.4, 3.5 and 5.1. Finding: `platform:admin` names `SHIPWRIGHT_AGENT_TOOLS_API_KEY` as the env var holding its token (`lib/credential-source.ts`), admin mints it into the env bundle (`admin/src/agent-tools-token.ts`) and the migration script never clears platform token vars. So the tools token cannot leave existing bundles until it has somewhere else to live. The target is the same as for the Slack tokens: the runtime-only record.
+
+### Design
+- 6.2 is one task: resolution (`platform:admin`, the broker and the child-env mapping read the record first, bundle as fallback), provisioning (admin mints and rotates into the record, so new agents never have it in the bundle), and a migration script that copies existing bundle values into the record without rotation (dry run, verify, clear flag, rollback), like 3.1 to 3.3.
+- 3.4 (human) also runs the tools-token script and verifies admin calls; 3.5 also drops the tools-token bundle fallback; 5.1 clears the bundle copy with the script's clear flag. 3.4 and 3.5 gain a dependency on 6.2.
+
+### Decision Log
+- One task for 6.2 (owner's choice) over a split between the resolver change and the migration.
+- The tools-token fallback removal and verification ride on the existing 3.4 and 3.5 steps instead of adding new tasks.
