@@ -218,6 +218,11 @@ model AgentMcpServer {
   // nullable; a built-in entry stores no credential.
   builtin              String?
   settings             Json?
+  // CFGUX-10.3: provenance, like AgentPlugin.source: 'template' rows are
+  // written and tracked by the template reconcile; 'custom' (the default, so
+  // every existing row) is never modified by it. A deleted template row
+  // becomes a disabled 'custom' tombstone so it is not re-added.
+  source               String   @default("custom")
   oauthConnection      McpOAuthConnection?
   oauthRequests        McpOAuthRequest[]
   createdAt            DateTime @default(now())

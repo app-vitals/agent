@@ -129,6 +129,25 @@ describe("leftAloneCounts", () => {
     });
   });
 
+  it("counts custom MCP server rows only when they are passed (CFGUX-10.3)", () => {
+    const m = {
+      ...merged,
+      mcpServer: keys("docs", "slack"),
+    } as unknown as MergedTemplate;
+    const empty = { env: [], tool: [], plugin: [], cron: [], marketplace: [] };
+    expect(leftAloneCounts(m, new Set(), empty).mcpServer).toBeUndefined();
+    expect(
+      leftAloneCounts(m, new Set(), {
+        ...empty,
+        mcpServer: [
+          { name: "docs", source: "custom" },
+          { name: "slack", source: "template" },
+          { name: "mine", source: "custom" },
+        ],
+      }).mcpServer,
+    ).toBe(1);
+  });
+
   it("excludes denylisted env keys", () => {
     const m = { ...merged, env: keys("GH_TOKEN") } as unknown as MergedTemplate;
     const rows: TemplateLeftAloneRows = {

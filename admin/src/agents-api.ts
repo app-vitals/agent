@@ -1776,7 +1776,7 @@ const deleteMcpServerRoute = createRoute({
   path: "/agents/{id}/mcp-servers/{serverId}",
   summary: "Remove an MCP server",
   description:
-    "Removes the server by id. 404 when the id does not exist or belongs to a different agent.",
+    "Removes the server by id. A server added by the agent's template (`source` `template`) is kept as a disabled custom tombstone with its credentials cleared, so the template does not add it back. 404 when the id does not exist or belongs to a different agent.",
   request: { params: AgentMcpServerIdParamSchema },
   responses: {
     204: { description: "MCP server removed" },
@@ -1914,6 +1914,7 @@ const TemplateReconcileResultSchema = z
       plugin: TemplateReconcileCountsSchema,
       cron: TemplateReconcileCountsSchema,
       marketplace: TemplateReconcileCountsSchema.optional(),
+      mcpServer: TemplateReconcileCountsSchema.optional(),
       phaseMethodology: TemplateReconcileCountsSchema.extend({
         failed: z.string().optional(),
         noop: z.boolean().optional(),
@@ -1970,7 +1971,7 @@ const reconcileTemplateRoute = createRoute({
   path: "/agents/{id}/template/reconcile",
   summary: "Reconcile the agent against its template",
   description:
-    "Applies the agent's merged template (specialty defaults, deployment/account layers) to its env, tools, plugins and crons in one transaction: adds missing items, updates template-sourced rows, removes orphans, and leaves custom rows and tombstones alone. A detached agent is left untouched (status `detached`). Called automatically on agent startup and when a template changes.",
+    "Applies the agent's merged template (specialty defaults, deployment/account layers) to its env, tools, plugins, crons and MCP servers in one transaction: adds missing items, updates template-sourced rows, removes orphans, and leaves custom rows and tombstones alone. A detached agent is left untouched (status `detached`). Called automatically on agent startup and when a template changes.",
   request: { params: AgentIdParamSchema },
   responses: templateRouteResponses,
 });

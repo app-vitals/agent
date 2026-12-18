@@ -1311,17 +1311,31 @@ export function renderTemplateSyncPage(
   ) as TemplateLeftAloneKind[];
   const countsOf = (kind: TemplateLeftAloneKind): TemplateReconcileCounts =>
     preview.counts[kind] ?? { created: 0, updated: 0, adopted: 0, deleted: 0 };
-  const rows = kinds
-    .map((kind) => {
-      const c = countsOf(kind);
-      const left = preview.leftAlone[kind];
-      return `<tr data-kind="${kind}" data-left-alone="${left}">
-        <td>${TEMPLATE_SYNC_KIND_LABELS[kind]}</td>
+  const row = (
+    kind: string,
+    label: string,
+    c: TemplateReconcileCounts,
+    left: number,
+  ) => `<tr data-kind="${kind}" data-left-alone="${left}">
+        <td>${label}</td>
         <td>${c.created}</td><td>${c.updated}</td><td>${c.adopted}</td><td>${c.deleted}</td>
         <td>${left}</td>
       </tr>`;
-    })
-    .join("\n");
+  const mcp = preview.counts.mcpServer;
+  const rows = [
+    ...kinds.map((kind) =>
+      row(
+        kind,
+        TEMPLATE_SYNC_KIND_LABELS[kind],
+        countsOf(kind),
+        preview.leftAlone[kind],
+      ),
+    ),
+    // CFGUX-10.3: optional in the result shape, so shown only when reported.
+    ...(mcp
+      ? [row("mcpServer", "MCP servers", mcp, preview.leftAlone.mcpServer ?? 0)]
+      : []),
+  ].join("\n");
   const sc = preview.systemCrons;
   const shown = preview.settings.filter((d) => d.action !== "unchanged");
   const settingsHtml =

@@ -188,6 +188,13 @@ export class AgentMcpServerService {
       settings: merged.settings ? { ...merged.settings } : Prisma.DbNull,
       updatedAt: this.clock.now(),
     };
+    // CFGUX-10.3: an edit takes ownership; the template reconcile never
+    // touches a custom row again. Setting only the identity label (as OAuth
+    // sign-in does) is not a definition edit and keeps the source.
+    const labelOnly = Object.entries(input).every(
+      ([k, v]) => k === "identityLabel" || v === undefined,
+    );
+    if (!labelOnly) data.source = "custom";
     if (merged.transport === "builtin") {
       // A built-in entry stores no credentials: clear any left over from a
       // stdio/http entry switched to builtin.
@@ -218,8 +225,40 @@ export class AgentMcpServerService {
     return toAgentMcpServerView(row);
   }
 
-  /** Delete one server. Returns false when it did not exist for this agent. */
+  /**
+   * Delete one server. Returns false when it did not exist for this agent.
+   * CFGUX-10.3: a template-sourced server becomes a disabled custom tombstone
+   * instead (credentials, OAuth connection and pending OAuth requests
+   * cleared), so the template reconcile does not add it back.
+   */
   async delete(agentId: string, id: string): Promise<boolean> {
+    const [tombstoned] = await this.prisma.$transaction([
+      this.prisma.agentMcpServer.updateMany({
+        where: { id, agentId, source: "template" },
+        data: {
+          enabled: false,
+          source: "custom",
+          credentialsEncrypted: null,
+          credentialKeys: [],
+          updatedAt: this.clock.now(),
+        },
+      }),
+      // Either way the server goes away (tombstoned here, or deleted below,
+      // which cascades), so its OAuth state never outlives the delete.
+      this.prisma.mcpOAuthConnection.deleteMany({
+        where: {
+          serverId: id,
+          server: { agentId },
+        },
+      }),
+      this.prisma.mcpOAuthRequest.deleteMany({
+        where: {
+          serverId: id,
+          server: { agentId },
+        },
+      }),
+    ]);
+    if (tombstoned.count > 0) return true;
     const result = await this.prisma.agentMcpServer.deleteMany({
       where: { id, agentId },
     });

@@ -190,6 +190,8 @@ function itemFields(
     case "repo":
     case "member":
       return "";
+    case "mcpServer":
+      return mcpServerFields(p);
     case "phaseMethodology":
       return `<label>Reviewers (comma-separated, optional @model suffix) <input name="subagentType" class="form-input" value="${escapeHtml(str(p.subagentType))}" placeholder="base:code-reviewer,extra:deploy-reviewer@opus" /></label>`;
     case "cron":
@@ -201,6 +203,45 @@ function itemFields(
         <label><input type="checkbox" name="silent" value="1"${p.silent === true ? " checked" : ""} /> Silent</label>
         <label><input type="checkbox" name="enabled" value="1"${checked(p.enabled)} /> Enabled</label>`;
   }
+}
+
+const lines = (v: unknown): string =>
+  Array.isArray(v) ? v.map(str).join("\n") : "";
+
+function selectOf(name: string, values: readonly string[], current: string) {
+  return `<select name="${name}" class="form-input">${values
+    .map(
+      (v) =>
+        `<option value="${v}"${v === current ? " selected" : ""}>${v}</option>`,
+    )
+    .join("")}</select>`;
+}
+
+/**
+ * CFGUX-10.3: the MCP server fields. Credential values arrive masked ("***")
+ * from the template service; posting a line back unchanged keeps the stored
+ * value.
+ */
+function mcpServerFields(p: Record<string, unknown>): string {
+  const creds =
+    p.credentials && typeof p.credentials === "object"
+      ? Object.entries(p.credentials as Record<string, unknown>)
+          .map(([k, v]) => `${k}=${str(v)}`)
+          .join("\n")
+      : "";
+  const settings =
+    p.settings && typeof p.settings === "object"
+      ? JSON.stringify(p.settings)
+      : "";
+  return `<label>Transport ${selectOf("transport", ["stdio", "http", "builtin"], str(p.transport) || "http")}</label>
+        <label>Command (stdio) <input name="command" class="form-input" value="${escapeHtml(str(p.command))}" placeholder="npx" /></label>
+        <label>Args (stdio, one per line) <textarea name="args" class="form-input mono" rows="2">${escapeHtml(lines(p.args))}</textarea></label>
+        <label>URL (http) <input name="url" class="form-input" value="${escapeHtml(str(p.url))}" placeholder="https://mcp.example.com/mcp" /></label>
+        <label>Tool allowlist (one per line) <textarea name="toolAllowlist" class="form-input mono" rows="2">${escapeHtml(lines(p.toolAllowlist))}</textarea></label>
+        <label>Auth ${selectOf("authType", ["none", "header", "oauth"], str(p.authType) || "none")}</label>
+        <label>Credentials (header auth, one NAME=value per line; *** keeps the stored value) <textarea name="credentials" class="form-input mono" rows="2" autocomplete="off">${escapeHtml(creds)}</textarea></label>
+        <label>Slack settings (builtin, JSON) <input name="settings" class="form-input mono" value="${escapeHtml(settings)}" placeholder='{"allowChannels":["C0123"]}' /></label>
+        <label><input type="checkbox" name="enabled" value="1"${checked(p.enabled)} /> Enabled</label>`;
 }
 
 const KIND_COPY = {
@@ -220,6 +261,12 @@ const KIND_COPY = {
       "Default members (added at creation; Sync only adds a member missing from the agent that it has not applied before, and never removes one)",
     key: "Email",
     ph: "person@example.com",
+  },
+  mcpServer: {
+    title:
+      "MCP servers (credentials are encrypted and never shown; OAuth servers are created unconnected)",
+    key: "Name",
+    ph: "docs",
   },
   phaseMethodology: {
     title: "Phase methodology (reviewers per phase)",
@@ -566,7 +613,12 @@ const TEMPLATE_SECTIONS: {
   },
   {
     section: "integrations",
-    cards: [{ kind: "tool" }, { kind: "plugin" }, { kind: "marketplace" }],
+    cards: [
+      { kind: "tool" },
+      { kind: "plugin" },
+      { kind: "marketplace" },
+      { kind: "mcpServer" },
+    ],
   },
   {
     section: "access",

@@ -16,6 +16,8 @@
  *
  * Env values are encrypted at rest (sealTemplateItemPayload) and secret ones
  * are masked as "***" on every read; non-secret ones are returned decrypted.
+ * MCP server header credentials (CFGUX-10.3) are sealed the same way and
+ * always masked; a credential sent back as "***" keeps its stored value.
  */
 
 import { z } from "zod";
@@ -24,6 +26,13 @@ import type { AccountImageService } from "./account-images.ts";
 import { requireSettingAccount } from "./account-scoped-settings.ts";
 import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import { getTemplateField } from "./agent-template-fields.ts";
+import { MCP_TRANSPORTS } from "./agent-mcp-server-contract.ts";
+import {
+  MCP_TEMPLATE_AUTH_TYPES,
+  maskMcpServerPayload,
+  normalizeMcpServerTemplateItem,
+  sealMcpCredentialsKeepingMasked,
+} from "./agent-template-mcp-servers.ts";
 import { assertTemplateMemberKey } from "./agent-template-members.ts";
 import { assertTemplateRepoKey } from "./agent-template-repos.ts";
 import {
@@ -161,6 +170,21 @@ const PAYLOAD_SCHEMAS = {
   phaseMethodology: z.object({ subagentType: z.string().min(1) }).strict(),
   repo: z.object({}).strict(),
   member: z.object({}).strict(),
+  // CFGUX-10.3: shape only; the rules are the agent API's, applied by
+  // normalizeMcpServerTemplateItem below.
+  mcpServer: z
+    .object({
+      transport: z.enum(MCP_TRANSPORTS),
+      command: z.string().nullable().optional(),
+      args: z.array(z.string()).optional(),
+      url: z.string().nullable().optional(),
+      toolAllowlist: z.array(z.string()).optional(),
+      authType: z.enum(MCP_TEMPLATE_AUTH_TYPES).optional(),
+      enabled: z.boolean().optional(),
+      credentials: z.record(z.string(), z.string()).optional(),
+      settings: z.record(z.string(), z.unknown()).optional(),
+    })
+    .strict(),
 } satisfies Record<AgentTemplateItemKind, z.ZodType>;
 
 /** Validates one item and returns its normalized (still plaintext) payload. */
@@ -223,6 +247,13 @@ export function normalizeTemplateItem(
         `invalid setting ${key}: value must be a valid ${field?.type ?? "boolean"}`,
       );
     }
+  }
+  if (item.kind === "mcpServer") {
+    return {
+      kind: item.kind,
+      key,
+      payload: { ...normalizeMcpServerTemplateItem(key, parsed.data) },
+    };
   }
   if (item.kind === "repo") assertTemplateRepoKey(key);
   if (item.kind === "member") assertTemplateMemberKey(key);
@@ -391,6 +422,9 @@ export class AgentTemplateService {
         let payload: Record<string, unknown>;
         if (kind === "env" && stored.secret === true) {
           payload = { ...stored, value: SECRET_MASK };
+        } else if (kind === "mcpServer") {
+          // CFGUX-10.3: credential values are never decrypted for a read.
+          payload = maskMcpServerPayload(stored);
         } else {
           payload = openTemplateItemPayload(kind, stored, this.crypto);
         }
@@ -469,6 +503,22 @@ export class AgentTemplateService {
         );
       }
       return kept;
+    }
+    if (item.kind === "mcpServer") {
+      // CFGUX-10.3: a credential sent as the mask keeps its stored value.
+      const { credentials, ...rest } = item.payload as {
+        credentials?: Record<string, string>;
+      };
+      if (credentials === undefined) return rest as TemplateItemPayload;
+      return {
+        ...rest,
+        credentials: sealMcpCredentialsKeepingMasked(
+          item.key,
+          credentials,
+          prior,
+          this.crypto,
+        ),
+      } as TemplateItemPayload;
     }
     return sealTemplateItemPayload(
       item.kind,

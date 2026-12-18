@@ -1044,7 +1044,7 @@ export interface paths {
         put?: never;
         /**
          * Reconcile the agent against its template
-         * @description Applies the agent's merged template (specialty defaults, deployment/account layers) to its env, tools, plugins and crons in one transaction: adds missing items, updates template-sourced rows, removes orphans, and leaves custom rows and tombstones alone. A detached agent is left untouched (status `detached`). Called automatically on agent startup and when a template changes.
+         * @description Applies the agent's merged template (specialty defaults, deployment/account layers) to its env, tools, plugins, crons and MCP servers in one transaction: adds missing items, updates template-sourced rows, removes orphans, and leaves custom rows and tombstones alone. A detached agent is left untouched (status `detached`). Called automatically on agent startup and when a template changes.
          */
         post: {
             parameters: {
@@ -2971,7 +2971,7 @@ export interface paths {
         post?: never;
         /**
          * Remove an MCP server
-         * @description Removes the server by id. 404 when the id does not exist or belongs to a different agent.
+         * @description Removes the server by id. A server added by the agent's template (`source` `template`) is kept as a disabled custom tombstone with its credentials cleared, so the template does not add it back. 404 when the id does not exist or belongs to a different agent.
          */
         delete: {
             parameters: {
@@ -7889,6 +7889,12 @@ export interface components {
                     adopted: number;
                     deleted: number;
                 };
+                mcpServer?: {
+                    created: number;
+                    updated: number;
+                    adopted: number;
+                    deleted: number;
+                };
                 phaseMethodology?: {
                     created: number;
                     updated: number;
@@ -7905,7 +7911,7 @@ export interface components {
             };
             conflicts: {
                 /** @enum {string} */
-                kind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology" | "repo" | "member";
+                kind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology" | "repo" | "member" | "mcpServer";
                 key: string;
                 /** @enum {string} */
                 reason: "cron_name_conflict" | "invalid_cron_schedule" | "denylisted_env_key" | "marketplace_conflict" | "phase_methodology_conflict" | "image_deleted" | "services_not_allowed" | "member_not_addable";
@@ -7917,7 +7923,7 @@ export interface components {
         };
         ResetTemplateBody: {
             /** @enum {string} */
-            kind?: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology" | "repo" | "member";
+            kind?: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology" | "repo" | "member" | "mcpServer";
             key?: string;
         };
         ReconcileCronResult: {
@@ -8638,6 +8644,11 @@ export interface components {
                 /** @description Max calls per minute (positive integer); null keeps the runtime default. */
                 rateLimitPerMin: number | null;
             } | null;
+            /**
+             * @description `template`: written and tracked by the agent's template. `custom` (every other row, and a disabled tombstone of a deleted template row): never changed by the template. Editing a template row makes it custom.
+             * @enum {string}
+             */
+            source?: "template" | "custom";
             /**
              * Format: date-time
              * @example 2026-01-01T00:00:00.000Z
@@ -9622,7 +9633,7 @@ export interface components {
              * @example LINEAR_API_KEY
              */
             key: string;
-            /** @description Secret env values are returned masked as "***". */
+            /** @description Secret env values and MCP server credential values are returned masked as "***". */
             payload: {
                 [key: string]: unknown;
             };
@@ -9638,7 +9649,7 @@ export interface components {
             managedBy?: string;
         };
         /** @enum {string} */
-        TemplateItemKind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology" | "repo" | "member";
+        TemplateItemKind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology" | "repo" | "member" | "mcpServer";
         PutTemplateBody: {
             /** @description Owning account. Templates are per account with no deployment-wide scope: platform admins must name one (422 when null or omitted). Account callers may omit it or send their own account. */
             accountId?: string | null;
@@ -9654,7 +9665,7 @@ export interface components {
              */
             key: string;
             /**
-             * @description Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents); phaseMethodology: {subagentType: string} (key = phase name; validated by the coding extension when installed, 422 for an unknown phase or invalid value).
+             * @description Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents); phaseMethodology: {subagentType: string} (key = phase name; validated by the coding extension when installed, 422 for an unknown phase or invalid value); mcpServer: {transport, command?, args?, url?, toolAllowlist?, authType?: none|header|oauth, enabled?, credentials?, settings?} (key = server name; same rules as POST /agents/:id/mcp-servers, 422 otherwise; credentials only with authType header and returned masked as "***", sending "***" back keeps the stored value; oauth is http only; builtin must be named slack with no command, url or credentials).
              * @example {
              *       "value": "lin_abc",
              *       "secret": true

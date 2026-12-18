@@ -5352,6 +5352,55 @@ describe("renderAgentDetailSection: template setting drift", () => {
   });
 });
 
+// ─── renderTemplateSyncPage: MCP servers (CFGUX-10.3) ─────────────────────────
+
+describe("renderTemplateSyncPage: MCP servers", () => {
+  const zero = { created: 0, updated: 0, adopted: 0, deleted: 0 };
+  const render = (preview: Partial<TemplateReconcilePreview>) =>
+    renderTemplateSyncPage(USER_NAME, {
+      agent: { id: AGENT.id, name: AGENT.name },
+      detached: false,
+      preview: {
+        agentId: AGENT.id,
+        status: "reconciled",
+        counts: { env: zero, tool: zero, plugin: zero, cron: zero },
+        systemCrons: { created: 0, updated: 0, deleted: 0 },
+        conflicts: [],
+        toolsEmptyGuarded: false,
+        settings: [],
+        leftAlone: { env: 0, tool: 0, plugin: 0, cron: 0, marketplace: 0 },
+        ...preview,
+      } as TemplateReconcilePreview,
+    });
+
+  test("shows the MCP server row when the preview reports it", () => {
+    const html = render({
+      counts: {
+        env: zero,
+        tool: zero,
+        plugin: zero,
+        cron: zero,
+        mcpServer: { created: 2, updated: 1, adopted: 0, deleted: 1 },
+      },
+      leftAlone: {
+        env: 0,
+        tool: 0,
+        plugin: 0,
+        cron: 0,
+        marketplace: 0,
+        mcpServer: 3,
+      },
+    });
+    expect(html).toContain('data-kind="mcpServer" data-left-alone="3"');
+    expect(html).toContain("<td>MCP servers</td>");
+    expect(html).toContain("<td>2</td><td>1</td><td>0</td><td>1</td>");
+  });
+
+  test("omits the row for a result without MCP server counts", () => {
+    expect(render({})).not.toContain('data-kind="mcpServer"');
+  });
+});
+
 // ─── renderTemplateSyncPage: settings ─────────────────────────────────────────
 
 describe("renderTemplateSyncPage: settings", () => {

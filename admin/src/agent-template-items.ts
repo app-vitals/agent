@@ -7,7 +7,8 @@
  * same TokenCrypto (AES-256-GCM, SHIPWRIGHT_ENCRYPTION_KEY) that AgentEnvService
  * uses for AgentEnv.value, so copying a template env onto an agent is a
  * decrypt-then-encrypt with one key. Other kinds hold no secrets and pass
- * through unchanged.
+ * through unchanged, except an `mcpServer` item's header `credentials`
+ * (CFGUX-10.3), whose values are encrypted one by one with the same key.
  */
 
 import type { Prisma } from "../prisma/client/client.ts";
@@ -18,6 +19,10 @@ import {
 } from "./agent-marketplaces.ts";
 import { RUNTIME_CREDENTIAL_NAMES } from "./agent-runtime-credentials.ts";
 import { getTemplateField, TEMPLATE_FIELDS } from "./agent-template-fields.ts";
+import {
+  openMcpCredentials,
+  sealMcpCredentials,
+} from "./agent-template-mcp-servers.ts";
 import { ANTHROPIC_CREDENTIAL_KEYS } from "./anthropic-credential-guard.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import type { TokenCrypto } from "./token-crypto.ts";
@@ -33,12 +38,15 @@ export const AGENT_TEMPLATE_ITEM_KINDS = [
   "phaseMethodology",
   "repo",
   "member",
+  "mcpServer",
 ] as const;
 /**
  * A `repo` item (key = `org/repo`, payload `{}`) names a repo new agents get;
  * Sync only ever adds it (see agent-template-repos.ts).
  * A `member` item (key = lowercased email, payload `{}`) names a default
  * member; Sync only ever adds it (see agent-template-members.ts).
+ * An `mcpServer` item (key = server name) is an MCP server definition whose
+ * header credentials are sealed (see agent-template-mcp-servers.ts).
  * A `phaseMethodology` item (key = phase name, payload `{ subagentType }`)
  * names the subagent type an agent uses for one pipeline phase. Phases and
  * values are owned by the extension that supplies the phase-methodology port;
@@ -86,7 +94,7 @@ export function isTemplateProvisioningSettingKey(
   );
 }
 
-/** `source` on AgentEnv / AgentTool / AgentPlugin / AgentCronJob. */
+/** `source` on AgentEnv / AgentTool / AgentPlugin / AgentCronJob / AgentMcpServer. */
 // biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const ROW_SOURCES = ["template", "custom"] as const;
 export type RowSource = (typeof ROW_SOURCES)[number];
@@ -94,12 +102,38 @@ export type RowSource = (typeof ROW_SOURCES)[number];
 /** AgentTemplateItem.payload: a JSON object whose fields depend on `kind`. */
 export type TemplateItemPayload = Prisma.InputJsonObject;
 
-/** Returns the payload to store: an env item's `value` encrypted. */
+/**
+ * Returns the payload to store: an env item's `value` encrypted, or an
+ * `mcpServer` item's credential values encrypted one by one.
+ */
 export function sealTemplateItemPayload(
   kind: AgentTemplateItemKind,
   payload: TemplateItemPayload,
   crypto: TokenCrypto,
 ): TemplateItemPayload {
+  if (kind === "mcpServer") {
+    const credentials = payload.credentials;
+    if (credentials === undefined || credentials === null) return payload;
+    if (typeof credentials !== "object" || Array.isArray(credentials)) {
+      throw new UnprocessableEntityError(
+        "mcpServer template item credentials must be an object of strings",
+      );
+    }
+    for (const [name, v] of Object.entries(credentials)) {
+      if (typeof v !== "string") {
+        throw new UnprocessableEntityError(
+          `mcpServer template item credential ${name} must be a string`,
+        );
+      }
+    }
+    return {
+      ...payload,
+      credentials: sealMcpCredentials(
+        credentials as Record<string, string>,
+        crypto,
+      ),
+    };
+  }
   if (kind !== "env") return payload;
   if (typeof payload.value !== "string") {
     throw new UnprocessableEntityError(
@@ -109,12 +143,29 @@ export function sealTemplateItemPayload(
   return { ...payload, value: crypto.encrypt(payload.value) };
 }
 
-/** Reverses sealTemplateItemPayload(): an env item's `value` decrypted. */
+/** Reverses sealTemplateItemPayload(): the sealed values decrypted. */
 export function openTemplateItemPayload(
   kind: AgentTemplateItemKind,
   payload: TemplateItemPayload,
   crypto: TokenCrypto,
 ): TemplateItemPayload {
+  if (kind === "mcpServer") {
+    const credentials = payload.credentials;
+    if (
+      typeof credentials !== "object" ||
+      credentials === null ||
+      Array.isArray(credentials)
+    ) {
+      return payload;
+    }
+    return {
+      ...payload,
+      credentials: openMcpCredentials(
+        credentials as Record<string, unknown>,
+        crypto,
+      ),
+    };
+  }
   if (kind !== "env" || typeof payload.value !== "string") return payload;
   return { ...payload, value: crypto.decrypt(payload.value) };
 }
