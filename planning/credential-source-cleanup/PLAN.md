@@ -116,3 +116,29 @@ Two gaps surfaced once `platform:NAME` shipped (1.1). (1) The generated-route te
 - `platform:NAME` kept for the three generated routes (owner's choice) over literals everywhere: those tokens are minted and rotated by the platform.
 - 2.1 depends on both 6.1 and 6.2 (owner's call).
 - No pre-release check of runtime image versions is encoded in a task; the dependency edge is the gate.
+
+## Pass 5 — 2026-12-18 — no new spec (a script that calls Slack through the broker)
+
+### Goal
+An agent uses the Slack bot token through a custom broker route (a script, not the Slack MCP). That route resolves its credential from the env bundle via `agent-env:SLACK_BOT_TOKEN`. Once the token lives in the runtime-only record (3.1) and the bundle fallback (3.5) and `agent-env:` (2.1) are removed, the route would stop resolving. Copying the value into a literal would go stale at the next Slack reinstall, because OAuth updates the record, not the literal.
+
+### Design
+- Let a custom route name a platform-held runtime credential as its source, from a fixed allowlist of names (a subset of `RUNTIME_CREDENTIAL_NAMES` in `admin/src/agent-runtime-credentials.ts`). The broker resolves the value from the runtime-only record (record first, bundle fallback until 3.5), so it follows reinstalls and rotation with no copy. Operators choose a name from the allowlist; they never enter free text for this source.
+- Allowlist proposal: `SLACK_BOT_TOKEN`, `GROQ_API_KEY`, `ELEVENLABS_API_KEY` (API-style credentials a script might call). Not `SLACK_APP_TOKEN` (socket-mode, runtime only) and not the task-store admin token (privileged, never model-usable).
+- Use a source prefix distinct from the generated routes' `platform:<route>` (`lib/credential-source.ts` keys those by route name), for example `runtime:SLACK_BOT_TOKEN`; the implementer picks the final spelling consistent with that file.
+- Extend the 1.4 migration script so an `agent-env:KEY` route whose KEY is on the allowlist converts to this source instead of a literal.
+- The route's method/path policy still applies; recommend a tight allowlist (for example only `chat.postMessage`). Unlike the Slack MCP, a broker route has no channel allow/deny lists or rate limit.
+
+### Breaking Change Safety
+Additive: a new source value on custom routes (OpenAPI enum/description changes additively). Must ship before 3.5 and 2.1 so the route keeps resolving. Safe to deploy standalone: yes.
+
+### Tasks
+| Task | Title | Deps | HITL |
+|---|---|---|---|
+| 7.1 | custom routes can name a platform-held runtime credential | 3.1 | |
+| 3.5 | (amended) also depends on 7.1 | 3.4, 7.1 | |
+| 2.1 | (amended) also depends on 7.1 | 1.5, 6.1, 6.2, 7.1 | |
+
+### Decision Log
+- Option chosen by the owner: reference the platform-held credential (known fixed set of names) over a literal copy or moving the script to the MCP.
+- Allowlist kept minimal; widening it later is additive.
