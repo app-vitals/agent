@@ -125,8 +125,11 @@ A `tools` token (`AdminScope.tokenKind === "tools"`) is the per-agent token the 
 Anthropic credential guard), `agent-github-apps.ts` (`AgentGitHubAppService`: the
 agent's GitHub Apps in priority order, keys write-only, plus the boot-time legacy
 env backfill and safe drop), `agent-tools-token.ts` (`AgentToolsTokenService`: mints
-the tools-kind token `SHIPWRIGHT_AGENT_TOOLS_API_KEY` into the env bundle, via
-`ensureToolsToken` on agent creation and `ensureAll` at startup and reconcile),
+the tools-kind token `SHIPWRIGHT_AGENT_TOOLS_API_KEY` into the runtime-only
+credential record (env bundle only when no record service is wired), via
+`ensureToolsToken` on agent creation and `ensureAll` at startup and reconcile;
+reads the record first and a bundle copy as the fallback, so an existing token
+is not rotated),
 `agent-cron-jobs.ts` (includes `applySystemCronDefaults`, shared with template reconcile), `agent-tools.ts`,
 `agent-tokens.ts`, `agent-plugins.ts`, `agent-members.ts`,
 `agent-anthropic-identity.ts` (owner and Anthropic identity columns),

@@ -74,6 +74,21 @@ It shares its implementation, options (`--agent ID`), exit codes and output rule
 
 Templates can no longer carry these keys (they are on the template env denylist, so a template write returns 422 and reconcile reports `denylisted_env_key`). A bundle row a template wrote before that (`source: "template"`) is never deleted by template reconcile, before or after `--apply`, because runtimes that do not read the record still use it. As for the task-store token, `--clear-bundle --apply` is the separate step that removes those bundle copies (any source) once every runtime image reads the record.
 
+## Tools token: moving to the runtime-only record
+
+`SHIPWRIGHT_AGENT_TOOLS_API_KEY`, the agent's tools-kind token, uses the same record (`TOOLS_TOKEN_CREDENTIAL_NAMES`). Admin mints it (at agent creation, admin startup and `POST /agents/reconcile`) and rotates it (a revoked or foreign value is re-minted) into the record only, so a new agent never has it in its env bundle. The stored value is read record first, bundle second, everywhere it is used: `ensureToolsToken` (so a valid bundle-only token is kept, not rotated), the generated `admin` credential route (`agent-env:SHIPWRIGHT_AGENT_TOOLS_API_KEY` today, `platform:admin` later) that the credential broker serves, and the runtime's env, which the child-env mapping hands to the model's process as `SHIPWRIGHT_AGENT_API_KEY`. The model's `SHIPWRIGHT_AGENT_API_KEY` and the broker placeholder swap are unchanged. Env writes of this name are not mirrored into the record (it is platform-minted), so a bulk env replace that omits it does not drop the minted value. Copy the existing bundle values with the same tool, run for this name, in the admin image:
+
+```bash
+bun admin/src/migrate-tools-token-credential.ts                         # dry run, writes nothing
+bun admin/src/migrate-tools-token-credential.ts --apply                 # copy bundle values into the record
+bun admin/src/migrate-tools-token-credential.ts --verify                # exit 1 while a bundle value is missing from the record
+bun admin/src/migrate-tools-token-credential.ts --clear-bundle          # preview clearing the bundle copies
+bun admin/src/migrate-tools-token-credential.ts --clear-bundle --apply  # delete bundle copies the record holds
+bun admin/src/migrate-tools-token-credential.ts --rollback --apply      # restore the bundle from the record, delete the record rows
+```
+
+The modes, `--agent ID`, exit codes and output rules are those above: tokens are copied without rotation, `--apply` leaves the bundle unchanged and keeps a differing record value (a token minted into the record after the upgrade is newer), and nothing prints a value. Unlike the credential route migration below, this tool may clear the tools token var: once resolution reads the record, the bundle copy is only a fallback. `--rollback --apply` restores the bundle value from the record, also after a clear.
+
 ## Credential routes: moving from `agent-env:KEY` to a literal
 
 `admin/src/migrate-credential-route-sources.ts` moves each agent's `agent-env:KEY` credential routes to an encrypted literal without rotating the value. The runtime-held keys (`SLACK_BOT_TOKEN`, `GROQ_API_KEY`, `ELEVENLABS_API_KEY`) are the exception: their routes switch to the matching `platform:NAME` source (`slack-bot`, `groq`, `elevenlabs`) instead. No value is copied, the env var is not cleared by the switch, and rollback points those routes back at `agent-env:KEY` without re-setting a value. Same environment as the Slack tool (`DATABASE_URL_SHIPWRIGHT_ADMIN`, `SHIPWRIGHT_ENCRYPTION_KEY`); every mode needs the key because values are decrypted to verify.
