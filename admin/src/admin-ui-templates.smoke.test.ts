@@ -1088,11 +1088,12 @@ describe("/admin/settings/templates collapsible sections (config-ux 13.4)", () =
         expect(html).toContain("location.hash");
       });
 
-      it("serves every section anchor inside a collapsed section with the opener script", async () => {
+      // The URL fragment never reaches the server, so this only checks the
+      // markup the hash opener relies on; e2e/real/template-sections.real.e2e.ts
+      // proves in a browser that the hash opens the section.
+      it("serves every section anchor collapsed, with the hash opener script", async () => {
         const { app } = setup(v.opts);
-        const html = await (
-          await app.request(`${BASE}#template-section-policy`)
-        ).text();
+        const html = await (await app.request(BASE)).text();
         for (const s of SECTIONS) {
           expect(html).toContain(`id="template-section-${s}"`);
         }
