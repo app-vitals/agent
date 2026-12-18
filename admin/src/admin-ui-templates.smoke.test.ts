@@ -1088,6 +1088,19 @@ describe("/admin/settings/templates collapsible sections (config-ux 13.4)", () =
         expect(html).toContain("location.hash");
       });
 
+      it("serves every section anchor inside a collapsed section with the opener script", async () => {
+        const { app } = setup(v.opts);
+        const html = await (
+          await app.request(`${BASE}#template-section-policy`)
+        ).text();
+        for (const s of SECTIONS) {
+          expect(html).toContain(`id="template-section-${s}"`);
+        }
+        expect(openIds(html)).toEqual([]);
+        expect(html).toContain('el.closest("details.template-section")');
+        expect(html).toContain('addEventListener("hashchange", openHash)');
+      });
+
       it("shows populated summary lines and still saves from a card", async () => {
         const { app, rows } = setup(v.opts);
         const scope = { accountId: "acct-1", specialty: "" };
