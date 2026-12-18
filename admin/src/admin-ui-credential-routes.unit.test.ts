@@ -208,9 +208,9 @@ describe("renderCredentialRoutesCard: agent-env deprecation notice", () => {
     }
   });
 
-  it("ignores generated agent-env routes, for admins too", () => {
+  it("ignores generated platform routes, for admins too", () => {
     const routes = [
-      { ...route("agent-env:SHIPWRIGHT_TASK_STORE_TOKEN"), generated: true },
+      { ...route("platform:task-store"), generated: true },
       route("literal"),
     ];
     expect(renderCredentialRoutesCard(routes, false)).not.toContain(ID);
