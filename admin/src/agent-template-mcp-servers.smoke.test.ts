@@ -82,7 +82,9 @@ function prismaDouble() {
   return { prisma: prisma as unknown as PrismaClient, items };
 }
 
-function setup() {
+type Viewer = "admin" | "owner" | "member";
+
+function setup(viewer: Viewer = "admin") {
   const crypto = makeStrictTokenCrypto("cd".repeat(32));
   if (!crypto) throw new Error("test crypto");
   const { prisma, items } = prismaDouble();
@@ -101,7 +103,7 @@ function setup() {
   const ui = new Hono<AdminUIEnv>();
   const requireAuth = (async (c, next) => {
     c.set("userEmail", "u@x.com");
-    c.set("isAdmin", true);
+    c.set("isAdmin", viewer === "admin");
     await next();
   }) as MiddlewareHandler<AdminUIEnv>;
   registerAdminTemplatesRoutes(ui, {
@@ -109,10 +111,15 @@ function setup() {
     templateService: service,
     callerScopeResolver: async () => ({
       kind: "scoped",
-      accountId: null,
+      accountId: viewer === "admin" ? null : "acct-1",
       agentIds: [],
     }),
-    members: { getByEmail: async () => null as never },
+    members: {
+      getByEmail: async () =>
+        (viewer === "admin"
+          ? null
+          : { role: viewer, accountId: "acct-1" }) as never,
+    },
     accounts: {
       listWithCounts: async () => [{ id: "acct-1", name: "Acme" }] as never,
       getWithCounts: async (id: string) => ({ id, name: "Acme" }) as never,
@@ -271,7 +278,7 @@ describe("mcpServer template credentials smoke", () => {
     expect(page.status).toBe(200);
     const html = await page.text();
     expect(html).toContain("docs");
-    expect(html).toContain("Authorization=***");
+    expect(html).toContain("<code>Authorization</code>");
     expect(html).not.toContain(SECRET);
 
     // A rejected post does not echo the submitted value either.
@@ -288,5 +295,117 @@ describe("mcpServer template credentials smoke", () => {
     );
     expect(rejected.status).toBe(422);
     expect(await rejected.text()).not.toContain(SECRET);
+  });
+});
+
+describe("MCP editor routes per viewer (CFGUX-10.4)", () => {
+  const base = "/admin/settings/templates";
+  const httpFields = {
+    accountId: "acct-1",
+    specialty: "",
+    kind: "mcpServer",
+    key: "docs",
+    transport: "http",
+    url: "https://mcp.example.com/mcp",
+    authType: "header",
+    enabled: "1",
+  };
+  const slackFields = (extra: Record<string, string> = {}) => ({
+    accountId: "acct-1",
+    specialty: "",
+    kind: "mcpServer",
+    key: "slack",
+    transport: "builtin",
+    toolAllowlist: "post_message",
+    allowChannels: "C012ABC",
+    denyChannels: "",
+    rateLimitPerMin: "",
+    enabled: "1",
+    ...extra,
+  });
+
+  for (const viewer of ["admin", "owner"] as const) {
+    it(`${viewer}: saves a header server and the Slack entry, no credential in any HTML`, async () => {
+      const { ui, items, crypto } = setup(viewer);
+      const save = await ui.request(
+        `${base}/items`,
+        form({ ...httpFields, credentials: `Authorization=${SECRET}` }),
+      );
+      expect(save.status).toBe(302);
+      const slack = await ui.request(`${base}/items`, form(slackFields()));
+      expect(slack.status).toBe(302);
+
+      const pageUrl = save.headers.get("location") as string;
+      let html = await (await ui.request(pageUrl)).text();
+      expect(html).toContain('id="template-mcp-credential-notice"');
+      expect(html).toContain("<code>Authorization</code>");
+      expect(html).toContain("Save Slack entry");
+      expect(html).toContain("C012ABC");
+      expect(html).not.toContain(SECRET);
+      expect(html).not.toContain("Authorization=");
+
+      // Saving with the credential field blank keeps the stored value.
+      const keep = await ui.request(
+        `${base}/items`,
+        new Request("http://x", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams([
+            ...Object.entries({ ...httpFields, credentials: "" }),
+            ["keepCredential", "Authorization"],
+          ]).toString(),
+        }),
+      );
+      expect(keep.status).toBe(302);
+      const docs = items.find((i) => i.key === "docs")?.payload as {
+        credentials: Record<string, string>;
+      };
+      expect(crypto.decrypt(docs.credentials.Authorization as string)).toBe(
+        SECRET,
+      );
+      html = await (await ui.request(pageUrl)).text();
+      expect(html).not.toContain(SECRET);
+
+      // Replacing stores the new value; neither value is ever rendered.
+      const replace = await ui.request(
+        `${base}/items`,
+        form({ ...httpFields, credentials: `Authorization=${OTHER}` }),
+      );
+      expect(replace.status).toBe(302);
+      const replaced = items.find((i) => i.key === "docs")?.payload as {
+        credentials: Record<string, string>;
+      };
+      expect(crypto.decrypt(replaced.credentials.Authorization as string)).toBe(
+        OTHER,
+      );
+      html = await (await ui.request(pageUrl)).text();
+      expect(html).not.toContain(OTHER);
+      expect(html).not.toContain(SECRET);
+    });
+  }
+
+  it("a plain member is refused the page and the saves", async () => {
+    const { ui } = setup("member");
+    const page = await ui.request(`${base}?accountId=acct-1`);
+    expect(page.status).toBe(403);
+    expect(await page.text()).not.toContain(SECRET);
+    const save = await ui.request(
+      `${base}/items`,
+      form({ ...httpFields, credentials: `Authorization=${SECRET}` }),
+    );
+    expect(save.status).toBe(403);
+    expect(await save.text()).not.toContain(SECRET);
+  });
+
+  it("an invalid Slack entry is a 422 and echoes no credential", async () => {
+    const { ui } = setup("admin");
+    const res = await ui.request(
+      `${base}/items`,
+      form(
+        slackFields({ allowChannels: "not-a-channel", credentials: SECRET }),
+      ),
+    );
+    expect(res.status).toBe(422);
+    expect(await res.text()).not.toContain(SECRET);
   });
 });

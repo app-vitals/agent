@@ -68,7 +68,14 @@ export function mcpServerPayloadFromForm(
   const authType = text("authType") || "none";
   const payload: Record<string, unknown> = {
     transport,
-    toolAllowlist: list("toolAllowlist"),
+    toolAllowlist:
+      transport === "builtin"
+        ? form
+            .getAll("toolAllowlist")
+            .flatMap((v) => v.toString().split(/[\r\n,]+/))
+            .map((t) => t.trim())
+            .filter((t) => t !== "")
+        : list("toolAllowlist"),
     enabled: form.get("enabled") !== null,
   };
   if (transport === "stdio") {
@@ -85,9 +92,31 @@ export function mcpServerPayloadFromForm(
       if (at < 0) credentials[line] = "";
       else credentials[line.slice(0, at).trim()] = line.slice(at + 1).trim();
     }
+    // CFGUX-10.4: blank credentials keep the stored set (the mask for every
+    // saved name); any text replaces the whole set.
+    if (Object.keys(credentials).length === 0) {
+      for (const name of form.getAll("keepCredential")) {
+        credentials[name.toString()] = "***";
+      }
+    }
     payload.credentials = credentials;
   }
-  if (transport === "builtin") {
+  if (transport === "builtin" && form.has("allowChannels")) {
+    // The built-in Slack form: structured fields (channel ids split on lines
+    // or commas; a blank rate limit means the runtime default).
+    const ids = (name: string) =>
+      text(name)
+        .split(/[\r\n,]+/)
+        .map((l) => l.trim())
+        .filter((l) => l !== "");
+    const rate = text("rateLimitPerMin");
+    payload.settings = {
+      allowChannels: ids("allowChannels"),
+      denyChannels: ids("denyChannels"),
+      allowBroadcast: form.get("allowBroadcast") !== null,
+      rateLimitPerMin: rate === "" ? null : Number(rate),
+    };
+  } else if (transport === "builtin") {
     const raw = text("settings");
     if (raw !== "") {
       try {

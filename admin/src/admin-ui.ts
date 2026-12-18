@@ -3923,6 +3923,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                   (await agentMcpServerService.list(agentId)).map(
                     async (view) => ({
                       ...serializeAgentMcpServer(view),
+                      authType: view.authType ?? "header",
                       oauthStatus:
                         (await mcpOAuthStore?.getConnection(view.id))?.status ??
                         null,

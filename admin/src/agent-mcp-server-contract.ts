@@ -82,6 +82,8 @@ interface AgentMcpServerRow {
   settings?: unknown;
   /** CFGUX-10.3: "template" | "custom". */
   source?: string;
+  /** MCP-OAUTH-1.1: "header" (default) | "none" | "oauth". */
+  authType?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -91,6 +93,9 @@ interface AgentMcpServerRow {
  * the template reconcile; `custom` rows (the default) are never modified by it.
  */
 export type McpServerRowSource = "template" | "custom";
+
+/** How the proxy authenticates to a server (the row's authType column). */
+export type McpServerAuthType = "none" | "header" | "oauth";
 
 /** Read shape: metadata plus credential names. Never carries values. */
 export interface AgentMcpServerView {
@@ -110,6 +115,8 @@ export interface AgentMcpServerView {
   settings?: SlackBuiltinSettings | null;
   /** CFGUX-10.3: optional so the exported shape stays additive. */
   source?: McpServerRowSource;
+  /** CFGUX-10.4: the row's auth type; optional so the shape stays additive. */
+  authType?: McpServerAuthType;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -335,6 +342,10 @@ export function toAgentMcpServerView(
     builtin: (row.builtin ?? null) as McpBuiltinKind | null,
     settings: row.builtin ? validateSlackSettings(row.settings ?? {}) : null,
     source: row.source === "template" ? "template" : "custom",
+    authType:
+      row.authType === "oauth" || row.authType === "none"
+        ? row.authType
+        : "header",
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };

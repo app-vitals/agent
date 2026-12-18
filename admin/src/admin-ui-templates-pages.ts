@@ -36,6 +36,10 @@ import {
   type SpecialtyDefaultSet,
   specialtyDefaultLayer,
 } from "./agent-template-merge.ts";
+import {
+  SLACK_BUILTIN_NAME,
+  SLACK_BUILTIN_TOOLS,
+} from "./mcp-builtin-slack.ts";
 import { AGENT_PHASES } from "./openapi-schemas.ts";
 
 export const ADMIN_TEMPLATES_PATH: string = "/admin/settings/templates";
@@ -191,7 +195,7 @@ function itemFields(
     case "member":
       return "";
     case "mcpServer":
-      return mcpServerFields(p);
+      return mcpServerFields(p, key === "");
     case "phaseMethodology":
       return `<label>Reviewers (comma-separated, optional @model suffix) <input name="subagentType" class="form-input" value="${escapeHtml(str(p.subagentType))}" placeholder="base:code-reviewer,extra:deploy-reviewer@opus" /></label>`;
     case "cron":
@@ -217,30 +221,45 @@ function selectOf(name: string, values: readonly string[], current: string) {
     .join("")}</select>`;
 }
 
+const MCP_SHARED_NOTICE =
+  "Header credentials are shared: every agent in this account that uses this template gets the same credential. Values are write-only: they are never shown or prefilled, and the saved state lists names only.";
+
 /**
- * CFGUX-10.3: the MCP server fields. Credential values arrive masked ("***")
- * from the template service; posting a line back unchanged keeps the stored
- * value.
+ * CFGUX-10.4: the card's body for an MCP server item. Header credentials are
+ * write-only: the textarea is never prefilled; the saved names are listed
+ * (values never) and posted back as `keepCredential`, so leaving the field
+ * blank keeps the stored values and any text replaces the whole set.
  */
-function mcpServerFields(p: Record<string, unknown>): string {
-  const creds =
+function mcpServerFields(p: Record<string, unknown>, isNew: boolean): string {
+  const transport = str(p.transport) || "http";
+  const names =
     p.credentials && typeof p.credentials === "object"
-      ? Object.entries(p.credentials as Record<string, unknown>)
-          .map(([k, v]) => `${k}=${str(v)}`)
-          .join("\n")
+      ? Object.keys(p.credentials as Record<string, unknown>)
+      : [];
+  const saved =
+    names.length > 0
+      ? `<div class="help-text" data-saved-credentials>Saved credentials (values hidden): ${names.map((n) => `<code>${escapeHtml(n)}</code>`).join(", ")}</div>${names
+          .map(
+            (n) =>
+              `<input type="hidden" name="keepCredential" value="${escapeHtml(n)}" />`,
+          )
+          .join("")}`
       : "";
-  const settings =
-    p.settings && typeof p.settings === "object"
-      ? JSON.stringify(p.settings)
-      : "";
-  return `<label>Transport ${selectOf("transport", ["stdio", "http", "builtin"], str(p.transport) || "http")}</label>
-        <label>Command (stdio) <input name="command" class="form-input" value="${escapeHtml(str(p.command))}" placeholder="npx" /></label>
-        <label>Args (stdio, one per line) <textarea name="args" class="form-input mono" rows="2">${escapeHtml(lines(p.args))}</textarea></label>
-        <label>URL (http) <input name="url" class="form-input" value="${escapeHtml(str(p.url))}" placeholder="https://mcp.example.com/mcp" /></label>
-        <label>Tool allowlist (one per line) <textarea name="toolAllowlist" class="form-input mono" rows="2">${escapeHtml(lines(p.toolAllowlist))}</textarea></label>
+  const target =
+    transport === "stdio"
+      ? `<label>Command <input name="command" class="form-input" value="${escapeHtml(str(p.command))}" placeholder="npx" /></label>
+        <label>Args (one per line) <textarea name="args" class="form-input mono" rows="2">${escapeHtml(lines(p.args))}</textarea></label>`
+      : `<label>URL <input name="url" class="form-input" value="${escapeHtml(str(p.url))}" placeholder="https://mcp.example.com/mcp" /></label>`;
+  const credHelp = isNew
+    ? "NAME=value per line (headers for http, env for stdio)"
+    : "Leave blank to keep the saved credentials; any text replaces the whole set";
+  return `<input type="hidden" name="transport" value="${transport}" />
+        <span class="badge badge-gray">${transport}</span>
+        ${target}
+        <label>Tool allowlist (one per line; blank = all tools) <textarea name="toolAllowlist" class="form-input mono" rows="2">${escapeHtml(lines(p.toolAllowlist))}</textarea></label>
         <label>Auth ${selectOf("authType", ["none", "header", "oauth"], str(p.authType) || "none")}</label>
-        <label>Credentials (header auth, one NAME=value per line; *** keeps the stored value) <textarea name="credentials" class="form-input mono" rows="2" autocomplete="off">${escapeHtml(creds)}</textarea></label>
-        <label>Slack settings (builtin, JSON) <input name="settings" class="form-input mono" value="${escapeHtml(settings)}" placeholder='{"allowChannels":["C0123"]}' /></label>
+        ${saved}
+        <label>Header credentials (${escapeHtml(credHelp)}) <textarea name="credentials" class="form-input mono" rows="2" autocomplete="off" placeholder="NAME=value"></textarea></label>
         <label><input type="checkbox" name="enabled" value="1"${checked(p.enabled)} /> Enabled</label>`;
 }
 
@@ -507,6 +526,85 @@ function kindCard(
 }
 
 /**
+ * CFGUX-10.4: the MCP servers editor (stdio and http servers; the built-in
+ * Slack entry has its own card). Saved header credentials show names only.
+ */
+function mcpServersCard(o: TemplatesPageOpts): string {
+  const rows = o.items
+    .filter(
+      (i) => i.kind === "mcpServer" && str(i.payload.transport) !== "builtin",
+    )
+    .map(
+      (
+        i,
+      ) => `<form method="POST" action="${BASE}/items" class="template-item" data-kind="mcpServer" data-key="${escapeHtml(i.key)}" style="display:grid;gap:6px;padding:8px 0;border-bottom:1px solid var(--vos-border)">
+        ${scopeFields(o)}<input type="hidden" name="kind" value="mcpServer" /><input type="hidden" name="key" value="${escapeHtml(i.key)}" />
+        <strong>${escapeHtml(i.key)}${managedByBadge(i)}</strong>
+        ${mcpServerFields(i.payload, false)}
+        <div style="display:flex;gap:8px"><button type="submit" class="btn btn-primary" style="font-size:12px;padding:4px 10px">Save</button>
+        <button type="submit" formaction="${BASE}/items/delete" class="btn btn-danger" style="font-size:12px;padding:4px 10px">Remove</button></div>
+      </form>`,
+    )
+    .join("");
+  const add = (transport: "stdio" | "http") =>
+    `<form method="POST" action="${BASE}/items" class="template-add" data-transport="${transport}" style="display:grid;gap:6px;margin-top:12px;max-width:480px">
+        ${scopeFields(o)}<input type="hidden" name="kind" value="mcpServer" />
+        <label>Name <input name="key" class="form-input" required placeholder="docs" /></label>
+        ${mcpServerFields({ transport, enabled: true }, true)}
+        <div><button type="submit" class="btn btn-primary">Add ${transport} server</button></div>
+      </form>`;
+  return `<div class="card" id="template-mcpServer">
+      <div class="card-title">${KIND_COPY.mcpServer.title}</div>
+      <div class="alert alert-warning" id="template-mcp-credential-notice" style="margin:8px 0">${escapeHtml(MCP_SHARED_NOTICE)}</div>
+      ${rows || `<p class="help-text empty-state">None yet.</p>`}
+      ${add("stdio")}${add("http")}
+    </div>`;
+}
+
+const SLACK_NOTE =
+  "The built-in Slack entry works once the agent has its own Slack connection (its bot token). Without one the runtime skips the entry with a log line: the agent still starts and no Slack tool is offered. Channel ids belong to the shared Slack workspace, so the same ids apply to every agent that follows this template.";
+
+/** CFGUX-10.4: the built-in Slack entry as its own small form. */
+function slackCard(o: TemplatesPageOpts): string {
+  const item = o.items.find(
+    (i) => i.kind === "mcpServer" && i.key === SLACK_BUILTIN_NAME,
+  );
+  const p = item?.payload ?? {};
+  const settings =
+    p.settings && typeof p.settings === "object"
+      ? (p.settings as Record<string, unknown>)
+      : {};
+  const allowed = new Set(
+    item && Array.isArray(p.toolAllowlist)
+      ? p.toolAllowlist.map(str)
+      : SLACK_BUILTIN_TOOLS,
+  );
+  const tools = SLACK_BUILTIN_TOOLS.map(
+    (t) =>
+      `<label style="display:block"><input type="checkbox" name="toolAllowlist" value="${t}"${allowed.has(t) ? " checked" : ""} /> <span class="mono">${t}</span></label>`,
+  ).join("");
+  const rate = settings.rateLimitPerMin;
+  return `<div class="card" id="template-mcp-slack">
+      <div class="card-title">Built-in Slack MCP entry</div>
+      <p class="help-text" id="template-mcp-slack-note">${escapeHtml(SLACK_NOTE)}</p>
+      <form method="POST" action="${BASE}/items" class="template-item" data-kind="mcpServer" data-key="${SLACK_BUILTIN_NAME}" style="display:grid;gap:6px;max-width:480px">
+        ${scopeFields(o)}<input type="hidden" name="kind" value="mcpServer" /><input type="hidden" name="key" value="${SLACK_BUILTIN_NAME}" /><input type="hidden" name="transport" value="builtin" />
+        <label>Allowed channel ids (one per line; blank = any) <textarea name="allowChannels" class="form-input mono" rows="2">${escapeHtml(lines(settings.allowChannels))}</textarea></label>
+        <label>Denied channel ids (one per line) <textarea name="denyChannels" class="form-input mono" rows="2">${escapeHtml(lines(settings.denyChannels))}</textarea></label>
+        <label><input type="checkbox" name="allowBroadcast" value="1"${settings.allowBroadcast === true ? " checked" : ""} /> Allow broadcast mentions</label>
+        <label>Rate limit per minute (blank = default) <input name="rateLimitPerMin" type="number" min="1" step="1" class="form-input" value="${typeof rate === "number" ? rate : ""}" /></label>
+        <fieldset style="border:0;padding:0;margin:0"><legend class="help-text">Tools (at least one required)</legend>${tools}</fieldset>
+        <label><input type="checkbox" name="enabled" value="1"${checked(p.enabled)} /> Enabled</label>
+        <div style="display:flex;gap:8px"><button type="submit" class="btn btn-primary" style="font-size:12px;padding:4px 10px">${item ? "Save" : "Add"} Slack entry</button>${
+          item
+            ? `<button type="submit" formaction="${BASE}/items/delete" class="btn btn-danger" style="font-size:12px;padding:4px 10px">Remove</button>`
+            : ""
+        }</div>
+      </form>
+    </div>`;
+}
+
+/**
  * CFGUX-8.5: the agent image select on the Environment & repos card: the
  * account's images plus the platform default (which stores no image).
  */
@@ -650,7 +748,9 @@ function sectionsHtml(o: TemplatesPageOpts): string {
               ? servicesCard(o)
               : c.group === "allowlists"
                 ? allowlistCard(o)
-                : kindCard(o, c.kind, c.group),
+                : c.kind === "mcpServer"
+                  ? `${mcpServersCard(o)}\n${slackCard(o)}`
+                  : kindCard(o, c.kind, c.group),
         )
         .join("\n")}`,
   ).join("\n");

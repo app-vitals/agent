@@ -145,6 +145,17 @@ describe("masking", () => {
     expect(JSON.stringify(wire)).not.toContain("ciphertext");
     expect(wire.createdAt).toBe("2026-01-01T00:00:00.000Z");
   });
+
+  it.each([
+    ["oauth", "oauth"],
+    ["none", "none"],
+    ["header", "header"],
+    [undefined, "header"],
+    ["bogus", "header"],
+  ] as const)("maps row authType %p to view authType %p", (input, expected) => {
+    const view = toAgentMcpServerView({ ...row, authType: input });
+    expect(view.authType).toBe(expected);
+  });
 });
 
 /** In-memory double for the slice of PrismaClient the service uses. */
