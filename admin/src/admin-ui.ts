@@ -3685,6 +3685,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       anthropicServiceAccountId: agent.anthropicServiceAccountId ?? null,
       anthropicFederationRuleId: agent.anthropicFederationRuleId ?? null,
       bakedMarketplaces: agent.bakedMarketplaces ?? [],
+      imageId: agent.imageId ?? null,
+      servicesCount: Object.keys(toServicesMap(agent.services) ?? {}).length,
     };
 
     if (!(await assertAgentAccess(agentId, c.var.userEmail, c.var.isAdmin))) {
@@ -3759,9 +3761,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         agentToolService.list(agentId),
         agentTokenService.listForAgent(agentId),
         agentPluginService.list(agentId),
-        canManage
-          ? agentMemberService.listByAgentId(agentId)
-          : Promise.resolve([]),
+        agentMemberService.listByAgentId(agentId),
         agentMarketplaceService?.list(agentId) ?? Promise.resolve([]),
       ]);
 
@@ -5721,6 +5721,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       anthropicServiceAccountId: agent.anthropicServiceAccountId ?? null,
       anthropicFederationRuleId: agent.anthropicFederationRuleId ?? null,
       bakedMarketplaces: agent.bakedMarketplaces ?? [],
+      imageId: agent.imageId ?? null,
+      servicesCount: Object.keys(toServicesMap(agent.services) ?? {}).length,
     };
     try {
       const { token: created, rawToken } = await agentTokenService.create(
