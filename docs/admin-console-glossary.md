@@ -111,7 +111,7 @@ Not in templates (the reason each is left out):
 
 Agent identity (name, Slack IDs, owner, GitHub username, provisioned Anthropic identities), the owning account, credentials and secrets issued to one agent (the Anthropic API key, runtime credentials, the Slack bot token, task store tokens, GitHub Apps), platform-admin-only settings (specialty, self-hosted, service account names), per-agent lifecycle and billing state (trial dates), derived or read-only state, and runtime state the agent reports. The full list with each reason is in [admin-service.md](admin-service.md#template-coverage).
 
-A few more settings are planned for templates but not available yet: credential routes, MCP servers, default members and the review and patch author allowlists.
+A few more settings are planned for templates but not available yet: credential routes, MCP servers and the review and patch author allowlists.
 
 <h4 id="template-managed-by">Managed by Helm values</h4>
 

@@ -51,13 +51,15 @@ export interface MergedTemplateItem extends TemplateLayerItem {
 
 /** The resolved template: per kind, key → winning item (first-seen order). */
 export type MergedTemplate = Record<
-  Exclude<AgentTemplateItemKind, "phaseMethodology" | "repo">,
+  Exclude<AgentTemplateItemKind, "phaseMethodology" | "repo" | "member">,
   Map<string, MergedTemplateItem>
 > & {
   /** Optional so the exported shape stays additive for consumers. */
   phaseMethodology?: Map<string, MergedTemplateItem>;
   /** CFGUX-8.4: optional for the same reason. */
   repo?: Map<string, MergedTemplateItem>;
+  /** CFGUX-10.2: optional for the same reason. */
+  member?: Map<string, MergedTemplateItem>;
 };
 
 export interface TemplateLayerForScopeOptions {
@@ -91,6 +93,7 @@ export function mergeTemplateLayers(
     setting: new Map(),
     phaseMethodology: new Map(),
     repo: new Map(),
+    member: new Map(),
   };
   const ordered = [...layers].sort(
     (a, b) =>

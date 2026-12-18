@@ -1212,3 +1212,53 @@ describe("agent allowlist cards Template/Custom labels (CFGUX-10.1)", () => {
     expect(plain).not.toContain("data-policy-source");
   });
 });
+
+describe("agent members card Template/Custom labels (CFGUX-10.2)", () => {
+  function memberDeps(
+    templateApplied: Record<string, unknown> | null,
+    wired = true,
+  ) {
+    const base = detailDeps();
+    const { api } = fakeAgentsApi();
+    const now = new Date();
+    return makeMockDeps({
+      ...(wired ? { agentsApi: api } : {}),
+      agentMemberService: {
+        ...base.agentMemberService,
+        listByAgentId: (async () => [
+          { id: "m1", email: "a@example.com", createdAt: now },
+          { id: "m2", email: "mine@example.com", createdAt: now },
+        ]) as never,
+      },
+      agentService: {
+        ...base.agentService,
+        getDetail: (async () => ({
+          ...(await base.agentService.getDetail(AGENT_ID)),
+          templateApplied,
+        })) as never,
+      },
+    });
+  }
+
+  const labelOf = (html: string, email: string) =>
+    new RegExp(`data-member-source="(\\w+)" data-member="${email}"`).exec(
+      html,
+    )?.[1];
+  const page = async (deps: ReturnType<typeof memberDeps>) =>
+    (
+      await get(createAdminUIApp(deps), `/admin/agents/${AGENT_ID}/access`)
+    ).text();
+
+  it("labels a member in the applied list Template and any other Custom", async () => {
+    const html = await page(memberDeps({ members: ["a@example.com"] }));
+    expect(labelOf(html, "a@example.com")).toBe("template");
+    expect(labelOf(html, "mine@example.com")).toBe("custom");
+  });
+
+  it("labels every member Custom with no record, and none without templates", async () => {
+    const html = await page(memberDeps(null));
+    expect(labelOf(html, "a@example.com")).toBe("custom");
+    const plain = await page(memberDeps({ members: ["a@example.com"] }, false));
+    expect(plain).not.toContain("data-member-source");
+  });
+});

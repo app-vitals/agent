@@ -294,6 +294,7 @@ export function registerAdminTemplatesRoutes(
         return { kind, key, payload: { value } };
       }
       case "repo":
+      case "member":
         return { kind, key, payload: {} };
       case "phaseMethodology":
         return {

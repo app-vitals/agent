@@ -404,7 +404,10 @@ export interface AdminDeps {
     "reconcile" | "reset" | "setDetached"
   > &
     Partial<
-      Pick<AgentTemplateReconcileService, "resolveSettings" | "resolveRepos">
+      Pick<
+        AgentTemplateReconcileService,
+        "resolveSettings" | "resolveRepos" | "resolveMembers"
+      >
     >;
   agentChatTokenService: Pick<
     AgentChatTokenService,
@@ -1936,6 +1939,7 @@ const TemplateReconcileResultSchema = z
           "phase_methodology_conflict",
           "image_deleted",
           "services_not_allowed",
+          "member_not_addable",
         ]),
       }),
     ),
@@ -3724,6 +3728,14 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
                   ? {
                       resolveRepos:
                         deps.agentTemplateReconcileService.resolveRepos.bind(
+                          deps.agentTemplateReconcileService,
+                        ),
+                    }
+                  : {}),
+                ...(deps.agentTemplateReconcileService.resolveMembers
+                  ? {
+                      resolveMembers:
+                        deps.agentTemplateReconcileService.resolveMembers.bind(
                           deps.agentTemplateReconcileService,
                         ),
                     }

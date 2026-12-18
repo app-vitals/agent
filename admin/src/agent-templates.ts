@@ -24,6 +24,7 @@ import type { AccountImageService } from "./account-images.ts";
 import { requireSettingAccount } from "./account-scoped-settings.ts";
 import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import { getTemplateField } from "./agent-template-fields.ts";
+import { assertTemplateMemberKey } from "./agent-template-members.ts";
 import { assertTemplateRepoKey } from "./agent-template-repos.ts";
 import {
   AGENT_TEMPLATE_ITEM_KINDS,
@@ -159,6 +160,7 @@ const PAYLOAD_SCHEMAS = {
     .strict(),
   phaseMethodology: z.object({ subagentType: z.string().min(1) }).strict(),
   repo: z.object({}).strict(),
+  member: z.object({}).strict(),
 } satisfies Record<AgentTemplateItemKind, z.ZodType>;
 
 /** Validates one item and returns its normalized (still plaintext) payload. */
@@ -169,7 +171,8 @@ export function normalizeTemplateItem(
   if (!AGENT_TEMPLATE_ITEM_KINDS.includes(item.kind)) {
     throw new UnprocessableEntityError(`unknown item kind ${item.kind}`);
   }
-  const key = item.key.trim();
+  const key =
+    item.kind === "member" ? item.key.trim().toLowerCase() : item.key.trim();
   if (key === "") {
     throw new UnprocessableEntityError(
       item.kind === "cron"
@@ -222,6 +225,7 @@ export function normalizeTemplateItem(
     }
   }
   if (item.kind === "repo") assertTemplateRepoKey(key);
+  if (item.kind === "member") assertTemplateMemberKey(key);
   if (item.kind === "marketplace") {
     assertMarketplaceTemplateItem(
       key,

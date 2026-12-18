@@ -313,9 +313,9 @@ export const AGENT_TEMPLATE_COVERAGE: readonly TemplateCoverageEntry[] = [
   {
     name: "members",
     kind: "relation",
-    status: "planned",
+    status: "template",
     tab: "access",
-    reason: "Default members, added at creation",
+    itemKind: "member",
   },
   {
     name: "reviewAuthorAllowlist",
