@@ -17,7 +17,7 @@ Eight groups of stores use the shared crypto and are covered by the report (`SEC
 | Agent GitHub apps | `AgentGitHubApp` private key and `clientSecretEncrypted` |
 | MCP server credentials | `AgentMcpServer.credentialsEncrypted` |
 | Credential-route literals | `AgentCredentialRoute.literalEncrypted` |
-| Runtime-only credentials (Slack bot and app tokens, Groq and ElevenLabs API keys) | `AgentRuntimeCredential.valueEncrypted` (write-only on the API; decrypted only for the agent's runtime-kind token and the admin trial-warning senders) |
+| Runtime-only credentials (Slack bot and app tokens, Groq and ElevenLabs API keys, the agent's tools token) | `AgentRuntimeCredential.valueEncrypted` (write-only on the API; decrypted only for the agent's runtime-kind token and the admin trial-warning senders) |
 | MCP OAuth tokens | `McpOAuthConnection` `clientSecretEncrypted`, `accessTokenEncrypted`, `refreshTokenEncrypted` |
 | Account registry credentials | `AccountRegistry.credentialEncrypted` (write-only on the API, which returns only a `hasCredential` flag; decrypted only by the image-registration path in `admin/src/account-image-registration.ts` to pull from the registry) |
 
