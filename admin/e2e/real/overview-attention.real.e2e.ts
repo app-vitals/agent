@@ -17,8 +17,8 @@ import { RealHarness } from "./fixture.ts";
 
 const harness = new RealHarness({
   selfServe: false,
-  adminPort: 3540,
-  chatPort: 3541,
+  adminPort: 3544,
+  chatPort: 3545,
 });
 
 test.describe.configure({ mode: "serial" });
