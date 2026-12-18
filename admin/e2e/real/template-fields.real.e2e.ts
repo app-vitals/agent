@@ -164,7 +164,7 @@ test.describe("template fields: set, create, customize, sync", () => {
     ).toBeVisible();
     await expect(
       page.locator('#agent-services-card textarea[name="services"]'),
-    ).toHaveValue(/image: postgres:16/);
+    ).toHaveValue(/docker\.io\/postgres@sha256:/); // pinned to the approved digest
   });
 
   test("one field changed on the agent, a different one and a repo in the template", async ({
