@@ -8,6 +8,7 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { renderZeroQuotaNotice } from "./admin-ui-account-pages.ts";
+import { getHelpEntry, INLINE_HELP } from "./admin-ui-help-catalogue.ts";
 import {
   AGENT_SECTIONS,
   type AgentDetail,
@@ -5717,5 +5718,66 @@ describe("renderTemplateSyncPage: members (CFGUX-10.2)", () => {
         nextApplied: [],
       }),
     ).not.toContain("template-sync-members");
+  });
+});
+
+describe("renderAgentDetailPage — inline help sentences", () => {
+  const html = renderAgentDetailPage(
+    AGENT,
+    {},
+    [],
+    [],
+    [],
+    [],
+    [],
+    USER_NAME,
+    true,
+    {
+      timezone: "UTC",
+      githubApp: {
+        appId: "123",
+        slug: null,
+        clientId: null,
+        installationId: null,
+      },
+    },
+  );
+  const inlineIds = [
+    "restrict-slack-to-members",
+    "review-author-allowlist",
+    "patch-author-allowlist",
+    "policy.autoPostReviews",
+    "policy.allowSelfReview",
+    "policy.cleanupMergedWorktrees",
+    "policy.reviewOnRequest",
+    "policy.minConfidence",
+    "policy.maxFindings",
+    "policy.cleanupAfterDays",
+    "policy.reviewRetentionDays",
+    "policy.signedCommits",
+  ] as const;
+
+  for (const id of inlineIds) {
+    test(`shows the inline sentence for ${id}`, () => {
+      expect(html).toContain(`data-inline-help="${id}"`);
+      expect(html).toContain(INLINE_HELP[id]);
+    });
+  }
+
+  test("tooltips still render beside the inline sentences", () => {
+    for (const id of ["restrict-slack-to-members", "agent-policy"] as const) {
+      expect(html).toContain(`id="help-${id}"`);
+    }
+  });
+
+  test("the allowlist sentences state the empty-list behaviour found in code", () => {
+    expect(INLINE_HELP["review-author-allowlist"]).toContain("empty list");
+    expect(INLINE_HELP["patch-author-allowlist"]).toContain("only its own");
+    expect(getHelpEntry("review-author-allowlist")?.summary).toContain(
+      "empty list means every author",
+    );
+    expect(getHelpEntry("patch-author-allowlist")?.summary).not.toContain(
+      "never patched",
+    );
   });
 });

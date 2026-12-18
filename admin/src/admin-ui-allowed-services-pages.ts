@@ -10,7 +10,7 @@
  */
 
 import type { SuggestedService } from "./account-allowed-services.ts";
-import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
+import { renderHelpTip, renderInlineHelp } from "./admin-ui-help-catalogue.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
 import {
   type AgentSettingLink,
@@ -318,7 +318,7 @@ export function renderAgentServicesCard(
       ${renderSettingLinks("services", opts.links)}
       ${error}
       ${readinessList(agentId, opts)}
-      <p class="help-text">Compose-style block of sidecar services (image, environment, ports, command, healthcheck, volumes). Every image must be on the account's allowed services; saved images are pinned to the approved digest. Leave empty to clear.</p>
+      ${renderInlineHelp("agent-services")}
       <form method="POST" action="/admin/agents/${escapeHtml(encodeURIComponent(agentId))}/services" style="display:flex;flex-direction:column;gap:8px">
         <textarea name="services" class="form-input mono" rows="10" placeholder="services:&#10;  db:&#10;    image: postgres:16">${escapeHtml(opts.text)}</textarea>
         <button type="submit" class="btn btn-primary" style="align-self:flex-start">Save services</button>

@@ -23,13 +23,13 @@ Changing the runtime after creation usually means re-provisioning the agent.
 
 <h4 id="review-author-allowlist">Review author allowlist</h4>
 
-The GitHub usernames whose pull requests the agent will review automatically. Pull requests from anyone else are skipped.
+The GitHub usernames whose pull requests the agent will review automatically. Once the list has entries, pull requests from anyone else are skipped unless someone requests this agent as reviewer (see Review on request under [Agent policy](#agent-policy)).
 
-Leave it empty only if you want every author reviewed. See also [Patch author allowlist](#patch-author-allowlist).
+An empty list means every author is reviewed. Leave it empty only if you want every author reviewed. See also [Patch author allowlist](#patch-author-allowlist).
 
 <h4 id="patch-author-allowlist">Patch author allowlist</h4>
 
-The GitHub usernames whose pull requests the agent may push fixes to. Anyone not on the list is never patched, even if the agent opened a review on it.
+The GitHub usernames whose pull requests the agent may push fixes to, on top of its own pull requests, which it always patches. With an empty list the agent patches only its own pull requests.
 
 Keep this list tighter than the review allowlist, since patching changes someone else's branch.
 

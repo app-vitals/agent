@@ -13,6 +13,7 @@ import {
   renderAgentServicesCard,
   renderAllowedServicesPage,
 } from "./admin-ui-allowed-services-pages.ts";
+import { INLINE_HELP } from "./admin-ui-help-catalogue.ts";
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
 
@@ -106,6 +107,13 @@ describe("renderAllowedServicesPage", () => {
 });
 
 describe("renderAgentServicesCard", () => {
+  it("shows the inline sentence and keeps the tooltip", () => {
+    const html = renderAgentServicesCard("a1", { text: "" });
+    expect(html).toContain('data-inline-help="agent-services"');
+    expect(html).toContain(INLINE_HELP["agent-services"]);
+    expect(html).toContain('id="help-agent-services"');
+  });
+
   it("renders the textarea with the stored text escaped", () => {
     const html = renderAgentServicesCard("a1", { text: "services:\n  x: <1>" });
     expect(html).toContain('action="/admin/agents/a1/services"');
