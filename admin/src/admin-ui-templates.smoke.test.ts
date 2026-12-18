@@ -953,3 +953,68 @@ describe("/admin/settings/templates services editor (CFGUX-8.6)", () => {
     expect(rows[0]?.items).toEqual([]);
   });
 });
+
+describe("/admin/settings/templates author allowlists (CFGUX-10.1)", () => {
+  const save = (key: string, value: string) =>
+    form({ accountId: "acct-1", specialty: "", kind: "setting", key, value });
+
+  it("saves one login per line as a list and renders it in the Access card", async () => {
+    const { app, rows } = setup();
+    expect(
+      (
+        await app.request(
+          `${BASE}/items`,
+          save("reviewAuthorAllowlist", "octocat\r\n\n  hubot  \n"),
+        )
+      ).status,
+    ).toBe(302);
+    expect(rows[0]?.items).toMatchObject([
+      {
+        key: "reviewAuthorAllowlist",
+        payload: { value: ["octocat", "hubot"] },
+      },
+    ]);
+    const html = await (
+      await app.request(`${BASE}?accountId=acct-1&specialty=`)
+    ).text();
+    const access = html.slice(html.indexOf('id="template-section-access"'));
+    const card = access.slice(
+      access.indexOf('id="template-setting-allowlists"'),
+    );
+    expect(card).toContain('data-key="reviewAuthorAllowlist"');
+    expect(card).toContain('data-key="patchAuthorAllowlist"');
+    expect(card).toMatch(
+      /<textarea[^>]*name="value"[^>]*>octocat\nhubot<\/textarea>/,
+    );
+    // The card sits under Access & identity, before the Policy section.
+    expect(html.indexOf('id="template-setting-allowlists"')).toBeLessThan(
+      html.indexOf('id="template-section-policy"'),
+    );
+  });
+
+  it("rejects an invalid login with a 422 and saves nothing", async () => {
+    for (const value of ["-bad", "octocat\na--b", "has space"]) {
+      const { app, rows } = setup();
+      const res = await app.request(
+        `${BASE}/items`,
+        save("patchAuthorAllowlist", value),
+      );
+      expect(res.status).toBe(422);
+      expect(await res.text()).toContain(
+        "invalid setting patchAuthorAllowlist",
+      );
+      expect(rows).toHaveLength(0);
+    }
+  });
+
+  it("an emptied editor removes the item", async () => {
+    const { app, rows } = setup();
+    await app.request(`${BASE}/items`, save("patchAuthorAllowlist", "octocat"));
+    expect(rows[0]?.items).toHaveLength(1);
+    expect(
+      (await app.request(`${BASE}/items`, save("patchAuthorAllowlist", "  \n")))
+        .status,
+    ).toBe(302);
+    expect(rows[0]?.items ?? []).toHaveLength(0);
+  });
+});

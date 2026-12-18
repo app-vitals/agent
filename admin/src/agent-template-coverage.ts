@@ -320,16 +320,16 @@ export const AGENT_TEMPLATE_COVERAGE: readonly TemplateCoverageEntry[] = [
   {
     name: "reviewAuthorAllowlist",
     kind: "column",
-    status: "planned",
+    status: "template",
     tab: "access",
-    reason: "List field",
+    registryField: "reviewAuthorAllowlist",
   },
   {
     name: "patchAuthorAllowlist",
     kind: "column",
-    status: "planned",
+    status: "template",
     tab: "access",
-    reason: "List field",
+    registryField: "patchAuthorAllowlist",
   },
   {
     name: "tokens",

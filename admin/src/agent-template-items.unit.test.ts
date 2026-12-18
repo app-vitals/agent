@@ -183,6 +183,8 @@ describe("setting template items", () => {
       "reviewRetentionDays",
       "imageId",
       "services",
+      "reviewAuthorAllowlist",
+      "patchAuthorAllowlist",
     ]);
     expect(isTemplateSettingKey("reviewOnRequest")).toBe(true);
     expect(isTemplateSettingKey("reviewRetentionDays")).toBe(true);
@@ -303,7 +305,7 @@ describe("provisioning setting template items", () => {
         payload: { value: true },
       }),
     ).toThrow(
-      "allowed: restrictSlackToMembers, reviewOnRequest, autoPostReviews, allowSelfReview, cleanupMergedWorktrees, minConfidence, maxFindings, cleanupAfterDays, reviewRetentionDays, imageId, services, githubAppWorkflows",
+      "allowed: restrictSlackToMembers, reviewOnRequest, autoPostReviews, allowSelfReview, cleanupMergedWorktrees, minConfidence, maxFindings, cleanupAfterDays, reviewRetentionDays, imageId, services, reviewAuthorAllowlist, patchAuthorAllowlist, githubAppWorkflows",
     );
   });
 });

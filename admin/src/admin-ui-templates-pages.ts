@@ -232,7 +232,8 @@ type SettingGroup =
   | "review-on-request"
   | "policy-settings"
   | "image"
-  | "services";
+  | "services"
+  | "allowlists";
 
 /** The policy fields the Policy section's settings card edits (CFGUX-8.3). */
 const POLICY_SETTING_KEYS: string[] = [
@@ -286,6 +287,14 @@ const SETTING_CARDS: Record<
     key: "Setting",
     ph: "services",
     keys: ["services"],
+  },
+  allowlists: {
+    id: "template-setting-allowlists",
+    title:
+      "Author allowlists (applied at creation; Sync updates agents that still hold the last applied list)",
+    key: "Setting",
+    ph: "reviewAuthorAllowlist",
+    keys: ["reviewAuthorAllowlist", "patchAuthorAllowlist"],
   },
   "policy-settings": {
     id: "template-setting-policy",
@@ -493,6 +502,34 @@ function servicesCard(o: TemplatesPageOpts): string {
     </div>`;
 }
 
+/**
+ * CFGUX-10.1: the author allowlist editors on the Access & identity section:
+ * one login per line, the same rule as an agent's allowlists (an invalid login
+ * is a 422 on save). Saving a list empty removes the item.
+ */
+function allowlistCard(o: TemplatesPageOpts): string {
+  const card = SETTING_CARDS.allowlists;
+  const forms = (card.keys ?? [])
+    .map((key) => {
+      const value = o.items.find((i) => i.kind === "setting" && i.key === key)
+        ?.payload.value;
+      const text = Array.isArray(value) ? value.map(str).join("\n") : "";
+      const id = `template-${key}`;
+      return `<form method="POST" action="${BASE}/items" class="template-item" data-kind="setting" data-key="${key}" style="display:grid;gap:6px;max-width:480px;margin-bottom:12px">
+        ${scopeFields(o)}<input type="hidden" name="kind" value="setting" /><input type="hidden" name="key" value="${key}" />
+        <label class="form-label" for="${id}">${escapeHtml(settingLabel(key))} (one GitHub login per line)</label>
+        <textarea id="${id}" name="value" class="form-input mono" rows="4" placeholder="octocat">${escapeHtml(text)}</textarea>
+        <div><button type="submit" class="btn btn-primary">Save ${escapeHtml(settingLabel(key).toLowerCase())}</button></div>
+      </form>`;
+    })
+    .join("");
+  return `<div class="card" id="${card.id}">
+      <div class="card-title">${card.title}</div>
+      <p class="help-text">Leave a list empty to remove it from the template.</p>
+      ${forms}
+    </div>`;
+}
+
 interface TemplateCardSpec {
   kind: TemplateItemRow["kind"];
   group?: SettingGroup;
@@ -522,6 +559,7 @@ const TEMPLATE_SECTIONS: {
     cards: [
       { kind: "setting", group: "github-app" },
       { kind: "setting", group: "restrict-slack" },
+      { kind: "setting", group: "allowlists" },
     ],
   },
   {
@@ -543,7 +581,9 @@ function sectionsHtml(o: TemplatesPageOpts): string {
             ? imageCard(o)
             : c.group === "services"
               ? servicesCard(o)
-              : kindCard(o, c.kind, c.group),
+              : c.group === "allowlists"
+                ? allowlistCard(o)
+                : kindCard(o, c.kind, c.group),
         )
         .join("\n")}`,
   ).join("\n");

@@ -2276,6 +2276,8 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     cleanupAfterDays?: number;
     reviewRetentionDays?: number;
     imageId?: string | null;
+    reviewAuthorAllowlist?: string[];
+    patchAuthorAllowlist?: string[];
   }): Promise<TemplateSettingClassification[]> {
     if (agent.templateDetached === true) return [];
     const resolve = templateReconcile?.resolveSettings;

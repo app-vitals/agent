@@ -279,13 +279,18 @@ export function registerAdminTemplatesRoutes(
         const value =
           key === "services"
             ? raw.trimEnd()
-            : type === "integer"
-              ? raw.trim() === ""
-                ? Number.NaN
-                : Number(raw)
-              : type === "text"
-                ? raw.trim()
-                : raw === "true";
+            : type === "list"
+              ? raw
+                  .split(/\r?\n/)
+                  .map((l) => l.trim())
+                  .filter((l) => l !== "")
+              : type === "integer"
+                ? raw.trim() === ""
+                  ? Number.NaN
+                  : Number(raw)
+                : type === "text"
+                  ? raw.trim()
+                  : raw === "true";
         return { kind, key, payload: { value } };
       }
       case "repo":
@@ -404,10 +409,13 @@ export function registerAdminTemplatesRoutes(
       const template = await findTemplate(actor, scope);
       // The image select's "Platform default" and an emptied services editor:
       // the template carries no value, so the item is removed.
+      const value = item.payload?.value;
       if (
         item.kind === "setting" &&
-        (item.key === "imageId" || item.key === "services") &&
-        item.payload?.value === ""
+        (item.key === "imageId" ||
+          item.key === "services" ||
+          getTemplateField(item.key)?.type === "list") &&
+        (value === "" || (Array.isArray(value) && value.length === 0))
       ) {
         if (
           template?.items.some(

@@ -1066,6 +1066,59 @@ describe("AgentService.updateFields policy validation (CFGUX-8.3)", () => {
   });
 });
 
+describe("author allowlist validation on agent update (CFGUX-10.1)", () => {
+  const keys = ["reviewAuthorAllowlist", "patchAuthorAllowlist"] as const;
+  const methods = ["updateFields", "updateSelfHosted"] as const;
+
+  function setup(method: (typeof methods)[number]) {
+    const row = seedRow({ id: "a1" });
+    const prisma = makeFakePrisma([row]) as unknown as FakePrisma;
+    const service = new AgentService(prisma as never, fakeRegistry({}));
+    const call = (input: Record<string, unknown>) =>
+      method === "updateFields"
+        ? service.updateFields("a1", input as never)
+        : service.updateSelfHosted("a1", {
+            selfHosted: false,
+            ...input,
+          } as never);
+    return { call, row };
+  }
+
+  for (const method of methods) {
+    for (const key of keys) {
+      for (const bad of [["not a login!"], ["-octocat"], "octocat", [42]]) {
+        it(`${method} rejects ${key} ${JSON.stringify(bad)} and leaves the row untouched`, async () => {
+          const { call, row } = setup(method);
+          const before = [...row[key]];
+          await expect(call({ [key]: bad })).rejects.toBeInstanceOf(
+            UnprocessableEntityError,
+          );
+          expect(row[key]).toEqual(before);
+        });
+      }
+
+      it(`${method} names ${key} in the error`, async () => {
+        const { call } = setup(method);
+        await expect(call({ [key]: ["octocat", "bad login"] })).rejects.toThrow(
+          `${key} entries must be valid GitHub logins (invalid: "bad login")`,
+        );
+      });
+
+      it(`${method} accepts a valid ${key}`, async () => {
+        const { call } = setup(method);
+        const updated = await call({
+          [key]: ["octocat", "dev-user_abc", "app/dependabot"],
+        });
+        expect(updated[key]).toEqual([
+          "octocat",
+          "dev-user_abc",
+          "app/dependabot",
+        ]);
+      });
+    }
+  }
+});
+
 describe("AgentService.updateFields", () => {
   it("updates only the provided fields and returns the full detail record", async () => {
     const row = seedRow({
