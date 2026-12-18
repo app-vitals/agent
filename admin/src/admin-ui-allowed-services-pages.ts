@@ -13,6 +13,10 @@ import type { SuggestedService } from "./account-allowed-services.ts";
 import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
 import {
+  type AgentSettingLink,
+  renderSettingLinks,
+} from "./admin-ui-setting-link-render.ts";
+import {
   buildSettingsNav,
   renderSettingsLayout,
   type SettingsNav,
@@ -226,6 +230,8 @@ export interface AgentServicesCardOptions {
   resetError?: string;
   /** CFGUX-8.6: where the current services come from; omitted means no label. */
   source?: AgentServicesSource;
+  /** CFGUX-13.2: link to the allowed services page, for viewers who can configure the account. */
+  links?: readonly AgentSettingLink[];
 }
 
 /** The Template/Custom label of the agent's services. */
@@ -309,6 +315,7 @@ export function renderAgentServicesCard(
     : "";
   return `<div class="card" id="agent-services-card">
       <div class="card-title">Services${renderHelpTip("agent-services", "Services")}${sourceBadge}</div>
+      ${renderSettingLinks("services", opts.links)}
       ${error}
       ${readinessList(agentId, opts)}
       <p class="help-text">Compose-style block of sidecar services (image, environment, ports, command, healthcheck, volumes). Every image must be on the account's allowed services; saved images are pinned to the approved digest. Leave empty to clear.</p>

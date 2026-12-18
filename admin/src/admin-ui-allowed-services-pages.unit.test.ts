@@ -206,6 +206,19 @@ describe("renderAgentServicesCard allowlist action by viewer (config-ux-2.6)", (
     expect(html).not.toContain("Add to allowlist");
   });
 
+  it("shows the allowed services link only when given, and keeps the ask-an-owner wording for members", () => {
+    const link = { text: "Allowed services", href: "/admin/settings/x?a=1" };
+    const withLink = renderAgentServicesCard("a1", { text: "", links: [link] });
+    expect(withLink).toContain('data-setting-link="services"');
+    expect(withLink).toContain('href="/admin/settings/x?a=1"');
+    const member = renderAgentServicesCard("a1", {
+      ...rejected,
+      canConfigureAccount: false,
+    });
+    expect(member).not.toContain("data-setting-link");
+    expect(member).toContain("Ask an account owner or admin");
+  });
+
   it("without a rejected image neither the action nor the message shows", () => {
     const html = renderAgentServicesCard("a1", {
       text: "",

@@ -59,6 +59,7 @@ import {
 import { renderZeroQuotaNotice } from "./admin-ui-account-pages.ts";
 import { resolveAdminAccountId } from "./admin-ui-account-selection.ts";
 import { registerAdminAccountsRoutes } from "./admin-ui-accounts.ts";
+import { agentSettingLinks } from "./admin-ui-agent-setting-links.ts";
 import {
   type AdminAllowedServicesRouteDeps,
   registerAdminAllowedServicesRoutes,
@@ -147,6 +148,7 @@ import {
   type TemplateSettingClassification,
 } from "./admin-ui-pages.ts";
 import { registerAdminPreferencesRoutes } from "./admin-ui-preferences.ts";
+import type { AgentSettingLink } from "./admin-ui-setting-link-render.ts";
 import {
   buildSettingsNav,
   filterSettingsNavForRole,
@@ -2812,6 +2814,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     imageId: string | null,
     canManage: boolean,
     templateApplied?: unknown,
+    links?: readonly AgentSettingLink[],
   ): Promise<string> {
     if (!canManage || !agentsApi || !accountId) return "";
     const res = await callApi(
@@ -2828,6 +2831,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       imageId,
       images: data?.images ?? [],
       source: agentImageSource(imageId, templateApplied),
+      ...(links ? { links } : {}),
       ...(latestPlatformVersion
         ? { latestVersion: latestPlatformVersion }
         : {}),
@@ -3702,7 +3706,6 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       c.var.userEmail,
       c.var.isAdmin,
     );
-
     const rawError = c.req.query("error") ?? undefined;
     const error = rawError ? (ERROR_MESSAGES[rawError] ?? rawError) : undefined;
     const newToken = c.req.query("newToken") ?? undefined;
@@ -3778,6 +3781,27 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       },
     );
 
+    // CFGUX-13.2: owners and platform admins get links to the pages that
+    // govern the settings shown here; members and others get none.
+    const canConfigureAccount =
+      canManage &&
+      (c.var.isAdmin ||
+        scopeCanConfigureAccount(
+          await callerScopeResolver(c.var.userEmail, false),
+          agent.accountId,
+        ));
+    const settingLinks = agentSettingLinks(
+      canConfigureAccount,
+      { accountId: agent.accountId ?? null, specialty: agent.specialty },
+      {
+        slackConfigToken: Boolean(slackConfigToken),
+        githubEnterprise: Boolean(githubEnterpriseApi),
+        allowedServices: Boolean(allowedServices && accountServices),
+        images: Boolean(accountImagesApi && accountServices),
+        templates: Boolean(templateService),
+      },
+    );
+
     // AENV-1.5: image selector for callers who can configure the agent.
     const imageCard = await agentImageCard(
       c,
@@ -3786,6 +3810,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       agent.imageId ?? null,
       canManage,
       agent.templateApplied,
+      settingLinks.image,
     );
     if (imageCard) cards.environment = [...cards.environment, imageCard];
 
@@ -3874,6 +3899,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         c.var.isAdmin,
         {
           githubApp,
+          settingLinks,
           ...(githubApps ? { githubApps } : {}),
           ...(githubInstallations ? { githubInstallations } : {}),
           section,
@@ -3955,12 +3981,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                     agent.templateApplied,
                   ),
                   accountId: agent.accountId ?? null,
-                  canConfigureAccount:
-                    c.var.isAdmin ||
-                    scopeCanConfigureAccount(
-                      await callerScopeResolver(c.var.userEmail, false),
-                      agent.accountId,
-                    ),
+                  canConfigureAccount,
+                  ...(settingLinks.services
+                    ? { links: settingLinks.services }
+                    : {}),
                   readiness:
                     Object.keys(toServicesMap(agent.services) ?? {}).length > 0
                       ? await readServiceReadiness(c, agentId)

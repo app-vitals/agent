@@ -13,6 +13,11 @@
 import { PROGRESS_LABELS } from "@app-vitals/agent-lib/progress-phases";
 import { getOwnerAgentSpecialty } from "./account-agent-create.ts";
 import {
+  buildConfiguredRows,
+  renderConfiguredCard,
+} from "./admin-ui-agent-configured.ts";
+import type { AgentSettingLinks } from "./admin-ui-agent-setting-links.ts";
+import {
   type AgentServicesCardOptions,
   renderAgentServicesCard,
 } from "./admin-ui-allowed-services-pages.ts";
@@ -37,16 +42,13 @@ import {
   renderUncoveredBadge,
   uncoveredRepos,
 } from "./admin-ui-installation-repos-pages.ts";
-import {
-  buildConfiguredRows,
-  renderConfiguredCard,
-} from "./admin-ui-agent-configured.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
 import {
   type McpCardOptions,
   type McpServerItem,
   renderMcpServersCard,
 } from "./admin-ui-mcp-servers.ts";
+import { renderSettingLinks } from "./admin-ui-setting-link-render.ts";
 import { renderSettingsLayout } from "./admin-ui-settings-layout.ts";
 import {
   BREAKPOINT_MOBILE_MAX,
@@ -68,12 +70,12 @@ import {
 } from "./agent-template-fields.ts";
 import type { TemplateSettingKey } from "./agent-template-items.ts";
 import { memberSource } from "./agent-template-members.ts";
-import { repoSource } from "./agent-template-repos.ts";
 import type {
   TemplateLeftAloneKind,
   TemplateReconcileCounts,
   TemplateReconcilePreview,
 } from "./agent-template-reconcile.ts";
+import { repoSource } from "./agent-template-repos.ts";
 import { isAudioFilename } from "./attachment-validation.ts";
 import { parseChatMarkers } from "./chat-markers.ts";
 import type { CronHelpLookup } from "./cron-help.ts";
@@ -1745,6 +1747,11 @@ export interface RenderAgentDetailPageOptions {
   credentialRoutesCard?: CredentialRoutesCardOptions;
   /** Services card (AENV-2.4); absent hides it. */
   servicesCard?: AgentServicesCardOptions;
+  /**
+   * CFGUX-13.2: links from the cards to the page that governs the setting,
+   * built only for viewers who can configure the account; absent shows none.
+   */
+  settingLinks?: AgentSettingLinks;
   /** OAuth probe/connect options for the MCP Servers card. */
   mcpCard?: McpCardOptions;
   /**
@@ -1938,6 +1945,7 @@ export function renderAgentDetailPage(
   const templateCard = tpl
     ? `<div class="card" id="template">
       <div class="card-title">Agent template${renderHelpTip("template-following-detached", "template following and detached")}${renderHelpTip("template-row-source", "template row sources")}</div>
+      ${renderSettingLinks("template", opts?.settingLinks?.template)}
       ${
         tpl.detached
           ? `<p style="font-size:13px;margin-bottom:12px"><span class="badge badge-gray">Detached from template</span>
@@ -2410,6 +2418,7 @@ export function renderAgentDetailPage(
   const envVarsSection = !agent.selfHosted
     ? `<div class="card" id="env-vars">
       <div class="card-title">Env Vars</div>
+      ${renderSettingLinks("envTemplate", opts?.settingLinks?.envTemplate)}
       ${
         agent.missingRequiredEnv.length > 0
           ? `<div class="alert alert-warning">
@@ -2688,6 +2697,7 @@ export function renderAgentDetailPage(
   const slackSection = canManage
     ? `<div class="card">
       <div class="card-title">Slack</div>
+      ${renderSettingLinks("slack", opts?.settingLinks?.slack)}
       ${slackConnectActionsHtml}
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/settings">
         <div class="form-group" style="display:flex;align-items:center;gap:6px">
@@ -2968,10 +2978,15 @@ export function renderAgentDetailPage(
   const githubCardBody = isAdmin
     ? `${githubConnectActionsHtml}${renderGithubSyncCard(agent.id, { hasAppId: hasGithubApp, githubUsername: agent.githubUsername, ...(appsState === "both" ? {} : { appsState }) })}${renderGithubAppsCard(agent.id, opts?.githubApps ?? [], opts?.githubInstallations ?? [], appsState)}${reposLinkHtml}`
     : githubConnectActionsHtml;
+  const githubLinkHtml = renderSettingLinks(
+    "githubEnterprise",
+    opts?.settingLinks?.githubEnterprise,
+  );
   const githubSection =
-    canManage && githubCardBody.trim() !== ""
+    canManage && (githubCardBody.trim() !== "" || githubLinkHtml !== "")
       ? `<div class="card">
       <div class="card-title">GitHub</div>
+      ${githubLinkHtml}
       ${githubCardBody}
     </div>`
       : "";
