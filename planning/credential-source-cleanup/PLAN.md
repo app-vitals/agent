@@ -69,3 +69,24 @@ Additive instruction text. Safe to deploy standalone: yes.
 ### Decision Log
 - Plan access: defaulted to the docs-branch fallback over a policy change or gating tasks on the docs PR merge (owner's choice, option 1).
 - The single task lives in `app-vitals/shipwright`, the plugin's repo; the session already lists it as a target repo.
+
+## Pass 3 — 2026-12-18 — no new spec (migration flow clarification)
+
+### Goal
+Correct the migration flow. Customers upgrade to the release with the migration script (`agent-env:` still supported), run the script (copy to literal or record, switch, verify; env values stay), then upgrade to the release where `agent-env:` and the bundle fallback are gone. Leftover env values are cleaned up only after that. This supersedes the "clear" wording in tasks 1.5 and 3.4 above (Pass 1 text is left as written).
+
+### Design
+- 1.5 and 3.4 end at "copied, switched, verified"; env vars and bundle copies stay in place. Both scripts keep their separate clear flag, which is the post-upgrade cleanup.
+- One new human task, 5.1, clears the leftovers on our own cluster after both removal releases: the migrated route env vars and the Slack, voice and admin-token bundle copies.
+
+### Breaking Change Safety
+No code change. Safe to deploy standalone: yes.
+
+### Tasks
+| Task | Title | Deps | HITL |
+|---|---|---|---|
+| 5.1 | clear leftover env values on our cluster | 2.1@released, 3.5@released | ⚠ HITL |
+
+### Decision Log
+- A single clearing task covers both milestones (owner's choice) instead of one per milestone.
+- 1.5 and 3.4 were still pending when edited; their descriptions and acceptance criteria were updated in place.
