@@ -12,6 +12,10 @@
  * event with no fragment navigation are opened only by that script, so those
  * checks fail if it breaks.
  *
+ * It also walks the page's own journey: it loads collapsed, a save reopens the
+ * section of the card that was saved with the notice, and Expand all / Collapse
+ * all open and close every section.
+ *
  * Section markup and summary lines are covered by the unit and smoke tests.
  */
 
@@ -83,5 +87,47 @@ test.describe("template sections: the URL hash opens a section", () => {
     });
     await expect(section(page, "policy")).toHaveAttribute("open", "");
     await expect(page.locator("#template-setting-policy")).toBeVisible();
+  });
+});
+
+const allSections = (page: Page) => page.locator("details.template-section");
+
+test.describe("template sections: collapse, save and expand", () => {
+  test("loads collapsed, a save reopens its section with the notice, Expand all and Collapse all", async ({
+    page,
+    context,
+  }) => {
+    await harness.signIn(context, EMAILS.owner1);
+    await page.goto(templatePage());
+
+    const total = await allSections(page).count();
+    expect(total).toBeGreaterThan(1);
+    await expect(page.locator("details.template-section[open]")).toHaveCount(0);
+
+    // Save an env var from the Environment section.
+    await section(page, "environment").locator("summary").click();
+    const add = page.locator("#template-env form.template-add");
+    await add.locator('input[name="key"]').fill("SECTIONS_E2E_KEY");
+    await add.locator('input[name="value"]').fill("sections-e2e-value");
+    await add.getByRole("button", { name: "Add" }).click();
+
+    // The redirect shows the notice and only the saved card's section open.
+    await expect(page.locator(".alert-success")).toHaveText("Saved.");
+    await expect(page).toHaveURL(/section=environment/);
+    await expect(section(page, "environment")).toHaveAttribute("open", "");
+    await expect(
+      page.locator(
+        '#template-env form.template-item[data-key="SECTIONS_E2E_KEY"]',
+      ),
+    ).toBeVisible();
+    await expect(page.locator("details.template-section[open]")).toHaveCount(1);
+
+    await page.getByRole("button", { name: "Expand all" }).click();
+    await expect(page.locator("details.template-section[open]")).toHaveCount(
+      total,
+    );
+
+    await page.getByRole("button", { name: "Collapse all" }).click();
+    await expect(page.locator("details.template-section[open]")).toHaveCount(0);
   });
 });
