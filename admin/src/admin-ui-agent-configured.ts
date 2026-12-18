@@ -32,6 +32,7 @@ export interface ConfiguredSetupStepInput {
 
 export interface ConfiguredMcpServerInput {
   enabled: boolean;
+  transport?: "stdio" | "http" | "builtin";
   authType?: "none" | "header" | "oauth" | null;
   oauthStatus?: "pending" | "connected" | "reconnect_needed" | null;
 }
@@ -52,6 +53,8 @@ export interface ConfiguredCardInput {
   toolsCount: number;
   pluginsCount: number;
   mcpServers: readonly ConfiguredMcpServerInput[];
+  /** OAuth connect is set up (the Integrations tab's Connect action exists). */
+  mcpOAuthEnabled: boolean;
   membersCount: number;
   reviewAllowlistSet: boolean;
   patchAllowlistSet: boolean;
@@ -145,22 +148,39 @@ export function cronsRow(
   };
 }
 
-/** An enabled MCP server that still needs the user to authorize it. */
-export function mcpNeedsAuthorization(s: ConfiguredMcpServerInput): boolean {
+/**
+ * An enabled MCP server that still needs the user to authorize it. A server
+ * with no OAuth connection counts only under the Integrations tab's own
+ * "not connected" rule (`isNotConnected` in admin-ui-mcp-servers.ts): OAuth
+ * is set up, the transport is http and the auth type is oauth. Otherwise the
+ * tab shows no badge or Connect action, so the warning could never clear.
+ */
+export function mcpNeedsAuthorization(
+  s: ConfiguredMcpServerInput,
+  oauthEnabled: boolean,
+): boolean {
   if (!s.enabled) return false;
   if (s.oauthStatus === "pending" || s.oauthStatus === "reconnect_needed") {
     return true;
   }
-  return s.authType === "oauth" && s.oauthStatus !== "connected";
+  return (
+    oauthEnabled &&
+    s.transport === "http" &&
+    s.authType === "oauth" &&
+    !s.oauthStatus
+  );
 }
 
 export function integrationsRow(
   toolsCount: number,
   pluginsCount: number,
   servers: readonly ConfiguredMcpServerInput[],
+  oauthEnabled: boolean,
   href: ConfiguredSectionHref,
 ): ConfiguredRow {
-  const needAuth = servers.filter(mcpNeedsAuthorization).length;
+  const needAuth = servers.filter((s) =>
+    mcpNeedsAuthorization(s, oauthEnabled),
+  ).length;
   const parts = [
     plural(toolsCount, "tool"),
     plural(pluginsCount, "plugin"),
@@ -212,6 +232,7 @@ export function buildConfiguredRows(
       input.toolsCount,
       input.pluginsCount,
       input.mcpServers,
+      input.mcpOAuthEnabled,
       href,
     ),
     accessRow(

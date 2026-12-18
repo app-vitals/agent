@@ -3164,6 +3164,7 @@ export function renderAgentDetailPage(
       toolsCount: tools.length,
       pluginsCount: plugins.length,
       mcpServers: opts?.mcpServers ?? [],
+      mcpOAuthEnabled: !!opts?.mcpCard?.oauth,
       membersCount,
       reviewAllowlistSet: agent.authorAllowlist.length > 0,
       patchAllowlistSet: (agent.patchAuthorAllowlist ?? []).length > 0,

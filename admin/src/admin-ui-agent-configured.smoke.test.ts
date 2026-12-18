@@ -60,6 +60,10 @@ interface State {
   detached?: boolean;
   drift?: boolean;
   mcp?: Partial<AgentMcpServerView>[];
+  /** OAuth connect is wired (the Integrations tab offers Connect). */
+  oauth?: boolean;
+  imageId?: string;
+  services?: Record<string, unknown>;
   slack?: boolean;
   github?: boolean;
   allowlists?: boolean;
@@ -82,6 +86,13 @@ function build(state: State = {}, viewer: Viewer = "admin") {
     ...(viewer === "admin"
       ? {}
       : { callerScopeResolver: async () => SCOPES[viewer] }),
+    ...(state.oauth
+      ? {
+          mcpOAuthConnectService: {
+            redirectUri: () => "https://admin.example.test/cb",
+          } as never,
+        }
+      : {}),
     agentService: {
       ...b.agentService,
       getDetail: async () => ({
@@ -101,6 +112,8 @@ function build(state: State = {}, viewer: Viewer = "admin") {
         missingRequiredEnv: state.missingRequiredEnv ?? [],
         templateDetached: state.detached ?? false,
         templateApplied: { restrictSlackToMembers: false },
+        ...(state.imageId ? { imageId: state.imageId } : {}),
+        ...(state.services ? { services: state.services } : {}),
       }),
     },
     agentEnvService: {
@@ -254,13 +267,34 @@ describe("Configured card on the agent Overview", () => {
   });
 
   it("MCP server needing authorization: attention, links to Integrations", async () => {
-    const html = await overview({ mcp: [{ authType: "oauth" }] });
+    const html = await overview({ mcp: [{ authType: "oauth" }], oauth: true });
     expect(heading(html)).toBe("Configured: 1 area needs attention");
     expect(rows(html).Integrations).toMatchObject({
       status: "attention",
       href: `${base}/integrations`,
     });
     expect(rows(html).Integrations?.text).toContain("1 server to authorize");
+  });
+
+  it("unconnected oauth server without OAuth set up: no attention (the tab offers no Connect)", async () => {
+    const html = await overview({ mcp: [{ authType: "oauth" }] });
+    expect(heading(html)).toBe("Configured: nothing needs attention");
+    expect(rows(html).Integrations).toMatchObject({
+      status: "ok",
+      text: "1 tool, 0 plugins, 1 MCP server",
+    });
+  });
+
+  it("custom image and services: Image and services row reflects the agent", async () => {
+    const html = await overview({
+      imageId: "img-1",
+      services: { db: { image: "postgres:16" }, cache: { image: "redis:7" } },
+    });
+    expect(rows(html)["Image and services"]).toMatchObject({
+      status: "neutral",
+      text: "Custom image; 2 services",
+      href: `${base}/environment`,
+    });
   });
 
   it("detached agent: Template row neutral", async () => {
@@ -286,7 +320,10 @@ describe("Configured card on the agent Overview", () => {
     ["fully set up", { allowlists: true }],
     ["Slack unconnected", { slack: false }],
     ["missing required env", { missingRequiredEnv: ["K"] }],
-    ["MCP server needing authorization", { mcp: [{ authType: "oauth" }] }],
+    [
+      "MCP server needing authorization",
+      { mcp: [{ authType: "oauth" }], oauth: true },
+    ],
     ["detached from template", { detached: true }],
     ["template fields differ", { drift: true }],
     ["several attention rows", { slack: false, missingRequiredEnv: ["K"] }],

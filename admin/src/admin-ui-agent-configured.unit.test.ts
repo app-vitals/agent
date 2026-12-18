@@ -41,8 +41,14 @@ function fullInput(
     toolsCount: 1,
     pluginsCount: 1,
     mcpServers: [
-      { enabled: true, authType: "oauth", oauthStatus: "connected" },
+      {
+        enabled: true,
+        transport: "http",
+        authType: "oauth",
+        oauthStatus: "connected",
+      },
     ],
+    mcpOAuthEnabled: true,
     membersCount: 2,
     reviewAllowlistSet: true,
     patchAllowlistSet: true,
@@ -150,19 +156,59 @@ describe("reposRow / envRow / cronsRow / imageServicesRow / accessRow", () => {
 });
 
 describe("integrationsRow", () => {
+  const http = { enabled: true, transport: "http" } as const;
   it.each([
-    [{ enabled: true, authType: "oauth", oauthStatus: "connected" }, false],
-    [{ enabled: true, authType: "oauth", oauthStatus: "pending" }, true],
+    [{ ...http, authType: "oauth", oauthStatus: "connected" }, true, false],
+    [{ ...http, authType: "oauth", oauthStatus: "pending" }, true, true],
     [
-      { enabled: true, authType: "oauth", oauthStatus: "reconnect_needed" },
+      { ...http, authType: "oauth", oauthStatus: "reconnect_needed" },
+      true,
       true,
     ],
-    [{ enabled: true, authType: "oauth", oauthStatus: null }, true],
-    [{ enabled: true, authType: "header", oauthStatus: null }, false],
-    [{ enabled: true }, false],
-    [{ enabled: false, authType: "oauth", oauthStatus: "pending" }, false],
-  ] as const)("%j needs authorization: %p", (server, expected) => {
-    expect(mcpNeedsAuthorization(server)).toBe(expected);
+    [{ ...http, authType: "oauth", oauthStatus: null }, true, true],
+    [{ ...http, authType: "header", oauthStatus: null }, true, false],
+    [{ enabled: true }, true, false],
+    [
+      {
+        enabled: false,
+        transport: "http",
+        authType: "oauth",
+        oauthStatus: "pending",
+      },
+      true,
+      false,
+    ],
+    // Same rule as the Integrations tab's "not connected": no OAuth set up,
+    // or a non-http transport, means no Connect action, so no warning.
+    [{ ...http, authType: "oauth", oauthStatus: null }, false, false],
+    [
+      {
+        enabled: true,
+        transport: "stdio",
+        authType: "oauth",
+        oauthStatus: null,
+      },
+      true,
+      false,
+    ],
+    [{ enabled: true, authType: "oauth", oauthStatus: null }, true, false],
+  ] as const)(
+    "%j (oauth enabled: %p) needs authorization: %p",
+    (server, oauthEnabled, expected) => {
+      expect(mcpNeedsAuthorization(server, oauthEnabled)).toBe(expected);
+    },
+  );
+
+  it("does not flag an unconnected oauth server when OAuth is not set up", () => {
+    const r = integrationsRow(
+      0,
+      0,
+      [{ ...http, authType: "oauth", oauthStatus: null }],
+      false,
+      href,
+    );
+    expect(r.status).toBe("ok");
+    expect(r.text).toBe("0 tools, 0 plugins, 1 MCP server");
   });
 
   it("flags servers needing authorization", () => {
@@ -170,9 +216,10 @@ describe("integrationsRow", () => {
       2,
       1,
       [
-        { enabled: true, authType: "oauth", oauthStatus: "pending" },
-        { enabled: true, authType: "oauth", oauthStatus: "connected" },
+        { ...http, authType: "oauth", oauthStatus: "pending" },
+        { ...http, authType: "oauth", oauthStatus: "connected" },
       ],
+      true,
       href,
     );
     expect(r.status).toBe("attention");
@@ -182,8 +229,8 @@ describe("integrationsRow", () => {
     expect(r.href).toBe("/admin/agents/a1/integrations");
   });
   it("ok when everything is connected, neutral when empty", () => {
-    expect(integrationsRow(1, 0, [], href).status).toBe("ok");
-    expect(integrationsRow(0, 0, [], href).status).toBe("neutral");
+    expect(integrationsRow(1, 0, [], true, href).status).toBe("ok");
+    expect(integrationsRow(0, 0, [], true, href).status).toBe("neutral");
   });
 });
 
@@ -218,7 +265,14 @@ describe("buildConfiguredRows and heading", () => {
           { id: "github", connected: true, href: href("access") },
         ],
         missingRequiredEnv: ["K"],
-        mcpServers: [{ enabled: true, authType: "oauth", oauthStatus: null }],
+        mcpServers: [
+          {
+            enabled: true,
+            transport: "http",
+            authType: "oauth",
+            oauthStatus: null,
+          },
+        ],
         template: { detached: false, differingFields: ["Services"] },
       }),
     );
