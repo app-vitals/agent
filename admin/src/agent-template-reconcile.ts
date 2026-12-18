@@ -1633,6 +1633,7 @@ export class AgentTemplateReconcileService {
     const counts = result.counts.mcpServer ?? zeroCounts();
     result.counts.mcpServer = counts;
     const template = new Map<string, McpServerRowFields>();
+    const invalid = new Set<string>();
     for (const item of merged.mcpServer?.values() ?? []) {
       try {
         template.set(
@@ -1642,15 +1643,23 @@ export class AgentTemplateReconcileService {
           }),
         );
       } catch {
+        invalid.add(item.key);
         console.error(
           `template reconcile: mcpServer item ${item.key} is not valid (agent ${agentId}); skipped`,
         );
       }
     }
-    const rows = await tx.agentMcpServer.findMany({ where: { agentId } });
+    const rows = await tx.agentMcpServer.findMany({
+      where: { agentId },
+      include: { oauthConnection: { select: { serverId: true } } },
+    });
     const plan = planTemplateMcpServers({
       template,
-      rows: rows.map((r) => this.mcpRowState(r)),
+      rows: rows.map((r) => ({
+        ...this.mcpRowState(r),
+        oauthConnected: r.oauthConnection !== null,
+      })),
+      invalid,
     });
     const now = new Date();
     for (const { name, want } of plan.create) {

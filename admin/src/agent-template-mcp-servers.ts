@@ -224,6 +224,11 @@ export interface McpServerRowState extends McpServerRowFields {
   source: string;
   /** False when the stored credentials could not be decrypted (`credentials` is then empty). */
   credentialsReadable: boolean;
+  /**
+   * True when the row has a stored OAuth connection. A connected `oauth` row
+   * keeps its authType through the reconcile (OAuth sign-in sets it on the row).
+   */
+  oauthConnected?: boolean;
 }
 
 /** The row a template payload wants (from an opened, normalized payload). */
@@ -312,6 +317,11 @@ export interface PlanTemplateMcpServersOptions {
   /** The merged template's servers, name to wanted row fields. */
   template: ReadonlyMap<string, McpServerRowFields>;
   rows: readonly McpServerRowState[];
+  /**
+   * Template names whose stored item failed validation. Their rows are left
+   * alone (never removed as orphans) until the item is fixed.
+   */
+  invalid?: ReadonlySet<string>;
 }
 
 /** Classifies the agent's rows against the template (pure). */
@@ -331,8 +341,17 @@ export function planTemplateMcpServers(
     if (!row) {
       plan.create.push({ name, want });
     } else if (row.source === "template") {
-      if (row.enabled !== want.enabled || !sameDefinition(row, want, true)) {
-        plan.update.push({ id: row.id, name, want });
+      // OAuth sign-in sets authType oauth on the row; while the connection
+      // exists the reconcile keeps it, so the bearer token stays in use.
+      const wantRow: McpServerRowFields =
+        row.oauthConnected && row.authType === "oauth" && !want.builtin
+          ? { ...want, authType: "oauth" }
+          : want;
+      if (
+        row.enabled !== wantRow.enabled ||
+        !sameDefinition(row, wantRow, true)
+      ) {
+        plan.update.push({ id: row.id, name, want: wantRow });
       }
     } else if (
       row.enabled &&
@@ -345,7 +364,11 @@ export function planTemplateMcpServers(
     }
   }
   for (const row of opts.rows) {
-    if (row.source === "template" && !opts.template.has(row.name)) {
+    if (
+      row.source === "template" &&
+      !opts.template.has(row.name) &&
+      !opts.invalid?.has(row.name)
+    ) {
       plan.remove.push({ id: row.id, name: row.name });
     }
   }

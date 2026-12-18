@@ -186,11 +186,15 @@ export class AgentMcpServerService {
       identityLabel: merged.identityLabel,
       builtin: merged.builtin ?? null,
       settings: merged.settings ? { ...merged.settings } : Prisma.DbNull,
-      // CFGUX-10.3: an edit takes ownership; the template reconcile never
-      // touches a custom row again.
-      source: "custom",
       updatedAt: this.clock.now(),
     };
+    // CFGUX-10.3: an edit takes ownership; the template reconcile never
+    // touches a custom row again. Setting only the identity label (as OAuth
+    // sign-in does) is not a definition edit and keeps the source.
+    const labelOnly = Object.entries(input).every(
+      ([k, v]) => k === "identityLabel" || v === undefined,
+    );
+    if (!labelOnly) data.source = "custom";
     if (merged.transport === "builtin") {
       // A built-in entry stores no credentials: clear any left over from a
       // stdio/http entry switched to builtin.

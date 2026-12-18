@@ -509,4 +509,105 @@ describeOrSkip("template MCP servers (integration)", () => {
     expect(back).toMatchObject({ enabled: true, source: "template" });
     expect(credsOf(back)).toEqual({ Authorization: SECRET });
   });
+
+  const connect = (serverId: string) =>
+    prisma.mcpOAuthConnection.create({
+      data: {
+        serverId,
+        issuer: "https://issuer.example.com",
+        clientId: "client-1",
+        accessTokenEncrypted: crypto.encrypt("access-token"),
+        status: "connected",
+      },
+    });
+
+  it("never removes the rows of a stored item that no longer validates", async () => {
+    await setItems(ITEMS());
+    const agentId = await create();
+    const docs = await rowOf(agentId, "docs");
+    await connect(docs.id);
+    // A stored item that stops validating (e.g. after a validation change).
+    await prisma.agentTemplateItem.updateMany({
+      where: { kind: "mcpServer", key: "docs" },
+      data: { payload: { transport: "ftp" } },
+    });
+    await engine.sync(agentId);
+    expect(await rowOf(agentId, "docs")).toMatchObject({
+      id: docs.id,
+      source: "template",
+    });
+    expect(
+      await prisma.mcpOAuthConnection.count({ where: { serverId: docs.id } }),
+    ).toBe(1);
+  });
+
+  it("keeps the oauth authType of a signed-in template row through the reconcile", async () => {
+    await setItems(ITEMS());
+    const agentId = await create();
+    const open = await rowOf(agentId, "open");
+    // What a successful OAuth callback leaves behind.
+    await connect(open.id);
+    await prisma.agentMcpServer.update({
+      where: { id: open.id },
+      data: { authType: "oauth" },
+    });
+    await engine.sync(agentId);
+    expect(await rowOf(agentId, "open")).toMatchObject({
+      authType: "oauth",
+      source: "template",
+    });
+    // Once disconnected, the template's authType applies again.
+    await prisma.mcpOAuthConnection.deleteMany({
+      where: { serverId: open.id },
+    });
+    await engine.sync(agentId);
+    expect((await rowOf(agentId, "open")).authType).toBe("none");
+  });
+
+  it("keeps the source when only the identity label is set, and detaches on an edit", async () => {
+    await setItems(ITEMS());
+    const agentId = await create();
+    const calendar = await rowOf(agentId, "calendar");
+    await servers.update(agentId, calendar.id, {
+      identityLabel: "work account",
+    });
+    expect(await rowOf(agentId, "calendar")).toMatchObject({
+      identityLabel: "work account",
+      source: "template",
+    });
+    await servers.update(agentId, calendar.id, { enabled: false });
+    expect((await rowOf(agentId, "calendar")).source).toBe("custom");
+  });
+
+  it("never deletes another agent's server or its OAuth state", async () => {
+    await setItems(ITEMS());
+    const a = await create();
+    const b = await create();
+    const calendar = await rowOf(a, "calendar");
+    await connect(calendar.id);
+    await prisma.mcpOAuthRequest.create({
+      data: {
+        serverId: calendar.id,
+        stateHash: `state-${calendar.id}`,
+        codeVerifierEncrypted: crypto.encrypt("verifier"),
+        expectedIssuer: "https://issuer.example.com",
+        redirectUri: "https://admin.example.com/callback",
+        expiresAt: new Date(Date.now() + 600_000),
+      },
+    });
+    expect(await servers.delete(b, calendar.id)).toBe(false);
+    expect(await rowOf(a, "calendar")).toMatchObject({
+      id: calendar.id,
+      enabled: true,
+      source: "template",
+    });
+    expect(
+      await prisma.mcpOAuthConnection.count({
+        where: { serverId: calendar.id },
+      }),
+    ).toBe(1);
+    expect(
+      await prisma.mcpOAuthRequest.count({ where: { serverId: calendar.id } }),
+    ).toBe(1);
+  });
 });

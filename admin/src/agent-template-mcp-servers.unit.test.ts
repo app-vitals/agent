@@ -285,6 +285,32 @@ describe("planTemplateMcpServers", () => {
     ]);
   });
 
+  it("never removes the row of a template item that failed validation", () => {
+    const p = planTemplateMcpServers({
+      template: new Map(),
+      rows: [row("broken", "template"), row("old", "template")],
+      invalid: new Set(["broken"]),
+    });
+    expect(p.remove).toEqual([{ id: "id-old", name: "old" }]);
+  });
+
+  it("keeps oauth on a connected template row and reverts it once disconnected", () => {
+    const connected = row("docs", "template", {
+      authType: "oauth",
+      oauthConnected: true,
+    });
+    expect(plan([connected]).update).toEqual([]);
+    const moved = plan([
+      { ...connected, url: "https://moved.example.com/mcp" },
+    ]).update;
+    expect(moved).toHaveLength(1);
+    expect(moved[0]?.want.authType).toBe("oauth");
+    expect(
+      plan([row("docs", "template", { authType: "oauth" })]).update[0]?.want
+        .authType,
+    ).toBe("header");
+  });
+
   it("never touches a custom row, edited or not in the template", () => {
     const p = plan([
       row("docs", "custom", { url: "https://other.example.com/mcp" }),
