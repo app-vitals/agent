@@ -44,6 +44,7 @@ import {
 } from "./ensure-account-member.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
+import { normalizeStoredServices } from "./service-manifests.ts";
 import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
 import {
   type SpecialtyTypeResolver,
@@ -79,6 +80,8 @@ interface CreateAgentInput {
   cleanupAfterDays?: number;
   /** CFGUX-8.5: template-seeded account image id; omitted means the platform default. */
   imageId?: string;
+  /** CFGUX-8.6: template-seeded pinned services map; omitted means none. */
+  services?: Record<string, unknown>;
   /** Owning Account. Required: an agent always belongs to an account. */
   accountId: string;
   /** Owner's email (PAI-1.2). Already normalized by createAgent(); omitted means no owner. */
@@ -454,6 +457,9 @@ export class AgentService {
           ? { cleanupAfterDays: input.cleanupAfterDays }
           : {}),
         ...(input.imageId !== undefined ? { imageId: input.imageId } : {}),
+        ...(input.services !== undefined
+          ? { services: input.services as Prisma.InputJsonObject }
+          : {}),
         accountId: input.accountId,
         ...(input.ownerEmail !== undefined
           ? { ownerEmail: input.ownerEmail }
@@ -998,7 +1004,10 @@ export interface CreateAgentDeps {
   agentMemberService: Pick<AgentMemberService, "add">;
   agentEnvService: Pick<AgentEnvService, "patch">;
   agentCronJobService: Pick<AgentCronJobService, "reconcileSystemCrons">;
-  provisioner: Pick<AgentProvisioner, "canProvision" | "provision">;
+  provisioner: Pick<
+    AgentProvisioner,
+    "canProvision" | "provision" | "provisionWithServices"
+  >;
   specialtyRegistry: Pick<
     SpecialtyTypeResolver,
     "tryGetType" | "hasExtensionType"
@@ -1515,11 +1524,21 @@ export async function createAgent(
     // committed. Roll the row back explicitly on failure so a retry with the
     // same name doesn't collide with a half-created agent.
     try {
-      await deps.provisioner.provision(agent.id, {
+      const provisionOpts = {
         slug: agent.name,
         accountId: agent.accountId,
         specialty: agent.specialty,
-      });
+      };
+      // CFGUX-8.6: template-seeded services are stored on the row above;
+      // provision them with the agent, as POST /agents/{id}/provision does.
+      if (agent.services != null && deps.provisioner.provisionWithServices) {
+        await deps.provisioner.provisionWithServices(agent.id, {
+          ...provisionOpts,
+          services: normalizeStoredServices(agent.services),
+        });
+      } else {
+        await deps.provisioner.provision(agent.id, provisionOpts);
+      }
     } catch (err) {
       console.error(
         "[agents] createAgent: provisioning failed, rolling back:",

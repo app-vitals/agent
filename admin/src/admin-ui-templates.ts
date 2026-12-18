@@ -275,14 +275,17 @@ export function registerAdminTemplatesRoutes(
         // An integer field takes the typed number (NaN or blank fails the
         // registry validation); a text field takes the trimmed string; every other setting is on/off.
         const type = getTemplateField(key)?.type;
+        // Services text keeps its leading indentation: only trailing space goes.
         const value =
-          type === "integer"
-            ? raw.trim() === ""
-              ? Number.NaN
-              : Number(raw)
-            : type === "text"
-              ? raw.trim()
-              : raw === "true";
+          key === "services"
+            ? raw.trimEnd()
+            : type === "integer"
+              ? raw.trim() === ""
+                ? Number.NaN
+                : Number(raw)
+              : type === "text"
+                ? raw.trim()
+                : raw === "true";
         return { kind, key, payload: { value } };
       }
       case "repo":
@@ -399,15 +402,16 @@ export function registerAdminTemplatesRoutes(
     mutate(c, "saved", async (actor, scope, form) => {
       const item = itemFromForm(form);
       const template = await findTemplate(actor, scope);
-      // The image select's "Platform default": the template carries no image.
+      // The image select's "Platform default" and an emptied services editor:
+      // the template carries no value, so the item is removed.
       if (
         item.kind === "setting" &&
-        item.key === "imageId" &&
+        (item.key === "imageId" || item.key === "services") &&
         item.payload?.value === ""
       ) {
         if (
           template?.items.some(
-            (i) => i.kind === "setting" && i.key === "imageId",
+            (i) => i.kind === "setting" && i.key === item.key,
           )
         ) {
           stageConfigAudit(
@@ -419,7 +423,7 @@ export function registerAdminTemplatesRoutes(
             actor,
             template.id,
             "setting",
-            "imageId",
+            item.key,
           );
         }
         return;

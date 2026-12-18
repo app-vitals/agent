@@ -66,6 +66,40 @@ describe("imageId registry entry (CFGUX-8.5)", () => {
   });
 });
 
+describe("services registry entry (CFGUX-8.6)", () => {
+  const f = getTemplateField("services");
+  const text = "services:\n  db:\n    image: postgres:16\n";
+  const pinned = { db: { image: "docker.io/library/postgres@sha256:abc" } };
+  test("is a text field that accepts parseable compose text only", () => {
+    expect(f?.type).toBe("text");
+    expect(f?.parse(text)).toBe(text);
+    for (const bad of ["", "  ", "services: [", "nothing: here", null, 1, {}]) {
+      expect(f?.parse(bad)).toBeUndefined();
+    }
+  });
+  test("reads the stored map (null when none) and writes the services column", () => {
+    expect(f?.read({})).toBeNull();
+    expect(f?.read({ services: null })).toBeNull();
+    expect(f?.read({ services: pinned })).toEqual(pinned);
+    expect(f?.toUpdate(pinned)).toEqual({ services: pinned });
+  });
+  test("classifies three ways on the pinned map", () => {
+    const at = (agent: unknown, recorded: unknown) =>
+      classifyTemplateSettings(
+        { services: agent },
+        { services: pinned },
+        recorded === undefined ? null : { services: recorded },
+      )[0]?.action;
+    const old = { db: { image: "docker.io/library/postgres@sha256:old" } };
+    expect(at(old, old)).toBe("apply");
+    expect(at({ other: {} }, old)).toBe("leave");
+    expect(at(null, old)).toBe("leave");
+    expect(at(pinned, old)).toBe("adopt");
+    expect(at(pinned, pinned)).toBe("unchanged");
+    expect(at(old, undefined)).toBe("leave");
+  });
+});
+
 describe("templateValuesEqual", () => {
   test("deep, key-order independent", () => {
     expect(templateValuesEqual({ a: 1, b: [1, 2] }, { b: [1, 2], a: 1 })).toBe(

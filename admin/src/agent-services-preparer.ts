@@ -17,6 +17,27 @@ export interface AgentServicesPreparerDeps {
   prisma: Pick<PrismaClient, "accountAllowedService" | "agent">;
 }
 
+/**
+ * The account's allowlist entries. Shared by the agent services save and the
+ * template apply path so both pin images the same way.
+ */
+export async function loadAllowlistEntries(
+  db: Pick<PrismaClient, "accountAllowedService">,
+  accountId: string,
+): Promise<AllowlistEntryWithHost[]> {
+  const rows = await db.accountAllowedService.findMany({
+    where: { accountId },
+    include: { registry: { select: { host: true } } },
+  });
+  return rows.map((r) => ({
+    repository: r.repository,
+    tag: r.tag,
+    digest: r.digest,
+    registryHost: r.registry.host,
+    approvedAt: r.approvedAt,
+  }));
+}
+
 /** Loads the account allowlist and prepares a services document for save. */
 export class AgentServicesPreparer {
   constructor(private readonly deps: AgentServicesPreparerDeps) {}
@@ -25,17 +46,7 @@ export class AgentServicesPreparer {
     accountId: string,
     yamlText: string,
   ): Promise<PreparedServices> {
-    const rows = await this.deps.prisma.accountAllowedService.findMany({
-      where: { accountId },
-      include: { registry: { select: { host: true } } },
-    });
-    const entries: AllowlistEntryWithHost[] = rows.map((r) => ({
-      repository: r.repository,
-      tag: r.tag,
-      digest: r.digest,
-      registryHost: r.registry.host,
-      approvedAt: r.approvedAt,
-    }));
+    const entries = await loadAllowlistEntries(this.deps.prisma, accountId);
     return prepareServicesForSave(yamlText, entries);
   }
 

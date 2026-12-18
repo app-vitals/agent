@@ -64,6 +64,7 @@ import {
   registerAdminAllowedServicesRoutes,
 } from "./admin-ui-allowed-services.ts";
 import {
+  agentServicesSource,
   type ParsedServicesRejection,
   parseServicesRejection,
 } from "./admin-ui-allowed-services-pages.ts";
@@ -3943,6 +3944,10 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
             ? {
                 servicesCard: {
                   text: servicesToComposeText(toServicesMap(agent.services)),
+                  source: agentServicesSource(
+                    agent.services ?? null,
+                    agent.templateApplied,
+                  ),
                   accountId: agent.accountId ?? null,
                   canConfigureAccount:
                     c.var.isAdmin ||

@@ -1741,6 +1741,11 @@ export type { TemplateSettingClassification };
 
 /** A setting value for display: on/off for booleans, else its JSON text. */
 function formatSettingValue(v: unknown): string {
+  // CFGUX-8.6: a services map shows as its service names, not its JSON.
+  if (v !== null && typeof v === "object" && !Array.isArray(v)) {
+    const names = Object.keys(v);
+    return names.length > 0 ? names.join(", ") : "none";
+  }
   return typeof v === "boolean" ? (v ? "on" : "off") : JSON.stringify(v);
 }
 
@@ -1756,6 +1761,7 @@ export const TEMPLATE_SETTING_LABELS: Record<TemplateSettingKey, string> = {
   cleanupAfterDays: "Cleanup after days",
   reviewRetentionDays: "Review retention days",
   imageId: "Agent image",
+  services: "Services",
 };
 
 export function renderAgentDetailPage(

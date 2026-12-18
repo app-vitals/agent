@@ -231,7 +231,8 @@ type SettingGroup =
   | "restrict-slack"
   | "review-on-request"
   | "policy-settings"
-  | "image";
+  | "image"
+  | "services";
 
 /** The policy fields the Policy section's settings card edits (CFGUX-8.3). */
 const POLICY_SETTING_KEYS: string[] = [
@@ -277,6 +278,14 @@ const SETTING_CARDS: Record<
     key: "Setting",
     ph: "imageId",
     keys: ["imageId"],
+  },
+  services: {
+    id: "template-setting-services",
+    title:
+      "Services (compose-style; every image must be on the account's allowed services; Sync updates agents that still hold the last applied services)",
+    key: "Setting",
+    ph: "services",
+    keys: ["services"],
   },
   "policy-settings": {
     id: "template-setting-policy",
@@ -461,6 +470,29 @@ function imageCard(o: TemplatesPageOpts): string {
     </div>`;
 }
 
+/**
+ * CFGUX-8.6: the services editor on the Environment & repos card: the same
+ * compose-style text as the agent Services card. Saving it empty removes the
+ * item; the text is checked against the account allowlist on save.
+ */
+function servicesCard(o: TemplatesPageOpts): string {
+  const card = SETTING_CARDS.services;
+  const current = str(
+    o.items.find((i) => i.kind === "setting" && i.key === "services")?.payload
+      .value,
+  );
+  return `<div class="card" id="${card.id}">
+      <div class="card-title">${card.title}</div>
+      <form method="POST" action="${BASE}/items" class="template-item" data-kind="setting" data-key="services" style="display:grid;gap:6px;max-width:640px">
+        ${scopeFields(o)}<input type="hidden" name="kind" value="setting" /><input type="hidden" name="key" value="services" />
+        <label class="form-label" for="template-services">Services</label>
+        <textarea id="template-services" name="value" class="form-input mono" rows="10" placeholder="services:&#10;  db:&#10;    image: postgres:16">${escapeHtml(current)}</textarea>
+        <p class="help-text">Leave empty to remove. Images are pinned to the account's approved digests when an agent is created or synced.</p>
+        <div><button type="submit" class="btn btn-primary">Save services</button></div>
+      </form>
+    </div>`;
+}
+
 interface TemplateCardSpec {
   kind: TemplateItemRow["kind"];
   group?: SettingGroup;
@@ -478,6 +510,7 @@ const TEMPLATE_SECTIONS: {
       { kind: "env" },
       { kind: "repo" },
       { kind: "setting", group: "image" },
+      { kind: "setting", group: "services" },
     ],
   },
   {
@@ -504,7 +537,15 @@ const TEMPLATE_SECTIONS: {
 function sectionsHtml(o: TemplatesPageOpts): string {
   return TEMPLATE_SECTIONS.map(
     (s) =>
-      `<h2 class="settings-section-title" id="template-section-${s.section}">${escapeHtml(AGENT_SECTION_LABELS[s.section])}</h2>\n${s.cards.map((c) => (c.group === "image" ? imageCard(o) : kindCard(o, c.kind, c.group))).join("\n")}`,
+      `<h2 class="settings-section-title" id="template-section-${s.section}">${escapeHtml(AGENT_SECTION_LABELS[s.section])}</h2>\n${s.cards
+        .map((c) =>
+          c.group === "image"
+            ? imageCard(o)
+            : c.group === "services"
+              ? servicesCard(o)
+              : kindCard(o, c.kind, c.group),
+        )
+        .join("\n")}`,
   ).join("\n");
 }
 

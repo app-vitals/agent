@@ -178,9 +178,9 @@ export const AGENT_TEMPLATE_COVERAGE: readonly TemplateCoverageEntry[] = [
   {
     name: "services",
     kind: "column",
-    status: "planned",
+    status: "template",
     tab: "environment",
-    reason: "Re-validated against the account allowlist at apply time",
+    registryField: "services",
   },
   {
     name: "repos",

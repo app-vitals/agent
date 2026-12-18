@@ -18,6 +18,7 @@ import {
   type SettingsNav,
 } from "./admin-ui-settings-layout.ts";
 import { escapeHtml } from "./admin-ui-styles.ts";
+import { templateValuesEqual } from "./agent-template-fields.ts";
 import { formatImageReference } from "./allowed-service-reference.ts";
 import type {
   ServiceReadiness,
@@ -223,6 +224,32 @@ export interface AgentServicesCardOptions {
   resetNotice?: string;
   /** Failure shown after a reset (AENV-3.4). */
   resetError?: string;
+  /** CFGUX-8.6: where the current services come from; omitted means no label. */
+  source?: AgentServicesSource;
+}
+
+/** The Template/Custom label of the agent's services. */
+export type AgentServicesSource = "template" | "custom";
+
+/**
+ * Template when the agent still holds the services map the template last
+ * applied, Custom otherwise (also with no services or no applied record).
+ */
+export function agentServicesSource(
+  services: unknown,
+  templateApplied: unknown,
+): AgentServicesSource {
+  const record =
+    templateApplied &&
+    typeof templateApplied === "object" &&
+    !Array.isArray(templateApplied)
+      ? (templateApplied as Record<string, unknown>)
+      : {};
+  return services !== null &&
+    typeof services === "object" &&
+    templateValuesEqual(services, record.services)
+    ? "template"
+    : "custom";
 }
 
 const READINESS_LABELS: Record<ServiceReadinessState, string> = {
@@ -277,8 +304,11 @@ export function renderAgentServicesCard(
             : ""
       }</div>`
     : "";
+  const sourceBadge = opts.source
+    ? ` <span class="badge ${opts.source === "template" ? "badge-template" : "badge-custom"}" data-services-source="${opts.source}">${opts.source === "template" ? "Template" : "Custom"}</span>`
+    : "";
   return `<div class="card" id="agent-services-card">
-      <div class="card-title">Services${renderHelpTip("agent-services", "Services")}</div>
+      <div class="card-title">Services${renderHelpTip("agent-services", "Services")}${sourceBadge}</div>
       ${error}
       ${readinessList(agentId, opts)}
       <p class="help-text">Compose-style block of sidecar services (image, environment, ports, command, healthcheck, volumes). Every image must be on the account's allowed services; saved images are pinned to the approved digest. Leave empty to clear.</p>

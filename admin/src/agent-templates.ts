@@ -22,6 +22,7 @@ import { z } from "zod";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import type { AccountImageService } from "./account-images.ts";
 import { requireSettingAccount } from "./account-scoped-settings.ts";
+import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import { getTemplateField } from "./agent-template-fields.ts";
 import { assertTemplateRepoKey } from "./agent-template-repos.ts";
 import {
@@ -277,6 +278,32 @@ export async function assertTemplateImagesInAccount(
   }
 }
 
+/**
+ * CFGUX-8.6: throws UnprocessableEntityError (422) unless every `services`
+ * setting among `items` parses and passes the account allowlist, through the
+ * same preparer the agent API uses. With no preparer wired, services cannot be
+ * templated at all.
+ */
+export async function assertTemplateServicesAllowed(
+  items: readonly { kind: string; key: string; payload: unknown }[],
+  accountId: string,
+  services: Pick<AgentServicesPreparer, "prepare"> | undefined,
+): Promise<void> {
+  for (const item of items) {
+    if (item.kind !== "setting" || item.key !== "services") continue;
+    const text = (item.payload as { value?: unknown }).value;
+    if (typeof text !== "string") continue;
+    if (!services) {
+      throw new UnprocessableEntityError(
+        "services templates are not configured on this deployment",
+      );
+    }
+    const prepared = await services.prepare(accountId, text);
+    if (!prepared.ok)
+      throw new UnprocessableEntityError(prepared.rejection.error);
+  }
+}
+
 // ─── Service ──────────────────────────────────────────────────────────────────
 
 type TemplateRow = {
@@ -323,6 +350,12 @@ export class AgentTemplateService {
      * setting is rejected.
      */
     private accountImages?: Pick<AccountImageService, "get">,
+    /**
+     * CFGUX-8.6: the agent API's services preparer, so a template can only
+     * carry services that parse and pass its account's allowlist. Optional
+     * (additive); absent means a services setting is rejected.
+     */
+    private servicesPreparer?: Pick<AgentServicesPreparer, "prepare">,
   ) {}
 
   /** Best-effort fan-out: the template write already committed. */
@@ -517,6 +550,11 @@ export class AgentTemplateService {
 
     await this.assertAccountExists(accountId);
     await assertTemplateImagesInAccount(items, accountId, this.accountImages);
+    await assertTemplateServicesAllowed(
+      items,
+      accountId,
+      this.servicesPreparer,
+    );
 
     let outcome: { template: TemplateView; created: boolean };
     try {
@@ -586,6 +624,11 @@ export class AgentTemplateService {
       [item],
       existing.accountId,
       this.accountImages,
+    );
+    await assertTemplateServicesAllowed(
+      [item],
+      existing.accountId,
+      this.servicesPreparer,
     );
     const prior = existing.items.find(
       (it) => it.kind === item.kind && it.key === item.key,
@@ -677,6 +720,11 @@ export class AgentTemplateService {
 
     await this.assertAccountExists(accountId);
     await assertTemplateImagesInAccount(items, accountId, this.accountImages);
+    await assertTemplateServicesAllowed(
+      items,
+      accountId,
+      this.servicesPreparer,
+    );
     const result = await this.prisma.$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT pg_advisory_xact_lock(${MANAGED_ITEMS_LOCK_KEY}::bigint)::text`;
