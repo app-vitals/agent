@@ -282,16 +282,32 @@ describe("Configured card on the agent Overview", () => {
     expect(heading(html)).toBe("Configured: 1 area needs attention");
   });
 
-  it.each([
-    ["owner", "owner"],
-    ["member", "member"],
-  ] as const)("a %s sees the same card as a platform admin", async (_n, v) => {
-    const state: State = { slack: false, missingRequiredEnv: ["K"] };
-    expect(rows(await overview(state, v))).toEqual(
-      rows(await overview(state, "admin")),
+  const STATES: Array<[string, State]> = [
+    ["fully set up", { allowlists: true }],
+    ["Slack unconnected", { slack: false }],
+    ["missing required env", { missingRequiredEnv: ["K"] }],
+    ["MCP server needing authorization", { mcp: [{ authType: "oauth" }] }],
+    ["detached from template", { detached: true }],
+    ["template fields differ", { drift: true }],
+    ["several attention rows", { slack: false, missingRequiredEnv: ["K"] }],
+  ];
+
+  describe.each(["owner", "member"] as const)("a %s", (viewer) => {
+    it.each(STATES)(
+      "sees the same card as a platform admin: %s",
+      async (_name, state) => {
+        const asViewer = await overview(state, viewer);
+        const asAdmin = await overview(state, "admin");
+        expect(rows(asViewer)).toEqual(rows(asAdmin));
+        expect(heading(asViewer)).toBe(heading(asAdmin));
+        expect(Object.keys(rows(asViewer)).length).toBeGreaterThan(0);
+      },
     );
-    expect(heading(await overview(state, v))).toBe(
-      "Configured: 2 areas need attention",
-    );
+  });
+
+  it("counts attention rows in the heading", async () => {
+    expect(
+      heading(await overview({ slack: false, missingRequiredEnv: ["K"] })),
+    ).toBe("Configured: 2 areas need attention");
   });
 });
