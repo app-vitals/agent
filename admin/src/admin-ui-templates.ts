@@ -51,6 +51,38 @@ export function phaseMethodologyPayloadFromForm(form: FormData): {
 }
 
 /**
+ * CFGUX-10.6: maps the credentialRoute form fields to the item payload
+ * (pure). The literal is write-only: typed text is the new value; a blank
+ * field with the keep flag (posted for a saved route) sends the mask, which
+ * keeps the stored value; a blank field otherwise omits it (the service
+ * answers 422).
+ */
+export function credentialRoutePayloadFromForm(
+  form: FormData,
+): Record<string, unknown> {
+  const text = (k: string) => form.get(k)?.toString() ?? "";
+  const list = (raw: string, sep: RegExp) =>
+    raw
+      .split(sep)
+      .map((v) => v.trim())
+      .filter((v) => v !== "");
+  const typed = text("credentialValue");
+  const payload: Record<string, unknown> = {
+    // `routeKind`: the form's own `kind` field is the template item kind.
+    kind: text("routeKind").trim(),
+    upstream: text("upstream").trim(),
+    policy: {
+      methods: list(text("methods"), /[,\s]+/),
+      paths: list(text("paths"), /\r?\n/),
+    },
+    enabled: form.get("enabled") !== null,
+  };
+  if (typed !== "") payload.credentialValue = typed;
+  else if (form.get("keepCredential") !== null) payload.credentialValue = "***";
+  return payload;
+}
+
+/**
  * CFGUX-10.3: maps the mcpServer form fields to the item payload (pure).
  * Fields the transport does not use are dropped so the agent API rules see
  * only what applies; credentials are `NAME=value` lines and settings JSON.
@@ -378,11 +410,7 @@ export function registerAdminTemplatesRoutes(
       case "mcpServer":
         return { kind, key, payload: mcpServerPayloadFromForm(form) };
       case "credentialRoute":
-        // CFGUX-10.5: set through PUT /templates until the editor ships.
-        throw new ApiError(
-          422,
-          "credential routes are not editable on this page yet; use the templates API",
-        );
+        return { kind, key, payload: credentialRoutePayloadFromForm(form) };
       case "phaseMethodology":
         return {
           kind,

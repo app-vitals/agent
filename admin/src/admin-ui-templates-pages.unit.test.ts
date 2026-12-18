@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from "bun:test";
 import {
+  credentialRoutePayloadFromForm,
   mcpServerPayloadFromForm,
   phaseMethodologyPayloadFromForm,
 } from "./admin-ui-templates.ts";
@@ -292,6 +293,7 @@ describe("renderTemplatesPage section grouping (config-ux 6.4)", () => {
       "template-cron",
       "template-section-environment",
       "template-env",
+      "template-credentialRoute",
       "template-section-integrations",
       "template-tool",
       "template-plugin",
@@ -315,6 +317,7 @@ describe("renderTemplatesPage section grouping (config-ux 6.4)", () => {
       "template-plugin",
       "template-marketplace",
       "template-mcpServer",
+      "template-credentialRoute",
       "template-github-app-permissions",
       "template-setting-restrict-slack",
       "template-setting-review-on-request",
@@ -785,5 +788,119 @@ describe("mcpServerPayloadFromForm", () => {
         form({ transport: "builtin", settings: "{nope" }),
       ),
     ).toThrow("settings must be a JSON object");
+  });
+});
+
+describe("renderTemplatesPage credential route editor (CFGUX-10.6)", () => {
+  const SECRET = "unit-route-literal-5e1a";
+  const route = {
+    kind: "credentialRoute" as const,
+    key: "widgets",
+    payload: {
+      kind: "http",
+      upstream: "https://api.example.com",
+      policy: { methods: ["GET", "POST"], paths: ["/v1/**", "/health"] },
+      enabled: true,
+      // The service masks the literal; a leaked real value must not render.
+      credentialValue: SECRET,
+    },
+  };
+  const html = renderTemplatesPage({
+    ...base,
+    templateExists: true,
+    items: [route],
+  });
+
+  it("renders the card once, under Environment & repos", () => {
+    expect(html.split('id="template-credentialRoute"').length - 1).toBe(1);
+    const env = html.indexOf('id="template-section-environment"');
+    const card = html.indexOf('id="template-credentialRoute"');
+    const next = html.indexOf('id="template-section-integrations"');
+    expect(card).toBeGreaterThan(env);
+    expect(card).toBeLessThan(next);
+  });
+
+  it("shows the editable fields of a saved route", () => {
+    expect(html).toContain('data-kind="credentialRoute" data-key="widgets"');
+    expect(html).toContain('value="https://api.example.com"');
+    expect(html).toContain('value="GET,POST"');
+    expect(html).toContain("/v1/**\n/health");
+    expect(html).toContain('<option value="http" selected>');
+    expect(html).toMatch(/name="enabled" value="1" checked/);
+  });
+
+  it("never renders or prefills the literal, and keeps it when blank", () => {
+    expect(html).not.toContain(SECRET);
+    expect(html).toMatch(/<input[^>]*name="credentialValue"[^>]*>/);
+    expect(html).not.toMatch(/name="credentialValue"[^>]*value=/);
+    expect(html).toContain("data-saved-credential");
+    expect(html).toContain(
+      '<input type="hidden" name="keepCredential" value="1" />',
+    );
+    expect(html).toContain("Leave blank to keep the saved credential");
+  });
+
+  it("shows the sharing and broker notice", () => {
+    expect(html).toContain('id="template-route-credential-notice"');
+    expect(html).toContain("every agent in this account");
+    expect(html).toContain("broker");
+    expect(html).toContain("never sees it");
+  });
+
+  it("the add form has no keep flag and takes a new literal", () => {
+    const empty = renderTemplatesPage(base);
+    expect(empty).toContain('id="template-credentialRoute"');
+    expect(empty).toContain("Add credential route");
+    expect(empty).not.toContain('name="keepCredential"');
+    expect(empty).toContain('name="credentialValue"');
+  });
+});
+
+describe("credentialRoutePayloadFromForm (CFGUX-10.6)", () => {
+  const build = (fields: Record<string, string>, keep = false) => {
+    const f = new FormData();
+    for (const [k, v] of Object.entries(fields)) f.set(k, v);
+    if (keep) f.set("keepCredential", "1");
+    return credentialRoutePayloadFromForm(f);
+  };
+  const fields = {
+    routeKind: "http",
+    upstream: " https://api.example.com ",
+    methods: "GET, POST",
+    paths: "/v1/**\r\n/health\n",
+    enabled: "1",
+  };
+
+  it("maps the fields and a typed literal", () => {
+    expect(build({ ...fields, credentialValue: "tok" })).toEqual({
+      kind: "http",
+      upstream: "https://api.example.com",
+      policy: { methods: ["GET", "POST"], paths: ["/v1/**", "/health"] },
+      enabled: true,
+      credentialValue: "tok",
+    });
+  });
+
+  it("a blank literal with the keep flag sends the mask", () => {
+    expect(
+      build({ ...fields, credentialValue: "" }, true).credentialValue,
+    ).toBe("***");
+  });
+
+  it("typed text beats the keep flag", () => {
+    expect(
+      build({ ...fields, credentialValue: "new" }, true).credentialValue,
+    ).toBe("new");
+  });
+
+  it("a blank literal without the flag omits it (the service answers 422)", () => {
+    expect("credentialValue" in build({ ...fields, credentialValue: "" })).toBe(
+      false,
+    );
+  });
+
+  it("an unchecked enabled box is false", () => {
+    const { enabled: _e, ...rest } = fields;
+    expect(build(rest).enabled).toBe(false);
   });
 });

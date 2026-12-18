@@ -81,7 +81,9 @@ beforeAll(async () => {
   );
 });
 
-function setup(opts: { scope?: CallerScope } = {}) {
+function setup(
+  opts: { scope?: CallerScope; routes?: AgentCredentialRouteView[] } = {},
+) {
   const base = makeMockDeps();
   const deps = makeMockDeps({
     ...(opts.scope
@@ -95,7 +97,7 @@ function setup(opts: { scope?: CallerScope } = {}) {
       }),
     },
     agentCredentialRouteService: {
-      list: async () => ROUTES,
+      list: async () => opts.routes ?? ROUTES,
     },
   });
   return { app: createAdminUIApp(deps) };
@@ -105,6 +107,50 @@ const page = (app: ReturnType<typeof setup>["app"], c = cookie) =>
   app.request(`/admin/agents/${AGENT_ID}/environment`, {
     headers: { Cookie: `admin_session=${c}` },
   });
+
+describe("Credential routes card labels (CFGUX-10.6)", () => {
+  const labelled = [
+    view({ id: "r-t", name: "from-template", source: "template" }),
+    view({ id: "r-c", name: "by-hand", source: "custom" }),
+    view({
+      id: "platform:chat",
+      name: "chat",
+      upstream: "http://chat.example.svc:3000",
+      credentialSource: "platform:chat",
+      hasLiteral: false,
+    }),
+  ];
+
+  it("shows Template or Custom on custom rows for every viewer, never on platform routes", async () => {
+    const cases = [
+      { c: cookie, admin: true, scope: undefined },
+      ...(["owner", "member"] as const).map((role) => ({
+        c: memberCookie,
+        admin: false,
+        scope: {
+          kind: "scoped",
+          accountId: "acct-1",
+          agentIds: [AGENT_ID],
+          role,
+        } as CallerScope,
+      })),
+    ];
+    for (const { c, admin, scope } of cases) {
+      const { app } = setup({ routes: labelled, scope });
+      const html = await (await page(app, c)).text();
+      const card = html.slice(html.indexOf('id="credential-routes-card"'));
+      expect(card).toMatch(
+        /data-credential-route="from-template"[\s\S]*?data-source="template"/,
+      );
+      expect(card).toMatch(
+        /data-credential-route="by-hand"[\s\S]*?data-source="custom"/,
+      );
+      expect(card.match(/data-source=/g)?.length).toBe(2);
+      expect(card.includes("Platform-managed routes")).toBe(admin);
+      expect(html).not.toContain(LITERAL_SECRET);
+    }
+  });
+});
 
 describe("Credential routes card", () => {
   it("lists each route with kind, upstream, source, origin and availability, never a value", async () => {
