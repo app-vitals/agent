@@ -73,6 +73,45 @@ describe("parseRouteMigrationArgs", () => {
   });
 });
 
+describe("planAgentRoutes platform sources", () => {
+  it("converts allowlisted agent-env keys, with or without an env value", () => {
+    const plan = planAgentRoutes(
+      [
+        route("r1", "agent-env", "SLACK_BOT_TOKEN"),
+        route("r2", "agent-env", "GROQ_API_KEY"),
+        route("r3", "agent-env", "SLACK_APP_TOKEN"),
+      ],
+      [env("SLACK_BOT_TOKEN", "v")],
+      new Map(),
+      "migrate",
+      true,
+    );
+    expect([...plan.convert]).toEqual([
+      ["r1", "slack-bot"],
+      ["r2", "groq"],
+    ]);
+    expect(plan.migrate.size).toBe(0);
+    expect(plan.unresolvable).toBe(1);
+    expect(plan.clear).toEqual([]);
+  });
+
+  it("rollback reverts platform routes to agent-env:KEY", () => {
+    const plan = planAgentRoutes(
+      [
+        route("r1", "platform", "elevenlabs"),
+        route("r2", "platform", "nope"),
+        route("r3", "platform", "groq"),
+      ],
+      [env("ELEVENLABS_API_KEY", "v")],
+      new Map(),
+      "rollback",
+      false,
+    );
+    // r3 has no env key in the bundle (user-created): left on platform.
+    expect([...plan.revert]).toEqual([["r1", "ELEVENLABS_API_KEY"]]);
+  });
+});
+
 describe("planAgentRoutes", () => {
   it("migrates routes whose env var is set and counts the rest as unresolvable", () => {
     const plan = planAgentRoutes(

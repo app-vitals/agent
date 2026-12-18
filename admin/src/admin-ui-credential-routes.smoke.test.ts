@@ -314,6 +314,27 @@ describe("Credential routes card: managing custom routes", () => {
     expect(html).not.toContain(NEW_SECRET);
   });
 
+  it("creates a platform route and drops any submitted secret", async () => {
+    const { app, calls } = manageSetup();
+    const res = await app.request(
+      base,
+      post(base, {
+        name: "voice",
+        kind: "http",
+        upstream: "https://api.groq.com",
+        methods: "POST",
+        paths: "/**",
+        platformCredential: "groq",
+        credentialValue: NEW_SECRET,
+      }),
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).not.toContain(NEW_SECRET);
+    const input = calls[0]?.args[0] as Record<string, unknown>;
+    expect(input.credentialSource).toBe("platform:groq");
+    expect(input).not.toHaveProperty("credentialValue");
+  });
+
   it("shows a 422 inline and keeps the secret out of the redirect", async () => {
     const { app } = manageSetup();
     const res = await app.request(

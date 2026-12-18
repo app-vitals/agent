@@ -1,11 +1,13 @@
 /**
  * lib/credential-source.ts
  *
- * The `platform:<name>` credential source. It is carried only by the routes
- * the platform generates (task-store, admin, chat); stored custom routes keep
- * using `agent-env:KEY`. Each platform source names the env var that holds the
- * token (so child-env can blank it) and whether the runtime's own env may back
- * it when the agent env bundle has no value.
+ * The `platform:<name>` credential source. The generated routes (task-store,
+ * admin, chat) carry the generated names; a stored custom route may name only
+ * the runtime-held credentials (slack-bot, groq, elevenlabs), which the admin
+ * resolves from the runtime credential record first and the env bundle second.
+ * Each platform source names the env var that holds the token (so child-env
+ * can blank it) and whether the runtime's own env may back it when the agent
+ * env bundle has no value.
  */
 
 export const PLATFORM_SOURCE_PREFIX: string = "platform:";
@@ -16,6 +18,11 @@ export interface PlatformCredentialSource {
   tokenVar: string;
   /** True when the runtime's pod env may supply the value. */
   runtimeFallback: boolean;
+  /**
+   * Set only for the names a custom route may use: the runtime credential
+   * record name (the same as tokenVar).
+   */
+  runtimeCredential?: string;
 }
 
 export const PLATFORM_CREDENTIAL_SOURCES: Readonly<
@@ -27,7 +34,41 @@ export const PLATFORM_CREDENTIAL_SOURCES: Readonly<
   },
   admin: { tokenVar: "SHIPWRIGHT_AGENT_TOOLS_API_KEY", runtimeFallback: false },
   chat: { tokenVar: "SHIPWRIGHT_CHAT_SERVICE_TOKEN", runtimeFallback: true },
+  "slack-bot": {
+    tokenVar: "SLACK_BOT_TOKEN",
+    runtimeFallback: false,
+    runtimeCredential: "SLACK_BOT_TOKEN",
+  },
+  groq: {
+    tokenVar: "GROQ_API_KEY",
+    runtimeFallback: false,
+    runtimeCredential: "GROQ_API_KEY",
+  },
+  elevenlabs: {
+    tokenVar: "ELEVENLABS_API_KEY",
+    runtimeFallback: false,
+    runtimeCredential: "ELEVENLABS_API_KEY",
+  },
 };
+
+/** The platform names a custom route may use (runtime-held credentials). */
+export const CUSTOM_PLATFORM_SOURCE_NAMES: readonly string[] = Object.entries(
+  PLATFORM_CREDENTIAL_SOURCES,
+)
+  .filter(([, p]) => p.runtimeCredential !== undefined)
+  .map(([name]) => name);
+
+/**
+ * The custom-route platform name for an env key (`SLACK_BOT_TOKEN` ->
+ * `slack-bot`), or null when the key is not an allowlisted runtime credential.
+ */
+export function customPlatformNameForKey(key: string): string | null {
+  return (
+    CUSTOM_PLATFORM_SOURCE_NAMES.find(
+      (n) => PLATFORM_CREDENTIAL_SOURCES[n].runtimeCredential === key,
+    ) ?? null
+  );
+}
 
 /** The platform source for `name`, or null when unknown. */
 export function platformCredentialSource(

@@ -70,6 +70,17 @@ describe("toCredentialRouteItem: env-backed sources", () => {
     envKeys: new Set(["SHIPWRIGHT_TASK_STORE_TOKEN"]),
     hasGithubApp: false,
   };
+  it("platform route is available from the runtime record alone", () => {
+    const input = {
+      envKeys: new Set<string>(),
+      runtimeCredentialNames: new Set(["GROQ_API_KEY"]),
+      hasGithubApp: false,
+    };
+    expect(
+      toCredentialRouteItem(httpView("platform:groq"), input).available,
+    ).toBe(true);
+  });
+
   const without = { envKeys: new Set(["OTHER"]), hasGithubApp: false };
 
   for (const source of [
@@ -244,6 +255,35 @@ describe("renderCredentialRoutesCard: manage controls", () => {
     expect(html).toContain("GET,POST");
   });
 
+  it("add form offers the allowlisted platform credentials as a dropdown", () => {
+    const html = renderCredentialRoutesCard([], false, OPTS);
+    expect(html).toContain('<select name="platformCredential"');
+    for (const n of ["slack-bot", "groq", "elevenlabs"]) {
+      expect(html).toContain(`<option value="${n}">platform:${n}</option>`);
+    }
+    expect(html).not.toContain("slack-app");
+  });
+
+  it("shows a platform source on a custom route as available when its var is set", () => {
+    const item = toCredentialRouteItem(
+      {
+        id: "r-9",
+        name: "slack",
+        kind: "http",
+        upstream: "https://slack.com",
+        credentialSource: "platform:slack-bot",
+        hasLiteral: false,
+        policy: { methods: ["POST"], paths: ["/api/**"] },
+      } as never,
+      { envKeys: new Set(["SLACK_BOT_TOKEN"]), hasGithubApp: false },
+    );
+    expect(item.available).toBe(true);
+    expect(item.generated).toBe(false);
+    expect(renderCredentialRoutesCard([item], false, OPTS)).toContain(
+      "platform:slack-bot",
+    );
+  });
+
   it("renders no controls without canManage", () => {
     const html = renderCredentialRoutesCard([custom], false, {
       ...OPTS,
@@ -286,6 +326,15 @@ describe("renderCredentialRoutesCard: manage controls", () => {
     expect(renderCredentialRoutesCard([custom], false, OPTS)).not.toContain(
       "credential-routes-error",
     );
+  });
+});
+
+describe("readCredentialRouteForm platform", () => {
+  it("reads the platform dropdown choice", () => {
+    const f = new FormData();
+    f.set("name", "slack");
+    f.set("platformCredential", " groq ");
+    expect(readCredentialRouteForm(f).platformCredential).toBe("groq");
   });
 });
 
