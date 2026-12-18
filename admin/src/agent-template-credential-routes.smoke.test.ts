@@ -113,7 +113,7 @@ function prismaDouble() {
   return { prisma: prisma as unknown as PrismaClient, items };
 }
 
-function setup() {
+function setup(viewer: "admin" | "owner" | "member" = "admin") {
   const crypto = makeStrictTokenCrypto("cd".repeat(32));
   if (!crypto) throw new Error("test crypto");
   const { prisma, items } = prismaDouble();
@@ -157,7 +157,7 @@ function setup() {
   const ui = new Hono<AdminUIEnv>();
   const requireAuth = (async (c, next) => {
     c.set("userEmail", "u@x.com");
-    c.set("isAdmin", true);
+    c.set("isAdmin", viewer === "admin");
     await next();
   }) as MiddlewareHandler<AdminUIEnv>;
   registerAdminTemplatesRoutes(ui, {
@@ -165,10 +165,15 @@ function setup() {
     templateService: service,
     callerScopeResolver: async () => ({
       kind: "scoped",
-      accountId: null,
+      accountId: viewer === "admin" ? null : "acct-1",
       agentIds: [],
     }),
-    members: { getByEmail: async () => null as never },
+    members: {
+      getByEmail: async () =>
+        (viewer === "admin"
+          ? null
+          : { role: viewer, accountId: "acct-1" }) as never,
+    },
     accounts: {
       listWithCounts: async () => [{ id: "acct-1", name: "Acme" }] as never,
       getWithCounts: async (id: string) => ({ id, name: "Acme" }) as never,
@@ -204,6 +209,13 @@ const form = (fields: Record<string, string>) => ({
   headers: { "Content-Type": "application/x-www-form-urlencoded" },
   body: new URLSearchParams(fields).toString(),
 });
+const ROUTE_FIELDS = {
+  routeKind: "http",
+  upstream: "https://api.example.com",
+  methods: "GET",
+  paths: "/v1/**",
+  enabled: "1",
+};
 const ROUTE_ITEM = {
   kind: "credentialRoute",
   key: "widgets",
@@ -363,19 +375,113 @@ describe("credentialRoute template literal smoke", () => {
     expect(page.status).toBe(200);
     expect(await page.text()).not.toContain(SECRET);
 
-    // The page has no credential route editor yet; a post is a 422 that
-    // does not echo the submitted value.
+    // A rejected post (a platform-generated name) is a 422 that does not
+    // echo the submitted value.
     const rejected = await ui.request(
       `${base}/items`,
       form({
         accountId: "acct-1",
         specialty: "",
         kind: "credentialRoute",
-        key: "widgets",
+        key: "task-store",
+        ...ROUTE_FIELDS,
         credentialValue: SECRET,
       }),
     );
     expect(rejected.status).toBe(422);
     expect(await rejected.text()).not.toContain(SECRET);
+  });
+});
+
+describe("credential route editor routes per viewer (CFGUX-10.6)", () => {
+  const base = "/admin/settings/templates";
+  const fields = (extra: Record<string, string> = {}) => ({
+    accountId: "acct-1",
+    specialty: "",
+    kind: "credentialRoute",
+    key: "widgets",
+    ...ROUTE_FIELDS,
+    ...extra,
+  });
+  const keepForm = (extra: Record<string, string>) => ({
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams([
+      ...Object.entries(fields(extra)),
+      ["keepCredential", "1"],
+    ]).toString(),
+  });
+
+  for (const viewer of ["admin", "owner"] as const) {
+    it(`${viewer}: saves, keeps and rotates a route, no credential in any HTML or JSON`, async () => {
+      const { ui, api, items, crypto } = setup(viewer);
+      const save = await ui.request(
+        `${base}/items`,
+        form(fields({ credentialValue: SECRET })),
+      );
+      expect(save.status).toBe(302);
+      const pageUrl = save.headers.get("location") as string;
+      let html = await (await ui.request(pageUrl)).text();
+      expect(html).toContain('id="template-route-credential-notice"');
+      expect(html).toContain("every agent in this account");
+      expect(html).toContain('data-kind="credentialRoute" data-key="widgets"');
+      expect(html).toContain("data-saved-credential");
+      expect(html).not.toContain(SECRET);
+
+      // Blank with the keep flag keeps the stored value.
+      const keep = await ui.request(
+        `${base}/items`,
+        keepForm({ credentialValue: "", upstream: "https://api2.example.com" }),
+      );
+      expect(keep.status).toBe(302);
+      const kept = items.find((i) => i.key === "widgets")?.payload as {
+        credentialValue: string;
+        upstream: string;
+      };
+      expect(kept.upstream).toStartWith("https://api2.example.com");
+      expect(crypto.decrypt(kept.credentialValue)).toBe(SECRET);
+      html = await (await ui.request(pageUrl)).text();
+      expect(html).not.toContain(SECRET);
+
+      // Typed text replaces it; neither value is ever rendered.
+      const replace = await ui.request(
+        `${base}/items`,
+        keepForm({ credentialValue: OTHER }),
+      );
+      expect(replace.status).toBe(302);
+      const replaced = items.find((i) => i.key === "widgets")?.payload as {
+        credentialValue: string;
+      };
+      expect(crypto.decrypt(replaced.credentialValue)).toBe(OTHER);
+      html = await (await ui.request(pageUrl)).text();
+      expect(html).not.toContain(OTHER);
+      expect(html).not.toContain(SECRET);
+
+      // The API view of the item is masked too.
+      const json = await api.request("/templates/t1", { headers: admin });
+      const text = await json.text();
+      expect(text).toContain('"credentialValue":"***"');
+      expect(text).not.toContain(OTHER);
+      expect(text).not.toContain(SECRET);
+    });
+  }
+
+  it("a new route without a credential is a 422", async () => {
+    const { ui } = setup("admin");
+    const res = await ui.request(`${base}/items`, form(fields()));
+    expect(res.status).toBe(422);
+  });
+
+  it("a plain member is refused the page and the save", async () => {
+    const { ui } = setup("member");
+    const page = await ui.request(`${base}?accountId=acct-1`);
+    expect(page.status).toBe(403);
+    expect(await page.text()).not.toContain(SECRET);
+    const save = await ui.request(
+      `${base}/items`,
+      form(fields({ credentialValue: SECRET })),
+    );
+    expect(save.status).toBe(403);
+    expect(await save.text()).not.toContain(SECRET);
   });
 });

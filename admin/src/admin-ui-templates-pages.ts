@@ -193,9 +193,9 @@ function itemFields(
     }
     case "repo":
     case "member":
-    // CFGUX-10.5: credential routes have no editor on this page yet (10.6).
-    case "credentialRoute":
       return "";
+    case "credentialRoute":
+      return credentialRouteFields(p, key === "");
     case "mcpServer":
       return mcpServerFields(p, key === "");
     case "phaseMethodology":
@@ -262,6 +262,43 @@ function mcpServerFields(p: Record<string, unknown>, isNew: boolean): string {
         <label>Auth ${selectOf("authType", ["none", "header", "oauth"], str(p.authType) || "none")}</label>
         ${saved}
         <label>Header credentials (${escapeHtml(credHelp)}) <textarea name="credentials" class="form-input mono" rows="2" autocomplete="off" placeholder="NAME=value"></textarea></label>
+        <label><input type="checkbox" name="enabled" value="1"${checked(p.enabled)} /> Enabled</label>`;
+}
+
+const ROUTE_SHARED_NOTICE =
+  "The credential is shared: every agent in this account that uses this template gets the same credential. The broker injects it into the agent's outbound calls, so the agent never sees it. The value is write-only: it is never shown or prefilled, and a saved route only says a credential is stored.";
+
+/**
+ * CFGUX-10.6: the fields of a credential route item. The literal is
+ * write-only: the input is never prefilled; a saved route posts a
+ * `keepCredential` flag so a blank field keeps the stored value and any
+ * text replaces it.
+ */
+function credentialRouteFields(
+  p: Record<string, unknown>,
+  isNew: boolean,
+): string {
+  const policy =
+    p.policy && typeof p.policy === "object"
+      ? (p.policy as Record<string, unknown>)
+      : {};
+  const methods = Array.isArray(policy.methods)
+    ? policy.methods.map(str).join(",")
+    : "GET";
+  const paths = Array.isArray(policy.paths) ? lines(policy.paths) : "/**";
+  const saved = !isNew && p.credentialValue !== undefined;
+  const savedNote = saved
+    ? `<div class="help-text" data-saved-credential>A credential is saved (value hidden).</div><input type="hidden" name="keepCredential" value="1" />`
+    : "";
+  const credHelp = saved
+    ? "Leave blank to keep the saved credential; any text replaces it"
+    : "write-only";
+  return `<label>Kind ${selectOf("routeKind", ["http", "git", "gh"], str(p.kind) || "http")}</label>
+        <label>Upstream URL <input name="upstream" class="form-input mono" value="${escapeHtml(str(p.upstream))}" placeholder="https://api.example.com" /></label>
+        <label>Methods (comma separated, or *) <input name="methods" class="form-input mono" value="${escapeHtml(methods)}" placeholder="GET,POST" /></label>
+        <label>Paths (one per line) <textarea name="paths" class="form-input mono" rows="2" placeholder="/v1/**">${escapeHtml(paths)}</textarea></label>
+        ${savedNote}
+        <label>Credential (${escapeHtml(credHelp)}) <input type="password" name="credentialValue" class="form-input mono" autocomplete="new-password" placeholder="secret" /></label>
         <label><input type="checkbox" name="enabled" value="1"${checked(p.enabled)} /> Enabled</label>`;
 }
 
@@ -569,6 +606,35 @@ function mcpServersCard(o: TemplatesPageOpts): string {
     </div>`;
 }
 
+/** CFGUX-10.6: the credential routes editor; the literal is write-only. */
+function credentialRoutesCard(o: TemplatesPageOpts): string {
+  const rows = o.items
+    .filter((i) => i.kind === "credentialRoute")
+    .map(
+      (
+        i,
+      ) => `<form method="POST" action="${BASE}/items" class="template-item" data-kind="credentialRoute" data-key="${escapeHtml(i.key)}" style="display:grid;gap:6px;padding:8px 0;border-bottom:1px solid var(--vos-border)">
+        ${scopeFields(o)}<input type="hidden" name="kind" value="credentialRoute" /><input type="hidden" name="key" value="${escapeHtml(i.key)}" />
+        <strong>${escapeHtml(i.key)}${managedByBadge(i)}</strong>
+        ${credentialRouteFields(i.payload, false)}
+        <div style="display:flex;gap:8px"><button type="submit" class="btn btn-primary" style="font-size:12px;padding:4px 10px">Save</button>
+        <button type="submit" formaction="${BASE}/items/delete" class="btn btn-danger" style="font-size:12px;padding:4px 10px">Remove</button></div>
+      </form>`,
+    )
+    .join("");
+  return `<div class="card" id="template-credentialRoute">
+      <div class="card-title">${KIND_COPY.credentialRoute.title}</div>
+      <div class="alert alert-warning" id="template-route-credential-notice" style="margin:8px 0">${escapeHtml(ROUTE_SHARED_NOTICE)}</div>
+      ${rows || `<p class="help-text empty-state">None yet.</p>`}
+      <form method="POST" action="${BASE}/items" class="template-add" style="display:grid;gap:6px;margin-top:12px;max-width:480px">
+        ${scopeFields(o)}<input type="hidden" name="kind" value="credentialRoute" />
+        <label>Name <input name="key" class="form-input" required placeholder="${KIND_COPY.credentialRoute.ph}" /></label>
+        ${credentialRouteFields({ kind: "http", enabled: true }, true)}
+        <div><button type="submit" class="btn btn-primary">Add credential route</button></div>
+      </form>
+    </div>`;
+}
+
 const SLACK_NOTE =
   "The built-in Slack entry works once the agent has its own Slack connection (its bot token). Without one the runtime skips the entry with a log line: the agent still starts and no Slack tool is offered. Channel ids belong to the shared Slack workspace, so the same ids apply to every agent that follows this template.";
 
@@ -715,6 +781,7 @@ const TEMPLATE_SECTIONS: {
       { kind: "repo" },
       { kind: "setting", group: "image" },
       { kind: "setting", group: "services" },
+      { kind: "credentialRoute" },
     ],
   },
   {
@@ -758,7 +825,9 @@ function sectionsHtml(o: TemplatesPageOpts): string {
                 ? allowlistCard(o)
                 : c.kind === "mcpServer"
                   ? `${mcpServersCard(o)}\n${slackCard(o)}`
-                  : kindCard(o, c.kind, c.group),
+                  : c.kind === "credentialRoute"
+                    ? credentialRoutesCard(o)
+                    : kindCard(o, c.kind, c.group),
         )
         .join("\n")}`,
   ).join("\n");

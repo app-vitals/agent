@@ -42,6 +42,8 @@ export interface CredentialRouteItem {
   generated: boolean;
   /** A credential is available now (never its value). */
   available: boolean;
+  /** CFGUX-10.6: where the row comes from; absent reads as custom. */
+  source?: "template" | "custom";
 }
 
 /** What the page knows about an agent, to judge credential availability. */
@@ -83,6 +85,7 @@ export function toCredentialRouteItem(
     credentialSource: source,
     generated: view.id.startsWith(PLATFORM_CREDENTIAL_ROUTE_ID_PREFIX),
     available,
+    source: view.source === "template" ? "template" : "custom",
   };
 }
 
@@ -119,6 +122,14 @@ function routeFields(r?: CredentialRouteItem): string {
         ${valueField}`;
 }
 
+/** CFGUX-10.6: Template or Custom label of a stored (non-generated) row. */
+function sourceBadge(r: CredentialRouteItem): string {
+  if (r.generated) return "";
+  return r.source === "template"
+    ? ` <span data-source="template" class="badge badge-template">Template</span>`
+    : ` <span data-source="custom" class="badge badge-gray">Custom</span>`;
+}
+
 function renderRow(
   r: CredentialRouteItem,
   opts: CredentialRoutesCardOptions | undefined,
@@ -141,7 +152,7 @@ function renderRow(
   }
   const actionCell = editable && opts?.canManage ? `<td>${actions}</td>` : "";
   return `<tr data-credential-route="${escapeHtml(r.name)}">
-              <td>${escapeHtml(r.name)}</td>
+              <td>${escapeHtml(r.name)}${sourceBadge(r)}</td>
               <td>${escapeHtml(r.kind)}</td>
               <td>${escapeHtml(r.upstream)}</td>
               <td>${escapeHtml(r.credentialSource)}</td>

@@ -348,3 +348,80 @@ describe("readCredentialRouteForm", () => {
     expect("credentialValue" in r).toBe(false);
   });
 });
+
+describe("renderCredentialRoutesCard: Template or Custom labels (CFGUX-10.6)", () => {
+  const row = (
+    name: string,
+    source: "template" | "custom" | undefined,
+    generated = false,
+  ): CredentialRouteItem => ({
+    name,
+    kind: "http",
+    upstream: `https://${name}.example.com`,
+    credentialSource: generated ? `platform:${name}` : "literal",
+    generated,
+    available: true,
+    ...(source ? { source } : {}),
+  });
+
+  it("labels each custom row Template or Custom, a missing source reads Custom", () => {
+    const html = renderCredentialRoutesCard(
+      [row("a", "template"), row("b", "custom"), row("c", undefined)],
+      false,
+    );
+    expect(html).toMatch(
+      /data-credential-route="a"[\s\S]*?data-source="template"/,
+    );
+    expect(html).toMatch(
+      /data-credential-route="b"[\s\S]*?data-source="custom"/,
+    );
+    expect(html).toMatch(
+      /data-credential-route="c"[\s\S]*?data-source="custom"/,
+    );
+    expect(html).toContain(">Template</span>");
+    expect(html).toContain(">Custom</span>");
+  });
+
+  it("generated rows carry no label, for an admin", () => {
+    const html = renderCredentialRoutesCard(
+      [row("a", "template"), row("task-store", undefined, true)],
+      true,
+    );
+    const platform = html.slice(
+      html.indexOf('id="credential-routes-platform"'),
+    );
+    expect(platform).toContain("task-store");
+    expect(platform).not.toContain("data-source");
+  });
+
+  it("the label shows the same for admin and non-admin viewers", () => {
+    const routes = [row("a", "template")];
+    for (const admin of [true, false]) {
+      expect(renderCredentialRoutesCard(routes, admin)).toContain(
+        'data-source="template"',
+      );
+    }
+  });
+
+  it("toCredentialRouteItem carries the view's source", () => {
+    const v = {
+      id: "r1",
+      agentId: "a1",
+      name: "w",
+      kind: "http",
+      upstream: "https://w.example.com",
+      credentialSource: "literal",
+      hasLiteral: true,
+      policy: { methods: ["GET"], paths: ["/**"] },
+      enabled: true,
+      source: "template",
+      createdAt: new Date(0),
+      updatedAt: new Date(0),
+    } as AgentCredentialRouteView;
+    const input = { envKeys: new Set<string>(), hasGithubApp: false };
+    expect(toCredentialRouteItem(v, input).source).toBe("template");
+    expect(
+      toCredentialRouteItem({ ...v, source: undefined }, input).source,
+    ).toBe("custom");
+  });
+});
