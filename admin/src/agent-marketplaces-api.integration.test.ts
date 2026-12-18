@@ -347,7 +347,7 @@ describeOrSkip("AgentMarketplaceService + routes (integration)", () => {
       );
       const list = await adminApp.request(
         `/agents/${agentA}/marketplaces`,
-        get(tokenA),
+        get((await tokens.create(agentA, undefined, "tools")).rawToken),
       );
       const rows = (await list.json()).marketplaces;
       expect(rows.map((r: { enabled: boolean }) => r.enabled).sort()).toEqual([
