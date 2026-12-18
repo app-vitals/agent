@@ -348,6 +348,31 @@ describeOrSkip("template MCP servers (integration)", () => {
     ).toBe(0);
   });
 
+  it("drops the OAuth connection when a template oauth row is tombstoned", async () => {
+    await setItems(ITEMS());
+    const agentId = await create();
+    const calendar = await rowOf(agentId, "calendar");
+    await prisma.mcpOAuthConnection.create({
+      data: {
+        serverId: calendar.id,
+        issuer: "https://issuer.example.com",
+        clientId: "client-1",
+        accessTokenEncrypted: crypto.encrypt("access-token"),
+        status: "connected",
+      },
+    });
+    expect(await servers.delete(agentId, calendar.id)).toBe(true);
+    expect(await rowOf(agentId, "calendar")).toMatchObject({
+      enabled: false,
+      source: "custom",
+    });
+    expect(
+      await prisma.mcpOAuthConnection.count({
+        where: { serverId: calendar.id },
+      }),
+    ).toBe(0);
+  });
+
   it("leaves custom rows alone, adopts an equal one and removes orphans", async () => {
     const agentId = await create();
     const equal = await servers.create(agentId, {
