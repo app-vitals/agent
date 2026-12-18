@@ -5370,8 +5370,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         name: f.name,
         kind: f.kind as CredentialRouteKind,
         upstream: f.upstream,
-        credentialSource: "literal",
-        ...(f.credentialValue !== undefined
+        credentialSource:
+          f.platformCredential !== undefined
+            ? `platform:${f.platformCredential}`
+            : "literal",
+        ...(f.credentialValue !== undefined &&
+        f.platformCredential === undefined
           ? { credentialValue: f.credentialValue }
           : {}),
         policy: f.policy,

@@ -477,6 +477,17 @@ describe("toBrokerRoutes runtime env fallback", () => {
     expect(toBrokerRoutes([route], sneaky)[0]?.credential).toBeNull();
   });
 
+  it("injects an admin-resolved runtime-held platform credential", () => {
+    const route: ResolvedCredentialRoute = {
+      ...HTTP_ENV,
+      credential: { source: "platform:slack-bot", value: "xoxb-fixture" },
+    };
+    expect(toBrokerRoutes([route], runtimeEnv)[0]?.credential).toBe(
+      "xoxb-fixture",
+    );
+    expect(toBrokerRoutes([route])).toHaveLength(1);
+  });
+
   it("fills platform sources from the runtime env where allowed", () => {
     const platform = (name: string): ResolvedCredentialRoute => ({
       ...HTTP_ENV,

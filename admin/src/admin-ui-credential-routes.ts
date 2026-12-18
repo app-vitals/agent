@@ -12,7 +12,10 @@
  * so there is no switch.
  */
 
-import { credentialSourceTokenVar } from "@app-vitals/agent-lib/credential-source";
+import {
+  CUSTOM_PLATFORM_SOURCE_NAMES,
+  credentialSourceTokenVar,
+} from "@app-vitals/agent-lib/credential-source";
 import { escapeHtml } from "./admin-ui-styles.ts";
 import {
   AGENT_ENV_DEPRECATION_WARNING,
@@ -159,13 +162,16 @@ const NO_CUSTOM_ROUTES =
   "No custom credential routes. Platform routes (task store, admin, chat, git) are managed for you.";
 
 const ADD_HELP =
-  "Literal credentials only. The secret is write-only and never shown again; leave it blank when editing to keep the stored one.";
+  "Use a stored secret, or name a platform-held credential (Slack bot token, Groq or ElevenLabs key) and no secret is needed. The secret is write-only and never shown again; leave it blank when editing to keep the stored one.";
 
 function renderAddForm(agentId: string): string {
   const action = `/admin/agents/${escapeHtml(agentId)}/credential-routes`;
   return `
       <form method="POST" action="${action}" id="add-credential-route-form" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:flex-start">
         ${routeFields()}
+        <select name="platformCredential" class="form-input" title="Credential source">
+          <option value="">stored secret (literal)</option>${CUSTOM_PLATFORM_SOURCE_NAMES.map((n) => `<option value="${escapeHtml(n)}">platform:${escapeHtml(n)}</option>`).join("")}
+        </select>
         <button type="submit" class="btn btn-primary">Add route</button>
       </form>
       <p style="color:var(--vos-text-muted);font-size:12px;margin-top:8px">${escapeHtml(ADD_HELP)}</p>`;
@@ -235,6 +241,8 @@ export interface CredentialRouteFormFields {
   policy: CredentialRoutePolicy;
   /** Blank input is omitted so an edit keeps the stored secret. */
   credentialValue?: string;
+  /** Platform-held credential name chosen in the add form; blank means a literal. */
+  platformCredential?: string;
 }
 
 /** Reads the add/edit form. Validation is left to the service (422). */
@@ -248,6 +256,7 @@ export function readCredentialRouteForm(
       .map((v) => v.trim())
       .filter((v) => v !== "");
   const value = text("credentialValue");
+  const platform = text("platformCredential").trim();
   return {
     name: text("name").trim(),
     kind: text("kind").trim(),
@@ -257,5 +266,6 @@ export function readCredentialRouteForm(
       paths: list(text("paths"), /\r?\n/),
     },
     ...(value === "" ? {} : { credentialValue: value }),
+    ...(platform === "" ? {} : { platformCredential: platform }),
   };
 }

@@ -35,6 +35,10 @@ import {
 } from "@app-vitals/agent-lib/credential-source";
 import type { Prisma, PrismaClient } from "../prisma/client/client.ts";
 import { MASKED_CREDENTIAL } from "./agent-mcp-server-contract.ts";
+import {
+  type AgentRuntimeCredentialService,
+  resolveRuntimeCredentialsOrEmpty,
+} from "./agent-runtime-credentials.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 import {
   generatePlatformCredentialRoutes,
@@ -129,7 +133,11 @@ export interface ValidatedCredentialRoute {
 export interface ValidateCredentialRouteOptions {
   /** A literal is already stored and may be kept when no value is sent. */
   keepLiteral?: boolean;
-  /** Accept `platform:NAME`: for checking generated routes, never request input. */
+  /**
+   * Accept the generated `platform:NAME` sources (task-store, admin, chat)
+   * instead of the custom ones: for checking generated routes, never request
+   * input.
+   */
   allowPlatform?: boolean;
 }
 
@@ -366,13 +374,15 @@ export function parseCredentialRoutePolicy(
 }
 
 export interface ParseCredentialSourceOptions {
-  /** Accept `platform:NAME` (generated routes only). */
+  /** Accept the generated platform names instead of the custom ones. */
   allowPlatform?: boolean;
 }
 
 /**
- * Parses `agent-env:KEY`, `github-app` or `literal`; throws 422. `platform:NAME`
- * is accepted only with `allowPlatform` (generated routes), never from input.
+ * Parses `agent-env:KEY`, `github-app`, `literal` or `platform:NAME`; throws
+ * 422. Request input may name only the runtime-held platform credentials
+ * (slack-bot, groq, elevenlabs); the generated names (task-store, admin, chat)
+ * are accepted only with `allowPlatform`.
  */
 export function parseCredentialSource(
   raw: unknown,
@@ -382,7 +392,7 @@ export function parseCredentialSource(
   ref: string | null;
 } {
   const fmt =
-    "credentialSource must be 'agent-env:KEY', 'github-app' or 'literal'";
+    "credentialSource must be 'agent-env:KEY', 'platform:NAME', 'github-app' or 'literal'";
   if (typeof raw !== "string") return fail(fmt);
   if (raw === "github-app") return { kind: "github-app", ref: null };
   if (raw === "literal") return { kind: "literal", ref: null };
@@ -395,9 +405,11 @@ export function parseCredentialSource(
     }
     return { kind: "agent-env", ref: key };
   }
-  if (opts.allowPlatform && raw.startsWith(PLATFORM_SOURCE_PREFIX)) {
+  if (raw.startsWith(PLATFORM_SOURCE_PREFIX)) {
     const name = raw.slice(PLATFORM_SOURCE_PREFIX.length);
-    if (!platformCredentialSource(name)) {
+    const platform = platformCredentialSource(name);
+    const generated = platform !== null && !platform.runtimeCredential;
+    if (!platform || generated !== (opts.allowPlatform === true)) {
       return fail("credentialSource platform name is not recognised");
     }
     return { kind: "platform", ref: name };
@@ -577,6 +589,7 @@ export class AgentCredentialRouteService {
     private clock: Clock = SystemClock(),
     private envs?: CredentialRouteEnvLookup,
     private platform?: AgentCredentialRoutePlatformOptions,
+    private runtimeCredentials?: Pick<AgentRuntimeCredentialService, "resolve">,
   ) {}
 
   /** The agent's repos and marketplace sources, for the git group. */
@@ -854,7 +867,17 @@ export class AgentCredentialRouteService {
     }
     if (source.kind === "platform" && source.ref && this.envs) {
       const platform = platformCredentialSource(source.ref);
-      return platform ? this.envs.getValue(agentId, platform.tokenVar) : null;
+      if (!platform) return null;
+      if (platform.runtimeCredential && this.runtimeCredentials) {
+        // Record first; the bundle stays the fallback.
+        const record = await resolveRuntimeCredentialsOrEmpty(
+          this.runtimeCredentials,
+          agentId,
+        );
+        const fromRecord = record[platform.runtimeCredential];
+        if (fromRecord) return fromRecord;
+      }
+      return this.envs.getValue(agentId, platform.tokenVar);
     }
     return null;
   }

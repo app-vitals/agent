@@ -367,6 +367,7 @@ export async function startAdmin(
     SystemClock(),
     agentEnvService,
     { urls: platformCredentialRouteUrls(process.env, serviceIntegrations) },
+    agentRuntimeCredentialService,
   );
 
   // Real K8s provisioner when SHIPWRIGHT_K8S_PROVISIONING=enabled, else Noop.

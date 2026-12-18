@@ -1343,7 +1343,7 @@ export const CredentialRoutePolicySchema = z
   .openapi("CredentialRoutePolicy");
 
 const credentialSourceDescription =
-  "`agent-env:KEY` (an agent env var; deprecated, still works), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`).";
+  "`agent-env:KEY` (an agent env var; deprecated, still works), `platform:slack-bot`, `platform:groq` or `platform:elevenlabs` (a platform-held runtime credential), `github-app` (git and gh routes only) or `literal` (the value is sent in `credentialValue`).";
 
 /** Read shape: a literal credential is masked as `***`, never returned. */
 export const AgentCredentialRouteSchema = z

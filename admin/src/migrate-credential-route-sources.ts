@@ -11,6 +11,13 @@
  *   bun admin/src/migrate-credential-route-sources.ts --rollback               # preview the rollback
  *   bun admin/src/migrate-credential-route-sources.ts --rollback --apply       # route back to agent-env:KEY, env var re-set
  *
+ * An `agent-env:KEY` route whose KEY is an allowlisted runtime credential
+ * (SLACK_BOT_TOKEN, GROQ_API_KEY, ELEVENLABS_API_KEY) is switched to the
+ * matching `platform:NAME` source (slack-bot, groq, elevenlabs) instead of a
+ * literal: no value is copied, the admin resolves it from the runtime record
+ * and then the env bundle, and the env var is never cleared. Rollback points
+ * such a route back at `agent-env:KEY`.
+ *
  * A migrated route keeps its former env key in `sourceRef` (unused for a
  * literal) as the rollback marker. Rollback acts only on literal routes that
  * carry it; editing a route through the API drops the marker, which makes the
@@ -38,7 +45,10 @@
  */
 
 import { parseArgs } from "node:util";
-import { PLATFORM_CREDENTIAL_SOURCES } from "@app-vitals/agent-lib/credential-source";
+import {
+  customPlatformNameForKey,
+  PLATFORM_CREDENTIAL_SOURCES,
+} from "@app-vitals/agent-lib/credential-source";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { isValidKeyHex } from "./crypto.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
@@ -153,6 +163,10 @@ export interface EnvRow {
 export interface AgentRoutePlan {
   /** Routes to switch to a literal: route id -> env key. */
   migrate: Map<string, string>;
+  /** Routes to switch to a platform source: route id -> platform name. */
+  convert: Map<string, string>;
+  /** Rollback: platform routes back to agent-env: route id -> env key. */
+  revert: Map<string, string>;
   /** Routes whose env var is unset, empty or unreadable (left alone). */
   unresolvable: number;
   /** Env keys to remove: only with clear, and only when no agent-env route is left on them. */
@@ -173,6 +187,8 @@ export function planAgentRoutes(
 ): AgentRoutePlan {
   const plan: AgentRoutePlan = {
     migrate: new Map(),
+    convert: new Map(),
+    revert: new Map(),
     unresolvable: 0,
     clear: [],
     restore: new Map(),
@@ -181,6 +197,13 @@ export function planAgentRoutes(
   const envByKey = new Map(envs.map((e) => [e.key, e]));
   if (mode === "rollback") {
     for (const r of routes) {
+      if (r.sourceKind === "platform" && r.sourceRef) {
+        const key = PLATFORM_CREDENTIAL_SOURCES[r.sourceRef]?.runtimeCredential;
+        if (key && Object.hasOwn(PLATFORM_CREDENTIAL_SOURCES, r.sourceRef)) {
+          plan.revert.set(r.id, key);
+        }
+        continue;
+      }
       if (r.sourceKind !== "literal" || !r.sourceRef) continue;
       const value = literals.get(r.id);
       if (!value) {
@@ -203,6 +226,11 @@ export function planAgentRoutes(
   const stillOnEnv = new Set<string>();
   for (const r of routes) {
     if (r.sourceKind !== "agent-env" || !r.sourceRef) continue;
+    const platformName = customPlatformNameForKey(r.sourceRef);
+    if (platformName) {
+      plan.convert.set(r.id, platformName);
+      continue;
+    }
     const env = envByKey.get(r.sourceRef);
     if (env?.enabled && env.value) plan.migrate.set(r.id, r.sourceRef);
     else {
@@ -278,8 +306,9 @@ export function formatRouteMigrationReport(
     [...report.plans].filter(([, p]) => f(p) > 0).map(([a]) => a);
   const ok = (a: string) => !report.failedAgents.includes(a);
   if (report.mode === "migrate") {
-    const routes = sumOf(report, (p) => p.migrate.size);
-    const withRoutes = agentsWith((p) => p.migrate.size);
+    const routeCount = (p: AgentRoutePlan) => p.migrate.size + p.convert.size;
+    const routes = sumOf(report, routeCount);
+    const withRoutes = agentsWith(routeCount);
     if (report.write) {
       lines.push(
         "APPLIED (env values copied into the routes as literals and verified):",
@@ -304,8 +333,9 @@ export function formatRouteMigrationReport(
       }
     }
   } else {
-    const routes = sumOf(report, (p) => p.restore.size);
-    const withRoutes = agentsWith((p) => p.restore.size);
+    const routeCount = (p: AgentRoutePlan) => p.restore.size + p.revert.size;
+    const routes = sumOf(report, routeCount);
+    const withRoutes = agentsWith(routeCount);
     if (report.write) {
       lines.push(
         "ROLLED BACK (routes point at agent-env:KEY again, env vars re-set from the literals):",
@@ -390,7 +420,10 @@ export async function runRouteMigration(
     where: {
       ...scope,
       sourceKind: {
-        in: mode === "rollback" ? ["literal"] : ["agent-env", "literal"],
+        in:
+          mode === "rollback"
+            ? ["literal", "platform"]
+            : ["agent-env", "literal"],
       },
     },
     select: {
@@ -453,6 +486,8 @@ export async function runRouteMigration(
     const plan = planAgentRoutes(routes, envs, literals, mode, clear);
     const hasWork =
       plan.migrate.size +
+        plan.convert.size +
+        plan.revert.size +
         plan.clear.length +
         plan.restore.size +
         plan.unresolvable >
@@ -474,6 +509,17 @@ export async function runRouteMigration(
                 // The former key stays as the rollback marker.
                 sourceRef: key,
                 literalEncrypted: crypto.encrypt(value),
+                updatedAt: now,
+              },
+            });
+          }
+          for (const [routeId, name] of plan.convert) {
+            await tx.agentCredentialRoute.update({
+              where: { id: routeId },
+              data: {
+                sourceKind: "platform",
+                sourceRef: name,
+                literalEncrypted: null,
                 updatedAt: now,
               },
             });
@@ -520,7 +566,7 @@ export async function runRouteMigration(
             if (removed.count + tombstoned.count > 0) report.envsCleared++;
           }
         });
-        report.routesWritten += plan.migrate.size;
+        report.routesWritten += plan.migrate.size + plan.convert.size;
       } else {
         await db.$transaction(async (tx) => {
           const now = new Date();
@@ -555,6 +601,17 @@ export async function runRouteMigration(
               throw new Error("verification failed");
             }
           }
+          for (const [routeId, key] of plan.revert) {
+            await tx.agentCredentialRoute.update({
+              where: { id: routeId },
+              data: {
+                sourceKind: "agent-env",
+                sourceRef: key,
+                literalEncrypted: null,
+                updatedAt: now,
+              },
+            });
+          }
           for (const [routeId, key] of plan.restore) {
             await tx.agentCredentialRoute.update({
               where: { id: routeId },
@@ -567,7 +624,7 @@ export async function runRouteMigration(
             });
           }
         });
-        report.routesWritten += plan.restore.size;
+        report.routesWritten += plan.restore.size + plan.revert.size;
         report.envsRestored += plan.restoreValues.size;
       }
     } catch {

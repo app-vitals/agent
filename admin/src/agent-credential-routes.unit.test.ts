@@ -138,6 +138,24 @@ describe("parseCredentialSource", () => {
     ).toThrow(UnprocessableEntityError);
   });
 
+  it("custom input accepts only the runtime-held platform names", () => {
+    for (const n of ["slack-bot", "groq", "elevenlabs"]) {
+      expect(parseCredentialSource(`platform:${n}`)).toEqual({
+        kind: "platform",
+        ref: n,
+      });
+      // generated routes never use these names
+      expect(() =>
+        parseCredentialSource(`platform:${n}`, { allowPlatform: true }),
+      ).toThrow(UnprocessableEntityError);
+    }
+    for (const n of ["slack-app", "task-store-admin", "admin", "chat", "x"]) {
+      expect(() => parseCredentialSource(`platform:${n}`)).toThrow(
+        UnprocessableEntityError,
+      );
+    }
+  });
+
   it("rejects anything else without echoing it", () => {
     for (const bad of [
       "agent-env:",
@@ -604,6 +622,38 @@ describe("AgentCredentialRouteService platform routes", () => {
       "task-store",
       "widgets-api",
     ]);
+  });
+
+  it("a custom platform route resolves record first, bundle second", async () => {
+    const prisma = fakePrisma();
+    let record: Record<string, string> = { SLACK_BOT_TOKEN: "record-value" };
+    const svc = new AgentCredentialRouteService(
+      prisma as never,
+      makeTokenCrypto(KEY),
+      undefined,
+      {
+        getValue: async (_id: string, key: string) =>
+          key === "SLACK_BOT_TOKEN" ? "bundle-value" : null,
+      },
+      undefined,
+      { resolve: async () => record },
+    );
+    await svc.create("a1", {
+      ...httpRoute,
+      name: "slack",
+      credentialSource: "platform:slack-bot",
+    });
+    const find = async () =>
+      (await svc.listResolved("a1")).find((r) => r.name === "slack");
+    expect((await find())?.credential).toEqual({
+      source: "platform:slack-bot",
+      value: "record-value",
+    });
+    record = {};
+    expect((await find())?.credential.value).toBe("bundle-value");
+    const listed = JSON.stringify(await svc.list("a1"));
+    expect(listed).not.toContain("record-value");
+    expect(listed).not.toContain("bundle-value");
   });
 
   it("an unknown agent gets no generated routes", async () => {

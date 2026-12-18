@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
+  CUSTOM_PLATFORM_SOURCE_NAMES,
   credentialSourceTokenVar,
+  customPlatformNameForKey,
   platformCredentialSource,
 } from "./credential-source.ts";
 
@@ -39,5 +41,34 @@ describe("platformCredentialSource", () => {
 
   test("does not match inherited object keys", () => {
     expect(platformCredentialSource("constructor")).toBeNull();
+  });
+});
+
+describe("custom platform sources", () => {
+  test("allowlist is exactly slack-bot, groq, elevenlabs", () => {
+    expect([...CUSTOM_PLATFORM_SOURCE_NAMES].sort()).toEqual([
+      "elevenlabs",
+      "groq",
+      "slack-bot",
+    ]);
+  });
+
+  test("token vars map and blank like other brokered credentials", () => {
+    expect(credentialSourceTokenVar("platform:slack-bot")).toBe(
+      "SLACK_BOT_TOKEN",
+    );
+    expect(credentialSourceTokenVar("platform:groq")).toBe("GROQ_API_KEY");
+    expect(credentialSourceTokenVar("platform:elevenlabs")).toBe(
+      "ELEVENLABS_API_KEY",
+    );
+  });
+
+  test("env key to name; no names for the app token or admin token", () => {
+    expect(customPlatformNameForKey("SLACK_BOT_TOKEN")).toBe("slack-bot");
+    expect(customPlatformNameForKey("SLACK_APP_TOKEN")).toBeNull();
+    expect(
+      customPlatformNameForKey("SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN"),
+    ).toBeNull();
+    expect(customPlatformNameForKey("constructor")).toBeNull();
   });
 });
