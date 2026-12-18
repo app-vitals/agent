@@ -4,6 +4,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import type { AgentSection } from "./admin-ui-pages.ts";
 import {
   credentialRoutePayloadFromForm,
   mcpServerPayloadFromForm,
@@ -11,9 +12,13 @@ import {
 } from "./admin-ui-templates.ts";
 import type { TemplateCoverageEntry } from "./agent-template-coverage.ts";
 import {
+  isTemplateSectionOpen,
   managedByBadge,
+  parseTemplateSection,
   renderNotInTemplatesNote,
   renderTemplatesPage,
+  summarizeTemplateSection,
+  type TemplateItemRow,
   type TemplatesPageOpts,
 } from "./admin-ui-templates-pages.ts";
 
@@ -24,6 +29,14 @@ describe("managedByBadge (TMK-3.2)", () => {
     expect(managedByBadge({ managedBy: "other" })).toBe("");
   });
 });
+
+const TEMPLATE_SECTION_IDS: AgentSection[] = [
+  "automation",
+  "environment",
+  "integrations",
+  "access",
+  "policy",
+];
 
 const base: TemplatesPageOpts = {
   userEmail: "a@x.com",
@@ -279,11 +292,11 @@ describe("renderTemplatesPage section grouping (config-ux 6.4)", () => {
       "policy",
     ].map((k) => at(`id="template-section-${k}"`));
     expect(heads).toEqual([...heads].sort((a, b) => a - b));
-    expect(html).toContain(">Automation</h2>");
-    expect(html).toContain(">Environment &amp; repos</h2>");
-    expect(html).toContain(">Integrations</h2>");
-    expect(html).toContain(">Access &amp; identity</h2>");
-    expect(html).toContain(">Policy</h2>");
+    expect(html).toContain("<span>Automation</span>");
+    expect(html).toContain("<span>Environment &amp; repos</span>");
+    expect(html).toContain("<span>Integrations</span>");
+    expect(html).toContain("<span>Access &amp; identity</span>");
+    expect(html).toContain("<span>Policy</span>");
     expect(html).not.toContain('id="template-section-general"');
   });
 
@@ -902,5 +915,124 @@ describe("credentialRoutePayloadFromForm (CFGUX-10.6)", () => {
   it("an unchecked enabled box is false", () => {
     const { enabled: _e, ...rest } = fields;
     expect(build(rest).enabled).toBe(false);
+  });
+});
+
+describe("summarizeTemplateSection (config-ux 13.4)", () => {
+  const item = (
+    kind: TemplateItemRow["kind"],
+    key: string,
+    payload: Record<string, unknown> = {},
+  ): TemplateItemRow => ({ kind, key, payload });
+
+  it("says empty when nothing is set", () => {
+    for (const s of TEMPLATE_SECTION_IDS) {
+      expect(summarizeTemplateSection(s, [])).toBe("empty");
+    }
+  });
+
+  it("counts env vars and repos and flags image and services", () => {
+    const items = [
+      item("env", "A"),
+      item("env", "B"),
+      item("env", "C"),
+      item("env", "D"),
+      item("repo", "o/a"),
+      item("repo", "o/b"),
+      item("setting", "imageId", { value: "i1" }),
+      item("setting", "services", { value: "x" }),
+    ];
+    expect(summarizeTemplateSection("environment", items)).toBe(
+      "4 env vars, 2 repos, image set, services set",
+    );
+  });
+
+  it("uses singular nouns and ignores other sections' items", () => {
+    const items = [item("cron", "a"), item("env", "A")];
+    expect(summarizeTemplateSection("automation", items)).toBe("1 cron");
+    expect(summarizeTemplateSection("environment", items)).toBe("1 env var");
+    expect(summarizeTemplateSection("policy", items)).toBe("empty");
+  });
+
+  it("summarizes integrations, access and policy", () => {
+    const items = [
+      item("tool", "Bash(git *)"),
+      item("plugin", "p"),
+      item("marketplace", "m"),
+      item("mcpServer", "docs"),
+      item("member", "a@x.com"),
+      item("setting", "restrictSlackToMembers", { value: true }),
+      item("setting", "reviewAuthorAllowlist", { value: ["a"] }),
+      item("setting", "reviewOnRequest", { value: true }),
+      item("setting", "minConfidence", { value: 50 }),
+      item("phaseMethodology", "review"),
+    ];
+    expect(summarizeTemplateSection("integrations", items)).toBe(
+      "1 tool, 1 plugin, 1 marketplace, 1 MCP server",
+    );
+    expect(summarizeTemplateSection("access", items)).toBe(
+      "Slack restriction set, 1 member, 1 author allowlist",
+    );
+    expect(summarizeTemplateSection("policy", items)).toBe(
+      "review on request set, 1 policy setting, 1 phase methodology",
+    );
+  });
+});
+
+describe("collapsible template sections (config-ux 13.4)", () => {
+  it("renders every section as a collapsed details with a summary line", () => {
+    const html = renderTemplatesPage({
+      ...base,
+      items: [{ kind: "env", key: "A", payload: { value: "1" } }],
+    });
+    for (const s of TEMPLATE_SECTION_IDS) {
+      expect(html).toMatch(
+        new RegExp(
+          `<details id="template-section-${s}" class="settings-section template-section">`,
+        ),
+      );
+    }
+    expect(html).not.toMatch(/<h2[^>]*template-section/);
+    expect(html).toContain(">1 env var</span>");
+    expect(html).toContain(">empty</span>");
+    expect(html).toContain('data-template-sections="expand"');
+    expect(html).toContain('data-template-sections="collapse"');
+  });
+
+  it("opens only the section named by openSection", () => {
+    expect(isTemplateSectionOpen("policy", { openSection: "policy" })).toBe(
+      true,
+    );
+    expect(isTemplateSectionOpen("access", { openSection: "policy" })).toBe(
+      false,
+    );
+    expect(isTemplateSectionOpen("access", {})).toBe(false);
+    const html = renderTemplatesPage({
+      ...base,
+      error: "boom",
+      openSection: "access",
+    });
+    expect(html).toContain(
+      'id="template-section-access" class="settings-section template-section" open',
+    );
+    expect((html.match(/template-section" open/g) ?? []).length).toBe(1);
+  });
+
+  it("puts the section in every card form and keeps the scope picker outside", () => {
+    const html = renderTemplatesPage(base);
+    const posts =
+      html.match(/<form method="POST"[^>]*template-(item|add)/g) ?? [];
+    const hidden =
+      html.match(/<input type="hidden" name="section" value="\w+" \/>/g) ?? [];
+    expect(hidden.length).toBe(posts.length);
+    expect(html.indexOf('class="template-scope"')).toBeLessThan(
+      html.indexOf('id="template-section-automation"'),
+    );
+  });
+
+  it("parses section values", () => {
+    expect(parseTemplateSection("policy")).toBe("policy");
+    expect(parseTemplateSection("nope")).toBeUndefined();
+    expect(parseTemplateSection(undefined)).toBeUndefined();
   });
 });

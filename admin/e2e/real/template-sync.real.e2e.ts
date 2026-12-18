@@ -54,6 +54,7 @@ const row = (page: Page, key: string) =>
 
 async function addTemplateEnv(page: Page, key: string, value: string) {
   await page.goto(templatePage());
+  await page.getByRole("button", { name: "Expand all" }).click();
   const add = page.locator("#template-env form.template-add");
   await add.locator('input[name="key"]').fill(key);
   await add.locator('input[name="value"]').fill(value);
@@ -158,6 +159,7 @@ test.describe("template page, sync and labels", () => {
   }) => {
     await harness.signIn(context, EMAILS.owner1);
     await page.goto(templatePage());
+    await page.getByRole("button", { name: "Expand all" }).click();
     const builtin = page.locator(
       '#template-tool .template-builtin[data-key="Bash"]',
     );

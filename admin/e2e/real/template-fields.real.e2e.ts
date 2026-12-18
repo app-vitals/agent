@@ -51,6 +51,7 @@ let agentUrl = "";
 /** Adds one policy field on the template page's Review and cleanup card. */
 async function addPolicy(page: Page, key: string, value: string) {
   await page.goto(templatePage());
+  await page.getByRole("button", { name: "Expand all" }).click();
   const add = page.locator("#template-setting-policy form.template-add");
   await add.locator('select[name="key"]').selectOption(key);
   await add.locator('input[name="value"]').fill(value);
@@ -64,6 +65,7 @@ async function addPolicy(page: Page, key: string, value: string) {
 
 async function addTemplateRepo(page: Page, repo: string) {
   await page.goto(templatePage());
+  await page.getByRole("button", { name: "Expand all" }).click();
   const add = page.locator("#template-repo form.template-add");
   await add.locator('input[name="key"]').fill(repo);
   await add.getByRole("button", { name: "Add repo" }).click();
@@ -116,6 +118,7 @@ test.describe("template fields: set, create, customize, sync", () => {
     await addTemplateRepo(page, TEMPLATE_REPO);
 
     await page.goto(templatePage());
+    await page.getByRole("button", { name: "Expand all" }).click();
     await page.locator("#template-image").selectOption(IMAGES.own.id);
     await page.getByRole("button", { name: "Save image" }).click();
     await expect(page.locator("#template-image")).toHaveValue(IMAGES.own.id);
@@ -185,6 +188,7 @@ test.describe("template fields: set, create, customize, sync", () => {
     await expect(policyBadge(page, "minConfidence", "template")).toBeVisible();
 
     await page.goto(templatePage());
+    await page.getByRole("button", { name: "Expand all" }).click();
     const item = page.locator(
       '#template-setting-policy form.template-item[data-key="minConfidence"]',
     );
