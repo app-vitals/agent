@@ -279,7 +279,7 @@ layout (sidebar nav): `GET /admin/agents/:id` (the `general` key, nav label Over
 
 | Section (nav label) | Cards |
 |---|---|
-| Overview | header info (type, runtime, Slack ID) and Sync Manifest, header extension cards, template card (Sync with template, Reset to template, Stop following / Follow template again), stat strip, Danger Zone |
+| Overview | header info (type, runtime, Slack ID) and Sync Manifest, header extension cards, Configured card (one row per area with its status and a link to the tab that edits it; rendered by `admin-ui-agent-configured.ts` from data the page already holds), template card (Sync with template, Reset to template, Stop following / Follow template again), stat strip, Danger Zone |
 | Automation | Cron Jobs |
 | Environment & repos | Env vars, Credential routes, Services, Repos, image, then extension cards placed in `environment` (and the deprecated `configuration` alias, after those) |
 | Integrations | Tools, Plugins, Marketplaces, MCP Servers, then extension cards placed in `integrations` |
