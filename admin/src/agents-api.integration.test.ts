@@ -678,6 +678,8 @@ describeOrSkip("admin CRUD API (integration)", () => {
     );
     const { rawToken: tokenA } = await new AgentTokenService(prisma).create(
       agentId,
+      undefined,
+      "tools",
     );
     const own = await app.request(
       `/agents/${agentId}/chat-tokens/daily/stats`,
