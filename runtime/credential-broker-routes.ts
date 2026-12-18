@@ -377,15 +377,22 @@ export async function hasEnabledCredentialRoutes(
   );
 }
 
-/** Maps masked routes to child-env routing (token var from `platform:NAME`). */
+/**
+ * Maps masked routes to child-env routing (token var from `platform:NAME`).
+ * Skips not yet migrated `agent-env:` routes: the broker does not serve them,
+ * so redirecting a child's URL var there would break its calls.
+ */
 export function toChildEnvRouting(
   routes: readonly EnabledHttpRoute[],
   port: number,
 ): ChildEnvBrokerRouting | null {
-  if (routes.length === 0) return null;
+  const served = routes.filter(
+    (r) => !r.credentialSource.startsWith(LEGACY_AGENT_ENV_PREFIX),
+  );
+  if (served.length === 0) return null;
   return {
     baseUrl: `http://127.0.0.1:${port}`,
-    routes: routes.map((r) => ({
+    routes: served.map((r) => ({
       name: r.name,
       upstream: r.upstream,
       tokenVar: credentialSourceTokenVar(r.credentialSource),
