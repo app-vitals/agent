@@ -111,7 +111,7 @@ Not in templates (the reason each is left out):
 
 Agent identity (name, Slack IDs, owner, GitHub username, provisioned Anthropic identities), the owning account, credentials and secrets issued to one agent (the Anthropic API key, runtime credentials, the Slack bot token, task store tokens, GitHub Apps), platform-admin-only settings (specialty, self-hosted, service account names), per-agent lifecycle and billing state (trial dates), derived or read-only state, and runtime state the agent reports. The full list with each reason is in [admin-service.md](admin-service.md#template-coverage).
 
-MCP servers in a template are created on new agents and kept in sync like plugins: a server you edit on the agent becomes custom and is left alone, and one you delete is kept as a disabled entry so it does not come back. Header credentials are encrypted and always shown as `***`; leave `***` to keep the stored value. An OAuth server is created unconnected, so each agent signs in on its own.
+MCP servers in a template are created on new agents and kept in sync like plugins: a server you edit on the agent becomes custom and is left alone, and one you delete is kept as a disabled entry so it does not come back. Header credentials are encrypted and always shown as `***`; leave `***` to keep the stored value. An OAuth server is created unconnected, so each agent signs in on its own. On Settings > Templates, the MCP servers card has add forms for stdio and http servers and a separate card for the built-in Slack entry; the card warns that header credentials are shared by every agent that uses the template, and saved credentials show names only.
 
 Credential routes are planned for templates but not available yet.
 
