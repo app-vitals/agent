@@ -97,6 +97,20 @@ async function setup() {
 }
 
 describe("default credential routes through the broker", () => {
+  it("generates platform:NAME sources for every route", () => {
+    const sources = Object.fromEntries(
+      buildDefaultCredentialRoutes({ ...URLS, agentId: AGENT }).map((r) => [
+        r.name,
+        r.credentialSource,
+      ]),
+    );
+    expect(sources).toEqual({
+      "task-store": "platform:task-store",
+      admin: "platform:admin",
+      chat: "platform:chat",
+    });
+  });
+
   it("applies all three routes", async () => {
     const { stored } = await setup();
     expect(stored.map((r) => r.name)).toEqual(["task-store", "admin", "chat"]);
