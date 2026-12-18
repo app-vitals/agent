@@ -72,6 +72,11 @@ export interface AuditDetail {
   /** Env var NAMES whose secret flag turned on or off. */
   envSecretOn?: string[];
   envSecretOff?: string[];
+  /**
+   * CFGUX-10.5: names of shared credentials (template item keys) the event
+   * rotated; never values.
+   */
+  rotated?: string[];
   /** Token id (never the token string). */
   tokenId?: string;
   /** Token kind, e.g. `api` or `chat` (never the token string). */
@@ -97,6 +102,7 @@ const LIST_KEYS = [
   "envDeleted",
   "envSecretOn",
   "envSecretOff",
+  "rotated",
 ] as const;
 const ALLOWED = new Set<string>([
   ...AUDIT_DETAIL_CHANGED_ALLOWLIST,

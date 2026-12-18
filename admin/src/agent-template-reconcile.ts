@@ -39,6 +39,11 @@
  *   credentials, decrypted from the template and re-encrypted for the row),
  *   adopted when an enabled custom row already equals the template, and
  *   deleted as orphans. Custom rows and tombstones are never touched.
+ * - Custom credential routes (CFGUX-10.5) follow the MCP server rules on
+ *   AgentCredentialRoute.source, keyed by route name: the literal is
+ *   decrypted from the template and re-encrypted for the row, a changed
+ *   literal on a template row is reported in `rotated` (key only, never a
+ *   value), and platform-generated route names are never written.
  * - The specialty is read on every run, so a changed specialty re-resolves:
  *   the old type's template rows become orphans, the new type's are added.
  * - A detached agent (Agent.templateDetached) and an agent whose specialty is
@@ -55,6 +60,7 @@
  */
 
 import {
+  type AgentCredentialRoute,
   type AgentCronJob,
   type AgentEnv,
   type AgentMarketplace,
@@ -88,6 +94,14 @@ import {
   type TemplateProvisioningSettingKey,
   type TemplateSettingKey,
 } from "./agent-template-items.ts";
+import {
+  type CredentialRouteRowFields,
+  type CredentialRouteRowState,
+  credentialRouteRowFieldsOf,
+  isPlatformCredentialRouteName,
+  normalizeCredentialRouteTemplateItem,
+  planTemplateCredentialRoutes,
+} from "./agent-template-credential-routes.ts";
 import {
   type McpServerRowFields,
   type McpServerRowState,
@@ -187,6 +201,7 @@ export interface TemplateReconcileResult {
       | "repo"
       | "member"
       | "mcpServer"
+      | "credentialRoute"
     >,
     TemplateReconcileCounts
   > & {
@@ -194,6 +209,8 @@ export interface TemplateReconcileResult {
     marketplace?: TemplateReconcileCounts;
     /** CFGUX-10.3: optional for the same reason. */
     mcpServer?: TemplateReconcileCounts;
+    /** CFGUX-10.5: optional for the same reason. */
+    credentialRoute?: TemplateReconcileCounts;
     /** Optional: only set by the public reconcile()/reset() entry points. */
     phaseMethodology?: TemplateReconcilePhaseMethodology;
   };
@@ -202,6 +219,18 @@ export interface TemplateReconcileResult {
   conflicts: TemplateReconcileConflict[];
   /** True when tool removals/disables were skipped to keep one enabled tool. */
   toolsEmptyGuarded: boolean;
+  /**
+   * CFGUX-10.5: template items whose shared credential this run replaces on
+   * the agent, by kind and key only (never a value). Optional (additive);
+   * set only when non-empty.
+   */
+  rotated?: TemplateReconcileRotation[];
+}
+
+/** One rotated shared credential: names the item, never a value. */
+export interface TemplateReconcileRotation {
+  kind: AgentTemplateItemKind;
+  key: string;
 }
 
 /** Kinds whose custom rows preview() reports as left alone. */
@@ -218,6 +247,8 @@ export type TemplateLeftAloneKind =
  */
 export type TemplateLeftAloneCounts = Record<TemplateLeftAloneKind, number> & {
   mcpServer?: number;
+  /** CFGUX-10.5: optional for the same reason. */
+  credentialRoute?: number;
 };
 
 /** What preview() reports: the result sync() would produce, minus the port. */
@@ -258,6 +289,8 @@ export interface TemplateLeftAloneRows {
   marketplace: { name: string; rowSource: string }[];
   /** CFGUX-10.3: optional so the exported shape stays additive. */
   mcpServer?: { name: string; source: string }[];
+  /** CFGUX-10.5: optional so the exported shape stays additive. */
+  credentialRoute?: { name: string; source: string }[];
 }
 
 export const zeroLeftAlone = (): Record<TemplateLeftAloneKind, number> => ({
@@ -276,7 +309,13 @@ export const zeroLeftAlone = (): Record<TemplateLeftAloneKind, number> => ({
 export function leftAloneCounts(
   merged: Pick<
     MergedTemplate,
-    "env" | "tool" | "plugin" | "cron" | "marketplace" | "mcpServer"
+    | "env"
+    | "tool"
+    | "plugin"
+    | "cron"
+    | "marketplace"
+    | "mcpServer"
+    | "credentialRoute"
   >,
   systemCronNames: ReadonlySet<string>,
   rows: TemplateLeftAloneRows,
@@ -310,6 +349,12 @@ export function leftAloneCounts(
       (r) => r.source === "custom" && (merged.mcpServer?.has(r.name) ?? false),
     ).length;
   }
+  if (rows.credentialRoute) {
+    out.credentialRoute = rows.credentialRoute.filter(
+      (r) =>
+        r.source === "custom" && (merged.credentialRoute?.has(r.name) ?? false),
+    ).length;
+  }
   return out;
 }
 
@@ -334,6 +379,7 @@ function emptyResult(
       cron: zeroCounts(),
       marketplace: zeroCounts(),
       mcpServer: zeroCounts(),
+      credentialRoute: zeroCounts(),
     },
     systemCrons: { created: 0, updated: 0, deleted: 0 },
     conflicts: [],
@@ -791,8 +837,8 @@ export class AgentTemplateReconcileService {
     defaults: SpecialtyDefaultSet,
   ): Promise<TemplateLeftAloneCounts> {
     const where = { where: { agentId } };
-    const [env, tool, plugin, cron, marketplace, mcpServer] = await Promise.all(
-      [
+    const [env, tool, plugin, cron, marketplace, mcpServer, credentialRoute] =
+      await Promise.all([
         tx.agentEnv.findMany({ ...where, select: { key: true, source: true } }),
         tx.agentTool.findMany({
           ...where,
@@ -814,8 +860,11 @@ export class AgentTemplateReconcileService {
           ...where,
           select: { name: true, source: true },
         }),
-      ],
-    );
+        tx.agentCredentialRoute.findMany({
+          ...where,
+          select: { name: true, source: true },
+        }),
+      ]);
     return leftAloneCounts(merged, new Set(defaults.crons.map((c) => c.name)), {
       env,
       tool,
@@ -823,6 +872,7 @@ export class AgentTemplateReconcileService {
       cron,
       marketplace,
       mcpServer,
+      credentialRoute,
     });
   }
 
@@ -1129,12 +1179,13 @@ export class AgentTemplateReconcileService {
       await this.dropCustomRows(tx, agentId, merged, defaults, reset.only);
     }
     const result = emptyResult(agentId, "reconciled");
-    // The kinds that encrypt on write (MCP servers, env) go last.
+    // The kinds that encrypt on write (MCP servers, credential routes, env) go last.
     await this.reconcileTools(tx, agentId, merged, result);
     await this.reconcileMarketplaces(tx, agentId, merged, result);
     await this.reconcilePlugins(tx, agentId, merged, result);
     await this.reconcileCrons(tx, agentId, merged, defaults.crons, result);
     await this.reconcileMcpServers(tx, agentId, merged, result);
+    await this.reconcileCredentialRoutes(tx, agentId, merged, result);
     await this.reconcileEnv(tx, agentId, merged, result);
     return { result, desired: desiredPhases(merged), merged, defaults };
   }
@@ -1189,6 +1240,20 @@ export class AgentTemplateReconcileService {
         agentId,
         source: "custom",
         name: { in: keys("mcpServer", merged.mcpServer?.keys() ?? []) },
+      },
+    });
+    await tx.agentCredentialRoute.deleteMany({
+      where: {
+        agentId,
+        source: "custom",
+        name: {
+          in: keys(
+            "credentialRoute",
+            [...(merged.credentialRoute?.keys() ?? [])].filter(
+              (k) => !isPlatformCredentialRouteName(k),
+            ),
+          ),
+        },
       },
     });
     await tx.agentEnv.deleteMany({
@@ -1749,6 +1814,127 @@ export class AgentTemplateReconcileService {
           ? this.crypto.encrypt(JSON.stringify(want.credentials))
           : null,
       credentialKeys: names,
+    };
+  }
+
+  /**
+   * CFGUX-10.5: the credential route pass (see planTemplateCredentialRoutes).
+   * Template literals arrive decrypted from resolve() and are re-encrypted
+   * for the row; a changed literal on a template row is reported in
+   * `result.rotated` by key. A stored item that no longer validates is
+   * skipped and logged by name only.
+   */
+  private async reconcileCredentialRoutes(
+    tx: PrismaTransactionClient,
+    agentId: string,
+    merged: MergedTemplate,
+    result: TemplateReconcileResult,
+  ): Promise<void> {
+    const counts = result.counts.credentialRoute ?? zeroCounts();
+    result.counts.credentialRoute = counts;
+    const template = new Map<string, CredentialRouteRowFields>();
+    const invalid = new Set<string>();
+    for (const item of merged.credentialRoute?.values() ?? []) {
+      try {
+        template.set(
+          item.key,
+          credentialRouteRowFieldsOf({
+            ...normalizeCredentialRouteTemplateItem(item.key, item.payload),
+          }),
+        );
+      } catch {
+        invalid.add(item.key);
+        console.error(
+          `template reconcile: credentialRoute item ${item.key} is not valid (agent ${agentId}); skipped`,
+        );
+      }
+    }
+    const rows = await tx.agentCredentialRoute.findMany({ where: { agentId } });
+    const plan = planTemplateCredentialRoutes({
+      template,
+      rows: rows.map((r) => this.routeRowState(r)),
+      invalid,
+    });
+    const now = new Date();
+    for (const { name, want } of plan.create) {
+      await tx.agentCredentialRoute.create({
+        data: {
+          agentId,
+          name,
+          ...this.routeRowData(want),
+          source: "template",
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      counts.created++;
+    }
+    for (const { id, want } of plan.update) {
+      await tx.agentCredentialRoute.update({
+        where: { id },
+        data: { ...this.routeRowData(want), updatedAt: now },
+      });
+      counts.updated++;
+    }
+    for (const { id } of plan.adopt) {
+      await tx.agentCredentialRoute.update({
+        where: { id },
+        data: { source: "template" },
+      });
+      counts.adopted++;
+    }
+    for (const { id } of plan.remove) {
+      await tx.agentCredentialRoute.delete({ where: { id } });
+      counts.deleted++;
+    }
+    if (plan.rotated.length > 0) {
+      result.rotated = [
+        ...(result.rotated ?? []),
+        ...plan.rotated.map((key) => ({
+          kind: "credentialRoute" as const,
+          key,
+        })),
+      ];
+    }
+  }
+
+  /** An AgentCredentialRoute row as the classifier sees it (literal decrypted). */
+  private routeRowState(row: AgentCredentialRoute): CredentialRouteRowState {
+    const literal = row.literalEncrypted
+      ? this.tryDecrypt(row.literalEncrypted)
+      : null;
+    return {
+      id: row.id,
+      name: row.name,
+      source: row.source,
+      sourceKind: row.sourceKind,
+      kind: row.kind as CredentialRouteRowFields["kind"],
+      upstream: row.upstream,
+      policy: (row.policy ??
+        {}) as unknown as CredentialRouteRowFields["policy"],
+      enabled: row.enabled,
+      literal: literal ?? null,
+      literalReadable: literal !== undefined && literal !== null,
+    };
+  }
+
+  /** The row columns for `want`, the literal encrypted. */
+  private routeRowData(want: CredentialRouteRowFields) {
+    return {
+      kind: want.kind,
+      upstream: want.upstream,
+      sourceKind: "literal",
+      sourceRef: null,
+      literalEncrypted:
+        want.literal === null ? null : this.crypto.encrypt(want.literal),
+      policy: {
+        methods: [...want.policy.methods],
+        paths: [...want.policy.paths],
+        ...(want.policy.rules
+          ? { rules: want.policy.rules.map((r) => ({ ...r })) }
+          : {}),
+      } as Prisma.InputJsonObject,
+      enabled: want.enabled,
     };
   }
 

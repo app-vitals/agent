@@ -62,6 +62,8 @@ export interface ConfigAuditDetail {
   label?: string | null;
   changed?: Record<string, string | number | boolean | null>;
   changes?: Record<string, AuditChangedPair>;
+  /** CFGUX-10.5: names of rotated shared credentials; never values. */
+  rotated?: string[];
 }
 
 /** Stage detail (dropping empty fields) and optionally the target of a create. */
@@ -81,6 +83,7 @@ export function stageConfigAudit(
   if (detail.changes && Object.keys(detail.changes).length > 0) {
     out.changes = detail.changes;
   }
+  if (detail.rotated?.length) out.rotated = detail.rotated;
   if (Object.keys(out).length > 0) auditDetail(c, out);
   if (target) auditTarget(c, target);
 }

@@ -252,6 +252,11 @@ model AgentCredentialRoute {
   literalEncrypted String?
   policy           Json
   enabled          Boolean  @default(true)
+  // CFGUX-10.5: provenance, like AgentMcpServer.source: 'template' rows are
+  // written and tracked by the template reconcile; 'custom' (the default, so
+  // every existing row) is never modified by it. A deleted template row
+  // becomes a disabled 'custom' tombstone so it is not re-added.
+  source           String   @default("custom")
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 

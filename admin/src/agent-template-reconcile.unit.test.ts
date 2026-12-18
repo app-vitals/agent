@@ -148,6 +148,27 @@ describe("leftAloneCounts", () => {
     ).toBe(1);
   });
 
+  it("counts custom credential route rows only when they are passed (CFGUX-10.5)", () => {
+    const m = {
+      ...merged,
+      credentialRoute: keys("widgets", "mirror"),
+    } as unknown as MergedTemplate;
+    const empty = { env: [], tool: [], plugin: [], cron: [], marketplace: [] };
+    expect(
+      leftAloneCounts(m, new Set(), empty).credentialRoute,
+    ).toBeUndefined();
+    expect(
+      leftAloneCounts(m, new Set(), {
+        ...empty,
+        credentialRoute: [
+          { name: "widgets", source: "custom" },
+          { name: "mirror", source: "template" },
+          { name: "mine", source: "custom" },
+        ],
+      }).credentialRoute,
+    ).toBe(1);
+  });
+
   it("excludes denylisted env keys", () => {
     const m = { ...merged, env: keys("GH_TOKEN") } as unknown as MergedTemplate;
     const rows: TemplateLeftAloneRows = {

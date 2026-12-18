@@ -55,7 +55,10 @@ type Row = Record<string, unknown>;
 const detailOf = (row: Row | undefined): Row => (row?.detail ?? {}) as Row;
 
 function makeRoot(
-  opts: { syncSettings?: { key: string; action: string }[] } = {},
+  opts: {
+    syncSettings?: { key: string; action: string }[];
+    syncRotated?: { kind: string; key: string }[];
+  } = {},
 ): { root: Hono; rows: Row[]; calls: string[] } {
   const rows: Row[] = [];
   const calls: string[] = [];
@@ -170,7 +173,10 @@ function makeRoot(
             templateReconcile: {
               sync: async (id: string) => {
                 calls.push(`sync:${id}`);
-                return { settings: opts.syncSettings };
+                return {
+                  settings: opts.syncSettings,
+                  ...(opts.syncRotated ? { rotated: opts.syncRotated } : {}),
+                };
               },
             },
           }
@@ -364,6 +370,27 @@ describe("agent lifecycle audit: console", () => {
       "restrictSlackToMembers",
       "minConfidence",
     ]);
+  });
+
+  it("template sync audits rotated shared credentials by key, even with no settings written", async () => {
+    const { root, rows, calls } = makeRoot({
+      syncSettings: [{ key: "autoPostReviews", action: "leave" }],
+      syncRotated: [{ kind: "credentialRoute", key: "widgets" }],
+    });
+    const res = await form(root, `/admin/agents/${AGENT_ID}/template/sync`);
+    expect(res.status).toBe(302);
+    expect(calls).toEqual([`sync:${AGENT_ID}`]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ action: "agent.template.sync" });
+    expect(detailOf(rows[0]).rotated).toEqual(["widgets"]);
+  });
+
+  it("template sync without a rotation records no rotated detail", async () => {
+    const { root, rows } = makeRoot({
+      syncSettings: [{ key: "restrictSlackToMembers", action: "apply" }],
+    });
+    await form(root, `/admin/agents/${AGENT_ID}/template/sync`);
+    expect(detailOf(rows[0]).rotated).toBeUndefined();
   });
 
   it("create records the new agent as the target; delete records the agent", async () => {

@@ -27,6 +27,12 @@
  * (kept in the DB, unchanged, still updatable and deletable by id) and it
  * is not served while a generated route of that name exists. Who may call `resolved` is decided
  * by the endpoint and is the same for generated and stored routes.
+ *
+ * Template rows (CFGUX-10.5): a stored row carries `source` (`template` or
+ * `custom`). The template reconcile writes `template` rows; any edit here
+ * makes a row `custom`, and deleting a `template` row keeps it as a disabled
+ * `custom` tombstone with its literal cleared, so the template does not add
+ * it back.
  */
 
 import {
@@ -165,9 +171,17 @@ interface AgentCredentialRouteRow {
   literalEncrypted: string | null;
   policy: unknown;
   enabled: boolean;
+  /** CFGUX-10.5: "template" | "custom". */
+  source?: string;
   createdAt: Date;
   updatedAt: Date;
 }
+
+/**
+ * CFGUX-10.5: where a stored route row comes from. `template` rows are tracked
+ * by the template reconcile; `custom` rows (the default) are never modified by it.
+ */
+export type CredentialRouteRowSource = "template" | "custom";
 
 /** Read shape: never carries the literal. */
 export interface AgentCredentialRouteView {
@@ -180,6 +194,8 @@ export interface AgentCredentialRouteView {
   hasLiteral: boolean;
   policy: CredentialRoutePolicy;
   enabled: boolean;
+  /** CFGUX-10.5: optional so the exported shape stays additive. */
+  source?: CredentialRouteRowSource;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -195,6 +211,8 @@ export interface AgentCredentialRouteWire {
   credentialValue: string | null;
   policy: CredentialRoutePolicy;
   enabled: boolean;
+  /** CFGUX-10.5: optional so the exported shape stays additive. */
+  source?: CredentialRouteRowSource;
   createdAt: string;
   updatedAt: string;
 }
@@ -540,6 +558,7 @@ export function toAgentCredentialRouteView(
     hasLiteral: row.literalEncrypted !== null,
     policy: storedPolicy(row.policy),
     enabled: row.enabled,
+    source: row.source === "template" ? "template" : "custom",
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -560,6 +579,8 @@ export function serializeAgentCredentialRoute(
       view.credentialSource === "literal" ? MASKED_CREDENTIAL : null,
     policy: view.policy,
     enabled: view.enabled,
+    // Generated platform routes have no stored row and no source.
+    ...(view.source ? { source: view.source } : {}),
     createdAt: view.createdAt.toISOString(),
     updatedAt: view.updatedAt.toISOString(),
   };
@@ -765,6 +786,9 @@ export class AgentCredentialRouteService {
       sourceRef: merged.sourceRef,
       policy: policyJson(merged.policy),
       enabled: merged.enabled,
+      // CFGUX-10.5: an edit takes ownership; the template reconcile never
+      // touches a custom row again.
+      source: "custom",
       updatedAt: this.clock.now(),
     };
     if (merged.sourceKind !== "literal") data.literalEncrypted = null;
@@ -794,8 +818,22 @@ export class AgentCredentialRouteService {
     return toAgentCredentialRouteView(row);
   }
 
-  /** Delete one route. Returns false when it did not exist for this agent. */
+  /**
+   * Delete one route. Returns false when it did not exist for this agent.
+   * CFGUX-10.5: a template-sourced route becomes a disabled custom tombstone
+   * instead (literal cleared), so the template reconcile does not add it back.
+   */
   async delete(agentId: string, id: string): Promise<boolean> {
+    const tombstoned = await this.prisma.agentCredentialRoute.updateMany({
+      where: { id, agentId, source: "template" },
+      data: {
+        enabled: false,
+        source: "custom",
+        literalEncrypted: null,
+        updatedAt: this.clock.now(),
+      },
+    });
+    if (tombstoned.count > 0) return true;
     const result = await this.prisma.agentCredentialRoute.deleteMany({
       where: { id, agentId },
     });

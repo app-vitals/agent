@@ -18,6 +18,7 @@
  * are masked as "***" on every read; non-secret ones are returned decrypted.
  * MCP server header credentials (CFGUX-10.3) are sealed the same way and
  * always masked; a credential sent back as "***" keeps its stored value.
+ * Credential route literals (CFGUX-10.5) follow the same rules.
  */
 
 import { z } from "zod";
@@ -26,7 +27,13 @@ import type { AccountImageService } from "./account-images.ts";
 import { requireSettingAccount } from "./account-scoped-settings.ts";
 import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import { getTemplateField } from "./agent-template-fields.ts";
+import { CREDENTIAL_ROUTE_KINDS } from "./agent-credential-routes.ts";
 import { MCP_TRANSPORTS } from "./agent-mcp-server-contract.ts";
+import {
+  maskCredentialRoutePayload,
+  normalizeCredentialRouteTemplateItem,
+  sealCredentialRouteLiteralKeepingMasked,
+} from "./agent-template-credential-routes.ts";
 import {
   MCP_TEMPLATE_AUTH_TYPES,
   maskMcpServerPayload,
@@ -98,6 +105,12 @@ export interface TemplateView {
   createdAt: Date;
   updatedAt: Date;
   items: TemplateItemView[];
+  /**
+   * CFGUX-10.5: keys of the `credentialRoute` items whose literal the write
+   * that returned this view changed (never values). Set only by replace()
+   * and putItem(), only when non-empty; not part of the API response.
+   */
+  rotated?: string[];
 }
 
 /** Outcome of AgentTemplateService.applyManagedItems() (TMK-3.2). */
@@ -185,6 +198,18 @@ const PAYLOAD_SCHEMAS = {
       settings: z.record(z.string(), z.unknown()).optional(),
     })
     .strict(),
+  // CFGUX-10.5: shape only; the rules are the agent API's, applied by
+  // normalizeCredentialRouteTemplateItem below. No zod message echoes a value.
+  credentialRoute: z
+    .object({
+      kind: z.enum(CREDENTIAL_ROUTE_KINDS),
+      upstream: z.string(),
+      policy: z.record(z.string(), z.unknown()),
+      enabled: z.boolean().optional(),
+      credentialSource: z.string().optional(),
+      credentialValue: z.string().optional(),
+    })
+    .strict(),
 } satisfies Record<AgentTemplateItemKind, z.ZodType>;
 
 /** Validates one item and returns its normalized (still plaintext) payload. */
@@ -253,6 +278,13 @@ export function normalizeTemplateItem(
       kind: item.kind,
       key,
       payload: { ...normalizeMcpServerTemplateItem(key, parsed.data) },
+    };
+  }
+  if (item.kind === "credentialRoute") {
+    return {
+      kind: item.kind,
+      key,
+      payload: { ...normalizeCredentialRouteTemplateItem(key, parsed.data) },
     };
   }
   if (item.kind === "repo") assertTemplateRepoKey(key);
@@ -425,6 +457,9 @@ export class AgentTemplateService {
         } else if (kind === "mcpServer") {
           // CFGUX-10.3: credential values are never decrypted for a read.
           payload = maskMcpServerPayload(stored);
+        } else if (kind === "credentialRoute") {
+          // CFGUX-10.5: the literal is never decrypted for a read.
+          payload = maskCredentialRoutePayload(stored);
         } else {
           payload = openTemplateItemPayload(kind, stored, this.crypto);
         }
@@ -444,6 +479,15 @@ export class AgentTemplateService {
       updatedAt: row.updatedAt,
       items,
     };
+  }
+
+  /** The decrypted value, or undefined when it does not decrypt. */
+  private tryOpen(sealed: string): string | undefined {
+    try {
+      return this.crypto.decrypt(sealed);
+    } catch {
+      return undefined;
+    }
   }
 
   /** Throws 404 unless the actor may see `template`. */
@@ -490,7 +534,35 @@ export class AgentTemplateService {
   private seal(
     item: TemplateItemInput & { payload: Record<string, unknown> },
     prior: unknown,
+    rotated?: string[],
   ): TemplateItemPayload {
+    if (item.kind === "credentialRoute") {
+      // CFGUX-10.5: the literal sent as the mask keeps its stored value; a
+      // different literal over a stored one is a rotation (reported by key).
+      const value = item.payload.credentialValue as string;
+      const sealed = sealCredentialRouteLiteralKeepingMasked(
+        item.key,
+        value,
+        prior,
+        this.crypto,
+      );
+      const before =
+        prior && typeof prior === "object" && !Array.isArray(prior)
+          ? (prior as Record<string, unknown>).credentialValue
+          : undefined;
+      if (
+        rotated &&
+        typeof before === "string" &&
+        sealed !== before &&
+        this.tryOpen(before) !== value
+      ) {
+        rotated.push(item.key);
+      }
+      return {
+        ...item.payload,
+        credentialValue: sealed,
+      } as TemplateItemPayload;
+    }
     if (
       item.kind === "env" &&
       item.payload.secret === true &&
@@ -611,6 +683,7 @@ export class AgentTemplateService {
     );
 
     let outcome: { template: TemplateView; created: boolean };
+    const rotated: string[] = [];
     try {
       outcome = await this.prisma.$transaction(async (tx) => {
         const existing = await tx.agentTemplate.findFirst({
@@ -627,7 +700,7 @@ export class AgentTemplateService {
           return {
             kind: item.kind,
             key: item.key,
-            payload: this.seal(item, prior?.payload),
+            payload: this.seal(item, prior?.payload, rotated),
             managedBy: prior?.managedBy ?? null,
           };
         });
@@ -663,6 +736,9 @@ export class AgentTemplateService {
       throw err;
     }
     await this.propagate({ accountId, specialty });
+    if (rotated.length > 0) {
+      return { ...outcome, template: { ...outcome.template, rotated } };
+    }
     return outcome;
   }
 
@@ -687,7 +763,8 @@ export class AgentTemplateService {
     const prior = existing.items.find(
       (it) => it.kind === item.kind && it.key === item.key,
     );
-    const payload = this.seal(item, prior?.payload);
+    const rotated: string[] = [];
+    const payload = this.seal(item, prior?.payload, rotated);
     await this.prisma.$transaction([
       this.prisma.agentTemplateItem.upsert({
         where: {
@@ -706,7 +783,8 @@ export class AgentTemplateService {
       }),
     ]);
     await this.propagate(existing);
-    return this.get(actor, templateId);
+    const view = await this.get(actor, templateId);
+    return rotated.length > 0 ? { ...view, rotated } : view;
   }
 
   /** Remove one item; 404 when the template or the item does not exist. */

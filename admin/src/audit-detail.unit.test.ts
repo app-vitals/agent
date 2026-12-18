@@ -23,6 +23,17 @@ describe("sanitizeAuditDetail", () => {
     ).toEqual({ envKeys: ["FOO", "BAR"], ids: ["a", "b"], tokenId: "tok_1" });
   });
 
+  test("keeps rotated credential names and drops value-shaped ones (CFGUX-10.5)", () => {
+    expect(sanitizeAuditDetail({ rotated: ["widgets"] })).toEqual({
+      rotated: ["widgets"],
+    });
+    const out = sanitizeAuditDetail({
+      rotated: ["widgets", "KEY=made-up-value"],
+    });
+    expect(out.rotated).toEqual(["widgets"]);
+    expect(out.dropped).toContain("rotated");
+  });
+
   test("drops over-long identifiers and caps list size", () => {
     const long = "x".repeat(AUDIT_DETAIL_MAX_STRING + 50);
     const out = sanitizeAuditDetail({

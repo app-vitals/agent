@@ -193,6 +193,8 @@ function itemFields(
     }
     case "repo":
     case "member":
+    // CFGUX-10.5: credential routes have no editor on this page yet (10.6).
+    case "credentialRoute":
       return "";
     case "mcpServer":
       return mcpServerFields(p, key === "");
@@ -286,6 +288,12 @@ const KIND_COPY = {
       "MCP servers (credentials are encrypted and never shown; OAuth servers are created unconnected)",
     key: "Name",
     ph: "docs",
+  },
+  credentialRoute: {
+    title:
+      "Credential routes (the shared literal is encrypted and never shown)",
+    key: "Name",
+    ph: "widgets-api",
   },
   phaseMethodology: {
     title: "Phase methodology (reviewers per phase)",

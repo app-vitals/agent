@@ -4301,10 +4301,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         (s) => s.action === "apply" || s.action === "adopt",
       );
       const addedRepos = result.repos?.add ?? [];
-      if (written.length > 0 || addedRepos.length > 0) {
+      // CFGUX-10.5: rotated shared credentials, by key only.
+      const rotated = (result.rotated ?? []).map((r) => r.key);
+      if (written.length > 0 || addedRepos.length > 0 || rotated.length > 0) {
         auditDetail(c, {
           keys: written.map((s) => s.key),
           ...(addedRepos.length > 0 ? { repos: addedRepos } : {}),
+          ...(rotated.length > 0 ? { rotated } : {}),
         });
       }
     } catch (err) {

@@ -5399,6 +5399,38 @@ describe("renderTemplateSyncPage: MCP servers", () => {
   test("omits the row for a result without MCP server counts", () => {
     expect(render({})).not.toContain('data-kind="mcpServer"');
   });
+
+  test("shows the credential route row and names a rotation, never a value (CFGUX-10.5)", () => {
+    const html = render({
+      counts: {
+        env: zero,
+        tool: zero,
+        plugin: zero,
+        cron: zero,
+        credentialRoute: { created: 1, updated: 2, adopted: 0, deleted: 0 },
+      },
+      leftAlone: {
+        env: 0,
+        tool: 0,
+        plugin: 0,
+        cron: 0,
+        marketplace: 0,
+        credentialRoute: 1,
+      },
+      rotated: [{ kind: "credentialRoute", key: "widgets" }],
+    });
+    expect(html).toContain('data-kind="credentialRoute" data-left-alone="1"');
+    expect(html).toContain("<td>Credential routes</td>");
+    expect(html).toContain('id="template-sync-rotated"');
+    expect(html).toContain('data-key="widgets"');
+    expect(html).toContain("credential rotated");
+  });
+
+  test("omits the credential route row and rotations when not reported", () => {
+    const html = render({});
+    expect(html).not.toContain('data-kind="credentialRoute"');
+    expect(html).not.toContain("template-sync-rotated");
+  });
 });
 
 // ─── renderTemplateSyncPage: settings ─────────────────────────────────────────

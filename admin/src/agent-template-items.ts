@@ -8,7 +8,8 @@
  * uses for AgentEnv.value, so copying a template env onto an agent is a
  * decrypt-then-encrypt with one key. Other kinds hold no secrets and pass
  * through unchanged, except an `mcpServer` item's header `credentials`
- * (CFGUX-10.3), whose values are encrypted one by one with the same key.
+ * (CFGUX-10.3), whose values are encrypted one by one with the same key, and
+ * a `credentialRoute` item's literal `credentialValue` (CFGUX-10.5).
  */
 
 import type { Prisma } from "../prisma/client/client.ts";
@@ -39,6 +40,7 @@ export const AGENT_TEMPLATE_ITEM_KINDS = [
   "repo",
   "member",
   "mcpServer",
+  "credentialRoute",
 ] as const;
 /**
  * A `repo` item (key = `org/repo`, payload `{}`) names a repo new agents get;
@@ -47,6 +49,9 @@ export const AGENT_TEMPLATE_ITEM_KINDS = [
  * member; Sync only ever adds it (see agent-template-members.ts).
  * An `mcpServer` item (key = server name) is an MCP server definition whose
  * header credentials are sealed (see agent-template-mcp-servers.ts).
+ * A `credentialRoute` item (key = route name) is a custom credential route
+ * whose literal `credentialValue` is sealed (see
+ * agent-template-credential-routes.ts).
  * A `phaseMethodology` item (key = phase name, payload `{ subagentType }`)
  * names the subagent type an agent uses for one pipeline phase. Phases and
  * values are owned by the extension that supplies the phase-methodology port;
@@ -94,7 +99,7 @@ export function isTemplateProvisioningSettingKey(
   );
 }
 
-/** `source` on AgentEnv / AgentTool / AgentPlugin / AgentCronJob / AgentMcpServer. */
+/** `source` on AgentEnv / AgentTool / AgentPlugin / AgentCronJob / AgentMcpServer / AgentCredentialRoute. */
 // biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const ROW_SOURCES = ["template", "custom"] as const;
 export type RowSource = (typeof ROW_SOURCES)[number];
@@ -103,14 +108,26 @@ export type RowSource = (typeof ROW_SOURCES)[number];
 export type TemplateItemPayload = Prisma.InputJsonObject;
 
 /**
- * Returns the payload to store: an env item's `value` encrypted, or an
- * `mcpServer` item's credential values encrypted one by one.
+ * Returns the payload to store: an env item's `value` encrypted, an
+ * `mcpServer` item's credential values encrypted one by one, or a
+ * `credentialRoute` item's literal `credentialValue` encrypted.
  */
 export function sealTemplateItemPayload(
   kind: AgentTemplateItemKind,
   payload: TemplateItemPayload,
   crypto: TokenCrypto,
 ): TemplateItemPayload {
+  if (kind === "credentialRoute") {
+    if (typeof payload.credentialValue !== "string") {
+      throw new UnprocessableEntityError(
+        "credentialRoute template items need a string credentialValue",
+      );
+    }
+    return {
+      ...payload,
+      credentialValue: crypto.encrypt(payload.credentialValue),
+    };
+  }
   if (kind === "mcpServer") {
     const credentials = payload.credentials;
     if (credentials === undefined || credentials === null) return payload;
@@ -149,6 +166,13 @@ export function openTemplateItemPayload(
   payload: TemplateItemPayload,
   crypto: TokenCrypto,
 ): TemplateItemPayload {
+  if (kind === "credentialRoute") {
+    if (typeof payload.credentialValue !== "string") return payload;
+    return {
+      ...payload,
+      credentialValue: crypto.decrypt(payload.credentialValue),
+    };
+  }
   if (kind === "mcpServer") {
     const credentials = payload.credentials;
     if (

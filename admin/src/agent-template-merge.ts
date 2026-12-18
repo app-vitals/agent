@@ -53,7 +53,7 @@ export interface MergedTemplateItem extends TemplateLayerItem {
 export type MergedTemplate = Record<
   Exclude<
     AgentTemplateItemKind,
-    "phaseMethodology" | "repo" | "member" | "mcpServer"
+    "phaseMethodology" | "repo" | "member" | "mcpServer" | "credentialRoute"
   >,
   Map<string, MergedTemplateItem>
 > & {
@@ -65,6 +65,8 @@ export type MergedTemplate = Record<
   member?: Map<string, MergedTemplateItem>;
   /** CFGUX-10.3: optional for the same reason. */
   mcpServer?: Map<string, MergedTemplateItem>;
+  /** CFGUX-10.5: optional for the same reason. */
+  credentialRoute?: Map<string, MergedTemplateItem>;
 };
 
 export interface TemplateLayerForScopeOptions {
@@ -100,6 +102,7 @@ export function mergeTemplateLayers(
     repo: new Map(),
     member: new Map(),
     mcpServer: new Map(),
+    credentialRoute: new Map(),
   };
   const ordered = [...layers].sort(
     (a, b) =>

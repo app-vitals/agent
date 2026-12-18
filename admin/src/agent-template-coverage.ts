@@ -170,10 +170,9 @@ export const AGENT_TEMPLATE_COVERAGE: readonly TemplateCoverageEntry[] = [
   {
     name: "credentialRoutes",
     kind: "relation",
-    status: "planned",
+    status: "template",
     tab: "environment",
-    reason:
-      "Custom routes reuse the encrypted-literal path and need a security review; platform-generated routes are never stored",
+    itemKind: "credentialRoute",
   },
   {
     name: "services",

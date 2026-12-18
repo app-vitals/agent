@@ -1539,6 +1539,7 @@ describeOrSkip("AgentTemplateReconcileService (integration)", () => {
         cron: 1,
         marketplace: 1,
         mcpServer: 0,
+        credentialRoute: 0,
       });
       // Preview again after the sync: custom rows are untouched, so the
       // left-alone counts match and nothing is left to do.
