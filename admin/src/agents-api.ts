@@ -1447,7 +1447,7 @@ const SetRuntimeCredentialsBodySchema = z
   .object({
     values: z.record(z.string(), z.string()).openapi({
       description:
-        "Values by name. Only `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `GROQ_API_KEY`, `ELEVENLABS_API_KEY` and `SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN` are accepted. Never returned.",
+        "Values by name. Only `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `GROQ_API_KEY`, `ELEVENLABS_API_KEY`, `SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN` and `SHIPWRIGHT_AGENT_TOOLS_API_KEY` are accepted. Never returned.",
       example: { SLACK_BOT_TOKEN: "xoxb-..." },
     }),
   })

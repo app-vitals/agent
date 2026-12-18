@@ -128,3 +128,102 @@ describe("AgentToolsTokenService.ensureToolsToken", () => {
     expect(t.errors[0]).not.toContain("raw-");
   });
 });
+
+function setupWithRecord() {
+  const t = setup();
+  const record = new Map<string, string>();
+  const unreadableRecord = new Set<string>();
+  const recordWrites: string[] = [];
+  const svc = new AgentToolsTokenService(
+    {
+      create: async (agentId: string, _l?: string, kind = "runtime") => {
+        const raw = `rec-raw-${t.created.length + 1}`;
+        t.active.set(raw, { agentId, kind: kind as AgentTokenKind });
+        t.created.push({ agentId, kind: kind as AgentTokenKind });
+        return { token: {} as never, rawToken: raw };
+      },
+      validate: async (raw: string) => t.active.get(raw) ?? null,
+    },
+    {
+      getValue: async (agentId: string) => t.env.get(agentId) ?? null,
+      patch: async (agentId: string, e: Record<string, string>) => {
+        for (const [k, v] of Object.entries(e)) {
+          t.env.set(agentId, v);
+          t.patches.push({ key: k, secret: true });
+        }
+      },
+    },
+    { error: (m: string) => void t.errors.push(m) },
+    {
+      resolve: async (agentId: string) => {
+        if (unreadableRecord.has(agentId)) {
+          throw new ApiError(500, "failed to decrypt runtime credentials");
+        }
+        const v = record.get(agentId);
+        return v ? { [TOOLS_TOKEN_ENV_KEY]: v } : {};
+      },
+      set: async (agentId: string, values: Record<string, string>) => {
+        for (const [k, v] of Object.entries(values)) {
+          record.set(agentId, v);
+          recordWrites.push(k);
+        }
+        return [];
+      },
+    },
+  );
+  return { ...t, svc, record, recordWrites, unreadableRecord };
+}
+
+describe("AgentToolsTokenService with the runtime credential record", () => {
+  it("mints a new agent's token into the record, never the env bundle", async () => {
+    const t = setupWithRecord();
+    expect(await t.svc.ensureToolsToken("a1")).toBe("created");
+    expect(t.recordWrites).toEqual([TOOLS_TOKEN_ENV_KEY]);
+    expect(t.patches).toEqual([]);
+    expect(t.env.has("a1")).toBe(false);
+    expect(t.active.get(t.record.get("a1") as string)).toEqual({
+      agentId: "a1",
+      kind: "tools",
+    });
+    expect(await t.svc.ensureToolsToken("a1")).toBe("unchanged");
+    expect(t.created).toHaveLength(1);
+  });
+
+  it("keeps a valid bundle-only token (fallback, no rotation)", async () => {
+    const t = setupWithRecord();
+    t.active.set("bundle-tok", { agentId: "a1", kind: "tools" });
+    t.env.set("a1", "bundle-tok");
+    expect(await t.svc.ensureToolsToken("a1")).toBe("unchanged");
+    expect(t.created).toHaveLength(0);
+    expect(t.recordWrites).toEqual([]);
+  });
+
+  it("reads the record before the bundle", async () => {
+    const t = setupWithRecord();
+    t.active.set("record-tok", { agentId: "a1", kind: "tools" });
+    t.record.set("a1", "record-tok");
+    // A stale bundle copy does not trigger a rotation.
+    t.env.set("a1", "stale-bundle-tok");
+    expect(await t.svc.ensureToolsToken("a1")).toBe("unchanged");
+    expect(t.created).toHaveLength(0);
+  });
+
+  it("rotates a revoked token into the record", async () => {
+    const t = setupWithRecord();
+    t.active.set("bundle-tok", { agentId: "a1", kind: "tools" });
+    t.env.set("a1", "bundle-tok");
+    t.active.clear();
+    expect(await t.svc.ensureToolsToken("a1")).toBe("created");
+    expect(t.recordWrites).toEqual([TOOLS_TOKEN_ENV_KEY]);
+    expect(t.patches).toEqual([]);
+    expect(t.record.get("a1")).not.toBe("bundle-tok");
+  });
+
+  it("does not mint over a record that cannot be decrypted", async () => {
+    const t = setupWithRecord();
+    t.unreadableRecord.add("a1");
+    await expect(t.svc.ensureToolsToken("a1")).rejects.toBeInstanceOf(ApiError);
+    expect(t.created).toHaveLength(0);
+    expect(t.recordWrites).toEqual([]);
+  });
+});

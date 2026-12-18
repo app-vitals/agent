@@ -7,6 +7,11 @@
 
 import { describe, expect, it } from "bun:test";
 import {
+  BROKER_PLACEHOLDER_TOKEN,
+  buildChildEnv,
+  setChildEnvBrokerRouting,
+} from "@app-vitals/agent-lib/child-env";
+import {
   RuntimeCredentialSource,
   withRuntimeCredentials,
 } from "./runtime-credentials.ts";
@@ -69,6 +74,63 @@ const json = (body: unknown, status = 200) =>
     status,
     headers: { "Content-Type": "application/json" },
   });
+
+describe("tools token: record first, then the child-env mapping", () => {
+  const bundle = {
+    SHIPWRIGHT_AGENT_API_KEY: "runtime-key",
+    SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-bundle",
+    SHIPWRIGHT_API_URL: "http://admin.ns.svc:3001",
+  };
+
+  it("hands the record value to the child as SHIPWRIGHT_AGENT_API_KEY", () => {
+    const env = withRuntimeCredentials(bundle, {
+      SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-record",
+    });
+    const child = buildChildEnv(env);
+    expect(child.SHIPWRIGHT_AGENT_API_KEY).toBe("tools-record");
+    expect("SHIPWRIGHT_AGENT_TOOLS_API_KEY" in child).toBe(false);
+  });
+
+  it("falls back to the bundle value (an agent not migrated yet)", () => {
+    const child = buildChildEnv(withRuntimeCredentials(bundle, {}));
+    expect(child.SHIPWRIGHT_AGENT_API_KEY).toBe("tools-bundle");
+  });
+
+  it("works for a new agent with no bundle copy", () => {
+    const { SHIPWRIGHT_AGENT_TOOLS_API_KEY: _omit, ...noTools } = bundle;
+    const child = buildChildEnv(
+      withRuntimeCredentials(noTools, {
+        SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-record",
+      }),
+    );
+    expect(child.SHIPWRIGHT_AGENT_API_KEY).toBe("tools-record");
+  });
+
+  it("keeps the broker placeholder swap for platform:admin", () => {
+    setChildEnvBrokerRouting({
+      baseUrl: "http://127.0.0.1:3462",
+      routes: [
+        {
+          name: "admin",
+          upstream: "http://admin.ns.svc:3001",
+          tokenVar: "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
+        },
+      ],
+    });
+    try {
+      const child = buildChildEnv(
+        withRuntimeCredentials(
+          { SHIPWRIGHT_API_URL: "http://admin.ns.svc:3001" },
+          { SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-record" },
+        ),
+      );
+      expect(child.SHIPWRIGHT_AGENT_API_KEY).toBe(BROKER_PLACEHOLDER_TOKEN);
+      expect(child.SHIPWRIGHT_API_URL).toBe("http://127.0.0.1:3462/admin");
+    } finally {
+      setChildEnvBrokerRouting(null);
+    }
+  });
+});
 
 describe("RuntimeCredentialSource", () => {
   it("fetches the runtime-only resolved view with the runtime key", async () => {

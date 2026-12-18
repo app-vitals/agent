@@ -7,7 +7,8 @@
  * resolves from the runtime credential record first and the env bundle second.
  * Each platform source names the env var that holds the token (so child-env
  * can blank it) and whether the runtime's own env may back it when the agent
- * env bundle has no value.
+ * env bundle has no value. The generated `admin` source (the tools token) is
+ * also resolved record first, bundle second (`recordName`).
  */
 
 export const PLATFORM_SOURCE_PREFIX: string = "platform:";
@@ -23,6 +24,13 @@ export interface PlatformCredentialSource {
    * record name (the same as tokenVar).
    */
   runtimeCredential?: string;
+  /**
+   * Set on a generated source whose token lives in the runtime credential
+   * record (the tools token): the record name the admin reads first, with
+   * the env bundle value (tokenVar) as the fallback. A custom route still
+   * may not name it.
+   */
+  recordName?: string;
 }
 
 export const PLATFORM_CREDENTIAL_SOURCES: Readonly<
@@ -32,7 +40,11 @@ export const PLATFORM_CREDENTIAL_SOURCES: Readonly<
     tokenVar: "SHIPWRIGHT_TASK_STORE_TOKEN",
     runtimeFallback: true,
   },
-  admin: { tokenVar: "SHIPWRIGHT_AGENT_TOOLS_API_KEY", runtimeFallback: false },
+  admin: {
+    tokenVar: "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
+    runtimeFallback: false,
+    recordName: "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
+  },
   chat: { tokenVar: "SHIPWRIGHT_CHAT_SERVICE_TOKEN", runtimeFallback: true },
   "slack-bot": {
     tokenVar: "SLACK_BOT_TOKEN",
@@ -77,6 +89,29 @@ export function platformCredentialSource(
   return Object.hasOwn(PLATFORM_CREDENTIAL_SOURCES, name)
     ? PLATFORM_CREDENTIAL_SOURCES[name]
     : null;
+}
+
+/**
+ * The runtime credential record name to read first for a source: the
+ * custom-route record name, else a generated source's `recordName`. Null
+ * when the source is bundle-only.
+ */
+export function platformRecordName(
+  source: PlatformCredentialSource,
+): string | null {
+  return source.runtimeCredential ?? source.recordName ?? null;
+}
+
+/**
+ * The record name backing a generated platform source's env var
+ * (`SHIPWRIGHT_AGENT_TOOLS_API_KEY` for `admin`), so an `agent-env:KEY` route
+ * on that var is resolved record first too. Null for any other key.
+ */
+export function generatedRecordNameForTokenVar(key: string): string | null {
+  for (const source of Object.values(PLATFORM_CREDENTIAL_SOURCES)) {
+    if (source.recordName && source.tokenVar === key) return source.recordName;
+  }
+  return null;
 }
 
 /** The env var named by an `agent-env:KEY` or `platform:NAME` source, else null. */

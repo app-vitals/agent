@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import { AgentEnvService } from "./agent-envs.ts";
+import { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import { AgentTokenService } from "./agent-tokens.ts";
 import { AgentService } from "./agents.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
@@ -239,6 +240,35 @@ describeOrSkip("platform credential routes (real DB)", () => {
       source: "github-app",
       value: null,
     });
+  });
+
+  it("the admin route resolves the tools token from the record first, bundle as fallback", async () => {
+    const crypto = makeTokenCrypto(KEY);
+    const envs = new AgentEnvService(prisma, crypto);
+    const record = new AgentRuntimeCredentialService(prisma, crypto);
+    const withRecord = new AgentCredentialRouteService(
+      prisma,
+      crypto,
+      undefined,
+      envs,
+      { urls: URLS },
+      record,
+    );
+    const adminValue = async () =>
+      (await withRecord.listResolved(agentId)).find((r) => r.name === "admin")
+        ?.credential.value;
+    // Not migrated yet: the bundle value is the fallback.
+    expect(await adminValue()).toBe(ENV.SHIPWRIGHT_AGENT_TOOLS_API_KEY);
+    // Minted or migrated into the record: the record wins.
+    await record.set(agentId, {
+      SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-record-secret-4",
+    });
+    expect(await adminValue()).toBe("tools-record-secret-4");
+    // The bundle copy cleared: still resolves.
+    await envs.deleteKey(agentId, "SHIPWRIGHT_AGENT_TOOLS_API_KEY");
+    expect(await adminValue()).toBe("tools-record-secret-4");
+    const listed = JSON.stringify(await withRecord.list(agentId));
+    expect(listed).not.toContain("tools-record-secret-4");
   });
 
   it("applies to every agent and cascades with nothing to clean up", async () => {

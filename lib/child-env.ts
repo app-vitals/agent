@@ -73,7 +73,10 @@ export const BROKER_PLACEHOLDER_ENV_VARS: readonly string[] = [
  * Secrets the child receives under a different name. The tools-kind token is
  * handed to the child as SHIPWRIGHT_AGENT_API_KEY (the name skills read), and
  * the tools variable itself is not passed on. The runtime keeps the pod's own
- * SHIPWRIGHT_AGENT_API_KEY for its admin calls.
+ * SHIPWRIGHT_AGENT_API_KEY for its admin calls. The runtime's env carries the
+ * runtime credential record value of the tools token when there is one, else
+ * the env bundle value (runtime/runtime-credentials.ts), so the mapping reads
+ * the record first.
  */
 export const MAPPED_ENV_VARS: readonly string[] = [
   "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
