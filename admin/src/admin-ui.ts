@@ -1591,11 +1591,13 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     agentId: string,
     envResult: { env: Record<string, unknown> },
     hasGithubApp: boolean,
+    runtimeNames: readonly string[] = [],
   ): Promise<{
     credentialRoutes: ReturnType<typeof toCredentialRouteItem>[];
   }> {
     const input = {
       envKeys: new Set(Object.keys(envResult.env)),
+      runtimeCredentialNames: new Set(runtimeNames),
       hasGithubApp,
     };
     const routes = (await service.list(agentId)).map((v) =>
@@ -3910,6 +3912,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
                 agentId,
                 envResult,
                 githubApp !== null,
+                await runtimeCredentialNames(agentId),
               )
             : {}),
           ...(agentMcpServerService

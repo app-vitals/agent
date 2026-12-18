@@ -49,6 +49,8 @@ export interface CredentialRouteItem {
 export interface CredentialAvailabilityInput {
   /** Names of the agent's env keys (values are never passed in). */
   envKeys: ReadonlySet<string>;
+  /** Names in the runtime credential record (no values). Optional. */
+  runtimeCredentialNames?: ReadonlySet<string>;
   /** The agent has a GitHub App. */
   hasGithubApp: boolean;
 }
@@ -66,7 +68,11 @@ export function toCredentialRouteItem(
   else {
     // `agent-env:KEY` or `platform:NAME`: the env var that holds the token.
     const tokenVar = credentialSourceTokenVar(source);
-    available = tokenVar !== null && input.envKeys.has(tokenVar);
+    available =
+      tokenVar !== null &&
+      (input.envKeys.has(tokenVar) ||
+        (source.startsWith("platform:") &&
+          input.runtimeCredentialNames?.has(tokenVar) === true));
   }
   return {
     id: view.id,
@@ -104,7 +110,7 @@ function routeKindOptions(selected?: string): string {
 function routeFields(r?: CredentialRouteItem): string {
   const literal = !r || r.credentialSource === "literal";
   const valueField = literal
-    ? `<input name="credentialValue" type="password" class="form-input mono" placeholder="${r ? "secret (blank keeps the stored one)" : "secret (write-only)"}" autocomplete="new-password"${r ? "" : " required"} />`
+    ? `<input name="credentialValue" type="password" class="form-input mono" placeholder="${r ? "secret (blank keeps the stored one)" : "secret (write-only)"}" autocomplete="new-password" />`
     : "";
   return `<input name="name" type="text" class="form-input mono" placeholder="name (e.g. widgets)" value="${escapeHtml(r?.name ?? "")}" required />
         <select name="kind" class="form-input">${routeKindOptions(r?.kind)}</select>

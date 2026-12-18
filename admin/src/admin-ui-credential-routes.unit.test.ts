@@ -70,6 +70,17 @@ describe("toCredentialRouteItem: env-backed sources", () => {
     envKeys: new Set(["SHIPWRIGHT_TASK_STORE_TOKEN"]),
     hasGithubApp: false,
   };
+  it("platform route is available from the runtime record alone", () => {
+    const input = {
+      envKeys: new Set<string>(),
+      runtimeCredentialNames: new Set(["GROQ_API_KEY"]),
+      hasGithubApp: false,
+    };
+    expect(
+      toCredentialRouteItem(httpView("platform:groq"), input).available,
+    ).toBe(true);
+  });
+
   const without = { envKeys: new Set(["OTHER"]), hasGithubApp: false };
 
   for (const source of [

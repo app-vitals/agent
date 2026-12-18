@@ -97,12 +97,17 @@ describe("planAgentRoutes platform sources", () => {
 
   it("rollback reverts platform routes to agent-env:KEY", () => {
     const plan = planAgentRoutes(
-      [route("r1", "platform", "elevenlabs"), route("r2", "platform", "nope")],
-      [],
+      [
+        route("r1", "platform", "elevenlabs"),
+        route("r2", "platform", "nope"),
+        route("r3", "platform", "groq"),
+      ],
+      [env("ELEVENLABS_API_KEY", "v")],
       new Map(),
       "rollback",
       false,
     );
+    // r3 has no env key in the bundle (user-created): left on platform.
     expect([...plan.revert]).toEqual([["r1", "ELEVENLABS_API_KEY"]]);
   });
 });

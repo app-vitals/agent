@@ -199,7 +199,13 @@ export function planAgentRoutes(
     for (const r of routes) {
       if (r.sourceKind === "platform" && r.sourceRef) {
         const key = PLATFORM_CREDENTIAL_SOURCES[r.sourceRef]?.runtimeCredential;
-        if (key && Object.hasOwn(PLATFORM_CREDENTIAL_SOURCES, r.sourceRef)) {
+        // Only routes whose env key is still in the bundle: a user-created
+        // platform route has no bundle value, and agent-env reads only it.
+        if (
+          key &&
+          Object.hasOwn(PLATFORM_CREDENTIAL_SOURCES, r.sourceRef) &&
+          envByKey.get(key)?.value
+        ) {
           plan.revert.set(r.id, key);
         }
         continue;
