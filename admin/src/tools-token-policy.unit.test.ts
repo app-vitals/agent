@@ -1,4 +1,12 @@
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  spyOn,
+} from "bun:test";
 import { Hono } from "hono";
 import {
   type AdminExtension,
@@ -317,6 +325,17 @@ function call(app: Hono, token: string | null, method: string, path: string) {
 }
 
 describe("createAdminAuthMiddleware tools-token policy", () => {
+  // These tests cover tools-token rules; pin the runtime mode to log so the
+  // undeclared demo routes stay reachable for runtime tokens.
+  const savedMode = process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
+  beforeAll(() => {
+    process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "log";
+  });
+  afterAll(() => {
+    if (savedMode === undefined)
+      delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
+    else process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = savedMode;
+  });
   const app = new Hono();
   app.use(
     "/agents/*",
@@ -353,6 +372,17 @@ describe("createAdminAuthMiddleware tools-token policy", () => {
 });
 
 describe("createToolsTokenGuard (extension routes)", () => {
+  // These tests cover tools-token rules; pin the runtime mode to log so the
+  // undeclared demo routes stay reachable for runtime tokens.
+  const savedMode = process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
+  beforeAll(() => {
+    process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "log";
+  });
+  afterAll(() => {
+    if (savedMode === undefined)
+      delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
+    else process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = savedMode;
+  });
   const app = new Hono();
   app.use(
     "/agents/*",
@@ -667,15 +697,15 @@ describe("runtime token policy: log vs enforce", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it("mode comes from SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE, default log", () => {
+  it("mode comes from SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE, default enforce", () => {
     const saved = process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
     try {
       delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
-      expect(runtimeTokenPolicyMode()).toBe("log");
-      process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "bogus";
-      expect(runtimeTokenPolicyMode()).toBe("log");
-      process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "enforce";
       expect(runtimeTokenPolicyMode()).toBe("enforce");
+      process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "bogus";
+      expect(runtimeTokenPolicyMode()).toBe("enforce");
+      process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "log";
+      expect(runtimeTokenPolicyMode()).toBe("log");
     } finally {
       if (saved === undefined)
         delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;

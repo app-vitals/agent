@@ -701,14 +701,14 @@ export function runtimeTokenPolicyDecision(
 export type RuntimeTokenPolicyMode = "log" | "enforce";
 
 /**
- * SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE: `log` (default; an unlisted route is
- * allowed and logged) or `enforce` (an unlisted route is denied). Read per
+ * SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE: `enforce` (default; an unlisted route
+ * is denied) or `log` (an unlisted route is allowed and logged). Read per
  * call so an operator change needs no code path to refresh it.
  */
 export function runtimeTokenPolicyMode(): RuntimeTokenPolicyMode {
-  return process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE === "enforce"
-    ? "enforce"
-    : "log";
+  return process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE === "log"
+    ? "log"
+    : "enforce";
 }
 
 export interface RuntimeTokenDeniedOptions {
