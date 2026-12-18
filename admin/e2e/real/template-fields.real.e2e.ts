@@ -85,6 +85,14 @@ test.describe("template fields: set, create, customize, sync", () => {
     context,
   }) => {
     await harness.signIn(context, EMAILS.owner1);
+    // The seeded registries are fake hosts; an allowed service needs docker.io.
+    await page.goto(`${harness.adminUrl}/admin/settings/registries`);
+    await page.fill("#reg-name", "template-hub");
+    await page.fill("#reg-host", "docker.io");
+    await page.getByRole("button", { name: "Add registry" }).click();
+    await expect(page.locator("tr[data-registry-id]")).toContainText([
+      "template-hub",
+    ]);
     await page.goto(`${harness.adminUrl}/admin/settings/allowed-services`);
     await page.fill('input[name="ref"]', "postgres:16");
     await page.getByRole("button", { name: "Look up digest" }).click();
