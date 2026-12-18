@@ -76,7 +76,7 @@ Templates can no longer carry these keys (they are on the template env denylist,
 
 ## Credential routes: moving from `agent-env:KEY` to a literal
 
-`admin/src/migrate-credential-route-sources.ts` moves each agent's `agent-env:KEY` credential routes to an encrypted literal without rotating the value. Same environment as the Slack tool (`DATABASE_URL_SHIPWRIGHT_ADMIN`, `SHIPWRIGHT_ENCRYPTION_KEY`); every mode needs the key because values are decrypted to verify.
+`admin/src/migrate-credential-route-sources.ts` moves each agent's `agent-env:KEY` credential routes to an encrypted literal without rotating the value. The runtime-held keys (`SLACK_BOT_TOKEN`, `GROQ_API_KEY`, `ELEVENLABS_API_KEY`) are the exception: their routes switch to the matching `platform:NAME` source (`slack-bot`, `groq`, `elevenlabs`) instead. No value is copied, the env var is not cleared by the switch, and rollback points those routes back at `agent-env:KEY` without re-setting a value. Same environment as the Slack tool (`DATABASE_URL_SHIPWRIGHT_ADMIN`, `SHIPWRIGHT_ENCRYPTION_KEY`); every mode needs the key because values are decrypted to verify.
 
 ```bash
 bun admin/src/migrate-credential-route-sources.ts                      # dry run, writes nothing
