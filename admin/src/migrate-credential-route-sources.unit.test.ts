@@ -235,6 +235,30 @@ describe("planAgentRoutes", () => {
   });
 });
 
+describe("clear mode without the removed credential source parser", () => {
+  it("does not import the route service parser or the source prefix helpers", async () => {
+    const src = await Bun.file(
+      new URL("./migrate-credential-route-sources.ts", import.meta.url),
+    ).text();
+    expect(src).not.toContain("agent-credential-routes");
+    expect(src).not.toContain("parseCredentialSource");
+    expect(src).not.toContain("AGENT_ENV_SOURCE_PREFIX");
+    expect(src).not.toContain("credentialSourceTokenVar");
+  });
+
+  it("plans --clear for stored legacy-kind rows read straight from the DB", () => {
+    const plan = planAgentRoutes(
+      [route("r1", "agent-env", "K1"), route("r2", "agent-env", "K2")],
+      [env("K1", "v1"), env("K2", "v2")],
+      new Map(),
+      "migrate",
+      true,
+    );
+    expect(plan.migrate.size).toBe(2);
+    expect(plan.clear).toEqual(["K1", "K2"]);
+  });
+});
+
 describe("report", () => {
   const plan = planAgentRoutes(
     [route("r1", "agent-env", "K1")],

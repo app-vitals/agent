@@ -85,7 +85,7 @@ function route(upstream: string): ResolvedCredentialRoute {
     kind: "http",
     upstream: `${upstream}/api/`,
     policy: { methods: ["GET"], paths: ["/tasks", "/tasks/*"] },
-    credential: { source: "agent-env:TASKS_TOKEN", value: SECRET },
+    credential: { source: "platform:groq", value: SECRET },
   };
 }
 
@@ -216,7 +216,7 @@ describe("credential broker runtime env (production shape)", () => {
 
   const envRoute = (
     name: string,
-    envVar: string,
+    platformName: string,
     value: string | null,
     upstreamUrl: string,
   ): ResolvedCredentialRoute => ({
@@ -225,7 +225,7 @@ describe("credential broker runtime env (production shape)", () => {
     kind: "http",
     upstream: `${upstreamUrl}/${name}/`,
     policy: { methods: ["GET"], paths: ["/**"] },
-    credential: { source: `agent-env:${envVar}`, value },
+    credential: { source: `platform:${platformName}`, value },
   });
 
   let envSup: CredentialBrokerSupervisor;
@@ -239,15 +239,10 @@ describe("credential broker runtime env (production shape)", () => {
       log: () => {},
     });
     admin.routes = [
-      envRoute("task-store", "SHIPWRIGHT_TASK_STORE_TOKEN", null, upstream.url),
-      envRoute("chat", "SHIPWRIGHT_CHAT_SERVICE_TOKEN", "", upstream.url),
-      envRoute("agentkey", "SHIPWRIGHT_AGENT_API_KEY", null, upstream.url),
-      envRoute(
-        "admin-wins",
-        "SHIPWRIGHT_TASK_STORE_TOKEN",
-        ADMIN_VALUE,
-        upstream.url,
-      ),
+      envRoute("task-store", "task-store", null, upstream.url),
+      envRoute("chat", "chat", "", upstream.url),
+      envRoute("agentkey", "admin", null, upstream.url),
+      envRoute("admin-wins", "task-store", ADMIN_VALUE, upstream.url),
     ];
   });
   afterEach(async () => {

@@ -62,13 +62,29 @@ describeOrSkip("migrate-credential-route-sources", () => {
         .filter((r) => !r.id.startsWith("platform:"))
         .map((r) => [r.name, r.credential]),
     );
-  const mk = (
+  // `agent-env:KEY` is no longer accepted by the route service, so legacy rows
+  // are seeded straight into the table, as they exist in a pre-removal DB.
+  const mk = async (
     agentId: string,
     name: string,
     credentialSource: string,
     credentialValue?: string,
-  ) =>
-    routes.create(agentId, {
+  ) => {
+    if (credentialSource.startsWith("agent-env:")) {
+      await prisma.agentCredentialRoute.create({
+        data: {
+          agentId,
+          name,
+          kind: "http",
+          upstream: "https://api.example.test",
+          sourceKind: "agent-env",
+          sourceRef: credentialSource.slice("agent-env:".length),
+          policy: POLICY,
+        },
+      });
+      return;
+    }
+    await routes.create(agentId, {
       name,
       kind: "http",
       upstream: "https://api.example.test",
@@ -76,6 +92,17 @@ describeOrSkip("migrate-credential-route-sources", () => {
       ...(credentialValue ? { credentialValue } : {}),
       policy: POLICY,
     });
+  };
+
+  // The stored source of a route, read raw (the service no longer renders agent-env).
+  const rawSource = async (agentId: string, name: string) => {
+    const row = await prisma.agentCredentialRoute.findFirstOrThrow({
+      where: { agentId, name },
+    });
+    return row.sourceRef
+      ? `${row.sourceKind}:${row.sourceRef}`
+      : row.sourceKind;
+  };
 
   beforeEach(async () => {
     prisma = createAdminPrismaClient(TEST_DB as string);
@@ -112,7 +139,7 @@ describeOrSkip("migrate-credential-route-sources", () => {
   it("dry run reports the changes and writes nothing", async () => {
     expect(await run([])).toBe(0);
     expect(output()).toContain(`to switch: 2 route(s) for 1 agent(s): ${one}`);
-    expect((await resolved(one)).alpha.source).toBe("agent-env:WIDGET_KEY");
+    expect(await rawSource(one, "alpha")).toBe("agent-env:WIDGET_KEY");
     expect(await envs.getValue(one, "WIDGET_KEY")).toBe("tok-widget-one");
     expectNoValues();
   });
@@ -146,7 +173,7 @@ describeOrSkip("migrate-credential-route-sources", () => {
     expect(await run(["--apply", "--clear"], two)).toBe(1);
     expect(output()).toContain("skipped (no readable value): 1 route(s)");
     expect((await resolved(two)).gamma.value).toBe("tok-widget-two");
-    expect((await resolved(two)).delta.source).toBe("agent-env:UNSET_KEY");
+    expect(await rawSource(two, "delta")).toBe("agent-env:UNSET_KEY");
     // gamma was the only route on TWO_KEY, so --clear removed it.
     expect(await envs.getValue(two, "TWO_KEY")).toBeNull();
   });
@@ -167,11 +194,8 @@ describeOrSkip("migrate-credential-route-sources", () => {
     expect(row?.secret).toBe(true);
     expect(row?.enabled).toBe(true);
     const r = await resolved(one);
-    expect(r.alpha).toEqual({
-      source: "agent-env:WIDGET_KEY",
-      value: "tok-widget-one",
-    });
-    expect(r.beta.source).toBe("agent-env:WIDGET_KEY");
+    expect(await rawSource(one, "alpha")).toBe("agent-env:WIDGET_KEY");
+    expect(await rawSource(one, "beta")).toBe("agent-env:WIDGET_KEY");
     // The original literal route is untouched.
     expect(r.plain).toEqual({ source: "literal", value: "tok-widget-lit" });
     expectNoValues();
@@ -225,7 +249,7 @@ describeOrSkip("migrate-credential-route-sources", () => {
     // Rollback still restores it.
     expect(await run(["--rollback", "--apply"])).toBe(0);
     expect(await envs.getValue(one, "TPL_KEY")).toBe("tok-widget-tpl");
-    expect((await resolved(one)).tpl.source).toBe("agent-env:TPL_KEY");
+    expect(await rawSource(one, "tpl")).toBe("agent-env:TPL_KEY");
     expectNoValues();
   });
 
@@ -290,18 +314,15 @@ describeOrSkip("migrate-credential-route-sources", () => {
     expect(report.failedAgents).toEqual([one]);
     expect(report.routesWritten).toBe(0);
     expect(report.envsCleared).toBe(0);
-    const r = await resolved(one);
-    expect(r.alpha.source).toBe("agent-env:WIDGET_KEY");
-    expect(r.beta.source).toBe("agent-env:WIDGET_KEY");
+    expect(await rawSource(one, "alpha")).toBe("agent-env:WIDGET_KEY");
+    expect(await rawSource(one, "beta")).toBe("agent-env:WIDGET_KEY");
     expect(await envs.getValue(one, "WIDGET_KEY")).toBe("tok-widget-one");
   });
 
   it("converts an allowlisted agent-env route to platform:NAME, with dry run and rollback", async () => {
     await envs.patch(one, { SLACK_BOT_TOKEN: "xoxb-fixture-bot" });
     await mk(one, "slack", "agent-env:SLACK_BOT_TOKEN");
-    const stored = async () =>
-      (await routes.list(one)).find((r) => r.name === "slack")
-        ?.credentialSource;
+    const stored = () => rawSource(one, "slack");
 
     expect(await run([])).toBe(0);
     expect(await stored()).toBe("agent-env:SLACK_BOT_TOKEN");

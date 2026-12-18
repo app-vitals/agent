@@ -12,7 +12,6 @@
  */
 
 export const PLATFORM_SOURCE_PREFIX: string = "platform:";
-export const AGENT_ENV_SOURCE_PREFIX: string = "agent-env:";
 
 export interface PlatformCredentialSource {
   /** Env var holding the token. */
@@ -102,23 +101,8 @@ export function platformRecordName(
   return source.runtimeCredential ?? source.recordName ?? null;
 }
 
-/**
- * The record name backing a generated platform source's env var
- * (`SHIPWRIGHT_AGENT_TOOLS_API_KEY` for `admin`), so an `agent-env:KEY` route
- * on that var is resolved record first too. Null for any other key.
- */
-export function generatedRecordNameForTokenVar(key: string): string | null {
-  for (const source of Object.values(PLATFORM_CREDENTIAL_SOURCES)) {
-    if (source.recordName && source.tokenVar === key) return source.recordName;
-  }
-  return null;
-}
-
-/** The env var named by an `agent-env:KEY` or `platform:NAME` source, else null. */
+/** The env var named by a `platform:NAME` source, else null. */
 export function credentialSourceTokenVar(source: string): string | null {
-  if (source.startsWith(AGENT_ENV_SOURCE_PREFIX)) {
-    return source.slice(AGENT_ENV_SOURCE_PREFIX.length);
-  }
   if (source.startsWith(PLATFORM_SOURCE_PREFIX)) {
     return (
       platformCredentialSource(source.slice(PLATFORM_SOURCE_PREFIX.length))

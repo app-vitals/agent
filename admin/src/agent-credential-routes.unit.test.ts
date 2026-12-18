@@ -7,9 +7,7 @@
 
 import { describe, expect, it } from "bun:test";
 import {
-  AGENT_ENV_DEPRECATION_WARNING,
   AgentCredentialRouteService,
-  credentialRouteWarnings,
   parseCredentialRoutePolicy,
   parseCredentialSource,
   serializeAgentCredentialRoute,
@@ -26,7 +24,7 @@ const httpRoute = {
   name: "widgets-api",
   kind: "http" as const,
   upstream: "https://api.example.com",
-  credentialSource: "agent-env:WIDGETS_KEY",
+  credentialSource: "platform:groq",
   policy,
 };
 
@@ -111,10 +109,10 @@ describe("parseCredentialRoutePolicy", () => {
 });
 
 describe("parseCredentialSource", () => {
-  it("parses the three source forms", () => {
-    expect(parseCredentialSource("agent-env:API_KEY")).toEqual({
-      kind: "agent-env",
-      ref: "API_KEY",
+  it("parses the source forms", () => {
+    expect(parseCredentialSource("platform:groq")).toEqual({
+      kind: "platform",
+      ref: "groq",
     });
     expect(parseCredentialSource("github-app")).toEqual({
       kind: "github-app",
@@ -156,11 +154,24 @@ describe("parseCredentialSource", () => {
     }
   });
 
+  it("rejects the removed agent-env source with a 422 that does not echo the key", () => {
+    const msg = messageOf(() => parseCredentialSource(`agent-env:${SECRET}`));
+    expect(msg).toBe(
+      "credentialSource must be 'platform:NAME', 'github-app' or 'literal'",
+    );
+    expect(msg).not.toContain(SECRET);
+    expect(() =>
+      validateCredentialRouteInput({
+        ...httpRoute,
+        credentialSource: "agent-env:WIDGETS_KEY",
+      }),
+    ).toThrow(UnprocessableEntityError);
+  });
+
   it("rejects anything else without echoing it", () => {
     for (const bad of [
+      "agent-env:KEY",
       "agent-env:",
-      "agent-env:1BAD",
-      "agent-env:A=B",
       "env:KEY",
       "github-app:x",
       "",
@@ -183,8 +194,8 @@ describe("validateCredentialRouteInput", () => {
       name: "widgets-api",
       kind: "http",
       upstream: "https://api.example.com/",
-      sourceKind: "agent-env",
-      sourceRef: "WIDGETS_KEY",
+      sourceKind: "platform",
+      sourceRef: "groq",
       literal: null,
       policy,
       enabled: true,
@@ -288,7 +299,7 @@ describe("validateCredentialRouteInput", () => {
       expect(() =>
         validateCredentialRouteInput({
           ...httpRoute,
-          credentialSource: "agent-env:K",
+          credentialSource: "platform:groq",
           ...patch,
         }),
       ).toThrow(UnprocessableEntityError);
@@ -412,18 +423,18 @@ describe("AgentCredentialRouteService", () => {
     const wire = serializeAgentCredentialRoute(
       await svc.create("a1", httpRoute),
     );
-    expect(wire.credentialSource).toBe("agent-env:WIDGETS_KEY");
+    expect(wire.credentialSource).toBe("platform:groq");
     expect(wire.credentialValue).toBeNull();
   });
 
-  it("resolves an agent-env source through the env lookup", async () => {
+  it("resolves a platform source through the env lookup", async () => {
     const svc = new AgentCredentialRouteService(
       fakePrisma() as never,
       makeTokenCrypto(KEY),
       undefined,
       {
         getValue: async (agentId: string, key: string) =>
-          agentId === "a1" && key === "WIDGETS_KEY" ? SECRET : null,
+          agentId === "a1" && key === "GROQ_API_KEY" ? SECRET : null,
       },
     );
     await svc.create("a1", httpRoute);
@@ -431,7 +442,7 @@ describe("AgentCredentialRouteService", () => {
       (r) => r.name === httpRoute.name,
     );
     expect(resolved?.credential).toEqual({
-      source: "agent-env:WIDGETS_KEY",
+      source: "platform:groq",
       value: SECRET,
     });
   });
@@ -497,11 +508,11 @@ describe("AgentCredentialRouteService", () => {
     );
     expect(r?.credential.value).toBe("rotated");
     await svc.update("a1", created.id, {
-      credentialSource: "agent-env:OTHER",
+      credentialSource: "platform:elevenlabs",
     });
     expect(prisma.rows[0]).toMatchObject({
-      sourceKind: "agent-env",
-      sourceRef: "OTHER",
+      sourceKind: "platform",
+      sourceRef: "elevenlabs",
       literalEncrypted: null,
     });
   });
@@ -975,23 +986,24 @@ describe("parseCredentialRoutePolicy rules", () => {
   });
 });
 
-describe("credentialRouteWarnings", () => {
-  it("warns for an agent-env source only", () => {
-    expect(
-      credentialRouteWarnings({ credentialSource: "agent-env:K" }),
-    ).toEqual([AGENT_ENV_DEPRECATION_WARNING]);
-    for (const source of ["literal", "github-app", "platform:admin"]) {
-      expect(credentialRouteWarnings({ credentialSource: source })).toEqual([]);
-    }
-  });
-
-  it("keeps the warning generic and free of values", () => {
-    expect(AGENT_ENV_DEPRECATION_WARNING).toContain("deprecated");
-  });
-
-  it("names only sources the API accepts as input", () => {
-    expect(AGENT_ENV_DEPRECATION_WARNING).not.toMatch(/platform/i);
-    expect(AGENT_ENV_DEPRECATION_WARNING).toContain("literal");
-    expect(AGENT_ENV_DEPRECATION_WARNING).toContain("github-app");
+describe("legacy agent-env rows", () => {
+  it("lists a stored legacy row without crashing, resolving no value", async () => {
+    const prisma = fakePrisma();
+    const svc = new AgentCredentialRouteService(
+      prisma as never,
+      makeTokenCrypto(KEY),
+      undefined,
+      { getValue: async () => SECRET },
+    );
+    const created = await svc.create("a1", httpRoute);
+    // Simulate a row written before the source was removed.
+    const row = prisma.rows[0] as { sourceKind: string; sourceRef: string };
+    row.sourceKind = "agent-env";
+    row.sourceRef = "WIDGETS_KEY";
+    expect(await svc.list("a1")).not.toHaveLength(0);
+    const resolved = (await svc.listResolved("a1")).find(
+      (r) => r.id === created.id,
+    );
+    expect(resolved?.credential.value).toBeNull();
   });
 });

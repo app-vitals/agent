@@ -102,7 +102,7 @@ export interface ChildEnvBrokerRoute {
   name: string;
   /** Route upstream; matched against the URL vars. */
   upstream: string;
-  /** Env var named by the route's `agent-env:KEY` credential source. */
+  /** Env var named by the route's `platform:NAME` credential source. */
   tokenVar: string | null;
 }
 

@@ -36,7 +36,6 @@ import { HTTPException } from "hono/http-exception";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import {
   ACCOUNT_CREATE_ERROR_MESSAGES,
-  accountIdFromScope,
   createAccountIdFromScope,
   getOwnerAgentSpecialty,
   isAccountCreateErrorCode,
@@ -60,7 +59,6 @@ import {
 import type { AgentChatTokenService } from "./agent-chat-tokens.ts";
 import {
   type AgentCredentialRouteService,
-  credentialRouteWarnings,
   serializeAgentCredentialRoute,
 } from "./agent-credential-routes.ts";
 import type {
@@ -1548,8 +1546,7 @@ const CredentialRouteWrapperSchema = z
   .object({
     route: AgentCredentialRouteSchema,
     warnings: z.array(z.string()).optional().openapi({
-      description:
-        "Present only when the write needs attention, for example a deprecated `agent-env:` credential source.",
+      description: "Present only when the write needs attention.",
     }),
   })
   .openapi("AgentCredentialRouteWrapper");
@@ -4675,14 +4672,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       agentId,
       c.req.valid("json") as never,
     );
-    const warnings = credentialRouteWarnings(row);
-    return c.json(
-      {
-        route: serializeAgentCredentialRoute(row),
-        ...(warnings.length > 0 ? { warnings } : {}),
-      },
-      201,
-    );
+    return c.json({ route: serializeAgentCredentialRoute(row) }, 201);
   });
 
   app.openapi(resolvedCredentialRoutesRoute, async (c) => {
@@ -4709,14 +4699,7 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
       routeId,
       c.req.valid("json") as never,
     );
-    const warnings = credentialRouteWarnings(row);
-    return c.json(
-      {
-        route: serializeAgentCredentialRoute(row),
-        ...(warnings.length > 0 ? { warnings } : {}),
-      },
-      200,
-    );
+    return c.json({ route: serializeAgentCredentialRoute(row) }, 200);
   });
 
   app.openapi(deleteCredentialRouteRoute, async (c) => {

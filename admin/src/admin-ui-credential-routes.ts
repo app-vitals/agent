@@ -15,11 +15,9 @@
 import {
   CUSTOM_PLATFORM_SOURCE_NAMES,
   credentialSourceTokenVar,
-  generatedRecordNameForTokenVar,
 } from "@app-vitals/agent-lib/credential-source";
 import { escapeHtml } from "./admin-ui-styles.ts";
 import {
-  AGENT_ENV_DEPRECATION_WARNING,
   type AgentCredentialRouteView,
   CREDENTIAL_ROUTE_KINDS,
   type CredentialRouteKind,
@@ -38,7 +36,7 @@ export interface CredentialRouteItem {
   name: string;
   kind: CredentialRouteKind;
   upstream: string;
-  /** `agent-env:KEY`, `platform:NAME`, `github-app` or `literal`. */
+  /** `platform:NAME`, `github-app` or `literal`. */
   credentialSource: string;
   /** Generated from code (a platform group) rather than stored. */
   generated: boolean;
@@ -67,17 +65,13 @@ export function toCredentialRouteItem(
     available = input.hasGithubApp || input.envKeys.has("GH_TOKEN");
   else if (source === "literal") available = view.hasLiteral;
   else {
-    // `agent-env:KEY` or `platform:NAME`: the env var that holds the token.
-    // A platform source, or the tools token's agent-env source, is also
-    // backed by the runtime credential record.
+    // `platform:NAME`: the env var that holds the token, or the runtime
+    // credential record backing it.
     const tokenVar = credentialSourceTokenVar(source);
-    const recordBacked =
-      source.startsWith("platform:") ||
-      (tokenVar !== null && generatedRecordNameForTokenVar(tokenVar) !== null);
     available =
       tokenVar !== null &&
       (input.envKeys.has(tokenVar) ||
-        (recordBacked && input.runtimeCredentialNames?.has(tokenVar) === true));
+        input.runtimeCredentialNames?.has(tokenVar) === true);
   }
   return {
     id: view.id,
@@ -220,19 +214,11 @@ export function renderCredentialRoutesCard(
         </div>
       </details>`
       : "";
-  // Generated routes stay agent-env by design and cannot be edited, so only
-  // custom routes count toward the notice.
-  const deprecation = custom.some((r) =>
-    r.credentialSource.startsWith("agent-env:"),
-  )
-    ? `
-      <p class="empty-state" id="credential-routes-agent-env-deprecation">${AGENT_ENV_DEPRECATION_WARNING}</p>`
-    : "";
   const error = opts?.error
     ? `<div class="alert alert-error" id="credential-routes-error">${escapeHtml(opts.error)}</div>`
     : "";
   return `<div class="card" id="credential-routes-card">
-      <div class="card-title">Credential routes</div>${deprecation}${error}
+      <div class="card-title">Credential routes</div>${error}
       <div class="data-table-wrapper">
         <table class="data-table" id="credential-routes-table">
           ${tableHead(manage)}

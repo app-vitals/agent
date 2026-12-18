@@ -3,16 +3,13 @@ import {
   CUSTOM_PLATFORM_SOURCE_NAMES,
   credentialSourceTokenVar,
   customPlatformNameForKey,
-  generatedRecordNameForTokenVar,
   platformCredentialSource,
   platformRecordName,
 } from "./credential-source.ts";
 
 describe("credentialSourceTokenVar", () => {
-  test("agent-env source names its key", () => {
-    expect(credentialSourceTokenVar("agent-env:WIDGETS_KEY")).toBe(
-      "WIDGETS_KEY",
-    );
+  test("the removed agent-env source names no key", () => {
+    expect(credentialSourceTokenVar("agent-env:WIDGETS_KEY")).toBeNull();
   });
 
   test("platform sources map to their token var", () => {
@@ -96,15 +93,5 @@ describe("record-backed platform sources", () => {
       const source = platformCredentialSource(name);
       expect(source && platformRecordName(source)).toBeNull();
     }
-  });
-
-  test("an agent-env key maps to a record name only for the tools token", () => {
-    expect(
-      generatedRecordNameForTokenVar("SHIPWRIGHT_AGENT_TOOLS_API_KEY"),
-    ).toBe("SHIPWRIGHT_AGENT_TOOLS_API_KEY");
-    expect(generatedRecordNameForTokenVar("SLACK_BOT_TOKEN")).toBeNull();
-    expect(
-      generatedRecordNameForTokenVar("SHIPWRIGHT_TASK_STORE_TOKEN"),
-    ).toBeNull();
   });
 });

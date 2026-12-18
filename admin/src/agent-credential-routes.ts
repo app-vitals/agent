@@ -4,8 +4,8 @@
  * get their credential injected, so the agent itself never holds the value.
  *
  * A route has a name, a kind (http|git|gh), an upstream URL, a credential
- * source and a method/path policy. The source is `agent-env:KEY` (an
- * AgentEnv value), `github-app`, or a write-only literal. Literals are
+ * source and a method/path policy. The source is `platform:NAME`,
+ * `github-app`, or a write-only literal. Literals are
  * encrypted with the same TokenCrypto (AES-256-GCM via
  * SHIPWRIGHT_ENCRYPTION_KEY) as AgentEnvService and AgentMcpServerService;
  * reads show them as `***`; only listResolved() decrypts, for the
@@ -30,7 +30,6 @@
  */
 
 import {
-  generatedRecordNameForTokenVar,
   PLATFORM_SOURCE_PREFIX,
   platformCredentialSource,
   platformRecordName,
@@ -71,7 +70,6 @@ export type CredentialRouteKind = (typeof CREDENTIAL_ROUTE_KINDS)[number];
 
 // biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const CREDENTIAL_SOURCE_KINDS = [
-  "agent-env",
   "platform",
   "github-app",
   "literal",
@@ -105,7 +103,7 @@ export interface CreateAgentCredentialRouteInput {
   name: string;
   kind: CredentialRouteKind;
   upstream: string;
-  /** `agent-env:KEY`, `github-app` or `literal`. */
+  /** `platform:NAME`, `github-app` or `literal`. */
   credentialSource: string;
   /** Write-only; required with (and only allowed for) `literal`. */
   credentialValue?: string;
@@ -158,24 +156,6 @@ interface AgentCredentialRouteRow {
   updatedAt: Date;
 }
 
-/** Warning returned with a route whose source is the deprecated `agent-env:`. */
-export const AGENT_ENV_DEPRECATION_WARNING: string =
-  "The agent-env credential source is deprecated. Use a literal credential (or github-app for git and gh routes) instead; agent-env routes keep working for now.";
-
-/** The part of a route the warnings look at. */
-export interface CredentialRouteWarningInput {
-  credentialSource: string;
-}
-
-/** Warnings for a route write: non-empty only for an `agent-env:` source. */
-export function credentialRouteWarnings(
-  view: CredentialRouteWarningInput,
-): string[] {
-  return view.credentialSource.startsWith("agent-env:")
-    ? [AGENT_ENV_DEPRECATION_WARNING]
-    : [];
-}
-
 /** Read shape: never carries the literal. */
 export interface AgentCredentialRouteView {
   id: string;
@@ -208,7 +188,7 @@ export interface AgentCredentialRouteWire {
 
 export interface ResolvedCredential {
   source: string;
-  /** Decrypted value; null for `github-app` or an unset agent-env key. */
+  /** Decrypted value; null for `github-app` or an unset platform credential. */
   value: string | null;
 }
 
@@ -236,7 +216,6 @@ export interface CredentialRouteEnvLookup {
 // ─── Validation ───────────────────────────────────────────────────────────────
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
-const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const PATH_MAX = 512;
 const LITERAL_MAX = 8192;
 
@@ -381,7 +360,7 @@ export interface ParseCredentialSourceOptions {
 }
 
 /**
- * Parses `agent-env:KEY`, `github-app`, `literal` or `platform:NAME`; throws
+ * Parses `github-app`, `literal` or `platform:NAME`; throws
  * 422. Request input may name only the runtime-held platform credentials
  * (slack-bot, groq, elevenlabs); the generated names (task-store, admin, chat)
  * are accepted only with `allowPlatform`.
@@ -394,19 +373,10 @@ export function parseCredentialSource(
   ref: string | null;
 } {
   const fmt =
-    "credentialSource must be 'agent-env:KEY', 'platform:NAME', 'github-app' or 'literal'";
+    "credentialSource must be 'platform:NAME', 'github-app' or 'literal'";
   if (typeof raw !== "string") return fail(fmt);
   if (raw === "github-app") return { kind: "github-app", ref: null };
   if (raw === "literal") return { kind: "literal", ref: null };
-  if (raw.startsWith("agent-env:")) {
-    const key = raw.slice("agent-env:".length);
-    if (!ENV_KEY_RE.test(key)) {
-      return fail(
-        "credentialSource agent-env key must be a valid env var name",
-      );
-    }
-    return { kind: "agent-env", ref: key };
-  }
   if (raw.startsWith(PLATFORM_SOURCE_PREFIX)) {
     const name = raw.slice(PLATFORM_SOURCE_PREFIX.length);
     const platform = platformCredentialSource(name);
@@ -510,9 +480,7 @@ export function validateCredentialRouteInput(
 // ─── Serializers ──────────────────────────────────────────────────────────────
 
 function sourceString(kind: string, ref: string | null): string {
-  return kind === "agent-env" || kind === "platform"
-    ? `${kind}:${ref ?? ""}`
-    : kind;
+  return kind === "platform" ? `${kind}:${ref ?? ""}` : kind;
 }
 
 /** The policy as the JSON column value. */
@@ -863,15 +831,6 @@ export class AgentCredentialRouteService {
       return row?.literalEncrypted
         ? this.crypto.decrypt(row.literalEncrypted)
         : null;
-    }
-    if (source.kind === "agent-env" && source.ref && this.envs) {
-      // The tools token's generated route still emits agent-env:KEY; it is
-      // read record first like platform:admin.
-      return this.recordFirst(
-        agentId,
-        generatedRecordNameForTokenVar(source.ref),
-        source.ref,
-      );
     }
     if (source.kind === "platform" && source.ref && this.envs) {
       const platform = platformCredentialSource(source.ref);

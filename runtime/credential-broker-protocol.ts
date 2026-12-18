@@ -11,8 +11,8 @@ import type { AppTokenSnapshot } from "./credential-broker-app-tokens.ts";
 
 /**
  * Env var names the runtime may hand the broker. In-cluster agents hold these
- * two only in the pod env, not in the agent env bundle, so an `agent-env:`
- * route naming one resolves to no value in admin. Nothing else (in
+ * two only in the pod env, not in the agent env bundle, so a `platform:`
+ * route on one resolves to no value in admin. Nothing else (in
  * particular not the runtime agent key) may travel this way.
  */
 export const BROKER_RUNTIME_ENV_NAMES: readonly string[] = [

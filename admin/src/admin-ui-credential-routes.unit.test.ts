@@ -87,15 +87,10 @@ describe("toCredentialRouteItem: env-backed sources", () => {
       runtimeCredentialNames: new Set(["SHIPWRIGHT_AGENT_TOOLS_API_KEY"]),
       hasGithubApp: false,
     };
-    for (const source of [
-      "platform:admin",
-      "agent-env:SHIPWRIGHT_AGENT_TOOLS_API_KEY",
-    ]) {
-      expect(toCredentialRouteItem(httpView(source), input).available).toBe(
-        true,
-      );
-    }
-    // Any other agent-env key still needs the env bundle.
+    expect(
+      toCredentialRouteItem(httpView("platform:admin"), input).available,
+    ).toBe(true);
+    // The removed env source is never available, even with a record entry.
     expect(
       toCredentialRouteItem(httpView("agent-env:SLACK_BOT_TOKEN"), {
         ...input,
@@ -106,10 +101,7 @@ describe("toCredentialRouteItem: env-backed sources", () => {
 
   const without = { envKeys: new Set(["OTHER"]), hasGithubApp: false };
 
-  for (const source of [
-    "platform:task-store",
-    "agent-env:SHIPWRIGHT_TASK_STORE_TOKEN",
-  ]) {
+  for (const source of ["platform:task-store"]) {
     it(`${source}: available when its token var is in the env`, () => {
       expect(toCredentialRouteItem(httpView(source), withToken).available).toBe(
         true,
@@ -152,7 +144,7 @@ describe("renderCredentialRoutesCard: viewer-dependent listing", () => {
     name: "task-store",
     kind: "http",
     upstream: "http://task-store.example.svc:4000",
-    credentialSource: "agent-env:TS_TOKEN",
+    credentialSource: "platform:task-store",
     generated: true,
     available: true,
   };
@@ -202,45 +194,6 @@ describe("renderCredentialRoutesCard: viewer-dependent listing", () => {
   });
 });
 
-describe("renderCredentialRoutesCard: agent-env deprecation notice", () => {
-  const route = (credentialSource: string): CredentialRouteItem => ({
-    name: "widgets",
-    kind: "http",
-    upstream: "https://widgets.example.com",
-    credentialSource,
-    generated: false,
-    available: true,
-  });
-  const ID = 'id="credential-routes-agent-env-deprecation"';
-
-  it("shows the notice when a route uses an agent-env source", () => {
-    const html = renderCredentialRoutesCard(
-      [route("literal"), route("agent-env:WIDGETS_KEY")],
-      false,
-    );
-    expect(html).toContain(ID);
-    expect(html).toContain("deprecated");
-  });
-
-  it("shows no notice for other sources or no routes", () => {
-    for (const routes of [
-      [route("literal"), route("github-app"), route("platform:admin")],
-      [],
-    ]) {
-      expect(renderCredentialRoutesCard(routes, true)).not.toContain(ID);
-    }
-  });
-
-  it("ignores generated platform routes, for admins too", () => {
-    const routes = [
-      { ...route("platform:task-store"), generated: true },
-      route("literal"),
-    ];
-    expect(renderCredentialRoutesCard(routes, false)).not.toContain(ID);
-    expect(renderCredentialRoutesCard(routes, true)).not.toContain(ID);
-  });
-});
-
 describe("renderCredentialRoutesCard: manage controls", () => {
   const OPTS = { agentId: "agent-1", canManage: true };
   const custom: CredentialRouteItem = {
@@ -259,7 +212,7 @@ describe("renderCredentialRoutesCard: manage controls", () => {
     name: "task-store",
     kind: "http",
     upstream: "http://task-store.example.svc:4000",
-    credentialSource: "agent-env:TS_TOKEN",
+    credentialSource: "platform:task-store",
     generated: true,
     available: true,
   };
@@ -322,7 +275,7 @@ describe("renderCredentialRoutesCard: manage controls", () => {
     const platform = html.slice(html.indexOf("<details"));
     expect(platform).toContain("task-store");
     expect(platform).not.toContain("<form");
-    expect(platform).not.toContain("platform:task-store");
+    expect(platform).not.toContain("/credential-routes/platform:task-store");
   });
 
   it("never renders a credential value, and the secret input is empty", () => {

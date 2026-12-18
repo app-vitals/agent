@@ -230,7 +230,7 @@ model AgentMcpServer {
 // ─── Agent credential routes ─────────────────────────────────────────────────
 // CREDENTIAL-HIDING-1.1: where an agent's outbound http/git/gh calls get their
 // credential injected, so the agent never holds the value. `sourceKind` is
-// 'agent-env' (sourceRef = the AgentEnv key), 'github-app' (no ref) or
+// 'platform' (sourceRef = the platform name), 'github-app' (no ref) or
 // 'literal' (literalEncrypted = AES-256-GCM, same TokenCrypto as AgentEnv;
 // never returned by a read path, only by the runtime-only resolved endpoint).
 // `policy` is the method/path allowlist: { methods: string[], paths: string[] }.
@@ -242,8 +242,8 @@ model AgentCredentialRoute {
   name             String
   kind             String   // 'http' | 'git' | 'gh'
   upstream         String
-  sourceKind       String   // 'agent-env' | 'github-app' | 'literal'
-  sourceRef        String?  // AgentEnv key for 'agent-env'
+  sourceKind       String   // 'platform' | 'github-app' | 'literal'
+  sourceRef        String?  // platform name for 'platform'
   literalEncrypted String?
   policy           Json
   enabled          Boolean  @default(true)

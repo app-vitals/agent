@@ -19,11 +19,11 @@ const HTTP_ENV: ResolvedCredentialRoute = {
   kind: "http",
   upstream: "https://upstream.test/",
   policy: { methods: ["GET"], paths: ["/tasks"] },
-  credential: { source: "agent-env:TASKS_TOKEN", value: SECRET },
+  credential: { source: "platform:groq", value: SECRET },
 };
 
 describe("toBrokerRoutes", () => {
-  it("keeps http routes with agent-env and literal sources", () => {
+  it("keeps http routes with platform and literal sources", () => {
     const literal = {
       ...HTTP_ENV,
       name: "lit",
@@ -45,7 +45,7 @@ describe("toBrokerRoutes", () => {
     ]);
   });
 
-  it("serves git routes (kind kept) with agent-env/literal credentials", () => {
+  it("serves git routes (kind kept) with platform/literal credentials", () => {
     expect(
       toBrokerRoutes([
         {
@@ -111,12 +111,12 @@ describe("toBrokerRoutes", () => {
     ).toEqual([]);
   });
 
-  it("keeps an unset agent-env value as an unavailable route", () => {
+  it("keeps an unset platform value as an unavailable route", () => {
     expect(
       toBrokerRoutes([
         {
           ...HTTP_ENV,
-          credential: { source: "agent-env:TASKS_TOKEN", value: null },
+          credential: { source: "platform:groq", value: null },
         },
       ])[0]?.credential,
     ).toBeNull();
@@ -166,43 +166,20 @@ describe("AdminCredentialRouteRegistry", () => {
     expect(logs.join("\n")).not.toContain(SECRET);
   });
 
-  it("logs the agent-env deprecation once per route name, never a value", async () => {
-    const literal = {
-      ...HTTP_ENV,
-      id: "r2",
-      name: "lit",
-      credential: { source: "literal", value: SECRET },
-    };
-    const f = fakeFetch(() => Response.json({ routes: [HTTP_ENV, literal] }));
-    const logs: string[] = [];
-    const reg = new AdminCredentialRouteRegistry({
-      ...base,
-      fetch: f.fn,
-      log: (m) => logs.push(m),
-    });
-    await reg.refresh();
-    await reg.refresh();
-    const dep = logs.filter((m) => m.includes("deprecated"));
-    expect(dep).toHaveLength(1);
-    expect(dep[0]).toContain('"tasks"');
-    expect(logs.join("\n")).not.toContain(SECRET);
-  });
-
-  it("does not log the deprecation for generated platform routes", async () => {
-    const platform = {
-      ...HTTP_ENV,
-      id: "platform:task-store",
-      name: "task-store",
-    };
-    const f = fakeFetch(() => Response.json({ routes: [platform] }));
-    const logs: string[] = [];
-    const reg = new AdminCredentialRouteRegistry({
-      ...base,
-      fetch: f.fn,
-      log: (m) => logs.push(m),
-    });
-    await reg.refresh();
-    expect(logs.filter((m) => m.includes("deprecated"))).toHaveLength(0);
+  it("does not serve a removed agent-env source, with or without a value", () => {
+    for (const value of [SECRET, null]) {
+      expect(
+        toBrokerRoutes(
+          [
+            {
+              ...HTTP_ENV,
+              credential: { source: "agent-env:TASKS_TOKEN", value },
+            },
+          ],
+          { SHIPWRIGHT_TASK_STORE_TOKEN: "runtime-ts-token" },
+        ),
+      ).toEqual([]);
+    }
   });
 
   it("treats 404 (admin without the endpoint) as no routes", async () => {
@@ -357,7 +334,7 @@ describe("refreshChildEnvRouting", () => {
     kind: "http",
     enabled: true,
     upstream: "https://upstream.test",
-    credentialSource: "agent-env:T_TOKEN",
+    credentialSource: "platform:groq",
   };
 
   it("keeps the previous routing when the fetch fails and clears it on a successful empty list", async () => {
@@ -381,7 +358,11 @@ describe("refreshChildEnvRouting", () => {
       {
         baseUrl: "http://127.0.0.1:3462",
         routes: [
-          { name: "t", upstream: "https://upstream.test", tokenVar: "T_TOKEN" },
+          {
+            name: "t",
+            upstream: "https://upstream.test",
+            tokenVar: "GROQ_API_KEY",
+          },
         ],
       },
     ]);
@@ -419,7 +400,7 @@ describe("routes without a credential", () => {
     kind: "http",
     enabled: true,
     upstream: `https://${name}.test`,
-    credentialSource: `agent-env:${name.toUpperCase()}_TOKEN`,
+    credentialSource: "platform:groq",
   });
 
   it("redirects every enabled route to the broker, which reports a missing credential", async () => {
@@ -441,14 +422,14 @@ describe("toBrokerRoutes runtime env fallback", () => {
   const taskStore = (value: string | null): ResolvedCredentialRoute => ({
     ...HTTP_ENV,
     name: "task-store",
-    credential: { source: "agent-env:SHIPWRIGHT_TASK_STORE_TOKEN", value },
+    credential: { source: "platform:task-store", value },
   });
   const runtimeEnv = {
     SHIPWRIGHT_TASK_STORE_TOKEN: "runtime-ts-token",
     SHIPWRIGHT_CHAT_SERVICE_TOKEN: "runtime-chat-token",
   };
 
-  it("fills an empty allowlisted agent-env value from the runtime env", () => {
+  it("fills an empty runtime-fallback platform value from the runtime env", () => {
     expect(toBrokerRoutes([taskStore(null)], runtimeEnv)[0]?.credential).toBe(
       "runtime-ts-token",
     );
@@ -468,13 +449,14 @@ describe("toBrokerRoutes runtime env fallback", () => {
     expect(toBrokerRoutes([taskStore(null)], {})[0]?.credential).toBeNull();
   });
 
-  it("never supplies any other name, even if the map holds it", () => {
-    const sneaky = { ...runtimeEnv, SHIPWRIGHT_AGENT_API_KEY: "agent-key" };
-    const route: ResolvedCredentialRoute = {
-      ...HTTP_ENV,
-      credential: { source: "agent-env:SHIPWRIGHT_AGENT_API_KEY", value: null },
-    };
-    expect(toBrokerRoutes([route], sneaky)[0]?.credential).toBeNull();
+  it("never supplies a platform source without a runtime fallback, even if the map holds it", () => {
+    const sneaky = { ...runtimeEnv, GROQ_API_KEY: "groq-key" };
+    expect(
+      toBrokerRoutes(
+        [{ ...HTTP_ENV, credential: { source: "platform:groq", value: null } }],
+        sneaky,
+      )[0]?.credential,
+    ).toBeNull();
   });
 
   it("injects an admin-resolved runtime-held platform credential", () => {

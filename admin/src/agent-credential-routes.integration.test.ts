@@ -71,7 +71,7 @@ describeOrSkip("agent credential routes", () => {
     toolsKey = (await tokens.create(agentId, "tl", "tools")).rawToken;
     otherRuntimeKey = (await tokens.create(otherAgentId, "rt", "runtime"))
       .rawToken;
-    await envs.upsert(agentId, { WIDGETS_KEY: ENV_SECRET });
+    await envs.upsert(agentId, { GROQ_API_KEY: ENV_SECRET });
     app = createAdminApp({
       agentService: new AgentService(prisma),
       agentEnvService: envs,
@@ -111,7 +111,7 @@ describeOrSkip("agent credential routes", () => {
     name: "env-api",
     kind: "http",
     upstream: "https://env.example.com",
-    credentialSource: "agent-env:WIDGETS_KEY",
+    credentialSource: "platform:groq",
     policy: { methods: ["GET", "POST"], paths: ["/a"] },
   };
   const create = (body: unknown = literalBody) =>
@@ -139,15 +139,23 @@ describeOrSkip("agent credential routes", () => {
     expect(text).toContain("***");
   });
 
-  it("returns a deprecation warning for agent-env on create and update only", async () => {
+  it("rejects the removed agent-env source with a 422 and stores nothing", async () => {
+    const res = await create({
+      ...envBody,
+      credentialSource: "agent-env:WIDGETS_KEY",
+    });
+    expect(res.status).toBe(422);
+    expect(await res.text()).not.toContain("WIDGETS_KEY");
+    expect(
+      await prisma.agentCredentialRoute.count({ where: { agentId } }),
+    ).toBe(0);
+  });
+
+  it("returns no warnings on create or update", async () => {
     const created = await create(envBody);
     expect(created.status).toBe(201);
-    const body = (await created.json()) as {
-      route: { id: string };
-      warnings?: string[];
-    };
-    expect(body.warnings).toEqual([expect.stringContaining("deprecated")]);
-
+    const body = (await created.json()) as { route: { id: string } };
+    expect(body).not.toHaveProperty("warnings");
     const patched = await call(
       ADMIN_KEY,
       "PATCH",
@@ -155,13 +163,7 @@ describeOrSkip("agent credential routes", () => {
       { enabled: true },
     );
     expect(patched.status).toBe(200);
-    expect(
-      ((await patched.json()) as { warnings?: string[] }).warnings,
-    ).toEqual([expect.stringContaining("deprecated")]);
-
-    const literal = await create();
-    expect(literal.status).toBe(201);
-    expect(await literal.json()).not.toHaveProperty("warnings");
+    expect(await patched.json()).not.toHaveProperty("warnings");
   });
 
   it("answers 409 for a duplicate name and 422 for invalid or unknown fields", async () => {
@@ -223,7 +225,7 @@ describeOrSkip("agent credential routes", () => {
   });
 
   describe("resolved", () => {
-    it("returns decrypted literal and agent-env values to the agent's runtime token only", async () => {
+    it("returns decrypted literal and platform values to the agent's runtime token only", async () => {
       await create();
       await create(envBody);
       await create({ ...envBody, name: "off", enabled: false });
@@ -242,7 +244,7 @@ describeOrSkip("agent credential routes", () => {
         "widgets-api",
       ]);
       expect(routes[0]?.credential).toEqual({
-        source: "agent-env:WIDGETS_KEY",
+        source: "platform:groq",
         value: ENV_SECRET,
       });
       expect(routes[2]?.credential).toEqual({
