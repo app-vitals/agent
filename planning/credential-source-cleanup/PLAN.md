@@ -149,3 +149,24 @@ Amends Pass 5. Operators see one prefix, `platform:`, for every credential the p
 
 ### Decision Log
 - One `platform:` prefix with kebab-case names (owner's choice) over `runtime:` with env names: consistent with the generated routes and decoupled from env var naming.
+
+## Pass 7 — 2026-12-18 — no new spec (lifecycle of the migration scripts)
+
+### Goal
+The one-shot migration scripts (`migrate-credential-route-sources.ts`, `migrate-slack-runtime-credentials.ts`, `migrate-voice-runtime-credentials.ts`, `migrate-task-store-admin-token-credential.ts`, in `admin/src`) must outlive `2.1` and `3.5`: the final cleanup (5.1) clears leftovers across all agents with each script's clear flag, so they have to exist in the release it runs against. Customers on an already-deployed release keep their copy regardless of `main`.
+
+### Design
+- 2.1 and 3.5 each gain an acceptance criterion: the scripts' clear mode keeps working once `agent-env:` and the bundle fallback are gone, with a test. They do not delete the scripts.
+- 8.1 deletes the scripts, their tests and any references after 5.1 is done.
+
+### Breaking Change Safety
+8.1 removes admin-side source files that may be part of the exported surface; the breaking-change gate classifies it at PR time. Safe to deploy standalone: yes once 5.1 is done.
+
+### Tasks
+| Task | Title | Deps | HITL |
+|---|---|---|---|
+| 8.1 | remove the one-shot migration scripts and their tests | 5.1 | |
+
+### Decision Log
+- 8.1 is a normal task (owner's choice), not a held one: customers keep the scripts in the releases they already have.
+- Clearing stays scripted across all agents; the console editor is not used for it.
