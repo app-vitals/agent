@@ -32,7 +32,7 @@ import {
   renderGithubAppsCard,
 } from "./admin-ui-github-apps-card.ts";
 import { renderGithubUsernameRow } from "./admin-ui-github-identity-pages.ts";
-import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
+import { renderHelpTip, renderInlineHelp } from "./admin-ui-help-catalogue.ts";
 import { renderInfoTip } from "./admin-ui-info-tip.ts";
 import {
   type InstallationSyncView,
@@ -1061,7 +1061,7 @@ export function renderNewLocalAgentPage(
             rows="4"
             placeholder="octocat&#10;another-user"
           ></textarea>
-          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">GitHub login, one per line</p>
+          ${renderInlineHelp("review-author-allowlist", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
         </div>
         <div class="form-group">
           <label class="form-label" for="patchAuthorAllowlist">Patch author allowlist (optional, one GitHub login per line)</label>${renderHelpTip("patch-author-allowlist", "patch author allowlist")}
@@ -1072,7 +1072,7 @@ export function renderNewLocalAgentPage(
             rows="4"
             placeholder="octocat&#10;another-user"
           ></textarea>
-          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">GitHub login, one per line</p>
+          ${renderInlineHelp("patch-author-allowlist", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
         </div>
         <div id="restrict-slack-group" style="display:${runtimeSectionsDisplay}">
           <div class="form-group" style="display:flex;align-items:center;gap:6px">
@@ -1085,10 +1085,7 @@ export function renderNewLocalAgentPage(
             />
             <label class="form-label" for="restrictSlackToMembers" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.restrictSlackToMembers}</label>${renderHelpTip("restrict-slack-to-members", TEMPLATE_SETTING_LABELS.restrictSlackToMembers)}
           </div>
-          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:-12px">
-            When enabled, only AgentMember emails may message this agent over Slack. If the agent has no
-            members yet, enabling this will block all Slack senders.
-          </p>
+          ${renderInlineHelp("restrict-slack-to-members", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}
           <div id="member-emails-fields" style="display:none;margin-top:12px">
             <div class="form-group">
               <label class="form-label" for="memberEmails">Member emails (optional, one per line)</label>
@@ -2611,6 +2608,7 @@ export function renderAgentDetailPage(
 
   const authorAllowlistReviewSection = `<div class="card">
       <div class="card-title">Author allowlist (review)${policySourceBadge("reviewAuthorAllowlist")}</div>
+      ${renderInlineHelp("review-author-allowlist", "font-size:12px;color:var(--vos-text-muted);margin:0 0 12px")}
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/review-author-allowlist/add" style="margin-bottom:16px">
         <div class="form-row">
           <div class="form-group" style="flex:1">
@@ -2652,6 +2650,7 @@ export function renderAgentDetailPage(
 
   const authorAllowlistPatchSection = `<div class="card">
       <div class="card-title">Author allowlist (patch)${policySourceBadge("patchAuthorAllowlist")}</div>
+      ${renderInlineHelp("patch-author-allowlist", "font-size:12px;color:var(--vos-text-muted);margin:0 0 12px")}
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/patch-author-allowlist/add" style="margin-bottom:16px">
         <div class="form-row">
           <div class="form-group" style="flex:1">
@@ -2718,10 +2717,7 @@ export function renderAgentDetailPage(
           <input type="hidden" name="restrictSlackToMembers" value="false" />
           <label class="form-label" for="restrictSlackToMembers" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.restrictSlackToMembers}</label>${renderHelpTip("restrict-slack-to-members", TEMPLATE_SETTING_LABELS.restrictSlackToMembers)}
         </div>
-        <p style="font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px">
-          When enabled, only AgentMember emails may message this agent over Slack. If the agent has no
-          members yet, enabling this will block all Slack senders.
-        </p>
+        ${renderInlineHelp("restrict-slack-to-members", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}
         <button type="submit" class="btn btn-primary">Save</button>
       </form>
     </div>`
@@ -3006,9 +3002,7 @@ export function renderAgentDetailPage(
           <input type="hidden" name="signedCommits" value="false" />
           <label class="form-label" for="signedCommits" style="margin-bottom:0">Signed commits</label>
         </div>
-        <p style="font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px">
-          Commits are made through the GitHub API so they show Verified. Executable bits and symlinks need the per-call bypass.
-        </p>`
+        ${renderInlineHelp("policy-signed-commits", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}`
     : "";
 
   const agentPolicySection = `<div class="card">
@@ -3027,9 +3021,7 @@ export function renderAgentDetailPage(
           <input type="hidden" name="autoPostReviews" value="false" />
           <label class="form-label" for="autoPostReviews" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.autoPostReviews}</label>${policySourceBadge("autoPostReviews")}
         </div>
-        <p style="font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px">
-          Off stages reviews to state/reviews/ + Slack notify instead of posting directly to GitHub.
-        </p>
+        ${renderInlineHelp("policy-auto-post-reviews", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}
         <div class="form-group" style="display:flex;align-items:center;gap:6px">
           <input
             id="allowSelfReview"
@@ -3041,9 +3033,7 @@ export function renderAgentDetailPage(
           <input type="hidden" name="allowSelfReview" value="false" />
           <label class="form-label" for="allowSelfReview" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.allowSelfReview}</label>${policySourceBadge("allowSelfReview")}
         </div>
-        <p style="font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px">
-          Whether the agent may review its own open PRs.
-        </p>
+        ${renderInlineHelp("policy-allow-self-review", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}
         <div class="form-group" style="display:flex;align-items:center;gap:6px">
           <input
             id="cleanupMergedWorktrees"
@@ -3055,9 +3045,7 @@ export function renderAgentDetailPage(
           <input type="hidden" name="cleanupMergedWorktrees" value="false" />
           <label class="form-label" for="cleanupMergedWorktrees" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.cleanupMergedWorktrees}</label>${policySourceBadge("cleanupMergedWorktrees")}
         </div>
-        <p style="font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px">
-          Remove worktrees for merged PRs each cron cycle.
-        </p>
+        ${renderInlineHelp("policy-cleanup-merged-worktrees", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}
         <div class="form-group" style="display:flex;align-items:center;gap:6px">
           <input
             id="reviewOnRequest"
@@ -3069,30 +3057,26 @@ export function renderAgentDetailPage(
           <input type="hidden" name="reviewOnRequest" value="false" />
           <label class="form-label" for="reviewOnRequest" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.reviewOnRequest}</label>${policySourceBadge("reviewOnRequest")}
         </div>
-        <p style="font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px">
-          When on, anyone with write access can trigger a review of any PR, including by authors who are not on the
-          allowlist, by requesting this agent as reviewer. Turn it off and the author allowlists and the self-review
-          exclusion apply to requests too.
-        </p>
+        ${renderInlineHelp("policy-review-on-request", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}
         <div class="form-group">
           <label class="form-label" for="minConfidence">${TEMPLATE_SETTING_LABELS.minConfidence}${policySourceBadge("minConfidence")}</label>
           <input id="minConfidence" name="minConfidence" type="number" min="0" max="100" step="1" value="${agent.minConfidence}" class="form-input" />
-          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Minimum finding confidence to surface in a review.</p>
+          ${renderInlineHelp("policy-min-confidence", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
         </div>
         <div class="form-group">
           <label class="form-label" for="maxFindings">${TEMPLATE_SETTING_LABELS.maxFindings}${policySourceBadge("maxFindings")}</label>
           <input id="maxFindings" name="maxFindings" type="number" min="1" step="1" value="${agent.maxFindings}" class="form-input" />
-          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Max findings surfaced per review.</p>
+          ${renderInlineHelp("policy-max-findings", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
         </div>
         <div class="form-group">
           <label class="form-label" for="cleanupAfterDays">${TEMPLATE_SETTING_LABELS.cleanupAfterDays}${policySourceBadge("cleanupAfterDays")}</label>
           <input id="cleanupAfterDays" name="cleanupAfterDays" type="number" value="${agent.cleanupAfterDays}" class="form-input" />
-          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Remove worktrees older than N days even if the PR is still open.</p>
+          ${renderInlineHelp("policy-cleanup-after-days", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
         </div>
         <div class="form-group">
           <label class="form-label" for="reviewRetentionDays">${TEMPLATE_SETTING_LABELS.reviewRetentionDays}${policySourceBadge("reviewRetentionDays")}</label>
           <input id="reviewRetentionDays" name="reviewRetentionDays" type="number" min="0" max="3650" step="1" value="${agent.reviewRetentionDays ?? 30}" class="form-input" />
-          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Delete review files older than N days (0 to 3650). 0 keeps them forever. Review files for PRs awaiting a human post are never deleted.</p>
+          ${renderInlineHelp("policy-review-retention-days", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
         </div>
         ${signedCommitsHtml}
         <button type="submit" class="btn btn-primary">Save</button>
