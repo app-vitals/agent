@@ -26,6 +26,10 @@ import {
   policyIntegerError,
 } from "./agent-policy-validators.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
+import {
+  repoNameCollides,
+  TEMPLATE_REPOS_RECORD_KEY,
+} from "./agent-template-repos.ts";
 import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import type { AgentToolService } from "./agent-tools.ts";
 import type { ToolsTokenEnsurer } from "./agent-tools-token.ts";
@@ -979,6 +983,8 @@ export function describeRepoNameCollision(repos: string[]): string | null {
 export interface TemplateReconcileDep {
   reconcile: AgentTemplateReconcileService["reconcile"];
   resolveSettings?: AgentTemplateReconcileService["resolveSettings"];
+  /** CFGUX-8.4: the template's repos a new agent gets. */
+  resolveRepos?: AgentTemplateReconcileService["resolveRepos"];
   resolveProvisioningSettings?: AgentTemplateReconcileService["resolveProvisioningSettings"];
   resolveMerged?: AgentTemplateReconcileService["resolveMerged"];
   /** Config-ux 6.2: the no-write preview behind the Sync with template page. */
@@ -1226,6 +1232,32 @@ export async function createAgent(
           if (denied) return { ok: false, errorCode: denied };
         }
 
+        // CFGUX-8.4: the template's repos join the explicit ones (explicit wins
+        // a folder-name collision) and are recorded as last applied.
+        const explicitRepos = input.reposRaw ? parseLines(input.reposRaw) : [];
+        const templateRepos: string[] = [];
+        if (!input.templateDetached && deps.templateReconcile?.resolveRepos) {
+          const wanted = await deps.templateReconcile.resolveRepos(
+            { accountId, specialty },
+            tx,
+          );
+          const onAgent = [...explicitRepos.filter(isOrgRepo)];
+          for (const repo of wanted) {
+            if (onAgent.includes(repo)) {
+              templateRepos.push(repo);
+            } else if (!repoNameCollides(repo, onAgent)) {
+              onAgent.push(repo);
+              templateRepos.push(repo);
+            }
+          }
+          if (templateRepos.length > 0) {
+            templateApplied = {
+              ...(templateApplied ?? {}),
+              [TEMPLATE_REPOS_RECORD_KEY]: templateRepos,
+            };
+          }
+        }
+
         if (
           !input.templateDetached &&
           deps.templateReconcile?.resolveSettings
@@ -1249,7 +1281,9 @@ export async function createAgent(
             policy[key] = value;
             applied[key] = value;
           }
-          if (Object.keys(applied).length > 0) templateApplied = applied;
+          if (Object.keys(applied).length > 0) {
+            templateApplied = { ...(templateApplied ?? {}), ...applied };
+          }
         }
 
         const agent = await deps.agentService.create(
@@ -1320,8 +1354,11 @@ export async function createAgent(
         }
 
         // Attach repos if provided.
-        if (input.reposRaw) {
-          const repos = parseLines(input.reposRaw);
+        if (input.reposRaw || templateRepos.length > 0) {
+          const repos = [
+            ...explicitRepos,
+            ...templateRepos.filter((r) => !explicitRepos.includes(r)),
+          ];
           const invalid = repos.filter((r) => !isOrgRepo(r));
           if (invalid.length > 0) {
             await deps.agentService.delete(agent.id, tx);

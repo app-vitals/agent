@@ -63,6 +63,7 @@ import {
   templateValuesEqual,
 } from "./agent-template-fields.ts";
 import type { TemplateSettingKey } from "./agent-template-items.ts";
+import { repoSource } from "./agent-template-repos.ts";
 import type {
   TemplateLeftAloneKind,
   TemplateReconcileCounts,
@@ -1341,6 +1342,28 @@ export function renderTemplateSyncPage(
             return `<li data-setting-action="apply"><strong>${label}</strong>: agent ${was}, will become ${want}</li>`;
           })
           .join("")}</ul>`;
+  const reposPlan = preview.repos;
+  const repoItems = reposPlan
+    ? [
+        ...reposPlan.add.map(
+          (r) =>
+            `<li data-repo-action="add"><span class="mono">${escapeHtml(r)}</span>: will be added</li>`,
+        ),
+        ...reposPlan.removedOnAgent.map(
+          (r) =>
+            `<li data-repo-action="removed-on-agent"><span class="mono">${escapeHtml(r)}</span>: left alone (removed on the agent)</li>`,
+        ),
+        ...reposPlan.noLongerInTemplate.map(
+          (r) =>
+            `<li data-repo-action="no-longer-in-template"><span class="mono">${escapeHtml(r)}</span>: no longer in template; remove it manually</li>`,
+        ),
+      ]
+    : [];
+  const reposHtml =
+    repoItems.length === 0
+      ? ""
+      : `<h2 style="font-size:15px;margin-top:16px">Repos</h2>
+      <ul id="template-sync-repos" style="font-size:13px">${repoItems.join("")}</ul>`;
   const conflictsHtml =
     preview.conflicts.length === 0
       ? ""
@@ -1376,6 +1399,7 @@ export function renderTemplateSyncPage(
       <p style="font-size:13px;margin-top:8px">System crons: ${sc.created} to add, ${sc.updated} to update, ${sc.deleted} to remove.</p>
       <h2 style="font-size:15px;margin-top:16px">Settings</h2>
       ${settingsHtml}
+      ${reposHtml}
       ${conflictsHtml}
       <p style="font-size:13px;margin:16px 0">Phase methodology is applied after sync and is not shown here.</p>
       ${confirmHtml}
@@ -2398,6 +2422,16 @@ export function renderAgentDetailPage(
       ? uncoveredRepos(agent.repos, opts.installationRepos)
       : [],
   );
+  // CFGUX-8.4: Template when the repo is in the applied list, Custom otherwise.
+  // Shown only where agent templates are available.
+  const repoSourceBadge = (repo: string): string => {
+    if (!tpl) return "";
+    const source = repoSource(repo, agent.templateApplied);
+    const label =
+      source === "template" ? SOURCE_LABEL_TEMPLATE : SOURCE_LABEL_CUSTOM;
+    const cls = source === "template" ? "badge-template" : "badge-custom";
+    return ` <span class="badge ${cls}" data-repo-source="${source}" data-repo="${escapeHtml(repo)}">${label}</span>`;
+  };
   const reposSection = `<div class="card" id="agent-repos">
       <div class="card-title">Repos${renderHelpTip("repo-uncovered", "repos not on the installation")}</div>
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/repos/add" style="margin-bottom:16px">
@@ -2424,7 +2458,7 @@ export function renderAgentDetailPage(
                 : agent.repos
                     .map(
                       (repo) => `<tr>
-            <td class="mono">${escapeHtml(repo)}${uncovered.has(repo) ? renderUncoveredBadge() : ""}</td>
+            <td class="mono">${escapeHtml(repo)}${repoSourceBadge(repo)}${uncovered.has(repo) ? renderUncoveredBadge() : ""}</td>
             <td>${
               repoRemovalCheckEnabled
                 ? `<button type="button" class="btn btn-danger repo-removal-preview-btn" style="font-size:11px;padding:3px 8px" data-repo="${escapeHtml(repo)}" data-url="/admin/agents/${escapeHtml(agent.id)}/repos/removal-confirm?repo=${encodeURIComponent(repo)}">Remove</button>`

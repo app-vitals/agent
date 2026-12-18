@@ -288,6 +288,8 @@ export function registerAdminTemplatesRoutes(
                 : raw === "true";
         return { kind, key, payload: { value } };
       }
+      case "repo":
+        return { kind, key, payload: {} };
       case "phaseMethodology":
         return {
           kind,

@@ -1301,7 +1301,8 @@
                     "cron",
                     "marketplace",
                     "setting",
-                    "phaseMethodology"
+                    "phaseMethodology",
+                    "repo"
                   ]
                 },
                 "key": {
@@ -1363,7 +1364,8 @@
               "cron",
               "marketplace",
               "setting",
-              "phaseMethodology"
+              "phaseMethodology",
+              "repo"
             ]
           },
           "key": {
@@ -6000,7 +6002,8 @@
           "cron",
           "marketplace",
           "setting",
-          "phaseMethodology"
+          "phaseMethodology",
+          "repo"
         ]
       },
       "PutTemplateBody": {

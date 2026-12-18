@@ -4294,8 +4294,12 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
       const written = result.settings.filter(
         (s) => s.action === "apply" || s.action === "adopt",
       );
-      if (written.length > 0) {
-        auditDetail(c, { keys: written.map((s) => s.key) });
+      const addedRepos = result.repos?.add ?? [];
+      if (written.length > 0 || addedRepos.length > 0) {
+        auditDetail(c, {
+          keys: written.map((s) => s.key),
+          ...(addedRepos.length > 0 ? { repos: addedRepos } : {}),
+        });
       }
     } catch (err) {
       console.error(

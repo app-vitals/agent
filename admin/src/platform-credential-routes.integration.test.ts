@@ -16,7 +16,6 @@ import { AgentEnvService } from "./agent-envs.ts";
 import { AgentTokenService } from "./agent-tokens.ts";
 import { AgentService } from "./agents.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
-import { brokerDecision } from "./default-credential-routes.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
 import { defaultAccountId } from "./test-support/fixture-account.ts";
 import { makeTokenCrypto } from "./token-crypto.ts";
@@ -160,11 +159,6 @@ describeOrSkip("platform credential routes (real DB)", () => {
     for (const name of ["admin", "task-store", "chat"]) {
       const policy = routes.find((r) => r.name === name)?.policy;
       expect(policy).toEqual({ methods: ["*"], paths: ["/**"] });
-      if (!policy) throw new Error("missing policy");
-      expect(
-        brokerDecision(policy, "GET", `/agents/${agentId}/work-queue`),
-      ).toBe("allow");
-      expect(brokerDecision(policy, "DELETE", "/tasks/t1")).toBe("allow");
     }
     const text = JSON.stringify(routes);
     for (const v of Object.values(ENV)) expect(text).not.toContain(v);

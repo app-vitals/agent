@@ -185,9 +185,9 @@ export const AGENT_TEMPLATE_COVERAGE: readonly TemplateCoverageEntry[] = [
   {
     name: "repos",
     kind: "column",
-    status: "planned",
+    status: "template",
     tab: "environment",
-    reason: "Add-only sync; never removes a repo",
+    itemKind: "repo",
   },
   {
     name: "imageId",

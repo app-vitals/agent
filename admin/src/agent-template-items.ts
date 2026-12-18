@@ -31,8 +31,11 @@ export const AGENT_TEMPLATE_ITEM_KINDS = [
   "marketplace",
   "setting",
   "phaseMethodology",
+  "repo",
 ] as const;
 /**
+ * A `repo` item (key = `org/repo`, payload `{}`) names a repo new agents get;
+ * Sync only ever adds it (see agent-template-repos.ts).
  * A `phaseMethodology` item (key = phase name, payload `{ subagentType }`)
  * names the subagent type an agent uses for one pipeline phase. Phases and
  * values are owned by the extension that supplies the phase-methodology port;
