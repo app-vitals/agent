@@ -18,9 +18,11 @@ import {
   isUnknownAccountId,
   selectedSingleAdminAccountId,
 } from "./admin-ui-account-selection.ts";
+import type { AgentSection } from "./admin-ui-pages.ts";
 import type { SettingsNav } from "./admin-ui-settings-layout.ts";
 import {
   ADMIN_TEMPLATES_PATH as BASE,
+  parseTemplateSection,
   renderTemplatesPage,
   type TemplateItemRow,
   type TemplateScopeOption,
@@ -300,7 +302,12 @@ export function registerAdminTemplatesRoutes(
     c: Context<AdminUIEnv>,
     actor: TemplateActor,
     scope: Scope,
-    flash: { error?: string; notice?: string; status?: number } = {},
+    flash: {
+      error?: string;
+      notice?: string;
+      status?: number;
+      section?: AgentSection;
+    } = {},
     override?: string,
   ): Promise<Response> {
     const template = await findTemplate(actor, scope);
@@ -336,6 +343,7 @@ export function registerAdminTemplatesRoutes(
         ...(override ? { override } : {}),
         ...(flash.error ? { error: flash.error } : {}),
         ...(flash.notice ? { notice: flash.notice } : {}),
+        ...(flash.section ? { openSection: flash.section } : {}),
       }),
       { status: flash.status ?? 200 },
     );
@@ -469,6 +477,7 @@ export function registerAdminTemplatesRoutes(
       }
       return new Response("Forbidden", { status: 403 });
     }
+    const section = parseTemplateSection(field(form, "section"));
     try {
       await run(actor, scope, form);
     } catch (err) {
@@ -476,6 +485,7 @@ export function registerAdminTemplatesRoutes(
         return renderPage(c, actor, scope, {
           error: err.message,
           status: err.statusCode,
+          ...(section ? { section } : {}),
         });
       }
       throw err;
@@ -484,6 +494,7 @@ export function registerAdminTemplatesRoutes(
       ...(scope.accountId !== "" ? { accountId: scope.accountId } : {}),
       ...(scope.specialty !== "" ? { specialty: scope.specialty } : {}),
       notice,
+      ...(section ? { section } : {}),
     });
     return c.redirect(`${BASE}?${qs}`, 302);
   }
@@ -510,11 +521,15 @@ export function registerAdminTemplatesRoutes(
       return new Response("Forbidden", { status: 403 });
     }
     const key = c.req.query("notice");
+    const section = parseTemplateSection(c.req.query("section"));
     return renderPage(
       c,
       actor,
       scope,
-      { ...(key && NOTICES[key] ? { notice: NOTICES[key] } : {}) },
+      {
+        ...(key && NOTICES[key] ? { notice: NOTICES[key] } : {}),
+        ...(section ? { section } : {}),
+      },
       c.req.query("override"),
     );
   });

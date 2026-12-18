@@ -217,7 +217,8 @@ describe("/admin/settings/templates smoke", () => {
       "Access &amp; identity",
       "Policy",
     ]) {
-      expect(html).toContain(`>${h}</h2>`);
+      expect(html).toContain(`<span>${h}</span>`);
+      expect(html).not.toMatch(/<h2[^>]*template-section/);
     }
     expect(html.indexOf('id="template-cron"')).toBeLessThan(
       html.indexOf('id="template-env"'),
@@ -1051,5 +1052,122 @@ describe("/admin/settings/templates members (CFGUX-10.2)", () => {
       expect(await res.text()).toContain(`member ${key} must be an email`);
       expect(rows).toHaveLength(0);
     }
+  });
+});
+
+describe("/admin/settings/templates collapsible sections (config-ux 13.4)", () => {
+  const SECTIONS = [
+    "automation",
+    "environment",
+    "integrations",
+    "access",
+    "policy",
+  ];
+  const viewers: { name: string; opts: Parameters<typeof setup>[0] }[] = [
+    { name: "admin", opts: { isAdmin: true } },
+    { name: "owner", opts: { isAdmin: false, scope: ownerScope, accounts: 1 } },
+  ];
+  const openIds = (html: string): string[] =>
+    [...html.matchAll(/<details id="template-section-(\w+)"[^>]*? open/g)].map(
+      (m) => m[1] as string,
+    );
+
+  for (const v of viewers) {
+    describe(v.name, () => {
+      it("loads all sections collapsed with summary lines", async () => {
+        const { app } = setup(v.opts);
+        const html = await (await app.request(BASE)).text();
+        for (const s of SECTIONS) {
+          expect(html).toContain(`<details id="template-section-${s}"`);
+        }
+        expect(openIds(html)).toEqual([]);
+        expect(html).toContain(
+          'class="help-text template-section-summary">empty<',
+        );
+        expect(html).toContain('data-template-sections="expand"');
+        expect(html).toContain("location.hash");
+      });
+
+      it("shows populated summary lines and still saves from a card", async () => {
+        const { app, rows } = setup(v.opts);
+        const scope = { accountId: "acct-1", specialty: "" };
+        for (const [kind, key, extra] of [
+          ["env", "A", { value: "1" }],
+          ["env", "B", { value: "2" }],
+          ["repo", "o/r", {}],
+        ] as const) {
+          const res = await app.request(
+            `${BASE}/items`,
+            form({ ...scope, kind, key, section: "environment", ...extra }),
+          );
+          expect(res.status).toBe(302);
+        }
+        expect(rows[0]?.items.length).toBe(3);
+        const html = await (
+          await app.request(`${BASE}?accountId=acct-1`)
+        ).text();
+        expect(html).toContain("2 env vars, 1 repo<");
+      });
+
+      it("opens the section a save landed in (post-save redirect)", async () => {
+        const { app } = setup(v.opts);
+        const res = await app.request(
+          `${BASE}/items`,
+          form({
+            accountId: "acct-1",
+            specialty: "",
+            kind: "tool",
+            key: "Bash",
+            enabled: "1",
+            section: "integrations",
+          }),
+        );
+        expect(res.status).toBe(302);
+        const loc = res.headers.get("location") as string;
+        expect(new URL(loc, "http://x").searchParams.get("section")).toBe(
+          "integrations",
+        );
+        const html = await (await app.request(loc)).text();
+        expect(openIds(html)).toEqual(["integrations"]);
+        expect(html).toContain("1 tool<");
+      });
+
+      it("opens a section named by the section query, ignoring unknown values", async () => {
+        const { app } = setup(v.opts);
+        const html = await (await app.request(`${BASE}?section=policy`)).text();
+        expect(openIds(html)).toEqual(["policy"]);
+        const bad = await (await app.request(`${BASE}?section=nope`)).text();
+        expect(openIds(bad)).toEqual([]);
+      });
+
+      it("opens the section of a card that fails to save", async () => {
+        const { app } = setup(v.opts);
+        const res = await app.request(
+          `${BASE}/items`,
+          form({
+            accountId: "acct-1",
+            specialty: "",
+            kind: "env",
+            key: "bad key!",
+            value: "x",
+            section: "environment",
+          }),
+        );
+        expect(res.status).toBeGreaterThanOrEqual(400);
+        expect(res.status).toBeLessThan(500);
+        const html = await res.text();
+        expect(html).toContain("alert-error");
+        expect(openIds(html)).toEqual(["environment"]);
+      });
+    });
+  }
+
+  it("puts the section value in every card form of the page", async () => {
+    const { app } = setup();
+    const html = await (await app.request(BASE)).text();
+    expect(html).toContain(
+      '<input type="hidden" name="section" value="environment" />',
+    );
+    expect(html).toContain('id="template-not-included"');
   });
 });

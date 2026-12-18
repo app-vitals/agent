@@ -110,6 +110,11 @@ export interface TemplatesPageOpts {
   override?: string;
   error?: string;
   notice?: string;
+  /**
+   * The section to render open (collapsed otherwise): the one a save landed
+   * in, or the one whose card just failed to save.
+   */
+  openSection?: AgentSection;
 }
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -812,25 +817,152 @@ const TEMPLATE_SECTIONS: {
   },
 ];
 
+const plural = (n: number, one: string, many = `${one}s`): string =>
+  `${n} ${n === 1 ? one : many}`;
+
+/** Parses a `section` query/form value; undefined when it names no section. */
+export function parseTemplateSection(v: unknown): AgentSection | undefined {
+  return AGENT_SECTIONS.find((s) => s === v);
+}
+
+/**
+ * The one-line summary of a section's items, without the section title:
+ * counts per kind plus "set" for single-value settings; "empty" when the
+ * section holds nothing.
+ */
+export function summarizeTemplateSection(
+  section: AgentSection,
+  items: readonly TemplateItemRow[],
+): string {
+  const count = (kind: TemplateItemRow["kind"]): number =>
+    items.filter((i) => i.kind === kind).length;
+  const settings = items.filter((i) => i.kind === "setting");
+  const hasSetting = (...keys: string[]): boolean =>
+    settings.some((i) => keys.includes(i.key));
+  const settingCount = (pred: (key: string) => boolean): number =>
+    settings.filter((i) => pred(i.key)).length;
+  const parts: string[] = [];
+  const addCount = (n: number, one: string, many?: string) => {
+    if (n > 0) parts.push(plural(n, one, many));
+  };
+  const addSet = (on: boolean, label: string) => {
+    if (on) parts.push(`${label} set`);
+  };
+  switch (section) {
+    case "automation":
+      addCount(count("cron"), "cron");
+      break;
+    case "environment":
+      addCount(count("env"), "env var");
+      addCount(count("repo"), "repo");
+      addSet(hasSetting("imageId"), "image");
+      addSet(hasSetting("services"), "services");
+      addCount(count("credentialRoute"), "credential route");
+      break;
+    case "integrations":
+      addCount(count("tool"), "tool");
+      addCount(count("plugin"), "plugin");
+      addCount(count("marketplace"), "marketplace");
+      addCount(count("mcpServer"), "MCP server");
+      break;
+    case "access":
+      addCount(
+        settingCount(isTemplateProvisioningSettingKey),
+        "GitHub App permission",
+      );
+      addSet(hasSetting("restrictSlackToMembers"), "Slack restriction");
+      addCount(count("member"), "member");
+      addCount(
+        settingCount(
+          (k) => SETTING_CARDS.allowlists.keys?.includes(k) ?? false,
+        ),
+        "author allowlist",
+      );
+      break;
+    case "policy":
+      addSet(hasSetting("reviewOnRequest"), "review on request");
+      addCount(
+        settingCount((k) => POLICY_SETTING_KEYS.includes(k)),
+        "policy setting",
+      );
+      addCount(
+        count("phaseMethodology"),
+        "phase methodology",
+        "phase methodologies",
+      );
+      break;
+    default:
+      break;
+  }
+  return parts.length > 0 ? parts.join(", ") : "empty";
+}
+
+/** True when `section` renders open: it is the page's open section. */
+export function isTemplateSectionOpen(
+  section: AgentSection,
+  o: Pick<TemplatesPageOpts, "openSection">,
+): boolean {
+  return o.openSection === section;
+}
+
+/**
+ * Opens the section named by the URL hash (the id of the section or of a
+ * card inside it) and wires the Expand all / Collapse all buttons. Without
+ * JavaScript the sections open by hand and the buttons stay hidden.
+ */
+const SECTIONS_SCRIPT = `<script>
+(function () {
+  var all = function () { return document.querySelectorAll("details.template-section"); };
+  var openHash = function () {
+    var id = decodeURIComponent(location.hash.slice(1));
+    var el = id ? document.getElementById(id) : null;
+    var d = el && el.closest ? el.closest("details.template-section") : null;
+    if (d) { d.open = true; el.scrollIntoView(); }
+  };
+  document.querySelectorAll("[data-template-sections]").forEach(function (b) {
+    b.hidden = false;
+    b.addEventListener("click", function () {
+      var open = b.getAttribute("data-template-sections") === "expand";
+      all().forEach(function (d) { d.open = open; });
+    });
+  });
+  window.addEventListener("hashchange", openHash);
+  openHash();
+})();
+</script>`;
+
+function cardHtml(o: TemplatesPageOpts, c: TemplateCardSpec): string {
+  return c.group === "image"
+    ? imageCard(o)
+    : c.group === "services"
+      ? servicesCard(o)
+      : c.group === "allowlists"
+        ? allowlistCard(o)
+        : c.kind === "mcpServer"
+          ? `${mcpServersCard(o)}\n${slackCard(o)}`
+          : c.kind === "credentialRoute"
+            ? credentialRoutesCard(o)
+            : kindCard(o, c.kind, c.group);
+}
+
 function sectionsHtml(o: TemplatesPageOpts): string {
-  return TEMPLATE_SECTIONS.map(
-    (s) =>
-      `<h2 class="settings-section-title" id="template-section-${s.section}">${escapeHtml(AGENT_SECTION_LABELS[s.section])}</h2>\n${s.cards
-        .map((c) =>
-          c.group === "image"
-            ? imageCard(o)
-            : c.group === "services"
-              ? servicesCard(o)
-              : c.group === "allowlists"
-                ? allowlistCard(o)
-                : c.kind === "mcpServer"
-                  ? `${mcpServersCard(o)}\n${slackCard(o)}`
-                  : c.kind === "credentialRoute"
-                    ? credentialRoutesCard(o)
-                    : kindCard(o, c.kind, c.group),
-        )
-        .join("\n")}`,
-  ).join("\n");
+  return TEMPLATE_SECTIONS.map((s) => {
+    const label = AGENT_SECTION_LABELS[s.section];
+    // Every card form carries its section, so the save redirect (or the
+    // error re-render) can reopen it.
+    const cards = s.cards
+      .map((c) =>
+        cardHtml(o, c).replace(
+          /(<form method="POST"[^>]*>)/g,
+          `$1<input type="hidden" name="section" value="${s.section}" />`,
+        ),
+      )
+      .join("\n");
+    return `<details id="template-section-${s.section}" class="settings-section template-section"${isTemplateSectionOpen(s.section, o) ? " open" : ""}>
+<summary class="settings-section-title" style="cursor:pointer"><span>${escapeHtml(label)}</span> <span class="help-text template-section-summary">${escapeHtml(summarizeTemplateSection(s.section, o.items))}</span></summary>
+${cards}
+</details>`;
+  }).join("\n");
 }
 
 /**
@@ -889,10 +1021,15 @@ export function renderTemplatesPage(o: TemplatesPageOpts): string {
       <p class="help-text">Default env vars, tools, plugins, crons, plugin marketplaces and agent settings for new agents in a scope. Secret values are masked after saving; leave <code>***</code> to keep the stored value.</p>
       <p class="help-text">Items marked "from Helm values"${renderHelpTip("badge-from-helm-values", "from Helm values")} are set by the deployment.</p>
       ${scopePicker(o)}
+      <div style="display:flex;gap:8px;margin:8px 0">
+        <button type="button" class="btn btn-secondary" data-template-sections="expand" hidden>Expand all</button>
+        <button type="button" class="btn btn-secondary" data-template-sections="collapse" hidden>Collapse all</button>
+      </div>
       ${del}
     </div>
     ${sectionsHtml(o)}
-    ${renderNotInTemplatesNote()}`,
+    ${renderNotInTemplatesNote()}
+    ${SECTIONS_SCRIPT}`,
     }),
   });
 }
