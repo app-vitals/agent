@@ -93,6 +93,65 @@ describe("renderMcpServersCard", () => {
   });
 });
 
+describe("renderMcpServersCard states and labels (CFGUX-10.4)", () => {
+  const oauth = { callbackUrl: (id: string) => `https://app.example/cb/${id}` };
+  const unconnected: McpServerItem = {
+    ...http,
+    id: "o1",
+    name: "oauth-docs",
+    enabled: true,
+    credentials: {},
+    source: "template",
+  };
+
+  test("a template-seeded OAuth server with no connection is not connected with Connect ready", () => {
+    const html = renderMcpServersCard("a1", [unconnected], true, { oauth });
+    expect(html).toContain('data-oauth-status="not_connected"');
+    expect(html).toContain("not connected");
+    expect(html).toContain("data-connect-ready");
+    expect(html).toContain("/mcp-servers/o1/oauth/start");
+    expect(html).toContain("Connect with OAuth");
+    expect(html).not.toContain("/mcp-servers/o1/oauth/disconnect");
+  });
+
+  test("not connected needs the OAuth feature, an http server, no credential and no connection", () => {
+    expect(renderMcpServersCard("a1", [unconnected], true)).not.toContain(
+      "not_connected",
+    );
+    expect(renderMcpServersCard("a1", [stdio], true, { oauth })).not.toContain(
+      "not_connected",
+    );
+    expect(renderMcpServersCard("a1", [http], true, { oauth })).not.toContain(
+      "not_connected",
+    );
+    const pending = { ...unconnected, oauthStatus: "pending" as const };
+    const html = renderMcpServersCard("a1", [pending], true, { oauth });
+    expect(html).not.toContain("not_connected");
+    expect(html).toContain('data-oauth-status="pending"');
+  });
+
+  test("connected shows Reconnect and no ready form", () => {
+    const connected = { ...unconnected, oauthStatus: "connected" as const };
+    const html = renderMcpServersCard("a1", [connected], true, { oauth });
+    expect(html).toContain('data-oauth-status="connected"');
+    expect(html).not.toContain("not_connected");
+    expect(html).not.toContain("data-connect-ready");
+    expect(html).toContain("Reconnect");
+  });
+
+  test("each row is labelled Template or Custom, absent source reading as custom", () => {
+    const html = renderMcpServersCard(
+      "a1",
+      [unconnected, { ...stdio, source: "custom" }, http],
+      false,
+    );
+    expect(html.split('data-source="template"').length - 1).toBe(1);
+    expect(html.split('data-source="custom"').length - 1).toBe(2);
+    expect(html).toContain(">Template<");
+    expect(html).toContain(">Custom<");
+  });
+});
+
 describe("form parsing", () => {
   test("parseCredentialLines splits on the first =", () => {
     expect(parseCredentialLines("A=1\n\nB=x=y\r\n")).toEqual({

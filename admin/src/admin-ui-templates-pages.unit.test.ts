@@ -552,9 +552,164 @@ describe("renderTemplatesPage mcpServer kind (CFGUX-10.3)", () => {
   it("renders the item with its fields and masked credentials", () => {
     expect(html).toContain('data-kind="mcpServer" data-key="docs"');
     expect(html).toContain("https://mcp.example.com/mcp");
-    expect(html).toContain("Authorization=***");
     expect(html).toContain('<option value="header" selected>');
-    expect(html).toContain("Add mcpServer");
+    expect(html).toContain("Add http server");
+    expect(html).toContain("Add stdio server");
+  });
+});
+
+describe("renderTemplatesPage MCP editor (CFGUX-10.4)", () => {
+  const SECRET = "unit-header-secret-4d2c";
+  const server = {
+    kind: "mcpServer" as const,
+    key: "docs",
+    payload: {
+      transport: "http",
+      url: "https://mcp.example.com/mcp",
+      toolAllowlist: [],
+      authType: "header",
+      enabled: true,
+      // The service masks every value; a leaked real value must not render.
+      credentials: { Authorization: SECRET, "X-Team": "***" },
+    },
+  };
+  const html = renderTemplatesPage({
+    ...base,
+    templateExists: true,
+    items: [server],
+  });
+
+  it("lists saved credential names only and never prefills the field", () => {
+    expect(html).toContain("data-saved-credentials");
+    expect(html).toContain("<code>Authorization</code>");
+    expect(html).toContain("<code>X-Team</code>");
+    expect(html).not.toContain(SECRET);
+    expect(html).not.toContain("Authorization=");
+    expect(html).toMatch(/<textarea name="credentials"[^>]*><\/textarea>/);
+    expect(html).toContain(
+      '<input type="hidden" name="keepCredential" value="Authorization" />',
+    );
+  });
+
+  it("shows the sharing notice and keep-when-blank wording", () => {
+    expect(html).toContain('id="template-mcp-credential-notice"');
+    expect(html).toContain("every agent in this account");
+    expect(html).toContain("Leave blank to keep the saved credentials");
+  });
+
+  it("renders a stdio server with command and args, no url", () => {
+    const out = renderTemplatesPage({
+      ...base,
+      templateExists: true,
+      items: [
+        {
+          kind: "mcpServer",
+          key: "local",
+          payload: { transport: "stdio", command: "npx", args: ["-y", "srv"] },
+        },
+      ],
+    });
+    expect(out).toContain('data-kind="mcpServer" data-key="local"');
+    expect(out).toContain('name="command"');
+    expect(out).toContain("-y\nsrv");
+  });
+
+  it("renders the Slack entry as its own form with the verified note", () => {
+    const empty = renderTemplatesPage(base);
+    expect(empty).toContain('id="template-mcp-slack"');
+    expect(empty).toContain("Add Slack entry");
+    expect(empty).not.toContain("Save Slack entry");
+    expect(empty).toContain("skips the entry");
+    expect(empty).toContain("no Slack tool is offered");
+    expect(empty).toContain("shared Slack workspace");
+    // Every tool starts checked on a new entry.
+    expect(empty).toContain(
+      'name="toolAllowlist" value="post_message" checked',
+    );
+
+    const saved = renderTemplatesPage({
+      ...base,
+      templateExists: true,
+      items: [
+        {
+          kind: "mcpServer",
+          key: "slack",
+          payload: {
+            transport: "builtin",
+            toolAllowlist: ["post_message"],
+            enabled: true,
+            settings: {
+              allowChannels: ["C012ABC"],
+              denyChannels: [],
+              allowBroadcast: true,
+              rateLimitPerMin: 7,
+            },
+          },
+        },
+      ],
+    });
+    expect(saved).toContain("Save Slack entry");
+    expect(saved).toContain("C012ABC");
+    expect(saved).toContain('value="7"');
+    expect(saved).toContain(
+      'name="toolAllowlist" value="post_message" checked',
+    );
+    expect(saved).not.toContain(
+      'name="toolAllowlist" value="read_thread" checked',
+    );
+    // The Slack entry is not duplicated in the generic list.
+    expect(
+      saved.split('data-kind="mcpServer" data-key="slack"').length - 1,
+    ).toBe(1);
+  });
+});
+
+describe("mcpServerPayloadFromForm credentials (CFGUX-10.4)", () => {
+  const base = {
+    transport: "http",
+    url: "https://m.example.com",
+    authType: "header",
+  };
+  const build = (fields: Record<string, string>, keep: string[] = []) => {
+    const f = new FormData();
+    for (const [k, v] of Object.entries({ ...base, ...fields })) f.set(k, v);
+    for (const n of keep) f.append("keepCredential", n);
+    return mcpServerPayloadFromForm(f);
+  };
+
+  it("blank credentials keep every saved name via the mask", () => {
+    expect(build({ credentials: "" }, ["A", "B"]).credentials).toEqual({
+      A: "***",
+      B: "***",
+    });
+  });
+
+  it("any text replaces the whole set", () => {
+    expect(build({ credentials: "C=new" }, ["A", "B"]).credentials).toEqual({
+      C: "new",
+    });
+  });
+
+  it("builtin maps structured Slack fields", () => {
+    const f = new FormData();
+    f.set("transport", "builtin");
+    f.append("toolAllowlist", "post_message");
+    f.append("toolAllowlist", "read_thread");
+    f.set("allowChannels", "C012ABC, C099XYZ");
+    f.set("denyChannels", "");
+    f.set("allowBroadcast", "1");
+    f.set("rateLimitPerMin", "");
+    expect(mcpServerPayloadFromForm(f)).toEqual({
+      transport: "builtin",
+      toolAllowlist: ["post_message", "read_thread"],
+      settings: {
+        allowChannels: ["C012ABC", "C099XYZ"],
+        denyChannels: [],
+        allowBroadcast: true,
+        rateLimitPerMin: null,
+      },
+      enabled: false,
+    });
   });
 });
 

@@ -39,6 +39,8 @@ export interface McpServerItem {
   settings?: SlackBuiltinSettings | null;
   /** OAuth connection state; null/absent when the server has no connection. */
   oauthStatus?: "pending" | "connected" | "reconnect_needed" | null;
+  /** CFGUX-10.4: where the row comes from; absent reads as custom. */
+  source?: "template" | "custom";
 }
 
 /** Result of probing a URL, carried between the probe and the next step. */
@@ -241,7 +243,30 @@ function transportFields(
         <textarea name="args" class="form-input mono" rows="2" placeholder="args, one per line">${escapeHtml((s?.args ?? []).join("\n"))}</textarea>`;
 }
 
-function oauthBadge(s: McpServerItem): string {
+/**
+ * CFGUX-10.4: an http server with no stored credential and no OAuth
+ * connection, on a card where OAuth is configured: a template-seeded OAuth
+ * server looks exactly like this, so it reads "not connected" with Connect.
+ */
+function isNotConnected(s: McpServerItem, oauthEnabled: boolean): boolean {
+  return (
+    oauthEnabled &&
+    s.transport === "http" &&
+    !s.oauthStatus &&
+    Object.keys(s.credentials).length === 0
+  );
+}
+
+function sourceBadge(s: McpServerItem): string {
+  return s.source === "template"
+    ? `<span data-source="template" class="badge badge-template">Template</span>`
+    : `<span data-source="custom" class="badge badge-gray">Custom</span>`;
+}
+
+function oauthBadge(s: McpServerItem, oauthEnabled = false): string {
+  if (isNotConnected(s, oauthEnabled)) {
+    return `<div data-oauth-status="not_connected">${badge("not connected", "warning")}</div>`;
+  }
   if (s.oauthStatus === "connected") {
     return `<div data-oauth-status="connected">${badge("connected", "green")}</div>`;
   }
@@ -254,8 +279,8 @@ function oauthBadge(s: McpServerItem): string {
   return "";
 }
 
-function identityCell(s: McpServerItem): string {
-  const status = oauthBadge(s);
+function identityCell(s: McpServerItem, oauthEnabled = false): string {
+  const status = oauthBadge(s, oauthEnabled);
   const connected = s.identityLabel
     ? `<div data-identity-label>connected as ${escapeHtml(s.identityLabel)}</div>`
     : "";
@@ -324,6 +349,7 @@ function renderOAuthActions(
   callbackUrl: string,
 ): string {
   if (s.transport !== "http") return "";
+  const notConnected = isNotConnected(s, true);
   const base = `/admin/agents/${escapeHtml(agentId)}/mcp-servers/${escapeHtml(s.id)}`;
   const label =
     s.oauthStatus === "connected" || s.oauthStatus === "reconnect_needed"
@@ -335,7 +361,7 @@ function renderOAuthActions(
         </form>`
     : "";
   return `${disconnect}
-        <details style="margin-top:6px">
+        <details style="margin-top:6px"${notConnected ? " open data-connect-ready" : ""}>
           <summary class="btn btn-secondary" style="cursor:pointer;font-size:11px;padding:3px 8px;list-style:none;display:inline-block">${label}</summary>
           ${renderConnectForm(agentId, s.id, callbackUrl, `${label} with OAuth`)}
         </details>`;
@@ -352,13 +378,13 @@ function renderRow(
   const target = builtin ? "" : s.transport === "http" ? s.url : s.command;
   const nameField = `<input name="name" type="text" class="form-input mono" value="${escapeHtml(s.name)}" required />`;
   return `<tr data-mcp-server="${escapeHtml(s.name)}"${s.enabled ? "" : ' style="opacity:.6"'}>
-      <td class="mono">${escapeHtml(s.name)}</td>
+      <td class="mono">${escapeHtml(s.name)} ${sourceBadge(s)}</td>
       <td>${badge(builtin ? `built-in ${s.builtin ?? ""}`.trim() : s.transport, "gray")}</td>
       <td class="mono">${escapeHtml(target ?? "")}</td>
       <td class="mono">${s.args.map((a) => escapeHtml(a)).join(" ")}</td>
       <td class="mono">${s.toolAllowlist.length === 0 ? (builtin ? `<span data-builtin-inert style="color:var(--vos-text-muted)">inert: no tools allowed</span>` : `<span style="color:var(--vos-text-muted)">all tools</span>`) : s.toolAllowlist.map((t) => escapeHtml(t)).join(", ")}</td>
       <td>${credentialsCell(s.credentials)}</td>
-      <td>${identityCell(s)}</td>
+      <td>${identityCell(s, !!opts?.oauth)}</td>
       <td>${s.enabled ? badge("enabled", "green") : badge("disabled", "gray")}</td>
       <td>${
         canManage
