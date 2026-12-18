@@ -288,6 +288,25 @@ layout (sidebar nav): `GET /admin/agents/:id` (the `general` key, nav label Over
 
 An extension card's `AgentDetailCardPlacement` (`admin/src/admin-extension.ts`) is `header` (Overview) or one of the four section names above; `configuration` is a deprecated alias for `environment`. Each section's extension cards render at the end of that tab, in order.
 
+**Configured card (Overview).** The first card on the Overview reads "Configured: nothing needs attention" or "Configured: N areas need attention". It has one row per area, each marked ✅ (set up), ⚠️ (needs attention) or • (informational), with a **Fix** link on a ⚠️ row and a **View** link otherwise, pointing at the tab that edits the area. Rows come from `buildConfiguredRows()` in `admin-ui-agent-configured.ts`, pure functions over data the page already holds (no extra queries); only the renderer escapes and lays them out.
+
+| Row | Text | Status | Link |
+|---|---|---|---|
+| Template | Following its template; or `Following; N fields differ from the template (...)`; or Detached from its template. Absent when templates are not available for the agent. | ✅ following and equal; ⚠️ following with differing fields; • detached | Overview |
+| Slack, GitHub | Connected / Not connected (the setup steps) | ✅ / ⚠️ | the step's own link |
+| Repos | `N repos` or No repos | ✅ with repos, • none | Environment & repos |
+| Environment variables | `N set`, plus `missing required: ...` when a required variable is unset | ⚠️ when a required one is missing, ✅ when set, • when none | Environment & repos |
+| Image and services | Custom image or Platform default image, and the service count | • always | Environment & repos |
+| Crons | `A of T active` or No crons | ✅ when at least one is active, • otherwise | Automation |
+| Integrations | Counts of tools, plugins and MCP servers; `N servers to authorize` when an enabled server still needs the user to authorize it (pending or reconnect needed, or an OAuth http server with no connection while OAuth connect is set up, the Integrations tab's own "not connected" rule) | ⚠️ when a server needs authorization, ✅ when anything is set, • when empty | Integrations |
+| Access | Member count and whether the review and patch allowlists are set | • always | Access & identity |
+
+**Role-aware cross-links.** Cards on the agent tabs link to the page that governs the setting: the Slack card to the account's Slack config token page, the Environment & repos card to the template's Environment section ("Set for every agent of this type"), the GitHub card to GitHub Enterprise settings, the Services card to the account's allowed services, the image card to Images and Registries, and the template card to the template for the agent's type. Links are built by `agentSettingLinks()` in `admin-ui-agent-setting-links.ts` and rendered as a `help-text` paragraph tagged `data-setting-link`. Only a platform admin or the owner of the agent's account (`canConfigureAccount`) sees them; members and other callers get none. A link is also left out when its target page is not registered in the deployment (Slack config token, GitHub Enterprise, allowed services, images, templates), so no link can 404. Links carry the agent's `accountId`, and the template links also its `specialty`.
+
+**Inline help.** Key controls show one always-visible sentence under them (`INLINE_HELP` and `renderInlineHelp()` in `admin-ui-help-catalogue.ts`, tagged `data-inline-help`): Restrict Slack to members, the review and patch author allowlists, Services, and each Agent Policy field. They are the short form of the tooltip summaries and match what the code does, for example an empty review allowlist reviews every author, an empty patch allowlist patches only the agent's own pull requests, and Restrict Slack to members with no members blocks every Slack sender.
+
+**Template page sections.** On Settings > Templates each section (Automation, Environment & repos, Integrations, Access & identity, Policy) is a native `details` element, collapsed by default, with a summary line built by `summarizeTemplateSection()`: counts per kind (for example `2 env vars, 1 repo`), "set" for single-value settings (`image set`, `services set`, `Slack restriction set`, `review on request set`) and `empty` when the section holds nothing. A section opens when the URL hash names it or a card inside it (`#template-section-environment`, which the agent-page cross-links use), when a `section` query value names it, and after a save or a failed save in it: every card form carries a hidden `section` field so the redirect or error re-render reopens that section. Expand all and Collapse all sit beside the scope picker; they need JavaScript and stay hidden without it, where the sections still open by hand.
+
 The New Agent form (`renderNewLocalAgentPage`) uses the same grouping as three
 `data-form-section` blocks: Overview (account, type, name, runtime, agent
 template), Environment & repos (repos, Claude credential fields, env overrides)
