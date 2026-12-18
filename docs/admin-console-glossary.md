@@ -5,6 +5,12 @@
 > `docs/admin-console-glossary.content.test.ts` checks that every catalogue anchor has a section here.
 > Some sections (for example the `badge-*` terms and `marketplaces`) have no catalogue entry.
 
+### Agent Overview
+
+The Configured card at the top of the Overview lists each area of the agent with a mark: ✅ set up, ⚠️ needs attention, • for information only. Fix or View on a row takes you to the tab that edits it. Rows: Template (following, with fields that differ, or detached), Slack and GitHub (connected or not), Repos, Environment variables (⚠️ when a required one is missing), Image and services, Crons (how many are active), Integrations (⚠️ when an enabled MCP server still needs authorizing) and Access (members and whether the review and patch allowlists are set).
+
+Some cards on the agent tabs also link to the page that governs the setting, such as the Slack config token, the template for the agent's type, Images, or allowed services. Only account owners and platform admins see those links. Key controls (Restrict Slack to members, the author allowlists, Services and the policy fields) carry a one-sentence explanation under them.
+
 ### New-agent form
 
 The form is grouped as Overview, Environment & repos, and Access & identity, matching the agent page sections.
@@ -100,6 +106,8 @@ On Settings > Templates, the page is grouped under the same section names as the
 Sync with template shows a preview first, per kind: rows to add, update, adopt and remove, settings to apply, adopt or leave customized, customized rows left alone, and conflicts. Nothing is written until you confirm. It never changes Custom rows or rows you deleted on purpose.
 
 Only an image update changes a from image row. See also [Badges](#badge-template).
+
+**Template page sections.** Each section on Settings > Templates folds open and closed and starts closed. Its heading line summarizes what it holds, such as counts of env vars and repos, "image set", or "empty" when nothing is there. A section opens by itself when you arrive from a link to it, and again after you save in it. Expand all and Collapse all open or close every section at once.
 
 **Template coverage**
 
