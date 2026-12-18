@@ -44,6 +44,7 @@ import {
 } from "./ensure-account-member.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import type { PrismaTransactionClient } from "./prisma-tx.ts";
+import { normalizeStoredServices } from "./service-manifests.ts";
 import type { SpecialtyDefaultsResolver } from "./specialty-defaults.ts";
 import {
   type SpecialtyTypeResolver,
@@ -1003,7 +1004,10 @@ export interface CreateAgentDeps {
   agentMemberService: Pick<AgentMemberService, "add">;
   agentEnvService: Pick<AgentEnvService, "patch">;
   agentCronJobService: Pick<AgentCronJobService, "reconcileSystemCrons">;
-  provisioner: Pick<AgentProvisioner, "canProvision" | "provision">;
+  provisioner: Pick<
+    AgentProvisioner,
+    "canProvision" | "provision" | "provisionWithServices"
+  >;
   specialtyRegistry: Pick<
     SpecialtyTypeResolver,
     "tryGetType" | "hasExtensionType"
@@ -1520,11 +1524,21 @@ export async function createAgent(
     // committed. Roll the row back explicitly on failure so a retry with the
     // same name doesn't collide with a half-created agent.
     try {
-      await deps.provisioner.provision(agent.id, {
+      const provisionOpts = {
         slug: agent.name,
         accountId: agent.accountId,
         specialty: agent.specialty,
-      });
+      };
+      // CFGUX-8.6: template-seeded services are stored on the row above;
+      // provision them with the agent, as POST /agents/{id}/provision does.
+      if (agent.services != null && deps.provisioner.provisionWithServices) {
+        await deps.provisioner.provisionWithServices(agent.id, {
+          ...provisionOpts,
+          services: normalizeStoredServices(agent.services),
+        });
+      } else {
+        await deps.provisioner.provision(agent.id, provisionOpts);
+      }
     } catch (err) {
       console.error(
         "[agents] createAgent: provisioning failed, rolling back:",

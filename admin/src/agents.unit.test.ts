@@ -1267,6 +1267,7 @@ interface CreateAgentHarnessCalls {
   updateFieldsCalls: Array<{ id: string; fields: UpdateAgentFieldsInput }>;
   envPatched: Array<{ agentId: string; env: Record<string, string> }>;
   provisioned: string[];
+  provisionedWithServices: Array<{ agentId: string; services: unknown }>;
   reconciled: string[];
 }
 
@@ -1293,6 +1294,7 @@ function makeCreateAgentHarness(
     updateFieldsCalls: [],
     envPatched: [],
     provisioned: [],
+    provisionedWithServices: [],
     reconciled: [],
   };
   const agents = new Map<string, AgentDetail>();
@@ -1314,6 +1316,7 @@ function makeCreateAgentHarness(
         createdAt: new Date("2024-01-01"),
         updatedAt: new Date("2024-01-01"),
         missingRequiredEnv: [],
+        services: input.services ?? null,
       };
       agents.set(id, detail);
       calls.created.push({
@@ -1395,6 +1398,11 @@ function makeCreateAgentHarness(
     provision: async (agentId) => {
       if (opts.provisionImpl) await opts.provisionImpl(agentId);
       calls.provisioned.push(agentId);
+      return { resourceName: "r", secretName: "s", deploymentName: "d" };
+    },
+    provisionWithServices: async (agentId, { services }) => {
+      if (opts.provisionImpl) await opts.provisionImpl(agentId);
+      calls.provisionedWithServices.push({ agentId, services });
       return { resourceName: "r", secretName: "s", deploymentName: "d" };
     },
   };
@@ -2052,7 +2060,39 @@ describe("createAgent()", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("expected success");
     expect(calls.provisioned).toEqual([result.agent.id]);
+    expect(calls.provisionedWithServices).toEqual([]);
     expect(calls.deleted).toEqual([]);
+  });
+
+  it("CFGUX-8.6: provisions template-seeded services with a new in-cluster agent", async () => {
+    const { deps, calls } = makeCreateAgentHarness({ canProvision: true });
+    const pinned = {
+      db: {
+        image: `ghcr.io/acme/db@sha256:${"a".repeat(64)}`,
+        environment: {},
+        ports: [],
+        volumes: [],
+      },
+    };
+    deps.templateReconcile = {
+      reconcile: async () => {},
+      resolveSettings: async () => ({ services: pinned }),
+    } as unknown as CreateAgentDeps["templateReconcile"];
+
+    const result = await createAgent(
+      deps,
+      baseCreateAgentInput({ runtime: "in-cluster" }),
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("expected success");
+    expect(calls.provisioned).toEqual([]);
+    expect(calls.provisionedWithServices).toEqual([
+      {
+        agentId: result.agent.id,
+        services: [{ name: "db", ...pinned.db }],
+      },
+    ]);
   });
 
   it("provision_failed: a provisioning failure deletes the already-created agent row (compensating delete, not a DB rollback) and skips cron reconcile", async () => {
