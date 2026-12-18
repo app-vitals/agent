@@ -321,5 +321,14 @@ describeOrSkip("migrate-credential-route-sources", () => {
     expect(await stored()).toBe("platform:slack-bot");
     expect(await run(["--rollback", "--apply"])).toBe(0);
     expect(await stored()).toBe("agent-env:SLACK_BOT_TOKEN");
+
+    // With the bundle value gone, a platform route is left alone.
+    expect(await run(["--apply"])).toBe(0);
+    expect(await stored()).toBe("platform:slack-bot");
+    await prisma.agentEnv.deleteMany({
+      where: { agentId: one, key: "SLACK_BOT_TOKEN" },
+    });
+    expect(await run(["--rollback", "--apply"])).toBe(0);
+    expect(await stored()).toBe("platform:slack-bot");
   });
 });

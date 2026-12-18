@@ -441,16 +441,24 @@ export async function runRouteMigration(
     },
     orderBy: [{ agentId: "asc" }, { id: "asc" }],
   });
-  const envRows =
-    mode === "rollback"
-      ? []
-      : await db.agentEnv.findMany({
-          where: {
-            ...scope,
-            key: { in: [...new Set(routeRows.map((r) => r.sourceRef ?? ""))] },
-          },
-          select: { agentId: true, key: true, value: true, enabled: true },
-        });
+  // Rollback needs the bundle too: a platform route reverts to agent-env only
+  // while its runtime credential key still holds a value there.
+  const envKeys = new Set<string>();
+  for (const r of routeRows) {
+    if (mode === "rollback") {
+      const k =
+        r.sourceKind === "platform" &&
+        r.sourceRef &&
+        Object.hasOwn(PLATFORM_CREDENTIAL_SOURCES, r.sourceRef)
+          ? PLATFORM_CREDENTIAL_SOURCES[r.sourceRef]?.runtimeCredential
+          : undefined;
+      if (k) envKeys.add(k);
+    } else envKeys.add(r.sourceRef ?? "");
+  }
+  const envRows = await db.agentEnv.findMany({
+    where: { ...scope, key: { in: [...envKeys] } },
+    select: { agentId: true, key: true, value: true, enabled: true },
+  });
 
   const byAgent = new Map<string, RouteRow[]>();
   for (const r of routeRows)
