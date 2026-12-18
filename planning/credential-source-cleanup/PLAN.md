@@ -90,3 +90,29 @@ No code change. Safe to deploy standalone: yes.
 ### Decision Log
 - A single clearing task covers both milestones (owner's choice) instead of one per milestone.
 - 1.5 and 3.4 were still pending when edited; their descriptions and acceptance criteria were updated in place.
+
+## Pass 4 — 2026-12-18 — no new spec (gaps found after 1.1 shipped)
+
+### Goal
+Two gaps surfaced once `platform:NAME` shipped (1.1). (1) The generated-route templates in `admin/src/default-credential-routes.ts` still emit `agent-env:KEY`, kept on purpose until every runtime understands `platform:NAME` (a runtime built before that support drops a route with that source and leaves the real token in the child env). Removing `agent-env:` (2.1) before switching them would break every agent's task-store, admin and chat routes. (2) New agents still get the tools token (`admin/src/agent-tools-token.ts`) and, after the 3.x work, would still be provisioned values into the env bundle.
+
+### Design
+- `platform:NAME` has no value: it names a credential the platform already holds and rotates (tools token, pod-supplied task-store and chat tokens). It appears only on generated routes; operators cannot enter it. Literals are for operator-entered custom routes, with manual rotation by editing the route.
+- 6.1 switches the templates to `platform:NAME`. It waits on the release that carries 1.1. Lagging runtime images (shipwright and specialists) are the rolling-deploy hazard the template comment names; the owner decides when to release it.
+- 6.2 stops provisioning the tools token, voice keys and admin token into the bundle for new agents, using the runtime-only record from 3.1 where one applies, so a new agent starts with nothing of these in its bundle.
+- 2.1 now depends on 6.1 and 6.2 so removal cannot ship first.
+
+### Breaking Change Safety
+6.1 is additive on the wire but changes what generated routes emit; it must not release before runtimes understand `platform:NAME`. 6.2 changes provisioning only for new agents. Safe to deploy standalone: 6.1 no (gated on 1.1 released), 6.2 yes.
+
+### Tasks
+| Task | Title | Deps | HITL |
+|---|---|---|---|
+| 6.1 | switch generated-route templates to `platform:NAME` | 1.1@released | |
+| 6.2 | new agents get no tools token, voice or admin-token values in the bundle | 3.2, 3.3 | |
+| 2.1 | (amended) now also depends on 6.1, 6.2 | 1.5, 6.1, 6.2 | |
+
+### Decision Log
+- `platform:NAME` kept for the three generated routes (owner's choice) over literals everywhere: those tokens are minted and rotated by the platform.
+- 2.1 depends on both 6.1 and 6.2 (owner's call).
+- No pre-release check of runtime image versions is encoded in a task; the dependency edge is the gate.
