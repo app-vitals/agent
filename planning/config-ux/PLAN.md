@@ -686,3 +686,69 @@ Safe to deploy standalone: yes for all three (12.1 and 12.2 are version bumps th
 - Priority: medium on all three.
 
 HITL scan: no tasks require human steps.
+
+## Pass 13 — 2026-12-18 — specs 9
+
+Spec: `SPEC-0009.md` (spec 9; roadmap phase 9). Task ids use milestone 13 because the follow-up passes took milestones 3, 7, 9, 11 and 12. Phases 1 to 8 are shipped.
+
+### Design
+
+**Approach.** Three additions to the agent Overview and agent cards in `admin-ui-pages.ts` (a summary card, cross-link buttons, inline sentences) and one independent change to the template page (collapsible sections). Nothing is removed and no permission changes; the existing stat strip, setup checklist page and tooltips stay.
+
+**Configured settings card (task 13.1).** A new renderer builds the card from data `renderAgentDetailPage` already receives: `deriveAgentSetupSteps` for Slack and GitHub (it already returns `connected` and the Access tab href), `agent.repos`, `agent.missingRequiredEnv` and the env var list, the image and services card options, the crons list (active of total), tools, plugins and `mcpServers` (the `McpServerItem` list carries `oauthStatus`: a server that is not connected, pending or reconnect-needed counts as needing authorization), members and the author allowlists, and the template state the template card already uses (following or detached, and the count of fields that differ from the existing drift data). Each row is `{label, text, status: ok | attention | neutral, href}` produced by pure functions so every state is unit-testable; hrefs are the agent's own section paths (`agentSectionPath`), so every viewer who can open the agent can follow them. A heading line counts the rows needing attention. The card sits above the stat strip on Overview; the stat strip and the Danger Zone are unchanged. Members see the same card (it only reports state), with the same links.
+
+**Cross-links (task 13.2).** A small helper returns the link set for a viewer from two flags the page handler already knows or can derive from the caller scope: whether the viewer can configure the account (owner or platform admin; the same `scopeCanConfigureAccount` check spec 2 introduced). Links shown only when true: Slack card to `/admin/settings/slack-config-token`; environment variables card to the template editor scoped to the agent's account and specialty (`/admin/settings/templates` with the existing scope query) at the Environment & repos section anchor; GitHub card to GitHub Enterprise; Services card to Allowed services; agent image card to Images and Registries; the Overview template card to the template editor for the agent's scope. For members nothing is added and the existing ask-an-owner wording on the Services card stays. A smoke test follows every rendered link as the viewer it was shown to and expects 200.
+
+**Inline help (task 13.3).** One sentence under each Agent Policy field, restrict Slack to members, the review and patch author allowlists and the Services card, written from the behavior in code (not copied from memory): the help catalogue entries (`agent-policy`, `restrict-slack-to-members`, `review-author-allowlist`, `patch-author-allowlist`, the services entries) are the starting text and each sentence is checked against the code that reads the setting; where the catalogue and the code disagree, the code wins and the catalogue entry is corrected in the same change. A unit test asserts the sentence exists for every listed control.
+
+**Collapsible template sections (task 13.4).** `sectionsHtml` in `admin-ui-templates-pages.ts` renders an `<h2 id="template-section-...">` and its cards per section. Each section becomes `<details id="template-section-..." class="settings-section">` with a `<summary>` that carries the section title and a one-line summary built by a pure function from the page options' items per kind (for example "Environment & repos: 4 env vars, 2 repos, image set, services set"; "empty" when nothing is set). Sections are collapsed by default and open when: the request URL has that section's anchor (the same ids as today, so existing links keep working, with a few lines of script or the `:target` rule to open the matching `<details>`), a save in one of its cards (today the save redirect returns to the page with only a `?notice=` key; this task makes it carry the section, as a `section` query value or the section anchor, so the right section opens), or a card in the section renders an error. An Expand all / Collapse all control sits beside the scope picker, which stays visible. Each card keeps its own form and Save; the "Not in templates, and why" note is unchanged.
+
+**Layers/tests.** Unit for row status derivation per state, the link helper per role, the section summary builder and open rules, and the inline sentences; smoke for the agent Overview per viewer and agent state, link targets resolving for the viewer shown them, and the template page per viewer with collapsed sections and the open rules; e2e through the existing real specs.
+
+**Assumptions to flag.**
+- The summary card counts and links only; it does not add per-row detail or new data fetches.
+- The shipwright extension's cards (phase methodology, GitHub installations summary) are not folded into the summary or given inline sentences in this phase.
+- Opening a section for an anchor uses a small amount of inline script or `:target` CSS; the sections themselves work without JavaScript when opened by hand.
+
+### Breaking Change Safety
+
+- Additive rendering changes only: no route, field, export or permission is added or removed. Tests that assert the old Overview layout, the template page heading structure (`<h2 id="template-section-...">`) and the card help markup are updated in the same tasks. Consumers of the section ids: in-page anchors and the redirects after saves (kept, same ids); no consumers in the shipwright repo (no references to the template page markup).
+
+### Tasks
+
+| Task | Repo | Depends on | Complexity |
+|---|---|---|---|
+| config-ux-13.1 | agent | — | 4 (sonnet) |
+| config-ux-13.2 | agent | 13.1, 13.4 | 3 (sonnet) |
+| config-ux-13.3 | agent | 13.2 | 3 (sonnet) |
+| config-ux-13.4 | agent | — | 3 (sonnet) |
+| config-ux-13.5 | agent | 13.2, 13.3, 13.4 | 3 (sonnet) |
+| config-ux-13.6 | agent | 13.2, 13.3, 13.4 | 1 (haiku) |
+
+### Dependency Map
+
+```
+[START]
+  ├─ config-ux-13.1: Configured settings card on Overview (no deps)
+  │     └─ config-ux-13.2: cross-link buttons (needs 13.1, 13.4)
+  │           └─ config-ux-13.3: inline help sentences (needs 13.2)
+  └─ config-ux-13.4: collapsible template sections (no deps)
+        └─ config-ux-13.2
+  config-ux-13.5: e2e (needs 13.2, 13.3, 13.4)
+  config-ux-13.6: docs (needs 13.2, 13.3, 13.4)
+```
+
+| Task | Depends on | Blocks | HITL |
+|---|---|---|---|
+| config-ux-13.1 | — | 13.2 | |
+| config-ux-13.2 | 13.1, 13.4 | 13.3, 13.5, 13.6 | |
+| config-ux-13.3 | 13.2 | 13.5, 13.6 | |
+| config-ux-13.4 | — | 13.2, 13.5, 13.6 | |
+| config-ux-13.5 | 13.2, 13.3, 13.4 | — | |
+| config-ux-13.6 | 13.2, 13.3, 13.4 | — | |
+
+Safe to deploy standalone: yes for every task given the ordering above (rendering only; the old layouts are replaced together with the tests that assert them).
+
+Not carried: none. Success Criteria map to tasks: Overview card states and links (13.1); cross-links per role and resolving targets (13.2); inline sentences matching code (13.3); collapsed template page, summaries and open rules (13.4); nothing removed and tests updated (each task's test criterion); end to end (13.5). Priorities and Sequence: summary card then links then help (13.1, 13.2, 13.3), template sections in parallel (13.4) and before the template link (13.2 edge), e2e and docs last (13.5, 13.6).
+
+HITL scan: no tasks require human steps.
