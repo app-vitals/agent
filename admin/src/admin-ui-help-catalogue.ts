@@ -211,7 +211,7 @@ export const HELP_CATALOGUE = defineHelp({
 /**
  * One plain sentence shown inline under a control, checked against the code
  * that reads the setting (see the PR description for the locations). Keyed by
- * catalogue id, or `policy.<field>` for the Agent Policy fields. The tooltip
+ * catalogue id, or `policy-<field>` for the Agent Policy fields. The tooltip
  * summaries above stay; these are the always-visible short form.
  */
 export type InlineHelpId =
@@ -219,15 +219,15 @@ export type InlineHelpId =
   | "review-author-allowlist"
   | "patch-author-allowlist"
   | "agent-services"
-  | "policy.autoPostReviews"
-  | "policy.allowSelfReview"
-  | "policy.cleanupMergedWorktrees"
-  | "policy.reviewOnRequest"
-  | "policy.minConfidence"
-  | "policy.maxFindings"
-  | "policy.cleanupAfterDays"
-  | "policy.reviewRetentionDays"
-  | "policy.signedCommits";
+  | "policy-auto-post-reviews"
+  | "policy-allow-self-review"
+  | "policy-cleanup-merged-worktrees"
+  | "policy-review-on-request"
+  | "policy-min-confidence"
+  | "policy-max-findings"
+  | "policy-cleanup-after-days"
+  | "policy-review-retention-days"
+  | "policy-signed-commits";
 
 export const INLINE_HELP: Record<InlineHelpId, string> = {
   "restrict-slack-to-members":
@@ -238,22 +238,22 @@ export const INLINE_HELP: Record<InlineHelpId, string> = {
     "The agent may also push fixes to pull requests from these authors; an empty list means only its own pull requests.",
   "agent-services":
     "Sidecar services (such as a database) started with the agent; every image must be on the account's allowed services and is pinned to the approved digest. Leave empty to clear.",
-  "policy.autoPostReviews":
+  "policy-auto-post-reviews":
     "Off stages reviews for owner approval and notifies Slack instead of posting them to GitHub.",
-  "policy.allowSelfReview":
+  "policy-allow-self-review":
     "Whether the agent reviews its own open pull requests; a reviewer request naming the agent overrides this when Review on request is on.",
-  "policy.cleanupMergedWorktrees":
+  "policy-cleanup-merged-worktrees":
     "Removes worktrees of merged or closed pull requests once they have been unchanged for 24 hours.",
-  "policy.reviewOnRequest":
+  "policy-review-on-request":
     "When on, anyone with write access can trigger a review by requesting this agent as reviewer, even for authors outside the review allowlist or the agent's own pull requests.",
-  "policy.minConfidence":
+  "policy-min-confidence":
     "Minimum finding confidence (0 to 100) for a finding to appear in a review.",
-  "policy.maxFindings": "Maximum number of findings included in one review.",
-  "policy.cleanupAfterDays":
+  "policy-max-findings": "Maximum number of findings included in one review.",
+  "policy-cleanup-after-days":
     "Age in days after which the stale-worktree sweep removes a worktree.",
-  "policy.reviewRetentionDays":
+  "policy-review-retention-days":
     "Delete review files older than this many days (0 to 3650); 0 keeps them forever. Review files for pull requests awaiting a human post are never deleted.",
-  "policy.signedCommits":
+  "policy-signed-commits":
     "Commits are made through the GitHub API so they show Verified; executable bits and symlinks need the per-call bypass.",
 };
 

@@ -3002,7 +3002,7 @@ export function renderAgentDetailPage(
           <input type="hidden" name="signedCommits" value="false" />
           <label class="form-label" for="signedCommits" style="margin-bottom:0">Signed commits</label>
         </div>
-        ${renderInlineHelp("policy.signedCommits", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}`
+        ${renderInlineHelp("policy-signed-commits", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}`
     : "";
 
   const agentPolicySection = `<div class="card">
@@ -3021,7 +3021,7 @@ export function renderAgentDetailPage(
           <input type="hidden" name="autoPostReviews" value="false" />
           <label class="form-label" for="autoPostReviews" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.autoPostReviews}</label>${policySourceBadge("autoPostReviews")}
         </div>
-        ${renderInlineHelp("policy.autoPostReviews", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}
+        ${renderInlineHelp("policy-auto-post-reviews", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}
         <div class="form-group" style="display:flex;align-items:center;gap:6px">
           <input
             id="allowSelfReview"
@@ -3033,7 +3033,7 @@ export function renderAgentDetailPage(
           <input type="hidden" name="allowSelfReview" value="false" />
           <label class="form-label" for="allowSelfReview" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.allowSelfReview}</label>${policySourceBadge("allowSelfReview")}
         </div>
-        ${renderInlineHelp("policy.allowSelfReview", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}
+        ${renderInlineHelp("policy-allow-self-review", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}
         <div class="form-group" style="display:flex;align-items:center;gap:6px">
           <input
             id="cleanupMergedWorktrees"
@@ -3045,7 +3045,7 @@ export function renderAgentDetailPage(
           <input type="hidden" name="cleanupMergedWorktrees" value="false" />
           <label class="form-label" for="cleanupMergedWorktrees" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.cleanupMergedWorktrees}</label>${policySourceBadge("cleanupMergedWorktrees")}
         </div>
-        ${renderInlineHelp("policy.cleanupMergedWorktrees", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}
+        ${renderInlineHelp("policy-cleanup-merged-worktrees", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}
         <div class="form-group" style="display:flex;align-items:center;gap:6px">
           <input
             id="reviewOnRequest"
@@ -3057,26 +3057,26 @@ export function renderAgentDetailPage(
           <input type="hidden" name="reviewOnRequest" value="false" />
           <label class="form-label" for="reviewOnRequest" style="margin-bottom:0">${TEMPLATE_SETTING_LABELS.reviewOnRequest}</label>${policySourceBadge("reviewOnRequest")}
         </div>
-        ${renderInlineHelp("policy.reviewOnRequest", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}
+        ${renderInlineHelp("policy-review-on-request", "font-size:12px;color:var(--vos-text-muted);margin:4px 0 12px")}
         <div class="form-group">
           <label class="form-label" for="minConfidence">${TEMPLATE_SETTING_LABELS.minConfidence}${policySourceBadge("minConfidence")}</label>
           <input id="minConfidence" name="minConfidence" type="number" min="0" max="100" step="1" value="${agent.minConfidence}" class="form-input" />
-          ${renderInlineHelp("policy.minConfidence", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
+          ${renderInlineHelp("policy-min-confidence", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
         </div>
         <div class="form-group">
           <label class="form-label" for="maxFindings">${TEMPLATE_SETTING_LABELS.maxFindings}${policySourceBadge("maxFindings")}</label>
           <input id="maxFindings" name="maxFindings" type="number" min="1" step="1" value="${agent.maxFindings}" class="form-input" />
-          ${renderInlineHelp("policy.maxFindings", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
+          ${renderInlineHelp("policy-max-findings", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
         </div>
         <div class="form-group">
           <label class="form-label" for="cleanupAfterDays">${TEMPLATE_SETTING_LABELS.cleanupAfterDays}${policySourceBadge("cleanupAfterDays")}</label>
           <input id="cleanupAfterDays" name="cleanupAfterDays" type="number" value="${agent.cleanupAfterDays}" class="form-input" />
-          ${renderInlineHelp("policy.cleanupAfterDays", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
+          ${renderInlineHelp("policy-cleanup-after-days", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
         </div>
         <div class="form-group">
           <label class="form-label" for="reviewRetentionDays">${TEMPLATE_SETTING_LABELS.reviewRetentionDays}${policySourceBadge("reviewRetentionDays")}</label>
           <input id="reviewRetentionDays" name="reviewRetentionDays" type="number" min="0" max="3650" step="1" value="${agent.reviewRetentionDays ?? 30}" class="form-input" />
-          ${renderInlineHelp("policy.reviewRetentionDays", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
+          ${renderInlineHelp("policy-review-retention-days", "font-size:12px;color:var(--vos-text-muted);margin-top:4px")}
         </div>
         ${signedCommitsHtml}
         <button type="submit" class="btn btn-primary">Save</button>
