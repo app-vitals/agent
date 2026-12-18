@@ -29,6 +29,9 @@ import type { BrokerRoute } from "./credential-broker.ts";
 export type ResolvedCredentialRoute =
   components["schemas"]["AgentCredentialRouteResolved"];
 
+/** The retired source; a not yet migrated route may still carry it. */
+const LEGACY_AGENT_ENV_PREFIX = "agent-env:";
+
 function isServedSource(source: string): boolean {
   return source === "literal" || source.startsWith(PLATFORM_SOURCE_PREFIX);
 }
@@ -148,6 +151,7 @@ export class AdminCredentialRouteRegistry {
   private readonly runtimeEnv?: Readonly<Record<string, string>>;
   private readonly fetchFn: typeof fetch;
   private readonly log: (message: string) => void;
+  private readonly droppedLogged = new Set<string>();
   private current: BrokerRoute[] = [];
   private key = JSON.stringify([]);
 
@@ -227,7 +231,23 @@ export class AdminCredentialRouteRegistry {
       );
       return null;
     }
+    this.logDroppedLegacy(routes);
     return toBrokerRoutes(routes, this.runtimeEnv);
+  }
+
+  /**
+   * One line per not yet migrated `agent-env:` route, once per registry, so an
+   * unmigrated environment is visible. Route names only, never a key or value.
+   */
+  private logDroppedLegacy(routes: readonly ResolvedCredentialRoute[]): void {
+    for (const r of routes) {
+      if (!r.credential.source.startsWith(LEGACY_AGENT_ENV_PREFIX)) continue;
+      if (this.droppedLogged.has(r.name)) continue;
+      this.droppedLogged.add(r.name);
+      this.log(
+        `credential-broker: route "${r.name}" uses the removed agent-env credential source and is not served; run migrate-credential-route-sources`,
+      );
+    }
   }
 }
 

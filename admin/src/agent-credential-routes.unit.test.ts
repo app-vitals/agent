@@ -1005,5 +1005,62 @@ describe("legacy agent-env rows", () => {
       (r) => r.id === created.id,
     );
     expect(resolved?.credential.value).toBeNull();
+    expect(resolved?.credential.source).toBe("agent-env:WIDGETS_KEY");
+  });
+
+  const legacyService = async () => {
+    const prisma = fakePrisma();
+    const svc = new AgentCredentialRouteService(
+      prisma as never,
+      makeTokenCrypto(KEY),
+    );
+    const created = await svc.create("a1", httpRoute);
+    const row = prisma.rows[0] as { sourceKind: string; sourceRef: string };
+    row.sourceKind = "agent-env";
+    row.sourceRef = "WIDGETS_KEY";
+    return { prisma, svc, id: created.id };
+  };
+
+  it("shows the legacy key on reads", async () => {
+    const { svc, id } = await legacyService();
+    expect(
+      (await svc.list("a1")).find((r) => r.id === id)?.credentialSource,
+    ).toBe("agent-env:WIDGETS_KEY");
+  });
+
+  it("keeps the legacy source on an update that leaves it unchanged (no 422)", async () => {
+    const { prisma, svc, id } = await legacyService();
+    const disabled = await svc.update("a1", id, { enabled: false });
+    expect(disabled.enabled).toBe(false);
+    expect(disabled.credentialSource).toBe("agent-env:WIDGETS_KEY");
+    const renamed = await svc.update("a1", id, {
+      name: "renamed",
+      credentialSource: "agent-env:WIDGETS_KEY",
+    });
+    expect(renamed.name).toBe("renamed");
+    expect(renamed.credentialSource).toBe("agent-env:WIDGETS_KEY");
+    const row = prisma.rows[0] as { sourceKind: string; sourceRef: string };
+    expect(row.sourceKind).toBe("agent-env");
+    expect(row.sourceRef).toBe("WIDGETS_KEY");
+  });
+
+  it("still rejects switching to a different agent-env key or adding a value", async () => {
+    const { svc, id } = await legacyService();
+    await expect(
+      svc.update("a1", id, { credentialSource: "agent-env:OTHER_KEY" }),
+    ).rejects.toThrow(UnprocessableEntityError);
+    await expect(
+      svc.update("a1", id, { credentialValue: SECRET }),
+    ).rejects.toThrow(UnprocessableEntityError);
+  });
+
+  it("migrates a legacy row to a supported source through an update", async () => {
+    const { svc, id } = await legacyService();
+    const moved = await svc.update("a1", id, {
+      credentialSource: "literal",
+      credentialValue: SECRET,
+    });
+    expect(moved.credentialSource).toBe("literal");
+    expect(moved.hasLiteral).toBe(true);
   });
 });

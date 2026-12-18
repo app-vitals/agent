@@ -76,6 +76,13 @@ export const CREDENTIAL_SOURCE_KINDS = [
 ] as const;
 export type CredentialSourceKind = (typeof CREDENTIAL_SOURCE_KINDS)[number];
 
+/**
+ * The retired `agent-env:KEY` source. No longer accepted as input or served,
+ * but a not yet migrated row may still hold it: reads show it as
+ * `agent-env:KEY`, and an update that leaves the source unchanged keeps it.
+ */
+const LEGACY_SOURCE_KIND = "agent-env" as const;
+
 export const CREDENTIAL_ROUTE_METHODS: readonly string[] = [
   "GET",
   "HEAD",
@@ -122,7 +129,8 @@ export interface ValidatedCredentialRoute {
   name: string;
   kind: CredentialRouteKind;
   upstream: string;
-  sourceKind: CredentialSourceKind;
+  /** `agent-env` only for a legacy row kept by `keepLegacySource`. */
+  sourceKind: CredentialSourceKind | "agent-env";
   sourceRef: string | null;
   /** The literal to encrypt; null when none was sent (or none applies). */
   literal: string | null;
@@ -139,6 +147,11 @@ export interface ValidateCredentialRouteOptions {
    * input.
    */
   allowPlatform?: boolean;
+  /**
+   * The stored `agent-env` key of a legacy row: a `credentialSource` of
+   * exactly `agent-env:KEY` is kept as-is instead of being rejected.
+   */
+  keepLegacySource?: string;
 }
 
 interface AgentCredentialRouteRow {
@@ -438,9 +451,17 @@ export function validateCredentialRouteInput(
   }
   const routeKind = kind as CredentialRouteKind;
   const upstream = validateUpstream(routeKind, input.upstream);
-  const source = parseCredentialSource(input.credentialSource, {
-    allowPlatform: opts.allowPlatform,
-  });
+  const source: {
+    kind: ValidatedCredentialRoute["sourceKind"];
+    ref: string | null;
+  } =
+    opts.keepLegacySource !== undefined &&
+    input.credentialSource ===
+      sourceString(LEGACY_SOURCE_KIND, opts.keepLegacySource)
+      ? { kind: LEGACY_SOURCE_KIND, ref: opts.keepLegacySource }
+      : parseCredentialSource(input.credentialSource, {
+          allowPlatform: opts.allowPlatform,
+        });
   if (source.kind === "github-app" && routeKind === "http") {
     fail("credentialSource github-app is only allowed for git and gh routes");
   }
@@ -480,7 +501,9 @@ export function validateCredentialRouteInput(
 // ─── Serializers ──────────────────────────────────────────────────────────────
 
 function sourceString(kind: string, ref: string | null): string {
-  return kind === "platform" ? `${kind}:${ref ?? ""}` : kind;
+  return kind === "platform" || kind === LEGACY_SOURCE_KIND
+    ? `${kind}:${ref ?? ""}`
+    : kind;
 }
 
 /** The policy as the JSON column value. */
@@ -728,6 +751,10 @@ export class AgentCredentialRouteService {
         keepLiteral:
           existing.literalEncrypted !== null &&
           !(sourceChanged && input.credentialSource !== "literal"),
+        ...(existing.sourceKind === LEGACY_SOURCE_KIND &&
+        existing.sourceRef !== null
+          ? { keepLegacySource: existing.sourceRef }
+          : {}),
       },
     );
     const data: Record<string, unknown> = {

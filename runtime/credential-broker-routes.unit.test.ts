@@ -182,6 +182,32 @@ describe("AdminCredentialRouteRegistry", () => {
     }
   });
 
+  it("logs a dropped agent-env route once per route name, names only", async () => {
+    const legacy = {
+      ...HTTP_ENV,
+      id: "r2",
+      name: "old",
+      credential: { source: "agent-env:OLD_TOKEN", value: SECRET },
+    };
+    const f = fakeFetch(() => Response.json({ routes: [HTTP_ENV, legacy] }));
+    const logs: string[] = [];
+    const reg = new AdminCredentialRouteRegistry({
+      ...base,
+      fetch: f.fn,
+      log: (m) => logs.push(m),
+    });
+    await reg.refresh();
+    await reg.refresh();
+    expect(reg.routes().map((r) => r.name)).toEqual(["tasks"]);
+    const dropped = logs.filter((m) => m.includes("agent-env"));
+    expect(dropped).toHaveLength(1);
+    expect(dropped[0]).toContain('"old"');
+    expect(dropped[0]).toContain("not served");
+    expect(logs.join("\n")).not.toContain("OLD_TOKEN");
+    expect(logs.join("\n")).not.toContain(SECRET);
+    expect(logs.some((m) => m.includes('"tasks"'))).toBe(false);
+  });
+
   it("treats 404 (admin without the endpoint) as no routes", async () => {
     const f = fakeFetch(() => new Response("{}", { status: 404 }));
     const reg = new AdminCredentialRouteRegistry({ ...base, fetch: f.fn });

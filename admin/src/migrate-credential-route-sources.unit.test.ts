@@ -10,6 +10,8 @@ import {
   formatRouteMigrationReport,
   parseRouteMigrationArgs,
   planAgentRoutes,
+  ROUTE_MIGRATION_USAGE,
+  ROUTE_ROLLBACK_WARNING,
   type RouteMigrationReport,
   RouteMigrationUsageError,
   type RouteRow,
@@ -317,6 +319,32 @@ describe("runRouteMigrationCli", () => {
     expect(
       await runRouteMigrationCli(["--bogus"], { stderr: (l) => errs.push(l) }),
     ).toBe(2);
+  });
+
+  it("warns on --rollback --apply that agent-env routes are no longer served", async () => {
+    const db = {
+      agentCredentialRoute: {
+        findMany: () => Promise.reject(new Error("stop")),
+      },
+    } as unknown as PrismaClient;
+    const run = async (argv: string[]) => {
+      const errs: string[] = [];
+      await runRouteMigrationCli(argv, {
+        db,
+        keyHex: `${"0".repeat(63)}1`,
+        stdout: () => {},
+        stderr: (l) => errs.push(l),
+      });
+      return errs;
+    };
+    expect(await run(["--rollback", "--apply"])).toContain(
+      ROUTE_ROLLBACK_WARNING,
+    );
+    expect(await run(["--rollback"])).not.toContain(ROUTE_ROLLBACK_WARNING);
+    expect(await run(["--apply"])).not.toContain(ROUTE_ROLLBACK_WARNING);
+    expect(ROUTE_MIGRATION_USAGE).toContain(
+      "--rollback --apply only makes sense",
+    );
   });
 
   it("exits 3 on an unexpected error without printing its message", async () => {

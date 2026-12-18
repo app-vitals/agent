@@ -18,6 +18,10 @@
  * and then the env bundle, and the env var is never cleared. Rollback points
  * such a route back at `agent-env:KEY`.
  *
+ * The current admin and runtime no longer serve `agent-env:KEY` routes, and a
+ * rolled-back route drops its stored literal. `--rollback --apply` is only for
+ * going back to an image that still serves them; it prints a warning to say so.
+ *
  * A migrated route keeps its former env key in `sourceRef` (unused for a
  * literal) as the rollback marker. Rollback acts only on literal routes that
  * carry it; editing a route through the API drops the marker, which makes the
@@ -65,6 +69,10 @@ Usage:
   migrate-credential-route-sources --rollback --apply      route back to agent-env:KEY, re-set the env var from the literal
   --agent ID                                               limit to one agent (any mode)
 
+--rollback --apply only makes sense together with a downgrade to an admin and
+runtime that still serve agent-env:KEY routes: this version never serves them,
+and the rolled-back route no longer holds the literal.
+
 Values are copied as they are, never rotated. Clearing is only done when asked
 and only for a key no remaining agent-env route uses; a platform token var
 (read by the generated task-store, admin and chat routes) is never cleared.
@@ -76,6 +84,10 @@ Writes need a valid SHIPWRIGHT_ENCRYPTION_KEY (64 hex characters).
 Reads DATABASE_URL_SHIPWRIGHT_ADMIN. See docs/encryption-at-rest.md.
 Exit codes: 0 done, 1 an agent failed or a value could not be read,
 2 usage error or refused (nothing written), 3 unexpected error.`;
+
+/** Printed (stderr) on `--rollback --apply`; see ROUTE_MIGRATION_USAGE. */
+export const ROUTE_ROLLBACK_WARNING: string =
+  "warning: rolled-back routes use agent-env:KEY, which this admin and runtime no longer serve; only roll back together with a downgrade to an image that still serves them.";
 
 export class RouteMigrationUsageError extends Error {}
 
@@ -694,6 +706,7 @@ export async function runRouteMigrationCli(
       }
       db = createAdminPrismaClient(url);
     }
+    if (args.mode === "rollback" && args.write) err(ROUTE_ROLLBACK_WARNING);
     const crypto = makeSecretTokenCrypto({ key: keyHex, warn: () => {} });
     const report = await runRouteMigration(db, {
       crypto,
