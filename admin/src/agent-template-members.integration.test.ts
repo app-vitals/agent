@@ -18,7 +18,7 @@ import { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import { AgentTemplateService } from "./agent-templates.ts";
 import { AgentTokenService } from "./agent-tokens.ts";
 import { AgentToolService } from "./agent-tools.ts";
-import { AgentService } from "./agents.ts";
+import { AgentService, createAgent } from "./agents.ts";
 import {
   type AdminDeps,
   createAdminApp,
@@ -26,6 +26,7 @@ import {
 } from "./agents-api.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
+import type { MemberCreator } from "./ensure-account-member.ts";
 import type { SpecialtyType } from "./specialty-types.ts";
 import { makeStrictTokenCrypto } from "./token-crypto.ts";
 
@@ -194,6 +195,77 @@ describeOrSkip("template members (integration)", () => {
       where: { kind: "member" },
     });
     expect(items.map((i) => i.key)).toEqual(["mixed@example.com"]);
+  });
+
+  /** createAgent directly, so the test picks the caller's member rights. */
+  const createAs = (
+    memberCreator: MemberCreator,
+    overrides: { name: string; reposRaw?: string },
+  ) =>
+    createAgent(
+      {
+        agentService: new AgentService(prisma, registry as never),
+        agentToolService: new AgentToolService(prisma),
+        agentPluginService: new AgentPluginService(prisma),
+        agentMemberService: new AgentMemberService(prisma),
+        agentEnvService: new AgentEnvService(prisma, crypto),
+        agentCronJobService: new AgentCronJobService(prisma),
+        provisioner: new NoopAgentProvisioner(),
+        specialtyRegistry: registry as never,
+        templateReconcile: engine,
+      },
+      {
+        specialty: "specialist",
+        accountId: home,
+        runtime: undefined,
+        reposRaw: undefined,
+        authorAllowlistRaw: undefined,
+        patchAuthorAllowlistRaw: undefined,
+        memberEmailsRaw: undefined,
+        restrictSlackToMembersRaw: undefined,
+        claudeCodeOauthToken: undefined,
+        anthropicApiKey: undefined,
+        memberCreator,
+        ...overrides,
+      },
+    );
+
+  it("skips a template member a non-owner caller cannot add, leaves it unrecorded, and Sync reports it", async () => {
+    await accountMember("known@example.com");
+    await setMembers("known@example.com", "stranger@example.com");
+    const result = await createAs(
+      { platformAdmin: false, ownerOfAccountId: null },
+      { name: "member-caller" },
+    );
+    if (!result.ok) throw new Error(`expected success: ${result.errorCode}`);
+    const id = result.agent.id;
+    expect(await emails(id)).toEqual(["known@example.com"]);
+    expect(await applied(id)).toEqual({ members: ["known@example.com"] });
+    expect(
+      await prisma.accountMember.findUnique({
+        where: { email: "stranger@example.com" },
+      }),
+    ).toBeNull();
+    const preview = await engine.preview(id);
+    expect(preview.members?.cannotAdd).toEqual(["stranger@example.com"]);
+    expect(preview.conflicts).toContainEqual({
+      kind: "member",
+      key: "stranger@example.com",
+      reason: "member_not_addable",
+    });
+  });
+
+  it("a rejected create leaves no account members behind for template members", async () => {
+    await setMembers("fresh@example.com");
+    const result = await createAs(
+      { platformAdmin: true, ownerOfAccountId: null },
+      { name: "rejected-create", reposRaw: "not-a-repo" },
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("expected failure");
+    expect(result.errorCode).toBe("invalid_repo_format");
+    expect(await prisma.agent.findMany()).toEqual([]);
+    expect(await prisma.accountMember.findMany()).toEqual([]);
   });
 
   describe("add-only sync", () => {

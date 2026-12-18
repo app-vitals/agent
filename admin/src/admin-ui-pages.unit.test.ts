@@ -5570,3 +5570,71 @@ describe("renderTemplateSyncPage: repos (CFGUX-8.4)", () => {
     ).not.toContain("template-sync-repos");
   });
 });
+
+describe("renderTemplateSyncPage: members (CFGUX-10.2)", () => {
+  const zero = { created: 0, updated: 0, adopted: 0, deleted: 0 };
+  const render = (members?: TemplateReconcilePreview["members"]) =>
+    renderTemplateSyncPage(USER_NAME, {
+      agent: { id: AGENT.id, name: AGENT.name },
+      detached: false,
+      preview: {
+        agentId: AGENT.id,
+        status: "reconciled",
+        counts: { env: zero, tool: zero, plugin: zero, cron: zero },
+        systemCrons: { created: 0, updated: 0, deleted: 0 },
+        conflicts: [],
+        toolsEmptyGuarded: false,
+        settings: [],
+        ...(members ? { members } : {}),
+        leftAlone: { env: 0, tool: 0, plugin: 0, cron: 0, marketplace: 0 },
+      },
+    });
+
+  test("lists added, cannot-add, removed-on-agent and no-longer-in-template members", () => {
+    const html = render({
+      add: ["new@example.com"],
+      cannotAdd: ["stranger@example.com"],
+      removedOnAgent: ["gone@example.com"],
+      noLongerInTemplate: ["old@example.com"],
+      nextApplied: [],
+    });
+    expect(html).toContain('id="template-sync-members"');
+    expect(html).toMatch(
+      /data-member-action="add"[^>]*>.*new@example\.com.*will be added/,
+    );
+    expect(html).toMatch(
+      /data-member-action="cannot-add"[^>]*>.*stranger@example\.com.*cannot be added \(no account membership\); not applied/,
+    );
+    expect(html).toMatch(
+      /data-member-action="removed-on-agent"[^>]*>.*gone@example\.com.*left alone \(removed on the agent\)/,
+    );
+    expect(html).toMatch(
+      /data-member-action="no-longer-in-template"[^>]*>.*old@example\.com.*no longer in template; remove manually/,
+    );
+  });
+
+  test("escapes member emails", () => {
+    const html = render({
+      add: ["<b>x@example.com"],
+      cannotAdd: [],
+      removedOnAgent: [],
+      noLongerInTemplate: [],
+      nextApplied: [],
+    });
+    expect(html).toContain("&lt;b&gt;x@example.com");
+    expect(html).not.toContain("<b>x@example.com");
+  });
+
+  test("renders no Members section when nothing applies", () => {
+    expect(render()).not.toContain("template-sync-members");
+    expect(
+      render({
+        add: [],
+        cannotAdd: [],
+        removedOnAgent: [],
+        noLongerInTemplate: [],
+        nextApplied: [],
+      }),
+    ).not.toContain("template-sync-members");
+  });
+});

@@ -1103,6 +1103,19 @@ type CreateAgentTxOutcome =
   | { ok: false; errorCode: CreateAgentErrorCode; errorMessage?: string };
 
 /**
+ * Thrown for a rejection after the create transaction has written (the agent
+ * row, template members' AccountMember rows), so the whole transaction rolls
+ * back instead of committing those writes alongside the rejection.
+ */
+class CreateTxRejected extends Error {
+  constructor(
+    public readonly outcome: Extract<CreateAgentTxOutcome, { ok: false }>,
+  ) {
+    super(outcome.errorCode);
+  }
+}
+
+/**
  * Atomically create an agent: validate name/specialty, create the Agent row,
  * seed AgentTool/AgentPlugin from the resolved type, attach
  * repos/allowlists/members, patch Claude credentials, provision Kubernetes
@@ -1116,10 +1129,10 @@ type CreateAgentTxOutcome =
  * transaction via `agentService.runTransaction()`. A mid-sequence failure
  * (seeding throws, or a repo/allowlist fails format validation) is handled
  * by an explicit compensating `agentService.delete()` call *inside that same
- * transaction*, followed by a normal (non-throwing) return — the delete
- * commits atomically alongside everything that preceded it, so external
- * readers never observe the agent in a half-seeded state and zero rows
- * persist once the transaction commits. This preserves the pre-APA-1.1
+ * transaction*, followed by a `CreateTxRejected` throw that rolls the whole
+ * transaction back (including AccountMember rows created for template
+ * members), so external readers never observe the agent in a half-seeded
+ * state and zero rows persist. This preserves the pre-APA-1.1
  * behavior of explicitly calling delete() on failure (observable by
  * callers/tests that inject their own AgentService) while still giving the
  * whole sequence true single-transaction atomicity.
@@ -1413,7 +1426,7 @@ export async function createAgent(
               cleanupErr,
             );
           });
-          return { ok: false, errorCode: "seed_failed" };
+          throw new CreateTxRejected({ ok: false, errorCode: "seed_failed" });
         }
 
         // Attach repos if provided.
@@ -1425,16 +1438,19 @@ export async function createAgent(
           const invalid = repos.filter((r) => !isOrgRepo(r));
           if (invalid.length > 0) {
             await deps.agentService.delete(agent.id, tx);
-            return { ok: false, errorCode: "invalid_repo_format" };
+            throw new CreateTxRejected({
+              ok: false,
+              errorCode: "invalid_repo_format",
+            });
           }
           const collision = describeRepoNameCollision(repos);
           if (collision) {
             await deps.agentService.delete(agent.id, tx);
-            return {
+            throw new CreateTxRejected({
               ok: false,
               errorCode: "repo_name_collision",
               errorMessage: collision,
-            };
+            });
           }
           if (repos.length > 0) {
             await deps.agentService.updateFields(agent.id, { repos }, tx);
@@ -1449,7 +1465,10 @@ export async function createAgent(
           const invalid = authorAllowlist.filter((l) => !isGithubLogin(l));
           if (invalid.length > 0) {
             await deps.agentService.delete(agent.id, tx);
-            return { ok: false, errorCode: "invalid_author_allowlist_format" };
+            throw new CreateTxRejected({
+              ok: false,
+              errorCode: "invalid_author_allowlist_format",
+            });
           }
           if (authorAllowlist.length > 0) {
             await deps.agentService.updateFields(
@@ -1471,7 +1490,10 @@ export async function createAgent(
           const invalid = patchAuthorAllowlist.filter((l) => !isGithubLogin(l));
           if (invalid.length > 0) {
             await deps.agentService.delete(agent.id, tx);
-            return { ok: false, errorCode: "invalid_author_allowlist_format" };
+            throw new CreateTxRejected({
+              ok: false,
+              errorCode: "invalid_author_allowlist_format",
+            });
           }
           if (patchAuthorAllowlist.length > 0) {
             await deps.agentService.updateFields(
@@ -1531,6 +1553,13 @@ export async function createAgent(
       },
     );
   } catch (err) {
+    if (err instanceof CreateTxRejected) {
+      return {
+        ok: false,
+        errorCode: err.outcome.errorCode,
+        errorMessage: err.outcome.errorMessage,
+      };
+    }
     if (err instanceof MemberEnsureFailure) {
       return {
         ok: false,
