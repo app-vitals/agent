@@ -182,3 +182,14 @@ Amends Pass 4 (task 6.2) and the verification and cleanup tasks 3.4, 3.5 and 5.1
 ### Decision Log
 - One task for 6.2 (owner's choice) over a split between the resolver change and the migration.
 - The tools-token fallback removal and verification ride on the existing 3.4 and 3.5 steps instead of adding new tasks.
+
+## Pass 9 — 2026-12-18 — no new spec (review fixes from the human-in-the-loop read)
+
+Four gaps found when the plan was read end to end, fixed in place on pending tasks:
+- 1.5 now depends on 7.1, so a stored `agent-env:SLACK_BOT_TOKEN` route converts to `platform:slack-bot` and not to a literal copy that goes stale at reinstall.
+- The runtime-age check moves into 1.5's pre-flight: every runtime image in use and admin must include the releases carrying 1.1, 3.1-3.3 and 7.1 before any script runs. 6.1 and 6.2 depend on 1.5 so they cannot ship ahead of it. Only dependency edges gate this; no task encodes a pin or deploy step.
+- 3.4's pre-flight now covers 6.2 as well as 3.1-3.3, and the 6.2 script is part of its run list, not a trailing line.
+- 3.5's "clear mode keeps working" criterion and 8.1's deletion list include the 6.2 tools-token script (the five migration scripts in total).
+
+### Decision Log
+- Edits applied by the planner in place (owner's choice) to keep one editor and the plan in sync.
