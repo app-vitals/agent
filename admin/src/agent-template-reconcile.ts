@@ -33,6 +33,12 @@
  *   overrides the default's fields in place.
  * - The tool rows are never reduced to zero enabled patterns (the runtime
  *   ignores an empty allowedTools); such removals are skipped and flagged.
+ * - MCP servers (CFGUX-10.3) follow the plugin rules, keyed by name, on
+ *   AgentMcpServer.source: created with source="template" (an `oauth` server
+ *   with no connection), updated in place (definition, auth type and header
+ *   credentials, decrypted from the template and re-encrypted for the row),
+ *   adopted when an enabled custom row already equals the template, and
+ *   deleted as orphans. Custom rows and tombstones are never touched.
  * - The specialty is read on every run, so a changed specialty re-resolves:
  *   the old type's template rows become orphans, the new type's are added.
  * - A detached agent (Agent.templateDetached) and an agent whose specialty is
@@ -48,14 +54,15 @@
  * the apply/adopt settings too (never a customized one), and never touches templateDetached.
  */
 
-import type {
-  AgentCronJob,
-  AgentEnv,
-  AgentMarketplace,
-  AgentPlugin,
-  AgentTool,
+import {
+  type AgentCronJob,
+  type AgentEnv,
+  type AgentMarketplace,
+  type AgentMcpServer,
+  type AgentPlugin,
+  type AgentTool,
   Prisma,
-  PrismaClient,
+  type PrismaClient,
 } from "../prisma/client/client.ts";
 import { prepareServicesForSave } from "./account-allowed-services.ts";
 import type { ServicesMap } from "./account-service-allowlist.ts";
@@ -81,6 +88,13 @@ import {
   type TemplateProvisioningSettingKey,
   type TemplateSettingKey,
 } from "./agent-template-items.ts";
+import {
+  type McpServerRowFields,
+  type McpServerRowState,
+  mcpServerRowFieldsOf,
+  normalizeMcpServerTemplateItem,
+  planTemplateMcpServers,
+} from "./agent-template-mcp-servers.ts";
 import {
   type MergedTemplate,
   type MergedTemplateItem,
@@ -167,12 +181,19 @@ export interface TemplateReconcileResult {
   counts: Record<
     Exclude<
       AgentTemplateItemKind,
-      "marketplace" | "setting" | "phaseMethodology" | "repo" | "member"
+      | "marketplace"
+      | "setting"
+      | "phaseMethodology"
+      | "repo"
+      | "member"
+      | "mcpServer"
     >,
     TemplateReconcileCounts
   > & {
     /** TMK-2.3: optional so the exported shape stays additive for consumers. */
     marketplace?: TemplateReconcileCounts;
+    /** CFGUX-10.3: optional for the same reason. */
+    mcpServer?: TemplateReconcileCounts;
     /** Optional: only set by the public reconcile()/reset() entry points. */
     phaseMethodology?: TemplateReconcilePhaseMethodology;
   };
@@ -191,6 +212,14 @@ export type TemplateLeftAloneKind =
   | "cron"
   | "marketplace";
 
+/**
+ * Left-alone counts per kind. CFGUX-10.3: `mcpServer` is optional so the
+ * exported shape stays additive for consumers.
+ */
+export type TemplateLeftAloneCounts = Record<TemplateLeftAloneKind, number> & {
+  mcpServer?: number;
+};
+
 /** What preview() reports: the result sync() would produce, minus the port. */
 export interface TemplateReconcilePreview extends TemplateReconcileResult {
   /**
@@ -206,7 +235,7 @@ export interface TemplateReconcilePreview extends TemplateReconcileResult {
    * Custom rows (overrides and tombstones) for keys the template defines,
    * which a reconcile never modifies, per kind.
    */
-  leftAlone: Record<TemplateLeftAloneKind, number>;
+  leftAlone: TemplateLeftAloneCounts;
 }
 
 /** What sync() applied: the reconcile result plus the settings it wrote. */
@@ -227,6 +256,8 @@ export interface TemplateLeftAloneRows {
   plugin: { name: string; source: string }[];
   cron: { name: string | null; source: string; system: boolean }[];
   marketplace: { name: string; rowSource: string }[];
+  /** CFGUX-10.3: optional so the exported shape stays additive. */
+  mcpServer?: { name: string; source: string }[];
 }
 
 export const zeroLeftAlone = (): Record<TemplateLeftAloneKind, number> => ({
@@ -245,12 +276,12 @@ export const zeroLeftAlone = (): Record<TemplateLeftAloneKind, number> => ({
 export function leftAloneCounts(
   merged: Pick<
     MergedTemplate,
-    "env" | "tool" | "plugin" | "cron" | "marketplace"
+    "env" | "tool" | "plugin" | "cron" | "marketplace" | "mcpServer"
   >,
   systemCronNames: ReadonlySet<string>,
   rows: TemplateLeftAloneRows,
-): Record<TemplateLeftAloneKind, number> {
-  const out = zeroLeftAlone();
+): TemplateLeftAloneCounts {
+  const out: TemplateLeftAloneCounts = zeroLeftAlone();
   out.env = rows.env.filter(
     (r) =>
       r.source === "custom" &&
@@ -274,6 +305,11 @@ export function leftAloneCounts(
   out.marketplace = rows.marketplace.filter(
     (r) => r.rowSource === "custom" && merged.marketplace.has(r.name),
   ).length;
+  if (rows.mcpServer) {
+    out.mcpServer = rows.mcpServer.filter(
+      (r) => r.source === "custom" && (merged.mcpServer?.has(r.name) ?? false),
+    ).length;
+  }
   return out;
 }
 
@@ -297,6 +333,7 @@ function emptyResult(
       plugin: zeroCounts(),
       cron: zeroCounts(),
       marketplace: zeroCounts(),
+      mcpServer: zeroCounts(),
     },
     systemCrons: { created: 0, updated: 0, deleted: 0 },
     conflicts: [],
@@ -752,33 +789,40 @@ export class AgentTemplateReconcileService {
     agentId: string,
     merged: MergedTemplate,
     defaults: SpecialtyDefaultSet,
-  ): Promise<Record<TemplateLeftAloneKind, number>> {
+  ): Promise<TemplateLeftAloneCounts> {
     const where = { where: { agentId } };
-    const [env, tool, plugin, cron, marketplace] = await Promise.all([
-      tx.agentEnv.findMany({ ...where, select: { key: true, source: true } }),
-      tx.agentTool.findMany({
-        ...where,
-        select: { pattern: true, source: true },
-      }),
-      tx.agentPlugin.findMany({
-        ...where,
-        select: { name: true, source: true },
-      }),
-      tx.agentCronJob.findMany({
-        ...where,
-        select: { name: true, source: true, system: true },
-      }),
-      tx.agentMarketplace.findMany({
-        ...where,
-        select: { name: true, rowSource: true },
-      }),
-    ]);
+    const [env, tool, plugin, cron, marketplace, mcpServer] = await Promise.all(
+      [
+        tx.agentEnv.findMany({ ...where, select: { key: true, source: true } }),
+        tx.agentTool.findMany({
+          ...where,
+          select: { pattern: true, source: true },
+        }),
+        tx.agentPlugin.findMany({
+          ...where,
+          select: { name: true, source: true },
+        }),
+        tx.agentCronJob.findMany({
+          ...where,
+          select: { name: true, source: true, system: true },
+        }),
+        tx.agentMarketplace.findMany({
+          ...where,
+          select: { name: true, rowSource: true },
+        }),
+        tx.agentMcpServer.findMany({
+          ...where,
+          select: { name: true, source: true },
+        }),
+      ],
+    );
     return leftAloneCounts(merged, new Set(defaults.crons.map((c) => c.name)), {
       env,
       tool,
       plugin,
       cron,
       marketplace,
+      mcpServer,
     });
   }
 
@@ -1085,11 +1129,12 @@ export class AgentTemplateReconcileService {
       await this.dropCustomRows(tx, agentId, merged, defaults, reset.only);
     }
     const result = emptyResult(agentId, "reconciled");
-    // Env goes last: it is the only kind that encrypts on write.
+    // The kinds that encrypt on write (MCP servers, env) go last.
     await this.reconcileTools(tx, agentId, merged, result);
     await this.reconcileMarketplaces(tx, agentId, merged, result);
     await this.reconcilePlugins(tx, agentId, merged, result);
     await this.reconcileCrons(tx, agentId, merged, defaults.crons, result);
+    await this.reconcileMcpServers(tx, agentId, merged, result);
     await this.reconcileEnv(tx, agentId, merged, result);
     return { result, desired: desiredPhases(merged), merged, defaults };
   }
@@ -1137,6 +1182,13 @@ export class AgentTemplateReconcileService {
             [...merged.cron.keys()].filter((k) => !systemNames.has(k)),
           ),
         },
+      },
+    });
+    await tx.agentMcpServer.deleteMany({
+      where: {
+        agentId,
+        source: "custom",
+        name: { in: keys("mcpServer", merged.mcpServer?.keys() ?? []) },
       },
     });
     await tx.agentEnv.deleteMany({
@@ -1564,6 +1616,131 @@ export class AgentTemplateReconcileService {
         counts.deleted++;
       }
     }
+  }
+
+  /**
+   * CFGUX-10.3: the MCP server pass (see planTemplateMcpServers). Template
+   * credentials arrive decrypted from resolve() and are re-encrypted as the
+   * row's JSON map; an `oauth` server is created with no connection. A stored
+   * item that no longer validates is skipped and logged by name only.
+   */
+  private async reconcileMcpServers(
+    tx: PrismaTransactionClient,
+    agentId: string,
+    merged: MergedTemplate,
+    result: TemplateReconcileResult,
+  ): Promise<void> {
+    const counts = result.counts.mcpServer ?? zeroCounts();
+    result.counts.mcpServer = counts;
+    const template = new Map<string, McpServerRowFields>();
+    for (const item of merged.mcpServer?.values() ?? []) {
+      try {
+        template.set(
+          item.key,
+          mcpServerRowFieldsOf({
+            ...normalizeMcpServerTemplateItem(item.key, item.payload),
+          }),
+        );
+      } catch {
+        console.error(
+          `template reconcile: mcpServer item ${item.key} is not valid (agent ${agentId}); skipped`,
+        );
+      }
+    }
+    const rows = await tx.agentMcpServer.findMany({ where: { agentId } });
+    const plan = planTemplateMcpServers({
+      template,
+      rows: rows.map((r) => this.mcpRowState(r)),
+    });
+    const now = new Date();
+    for (const { name, want } of plan.create) {
+      await tx.agentMcpServer.create({
+        data: {
+          agentId,
+          name,
+          ...this.mcpRowData(want),
+          source: "template",
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      counts.created++;
+    }
+    for (const { id, want } of plan.update) {
+      await tx.agentMcpServer.update({
+        where: { id },
+        data: { ...this.mcpRowData(want), updatedAt: now },
+      });
+      counts.updated++;
+    }
+    for (const { id } of plan.adopt) {
+      await tx.agentMcpServer.update({
+        where: { id },
+        data: { source: "template" },
+      });
+      counts.adopted++;
+    }
+    for (const { id } of plan.remove) {
+      await tx.agentMcpServer.delete({ where: { id } });
+      counts.deleted++;
+    }
+  }
+
+  /** An AgentMcpServer row as the classifier sees it (credentials decrypted). */
+  private mcpRowState(row: AgentMcpServer): McpServerRowState {
+    let credentials: Record<string, string> = {};
+    let credentialsReadable = true;
+    if (row.credentialsEncrypted) {
+      const plain = this.tryDecrypt(row.credentialsEncrypted);
+      try {
+        credentials =
+          plain === undefined
+            ? {}
+            : (JSON.parse(plain) as Record<string, string>);
+        credentialsReadable = plain !== undefined;
+      } catch {
+        credentialsReadable = false;
+      }
+    }
+    return {
+      id: row.id,
+      name: row.name,
+      source: row.source,
+      transport: row.transport as McpServerRowFields["transport"],
+      command: row.command,
+      args: row.args,
+      url: row.url,
+      toolAllowlist: row.toolAllowlist,
+      enabled: row.enabled,
+      authType: row.authType as McpServerRowFields["authType"],
+      builtin: row.builtin === "slack" ? "slack" : null,
+      settings: (row.settings ?? null) as McpServerRowFields["settings"],
+      credentials,
+      credentialsReadable,
+    };
+  }
+
+  /** The row columns for `want`, the credentials encrypted as one JSON map. */
+  private mcpRowData(want: McpServerRowFields) {
+    const names = Object.keys(want.credentials);
+    return {
+      transport: want.transport,
+      command: want.command,
+      args: want.args,
+      url: want.url,
+      toolAllowlist: want.toolAllowlist,
+      enabled: want.enabled,
+      authType: want.authType,
+      builtin: want.builtin,
+      settings: want.settings
+        ? ({ ...want.settings } as Prisma.InputJsonObject)
+        : Prisma.DbNull,
+      credentialsEncrypted:
+        names.length > 0
+          ? this.crypto.encrypt(JSON.stringify(want.credentials))
+          : null,
+      credentialKeys: names,
+    };
   }
 
   /** Decrypted value, or undefined when the stored value does not decrypt. */

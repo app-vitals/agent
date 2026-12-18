@@ -234,10 +234,9 @@ export const AGENT_TEMPLATE_COVERAGE: readonly TemplateCoverageEntry[] = [
   {
     name: "mcpServers",
     kind: "relation",
-    status: "planned",
+    status: "template",
     tab: "integrations",
-    reason:
-      "Definitions only; MCP credentials and OAuth connections stay per agent",
+    itemKind: "mcpServer",
   },
   {
     name: "ownerEmail",

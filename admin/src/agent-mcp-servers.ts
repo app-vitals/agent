@@ -186,6 +186,9 @@ export class AgentMcpServerService {
       identityLabel: merged.identityLabel,
       builtin: merged.builtin ?? null,
       settings: merged.settings ? { ...merged.settings } : Prisma.DbNull,
+      // CFGUX-10.3: an edit takes ownership; the template reconcile never
+      // touches a custom row again.
+      source: "custom",
       updatedAt: this.clock.now(),
     };
     if (merged.transport === "builtin") {
@@ -218,8 +221,24 @@ export class AgentMcpServerService {
     return toAgentMcpServerView(row);
   }
 
-  /** Delete one server. Returns false when it did not exist for this agent. */
+  /**
+   * Delete one server. Returns false when it did not exist for this agent.
+   * CFGUX-10.3: a template-sourced server becomes a disabled custom tombstone
+   * instead (credentials cleared), so the template reconcile does not add it
+   * back.
+   */
   async delete(agentId: string, id: string): Promise<boolean> {
+    const tombstoned = await this.prisma.agentMcpServer.updateMany({
+      where: { id, agentId, source: "template" },
+      data: {
+        enabled: false,
+        source: "custom",
+        credentialsEncrypted: null,
+        credentialKeys: [],
+        updatedAt: this.clock.now(),
+      },
+    });
+    if (tombstoned.count > 0) return true;
     const result = await this.prisma.agentMcpServer.deleteMany({
       where: { id, agentId },
     });

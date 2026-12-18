@@ -4,7 +4,10 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { phaseMethodologyPayloadFromForm } from "./admin-ui-templates.ts";
+import {
+  mcpServerPayloadFromForm,
+  phaseMethodologyPayloadFromForm,
+} from "./admin-ui-templates.ts";
 import type { TemplateCoverageEntry } from "./agent-template-coverage.ts";
 import {
   managedByBadge,
@@ -293,6 +296,7 @@ describe("renderTemplatesPage section grouping (config-ux 6.4)", () => {
       "template-tool",
       "template-plugin",
       "template-marketplace",
+      "template-mcpServer",
       "template-section-access",
       "template-github-app-permissions",
       "template-setting-restrict-slack",
@@ -310,6 +314,7 @@ describe("renderTemplatesPage section grouping (config-ux 6.4)", () => {
       "template-tool",
       "template-plugin",
       "template-marketplace",
+      "template-mcpServer",
       "template-github-app-permissions",
       "template-setting-restrict-slack",
       "template-setting-review-on-request",
@@ -521,5 +526,109 @@ describe("renderNotInTemplatesNote (CFGUX-8.2)", () => {
     const html = renderTemplatesPage(base);
     expect(html).toContain('id="template-not-included"');
     expect(html).toContain("<code>slackBotToken</code>");
+  });
+});
+
+describe("renderTemplatesPage mcpServer kind (CFGUX-10.3)", () => {
+  const html = renderTemplatesPage({
+    ...base,
+    templateExists: true,
+    items: [
+      {
+        kind: "mcpServer",
+        key: "docs",
+        payload: {
+          transport: "http",
+          url: "https://mcp.example.com/mcp",
+          toolAllowlist: ["search"],
+          authType: "header",
+          enabled: true,
+          credentials: { Authorization: "***" },
+        },
+      },
+    ],
+  });
+
+  it("renders the item with its fields and masked credentials", () => {
+    expect(html).toContain('data-kind="mcpServer" data-key="docs"');
+    expect(html).toContain("https://mcp.example.com/mcp");
+    expect(html).toContain("Authorization=***");
+    expect(html).toContain('<option value="header" selected>');
+    expect(html).toContain("Add mcpServer");
+  });
+});
+
+describe("mcpServerPayloadFromForm", () => {
+  const form = (fields: Record<string, string>) => {
+    const f = new FormData();
+    for (const [k, v] of Object.entries(fields)) f.set(k, v);
+    return f;
+  };
+
+  it("maps an http header server, splitting credentials at the first =", () => {
+    expect(
+      mcpServerPayloadFromForm(
+        form({
+          transport: "http",
+          url: " https://mcp.example.com/mcp ",
+          command: "ignored",
+          toolAllowlist: "search\n\nfetch",
+          authType: "header",
+          credentials: "Authorization=Bearer a=b\nX-Team=***",
+          enabled: "1",
+        }),
+      ),
+    ).toEqual({
+      transport: "http",
+      url: "https://mcp.example.com/mcp",
+      toolAllowlist: ["search", "fetch"],
+      authType: "header",
+      credentials: { Authorization: "Bearer a=b", "X-Team": "***" },
+      enabled: true,
+    });
+  });
+
+  it("maps a stdio server and drops credentials for other auth types", () => {
+    expect(
+      mcpServerPayloadFromForm(
+        form({
+          transport: "stdio",
+          command: "npx",
+          args: "-y\nserver",
+          authType: "none",
+          credentials: "A=b",
+        }),
+      ),
+    ).toEqual({
+      transport: "stdio",
+      command: "npx",
+      args: ["-y", "server"],
+      toolAllowlist: [],
+      authType: "none",
+      enabled: false,
+    });
+  });
+
+  it("maps a builtin entry with JSON settings and rejects bad JSON", () => {
+    expect(
+      mcpServerPayloadFromForm(
+        form({
+          transport: "builtin",
+          toolAllowlist: "post_message",
+          settings: '{"allowBroadcast":true}',
+          enabled: "1",
+        }),
+      ),
+    ).toEqual({
+      transport: "builtin",
+      toolAllowlist: ["post_message"],
+      settings: { allowBroadcast: true },
+      enabled: true,
+    });
+    expect(() =>
+      mcpServerPayloadFromForm(
+        form({ transport: "builtin", settings: "{nope" }),
+      ),
+    ).toThrow("settings must be a JSON object");
   });
 });

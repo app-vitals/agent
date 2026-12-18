@@ -50,6 +50,56 @@ export function phaseMethodologyPayloadFromForm(form: FormData): {
   return { subagentType: (form.get("subagentType")?.toString() ?? "").trim() };
 }
 
+/**
+ * CFGUX-10.3: maps the mcpServer form fields to the item payload (pure).
+ * Fields the transport does not use are dropped so the agent API rules see
+ * only what applies; credentials are `NAME=value` lines and settings JSON.
+ */
+export function mcpServerPayloadFromForm(
+  form: FormData,
+): Record<string, unknown> {
+  const text = (name: string) => (form.get(name)?.toString() ?? "").trim();
+  const list = (name: string) =>
+    text(name)
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l !== "");
+  const transport = text("transport");
+  const authType = text("authType") || "none";
+  const payload: Record<string, unknown> = {
+    transport,
+    toolAllowlist: list("toolAllowlist"),
+    enabled: form.get("enabled") !== null,
+  };
+  if (transport === "stdio") {
+    payload.command = text("command") || null;
+    payload.args = list("args");
+  }
+  if (transport === "http") payload.url = text("url") || null;
+  if (transport !== "builtin") payload.authType = authType;
+  if (transport !== "builtin" && authType === "header") {
+    const credentials: Record<string, string> = {};
+    for (const line of list("credentials")) {
+      const at = line.indexOf("=");
+      // A line without "=" is a name with an empty value.
+      if (at < 0) credentials[line] = "";
+      else credentials[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+    }
+    payload.credentials = credentials;
+  }
+  if (transport === "builtin") {
+    const raw = text("settings");
+    if (raw !== "") {
+      try {
+        payload.settings = JSON.parse(raw) as unknown;
+      } catch {
+        throw new ApiError(422, "settings must be a JSON object");
+      }
+    }
+  }
+  return payload;
+}
+
 export interface AdminTemplatesRouteDeps {
   requireAuth: MiddlewareHandler<AdminUIEnv>;
   templateService: Pick<
@@ -296,6 +346,8 @@ export function registerAdminTemplatesRoutes(
       case "repo":
       case "member":
         return { kind, key, payload: {} };
+      case "mcpServer":
+        return { kind, key, payload: mcpServerPayloadFromForm(form) };
       case "phaseMethodology":
         return {
           kind,

@@ -1166,6 +1166,10 @@ export const AgentMcpServerSchema = z
     settings: McpBuiltinSlackSettingsSchema.nullable().optional().openapi({
       description: "Non-secret settings of a built-in entry; null otherwise.",
     }),
+    source: z.enum(["template", "custom"]).optional().openapi({
+      description:
+        "`template`: written and tracked by the agent's template. `custom` (every other row, and a disabled tombstone of a deleted template row): never changed by the template. Editing a template row makes it custom.",
+    }),
     createdAt: z
       .string()
       .datetime()
@@ -2089,7 +2093,7 @@ const TemplateItemBaseSchema = z.object({
     .optional()
     .openapi({
       description:
-        "Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents); phaseMethodology: {subagentType: string} (key = phase name; validated by the coding extension when installed, 422 for an unknown phase or invalid value).",
+        'Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents); phaseMethodology: {subagentType: string} (key = phase name; validated by the coding extension when installed, 422 for an unknown phase or invalid value); mcpServer: {transport, command?, args?, url?, toolAllowlist?, authType?: none|header|oauth, enabled?, credentials?, settings?} (key = server name; same rules as POST /agents/:id/mcp-servers, 422 otherwise; credentials only with authType header and returned masked as "***", sending "***" back keeps the stored value; oauth is http only; builtin must be named slack with no command, url or credentials).',
       example: { value: "lin_abc", secret: true },
     }),
 });
@@ -2099,7 +2103,8 @@ export const TemplateItemInputSchema =
 
 export const TemplateItemSchema = TemplateItemBaseSchema.extend({
   payload: z.record(z.string(), z.unknown()).openapi({
-    description: 'Secret env values are returned masked as "***".',
+    description:
+      'Secret env values and MCP server credential values are returned masked as "***".',
   }),
   updatedAt: z
     .string()

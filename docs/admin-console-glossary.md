@@ -103,7 +103,7 @@ Only an image update changes a from image row. See also [Badges](#badge-template
 
 **Template coverage**
 
-What a template can carry, by agent tab. Overview: nothing (identity and sync state are never templated). Automation: cron jobs. Environment & repos: env vars, repos, the agent image and services. Integrations: tools, plugins and marketplaces. Access & identity: Restrict Slack to members. Policy: auto-post reviews, allow self-review, cleanup merged worktrees, minimum confidence, max findings, cleanup after days, review retention days, review on request and phase methodologies.
+What a template can carry, by agent tab. Overview: nothing (identity and sync state are never templated). Automation: cron jobs. Environment & repos: env vars, repos, the agent image and services. Integrations: tools, plugins, marketplaces and MCP servers. Access & identity: Restrict Slack to members, default members and the review and patch author allowlists. Policy: auto-post reviews, allow self-review, cleanup merged worktrees, minimum confidence, max findings, cleanup after days, review retention days, review on request and phase methodologies.
 
 The agent remembers the template values it last applied (the applied-values record). Sync with template compares three values per setting: the template, the agent and that record. A setting you changed on the agent since the last apply is left alone and shown as customized; only a setting still equal to the record follows the template. Repos sync is add-only: Sync adds a template repo the agent lacks, never removes one, and leaves a repo you removed on purpose.
 
@@ -111,7 +111,9 @@ Not in templates (the reason each is left out):
 
 Agent identity (name, Slack IDs, owner, GitHub username, provisioned Anthropic identities), the owning account, credentials and secrets issued to one agent (the Anthropic API key, runtime credentials, the Slack bot token, task store tokens, GitHub Apps), platform-admin-only settings (specialty, self-hosted, service account names), per-agent lifecycle and billing state (trial dates), derived or read-only state, and runtime state the agent reports. The full list with each reason is in [admin-service.md](admin-service.md#template-coverage).
 
-A few more settings are planned for templates but not available yet: credential routes, MCP servers and the review and patch author allowlists.
+MCP servers in a template are created on new agents and kept in sync like plugins: a server you edit on the agent becomes custom and is left alone, and one you delete is kept as a disabled entry so it does not come back. Header credentials are encrypted and always shown as `***`; leave `***` to keep the stored value. An OAuth server is created unconnected, so each agent signs in on its own.
+
+Credential routes are planned for templates but not available yet.
 
 <h4 id="template-managed-by">Managed by Helm values</h4>
 

@@ -80,9 +80,17 @@ interface AgentMcpServerRow {
   identityLabel: string | null;
   builtin?: string | null;
   settings?: unknown;
+  /** CFGUX-10.3: "template" | "custom". */
+  source?: string;
   createdAt: Date;
   updatedAt: Date;
 }
+
+/**
+ * CFGUX-10.3: where a server row comes from. `template` rows are tracked by
+ * the template reconcile; `custom` rows (the default) are never modified by it.
+ */
+export type McpServerRowSource = "template" | "custom";
 
 /** Read shape: metadata plus credential names. Never carries values. */
 export interface AgentMcpServerView {
@@ -100,6 +108,8 @@ export interface AgentMcpServerView {
   identityLabel: string | null;
   builtin?: McpBuiltinKind | null;
   settings?: SlackBuiltinSettings | null;
+  /** CFGUX-10.3: optional so the exported shape stays additive. */
+  source?: McpServerRowSource;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -120,6 +130,8 @@ export interface AgentMcpServerWire {
   identityLabel: string | null;
   builtin?: McpBuiltinKind | null;
   settings?: SlackBuiltinSettings | null;
+  /** CFGUX-10.3: optional so the exported shape stays additive. */
+  source?: McpServerRowSource;
   createdAt: string;
   updatedAt: string;
 }
@@ -322,6 +334,7 @@ export function toAgentMcpServerView(
     identityLabel: row.identityLabel,
     builtin: (row.builtin ?? null) as McpBuiltinKind | null,
     settings: row.builtin ? validateSlackSettings(row.settings ?? {}) : null,
+    source: row.source === "template" ? "template" : "custom",
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -348,6 +361,7 @@ export function serializeAgentMcpServer(
     identityLabel: view.identityLabel,
     builtin: view.builtin ?? null,
     settings: view.settings ?? null,
+    source: view.source ?? "custom",
     createdAt: view.createdAt.toISOString(),
     updatedAt: view.updatedAt.toISOString(),
   };
