@@ -616,3 +616,34 @@ Safe to deploy standalone: yes for every task given the ordering above (additive
 Not carried: none. Success Criteria map to tasks: allowlists (10.1); members add-only (10.2); MCP servers, shared header credentials, built-in Slack entry and rotation (10.3, 10.4); OAuth servers arrive not connected (10.3, 10.4); credential routes and rejected sources (10.5, 10.6); no credential value anywhere (10.3 to 10.6 criteria and the smoke and e2e checks in 10.7); preview and apply behavior (10.1 to 10.6). Priorities and Sequence: allowlists and members first (10.1, 10.2), MCP servers then routes (10.3 to 10.6), e2e and docs last (10.7, 10.8).
 
 HITL scan: no tasks require human steps.
+
+## Pass 11 — 2026-12-18 — follow-up to pass 10 (no new spec)
+
+Dependency-contract follow-up for the breaking contract change in 10.2 (default members on templates). The breaking-change gate on its PR flagged an OpenAPI enum change (template item kind gains `member`, conflict reason gains `member_not_addable`) and an exported-type change (`AdminDeps.agentTemplateReconcileService` gains `resolveMembers`), and reported two downstream tasks missing. It requires one task per downstream consumer repo that depends on the originating task `@released`. Consumers come from the conductor lookup for this repo.
+
+### Design
+
+Each consumer upgrades to the first platform release that contains 10.2. No code in this repo changes.
+
+- `app-vitals/shipwright` pins `@app-vitals/agent-*` in its package.json files and keeps `PLATFORM_VERSION` in `agent/Dockerfile` equal to the `@app-vitals/agent-lib` pin. Both move together. It adapts anything the contract change breaks (exhaustive switches or mocks over the template item kind, conflict reasons or the admin deps).
+- `app-vitals/specialists` builds `FROM ghcr.io/app-vitals/agent:${BASE_TAG}` in `image/Dockerfile`. Only `BASE_TAG` moves.
+
+### Tasks
+
+| Task | Repo | Branch | Depends on |
+|---|---|---|---|
+| config-ux-11.1 | app-vitals/shipwright | chore/platform-release | config-ux-10.2@released |
+| config-ux-11.2 | app-vitals/specialists | chore/agent-base-tag | config-ux-10.2@released |
+
+Dependency Map: `config-ux-10.2 → (release) → config-ux-11.1, config-ux-11.2` (independent of each other).
+
+Safe to deploy standalone: yes (version bumps only; each waits for the 10.2 release).
+
+### Decision Log
+
+- Gate edges: `@released` verified reachable, since tasks in this repo reach released (for example config-ux-8.4, releasedAt set).
+- Spec link: every config-ux spec is already planned; tasks attach to spec 8 as pass 10 did, with no new spec.
+- Scope: only 10.2 is paired here. Later phase-10 tasks that change the contract will need their own pairing.
+- Priority: medium on both.
+
+HITL scan: no tasks require human steps.
