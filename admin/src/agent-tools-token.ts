@@ -10,6 +10,11 @@
  * before the record keeps its bundle token (no rotation) until the migration
  * script copies it (migrate-tools-token-credential.ts).
  *
+ * Unlike Slack connect, there is no bundle copy alongside the record write: a
+ * runtime must read the record (runtime/runtime-credentials.ts lays every
+ * record name over its env) before this admin is deployed. See the rollout
+ * note in docs/encryption-at-rest.md.
+ *
  * Idempotent: a stored value that still validates as a tools-kind token for
  * the agent means nothing to do. A missing value, a revoked token, or a value
  * that is not this agent's tools token is repaired by minting a new one into
