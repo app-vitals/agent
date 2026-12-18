@@ -139,7 +139,13 @@ test.describe("overview: attention rows lead to the tab that fixes them", () => 
     await env.locator('input[name="key"][type="text"]').fill(REQUIRED_ENV);
     await env.locator('input[name="value"]').fill("placeholder-value");
     await env.getByRole("button", { name: "Add" }).click();
-    await expect(page.locator("#env-vars")).toContainText(REQUIRED_ENV);
+    // The missing-var badge already shows REQUIRED_ENV before the save, so
+    // wait for the warning to disappear: only the completed POST removes it.
+    await expect(
+      page
+        .locator("#env-vars")
+        .locator(".alert-warning", { hasText: "Missing required" }),
+    ).toHaveCount(0);
 
     await page.goto(alphaUrl);
     await expect(row(page, "Environment variables")).toHaveAttribute(
