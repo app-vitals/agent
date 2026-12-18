@@ -647,3 +647,42 @@ Safe to deploy standalone: yes (version bumps only; each waits for the 10.2 rele
 - Priority: medium on both.
 
 HITL scan: no tasks require human steps.
+
+## Pass 12 — 2026-12-18 — follow-up to pass 10 (spec 8, no new spec)
+
+Dependency-contract follow-up for the breaking contract changes in 10.3 and 10.5 (MCP servers and custom credential routes on templates), plus one shared secret-handling test. The breaking-change gate on those PRs will flag the same OpenAPI enum change pass 11 paired for 10.2 (the template item kind enum gains `mcpServer` and `credentialRoute`) and any new conflict reasons or admin deps those tasks add. Each downstream consumer from the conductor lookup needs one task depending on the originating task `@released`.
+
+**Correction to pass 10.** Pass 10's Breaking Change Safety says there are "no consumers outside the agent repo". That holds for the database tables, which no other repo reads, but not for the generated OpenAPI contract and the exported admin types, which downstream consumers pin. Pass 10's task 10.3 and 10.5 therefore need consumer pairing exactly as 10.2 did in pass 11. Pass 10 is left as written (passes are append-only); this section supersedes it on that point.
+
+### Design
+
+- Each downstream consumer upgrades once, to the first platform release that contains both 10.3 and 10.5, so each task depends on both `@released` edges. That satisfies the gate for both originating tasks with one bump per consumer (the same shape as pass 9, which paired 8.4, 8.5 and 8.6 in one pair).
+- The first consumer pins the platform packages in its package.json files and keeps `PLATFORM_VERSION` in its Dockerfile equal to the lib pin. It adapts anything the contract change breaks (exhaustive switches or mocks over the template item kind, conflict reasons or the admin deps).
+- The second consumer builds from the platform base image; only its base tag moves.
+- Consumer repos and bump branches come from the conductor lookup and are not named here.
+- One sentinel sweep (12.3) plants a unique credential value in a template and asserts it never appears in any API response, rendered page, audit event, log line or captured error across creation, sync preview, sync, rotation and validation-failure paths, for both MCP servers and credential routes. 10.5 already carries a sweep criterion for credential routes; 12.3 covers MCP servers and the editor pages and shares one helper.
+
+### Tasks
+
+| Task | Layer | Depends on | Priority |
+|---|---|---|---|
+| config-ux-12.1 | Shared | config-ux-10.3@released, config-ux-10.5@released | medium |
+| config-ux-12.2 | Shared | config-ux-10.3@released, config-ux-10.5@released | medium |
+| config-ux-12.3 | Shared | config-ux-10.3, config-ux-10.4, config-ux-10.5, config-ux-10.6 | medium |
+
+Dependency Map: `config-ux-10.3 + config-ux-10.5 → (release) → config-ux-12.1, config-ux-12.2` (independent of each other); `config-ux-10.3 + 10.4 + 10.5 + 10.6 → config-ux-12.3`.
+
+### Breaking Change Safety
+
+Safe to deploy standalone: yes for all three (12.1 and 12.2 are version bumps that each wait for the release; 12.3 adds tests only).
+
+### Decision Log
+
+- Pairing shape: one pair of consumer tasks depending on both 10.3 and 10.5, not one pair per task (confirmed with the owner).
+- Gate edges: `@released` verified reachable, since tasks in this repo reach released (for example config-ux-10.2, releasedAt set).
+- Spec link: tasks attach to spec 8, as passes 10 and 11 did, with no new spec.
+- Scope: 10.4 and 10.6 (editors, labels) add no contract surface the gate classifies, so they are not paired.
+- Pass 10 is not rewritten; the correction above supersedes it (append-only passes).
+- Priority: medium on all three.
+
+HITL scan: no tasks require human steps.
