@@ -277,6 +277,7 @@ export function createAgentTemplatesApp(
         keys: [...new Set(body.items.map((i) => i.kind))],
         ids: body.items.map((i) => i.key),
         changed: { specialty: template.specialty ?? null },
+        rotated: template.rotated,
       },
       { targetId: template.id },
     );
@@ -297,7 +298,11 @@ export function createAgentTemplatesApp(
       c.req.valid("param").id,
       item,
     );
-    stageConfigAudit(c, { keys: [item.kind], ids: [item.key] });
+    stageConfigAudit(c, {
+      keys: [item.kind],
+      ids: [item.key],
+      rotated: t.rotated,
+    });
     return c.json(serialize(t), 200);
   });
 

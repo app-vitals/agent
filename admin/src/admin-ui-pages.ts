@@ -1322,6 +1322,7 @@ export function renderTemplateSyncPage(
         <td>${left}</td>
       </tr>`;
   const mcp = preview.counts.mcpServer;
+  const routes = preview.counts.credentialRoute;
   const rows = [
     ...kinds.map((kind) =>
       row(
@@ -1335,7 +1336,30 @@ export function renderTemplateSyncPage(
     ...(mcp
       ? [row("mcpServer", "MCP servers", mcp, preview.leftAlone.mcpServer ?? 0)]
       : []),
+    // CFGUX-10.5: same for custom credential routes.
+    ...(routes
+      ? [
+          row(
+            "credentialRoute",
+            "Credential routes",
+            routes,
+            preview.leftAlone.credentialRoute ?? 0,
+          ),
+        ]
+      : []),
   ].join("\n");
+  // CFGUX-10.5: a rotated shared credential is named, never shown.
+  const rotated = preview.rotated ?? [];
+  const rotatedHtml =
+    rotated.length === 0
+      ? ""
+      : `<h2 style="font-size:15px;margin-top:16px">Rotated credentials</h2>
+      <ul id="template-sync-rotated" style="font-size:13px">${rotated
+        .map(
+          (r) =>
+            `<li data-kind="${escapeHtml(r.kind)}" data-key="${escapeHtml(r.key)}"><span class="mono">${escapeHtml(r.key)}</span>: credential rotated (the template's value replaces the agent's)</li>`,
+        )
+        .join("")}</ul>`;
   const sc = preview.systemCrons;
   const shown = preview.settings.filter((d) => d.action !== "unchanged");
   const settingsHtml =
@@ -1440,6 +1464,7 @@ export function renderTemplateSyncPage(
       <p style="font-size:13px;margin-top:8px">System crons: ${sc.created} to add, ${sc.updated} to update, ${sc.deleted} to remove.</p>
       <h2 style="font-size:15px;margin-top:16px">Settings</h2>
       ${settingsHtml}
+      ${rotatedHtml}
       ${reposHtml}
       ${membersHtml}
       ${conflictsHtml}

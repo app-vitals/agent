@@ -1367,6 +1367,10 @@ export const AgentCredentialRouteSchema = z
     }),
     policy: CredentialRoutePolicySchema,
     enabled: z.boolean(),
+    source: z.enum(["template", "custom"]).optional().openapi({
+      description:
+        "Stored routes only. `template`: written and tracked by the agent's template. `custom` (every other stored route, and a disabled tombstone of a deleted template route): never changed by the template. Editing a template route makes it custom. Absent on generated platform routes.",
+    }),
     createdAt: z
       .string()
       .datetime()
@@ -2093,7 +2097,7 @@ const TemplateItemBaseSchema = z.object({
     .optional()
     .openapi({
       description:
-        'Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents); phaseMethodology: {subagentType: string} (key = phase name; validated by the coding extension when installed, 422 for an unknown phase or invalid value); mcpServer: {transport, command?, args?, url?, toolAllowlist?, authType?: none|header|oauth, enabled?, credentials?, settings?} (key = server name; same rules as POST /agents/:id/mcp-servers, 422 otherwise; credentials only with authType header and returned masked as "***", sending "***" back keeps the stored value; oauth is http only; builtin must be named slack with no command, url or credentials).',
+        'Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents); phaseMethodology: {subagentType: string} (key = phase name; validated by the coding extension when installed, 422 for an unknown phase or invalid value); mcpServer: {transport, command?, args?, url?, toolAllowlist?, authType?: none|header|oauth, enabled?, credentials?, settings?} (key = server name; same rules as POST /agents/:id/mcp-servers, 422 otherwise; credentials only with authType header and returned masked as "***", sending "***" back keeps the stored value; oauth is http only; builtin must be named slack with no command, url or credentials); credentialRoute: {kind: http|git|gh, upstream, policy: {methods, paths, rules?}, enabled?, credentialSource?: literal, credentialValue} (key = route name; same rules as POST /agents/:id/credential-routes, 422 otherwise; the source must be a literal (agent-env:, github-app and platform: sources are rejected), the name may not be a platform-generated route name (task-store, admin, chat, git, gh); credentialValue is returned masked as "***", sending "***" back keeps the stored value).',
       example: { value: "lin_abc", secret: true },
     }),
 });
@@ -2104,7 +2108,7 @@ export const TemplateItemInputSchema =
 export const TemplateItemSchema = TemplateItemBaseSchema.extend({
   payload: z.record(z.string(), z.unknown()).openapi({
     description:
-      'Secret env values and MCP server credential values are returned masked as "***".',
+      'Secret env values, MCP server credential values and credential route literals are returned masked as "***".',
   }),
   updatedAt: z
     .string()

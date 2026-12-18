@@ -348,6 +348,12 @@ export function registerAdminTemplatesRoutes(
         return { kind, key, payload: {} };
       case "mcpServer":
         return { kind, key, payload: mcpServerPayloadFromForm(form) };
+      case "credentialRoute":
+        // CFGUX-10.5: set through PUT /templates until the editor ships.
+        throw new ApiError(
+          422,
+          "credential routes are not editable on this page yet; use the templates API",
+        );
       case "phaseMethodology":
         return {
           kind,
@@ -495,7 +501,12 @@ export function registerAdminTemplatesRoutes(
         { targetId: template?.id },
       );
       if (template) {
-        await deps.templateService.putItem(actor, template.id, item);
+        const saved = await deps.templateService.putItem(
+          actor,
+          template.id,
+          item,
+        );
+        stageConfigAudit(c, { rotated: saved.rotated });
       } else {
         const created = await deps.templateService.replace(
           actor,

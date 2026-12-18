@@ -1631,7 +1631,7 @@ const updateCredentialRouteRoute = createRoute({
   path: "/agents/{id}/credential-routes/{routeId}",
   summary: "Update a credential route",
   description:
-    "Partial update: omitted fields are unchanged. `credentialValue` rotates a stored literal and is never returned.",
+    "Partial update: omitted fields are unchanged. `credentialValue` rotates a stored literal and is never returned. Editing a route added by the agent's template (`source` `template`) makes it `custom`, so the template no longer changes it.",
   request: {
     params: AgentCredentialRouteIdParamSchema,
     body: {
@@ -1659,7 +1659,7 @@ const deleteCredentialRouteRoute = createRoute({
   path: "/agents/{id}/credential-routes/{routeId}",
   summary: "Remove a credential route",
   description:
-    "Removes the route by id. 404 when the id does not exist or belongs to a different agent.",
+    "Removes the route by id. A route added by the agent's template (`source` `template`) is kept as a disabled custom tombstone with its literal cleared, so the template does not add it back. 404 when the id does not exist or belongs to a different agent.",
   request: { params: AgentCredentialRouteIdParamSchema },
   responses: {
     204: { description: "Credential route removed" },
@@ -1915,6 +1915,7 @@ const TemplateReconcileResultSchema = z
       cron: TemplateReconcileCountsSchema,
       marketplace: TemplateReconcileCountsSchema.optional(),
       mcpServer: TemplateReconcileCountsSchema.optional(),
+      credentialRoute: TemplateReconcileCountsSchema.optional(),
       phaseMethodology: TemplateReconcileCountsSchema.extend({
         failed: z.string().optional(),
         noop: z.boolean().optional(),
@@ -1942,6 +1943,18 @@ const TemplateReconcileResultSchema = z
       }),
     ),
     toolsEmptyGuarded: z.boolean(),
+    rotated: z
+      .array(
+        z.object({
+          kind: z.enum(AGENT_TEMPLATE_ITEM_KINDS),
+          key: z.string(),
+        }),
+      )
+      .optional()
+      .openapi({
+        description:
+          "Template items whose shared credential this run replaced on the agent (a rotation), by kind and key only; never a value. Absent when none.",
+      }),
   })
   .openapi("TemplateReconcileResult");
 
@@ -1971,7 +1984,7 @@ const reconcileTemplateRoute = createRoute({
   path: "/agents/{id}/template/reconcile",
   summary: "Reconcile the agent against its template",
   description:
-    "Applies the agent's merged template (specialty defaults, deployment/account layers) to its env, tools, plugins, crons and MCP servers in one transaction: adds missing items, updates template-sourced rows, removes orphans, and leaves custom rows and tombstones alone. A detached agent is left untouched (status `detached`). Called automatically on agent startup and when a template changes.",
+    "Applies the agent's merged template (specialty defaults, deployment/account layers) to its env, tools, plugins, crons, MCP servers and custom credential routes in one transaction: adds missing items, updates template-sourced rows, removes orphans, and leaves custom rows and tombstones alone. A detached agent is left untouched (status `detached`). Called automatically on agent startup and when a template changes.",
   request: { params: AgentIdParamSchema },
   responses: templateRouteResponses,
 });
@@ -3910,7 +3923,12 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
   // POST /agents/:id/template/reconcile — also what agent boot calls
   app.openapi(reconcileTemplateRoute, async (c) => {
     const { id: agentId } = c.req.valid("param");
-    return c.json(await templateEngine().reconcile(agentId), 200);
+    const result = await templateEngine().reconcile(agentId);
+    // CFGUX-10.5: rotated shared credentials, by key only.
+    if (result.rotated?.length) {
+      auditDetail(c, { rotated: result.rotated.map((r) => r.key) });
+    }
+    return c.json(result, 200);
   });
 
   app.openapi(detachTemplateRoute, async (c) => {

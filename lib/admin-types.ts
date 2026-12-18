@@ -1044,7 +1044,7 @@ export interface paths {
         put?: never;
         /**
          * Reconcile the agent against its template
-         * @description Applies the agent's merged template (specialty defaults, deployment/account layers) to its env, tools, plugins, crons and MCP servers in one transaction: adds missing items, updates template-sourced rows, removes orphans, and leaves custom rows and tombstones alone. A detached agent is left untouched (status `detached`). Called automatically on agent startup and when a template changes.
+         * @description Applies the agent's merged template (specialty defaults, deployment/account layers) to its env, tools, plugins, crons, MCP servers and custom credential routes in one transaction: adds missing items, updates template-sourced rows, removes orphans, and leaves custom rows and tombstones alone. A detached agent is left untouched (status `detached`). Called automatically on agent startup and when a template changes.
          */
         post: {
             parameters: {
@@ -3305,7 +3305,7 @@ export interface paths {
         post?: never;
         /**
          * Remove a credential route
-         * @description Removes the route by id. 404 when the id does not exist or belongs to a different agent.
+         * @description Removes the route by id. A route added by the agent's template (`source` `template`) is kept as a disabled custom tombstone with its literal cleared, so the template does not add it back. 404 when the id does not exist or belongs to a different agent.
          */
         delete: {
             parameters: {
@@ -3359,7 +3359,7 @@ export interface paths {
         head?: never;
         /**
          * Update a credential route
-         * @description Partial update: omitted fields are unchanged. `credentialValue` rotates a stored literal and is never returned.
+         * @description Partial update: omitted fields are unchanged. `credentialValue` rotates a stored literal and is never returned. Editing a route added by the agent's template (`source` `template`) makes it `custom`, so the template no longer changes it.
          */
         patch: {
             parameters: {
@@ -7895,6 +7895,12 @@ export interface components {
                     adopted: number;
                     deleted: number;
                 };
+                credentialRoute?: {
+                    created: number;
+                    updated: number;
+                    adopted: number;
+                    deleted: number;
+                };
                 phaseMethodology?: {
                     created: number;
                     updated: number;
@@ -7911,19 +7917,25 @@ export interface components {
             };
             conflicts: {
                 /** @enum {string} */
-                kind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology" | "repo" | "member" | "mcpServer";
+                kind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology" | "repo" | "member" | "mcpServer" | "credentialRoute";
                 key: string;
                 /** @enum {string} */
                 reason: "cron_name_conflict" | "invalid_cron_schedule" | "denylisted_env_key" | "marketplace_conflict" | "phase_methodology_conflict" | "image_deleted" | "services_not_allowed" | "member_not_addable";
             }[];
             toolsEmptyGuarded: boolean;
+            /** @description Template items whose shared credential this run replaced on the agent (a rotation), by kind and key only; never a value. Absent when none. */
+            rotated?: {
+                /** @enum {string} */
+                kind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology" | "repo" | "member" | "mcpServer" | "credentialRoute";
+                key: string;
+            }[];
         };
         TemplateDetachResult: {
             templateDetached: boolean;
         };
         ResetTemplateBody: {
             /** @enum {string} */
-            kind?: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology" | "repo" | "member" | "mcpServer";
+            kind?: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology" | "repo" | "member" | "mcpServer" | "credentialRoute";
             key?: string;
         };
         ReconcileCronResult: {
@@ -8793,6 +8805,11 @@ export interface components {
             policy: components["schemas"]["CredentialRoutePolicy"];
             enabled: boolean;
             /**
+             * @description Stored routes only. `template`: written and tracked by the agent's template. `custom` (every other stored route, and a disabled tombstone of a deleted template route): never changed by the template. Editing a template route makes it custom. Absent on generated platform routes.
+             * @enum {string}
+             */
+            source?: "template" | "custom";
+            /**
              * Format: date-time
              * @example 2026-01-01T00:00:00.000Z
              */
@@ -9633,7 +9650,7 @@ export interface components {
              * @example LINEAR_API_KEY
              */
             key: string;
-            /** @description Secret env values and MCP server credential values are returned masked as "***". */
+            /** @description Secret env values, MCP server credential values and credential route literals are returned masked as "***". */
             payload: {
                 [key: string]: unknown;
             };
@@ -9649,7 +9666,7 @@ export interface components {
             managedBy?: string;
         };
         /** @enum {string} */
-        TemplateItemKind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology" | "repo" | "member" | "mcpServer";
+        TemplateItemKind: "env" | "tool" | "plugin" | "cron" | "marketplace" | "setting" | "phaseMethodology" | "repo" | "member" | "mcpServer" | "credentialRoute";
         PutTemplateBody: {
             /** @description Owning account. Templates are per account with no deployment-wide scope: platform admins must name one (422 when null or omitted). Account callers may omit it or send their own account. */
             accountId?: string | null;
@@ -9665,7 +9682,7 @@ export interface components {
              */
             key: string;
             /**
-             * @description Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents); phaseMethodology: {subagentType: string} (key = phase name; validated by the coding extension when installed, 422 for an unknown phase or invalid value); mcpServer: {transport, command?, args?, url?, toolAllowlist?, authType?: none|header|oauth, enabled?, credentials?, settings?} (key = server name; same rules as POST /agents/:id/mcp-servers, 422 otherwise; credentials only with authType header and returned masked as "***", sending "***" back keeps the stored value; oauth is http only; builtin must be named slack with no command, url or credentials).
+             * @description Kind-specific fields. env: {value, secret?}; tool: {enabled?}; plugin: {version?, enabled?}; cron: {schedule, prompt, channel?, user?, silent?, enabled?, preCheck?}; marketplace: {source, ref?} (key = marketplace name); setting: {value: boolean} (key = an allowlisted agent field, currently restrictSlackToMembers; applied only when an agent is created, never to existing agents); phaseMethodology: {subagentType: string} (key = phase name; validated by the coding extension when installed, 422 for an unknown phase or invalid value); mcpServer: {transport, command?, args?, url?, toolAllowlist?, authType?: none|header|oauth, enabled?, credentials?, settings?} (key = server name; same rules as POST /agents/:id/mcp-servers, 422 otherwise; credentials only with authType header and returned masked as "***", sending "***" back keeps the stored value; oauth is http only; builtin must be named slack with no command, url or credentials); credentialRoute: {kind: http|git|gh, upstream, policy: {methods, paths, rules?}, enabled?, credentialSource?: literal, credentialValue} (key = route name; same rules as POST /agents/:id/credential-routes, 422 otherwise; the source must be a literal (agent-env:, github-app and platform: sources are rejected), the name may not be a platform-generated route name (task-store, admin, chat, git, gh); credentialValue is returned masked as "***", sending "***" back keeps the stored value).
              * @example {
              *       "value": "lin_abc",
              *       "secret": true
