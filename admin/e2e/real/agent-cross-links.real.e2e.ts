@@ -9,7 +9,7 @@
  * smoke tests; this spec only follows them in a browser.
  */
 
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { ACCOUNTS, AGENTS, EMAILS } from "./constants.ts";
 import { RealHarness } from "./fixture.ts";
 
@@ -30,8 +30,7 @@ test.afterAll(async () => {
 });
 
 const agentUrl = () => `${harness.adminUrl}/admin/agents/${AGENTS.alpha.id}`;
-const links = (page: import("@playwright/test").Page) =>
-  page.locator("[data-setting-link] a");
+const links = (page: Page) => page.locator("[data-setting-link] a");
 
 test.describe("agent cross-links", () => {
   test("an owner follows the Slack card link to its settings page", async ({
