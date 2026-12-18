@@ -5,6 +5,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { escapeHtml } from "../admin-ui-styles.ts";
 import {
   findSentinelLeaks,
   makeSentinel,
@@ -38,6 +39,26 @@ describe("secret sentinel helper", () => {
       const enc = Buffer.from(`${prefix}${S}`).toString("base64");
       expect(hit(enc)).not.toEqual([]);
     }
+  });
+
+  it("finds base64 of the value followed by more bytes at every alignment", () => {
+    for (const prefix of ["", "a", "ab"]) {
+      for (const suffix of ['"}', "x", "\n\u00ff"]) {
+        const enc = Buffer.from(`${prefix}${S}${suffix}`).toString("base64");
+        expect(hit(enc)).not.toEqual([]);
+      }
+    }
+    const header = JSON.stringify({ Authorization: S });
+    expect(hit(Buffer.from(header).toString("base64"))).not.toEqual([]);
+  });
+
+  it("finds the HTML-escaped value as admin pages render it", () => {
+    expect(S).toContain("&");
+    expect(hit(`<input value="${escapeHtml(S)}">`)).toContain("html-escaped");
+    expect(hit(`<p>${S.replaceAll("&", "&#38;")}</p>`)).toContain(
+      "html-decimal",
+    );
+    expect(hit(`<p>${S.replaceAll("&", "&#x26;")}</p>`)).toContain("html-hex");
   });
 
   it("stays quiet on clean output and never names the value", () => {

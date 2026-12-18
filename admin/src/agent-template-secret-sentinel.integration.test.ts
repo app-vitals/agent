@@ -349,6 +349,11 @@ describeOrSkip("template secret sentinel sweep (integration)", () => {
           `/admin/agents/${id}/environment`,
         );
         expect(env).toContain('id="credential-routes-card"');
+        const integrations = await page(
+          `${label} agent integrations`,
+          `/admin/agents/${id}/integrations`,
+        );
+        expect(integrations).toContain('id="mcp-servers-card"');
         await page(`${label} agent detail`, `/admin/agents/${id}`);
         await call(
           `${label} GET credential-routes`,

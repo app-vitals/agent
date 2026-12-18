@@ -21,15 +21,19 @@ export function makeSentinel(label: string): string {
 /**
  * The raw value and its encoded forms: base64 at each of the three byte
  * alignments (a value embedded in a longer string encodes differently),
- * base64url, URL-encoded (component and form), and JSON-escaped.
+ * base64url, URL-encoded (component and form), JSON-escaped and HTML-escaped
+ * (named, decimal and hex entities).
  */
 export function sentinelForms(value: string): Array<[string, string]> {
   const forms: Array<[string, string]> = [["raw", value]];
   const b64 = (offset: number) => {
     const full = Buffer.from("x".repeat(offset) + value).toString("base64");
     const start = [0, 2, 3][offset] ?? 0;
-    const stable = (offset + value.length) % 3 === 0 ? full.length : -2;
-    return full.slice(start, stable === full.length ? undefined : stable);
+    // The tail chars that also carry bits of whatever byte follows the value
+    // (plus the padding): one trailing byte leaves "XY==" where Y holds four
+    // bits of the next byte, two leave "XYZ=" where Z holds two.
+    const unstable = [0, 3, 2][(offset + value.length) % 3] ?? 0;
+    return full.slice(start, unstable === 0 ? undefined : -unstable);
   };
   for (const offset of [0, 1, 2]) {
     const s = b64(offset).replace(/=+$/, "");
@@ -45,6 +49,40 @@ export function sentinelForms(value: string): Array<[string, string]> {
     new URLSearchParams({ v: value }).toString().slice(2),
   ]);
   forms.push(["json-escaped", JSON.stringify(value).slice(1, -1)]);
+  // HTML-escaped, as every admin page renders values: named entities and the
+  // decimal/hex numeric forms of each escaped character.
+  const html = (map: Record<string, string>) =>
+    value.replace(/[&<>"']/g, (ch) => map[ch] ?? ch);
+  forms.push([
+    "html-escaped",
+    html({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    }),
+  ]);
+  forms.push([
+    "html-decimal",
+    html({
+      "&": "&#38;",
+      "<": "&#60;",
+      ">": "&#62;",
+      '"': "&#34;",
+      "'": "&#39;",
+    }),
+  ]);
+  forms.push([
+    "html-hex",
+    html({
+      "&": "&#x26;",
+      "<": "&#x3c;",
+      ">": "&#x3e;",
+      '"': "&#x22;",
+      "'": "&#x27;",
+    }),
+  ]);
   // Drop empty and duplicate forms (a value with no special characters
   // encodes to itself).
   const seen = new Set<string>();

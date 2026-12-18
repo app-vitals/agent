@@ -3,7 +3,8 @@
  * CFGUX-12.3: the template editor page and the agent page carry no planted
  * credential value (an MCP header credential and a credential route literal,
  * raw or encoded), through createAdminUIApp / registerAdminTemplatesRoutes via
- * app.request() over in-memory doubles that apply the real masking. No DB.
+ * app.request() over in-memory doubles. The template double hands the page
+ * unmasked payloads so a page-render leak fails the sweep. No DB.
  */
 
 import { beforeAll, describe, expect, it } from "bun:test";
@@ -17,8 +18,6 @@ import { type AdminUIEnv, createAdminUIApp } from "./admin-ui.ts";
 import { registerAdminTemplatesRoutes } from "./admin-ui-templates.ts";
 import type { AgentCredentialRouteView } from "./agent-credential-routes.ts";
 import type { AgentMcpServerView } from "./agent-mcp-server-contract.ts";
-import { maskCredentialRoutePayload } from "./agent-template-credential-routes.ts";
-import { maskMcpServerPayload } from "./agent-template-mcp-servers.ts";
 import type { AgentTemplateService, TemplateView } from "./agent-templates.ts";
 import {
   makeSentinel,
@@ -29,6 +28,8 @@ const MCP = makeSentinel("mcp-header");
 const ROUTE = makeSentinel("route-literal");
 const now = new Date("2026-11-14T00:00:00Z");
 
+// Unmasked on purpose: the page must render credential names only, never a
+// value, even when handed one.
 const template: TemplateView = {
   id: "t1",
   accountId: "acct-1",
@@ -39,25 +40,25 @@ const template: TemplateView = {
     {
       kind: "mcpServer",
       key: "docs",
-      payload: maskMcpServerPayload({
+      payload: {
         transport: "http",
         url: "https://mcp.example.com/docs",
         authType: "header",
         credentials: { Authorization: MCP },
         enabled: true,
-      }),
+      },
       updatedAt: now,
     },
     {
       kind: "credentialRoute",
       key: "widgets",
-      payload: maskCredentialRoutePayload({
+      payload: {
         kind: "http",
         upstream: "https://api.example.com",
         policy: { methods: ["GET"], paths: ["/v1/**"] },
         enabled: true,
         credentialValue: ROUTE,
-      }),
+      },
       updatedAt: now,
     },
   ],
@@ -145,6 +146,7 @@ describe("secret sentinel on template and agent pages (smoke)", () => {
     );
     for (const path of [
       `/admin/agents/${AGENT_ID}/environment`,
+      `/admin/agents/${AGENT_ID}/integrations`,
       `/admin/agents/${AGENT_ID}`,
     ]) {
       const res = await pages.request(path, {
@@ -156,6 +158,8 @@ describe("secret sentinel on template and agent pages (smoke)", () => {
     }
     const card = out.captured.find((c) => c.label.includes("/environment"));
     expect(card?.text).toContain('id="credential-routes-card"');
+    const mcpCard = out.captured.find((c) => c.label.includes("/integrations"));
+    expect(mcpCard?.text).toContain('id="mcp-servers-card"');
 
     out.assertClean([MCP, ROUTE]);
   });
