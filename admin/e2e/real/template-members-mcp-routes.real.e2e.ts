@@ -83,6 +83,7 @@ async function addMcpServer(
   fields: { url: string; authType?: string; credentials?: string },
 ) {
   await page.goto(templatePage());
+  await page.getByRole("button", { name: "Expand all" }).click();
   const add = page.locator(
     '#template-mcpServer form.template-add[data-transport="http"]',
   );
@@ -107,6 +108,7 @@ async function addRoute(
   literal: string,
 ) {
   await page.goto(templatePage());
+  await page.getByRole("button", { name: "Expand all" }).click();
   const add = page.locator("#template-credentialRoute form.template-add");
   await add.locator('input[name="key"]').fill(name);
   await add.locator('input[name="upstream"]').fill(upstream);
@@ -161,6 +163,7 @@ test.describe("template members, allowlists, MCP servers and credential routes",
   }) => {
     await harness.signIn(context, EMAILS.owner1);
     await page.goto(templatePage());
+    await page.getByRole("button", { name: "Expand all" }).click();
     await page.locator("#template-reviewAuthorAllowlist").fill(REVIEW_LOGIN);
     await page
       .getByRole("button", { name: "Save review author allowlist" })
@@ -206,6 +209,7 @@ test.describe("template members, allowlists, MCP servers and credential routes",
     });
 
     await page.goto(templatePage());
+    await page.getByRole("button", { name: "Expand all" }).click();
     const slack = page.locator("#template-mcp-slack form");
     await slack.getByRole("button", { name: "Add Slack entry" }).click();
     await expect(
@@ -368,6 +372,7 @@ test.describe("template members, allowlists, MCP servers and credential routes",
   }) => {
     await harness.signIn(context, EMAILS.owner1);
     await page.goto(templatePage());
+    await page.getByRole("button", { name: "Expand all" }).click();
     const docs = page.locator(
       '#template-mcpServer form.template-item[data-key="docs"]',
     );
@@ -380,6 +385,7 @@ test.describe("template members, allowlists, MCP servers and credential routes",
       ["gadgets", GADGETS_ROTATED],
     ] as const) {
       await page.goto(templatePage());
+      await page.getByRole("button", { name: "Expand all" }).click();
       const form = page.locator(
         `#template-credentialRoute form.template-item[data-key="${name}"]`,
       );
