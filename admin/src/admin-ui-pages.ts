@@ -63,6 +63,7 @@ import {
   templateValuesEqual,
 } from "./agent-template-fields.ts";
 import type { TemplateSettingKey } from "./agent-template-items.ts";
+import { memberSource } from "./agent-template-members.ts";
 import { repoSource } from "./agent-template-repos.ts";
 import type {
   TemplateLeftAloneKind,
@@ -1359,6 +1360,32 @@ export function renderTemplateSyncPage(
         ),
       ]
     : [];
+  const membersPlan = preview.members;
+  const memberItems = membersPlan
+    ? [
+        ...membersPlan.add.map(
+          (m) =>
+            `<li data-member-action="add"><span class="mono">${escapeHtml(m)}</span>: will be added</li>`,
+        ),
+        ...membersPlan.cannotAdd.map(
+          (m) =>
+            `<li data-member-action="cannot-add"><span class="mono">${escapeHtml(m)}</span>: cannot be added (no account membership); not applied</li>`,
+        ),
+        ...membersPlan.removedOnAgent.map(
+          (m) =>
+            `<li data-member-action="removed-on-agent"><span class="mono">${escapeHtml(m)}</span>: left alone (removed on the agent)</li>`,
+        ),
+        ...membersPlan.noLongerInTemplate.map(
+          (m) =>
+            `<li data-member-action="no-longer-in-template"><span class="mono">${escapeHtml(m)}</span>: no longer in template; remove manually</li>`,
+        ),
+      ]
+    : [];
+  const membersHtml =
+    memberItems.length === 0
+      ? ""
+      : `<h2 style="font-size:15px;margin-top:16px">Members</h2>
+      <ul id="template-sync-members" style="font-size:13px">${memberItems.join("")}</ul>`;
   const reposHtml =
     repoItems.length === 0
       ? ""
@@ -1400,6 +1427,7 @@ export function renderTemplateSyncPage(
       <h2 style="font-size:15px;margin-top:16px">Settings</h2>
       ${settingsHtml}
       ${reposHtml}
+      ${membersHtml}
       ${conflictsHtml}
       <p style="font-size:13px;margin:16px 0">Phase methodology is applied after sync and is not shown here.</p>
       ${confirmHtml}
@@ -2259,13 +2287,22 @@ export function renderAgentDetailPage(
     marketplaceRows + bakedMarketplaceRows ||
     `<tr><td colspan="5" class="empty-state">No marketplaces.</td></tr>`;
 
+  // CFGUX-10.2: Template when the email is in the applied list, Custom otherwise.
+  const memberSourceBadge = (email: string): string => {
+    if (!tpl) return "";
+    const source = memberSource(email, agent.templateApplied);
+    const label =
+      source === "template" ? SOURCE_LABEL_TEMPLATE : SOURCE_LABEL_CUSTOM;
+    const cls = source === "template" ? "badge-template" : "badge-custom";
+    return ` <span class="badge ${cls}" data-member-source="${source}" data-member="${escapeHtml(email)}">${label}</span>`;
+  };
   const memberRows =
     members.length === 0
       ? `<tr><td colspan="3" class="empty-state">No members yet.</td></tr>`
       : members
           .map(
             (m) => `<tr>
-      <td>${escapeHtml(m.email)}</td>
+      <td>${escapeHtml(m.email)}${memberSourceBadge(m.email)}</td>
       <td>${escapeHtml(new Date(m.createdAt).toLocaleDateString("en-US", { timeZone: timezone }))}</td>
       <td>
         <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/members/delete" style="display:inline">

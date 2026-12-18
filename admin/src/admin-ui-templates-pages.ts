@@ -188,6 +188,7 @@ function itemFields(
       </div>`;
     }
     case "repo":
+    case "member":
       return "";
     case "phaseMethodology":
       return `<label>Reviewers (comma-separated, optional @model suffix) <input name="subagentType" class="form-input" value="${escapeHtml(str(p.subagentType))}" placeholder="base:code-reviewer,extra:deploy-reviewer@opus" /></label>`;
@@ -213,6 +214,12 @@ const KIND_COPY = {
       "Repos (added at creation; Sync only adds a repo missing from the agent that it has not applied before, and never removes one)",
     key: "Repo",
     ph: "org/repo",
+  },
+  member: {
+    title:
+      "Default members (added at creation; Sync only adds a member missing from the agent that it has not applied before, and never removes one)",
+    key: "Email",
+    ph: "person@example.com",
   },
   phaseMethodology: {
     title: "Phase methodology (reviewers per phase)",
@@ -333,6 +340,11 @@ function keyField(
   return `<label>${copy.key} <input name="key" class="form-input" required placeholder="${escapeHtml(copy.ph)}"${value ? ` value="${escapeHtml(value)}"` : ""} /></label>`;
 }
 
+/** Warnings shown on the card of a kind that is not a setting group. */
+const KIND_NOTES: Partial<Record<TemplateItemRow["kind"], string>> = {
+  member: `<div class="alert alert-warning" id="template-member-warning" style="margin:8px 0">Members can configure the agent: anyone listed here can change its settings and access. Only add people you trust with that.</div>`,
+};
+
 const BUILTIN_KINDS: readonly string[] = ["cron", "tool", "plugin"];
 
 interface BuiltinRow {
@@ -430,7 +442,9 @@ function kindCard(
     .join("");
   const builtin = builtinRowsHtml(o, kind, cardId);
   const target = overrideTarget(o, kind);
-  const settingNote = group ? (SETTING_NOTES[group] ?? "") : "";
+  const settingNote = group
+    ? (SETTING_NOTES[group] ?? "")
+    : (KIND_NOTES[kind] ?? "");
   const empty =
     rows || builtin ? "" : `<p class="help-text empty-state">None yet.</p>`;
   return `<div class="card" id="${cardId}">
@@ -559,6 +573,7 @@ const TEMPLATE_SECTIONS: {
     cards: [
       { kind: "setting", group: "github-app" },
       { kind: "setting", group: "restrict-slack" },
+      { kind: "member" },
       { kind: "setting", group: "allowlists" },
     ],
   },

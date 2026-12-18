@@ -1018,3 +1018,38 @@ describe("/admin/settings/templates author allowlists (CFGUX-10.1)", () => {
     expect(rows[0]?.items ?? []).toHaveLength(0);
   });
 });
+
+describe("/admin/settings/templates members (CFGUX-10.2)", () => {
+  const save = (key: string) =>
+    form({ accountId: "acct-1", specialty: "", kind: "member", key });
+
+  it("saves a lowercased member and renders the editor with a warning in Access", async () => {
+    const { app, rows } = setup();
+    expect(
+      (await app.request(`${BASE}/items`, save(" Pat@Example.com "))).status,
+    ).toBe(302);
+    expect(rows[0]?.items).toMatchObject([
+      { kind: "member", key: "pat@example.com", payload: {} },
+    ]);
+    const html = await (
+      await app.request(`${BASE}?accountId=acct-1&specialty=`)
+    ).text();
+    const access = html.slice(html.indexOf('id="template-section-access"'));
+    const card = access.slice(access.indexOf('id="template-member"'));
+    expect(card).toContain('data-kind="member" data-key="pat@example.com"');
+    expect(card).toContain("Members can configure the agent");
+    expect(html.indexOf('id="template-member"')).toBeLessThan(
+      html.indexOf('id="template-section-policy"'),
+    );
+  });
+
+  it("rejects an invalid email with a 422 and saves nothing", async () => {
+    for (const key of ["pat", "pat@", "@example.com"]) {
+      const { app, rows } = setup();
+      const res = await app.request(`${BASE}/items`, save(key));
+      expect(res.status).toBe(422);
+      expect(await res.text()).toContain(`member ${key} must be an email`);
+      expect(rows).toHaveLength(0);
+    }
+  });
+});

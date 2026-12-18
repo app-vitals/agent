@@ -29,6 +29,7 @@ import {
   policyIntegerError,
 } from "./agent-policy-validators.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
+import { TEMPLATE_MEMBERS_RECORD_KEY } from "./agent-template-members.ts";
 import {
   repoNameCollides,
   TEMPLATE_REPOS_RECORD_KEY,
@@ -995,6 +996,8 @@ export interface TemplateReconcileDep {
   resolveSettings?: AgentTemplateReconcileService["resolveSettings"];
   /** CFGUX-8.4: the template's repos a new agent gets. */
   resolveRepos?: AgentTemplateReconcileService["resolveRepos"];
+  /** CFGUX-10.2: the template's default members a new agent gets. */
+  resolveMembers?: AgentTemplateReconcileService["resolveMembers"];
   resolveProvisioningSettings?: AgentTemplateReconcileService["resolveProvisioningSettings"];
   resolveMerged?: AgentTemplateReconcileService["resolveMerged"];
   /** Config-ux 6.2: the no-write preview behind the Sync with template page. */
@@ -1287,6 +1290,37 @@ export async function createAgent(
           }
         }
 
+        // CFGUX-10.2: the template's members go through the same account
+        // membership and permission rules as an explicit email. One that
+        // cannot be added is skipped (never fails the create) and left out of
+        // the applied record, so Sync reports it as a conflict.
+        const templateMembers: string[] = [];
+        if (!input.templateDetached && deps.templateReconcile?.resolveMembers) {
+          const wanted = await deps.templateReconcile.resolveMembers(
+            { accountId, specialty },
+            tx,
+          );
+          for (const email of wanted) {
+            if (tx) {
+              const ensured = await ensureAccountMember(tx, {
+                email,
+                agentAccountId: accountId,
+                ...(input.memberCreator
+                  ? { creator: input.memberCreator }
+                  : {}),
+              });
+              if (!ensured.ok) continue;
+            }
+            templateMembers.push(email);
+          }
+          if (templateMembers.length > 0) {
+            templateApplied = {
+              ...(templateApplied ?? {}),
+              [TEMPLATE_MEMBERS_RECORD_KEY]: templateMembers,
+            };
+          }
+        }
+
         if (
           !input.templateDetached &&
           deps.templateReconcile?.resolveSettings
@@ -1475,6 +1509,21 @@ export async function createAgent(
             } catch {
               // unique constraint violation — already a member, ignore
             }
+          }
+        }
+
+        // CFGUX-10.2: attach the template's members (already ensured above).
+        const explicitMembers = new Set(
+          input.memberEmailsRaw
+            ? parseLines(input.memberEmailsRaw, { lower: true, dedup: true })
+            : [],
+        );
+        for (const email of templateMembers) {
+          if (explicitMembers.has(email)) continue;
+          try {
+            await deps.agentMemberService.add(agent.id, email, tx);
+          } catch {
+            // unique constraint violation or no account member: ignore
           }
         }
 

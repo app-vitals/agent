@@ -106,6 +106,14 @@ import {
   TEMPLATE_REPOS_RECORD_KEY,
   type TemplateRepoPlan,
 } from "./agent-template-repos.ts";
+import {
+  appliedMembers,
+  planTemplateMembers,
+  sameMemberList,
+  TEMPLATE_MEMBERS_RECORD_KEY,
+  type TemplateMemberPlan,
+} from "./agent-template-members.ts";
+import { AgentMemberService } from "./agent-members.ts";
 import type {
   SpecialtyDefaultCron,
   SpecialtyDefaultsResolver,
@@ -132,7 +140,9 @@ export interface TemplateReconcileConflict {
     /** CFGUX-8.5: the template's image no longer exists in the agent's account. */
     | "image_deleted"
     /** CFGUX-8.6: the template's services no longer parse or pass the account allowlist. */
-    | "services_not_allowed";
+    | "services_not_allowed"
+    /** CFGUX-10.2: a template member has no account membership and cannot be added. */
+    | "member_not_addable";
 }
 
 export interface TemplateReconcilePhaseMethodology
@@ -157,7 +167,7 @@ export interface TemplateReconcileResult {
   counts: Record<
     Exclude<
       AgentTemplateItemKind,
-      "marketplace" | "setting" | "phaseMethodology" | "repo"
+      "marketplace" | "setting" | "phaseMethodology" | "repo" | "member"
     >,
     TemplateReconcileCounts
   > & {
@@ -190,6 +200,8 @@ export interface TemplateReconcilePreview extends TemplateReconcileResult {
   settings: TemplateFieldClassification[];
   /** CFGUX-8.4: what Sync does with the template's repos (optional: additive). */
   repos?: TemplateRepoPlan;
+  /** CFGUX-10.2: what Sync does with the template's members (optional: additive). */
+  members?: TemplateMemberPlan;
   /**
    * Custom rows (overrides and tombstones) for keys the template defines,
    * which a reconcile never modifies, per kind.
@@ -202,6 +214,8 @@ export interface TemplateReconcileSyncResult extends TemplateReconcileResult {
   settings: TemplateFieldClassification[];
   /** CFGUX-8.4: the repos Sync added and what it left alone. */
   repos?: TemplateRepoPlan;
+  /** CFGUX-10.2: the members Sync added and what it left alone. */
+  members?: TemplateMemberPlan;
   /** CFGUX-8.5: the image assignment's workload warning, when it had one. */
   warning?: string;
 }
@@ -488,7 +502,7 @@ export class AgentTemplateReconcileService {
   async preview(agentId: string): Promise<TemplateReconcilePreview> {
     try {
       await this.prisma.$transaction(async (tx) => {
-        const { out, settings, repos } = await this.runWithSettings(
+        const { out, settings, repos, members } = await this.runWithSettings(
           tx,
           agentId,
         );
@@ -501,6 +515,7 @@ export class AgentTemplateReconcileService {
           ...out.result,
           settings,
           repos,
+          members,
           leftAlone,
         });
       });
@@ -522,7 +537,7 @@ export class AgentTemplateReconcileService {
     // service the agent API uses after this commit (it writes the same row and
     // reconciles the workload); their record entry is written once applied.
     const viaApplier: { key: string; value: unknown }[] = [];
-    const { out, settings, repos } = await this.prisma.$transaction(
+    const { out, settings, repos, members } = await this.prisma.$transaction(
       async (tx) => {
         const r = await this.runWithSettings(tx, agentId);
         const viaService = (c: TemplateFieldClassification): boolean =>
@@ -538,7 +553,15 @@ export class AgentTemplateReconcileService {
         const repoChanged =
           r.repos.add.length > 0 ||
           !sameRepoList(r.repos.nextApplied, appliedRepos(r.applied));
-        if (direct.length > 0 || adopt.length > 0 || repoChanged) {
+        const memberChanged =
+          r.members.add.length > 0 ||
+          !sameMemberList(r.members.nextApplied, appliedMembers(r.applied));
+        if (
+          direct.length > 0 ||
+          adopt.length > 0 ||
+          repoChanged ||
+          memberChanged
+        ) {
           const data: Record<string, unknown> = {};
           const applied: Record<string, unknown> = {
             ...r.applied,
@@ -556,6 +579,14 @@ export class AgentTemplateReconcileService {
               data.repos = [...r.agentRepos, ...r.repos.add];
             }
             applied[TEMPLATE_REPOS_RECORD_KEY] = r.repos.nextApplied;
+          }
+          if (memberChanged) {
+            // The agent page's add path; never a removal.
+            const service = new AgentMemberService(this.prisma);
+            for (const email of r.members.add) {
+              await service.add(agentId, email, tx);
+            }
+            applied[TEMPLATE_MEMBERS_RECORD_KEY] = r.members.nextApplied;
           }
           await tx.agent.update({
             where: { id: agentId },
@@ -598,6 +629,7 @@ export class AgentTemplateReconcileService {
       ...out.result,
       settings,
       repos,
+      members,
       ...(warning ? { warning } : {}),
     };
   }
@@ -611,6 +643,7 @@ export class AgentTemplateReconcileService {
     settings: TemplateFieldClassification[];
     applied: Record<string, unknown>;
     repos: TemplateRepoPlan;
+    members: TemplateMemberPlan;
     agentRepos: string[];
   }> {
     const out = await this.run(tx, agentId, undefined, {
@@ -622,6 +655,7 @@ export class AgentTemplateReconcileService {
         settings: [],
         applied: {},
         repos: planTemplateRepos({ template: [], agent: [], applied: [] }),
+        members: planTemplateMembers({ template: [], agent: [], applied: [] }),
         agentRepos: [],
       };
     }
@@ -678,7 +712,38 @@ export class AgentTemplateReconcileService {
       applied: appliedRepos(rec),
       canAdd: (repo, current) => !repoNameCollides(repo, current),
     });
-    return { out, settings, applied, repos, agentRepos: agent.repos };
+    // CFGUX-10.2: members. An email without an account membership cannot be
+    // added here (Sync has no caller to create one for): a conflict.
+    const templateMembers = [...(out.merged.member?.keys() ?? [])];
+    const agentMemberRows = await tx.agentMember.findMany({
+      where: { agentId },
+      select: { memberId: true },
+    });
+    const [onAgentRows, knownRows] = await Promise.all([
+      tx.accountMember.findMany({
+        where: { id: { in: agentMemberRows.map((m) => m.memberId) } },
+        select: { email: true },
+      }),
+      tx.accountMember.findMany({
+        where: { email: { in: templateMembers } },
+        select: { email: true },
+      }),
+    ]);
+    const known = new Set(knownRows.map((m) => m.email));
+    const members = planTemplateMembers({
+      template: templateMembers,
+      agent: onAgentRows.map((m) => m.email),
+      applied: appliedMembers(rec),
+      canAdd: (email) => known.has(email),
+    });
+    for (const email of members.cannotAdd) {
+      out.result.conflicts.push({
+        kind: "member",
+        key: email,
+        reason: "member_not_addable",
+      });
+    }
+    return { out, settings, applied, repos, members, agentRepos: agent.repos };
   }
 
   /** Custom rows for template-defined keys, read after the reconcile. */
@@ -880,6 +945,30 @@ export class AgentTemplateReconcileService {
       specialtyDefaultLayer(defaults),
     );
     return [...(merged.repo?.keys() ?? [])].filter(isOrgRepo);
+  }
+
+  /**
+   * The `member` items (lowercased emails, first-seen order) the account's
+   * merged template holds for a new agent of this scope. Empty for an unknown
+   * specialty. Read at agent creation only.
+   */
+  async resolveMembers(
+    scope: { accountId: string | null; specialty: string },
+    tx?: PrismaTransactionClient,
+  ): Promise<string[]> {
+    const defaults = resolveSpecialtyDefaultSet(
+      scope.specialty,
+      this.specialtyRegistry,
+      this.specialtyDefaults,
+    );
+    if (!defaults) return [];
+    const merged = await this.resolve(
+      (tx ?? this.prisma) as PrismaTransactionClient,
+      scope.accountId,
+      scope.specialty,
+      specialtyDefaultLayer(defaults),
+    );
+    return [...(merged.member?.keys() ?? [])];
   }
 
   private async resolveSettingItems(
