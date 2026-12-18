@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { INLINE_HELP } from "./admin-ui-help-catalogue.ts";
 import { renderNewLocalAgentPage } from "./admin-ui-pages.ts";
 
 const NEW_AGENT_HELP_IDS = [
@@ -31,4 +32,23 @@ describe("renderNewLocalAgentPage help tooltips", () => {
     expect(count(ss, 'id="help-runtime"')).toBe(1);
     expect(count(ss, 'id="help-github-app-id"')).toBe(1);
   });
+});
+
+describe("renderNewLocalAgentPage inline help sentences", () => {
+  const html = renderNewLocalAgentPage("Dan", TYPES);
+
+  for (const id of [
+    "review-author-allowlist",
+    "patch-author-allowlist",
+    "restrict-slack-to-members",
+  ] as const) {
+    test(`renders the ${id} sentence exactly once, tagged with its id`, () => {
+      expect(count(html, `data-inline-help="${id}"`)).toBe(1);
+      expect(html).toContain(INLINE_HELP[id]);
+      const tagged = html.match(
+        new RegExp(`data-inline-help="${id}"[^>]*>([^<]*)</p>`),
+      );
+      expect(tagged?.[1]).toBe(INLINE_HELP[id]);
+    });
+  }
 });
