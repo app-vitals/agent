@@ -33,7 +33,7 @@ Layer structure (from root `CLAUDE.md`): composition roots (`index.ts`, `admin/s
 | `admin/src/repo-access-config.ts`, `github-username.ts`, `github-apps-state.ts`, `github-refresh-action.ts`, `github-enterprise-warnings.ts` | Pure business logic | unit | high | n/a |
 | `admin/src/agents.ts`, `agent-*.ts` (envs, tokens, members, plugins, marketplaces, tools, manifest, cron-jobs, cron-runs, cron-run-stats, chat-tokens, ask, anthropic-identity, account-assignment) | Service boundary (Prisma) | integration | critical | n/a |
 | `admin/src/agent-provisioner.ts`, `kubernetes-client.ts`, `agent-pod-labels.ts`, `agent-image-map.ts`, `pod-service-account-config.ts`, `agent-deletion*.ts` | External integration (Kubernetes) + error paths | integration | critical | n/a |
-| `admin/src/agent-template-*.ts`, `agent-templates*.ts`, `template-seed.ts`, `specialty-*.ts` | Pure merge logic + Prisma | unit (merge) / integration (store, reconcile) | high | n/a |
+| `admin/src/agent-template-*.ts` (incl. repos, the repo item kind), `agent-image-assignment.ts`, `agent-services-assignment.ts` (Sync appliers sharing the agent API reconcile call), `agent-templates*.ts`, `template-seed.ts`, `specialty-*.ts` | Pure merge logic + Prisma | unit (merge) / integration (store, reconcile) | high | n/a |
 | `admin/src/accounts*.ts`, `account-*.ts` (incl. `account-move.ts`, `move-accounts.ts`, `account-repo-lookup*.ts`), `ensure-account-member.ts`, `member-rows.ts`, `account-scoped-settings.ts`, `admin-ui-account-selection.ts` (account picker, smoke), `self-serve-config.ts`, `setup-resume.ts` | Service boundary (accounts, onboarding, members, account move, repo lookup) | integration | critical | n/a |
 | `admin/src/*trial-expiry*.ts`, `account-trial-*-sweeper.ts` | Scheduled jobs, time-dependent logic | unit (clock-injected) | high | n/a |
 | `admin/src/account-email.ts`, `account-created-notifier.ts`, `push-*.ts` | External integrations (email, web push) | integration | high | n/a |
@@ -71,7 +71,7 @@ Layer structure (from root `CLAUDE.md`): composition roots (`index.ts`, `admin/s
 | `admin/src/api.ts`, `agents-api.ts`, `accounts-api.ts`, `principals-api.ts`, `agent-templates-api.ts`, `github-enterprise-api.ts`, `platform-routes.ts`, `platform-doc-route.ts`, `admin-spec.ts`, `openapi-schemas.ts` | HTTP routes / public API | smoke | critical | n/a |
 | `admin/src/admin-ui*.ts` (incl. `admin-ui-preferences*.ts`), `pwa.ts`, `admin-ui-styles.ts` | HTTP routes (server-rendered pages) | smoke | high | n/a |
 | `admin/e2e/*.e2e.ts` journeys: login, agents list, chat, plugins, marketplaces, MCP servers and MCP OAuth connect, settings nav | User journeys | E2E | high | n/a |
-| `admin/e2e/real/*.real.e2e.ts` journeys: owner/admin/member access, self-serve, member agents, member chat | User journeys | E2E | critical | n/a |
+| `admin/e2e/real/*.real.e2e.ts` journeys: owner/admin/member access, self-serve, member agents, member chat, template fields and Sync | User journeys | E2E | critical | n/a |
 | `admin/prisma/schema`, `admin/prisma/migrations/*` | Service boundary (schema) | integration | critical | n/a |
 | `admin/src/admin-extension.ts` (extension seam, hook order), `admin/src/main.ts`, `server.ts`, `prisma-client.ts`, `prisma-tx.ts`, `errors.ts`, `clock.ts`, `http-range.ts`, `attachment-validation.ts` | Composition + utilities | smoke (boot) / unit (utilities) | high | n/a |
 | `runtime/process-hardening.ts` (prctl non-dumpable, Linux-only, throws on failure; injectable prctl fn) | Security boundary + error path | unit (injected prctl) | critical | n/a |
@@ -123,7 +123,7 @@ feature. Importance is prioritization-only and never excludes a feature from the
 | Credential broker and hardened children | credential-broker*, hardened-child* (incl. sentry reporters), lib/route-policy | integration | security-path | y |
 | Runtime GitHub auth and credential helpers | runtime gh-routing, github-remote, github-token-repo-limits, agent-marketplace-sources-ref, github-app-auth, github-auth-*, setup-github-auth, gh-helpers, github-installations*, repo-access-probe, signed-push | integration | security-path | y |
 | Agent lifecycle and registry | account-images*, registry-client, agents, agent-* stores (incl. agent-github-apps), provisioner, kubernetes-client, deletion, manifest, pod labels, image map | integration | core | y |
-| Agent templates and specialties | agent-template-* (incl. fields, coverage), agent-policy-validators, agent-source-label, templates-api, template-seed, specialty-*, agent-types/*, runtime/workspace templates | integration | core | y |
+| Agent templates and specialties | agent-template-* (incl. fields, repos, coverage), agent-image-assignment, agent-services-assignment, agent-policy-validators, agent-source-label, templates-api, template-seed, specialty-*, agent-types/*, runtime/workspace templates | integration | core | y |
 | Accounts, onboarding and billing lifecycle | account-allowed-services*, account-service-allowlist, service-manifests, service-readiness, agent-services-preparer, lib/services-validator, console-origin-check, accounts*, account-*, member-rows, account-scoped-settings, account-move, move-accounts, account-repo-lookup*, self-serve, setup-resume, trial-expiry sweepers | integration | revenue-path | y |
 | Notifications (email, push, Slack provisioning) | account-email, account-created-notifier, push-*, user-prefs, timezone-resolver, admin-ui-preferences*, slack-*, chat provisioning clients | integration | auxiliary | y |
 | Admin HTTP API and OpenAPI | entrypoints/*, api, *-api, platform-routes, platform-doc-route, admin-spec, openapi-schemas, errors | smoke | core | y |
@@ -161,7 +161,7 @@ Unit + integration, never canary. Key paths: Claude subprocess timeout/truncated
 Integration with recorded fixtures: Slack, GitHub (App + Enterprise), Google/Okta, Anthropic identity (`admin/src/fixtures/anthropic-openapi`), Kubernetes, web push, email, npm registry/GHCR (consumer-smoke).
 
 ### 6. User journeys
-E2E: mocked-backend journeys in `admin/e2e/*.e2e.ts` and real-stack journeys in `admin/e2e/real/*.real.e2e.ts` (owner access, admin access, member self-serve, member agents, member chat). Journeys add only multi-step state; individual rules stay at lower layers.
+E2E: mocked-backend journeys in `admin/e2e/*.e2e.ts` and real-stack journeys in `admin/e2e/real/*.real.e2e.ts` (owner access, admin access, member self-serve, member agents, member chat, template fields and Sync). Journeys add only multi-step state; individual rules stay at lower layers.
 
 ## Ambiguous items (human review needed)
 
