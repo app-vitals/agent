@@ -41,6 +41,8 @@ export interface McpServerItem {
   oauthStatus?: "pending" | "connected" | "reconnect_needed" | null;
   /** CFGUX-10.4: where the row comes from; absent reads as custom. */
   source?: "template" | "custom";
+  /** CFGUX-10.4: how the server authenticates; absent reads as header. */
+  authType?: "none" | "header" | "oauth";
 }
 
 /** Result of probing a URL, carried between the probe and the next step. */
@@ -244,16 +246,17 @@ function transportFields(
 }
 
 /**
- * CFGUX-10.4: an http server with no stored credential and no OAuth
- * connection, on a card where OAuth is configured: a template-seeded OAuth
- * server looks exactly like this, so it reads "not connected" with Connect.
+ * CFGUX-10.4: an http server whose auth type is oauth with no OAuth
+ * connection, on a card where OAuth is configured (for example a
+ * template-seeded OAuth server): it reads "not connected" with Connect open.
+ * A `none` or `header` server never does, credentials or not.
  */
 function isNotConnected(s: McpServerItem, oauthEnabled: boolean): boolean {
   return (
     oauthEnabled &&
     s.transport === "http" &&
-    !s.oauthStatus &&
-    Object.keys(s.credentials).length === 0
+    s.authType === "oauth" &&
+    !s.oauthStatus
   );
 }
 

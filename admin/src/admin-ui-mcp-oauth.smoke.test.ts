@@ -361,6 +361,7 @@ describe("admin UI: agent MCP card states and labels (CFGUX-10.4)", () => {
     id: string,
     name: string,
     source: "template" | "custom",
+    authType: "none" | "header" | "oauth" = "oauth",
   ) =>
     t.rows.set(id, {
       id,
@@ -376,6 +377,7 @@ describe("admin UI: agent MCP card states and labels (CFGUX-10.4)", () => {
       authorizedBy: null,
       identityLabel: null,
       source,
+      authType,
       createdAt: new Date(),
       updatedAt: new Date(),
     });
@@ -409,8 +411,19 @@ describe("admin UI: agent MCP card states and labels (CFGUX-10.4)", () => {
     expect(html).toContain('data-oauth-status="connected"');
     expect(html).toContain('data-source="custom"');
     expect(html).toContain('data-source="template"');
-    // Only the custom row (no connection, no credential) reads not connected.
+    // Only the custom oauth row (no connection) reads not connected.
     expect(html.split('data-oauth-status="not_connected"').length - 1).toBe(1);
     expect(html).not.toContain(CLIENT_SECRET);
+  });
+
+  it("a credential-less http server with authType none or header is never not connected", async () => {
+    const t = setup(probeResult("oauth"));
+    seed(t, "non-1", "plain", "template", "none");
+    seed(t, "hdr-1", "hdr", "custom", "header");
+    const { html } = await t.page();
+    expect(html).toContain('data-mcp-server="plain"');
+    expect(html).toContain('data-mcp-server="hdr"');
+    expect(html).not.toContain("not_connected");
+    expect(html).not.toContain("data-connect-ready");
   });
 });
