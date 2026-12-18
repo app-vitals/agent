@@ -1,7 +1,7 @@
 /**
- * docs/template-coverage.content.test.ts
+ * docs/template-coverage.unit.test.ts
  *
- * Content-layer test: every `excluded` entry in the template coverage manifest
+ * Unit test: every `excluded` entry in the template coverage manifest
  * appears in docs/admin-service.md with its reason.
  */
 
