@@ -37,6 +37,10 @@ import {
   renderUncoveredBadge,
   uncoveredRepos,
 } from "./admin-ui-installation-repos-pages.ts";
+import {
+  buildConfiguredRows,
+  renderConfiguredCard,
+} from "./admin-ui-agent-configured.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
 import {
   type McpCardOptions,
@@ -183,6 +187,10 @@ export interface AgentDetail {
   bakedMarketplaces?: string[];
   /** ATP-2.4: the agent no longer follows its template. */
   templateDetached?: boolean;
+  /** The agent's own image; absent or null means the platform default (Configured card). */
+  imageId?: string | null;
+  /** Number of services set on the agent (Configured card). */
+  servicesCount?: number;
   /** CFGUX-8.3: template values last applied per setting key; drives the Template/Custom label on the Policy card. */
   templateApplied?: unknown;
 }
@@ -3126,6 +3134,43 @@ export function renderAgentDetailPage(
     </div>
   </div>`;
 
+  // CFGUX-13.1: the Configured card, built only from data this page already has.
+  const configuredCardHtml = renderConfiguredCard(
+    buildConfiguredRows({
+      href: (s) => agentSectionPath(agent.id, s),
+      ...(tpl
+        ? {
+            template: {
+              detached: tpl.detached,
+              differingFields: drift.map(
+                (d) => TEMPLATE_SETTING_LABELS[d.key as TemplateSettingKey],
+              ),
+            },
+          }
+        : {}),
+      setupSteps: deriveAgentSetupSteps(
+        agent.id,
+        envVars,
+        opts?.githubApp,
+        opts?.runtimeCredentialNames,
+      ),
+      reposCount,
+      envCount: Object.keys(envVars).length,
+      missingRequiredEnv: agent.missingRequiredEnv,
+      imageId: agent.imageId ?? null,
+      servicesCount: agent.servicesCount ?? 0,
+      cronsActive: cronsActiveCount,
+      cronsTotal: topLevelCrons.length,
+      toolsCount: tools.length,
+      pluginsCount: plugins.length,
+      mcpServers: opts?.mcpServers ?? [],
+      membersCount,
+      reviewAllowlistSet: agent.authorAllowlist.length > 0,
+      patchAllowlistSet: (agent.patchAuthorAllowlist ?? []).length > 0,
+    }),
+    escapeHtml,
+  );
+
   const section = opts?.section ?? "general";
 
   const headerInfoHtml = `<div class="page-header">
@@ -3171,7 +3216,7 @@ export function renderAgentDetailPage(
     general: `${headerInfoHtml}
     ${(opts?.extensionCardsHtml ?? []).join("\n    ")}
 
-    ${templateCard}${statStripHtml}
+    ${configuredCardHtml}${templateCard}${statStripHtml}
 
     ${dangerZoneSection}`,
     automation: cronJobsSection,
