@@ -142,3 +142,10 @@ Additive: a new source value on custom routes (OpenAPI enum/description changes 
 ### Decision Log
 - Option chosen by the owner: reference the platform-held credential (known fixed set of names) over a literal copy or moving the script to the MCP.
 - Allowlist kept minimal; widening it later is additive.
+
+## Pass 6 — 2026-12-18 — no new spec (source naming for 7.1)
+
+Amends Pass 5. Operators see one prefix, `platform:`, for every credential the platform holds and no value is entered. Names are kebab-case and live in the same table as the generated routes (`PLATFORM_CREDENTIAL_SOURCES` in `lib/credential-source.ts`, name to token var): `platform:task-store`, `platform:admin`, `platform:chat` for generated routes, and `platform:slack-bot`, `platform:groq`, `platform:elevenlabs` for custom routes. The validator enforces who may use which: generated routes use the first three; custom routes may use only the allowlisted runtime credentials. `SLACK_APP_TOKEN` and the task-store admin token get no name, so they cannot be referenced. This replaces the distinct `runtime:` prefix and uppercase env names suggested in Pass 5. No task is added; 7.1's text is updated to match.
+
+### Decision Log
+- One `platform:` prefix with kebab-case names (owner's choice) over `runtime:` with env names: consistent with the generated routes and decoupled from env var naming.
