@@ -25,3 +25,19 @@ export function isGithubLogin(s: string): boolean {
     (LOGIN_PATTERN.test(s) || MANAGED_USER_PATTERN.test(s))
   );
 }
+
+/**
+ * Why `value` is not a valid author allowlist (an array of GitHub logins), or
+ * undefined when it is. The one list rule shared by the agent API and the
+ * template field registry, so a list is valid for a template exactly when it
+ * is valid for an agent.
+ */
+export function githubLoginListError(
+  key: string,
+  value: unknown,
+): string | undefined {
+  if (!Array.isArray(value)) return `${key} must be an array of GitHub logins`;
+  const bad = value.find((v) => typeof v !== "string" || !isGithubLogin(v));
+  if (bad === undefined) return undefined;
+  return `${key} entries must be valid GitHub logins (invalid: ${JSON.stringify(bad)})`;
+}

@@ -1746,6 +1746,8 @@ function formatSettingValue(v: unknown): string {
     const names = Object.keys(v);
     return names.length > 0 ? names.join(", ") : "none";
   }
+  // CFGUX-10.1: an allowlist shows as its logins.
+  if (Array.isArray(v)) return v.length > 0 ? v.join(", ") : "none";
   return typeof v === "boolean" ? (v ? "on" : "off") : JSON.stringify(v);
 }
 
@@ -1762,6 +1764,8 @@ export const TEMPLATE_SETTING_LABELS: Record<TemplateSettingKey, string> = {
   reviewRetentionDays: "Review retention days",
   imageId: "Agent image",
   services: "Services",
+  reviewAuthorAllowlist: "Review author allowlist",
+  patchAuthorAllowlist: "Patch author allowlist",
 };
 
 export function renderAgentDetailPage(
@@ -2483,8 +2487,37 @@ export function renderAgentDetailPage(
       ${isAdmin && repoRemovalCheckReason ? `<div class="alert alert-warning" data-reason="repo-removal-check-disabled" style="margin-top:12px">Repo-removal check disabled: ${escapeHtml(repoRemovalCheckReason)}</div>` : ""}
     </div>`;
 
+  // CFGUX-8.3: Template when the field still equals the value the template last
+  // applied to it, Custom otherwise (also when no value was ever applied).
+  // Shown only where agent templates are available.
+  const policySourceBadge = (key: TemplateSettingKey): string => {
+    if (!tpl) return "";
+    const record =
+      agent.templateApplied &&
+      typeof agent.templateApplied === "object" &&
+      !Array.isArray(agent.templateApplied)
+        ? (agent.templateApplied as Record<string, unknown>)
+        : {};
+    const field = getTemplateField(key);
+    const recorded = record[key];
+    const isTemplate =
+      field !== undefined &&
+      recorded !== undefined &&
+      templateValuesEqual(
+        field.read({
+          ...(agent as unknown as Record<string, unknown>),
+          // The page view model names the review list `authorAllowlist`.
+          reviewAuthorAllowlist: agent.authorAllowlist,
+        }),
+        recorded,
+      );
+    const label = isTemplate ? SOURCE_LABEL_TEMPLATE : SOURCE_LABEL_CUSTOM;
+    const cls = isTemplate ? "badge-template" : "badge-custom";
+    return ` <span class="badge ${cls}" data-policy-source="${label.toLowerCase()}" data-policy-field="${key}">${label}</span>`;
+  };
+
   const authorAllowlistReviewSection = `<div class="card">
-      <div class="card-title">Author allowlist (review)</div>
+      <div class="card-title">Author allowlist (review)${policySourceBadge("reviewAuthorAllowlist")}</div>
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/review-author-allowlist/add" style="margin-bottom:16px">
         <div class="form-row">
           <div class="form-group" style="flex:1">
@@ -2525,7 +2558,7 @@ export function renderAgentDetailPage(
     </div>`;
 
   const authorAllowlistPatchSection = `<div class="card">
-      <div class="card-title">Author allowlist (patch)</div>
+      <div class="card-title">Author allowlist (patch)${policySourceBadge("patchAuthorAllowlist")}</div>
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/patch-author-allowlist/add" style="margin-bottom:16px">
         <div class="form-row">
           <div class="form-group" style="flex:1">
@@ -2878,31 +2911,6 @@ export function renderAgentDetailPage(
           Commits are made through the GitHub API so they show Verified. Executable bits and symlinks need the per-call bypass.
         </p>`
     : "";
-
-  // CFGUX-8.3: Template when the field still equals the value the template last
-  // applied to it, Custom otherwise (also when no value was ever applied).
-  // Shown only where agent templates are available.
-  const policySourceBadge = (key: TemplateSettingKey): string => {
-    if (!tpl) return "";
-    const record =
-      agent.templateApplied &&
-      typeof agent.templateApplied === "object" &&
-      !Array.isArray(agent.templateApplied)
-        ? (agent.templateApplied as Record<string, unknown>)
-        : {};
-    const field = getTemplateField(key);
-    const recorded = record[key];
-    const isTemplate =
-      field !== undefined &&
-      recorded !== undefined &&
-      templateValuesEqual(
-        field.read(agent as unknown as Record<string, unknown>),
-        recorded,
-      );
-    const label = isTemplate ? SOURCE_LABEL_TEMPLATE : SOURCE_LABEL_CUSTOM;
-    const cls = isTemplate ? "badge-template" : "badge-custom";
-    return ` <span class="badge ${cls}" data-policy-source="${label.toLowerCase()}" data-policy-field="${key}">${label}</span>`;
-  };
 
   const agentPolicySection = `<div class="card">
       <div class="card-title">Agent Policy${renderHelpTip("agent-policy", "agent policy")}</div>

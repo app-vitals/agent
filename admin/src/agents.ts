@@ -9,7 +9,10 @@
 import { findRepoNameCollisions } from "@app-vitals/agent-lib/clone-plan";
 import { DEFAULT_AGENT_ENV } from "@app-vitals/agent-lib/default-agent-env";
 import { resolveDefaultPlugins } from "@app-vitals/agent-lib/default-plugins";
-import { isGithubLogin } from "@app-vitals/agent-lib/github-login";
+import {
+  githubLoginListError,
+  isGithubLogin,
+} from "@app-vitals/agent-lib/github-login";
 import { isOrgRepo } from "@app-vitals/agent-lib/org-repo";
 import { SECRET_ENV_VARS } from "@app-vitals/agent-lib/secret-env-vars";
 import type { Prisma, PrismaClient } from "../prisma/client/client.ts";
@@ -854,6 +857,12 @@ function assertPolicyValues(fields: object): void {
     const error = policyIntegerError(key, input[key]);
     if (error) throw new UnprocessableEntityError(error);
   }
+  // CFGUX-10.1: the same login list rule the template registry applies.
+  for (const key of ["reviewAuthorAllowlist", "patchAuthorAllowlist"]) {
+    if (input[key] === undefined) continue;
+    const error = githubLoginListError(key, input[key]);
+    if (error) throw new UnprocessableEntityError(error);
+  }
 }
 
 // ─── createAgent() ────────────────────────────────────────────────────────────
@@ -1192,6 +1201,22 @@ export async function createAgent(
       : {}),
     ...(input.reviewRetentionDays !== undefined
       ? { reviewRetentionDays: input.reviewRetentionDays }
+      : {}),
+    // An explicit allowlist on the request wins over the template's list; it is
+    // attached (and validated) below.
+    ...(input.authorAllowlistRaw
+      ? {
+          reviewAuthorAllowlist: parseLines(input.authorAllowlistRaw, {
+            dedup: true,
+          }),
+        }
+      : {}),
+    ...(input.patchAuthorAllowlistRaw
+      ? {
+          patchAuthorAllowlist: parseLines(input.patchAuthorAllowlistRaw, {
+            dedup: true,
+          }),
+        }
       : {}),
   };
   // Template values this create actually seeded, recorded as last applied.

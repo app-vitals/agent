@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isGithubLogin } from "./github-login.ts";
+import { githubLoginListError, isGithubLogin } from "./github-login.ts";
 
 describe("isGithubLogin — valid strings", () => {
   test("returns true for a simple login", () => {
@@ -108,5 +108,30 @@ describe("isGithubLogin — invalid strings", () => {
 
   test("returns false for app/<slug> with double slash", () => {
     expect(isGithubLogin("app//x")).toBe(false);
+  });
+});
+
+describe("githubLoginListError", () => {
+  test("accepts an array of valid logins, including empty", () => {
+    expect(githubLoginListError("k", [])).toBeUndefined();
+    expect(
+      githubLoginListError("k", ["octocat", "app/my-bot", "dev-user_abc"]),
+    ).toBeUndefined();
+  });
+
+  test("rejects a non-array and any invalid or non-string entry", () => {
+    expect(githubLoginListError("k", "octocat")).toContain("must be an array");
+    expect(githubLoginListError("k", ["octocat", "-bad"])).toContain('"-bad"');
+    expect(githubLoginListError("k", ["a--b"])).toBeDefined();
+    expect(githubLoginListError("k", [1])).toBeDefined();
+    expect(githubLoginListError("k", [""])).toBeDefined();
+  });
+
+  test("agrees with isGithubLogin entry by entry", () => {
+    for (const s of ["octocat", "x-", "app/", "a_b_c", "a".repeat(40)]) {
+      expect(githubLoginListError("k", [s]) === undefined).toBe(
+        isGithubLogin(s),
+      );
+    }
   });
 });
