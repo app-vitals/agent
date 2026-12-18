@@ -155,4 +155,18 @@ describe("renderAgentImageCard", () => {
     expect(html).toContain('data-drift="behind"');
     expect(html).toContain("registry.example.com/my-org/agent:1.2.3");
   });
+
+  it("renders the Images and Registries links only when given", () => {
+    const opts = { agentId: "ag1", imageId: null, images: [] };
+    expect(renderAgentImageCard(opts)).not.toContain("data-setting-link");
+    const html = renderAgentImageCard({
+      ...opts,
+      links: [
+        { text: "Images", href: "/admin/settings/images" },
+        { text: "Registries", href: "/admin/settings/registries" },
+      ],
+    });
+    expect(html).toContain('href="/admin/settings/images"');
+    expect(html).toContain('href="/admin/settings/registries"');
+  });
 });

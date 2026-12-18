@@ -12,6 +12,10 @@
 import { renderHelpTip } from "./admin-ui-help-catalogue.ts";
 import { renderAdminPage } from "./admin-ui-layout.ts";
 import {
+  type AgentSettingLink,
+  renderSettingLinks,
+} from "./admin-ui-setting-link-render.ts";
+import {
   buildSettingsNav,
   renderSettingsLayout,
   type SettingsNav,
@@ -243,6 +247,8 @@ export interface AgentImageCardOpts {
    * (agent templates are not available).
    */
   source?: AgentImageSource;
+  /** CFGUX-13.2: links to Images and Registries, for viewers who can configure the account. */
+  links?: readonly AgentSettingLink[];
 }
 
 /** The Template/Custom label of the agent's image. */
@@ -287,6 +293,7 @@ export function renderAgentImageCard(o: AgentImageCardOpts): string {
     : "";
   return `<div class="card" id="agent-image-card">
       <div class="card-title">Agent image${renderHelpTip("agent-image", "agent image")}${sourceBadge}</div>
+      ${renderSettingLinks("image", o.links)}
       <form method="POST" action="/admin/agents/${encodeURIComponent(o.agentId)}/image">
         <div class="form-group"><label class="form-label" for="agent-image">Image</label>
           <select id="agent-image" name="imageId" class="form-input"><option value=""${o.imageId === null ? " selected" : ""}>Platform default</option>${opts}</select>${drift}</div>
