@@ -721,3 +721,107 @@ describe("claude plugin subprocess env", () => {
     rmSync(repoRoot, { recursive: true, force: true });
   });
 });
+
+describe("installPlugins — post-update version readback", () => {
+  let dir: string;
+  let manifest: string;
+  let warnings: string[];
+  let origWarn: typeof console.warn;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "readback-"));
+    manifest = join(dir, "installed_plugins.json");
+    warnings = [];
+    origWarn = console.warn;
+    console.warn = (...a: unknown[]) => {
+      warnings.push(a.join(" "));
+    };
+  });
+  afterEach(() => {
+    console.warn = origWarn;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const setup = (installed: unknown, marketplaceVersion: string | null) => {
+    const mkt = join(dir, "mkt");
+    mkdirSync(join(mkt, ".claude-plugin"), { recursive: true });
+    writeFileSync(
+      join(mkt, ".claude-plugin", "marketplace.json"),
+      JSON.stringify({
+        plugins: [
+          {
+            name: "a",
+            source: "./a",
+            ...(marketplaceVersion ? { version: marketplaceVersion } : {}),
+          },
+        ],
+      }),
+    );
+    writeFileSync(
+      join(dir, "known_marketplaces.json"),
+      JSON.stringify({ m: { installLocation: mkt } }),
+    );
+    writeFileSync(manifest, JSON.stringify({ version: 2, plugins: installed }));
+  };
+  const run = (exec: ReturnType<typeof recordCalls>["exec"]) =>
+    installPlugins(
+      exec,
+      "/tmp/cwd",
+      [{ plugin: "a", marketplace: "m" }],
+      "/tmp/no-such-repo-root",
+      manifest,
+      NO_EXTRA_MARKETPLACES,
+      "/tmp/nonexistent-baked-root",
+      {},
+      [],
+    );
+  const verifyWarnings = () => warnings.filter((w) => w.includes("a@m"));
+
+  it("stays quiet when installed matches marketplace", async () => {
+    setup({ "a@m": [{ version: "1.2.0", installPath: "/x" }] }, "1.2.0");
+    await run(recordCalls().exec);
+    expect(verifyWarnings()).toEqual([]);
+  });
+
+  it("warns naming spec and both versions on mismatch", async () => {
+    setup({ "a@m": [{ version: "1.1.0", installPath: "/x" }] }, "1.2.0");
+    await run(recordCalls().exec);
+    const w = verifyWarnings().join("\n");
+    expect(w).toContain("1.1.0");
+    expect(w).toContain("1.2.0");
+  });
+
+  it("warns when the installed entry is missing", async () => {
+    setup({}, "1.2.0");
+    await run(recordCalls().exec);
+    expect(verifyWarnings().join("\n")).toContain("no installed entry");
+  });
+
+  it("falls back to the plugin's own plugin.json version", async () => {
+    setup({ "a@m": [{ version: "0.9.0" }] }, null);
+    mkdirSync(join(dir, "mkt", "a", ".claude-plugin"), { recursive: true });
+    writeFileSync(
+      join(dir, "mkt", "a", ".claude-plugin", "plugin.json"),
+      JSON.stringify({ version: "1.0.0" }),
+    );
+    await run(recordCalls().exec);
+    expect(verifyWarnings().join("\n")).toContain("1.0.0");
+  });
+
+  it("skips quietly when the marketplace version is unknown", async () => {
+    setup({}, null);
+    await run(recordCalls().exec);
+    expect(verifyWarnings()).toEqual([]);
+  });
+
+  it("keeps the update-failure warning and does not verify", async () => {
+    setup({ "a@m": [{ version: "1.1.0" }] }, "1.2.0");
+    const exec = async (_c: string, args: string[]) => ({
+      stdout: "boom",
+      exitCode: args[1] === "update" ? 1 : 0,
+    });
+    await run(exec);
+    const w = verifyWarnings().join("\n");
+    expect(w).toContain("claude plugin update a@m exited 1");
+    expect(w).not.toContain("differs");
+  });
+});
