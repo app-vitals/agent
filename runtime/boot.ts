@@ -542,8 +542,8 @@ export async function startAgent(
     };
     let bundleVoiceKeys = new Set<string>();
     // Runtime-only credentials (Slack tokens, voice keys, the tools token):
-    // the record wins over the env bundle, which stays the fallback until the
-    // agent is migrated.
+    // read from the record only; a bundle value
+    // under these names is ignored.
     const runtimeCredentialSource = new RuntimeCredentialSource({
       apiUrl: config.shipwright.apiUrl ?? "",
       agentId,
