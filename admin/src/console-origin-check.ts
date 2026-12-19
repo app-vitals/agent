@@ -7,19 +7,17 @@
  * Bearer-token requests and OAuth callbacks are exempt; safe methods are not
  * checked.
  *
- * Mode (SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK): `off`, `log` (a
- * request that would be refused is allowed and one structured line records
- * it) or `enforce` (403, the default; a request with neither `Sec-Fetch-Site` nor `Origin` is refused). Nothing here reads a body or touches a session.
+ * Mode (SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK): `off` (escape hatch for
+ * installs with unusual proxies) or `enforce` (403, the default; a request
+ * with neither `Sec-Fetch-Site` nor `Origin` is refused). A leftover `log`
+ * value from the old rollout mode is treated as `enforce`, with a startup
+ * warning from the caller. Nothing here reads a body or touches a session.
  */
 
 import type { MiddlewareHandler } from "hono";
-import { matchedRoutes } from "hono/route";
-import {
-  isAuditMutatingMethod,
-  selectHandlerRoute,
-} from "./audit-middleware.ts";
+import { isAuditMutatingMethod } from "./audit-middleware.ts";
 
-export type ConsoleOriginMode = "off" | "log" | "enforce";
+export type ConsoleOriginMode = "off" | "enforce";
 
 export interface ConsoleOriginInput {
   method: string;
@@ -49,23 +47,52 @@ export interface ConsoleOriginCheckOptions {
   log?: (line: string) => void;
 }
 
-const MODES: readonly ConsoleOriginMode[] = ["off", "log", "enforce"];
+const MODES: readonly ConsoleOriginMode[] = ["off", "enforce"];
 const MAX_LOGGED_HEADER = 200;
 const CALLBACK_PATH = /^\/admin\/.*\/callback\/?$/;
 
-/** Unset or empty is `enforce`; an unknown value throws so a typo fails boot. */
+/**
+ * Unset, empty or the retired `log` is `enforce`; an unknown value throws so a
+ * typo fails boot. Use `isRetiredLogMode` to warn about a leftover `log`.
+ */
 export function parseConsoleOriginMode(
   raw: string | undefined,
 ): ConsoleOriginMode {
   const v = (raw ?? "").trim().toLowerCase();
-  if (v === "") return "enforce";
+  if (v === "" || v === "log") return "enforce";
   const mode = MODES.find((m) => m === v);
   if (!mode) {
     throw new Error(
-      `SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK must be off|log|enforce, got "${raw}"`,
+      `SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK must be off|enforce, got "${raw}"`,
     );
   }
   return mode;
+}
+
+/** True when an env value is the retired `log` rollout mode. */
+export function isRetiredLogMode(raw: string | undefined): boolean {
+  return (raw ?? "").trim().toLowerCase() === "log";
+}
+
+/**
+ * Boot-time warnings for a leftover retired `log` in the console origin check
+ * or the runtime-token policy mode. Called from admin-boot.ts with
+ * `process.env` and `console.warn`.
+ */
+export function warnRetiredSecurityModes(
+  env: Record<string, string | undefined>,
+  warn: (message: string) => void,
+): void {
+  if (isRetiredLogMode(env.SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK)) {
+    warn(
+      "[console-origin-check] SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK=log is retired; enforcing. Use `enforce` or `off`.",
+    );
+  }
+  if (isRetiredLogMode(env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE)) {
+    warn(
+      "[token-policy] SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE is retired; unlisted runtime-token routes are always refused. Remove the variable.",
+    );
+  }
 }
 
 /** Pure decision for one request; the mode is applied by the middleware. */
@@ -128,31 +155,18 @@ export function consoleOriginCheck(
     });
     if (decision.allowed) return next();
 
-    const enforce = opts.mode === "enforce";
-    if (enforce) {
-      emit(c.req.path);
-      return c.json({ error: "cross_origin_request" }, 403);
-    }
-    await next();
-    // After dispatch the matched pattern is known (no ids in the log).
-    emit(
-      selectHandlerRoute(matchedRoutes(c), c.req.method)?.path ?? c.req.path,
+    log(
+      JSON.stringify({
+        event: "console_origin_check",
+        mode: opts.mode,
+        outcome: "refused",
+        method: c.req.method,
+        route: c.req.path,
+        secFetchSite: clip(secFetchSite),
+        origin: clip(origin),
+        reason: decision.reason,
+      }),
     );
-    return;
-
-    function emit(route: string): void {
-      log(
-        JSON.stringify({
-          event: "console_origin_check",
-          mode: opts.mode,
-          outcome: enforce ? "refused" : "would_refuse",
-          method: c.req.method,
-          route,
-          secFetchSite: clip(secFetchSite),
-          origin: clip(origin),
-          reason: decision.reason,
-        }),
-      );
-    }
+    return c.json({ error: "cross_origin_request" }, 403);
   };
 }

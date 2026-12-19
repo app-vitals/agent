@@ -136,6 +136,7 @@ import { SystemClock } from "./clock.ts";
 import {
   consoleOriginCheck,
   parseConsoleOriginMode,
+  warnRetiredSecurityModes,
 } from "./console-origin-check.ts";
 import { CronRunNowService } from "./cron-run-now.ts";
 import { parseCronRunNowConfig } from "./cron-run-now-config.ts";
@@ -622,6 +623,7 @@ export async function startAdmin(
   // Same-origin check for the console's cookie-authenticated unsafe requests
   // (enforced by default; SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK). After the
   // audit middleware so an enforced refusal is recorded as denied.
+  warnRetiredSecurityModes(process.env, console.warn);
   root.use(
     "/admin/*",
     consoleOriginCheck({

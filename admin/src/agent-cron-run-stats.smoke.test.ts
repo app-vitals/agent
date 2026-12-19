@@ -235,8 +235,18 @@ function makeMockStatsService(): Pick<
   };
 }
 
+// Routes the runtime allow table does not list; declared as an extension would,
+// because an undeclared runtime-kind route is refused.
+const RUNTIME_DEMO_RULES = [
+  { method: "GET", path: "/agents/{id}/envs" },
+  { method: "GET", path: "/agents/{id}/tools" },
+  { method: "GET", path: "/agents/{id}/cron-runs/stats" },
+  { method: "GET", path: "/agents/{id}/cron-runs/outcomes" },
+];
+
 function makeMockDeps(): AdminDeps {
   return {
+    runtimeTokenPolicy: RUNTIME_DEMO_RULES,
     agentService: {
       create: async () => {
         throw new Error("not implemented");

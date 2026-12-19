@@ -54,10 +54,10 @@ release-derived names are whatever the consumer defines.
 
 ## Console origin check
 
-`admin.consoleOriginCheck` (`off`, `log` or `enforce`; empty uses the service default, `enforce`) sets
+`admin.consoleOriginCheck` (`off` or `enforce`; empty uses the service default, `enforce`) sets
 `SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK`: the same-origin check on the console's cookie-authenticated
-POST/PUT/PATCH/DELETE routes. `log` allows every request and logs each one `enforce` would refuse. Set
-`admin.appBaseUrl` when the public origin differs from the request host (`enforce` is the default; `log` or `off` opt out).
+POST/PUT/PATCH/DELETE routes. A leftover `log` is enforced, with a startup warning. Set
+`admin.appBaseUrl` when the public origin differs from the request host (`enforce` is the default; `off` opts out).
 
 ## Manifests
 

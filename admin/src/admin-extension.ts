@@ -340,8 +340,7 @@ export interface AdminExtension {
   /**
    * Routes this extension adds that the agent runtime itself calls with its
    * runtime-kind token, keyed by method and `{param}` path template. Optional
-   * and additive. A route under /agents/** that is declared nowhere is denied
-   * (default, `enforce`) or only logged (SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE=log). The
+   * and additive. A route under /agents/** that is declared nowhere is denied. The
    * platform denylist cannot be lifted from here. See tools-token-policy.ts.
    */
   runtimeTokenPolicy?(): ReadonlyArray<RoutePolicyRule>;

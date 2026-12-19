@@ -268,17 +268,7 @@ describeOrSkip("tools-kind token policy (integration)", () => {
     });
   });
 
-  describe("runtime-kind policy in enforce mode", () => {
-    const saved = process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
-    beforeEach(() => {
-      process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "enforce";
-    });
-    afterEach(() => {
-      if (saved === undefined)
-        delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
-      else process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = saved;
-    });
-
+  describe("runtime-kind policy", () => {
     it("every call the runtime makes passes the policy", async () => {
       for (const r of RUNTIME_TOKEN_POLICY) {
         const path = r.path
