@@ -319,6 +319,25 @@ export const BASE_GITHUB_APP_CLIENT: AdminUIGithubAppClient = {
   }),
 };
 
+/** In-memory runtime credential record: records every set() in `setCalls`. */
+export function makeFakeRuntimeCredentials(initial: string[] = []) {
+  const stored = new Set(initial);
+  const setCalls: Array<Record<string, string>> = [];
+  return {
+    setCalls,
+    names: async () => [...stored],
+    set: async (_agentId: string, values: Record<string, string>) => {
+      setCalls.push(values);
+      for (const k of Object.keys(values)) stored.add(k);
+      return [...stored].map((name) => ({ name, updatedAt: "" }));
+    },
+    delete: async (_agentId: string, names: string[]) => {
+      for (const n of names) stored.delete(n);
+      return names.length;
+    },
+  };
+}
+
 export function makeMockDeps(
   overrides?: Partial<Omit<AdminUIDeps, "slackClient" | "githubAppClient">> & {
     slackClient?: Partial<AdminUISlackClient>;
@@ -395,6 +414,7 @@ export function makeMockDeps(
         deleteMany: async () => ({ count: 0 }),
       },
     },
+    agentRuntimeCredentialService: makeFakeRuntimeCredentials(),
     agentGitHubAppService: {
       getPrimary: async () => null,
       applyAppPatch: async () => null,

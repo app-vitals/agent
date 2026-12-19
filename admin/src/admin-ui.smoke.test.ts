@@ -18,6 +18,7 @@ import {
   GOOGLE_CLIENT_ID,
   MOCK_CRON,
   MOCK_TOOL,
+  makeFakeRuntimeCredentials,
   makeGoogleClient,
   makeMockDeps,
   makeOktaClient,
@@ -4919,19 +4920,9 @@ describe("admin UI — GET /admin/agents/:id/connect-slack/callback", () => {
   }
 
   it("valid state cookie + code param → stores SLACK_BOT_TOKEN and renders the xapp-token page (same outcome as /admin/provision/complete)", async () => {
-    const patchCalls: Array<{ env: Record<string, string> }> = [];
+    const record = makeFakeRuntimeCredentials();
     const app = createAdminUIApp(
-      makeMockDeps({
-        agentEnvService: {
-          getByAgentId: async () => ({ env: {}, secretKeys: [] }),
-          upsert: async () => {},
-          patch: async (_agentId: string, env: Record<string, string>) => {
-            patchCalls.push({ env });
-          },
-          deleteKey: async () => {},
-          getConfigBundle: async () => null,
-        },
-      }),
+      makeMockDeps({ agentRuntimeCredentialService: record }),
     );
 
     const provisionState = await makeProvisionStateCookie();
@@ -4947,7 +4938,7 @@ describe("admin UI — GET /admin/agents/:id/connect-slack/callback", () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html.toLowerCase()).toContain("xapp");
-    expect(patchCalls.some((c) => "SLACK_BOT_TOKEN" in c.env)).toBe(true);
+    expect(record.setCalls.some((c) => "SLACK_BOT_TOKEN" in c)).toBe(true);
     // The rendered xapp-token form must submit to the per-agent connect-slack
     // route, not the removed /admin/provision/xapp-token alias (UAP-3.3).
     expect(html).toContain(
@@ -5094,19 +5085,11 @@ describe("admin UI — POST /admin/agents/:id/connect-slack/app-token", () => {
   });
 
   it("valid xapp- token → 200, SLACK_APP_TOKEN stored, crons reconciled (same outcome as /admin/provision/xapp-token)", async () => {
-    const patchCalls: Array<{ env: Record<string, string> }> = [];
+    const record = makeFakeRuntimeCredentials();
     const reconcileCalls: string[] = [];
     const app = createAdminUIApp(
       makeMockDeps({
-        agentEnvService: {
-          getByAgentId: async () => ({ env: {}, secretKeys: [] }),
-          upsert: async () => {},
-          patch: async (_agentId: string, env: Record<string, string>) => {
-            patchCalls.push({ env });
-          },
-          deleteKey: async () => {},
-          getConfigBundle: async () => null,
-        },
+        agentRuntimeCredentialService: record,
         agentCronJobService: {
           list: async () => [MOCK_CRON],
           listWithRunSummary: async () => [
@@ -5142,8 +5125,8 @@ describe("admin UI — POST /admin/agents/:id/connect-slack/app-token", () => {
 
     expect(res.status).toBe(200);
     expect(
-      patchCalls.some(
-        (c) => c.env.SLACK_APP_TOKEN === "xapp-1-TEST-fake-socket-token",
+      record.setCalls.some(
+        (c) => c.SLACK_APP_TOKEN === "xapp-1-TEST-fake-socket-token",
       ),
     ).toBe(true);
     expect(reconcileCalls).toContain(AGENT_ID);
