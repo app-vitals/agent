@@ -269,7 +269,8 @@ const EXPECTED: Record<string, Record<Cred, number>> = {
     "platform-read-key": 404,
     "platform-ops-key": 404,
     "agent-key": 404,
-    "runtime-token": 404,
+    // An undeclared /agents/** route is refused for a runtime-kind token.
+    "runtime-token": 403,
     "tools-token": 403,
     "bad-token": 401,
   },

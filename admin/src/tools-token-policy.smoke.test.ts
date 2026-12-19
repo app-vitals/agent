@@ -305,9 +305,6 @@ describe("tools-kind token through the in-process admin app", () => {
       (await send(root, TOOLS, "GET", `/agents/${ID}/sprockets`)).status,
     ).toBe(200);
     expect(
-      (await send(root, RUNTIME, "PUT", `/agents/${ID}/gadgets/g`)).status,
-    ).toBe(200);
-    expect(
       (await send(root, RUNTIME, "PUT", `/agents/${ID}/widgets/w`)).status,
     ).toBe(200);
   });
@@ -322,32 +319,10 @@ describe("tools-kind token through the in-process admin app", () => {
   });
 });
 
-describe("runtime-kind token policy mode through the in-process app", () => {
-  const saved = process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
-  afterEach(() => {
-    if (saved === undefined)
-      delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
-    else process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = saved;
-  });
+describe("runtime-kind token policy through the in-process app", () => {
   const root = makeRoot();
 
-  it("log mode: an undeclared extension route works and is logged", async () => {
-    process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "log";
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const res = await send(root, RUNTIME, "PUT", `/agents/${ID}/gadgets/g`);
-      expect(res.status).toBe(200);
-      // One line from the admin app's auth middleware, one from the
-      // extension-route guard; each carries the calling agent id.
-      const line = `[token-policy] runtime token unlisted PUT "/agents/${ID}/gadgets/g" caller="${ID}" mode=log`;
-      expect(warn.mock.calls.map((c) => c[0])).toEqual([line, line]);
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  it("enforce mode: undeclared extension route is 403, declared one passes, denylist stays refused", async () => {
-    process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "enforce";
+  it("an undeclared extension route is 403, a declared one passes, the denylist stays refused", async () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
       expect(
@@ -364,6 +339,22 @@ describe("runtime-kind token policy mode through the in-process app", () => {
       ).toBe(200);
     } finally {
       warn.mockRestore();
+    }
+  });
+
+  it("a leftover SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE=log still enforces", async () => {
+    const saved = process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
+    process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "log";
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(
+        (await send(root, RUNTIME, "PUT", `/agents/${ID}/gadgets/g`)).status,
+      ).toBe(403);
+    } finally {
+      warn.mockRestore();
+      if (saved === undefined)
+        delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
+      else process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = saved;
     }
   });
 });

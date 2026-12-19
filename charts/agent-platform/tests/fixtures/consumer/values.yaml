@@ -270,7 +270,7 @@ admin:
   # so the env var stays omitted unless set explicitly here.
   appBaseUrl: ""
   # -- Same-origin check for the console's cookie-authenticated unsafe requests
-  # (sets SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK): "off", "log" or "enforce".
+  # (sets SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK): "off" or "enforce".
   # Empty omits the env var and the admin default applies ("enforce": a request
   # that would be refused answers 403; "log" allows it and records one structured line).
   # Set "off" or "log" to opt out.

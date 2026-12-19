@@ -27,8 +27,3 @@ process.env.SHIPWRIGHT_SPECIALTIES_DIR ||= join(
   "specialties",
 );
 process.env.SHIPWRIGHT_DEFAULT_AGENT_TYPE ||= "fixture";
-// The runtime token policy defaults to `enforce`. Most suites exercise other
-// behaviour through routes the runtime allow table does not list, so the test
-// run pins the unlisted-route mode to `log`; the policy's own tests set the
-// mode explicitly (or delete this variable) to cover `enforce`.
-process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE ||= "log";

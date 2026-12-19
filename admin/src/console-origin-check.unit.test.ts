@@ -11,6 +11,7 @@ import {
   type ConsoleOriginMode,
   consoleOriginCheck,
   decideConsoleOrigin,
+  isRetiredLogMode,
   parseConsoleOriginMode,
 } from "./console-origin-check.ts";
 
@@ -150,13 +151,19 @@ describe("parseConsoleOriginMode", () => {
     expect(parseConsoleOriginMode(undefined)).toBe("enforce");
     expect(parseConsoleOriginMode("")).toBe("enforce");
   });
-  it("accepts off, log and enforce (case-insensitive, trimmed)", () => {
+  it("accepts off and enforce (case-insensitive, trimmed)", () => {
     expect(parseConsoleOriginMode("off")).toBe("off");
     expect(parseConsoleOriginMode(" Enforce ")).toBe("enforce");
-    expect(parseConsoleOriginMode("LOG")).toBe("log");
+  });
+  it("treats a leftover retired `log` value as enforce, without throwing", () => {
+    expect(parseConsoleOriginMode("log")).toBe("enforce");
+    expect(parseConsoleOriginMode(" LOG ")).toBe("enforce");
+    expect(isRetiredLogMode("LOG")).toBe(true);
+    expect(isRetiredLogMode("enforce")).toBe(false);
+    expect(isRetiredLogMode(undefined)).toBe(false);
   });
   it("throws on an unknown value", () => {
-    expect(() => parseConsoleOriginMode("block")).toThrow(/off\|log\|enforce/);
+    expect(() => parseConsoleOriginMode("block")).toThrow(/off\|enforce/);
   });
 });
 
@@ -190,35 +197,6 @@ function headersOf(i: ConsoleOriginInput): Record<string, string> {
   if (i.hasBearer) h.authorization = "Bearer t";
   return h;
 }
-
-describe("consoleOriginCheck middleware: log mode", () => {
-  for (const row of TABLE.filter((r) => r.input.method === "POST")) {
-    it(`${row.name}: always passes; logs iff the table refuses`, async () => {
-      const lines: string[] = [];
-      const app = buildApp("log", lines);
-      const res = await post(app, headersOf(row.input), row.input.path);
-      // path outside the stub routes 404s, which is still "not refused"
-      expect(res.status).not.toBe(403);
-      if (row.allowed) {
-        expect(lines).toHaveLength(0);
-      } else {
-        expect(res.status).toBe(200);
-        expect(lines).toHaveLength(1);
-        const rec = JSON.parse(lines[0] as string);
-        expect(rec).toMatchObject({
-          event: "console_origin_check",
-          mode: "log",
-          outcome: "would_refuse",
-          method: "POST",
-          route: "/admin/agents/:id/crons",
-          secFetchSite: row.input.secFetchSite,
-          origin: row.input.origin,
-          reason: row.reason,
-        });
-      }
-    });
-  }
-});
 
 describe("consoleOriginCheck middleware: enforce mode", () => {
   for (const row of TABLE.filter((r) => r.input.method === "POST")) {
@@ -277,7 +255,7 @@ describe("consoleOriginCheck middleware: off mode and origin source", () => {
 
   it("truncates an oversized Origin in the log line", async () => {
     const lines: string[] = [];
-    await post(buildApp("log", lines), {
+    await post(buildApp("enforce", lines), {
       origin: `https://${"a".repeat(500)}`,
     });
     expect(JSON.parse(lines[0] as string).origin.length).toBeLessThanOrEqual(

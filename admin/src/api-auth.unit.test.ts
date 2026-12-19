@@ -71,6 +71,7 @@ function buildApp(
       sessionSecret: SESSION_SECRET,
       agentTokenService: mockTokenService,
       adminApiKeys,
+      runtimeTokenPolicy: DEMO_RUNTIME_RULES,
     }),
   );
   app.get("/test", (c) => c.json({ ok: true, caller: c.get("caller") }));
@@ -81,18 +82,12 @@ function buildApp(
   return app;
 }
 
-// These tests exercise bearer-scope matching on demo routes that the runtime
-// allow table does not list; pin the unlisted-route mode to log so the policy
-// default (enforce) does not mask what they assert.
-const savedPolicyMode = process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
-beforeAll(() => {
-  process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "log";
-});
-afterAll(() => {
-  if (savedPolicyMode === undefined)
-    delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
-  else process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = savedPolicyMode;
-});
+// Demo /agents/** routes the runtime allow table does not list; declared here
+// as an extension would, since an undeclared runtime route is refused.
+const DEMO_RUNTIME_RULES = [
+  { method: "GET", path: "/agents/{id}/envs" },
+  { method: "POST", path: "/agents/{id}/ask" },
+];
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
@@ -1129,6 +1124,7 @@ describe("createAdminAuthMiddleware — agent cross routes", () => {
               : null,
         },
         adminApiKeys: parseAdminApiKeys(`svc:${SCOPED_TOKEN}:${AGENT_ID}`),
+        runtimeTokenPolicy: DEMO_RUNTIME_RULES,
       }),
     );
     app.post("/agents/:id/ask", (c) => c.json({ scope: c.get("scope") }));

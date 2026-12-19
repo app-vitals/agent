@@ -28,7 +28,6 @@ import {
   ruleMatches,
   runtimeTokenDecision,
   runtimeTokenDenied,
-  runtimeTokenPolicyMode,
   TOOLS_TOKEN_POLICY,
   type ToolsTokenPolicyRule,
   toolsTokenDecision,
@@ -290,7 +289,7 @@ describe("AdminExtension.runtimeTokenPolicy hook", () => {
 
   it("collected rules allow their routes in enforce mode", () => {
     spyOn(console, "warn").mockImplementation(() => {});
-    const opts = { mode: "enforce" as const, extensionRules: resolved };
+    const opts = { extensionRules: resolved };
     expect(runtimeTokenDenied("PUT", `/agents/${ID}/gizmos/g1`, opts)).toBe(
       false,
     );
@@ -317,6 +316,12 @@ const extensionRules: ToolsTokenPolicyRule[] = [
   { method: "PUT", path: "/agents/{id}/widgets/{w}", decision: "deny" },
 ];
 
+// Demo routes declared as an extension would; an undeclared runtime route is refused.
+const runtimeRules = [
+  { method: "PUT", path: "/agents/{id}/gadgets/{g}" },
+  { method: "PUT", path: "/agents/{id}/widgets/{w}" },
+];
+
 function call(app: Hono, token: string | null, method: string, path: string) {
   return app.request(path, {
     method,
@@ -325,17 +330,6 @@ function call(app: Hono, token: string | null, method: string, path: string) {
 }
 
 describe("createAdminAuthMiddleware tools-token policy", () => {
-  // These tests cover tools-token rules; pin the runtime mode to log so the
-  // undeclared demo routes stay reachable for runtime tokens.
-  const savedMode = process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
-  beforeAll(() => {
-    process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "log";
-  });
-  afterAll(() => {
-    if (savedMode === undefined)
-      delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
-    else process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = savedMode;
-  });
   const app = new Hono();
   app.use(
     "/agents/*",
@@ -343,6 +337,7 @@ describe("createAdminAuthMiddleware tools-token policy", () => {
       sessionSecret: "s".repeat(32),
       agentTokenService: tokenService,
       toolsTokenPolicy: extensionRules,
+      runtimeTokenPolicy: runtimeRules,
     }),
   );
   app.all("/agents/*", (c) => c.json({ ok: true }));
@@ -372,17 +367,6 @@ describe("createAdminAuthMiddleware tools-token policy", () => {
 });
 
 describe("createToolsTokenGuard (extension routes)", () => {
-  // These tests cover tools-token rules; pin the runtime mode to log so the
-  // undeclared demo routes stay reachable for runtime tokens.
-  const savedMode = process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
-  beforeAll(() => {
-    process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "log";
-  });
-  afterAll(() => {
-    if (savedMode === undefined)
-      delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
-    else process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = savedMode;
-  });
   const app = new Hono();
   app.use(
     "/agents/*",
@@ -390,6 +374,7 @@ describe("createToolsTokenGuard (extension routes)", () => {
       agentTokenService: tokenService,
       adminApiKeys: parseAdminApiKeys("a:admin-key:*"),
       extensionRules,
+      runtimeRules,
     }),
   );
   app.all("/agents/*", (c) => c.json({ ok: true }));
@@ -631,44 +616,33 @@ describe("resolveMintKind", () => {
   }
 });
 
-describe("runtime token policy: log vs enforce", () => {
+describe("runtime token policy", () => {
   const unlisted = ["GET", "/agents/a1/nothing"] as const;
   afterEach(() => spyOn(console, "warn").mockRestore());
 
-  it("log mode allows an unlisted route and logs it once with the caller", () => {
+  it("denies an unlisted route and logs it once with the caller", () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {});
-    expect(runtimeTokenDenied(...unlisted, { mode: "log", caller: "a1" })).toBe(
-      false,
-    );
+    expect(runtimeTokenDenied(...unlisted, { caller: "a1" })).toBe(true);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0]?.[0]).toBe(
-      '[token-policy] runtime token unlisted GET "/agents/a1/nothing" caller="a1" mode=log',
+      '[token-policy] runtime token unlisted GET "/agents/a1/nothing" caller="a1"',
     );
   });
 
-  it("enforce mode denies an unlisted route", () => {
-    spyOn(console, "warn").mockImplementation(() => {});
-    expect(runtimeTokenDenied(...unlisted, { mode: "enforce" })).toBe(true);
-  });
-
-  it("listed routes are allowed silently in both modes", () => {
+  it("listed routes are allowed silently", () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     for (const r of RUNTIME_TOKEN_POLICY) {
       const path = r.path.replace(/\{[^}]+\}/g, "x");
-      for (const mode of ["log", "enforce"] as const) {
-        expect(runtimeTokenDenied(r.method, path, { mode })).toBe(false);
-      }
+      expect(runtimeTokenDenied(r.method, path)).toBe(false);
     }
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it("every denylist entry is refused in both modes", () => {
+  it("every denylist entry is refused", () => {
     spyOn(console, "warn").mockImplementation(() => {});
     for (const r of RUNTIME_TOKEN_DENYLIST) {
       const path = r.path.replace(/\{[^}]+\}/g, "x");
-      for (const mode of ["log", "enforce"] as const) {
-        expect(runtimeTokenDenied(r.method, path, { mode })).toBe(true);
-      }
+      expect(runtimeTokenDenied(r.method, path)).toBe(true);
     }
   });
 
@@ -678,12 +652,11 @@ describe("runtime token policy: log vs enforce", () => {
       { method: "GET", path: "/agents/{id}/nothing" },
       { method: "POST", path: "/agents/{id}/envs" },
     ];
-    expect(
-      runtimeTokenDenied(...unlisted, { mode: "enforce", extensionRules: ext }),
-    ).toBe(false);
+    expect(runtimeTokenDenied(...unlisted, { extensionRules: ext })).toBe(
+      false,
+    );
     expect(
       runtimeTokenDenied("POST", "/agents/a1/envs", {
-        mode: "enforce",
         extensionRules: ext,
       }),
     ).toBe(true);
@@ -691,25 +664,7 @@ describe("runtime token policy: log vs enforce", () => {
 
   it("paths outside /agents/** are never unlisted", () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {});
-    expect(runtimeTokenDenied("POST", "/work-queue", { mode: "enforce" })).toBe(
-      false,
-    );
+    expect(runtimeTokenDenied("POST", "/work-queue")).toBe(false);
     expect(warn).not.toHaveBeenCalled();
-  });
-
-  it("mode comes from SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE, default enforce", () => {
-    const saved = process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
-    try {
-      delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
-      expect(runtimeTokenPolicyMode()).toBe("enforce");
-      process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "bogus";
-      expect(runtimeTokenPolicyMode()).toBe("enforce");
-      process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = "log";
-      expect(runtimeTokenPolicyMode()).toBe("log");
-    } finally {
-      if (saved === undefined)
-        delete process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE;
-      else process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE = saved;
-    }
   });
 });

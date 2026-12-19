@@ -135,6 +135,7 @@ import { HttpChatServiceProvisioningClient } from "./chat-service-provisioning-c
 import { SystemClock } from "./clock.ts";
 import {
   consoleOriginCheck,
+  isRetiredLogMode,
   parseConsoleOriginMode,
 } from "./console-origin-check.ts";
 import { CronRunNowService } from "./cron-run-now.ts";
@@ -622,6 +623,16 @@ export async function startAdmin(
   // Same-origin check for the console's cookie-authenticated unsafe requests
   // (enforced by default; SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK). After the
   // audit middleware so an enforced refusal is recorded as denied.
+  if (isRetiredLogMode(process.env.SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK)) {
+    console.warn(
+      "[console-origin-check] SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK=log is retired; enforcing. Use `enforce` or `off`.",
+    );
+  }
+  if (isRetiredLogMode(process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE)) {
+    console.warn(
+      "[token-policy] SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE is retired; unlisted runtime-token routes are always refused. Remove the variable.",
+    );
+  }
   root.use(
     "/admin/*",
     consoleOriginCheck({

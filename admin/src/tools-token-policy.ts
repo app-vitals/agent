@@ -660,7 +660,7 @@ export type RuntimeTokenPolicyDecision = "allow" | "deny" | "unlisted";
 /**
  * Every method and path the runtime itself calls under /agents/**, verified by
  * the drift test (tools-token-policy.drift.unit.test.ts) against runtime/*.ts.
- * Applied by runtimeTokenDenied (log-only unless SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE=enforce).
+ * Applied by runtimeTokenDenied (an unlisted route is refused).
  */
 export const RUNTIME_TOKEN_POLICY: readonly RoutePolicyRule[] = [
   { method: "GET", path: "/agents/{id}/config" },
@@ -698,24 +698,9 @@ export function runtimeTokenPolicyDecision(
     : "unlisted";
 }
 
-export type RuntimeTokenPolicyMode = "log" | "enforce";
-
-/**
- * SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE: `enforce` (default; an unlisted route
- * is denied) or `log` (an unlisted route is allowed and logged). Read per
- * call so an operator change needs no code path to refresh it.
- */
-export function runtimeTokenPolicyMode(): RuntimeTokenPolicyMode {
-  return process.env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE === "log"
-    ? "log"
-    : "enforce";
-}
-
 export interface RuntimeTokenDeniedOptions {
   /** Extension-declared runtime rules (AdminExtension.runtimeTokenPolicy). */
   extensionRules?: readonly RoutePolicyRule[];
-  /** Defaults to runtimeTokenPolicyMode(). */
-  mode?: RuntimeTokenPolicyMode;
   /** Agent id of the calling token, for the log line only. */
   caller?: string;
 }
@@ -723,9 +708,8 @@ export interface RuntimeTokenDeniedOptions {
 /**
  * Enforcement helper: true (and one log line) when a runtime-kind token must
  * be denied on method+path. An old denylist entry is always denied. A route
- * under /agents/** that no table or extension declares is "unlisted": allowed
- * with a log line in `log` mode, denied in `enforce` mode. The log lines are
- * read by the observation gate.
+ * under /agents/** that no table or extension declares is "unlisted": logged
+ * and denied.
  */
 export function runtimeTokenDenied(
   method: string,
@@ -750,12 +734,11 @@ export function runtimeTokenDenied(
   ) {
     return false;
   }
-  const mode = opts.mode ?? runtimeTokenPolicyMode();
   const caller = opts.caller ? ` caller=${JSON.stringify(opts.caller)}` : "";
   console.warn(
-    `[token-policy] runtime token unlisted ${m} ${JSON.stringify(path)}${caller} mode=${mode}`,
+    `[token-policy] runtime token unlisted ${m} ${JSON.stringify(path)}${caller}`,
   );
-  return mode === "enforce";
+  return true;
 }
 
 // ─── Matching ─────────────────────────────────────────────────────────────────
