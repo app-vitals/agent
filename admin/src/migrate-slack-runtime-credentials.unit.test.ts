@@ -40,7 +40,13 @@ describe("parseSlackMigrationArgs", () => {
       mode: "rollback",
       write: false,
     });
-    expect(parseSlackMigrationArgs(["--rollback", "--apply"])).toMatchObject({
+    expect(
+      parseSlackMigrationArgs([
+        "--rollback",
+        "--apply",
+        "--confirm-image-rollback",
+      ]),
+    ).toMatchObject({
       mode: "rollback",
       write: true,
     });
@@ -58,6 +64,20 @@ describe("parseSlackMigrationArgs", () => {
     expect(() => parseSlackMigrationArgs(["--verify", "--apply"])).toThrow(
       SlackMigrationUsageError,
     );
+    // A rollback write needs the image-rollback confirmation; the flag is
+    // valid only on a rollback write.
+    expect(() => parseSlackMigrationArgs(["--rollback", "--apply"])).toThrow(
+      SlackMigrationUsageError,
+    );
+    for (const argv of [
+      ["--confirm-image-rollback"],
+      ["--rollback", "--confirm-image-rollback"],
+      ["--apply", "--confirm-image-rollback"],
+    ]) {
+      expect(() => parseSlackMigrationArgs(argv)).toThrow(
+        SlackMigrationUsageError,
+      );
+    }
     expect(() => parseSlackMigrationArgs(["--verify", "--rollback"])).toThrow(
       SlackMigrationUsageError,
     );
@@ -167,7 +187,30 @@ describe("runSlackMigrationCli (no database)", () => {
     expect(
       await runSlackMigrationCli(["--help"], { stdout: (l) => out.push(l) }),
     ).toBe(0);
-    expect(out.join("\n")).toContain("--rollback --apply");
+    expect(out.join("\n")).toContain(
+      "--rollback --apply --confirm-image-rollback",
+    );
+    expect(out.join("\n")).toContain("Rollback order");
+  });
+
+  it("refuses --rollback --apply without the image-rollback confirmation, before touching the database", async () => {
+    const errs: string[] = [];
+    const db = new Proxy(
+      {},
+      {
+        get() {
+          throw new Error("database must not be used");
+        },
+      },
+    ) as never;
+    expect(
+      await runSlackMigrationCli(["--rollback", "--apply"], {
+        db,
+        keyHex: "a".repeat(64),
+        stderr: (l) => errs.push(l),
+      }),
+    ).toBe(2);
+    expect(errs.join("\n")).toContain("--confirm-image-rollback");
   });
 
   it("refuses a write without a valid key, before touching the database", async () => {
@@ -180,7 +223,10 @@ describe("runSlackMigrationCli (no database)", () => {
         },
       },
     ) as never;
-    for (const argv of [["--apply"], ["--rollback", "--apply"]]) {
+    for (const argv of [
+      ["--apply"],
+      ["--rollback", "--apply", "--confirm-image-rollback"],
+    ]) {
       expect(
         await runSlackMigrationCli(argv, {
           db,

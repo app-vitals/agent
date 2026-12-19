@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentConfigResponse } from "@app-vitals/agent-admin";
+import { RECORD_ONLY_CREDENTIAL_NAMES } from "@app-vitals/agent-lib/credential-source";
 import type { AgentConfigClient } from "./agent-config-client.ts";
 import { RecordedAgentConfigClient } from "./agent-config-client.ts";
 import type { EntrypointDeps } from "./entrypoint.ts";
@@ -162,6 +163,26 @@ describe("runEntrypoint — happy path", () => {
 
     expect(appliedEnv.ANTHROPIC_MODEL).toBe("claude-sonnet-4-6");
     expect(appliedEnv.CUSTOM_VAR).toBe("custom-value");
+  });
+
+  it("never applies a bundle copy of a record-only credential", async () => {
+    const configClient = new RecordedAgentConfigClient({
+      ...SAMPLE_CONFIG,
+      env: {
+        ...SAMPLE_CONFIG.env,
+        ...Object.fromEntries(
+          RECORD_ONLY_CREDENTIAL_NAMES.map((n) => [n, "bundle-leftover"]),
+        ),
+      },
+    });
+    const { deps, appliedEnv } = makeDeps(configClient);
+
+    await runEntrypoint(deps);
+
+    expect(appliedEnv.CUSTOM_VAR).toBe("custom-value");
+    for (const name of RECORD_ONLY_CREDENTIAL_NAMES) {
+      expect(appliedEnv[name]).toBeUndefined();
+    }
   });
 
   it("symlinks ~/.claude to $AGENT_HOME/dot-claude", async () => {

@@ -108,9 +108,19 @@ describeOrSkip("platform credential routes (real DB)", () => {
     otherRuntimeKey = (await tokens.create(otherAgentId, "rt", "runtime"))
       .rawToken;
     await envs.upsert(agentId, ENV);
-    service = new AgentCredentialRouteService(prisma, crypto, undefined, envs, {
-      urls: URLS,
+    // The tools token lives in the runtime credential record only.
+    const runtimeRecord = new AgentRuntimeCredentialService(prisma, crypto);
+    await runtimeRecord.set(agentId, {
+      SHIPWRIGHT_AGENT_TOOLS_API_KEY: ENV.SHIPWRIGHT_AGENT_TOOLS_API_KEY,
     });
+    service = new AgentCredentialRouteService(
+      prisma,
+      crypto,
+      undefined,
+      envs,
+      { urls: URLS },
+      runtimeRecord,
+    );
     app = createAdminApp({
       agentService: new AgentService(prisma),
       agentEnvService: envs,
@@ -242,7 +252,7 @@ describeOrSkip("platform credential routes (real DB)", () => {
     });
   });
 
-  it("the admin route resolves the tools token from the record first, bundle as fallback", async () => {
+  it("the admin route resolves the tools token from the record only, ignoring a bundle value", async () => {
     const crypto = makeTokenCrypto(KEY);
     const envs = new AgentEnvService(prisma, crypto);
     const record = new AgentRuntimeCredentialService(prisma, crypto);
@@ -257,9 +267,10 @@ describeOrSkip("platform credential routes (real DB)", () => {
     const adminValue = async () =>
       (await withRecord.listResolved(agentId)).find((r) => r.name === "admin")
         ?.credential.value;
-    // Not migrated yet: the bundle value is the fallback.
-    expect(await adminValue()).toBe(ENV.SHIPWRIGHT_AGENT_TOOLS_API_KEY);
-    // Minted or migrated into the record: the record wins.
+    // A bundle value alone is ignored.
+    await record.delete(agentId, ["SHIPWRIGHT_AGENT_TOOLS_API_KEY"]);
+    expect(await adminValue()).toBeNull();
+    // Minted or migrated into the record: the record is used.
     await record.set(agentId, {
       SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-record-secret-4",
     });

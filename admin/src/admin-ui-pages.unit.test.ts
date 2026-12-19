@@ -1309,9 +1309,25 @@ describe("renderAgentDetailPage — connect-later actions", () => {
     expect(render({})).toContain("Requires a Slack app configuration token");
   });
 
-  test("Connect Slack action is hidden once SLACK_APP_TOKEN is set", () => {
-    const html = render({ SLACK_APP_TOKEN: "xoxe.xoxp-abc" });
+  test("Connect Slack action is hidden once the record holds SLACK_APP_TOKEN", () => {
+    const html = renderAgentDetailPage(
+      AGENT,
+      {},
+      [],
+      [],
+      [],
+      [],
+      [],
+      USER_NAME,
+      true,
+      { timezone: "UTC", runtimeCredentialNames: ["SLACK_APP_TOKEN"] },
+    );
     expect(html).not.toContain("Connect Slack<");
+  });
+
+  test("Connect Slack action stays visible with only a bundle SLACK_APP_TOKEN (the runtime ignores it)", () => {
+    const html = render({ SLACK_APP_TOKEN: "xapp-abc" });
+    expect(html).toContain("Connect Slack<");
   });
 
   test("GitHub card holds the connect-github forms; Slack card holds connect-slack and the restrict form but no GitHub actions", () => {
@@ -5123,10 +5139,13 @@ describe("deriveAgentSetupSteps with the runtime credential record", () => {
     ).toBe(true);
   });
 
-  test("the bundle key still counts, and neither is not connected", () => {
+  test("a bundle-only key does not count (the runtime ignores it), and neither is not connected", () => {
     expect(
       slack(deriveAgentSetupSteps("a1", { SLACK_APP_TOKEN: "***" }, null, [])),
-    ).toBe(true);
+    ).toBe(false);
+    expect(
+      slack(deriveAgentSetupSteps("a1", { SLACK_APP_TOKEN: "***" }, null)),
+    ).toBe(false);
     expect(
       slack(deriveAgentSetupSteps("a1", {}, null, ["SLACK_BOT_TOKEN"])),
     ).toBe(false);

@@ -28,6 +28,7 @@ describeOrSkip("AgentToolsTokenService (integration)", () => {
   let prisma: PrismaClient;
   let tokens: AgentTokenService;
   let envs: AgentEnvService;
+  let record: AgentRuntimeCredentialService;
   let svc: AgentToolsTokenService;
   let errors: string[];
 
@@ -41,9 +42,13 @@ describeOrSkip("AgentToolsTokenService (integration)", () => {
     tokens = new AgentTokenService(prisma);
     envs = new AgentEnvService(prisma, identityCrypto);
     errors = [];
-    svc = new AgentToolsTokenService(tokens, envs, {
-      error: (m: string) => void errors.push(m),
-    });
+    record = new AgentRuntimeCredentialService(prisma, identityCrypto);
+    svc = new AgentToolsTokenService(
+      tokens,
+      record,
+      { error: (m: string) => void errors.push(m) },
+      envs,
+    );
   });
 
   afterEach(async () => {
@@ -58,48 +63,7 @@ describeOrSkip("AgentToolsTokenService (integration)", () => {
     ).id;
   }
 
-  it("creates a token and secret env row that validates as tools-kind, idempotently", async () => {
-    const id = await newAgent("agent-a");
-    expect(await svc.ensureToolsToken(id)).toBe("created");
-    const row = await prisma.agentEnv.findUnique({
-      where: { agentId_key: { agentId: id, key: TOOLS_TOKEN_ENV_KEY } },
-    });
-    expect(row?.secret).toBe(true);
-    const raw = await envs.getValue(id, TOOLS_TOKEN_ENV_KEY);
-    expect(await tokens.validate(raw as string)).toEqual({
-      agentId: id,
-      kind: "tools",
-    });
-    expect(await svc.ensureToolsToken(id)).toBe("unchanged");
-    expect(await prisma.agentToken.count({ where: { agentId: id } })).toBe(1);
-  });
-
-  it("repairs a revoked token", async () => {
-    const id = await newAgent("agent-a");
-    await svc.ensureToolsToken(id);
-    const [tok] = await tokens.listForAgent(id);
-    await tokens.revoke((tok as { id: string }).id, id);
-    expect(await svc.ensureToolsToken(id)).toBe("created");
-    const raw = await envs.getValue(id, TOOLS_TOKEN_ENV_KEY);
-    expect((await tokens.validate(raw as string))?.kind).toBe("tools");
-  });
-
-  it("backfill leaves the others covered when one agent fails", async () => {
-    const a = await newAgent("agent-a");
-    const b = await newAgent("agent-b");
-    const result = await svc.ensureAll([
-      { id: a },
-      { id: "missing-agent" },
-      { id: b },
-    ]);
-    expect(result.created.sort()).toEqual([a, b].sort());
-    expect(result.failed.map((f) => f.agentId)).toEqual(["missing-agent"]);
-    for (const id of [a, b]) {
-      expect(await envs.getValue(id, TOOLS_TOKEN_ENV_KEY)).not.toBeNull();
-    }
-  });
-
-  it("createAgent provisioning mints the token and env row", async () => {
+  async function createViaProvisioning(name: string): Promise<string> {
     const result = await createAgent(
       {
         agentService: new AgentService(prisma),
@@ -113,7 +77,7 @@ describeOrSkip("AgentToolsTokenService (integration)", () => {
         toolsTokenService: svc,
       } as never,
       {
-        name: "agent-created",
+        name,
         specialty: "specialist",
         accountId: await defaultAccountId(prisma),
         runtime: undefined,
@@ -127,86 +91,78 @@ describeOrSkip("AgentToolsTokenService (integration)", () => {
       },
     );
     expect(result.ok).toBe(true);
-    const id = (result as { agent: { id: string } }).agent.id;
-    const raw = await envs.getValue(id, TOOLS_TOKEN_ENV_KEY);
-    expect((await tokens.validate(raw as string))?.kind).toBe("tools");
+    return (result as { agent: { id: string } }).agent.id;
+  }
+
+  it("a new agent gets its token in the record and none in the env bundle", async () => {
+    const id = await createViaProvisioning("agent-record");
+    expect(await envs.getValue(id, TOOLS_TOKEN_ENV_KEY)).toBeNull();
+    const bundle = await envs.getConfigBundle(id);
+    expect(bundle?.env ?? {}).not.toHaveProperty(TOOLS_TOKEN_ENV_KEY);
+    const raw = (await record.resolve(id))[TOOLS_TOKEN_ENV_KEY];
+    expect(await tokens.validate(raw as string)).toEqual({
+      agentId: id,
+      kind: "tools",
+    });
+    expect(await svc.ensureToolsToken(id)).toBe("unchanged");
+    expect(await prisma.agentToken.count({ where: { agentId: id } })).toBe(1);
   });
 
-  describe("with the runtime credential record", () => {
-    let record: AgentRuntimeCredentialService;
-    let recordSvc: AgentToolsTokenService;
+  it("rotation after a revoke writes the record, not the bundle", async () => {
+    const id = await newAgent("agent-rotate");
+    await svc.ensureToolsToken(id);
+    const before = (await record.resolve(id))[TOOLS_TOKEN_ENV_KEY];
+    const [tok] = await tokens.listForAgent(id);
+    await tokens.revoke((tok as { id: string }).id, id);
+    expect(await svc.ensureToolsToken(id)).toBe("created");
+    const after = (await record.resolve(id))[TOOLS_TOKEN_ENV_KEY];
+    expect(after).not.toBe(before);
+    expect((await tokens.validate(after as string))?.kind).toBe("tools");
+    expect(await envs.getValue(id, TOOLS_TOKEN_ENV_KEY)).toBeNull();
+  });
 
-    beforeEach(() => {
-      record = new AgentRuntimeCredentialService(prisma, identityCrypto);
-      recordSvc = new AgentToolsTokenService(
-        tokens,
-        envs,
-        { error: (m: string) => void errors.push(m) },
-        record,
-      );
+  it("a valid bundle-only token is adopted into the record, not re-minted", async () => {
+    const id = await newAgent("agent-legacy");
+    const bundled = (await tokens.create(id, "tools (auto)", "tools")).rawToken;
+    await envs.patch(id, { [TOOLS_TOKEN_ENV_KEY]: bundled });
+    expect(await svc.ensureToolsToken(id)).toBe("unchanged");
+    expect((await record.resolve(id))[TOOLS_TOKEN_ENV_KEY]).toBe(bundled);
+    // One token, still valid: nothing minted, nothing orphaned.
+    expect(await prisma.agentToken.count({ where: { agentId: id } })).toBe(1);
+    expect(await tokens.validate(bundled)).toEqual({
+      agentId: id,
+      kind: "tools",
     });
+  });
 
-    it("a new agent gets its token in the record and none in the env bundle", async () => {
-      const result = await createAgent(
-        {
-          agentService: new AgentService(prisma),
-          agentToolService: new AgentToolService(prisma),
-          agentPluginService: new AgentPluginService(prisma),
-          agentMemberService: new AgentMemberService(prisma),
-          agentEnvService: envs,
-          agentCronJobService: new AgentCronJobService(prisma),
-          provisioner: { canProvision: false, provision: async () => {} },
-          specialtyRegistry: new SpecialtyTypes(),
-          toolsTokenService: recordSvc,
-        } as never,
-        {
-          name: "agent-record",
-          specialty: "specialist",
-          accountId: await defaultAccountId(prisma),
-          runtime: undefined,
-          reposRaw: undefined,
-          authorAllowlistRaw: undefined,
-          patchAuthorAllowlistRaw: undefined,
-          memberEmailsRaw: undefined,
-          restrictSlackToMembersRaw: undefined,
-          claudeCodeOauthToken: undefined,
-          anthropicApiKey: undefined,
-        },
-      );
-      expect(result.ok).toBe(true);
-      const id = (result as { agent: { id: string } }).agent.id;
-      expect(await envs.getValue(id, TOOLS_TOKEN_ENV_KEY)).toBeNull();
-      const bundle = await envs.getConfigBundle(id);
-      expect(bundle?.env ?? {}).not.toHaveProperty(TOOLS_TOKEN_ENV_KEY);
-      const raw = (await record.resolve(id))[TOOLS_TOKEN_ENV_KEY];
-      expect(await tokens.validate(raw as string)).toEqual({
-        agentId: id,
-        kind: "tools",
-      });
-      expect(await recordSvc.ensureToolsToken(id)).toBe("unchanged");
-    });
+  it("a revoked bundle-only token is not adopted: a new token is minted into the record", async () => {
+    const id = await newAgent("agent-legacy-revoked");
+    const { token, rawToken: bundled } = await tokens.create(
+      id,
+      "tools (auto)",
+      "tools",
+    );
+    await tokens.revoke(token.id, id);
+    await envs.patch(id, { [TOOLS_TOKEN_ENV_KEY]: bundled });
+    expect(await svc.ensureToolsToken(id)).toBe("created");
+    const stored = (await record.resolve(id))[TOOLS_TOKEN_ENV_KEY];
+    expect(stored).toBeTruthy();
+    expect(stored).not.toBe(bundled);
+    expect(await tokens.validate(bundled)).toBeNull();
+  });
 
-    it("rotation after a revoke writes the record, not the bundle", async () => {
-      const id = await newAgent("agent-rotate");
-      await recordSvc.ensureToolsToken(id);
-      const before = (await record.resolve(id))[TOOLS_TOKEN_ENV_KEY];
-      const [tok] = await tokens.listForAgent(id);
-      await tokens.revoke((tok as { id: string }).id, id);
-      expect(await recordSvc.ensureToolsToken(id)).toBe("created");
-      const after = (await record.resolve(id))[TOOLS_TOKEN_ENV_KEY];
-      expect(after).not.toBe(before);
-      expect((await tokens.validate(after as string))?.kind).toBe("tools");
-      expect(await envs.getValue(id, TOOLS_TOKEN_ENV_KEY)).toBeNull();
-    });
-
-    it("an existing agent with only a bundle token keeps it (no rotation)", async () => {
-      const id = await newAgent("agent-legacy");
-      await svc.ensureToolsToken(id); // the bundle-writing path, as before
-      const bundled = await envs.getValue(id, TOOLS_TOKEN_ENV_KEY);
-      expect(await recordSvc.ensureToolsToken(id)).toBe("unchanged");
-      expect(await record.names(id)).toEqual([]);
-      expect(await envs.getValue(id, TOOLS_TOKEN_ENV_KEY)).toBe(bundled);
-      expect(await prisma.agentToken.count({ where: { agentId: id } })).toBe(1);
-    });
+  it("backfill leaves the others covered when one agent fails", async () => {
+    const a = await newAgent("agent-a");
+    const b = await newAgent("agent-b");
+    const result = await svc.ensureAll([
+      { id: a },
+      { id: "missing-agent" },
+      { id: b },
+    ]);
+    expect(result.created.sort()).toEqual([a, b].sort());
+    expect(result.failed.map((f) => f.agentId)).toEqual(["missing-agent"]);
+    for (const id of [a, b]) {
+      expect((await record.resolve(id))[TOOLS_TOKEN_ENV_KEY]).toBeTruthy();
+    }
   });
 });

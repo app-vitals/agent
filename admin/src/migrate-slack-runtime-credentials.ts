@@ -10,7 +10,8 @@
  *   bun admin/src/migrate-slack-runtime-credentials.ts --apply             # copy into the record
  *   bun admin/src/migrate-slack-runtime-credentials.ts --verify            # check the copy
  *   bun admin/src/migrate-slack-runtime-credentials.ts --rollback          # preview the rollback
- *   bun admin/src/migrate-slack-runtime-credentials.ts --rollback --apply  # restore the bundle, drop the record rows
+ *   bun admin/src/migrate-slack-runtime-credentials.ts --rollback --apply --confirm-image-rollback
+ *                                                     # restore the bundle, drop the record rows
  *   bun admin/src/migrate-slack-runtime-credentials.ts --clear-bundle      # preview clearing bundle copies
  *   bun admin/src/migrate-slack-runtime-credentials.ts --clear-bundle --apply  # delete bundle copies the record holds
  *
@@ -20,11 +21,14 @@
  * --clear-bundle --apply to write) deletes a bundle copy only where the record
  * already holds that name, once every runtime reads the record.
  *
- * The env bundle is left as it is by --apply: the runtime prefers the record
- * and falls back to the bundle. A record value that already differs from the
+ * The env bundle is left as it is by --apply: the runtime reads the record
+ * only and ignores a bundle copy, which --clear-bundle removes. A record value that already differs from the
  * bundle (written by a Slack connect after the upgrade) is newer and is never
  * overwritten. Rollback writes every record value back into the bundle and
- * deletes the record rows, one transaction per agent.
+ * deletes the record rows, one transaction per agent. Images from this release
+ * on read the record only, so a rollback write would leave them with no
+ * value: it is refused unless --confirm-image-rollback says the runtime and
+ * admin images were rolled back first to a release that reads the bundle.
  *
  * Reads DATABASE_URL_SHIPWRIGHT_ADMIN and SHIPWRIGHT_ENCRYPTION_KEY. Exit
  * codes: 0 done (or nothing to do), 1 work remains, a check failed or an agent
@@ -49,7 +53,8 @@ Usage:
   migrate-slack-runtime-credentials --apply             copy bundle tokens missing from the record
   migrate-slack-runtime-credentials --verify            check every bundle token is in the record
   migrate-slack-runtime-credentials --rollback          preview the rollback (writes nothing)
-  migrate-slack-runtime-credentials --rollback --apply  restore the bundle from the record, delete the record rows
+  migrate-slack-runtime-credentials --rollback --apply --confirm-image-rollback
+                                                        restore the bundle from the record, delete the record rows
   migrate-slack-runtime-credentials --clear-bundle      preview clearing bundle copies the record holds (writes nothing)
   migrate-slack-runtime-credentials --clear-bundle --apply  delete those bundle copies (rollback restores them)
   --agent ID                                            limit to one agent (any mode)
@@ -58,6 +63,12 @@ Tokens (SLACK_BOT_TOKEN, SLACK_APP_TOKEN) are copied as they are, never
 rotated. --apply leaves the bundle unchanged and never overwrites a record
 value that differs from the bundle (the record is newer). Output carries counts
 and agent ids only, never a value.
+
+Rollback order: current runtime and admin images read these tokens from the
+record only and ignore the bundle, so deleting the record rows leaves them with
+nothing. First roll the runtime and admin images back to a release that reads
+the bundle, then run --rollback --apply with --confirm-image-rollback (refused
+without it).
 
 Writes need a valid SHIPWRIGHT_ENCRYPTION_KEY (64 hex characters).
 Reads DATABASE_URL_SHIPWRIGHT_ADMIN. See docs/encryption-at-rest.md.
@@ -81,6 +92,9 @@ export interface SlackMigrationArgs {
   help: boolean;
 }
 
+/** The flag a rollback write needs (images rolled back first). */
+export const CONFIRM_IMAGE_ROLLBACK_FLAG: string = "--confirm-image-rollback";
+
 /** Parses argv. Throws SlackMigrationUsageError on anything unknown or conflicting. */
 export function parseSlackMigrationArgs(argv: string[]): SlackMigrationArgs {
   let values: {
@@ -88,6 +102,7 @@ export function parseSlackMigrationArgs(argv: string[]): SlackMigrationArgs {
     verify?: boolean;
     rollback?: boolean;
     "clear-bundle"?: boolean;
+    "confirm-image-rollback"?: boolean;
     agent?: string;
     help?: boolean;
   };
@@ -99,6 +114,7 @@ export function parseSlackMigrationArgs(argv: string[]): SlackMigrationArgs {
         verify: { type: "boolean", default: false },
         rollback: { type: "boolean", default: false },
         "clear-bundle": { type: "boolean", default: false },
+        "confirm-image-rollback": { type: "boolean", default: false },
         agent: { type: "string" },
         help: { type: "boolean", short: "h", default: false },
       },
@@ -116,6 +132,12 @@ export function parseSlackMigrationArgs(argv: string[]): SlackMigrationArgs {
       "--verify cannot be combined with --apply or --rollback",
     );
   }
+  const confirmed = values["confirm-image-rollback"] === true;
+  if (confirmed && !(values.rollback && values.apply)) {
+    throw new SlackMigrationUsageError(
+      `${CONFIRM_IMAGE_ROLLBACK_FLAG} is only valid with --rollback --apply`,
+    );
+  }
   const clear = values["clear-bundle"] === true;
   if (clear && (values.verify || values.rollback)) {
     throw new SlackMigrationUsageError(
@@ -131,6 +153,11 @@ export function parseSlackMigrationArgs(argv: string[]): SlackMigrationArgs {
     };
   }
   if (values.rollback) {
+    if (values.apply && !confirmed && !help) {
+      throw new SlackMigrationUsageError(
+        `--rollback --apply needs ${CONFIRM_IMAGE_ROLLBACK_FLAG}: current images read the record only, so roll the runtime and admin images back to a release that reads the bundle first (see --help)`,
+      );
+    }
     return { mode: "rollback", write: values.apply === true, agentId, help };
   }
   if (values.apply) return { mode: "apply", write: true, agentId, help };

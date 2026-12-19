@@ -146,7 +146,9 @@ describeOrSkip("migrate-slack-runtime-credentials", () => {
       "SLACK_BOT_TOKEN",
     ]);
 
-    expect(await runFor(["--rollback", "--apply"])).toBe(0);
+    expect(
+      await runFor(["--rollback", "--apply", "--confirm-image-rollback"]),
+    ).toBe(0);
     expect(await record.names(one)).toEqual([]);
     expect(await record.names(two)).toEqual([]);
     const restored = await bundleOf(one);

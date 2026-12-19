@@ -22,8 +22,8 @@ export const SECRET_ENV_VARS = [
   "SLACK_CLIENT_SECRET",
   "SLACK_ADMIN_TOKEN",
   "SHIPWRIGHT_AGENT_API_KEY",
-  // Tools-kind agent token minted by admin and stored in the agent's env
-  // bundle; the runtime hands it to the model's process.
+  // Tools-kind agent token minted by admin and stored in the runtime-only
+  // record; a leftover bundle copy is still masked.
   "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
   "SHIPWRIGHT_TASK_STORE_TOKEN",
   "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
@@ -44,7 +44,8 @@ export const SECRET_ENV_VARS = [
   // var name (chat-side vs. admin-side).
   "SHIPWRIGHT_CHAT_PUSH_WEBHOOK_TOKEN",
   "GOOGLE_CLIENT_SECRET",
-  // Voice provider keys, written onto the agent pod when voice is configured.
+  // Voice provider keys, held in the runtime-only record; a leftover bundle
+  // copy is still masked.
   "GROQ_API_KEY",
   "ELEVENLABS_API_KEY",
 ] as const;

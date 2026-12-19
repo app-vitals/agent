@@ -130,14 +130,14 @@ describe("buildVoiceConfig — live env (COS-62.1)", () => {
   });
 });
 
-describe("voice keys: record first, bundle fallback", () => {
+describe("voice keys: record only, a bundle value is ignored", () => {
   const bundle = {
     GROQ_API_KEY: "groq-bundle",
     ELEVENLABS_API_KEY: "xi-bundle",
     ELEVENLABS_VOICE_ID: "voice-1",
   };
 
-  test("the record value wins over the bundle value", () => {
+  test("the record value is used, not the bundle value", () => {
     const cfg = buildVoiceConfig(
       withRuntimeCredentials(bundle, {
         GROQ_API_KEY: "groq-record",
@@ -149,14 +149,15 @@ describe("voice keys: record first, bundle fallback", () => {
     expect(cfg.voiceId).toBe("voice-1");
   });
 
-  test("the bundle is used when there is no record or the value is empty", () => {
+  test("a bundle value is ignored when there is no record or the value is empty", () => {
     for (const record of [{}, { GROQ_API_KEY: "" }] as Record<
       string,
       string
     >[]) {
       const cfg = buildVoiceConfig(withRuntimeCredentials(bundle, record));
-      expect(cfg.groqApiKey).toBe("groq-bundle");
-      expect(cfg.elevenLabsApiKey).toBe("xi-bundle");
+      expect(cfg.groqApiKey).toBeUndefined();
+      expect(cfg.elevenLabsApiKey).toBeUndefined();
+      expect(cfg.voiceId).toBe("voice-1");
     }
   });
 

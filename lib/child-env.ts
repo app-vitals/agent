@@ -13,9 +13,11 @@ import type { SECRET_ENV_VARS } from "./secret-env-vars.ts";
 type SecretEnvVar = (typeof SECRET_ENV_VARS)[number];
 
 /**
- * Vars only the runtime consumes: credentials for the runtime's own Slack,
- * GitHub App and voice integrations, plus the Sentry client DSN. Never passed
- * to a child. Entries are secret-shaped (and so also in SECRET_ENV_VARS)
+ * Vars only the runtime consumes: the Slack, voice and task-store admin token
+ * credentials (which now live only in the runtime credential record, so a
+ * value here is a leftover bundle copy stripped from a child's env), legacy
+ * GitHub App keys, and the Sentry client DSN. Never passed to a child. This
+ * denylist stays as the fallback for operator vars. Entries are secret-shaped (and so also in SECRET_ENV_VARS)
  * except SENTRY_DSN, a client DSN that is not secret but must not let a spawned
  * session (or any `bun test` it runs) build a real Sentry client.
  */

@@ -10,6 +10,7 @@
  * coding/ (AEP-3.2) and are mounted by the coding AdminExtension.
  */
 
+import { RECORD_ONLY_CREDENTIAL_NAMES } from "@app-vitals/agent-lib/credential-source";
 import { PROGRESS_LABELS } from "@app-vitals/agent-lib/progress-phases";
 import { getOwnerAgentSpecialty } from "./account-agent-create.ts";
 import {
@@ -1197,24 +1198,26 @@ export interface AgentSetupStep {
 }
 
 /**
- * The env keys with the runtime credential record's names added (masked), so
- * a connect signal sees a token stored in either place.
+ * The env keys a connect signal checks: the env bundle minus the record-only
+ * credential names (a leftover bundle copy the runtime ignores), plus the
+ * runtime credential record's names (masked). So SLACK_APP_TOKEN counts only
+ * when the record holds it, while GH_TOKEN still comes from the bundle.
  */
 function withRuntimeCredentialNames<T>(
   envVars: Record<string, T>,
   names: readonly string[] | undefined,
 ): Record<string, T | string> {
-  if (!names || names.length === 0) return envVars;
   const out: Record<string, T | string> = { ...envVars };
-  for (const name of names) if (!(name in out)) out[name] = "***";
+  for (const name of RECORD_ONLY_CREDENTIAL_NAMES) delete out[name];
+  for (const name of names ?? []) if (!(name in out)) out[name] = "***";
   return out;
 }
 
 /**
  * Setup steps derived from the agent's env keys and GitHub App, the same
- * signals the agent page connect cards hide on: SLACK_APP_TOKEN for Slack
- * (env bundle or runtime credential record), a GitHub App row or GH_TOKEN for
- * GitHub. Pure and stateless.
+ * signals the agent page connect cards hide on: SLACK_APP_TOKEN in the runtime
+ * credential record for Slack (a bundle copy does not count), a GitHub App row
+ * or GH_TOKEN for GitHub. Pure and stateless.
  */
 export function deriveAgentSetupSteps(
   agentId: string,

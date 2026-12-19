@@ -65,6 +65,13 @@ describeOrSkip("AccountTrialWarningSweeper (integration)", () => {
           return env ? { env, agentId, allowedTools: [] } : null;
         },
       },
+      // The bot token lives in the runtime credential record only.
+      runtimeCredentials: {
+        resolve: async (agentId: string): Promise<Record<string, string>> => {
+          const token = slackEnv.get(agentId)?.SLACK_BOT_TOKEN;
+          return token ? { SLACK_BOT_TOKEN: token } : {};
+        },
+      },
       sendSlackMessage: async (p) => {
         sends.push(p);
         return sendOk(p);

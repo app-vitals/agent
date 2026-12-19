@@ -69,12 +69,9 @@ describeOrSkip("migrate-tools-token-credential", () => {
       .rawToken;
     await envs.patch(legacy, { [NAME]: legacyToken, OTHER: "kept" });
     // An agent provisioned after: the token is minted into the record only.
-    await new AgentToolsTokenService(
-      tokens,
-      envs,
-      console,
-      record,
-    ).ensureToolsToken(fresh);
+    await new AgentToolsTokenService(tokens, record, console).ensureToolsToken(
+      fresh,
+    );
   });
 
   afterEach(async () => {
@@ -115,7 +112,9 @@ describeOrSkip("migrate-tools-token-credential", () => {
     // Rollback restores the bundle value and drops the record row.
     expect(await run(["--rollback"], legacy)).toBe(0);
     expect(await record.names(legacy)).toEqual([NAME]);
-    expect(await run(["--rollback", "--apply"], legacy)).toBe(0);
+    expect(
+      await run(["--rollback", "--apply", "--confirm-image-rollback"], legacy),
+    ).toBe(0);
     expect((await bundleOf(legacy))[NAME]).toBe(legacyToken);
     expect(await record.names(legacy)).toEqual([]);
 

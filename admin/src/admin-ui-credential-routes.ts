@@ -15,6 +15,9 @@
 import {
   CUSTOM_PLATFORM_SOURCE_NAMES,
   credentialSourceTokenVar,
+  PLATFORM_SOURCE_PREFIX,
+  platformCredentialSource,
+  platformRecordName,
 } from "@app-vitals/agent-lib/credential-source";
 import { escapeHtml } from "./admin-ui-styles.ts";
 import {
@@ -67,13 +70,19 @@ export function toCredentialRouteItem(
     available = input.hasGithubApp || input.envKeys.has("GH_TOKEN");
   else if (source === "literal") available = view.hasLiteral;
   else {
-    // `platform:NAME`: the env var that holds the token, or the runtime
-    // credential record backing it.
-    const tokenVar = credentialSourceTokenVar(source);
-    available =
-      tokenVar !== null &&
-      (input.envKeys.has(tokenVar) ||
-        input.runtimeCredentialNames?.has(tokenVar) === true);
+    // `platform:NAME`: a record-backed source (slack-bot, groq, elevenlabs,
+    // admin) is resolved from the runtime credential record only, so a
+    // leftover bundle copy does not count; the others read the env var.
+    const platform = source.startsWith(PLATFORM_SOURCE_PREFIX)
+      ? platformCredentialSource(source.slice(PLATFORM_SOURCE_PREFIX.length))
+      : null;
+    const recordName = platform ? platformRecordName(platform) : null;
+    if (recordName !== null)
+      available = input.runtimeCredentialNames?.has(recordName) === true;
+    else {
+      const tokenVar = credentialSourceTokenVar(source);
+      available = tokenVar !== null && input.envKeys.has(tokenVar);
+    }
   }
   return {
     id: view.id,

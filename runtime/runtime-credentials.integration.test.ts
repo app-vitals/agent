@@ -6,8 +6,8 @@
  * `runtime-credentials/resolved`, the runtime's RuntimeCredentialSource fetches
  * it, the result is laid over the env bundle as syncConfig() does, and Slack
  * startup (startSlackIfPossible with fake Bolt/WebClient) runs from that env.
- * Covers a migrated agent (record only), an unmigrated agent (bundle only) and
- * a reinstall after migration (record wins over a stale bundle).
+ * Covers a migrated agent (record only), an agent with only a leftover bundle
+ * copy (ignored) and a reinstall after migration (a bundle value is ignored).
  *
  * Requires DATABASE_URL_ADMIN_TEST to be set; skips otherwise.
  */
@@ -130,30 +130,26 @@ describeOrSkip("runtime resolution of the Slack tokens", () => {
     });
   });
 
-  it("an unmigrated agent (bundle only) starts Slack from the bundle", async () => {
+  it("a bundle-only value is ignored: Slack is not started", async () => {
     await envs.patch(agentId, {
       SLACK_BOT_TOKEN: "xoxb-bundle-sprocket",
       SLACK_APP_TOKEN: "xapp-bundle-sprocket",
     });
     const { ok, started } = await syncAndStart();
-    expect(ok).toBe(true);
-    expect(started).toEqual({
-      botToken: "xoxb-bundle-sprocket",
-      appToken: "xapp-bundle-sprocket",
-    });
+    expect(ok).toBe(false);
+    expect(started).toBeUndefined();
   });
 
-  it("the record wins over a stale bundle value, per name", async () => {
+  it("the record wins and a leftover bundle value is ignored, per name", async () => {
     await envs.patch(agentId, {
       SLACK_BOT_TOKEN: "xoxb-stale-sprocket",
       SLACK_APP_TOKEN: "xapp-bundle-sprocket",
     });
     await record.set(agentId, { SLACK_BOT_TOKEN: "xoxb-fresh-sprocket" });
-    const { started } = await syncAndStart();
-    expect(started).toEqual({
-      botToken: "xoxb-fresh-sprocket",
-      appToken: "xapp-bundle-sprocket",
-    });
+    const { ok, started } = await syncAndStart();
+    // The app token only has a bundle copy, so Slack cannot start.
+    expect(ok).toBe(false);
+    expect(started).toBeUndefined();
   });
 
   it("neither store has the tokens: Slack is not started", async () => {

@@ -123,6 +123,7 @@ import {
 } from "./repo-access-probe.ts";
 import {
   RuntimeCredentialSource,
+  createIgnoredBundleCredentialWarner,
   withRuntimeCredentials,
 } from "./runtime-credentials.ts";
 import {
@@ -542,14 +543,18 @@ export async function startAgent(
     };
     let bundleVoiceKeys = new Set<string>();
     // Runtime-only credentials (Slack tokens, voice keys, the tools token):
-    // the record wins over the env bundle, which stays the fallback until the
-    // agent is migrated.
+    // read from the record only; a bundle value
+    // under these names is ignored.
     const runtimeCredentialSource = new RuntimeCredentialSource({
       apiUrl: config.shipwright.apiUrl ?? "",
       agentId,
       apiKey: config.shipwright.apiKey ?? "",
     });
 
+    // Names (never values) of bundle copies dropped with no record value,
+    // logged once per process so an unmigrated agent says why Slack, voice
+    // or admin calls are missing.
+    const warnIgnoredBundleCredentials = createIgnoredBundleCredentialWarner();
     const pluginSyncGate = createPluginSyncGate();
     async function syncConfig() {
       if (!runtimeClient || !agentId) return;
@@ -563,9 +568,11 @@ export async function startAgent(
         // from the record are laid over the bundle (record first).
         // The voice revert works on the merged env too: a voice key that only
         // the record supplies (bundle copy removed) must not be reverted.
+        const runtimeCredentials = await runtimeCredentialSource.refresh();
+        warnIgnoredBundleCredentials(bundle.env, runtimeCredentials);
         const effectiveEnv = withRuntimeCredentials(
           bundle.env,
-          await runtimeCredentialSource.refresh(),
+          runtimeCredentials,
         );
         const changed = applyEnvToProcess(effectiveEnv);
         changed.push(

@@ -5,9 +5,13 @@ import {
 } from "./admin-ui-pages.ts";
 
 const APP = { appId: "1", slug: null, clientId: null, installationId: null };
-const state = (env: Record<string, unknown>, hasApp = false) =>
+const state = (
+  env: Record<string, unknown>,
+  hasApp = false,
+  record: string[] = [],
+) =>
   Object.fromEntries(
-    deriveAgentSetupSteps("a1", env, hasApp ? APP : null).map((s) => [
+    deriveAgentSetupSteps("a1", env, hasApp ? APP : null, record).map((s) => [
       s.id,
       s.connected,
     ]),
@@ -15,16 +19,21 @@ const state = (env: Record<string, unknown>, hasApp = false) =>
 
 describe("deriveAgentSetupSteps", () => {
   it.each([
-    [{}, false, false, false],
-    [{ SLACK_APP_TOKEN: "x" }, false, true, false],
-    [{}, true, false, true],
-    [{ GH_TOKEN: "t" }, false, false, true],
-    [{ GH_TOKEN: "t" }, true, false, true],
-    [{ SLACK_APP_TOKEN: "x" }, true, true, true],
-    [{ SLACK_APP_TOKEN: "x", GH_TOKEN: "t" }, false, true, true],
-  ])("env %j app=%p -> slack=%p github=%p", (env, hasApp, slack, github) => {
-    expect(state(env, hasApp)).toEqual({ slack, github });
-  });
+    [{}, false, [], false, false],
+    [{}, false, ["SLACK_APP_TOKEN"], true, false],
+    // A bundle-only SLACK_APP_TOKEN is ignored by the runtime, so not connected.
+    [{ SLACK_APP_TOKEN: "x" }, false, [], false, false],
+    [{}, true, [], false, true],
+    [{ GH_TOKEN: "t" }, false, [], false, true],
+    [{ GH_TOKEN: "t" }, true, [], false, true],
+    [{}, true, ["SLACK_APP_TOKEN"], true, true],
+    [{ GH_TOKEN: "t" }, false, ["SLACK_APP_TOKEN"], true, true],
+  ])(
+    "env %j app=%p record=%j -> slack=%p github=%p",
+    (env, hasApp, record, slack, github) => {
+      expect(state(env, hasApp, record)).toEqual({ slack, github });
+    },
+  );
 
   it("links each step to the agent's access section", () => {
     for (const s of deriveAgentSetupSteps("a/1", {})) {
@@ -51,7 +60,7 @@ describe("renderAgentSetupPage", () => {
     const html = renderAgentSetupPage(
       "u@x.com",
       agent,
-      deriveAgentSetupSteps("a1", { SLACK_APP_TOKEN: "x", GH_TOKEN: "t" }),
+      deriveAgentSetupSteps("a1", { GH_TOKEN: "t" }, null, ["SLACK_APP_TOKEN"]),
     );
     expect(html).toContain("All set");
     expect(html).toContain('href="/admin/agents/a1"');

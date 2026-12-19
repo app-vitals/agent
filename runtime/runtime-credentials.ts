@@ -6,32 +6,80 @@
  * with the runtime-kind key (admin/src/agent-runtime-credentials.ts), the same
  * way the MCP proxy fetches `mcp-servers/resolved`.
  *
- * Resolution order: a non-empty record value wins; otherwise the env bundle
- * value is used (withRuntimeCredentials). syncConfig() applies the merged env
- * to process.env, so every reader of SLACK_BOT_TOKEN/SLACK_APP_TOKEN (Slack
- * startup, the Slack MCP backend) sees the record value when there is one and
- * the bundle value until the agent is migrated. The same holds for the tools
- * token (SHIPWRIGHT_AGENT_TOOLS_API_KEY), which lib/child-env.ts maps to the
+ * The record is the only source: withRuntimeCredentials drops any bundle
+ * value under a record-only name (RECORD_ONLY_CREDENTIAL_NAMES) and lays the
+ * record values over what is left. syncConfig() applies the result to
+ * process.env, so every reader of SLACK_BOT_TOKEN/SLACK_APP_TOKEN (Slack
+ * startup, the Slack MCP backend), the voice keys and the task-store admin
+ * token sees the record value or nothing. The same holds for the tools token
+ * (SHIPWRIGHT_AGENT_TOOLS_API_KEY), which lib/child-env.ts maps to the
  * model's SHIPWRIGHT_AGENT_API_KEY.
  *
  * Log lines carry a status code at most, never a value.
  */
 
+import {
+  RECORD_ONLY_CREDENTIAL_NAMES,
+  withoutRecordOnlyCredentials,
+} from "@app-vitals/agent-lib/credential-source";
+
 export type RuntimeCredentialValues = Record<string, string>;
 
 /**
- * The env a reader should use: the bundle env with every non-empty record
- * value laid over it. Record first, bundle as the fallback. Pure.
+ * The env a reader should use: the bundle env minus the record-only names,
+ * with every non-empty record value laid over it. A bundle value under a
+ * record-only name is ignored. Pure.
  */
 export function withRuntimeCredentials(
   bundleEnv: Readonly<Record<string, string>>,
   record: Readonly<RuntimeCredentialValues>,
 ): Record<string, string> {
-  const out: Record<string, string> = { ...bundleEnv };
+  const out = withoutRecordOnlyCredentials(bundleEnv);
   for (const [name, value] of Object.entries(record)) {
     if (typeof value === "string" && value !== "") out[name] = value;
   }
   return out;
+}
+
+/**
+ * The record-only names whose bundle copy is dropped with no record value to
+ * replace it: an agent that has not run the migration for them. Pure.
+ */
+export function ignoredBundleCredentialNames(
+  bundleEnv: Readonly<Record<string, string>>,
+  record: Readonly<RuntimeCredentialValues>,
+): string[] {
+  return RECORD_ONLY_CREDENTIAL_NAMES.filter(
+    (name) => !!bundleEnv[name] && !record[name],
+  );
+}
+
+/** Warns about ignored bundle copies (see ignoredBundleCredentialNames). */
+export type IgnoredBundleCredentialWarner = (
+  bundleEnv: Readonly<Record<string, string>>,
+  record: Readonly<RuntimeCredentialValues>,
+) => void;
+
+/**
+ * A warner that logs each ignored name once for its lifetime (create one per
+ * process). The line carries names only, never a value, and points at the
+ * migration scripts that copy the bundle values into the record.
+ */
+export function createIgnoredBundleCredentialWarner(
+  log: (message: string) => void = (m) => console.warn(m),
+): IgnoredBundleCredentialWarner {
+  const warned = new Set<string>();
+  return (bundleEnv, record) => {
+    const names = ignoredBundleCredentialNames(bundleEnv, record).filter(
+      (n) => !warned.has(n),
+    );
+    if (names.length === 0) return;
+    for (const n of names) warned.add(n);
+    log(
+      `[runtime-credentials] ignoring env bundle value(s) with no runtime credential record value: ${names.join(", ")}. ` +
+        "The runtime reads these from the record only; run the admin migrate-*-credential(s) scripts with --apply (docs/encryption-at-rest.md).",
+    );
+  };
 }
 
 function isStringRecord(v: unknown): v is RuntimeCredentialValues {
@@ -54,7 +102,7 @@ export interface RuntimeCredentialSourceOptions {
 
 /**
  * Fetches the record and remembers the last good answer, so a failed fetch
- * keeps the current values instead of falling back to a stale bundle value.
+ * keeps the current values.
  */
 export class RuntimeCredentialSource {
   private readonly url: string;

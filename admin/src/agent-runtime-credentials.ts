@@ -12,10 +12,11 @@
  * must be on RUNTIME_CREDENTIAL_NAMES. Values never appear in an error message
  * or log line.
  *
- * While the env bundle fallback exists, the runtime prefers a record value and
- * falls back to the bundle (runtime/runtime-credentials.ts).
+ * The record is the only source for these names: the runtime and admin ignore
+ * a bundle value under them (runtime/runtime-credentials.ts).
  */
 
+import { withoutRecordOnlyCredentials } from "@app-vitals/agent-lib/credential-source";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 import { ApiError, UnprocessableEntityError } from "./errors.ts";
@@ -42,8 +43,8 @@ export const VOICE_RUNTIME_CREDENTIAL_NAMES: readonly string[] = [
 
 /**
  * The task-store admin token. Only the runtime reads it, so it lives in the
- * record; the env bundle copy stays as the fallback until it is cleared
- * (migrate-task-store-admin-token-credential.ts).
+ * record; a leftover env bundle copy is ignored and can be cleared with
+ * migrate-task-store-admin-token-credential.ts.
  */
 export const TASK_STORE_ADMIN_TOKEN_CREDENTIAL_NAMES: readonly string[] = [
   "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
@@ -52,9 +53,9 @@ export const TASK_STORE_ADMIN_TOKEN_CREDENTIAL_NAMES: readonly string[] = [
 /**
  * The agent's tools-kind token (SHIPWRIGHT_AGENT_TOOLS_API_KEY). Admin mints
  * and rotates it into the record (agent-tools-token.ts); the runtime hands it
- * to the model's process as SHIPWRIGHT_AGENT_API_KEY (lib/child-env.ts). An
- * env bundle copy is the fallback until it is cleared
- * (migrate-tools-token-credential.ts).
+ * to the model's process as SHIPWRIGHT_AGENT_API_KEY (lib/child-env.ts). A
+ * leftover env bundle copy is ignored and can be cleared with
+ * migrate-tools-token-credential.ts.
  */
 export const TOOLS_TOKEN_CREDENTIAL_NAMES: readonly string[] = [
   "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
@@ -117,14 +118,15 @@ export function validateRuntimeCredentialValues(
 }
 
 /**
- * The env a reader should use: the bundle env with every non-empty record
- * value laid over it (record first, bundle as the fallback). Pure.
+ * The env a reader should use: the bundle env minus the record-only names,
+ * with every non-empty record value laid over it. A bundle value under a
+ * record name is ignored. Pure.
  */
 export function withRuntimeCredentials(
   bundleEnv: Readonly<Record<string, string>> | undefined,
   record: Readonly<Record<string, string>> | undefined,
 ): Record<string, string> {
-  const out: Record<string, string> = { ...(bundleEnv ?? {}) };
+  const out = withoutRecordOnlyCredentials(bundleEnv ?? {});
   for (const [name, value] of Object.entries(record ?? {})) {
     if (value) out[name] = value;
   }
@@ -133,7 +135,7 @@ export function withRuntimeCredentials(
 
 /**
  * The record's decrypted values for an admin-side reader, or `{}` when no
- * record is configured or it cannot be read (the bundle stays the fallback).
+ * record is configured or it cannot be read.
  */
 export async function resolveRuntimeCredentialsOrEmpty(
   service: Pick<AgentRuntimeCredentialService, "resolve"> | undefined,

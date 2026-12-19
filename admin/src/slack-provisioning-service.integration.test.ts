@@ -199,9 +199,8 @@ function makeService(opts?: {
     ...(opts?.slackConfigTokens
       ? { slackConfigTokens: opts.slackConfigTokens }
       : {}),
-    ...(opts?.runtimeCredentials
-      ? { runtimeCredentials: opts.runtimeCredentials }
-      : {}),
+    runtimeCredentials:
+      opts?.runtimeCredentials ?? new FakeRuntimeCredentials(),
   });
 }
 
@@ -582,7 +581,12 @@ describe("SlackProvisioningService.completeConnect", () => {
   it("valid state token + code → exchanges OAuth code (cassette) and stores SLACK_BOT_TOKEN, returns needs_app_token", async () => {
     const patchCalls: PatchCall[] = [];
     const updateFieldsCalls: UpdateFieldsCall[] = [];
-    const service = makeService({ patchCalls, updateFieldsCalls });
+    const runtimeCredentials = new FakeRuntimeCredentials();
+    const service = makeService({
+      patchCalls,
+      updateFieldsCalls,
+      runtimeCredentials,
+    });
     const token = await makeProvisionStateToken();
 
     const result = await service.completeConnect(
@@ -595,11 +599,14 @@ describe("SlackProvisioningService.completeConnect", () => {
     if (result.outcome !== "needs_app_token") throw new Error("wrong outcome");
     expect(result.agentId).toBe(AGENT_ID);
 
-    expect(patchCalls.length).toBe(1);
-    expect(patchCalls[0].env.SLACK_BOT_TOKEN).toBe(
-      "xoxb-test-cassette-bot-token",
-    );
-    expect(patchCalls[0].secretKeys).toContain("SLACK_BOT_TOKEN");
+    expect(runtimeCredentials.setCalls).toEqual([
+      {
+        agentId: AGENT_ID,
+        values: { SLACK_BOT_TOKEN: "xoxb-test-cassette-bot-token" },
+      },
+    ]);
+    // The env bundle is never written.
+    expect(patchCalls).toEqual([]);
   });
 
   it("valid state token + code → resolves the bot's own user id via auth.test (cassette) and persists it via agentService.updateFields", async () => {
@@ -630,20 +637,16 @@ describe("SlackProvisioningService.completeConnect", () => {
     });
   });
 
-  it("reinstall (SLACK_APP_TOKEN already set) → returns reinstalled outcome, still resolves and persists slackId via auth.test", async () => {
+  it("reinstall (SLACK_APP_TOKEN already in the record) → returns reinstalled outcome, still resolves and persists slackId via auth.test", async () => {
     const patchCalls: PatchCall[] = [];
     const updateFieldsCalls: UpdateFieldsCall[] = [];
     const service = makeService({
       patchCalls,
       updateFieldsCalls,
-      getConfigBundle: async () => ({
-        env: {
-          SLACK_BOT_TOKEN: "xoxb-old",
-          SLACK_APP_TOKEN: "xapp-existing",
-        },
-        agentId: AGENT_ID,
-        allowedTools: [],
-      }),
+      runtimeCredentials: new FakeRuntimeCredentials([
+        "SLACK_BOT_TOKEN",
+        "SLACK_APP_TOKEN",
+      ]),
     });
     const token = await makeProvisionStateToken();
 
@@ -665,7 +668,7 @@ describe("SlackProvisioningService.completeConnect", () => {
     });
   });
 
-  it("with the runtime credential record → stores SLACK_BOT_TOKEN there and still in the env bundle (older runtime images read only the bundle)", async () => {
+  it("stores SLACK_BOT_TOKEN in the record only, never the env bundle", async () => {
     const patchCalls: PatchCall[] = [];
     const runtimeCredentials = new FakeRuntimeCredentials();
     const service = makeService({ patchCalls, runtimeCredentials });
@@ -683,11 +686,7 @@ describe("SlackProvisioningService.completeConnect", () => {
         values: { SLACK_BOT_TOKEN: "xoxb-test-cassette-bot-token" },
       },
     ]);
-    expect(patchCalls).toHaveLength(1);
-    expect(patchCalls[0].env).toEqual({
-      SLACK_BOT_TOKEN: "xoxb-test-cassette-bot-token",
-    });
-    expect(patchCalls[0].secretKeys).toContain("SLACK_BOT_TOKEN");
+    expect(patchCalls).toEqual([]);
   });
 
   it("reinstall detected from the record alone (bundle has no SLACK_APP_TOKEN)", async () => {
@@ -702,7 +701,7 @@ describe("SlackProvisioningService.completeConnect", () => {
     expect(result.outcome).toBe("reinstalled");
   });
 
-  it("reinstall detected from the bundle alone while the record is configured but empty", async () => {
+  it("a bundle SLACK_APP_TOKEN does not make a connect a reinstall (the runtime ignores it)", async () => {
     const service = makeService({
       runtimeCredentials: new FakeRuntimeCredentials(),
       getConfigBundle: async () => ({
@@ -716,7 +715,7 @@ describe("SlackProvisioningService.completeConnect", () => {
       "valid-oauth-code",
       CONNECT_SLACK_CALLBACK,
     );
-    expect(result.outcome).toBe("reinstalled");
+    expect(result.outcome).toBe("needs_app_token");
   });
 
   it("missing state cookie → invalid_state outcome, no Slack call, no env write", async () => {
@@ -871,7 +870,12 @@ describe("SlackProvisioningService.saveAppToken", () => {
   it("valid xapp- token → stores SLACK_APP_TOKEN and reconciles system crons", async () => {
     const patchCalls: PatchCall[] = [];
     const reconcileCalls: string[] = [];
-    const service = makeService({ patchCalls, reconcileCalls });
+    const runtimeCredentials = new FakeRuntimeCredentials();
+    const service = makeService({
+      patchCalls,
+      reconcileCalls,
+      runtimeCredentials,
+    });
 
     const result = await service.saveAppToken(
       AGENT_ID,
@@ -882,15 +886,17 @@ describe("SlackProvisioningService.saveAppToken", () => {
     if (!result.ok) throw new Error("expected ok result");
     expect(result.agentId).toBe(AGENT_ID);
 
-    expect(patchCalls.length).toBe(1);
-    expect(patchCalls[0].env.SLACK_APP_TOKEN).toBe(
-      "xapp-1-TEST-fake-socket-token",
-    );
-    expect(patchCalls[0].secretKeys).toContain("SLACK_APP_TOKEN");
+    expect(runtimeCredentials.setCalls).toEqual([
+      {
+        agentId: AGENT_ID,
+        values: { SLACK_APP_TOKEN: "xapp-1-TEST-fake-socket-token" },
+      },
+    ]);
+    expect(patchCalls).toEqual([]);
     expect(reconcileCalls).toContain(AGENT_ID);
   });
 
-  it("with the runtime credential record → stores SLACK_APP_TOKEN there and still in the env bundle (older runtime images read only the bundle)", async () => {
+  it("stores SLACK_APP_TOKEN in the record only, never the env bundle", async () => {
     const patchCalls: PatchCall[] = [];
     const reconcileCalls: string[] = [];
     const runtimeCredentials = new FakeRuntimeCredentials();
@@ -912,11 +918,7 @@ describe("SlackProvisioningService.saveAppToken", () => {
         values: { SLACK_APP_TOKEN: "xapp-1-TEST-fake-socket-token" },
       },
     ]);
-    expect(patchCalls).toHaveLength(1);
-    expect(patchCalls[0].env).toEqual({
-      SLACK_APP_TOKEN: "xapp-1-TEST-fake-socket-token",
-    });
-    expect(patchCalls[0].secretKeys).toContain("SLACK_APP_TOKEN");
+    expect(patchCalls).toEqual([]);
     expect(reconcileCalls).toContain(AGENT_ID);
   });
 
@@ -1007,6 +1009,7 @@ describeDbOrSkip(
         sessionSecret: SESSION_SECRET,
         appBaseUrl: APP_BASE_URL,
         secretEnvVars: new Set(["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"]),
+        runtimeCredentials: new FakeRuntimeCredentials(),
       });
     }
 

@@ -45,8 +45,9 @@ export interface AccountTrialWarningSweeperDeps {
   >;
   agentEnvService: Pick<AgentEnvService, "getConfigBundle">;
   /**
-   * Optional runtime credential record: its SLACK_BOT_TOKEN wins over the
-   * env bundle's. Absent reads the bundle only.
+   * Optional runtime credential record: the only source of SLACK_BOT_TOKEN
+   * (an env bundle value is ignored). Absent means no bot token, so no
+   * Slack warning is sent.
    */
   runtimeCredentials?: Pick<AgentRuntimeCredentialService, "resolve">;
   /** Defaults to sendTrialExpiryWarning (real @slack/web-api client). */
