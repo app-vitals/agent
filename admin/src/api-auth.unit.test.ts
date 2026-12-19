@@ -6,7 +6,7 @@
  * No real DB, no real JWT library calls beyond what Hono's own helpers do.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import type { Caller } from "@app-vitals/agent-lib/request-context";
 import { Hono } from "hono";
 import { sign } from "hono/jwt";
