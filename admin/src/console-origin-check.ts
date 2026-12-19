@@ -74,6 +74,27 @@ export function isRetiredLogMode(raw: string | undefined): boolean {
   return (raw ?? "").trim().toLowerCase() === "log";
 }
 
+/**
+ * Boot-time warnings for a leftover retired `log` in the console origin check
+ * or the runtime-token policy mode. Called from admin-boot.ts with
+ * `process.env` and `console.warn`.
+ */
+export function warnRetiredSecurityModes(
+  env: Record<string, string | undefined>,
+  warn: (message: string) => void,
+): void {
+  if (isRetiredLogMode(env.SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK)) {
+    warn(
+      "[console-origin-check] SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK=log is retired; enforcing. Use `enforce` or `off`.",
+    );
+  }
+  if (isRetiredLogMode(env.SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE)) {
+    warn(
+      "[token-policy] SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE is retired; unlisted runtime-token routes are always refused. Remove the variable.",
+    );
+  }
+}
+
 /** Pure decision for one request; the mode is applied by the middleware. */
 export function decideConsoleOrigin(
   input: ConsoleOriginInput,

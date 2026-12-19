@@ -13,6 +13,7 @@ import {
   decideConsoleOrigin,
   isRetiredLogMode,
   parseConsoleOriginMode,
+  warnRetiredSecurityModes,
 } from "./console-origin-check.ts";
 
 const PUBLIC_ORIGIN = "https://console.example.com";
@@ -164,6 +165,47 @@ describe("parseConsoleOriginMode", () => {
   });
   it("throws on an unknown value", () => {
     expect(() => parseConsoleOriginMode("block")).toThrow(/off\|enforce/);
+  });
+});
+
+describe("warnRetiredSecurityModes", () => {
+  function collect(env: Record<string, string | undefined>): string[] {
+    const lines: string[] = [];
+    warnRetiredSecurityModes(env, (m) => lines.push(m));
+    return lines;
+  }
+
+  it("warns once per variable left on the retired `log`", () => {
+    expect(
+      collect({
+        SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK: "log",
+        SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE: "LOG",
+      }),
+    ).toEqual([
+      "[console-origin-check] SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK=log is retired; enforcing. Use `enforce` or `off`.",
+      "[token-policy] SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE is retired; unlisted runtime-token routes are always refused. Remove the variable.",
+    ]);
+  });
+
+  it("keys each warning to its own variable", () => {
+    expect(collect({ SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK: " Log " })).toEqual(
+      [
+        "[console-origin-check] SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK=log is retired; enforcing. Use `enforce` or `off`.",
+      ],
+    );
+    expect(collect({ SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE: "log" })).toEqual([
+      "[token-policy] SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE is retired; unlisted runtime-token routes are always refused. Remove the variable.",
+    ]);
+  });
+
+  it("stays silent when neither variable is the retired `log`", () => {
+    expect(collect({})).toEqual([]);
+    expect(
+      collect({
+        SHIPWRIGHT_ADMIN_CONSOLE_ORIGIN_CHECK: "enforce",
+        SHIPWRIGHT_RUNTIME_TOKEN_POLICY_MODE: "off",
+      }),
+    ).toEqual([]);
   });
 });
 
