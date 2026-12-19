@@ -6,6 +6,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { RECORD_ONLY_CREDENTIAL_NAMES } from "@app-vitals/agent-lib/credential-source";
 import {
   isRuntimeCredentialName,
   mirrorEnvWriteToRuntimeCredentials,
@@ -56,7 +57,7 @@ describe("task-store admin token credential name", () => {
     ).toEqual({ SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "ts-admin-fake" });
   });
 
-  it("prefers the record value and falls back to the bundle value", () => {
+  it("uses the record value and ignores the bundle value", () => {
     const bundle = { SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "bundle-token" };
     expect(
       withRuntimeCredentials(bundle, {
@@ -65,12 +66,12 @@ describe("task-store admin token credential name", () => {
     ).toBe("record-token");
     expect(
       withRuntimeCredentials(bundle, {}).SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN,
-    ).toBe("bundle-token");
+    ).toBeUndefined();
     expect(
       withRuntimeCredentials(bundle, {
         SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "",
       }).SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN,
-    ).toBe("bundle-token");
+    ).toBeUndefined();
   });
 
   it("mirrors an env write of the token into the record", async () => {
@@ -106,7 +107,7 @@ describe("tools token credential name", () => {
     ]);
   });
 
-  it("prefers the record value and falls back to the bundle value", () => {
+  it("uses the record value and ignores the bundle value", () => {
     const bundle = { SHIPWRIGHT_AGENT_TOOLS_API_KEY: "bundle-tools" };
     expect(
       withRuntimeCredentials(bundle, {
@@ -115,7 +116,7 @@ describe("tools token credential name", () => {
     ).toBe("record-tools");
     expect(
       withRuntimeCredentials(bundle, {}).SHIPWRIGHT_AGENT_TOOLS_API_KEY,
-    ).toBe("bundle-tools");
+    ).toBeUndefined();
   });
 
   it("is never mirrored from an env write, so a bulk replace keeps the minted value", async () => {
@@ -165,8 +166,8 @@ describe("validateRuntimeCredentialValues", () => {
   });
 });
 
-describe("withRuntimeCredentials (record first, bundle as fallback)", () => {
-  it("uses the record value over the bundle value", () => {
+describe("withRuntimeCredentials (record only)", () => {
+  it("uses the record value (the bundle value is dropped)", () => {
     expect(
       withRuntimeCredentials(
         { SLACK_BOT_TOKEN: "xoxb-bundle", OTHER: "o" },
@@ -175,13 +176,13 @@ describe("withRuntimeCredentials (record first, bundle as fallback)", () => {
     ).toEqual({ SLACK_BOT_TOKEN: "xoxb-record", OTHER: "o" });
   });
 
-  it("falls back to the bundle when the record has no or an empty value", () => {
+  it("ignores a bundle value when the record has no or an empty value", () => {
     expect(
       withRuntimeCredentials(
-        { SLACK_APP_TOKEN: "xapp-bundle" },
+        { SLACK_APP_TOKEN: "xapp-bundle", OTHER: "o" },
         { SLACK_APP_TOKEN: "" },
       ),
-    ).toEqual({ SLACK_APP_TOKEN: "xapp-bundle" });
+    ).toEqual({ OTHER: "o" });
     expect(withRuntimeCredentials(undefined, undefined)).toEqual({});
   });
 });
@@ -269,5 +270,13 @@ describe("mirrorEnvWriteToRuntimeCredentials", () => {
     await mirrorEnvWriteToRuntimeCredentials(undefined, "a", {
       set: { SLACK_BOT_TOKEN: "xoxb-x" },
     });
+  });
+});
+
+describe("record-only names", () => {
+  it("match the record allowlist, so the runtime and admin ignore the same bundle names", () => {
+    expect([...RECORD_ONLY_CREDENTIAL_NAMES].sort()).toEqual(
+      [...RUNTIME_CREDENTIAL_NAMES].sort(),
+    );
   });
 });

@@ -4,12 +4,36 @@
  * The `platform:<name>` credential source. The generated routes (task-store,
  * admin, chat) carry the generated names; a stored custom route may name only
  * the runtime-held credentials (slack-bot, groq, elevenlabs), which the admin
- * resolves from the runtime credential record first and the env bundle second.
- * Each platform source names the env var that holds the token (so child-env
- * can blank it) and whether the runtime's own env may back it when the agent
- * env bundle has no value. The generated `admin` source (the tools token) is
- * also resolved record first, bundle second (`recordName`).
+ * resolves from the runtime credential record only. Each platform source names
+ * the env var that holds the token (so child-env can blank it) and whether the
+ * runtime's own env may back it when the agent env bundle has no value. The
+ * generated `admin` source (the tools token) is also resolved from the record
+ * only (`recordName`).
  */
+
+/**
+ * Credentials that live only in the runtime credential record. The runtime and
+ * admin ignore a bundle value under any of these names (the bundle fallback is
+ * gone); a leftover bundle copy is stripped from a child env by the denylist
+ * (child-env.ts). Admin's `RUNTIME_CREDENTIAL_NAMES` lists the same names.
+ */
+export const RECORD_ONLY_CREDENTIAL_NAMES: readonly string[] = [
+  "SLACK_BOT_TOKEN",
+  "SLACK_APP_TOKEN",
+  "GROQ_API_KEY",
+  "ELEVENLABS_API_KEY",
+  "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
+  "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
+];
+
+/** `env` without any record-only credential name (a leftover bundle copy). */
+export function withoutRecordOnlyCredentials(
+  env: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const out: Record<string, string> = { ...env };
+  for (const name of RECORD_ONLY_CREDENTIAL_NAMES) delete out[name];
+  return out;
+}
 
 export const PLATFORM_SOURCE_PREFIX: string = "platform:";
 
@@ -25,9 +49,8 @@ export interface PlatformCredentialSource {
   runtimeCredential?: string;
   /**
    * Set on a generated source whose token lives in the runtime credential
-   * record (the tools token): the record name the admin reads first, with
-   * the env bundle value (tokenVar) as the fallback. A custom route still
-   * may not name it.
+   * record (the tools token): the record name the admin reads, and only it.
+   * A custom route still may not name it.
    */
   recordName?: string;
 }
@@ -91,9 +114,9 @@ export function platformCredentialSource(
 }
 
 /**
- * The runtime credential record name to read first for a source: the
- * custom-route record name, else a generated source's `recordName`. Null
- * when the source is bundle-only.
+ * The runtime credential record name to read for a source: the custom-route
+ * record name, else a generated source's `recordName`. Null when the source
+ * reads the env bundle (task-store, chat).
  */
 export function platformRecordName(
   source: PlatformCredentialSource,

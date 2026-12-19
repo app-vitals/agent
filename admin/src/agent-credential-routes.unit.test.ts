@@ -427,14 +427,16 @@ describe("AgentCredentialRouteService", () => {
     expect(wire.credentialValue).toBeNull();
   });
 
-  it("resolves a platform source through the env lookup", async () => {
+  it("resolves a runtime-held platform source from the record", async () => {
     const svc = new AgentCredentialRouteService(
       fakePrisma() as never,
       makeTokenCrypto(KEY),
       undefined,
+      { getValue: async () => null },
+      undefined,
       {
-        getValue: async (agentId: string, key: string) =>
-          agentId === "a1" && key === "GROQ_API_KEY" ? SECRET : null,
+        resolve: async (agentId: string): Promise<Record<string, string>> =>
+          agentId === "a1" ? { GROQ_API_KEY: SECRET } : {},
       },
     );
     await svc.create("a1", httpRoute);
@@ -598,9 +600,10 @@ describe("AgentCredentialRouteService platform routes", () => {
   };
   const ENV: Record<string, string> = {
     SHIPWRIGHT_TASK_STORE_TOKEN: "ts-value",
-    SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-value",
     SHIPWRIGHT_CHAT_SERVICE_TOKEN: "chat-value",
   };
+  // The tools token lives in the record only.
+  const RECORD = { SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-value" };
   const make = (platform = true) => {
     const prisma = fakePrisma();
     const svc = new AgentCredentialRouteService(
@@ -609,6 +612,7 @@ describe("AgentCredentialRouteService platform routes", () => {
       undefined,
       { getValue: async (_id: string, key: string) => ENV[key] ?? null },
       platform ? { urls: URLS } : undefined,
+      { resolve: async () => RECORD },
     );
     return { prisma, svc };
   };
@@ -635,7 +639,7 @@ describe("AgentCredentialRouteService platform routes", () => {
     ]);
   });
 
-  it("a custom platform route resolves record first, bundle second", async () => {
+  it("a custom platform route resolves from the record only, ignoring a bundle value", async () => {
     const prisma = fakePrisma();
     let record: Record<string, string> = { SLACK_BOT_TOKEN: "record-value" };
     const svc = new AgentCredentialRouteService(
@@ -661,18 +665,17 @@ describe("AgentCredentialRouteService platform routes", () => {
       value: "record-value",
     });
     record = {};
-    expect((await find())?.credential.value).toBe("bundle-value");
+    expect((await find())?.credential.value).toBeNull();
     const listed = JSON.stringify(await svc.list("a1"));
     expect(listed).not.toContain("record-value");
     expect(listed).not.toContain("bundle-value");
   });
 
-  it("the generated admin route resolves the tools token record first, bundle second", async () => {
+  it("the generated admin route resolves the tools token from the record only", async () => {
     const prisma = fakePrisma();
     let record: Record<string, string> = {
       SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-record",
     };
-    let bundle: string | null = "tools-bundle";
     const svc = new AgentCredentialRouteService(
       prisma as never,
       makeTokenCrypto(KEY),
@@ -680,7 +683,7 @@ describe("AgentCredentialRouteService platform routes", () => {
       {
         getValue: async (_id: string, key: string) =>
           key === "SHIPWRIGHT_AGENT_TOOLS_API_KEY"
-            ? bundle
+            ? "tools-bundle"
             : (ENV[key] ?? null),
       },
       { urls: URLS },
@@ -690,13 +693,9 @@ describe("AgentCredentialRouteService platform routes", () => {
     const admin = async () =>
       (await svc.listResolved("a1")).find((r) => r.name === "admin");
     expect((await admin())?.credential.value).toBe("tools-record");
-    // An existing agent with only a bundle value keeps working.
+    // A bundle value is ignored once the record has none.
     record = {};
-    expect((await admin())?.credential.value).toBe("tools-bundle");
-    // A new agent has the token in the record only.
-    record = { SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-record" };
-    bundle = null;
-    expect((await admin())?.credential.value).toBe("tools-record");
+    expect((await admin())?.credential.value).toBeNull();
     // The task-store and chat routes stay bundle-only.
     const resolved = await svc.listResolved("a1");
     expect(
@@ -704,38 +703,7 @@ describe("AgentCredentialRouteService platform routes", () => {
     ).toBe("ts-value");
     const listed = JSON.stringify(await svc.list("a1"));
     expect(listed).not.toContain("tools-record");
-  });
-
-  it("platform:admin also reads the record first", async () => {
-    const prisma = fakePrisma();
-    const svc = new AgentCredentialRouteService(
-      prisma as never,
-      makeTokenCrypto(KEY),
-      undefined,
-      { getValue: async () => "tools-bundle" },
-      undefined,
-      {
-        resolve: async () => ({
-          SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-record",
-        }),
-      },
-    );
-    // Generated sources are not operator input; read the private resolver
-    // through a view as the generated routes do.
-    const value = await (
-      svc as unknown as {
-        resolveValue: (
-          a: string,
-          v: { id: string; credentialSource: string },
-          rows: Map<string, unknown>,
-        ) => Promise<string | null>;
-      }
-    ).resolveValue(
-      "a1",
-      { id: "platform:admin", credentialSource: "platform:admin" },
-      new Map(),
-    );
-    expect(value).toBe("tools-record");
+    expect(listed).not.toContain("tools-bundle");
   });
 
   it("an unknown agent gets no generated routes", async () => {

@@ -134,6 +134,13 @@ function buildDeps(
     prisma: fakePrisma(agents),
     agentService,
     agentEnvService,
+    // The bot token lives in the runtime credential record only.
+    runtimeCredentials: {
+      resolve: async (agentId: string): Promise<Record<string, string>> => {
+        const token = byId.get(agentId)?.slackBotToken;
+        return token ? { SLACK_BOT_TOKEN: token } : {};
+      },
+    },
     sendSlackMessage,
     clock: FixedClock(NOW),
     sends,
@@ -251,7 +258,7 @@ describe("TrialExpiryWarningSweeper", () => {
     expect(deps.sends.map((x) => x.botToken)).toEqual(["xoxb-from-record"]);
   });
 
-  it("uses the record's bot token when the bundle has none, and the bundle when the record is unreadable", async () => {
+  it("uses the record's bot token, never a bundle value, and skips an agent whose record is unreadable", async () => {
     const recordOnly = makeAgent({
       id: "agent-record",
       trialExpiresAt: daysFromNow(1),
@@ -264,6 +271,16 @@ describe("TrialExpiryWarningSweeper", () => {
     const deps = buildDeps([recordOnly, unreadable]);
     const sweeper = new TrialExpiryWarningSweeper({
       ...deps,
+      agentEnvService: {
+        getConfigBundle: async (agentId) => ({
+          env: {
+            SLACK_BOT_TOKEN: "xoxb-bundle-ignored",
+            SLACK_ALERT_CHANNEL: `#alerts-${agentId}`,
+          },
+          agentId,
+          allowedTools: [],
+        }),
+      },
       runtimeCredentials: {
         resolve: async (agentId: string) => {
           if (agentId === "agent-unreadable") throw new Error("decrypt");
@@ -274,11 +291,8 @@ describe("TrialExpiryWarningSweeper", () => {
 
     const result = await sweeper.tick();
 
-    expect(result.warned).toBe(2);
-    expect(deps.sends.map((x) => x.botToken).sort()).toEqual([
-      "xoxb-fake-token-agent-unreadable",
-      "xoxb-record-only",
-    ]);
+    expect(result.warned).toBe(1);
+    expect(deps.sends.map((x) => x.botToken)).toEqual(["xoxb-record-only"]);
   });
 
   it("does not stamp trialExpiryWarnedAt when the Slack send fails, so the next tick retries", async () => {

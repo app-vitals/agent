@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test";
+import { buildChildEnv } from "./child-env.ts";
 import {
   CUSTOM_PLATFORM_SOURCE_NAMES,
   credentialSourceTokenVar,
   customPlatformNameForKey,
   platformCredentialSource,
   platformRecordName,
+  RECORD_ONLY_CREDENTIAL_NAMES,
+  withoutRecordOnlyCredentials,
 } from "./credential-source.ts";
 
 describe("credentialSourceTokenVar", () => {
@@ -93,5 +96,24 @@ describe("record-backed platform sources", () => {
       const source = platformCredentialSource(name);
       expect(source && platformRecordName(source)).toBeNull();
     }
+  });
+});
+
+describe("record-only credential names", () => {
+  test("a leftover bundle copy is stripped from a child env by the denylist or the mapping", () => {
+    const env = Object.fromEntries(
+      RECORD_ONLY_CREDENTIAL_NAMES.map((n) => [n, "leftover"]),
+    );
+    const child = buildChildEnv({ ...env, OPERATOR_VAR: "kept" });
+    for (const name of RECORD_ONLY_CREDENTIAL_NAMES) {
+      expect(name in child).toBe(false);
+    }
+    expect(child.OPERATOR_VAR).toBe("kept");
+  });
+
+  test("withoutRecordOnlyCredentials drops those names and keeps the rest", () => {
+    const input = { SLACK_BOT_TOKEN: "x", OTHER: "o" };
+    expect(withoutRecordOnlyCredentials(input)).toEqual({ OTHER: "o" });
+    expect(input).toEqual({ SLACK_BOT_TOKEN: "x", OTHER: "o" });
   });
 });

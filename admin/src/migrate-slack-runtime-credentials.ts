@@ -20,8 +20,8 @@
  * --clear-bundle --apply to write) deletes a bundle copy only where the record
  * already holds that name, once every runtime reads the record.
  *
- * The env bundle is left as it is by --apply: the runtime prefers the record
- * and falls back to the bundle. A record value that already differs from the
+ * The env bundle is left as it is by --apply: the runtime reads the record
+ * only and ignores a bundle copy, which --clear-bundle removes. A record value that already differs from the
  * bundle (written by a Slack connect after the upgrade) is newer and is never
  * overwritten. Rollback writes every record value back into the bundle and
  * deletes the record rows, one transaction per agent.

@@ -136,12 +136,13 @@ interface SlackAppManifestResult {
 interface SlackProvisioningServiceDeps {
   slackClient: AdminUISlackClient;
   agentService: Pick<AgentService, "getDetail" | "updateFields">;
-  agentEnvService: Pick<AgentEnvService, "patch" | "getConfigBundle">;
+  /** Unused since Slack tokens went record-only; kept so callers need no change. */
+  agentEnvService?: Pick<AgentEnvService, "patch" | "getConfigBundle">;
   agentCronJobService: Pick<AgentCronJobService, "reconcileSystemCrons">;
   sessionSecret: string;
   appBaseUrl: string;
-  /** Env var keys that must be stored as secrets — mirrors SECRET_ENV_VARS. */
-  secretEnvVars: Set<string>;
+  /** Unused since Slack tokens went record-only; kept so callers need no change. */
+  secretEnvVars?: Set<string>;
   /**
    * Optional stored Slack config token resolver (SCT-4.1). When present, a
    * token minted from the agent's account row (else the default row) is used
@@ -149,26 +150,20 @@ interface SlackProvisioningServiceDeps {
    */
   slackConfigTokens?: SlackConfigTokenResolver;
   /**
-   * Optional runtime-only credential record. When present the bot and app
-   * tokens are written there as well as to the env bundle (older runtime
-   * images read only the bundle), and reinstall detection also checks it.
-   * Absent keeps the bundle-only writes.
+   * The runtime-only credential record. The bot and app tokens are written
+   * there only (never to the env bundle), and reinstall detection reads it.
+   * Required at connect time: without it a connect fails.
    */
   runtimeCredentials?: Pick<AgentRuntimeCredentialService, "set" | "names">;
 }
 
 /**
  * Whether a Slack connect is a reinstall: the app token is already stored in
- * the runtime credential record or in the env bundle.
+ * the runtime credential record. A leftover bundle copy does not count: the
+ * runtime ignores it.
  */
-export function isSlackReinstall(
-  bundleEnv: Record<string, string> | undefined,
-  recordNames: readonly string[],
-): boolean {
-  return (
-    recordNames.includes("SLACK_APP_TOKEN") ||
-    Boolean(bundleEnv?.SLACK_APP_TOKEN)
-  );
+export function isSlackReinstall(recordNames: readonly string[]): boolean {
+  return recordNames.includes("SLACK_APP_TOKEN");
 }
 
 // ─── Service ──────────────────────────────────────────────────────────────────
@@ -475,10 +470,9 @@ export class SlackProvisioningService {
       };
     }
 
-    const [existingBundle, recordNames] = await Promise.all([
-      this.deps.agentEnvService.getConfigBundle(provisionState.agentId),
-      this.deps.runtimeCredentials?.names(provisionState.agentId) ?? [],
-    ]);
+    const recordNames = await this.credentialRecord().names(
+      provisionState.agentId,
+    );
     await this.storeSlackToken(provisionState.agentId, {
       SLACK_BOT_TOKEN: botToken,
     });
@@ -492,7 +486,7 @@ export class SlackProvisioningService {
       slackTeamId: slackTeamId ?? null,
     });
 
-    if (isSlackReinstall(existingBundle?.env, recordNames)) {
+    if (isSlackReinstall(recordNames)) {
       return {
         outcome: "reinstalled",
         agentId: provisionState.agentId,
@@ -510,7 +504,7 @@ export class SlackProvisioningService {
   }
 
   /**
-   * Stores SLACK_APP_TOKEN (record when configured, and the env bundle) and
+   * Stores SLACK_APP_TOKEN (in the runtime credential record) and
    * reconciles system crons. Mirrors the legacy
    * POST /admin/provision/xapp-token handler exactly.
    */
@@ -554,25 +548,26 @@ export class SlackProvisioningService {
     }
   }
 
+  private credentialRecord(): Pick<
+    AgentRuntimeCredentialService,
+    "set" | "names"
+  > {
+    const record = this.deps.runtimeCredentials;
+    if (!record) {
+      throw new Error("the runtime credential record is not configured");
+    }
+    return record;
+  }
+
   /**
-   * Writes to the runtime credential record when configured, and always to
-   * the env bundle. The bundle write stays until every runtime image reads the
-   * record (dropped with the bundle fallback, credential-source-cleanup 3.5):
-   * a runtime from before the record reads only the bundle, so a record-only
-   * write would leave it with no token on a new connect, or a stale one on a
-   * reinstall.
+   * Writes the Slack tokens to the runtime-only credential record. They are
+   * never written to the env bundle: the runtime reads them from the record
+   * only.
    */
   private async storeSlackToken(
     agentId: string,
     values: Record<string, string>,
   ): Promise<void> {
-    if (this.deps.runtimeCredentials) {
-      await this.deps.runtimeCredentials.set(agentId, values);
-    }
-    await this.deps.agentEnvService.patch(
-      agentId,
-      values,
-      this.deps.secretEnvVars,
-    );
+    await this.credentialRecord().set(agentId, values);
   }
 }

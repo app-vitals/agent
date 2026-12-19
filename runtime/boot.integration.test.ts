@@ -339,7 +339,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
   );
 
   it(
-    "config sync lays the runtime-only credential record over the env bundle (record wins)",
+    "config sync lays the runtime-only credential record over the env bundle (a bundle value is ignored)",
     async () => {
       const resolvedAuth: string[] = [];
       const admin = startFakeAdmin({
@@ -374,14 +374,14 @@ describe("startAgent — startup sequencing (admin wired)", () => {
   );
 
   it(
-    "the task-store admin token comes from the record when present, else from the bundle",
+    "the task-store admin token comes from the record only; a bundle value is ignored",
     async () => {
       const cases: Array<[Record<string, string> | null, string]> = [
         [
           { SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "ts-record" },
           "TOKEN=ts-record\n",
         ],
-        [null, "TOKEN=ts-bundle\n"],
+        [null, "TOKEN=\n"],
       ];
       for (const [credentials, expected] of cases) {
         rmSync(join(tmpRoot, "admin-token-env.log"), { force: true });
@@ -418,7 +418,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
   );
 
   it(
-    "the model child's SHIPWRIGHT_AGENT_API_KEY is the record tools token, else the bundle one",
+    "the model child's SHIPWRIGHT_AGENT_API_KEY is the record tools token; a bundle one is ignored",
     async () => {
       const cases: Array<
         [Record<string, string> | null, string | null, string]
@@ -435,8 +435,8 @@ describe("startAgent — startup sequencing (admin wired)", () => {
           "tools-bundle",
           "CHILD_AGENT_KEY=tools-record\n",
         ],
-        // An agent not migrated yet: the bundle is the fallback.
-        [null, "tools-bundle", "CHILD_AGENT_KEY=tools-bundle\n"],
+        // A bundle copy alone is ignored: the child gets no agent key.
+        [null, "tools-bundle", "CHILD_AGENT_KEY=\n"],
       ];
       for (const [credentials, bundleValue, expected] of cases) {
         rmSync(join(tmpRoot, "tools-token-env.log"), { force: true });
@@ -475,7 +475,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
   );
 
   it(
-    "config sync falls back to the env bundle when the admin has no record (404)",
+    "config sync ignores a bundle Slack token when the admin has no record (404)",
     async () => {
       const admin = startFakeAdmin({
         [`GET /agents/${AGENT_ID}/config`]: () =>
@@ -491,7 +491,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
           `GET /agents/${AGENT_ID}/runtime-credentials/resolved`,
         );
         const synced = readFileSync(join(tmpRoot, "slack-env.log"), "utf8");
-        expect(synced).toBe("SLACK_BOT_TOKEN=xoxb-bundle\n");
+        expect(synced).toBe("SLACK_BOT_TOKEN=\n");
       } finally {
         b.proc.kill("SIGKILL");
         await b.exited;

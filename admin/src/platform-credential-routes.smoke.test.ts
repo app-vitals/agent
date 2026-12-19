@@ -74,6 +74,12 @@ function makeApp() {
         chatUrl: "http://chat.smoke.svc:3000",
       },
     },
+    // The tools token lives in the runtime credential record only.
+    {
+      resolve: async () => ({
+        SHIPWRIGHT_AGENT_TOOLS_API_KEY: ENV.SHIPWRIGHT_AGENT_TOOLS_API_KEY,
+      }),
+    },
   );
   return createAdminApp({
     agentService: { exists: async () => true },

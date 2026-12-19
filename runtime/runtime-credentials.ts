@@ -6,28 +6,32 @@
  * with the runtime-kind key (admin/src/agent-runtime-credentials.ts), the same
  * way the MCP proxy fetches `mcp-servers/resolved`.
  *
- * Resolution order: a non-empty record value wins; otherwise the env bundle
- * value is used (withRuntimeCredentials). syncConfig() applies the merged env
- * to process.env, so every reader of SLACK_BOT_TOKEN/SLACK_APP_TOKEN (Slack
- * startup, the Slack MCP backend) sees the record value when there is one and
- * the bundle value until the agent is migrated. The same holds for the tools
- * token (SHIPWRIGHT_AGENT_TOOLS_API_KEY), which lib/child-env.ts maps to the
+ * The record is the only source: withRuntimeCredentials drops any bundle
+ * value under a record-only name (RECORD_ONLY_CREDENTIAL_NAMES) and lays the
+ * record values over what is left. syncConfig() applies the result to
+ * process.env, so every reader of SLACK_BOT_TOKEN/SLACK_APP_TOKEN (Slack
+ * startup, the Slack MCP backend), the voice keys and the task-store admin
+ * token sees the record value or nothing. The same holds for the tools token
+ * (SHIPWRIGHT_AGENT_TOOLS_API_KEY), which lib/child-env.ts maps to the
  * model's SHIPWRIGHT_AGENT_API_KEY.
  *
  * Log lines carry a status code at most, never a value.
  */
 
+import { withoutRecordOnlyCredentials } from "@app-vitals/agent-lib/credential-source";
+
 export type RuntimeCredentialValues = Record<string, string>;
 
 /**
- * The env a reader should use: the bundle env with every non-empty record
- * value laid over it. Record first, bundle as the fallback. Pure.
+ * The env a reader should use: the bundle env minus the record-only names,
+ * with every non-empty record value laid over it. A bundle value under a
+ * record-only name is ignored. Pure.
  */
 export function withRuntimeCredentials(
   bundleEnv: Readonly<Record<string, string>>,
   record: Readonly<RuntimeCredentialValues>,
 ): Record<string, string> {
-  const out: Record<string, string> = { ...bundleEnv };
+  const out = withoutRecordOnlyCredentials(bundleEnv);
   for (const [name, value] of Object.entries(record)) {
     if (typeof value === "string" && value !== "") out[name] = value;
   }
@@ -54,7 +58,7 @@ export interface RuntimeCredentialSourceOptions {
 
 /**
  * Fetches the record and remembers the last good answer, so a failed fetch
- * keeps the current values instead of falling back to a stale bundle value.
+ * keeps the current values.
  */
 export class RuntimeCredentialSource {
   private readonly url: string;

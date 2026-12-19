@@ -900,7 +900,7 @@ export class AgentCredentialRouteService {
     if (source.kind === "platform" && source.ref && this.envs) {
       const platform = platformCredentialSource(source.ref);
       if (!platform) return null;
-      return this.recordFirst(
+      return this.recordOrBundle(
         agentId,
         platformRecordName(platform),
         platform.tokenVar,
@@ -910,21 +910,21 @@ export class AgentCredentialRouteService {
   }
 
   /**
-   * The runtime credential record value for `recordName` when set and
-   * non-empty, else the env bundle value of `envKey` (the fallback).
+   * A name held in the runtime credential record resolves from the record
+   * only (a bundle value under it is ignored); any other source reads the env
+   * bundle value of `envKey`.
    */
-  private async recordFirst(
+  private async recordOrBundle(
     agentId: string,
     recordName: string | null,
     envKey: string,
   ): Promise<string | null> {
-    if (recordName && this.runtimeCredentials) {
+    if (recordName) {
       const record = await resolveRuntimeCredentialsOrEmpty(
         this.runtimeCredentials,
         agentId,
       );
-      const fromRecord = record[recordName];
-      if (fromRecord) return fromRecord;
+      return record[recordName] || null;
     }
     return this.envs ? this.envs.getValue(agentId, envKey) : null;
   }

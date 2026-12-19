@@ -93,18 +93,18 @@ import { AgentCronJobService } from "./agent-cron-jobs.ts";
 import { AgentCronRunStatsService } from "./agent-cron-run-stats.ts";
 import { AgentCronRunService } from "./agent-cron-runs.ts";
 import { AgentEnvService } from "./agent-envs.ts";
-import { agentImageApplier } from "./agent-image-assignment.ts";
 import {
   AgentGitHubAppService,
   backfillAgentGitHubAppsFromEnv,
   dropCoveredLegacyGitHubAppEnv,
 } from "./agent-github-apps.ts";
 import { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
+import { agentImageApplier } from "./agent-image-assignment.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import { AgentMcpServerService } from "./agent-mcp-servers.ts";
-import { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import { AgentMemberService } from "./agent-members.ts";
 import { AgentPluginService } from "./agent-plugins.ts";
+import { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import { agentServicesApplier } from "./agent-services-assignment.ts";
 import { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
@@ -328,13 +328,12 @@ export async function startAdmin(
   const agentCronRunService = new AgentCronRunService(prisma);
   const agentToolService = new AgentToolService(prisma);
   const agentTokenService = new AgentTokenService(prisma);
-  // New and rotated tools tokens go to the runtime-only record, never the
-  // env bundle; a bundle copy is read only as the fallback.
+  // New and rotated tools tokens go to the runtime-only record, which is also
+  // the only place they are read from.
   const toolsTokenService = new AgentToolsTokenService(
     agentTokenService,
-    agentEnvService,
-    console,
     agentRuntimeCredentialService,
+    console,
   );
   const agentPluginService = new AgentPluginService(prisma);
   const agentMarketplaceService = new AgentMarketplaceService(prisma);

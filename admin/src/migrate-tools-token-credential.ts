@@ -19,7 +19,7 @@
  * Unlike the credential route migration (migrate-credential-route-sources.ts),
  * which never clears a platform token var, this one may clear the tools token
  * var: `platform:admin`, the credential broker and the child-env mapping read
- * the record first, so the bundle copy is only a fallback. Admin mints new and
+ * the record only, so a bundle copy is a leftover that is ignored. Admin mints new and
  * rotated tools tokens into the record (agent-tools-token.ts), so an agent
  * created after this change has nothing to copy.
  *

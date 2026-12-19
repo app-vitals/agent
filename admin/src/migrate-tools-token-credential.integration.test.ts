@@ -69,12 +69,9 @@ describeOrSkip("migrate-tools-token-credential", () => {
       .rawToken;
     await envs.patch(legacy, { [NAME]: legacyToken, OTHER: "kept" });
     // An agent provisioned after: the token is minted into the record only.
-    await new AgentToolsTokenService(
-      tokens,
-      envs,
-      console,
-      record,
-    ).ensureToolsToken(fresh);
+    await new AgentToolsTokenService(tokens, record, console).ensureToolsToken(
+      fresh,
+    );
   });
 
   afterEach(async () => {

@@ -1,6 +1,6 @@
 /**
  * runtime/runtime-credentials.unit.test.ts
- * Fallback order (record first, then the env bundle) and the fetch source's
+ * Record-only resolution (a bundle value is ignored) and the fetch source's
  * failure handling: 404/503 mean "no record", other failures keep the last
  * good values, and nothing logged carries a value.
  */
@@ -17,24 +17,29 @@ import {
 } from "./runtime-credentials.ts";
 
 describe("withRuntimeCredentials", () => {
-  it("prefers a record value over the bundle value", () => {
+  it("uses the record value and ignores a bundle value under a record name", () => {
     expect(
       withRuntimeCredentials(
         { SLACK_BOT_TOKEN: "xoxb-bundle", SLACK_APP_TOKEN: "xapp-bundle" },
         { SLACK_BOT_TOKEN: "xoxb-record" },
       ),
-    ).toEqual({
-      SLACK_BOT_TOKEN: "xoxb-record",
-      SLACK_APP_TOKEN: "xapp-bundle",
-    });
+    ).toEqual({ SLACK_BOT_TOKEN: "xoxb-record" });
   });
 
-  it("falls back to the bundle when the record is empty or has an empty value", () => {
-    const bundle = { SLACK_BOT_TOKEN: "xoxb-bundle" };
-    expect(withRuntimeCredentials(bundle, {})).toEqual(bundle);
-    expect(withRuntimeCredentials(bundle, { SLACK_BOT_TOKEN: "" })).toEqual(
-      bundle,
-    );
+  it("ignores every bundle value of a record-only name when the record is empty", () => {
+    const bundle = {
+      SLACK_BOT_TOKEN: "xoxb-bundle",
+      SLACK_APP_TOKEN: "xapp-bundle",
+      GROQ_API_KEY: "gsk-bundle",
+      ELEVENLABS_API_KEY: "el-bundle",
+      SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN: "ts-bundle",
+      SHIPWRIGHT_AGENT_TOOLS_API_KEY: "tools-bundle",
+      OTHER: "o",
+    };
+    expect(withRuntimeCredentials(bundle, {})).toEqual({ OTHER: "o" });
+    expect(withRuntimeCredentials(bundle, { SLACK_BOT_TOKEN: "" })).toEqual({
+      OTHER: "o",
+    });
   });
 
   it("adds a record-only value the bundle lacks, and leaves the inputs alone", () => {
@@ -91,9 +96,9 @@ describe("tools token: record first, then the child-env mapping", () => {
     expect("SHIPWRIGHT_AGENT_TOOLS_API_KEY" in child).toBe(false);
   });
 
-  it("falls back to the bundle value (an agent not migrated yet)", () => {
+  it("ignores a bundle value (no record, no child agent key)", () => {
     const child = buildChildEnv(withRuntimeCredentials(bundle, {}));
-    expect(child.SHIPWRIGHT_AGENT_API_KEY).toBe("tools-bundle");
+    expect(child.SHIPWRIGHT_AGENT_API_KEY).toBeUndefined();
   });
 
   it("works for a new agent with no bundle copy", () => {
