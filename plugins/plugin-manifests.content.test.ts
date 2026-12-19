@@ -77,4 +77,17 @@ describe("baked marketplace manifests", () => {
       `COPY --from=build --chown=1000:1000 /app/plugins ${root}/plugins/`,
     );
   });
+
+  test("agent-platform ships a square PNG icon and a README", () => {
+    const root = join(PLUGINS_DIR, "agent-platform");
+    const icon = readFileSync(join(root, ".claude-plugin", "icon.png"));
+    expect(icon.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    const width = icon.readUInt32BE(16);
+    const height = icon.readUInt32BE(20);
+    expect(width).toBe(height);
+    expect(width).toBeGreaterThanOrEqual(512);
+    expect(width).toBeLessThanOrEqual(2048);
+    expect(icon.length).toBeLessThan(2 * 1024 * 1024);
+    expect(existsSync(join(root, "README.md"))).toBe(true);
+  });
 });
