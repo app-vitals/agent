@@ -128,7 +128,8 @@ env backfill and safe drop), `agent-tools-token.ts` (`AgentToolsTokenService`: m
 the tools-kind token `SHIPWRIGHT_AGENT_TOOLS_API_KEY` into the runtime-only
 credential record, via
 `ensureToolsToken` on agent creation and `ensureAll` at startup and reconcile;
-reads the record only, so a bundle-only token is ignored and a new one is minted),
+reads the record only; a still-valid bundle-only token is adopted into the record
+instead of minting a second one),
 `agent-cron-jobs.ts` (includes `applySystemCronDefaults`, shared with template reconcile), `agent-tools.ts`,
 `agent-tokens.ts`, `agent-plugins.ts`, `agent-members.ts`,
 `agent-anthropic-identity.ts` (owner and Anthropic identity columns),

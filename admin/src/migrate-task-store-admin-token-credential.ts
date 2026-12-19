@@ -12,7 +12,7 @@
  *   bun admin/src/migrate-task-store-admin-token-credential.ts --verify              # check the copy
  *   bun admin/src/migrate-task-store-admin-token-credential.ts --clear-bundle        # preview clearing bundle copies
  *   bun admin/src/migrate-task-store-admin-token-credential.ts --clear-bundle --apply  # delete bundle copies the record holds
- *   bun admin/src/migrate-task-store-admin-token-credential.ts --rollback --apply    # restore the bundle, drop the record rows
+ *   bun admin/src/migrate-task-store-admin-token-credential.ts --rollback --apply --confirm-image-rollback  # after an image rollback: restore the bundle, drop the record rows
  *
  * Usage is in docs/encryption-at-rest.md.
  */

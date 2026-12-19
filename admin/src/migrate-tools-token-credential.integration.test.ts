@@ -112,7 +112,9 @@ describeOrSkip("migrate-tools-token-credential", () => {
     // Rollback restores the bundle value and drops the record row.
     expect(await run(["--rollback"], legacy)).toBe(0);
     expect(await record.names(legacy)).toEqual([NAME]);
-    expect(await run(["--rollback", "--apply"], legacy)).toBe(0);
+    expect(
+      await run(["--rollback", "--apply", "--confirm-image-rollback"], legacy),
+    ).toBe(0);
     expect((await bundleOf(legacy))[NAME]).toBe(legacyToken);
     expect(await record.names(legacy)).toEqual([]);
 

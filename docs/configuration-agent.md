@@ -51,7 +51,7 @@ Slack vars are env-var-only (secrets); the agent does not function as a Slack bo
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `SLACK_BOT_TOKEN` | `string` | required for Slack | Slack bot user OAuth token (`xoxb-...`). Slack connect stores it in the runtime-only credential record only; the runtime reads the record and ignores an env bundle value ([encryption-at-rest.md](./encryption-at-rest.md#slack-tokens-moving-to-the-runtime-only-record)). |
-| `SLACK_APP_TOKEN` | `string` | required for Slack | Slack app-level token for Socket Mode (`xapp-...`). Settable via the admin UI agent detail page's "Connect Slack" action (stored in the runtime-only credential record and the env bundle) or as an env var; the record wins over the bundle. |
+| `SLACK_APP_TOKEN` | `string` | required for Slack | Slack app-level token for Socket Mode (`xapp-...`). Settable via the admin UI agent detail page's "Connect Slack" action. Stored in the runtime-only credential record only; an env bundle value is ignored ([encryption-at-rest.md](./encryption-at-rest.md#slack-tokens-moving-to-the-runtime-only-record)). |
 | `SLACK_SIGNING_SECRET` | `string` | required for Slack | Used to verify incoming Slack request signatures. |
 | `SLACK_ADMIN_TOKEN` | `string` | — | Optional admin-level token for privileged Slack operations. |
 | `SLACK_ALERT_CHANNEL` | `string` | — | Slack channel ID to post system alerts (e.g. startup errors, trial-expiry warnings). |

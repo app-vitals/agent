@@ -14,7 +14,7 @@
  *   bun admin/src/migrate-tools-token-credential.ts --clear-bundle          # preview clearing bundle copies
  *   bun admin/src/migrate-tools-token-credential.ts --clear-bundle --apply  # delete bundle copies the record holds
  *   bun admin/src/migrate-tools-token-credential.ts --rollback              # preview the rollback
- *   bun admin/src/migrate-tools-token-credential.ts --rollback --apply      # restore the bundle, drop the record rows
+ *   bun admin/src/migrate-tools-token-credential.ts --rollback --apply --confirm-image-rollback  # after an image rollback: restore the bundle, drop the record rows
  *
  * Unlike the credential route migration (migrate-credential-route-sources.ts),
  * which never clears a platform token var, this one may clear the tools token

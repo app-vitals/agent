@@ -12,9 +12,59 @@ import {
   setChildEnvBrokerRouting,
 } from "@app-vitals/agent-lib/child-env";
 import {
+  createIgnoredBundleCredentialWarner,
+  ignoredBundleCredentialNames,
   RuntimeCredentialSource,
   withRuntimeCredentials,
 } from "./runtime-credentials.ts";
+
+describe("ignoredBundleCredentialNames", () => {
+  it("lists record-only names with a bundle value and no record value", () => {
+    expect(
+      ignoredBundleCredentialNames(
+        {
+          SLACK_BOT_TOKEN: "xoxb-bundle",
+          SLACK_APP_TOKEN: "xapp-bundle",
+          GROQ_API_KEY: "",
+          OTHER: "o",
+        },
+        { SLACK_BOT_TOKEN: "xoxb-record", SLACK_APP_TOKEN: "" },
+      ),
+    ).toEqual(["SLACK_APP_TOKEN"]);
+  });
+});
+
+describe("createIgnoredBundleCredentialWarner", () => {
+  it("logs each ignored name once, by name only, with the migration hint", () => {
+    const logs: string[] = [];
+    const warn = createIgnoredBundleCredentialWarner((m) => logs.push(m));
+    const bundle = { SLACK_BOT_TOKEN: "xoxb-secret-value" };
+    warn(bundle, {});
+    warn(bundle, {});
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toContain("SLACK_BOT_TOKEN");
+    expect(logs[0]).toContain("migrate-");
+    expect(logs[0]).not.toContain("xoxb-secret-value");
+
+    // A newly ignored name is logged once too; already-warned names are not repeated.
+    warn({ ...bundle, GROQ_API_KEY: "gsk-secret" }, {});
+    expect(logs).toHaveLength(2);
+    expect(logs[1]).toContain("GROQ_API_KEY");
+    expect(logs[1]).not.toContain("SLACK_BOT_TOKEN");
+    expect(logs[1]).not.toContain("gsk-secret");
+  });
+
+  it("logs nothing when the record holds every bundle name", () => {
+    const logs: string[] = [];
+    const warn = createIgnoredBundleCredentialWarner((m) => logs.push(m));
+    warn(
+      { SLACK_BOT_TOKEN: "xoxb-bundle" },
+      { SLACK_BOT_TOKEN: "xoxb-record" },
+    );
+    warn({ OTHER: "o" }, {});
+    expect(logs).toEqual([]);
+  });
+});
 
 describe("withRuntimeCredentials", () => {
   it("uses the record value and ignores a bundle value under a record name", () => {

@@ -6,7 +6,8 @@
  * Sequence:
  *   1. Validate required env vars (fail fast with clear log on missing)
  *   2. Fetch agent config from GET /agents/:id/config
- *   3. Apply env vars from config bundle to process.env
+ *   3. Apply env vars from config bundle to process.env (minus record-only
+ *      credentials, which come from the runtime credential record)
  *   4. Symlink ~/.claude → $AGENT_HOME/dot-claude
  *   5. Setup GitHub auth
  *   6. Pin tool caches to the volume, then mise startup (shims, no install)
@@ -19,6 +20,7 @@
 
 import { join } from "node:path";
 import type { AgentPlugin } from "@app-vitals/agent-admin";
+import { withoutRecordOnlyCredentials } from "@app-vitals/agent-lib/credential-source";
 import type { AgentConfigClient } from "./agent-config-client.ts";
 import type { RemoteMarketplace } from "./setup.ts";
 
@@ -122,8 +124,11 @@ export async function runEntrypoint(deps: EntrypointDeps): Promise<void> {
       return;
     }
 
-    // Step 3: Apply env vars
-    applyEnv(config.env);
+    // Step 3: Apply env vars. A bundle copy of a record-only credential
+    // (RECORD_ONLY_CREDENTIAL_NAMES) never reaches process.env: the server
+    // reads those from the runtime credential record only, and its config
+    // sync never deletes a key, so a copy applied here would outlive it.
+    applyEnv(withoutRecordOnlyCredentials(config.env));
     // ARD-6.1: hand the specialty to the server process (inherits our env) so
     // ensureAgentHome() can pick type-specific workspace templates.
     applyEnv({ SHIPWRIGHT_AGENT_TYPE: config.specialty });

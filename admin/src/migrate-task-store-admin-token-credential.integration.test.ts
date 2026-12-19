@@ -92,7 +92,9 @@ describeOrSkip("migrate-task-store-admin-token-credential", () => {
     expect(await run(["--verify"], one)).toBe(0);
 
     // Rollback restores the bundle after clearing and drops the record row.
-    expect(await run(["--rollback", "--apply"], one)).toBe(0);
+    expect(
+      await run(["--rollback", "--apply", "--confirm-image-rollback"], one),
+    ).toBe(0);
     expect((await bundleOf(one))[NAME]).toBe("ts-admin-gizmo-one");
     expect(await record.names(one)).toEqual([]);
 

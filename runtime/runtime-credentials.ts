@@ -18,7 +18,10 @@
  * Log lines carry a status code at most, never a value.
  */
 
-import { withoutRecordOnlyCredentials } from "@app-vitals/agent-lib/credential-source";
+import {
+  RECORD_ONLY_CREDENTIAL_NAMES,
+  withoutRecordOnlyCredentials,
+} from "@app-vitals/agent-lib/credential-source";
 
 export type RuntimeCredentialValues = Record<string, string>;
 
@@ -36,6 +39,47 @@ export function withRuntimeCredentials(
     if (typeof value === "string" && value !== "") out[name] = value;
   }
   return out;
+}
+
+/**
+ * The record-only names whose bundle copy is dropped with no record value to
+ * replace it: an agent that has not run the migration for them. Pure.
+ */
+export function ignoredBundleCredentialNames(
+  bundleEnv: Readonly<Record<string, string>>,
+  record: Readonly<RuntimeCredentialValues>,
+): string[] {
+  return RECORD_ONLY_CREDENTIAL_NAMES.filter(
+    (name) => !!bundleEnv[name] && !record[name],
+  );
+}
+
+/** Warns about ignored bundle copies (see ignoredBundleCredentialNames). */
+export type IgnoredBundleCredentialWarner = (
+  bundleEnv: Readonly<Record<string, string>>,
+  record: Readonly<RuntimeCredentialValues>,
+) => void;
+
+/**
+ * A warner that logs each ignored name once for its lifetime (create one per
+ * process). The line carries names only, never a value, and points at the
+ * migration scripts that copy the bundle values into the record.
+ */
+export function createIgnoredBundleCredentialWarner(
+  log: (message: string) => void = (m) => console.warn(m),
+): IgnoredBundleCredentialWarner {
+  const warned = new Set<string>();
+  return (bundleEnv, record) => {
+    const names = ignoredBundleCredentialNames(bundleEnv, record).filter(
+      (n) => !warned.has(n),
+    );
+    if (names.length === 0) return;
+    for (const n of names) warned.add(n);
+    log(
+      `[runtime-credentials] ignoring env bundle value(s) with no runtime credential record value: ${names.join(", ")}. ` +
+        "The runtime reads these from the record only; run the admin migrate-*-credential(s) scripts with --apply (docs/encryption-at-rest.md).",
+    );
+  };
 }
 
 function isStringRecord(v: unknown): v is RuntimeCredentialValues {

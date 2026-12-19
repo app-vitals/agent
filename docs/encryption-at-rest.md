@@ -25,7 +25,7 @@ Not in the report, because they already use strict crypto and refuse plain text:
 
 ## Slack tokens: moving to the runtime-only record
 
-The Slack bot and app tokens (`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`) move from the agent env bundle into a per-agent runtime-only record (`AgentRuntimeCredential`, `admin/src/agent-runtime-credentials.ts`). Operators can write it (`PUT /agents/{id}/runtime-credentials`) and list names, never values; only the agent's own runtime-kind token reads the decrypted view (`GET /agents/{id}/runtime-credentials/resolved`). Slack connect writes new tokens to the record only, never the bundle. The runtime reads the record only and ignores a bundle value under these names, so an agent must be migrated (run the migration below, then `--clear-bundle` to remove the leftover copy) before it upgrades to this release. Reinstall detection checks the record only.
+The Slack bot and app tokens (`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`) move from the agent env bundle into a per-agent runtime-only record (`AgentRuntimeCredential`, `admin/src/agent-runtime-credentials.ts`). Operators can write it (`PUT /agents/{id}/runtime-credentials`) and list names, never values; only the agent's own runtime-kind token reads the decrypted view (`GET /agents/{id}/runtime-credentials/resolved`). Slack connect writes new tokens to the record only, never the bundle. The runtime reads the record only and ignores a bundle value under these names (the entrypoint never applies a bundle copy to `process.env`, and the runtime logs the names, never the values, of ignored bundle copies that have no record value, once per process), so an agent must be migrated (run the migration below, then `--clear-bundle` to remove the leftover copy) before it upgrades to this release. Reinstall detection checks the record only.
 
 Copy the existing bundle tokens with the migration tool, in the admin image with `DATABASE_URL_SHIPWRIGHT_ADMIN` and `SHIPWRIGHT_ENCRYPTION_KEY` set:
 
@@ -33,11 +33,15 @@ Copy the existing bundle tokens with the migration tool, in the admin image with
 bun admin/src/migrate-slack-runtime-credentials.ts                     # dry run, writes nothing
 bun admin/src/migrate-slack-runtime-credentials.ts --apply             # copy bundle tokens into the record
 bun admin/src/migrate-slack-runtime-credentials.ts --verify            # exit 1 while a bundle token is missing from the record
+bun admin/src/migrate-slack-runtime-credentials.ts --clear-bundle      # preview clearing the bundle copies
+bun admin/src/migrate-slack-runtime-credentials.ts --clear-bundle --apply  # delete bundle copies the record holds
 bun admin/src/migrate-slack-runtime-credentials.ts --rollback          # preview the rollback
-bun admin/src/migrate-slack-runtime-credentials.ts --rollback --apply  # restore the bundle from the record, delete the record rows
+bun admin/src/migrate-slack-runtime-credentials.ts --rollback --apply --confirm-image-rollback  # after an image rollback: restore the bundle, delete the record rows
 ```
 
 `--agent ID` limits any mode to one agent. Tokens are copied as they are, never rotated, and `--apply` leaves the bundle unchanged. A record value that differs from the bundle was written by a Slack connect after the upgrade, so it is newer and is kept (reported as "record kept"). Each agent is one transaction, verified by decrypting after the write; a failed agent is rolled back and listed. Rollback writes every record value back into the bundle (as a secret) and deletes the record rows, so an agent connected after the upgrade keeps its newest tokens. An agent with a Slack row that cannot be decrypted is reported and left alone. Writes refuse to run (exit 2, nothing written) without a valid 64-hex key. Output carries counts and agent ids only, never a value or a caught error message.
+
+**Rollback order.** Runtime and admin images from this release read these credentials from the record only and ignore the bundle, so a rollback write (which deletes the record rows) leaves them with no value. Roll back in this order: first deploy runtime and admin images from a release that still reads the bundle, then run `--rollback --apply --confirm-image-rollback`. `--rollback --apply` without `--confirm-image-rollback` is refused (exit 2, nothing written), and the flag is rejected in any other mode. The same applies to every tool below that shares this implementation (task-store admin token, voice keys, tools token).
 
 Exit codes: `0` done, `1` tokens missing (verify), an agent failed or a row is undecryptable, `2` usage error or refused, `3` unexpected error.
 
@@ -51,7 +55,7 @@ bun admin/src/migrate-task-store-admin-token-credential.ts --apply              
 bun admin/src/migrate-task-store-admin-token-credential.ts --verify                 # exit 1 while a bundle value is missing from the record
 bun admin/src/migrate-task-store-admin-token-credential.ts --clear-bundle           # preview clearing the bundle copies
 bun admin/src/migrate-task-store-admin-token-credential.ts --clear-bundle --apply  # delete bundle copies the record holds
-bun admin/src/migrate-task-store-admin-token-credential.ts --rollback --apply       # restore the bundle from the record, delete the record rows
+bun admin/src/migrate-task-store-admin-token-credential.ts --rollback --apply --confirm-image-rollback  # after an image rollback: restore the bundle, delete the record rows
 ```
 
 The modes, `--agent ID`, exit codes and output rules are those above: values are copied without rotation, `--apply` leaves the bundle unchanged, and nothing prints a value. `--clear-bundle` is a separate cleanup step (the runtime already ignores the bundle copy); it deletes a bundle value only where the record holds that name (one transaction per agent) and leaves the rest. `--rollback --apply` restores the bundle from the record, so it works after the bundle was cleared.
@@ -67,16 +71,16 @@ bun admin/src/migrate-voice-runtime-credentials.ts --verify            # exit 1 
 bun admin/src/migrate-voice-runtime-credentials.ts --clear-bundle      # preview clearing the bundle copies
 bun admin/src/migrate-voice-runtime-credentials.ts --clear-bundle --apply  # delete bundle copies the record holds
 bun admin/src/migrate-voice-runtime-credentials.ts --rollback          # preview the rollback
-bun admin/src/migrate-voice-runtime-credentials.ts --rollback --apply  # restore the bundle from the record, delete the record rows
+bun admin/src/migrate-voice-runtime-credentials.ts --rollback --apply --confirm-image-rollback  # after an image rollback: restore the bundle, delete the record rows
 ```
 
 It shares its implementation, options (`--agent ID`), exit codes and output rules (counts and agent ids only) with the Slack tool above.
 
-Templates can no longer carry these keys (they are on the template env denylist, so a template write returns 422 and reconcile reports `denylisted_env_key`). A bundle row a template wrote before that (`source: "template"`) is never deleted by template reconcile, before or after `--apply`, because the runtime ignores it anyway. As for the task-store token, `--clear-bundle --apply` is the separate step that removes those bundle copies (any source) once every runtime image reads the record.
+Templates can no longer carry these keys (they are on the template env denylist, so a template write returns 422 and reconcile reports `denylisted_env_key`). A bundle row a template wrote before that (`source: "template"`) is never deleted by template reconcile, before or after `--apply`, because the runtime ignores it anyway. As for the task-store token, `--clear-bundle --apply` is the separate cleanup step that removes those bundle copies (any source); the runtime already ignores them.
 
 ## Tools token: moving to the runtime-only record
 
-`SHIPWRIGHT_AGENT_TOOLS_API_KEY`, the agent's tools-kind token, uses the same record (`TOOLS_TOKEN_CREDENTIAL_NAMES`). Admin mints it (at agent creation, admin startup and `POST /agents/reconcile`) and rotates it (a revoked or foreign value is re-minted) into the record only, so a new agent never has it in its env bundle. The stored value is read from the record only, everywhere it is used (a bundle copy is ignored): `ensureToolsToken` (a bundle-only token is not seen, so a new one is minted into the record), the generated `admin` credential route (`platform:admin`) that the credential broker serves, and the runtime's env, which the child-env mapping hands to the model's process as `SHIPWRIGHT_AGENT_API_KEY`. The model's `SHIPWRIGHT_AGENT_API_KEY` and the broker placeholder swap are unchanged. Env writes of this name are not mirrored into the record (it is platform-minted), so a bulk env replace that omits it does not drop the minted value. Minting and rotation never write a bundle copy, and no reader falls back to one: migrate existing agents with the script below before upgrading, or the agent gets a fresh token. Copy the existing bundle values with the same tool, run for this name, in the admin image:
+`SHIPWRIGHT_AGENT_TOOLS_API_KEY`, the agent's tools-kind token, uses the same record (`TOOLS_TOKEN_CREDENTIAL_NAMES`). Admin mints it (at agent creation, admin startup and `POST /agents/reconcile`) and rotates it (a revoked or foreign value is re-minted) into the record only, so a new agent never has it in its env bundle. The stored value is read from the record only, everywhere it is used (a bundle copy is ignored): `ensureToolsToken` (when the record has no valid token, a bundle copy that still validates as the agent's tools token is adopted, copied into the record as it is, so no second token is minted and the original is not orphaned; otherwise a new one is minted into the record), the generated `admin` credential route (`platform:admin`) that the credential broker serves, and the runtime's env, which the child-env mapping hands to the model's process as `SHIPWRIGHT_AGENT_API_KEY`. The model's `SHIPWRIGHT_AGENT_API_KEY` and the broker placeholder swap are unchanged. Env writes of this name are not mirrored into the record (it is platform-minted), so a bulk env replace that omits it does not drop the minted value. Minting and rotation never write a bundle copy, and no reader falls back to one: migrate existing agents with the script below before upgrading (admin startup also adopts a still-valid bundle token, but the runtime only sees it once it is in the record). Copy the existing bundle values with the same tool, run for this name, in the admin image:
 
 ```bash
 bun admin/src/migrate-tools-token-credential.ts                         # dry run, writes nothing
@@ -84,7 +88,7 @@ bun admin/src/migrate-tools-token-credential.ts --apply                 # copy b
 bun admin/src/migrate-tools-token-credential.ts --verify                # exit 1 while a bundle value is missing from the record
 bun admin/src/migrate-tools-token-credential.ts --clear-bundle          # preview clearing the bundle copies
 bun admin/src/migrate-tools-token-credential.ts --clear-bundle --apply  # delete bundle copies the record holds
-bun admin/src/migrate-tools-token-credential.ts --rollback --apply      # restore the bundle from the record, delete the record rows
+bun admin/src/migrate-tools-token-credential.ts --rollback --apply --confirm-image-rollback  # after an image rollback: restore the bundle, delete the record rows
 ```
 
 The modes, `--agent ID`, exit codes and output rules are those above: tokens are copied without rotation, `--apply` leaves the bundle unchanged and keeps a differing record value (a token minted into the record after the upgrade is newer), and nothing prints a value. Unlike the credential route migration below, this tool may clear the tools token var: resolution reads the record only, so the bundle copy is a leftover that is ignored. `--rollback --apply` restores the bundle value from the record, also after a clear.

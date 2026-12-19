@@ -3,18 +3,22 @@
  * Mints a tools-kind AgentToken per agent and stores the raw value, encrypted,
  * in the runtime-only credential record as SHIPWRIGHT_AGENT_TOOLS_API_KEY
  * (agent-runtime-credentials.ts). A new agent never has it in its env bundle.
- * The stored value is read from the record only: a leftover env bundle copy is
- * ignored (it is cleared with migrate-tools-token-credential.ts), so an agent
- * that never ran the migration gets a fresh token minted into the record.
+ * The stored value is read from the record only: no reader falls back to a
+ * leftover env bundle copy (it is cleared with migrate-tools-token-credential.ts).
+ * When the record has no valid token, a bundle copy that still validates as
+ * this agent's tools token is adopted: copied into the record as it is, so an
+ * agent that never ran the migration keeps its one token instead of getting a
+ * second one minted while the first stays valid and orphaned.
  *
  * Idempotent: a stored value that still validates as a tools-kind token for
  * the agent means nothing to do. A missing value, a revoked token, or a value
- * that is not this agent's tools token is repaired by minting a new one into
- * the record (rotation). A stored value that cannot be decrypted is not
+ * that is not this agent's tools token is repaired by adopting a valid bundle
+ * copy, else by minting a new one into the record (rotation). A stored value that cannot be decrypted is not
  * repaired: the read error propagates so a wrong encryption key never silently
  * overwrites every agent's token. The raw token is never logged.
  */
 
+import type { AgentEnvService } from "./agent-envs.ts";
 import type { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import type { AgentTokenService } from "./agent-tokens.ts";
 
@@ -37,7 +41,22 @@ export class AgentToolsTokenService implements ToolsTokenEnsurer {
     private tokens: Pick<AgentTokenService, "create" | "validate">,
     private records: Pick<AgentRuntimeCredentialService, "resolve" | "set">,
     private logger: Pick<Console, "error"> = console,
+    /**
+     * The env bundle, read only to adopt a leftover tools token into the
+     * record (never used as a fallback). Absent: no adoption.
+     */
+    private bundle?: Pick<AgentEnvService, "getValue">,
   ) {}
+
+  /** True when `raw` validates as this agent's tools-kind token. */
+  private async isAgentToolsToken(
+    agentId: string,
+    raw: string | null,
+  ): Promise<boolean> {
+    if (!raw) return false;
+    const valid = await this.tokens.validate(raw);
+    return !!valid && valid.agentId === agentId && valid.kind === "tools";
+  }
 
   /** The stored token: the record value only. */
   private async storedToken(agentId: string): Promise<string | null> {
@@ -45,12 +64,17 @@ export class AgentToolsTokenService implements ToolsTokenEnsurer {
   }
 
   async ensureToolsToken(agentId: string): Promise<EnsureToolsTokenResult> {
-    const stored = await this.storedToken(agentId);
-    if (stored) {
-      const valid = await this.tokens.validate(stored);
-      if (valid && valid.agentId === agentId && valid.kind === "tools") {
-        return "unchanged";
-      }
+    if (
+      await this.isAgentToolsToken(agentId, await this.storedToken(agentId))
+    ) {
+      return "unchanged";
+    }
+    // Adopt a valid leftover bundle copy (the token itself does not change).
+    const fromBundle =
+      (await this.bundle?.getValue(agentId, TOOLS_TOKEN_ENV_KEY)) ?? null;
+    if (fromBundle && (await this.isAgentToolsToken(agentId, fromBundle))) {
+      await this.records.set(agentId, { [TOOLS_TOKEN_ENV_KEY]: fromBundle });
+      return "unchanged";
     }
     const { rawToken } = await this.tokens.create(
       agentId,

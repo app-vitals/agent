@@ -329,11 +329,13 @@ export async function startAdmin(
   const agentToolService = new AgentToolService(prisma);
   const agentTokenService = new AgentTokenService(prisma);
   // New and rotated tools tokens go to the runtime-only record, which is also
-  // the only place they are read from.
+  // the only place they are read from. The env bundle is read only to adopt a
+  // still-valid leftover token into the record instead of minting a second.
   const toolsTokenService = new AgentToolsTokenService(
     agentTokenService,
     agentRuntimeCredentialService,
     console,
+    agentEnvService,
   );
   const agentPluginService = new AgentPluginService(prisma);
   const agentMarketplaceService = new AgentMarketplaceService(prisma);

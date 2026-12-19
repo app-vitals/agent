@@ -43,9 +43,12 @@ describeOrSkip("AgentToolsTokenService (integration)", () => {
     envs = new AgentEnvService(prisma, identityCrypto);
     errors = [];
     record = new AgentRuntimeCredentialService(prisma, identityCrypto);
-    svc = new AgentToolsTokenService(tokens, record, {
-      error: (m: string) => void errors.push(m),
-    });
+    svc = new AgentToolsTokenService(
+      tokens,
+      record,
+      { error: (m: string) => void errors.push(m) },
+      envs,
+    );
   });
 
   afterEach(async () => {
@@ -118,14 +121,34 @@ describeOrSkip("AgentToolsTokenService (integration)", () => {
     expect(await envs.getValue(id, TOOLS_TOKEN_ENV_KEY)).toBeNull();
   });
 
-  it("a valid bundle-only token is ignored: a new token is minted into the record", async () => {
+  it("a valid bundle-only token is adopted into the record, not re-minted", async () => {
     const id = await newAgent("agent-legacy");
     const bundled = (await tokens.create(id, "tools (auto)", "tools")).rawToken;
+    await envs.patch(id, { [TOOLS_TOKEN_ENV_KEY]: bundled });
+    expect(await svc.ensureToolsToken(id)).toBe("unchanged");
+    expect((await record.resolve(id))[TOOLS_TOKEN_ENV_KEY]).toBe(bundled);
+    // One token, still valid: nothing minted, nothing orphaned.
+    expect(await prisma.agentToken.count({ where: { agentId: id } })).toBe(1);
+    expect(await tokens.validate(bundled)).toEqual({
+      agentId: id,
+      kind: "tools",
+    });
+  });
+
+  it("a revoked bundle-only token is not adopted: a new token is minted into the record", async () => {
+    const id = await newAgent("agent-legacy-revoked");
+    const { token, rawToken: bundled } = await tokens.create(
+      id,
+      "tools (auto)",
+      "tools",
+    );
+    await tokens.revoke(token.id, id);
     await envs.patch(id, { [TOOLS_TOKEN_ENV_KEY]: bundled });
     expect(await svc.ensureToolsToken(id)).toBe("created");
     const stored = (await record.resolve(id))[TOOLS_TOKEN_ENV_KEY];
     expect(stored).toBeTruthy();
     expect(stored).not.toBe(bundled);
+    expect(await tokens.validate(bundled)).toBeNull();
   });
 
   it("backfill leaves the others covered when one agent fails", async () => {

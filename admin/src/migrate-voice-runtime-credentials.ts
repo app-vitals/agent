@@ -13,7 +13,7 @@
  *   bun admin/src/migrate-voice-runtime-credentials.ts --clear-bundle      # preview clearing bundle copies
  *   bun admin/src/migrate-voice-runtime-credentials.ts --clear-bundle --apply  # delete bundle copies the record holds
  *   bun admin/src/migrate-voice-runtime-credentials.ts --rollback          # preview the rollback
- *   bun admin/src/migrate-voice-runtime-credentials.ts --rollback --apply  # restore the bundle, drop the record rows
+ *   bun admin/src/migrate-voice-runtime-credentials.ts --rollback --apply --confirm-image-rollback  # after an image rollback: restore the bundle, drop the record rows
  *
  * Same behaviour, exit codes and output rules as the Slack migration (it shares
  * its implementation, migrate-slack-runtime-credentials.ts): counts and agent
@@ -35,7 +35,8 @@ Usage:
   migrate-voice-runtime-credentials --clear-bundle      preview clearing bundle copies the record holds (writes nothing)
   migrate-voice-runtime-credentials --clear-bundle --apply  delete those bundle copies (rollback restores them)
   migrate-voice-runtime-credentials --rollback          preview the rollback (writes nothing)
-  migrate-voice-runtime-credentials --rollback --apply  restore the bundle from the record, delete the record rows
+  migrate-voice-runtime-credentials --rollback --apply --confirm-image-rollback
+                                                        restore the bundle from the record, delete the record rows
   --agent ID                                            limit to one agent (any mode)
 
 Keys (GROQ_API_KEY, ELEVENLABS_API_KEY) are copied as they are, never rotated.
@@ -43,6 +44,12 @@ ELEVENLABS_VOICE_ID is not a secret and is left in the bundle. --apply leaves
 the bundle unchanged and never overwrites a record value that differs from the
 bundle (the record is newer). Output carries counts and agent ids only, never a
 value.
+
+Rollback order: current runtime and admin images read these keys from the
+record only and ignore the bundle, so deleting the record rows leaves them with
+nothing. First roll the runtime and admin images back to a release that reads
+the bundle, then run --rollback --apply with --confirm-image-rollback (refused
+without it).
 
 Writes need a valid SHIPWRIGHT_ENCRYPTION_KEY (64 hex characters).
 Reads DATABASE_URL_SHIPWRIGHT_ADMIN. See docs/encryption-at-rest.md.

@@ -156,7 +156,9 @@ describeOrSkip("migrate-voice-runtime-credentials", () => {
       "GROQ_API_KEY",
     ]);
 
-    expect(await runFor(["--rollback", "--apply"])).toBe(0);
+    expect(
+      await runFor(["--rollback", "--apply", "--confirm-image-rollback"]),
+    ).toBe(0);
     expect(await record.names(one)).toEqual([]);
     expect(await record.names(two)).toEqual([]);
     const restored = await bundleOf(one);

@@ -9,6 +9,7 @@ import { ApiError } from "./errors.ts";
 function setup() {
   const active = new Map<string, { agentId: string; kind: AgentTokenKind }>();
   const record = new Map<string, string>();
+  const bundle = new Map<string, string>();
   const created: Array<{ agentId: string; kind: AgentTokenKind }> = [];
   const recordWrites: string[] = [];
   const errors: string[] = [];
@@ -43,11 +44,16 @@ function setup() {
       },
     },
     { error: (m: string) => void errors.push(m) },
+    {
+      getValue: async (agentId: string, key: string) =>
+        key === TOOLS_TOKEN_ENV_KEY ? (bundle.get(agentId) ?? null) : null,
+    },
   );
   return {
     svc,
     active,
     record,
+    bundle,
     created,
     recordWrites,
     errors,
@@ -97,6 +103,32 @@ describe("AgentToolsTokenService.ensureToolsToken", () => {
     t.active.set("rt", { agentId: "a1", kind: "runtime" });
     t.record.set("a1", "rt");
     expect(await t.svc.ensureToolsToken("a1")).toBe("created");
+  });
+
+  it("adopts a valid bundle-only tools token into the record without minting", async () => {
+    const t = setup();
+    t.active.set("legacy", { agentId: "a1", kind: "tools" });
+    t.bundle.set("a1", "legacy");
+    expect(await t.svc.ensureToolsToken("a1")).toBe("unchanged");
+    expect(t.created).toHaveLength(0);
+    expect(t.record.get("a1")).toBe("legacy");
+    // Adopted once: the next call reads it from the record.
+    expect(await t.svc.ensureToolsToken("a1")).toBe("unchanged");
+    expect(t.recordWrites).toEqual([TOOLS_TOKEN_ENV_KEY]);
+  });
+
+  it("does not adopt a bundle value that is not this agent's valid tools token", async () => {
+    for (const [raw, owner] of [
+      ["revoked", null],
+      ["foreign", { agentId: "a2", kind: "tools" as const }],
+      ["runtime", { agentId: "a1", kind: "runtime" as const }],
+    ] as const) {
+      const t = setup();
+      if (owner) t.active.set(raw, owner);
+      t.bundle.set("a1", raw);
+      expect(await t.svc.ensureToolsToken("a1")).toBe("created");
+      expect(t.record.get("a1")).not.toBe(raw);
+    }
   });
 
   it("does not overwrite a record that cannot be decrypted", async () => {

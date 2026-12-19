@@ -71,7 +71,7 @@ describe("runToolsTokenMigrationCli (no database)", () => {
     expect(text).toContain("migrate-tools-token-credential");
     expect(text).toContain("SHIPWRIGHT_AGENT_TOOLS_API_KEY");
     expect(text).toContain("--clear-bundle --apply");
-    expect(text).toContain("--rollback --apply");
+    expect(text).toContain("--rollback --apply --confirm-image-rollback");
     expect(text).not.toContain("migrate-slack-runtime-credentials");
     expect(text).not.toContain("SLACK_BOT_TOKEN");
   });
@@ -88,7 +88,7 @@ describe("runToolsTokenMigrationCli (no database)", () => {
     for (const argv of [
       ["--apply"],
       ["--clear-bundle", "--apply"],
-      ["--rollback", "--apply"],
+      ["--rollback", "--apply", "--confirm-image-rollback"],
     ]) {
       expect(
         await runToolsTokenMigrationCli(argv, {
