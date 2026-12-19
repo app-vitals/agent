@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import { AgentCredentialRouteService } from "./agent-credential-routes.ts";
 import { AgentEnvService } from "./agent-envs.ts";
+import { AgentRuntimeCredentialService } from "./agent-runtime-credentials.ts";
 import { AgentTokenService } from "./agent-tokens.ts";
 import { AgentService } from "./agents.ts";
 import { createAdminApp, parseAdminApiKeys } from "./agents-api.ts";
@@ -71,7 +72,11 @@ describeOrSkip("agent credential routes", () => {
     toolsKey = (await tokens.create(agentId, "tl", "tools")).rawToken;
     otherRuntimeKey = (await tokens.create(otherAgentId, "rt", "runtime"))
       .rawToken;
-    await envs.upsert(agentId, { GROQ_API_KEY: ENV_SECRET });
+    // GROQ_API_KEY lives in the runtime credential record only; a bundle copy
+    // is ignored.
+    const runtimeRecord = new AgentRuntimeCredentialService(prisma, crypto);
+    await runtimeRecord.set(agentId, { GROQ_API_KEY: ENV_SECRET });
+    await envs.upsert(agentId, { GROQ_API_KEY: "bundle-ignored-value" });
     app = createAdminApp({
       agentService: new AgentService(prisma),
       agentEnvService: envs,
@@ -81,6 +86,8 @@ describeOrSkip("agent credential routes", () => {
         crypto,
         undefined,
         envs,
+        undefined,
+        runtimeRecord,
       ),
       sessionSecret: SESSION_SECRET,
       adminApiKeys: parseAdminApiKeys(`admin:${ADMIN_KEY}:*`),

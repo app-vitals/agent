@@ -1009,6 +1009,7 @@ describeDbOrSkip(
         sessionSecret: SESSION_SECRET,
         appBaseUrl: APP_BASE_URL,
         secretEnvVars: new Set(["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"]),
+        runtimeCredentials: new FakeRuntimeCredentials(),
       });
     }
 

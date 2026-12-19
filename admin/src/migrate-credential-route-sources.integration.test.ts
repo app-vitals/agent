@@ -330,8 +330,8 @@ describeOrSkip("migrate-credential-route-sources", () => {
     out = [];
     expect(await run(["--apply", "--clear"])).toBe(0);
     expect(await stored()).toBe("platform:slack-bot");
-    // Resolved from the bundle until a record value exists; env var kept.
-    expect((await resolved(one)).slack.value).toBe("xoxb-fixture-bot");
+    // The bundle value is ignored (record only); the env var is kept.
+    expect((await resolved(one)).slack.value).toBeNull();
     expect(await envs.getValue(one, "SLACK_BOT_TOKEN")).toBe(
       "xoxb-fixture-bot",
     );
