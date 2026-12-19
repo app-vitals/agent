@@ -111,6 +111,13 @@ describe("admin-boot.ts boot sequence", () => {
     );
   });
 
+  it("warns about retired security modes at boot, before the console origin check is mounted", () => {
+    assertOrdered([
+      "warnRetiredSecurityModes(process.env, console.warn);",
+      "consoleOriginCheck({",
+    ]);
+  });
+
   it("feeds extension service deps into the platform app factories", () => {
     expect(source).toContain("...resolvedExtensions.apiDeps");
     expect(source).toContain("...resolvedExtensions.uiDeps");
