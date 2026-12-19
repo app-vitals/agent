@@ -99,6 +99,33 @@ describe("toCredentialRouteItem: env-backed sources", () => {
     ).toBe(false);
   });
 
+  it("a record-backed route is missing with only a bundle copy (the broker ignores it)", () => {
+    for (const [source, name] of [
+      ["platform:slack-bot", "SLACK_BOT_TOKEN"],
+      ["platform:groq", "GROQ_API_KEY"],
+      ["platform:elevenlabs", "ELEVENLABS_API_KEY"],
+      ["platform:admin", "SHIPWRIGHT_AGENT_TOOLS_API_KEY"],
+    ]) {
+      expect(
+        toCredentialRouteItem(httpView(source), {
+          envKeys: new Set([name]),
+          runtimeCredentialNames: new Set<string>(),
+          hasGithubApp: false,
+        }).available,
+      ).toBe(false);
+    }
+  });
+
+  it("an env-backed route is not satisfied by a record entry", () => {
+    expect(
+      toCredentialRouteItem(httpView("platform:task-store"), {
+        envKeys: new Set<string>(),
+        runtimeCredentialNames: new Set(["SHIPWRIGHT_TASK_STORE_TOKEN"]),
+        hasGithubApp: false,
+      }).available,
+    ).toBe(false);
+  });
+
   const without = { envKeys: new Set(["OTHER"]), hasGithubApp: false };
 
   for (const source of ["platform:task-store"]) {
@@ -240,7 +267,7 @@ describe("renderCredentialRoutesCard: manage controls", () => {
     expect(html).not.toContain("slack-app");
   });
 
-  it("shows a platform source on a custom route as available when its var is set", () => {
+  it("shows a platform source on a custom route as available when the record holds it", () => {
     const item = toCredentialRouteItem(
       {
         id: "r-9",
@@ -251,7 +278,11 @@ describe("renderCredentialRoutesCard: manage controls", () => {
         hasLiteral: false,
         policy: { methods: ["POST"], paths: ["/api/**"] },
       } as never,
-      { envKeys: new Set(["SLACK_BOT_TOKEN"]), hasGithubApp: false },
+      {
+        envKeys: new Set<string>(),
+        runtimeCredentialNames: new Set(["SLACK_BOT_TOKEN"]),
+        hasGithubApp: false,
+      },
     );
     expect(item.available).toBe(true);
     expect(item.generated).toBe(false);

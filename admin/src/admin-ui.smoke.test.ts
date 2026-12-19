@@ -1228,7 +1228,36 @@ describe("admin UI — authenticated pages", () => {
       expect(html.indexOf("/connect-github", githubStart)).toBeGreaterThan(-1);
     });
 
-    it("SLACK_APP_TOKEN present: hides Connect Slack but still shows the GitHub actions", async () => {
+    it("SLACK_APP_TOKEN in the record: hides Connect Slack but still shows the GitHub actions", async () => {
+      const app = createAdminUIApp(
+        makeMockDeps({
+          agentRuntimeCredentialService: makeFakeRuntimeCredentials([
+            "SLACK_APP_TOKEN",
+          ]),
+          agentEnvService: {
+            getByAgentId: async () => ({
+              env: {},
+              secretKeys: [],
+            }),
+            upsert: async () => {},
+            patch: async () => {},
+            deleteKey: async () => {},
+            getConfigBundle: async () => null,
+          },
+        }),
+      );
+      const res = await app.request(`/admin/agents/${AGENT_ID}/access`, {
+        headers: { Cookie: `admin_session=${cookie}` },
+      });
+      expect(res.status).toBe(200);
+      const html = await res.text();
+
+      expect(html).not.toContain("Connect Slack");
+      expect(html).toContain("Set up GitHub App");
+      expect(html).toContain("Add GitHub PAT");
+    });
+
+    it("SLACK_APP_TOKEN only in the env bundle: Connect Slack still shows (the runtime ignores the bundle copy)", async () => {
       const app = createAdminUIApp(
         makeMockDeps({
           agentEnvService: {
@@ -1247,11 +1276,7 @@ describe("admin UI — authenticated pages", () => {
         headers: { Cookie: `admin_session=${cookie}` },
       });
       expect(res.status).toBe(200);
-      const html = await res.text();
-
-      expect(html).not.toContain("Connect Slack");
-      expect(html).toContain("Set up GitHub App");
-      expect(html).toContain("Add GitHub PAT");
+      expect(await res.text()).toContain("Connect Slack");
     });
 
     it("GitHub App row present: hides Set up GitHub App but still shows Connect Slack and Add GitHub PAT", async () => {

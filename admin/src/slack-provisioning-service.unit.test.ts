@@ -19,10 +19,11 @@ const CALLBACK =
 function makeService(
   record: {
     set: (a: string, v: Record<string, string>) => Promise<unknown[]>;
-  } = {
+  } | null = {
     set: async () => [],
   },
   patches: Array<Record<string, string>> = [],
+  reconciles: string[] = [],
 ) {
   return new SlackProvisioningService({
     slackClient: {
@@ -47,8 +48,15 @@ function makeService(
       },
       getConfigBundle: async () => null,
     },
-    runtimeCredentials: { ...record, names: async () => [] },
-    agentCronJobService: { reconcileSystemCrons: async () => ({}) },
+    runtimeCredentials: record
+      ? { ...record, names: async () => [] }
+      : undefined,
+    agentCronJobService: {
+      reconcileSystemCrons: async (id: string) => {
+        reconciles.push(id);
+        return {};
+      },
+    },
     sessionSecret: SECRET,
     appBaseUrl: "https://example.com",
     secretEnvVars: new Set(),
@@ -177,6 +185,32 @@ describe("SlackProvisioningService token storage", () => {
     expect(r.ok).toBe(true);
     expect(writes).toEqual([{ SLACK_APP_TOKEN: "xapp-1-token" }]);
     expect(patches).toEqual([]);
+  });
+});
+
+describe("SlackProvisioningService without a runtime credential record", () => {
+  it("completeConnect rejects and stores the bot token nowhere", async () => {
+    const patches: Array<Record<string, string>> = [];
+    const svc = makeService(null, patches);
+    const r = await svc.startConnect(AGENT_ID, "xoxe.xoxp-t", CALLBACK);
+    if (!r.ok) throw new Error("expected ok");
+    await expect(
+      svc.completeConnect(r.provisionStateToken, "code", CALLBACK),
+    ).rejects.toThrow("the runtime credential record is not configured");
+    expect(patches).toEqual([]);
+  });
+
+  it("saveAppToken fails and stores the app token nowhere", async () => {
+    const patches: Array<Record<string, string>> = [];
+    const reconciles: string[] = [];
+    const svc = makeService(null, patches, reconciles);
+    const r = await svc.saveAppToken(AGENT_ID, "xapp-1-token");
+    if (r.ok) throw new Error("expected a failure");
+    expect(r.error).toContain(
+      "the runtime credential record is not configured",
+    );
+    expect(patches).toEqual([]);
+    expect(reconciles).toEqual([]);
   });
 });
 

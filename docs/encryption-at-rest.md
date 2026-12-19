@@ -6,6 +6,25 @@ The admin service encrypts the secrets it stores in its database with AES-256-GC
 
 Since the strict-decrypt change, with a key set a stored secret that is still plaintext makes that read fail (the agent config bundle returns 500). **Before upgrading a deployment that has plaintext rows**, run the report (below) against its database. If it exits 1, run `--apply`, or set `SHIPWRIGHT_ALLOW_LEGACY_PLAINTEXT_SECRETS=true` temporarily and unset it once the report is clean. Deployments that already ran with a key and only ever wrote through admin have nothing to migrate.
 
+### Required before upgrading to the record-only runtime credentials
+
+Runtime and admin images from the record-only release read the Slack tokens, voice keys, task-store admin token and tools token from the runtime credential record only (sections below). Neither image copies a bundle value into the record for you, except that admin startup adopts a still-valid tools token. An agent that still holds one of these names only in its env bundle loses it on upgrade: Slack disconnects, voice stops, runtime task-store admin calls fail. **This gate is required, not optional.** Against the deployment's database, in the current admin image with `DATABASE_URL_SHIPWRIGHT_ADMIN` and `SHIPWRIGHT_ENCRYPTION_KEY` set:
+
+```bash
+bun admin/src/migrate-slack-runtime-credentials.ts --apply
+bun admin/src/migrate-voice-runtime-credentials.ts --apply
+bun admin/src/migrate-task-store-admin-token-credential.ts --apply
+bun admin/src/migrate-tools-token-credential.ts --apply
+
+# The gate: every command must exit 0. Do not roll out while any exits non-zero.
+bun admin/src/migrate-slack-runtime-credentials.ts --verify
+bun admin/src/migrate-voice-runtime-credentials.ts --verify
+bun admin/src/migrate-task-store-admin-token-credential.ts --verify
+bun admin/src/migrate-tools-token-credential.ts --verify
+```
+
+`--verify` exits 1 while any agent has a bundle value under one of its names that is missing from the record, and lists those agent ids. Rerun `--apply` (or fix the listed agents) until all four exit 0, then deploy the new images. After the rollout, a runtime that still finds such a bundle copy logs the names (never the values) once per process; that line means an agent skipped this gate. `--clear-bundle --apply` is a later, separate cleanup.
+
 ## What is encrypted
 
 Eight groups of stores use the shared crypto and are covered by the report (`SECRET_STORE_INVENTORY`, `admin/src/secret-store-inventory.ts`):
@@ -25,7 +44,7 @@ Not in the report, because they already use strict crypto and refuse plain text:
 
 ## Slack tokens: moving to the runtime-only record
 
-The Slack bot and app tokens (`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`) move from the agent env bundle into a per-agent runtime-only record (`AgentRuntimeCredential`, `admin/src/agent-runtime-credentials.ts`). Operators can write it (`PUT /agents/{id}/runtime-credentials`) and list names, never values; only the agent's own runtime-kind token reads the decrypted view (`GET /agents/{id}/runtime-credentials/resolved`). Slack connect writes new tokens to the record only, never the bundle. The runtime reads the record only and ignores a bundle value under these names (the entrypoint never applies a bundle copy to `process.env`, and the runtime logs the names, never the values, of ignored bundle copies that have no record value, once per process), so an agent must be migrated (run the migration below, then `--clear-bundle` to remove the leftover copy) before it upgrades to this release. Reinstall detection checks the record only.
+The Slack bot and app tokens (`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`) move from the agent env bundle into a per-agent runtime-only record (`AgentRuntimeCredential`, `admin/src/agent-runtime-credentials.ts`). Operators can write it (`PUT /agents/{id}/runtime-credentials`) and list names, never values; only the agent's own runtime-kind token reads the decrypted view (`GET /agents/{id}/runtime-credentials/resolved`). Slack connect writes new tokens to the record only, never the bundle. The runtime reads the record only and ignores a bundle value under these names (the entrypoint never applies a bundle copy to `process.env`, and the runtime logs the names, never the values, of ignored bundle copies that have no record value, once per process), so an agent must be migrated (run the migration below, then `--clear-bundle` to remove the leftover copy) before it upgrades to this release; see [the required pre-rollout gate](#required-before-upgrading-to-the-record-only-runtime-credentials). Reinstall detection checks the record only.
 
 Copy the existing bundle tokens with the migration tool, in the admin image with `DATABASE_URL_SHIPWRIGHT_ADMIN` and `SHIPWRIGHT_ENCRYPTION_KEY` set:
 

@@ -9,6 +9,7 @@ import { beforeAll, describe, expect, it } from "bun:test";
 import {
   AGENT_ID,
   MOCK_CRON,
+  makeFakeRuntimeCredentials,
   makeMockDeps,
   makeSessionCookie,
 } from "./admin-ui.fixtures.ts";
@@ -72,12 +73,15 @@ interface State {
 function build(state: State = {}, viewer: Viewer = "admin") {
   const b = makeMockDeps();
   const env: Record<string, string> = {
-    ...(state.slack === false ? {} : { SLACK_APP_TOKEN: "x" }),
     ...(state.github === false ? {} : { GH_TOKEN: "t" }),
     ...(state.env ?? {}),
   };
   const deps = makeMockDeps({
     agentsApi: (async () => Response.json({ ok: true })) as never,
+    // Slack is connected when the runtime credential record holds the app token.
+    agentRuntimeCredentialService: makeFakeRuntimeCredentials(
+      state.slack === false ? [] : ["SLACK_APP_TOKEN"],
+    ),
     templateReconcile: {
       reconcile: async () => {},
       resolveSettings: async () =>
