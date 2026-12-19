@@ -1,7 +1,7 @@
 /**
  * plugins/dockerignore.content.test.ts
  *
- * Guards the baked `plugins/` tree against `.dockerignore` exclusion: the
+ * Guards the baked `plugins/` and root `.claude-plugin/` trees against `.dockerignore` exclusion: the
  * runtime image COPYs plugins/, so a tracked file silently dropped by a
  * `.dockerignore` rule would ship a broken plugin install (no docker needed).
  */
@@ -46,7 +46,7 @@ export function isExcluded(path: string, rules: Rule[]): boolean {
 }
 
 function trackedPluginFiles(): string[] {
-  const out = Bun.spawnSync(["git", "ls-files", "plugins"], {
+  const out = Bun.spawnSync(["git", "ls-files", "plugins", ".claude-plugin"], {
     cwd: REPO_ROOT,
   });
   expect(out.exitCode).toBe(0);
@@ -70,7 +70,7 @@ describe("dockerignore matcher", () => {
 });
 
 describe("baked plugins/ vs .dockerignore", () => {
-  test("no tracked file under plugins/ is excluded", () => {
+  test("no tracked file under plugins/ or .claude-plugin/ is excluded", () => {
     const files = trackedPluginFiles();
     expect(files.length).toBeGreaterThan(0);
     expect(files.filter((f) => isExcluded(f, rules))).toEqual([]);

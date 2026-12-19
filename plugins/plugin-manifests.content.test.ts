@@ -11,11 +11,7 @@ import { join } from "node:path";
 
 const PLUGINS_DIR = import.meta.dir;
 const REPO_ROOT = join(PLUGINS_DIR, "..");
-const MARKETPLACE_PATH = join(
-  PLUGINS_DIR,
-  ".claude-plugin",
-  "marketplace.json",
-);
+const MARKETPLACE_PATH = join(REPO_ROOT, ".claude-plugin", "marketplace.json");
 const DOCKERFILE = readFileSync(
   join(REPO_ROOT, "runtime", "Dockerfile"),
   "utf8",
@@ -31,11 +27,21 @@ describe("baked marketplace manifests", () => {
     expect(marketplace.name).toBe("app-vitals-agent");
   });
 
+  test("marketplace lives at the repo root, not under plugins/", () => {
+    expect(existsSync(MARKETPLACE_PATH)).toBe(true);
+    expect(
+      existsSync(join(PLUGINS_DIR, ".claude-plugin", "marketplace.json")),
+    ).toBe(false);
+    for (const entry of marketplace.plugins) {
+      expect(entry.source).toMatch(/^\.\/plugins\//);
+    }
+  });
+
   test("each marketplace plugin has a plugin.json that agrees on name", () => {
     expect(marketplace.plugins.length).toBeGreaterThan(0);
     for (const entry of marketplace.plugins) {
       const manifest = join(
-        PLUGINS_DIR,
+        REPO_ROOT,
         entry.source,
         ".claude-plugin",
         "plugin.json",
@@ -58,13 +64,17 @@ describe("baked marketplace manifests", () => {
     );
   });
 
-  test("Dockerfile copies the plugins dir from build into the marketplace root", () => {
-    expect(DOCKERFILE).toMatch(/^COPY plugins\/ \.\/plugins\/$/m);
+  test("Dockerfile bakes .claude-plugin/ and plugins/ side by side in the marketplace root", () => {
+    const root = `/opt/shipwright/marketplaces/${marketplace.name}`;
     expect(DOCKERFILE).toMatch(
-      new RegExp(
-        `^COPY --from=build --chown=1000:1000 /app/plugins ${"/opt/shipwright/marketplaces/"}${marketplace.name}/$`,
-        "m",
-      ),
+      /^COPY \.claude-plugin\/ \.\/\.claude-plugin\/$/m,
+    );
+    expect(DOCKERFILE).toMatch(/^COPY plugins\/ \.\/plugins\/$/m);
+    expect(DOCKERFILE).toContain(
+      `COPY --from=build --chown=1000:1000 /app/.claude-plugin ${root}/.claude-plugin/`,
+    );
+    expect(DOCKERFILE).toContain(
+      `COPY --from=build --chown=1000:1000 /app/plugins ${root}/plugins/`,
     );
   });
 });
