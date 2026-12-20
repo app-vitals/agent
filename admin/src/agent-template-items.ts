@@ -83,10 +83,13 @@ export function isTemplateSettingKey(key: string): key is TemplateSettingKey {
  * resolveSettings() and the manual "apply template settings" action skip them.
  * `githubAppWorkflows`: request the workflows write permission when a GitHub
  * App is created for an agent (default off).
+ * `githubAppActions`: request actions write instead of read, so the App can
+ * re-run workflow runs (default off).
  */
 // biome-ignore lint/plugin: literal type kept on purpose: other types and callers derive from it (typeof/keyof).
 export const TEMPLATE_PROVISIONING_SETTING_KEYS = [
   "githubAppWorkflows",
+  "githubAppActions",
 ] as const;
 export type TemplateProvisioningSettingKey =
   (typeof TEMPLATE_PROVISIONING_SETTING_KEYS)[number];

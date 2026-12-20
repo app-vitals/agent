@@ -267,6 +267,13 @@ describe("renderTemplatesPage GitHub App permissions group", () => {
     expect(app).toContain("Allow the GitHub App to edit workflow files");
     expect(app).not.toContain('data-key="restrictSlackToMembers"');
     expect(app).not.toContain('data-key="reviewOnRequest"');
+    expect(app).toContain(
+      '<select name="key" class="form-input" data-setting-label-target="setting-new-label" required>',
+    );
+    expect(app).toContain('<option value="githubAppWorkflows"');
+    expect(app).toContain('<option value="githubAppActions"');
+    expect(app).not.toContain('placeholder="githubAppWorkflows"');
+    expect(app).toContain("Allow the GitHub App to re-run workflow runs");
     for (const c of [slack, review, app]) {
       expect(c).toContain(
         '<input type="hidden" name="kind" value="setting" />',

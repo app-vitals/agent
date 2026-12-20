@@ -178,6 +178,7 @@ describe("template setting item validation (422)", () => {
       ["reviewOnRequest", 1],
       ["reviewOnRequest", null],
       ["githubAppWorkflows", "true"],
+      ["githubAppActions", "true"],
     ] as const) {
       expect(() => normalizeTemplateItem(item(key, v))).toThrow(
         UnprocessableEntityError,

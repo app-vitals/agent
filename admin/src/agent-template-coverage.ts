@@ -292,7 +292,7 @@ export const AGENT_TEMPLATE_COVERAGE: readonly TemplateCoverageEntry[] = [
     status: "excluded",
     tab: "access",
     reason:
-      "Agent identity and credentials; the template carries only the permission request for new apps (provisioning setting githubAppWorkflows)",
+      "Agent identity and credentials; the template carries only the permission request for new apps (provisioning settings githubAppWorkflows and githubAppActions)",
   },
   {
     name: "slackBotToken",

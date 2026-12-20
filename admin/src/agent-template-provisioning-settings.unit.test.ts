@@ -79,6 +79,21 @@ describe("resolveProvisioningSettings", () => {
     ).toEqual({ githubAppWorkflows: false });
   });
 
+  it("returns githubAppActions and resolveSettings ignores it", async () => {
+    const svc = make([
+      {
+        accountId: "a1",
+        specialty: null,
+        items: [setting("githubAppActions", true)],
+      },
+    ]);
+    const scope = { accountId: "a1", specialty: "specialist" };
+    expect(await svc.resolveProvisioningSettings(scope)).toEqual({
+      githubAppActions: true,
+    });
+    expect(await svc.resolveSettings(scope)).toEqual({});
+  });
+
   it("returns {} for an unknown specialty", async () => {
     const svc = make([
       {

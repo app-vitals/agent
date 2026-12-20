@@ -238,7 +238,7 @@ describe("GithubProvisioningService.startAppAutoConnect workflows setting", () =
   type Resolver = (scope: {
     accountId: string | null;
     specialty: string;
-  }) => Promise<{ githubAppWorkflows?: boolean }>;
+  }) => Promise<{ githubAppWorkflows?: boolean; githubAppActions?: boolean }>;
 
   function make(opts: {
     resolver?: Resolver;
@@ -297,6 +297,46 @@ describe("GithubProvisioningService.startAppAutoConnect workflows setting", () =
     );
     expect(p).toMatchObject({ workflows: "write" });
     expect(scopes).toEqual([{ accountId: "acct-1", specialty: "specialist" }]);
+  });
+
+  it("requests actions write only when githubAppActions is true", async () => {
+    expect(
+      await permissions(
+        make({ resolver: async () => ({ githubAppActions: true }) }),
+      ),
+    ).toMatchObject({ actions: "write" });
+    expect(
+      await permissions(make({ resolver: async () => ({}) })),
+    ).toMatchObject({ actions: "read" });
+    expect(await permissions(make({ noResolver: true }))).toMatchObject({
+      actions: "read",
+    });
+  });
+
+  it("keeps actions read for a detached agent and on resolver failure", async () => {
+    const orig = console.error;
+    console.error = () => {};
+    try {
+      expect(
+        await permissions(
+          make({
+            detached: true,
+            resolver: async () => ({ githubAppActions: true }),
+          }),
+        ),
+      ).toMatchObject({ actions: "read" });
+      expect(
+        await permissions(
+          make({
+            resolver: async () => {
+              throw new Error("x");
+            },
+          }),
+        ),
+      ).toMatchObject({ actions: "read" });
+    } finally {
+      console.error = orig;
+    }
   });
 
   it("omits workflows for a detached agent without calling the resolver", async () => {

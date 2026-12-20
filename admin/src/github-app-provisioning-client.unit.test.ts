@@ -26,6 +26,20 @@ describe("buildAgentAppManifest", () => {
       );
     });
 
+    it("requests actions write only when the actions flag is true", () => {
+      expect(
+        buildAgentAppManifest(NAME, { actions: true }).default_permissions,
+      ).toEqual({
+        contents: "write",
+        pull_requests: "write",
+        actions: "write",
+      });
+      expect(
+        buildAgentAppManifest(NAME, { actions: false }).default_permissions
+          .actions,
+      ).toBe("read");
+    });
+
     it("adds workflows write only when the workflows flag is true", () => {
       expect(
         buildAgentAppManifest(NAME, { workflows: true }).default_permissions,
