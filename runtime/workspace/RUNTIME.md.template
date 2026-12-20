@@ -117,7 +117,7 @@ are removed automatically.
 ### Searching
 
 Scope Glob/Grep to one `repos/<repo>` or `worktrees/<dir>`; the workspace root spans
-every clone and times out. Plugin files live under `$CLAUDE_PLUGIN_ROOT`, not the
+every clone and times out. Plugin files live under `${CLAUDE_PLUGIN_ROOT}`, not the
 workspace.
 
 ### Dev Tools

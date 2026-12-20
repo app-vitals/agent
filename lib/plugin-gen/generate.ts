@@ -1,7 +1,7 @@
 /**
  * lib/plugin-gen/generate.ts
  *
- * `generate` renders every markdown file of every manifest mapping into its
+ * `generate` renders every markdown file (`.md` or `.md.template`) of every manifest mapping into its
  * output directory and removes orphan markdown there. `check` computes the
  * same plan without writing and reports every generated file that differs,
  * every missing output and every orphan .md in a mapped output directory.
@@ -86,8 +86,11 @@ function isDir(path: string): boolean {
   return existsSync(path) && statSync(path).isDirectory();
 }
 
-/** Every `.md` file under `dir`, as sorted `/`-separated paths relative to it. */
-function listMarkdown(dir: string): string[] {
+/**
+ * Every `.md` file under `dir` (plus `.md.template` files when
+ * `includeTemplates`), as sorted `/`-separated paths relative to it.
+ */
+function listMarkdown(dir: string, includeTemplates = false): string[] {
   const out: string[] = [];
   const walk = (rel: string): void => {
     for (const entry of readdirSync(resolve(dir, rel), {
@@ -95,7 +98,12 @@ function listMarkdown(dir: string): string[] {
     })) {
       const child = rel ? `${rel}/${entry.name}` : entry.name;
       if (entry.isDirectory()) walk(child);
-      else if (entry.isFile() && entry.name.endsWith(".md")) out.push(child);
+      else if (
+        entry.isFile() &&
+        (entry.name.endsWith(".md") ||
+          (includeTemplates && entry.name.endsWith(".md.template")))
+      )
+        out.push(child);
     }
   };
   walk("");
@@ -133,7 +141,7 @@ function buildPlan(options: GenerateOptions): Plan {
     }
     const target = getTarget(mapping.target);
     if (!outDirs.has(out)) outDirs.set(out, src);
-    for (const rel of listMarkdown(resolve(root, src))) {
+    for (const rel of listMarkdown(resolve(root, src), true)) {
       const source = posix.join(src, rel);
       const mapped = toPosix(target.mapPath(rel));
       if (!isContained(mapped)) {
