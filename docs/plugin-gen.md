@@ -30,7 +30,7 @@ None of the value tags takes arguments.
 | `{% include <name> %}` | `fragments/claude/<name>.md` | `fragments/codex/<name>.md` |
 
 `context_file`, `product` and `args` are optional target tokens: using one the target does not define is an error.
-`plugin_root` may be a function of the mapped output path (relative to the mapping's `out` dir); includes inherit the path of the file that includes them.
+A target may set `tokens.pluginRootFor(outPath)` for a depth-aware `plugin_root` (the mapped output path relative to the mapping's `out` dir); it takes precedence over `tokens.pluginRoot`, and a target may set `frontmatterFor(ctx)`, a factory that returns the frontmatter hook for one file; includes inherit the path of the file that includes them.
 `{% include plugin-root-note %}` is empty for `claude` and one line for `codex` ("Paths below are relative to this skill's directory.").
 
 ## Codex target

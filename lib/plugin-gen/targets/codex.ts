@@ -71,32 +71,33 @@ function scalarText(entry: FrontmatterEntry): string {
   return parts.join(" ").replace(/^(["'])(.*)\1$/, "$2");
 }
 
-const frontmatter: NonNullable<PluginTarget["frontmatter"]> = (entry, ctx) => {
-  if (DROPPED_KEYS.has(entry.key)) return null;
-  const skill = SKILL_PATH.exec(ctx.outPath);
-  if (!skill) return entry;
-  if (entry.key === "name") {
-    const name = scalarText(entry);
-    if (name !== skill[1]) {
-      throw new FrontmatterError(
-        `name "${name}" must equal its skill directory "${skill[1]}"`,
-      );
+const frontmatterFor: NonNullable<PluginTarget["frontmatterFor"]> =
+  (ctx) => (entry) => {
+    if (DROPPED_KEYS.has(entry.key)) return null;
+    const skill = SKILL_PATH.exec(ctx.outPath);
+    if (!skill) return entry;
+    if (entry.key === "name") {
+      const name = scalarText(entry);
+      if (name !== skill[1]) {
+        throw new FrontmatterError(
+          `name "${name}" must equal its skill directory "${skill[1]}"`,
+        );
+      }
+      if (name.length > MAX_NAME) {
+        throw new FrontmatterError(
+          `name is ${name.length} characters (max ${MAX_NAME})`,
+        );
+      }
+    } else if (entry.key === "description") {
+      const length = scalarText(entry).length;
+      if (length > MAX_DESCRIPTION) {
+        throw new FrontmatterError(
+          `description is ${length} characters (max ${MAX_DESCRIPTION})`,
+        );
+      }
     }
-    if (name.length > MAX_NAME) {
-      throw new FrontmatterError(
-        `name is ${name.length} characters (max ${MAX_NAME})`,
-      );
-    }
-  } else if (entry.key === "description") {
-    const length = scalarText(entry).length;
-    if (length > MAX_DESCRIPTION) {
-      throw new FrontmatterError(
-        `description is ${length} characters (max ${MAX_DESCRIPTION})`,
-      );
-    }
-  }
-  return entry;
-};
+    return entry;
+  };
 
 const lint: NonNullable<PluginTarget["lint"]> = ({ content, outPath }) => {
   if (!SKILL_PATH.test(outPath)) return [];
@@ -131,7 +132,8 @@ const lint: NonNullable<PluginTarget["lint"]> = ({ content, outPath }) => {
 const codex: PluginTarget = {
   name: "codex",
   tokens: {
-    pluginRoot,
+    pluginRoot: ".",
+    pluginRootFor: pluginRoot,
     configDir: ".codex/shipwright",
     command: (plugin, name) => `${plugin}:${name}`,
     contextFile: "AGENTS.md",
@@ -140,7 +142,7 @@ const codex: PluginTarget = {
   },
   mapPath,
   fragmentDir: "fragments/codex",
-  frontmatter,
+  frontmatterFor,
   lint,
   forbidden: { strings: CODEX_FORBIDDEN_STRINGS },
 };

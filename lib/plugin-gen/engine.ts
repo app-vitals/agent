@@ -23,11 +23,14 @@ import { join, resolve } from "node:path";
 
 /** Values a target substitutes for the value tags. */
 export interface PluginTargetTokens {
+  /** Rendered for `{% plugin_root %}` when `pluginRootFor` is absent. */
+  pluginRoot: string;
   /**
-   * Rendered for `{% plugin_root %}`. A function receives the mapped output
-   * path relative to the mapping's `out` dir (the plugin root).
+   * Optional depth-aware form of `pluginRoot`: receives the mapped output
+   * path relative to the mapping's `out` dir (the plugin root) and takes
+   * precedence over `pluginRoot`.
    */
-  pluginRoot: string | ((outPath: string) => string);
+  pluginRootFor?: (outPath: string) => string;
   /** Rendered for `{% config_dir %}`. */
   configDir: string;
   /** Rendered for `{% cmd <plugin>:<name> %}`. */
@@ -57,6 +60,11 @@ export interface PluginTarget {
    * frontmatter passes through byte for byte.
    */
   frontmatter?: FrontmatterHook;
+  /**
+   * Optional factory form of `frontmatter` for hooks that need the file being
+   * rendered. Takes precedence over `frontmatter`.
+   */
+  frontmatterFor?: (ctx: FrontmatterContext) => FrontmatterHook;
   /**
    * Optional forbidden-string check, run by generate and check on rendered
    * output. Absent means no check.
@@ -111,7 +119,6 @@ export interface FrontmatterEntry {
  */
 export type FrontmatterHook = (
   entry: FrontmatterEntry,
-  ctx: FrontmatterContext,
 ) => FrontmatterEntry | null;
 
 /** Thrown from a frontmatter hook; the engine adds `<file>:<line>`. */
@@ -174,14 +181,13 @@ export function registerTarget(target: PluginTarget): void {
   }
   const { tokens } = target;
   if (
-    (typeof tokens?.pluginRoot !== "string" &&
-      typeof tokens?.pluginRoot !== "function") ||
+    typeof tokens?.pluginRoot !== "string" ||
     typeof tokens.configDir !== "string" ||
     typeof tokens.command !== "function" ||
     typeof target.mapPath !== "function"
   ) {
     throw new PluginGenError(
-      `target "${target.name}": tokens.pluginRoot must be a string or function, tokens.configDir a string, tokens.command and mapPath functions`,
+      `target "${target.name}": tokens.pluginRoot and tokens.configDir must be strings, tokens.command and mapPath functions`,
     );
   }
   if (target.forbidden?.strings.some((x) => x === "")) {
@@ -225,7 +231,7 @@ export interface RenderOptions {
   fragmentsRoot: string;
   /** Base for resolving a relative `fragmentsRoot`. Defaults to `process.cwd()`. */
   cwd?: string;
-  /** Mapped output path relative to the plugin root; needed when `pluginRoot` is a function. */
+  /** Mapped output path relative to the plugin root; needed when `pluginRootFor` is set. */
   outPath?: string;
 }
 
@@ -308,13 +314,13 @@ function renderTag(
       }
       if (name === "config_dir") return tokens.configDir;
       if (name === "plugin_root") {
-        if (typeof tokens.pluginRoot === "string") return tokens.pluginRoot;
+        if (!tokens.pluginRootFor) return tokens.pluginRoot;
         if (state.outPath === undefined) {
           throw new PluginGenError(
             `${where}: plugin_root of target "${state.target.name}" depends on the output path, but none was given`,
           );
         }
-        return tokens.pluginRoot(state.outPath);
+        return tokens.pluginRootFor(state.outPath);
       }
       const value =
         name === "context_file"
@@ -392,7 +398,7 @@ export function applyFrontmatter(
   file: string,
   outPath = "",
 ): string {
-  const hook = target.frontmatter;
+  const hook = target.frontmatterFor?.({ file, outPath }) ?? target.frontmatter;
   if (!hook) return content;
   const lines = content.split("\n");
   if (lines[0] !== "---") return content;
@@ -419,7 +425,7 @@ export function applyFrontmatter(
   for (const entry of entries) {
     let result: FrontmatterEntry | null;
     try {
-      result = hook(entry, { file, outPath });
+      result = hook(entry);
     } catch (err) {
       if (!(err instanceof FrontmatterError)) throw err;
       throw new PluginGenError(`${file}:${entry.line}: ${err.message}`);

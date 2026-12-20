@@ -70,7 +70,8 @@ beforeAll(() => {
   registerTarget({
     name: "gen-lint",
     tokens: {
-      pluginRoot: (outPath) => `root(${outPath})`,
+      pluginRoot: "root",
+      pluginRootFor: (outPath) => `root(${outPath})`,
       configDir: ".lint",
       command: (plugin, name) => `/${plugin}:${name}`,
     },

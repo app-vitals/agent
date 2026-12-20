@@ -32,7 +32,8 @@ const alpha: PluginTarget = {
 const beta: PluginTarget = {
   name: "engine-beta",
   tokens: {
-    pluginRoot: (outPath) => `root(${outPath})`,
+    pluginRoot: "root",
+    pluginRootFor: (outPath) => `root(${outPath})`,
     configDir: ".beta",
     command: (plugin, name) => `${plugin}.${name}`,
     contextFile: "CTX.md",
@@ -41,7 +42,7 @@ const beta: PluginTarget = {
   },
   mapPath: (p) => p,
   fragmentDir: "fragments/engine-beta",
-  frontmatter: (entry, ctx) =>
+  frontmatterFor: (ctx) => (entry) =>
     entry.key === "ctx"
       ? { ...entry, value: `${ctx.file}|${ctx.outPath}` }
       : entry,
