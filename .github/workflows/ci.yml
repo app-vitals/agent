@@ -204,12 +204,13 @@ jobs:
           fi
 
       # plugins/agent-platform markdown is generated from plugin-src/ (see
-      # docs/plugin-gen.md). Regenerate and fail on any diff.
+      # docs/plugin-gen.md). `check` reports differing, missing (not yet
+      # committed) and orphan outputs without writing, which a generate +
+      # `git diff` pair misses for untracked files.
       - name: Plugin generation drift gate
         run: |
-          bun run generate:plugins
-          if ! git diff --exit-code plugins/agent-platform; then
-            echo "::error file=plugin-src/plugin-gen.json::plugins/agent-platform is out of date with plugin-src. Edit plugin-src/, run 'bun run generate:plugins' and commit the result."
+          if ! bun run plugin-gen check; then
+            echo "::error file=plugin-src/plugin-gen.json::generated plugin output is out of date with plugin-src. Edit plugin-src/, run 'bun run generate:plugins' and commit the result."
             exit 1
           fi
 

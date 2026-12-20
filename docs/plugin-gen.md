@@ -22,8 +22,8 @@ Use tags instead of target-specific literals: `{% plugin_root %}`, `{% config_di
 
 ## Drift gate
 
-The `gates` CI job runs `bun run generate:plugins` and `git diff --exit-code plugins/agent-platform`.
-A stale output fails with a message naming `plugin-src` and the command to run. Fix it by
+The `gates` CI job runs `bun run plugin-gen check`, which fails on differing, missing or orphan outputs
+(including new files with no committed output). A stale output fails with a message naming `plugin-src` and the command to run. Fix it by
 regenerating locally and committing.
 
 `bun run plugin-gen check` reports differing, missing and orphan outputs without writing.
