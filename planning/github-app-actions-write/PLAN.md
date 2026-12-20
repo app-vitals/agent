@@ -1,0 +1,49 @@
+# Plan: github-app-actions-write
+
+## Pass 1
+
+Opt-in `actions: write` for agent GitHub Apps, so an agent can re-run workflow runs
+(`POST /repos/{owner}/{repo}/actions/runs/{id}/rerun`, `rerun-failed-jobs`). Mirrors the
+existing `githubAppWorkflows` setting. Planned from a verbal request; no spec file.
+
+### Design
+
+- The manifest keeps requesting `actions: read`. A new `githubAppActions` provisioning
+  setting (template, off by default) switches it to `actions: write`.
+- `agent-template-items.ts`: add `githubAppActions` to `TEMPLATE_PROVISIONING_SETTING_KEYS`
+  (also the validation allowlist; unknown keys are a 422).
+- `admin-ui-templates-pages.ts`: label in `PROVISIONING_SETTING_LABELS` and a second row in
+  the "GitHub App permissions" card (renders one setting today; verify it handles two).
+- `github-provisioning-service.ts`: resolve the setting like `resolveWorkflowsSetting`
+  (detached agent, missing resolver or failure give false) and pass it to the manifest.
+- `github-app-provisioning-client.ts`: `buildAgentAppManifest` takes `actions?: boolean`;
+  true gives `actions: "write"`. The `actions` permission type widens to `"read" | "write"`.
+- `agent-template-coverage.ts`: update the `githubApps` line that names the setting.
+- Docs in `app-vitals/agent` (`github-multi-org.md`, `agent-ops.md`, `agent-key-files.md`).
+- Existing Apps keep their permissions; an owner changes them on GitHub.
+- Shipwright consumes the change through the `@app-vitals/agent-*` bump; its
+  `docs/platform/*` copies arrive with that bump PR.
+
+### Breaking change safety
+
+Additive: a new optional manifest option and a new setting defaulting to off. Safe to deploy
+standalone: yes (both tasks).
+
+### Tasks
+
+| Task | Repo | Depends on | HITL |
+|------|------|------------|------|
+| github-app-actions-write-1.1 | app-vitals/agent | none | |
+| github-app-actions-write-2.1 | app-vitals/shipwright | 1.1@released | |
+
+```
+[START]
+  └─ github-app-actions-write-1.1: agent setting + manifest + UI + docs
+        └─ github-app-actions-write-2.1: shipwright dependency bump (needs 1.1@released)
+```
+
+### Decision Log
+
+- Dependency edge: `@released` confirmed — recent app-vitals/agent tasks carry `releasedAt`
+  (e.g. environments-structured-logging-agent-2026-W49, 2026-12-11).
+- Home repo: app-vitals/agent (holds the code); shipwright is a target for the bump.
