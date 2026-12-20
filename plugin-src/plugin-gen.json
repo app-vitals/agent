@@ -1,5 +1,9 @@
 {
   "mappings": [
-    { "src": "plugin-src/agent-platform", "out": "plugins/agent-platform", "target": "claude" }
+    {
+      "src": "plugin-src/agent-platform",
+      "out": "plugins/agent-platform",
+      "target": "claude"
+    }
   ]
 }
