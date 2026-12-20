@@ -203,6 +203,16 @@ jobs:
             exit 1
           fi
 
+      # plugins/agent-platform markdown is generated from plugin-src/ (see
+      # docs/plugin-gen.md). Regenerate and fail on any diff.
+      - name: Plugin generation drift gate
+        run: |
+          bun run generate:plugins
+          if ! git diff --exit-code plugins/agent-platform; then
+            echo "::error file=plugin-src/plugin-gen.json::plugins/agent-platform is out of date with plugin-src. Edit plugin-src/, run 'bun run generate:plugins' and commit the result."
+            exit 1
+          fi
+
   # Layer 1. No database or browser: unit tests mock Prisma and only read the
   # DATABASE_URL_* names as strings (verified by grep over *.unit.test.ts).
   # Timeout decision: the plan sets the layer budget as suite target x 1.5
