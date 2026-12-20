@@ -77,9 +77,9 @@ describe("claude target value tags", () => {
 
   test("plugin_root is the same string at every output depth", () => {
     for (const outPath of ["a.md", "skills/x/SKILL.md", "a/b/c/d.md"]) {
-      expect(
-        renderTemplate("{% plugin_root %}", { ...opts, outPath }),
-      ).toBe(`\${CLAUDE_PLUGIN_ROOT}`);
+      expect(renderTemplate("{% plugin_root %}", { ...opts, outPath })).toBe(
+        `\${CLAUDE_PLUGIN_ROOT}`,
+      );
     }
   });
 });

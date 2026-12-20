@@ -388,7 +388,9 @@ describe("lint hook and output paths", () => {
   test("lint warnings are returned and do not fail check", () => {
     write("plugin-src/demo/a.md", "WARN");
     const result = generate({ root });
-    expect(result.warnings).toEqual(["plugin-src/demo/a.md: careful plugin-src/demo/a.md"]);
+    expect(result.warnings).toEqual([
+      "plugin-src/demo/a.md: careful plugin-src/demo/a.md",
+    ]);
     const checked = check({ root });
     expect(checked.ok).toBe(true);
     expect(checked.warnings).toEqual(result.warnings);

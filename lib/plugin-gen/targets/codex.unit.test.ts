@@ -40,9 +40,7 @@ describe("codex tags", () => {
 
   test("config_dir, cmd, context_file, product and args", () => {
     expect(render("{% config_dir %}")).toBe(".codex/shipwright");
-    expect(render("{% cmd shipwright:dev-task %}")).toBe(
-      "shipwright:dev-task",
-    );
+    expect(render("{% cmd shipwright:dev-task %}")).toBe("shipwright:dev-task");
     expect(render("{% context_file %}")).toBe("AGENTS.md");
     expect(render("{% product %}")).toBe("Codex");
     expect(render("{% args %}")).toBe("the arguments the user gave");
@@ -140,12 +138,17 @@ describe("codex frontmatter", () => {
     expect(() => fm(`name: x\ndescription: |\n  ${line}\n  ${line}`)).toThrow(
       /1201 characters/,
     );
-    expect(() => fm(`name: x\ndescription: >\n  ${line}\n  short`)).not.toThrow();
+    expect(() =>
+      fm(`name: x\ndescription: >\n  ${line}\n  short`),
+    ).not.toThrow();
   });
 
   test("rules apply only to codex/skills/<dir>/SKILL.md outputs", () => {
     expect(() =>
-      fm("name: other\ndescription: " + "d".repeat(2000), "codex/references/a.md"),
+      fm(
+        "name: other\ndescription: " + "d".repeat(2000),
+        "codex/references/a.md",
+      ),
     ).not.toThrow();
   });
 });
@@ -157,7 +160,10 @@ describe("codex lint", () => {
   test("errors when name or description is missing", () => {
     const issues = lint("---\nname: x\n---\nbody\n");
     expect(issues).toEqual([
-      { level: "error", message: "SKILL.md frontmatter is missing description" },
+      {
+        level: "error",
+        message: "SKILL.md frontmatter is missing description",
+      },
     ]);
     expect(lint("no frontmatter\n").map((i) => i.level)).toEqual([
       "error",
@@ -240,7 +246,10 @@ describe("codex generate over a sample tree", () => {
       "plug/codex/skills/deep/SKILL.md",
       "plug/codex/skills/go/SKILL.md",
     ]);
-    const go = readFileSync(join(root, "plug/codex/skills/go/SKILL.md"), "utf8");
+    const go = readFileSync(
+      join(root, "plug/codex/skills/go/SKILL.md"),
+      "utf8",
+    );
     expect(go).toBe(
       "---\nname: go\ndescription: Go.\n---\nPaths below are relative to this skill's directory.\n\nRun ../../../scripts/a.sh, then demo:next in .codex/shipwright (Codex, AGENTS.md, the arguments the user gave).\n",
     );

@@ -327,9 +327,9 @@ describe("value tags", () => {
 
 describe("applyFrontmatter context", () => {
   test("hooks receive the file and output path as a second argument", () => {
-    expect(applyFrontmatter("---\nctx: z\n---\nbody", beta, "s.md", "o/p.md")).toBe(
-      "---\nctx: s.md|o/p.md\n---\nbody",
-    );
+    expect(
+      applyFrontmatter("---\nctx: z\n---\nbody", beta, "s.md", "o/p.md"),
+    ).toBe("---\nctx: s.md|o/p.md\n---\nbody");
   });
 
   test("a one-parameter hook keeps working", () => {
