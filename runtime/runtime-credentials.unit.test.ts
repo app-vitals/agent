@@ -43,7 +43,8 @@ describe("createIgnoredBundleCredentialWarner", () => {
     warn(bundle, {});
     expect(logs).toHaveLength(1);
     expect(logs[0]).toContain("SLACK_BOT_TOKEN");
-    expect(logs[0]).toContain("migrate-");
+    expect(logs[0]).toContain("runtime credential record");
+    expect(logs[0]).not.toContain("migrate-");
     expect(logs[0]).not.toContain("xoxb-secret-value");
 
     // A newly ignored name is logged once too; already-warned names are not repeated.
