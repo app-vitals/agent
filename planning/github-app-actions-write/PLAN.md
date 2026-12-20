@@ -12,14 +12,19 @@ existing `githubAppWorkflows` setting. Planned from a verbal request; no spec fi
   setting (template, off by default) switches it to `actions: write`.
 - `agent-template-items.ts`: add `githubAppActions` to `TEMPLATE_PROVISIONING_SETTING_KEYS`
   (also the validation allowlist; unknown keys are a 422).
-- `admin-ui-templates-pages.ts`: label in `PROVISIONING_SETTING_LABELS` and a second row in
-  the "GitHub App permissions" card (renders one setting today; verify it handles two).
+- `admin-ui-templates-pages.ts`: the "GitHub App permissions" card is a generic list of saved
+  setting items plus one add form with a free-text key (placeholder `githubAppWorkflows`),
+  not a toggle list. Add the label to `PROVISIONING_SETTING_LABELS` and turn the key field
+  for the github-app group into a select over `TEMPLATE_PROVISIONING_SETTING_KEYS`, as
+  `policy-settings` does with `POLICY_SETTING_KEYS`.
 - `github-provisioning-service.ts`: resolve the setting like `resolveWorkflowsSetting`
   (detached agent, missing resolver or failure give false) and pass it to the manifest.
 - `github-app-provisioning-client.ts`: `buildAgentAppManifest` takes `actions?: boolean`;
   true gives `actions: "write"`. The `actions` permission type widens to `"read" | "write"`.
 - `agent-template-coverage.ts`: update the `githubApps` line that names the setting.
 - Docs in `app-vitals/agent` (`github-multi-org.md`, `agent-ops.md`, `agent-key-files.md`).
+  `github-multi-org.md` also lists what `actions: write` grants beyond re-run (cancel,
+  `workflow_dispatch`, artifact and cache deletion).
 - Existing Apps keep their permissions; an owner changes them on GitHub.
 - Shipwright consumes the change through the `@app-vitals/agent-*` bump; its
   `docs/platform/*` copies arrive with that bump PR.
