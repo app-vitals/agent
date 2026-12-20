@@ -133,4 +133,82 @@ describe("parseManifest", () => {
     expect(msg).toContain("mappings[1]");
     expect(msg).toContain("duplicates mappings[0]");
   });
+
+  const one = (src: string, out: string): string =>
+    JSON.stringify({ mappings: [{ src, out, target: "manifest-alpha" }] });
+
+  test("an out equal to its src is rejected", () => {
+    expect(parseError(one("plugin-src/demo", "plugin-src/demo/"))).toContain(
+      'mappings[0].out "plugin-src/demo/" overlaps mappings[0].src',
+    );
+  });
+
+  test("an out containing its src is rejected", () => {
+    expect(parseError(one("plugins/demo-src", "plugins"))).toContain(
+      'mappings[0].out "plugins" overlaps mappings[0].src',
+    );
+  });
+
+  test("an out inside its src is rejected", () => {
+    expect(parseError(one("plugin-src/demo", "plugin-src/demo/out"))).toContain(
+      "overlaps mappings[0].src",
+    );
+  });
+
+  test("an out of . is rejected", () => {
+    expect(parseError(one("plugin-src/demo", "."))).toContain(
+      'mappings[0].out must not be the repo root, got "."',
+    );
+    expect(parseError(one("plugin-src/demo", "./"))).toContain(
+      "must not be the repo root",
+    );
+  });
+
+  test("an out containing the manifest directory is rejected", () => {
+    expect(parseError(one("src/demo", "plugin-src"))).toContain(
+      'mappings[0].out "plugin-src" contains the manifest directory plugin-src',
+    );
+  });
+
+  test("an out overlapping the fragments directory is rejected", () => {
+    expect(
+      parseError(one("src/demo", "plugin-src/fragments/manifest-alpha")),
+    ).toContain("overlaps the fragments directory plugin-src/fragments");
+  });
+
+  test("an out overlapping another mapping's src is rejected", () => {
+    const msg = parseError(
+      JSON.stringify({
+        mappings: [
+          { src: "plugin-src/a", out: "plugins", target: "manifest-alpha" },
+          { src: "plugins/b-src", out: "out/b", target: "manifest-alpha" },
+        ],
+      }),
+    );
+    expect(msg).toContain('mappings[0].out "plugins" overlaps mappings[1].src');
+  });
+
+  test("sibling src and out directories are accepted", () => {
+    const manifest = parseManifest(
+      JSON.stringify({
+        mappings: [
+          {
+            src: "plugin-src/demo",
+            out: "plugin-srcx/demo",
+            target: "manifest-alpha",
+          },
+          {
+            src: "plugin-src/other",
+            out: "plugins/other",
+            target: "manifest-alpha",
+          },
+        ],
+      }),
+      FILE,
+    );
+    expect(manifest.mappings.map((m) => m.out)).toEqual([
+      "plugin-srcx/demo",
+      "plugins/other",
+    ]);
+  });
 });

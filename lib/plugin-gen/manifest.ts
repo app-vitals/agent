@@ -8,9 +8,13 @@
  *
  * `src` and `out` are directories relative to the repo root; `target` is a
  * registered target name. Unknown keys are errors so typos surface early.
+ *
+ * Because `generate` removes markdown under `out` that it did not write, an
+ * `out` may not be the repo root, overlap any mapping's `src`, contain the
+ * manifest directory, or overlap its `fragments/` directory.
  */
 
-import { isAbsolute, normalize } from "node:path";
+import { isAbsolute, normalize, posix } from "node:path";
 import { listTargets, PluginGenError } from "./engine.ts";
 
 /** Default manifest location, relative to the repo root. */
@@ -37,6 +41,21 @@ function isContained(p: string): boolean {
   if (isAbsolute(p)) return false;
   const n = normalize(p);
   return n !== ".." && !n.startsWith("../") && !n.startsWith("..\\");
+}
+
+/** Posix-normalized form with no trailing slash ("." for the repo root). */
+function canonical(p: string): string {
+  const n = posix.normalize(p.replace(/\\/g, "/"));
+  return n.length > 1 && n.endsWith("/") ? n.slice(0, -1) : n;
+}
+
+/** True when `parent` is `child` or one of its ancestors (both canonical). */
+function containsPath(parent: string, child: string): boolean {
+  return parent === "." || parent === child || child.startsWith(`${parent}/`);
+}
+
+function overlaps(a: string, b: string): boolean {
+  return containsPath(a, b) || containsPath(b, a);
 }
 
 /** Parses and validates manifest JSON. `file` labels every error message. */
@@ -97,6 +116,31 @@ export function parseManifest(raw: string, file: string): PluginGenManifest {
     }
     seen.set(key, i);
     return { src: mapping.src, out: mapping.out, target: mapping.target };
+  });
+  const manifestDir = canonical(posix.dirname(file.replace(/\\/g, "/")));
+  const fragmentsDir = canonical(posix.join(manifestDir, "fragments"));
+  result.forEach((mapping, i) => {
+    const at = `mappings[${i}].out`;
+    const out = canonical(mapping.out);
+    if (out === ".")
+      fail(`${at} must not be the repo root, got "${mapping.out}"`);
+    result.forEach((other, j) => {
+      if (overlaps(out, canonical(other.src))) {
+        fail(
+          `${at} "${mapping.out}" overlaps mappings[${j}].src "${other.src}"; generate would overwrite or delete source files`,
+        );
+      }
+    });
+    if (containsPath(out, manifestDir)) {
+      fail(
+        `${at} "${mapping.out}" contains the manifest directory ${manifestDir}`,
+      );
+    }
+    if (overlaps(out, fragmentsDir)) {
+      fail(
+        `${at} "${mapping.out}" overlaps the fragments directory ${fragmentsDir}`,
+      );
+    }
   });
   return { mappings: result };
 }
