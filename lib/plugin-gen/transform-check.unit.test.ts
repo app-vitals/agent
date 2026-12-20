@@ -144,7 +144,7 @@ describe("forbidden-string check", () => {
     expect(readFileSync(join(root, "out/a.md"), "utf8")).toBe(
       "---\nname: x-demo\n---\nok\nhas BADWORD here\n",
     );
-    expect(check({ root })).toEqual({ ok: true, problems: [] });
+    expect(check({ root })).toEqual({ ok: true, problems: [], warnings: [] });
   });
 
   test("an extra occurrence beyond the baseline fails", () => {

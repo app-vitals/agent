@@ -66,6 +66,26 @@ beforeAll(() => {
     mapPath: (p) => (p === "README.md" ? escapeTo : p),
     fragmentDir: "fragments/gen-escape",
   });
+  // Depth-aware root, a lint hook and nesting under skills/<x>/.
+  registerTarget({
+    name: "gen-lint",
+    tokens: {
+      pluginRoot: "root",
+      pluginRootFor: (outPath) => `root(${outPath})`,
+      configDir: ".lint",
+      command: (plugin, name) => `/${plugin}:${name}`,
+    },
+    mapPath: (p) => p,
+    fragmentDir: "fragments/gen-lint",
+    lint: ({ content, outPath, file }) => [
+      ...(content.includes("ERR")
+        ? [{ level: "error" as const, message: `bad ${outPath}`, line: 2 }]
+        : []),
+      ...(content.includes("WARN")
+        ? [{ level: "warn" as const, message: `careful ${file}` }]
+        : []),
+    ],
+  });
   // A mapper that sends every source file to the same output path.
   registerTarget({
     name: "gen-collide",
@@ -275,7 +295,7 @@ describe("generate", () => {
 describe("check", () => {
   test("passes right after generate", () => {
     generate({ root });
-    expect(check({ root })).toEqual({ ok: true, problems: [] });
+    expect(check({ root })).toEqual({ ok: true, problems: [], warnings: [] });
   });
 
   test("fails when a generated file differs, naming the source and command", () => {
@@ -338,5 +358,42 @@ describe("check", () => {
   test("check never writes", () => {
     check({ root });
     expect(existsSync(join(root, "out"))).toBe(false);
+  });
+});
+
+describe("lint hook and output paths", () => {
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "plugin-gen-lint-"));
+    writeManifest(MANIFEST, "gen-lint");
+  });
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  test("pluginRoot functions receive the mapped path relative to out", () => {
+    write("plugin-src/demo/a/b.md", "{% plugin_root %}");
+    generate({ root });
+    expect(readFileSync(join(root, "out/x/a/b.md"), "utf8")).toBe(
+      "root(a/b.md)",
+    );
+  });
+
+  test("a lint error throws naming the source file and line", () => {
+    write("plugin-src/demo/a.md", "ERR");
+    expect(() => generate({ root })).toThrow(
+      /plugin-src\/demo\/a\.md:2: bad a\.md/,
+    );
+    expect(() => check({ root })).toThrow(/bad a\.md/);
+  });
+
+  test("lint warnings are returned and do not fail check", () => {
+    write("plugin-src/demo/a.md", "WARN");
+    const result = generate({ root });
+    expect(result.warnings).toEqual([
+      "plugin-src/demo/a.md: careful plugin-src/demo/a.md",
+    ]);
+    const checked = check({ root });
+    expect(checked.ok).toBe(true);
+    expect(checked.warnings).toEqual(result.warnings);
   });
 });

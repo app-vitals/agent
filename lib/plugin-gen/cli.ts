@@ -34,11 +34,13 @@ export function runCli(argv: readonly string[], io: CliIo): number {
   try {
     if (command === "generate") {
       const result = generate(options);
+      for (const w of result.warnings ?? []) io.err(`warning: ${w}`);
       for (const path of result.written) io.out(`wrote ${path}`);
       for (const path of result.removed) io.out(`removed ${path}`);
       return 0;
     }
     const result = check(options);
+    for (const w of result.warnings ?? []) io.err(`warning: ${w}`);
     for (const problem of [...result.problems, ...(result.forbidden ?? [])]) {
       io.err(problem.message);
     }

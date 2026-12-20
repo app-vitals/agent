@@ -14,7 +14,7 @@ const PROVIDER_NAMES = ["claude", "codex", "anthropic", "openai"];
 
 const SELF = "provider-neutral.unit.test.ts";
 /** Target definitions (and their tests) are where provider names belong. */
-const EXCLUDED = /^targets\/(claude)(\.[a-z]+)*\.ts$/;
+const EXCLUDED = /^targets\/(claude|codex)(\.[a-z]+)*\.ts$/;
 
 function walk(dir: string, out: string[]): void {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

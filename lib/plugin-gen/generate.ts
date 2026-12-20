@@ -45,6 +45,8 @@ export interface GenerateResult {
   written: string[];
   /** Orphan markdown files removed from mapped output directories. */
   removed: string[];
+  /** Lint warnings, `<source>: message`; generation still succeeded. */
+  warnings?: string[];
 }
 
 export interface CheckOptions extends GenerateOptions {
@@ -68,6 +70,8 @@ export interface CheckResult {
   problems: CheckProblem[];
   /** Forbidden-string and stale-baseline problems; present only when there are any. */
   forbidden?: ForbiddenProblem[];
+  /** Lint warnings, `<source>: message`; they do not affect `ok`. */
+  warnings?: string[];
 }
 
 interface PlannedFile {
@@ -85,6 +89,7 @@ interface PlannedOrphan {
 interface Plan {
   files: PlannedFile[];
   orphans: PlannedOrphan[];
+  warnings: string[];
 }
 
 function toPosix(p: string): string {
@@ -138,6 +143,7 @@ function buildPlan(options: GenerateOptions): Plan {
   const fragmentsRoot = posix.dirname(manifestRel);
 
   const files: PlannedFile[] = [];
+  const warnings: string[] = [];
   const bySource = new Map<string, string>();
   const outDirs = new Map<string, string>();
   manifest.mappings.forEach((mapping, i) => {
@@ -172,10 +178,23 @@ function buildPlan(options: GenerateOptions): Plan {
           file: source,
           fragmentsRoot,
           cwd: root,
+          outPath: mapped,
         }),
         target,
         source,
+        mapped,
       );
+      for (const issue of target.lint?.({
+        content,
+        outPath: mapped,
+        file: source,
+      }) ?? []) {
+        const at = issue.line === undefined ? "" : `:${issue.line}`;
+        if (issue.level === "error") {
+          throw new PluginGenError(`${source}${at}: ${issue.message}`);
+        }
+        warnings.push(`${source}${at}: ${issue.message}`);
+      }
       files.push({ target: target.name, path, source, content });
     }
   });
@@ -188,7 +207,7 @@ function buildPlan(options: GenerateOptions): Plan {
       if (!bySource.has(path)) orphans.push({ path, source: src });
     }
   }
-  return { files, orphans };
+  return { files, orphans, warnings };
 }
 
 /** Forbidden-string problems for every planned file, grouped by target. */
@@ -221,6 +240,7 @@ export function generate(options: GenerateOptions = {}): GenerateResult {
   return {
     written: plan.files.map((f) => f.path),
     removed: plan.orphans.map((o) => o.path),
+    warnings: plan.warnings,
   };
 }
 
@@ -260,6 +280,7 @@ export function check(options: CheckOptions = {}): CheckResult {
   return {
     ok: problems.length === 0 && forbidden.length === 0,
     problems,
+    warnings: plan.warnings,
     ...(forbidden.length > 0 ? { forbidden } : {}),
   };
 }

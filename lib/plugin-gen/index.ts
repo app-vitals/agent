@@ -3,7 +3,7 @@
  *
  * `@app-vitals/agent-lib/plugin-gen`: provider-neutral plugin generator.
  * Renders neutral markdown (closed tag set: plugin_root, cmd, config_dir,
- * include) for registered targets, and generates or checks outputs from a
+ * include, context_file, product, args) for registered targets, and generates or checks outputs from a
  * manifest of {src, out, target} mappings.
  *
  * Every file in `targets/` default-exports a PluginTarget and is registered
@@ -25,10 +25,14 @@ for (const file of readdirSync(targetsDir).sort()) {
 export {
   applyFrontmatter,
   type ForbiddenConfig,
+  type FrontmatterContext,
   type FrontmatterEntry,
   FrontmatterError,
   type FrontmatterHook,
   getTarget,
+  type LintContext,
+  type LintHook,
+  type LintIssue,
   listTargets,
   PluginGenError,
   type PluginTarget,
