@@ -23,6 +23,7 @@
     "prepare": "git config core.hooksPath .githooks || true",
     "typecheck": "tsc --noEmit",
     "generate:chat-spec": "bun scripts/generate-chat-spec.ts",
+    "plugin-gen": "bun lib/plugin-gen/cli.ts",
     "generate:admin-types": "bunx openapi-typescript@7.13.0 admin/openapi.platform.json --output lib/admin-types.ts",
     "check:boundary": "bun scripts/check-import-boundary.ts && bun scripts/check-coding-boundary.ts",
     "check:breaking-change": "bun scripts/check-breaking-change.ts",

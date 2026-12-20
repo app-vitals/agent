@@ -1,0 +1,225 @@
+/**
+ * lib/plugin-gen/generate.ts
+ *
+ * `generate` renders every markdown file of every manifest mapping into its
+ * output directory and removes orphan markdown there. `check` computes the
+ * same plan without writing and reports every generated file that differs,
+ * every missing output and every orphan .md in a mapped output directory.
+ *
+ * Paths in results and messages are `/`-separated and relative to `root`.
+ * Include fragments resolve against the manifest's directory
+ * (`<manifest dir>/fragments/<target>/<name>.md`).
+ */
+
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, posix, resolve } from "node:path";
+import { getTarget, PluginGenError, renderTemplate } from "./engine.ts";
+import { DEFAULT_MANIFEST_PATH, parseManifest } from "./manifest.ts";
+
+/** Command named in check messages when the caller does not pass one. */
+export const DEFAULT_GENERATE_COMMAND: string = "bun run plugin-gen generate";
+
+export interface GenerateOptions {
+  /** Repo root that manifest, `src` and `out` paths are relative to. Defaults to `process.cwd()`. */
+  root?: string;
+  /** Manifest path relative to `root`. Defaults to `plugin-src/plugin-gen.json`. */
+  manifest?: string;
+}
+
+export interface GenerateResult {
+  /** Output files written. */
+  written: string[];
+  /** Orphan markdown files removed from mapped output directories. */
+  removed: string[];
+}
+
+export interface CheckOptions extends GenerateOptions {
+  /** Regenerate command named in failure messages. Defaults to `bun run plugin-gen generate`. */
+  command?: string;
+}
+
+export type CheckProblemKind = "differs" | "missing" | "orphan";
+
+export interface CheckProblem {
+  kind: CheckProblemKind;
+  /** The output file at fault. */
+  path: string;
+  /** The source to edit: the source file, or the mapping's `src` dir for an orphan. */
+  source: string;
+  message: string;
+}
+
+export interface CheckResult {
+  ok: boolean;
+  problems: CheckProblem[];
+}
+
+interface PlannedFile {
+  path: string;
+  source: string;
+  content: string;
+}
+
+interface PlannedOrphan {
+  path: string;
+  source: string;
+}
+
+interface Plan {
+  files: PlannedFile[];
+  orphans: PlannedOrphan[];
+}
+
+function toPosix(p: string): string {
+  return p.split("\\").join("/");
+}
+
+function isDir(path: string): boolean {
+  return existsSync(path) && statSync(path).isDirectory();
+}
+
+/** Every `.md` file under `dir`, as sorted `/`-separated paths relative to it. */
+function listMarkdown(dir: string): string[] {
+  const out: string[] = [];
+  const walk = (rel: string): void => {
+    for (const entry of readdirSync(resolve(dir, rel), {
+      withFileTypes: true,
+    })) {
+      const child = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) walk(child);
+      else if (entry.isFile() && entry.name.endsWith(".md")) out.push(child);
+    }
+  };
+  walk("");
+  return out.sort();
+}
+
+function isContained(p: string): boolean {
+  const n = posix.normalize(p);
+  return !posix.isAbsolute(n) && n !== ".." && !n.startsWith("../");
+}
+
+function buildPlan(options: GenerateOptions): Plan {
+  const root = options.root ?? process.cwd();
+  const manifestRel = toPosix(options.manifest ?? DEFAULT_MANIFEST_PATH);
+  const manifestPath = resolve(root, manifestRel);
+  if (!existsSync(manifestPath)) {
+    throw new PluginGenError(`${manifestRel}: manifest not found`);
+  }
+  const manifest = parseManifest(
+    readFileSync(manifestPath, "utf8"),
+    manifestRel,
+  );
+  const fragmentsRoot = posix.dirname(manifestRel);
+
+  const files: PlannedFile[] = [];
+  const bySource = new Map<string, string>();
+  const outDirs = new Map<string, string>();
+  manifest.mappings.forEach((mapping, i) => {
+    const src = posix.normalize(toPosix(mapping.src));
+    const out = posix.normalize(toPosix(mapping.out));
+    if (!isDir(resolve(root, src))) {
+      throw new PluginGenError(
+        `${manifestRel}: mappings[${i}].src: source directory ${src} not found`,
+      );
+    }
+    const target = getTarget(mapping.target);
+    if (!outDirs.has(out)) outDirs.set(out, src);
+    for (const rel of listMarkdown(resolve(root, src))) {
+      const source = posix.join(src, rel);
+      const mapped = toPosix(target.mapPath(rel));
+      if (!isContained(mapped)) {
+        throw new PluginGenError(
+          `target "${target.name}": mapPath("${rel}") returned "${mapped}", which leaves ${out}`,
+        );
+      }
+      const path = posix.join(out, mapped);
+      const prior = bySource.get(path);
+      if (prior !== undefined) {
+        throw new PluginGenError(
+          `${path} would be generated from both ${prior} and ${source}`,
+        );
+      }
+      bySource.set(path, source);
+      const content = renderTemplate(
+        readFileSync(resolve(root, source), "utf8"),
+        {
+          target,
+          file: source,
+          fragmentsRoot,
+          cwd: root,
+        },
+      );
+      files.push({ path, source, content });
+    }
+  });
+
+  const orphans: PlannedOrphan[] = [];
+  for (const [out, src] of outDirs) {
+    if (!isDir(resolve(root, out))) continue;
+    for (const rel of listMarkdown(resolve(root, out))) {
+      const path = posix.join(out, rel);
+      if (!bySource.has(path)) orphans.push({ path, source: src });
+    }
+  }
+  return { files, orphans };
+}
+
+/** Renders every mapping and removes orphan markdown from its output directory. */
+export function generate(options: GenerateOptions = {}): GenerateResult {
+  const root = options.root ?? process.cwd();
+  const plan = buildPlan(options);
+  for (const file of plan.files) {
+    const full = resolve(root, file.path);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, file.content);
+  }
+  for (const orphan of plan.orphans) rmSync(resolve(root, orphan.path));
+  return {
+    written: plan.files.map((f) => f.path),
+    removed: plan.orphans.map((o) => o.path),
+  };
+}
+
+/** Reports outputs that differ from, are missing from, or are not in the generated set. Never writes. */
+export function check(options: CheckOptions = {}): CheckResult {
+  const root = options.root ?? process.cwd();
+  const command = options.command ?? DEFAULT_GENERATE_COMMAND;
+  const plan = buildPlan(options);
+  const problems: CheckProblem[] = [];
+  for (const file of plan.files) {
+    const full = resolve(root, file.path);
+    if (!existsSync(full)) {
+      problems.push({
+        kind: "missing",
+        path: file.path,
+        source: file.source,
+        message: `${file.path} is missing; it is generated from ${file.source}. Run \`${command}\`.`,
+      });
+    } else if (readFileSync(full, "utf8") !== file.content) {
+      problems.push({
+        kind: "differs",
+        path: file.path,
+        source: file.source,
+        message: `${file.path} differs from its generated output; edit ${file.source} (not the generated file), then run \`${command}\`.`,
+      });
+    }
+  }
+  for (const orphan of plan.orphans) {
+    problems.push({
+      kind: "orphan",
+      path: orphan.path,
+      source: orphan.source,
+      message: `${orphan.path} has no source in ${orphan.source}; add its source under ${orphan.source}, or run \`${command}\` to remove it.`,
+    });
+  }
+  return { ok: problems.length === 0, problems };
+}
