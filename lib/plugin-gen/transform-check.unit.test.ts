@@ -132,7 +132,7 @@ describe("forbidden-string check", () => {
   test("check prints file and line for a new violation", () => {
     const result = check({ root });
     expect(result.ok).toBe(false);
-    const forbidden = result.problems.filter((p) => p.kind === "forbidden");
+    const forbidden = result.forbidden ?? [];
     expect(forbidden.map((p) => p.message)).toEqual([
       'out/a.md:5: forbidden string "BADWORD" (1 found, baseline allows 0)',
     ]);
@@ -151,7 +151,7 @@ describe("forbidden-string check", () => {
     baseline([{ path: "out/a.md", string: "BADWORD", count: 1 }]);
     write("plugin-src/demo/a.md", "has BADWORD\nand BADWORD\n");
     const result = check({ root });
-    expect(result.problems.map((p) => p.message)).toContain(
+    expect((result.forbidden ?? []).map((p) => p.message)).toContain(
       'out/a.md:2: forbidden string "BADWORD" (2 found, baseline allows 1)',
     );
   });
@@ -160,11 +160,7 @@ describe("forbidden-string check", () => {
     baseline([{ path: "out/a.md", string: "BADWORD", count: 2 }]);
     const result = check({ root });
     expect(result.ok).toBe(false);
-    expect(
-      result.problems
-        .filter((p) => p.kind !== "missing")
-        .map((p) => [p.kind, p.message]),
-    ).toEqual([
+    expect((result.forbidden ?? []).map((p) => [p.kind, p.message])).toEqual([
       [
         "baseline-stale",
         `${BASELINE}: baseline lists 2 of "BADWORD" in out/a.md but 1 remain; lower or remove the entry (the baseline can only shrink)`,
@@ -176,7 +172,9 @@ describe("forbidden-string check", () => {
     baseline([{ path: "out/gone.md", string: "BADWORD", count: 1 }]);
     write("plugin-src/demo/a.md", "clean\n");
     expect(
-      check({ root }).problems.filter((p) => p.kind === "baseline-stale"),
+      (check({ root }).forbidden ?? []).filter(
+        (p) => p.kind === "baseline-stale",
+      ),
     ).toHaveLength(1);
   });
 

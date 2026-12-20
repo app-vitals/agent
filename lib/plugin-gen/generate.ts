@@ -27,7 +27,7 @@ import {
   PluginGenError,
   renderTemplate,
 } from "./engine.ts";
-import { checkForbidden } from "./forbidden.ts";
+import { checkForbidden, type ForbiddenProblem } from "./forbidden.ts";
 import { DEFAULT_MANIFEST_PATH, parseManifest } from "./manifest.ts";
 
 /** Command named in check messages when the caller does not pass one. */
@@ -52,12 +52,7 @@ export interface CheckOptions extends GenerateOptions {
   command?: string;
 }
 
-export type CheckProblemKind =
-  | "differs"
-  | "missing"
-  | "orphan"
-  | "forbidden"
-  | "baseline-stale";
+export type CheckProblemKind = "differs" | "missing" | "orphan";
 
 export interface CheckProblem {
   kind: CheckProblemKind;
@@ -71,6 +66,8 @@ export interface CheckProblem {
 export interface CheckResult {
   ok: boolean;
   problems: CheckProblem[];
+  /** Forbidden-string and stale-baseline problems; present only when there are any. */
+  forbidden?: ForbiddenProblem[];
 }
 
 interface PlannedFile {
@@ -195,24 +192,14 @@ function buildPlan(options: GenerateOptions): Plan {
 }
 
 /** Forbidden-string problems for every planned file, grouped by target. */
-function forbiddenProblems(root: string, plan: Plan): CheckProblem[] {
-  const problems: CheckProblem[] = [];
+function forbiddenProblems(root: string, plan: Plan): ForbiddenProblem[] {
   const names = [...new Set(plan.files.map((f) => f.target))];
-  for (const name of names) {
+  return names.flatMap((name) => {
     const config = getTarget(name).forbidden;
-    if (!config) continue;
+    if (!config) return [];
     const files = plan.files.filter((f) => f.target === name);
-    const sources = new Map(files.map((f) => [f.path, f.source]));
-    for (const p of checkForbidden(root, files, config)) {
-      problems.push({
-        kind: p.kind,
-        path: p.path,
-        source: sources.get(p.path) ?? (config.baseline as string),
-        message: p.message,
-      });
-    }
-  }
-  return problems;
+    return checkForbidden(root, files, config);
+  });
 }
 
 /** Renders every mapping and removes orphan markdown from its output directory. */
@@ -269,6 +256,10 @@ export function check(options: CheckOptions = {}): CheckResult {
       message: `${orphan.path} has no source in ${orphan.source}; add its source under ${orphan.source}, or run \`${command}\` to remove it.`,
     });
   }
-  problems.push(...forbiddenProblems(root, plan));
-  return { ok: problems.length === 0, problems };
+  const forbidden = forbiddenProblems(root, plan);
+  return {
+    ok: problems.length === 0 && forbidden.length === 0,
+    problems,
+    ...(forbidden.length > 0 ? { forbidden } : {}),
+  };
 }

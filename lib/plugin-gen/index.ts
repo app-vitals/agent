@@ -37,6 +37,7 @@ export {
   registerTarget,
   renderTemplate,
 } from "./engine.ts";
+export type { ForbiddenProblem } from "./forbidden.ts";
 export {
   type CheckOptions,
   type CheckProblem,
