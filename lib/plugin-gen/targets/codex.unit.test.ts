@@ -61,6 +61,23 @@ describe("codex tags", () => {
     );
   });
 
+  test("a path after plugin_root is mapped to its output location", () => {
+    const at = "codex/skills/x/SKILL.md";
+    expect(render("{% plugin_root %}/references/r.md.", at)).toBe(
+      "../../../codex/references/r.md.",
+    );
+    expect(render("{% plugin_root %}/skills/y/SKILL.md", at)).toBe(
+      "../../../codex/skills/y/SKILL.md",
+    );
+    expect(render("{% plugin_root %}/commands/go.md)", at)).toBe(
+      "../../../codex/skills/go/SKILL.md)",
+    );
+    expect(render("{% plugin_root %}/scripts/a.sh", at)).toBe(
+      "../../../scripts/a.sh",
+    );
+    expect(render("{% plugin_root %} x", at)).toBe("../../.. x");
+  });
+
   test("the plugin-root-note fragment renders its line", () => {
     expect(render("{% include plugin-root-note %}", "a.md")).toBe(
       "Paths below are relative to this skill's directory.\n",
@@ -259,6 +276,14 @@ describe("codex generate over a sample tree", () => {
         join(root, "plug/codex/skills/go", "../../../codex/skills/go/SKILL.md"),
       ),
     ).toBe(true);
+    // the deep skill's reference link resolves to the written reference
+    const deep = readFileSync(
+      join(root, "plug/codex/skills/deep/SKILL.md"),
+      "utf8",
+    );
+    const link = /See (\S+)/.exec(deep)?.[1] ?? "";
+    expect(link).toBe("../../../codex/references/r.md");
+    expect(existsSync(join(root, "plug/codex/skills/deep", link))).toBe(true);
     expect(readFileSync(join(root, "plug/codex/references/r.md"), "utf8")).toBe(
       "ref ../../x\n",
     );

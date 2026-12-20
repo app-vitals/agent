@@ -4,7 +4,8 @@
  * Provider-neutral template engine for plugin markdown, plus the target
  * registry. A neutral source file uses a closed set of tags:
  *
- *   {% plugin_root %}            the target's plugin root (may depend on the output depth)
+ *   {% plugin_root %}            the target's plugin root (may depend on the output depth;
+ *                                then a path right after it is mapped through mapPath)
  *   {% cmd <plugin>:<name> %}    the target's form for invoking a command
  *   {% config_dir %}             the target's config directory
  *   {% context_file %}           the target's agent context file name
@@ -267,6 +268,13 @@ function lineAt(text: string, index: number): number {
   return line;
 }
 
+/**
+ * A source path written right after `{% plugin_root %}` (`/references/r.md`).
+ * For a depth-aware target it is rewritten through `mapPath`, so a link to a
+ * relocated file points at its output. Trailing dots are sentence punctuation.
+ */
+const ROOT_PATH = /^\/([\w-]+(?:[./][\w-]+)*)/;
+
 function renderWith(
   template: string,
   file: string,
@@ -290,6 +298,13 @@ function renderWith(
       .split(/\s+/);
     out += renderTag(name, args, raw, where, state);
     pos = close + 2;
+    if (name === "plugin_root" && state.target.tokens.pluginRootFor) {
+      const rest = ROOT_PATH.exec(template.slice(pos));
+      if (rest) {
+        out += `/${state.target.mapPath(rest[1])}`;
+        pos += rest[0].length;
+      }
+    }
   }
 }
 

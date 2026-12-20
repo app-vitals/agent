@@ -46,7 +46,7 @@ export interface GenerateResult {
   /** Orphan markdown files removed from mapped output directories. */
   removed: string[];
   /** Lint warnings, `<source>: message`; generation still succeeded. */
-  warnings: string[];
+  warnings?: string[];
 }
 
 export interface CheckOptions extends GenerateOptions {
@@ -71,7 +71,7 @@ export interface CheckResult {
   /** Forbidden-string and stale-baseline problems; present only when there are any. */
   forbidden?: ForbiddenProblem[];
   /** Lint warnings, `<source>: message`; they do not affect `ok`. */
-  warnings: string[];
+  warnings?: string[];
 }
 
 interface PlannedFile {

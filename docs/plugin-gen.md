@@ -21,7 +21,7 @@ None of the value tags takes arguments.
 
 | Tag | `claude` | `codex` |
 |---|---|---|
-| `{% plugin_root %}` | `${CLAUDE_PLUGIN_ROOT}` | relative path from the output file's directory up to the plugin root (`.`, `..`, `../../..`), so it depends on depth |
+| `{% plugin_root %}` | `${CLAUDE_PLUGIN_ROOT}` | relative path from the output file's directory up to the plugin root (`.`, `..`, `../../..`), so it depends on depth; a source path right after it (`{% plugin_root %}/references/r.md`) is mapped through `mapPath` (`../../../codex/references/r.md`) |
 | `{% config_dir %}` | `.claude/shipwright` | `.codex/shipwright` |
 | `{% cmd <plugin>:<name> %}` | `/<plugin>:<name>` | `<plugin>:<name>` |
 | `{% context_file %}` | `CLAUDE.md` | `AGENTS.md` |
@@ -38,7 +38,7 @@ A target may set `tokens.pluginRootFor(outPath)` for a depth-aware `plugin_root`
 Skills render to `codex/skills/<name>/SKILL.md` under the mapping's `out` dir: `skills/**` and `references/**` move under `codex/`, and `agents/<n>.md` and `commands/<n>.md` become `codex/skills/<n>/SKILL.md`. Other paths are unchanged.
 
 - **Frontmatter**: `argument-hint`, `arguments`, `allowed-tools`, `model`, `tools` and `color` are dropped (with their continuation lines). For a `SKILL.md`, `name` must equal its directory and be at most 64 characters, and `description` at most 1024 (block scalars are joined); a violation fails with `<source>:<line>`.
-- **Lint** (`lint` target hook, returns `{level: "error" | "warn", message, line?}`): a `SKILL.md` without `name` or `description` is an error; over 500 lines is a warning. Warnings are printed as `warning: ...` on stderr by `generate` and `check`, returned as `warnings` on their results, and never fail `check`.
+- **Lint** (`lint` target hook, returns `{level: "error" | "warn", message, line?}`): a `SKILL.md` without `name` or `description` is an error; over 500 lines is a warning. Warnings are printed as `warning: ...` on stderr by `generate` and `check`, returned as the optional `warnings` on their results, and never fail `check`.
 - **Forbidden strings** (no baseline): `Claude`, `CLAUDE.md`, `.claude/`, `CLAUDE_PLUGIN_ROOT`, `subagent_type`, `AskUserQuestion`, `Agent tool`, `run_in_background`, `ScheduleWakeup`, `claude -p`, `SendMessage` (exported as `CODEX_FORBIDDEN_STRINGS`). Keep neutral sources free of them or put provider-specific wording in a per-target fragment.
 
 ## Drift gate
