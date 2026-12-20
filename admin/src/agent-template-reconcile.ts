@@ -1670,9 +1670,7 @@ export class AgentTemplateReconcileService {
     }
     // A template row for a runtime-credential name (now denylisted) is never
     // deleted here. It is the bundle copy that runtimes which do not read the
-    // record still use, so only the explicit migration step
-    // (migrate-voice-runtime-credentials.ts --clear-bundle --apply, run once
-    // every runtime reads the record) removes it, as for the Slack and
+    // record still use, so it is left alone, as for the Slack and
     // task-store tokens.
     for (const row of rows) {
       if (row.source === "template" && !applied.has(row.key)) {

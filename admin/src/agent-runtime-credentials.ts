@@ -43,8 +43,7 @@ export const VOICE_RUNTIME_CREDENTIAL_NAMES: readonly string[] = [
 
 /**
  * The task-store admin token. Only the runtime reads it, so it lives in the
- * record; a leftover env bundle copy is ignored and can be cleared with
- * migrate-task-store-admin-token-credential.ts.
+ * record; a leftover env bundle copy is ignored.
  */
 export const TASK_STORE_ADMIN_TOKEN_CREDENTIAL_NAMES: readonly string[] = [
   "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
@@ -54,8 +53,7 @@ export const TASK_STORE_ADMIN_TOKEN_CREDENTIAL_NAMES: readonly string[] = [
  * The agent's tools-kind token (SHIPWRIGHT_AGENT_TOOLS_API_KEY). Admin mints
  * and rotates it into the record (agent-tools-token.ts); the runtime hands it
  * to the model's process as SHIPWRIGHT_AGENT_API_KEY (lib/child-env.ts). A
- * leftover env bundle copy is ignored and can be cleared with
- * migrate-tools-token-credential.ts.
+ * leftover env bundle copy is ignored.
  */
 export const TOOLS_TOKEN_CREDENTIAL_NAMES: readonly string[] = [
   "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
