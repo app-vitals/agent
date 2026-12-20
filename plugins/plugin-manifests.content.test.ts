@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const PLUGINS_DIR = import.meta.dir;
@@ -89,5 +89,25 @@ describe("baked marketplace manifests", () => {
     expect(width).toBeLessThanOrEqual(2048);
     expect(icon.length).toBeLessThan(2 * 1024 * 1024);
     expect(existsSync(join(root, "README.md"))).toBe(true);
+  });
+});
+
+describe("plugin-src generation manifest", () => {
+  const genManifest = JSON.parse(
+    readFileSync(join(REPO_ROOT, "plugin-src", "plugin-gen.json"), "utf8"),
+  ) as { mappings: { src: string; out: string; target: string }[] };
+
+  test("maps every plugin-src tree to an existing output directory", () => {
+    const trees = readdirSync(join(REPO_ROOT, "plugin-src"), {
+      withFileTypes: true,
+    })
+      .filter((e) => e.isDirectory() && e.name !== "fragments")
+      .map((e) => `plugin-src/${e.name}`);
+    expect(trees.length).toBeGreaterThan(0);
+    for (const tree of trees) {
+      const mapping = genManifest.mappings.find((m) => m.src === tree);
+      expect(mapping, `${tree} has no mapping`).toBeDefined();
+      expect(existsSync(join(REPO_ROOT, mapping?.out ?? "")), tree).toBe(true);
+    }
   });
 });

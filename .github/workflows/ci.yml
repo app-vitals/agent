@@ -203,6 +203,17 @@ jobs:
             exit 1
           fi
 
+      # plugins/agent-platform markdown is generated from plugin-src/ (see
+      # docs/plugin-gen.md). `check` reports differing, missing (not yet
+      # committed) and orphan outputs without writing, which a generate +
+      # `git diff` pair misses for untracked files.
+      - name: Plugin generation drift gate
+        run: |
+          if ! bun run plugin-gen check; then
+            echo "::error file=plugin-src/plugin-gen.json::generated plugin output is out of date with plugin-src. Edit plugin-src/, run 'bun run generate:plugins' and commit the result."
+            exit 1
+          fi
+
   # Layer 1. No database or browser: unit tests mock Prisma and only read the
   # DATABASE_URL_* names as strings (verified by grep over *.unit.test.ts).
   # Timeout decision: the plan sets the layer budget as suite target x 1.5
