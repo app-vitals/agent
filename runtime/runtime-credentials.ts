@@ -43,7 +43,7 @@ export function withRuntimeCredentials(
 
 /**
  * The record-only names whose bundle copy is dropped with no record value to
- * replace it: an agent that has not run the migration for them. Pure.
+ * replace it: an agent whose record has no value set for them. Pure.
  */
 export function ignoredBundleCredentialNames(
   bundleEnv: Readonly<Record<string, string>>,
@@ -62,8 +62,8 @@ export type IgnoredBundleCredentialWarner = (
 
 /**
  * A warner that logs each ignored name once for its lifetime (create one per
- * process). The line carries names only, never a value, and points at the
- * migration scripts that copy the bundle values into the record.
+ * process). The line carries names only, never a value, and says the value
+ * must be set in the runtime credential record.
  */
 export function createIgnoredBundleCredentialWarner(
   log: (message: string) => void = (m) => console.warn(m),
@@ -77,7 +77,7 @@ export function createIgnoredBundleCredentialWarner(
     for (const n of names) warned.add(n);
     log(
       `[runtime-credentials] ignoring env bundle value(s) with no runtime credential record value: ${names.join(", ")}. ` +
-        "The runtime reads these from the record only; run the admin migrate-*-credential(s) scripts with --apply (docs/encryption-at-rest.md).",
+        "The runtime reads these from the record only; the bundle copy is ignored, so set the value in the runtime credential record (docs/encryption-at-rest.md#runtime-only-credential-record).",
     );
   };
 }

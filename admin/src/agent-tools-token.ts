@@ -4,7 +4,7 @@
  * in the runtime-only credential record as SHIPWRIGHT_AGENT_TOOLS_API_KEY
  * (agent-runtime-credentials.ts). A new agent never has it in its env bundle.
  * The stored value is read from the record only: no reader falls back to a
- * leftover env bundle copy (it is cleared with migrate-tools-token-credential.ts).
+ * leftover env bundle copy.
  * When the record has no valid token, a bundle copy that still validates as
  * this agent's tools token is adopted: copied into the record as it is, so an
  * agent that never ran the migration keeps its one token instead of getting a

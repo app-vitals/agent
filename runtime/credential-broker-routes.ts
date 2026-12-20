@@ -245,7 +245,7 @@ export class AdminCredentialRouteRegistry {
       if (this.droppedLogged.has(r.name)) continue;
       this.droppedLogged.add(r.name);
       this.log(
-        `credential-broker: route "${r.name}" uses the removed agent-env credential source and is not served; run migrate-credential-route-sources`,
+        `credential-broker: route "${r.name}" uses the removed agent-env credential source and is not served; recreate it as a literal or platform route`,
       );
     }
   }
