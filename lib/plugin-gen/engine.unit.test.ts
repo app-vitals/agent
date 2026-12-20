@@ -135,8 +135,12 @@ describe("renderTemplate errors", () => {
   });
 
   test("include name cannot escape the fragment dir", () => {
+    // The traversal target exists, so only the name guard can stop the read.
+    writeFileSync(join(root, "fragments", "secret.md"), "leaked");
     const err = renderError("{% include ../secret %}");
     expect(err.message).toContain("src/doc.md:1");
+    expect(err.message).toContain("include expects one fragment name");
+    expect(err.message).not.toContain("leaked");
   });
 
   test("an unregistered target name is rejected", () => {
