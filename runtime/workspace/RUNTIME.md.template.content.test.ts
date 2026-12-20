@@ -179,3 +179,27 @@ describe("RUNTIME.md.template — Signed Commits section", () => {
     expect(section()).toContain("SHIPWRIGHT_SIGNED_COMMITS=off");
   });
 });
+
+describe("RUNTIME.md.template — generated from neutral core plus claude fragment", () => {
+  const fragment = readFileSync(
+    join(
+      import.meta.dir,
+      "../../plugin-src/fragments/claude/waiting-and-polling.md",
+    ),
+    "utf8",
+  );
+
+  it("takes the Waiting and Polling section verbatim from the claude fragment", () => {
+    expect(fragment.startsWith("### Waiting and Polling\n")).toBe(true);
+    expect(readTemplate().endsWith(`\n\n${fragment}`)).toBe(true);
+  });
+
+  it("keeps the section out of the neutral core", () => {
+    const core = readFileSync(
+      join(import.meta.dir, "../../plugin-src/workspace/RUNTIME.md.template"),
+      "utf8",
+    );
+    expect(core).not.toContain("### Waiting and Polling");
+    expect(core).toContain("{% include waiting-and-polling %}");
+  });
+});

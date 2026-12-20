@@ -128,6 +128,16 @@ afterEach(() => {
 });
 
 describe("generate", () => {
+  test("renders .md.template sources but only checks .md orphans", () => {
+    write("plugin-src/demo/tpl/A.md.template", "Root {% plugin_root %}\n");
+    write("out/flat/tpl/Other.md.template", "unrelated seeded file\n");
+    const result = generate({ root });
+    expect(read("out/flat/tpl/A.md.template")).toBe("Root $FLAT_ROOT\n");
+    expect(result.removed).toEqual([]);
+    expect(existsSync(join(root, "out/flat/tpl/Other.md.template"))).toBe(true);
+    expect(check({ root }).ok).toBe(true);
+  });
+
   test("renders each mapping with its own tokens and path layout", () => {
     const result = generate({ root });
     expect(read("out/flat/commands/run.md")).toBe(
