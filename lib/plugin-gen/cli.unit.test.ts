@@ -18,6 +18,14 @@ registerTarget({
   fragmentDir: "fragments/cli-alpha",
 });
 
+registerTarget({
+  name: "cli-forbidden",
+  tokens: { pluginRoot: "R", configDir: "C", command: (p, n) => `${p}/${n}` },
+  mapPath: (p) => p,
+  fragmentDir: "fragments/cli-forbidden",
+  forbidden: { strings: ["BADWORD"] },
+});
+
 let root: string;
 let lines: string[];
 const io = {
@@ -61,6 +69,22 @@ describe("runCli", () => {
     writeFileSync(join(root, "src/demo/a.md"), "{% bad %}");
     expect(runCli(["generate", ...base()], io)).toBe(1);
     expect(lines.join("\n")).toContain("src/demo/a.md:1");
+  });
+
+  test("check prints each forbidden-string hit with file and line", () => {
+    mkdirSync(join(root, "src/bad"), { recursive: true });
+    writeFileSync(join(root, "src/bad/a.md"), "BADWORD here\n");
+    writeFileSync(
+      join(root, "src/forbidden.json"),
+      JSON.stringify({
+        mappings: [{ src: "src/bad", out: "out", target: "cli-forbidden" }],
+      }),
+    );
+    const args = ["--root", root, "--manifest", "src/forbidden.json"];
+    expect(runCli(["check", ...args], io)).toBe(1);
+    expect(lines.join("\n")).toContain(
+      'err:out/a.md:1: forbidden string "BADWORD"',
+    );
   });
 
   test("an unknown subcommand prints usage and exits 2", () => {
