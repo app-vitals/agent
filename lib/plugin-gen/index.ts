@@ -23,11 +23,16 @@ for (const file of readdirSync(targetsDir).sort()) {
 }
 
 export {
+  applyFrontmatter,
+  type ForbiddenConfig,
+  type FrontmatterEntry,
+  FrontmatterError,
+  type FrontmatterHook,
   getTarget,
   listTargets,
+  PluginGenError,
   type PluginTarget,
   type PluginTargetTokens,
-  PluginGenError,
   type RenderOptions,
   registerTarget,
   renderTemplate,

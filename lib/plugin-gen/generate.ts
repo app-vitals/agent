@@ -21,7 +21,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, posix, resolve } from "node:path";
-import { getTarget, PluginGenError, renderTemplate } from "./engine.ts";
+import {
+  applyFrontmatter,
+  getTarget,
+  PluginGenError,
+  renderTemplate,
+} from "./engine.ts";
+import { checkForbidden } from "./forbidden.ts";
 import { DEFAULT_MANIFEST_PATH, parseManifest } from "./manifest.ts";
 
 /** Command named in check messages when the caller does not pass one. */
@@ -46,7 +52,12 @@ export interface CheckOptions extends GenerateOptions {
   command?: string;
 }
 
-export type CheckProblemKind = "differs" | "missing" | "orphan";
+export type CheckProblemKind =
+  | "differs"
+  | "missing"
+  | "orphan"
+  | "forbidden"
+  | "baseline-stale";
 
 export interface CheckProblem {
   kind: CheckProblemKind;
@@ -63,6 +74,7 @@ export interface CheckResult {
 }
 
 interface PlannedFile {
+  target: string;
   path: string;
   source: string;
   content: string;
@@ -157,16 +169,17 @@ function buildPlan(options: GenerateOptions): Plan {
         );
       }
       bySource.set(path, source);
-      const content = renderTemplate(
-        readFileSync(resolve(root, source), "utf8"),
-        {
+      const content = applyFrontmatter(
+        renderTemplate(readFileSync(resolve(root, source), "utf8"), {
           target,
           file: source,
           fragmentsRoot,
           cwd: root,
-        },
+        }),
+        target,
+        source,
       );
-      files.push({ path, source, content });
+      files.push({ target: target.name, path, source, content });
     }
   });
 
@@ -181,10 +194,37 @@ function buildPlan(options: GenerateOptions): Plan {
   return { files, orphans };
 }
 
+/** Forbidden-string problems for every planned file, grouped by target. */
+function forbiddenProblems(root: string, plan: Plan): CheckProblem[] {
+  const problems: CheckProblem[] = [];
+  const names = [...new Set(plan.files.map((f) => f.target))];
+  for (const name of names) {
+    const config = getTarget(name).forbidden;
+    if (!config) continue;
+    const files = plan.files.filter((f) => f.target === name);
+    const sources = new Map(files.map((f) => [f.path, f.source]));
+    for (const p of checkForbidden(root, files, config)) {
+      problems.push({
+        kind: p.kind,
+        path: p.path,
+        source: sources.get(p.path) ?? (config.baseline as string),
+        message: p.message,
+      });
+    }
+  }
+  return problems;
+}
+
 /** Renders every mapping and removes orphan markdown from its output directory. */
 export function generate(options: GenerateOptions = {}): GenerateResult {
   const root = options.root ?? process.cwd();
   const plan = buildPlan(options);
+  const forbidden = forbiddenProblems(root, plan);
+  if (forbidden.length > 0) {
+    throw new PluginGenError(
+      `nothing written; forbidden-string check failed:\n${forbidden.map((p) => p.message).join("\n")}`,
+    );
+  }
   for (const file of plan.files) {
     const full = resolve(root, file.path);
     mkdirSync(dirname(full), { recursive: true });
@@ -229,5 +269,6 @@ export function check(options: CheckOptions = {}): CheckResult {
       message: `${orphan.path} has no source in ${orphan.source}; add its source under ${orphan.source}, or run \`${command}\` to remove it.`,
     });
   }
+  problems.push(...forbiddenProblems(root, plan));
   return { ok: problems.length === 0, problems };
 }

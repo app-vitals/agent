@@ -11,8 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   getTarget,
-  type PluginTarget,
   PluginGenError,
+  type PluginTarget,
   registerTarget,
   renderTemplate,
 } from "./engine.ts";

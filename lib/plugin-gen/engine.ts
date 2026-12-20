@@ -9,9 +9,10 @@
  *   {% config_dir %}             the target's config directory
  *   {% include <name> %}         fragments/<target>/<name>.md, rendered too
  *
- * Any other `{%` is an error that names the file and line. There is no
- * frontmatter hook: frontmatter is plain text and passes through like any
- * other line. Everything target-specific lives in a registered PluginTarget.
+ * Any other `{%` is an error that names the file and line. Frontmatter is
+ * plain text and passes through untouched unless the target opts in with the
+ * optional `frontmatter` hook (see `applyFrontmatter`). Everything
+ * target-specific lives in a registered PluginTarget.
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -39,6 +40,57 @@ export interface PluginTarget {
   mapPath: (relPath: string) => string;
   /** Include fragment directory, relative to the manifest dir: `fragments/<name>`. */
   fragmentDir: string;
+  /**
+   * Optional per-entry frontmatter hook, run on rendered output. Absent means
+   * frontmatter passes through byte for byte.
+   */
+  frontmatter?: FrontmatterHook;
+  /**
+   * Optional forbidden-string check, run by generate and check on rendered
+   * output. Absent means no check.
+   */
+  forbidden?: ForbiddenConfig;
+}
+
+/** One top-level frontmatter key with its raw value. */
+export interface FrontmatterEntry {
+  key: string;
+  /** Text after `key:`, trimmed. Empty for a block value (the lines follow). */
+  value: string;
+  /** 1-based line of the key within the rendered file. */
+  line: number;
+  /** The key line plus any continuation lines, verbatim. */
+  lines: string[];
+}
+
+/**
+ * Called once per top-level frontmatter entry. Return the entry unchanged to
+ * keep it, `null` to drop it, or `{...entry, value}` to rewrite it as the
+ * single line `key: value`. Throw `FrontmatterError` to reject the entry; the
+ * engine reports it with the file and line.
+ */
+export type FrontmatterHook = (
+  entry: FrontmatterEntry,
+) => FrontmatterEntry | null;
+
+/** Thrown from a frontmatter hook; the engine adds `<file>:<line>`. */
+export class FrontmatterError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "FrontmatterError";
+  }
+}
+
+export interface ForbiddenConfig {
+  /** Literal strings that must not appear in the target's generated output. */
+  strings: string[];
+  /**
+   * Baseline (ratchet) file of known violations, relative to the repo root.
+   * JSON: `{"violations": [{"path", "string", "count"}]}`. Occurrences up to
+   * `count` are tolerated; more fails, and fewer fails too, so the baseline
+   * can only shrink.
+   */
+  baseline?: string;
 }
 
 /** Raised for template, target and manifest errors; the message is user-facing. */
@@ -80,6 +132,11 @@ export function registerTarget(target: PluginTarget): void {
   ) {
     throw new PluginGenError(
       `target "${target.name}": tokens.pluginRoot and tokens.configDir must be strings, tokens.command and mapPath functions`,
+    );
+  }
+  if (target.forbidden?.strings.some((x) => x === "")) {
+    throw new PluginGenError(
+      `target "${target.name}": forbidden.strings must not contain an empty string`,
     );
   }
   const existing = registry.get(target.name);
@@ -240,4 +297,57 @@ function renderInclude(
     ...state,
     stack: [...state.stack, label],
   });
+}
+
+const FRONTMATTER_KEY = /^([A-Za-z0-9_][\w-]*):[ \t]*(.*)$/;
+
+/**
+ * Runs the target's frontmatter hook over `content`. Returns `content`
+ * unchanged when the target has no hook or the file has no frontmatter block
+ * (`---` on the first line and a closing `---`). Throws PluginGenError
+ * naming `<file>:<line>` when the hook rejects an entry.
+ */
+export function applyFrontmatter(
+  content: string,
+  target: PluginTarget,
+  file: string,
+): string {
+  const hook = target.frontmatter;
+  if (!hook) return content;
+  const lines = content.split("\n");
+  if (lines[0] !== "---") return content;
+  const end = lines.indexOf("---", 1);
+  if (end === -1) return content;
+
+  const entries: FrontmatterEntry[] = [];
+  const lead: string[] = [];
+  for (let i = 1; i < end; i++) {
+    const match = FRONTMATTER_KEY.exec(lines[i]);
+    if (match) {
+      entries.push({
+        key: match[1],
+        value: match[2].trim(),
+        line: i + 1,
+        lines: [lines[i]],
+      });
+    } else if (entries.length > 0)
+      entries[entries.length - 1].lines.push(lines[i]);
+    else lead.push(lines[i]);
+  }
+
+  const kept: string[] = [...lead];
+  for (const entry of entries) {
+    let result: FrontmatterEntry | null;
+    try {
+      result = hook(entry);
+    } catch (err) {
+      if (!(err instanceof FrontmatterError)) throw err;
+      throw new PluginGenError(`${file}:${entry.line}: ${err.message}`);
+    }
+    if (result === null) continue;
+    if (result.value !== entry.value)
+      kept.push(`${entry.key}: ${result.value}`);
+    else kept.push(...result.lines);
+  }
+  return ["---", ...kept, ...lines.slice(end)].join("\n");
 }
