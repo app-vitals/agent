@@ -125,7 +125,7 @@ At boot, the runtime discovers the baked marketplaces and reports their director
 3. **Remove deleted marketplaces.** `claude plugin marketplace remove <name>` for each ledger marketplace that no longer has a row.
 4. **Add and update remote.** For each `AgentMarketplace` row, `claude plugin marketplace add <source>[#<ref>]` when it is not registered, then `claude plugin marketplace update <name>`.
 5. **Plugin install.** `claude plugin install <plugin>@<marketplace>` for every `AgentPlugin` row in the bundle.
-6. **Plugin update.** `claude plugin update <plugin>@<marketplace>` for the same specs.
+6. **Plugin update.** `claude plugin update <plugin>@<marketplace>` for the same specs. After a successful update, the runtime compares the installed version with the version the marketplace advertises (`marketplace.json`, or the plugin's own `plugin.json` for a relative source) and logs a warning on drift or a missing installed entry. A failed marketplace refresh can otherwise pass silently, so this check surfaces it. It only warns and never fails the sync.
 
 Every step warns and continues on failure.
 

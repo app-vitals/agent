@@ -491,6 +491,84 @@ function readRegisteredMarketplaceLocation(
   return typeof location === "string" ? location : undefined;
 }
 
+function readJsonFile(path: string): unknown {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
+/** The version the marketplace advertises for `plugin`, if determinable. */
+function readMarketplacePluginVersion(
+  registryPath: string,
+  plugin: string,
+  marketplace: string,
+): string | undefined {
+  const location = readRegisteredMarketplaceLocation(registryPath, marketplace);
+  if (location === undefined) return undefined;
+  const manifest = readJsonFile(
+    join(location, ".claude-plugin", "marketplace.json"),
+  ) as
+    | {
+        plugins?: Array<{ name?: string; version?: unknown; source?: unknown }>;
+      }
+    | undefined;
+  const entry = manifest?.plugins?.find((p) => p?.name === plugin);
+  if (!entry) return undefined;
+  if (typeof entry.version === "string") return entry.version;
+  if (typeof entry.source === "string" && entry.source.startsWith(".")) {
+    const own = readJsonFile(
+      join(location, entry.source, ".claude-plugin", "plugin.json"),
+    ) as { version?: unknown } | undefined;
+    if (typeof own?.version === "string") return own.version;
+  }
+  return undefined;
+}
+
+/**
+ * After `claude plugin update`, confirm the installed version caught up with
+ * the marketplace. A failed marketplace refresh passes silently
+ * (anthropics/claude-code#94516), so warn on drift. Never throws.
+ */
+function warnIfPluginBehindMarketplace(
+  spec: string,
+  pluginManifestPath: string,
+  registryPath: string,
+): void {
+  try {
+    const at = spec.lastIndexOf("@");
+    if (at <= 0) return;
+    const marketplaceVersion = readMarketplacePluginVersion(
+      registryPath,
+      spec.slice(0, at),
+      spec.slice(at + 1),
+    );
+    if (marketplaceVersion === undefined) return;
+    const installed = (
+      readJsonFile(pluginManifestPath) as
+        | { plugins?: Record<string, Array<{ version?: unknown }>> }
+        | undefined
+    )?.plugins?.[spec];
+    const version = Array.isArray(installed)
+      ? installed[0]?.version
+      : undefined;
+    if (typeof version !== "string") {
+      console.warn(
+        `[agent] plugin ${spec} has no installed entry after update (marketplace version ${marketplaceVersion})`,
+      );
+    } else if (version !== marketplaceVersion) {
+      console.warn(
+        `[agent] plugin ${spec} installed version ${version} differs from marketplace version ${marketplaceVersion} after update`,
+      );
+    }
+  } catch (err) {
+    console.warn(
+      `[agent] could not verify ${spec} version (non-fatal): ${(err as Error).message}`,
+    );
+  }
+}
+
 /** Normalises a marketplace source (`owner/repo` or git URL) for comparison. */
 function normalizeMarketplaceSource(source: string): string {
   return source
@@ -893,6 +971,8 @@ export async function installPlugins(
         console.warn(
           `[agent] claude plugin update ${spec} exited ${update.exitCode}: ${update.stdout}`,
         );
+      } else {
+        warnIfPluginBehindMarketplace(spec, pluginManifestPath, registryPath);
       }
     }
 
