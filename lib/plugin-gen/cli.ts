@@ -39,7 +39,9 @@ export function runCli(argv: readonly string[], io: CliIo): number {
       return 0;
     }
     const result = check(options);
-    for (const problem of result.problems) io.err(problem.message);
+    for (const problem of [...result.problems, ...(result.forbidden ?? [])]) {
+      io.err(problem.message);
+    }
     if (!result.ok) return 1;
     io.out("plugin-gen: generated files are up to date");
     return 0;

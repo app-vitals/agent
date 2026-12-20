@@ -11,8 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   getTarget,
-  type PluginTarget,
   PluginGenError,
+  type PluginTarget,
   registerTarget,
   renderTemplate,
 } from "./engine.ts";
@@ -215,6 +215,24 @@ describe("registerTarget", () => {
         fragmentDir: "fragments/Bad Name",
       }),
     ).toThrow(/name/);
+  });
+
+  test("forbidden strings must not include an empty string", () => {
+    let err: unknown;
+    try {
+      registerTarget({
+        ...alpha,
+        name: "engine-empty-forbidden",
+        fragmentDir: "fragments/engine-empty-forbidden",
+        forbidden: { strings: ["OK", ""] },
+      });
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(PluginGenError);
+    expect((err as PluginGenError).message).toMatch(
+      /must not contain an empty string/,
+    );
   });
 
   test("unknown target lists the registered names", () => {
