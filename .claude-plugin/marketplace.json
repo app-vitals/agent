@@ -9,7 +9,7 @@
     {
       "name": "agent-platform",
       "description": "Platform skills baked into the agent image: progress pings to Slack and other runtime-level helpers.",
-      "source": "./agent-platform"
+      "source": "./plugins/agent-platform"
     }
   ]
 }
