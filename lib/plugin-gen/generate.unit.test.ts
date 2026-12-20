@@ -55,7 +55,40 @@ beforeAll(() => {
         : `docs/${p}`,
     fragmentDir: "fragments/gen-nested",
   });
+  // A faulty mapper: README.md maps to whatever `escapeTo` holds.
+  registerTarget({
+    name: "gen-escape",
+    tokens: {
+      pluginRoot: "$ESCAPE_ROOT",
+      configDir: ".escape",
+      command: (plugin, name) => `/${plugin}:${name}`,
+    },
+    mapPath: (p) => (p === "README.md" ? escapeTo : p),
+    fragmentDir: "fragments/gen-escape",
+  });
+  // A mapper that sends every source file to the same output path.
+  registerTarget({
+    name: "gen-collide",
+    tokens: {
+      pluginRoot: "$COLLIDE_ROOT",
+      configDir: ".collide",
+      command: (plugin, name) => `/${plugin}:${name}`,
+    },
+    mapPath: () => "same.md",
+    fragmentDir: "fragments/gen-collide",
+  });
 });
+
+let escapeTo = "README.md";
+
+function writeManifest(rel: string, target: string): void {
+  write(
+    rel,
+    JSON.stringify({
+      mappings: [{ src: "plugin-src/demo", out: "out/x", target }],
+    }),
+  );
+}
 
 let root: string;
 
@@ -166,6 +199,66 @@ describe("generate", () => {
     write("alt/fragments/gen-flat/footer.md", "alt footer");
     generate({ root, manifest: "alt/gen.json" });
     expect(read("alt-out/commands/run.md")).toContain("alt footer");
+  });
+
+  for (const escaped of [
+    "../escape.md",
+    "a/../../escape.md",
+    "/abs.md",
+    "..",
+  ]) {
+    test(`a mapPath result "${escaped}" that leaves out is rejected before any write`, () => {
+      escapeTo = escaped;
+      try {
+        writeManifest(MANIFEST, "gen-escape");
+        write("plugin-src/fragments/gen-escape/footer.md", "escape footer");
+        expect(() => generate({ root })).toThrow(
+          `target "gen-escape": mapPath("README.md") returned "${escaped}", which leaves out/x`,
+        );
+        expect(() => check({ root })).toThrow("which leaves out/x");
+        expect(existsSync(join(root, "out"))).toBe(false);
+      } finally {
+        escapeTo = "README.md";
+      }
+    });
+  }
+
+  test("a mapPath result that stays inside out is accepted", () => {
+    escapeTo = "sub/../inside.md";
+    try {
+      writeManifest(MANIFEST, "gen-escape");
+      write("plugin-src/fragments/gen-escape/footer.md", "escape footer");
+      generate({ root });
+      expect(read("out/x/inside.md")).toBe("State lives in .escape.\n");
+    } finally {
+      escapeTo = "README.md";
+    }
+  });
+
+  test("two sources mapping to one output path is rejected before any write", () => {
+    writeManifest(MANIFEST, "gen-collide");
+    write("plugin-src/fragments/gen-collide/footer.md", "collide footer");
+    expect(() => generate({ root })).toThrow(
+      "out/x/same.md would be generated from both plugin-src/demo/README.md and plugin-src/demo/commands/run.md",
+    );
+    expect(() => check({ root })).toThrow("would be generated from both");
+    expect(existsSync(join(root, "out"))).toBe(false);
+  });
+
+  test("two mappings with different targets writing one output path is rejected", () => {
+    write(
+      MANIFEST,
+      JSON.stringify({
+        mappings: [
+          { src: "plugin-src/demo", out: "out/shared", target: "gen-flat" },
+          { src: "plugin-src/demo", out: "out/shared", target: "gen-escape" },
+        ],
+      }),
+    );
+    write("plugin-src/fragments/gen-escape/footer.md", "escape footer");
+    expect(() => generate({ root })).toThrow(
+      "out/shared/README.md would be generated from both plugin-src/demo/README.md and plugin-src/demo/README.md",
+    );
   });
 });
 
