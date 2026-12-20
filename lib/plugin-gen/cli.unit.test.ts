@@ -19,6 +19,14 @@ registerTarget({
 });
 
 registerTarget({
+  name: "cli-warn",
+  tokens: { pluginRoot: "R", configDir: "C", command: (p, n) => `${p}/${n}` },
+  mapPath: (p) => p,
+  fragmentDir: "fragments/cli-warn",
+  lint: () => [{ level: "warn", message: "heads up" }],
+});
+
+registerTarget({
   name: "cli-forbidden",
   tokens: { pluginRoot: "R", configDir: "C", command: (p, n) => `${p}/${n}` },
   mapPath: (p) => p,
@@ -85,6 +93,21 @@ describe("runCli", () => {
     expect(lines.join("\n")).toContain(
       'err:out/a.md:1: forbidden string "BADWORD"',
     );
+  });
+
+  test("lint warnings print to stderr in generate and check, exit 0", () => {
+    writeFileSync(
+      join(root, "src/warn.json"),
+      JSON.stringify({
+        mappings: [{ src: "src/demo", out: "out", target: "cli-warn" }],
+      }),
+    );
+    const args = ["--root", root, "--manifest", "src/warn.json"];
+    expect(runCli(["generate", ...args], io)).toBe(0);
+    expect(lines).toContain("err:warning: src/demo/a.md: heads up");
+    lines = [];
+    expect(runCli(["check", ...args], io)).toBe(0);
+    expect(lines).toContain("err:warning: src/demo/a.md: heads up");
   });
 
   test("an unknown subcommand prints usage and exits 2", () => {

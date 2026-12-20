@@ -2,11 +2,14 @@
  * lib/plugin-gen/engine.ts
  *
  * Provider-neutral template engine for plugin markdown, plus the target
- * registry. A neutral source file uses a closed set of four tags:
+ * registry. A neutral source file uses a closed set of tags:
  *
- *   {% plugin_root %}            the target's plugin root
+ *   {% plugin_root %}            the target's plugin root (may depend on the output depth)
  *   {% cmd <plugin>:<name> %}    the target's form for invoking a command
  *   {% config_dir %}             the target's config directory
+ *   {% context_file %}           the target's agent context file name
+ *   {% product %}                the target's product name
+ *   {% args %}                   the target's placeholder for user arguments
  *   {% include <name> %}         fragments/<target>/<name>.md, rendered too
  *
  * Any other `{%` is an error that names the file and line. Frontmatter is
@@ -20,12 +23,21 @@ import { join, resolve } from "node:path";
 
 /** Values a target substitutes for the value tags. */
 export interface PluginTargetTokens {
-  /** Rendered for `{% plugin_root %}`. */
-  pluginRoot: string;
+  /**
+   * Rendered for `{% plugin_root %}`. A function receives the mapped output
+   * path relative to the mapping's `out` dir (the plugin root).
+   */
+  pluginRoot: string | ((outPath: string) => string);
   /** Rendered for `{% config_dir %}`. */
   configDir: string;
   /** Rendered for `{% cmd <plugin>:<name> %}`. */
   command: (plugin: string, name: string) => string;
+  /** Rendered for `{% context_file %}`. Using the tag when absent is an error. */
+  contextFile?: string;
+  /** Rendered for `{% product %}`. Using the tag when absent is an error. */
+  product?: string;
+  /** Rendered for `{% args %}`. Using the tag when absent is an error. */
+  args?: string;
 }
 
 /** A generation target. Every target, the first included, has this shape. */
@@ -50,6 +62,34 @@ export interface PluginTarget {
    * output. Absent means no check.
    */
   forbidden?: ForbiddenConfig;
+  /**
+   * Optional lint hook, run on rendered output after the frontmatter hook.
+   * Errors fail generation; warnings are reported but do not fail.
+   */
+  lint?: LintHook;
+}
+
+/** One finding from a target's lint hook. */
+export interface LintIssue {
+  level: "error" | "warn";
+  message: string;
+  line?: number;
+}
+
+export interface LintContext {
+  content: string;
+  /** Mapped output path relative to the mapping's `out` dir. */
+  outPath: string;
+  /** Source file label. */
+  file: string;
+}
+
+export type LintHook = (ctx: LintContext) => LintIssue[];
+
+/** Context passed to a frontmatter hook as its second argument. */
+export interface FrontmatterContext {
+  file: string;
+  outPath: string;
 }
 
 /** One top-level frontmatter key with its raw value. */
@@ -71,6 +111,7 @@ export interface FrontmatterEntry {
  */
 export type FrontmatterHook = (
   entry: FrontmatterEntry,
+  ctx: FrontmatterContext,
 ) => FrontmatterEntry | null;
 
 /** Thrown from a frontmatter hook; the engine adds `<file>:<line>`. */
@@ -104,7 +145,15 @@ export class PluginGenError extends Error {
 const TARGET_NAME = /^[a-z0-9][a-z0-9-]*$/;
 const COMMAND_REF = /^([A-Za-z0-9][\w-]*):([A-Za-z0-9][\w-]*)$/;
 const FRAGMENT_NAME = /^[A-Za-z0-9][\w-]*$/;
-const TAGS = ["plugin_root", "cmd", "config_dir", "include"];
+const TAGS = [
+  "plugin_root",
+  "cmd",
+  "config_dir",
+  "context_file",
+  "product",
+  "args",
+  "include",
+];
 
 const registry = new Map<string, PluginTarget>();
 
@@ -125,13 +174,14 @@ export function registerTarget(target: PluginTarget): void {
   }
   const { tokens } = target;
   if (
-    typeof tokens?.pluginRoot !== "string" ||
+    (typeof tokens?.pluginRoot !== "string" &&
+      typeof tokens?.pluginRoot !== "function") ||
     typeof tokens.configDir !== "string" ||
     typeof tokens.command !== "function" ||
     typeof target.mapPath !== "function"
   ) {
     throw new PluginGenError(
-      `target "${target.name}": tokens.pluginRoot and tokens.configDir must be strings, tokens.command and mapPath functions`,
+      `target "${target.name}": tokens.pluginRoot must be a string or function, tokens.configDir a string, tokens.command and mapPath functions`,
     );
   }
   if (target.forbidden?.strings.some((x) => x === "")) {
@@ -175,6 +225,8 @@ export interface RenderOptions {
   fragmentsRoot: string;
   /** Base for resolving a relative `fragmentsRoot`. Defaults to `process.cwd()`. */
   cwd?: string;
+  /** Mapped output path relative to the plugin root; needed when `pluginRoot` is a function. */
+  outPath?: string;
 }
 
 /** Renders a neutral template for one target. Throws PluginGenError on any bad tag. */
@@ -191,6 +243,7 @@ export function renderTemplate(
     fragmentsRoot: options.fragmentsRoot,
     cwd: options.cwd ?? process.cwd(),
     stack: [options.file],
+    outPath: options.outPath,
   });
 }
 
@@ -199,6 +252,7 @@ interface RenderState {
   fragmentsRoot: string;
   cwd: string;
   stack: string[];
+  outPath?: string;
 }
 
 function lineAt(text: string, index: number): number {
@@ -244,12 +298,37 @@ function renderTag(
   switch (name) {
     case "plugin_root":
     case "config_dir":
+    case "context_file":
+    case "product":
+    case "args": {
       if (args.length > 0) {
         throw new PluginGenError(
           `${where}: ${name} takes no arguments in ${raw}`,
         );
       }
-      return name === "plugin_root" ? tokens.pluginRoot : tokens.configDir;
+      if (name === "config_dir") return tokens.configDir;
+      if (name === "plugin_root") {
+        if (typeof tokens.pluginRoot === "string") return tokens.pluginRoot;
+        if (state.outPath === undefined) {
+          throw new PluginGenError(
+            `${where}: plugin_root of target "${state.target.name}" depends on the output path, but none was given`,
+          );
+        }
+        return tokens.pluginRoot(state.outPath);
+      }
+      const value =
+        name === "context_file"
+          ? tokens.contextFile
+          : name === "product"
+            ? tokens.product
+            : tokens.args;
+      if (value === undefined) {
+        throw new PluginGenError(
+          `${where}: target "${state.target.name}" defines no value for ${raw}`,
+        );
+      }
+      return value;
+    }
     case "cmd": {
       const match = args.length === 1 ? COMMAND_REF.exec(args[0]) : null;
       if (!match) {
@@ -311,6 +390,7 @@ export function applyFrontmatter(
   content: string,
   target: PluginTarget,
   file: string,
+  outPath = "",
 ): string {
   const hook = target.frontmatter;
   if (!hook) return content;
@@ -339,7 +419,7 @@ export function applyFrontmatter(
   for (const entry of entries) {
     let result: FrontmatterEntry | null;
     try {
-      result = hook(entry);
+      result = hook(entry, { file, outPath });
     } catch (err) {
       if (!(err instanceof FrontmatterError)) throw err;
       throw new PluginGenError(`${file}:${entry.line}: ${err.message}`);

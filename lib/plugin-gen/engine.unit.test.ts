@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  applyFrontmatter,
   getTarget,
   PluginGenError,
   type PluginTarget,
@@ -28,10 +29,29 @@ const alpha: PluginTarget = {
   fragmentDir: "fragments/engine-alpha",
 };
 
+const beta: PluginTarget = {
+  name: "engine-beta",
+  tokens: {
+    pluginRoot: (outPath) => `root(${outPath})`,
+    configDir: ".beta",
+    command: (plugin, name) => `${plugin}.${name}`,
+    contextFile: "CTX.md",
+    product: "Beta",
+    args: "<args>",
+  },
+  mapPath: (p) => p,
+  fragmentDir: "fragments/engine-beta",
+  frontmatter: (entry, ctx) =>
+    entry.key === "ctx"
+      ? { ...entry, value: `${ctx.file}|${ctx.outPath}` }
+      : entry,
+};
+
 let root: string;
 
 beforeAll(() => {
   registerTarget(alpha);
+  registerTarget(beta);
   root = mkdtempSync(join(tmpdir(), "plugin-gen-engine-"));
   const dir = join(root, "fragments", "engine-alpha");
   mkdirSync(dir, { recursive: true });
@@ -237,5 +257,90 @@ describe("registerTarget", () => {
 
   test("unknown target lists the registered names", () => {
     expect(() => getTarget("missing-target")).toThrow(/engine-alpha/);
+  });
+});
+
+describe("value tags", () => {
+  const renderBeta = (template: string, outPath?: string): string =>
+    renderTemplate(template, {
+      target: "engine-beta",
+      file: "src/doc.md",
+      fragmentsRoot: root,
+      outPath,
+    });
+
+  test("context_file, product and args render the target's values", () => {
+    expect(renderBeta("{% context_file %}|{% product %}|{% args %}")).toBe(
+      "CTX.md|Beta|<args>",
+    );
+  });
+
+  test("a function pluginRoot receives the output path", () => {
+    expect(renderBeta("{% plugin_root %}", "a/b/c.md")).toBe("root(a/b/c.md)");
+  });
+
+  test("a function pluginRoot without an output path throws", () => {
+    expect(() => renderBeta("x\n{% plugin_root %}")).toThrow(
+      /src\/doc\.md:2: .*output path/,
+    );
+  });
+
+  test.each(["context_file", "product", "args"])(
+    "%s takes no arguments",
+    (tag) => {
+      expect(() => render(`{% ${tag} extra %}`)).toThrow(/takes no arguments/);
+    },
+  );
+
+  test.each(["context_file", "product", "args"])(
+    "%s throws naming file:line when the target defines no value",
+    (tag) => {
+      expect(() => render(`a\n{% ${tag} %}`, "src/z.md")).toThrow(
+        new RegExp(`src/z\\.md:2: .*${tag}`),
+      );
+    },
+  );
+
+  test("unknown-tag message lists the new tags", () => {
+    expect(renderError("{% nope %}").message).toContain("context_file");
+  });
+
+  test("registration accepts a function pluginRoot and rejects other types", () => {
+    expect(getTarget("engine-beta")).toBe(beta);
+    expect(() =>
+      registerTarget({
+        ...alpha,
+        name: "engine-badroot",
+        fragmentDir: "fragments/engine-badroot",
+        tokens: { ...alpha.tokens, pluginRoot: 5 as unknown as string },
+      }),
+    ).toThrow(/pluginRoot/);
+  });
+
+  test("includes inherit the output path", () => {
+    const dir = join(root, "fragments", "engine-beta");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "r.md"), "[{% plugin_root %}]");
+    expect(renderBeta("{% include r %}", "x/y.md")).toBe("[root(x/y.md)]");
+  });
+});
+
+describe("applyFrontmatter context", () => {
+  test("hooks receive the file and output path as a second argument", () => {
+    expect(applyFrontmatter("---\nctx: z\n---\nbody", beta, "s.md", "o/p.md")).toBe(
+      "---\nctx: s.md|o/p.md\n---\nbody",
+    );
+  });
+
+  test("a one-parameter hook keeps working", () => {
+    const one: PluginTarget = {
+      ...alpha,
+      name: "engine-one",
+      fragmentDir: "fragments/engine-one",
+      frontmatter: (entry) => (entry.key === "drop" ? null : entry),
+    };
+    expect(applyFrontmatter("---\ndrop: 1\nkeep: 2\n---\n", one, "s.md")).toBe(
+      "---\nkeep: 2\n---\n",
+    );
   });
 });
