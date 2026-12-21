@@ -32,7 +32,6 @@ describe("buildChildEnv", () => {
   test("RUNTIME_ONLY_ENV_VARS is exactly the runtime-consumed set", () => {
     expect([...(RUNTIME_ONLY_ENV_VARS as readonly string[])].sort()).toEqual(
       [
-        "CODEX_API_KEY",
         "GH_APP_PRIVATE_KEY",
         "GH_APP_CLIENT_SECRET",
         "SLACK_BOT_TOKEN",
@@ -414,7 +413,16 @@ describe("buildChildEnv runtime scoping", () => {
     },
   );
 
-  test("CODEX_API_KEY is a known secret", () => {
-    expect(SECRET_ENV_VARS).toContain("CODEX_API_KEY");
+  test("CODEX_API_KEY is in exactly one child-env list (runtime-scoped)", () => {
+    const lists = [
+      RUNTIME_ONLY_ENV_VARS,
+      CHILD_ALLOWED_SECRET_ENV_VARS,
+      BROKER_PLACEHOLDER_ENV_VARS,
+      MAPPED_ENV_VARS,
+      RUNTIME_SCOPED_ENV_VARS.claude,
+      RUNTIME_SCOPED_ENV_VARS.codex,
+    ];
+    expect(lists.filter((l) => l.includes("CODEX_API_KEY")).length).toBe(1);
+    expect(RUNTIME_SCOPED_ENV_VARS.codex).toContain("CODEX_API_KEY");
   });
 });

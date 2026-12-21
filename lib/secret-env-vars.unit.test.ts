@@ -42,7 +42,7 @@ describe("SECRET_ENV_VARS", () => {
   });
 
   test("has exactly the expected number of entries (catches accidental additions/removals)", () => {
-    expect(SECRET_ENV_VARS.length).toBe(26);
+    expect(SECRET_ENV_VARS.length).toBe(25);
   });
 
   test("every entry is a non-empty string", () => {
