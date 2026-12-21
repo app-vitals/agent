@@ -22,6 +22,7 @@ The suite is large (701 test files: 374 unit, 193 integration, 99 smoke, 20 Play
 
 | Test file | Layer | Functional unit | Notes |
 |---|---|---|---|
+| `lib/plugin-gen/{engine,generate,cli,manifest,provider-neutral,transform-check}.unit.test.ts`, `lib/plugin-gen/targets/{claude,codex}.unit.test.ts` | unit | plugin-gen engine, targets and forbidden-string check | Covers every changed source file; reuse as-is |
 | `lib/*.unit.test.ts` (23 files, one per lib module) | unit | shared library | 1:1 with modules, right layer |
 | `runtime/*.unit.test.ts` (config, cli-args, format, markers, pricing, progress-milestones, sessions, cron-handler logic, claude stream-json via `runtime/fixtures/stream-json`) | unit | runtime logic | stream-json fixtures match the blueprint |
 | `runtime/*.integration.test.ts` (boot, browser, chat-poller, chat-token-reporter, cron-handler, cron-run-reporter, ...) | integration | runtime clients and subprocess boundary | use fake local HTTP servers, no DB needed; matches the blueprint |
@@ -121,7 +122,7 @@ No passing test is recommended for rebuild or delete. Risk items:
 - **Aggregate wall-clock:** about 6.2 min (a recent completed green `ci.yml` run on main, https://github.com/app-vitals/agent/actions/runs/50232393881: 05:27:40Z to 05:33:54Z) vs. <15 min Full PR pipeline budget
 - **Pass / fail / skip counts (from CI):** not extracted. Run 50232393881 on main concluded success, all jobs green.
 
-- **Clean-checkout run:** install plus `bun run test` on a fresh checkout took about 26 s wall (about 13 s for the suite); all 7121 tests passed across 389 files.
+- **Clean-checkout run:** install plus `bun run test` on a fresh checkout took about 25 s wall (about 12 s for the suite); all 7441 tests passed across 400 files.
 
 ### Tier 2 — per-layer breakdown (conditional)
 
