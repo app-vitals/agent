@@ -22,6 +22,7 @@ import {
   discoverBakedMarketplaces,
   ensureAgentHome,
   ensureDotClaudeSymlink,
+  ensureDotCodexSymlink,
   findStalePluginSpecs,
   installPlugins,
   isNewWorkspace,
@@ -1789,5 +1790,28 @@ describe("installPlugins — removed/disabled reconciliation", () => {
       readFileSync(join(pluginsDir, "agent_plugin_ledger.json"), "utf8"),
     );
     expect(ledger).toEqual({ plugins: ["kept@mk"], marketplaces: [] });
+  });
+});
+
+describe("ensureDotCodexSymlink", () => {
+  it("creates the persistent target and links ~/.codex to it", () => {
+    mkdirSync(testHome, { recursive: true });
+    const target = join(testHome, "dot-codex");
+    const link = join(testHome, "home-codex");
+    ensureDotCodexSymlink(target, link, undefined, () => {});
+    expect(existsSync(target)).toBe(true);
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    mkdirSync(join(link, "sessions"), { recursive: true });
+    expect(existsSync(join(target, "sessions"))).toBe(true);
+  });
+
+  it("is idempotent and replaces a real directory, keeping the target", () => {
+    mkdirSync(testHome, { recursive: true });
+    const target = join(testHome, "dot-codex");
+    const link = join(testHome, "home-codex");
+    mkdirSync(link, { recursive: true });
+    ensureDotCodexSymlink(target, link, undefined, () => {});
+    ensureDotCodexSymlink(target, link, undefined, () => {});
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
   });
 });

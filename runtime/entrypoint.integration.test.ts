@@ -195,6 +195,21 @@ describe("runEntrypoint — happy path", () => {
     expect(symlinkCalls[0].target).toBe(join(testHome, "dot-claude"));
   });
 
+  it("links ~/.codex to $AGENT_HOME/dot-codex and points CODEX_HOME at it", async () => {
+    const configClient = new RecordedAgentConfigClient(SAMPLE_CONFIG);
+    const { deps, appliedEnv } = makeDeps(configClient);
+    const codexCalls: Array<{ target: string; linkPath: string }> = [];
+    deps.symlinkDotCodex = (target, linkPath) => {
+      codexCalls.push({ target, linkPath });
+    };
+
+    await runEntrypoint(deps);
+
+    expect(codexCalls.length).toBe(1);
+    expect(codexCalls[0].target).toBe(join(testHome, "dot-codex"));
+    expect(appliedEnv.CODEX_HOME).toBe(codexCalls[0].linkPath);
+  });
+
   it("calls setupGitHubAuth", async () => {
     const configClient = new RecordedAgentConfigClient(SAMPLE_CONFIG);
     const { deps, githubAuthCalled } = makeDeps(configClient);

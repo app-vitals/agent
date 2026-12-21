@@ -11,6 +11,8 @@
 export const SECRET_ENV_VARS = [
   "ANTHROPIC_API_KEY",
   "CLAUDE_CODE_OAUTH_TOKEN",
+  // Codex runtime provider key; only a codex-runtime child receives it.
+  "CODEX_API_KEY",
   // Legacy GitHub App env keys: no longer read or written (Apps live in the
   // AgentGitHubApp table), kept so any leftover row is still masked/scrubbed.
   "GH_APP_PRIVATE_KEY",

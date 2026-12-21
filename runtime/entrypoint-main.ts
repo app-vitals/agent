@@ -21,6 +21,7 @@ import { buildGitHubAuthDeps } from "@app-vitals/agent-runtime/github-auth-deps"
 import { makeProcessNonDumpable } from "@app-vitals/agent-runtime/process-hardening";
 import {
   ensureDotClaudeSymlink,
+  ensureDotCodexSymlink,
   installPlugins,
   runMiseStartup,
 } from "@app-vitals/agent-runtime/setup";
@@ -63,6 +64,7 @@ await runEntrypoint({
   // WIF-2.1: skips the Anthropic credential keys when federation is active.
   applyEnv: (env: Record<string, string>) => applyEnvToProcess(env),
   symlinkDotClaude: ensureDotClaudeSymlink,
+  symlinkDotCodex: ensureDotCodexSymlink,
   setupGitHubAuth: async () => {
     await setupGitHubAuth(buildGitHubAuthDeps());
   },

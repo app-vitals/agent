@@ -38,6 +38,23 @@ export const RUNTIME_ONLY_ENV_VARS: readonly string[] = [
 ] satisfies readonly (SecretEnvVar | "SENTRY_DSN")[];
 
 /**
+ * Provider credentials scoped to one runtime. A child gets only its own
+ * runtime's vars: the Claude child never sees the Codex key or home, and the
+ * Codex child never sees the Anthropic keys.
+ */
+export const RUNTIME_SCOPED_ENV_VARS = {
+  claude: [
+    "ANTHROPIC_API_KEY",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "ANTHROPIC_AUTH_TOKEN",
+  ],
+  codex: ["CODEX_API_KEY", "CODEX_HOME"],
+} as const satisfies Record<string, readonly string[]>;
+
+/** Mirrors RUNTIME_ENV_KEY in runtime/dispatching-runner.ts (lib cannot import runtime). */
+const RUNTIME_SELECTOR_VAR = "SHIPWRIGHT_AGENT_RUNTIME";
+
+/**
  * Secrets that pass through to the child. Some the child uses directly (skills,
  * the claude CLI itself). The rest belong to the admin, chat or task-store
  * services: the platform never writes them onto an agent, so one present on an
@@ -252,6 +269,9 @@ export function buildChildEnv(
       );
     }
   }
+  // Unset or unknown selector runs Claude, matching the dispatching runner.
+  const other = child[RUNTIME_SELECTOR_VAR] === "codex" ? "claude" : "codex";
+  for (const key of RUNTIME_SCOPED_ENV_VARS[other]) delete child[key];
   if (brokerRouting) applyBrokerRouting(child, brokerRouting);
   if (patHidden && child.GH_TOKEN) child.GH_TOKEN = BROKER_PLACEHOLDER_TOKEN;
   if (ghRouting) applyGhRouting(child, ghRouting, BROKER_PLACEHOLDER_TOKEN);

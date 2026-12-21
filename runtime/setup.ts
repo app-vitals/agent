@@ -1097,6 +1097,39 @@ export function ensureDotClaudeSymlink(
 }
 
 /**
+ * Symlink `linkPath` (~/.codex) → `target` ($AGENT_HOME/dot-codex) so Codex
+ * state (auth, sessions, config) survives restarts on the persistent volume.
+ * Same rules as the ~/.claude link: the target is created first so the link
+ * never dangles, and a stale link or real directory at `linkPath` is replaced.
+ */
+export function ensureDotCodexSymlink(
+  target: string,
+  linkPath: string,
+  fs: DotClaudeFs = DEFAULT_DOT_CLAUDE_FS,
+  log: (msg: string) => void = console.log,
+): void {
+  fs.mkdirSync(target, { recursive: true });
+  let existing: ReturnType<typeof lstatSync> | null = null;
+  try {
+    existing = fs.lstatSync(linkPath);
+  } catch {
+    existing = null;
+  }
+  if (existing) {
+    if (existing.isSymbolicLink()) {
+      fs.unlinkSync(linkPath);
+    } else {
+      log(
+        "[entrypoint] ~/.codex is a real directory — removing before symlinking",
+      );
+      fs.rmSync(linkPath, { recursive: true });
+    }
+  }
+  fs.symlinkSync(target, linkPath);
+  log(`[entrypoint] symlinked ${linkPath} → ${target}`);
+}
+
+/**
  * Strips the `@BOOTSTRAP.md` include line from workspace/CLAUDE.md so it
  * doesn't dangle once the First-Run Ritual deletes BOOTSTRAP.md itself.
  * No-op if the path or the include line doesn't exist.

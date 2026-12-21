@@ -40,6 +40,8 @@ export interface EntrypointDeps {
   configClient: AgentConfigClient;
   applyEnv: (env: Record<string, string>) => void;
   symlinkDotClaude: (target: string, linkPath: string) => void;
+  /** Persists ~/.codex on the volume; optional so older wiring still boots. */
+  symlinkDotCodex?: (target: string, linkPath: string) => void;
   setupGitHubAuth: () => Promise<void>;
   runMiseStartup: (home: string, execFn?: ExecFn) => Promise<void>;
   /** Pins tool caches and data dirs to the volume; independent of mise. */
@@ -78,6 +80,7 @@ export async function runEntrypoint(deps: EntrypointDeps): Promise<void> {
     configClient,
     applyEnv,
     symlinkDotClaude,
+    symlinkDotCodex,
     setupGitHubAuth,
     runMiseStartup,
     runToolCacheStartup,
@@ -137,6 +140,13 @@ export async function runEntrypoint(deps: EntrypointDeps): Promise<void> {
     const dotClaudeTarget = join(agentHome, "dot-claude");
     const dotClaudeLinkPath = join(process.env.HOME ?? "/root", ".claude");
     symlinkDotClaude(dotClaudeTarget, dotClaudeLinkPath);
+
+    // Codex state lives on the volume too; an operator-set CODEX_HOME wins.
+    if (symlinkDotCodex) {
+      const dotCodexLinkPath = join(process.env.HOME ?? "/root", ".codex");
+      symlinkDotCodex(join(agentHome, "dot-codex"), dotCodexLinkPath);
+      if (!config.env.CODEX_HOME) applyEnv({ CODEX_HOME: dotCodexLinkPath });
+    }
 
     // Step 5: GitHub auth
     await setupGitHubAuth();
