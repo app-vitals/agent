@@ -19,10 +19,15 @@ existing `githubAppWorkflows` setting. Planned from a verbal request; no spec fi
   `policy-settings` does with `POLICY_SETTING_KEYS`.
 - `github-provisioning-service.ts`: resolve the setting like `resolveWorkflowsSetting`
   (detached agent, missing resolver or failure give false) and pass it to the manifest.
+  The resolver dependency type (line ~169) also gains `githubAppActions?: boolean`.
 - `github-app-provisioning-client.ts`: `buildAgentAppManifest` takes `actions?: boolean`;
   true gives `actions: "write"`. The `actions` permission type widens to `"read" | "write"`.
 - `agent-template-coverage.ts`: update the `githubApps` line that names the setting.
-- Docs in `app-vitals/agent` (`github-multi-org.md`, `agent-ops.md`, `agent-key-files.md`).
+- Docs in `app-vitals/agent` (`github-multi-org.md`, `agent-ops.md`, `agent-key-files.md`,
+  `admin-service.md`). The `admin-service.md` `githubApps` row (line ~191) must match the
+  new reason in `agent-template-coverage.ts` word for word, because
+  `agent-template-coverage-docs.unit.test.ts` requires each excluded entry's name and
+  reason on the same line.
   `github-multi-org.md` also lists what `actions: write` grants beyond re-run (cancel,
   `workflow_dispatch`, artifact and cache deletion).
 - Existing Apps keep their permissions; an owner changes them on GitHub.
