@@ -32,6 +32,7 @@ describe("buildChildEnv", () => {
   test("RUNTIME_ONLY_ENV_VARS is exactly the runtime-consumed set", () => {
     expect([...(RUNTIME_ONLY_ENV_VARS as readonly string[])].sort()).toEqual(
       [
+        "CODEX_API_KEY",
         "GH_APP_PRIVATE_KEY",
         "GH_APP_CLIENT_SECRET",
         "SLACK_BOT_TOKEN",

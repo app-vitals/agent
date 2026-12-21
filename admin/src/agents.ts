@@ -14,7 +14,7 @@ import {
   isGithubLogin,
 } from "@app-vitals/agent-lib/github-login";
 import { isOrgRepo } from "@app-vitals/agent-lib/org-repo";
-import { SECRET_ENV_VARS } from "@app-vitals/agent-lib/secret-env-vars";
+import { allSecretEnvVars } from "@app-vitals/agent-lib/secret-env-vars";
 import type { Prisma, PrismaClient } from "../prisma/client/client.ts";
 import type { AgentAnthropicIdentity } from "./agent-anthropic-identity.ts";
 import type { AgentCronJobService } from "./agent-cron-jobs.ts";
@@ -30,11 +30,11 @@ import {
 } from "./agent-policy-validators.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
 import { TEMPLATE_MEMBERS_RECORD_KEY } from "./agent-template-members.ts";
+import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import {
   repoNameCollides,
   TEMPLATE_REPOS_RECORD_KEY,
 } from "./agent-template-repos.ts";
-import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import type { AgentToolService } from "./agent-tools.ts";
 import type { ToolsTokenEnsurer } from "./agent-tools-token.ts";
 import {
@@ -1607,7 +1607,7 @@ export async function createAgent(
   await deps.agentEnvService.patch(
     agent.id,
     initialEnv,
-    new Set(SECRET_ENV_VARS),
+    new Set(allSecretEnvVars()),
   );
 
   if (deps.toolsTokenService) {

@@ -7,12 +7,12 @@
 import { describe, expect, it } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { getTemplateField } from "./agent-template-fields.ts";
-import { AGENT_TEMPLATE_ITEM_KINDS } from "./agent-template-items.ts";
 import {
   AGENT_TEMPLATE_COVERAGE,
   type TemplateCoverageEntry,
 } from "./agent-template-coverage.ts";
+import { getTemplateField } from "./agent-template-fields.ts";
+import { AGENT_TEMPLATE_ITEM_KINDS } from "./agent-template-items.ts";
 
 interface SchemaField {
   name: string;

@@ -24,9 +24,9 @@ import {
   createAdminApp,
   parseAdminApiKeys,
 } from "./agents-api.ts";
+import type { MemberCreator } from "./ensure-account-member.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import { createAdminPrismaClient } from "./prisma-client.ts";
-import type { MemberCreator } from "./ensure-account-member.ts";
 import type { SpecialtyType } from "./specialty-types.ts";
 import { makeStrictTokenCrypto } from "./token-crypto.ts";
 

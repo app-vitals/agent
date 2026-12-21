@@ -6,7 +6,6 @@
 
 import { describe, expect, it } from "bun:test";
 import { AGENT_TEMPLATE_ITEM_KINDS } from "./agent-template-items.ts";
-import { mergeTemplateLayers } from "./agent-template-merge.ts";
 import {
   appliedMembers,
   assertTemplateMemberKey,
@@ -14,6 +13,7 @@ import {
   planTemplateMembers,
   sameMemberList,
 } from "./agent-template-members.ts";
+import { mergeTemplateLayers } from "./agent-template-merge.ts";
 import { normalizeTemplateItem } from "./agent-templates.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 

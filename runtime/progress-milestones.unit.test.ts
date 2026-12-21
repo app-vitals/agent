@@ -9,7 +9,8 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { phaseForBlock } from "./progress-milestones.ts";
+import type { ProgressPhase } from "@app-vitals/agent-lib/progress-phases";
+import { neutralToolName, phaseForBlock } from "./progress-milestones.ts";
 
 describe("phaseForBlock — thinking / text blocks", () => {
   test("maps a thinking block to the thinking phase", () => {
@@ -184,5 +185,27 @@ describe("phaseForBlock — never reads block.input", () => {
 
     expect(accessed).toBe(false);
     expect(phase).toBe("tool");
+  });
+});
+
+describe("neutralToolName", () => {
+  test.each<[string, ProgressPhase]>([
+    ["command_execution", "running"],
+    ["file_change", "editing"],
+    ["web_search", "web"],
+  ])("%s maps to phase %s", (kind, phase) => {
+    const name = neutralToolName(kind);
+    expect(phaseForBlock({ type: "tool_use", name })).toBe(phase);
+  });
+
+  test("mcp_tool_call sanitizes identifiers and falls to the generic phase", () => {
+    const name = neutralToolName("mcp_tool_call", "git hub", "list.prs");
+    expect(name).toBe("mcp__git_hub__list_prs");
+    expect(phaseForBlock({ type: "tool_use", name })).toBe("tool");
+  });
+
+  test("non-tool kinds have no name", () => {
+    expect(neutralToolName("agent_message")).toBeUndefined();
+    expect(neutralToolName(undefined)).toBeUndefined();
   });
 });

@@ -84,3 +84,30 @@ export function phaseForBlock(block: ContentBlock): ProgressPhase | undefined {
       return undefined;
   }
 }
+
+/**
+ * Neutral tool names for non-Claude runtime item kinds, so telemetry and
+ * progress map them through `TOOL_PHASE_MAP` with no runtime-specific code.
+ * Only the item kind (and MCP server/tool identifiers) is consulted, never
+ * item payloads such as commands, paths or queries.
+ */
+const ITEM_TOOL_NAMES: Record<string, string> = {
+  command_execution: "Bash",
+  file_change: "Edit",
+  web_search: "WebSearch",
+  todo_list: "TodoWrite",
+};
+
+/** Neutral tool name for a runtime item kind, or undefined if it is not a tool. */
+export function neutralToolName(
+  itemType: string | undefined,
+  server?: string,
+  tool?: string,
+): string | undefined {
+  if (itemType === "mcp_tool_call") {
+    const part = (v: string | undefined) =>
+      (v ?? "unknown").replace(/[^A-Za-z0-9_-]/g, "_");
+    return `mcp__${part(server)}__${part(tool)}`;
+  }
+  return itemType ? ITEM_TOOL_NAMES[itemType] : undefined;
+}

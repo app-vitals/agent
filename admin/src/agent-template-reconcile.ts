@@ -59,6 +59,7 @@
  * the apply/adopt settings too (never a customized one), and never touches templateDetached.
  */
 
+import { isOrgRepo } from "@app-vitals/agent-lib/org-repo";
 import {
   type AgentCredentialRoute,
   type AgentCronJob,
@@ -74,11 +75,19 @@ import { prepareServicesForSave } from "./account-allowed-services.ts";
 import type { ServicesMap } from "./account-service-allowlist.ts";
 import { applySystemCronDefaults, isValidCron } from "./agent-cron-jobs.ts";
 import type { AgentImageApplier } from "./agent-image-assignment.ts";
-import { isOrgRepo } from "@app-vitals/agent-lib/org-repo";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
+import { AgentMemberService } from "./agent-members.ts";
 import { isRuntimeCredentialName } from "./agent-runtime-credentials.ts";
 import type { AgentServicesApplier } from "./agent-services-assignment.ts";
 import { loadAllowlistEntries } from "./agent-services-preparer.ts";
+import {
+  type CredentialRouteRowFields,
+  type CredentialRouteRowState,
+  credentialRouteRowFieldsOf,
+  isPlatformCredentialRouteName,
+  normalizeCredentialRouteTemplateItem,
+  planTemplateCredentialRoutes,
+} from "./agent-template-credential-routes.ts";
 import {
   classifyTemplateSettings,
   getTemplateField,
@@ -95,20 +104,19 @@ import {
   type TemplateSettingKey,
 } from "./agent-template-items.ts";
 import {
-  type CredentialRouteRowFields,
-  type CredentialRouteRowState,
-  credentialRouteRowFieldsOf,
-  isPlatformCredentialRouteName,
-  normalizeCredentialRouteTemplateItem,
-  planTemplateCredentialRoutes,
-} from "./agent-template-credential-routes.ts";
-import {
   type McpServerRowFields,
   type McpServerRowState,
   mcpServerRowFieldsOf,
   normalizeMcpServerTemplateItem,
   planTemplateMcpServers,
 } from "./agent-template-mcp-servers.ts";
+import {
+  appliedMembers,
+  planTemplateMembers,
+  sameMemberList,
+  TEMPLATE_MEMBERS_RECORD_KEY,
+  type TemplateMemberPlan,
+} from "./agent-template-members.ts";
 import {
   type MergedTemplate,
   type MergedTemplateItem,
@@ -119,13 +127,6 @@ import {
   type TemplateLayerInput,
   templateLayerForScope,
 } from "./agent-template-merge.ts";
-import type {
-  AgentPhaseMethodologyServiceLike,
-  PhaseMethodologyApplyResult,
-  PhaseMethodologyTemplateEntry,
-} from "./api.ts";
-import { ConflictError, NotFoundError } from "./errors.ts";
-import type { PrismaTransactionClient } from "./prisma-tx.ts";
 import {
   appliedRepos,
   planTemplateRepos,
@@ -134,14 +135,13 @@ import {
   TEMPLATE_REPOS_RECORD_KEY,
   type TemplateRepoPlan,
 } from "./agent-template-repos.ts";
-import {
-  appliedMembers,
-  planTemplateMembers,
-  sameMemberList,
-  TEMPLATE_MEMBERS_RECORD_KEY,
-  type TemplateMemberPlan,
-} from "./agent-template-members.ts";
-import { AgentMemberService } from "./agent-members.ts";
+import type {
+  AgentPhaseMethodologyServiceLike,
+  PhaseMethodologyApplyResult,
+  PhaseMethodologyTemplateEntry,
+} from "./api.ts";
+import { ConflictError, NotFoundError } from "./errors.ts";
+import type { PrismaTransactionClient } from "./prisma-tx.ts";
 import type {
   SpecialtyDefaultCron,
   SpecialtyDefaultsResolver,

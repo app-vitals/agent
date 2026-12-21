@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { ContentBlock } from "./progress-milestones.ts";
+import { type ContentBlock, neutralToolName } from "./progress-milestones.ts";
 import { RunTelemetryAccumulator } from "./run-telemetry.ts";
 
 const MODEL = "claude-sonnet-4-6";
@@ -302,5 +302,22 @@ describe("RunTelemetryAccumulator — per-dispatch model", () => {
     acc.observeUsage("msg_1", MODEL, usage(1, 1));
 
     for (const row of acc.snapshot().skillUsage) expect(row.model).toBeNull();
+  });
+});
+
+describe("RunTelemetryAccumulator — neutral item tool blocks", () => {
+  test("counts tool_use blocks by stable item id, started + completed once", () => {
+    const acc = new RunTelemetryAccumulator();
+    const block: ContentBlock = {
+      type: "tool_use",
+      id: "item_0",
+      name: neutralToolName("command_execution"),
+    };
+    acc.observeContent([block]);
+    acc.observeContent([block]);
+    acc.observeContent([
+      { type: "tool_use", id: "item_1", name: neutralToolName("file_change") },
+    ]);
+    expect(acc.snapshot().toolCalls).toBe(2);
   });
 });

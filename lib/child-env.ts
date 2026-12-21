@@ -33,9 +33,11 @@ export const RUNTIME_ONLY_ENV_VARS: readonly string[] = [
   "SENTRY_DSN",
   "GROQ_API_KEY",
   "ELEVENLABS_API_KEY",
+  // Codex runtime key: the runtime hands it to the Codex adapter, never to a Claude child.
+  "CODEX_API_KEY",
   // Its minting recipe is operator-only; skills no longer mint tokens.
   "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
-] satisfies readonly (SecretEnvVar | "SENTRY_DSN")[];
+] satisfies readonly (SecretEnvVar | "SENTRY_DSN" | "CODEX_API_KEY")[];
 
 export interface RuntimeScopedEnvVars {
   claude: readonly string[];

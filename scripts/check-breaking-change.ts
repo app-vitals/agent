@@ -41,7 +41,7 @@
  * Summary-only or no changes pass; a file unreadable or unparseable at either
  * revision fails closed.
  *
- * Workspace templates (runtime/workspace/*.template and
+ * Workspace templates (runtime/workspace{,-codex}/*.template and
  * agent-types/<type>/templates/*) are classified by classifyTemplates: a
  * removed or renamed template file, or a removed required `{{NAME}}`
  * placeholder, is breaking; any other edit (wording, additions, a new file) is
@@ -663,9 +663,9 @@ function classifyHelpAnchors(
   }
 }
 
-/** Workspace template files: runtime/workspace/*.template, agent-types/<type>/templates/*. */
+/** Workspace template files: runtime/workspace{,-codex}/*.template, agent-types/<type>/templates/*. */
 const TEMPLATE_FILE =
-  /^(?:runtime\/workspace\/[^/]+\.template|agent-types\/[^/]+\/templates\/[^/]+)$/;
+  /^(?:runtime\/workspace(?:-codex)?\/[^/]+\.template|agent-types\/[^/]+\/templates\/[^/]+)$/;
 
 export function isTemplateFile(file: string): boolean {
   return TEMPLATE_FILE.test(file);

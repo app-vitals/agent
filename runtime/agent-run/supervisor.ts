@@ -14,6 +14,10 @@
  * adapter or the options below.
  */
 import { buildChildEnv } from "@app-vitals/agent-lib/child-env";
+import {
+  calculateCost,
+  normalizeModelToRateKey,
+} from "@app-vitals/agent-lib/pricing";
 import type { ProgressPhase } from "@app-vitals/agent-lib/progress-phases";
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
 import {
@@ -36,9 +40,12 @@ import {
   RunError,
   type RunResult,
   RunTimeoutError,
-  type RuntimeAdapter,
-  type RuntimeResultEvent,
   type RunTimeoutReason,
+  type RuntimeAdapter,
+  type RuntimeEvent,
+  type RuntimeLineInterpreter,
+  type RuntimeResultEvent,
+  type TokenUsage,
 } from "./types.ts";
 
 /** Session-key → runtime session id store used for resume. */
@@ -103,6 +110,44 @@ function _snapshotUsage(usage: ModelUsage): ModelUsage {
     out[model] = { ...entry };
   }
   return out;
+}
+
+/**
+ * Price per-turn accumulated usage from the pricing table: fills each model's
+ * `costUSD` and returns the summed usage and total cost. Unknown models price
+ * at 0. Used when a runtime's result carries no usage or cost of its own.
+ */
+function _priceAccumulated(accumulated: ModelUsage): {
+  usage: TokenUsage;
+  totalCostUsd: number;
+  modelUsage: ModelUsage;
+} {
+  const modelUsage = _snapshotUsage(accumulated);
+  const usage: TokenUsage = {
+    input_tokens: 0,
+    output_tokens: 0,
+    cache_read_input_tokens: 0,
+    cache_creation_input_tokens: 0,
+  };
+  let totalCostUsd = 0;
+  for (const [model, entry] of Object.entries(modelUsage)) {
+    const turn: TokenUsage = {
+      input_tokens: entry.inputTokens,
+      output_tokens: entry.outputTokens,
+      cache_read_input_tokens: entry.cacheReadInputTokens,
+      cache_creation_input_tokens: entry.cacheCreationInputTokens,
+    };
+    entry.costUSD = calculateCost(
+      turn,
+      normalizeModelToRateKey(model) ?? model,
+    );
+    totalCostUsd += entry.costUSD;
+    usage.input_tokens += turn.input_tokens;
+    usage.output_tokens += turn.output_tokens;
+    usage.cache_read_input_tokens += turn.cache_read_input_tokens;
+    usage.cache_creation_input_tokens += turn.cache_creation_input_tokens;
+  }
+  return { usage, totalCostUsd, modelUsage };
 }
 
 function _errorSessionId(err: unknown): string | undefined {
@@ -173,6 +218,7 @@ export function createRunSupervisor(
     onLine?: () => void,
     perCallOnProgress?: ProgressCallback,
     onEarlySessionId?: EarlySessionIdCallback,
+    interpret: RuntimeLineInterpreter = (l) => adapter.interpretLine(l),
   ): Promise<ConsumedStream> {
     const reader = stream.getReader();
     const decoder = new TextDecoder();
@@ -196,9 +242,12 @@ export function createRunSupervisor(
       const line = rawLine.trim();
       if (!line) return;
       onLine?.();
-      const event = adapter.interpretLine(line);
-      if (!event) return;
+      const out = interpret(line);
+      if (!out) return;
+      for (const event of Array.isArray(out) ? out : [out]) handleEvent(event);
+    };
 
+    const handleEvent = (event: RuntimeEvent) => {
       if (event.kind === "result") {
         result = event;
         return;
@@ -353,17 +402,24 @@ export function createRunSupervisor(
     // Two literal option objects rather than one spread: the "pipe" literals
     // have to stay literal for Bun.spawn's overloads to type stdout/stderr as
     // readable streams rather than the widened number|stream|undefined union.
+    // An adapter that feeds the prompt on stdin rewrites argv and names the
+    // text to send; stdin stays unpiped (inherited default) for the rest.
+    const prepared = adapter.prepareSpawn?.(args);
+    const spawnArgs = prepared?.args ?? args;
+    const stdin = prepared ? ("pipe" as const) : undefined;
     const spawnCli = (cgroup: string | undefined) =>
       cgroup === undefined
-        ? spawner([adapter.binary, ...args], {
+        ? spawner([adapter.binary, ...spawnArgs], {
             cwd: workspace,
             env: spawnEnvironment,
+            stdin,
             stdout: "pipe",
             stderr: "pipe",
           })
-        : spawner([adapter.binary, ...args], {
+        : spawner([adapter.binary, ...spawnArgs], {
             cwd: workspace,
             env: spawnEnvironment,
+            stdin,
             stdout: "pipe",
             stderr: "pipe",
             cgroup,
@@ -390,6 +446,15 @@ export function createRunSupervisor(
       );
       cgroupPath = undefined;
       proc = spawnCli(undefined);
+    }
+
+    if (prepared) {
+      // Send the prompt and close stdin so the CLI does not wait for more.
+      const sink = proc.stdin as
+        | { write(d: string): unknown; end(): unknown }
+        | undefined;
+      sink?.write(prepared.stdin);
+      sink?.end();
     }
 
     let timedOut = false;
@@ -449,6 +514,7 @@ export function createRunSupervisor(
         resetIdleTimer,
         perCallOnProgress,
         onEarlySessionId,
+        adapter.createLineInterpreter?.(args),
       ),
       new Response(proc.stderr).text(),
       proc.exited,
@@ -518,12 +584,22 @@ export function createRunSupervisor(
       totalCostUsd,
       modelUsage: resultModelUsage,
     } = adapter.normalizeResult(result);
+    // Some runtimes (Codex) put token counts only on turn events, never on the
+    // result, so fall back to the accumulated per-turn usage when the result
+    // carries none. An empty accumulator stays undefined, as before.
+    const hasAccumulated = Object.keys(modelUsage).length > 0;
+    // Same fallback for cost: price the accumulated usage from the pricing
+    // table so every reporter sees the same usage/modelUsage/cost shape.
+    const priced =
+      resultModelUsage === undefined && hasAccumulated
+        ? _priceAccumulated(modelUsage)
+        : undefined;
     return {
       result: result.result,
-      sessionId: result.sessionId,
-      usage,
-      totalCostUsd,
-      modelUsage: resultModelUsage,
+      sessionId: result.sessionId ?? earlySessionId,
+      usage: usage ?? priced?.usage,
+      totalCostUsd: totalCostUsd ?? priced?.totalCostUsd,
+      modelUsage: resultModelUsage ?? priced?.modelUsage,
       telemetry,
     };
   }

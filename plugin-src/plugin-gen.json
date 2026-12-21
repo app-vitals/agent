@@ -9,6 +9,11 @@
       "src": "plugin-src/workspace",
       "out": "runtime/workspace",
       "target": "claude"
+    },
+    {
+      "src": "plugin-src/workspace",
+      "out": "runtime/workspace-codex",
+      "target": "codex"
     }
   ]
 }
