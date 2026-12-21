@@ -313,6 +313,43 @@ describe("createRunSupervisor", () => {
     expect(out.usage?.input_tokens).toBe(1_000_000);
   });
 
+  test("accumulated cache tokens are priced at the read and creation rates", async () => {
+    const h = harness(
+      [
+        () =>
+          finishedProc([
+            JSON.stringify({
+              t: "turn",
+              mid: "m-1",
+              model: "gpt-5",
+              usage: {
+                input_tokens: 1_000_000,
+                output_tokens: 0,
+                cache_read_input_tokens: 1_000_000,
+                cache_creation_input_tokens: 1_000_000,
+              },
+            }),
+            JSON.stringify({ t: "result", text: "hi" }),
+          ]),
+      ],
+      {
+        adapter: {
+          ...fakeAdapter,
+          interpretLine: (l) => {
+            const e = fakeInterpret(l);
+            const p = JSON.parse(l);
+            return e?.kind === "turn" ? { ...e, model: p.model } : e;
+          },
+        },
+      },
+    );
+    const out = await h.run("hello");
+    // input 1.25 + cache read 1.25 * 0.1 + cache creation 1.25 * 1.25
+    expect(out.totalCostUsd).toBeCloseTo(1.25 + 0.125 + 1.5625, 6);
+    expect(out.usage?.cache_read_input_tokens).toBe(1_000_000);
+    expect(out.usage?.cache_creation_input_tokens).toBe(1_000_000);
+  });
+
   test("a createLineInterpreter adapter gets the built args and its multi-event output is fully consumed", async () => {
     const received: (readonly string[])[] = [];
     const interpretLine = mock(() => {
