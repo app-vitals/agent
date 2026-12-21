@@ -274,6 +274,33 @@ describe("codex events (fixtures)", () => {
     });
   });
 
+  test("a counter that goes backwards resets the baseline to zero", () => {
+    const completed = (input: number, cached: number, output: number) =>
+      JSON.stringify({
+        type: "turn.completed",
+        usage: {
+          input_tokens: input,
+          cached_input_tokens: cached,
+          output_tokens: output,
+        },
+      });
+    const t = turns(
+      run(createCodexAdapter(), false, [
+        JSON.stringify({ type: "thread.started", thread_id: THREAD_ID }),
+        completed(2000, 1700, 100),
+        completed(300, 100, 20),
+      ]),
+    );
+    expect(t).toHaveLength(2);
+    // totals dropped, so the second report is taken as the delta in full
+    expect(t[1]?.usage).toEqual({
+      input_tokens: 200,
+      output_tokens: 20,
+      cache_read_input_tokens: 100,
+      cache_creation_input_tokens: 0,
+    });
+  });
+
   test("warning error items are non-fatal", () => {
     expect(run(createCodexAdapter(), false, [errs.warningItem])).toEqual([]);
   });
