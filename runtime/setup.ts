@@ -22,7 +22,10 @@ import {
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { AgentPlugin } from "@app-vitals/agent-admin";
-import { RUNTIME_ONLY_ENV_VARS } from "@app-vitals/agent-lib/child-env";
+import {
+  RUNTIME_ONLY_ENV_VARS,
+  RUNTIME_SCOPED_ENV_VARS,
+} from "@app-vitals/agent-lib/child-env";
 import {
   resolveDefaultSpecialtyName,
   resolveSpecialtiesDir,
@@ -344,8 +347,8 @@ type ExecFn = (
 
 /**
  * Spawn env for `claude plugin ...` commands. Copies process.env at call time,
- * drops the runtime-only secrets and both agent API keys (the plugin commands
- * need neither), then layers `extra` last. Deliberately not buildChildEnv,
+ * drops the runtime-only secrets, both agent API keys and the Codex
+ * credentials/home (the plugin commands need none of them), then layers `extra` last. Deliberately not buildChildEnv,
  * which maps the tools key and logs when it is absent.
  */
 export function pluginEnv(
@@ -355,6 +358,7 @@ export function pluginEnv(
   for (const key of RUNTIME_ONLY_ENV_VARS) delete env[key];
   delete env.SHIPWRIGHT_AGENT_API_KEY;
   delete env.SHIPWRIGHT_AGENT_TOOLS_API_KEY;
+  for (const key of RUNTIME_SCOPED_ENV_VARS.codex) delete env[key];
   return { ...env, ...extra };
 }
 

@@ -15,7 +15,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RUNTIME_ONLY_ENV_VARS } from "@app-vitals/agent-lib/child-env";
+import {
+  RUNTIME_ONLY_ENV_VARS,
+  RUNTIME_SCOPED_ENV_VARS,
+} from "@app-vitals/agent-lib/child-env";
 import {
   defaultExec,
   discoverBakedMarketplaces,
@@ -634,6 +637,7 @@ describe("claude plugin subprocess env", () => {
     ...RUNTIME_ONLY_ENV_VARS,
     "SHIPWRIGHT_AGENT_API_KEY",
     "SHIPWRIGHT_AGENT_TOOLS_API_KEY",
+    ...RUNTIME_SCOPED_ENV_VARS.codex,
   ];
   const KEEP = {
     PATH: "/usr/bin",
@@ -665,6 +669,12 @@ describe("claude plugin subprocess env", () => {
     expect(env.HOME).toBe(KEEP.HOME);
     expect(env.GH_CONFIG_DIR).toBe(KEEP.GH_CONFIG_DIR);
     expect(env.EXTRA_FLAG).toBe("acme");
+  });
+
+  it("pluginEnv strips the Codex key and home", () => {
+    const env = pluginEnv();
+    expect(env.CODEX_API_KEY).toBeUndefined();
+    expect(env.CODEX_HOME).toBeUndefined();
   });
 
   it("every claude plugin call gets the filtered env", async () => {
