@@ -63,6 +63,34 @@ describe("assembleAgentsMd", () => {
     expect(out).toContain("SOUL-BODY");
   });
 
+  test("inlines @USER.md / @TEAM.md imports one level deep", () => {
+    seedAll();
+    put("IDENTITY.md", "IDENTITY-BODY\n\n@USER.md\n@TEAM.md\n");
+    put("USER.md", "USER-BODY\n@NESTED.md\n");
+    put("TEAM.md", "TEAM-BODY");
+    put("NESTED.md", "NESTED-BODY");
+    const out = assembleAgentsMd({ workspaceDir: dir });
+    const at = [
+      "IDENTITY-BODY",
+      "USER-BODY",
+      "TEAM-BODY",
+      "BOOTSTRAP-BODY",
+    ].map((s) => out.indexOf(s));
+    expect(at.every((i) => i >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(out).not.toContain("NESTED-BODY");
+    expect(out).not.toMatch(/^\s*@\S+\.md\s*$/m);
+  });
+
+  test("drops an import whose file is missing and does not duplicate parts", () => {
+    seedAll();
+    put("IDENTITY.md", "IDENTITY-BODY\n@USER.md\n");
+    const out = assembleAgentsMd({ workspaceDir: dir });
+    expect(out).toContain("IDENTITY-BODY");
+    expect(out).not.toContain("@USER.md");
+    expect(out.split("VOICE-BODY").length - 1).toBe(1);
+  });
+
   test("header says it is generated each run and what to edit", () => {
     expect(AGENTS_MD_HEADER).toContain("every run");
     expect(AGENTS_MD_HEADER).toContain("SOUL.md");

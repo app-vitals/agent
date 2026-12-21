@@ -36,13 +36,42 @@ Edit SOUL.md, IDENTITY.md, SPECIALTY.md or VOICE.md in this directory instead.
 For your own persistent instructions, edit AGENTS.md in $CODEX_HOME. -->`;
 
 /** A line that is only an `@path.md` import, which Codex would show as literal text. */
-const IMPORT_LINE = /^[ \t]*@\S+\.md[ \t]*$/;
+const IMPORT_LINE = /^[ \t]*@(\S+\.md)[ \t]*$/;
 
 function stripImports(content: string): string {
   return content
     .split("\n")
     .filter((line) => !IMPORT_LINE.test(line))
     .join("\n");
+}
+
+/**
+ * Replaces each `@path.md` import line with the imported file's content, one
+ * level deep (imports inside the inlined file are stripped, not followed).
+ * Imports of an assembled part are stripped since that part is already
+ * included; a missing or empty imported file simply drops the line. This
+ * keeps context such as the `@USER.md` / `@TEAM.md` lines bootstrap adds to
+ * IDENTITY.md.
+ */
+function inlineImports(
+  content: string,
+  workspaceDir: string,
+  read: (absPath: string) => string | null,
+): string {
+  const out: string[] = [];
+  for (const line of content.split("\n")) {
+    const rel = IMPORT_LINE.exec(line)?.[1];
+    if (rel === undefined) {
+      out.push(line);
+      continue;
+    }
+    if (AGENTS_MD_PARTS.includes(rel)) continue;
+    const imported = read(join(workspaceDir, rel));
+    if (imported === null) continue;
+    const body = stripImports(imported).trim();
+    if (body !== "") out.push(body);
+  }
+  return out.join("\n");
 }
 
 export interface AssembleAgentsMdOptions {
@@ -74,7 +103,7 @@ export function assembleAgentsMd(opts: AssembleAgentsMdOptions): string {
         ? opts.runtimeMd
         : read(join(opts.workspaceDir, name));
     if (raw === null) continue;
-    const body = stripImports(raw).trim();
+    const body = inlineImports(raw, opts.workspaceDir, read).trim();
     if (body !== "") sections.push(body);
   }
   return `${sections.join("\n\n")}\n`;
