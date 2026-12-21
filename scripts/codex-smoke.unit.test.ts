@@ -86,7 +86,8 @@ describe("missing key", () => {
 
 // A fake `codex` that echoes the key and $HOME into its JSON stream. Mode is
 // picked by FAKE_CODEX_MODE: "ok" (invalid model fails, others succeed),
-// "all-fail" (every run exits 1), "all-ok" (even the invalid model succeeds).
+// "all-fail" (every run exits 1), "all-ok" (even the invalid model succeeds),
+// "no-thread" (like "ok" but never prints a thread.started event).
 const FAKE_CODEX = `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "codex-cli 9.9.9 $HOME"; exit 0; fi
 cat >/dev/null
@@ -98,7 +99,9 @@ if [ "$mode" = "all-fail" ] || { [ "$mode" = "ok" ] && [ "$bad" = 1 ]; }; then
   echo '{"type":"error","message":"boom"}'
   exit 1
 fi
-echo '{"type":"thread.started","thread_id":"thread-'"$$"'"}'
+if [ "$mode" != "no-thread" ]; then
+  echo '{"type":"thread.started","thread_id":"thread-'"$$"'"}'
+fi
 echo '{"type":"item.completed","text":"key='"$CODEX_API_KEY"' home='"$HOME"'/proj"}'
 `;
 
@@ -179,5 +182,17 @@ describe("main with a key", () => {
     expect(existsSync(join(out, "invalid-model.jsonl"))).toBe(false);
     expect(existsSync(join(out, "manifest.json"))).toBe(false);
     expect(errors.join("\n")).toContain("fail invalid-model");
+  });
+
+  test("a resume with no thread id from text-turn returns 1 without a resume fixture or manifest", async () => {
+    env.FAKE_CODEX_MODE = "no-thread";
+    expect(await main(env, out)).toBe(1);
+    expect(existsSync(join(out, "text-turn.jsonl"))).toBe(true);
+    expect(existsSync(join(out, "resume.jsonl"))).toBe(false);
+    expect(existsSync(join(out, "manifest.json"))).toBe(false);
+    expect(existsSync(join(home, "resume-args"))).toBe(false);
+    expect(errors.join("\n")).toContain(
+      "fail resume: no thread id from text-turn",
+    );
   });
 });
