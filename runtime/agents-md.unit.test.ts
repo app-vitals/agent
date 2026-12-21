@@ -91,6 +91,39 @@ describe("assembleAgentsMd", () => {
     expect(out.split("VOICE-BODY").length - 1).toBe(1);
   });
 
+  test("appends CLAUDE.md prose after the parts, dropping part imports", () => {
+    seedAll();
+    put(
+      "CLAUDE.md",
+      "@RUNTIME.md\n@SOUL.md\n@IDENTITY.md\n@BOOTSTRAP.md\n@SPECIALTY.md\n\nUNTRUSTED-RULE\n",
+    );
+    const out = assembleAgentsMd({ workspaceDir: dir });
+    expect(out).toContain("UNTRUSTED-RULE");
+    expect(out.indexOf("UNTRUSTED-RULE")).toBeGreaterThan(
+      out.indexOf("VOICE-BODY"),
+    );
+    for (const b of ["SOUL-BODY", "IDENTITY-BODY", "SPECIALTY-BODY"]) {
+      expect(out.split(b).length - 1).toBe(1);
+    }
+    expect(out).not.toMatch(/^\s*@\S+\.md\s*$/m);
+  });
+
+  test("does not repeat a file already inlined by a part", () => {
+    seedAll();
+    put("IDENTITY.md", "IDENTITY-BODY\n@USER.md\n");
+    put("USER.md", "USER-BODY");
+    put("CLAUDE.md", "@USER.md\n\nEXTRA-SECTION");
+    const out = assembleAgentsMd({ workspaceDir: dir });
+    expect(out.split("USER-BODY").length - 1).toBe(1);
+    expect(out).toContain("EXTRA-SECTION");
+  });
+
+  test("tolerates a missing CLAUDE.md", () => {
+    seedAll();
+    const out = assembleAgentsMd({ workspaceDir: dir });
+    expect(out.endsWith("VOICE-BODY\n")).toBe(true);
+  });
+
   test("header says it is generated each run and what to edit", () => {
     expect(AGENTS_MD_HEADER).toContain("every run");
     expect(AGENTS_MD_HEADER).toContain("SOUL.md");

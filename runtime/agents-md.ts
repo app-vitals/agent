@@ -4,8 +4,11 @@
  * Codex reads `AGENTS.md` (no `@` imports), so the workspace instruction file
  * is assembled whole at the start of every Codex run from the same parts, in
  * the same order, that `CLAUDE.md` imports: RUNTIME, SOUL, IDENTITY,
- * BOOTSTRAP (when present), SPECIALTY, then VOICE. The file is rebuilt each
- * run, so an edit to SOUL.md applies on the next run.
+ * BOOTSTRAP (when present), SPECIALTY, then VOICE. The workspace `CLAUDE.md`
+ * follows them: its `@` imports are inlined or dropped (parts are already
+ * included), and its remaining prose, such as the `<untrusted>`-content rule
+ * and sections the agent added, is kept. The file is rebuilt each run, so an
+ * edit to SOUL.md or CLAUDE.md applies on the next run.
  *
  * `$CODEX_HOME/AGENTS.md` is separate: seeded empty once for the agent's own
  * persistent instructions and never regenerated.
@@ -32,7 +35,7 @@ export const AGENTS_MD_PARTS: readonly string[] = [
 ];
 
 export const AGENTS_MD_HEADER: string = `<!-- GENERATED FILE: rebuilt at the start of every run, so edits here are lost.
-Edit SOUL.md, IDENTITY.md, SPECIALTY.md or VOICE.md in this directory instead.
+Edit SOUL.md, IDENTITY.md, SPECIALTY.md, VOICE.md or CLAUDE.md in this directory instead.
 For your own persistent instructions, edit AGENTS.md in $CODEX_HOME. -->`;
 
 /** A line that is only an `@path.md` import, which Codex would show as literal text. */
@@ -57,6 +60,7 @@ function inlineImports(
   content: string,
   workspaceDir: string,
   read: (absPath: string) => string | null,
+  seen: Set<string> = new Set(),
 ): string {
   const out: string[] = [];
   for (const line of content.split("\n")) {
@@ -65,7 +69,8 @@ function inlineImports(
       out.push(line);
       continue;
     }
-    if (AGENTS_MD_PARTS.includes(rel)) continue;
+    if (AGENTS_MD_PARTS.includes(rel) || seen.has(rel)) continue;
+    seen.add(rel);
     const imported = read(join(workspaceDir, rel));
     if (imported === null) continue;
     const body = stripImports(imported).trim();
@@ -93,17 +98,23 @@ function readOrNull(absPath: string): string | null {
   }
 }
 
-/** Builds the AGENTS.md text: header, then each present, non-empty part. */
+/** Builds the AGENTS.md text: header, each present, non-empty part, then CLAUDE.md's prose. */
 export function assembleAgentsMd(opts: AssembleAgentsMdOptions): string {
   const read = opts.readFile ?? readOrNull;
   const sections: string[] = [AGENTS_MD_HEADER];
+  const seen = new Set<string>();
   for (const name of AGENTS_MD_PARTS) {
     const raw =
       name === "RUNTIME.md" && opts.runtimeMd !== undefined
         ? opts.runtimeMd
         : read(join(opts.workspaceDir, name));
     if (raw === null) continue;
-    const body = inlineImports(raw, opts.workspaceDir, read).trim();
+    const body = inlineImports(raw, opts.workspaceDir, read, seen).trim();
+    if (body !== "") sections.push(body);
+  }
+  const claude = read(join(opts.workspaceDir, "CLAUDE.md"));
+  if (claude !== null) {
+    const body = inlineImports(claude, opts.workspaceDir, read, seen).trim();
     if (body !== "") sections.push(body);
   }
   return `${sections.join("\n\n")}\n`;
