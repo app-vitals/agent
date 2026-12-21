@@ -121,7 +121,7 @@ export function buildTokenPayload(
  * token totals survive an agent-process kill mid-run, not just a clean
  * completion. Mirrors loop-orchestrator.ts's runner signature (CSU-3.1).
  */
-type CronRunner = (
+type ClaudeRunner = (
   message: string,
   onProgress?: ProgressCallback,
   extraEnv?: Record<string, string>,
@@ -173,7 +173,7 @@ export interface CronHandlerDeps {
    * recorded as completed — the delivery step is skipped, not failed.
    */
   slack: WebClient | undefined;
-  runner: CronRunner;
+  runner: ClaudeRunner;
   formatter?: (text: string) => string;
   /** Called after a successful post so the caller can track the thread. */
   onPost?: (channel: string, ts: string) => void;

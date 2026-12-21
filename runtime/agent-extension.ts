@@ -20,7 +20,7 @@
  */
 
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
-import type { RunFunction } from "./agent-run/supervisor.ts";
+import type { createRunClaude } from "./claude.ts";
 import type { createConfig } from "./config.ts";
 import type { createContextStampReader } from "./context-stamp.ts";
 import type { CronRunReporter } from "./cron-run-reporter.ts";
@@ -52,8 +52,8 @@ export interface PeriodicPass {
 /** Everything an extension may need from the runtime to build itself. */
 export interface AgentExtensionContext {
   config: ReturnType<typeof createConfig>["config"];
-  /** Runtime-neutral run function; a runner from any adapter fits, and createRunClaude's return is assignable. */
-  runner: RunFunction;
+  /** Structurally a neutral RunFunction: a runner from any adapter fits (see agent-extension.unit.test.ts). */
+  runner: ReturnType<typeof createRunClaude>;
   sessions: ReturnType<typeof createFileSessionStore>;
   cronRunReporter: CronRunReporter | undefined;
   contextStamp: ReturnType<typeof createContextStampReader>;
