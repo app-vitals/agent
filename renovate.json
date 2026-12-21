@@ -23,6 +23,14 @@
       "matchStrings": [
         "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)\\s*\\nARG CLAUDE_CODE_VERSION=(?<currentValue>[\\d.]+)"
       ]
+    },
+    {
+      "customType": "regex",
+      "description": "Track the pinned Codex CLI in runtime/Dockerfile",
+      "managerFilePatterns": ["/(^|/)Dockerfile$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)\\s*\\nARG CODEX_VERSION=(?<currentValue>[\\d.]+)"
+      ]
     }
   ],
   "packageRules": [
