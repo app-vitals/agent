@@ -383,6 +383,15 @@ export interface RuntimeAdapter {
   isTransientError(err: unknown): boolean;
 
   /**
+   * Message reported (Sentry `captureMessage`) when the run loop re-runs an
+   * attempt because `isTransientError` matched. Optional so the run loop stays
+   * free of runtime-specific wording; when absent the loop reports a generic
+   * message naming `kind`. Claude: "Claude spawn: Connection lost
+   * mid-response — retrying once (session <id>)" (claude.ts:730-734).
+   */
+  describeTransientRetry?(err: unknown): string;
+
+  /**
    * Error classification for a process that was neither aborted nor timed
    * out (those are classified by the run loop as `RunAbortedError` /
    * `RunTimeoutError` first, claude.ts:626-638). Returns the error to throw,
