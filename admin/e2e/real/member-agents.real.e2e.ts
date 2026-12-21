@@ -11,8 +11,8 @@
  */
 
 import { expect, test } from "@playwright/test";
-import { AGENTS, EMAILS, IMAGES } from "./constants.ts";
 import { expectRetiredUrlsRedirect, expectSixTabs } from "./agent-tabs.ts";
+import { AGENTS, EMAILS, IMAGES } from "./constants.ts";
 import { RealHarness } from "./fixture.ts";
 
 const harness = new RealHarness({

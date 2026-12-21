@@ -30,11 +30,11 @@ import {
 } from "./agent-policy-validators.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
 import { TEMPLATE_MEMBERS_RECORD_KEY } from "./agent-template-members.ts";
+import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import {
   repoNameCollides,
   TEMPLATE_REPOS_RECORD_KEY,
 } from "./agent-template-repos.ts";
-import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import type { AgentToolService } from "./agent-tools.ts";
 import type { ToolsTokenEnsurer } from "./agent-tools-token.ts";
 import {

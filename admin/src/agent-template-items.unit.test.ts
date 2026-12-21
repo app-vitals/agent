@@ -4,6 +4,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { RUNTIME_CREDENTIAL_NAMES } from "./agent-runtime-credentials.ts";
 import {
   AGENT_TEMPLATE_ITEM_KINDS,
   assertMarketplaceTemplateItem,
@@ -12,11 +13,10 @@ import {
   isTemplateSettingKey,
   openTemplateItemPayload,
   sealTemplateItemPayload,
-  TEMPLATE_PROVISIONING_SETTING_KEYS,
   TEMPLATE_ENV_DENYLIST,
+  TEMPLATE_PROVISIONING_SETTING_KEYS,
   TEMPLATE_SETTING_KEYS,
 } from "./agent-template-items.ts";
-import { RUNTIME_CREDENTIAL_NAMES } from "./agent-runtime-credentials.ts";
 import { normalizeTemplateItem } from "./agent-templates.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 import { makeStrictTokenCrypto } from "./token-crypto.ts";

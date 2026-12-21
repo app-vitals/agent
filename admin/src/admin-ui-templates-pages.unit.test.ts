@@ -10,7 +10,6 @@ import {
   mcpServerPayloadFromForm,
   phaseMethodologyPayloadFromForm,
 } from "./admin-ui-templates.ts";
-import type { TemplateCoverageEntry } from "./agent-template-coverage.ts";
 import {
   isTemplateSectionOpen,
   managedByBadge,
@@ -21,6 +20,7 @@ import {
   type TemplateItemRow,
   type TemplatesPageOpts,
 } from "./admin-ui-templates-pages.ts";
+import type { TemplateCoverageEntry } from "./agent-template-coverage.ts";
 
 describe("managedByBadge (TMK-3.2)", () => {
   it('renders "from Helm values" for helm-managed items only', () => {

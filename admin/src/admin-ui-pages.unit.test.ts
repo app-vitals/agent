@@ -5800,3 +5800,52 @@ describe("renderAgentDetailPage — inline help sentences", () => {
     );
   });
 });
+
+// ─── renderAgentDetailPage — Codex runtime ───────────────────────────────────
+
+describe("renderAgentDetailPage — Codex runtime", () => {
+  const CUSTOM_TOOL: ToolItem = {
+    id: "t1",
+    pattern: "Bash(git:*)",
+    enabled: true,
+    source: "custom",
+    createdAt: new Date("2025-01-15T00:00:00Z"),
+  };
+  const TEMPLATE_TOOL: ToolItem = {
+    ...CUSTOM_TOOL,
+    id: "t2",
+    source: "template",
+  };
+  const render = (env: Record<string, string>, tools: ToolItem[]): string =>
+    renderAgentDetailPage(AGENT, env, [], tools, [], [], [], USER_NAME, true, {
+      timezone: "UTC",
+    });
+
+  test("shows the runtime selector with the current runtime selected", () => {
+    const html = render({ SHIPWRIGHT_AGENT_RUNTIME: "codex" }, []);
+    expect(html).toContain('id="agent-runtime-select"');
+    expect(html).toContain('<option value="codex" selected>');
+  });
+
+  test("warns for runtime codex with a custom tool row", () => {
+    const html = render({ SHIPWRIGHT_AGENT_RUNTIME: "codex" }, [CUSTOM_TOOL]);
+    expect(html).toContain('id="codex-tool-rule-warning"');
+    expect(html).toContain("the container is the boundary");
+  });
+
+  test("no warning for runtime claude, or when unset", () => {
+    expect(
+      render({ SHIPWRIGHT_AGENT_RUNTIME: "claude" }, [CUSTOM_TOOL]),
+    ).not.toContain("codex-tool-rule-warning");
+    expect(render({}, [CUSTOM_TOOL])).not.toContain("codex-tool-rule-warning");
+  });
+
+  test("no warning for runtime codex with no custom tool rows", () => {
+    expect(render({ SHIPWRIGHT_AGENT_RUNTIME: "codex" }, [])).not.toContain(
+      "codex-tool-rule-warning",
+    );
+    expect(
+      render({ SHIPWRIGHT_AGENT_RUNTIME: "codex" }, [TEMPLATE_TOOL]),
+    ).not.toContain("codex-tool-rule-warning");
+  });
+});

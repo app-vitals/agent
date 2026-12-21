@@ -50,7 +50,6 @@ import {
 } from "./account-service-allowlist.ts";
 import type { IsAdminSession } from "./admin-session.ts";
 import { reconcileAgentAfterWorkloadChange } from "./agent-account-assignment.ts";
-import { IMAGE_UPDATED_REASON } from "./agent-image-assignment.ts";
 import {
   type AgentAskDeps,
   type AskChatClient,
@@ -75,20 +74,21 @@ import {
   serializeAgentGitHubApp,
 } from "./agent-github-apps.ts";
 import type { AgentGitHubInstallationsService } from "./agent-github-installations.ts";
+import { IMAGE_UPDATED_REASON } from "./agent-image-assignment.ts";
 import { AgentMarketplaceService } from "./agent-marketplaces.ts";
 import { serializeAgentMcpServer } from "./agent-mcp-server-contract.ts";
 import type { AgentMcpServerService } from "./agent-mcp-servers.ts";
-import {
-  type AgentRuntimeCredentialService,
-  mirrorEnvWriteToRuntimeCredentials,
-  RUNTIME_CREDENTIAL_NAMES,
-} from "./agent-runtime-credentials.ts";
 import type { AgentMemberService } from "./agent-members.ts";
 import type { AgentPluginService } from "./agent-plugins.ts";
 import {
   type AgentProvisioner,
   hasPerAgentIdentity,
 } from "./agent-provisioner.ts";
+import {
+  type AgentRuntimeCredentialService,
+  mirrorEnvWriteToRuntimeCredentials,
+  RUNTIME_CREDENTIAL_NAMES,
+} from "./agent-runtime-credentials.ts";
 import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import { AGENT_TEMPLATE_ITEM_KINDS } from "./agent-template-items.ts";
 import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
