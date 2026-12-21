@@ -698,6 +698,9 @@ describe("exported TypeScript classification", () => {
     test("recognises template paths only", () => {
       expect(isTemplateFile(T)).toBe(true);
       expect(isTemplateFile(A)).toBe(true);
+      expect(
+        isTemplateFile("runtime/workspace-codex/RUNTIME.md.template"),
+      ).toBe(true);
       expect(isTemplateFile("runtime/workspace/nested/x.template")).toBe(false);
       expect(isTemplateFile("runtime/Dockerfile")).toBe(false);
     });
