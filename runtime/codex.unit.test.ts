@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import type { RuntimeEvent } from "./agent-run/types.ts";
+import { RunError, type RuntimeEvent } from "./agent-run/types.ts";
 import { codexAdapter } from "./codex.ts";
 import {
   lines as cleanLines,
@@ -117,6 +117,46 @@ describe("codex session persistence + events", () => {
       telemetry: {} as never,
     });
     expect(err).toMatchObject({ resultMessage: "boom", sessionId: THREAD_ID });
+  });
+
+  test("non-zero exit with accumulated usage is a RunError carrying the thread id", () => {
+    const modelUsage = {
+      unknown: {
+        inputTokens: 200,
+        outputTokens: 40,
+        cacheReadInputTokens: 1000,
+        cacheCreationInputTokens: 0,
+        costUSD: 0,
+      },
+    };
+    const err = codexAdapter.classifyFailure({
+      exitCode: 2,
+      modelUsage,
+      stderr: "bad flag\n",
+      raw: "",
+      earlySessionId: THREAD_ID,
+      telemetry: {} as never,
+    });
+    expect(err).toBeInstanceOf(RunError);
+    expect(err).toMatchObject({
+      message: "codex exited 2: bad flag",
+      sessionId: THREAD_ID,
+      modelUsage,
+    });
+  });
+
+  test("non-zero exit without usage is a plain Error", () => {
+    const err = codexAdapter.classifyFailure({
+      exitCode: 2,
+      modelUsage: {},
+      stderr: "",
+      raw: "raw out\n",
+      earlySessionId: THREAD_ID,
+      telemetry: {} as never,
+    });
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(RunError);
+    expect(err?.message).toBe("codex exited 2: raw out");
   });
 
   test("clean exit without result is not a failure", () => {

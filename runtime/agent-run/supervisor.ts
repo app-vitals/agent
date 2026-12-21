@@ -534,12 +534,16 @@ export function createRunSupervisor(
       totalCostUsd,
       modelUsage: resultModelUsage,
     } = adapter.normalizeResult(result);
+    // Some runtimes (Codex) put token counts only on turn events, never on the
+    // result, so fall back to the accumulated per-turn usage when the result
+    // carries none. An empty accumulator stays undefined, as before.
+    const hasAccumulated = Object.keys(modelUsage).length > 0;
     return {
       result: result.result,
       sessionId: result.sessionId ?? earlySessionId,
       usage,
       totalCostUsd,
-      modelUsage: resultModelUsage,
+      modelUsage: resultModelUsage ?? (hasAccumulated ? modelUsage : undefined),
       telemetry,
     };
   }
