@@ -11,8 +11,6 @@
 export const SECRET_ENV_VARS = [
   "ANTHROPIC_API_KEY",
   "CLAUDE_CODE_OAUTH_TOKEN",
-  // Codex runtime API key (SHIPWRIGHT_AGENT_RUNTIME=codex).
-  "CODEX_API_KEY",
   // Legacy GitHub App env keys: no longer read or written (Apps live in the
   // AgentGitHubApp table), kept so any leftover row is still masked/scrubbed.
   "GH_APP_PRIVATE_KEY",
@@ -51,3 +49,18 @@ export const SECRET_ENV_VARS = [
   "GROQ_API_KEY",
   "ELEVENLABS_API_KEY",
 ] as const;
+
+/**
+ * Secret env var names added after `SECRET_ENV_VARS` was published. Kept in a
+ * separate list so the published tuple type stays unchanged; callers that mask
+ * or scrub secrets use both lists.
+ */
+export const ADDITIONAL_SECRET_ENV_VARS: readonly string[] = [
+  // Codex runtime API key (SHIPWRIGHT_AGENT_RUNTIME=codex).
+  "CODEX_API_KEY",
+];
+
+/** Every secret-shaped env var name: `SECRET_ENV_VARS` plus the additional list. */
+export function allSecretEnvVars(): string[] {
+  return [...SECRET_ENV_VARS, ...ADDITIONAL_SECRET_ENV_VARS];
+}

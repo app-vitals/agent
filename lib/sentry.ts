@@ -1,7 +1,7 @@
 import type { BunOptions, ErrorEvent, EventHint } from "@sentry/bun";
 import * as Sentry from "@sentry/bun";
 import { consoleLoggingIntegration } from "@sentry/bun";
-import { SECRET_ENV_VARS } from "./secret-env-vars.ts";
+import { allSecretEnvVars } from "./secret-env-vars.ts";
 
 /**
  * `@sentry/bun` doesn't re-export the `Log` type directly (it lives in `@sentry/core`, a
@@ -71,9 +71,9 @@ const MAX_SCRUB_DEPTH = 20;
 export function liveSecretValues(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string[] {
-  return SECRET_ENV_VARS.map((key) => env[key]).filter(
-    (value): value is string => !!value,
-  );
+  return allSecretEnvVars()
+    .map((key) => env[key])
+    .filter((value): value is string => !!value);
 }
 
 export function redactSecrets<T>(

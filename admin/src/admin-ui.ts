@@ -25,7 +25,7 @@
 import { join } from "node:path";
 import { isGithubLogin } from "@app-vitals/agent-lib/github-login";
 import { isOrgRepo } from "@app-vitals/agent-lib/org-repo";
-import { SECRET_ENV_VARS } from "@app-vitals/agent-lib/secret-env-vars";
+import { allSecretEnvVars } from "@app-vitals/agent-lib/secret-env-vars";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { sign, verify } from "hono/jwt";
@@ -1472,7 +1472,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     agentCronJobService,
     sessionSecret,
     appBaseUrl,
-    secretEnvVars: new Set(SECRET_ENV_VARS),
+    secretEnvVars: new Set(allSecretEnvVars()),
     ...(deps.slackConfigTokens
       ? { slackConfigTokens: deps.slackConfigTokens }
       : {}),
@@ -1505,7 +1505,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     agentCronJobService,
     sessionSecret,
     appBaseUrl,
-    secretEnvVars: new Set(SECRET_ENV_VARS),
+    secretEnvVars: new Set(allSecretEnvVars()),
     // Called lazily: nothing on the reconcile service runs while routes are built.
     ...(templateReconcile?.resolveProvisioningSettings
       ? {

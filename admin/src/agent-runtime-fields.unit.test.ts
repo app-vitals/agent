@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { SECRET_ENV_VARS } from "@app-vitals/agent-lib/secret-env-vars";
+import { allSecretEnvVars } from "@app-vitals/agent-lib/secret-env-vars";
 import {
   assertValidRuntimeSelector,
   CODEX_API_KEY_ENV_KEY,
@@ -25,9 +25,7 @@ describe("agent runtime fields", () => {
   });
 
   it("treats the Codex API key as a secret", () => {
-    expect(SECRET_ENV_VARS as readonly string[]).toContain(
-      CODEX_API_KEY_ENV_KEY,
-    );
+    expect(allSecretEnvVars()).toContain(CODEX_API_KEY_ENV_KEY);
   });
 
   it("warns only for codex with a custom tool row", () => {

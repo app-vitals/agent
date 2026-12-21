@@ -37,7 +37,7 @@ export const RUNTIME_ONLY_ENV_VARS: readonly string[] = [
   "CODEX_API_KEY",
   // Its minting recipe is operator-only; skills no longer mint tokens.
   "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
-] satisfies readonly (SecretEnvVar | "SENTRY_DSN")[];
+] satisfies readonly (SecretEnvVar | "SENTRY_DSN" | "CODEX_API_KEY")[];
 
 /**
  * Secrets that pass through to the child. Some the child uses directly (skills,
