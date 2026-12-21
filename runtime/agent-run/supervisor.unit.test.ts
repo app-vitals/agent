@@ -313,6 +313,32 @@ describe("createRunSupervisor", () => {
     expect(out.usage?.input_tokens).toBe(1_000_000);
   });
 
+  test("a createLineInterpreter adapter gets the built args and its multi-event output is fully consumed", async () => {
+    const received: (readonly string[])[] = [];
+    const interpretLine = mock(() => {
+      throw new Error("stateless interpretLine must not be used");
+    });
+    const h = harness([() => finishedProc(["x"])], {
+      adapter: {
+        ...fakeAdapter,
+        interpretLine,
+        createLineInterpreter: (args) => {
+          received.push(args);
+          return () => [
+            { kind: "turn", messageId: "m-1", model: "gpt-5" },
+            { kind: "result", result: "multi", isError: false },
+          ];
+        },
+      },
+    });
+    const out = await h.run("hello");
+    expect(received).toEqual([["hello"]]);
+    expect(interpretLine).not.toHaveBeenCalled();
+    expect(out.result).toBe("multi");
+    expect(out.streamIncomplete).toBeFalsy();
+    expect(out.modelUsage).toBeUndefined();
+  });
+
   test("a clean exit with no result event returns streamIncomplete", async () => {
     const h = harness([
       () => finishedProc([JSON.stringify({ t: "init", id: "s-cut" })]),

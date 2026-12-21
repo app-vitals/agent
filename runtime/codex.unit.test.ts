@@ -220,6 +220,21 @@ describe("codex events (fixtures)", () => {
     expect(t[0]?.messageId).not.toBe(t[1]?.messageId);
   });
 
+  test("every turn carries the model from the argv", () => {
+    const a = createCodexAdapter();
+    const args = a.buildArgs({ ...base, model: "gpt-5" });
+    const interp = a.createLineInterpreter?.(args);
+    if (!interp) throw new Error("no interpreter");
+    const t = turns(
+      cumulativeLines.flatMap((l) => {
+        const o = interp(l);
+        return o === undefined ? [] : Array.isArray(o) ? [...o] : [o];
+      }),
+    );
+    expect(t.length).toBeGreaterThan(0);
+    for (const turn of t) expect(turn.model).toBe("gpt-5");
+  });
+
   test("resume in the same process reports only its own delta", () => {
     const a = createCodexAdapter();
     run(a, false, cumulativeLines);
@@ -268,6 +283,14 @@ describe("codex events (fixtures)", () => {
     ["turn.failed reset", errs.turnFailedTransient, true],
     ["turn.failed 503", errs.turnFailedOverloaded, true],
     ["top-level 401", errs.topLevelPermanent, false],
+    [
+      "turn.failed usage limit (permanent beats 'try again')",
+      JSON.stringify({
+        type: "turn.failed",
+        error: { message: "usage limit reached, try again later" },
+      }),
+      false,
+    ],
   ])("fatal %s classifies transient=%p", (_n, line, transient) => {
     const a = createCodexAdapter();
     const [ev] = run(a, false, [line]);
