@@ -203,6 +203,31 @@ describe("createRunSupervisor", () => {
     expect(out.sessionId).toBe("s-1");
   });
 
+  test("an adapter with prepareSpawn gets rewritten argv and the prompt on a closed stdin", async () => {
+    const writes: string[] = [];
+    let ended = false;
+    const proc = finishedProc([ok("hi")]) as unknown as Record<string, unknown>;
+    proc.stdin = {
+      write: (d: string) => writes.push(d),
+      end: () => {
+        ended = true;
+      },
+    };
+    const h = harness([() => proc as never], {
+      adapter: {
+        ...fakeAdapter,
+        prepareSpawn: (args) => ({
+          args: [...args.slice(0, -1), "-"],
+          stdin: args.at(-1) ?? "",
+        }),
+      },
+    });
+    await h.run("hello");
+    expect(h.spawnCalls).toEqual([["fake-cli", "-"]]);
+    expect(writes).toEqual(["hello"]);
+    expect(ended).toBe(true);
+  });
+
   test("serializes runs on the same session key, but not across keys", async () => {
     const first = controlledProc();
     const second = controlledProc();

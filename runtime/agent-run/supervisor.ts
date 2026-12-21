@@ -36,9 +36,9 @@ import {
   RunError,
   type RunResult,
   RunTimeoutError,
+  type RunTimeoutReason,
   type RuntimeAdapter,
   type RuntimeResultEvent,
-  type RunTimeoutReason,
 } from "./types.ts";
 
 /** Session-key → runtime session id store used for resume. */
@@ -353,17 +353,24 @@ export function createRunSupervisor(
     // Two literal option objects rather than one spread: the "pipe" literals
     // have to stay literal for Bun.spawn's overloads to type stdout/stderr as
     // readable streams rather than the widened number|stream|undefined union.
+    // An adapter that feeds the prompt on stdin rewrites argv and names the
+    // text to send; stdin stays unpiped (inherited default) for the rest.
+    const prepared = adapter.prepareSpawn?.(args);
+    const spawnArgs = prepared?.args ?? args;
+    const stdin = prepared ? ("pipe" as const) : undefined;
     const spawnCli = (cgroup: string | undefined) =>
       cgroup === undefined
-        ? spawner([adapter.binary, ...args], {
+        ? spawner([adapter.binary, ...spawnArgs], {
             cwd: workspace,
             env: spawnEnvironment,
+            stdin,
             stdout: "pipe",
             stderr: "pipe",
           })
-        : spawner([adapter.binary, ...args], {
+        : spawner([adapter.binary, ...spawnArgs], {
             cwd: workspace,
             env: spawnEnvironment,
+            stdin,
             stdout: "pipe",
             stderr: "pipe",
             cgroup,
@@ -390,6 +397,15 @@ export function createRunSupervisor(
       );
       cgroupPath = undefined;
       proc = spawnCli(undefined);
+    }
+
+    if (prepared) {
+      // Send the prompt and close stdin so the CLI does not wait for more.
+      const sink = proc.stdin as
+        | { write(d: string): unknown; end(): unknown }
+        | undefined;
+      sink?.write(prepared.stdin);
+      sink?.end();
     }
 
     let timedOut = false;
@@ -520,7 +536,7 @@ export function createRunSupervisor(
     } = adapter.normalizeResult(result);
     return {
       result: result.result,
-      sessionId: result.sessionId,
+      sessionId: result.sessionId ?? earlySessionId,
       usage,
       totalCostUsd,
       modelUsage: resultModelUsage,
