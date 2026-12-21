@@ -33,11 +33,31 @@ export const RUNTIME_ONLY_ENV_VARS: readonly string[] = [
   "SENTRY_DSN",
   "GROQ_API_KEY",
   "ELEVENLABS_API_KEY",
-  // Codex runtime key: the runtime hands it to the Codex adapter, never to a Claude child.
-  "CODEX_API_KEY",
   // Its minting recipe is operator-only; skills no longer mint tokens.
   "SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN",
-] satisfies readonly (SecretEnvVar | "SENTRY_DSN" | "CODEX_API_KEY")[];
+] satisfies readonly (SecretEnvVar | "SENTRY_DSN")[];
+
+export interface RuntimeScopedEnvVars {
+  claude: readonly string[];
+  codex: readonly string[];
+}
+
+/**
+ * Provider credentials scoped to one runtime. A child gets only its own
+ * runtime's vars: the Claude child never sees the Codex key or home, and the
+ * Codex child never sees the Anthropic keys.
+ */
+export const RUNTIME_SCOPED_ENV_VARS: RuntimeScopedEnvVars = {
+  claude: [
+    "ANTHROPIC_API_KEY",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "ANTHROPIC_AUTH_TOKEN",
+  ],
+  codex: ["CODEX_API_KEY", "CODEX_HOME"],
+};
+
+/** Mirrors RUNTIME_ENV_KEY in runtime/dispatching-runner.ts (lib cannot import runtime). */
+const RUNTIME_SELECTOR_VAR = "SHIPWRIGHT_AGENT_RUNTIME";
 
 /**
  * Secrets that pass through to the child. Some the child uses directly (skills,
@@ -254,6 +274,12 @@ export function buildChildEnv(
       );
     }
   }
+  // Unset or unknown selector runs Claude, matching the dispatching runner.
+  const other =
+    child[RUNTIME_SELECTOR_VAR]?.trim().toLowerCase() === "codex"
+      ? "claude"
+      : "codex";
+  for (const key of RUNTIME_SCOPED_ENV_VARS[other]) delete child[key];
   if (brokerRouting) applyBrokerRouting(child, brokerRouting);
   if (patHidden && child.GH_TOKEN) child.GH_TOKEN = BROKER_PLACEHOLDER_TOKEN;
   if (ghRouting) applyGhRouting(child, ghRouting, BROKER_PLACEHOLDER_TOKEN);

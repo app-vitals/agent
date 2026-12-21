@@ -195,6 +195,34 @@ describe("runEntrypoint — happy path", () => {
     expect(symlinkCalls[0].target).toBe(join(testHome, "dot-claude"));
   });
 
+  it("links ~/.codex to $AGENT_HOME/dot-codex and points CODEX_HOME at it", async () => {
+    const configClient = new RecordedAgentConfigClient(SAMPLE_CONFIG);
+    const { deps, appliedEnv } = makeDeps(configClient);
+    const codexCalls: Array<{ target: string; linkPath: string }> = [];
+    deps.symlinkDotCodex = (target, linkPath) => {
+      codexCalls.push({ target, linkPath });
+    };
+
+    await runEntrypoint(deps);
+
+    expect(codexCalls.length).toBe(1);
+    expect(codexCalls[0].target).toBe(join(testHome, "dot-codex"));
+    expect(appliedEnv.CODEX_HOME).toBe(codexCalls[0].linkPath);
+  });
+
+  it("keeps an operator-set CODEX_HOME", async () => {
+    const configClient = new RecordedAgentConfigClient({
+      ...SAMPLE_CONFIG,
+      env: { ...SAMPLE_CONFIG.env, CODEX_HOME: "/custom/codex" },
+    });
+    const { deps, appliedEnv } = makeDeps(configClient);
+    deps.symlinkDotCodex = () => {};
+
+    await runEntrypoint(deps);
+
+    expect(appliedEnv.CODEX_HOME).toBe("/custom/codex");
+  });
+
   it("calls setupGitHubAuth", async () => {
     const configClient = new RecordedAgentConfigClient(SAMPLE_CONFIG);
     const { deps, githubAuthCalled } = makeDeps(configClient);

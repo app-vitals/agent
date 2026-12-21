@@ -7,6 +7,7 @@ import {
   CHILD_ALLOWED_SECRET_ENV_VARS,
   MAPPED_ENV_VARS,
   RUNTIME_ONLY_ENV_VARS,
+  RUNTIME_SCOPED_ENV_VARS,
   resetChildEnvWarning,
   setChildEnvBrokerRouting,
   setChildEnvGhRouting,
@@ -31,7 +32,6 @@ describe("buildChildEnv", () => {
   test("RUNTIME_ONLY_ENV_VARS is exactly the runtime-consumed set", () => {
     expect([...(RUNTIME_ONLY_ENV_VARS as readonly string[])].sort()).toEqual(
       [
-        "CODEX_API_KEY",
         "GH_APP_PRIVATE_KEY",
         "GH_APP_CLIENT_SECRET",
         "SLACK_BOT_TOKEN",
@@ -98,13 +98,16 @@ describe("secret classification", () => {
   const childAllowed: readonly string[] = CHILD_ALLOWED_SECRET_ENV_VARS;
   const mapped: readonly string[] = MAPPED_ENV_VARS;
   const placeholder: readonly string[] = BROKER_PLACEHOLDER_ENV_VARS;
+  // Codex-only credentials: passed through only to a codex-runtime child.
+  const codexScoped: readonly string[] = RUNTIME_SCOPED_ENV_VARS.codex;
 
   test.each([...SECRET_ENV_VARS])("%s is in exactly one list", (name) => {
     const count =
       Number(runtimeOnly.includes(name)) +
       Number(childAllowed.includes(name)) +
       Number(placeholder.includes(name)) +
-      Number(mapped.includes(name));
+      Number(mapped.includes(name)) +
+      Number(codexScoped.includes(name));
     expect(count).toBe(1);
   });
 });
@@ -361,5 +364,65 @@ describe("routed child env holds no real token", () => {
     expect(Object.values(child).some((v) => v?.startsWith("real-"))).toBe(
       false,
     );
+  });
+});
+
+describe("buildChildEnv runtime scoping", () => {
+  const base = {
+    ANTHROPIC_API_KEY: "a",
+    CLAUDE_CODE_OAUTH_TOKEN: "o",
+    ANTHROPIC_AUTH_TOKEN: "t",
+    CODEX_API_KEY: "c",
+    CODEX_HOME: "/home/.codex",
+    PATH: "/bin",
+  };
+
+  test.each([["Codex"], [" codex "], ["CODEX"]])(
+    "selector %p is normalized like resolveRuntime",
+    (runtime) => {
+      const child = buildChildEnv({
+        ...base,
+        SHIPWRIGHT_AGENT_RUNTIME: runtime,
+      });
+      expect(child.CODEX_API_KEY).toBe("c");
+      expect(child.CODEX_HOME).toBe("/home/.codex");
+      expect(child.ANTHROPIC_API_KEY).toBeUndefined();
+    },
+  );
+
+  test("codex runtime keeps the Codex vars and drops the Anthropic keys", () => {
+    const child = buildChildEnv({ ...base, SHIPWRIGHT_AGENT_RUNTIME: "codex" });
+    expect(child.CODEX_API_KEY).toBe("c");
+    expect(child.CODEX_HOME).toBe("/home/.codex");
+    expect(child.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(child.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+    expect(child.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
+    expect(child.PATH).toBe("/bin");
+  });
+
+  test.each([["claude"], [undefined], ["bogus"]])(
+    "runtime %p never sees the Codex key or home",
+    (runtime) => {
+      const env: Record<string, string | undefined> = { ...base };
+      if (runtime) env.SHIPWRIGHT_AGENT_RUNTIME = runtime;
+      const child = buildChildEnv(env);
+      expect(child.CODEX_API_KEY).toBeUndefined();
+      expect(child.CODEX_HOME).toBeUndefined();
+      expect(child.ANTHROPIC_API_KEY).toBe("a");
+      expect(child.CLAUDE_CODE_OAUTH_TOKEN).toBe("o");
+    },
+  );
+
+  test("CODEX_API_KEY is in exactly one child-env list (runtime-scoped)", () => {
+    const lists = [
+      RUNTIME_ONLY_ENV_VARS,
+      CHILD_ALLOWED_SECRET_ENV_VARS,
+      BROKER_PLACEHOLDER_ENV_VARS,
+      MAPPED_ENV_VARS,
+      RUNTIME_SCOPED_ENV_VARS.claude,
+      RUNTIME_SCOPED_ENV_VARS.codex,
+    ];
+    expect(lists.filter((l) => l.includes("CODEX_API_KEY")).length).toBe(1);
+    expect(RUNTIME_SCOPED_ENV_VARS.codex).toContain("CODEX_API_KEY");
   });
 });

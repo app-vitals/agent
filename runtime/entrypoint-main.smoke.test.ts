@@ -17,7 +17,9 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  lstatSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -180,6 +182,10 @@ describe("entrypoint-main boot smoke", () => {
       `bun run ${join(import.meta.dir, "..", "index.ts")}`,
     );
     expect(calls.some((c) => c.startsWith("unexpected-request"))).toBe(false);
+    // The production entrypoint wires symlinkDotCodex: ~/.codex -> volume.
+    const codexLink = join(root, "home", ".codex");
+    expect(lstatSync(codexLink).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(codexLink)).toBe(join(root, "agent-home", "dot-codex"));
     // The existing mise.toml on the volume is left untouched.
     expect(
       readFileSync(join(root, "agent-home", "workspace", "mise.toml"), "utf8"),
