@@ -3,6 +3,17 @@ import { DEFAULT_ANTHROPIC_MODEL } from "@app-vitals/agent-lib/default-agent-env
 import type { ProgressPhase } from "@app-vitals/agent-lib/progress-phases";
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
 import {
+  RunAbortedError as ClaudeAbortedError,
+  RunError as ClaudeRunError,
+  type RunResult as ClaudeRunResult,
+  RunTimeoutError as ClaudeTimeoutError,
+  type ClaudeTimeoutReason,
+  type EarlySessionIdCallback,
+  type ModelUsage,
+  type ProgressCallback,
+  type TokenUsage,
+} from "./agent-run/types.ts";
+import {
   createRunCgroup,
   killTree,
   markCgroupUnavailable,
@@ -11,17 +22,6 @@ import {
 import { type ContentBlock, phaseForBlock } from "./progress-milestones.ts";
 import { type RunTelemetry, RunTelemetryAccumulator } from "./run-telemetry.ts";
 import { sessionActivity } from "./session-activity.ts";
-import {
-  RunAbortedError as ClaudeAbortedError,
-  RunError as ClaudeRunError,
-  type RunResult as ClaudeRunResult,
-  RunTimeoutError as ClaudeTimeoutError,
-  type RunTimeoutReason as ClaudeTimeoutReason,
-  type EarlySessionIdCallback,
-  type ModelUsage,
-  type ProgressCallback,
-  type TokenUsage,
-} from "./agent-run/types.ts";
 
 export type { RunTelemetry } from "./run-telemetry.ts";
 
@@ -81,9 +81,9 @@ export type {
   EarlySessionIdCallback,
   ModelUsage,
   ProgressCallback,
+  RunResult as ClaudeRunResult,
   TokenUsage,
 } from "./agent-run/types.ts";
-export type { RunResult as ClaudeRunResult } from "./agent-run/types.ts";
 export { ClaudeAbortedError, ClaudeRunError, ClaudeTimeoutError };
 
 /**

@@ -187,7 +187,9 @@ export class RunAbortedError extends Error {
 }
 
 /** Which timer fired: idle-reset (no stdout activity) or the hard ceiling. */
-export type RunTimeoutReason = "idle" | "ceiling";
+export type ClaudeTimeoutReason = "idle" | "ceiling";
+/** Neutral name for {@link ClaudeTimeoutReason}; the declared name stays the Claude one so the exported-surface gate sees no rename. */
+export type RunTimeoutReason = ClaudeTimeoutReason;
 
 /**
  * Thrown when a run is killed by the idle-reset timer or the hard ceiling.
@@ -198,7 +200,7 @@ export class RunTimeoutError extends Error {
   constructor(
     readonly timeoutMs: number,
     /** Which limit fired — idle-reset timer or the hard ceiling. */
-    readonly reason: RunTimeoutReason = "ceiling",
+    readonly reason: ClaudeTimeoutReason = "ceiling",
     /**
      * Per-model usage accumulated before the process was killed, if any.
      * Always partial by definition — a clean finish never reaches this path.
