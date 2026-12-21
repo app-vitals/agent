@@ -1,11 +1,23 @@
 /**
  * scripts/codex-smoke.unit.test.ts
  *
- * Scrubber and missing-key behavior of scripts/codex-smoke.ts. Never invokes
- * the real Codex CLI.
+ * Scrubber, missing-key and keyed-run behavior of scripts/codex-smoke.ts.
+ * Never invokes the real Codex CLI: keyed runs use a fake `codex` on PATH.
  */
-import { describe, expect, test } from "bun:test";
-import { main, scrub, threadIdOf, USAGE } from "./codex-smoke.ts";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { main, SCENARIOS, scrub, threadIdOf, USAGE } from "./codex-smoke.ts";
 
 describe("scrub", () => {
   test("removes the exact API key", () => {
@@ -69,5 +81,103 @@ describe("missing key", () => {
     });
     expect(p.exitCode).toBe(0);
     expect(p.stdout.toString()).toContain("CODEX_API_KEY");
+  });
+});
+
+// A fake `codex` that echoes the key and $HOME into its JSON stream. Mode is
+// picked by FAKE_CODEX_MODE: "ok" (invalid model fails, others succeed),
+// "all-fail" (every run exits 1), "all-ok" (even the invalid model succeeds).
+const FAKE_CODEX = `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "codex-cli 9.9.9 $HOME"; exit 0; fi
+cat >/dev/null
+mode="\${FAKE_CODEX_MODE:-ok}"
+if [ "$2" = "resume" ]; then echo "$@" > "$HOME/resume-args"; fi
+case " $* " in *" not-a-real-model "*) bad=1;; *) bad=0;; esac
+if [ "$mode" = "all-fail" ] || { [ "$mode" = "ok" ] && [ "$bad" = 1 ]; }; then
+  echo "error: key $CODEX_API_KEY rejected for $HOME" >&2
+  echo '{"type":"error","message":"boom"}'
+  exit 1
+fi
+echo '{"type":"thread.started","thread_id":"thread-'"$$"'"}'
+echo '{"type":"item.completed","text":"key='"$CODEX_API_KEY"' home='"$HOME"'/proj"}'
+`;
+
+describe("main with a key", () => {
+  let dir: string;
+  let home: string;
+  let out: string;
+  let env: Record<string, string>;
+  let errors: string[];
+  const origLog = console.log;
+  const origErr = console.error;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "codex-smoke-"));
+    home = join(dir, "home");
+    out = join(dir, "out");
+    const bin = join(dir, "bin");
+    mkdirSync(home);
+    mkdirSync(bin);
+    writeFileSync(join(bin, "codex"), FAKE_CODEX);
+    chmodSync(join(bin, "codex"), 0o755);
+    env = {
+      CODEX_API_KEY: "k-secret",
+      HOME: home,
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+    };
+    errors = [];
+    console.log = () => {};
+    console.error = (m: string) => errors.push(m);
+  });
+
+  afterEach(() => {
+    console.log = origLog;
+    console.error = origErr;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("records scrubbed fixtures, resumes the text-turn thread and writes the manifest", async () => {
+    expect(await main(env, out)).toBe(0);
+
+    const textTurn = readFileSync(join(out, "text-turn.jsonl"), "utf8");
+    const tid = threadIdOf(textTurn);
+    expect(tid).toBeDefined();
+    expect(readFileSync(join(home, "resume-args"), "utf8")).toContain(
+      tid as string,
+    );
+
+    const jsonl = readdirSync(out).filter((f) => f.endsWith(".jsonl"));
+    expect(jsonl.length).toBeGreaterThan(0);
+    for (const f of [...jsonl, "manifest.json"]) {
+      const text = readFileSync(join(out, f), "utf8");
+      expect(text).not.toContain("k-secret");
+      expect(text).not.toContain(home);
+    }
+
+    const manifest = JSON.parse(
+      readFileSync(join(out, "manifest.json"), "utf8"),
+    );
+    expect(manifest.scenarios).toEqual(SCENARIOS.map((s) => s.name));
+    expect(manifest.cliVersion).toContain("codex-cli 9.9.9");
+  });
+
+  test("a failed run returns 1, logs scrubbed stderr and records nothing", async () => {
+    env.FAKE_CODEX_MODE = "all-fail";
+    expect(await main(env, out)).toBe(1);
+    expect(existsSync(join(out, "text-turn.jsonl"))).toBe(false);
+    expect(existsSync(join(out, "manifest.json"))).toBe(false);
+    const logged = errors.join("\n");
+    expect(logged).toContain("fail text-turn");
+    expect(logged).toContain("rejected");
+    expect(logged).not.toContain("k-secret");
+  });
+
+  test("an expected failure that succeeds returns 1 without a fixture or manifest", async () => {
+    env.FAKE_CODEX_MODE = "all-ok";
+    expect(await main(env, out)).toBe(1);
+    expect(existsSync(join(out, "text-turn.jsonl"))).toBe(true);
+    expect(existsSync(join(out, "invalid-model.jsonl"))).toBe(false);
+    expect(existsSync(join(out, "manifest.json"))).toBe(false);
+    expect(errors.join("\n")).toContain("fail invalid-model");
   });
 });

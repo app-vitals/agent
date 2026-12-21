@@ -66,6 +66,8 @@ interface Scenario {
   model: string;
   /** Resume the thread recorded by this earlier scenario. */
   resumeFrom?: string;
+  /** The CLI is expected to exit non-zero for this scenario. */
+  expectFailure?: boolean;
 }
 
 export const SCENARIOS: readonly Scenario[] = [
@@ -85,6 +87,7 @@ export const SCENARIOS: readonly Scenario[] = [
     name: "invalid-model",
     prompt: "Reply with the single word: ok",
     model: "not-a-real-model",
+    expectFailure: true,
   },
 ];
 
@@ -103,10 +106,18 @@ export function threadIdOf(jsonl: string): string | undefined {
   return undefined;
 }
 
+interface RunResult {
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+}
+
 async function runScenario(
+  bin: string,
   s: Scenario,
   threadId: string | undefined,
-): Promise<string> {
+  env: Record<string, string | undefined>,
+): Promise<RunResult> {
   const built = codexAdapter.buildArgs({
     message: s.prompt,
     resumeSessionId: threadId,
@@ -117,22 +128,25 @@ async function runScenario(
     args: built,
     stdin: "",
   };
-  const proc = Bun.spawn([codexAdapter.binary, ...args], {
+  const proc = Bun.spawn([bin, ...args], {
     stdin: new Blob([stdin]),
     stdout: "pipe",
     stderr: "pipe",
-    env: process.env,
+    env,
   });
-  const [stdout] = await Promise.all([
+  const [stdout, stderr, exitCode] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
     proc.exited,
   ]);
-  return stdout;
+  return { stdout, stderr, exitCode };
 }
 
-function cliVersion(): string {
-  const p = Bun.spawnSync([codexAdapter.binary, "--version"]);
+function cliVersion(
+  bin: string,
+  env: Record<string, string | undefined>,
+): string {
+  const p = Bun.spawnSync([bin, "--version"], { env });
   return p.stdout.toString().trim() || "unknown";
 }
 
@@ -149,16 +163,32 @@ export async function main(
     secrets: [key],
     homes: [env.HOME ?? homedir(), process.cwd()],
   };
+  const bin =
+    Bun.which(codexAdapter.binary, { PATH: env.PATH ?? "" }) ??
+    codexAdapter.binary;
   mkdirSync(outDir, { recursive: true });
   const threads = new Map<string, string>();
   const recorded: string[] = [];
   for (const s of SCENARIOS) {
     const resumeId = s.resumeFrom ? threads.get(s.resumeFrom) : undefined;
     if (s.resumeFrom && !resumeId) {
-      console.error(`skip ${s.name}: no thread id from ${s.resumeFrom}`);
-      continue;
+      console.error(`fail ${s.name}: no thread id from ${s.resumeFrom}`);
+      return 1;
     }
-    const raw = await runScenario(s, resumeId);
+    const run = await runScenario(bin, s, resumeId, env);
+    const failed = run.exitCode !== 0;
+    if (failed !== Boolean(s.expectFailure)) {
+      // A failed run is not a fixture: an expired key would otherwise
+      // overwrite a good recording with an error stream.
+      const want = s.expectFailure ? "non-zero" : "0";
+      console.error(
+        `fail ${s.name}: exit ${run.exitCode}, expected ${want}; nothing recorded`,
+      );
+      const stderr = scrub(run.stderr, scrubOpts).trim();
+      if (stderr) console.error(stderr);
+      return 1;
+    }
+    const raw = run.stdout;
     const tid = threadIdOf(raw);
     if (tid) threads.set(s.name, tid);
     writeFileSync(join(outDir, `${s.name}.jsonl`), scrub(raw, scrubOpts));
@@ -166,7 +196,7 @@ export async function main(
     console.log(`recorded ${s.name}`);
   }
   const manifest = {
-    cliVersion: scrub(cliVersion(), scrubOpts),
+    cliVersion: scrub(cliVersion(bin, env), scrubOpts),
     scenarios: recorded,
   };
   writeFileSync(
