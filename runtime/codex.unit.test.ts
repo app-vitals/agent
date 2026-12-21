@@ -309,6 +309,22 @@ describe("codex events (fixtures)", () => {
     ["error item", errs.fatalItem, false],
     ["turn.failed reset", errs.turnFailedTransient, true],
     ["turn.failed 503", errs.turnFailedOverloaded, true],
+    [
+      "turn.failed 429",
+      JSON.stringify({
+        type: "turn.failed",
+        error: { message: "unexpected status 429 Too Many Requests" },
+      }),
+      true,
+    ],
+    [
+      "turn.failed 408",
+      JSON.stringify({
+        type: "turn.failed",
+        error: { message: "unexpected status 408 Request Timeout" },
+      }),
+      true,
+    ],
     ["top-level 401", errs.topLevelPermanent, false],
     [
       "turn.failed usage limit (permanent beats 'try again')",
