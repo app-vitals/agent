@@ -16,7 +16,7 @@
  *  - The prompt is `-` (read from stdin); the run loop writes it and closes
  *    stdin (see `prepareSpawn`).
  */
-import { type ContentBlock, neutralToolName } from "./progress-milestones.ts";
+
 import {
   type NormalizedRunUsage,
   RunError,
@@ -29,13 +29,14 @@ import {
   type RuntimeTurnEvent,
   type TokenUsage,
 } from "./agent-run/types.ts";
+import { type ContentBlock, neutralToolName } from "./progress-milestones.ts";
 
 /** Cumulative token counters as `turn.completed` reports them. */
 interface CodexUsage {
   input_tokens?: number;
   cached_input_tokens?: number;
   /** Cache-write tokens, when the CLI reports them (inside input_tokens). */
-  cache_creation_input_tokens?: number;
+  cache_write_input_tokens?: number;
   output_tokens?: number;
   reasoning_output_tokens?: number;
 }
@@ -111,7 +112,7 @@ function _totalsOf(u: CodexUsage): Totals {
   return {
     input: u.input_tokens ?? 0,
     cached: u.cached_input_tokens ?? 0,
-    written: u.cache_creation_input_tokens ?? 0,
+    written: u.cache_write_input_tokens ?? 0,
     output: u.output_tokens ?? 0,
     reasoning: u.reasoning_output_tokens ?? 0,
   };

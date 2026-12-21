@@ -1,0 +1,9 @@
+{
+  "cliVersion": "codex-cli 0.179.0",
+  "scenarios": [
+    "text-turn",
+    "shell-command",
+    "resume",
+    "invalid-model"
+  ]
+}

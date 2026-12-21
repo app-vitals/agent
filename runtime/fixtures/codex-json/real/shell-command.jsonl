@@ -1,0 +1,9 @@
+{"type":"thread.started","thread_id":"01a29a83-135a-7432-9057-28459b2e1cbf"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I’ll run the command and check its output.","phase":"commentary"}}
+{"type":"item.started","item":{"id":"item_1","type":"tool_call","tool":"exec"}}
+{"type":"item.started","item":{"id":"item_2","type":"command_execution","command":"/bin/zsh -lc 'echo codex-smoke'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"/bin/zsh -lc 'echo codex-smoke'","aggregated_output":"codex-smoke\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_1","type":"tool_call","tool":"exec"}}
+{"type":"item.completed","item":{"id":"item_3","type":"agent_message","text":"```text\ncodex-smoke\n```","phase":"final_answer"}}
+{"type":"turn.completed","usage":{"input_tokens":21557,"cached_input_tokens":10739,"cache_write_input_tokens":10812,"output_tokens":58,"reasoning_output_tokens":0}}
