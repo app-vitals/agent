@@ -60,7 +60,7 @@ import {
 } from "./claude.ts";
 import { bunExec } from "./claude-version.ts";
 import { cleanupAfterDaysRef } from "./cleanup-after-days-ref.ts";
-import { detectRuntimeCliVersion } from "./cli-version.ts";
+import { detectRuntimeCliVersions } from "./cli-version.ts";
 import { SystemClock } from "./clock.ts";
 import { createConfig } from "./config.ts";
 import { createContextStampReader } from "./context-stamp.ts";
@@ -88,7 +88,6 @@ import {
 import { reconcileCronTasks, type ScheduledEntry } from "./cron-sync.ts";
 import {
   createDispatchingRunner,
-  resolveRuntime,
   revertRemovedRuntimeEnv,
 } from "./dispatching-runner.ts";
 import { markdownToSlack } from "./format.ts";
@@ -111,6 +110,7 @@ import {
 } from "./github-installations-reporter.ts";
 import {
   claudeVersionState,
+  cliVersionState,
   DEFAULT_HEALTH_PORT,
   markSlackConnected,
   markSlackDisconnected,
@@ -508,14 +508,14 @@ export async function startAgent(
   const healthPort = Number(
     process.env.SHIPWRIGHT_HEALTH_PORT ?? DEFAULT_HEALTH_PORT,
   );
-  const activeRuntime = resolveRuntime();
-  claudeVersionState.version = await detectRuntimeCliVersion(
-    activeRuntime,
-    bunExec,
-  );
-  console.log(
-    `[agent] ${activeRuntime} cli version: ${claudeVersionState.version}`,
-  );
+  // Probe every CLI: the runtime is re-resolved per run, so a config sync can
+  // switch it live. claudeCodeVersion stays the Claude CLI's version; /health
+  // picks the active runtime's entry at read time.
+  const cliVersions = await detectRuntimeCliVersions(bunExec);
+  cliVersionState.versions = cliVersions;
+  claudeVersionState.version = cliVersions.claude;
+  console.log(`[agent] claude code version: ${cliVersions.claude}`);
+  console.log(`[agent] codex cli version: ${cliVersions.codex}`);
   startHealthServer(healthPort, slackClock);
   console.log(`[agent] health server on port ${healthPort}`);
 

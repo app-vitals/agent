@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import {
   detectRuntimeCliVersion,
+  detectRuntimeCliVersions,
   parseCodexVersion,
+  selectActiveCliVersion,
   UNKNOWN_CLI_VERSION,
 } from "./cli-version.ts";
 
@@ -55,5 +57,35 @@ describe("detectRuntimeCliVersion", () => {
     expect(
       await detectRuntimeCliVersion("codex", () => new Promise(() => {}), 10),
     ).toBe(UNKNOWN_CLI_VERSION);
+  });
+});
+
+describe("detectRuntimeCliVersions", () => {
+  it("probes both CLIs, each failing soft on its own", async () => {
+    const v = await detectRuntimeCliVersions(async (cmd) => {
+      if (cmd[0] === "claude") return "2.1.236 (Claude Code)";
+      throw new Error("ENOENT");
+    });
+    expect(v).toEqual({ claude: "2.1.236", codex: UNKNOWN_CLI_VERSION });
+  });
+});
+
+describe("selectActiveCliVersion", () => {
+  const versions = { claude: "2.1.236", codex: "0.77.0" };
+  it("returns the version of the runtime asked for", () => {
+    expect(selectActiveCliVersion(versions, "claude")).toEqual({
+      runtime: "claude",
+      version: "2.1.236",
+    });
+    expect(selectActiveCliVersion(versions, "codex")).toEqual({
+      runtime: "codex",
+      version: "0.77.0",
+    });
+  });
+  it("returns 'unknown' for a runtime that was never probed", () => {
+    expect(selectActiveCliVersion({}, "codex")).toEqual({
+      runtime: "codex",
+      version: UNKNOWN_CLI_VERSION,
+    });
   });
 });

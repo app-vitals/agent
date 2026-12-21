@@ -1,7 +1,9 @@
 /**
- * Detects the active runtime's CLI version once at startup so /health and the
- * context stamp report the CLI that actually drives runs. Fail-soft like the
- * Claude probe: any failure resolves to "unknown".
+ * Detects each runtime's CLI version once at startup. The runtime itself is
+ * re-resolved on every run (a config sync can switch it live), so callers
+ * probe every CLI at boot and pick the active one at read time with
+ * selectActiveCliVersion. Fail-soft like the Claude probe: any failure
+ * resolves to "unknown".
  */
 import type { RuntimeKind } from "./agent-run/types.ts";
 import {
@@ -42,4 +44,32 @@ export async function detectRuntimeCliVersion(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Detected CLI version per runtime. */
+export type RuntimeCliVersions = Record<RuntimeKind, string>;
+
+/** Probes every runtime's CLI concurrently; each probe fails soft to "unknown". */
+export async function detectRuntimeCliVersions(
+  exec: VersionExec,
+  timeoutMs: number = CLI_VERSION_TIMEOUT_MS,
+): Promise<RuntimeCliVersions> {
+  const [claude, codex] = await Promise.all([
+    detectRuntimeCliVersion("claude", exec, timeoutMs),
+    detectRuntimeCliVersion("codex", exec, timeoutMs),
+  ]);
+  return { claude, codex };
+}
+
+export interface ActiveCliVersion {
+  runtime: RuntimeKind;
+  version: string;
+}
+
+/** The version of `runtime`'s CLI, or "unknown" when it was never probed. */
+export function selectActiveCliVersion(
+  versions: Partial<RuntimeCliVersions>,
+  runtime: RuntimeKind,
+): ActiveCliVersion {
+  return { runtime, version: versions[runtime] ?? UNKNOWN_CLI_VERSION };
 }
