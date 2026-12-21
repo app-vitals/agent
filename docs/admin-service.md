@@ -188,7 +188,7 @@ Per-agent identity credentials are never templated: the Anthropic API key, runti
 | `k8sServiceAccountName` | access | Platform runtime identity, platform-admin only |
 | `podServiceAccountName` | access | Platform runtime identity, platform-admin only |
 | `githubUsername` | access | Agent identity, platform-admin only |
-| `githubApps` | access | Agent identity and credentials; the template carries only the permission request for new apps (provisioning setting githubAppWorkflows) |
+| `githubApps` | access | Agent identity and credentials; the template carries only the permission request for new apps (provisioning settings githubAppWorkflows and githubAppActions) |
 | `slackBotToken` | access | Agent identity and secret |
 | `tokens` | access | Task store tokens: per-agent credentials minted for that agent |
 | `chatTokenUsage` | none | Runtime state reported by the agent |

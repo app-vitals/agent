@@ -266,7 +266,12 @@ describe("setting template items", () => {
 describe("provisioning setting template items", () => {
   it("keeps agent keys separate from the provisioning allowlist", () => {
     expect(TEMPLATE_SETTING_KEYS).not.toContain("githubAppWorkflows");
-    expect(TEMPLATE_PROVISIONING_SETTING_KEYS).toEqual(["githubAppWorkflows"]);
+    expect(TEMPLATE_PROVISIONING_SETTING_KEYS).toEqual([
+      "githubAppWorkflows",
+      "githubAppActions",
+    ]);
+    expect(TEMPLATE_SETTING_KEYS).not.toContain("githubAppActions");
+    expect(isTemplateProvisioningSettingKey("githubAppActions")).toBe(true);
     expect(isTemplateProvisioningSettingKey("githubAppWorkflows")).toBe(true);
     expect(isTemplateProvisioningSettingKey("restrictSlackToMembers")).toBe(
       false,
@@ -287,6 +292,23 @@ describe("provisioning setting template items", () => {
     });
   });
 
+  it("accepts githubAppActions with a boolean and rejects a non-boolean", () => {
+    expect(
+      normalizeTemplateItem({
+        kind: "setting",
+        key: "githubAppActions",
+        payload: { value: true },
+      }).payload,
+    ).toEqual({ value: true });
+    expect(() =>
+      normalizeTemplateItem({
+        kind: "setting",
+        key: "githubAppActions",
+        payload: { value: "yes" },
+      }),
+    ).toThrow(UnprocessableEntityError);
+  });
+
   it("rejects a non-boolean value", () => {
     expect(() =>
       normalizeTemplateItem({
@@ -305,7 +327,7 @@ describe("provisioning setting template items", () => {
         payload: { value: true },
       }),
     ).toThrow(
-      "allowed: restrictSlackToMembers, reviewOnRequest, autoPostReviews, allowSelfReview, cleanupMergedWorktrees, minConfidence, maxFindings, cleanupAfterDays, reviewRetentionDays, imageId, services, reviewAuthorAllowlist, patchAuthorAllowlist, githubAppWorkflows",
+      "allowed: restrictSlackToMembers, reviewOnRequest, autoPostReviews, allowSelfReview, cleanupMergedWorktrees, minConfidence, maxFindings, cleanupAfterDays, reviewRetentionDays, imageId, services, reviewAuthorAllowlist, patchAuthorAllowlist, githubAppWorkflows, githubAppActions",
     );
   });
 });

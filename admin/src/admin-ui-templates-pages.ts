@@ -31,6 +31,7 @@ import {
   type AgentTemplateItemKind,
   isTemplateProvisioningSettingKey,
   isTemplateSettingKey,
+  TEMPLATE_PROVISIONING_SETTING_KEYS,
 } from "./agent-template-items.ts";
 import {
   type SpecialtyDefaultSet,
@@ -148,6 +149,7 @@ const checked = (b: unknown, dflt = true) =>
 
 const PROVISIONING_SETTING_LABELS: Record<string, string> = {
   githubAppWorkflows: "Allow the GitHub App to edit workflow files",
+  githubAppActions: "Allow the GitHub App to re-run workflow runs",
 };
 
 function settingLabel(key: string): string {
@@ -161,6 +163,7 @@ function itemFields(
   p: Record<string, unknown>,
   key = "",
   freeValue = false,
+  labelOverride?: string,
 ): string {
   switch (kind) {
     case "env":
@@ -193,7 +196,7 @@ function itemFields(
       return `<div style="display:flex;align-items:center;gap:6px">
         <input type="checkbox" id="${escapeHtml(`setting-${key || "new"}`)}" name="value" value="true"${p.value === true ? " checked" : ""} />
         <input type="hidden" name="value" value="false" />
-        <label class="form-label" for="${escapeHtml(`setting-${key || "new"}`)}" style="margin-bottom:0">${escapeHtml(settingLabel(key))}</label>
+        <label class="form-label" id="${escapeHtml(`setting-${key || "new"}-label`)}" for="${escapeHtml(`setting-${key || "new"}`)}" style="margin-bottom:0">${escapeHtml(labelOverride ?? settingLabel(key))}</label>
       </div>`;
     }
     case "repo":
@@ -379,6 +382,7 @@ const SETTING_CARDS: Record<
       "GitHub App permissions (used when a GitHub App is created for an agent)",
     key: "Setting",
     ph: "githubAppWorkflows",
+    keys: [...TEMPLATE_PROVISIONING_SETTING_KEYS],
   },
   "restrict-slack": {
     id: "template-setting-restrict-slack",
@@ -441,6 +445,13 @@ function keyField(
   value = "",
   group?: SettingGroup,
 ): string {
+  if (group === "github-app") {
+    const options = TEMPLATE_PROVISIONING_SETTING_KEYS.map(
+      (k) =>
+        `<option value="${escapeHtml(k)}" data-label="${escapeHtml(settingLabel(k))}">${escapeHtml(k)}</option>`,
+    ).join("");
+    return `<label>${copy.key} <select name="key" class="form-input" data-setting-label-target="setting-new-label" required>${options}</select></label>`;
+  }
   if (group === "policy-settings") {
     const options = POLICY_SETTING_KEYS.map(
       (k) => `<option value="${escapeHtml(k)}">${escapeHtml(k)}</option>`,
@@ -569,7 +580,7 @@ function kindCard(
       <form method="POST" action="${BASE}/items" class="template-add" style="display:grid;gap:6px;margin-top:12px;max-width:480px">
         ${scopeFields(o)}<input type="hidden" name="kind" value="${kind}" />
         ${keyField(kind, copy, target?.key, group)}
-        ${itemFields(kind, target?.payload ?? {}, "", group === "policy-settings")}
+        ${itemFields(kind, target?.payload ?? {}, "", group === "policy-settings", group === "github-app" ? settingLabel(TEMPLATE_PROVISIONING_SETTING_KEYS[0]) : undefined)}
         <div><button type="submit" class="btn btn-primary">Add ${kind}</button></div>
       </form>
     </div>`;
@@ -924,6 +935,13 @@ const SECTIONS_SCRIPT = `<script>
     b.addEventListener("click", function () {
       var open = b.getAttribute("data-template-sections") === "expand";
       all().forEach(function (d) { d.open = open; });
+    });
+  });
+  document.querySelectorAll("select[data-setting-label-target]").forEach(function (s) {
+    var t = document.getElementById(s.getAttribute("data-setting-label-target"));
+    s.addEventListener("change", function () {
+      var o = s.options[s.selectedIndex];
+      if (t && o) t.textContent = o.getAttribute("data-label") || "On";
     });
   });
   window.addEventListener("hashchange", openHash);
