@@ -129,6 +129,8 @@ function bootAgent(
   env: Record<string, string>,
   options: BootOptions = {},
 ): Booted {
+  // runtime-env.log records SHIPWRIGHT_AGENT_RUNTIME per tick; when it is
+  // codex the extension also calls the main runner (ctx.runner) once.
   // The driver is the equivalent of the repo's index.ts, plus one extension
   // that records onConfigSync calls so we can see the extension seam fire.
   // onConfigSync runs after syncConfig() applied the env, so it also records
@@ -152,9 +154,14 @@ globalThis.setInterval = ((fn: () => void, ms?: number, ...rest: unknown[]) =>
 import { buildChildEnv } from ${JSON.stringify(childEnvPath)};
 import { startAgent } from ${JSON.stringify(bootPath)};
 ${intervalPatch}await startAgent([
-  () => ({
+  (ctx) => ({
     onConfigSync: (bundle: { specialty: string }) => {
       appendFileSync(${JSON.stringify(join(tmpRoot, "ext.log"))}, "onConfigSync:" + bundle.specialty + "\\n");
+      appendFileSync(${JSON.stringify(join(tmpRoot, "runtime-env.log"))}, "RUNTIME=" + (process.env.SHIPWRIGHT_AGENT_RUNTIME ?? "") + "\\n");
+      // Probe the main runner only when codex is selected (claude would spawn).
+      if (process.env.SHIPWRIGHT_AGENT_RUNTIME === "codex") {
+        ctx.runner("probe").catch((err: Error) => console.error("[boot-test] main runner failed: " + err.message));
+      }
       appendFileSync(${JSON.stringify(join(tmpRoot, "slack-env.log"))}, "SLACK_BOT_TOKEN=" + (process.env.SLACK_BOT_TOKEN ?? "") + "\\n");
       appendFileSync(${JSON.stringify(join(tmpRoot, "voice-env.log"))}, "GROQ_API_KEY=" + (process.env.GROQ_API_KEY ?? "") + "\\n");
       appendFileSync(${JSON.stringify(join(tmpRoot, "admin-token-env.log"))}, "TOKEN=" + (process.env.SHIPWRIGHT_TASK_STORE_ADMIN_TOKEN ?? "") + "\\n");
@@ -580,6 +587,100 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         expect(seen.length).toBeGreaterThanOrEqual(3);
         expect(seen[0]).toBe("GROQ_API_KEY=gsk-record");
         expect(seen.slice(1).every((l) => l === "GROQ_API_KEY=")).toBe(true);
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "config sync deletes the runtime selector once the bundle omits it, even when it was set at boot",
+    async () => {
+      // The entrypoint applies the bundle before spawning the server, so the
+      // server starts with codex already in its env (passed here as the pod
+      // env). Tick 1 serves codex; later ticks omit it. The removal must
+      // unset the key, not restore the boot-time codex.
+      let configCalls = 0;
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () => {
+          configCalls++;
+          return Response.json(
+            configCalls === 1
+              ? {
+                  ...BUNDLE,
+                  env: { ...BUNDLE.env, SHIPWRIGHT_AGENT_RUNTIME: "codex" },
+                }
+              : BUNDLE,
+          );
+        },
+      });
+      const b = bootAgent(
+        { ...adminEnv(admin), SHIPWRIGHT_AGENT_RUNTIME: "codex" },
+        { syncIntervalMs: 200 },
+      );
+      const logPath = join(tmpRoot, "runtime-env.log");
+      const ticks = () =>
+        existsSync(logPath)
+          ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
+          : [];
+      try {
+        await b.waitFor("[config-sync] updated: SHIPWRIGHT_AGENT_RUNTIME");
+        const deadline = Date.now() + 15_000;
+        while (ticks().length < 3 && Date.now() < deadline) {
+          await Bun.sleep(50);
+        }
+        const seen = ticks();
+        expect(seen.length).toBeGreaterThanOrEqual(3);
+        expect(seen[0]).toBe("RUNTIME=codex");
+        expect(seen.slice(1).every((l) => l === "RUNTIME=")).toBe(true);
+        // While codex was selected, the main runner dispatched to it and
+        // failed: boot wraps the main runner in the dispatching runner.
+        await b.waitFor("[boot-test] main runner failed:");
+        expect(b.output()).toContain("no codex adapter is available");
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "the chat runner dispatches on the runtime selector (codex fails with no adapter)",
+    async () => {
+      let replyBody = "";
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () =>
+          Response.json({
+            ...BUNDLE,
+            env: { ...BUNDLE.env, SHIPWRIGHT_AGENT_RUNTIME: "codex" },
+          }),
+        "GET /threads": () =>
+          Response.json({ threads: [{ id: "t1" }], total: 1 }),
+        "POST /threads/t1/messages/claim": () =>
+          Response.json({ id: "m1", threadId: "t1", body: "hello" }),
+        "POST /threads/t1/messages/m1/reply": async (req) => {
+          replyBody = await req.text();
+          return Response.json({});
+        },
+      });
+      const b = bootAgent({
+        ...adminEnv(admin),
+        SHIPWRIGHT_CHAT_SERVICE_URL: admin.url,
+        SHIPWRIGHT_CHAT_SERVICE_TOKEN: "chat-token",
+        SHIPWRIGHT_CHAT_POLL_INTERVAL_MS: "200",
+      });
+      try {
+        await b.waitFor("[chat-poller] runner failed for thread t1");
+        expect(b.output()).toContain(
+          "SHIPWRIGHT_AGENT_RUNTIME=codex is selected but no codex adapter is available",
+        );
+        await waitForRequest(admin, "POST /threads/t1/messages/m1/reply");
+        expect(replyBody).toContain("stalled");
       } finally {
         b.proc.kill("SIGKILL");
         await b.exited;

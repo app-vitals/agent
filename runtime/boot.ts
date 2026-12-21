@@ -61,7 +61,6 @@ import {
 import { bunExec, detectClaudeCodeVersion } from "./claude-version.ts";
 import {
   createDispatchingRunner,
-  RUNTIME_ENV_KEY,
   revertRemovedRuntimeEnv,
 } from "./dispatching-runner.ts";
 import { cleanupAfterDaysRef } from "./cleanup-after-days-ref.ts";
@@ -551,7 +550,6 @@ export async function startAgent(
       ...process.env,
     };
     let bundleVoiceKeys = new Set<string>();
-    let bundleHadRuntimeKey = false;
     // Runtime-only credentials (Slack tokens, voice keys, the tools token):
     // read from the record only; a bundle value
     // under these names is ignored.
@@ -595,14 +593,7 @@ export async function startAgent(
         bundleVoiceKeys = new Set(
           VOICE_ENV_KEYS.filter((k) => k in effectiveEnv),
         );
-        changed.push(
-          ...revertRemovedRuntimeEnv(
-            bundleHadRuntimeKey,
-            effectiveEnv,
-            voiceEnvBaseline,
-          ),
-        );
-        bundleHadRuntimeKey = RUNTIME_ENV_KEY in effectiveEnv;
+        changed.push(...revertRemovedRuntimeEnv(effectiveEnv));
         if (changed.length > 0) {
           console.log(`[config-sync] updated: ${changed.join(", ")}`);
         }

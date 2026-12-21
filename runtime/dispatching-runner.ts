@@ -47,20 +47,20 @@ export function resolveRuntime(
 
 /**
  * applyEnvToProcess only ever sets keys, so a runtime setting removed from the
- * bundle would linger in process.env until restart. When the previous sync's
- * bundle supplied it and this one does not, restore the pre-sync `baseline`
- * value (the pod env) or delete it. Returns the key when reverted.
+ * bundle would linger in process.env until restart. The bundle is the only
+ * source of this setting: the entrypoint applies the bundle to process.env
+ * before the server starts, so no pre-bundle (pod) value can be told apart
+ * from a bundle value. When the bundle omits the key, delete it (unset runs
+ * claude). Returns the key when it was removed.
  */
 export function revertRemovedRuntimeEnv(
-  previouslyInBundle: boolean,
   bundleEnv: Record<string, string>,
-  baseline: Record<string, string | undefined>,
   processEnv: Record<string, string | undefined> = process.env,
 ): string[] {
-  if (!previouslyInBundle || RUNTIME_ENV_KEY in bundleEnv) return [];
-  const base = baseline[RUNTIME_ENV_KEY];
-  if (base === undefined) delete processEnv[RUNTIME_ENV_KEY];
-  else processEnv[RUNTIME_ENV_KEY] = base;
+  if (RUNTIME_ENV_KEY in bundleEnv || !(RUNTIME_ENV_KEY in processEnv)) {
+    return [];
+  }
+  delete processEnv[RUNTIME_ENV_KEY];
   return [RUNTIME_ENV_KEY];
 }
 
