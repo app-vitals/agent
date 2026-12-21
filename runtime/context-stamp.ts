@@ -23,6 +23,29 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+/** The runtimes whose own instruction files the stamp can fingerprint. */
+export type StampRuntime = "claude" | "codex";
+
+/**
+ * Absolute paths of the instruction files a runtime loads itself, in hash
+ * order: `CLAUDE.md` for claude (its imports and rules are followed
+ * separately); the workspace `AGENTS.md`, then `$CODEX_HOME/AGENTS.md`, for
+ * codex.
+ */
+export function instructionFiles(
+  runtime: StampRuntime,
+  workspace: string,
+  codexHome?: string,
+): string[] {
+  if (runtime === "codex") {
+    return [
+      join(workspace, "AGENTS.md"),
+      ...(codexHome ? [join(codexHome, "AGENTS.md")] : []),
+    ];
+  }
+  return [join(workspace, "CLAUDE.md")];
+}
+
 export interface RunContextStamp {
   /** First 12 hex chars of sha256 over the always-loaded set + plugin version. */
   contextFingerprint: string;
@@ -31,8 +54,15 @@ export interface RunContextStamp {
 }
 
 export interface ContextStampDeps {
-  /** Workspace root — the cwd Claude Code is spawned in. */
+  /** Workspace root — the cwd the runtime is spawned in. */
   workspace: string;
+  /**
+   * The active runtime; selects which instruction files are hashed. Absent
+   * means `claude`.
+   */
+  runtime?: StampRuntime;
+  /** Codex only: `$CODEX_HOME`, whose `AGENTS.md` is also hashed. */
+  codexHome?: string;
   /** Returns file contents, or null when the file is missing/unreadable. */
   readFile: (absPath: string) => string | null;
   /** Lists `.md` files (absolute paths) under `<workspace>/.claude/rules`, recursively. */
@@ -70,9 +100,26 @@ export function hasPathsFrontmatter(content: string): boolean {
   return /^\s*paths\s*:/m.test(frontmatter);
 }
 
-export function computeContextStamp(deps: ContextStampDeps): RunContextStamp {
+function codexContextStamp(deps: ContextStampDeps): RunContextStamp {
   const hash = createHash("sha256");
-  const claudeMdPath = join(deps.workspace, "CLAUDE.md");
+  for (const abs of instructionFiles("codex", deps.workspace, deps.codexHome)) {
+    hash.update(`${abs}\0`);
+    hash.update(deps.readFile(abs) ?? "");
+    hash.update("\0");
+  }
+  const pluginVersion = deps.pluginVersion();
+  hash.update(`plugin:${pluginVersion ?? ""}\0`);
+  return {
+    contextFingerprint: hash.digest("hex").slice(0, 12),
+    pluginVersion,
+    claudeCodeVersion: deps.claudeCodeVersion(),
+  };
+}
+
+export function computeContextStamp(deps: ContextStampDeps): RunContextStamp {
+  if (deps.runtime === "codex") return codexContextStamp(deps);
+  const hash = createHash("sha256");
+  const [claudeMdPath] = instructionFiles("claude", deps.workspace) as [string];
   const claudeMd = deps.readFile(claudeMdPath);
   hash.update("CLAUDE.md\0");
   hash.update(claudeMd ?? "");
@@ -164,6 +211,10 @@ function readVersionFile(absPath: string): string | null {
 
 interface ContextStampReaderOptions {
   workspace: string;
+  /** Defaults to claude. */
+  runtime?: StampRuntime;
+  /** Codex only: `$CODEX_HOME`. */
+  codexHome?: string;
   /** Path to the shipwright plugin's `plugin.json` (its `version` is the plugin version). */
   pluginJsonPath: string;
   claudeCodeVersion: () => string | null;
@@ -180,6 +231,8 @@ export function createContextStampReader(
   return () =>
     tryComputeContextStamp({
       workspace: opts.workspace,
+      runtime: opts.runtime,
+      codexHome: opts.codexHome,
       readFile: readFileOrNull,
       listRuleFiles: () =>
         listMarkdownRecursive(join(opts.workspace, ".claude", "rules")),
