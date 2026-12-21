@@ -31,6 +31,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeCodexConfig } from "./codex-config.ts";
 import {
   buildHardenedChildEnv,
   HardenedChildSupervisor,
@@ -173,6 +174,11 @@ export interface McpProxySupervisorOptions {
   slackBotToken?: () => string | undefined;
   /** Claude's user config, normally `$HOME/.claude.json`. */
   claudeJsonPath: string;
+  /**
+   * Codex's `$CODEX_HOME/config.toml`. When set, the proxy is also registered
+   * there as `[mcp_servers.proxy]`; absent, only the Claude entry is written.
+   */
+  codexConfigPath?: string;
   /** Source of the allowlisted child env; defaults to process.env. */
   parentEnv?: Record<string, string | undefined>;
   spawn?: SpawnProxyChild;
@@ -248,5 +254,21 @@ export class McpProxySupervisor {
       this.log(`[mcp-proxy] registered in Claude config: ${url}`);
     }
     stripNonProxyMcpEntries(this.options.claudeJsonPath, this.log);
+    this.registerCodex(url);
+  }
+
+  /** Codex registration is best effort: a bad config.toml never fails the proxy. */
+  private registerCodex(url: string): void {
+    const path = this.options.codexConfigPath;
+    if (!path) return;
+    try {
+      if (writeCodexConfig(path, url)) {
+        this.log(`[mcp-proxy] registered in Codex config: ${url}`);
+      }
+    } catch (err) {
+      this.log(
+        `[mcp-proxy] Codex config not updated: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 }
