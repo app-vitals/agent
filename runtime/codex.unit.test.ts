@@ -1,18 +1,28 @@
 import { describe, expect, mock, spyOn, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { RunError, type RuntimeEvent } from "./agent-run/types.ts";
 import { codexAdapter, createCodexAdapter } from "./codex.ts";
-import {
-  lines as cleanLines,
-  THREAD_ID,
-} from "./fixtures/codex-json/clean-turn.ts";
-import { lines as cumulativeLines } from "./fixtures/codex-json/cumulative-turns.ts";
 import { lines as resumeLines } from "./fixtures/codex-json/cumulative-resume.ts";
+import { lines as cumulativeLines } from "./fixtures/codex-json/cumulative-turns.ts";
 import * as errs from "./fixtures/codex-json/errors.ts";
 import { lines as itemKindLines } from "./fixtures/codex-json/item-kinds.ts";
-import { lines as resumedLines } from "./fixtures/codex-json/resumed-turn.ts";
 import { RunTelemetryAccumulator } from "./run-telemetry.ts";
 
 const base = { message: "hello world", model: "gpt-x", allowedTools: [] };
+
+/** A recording of the real CLI, made by `scripts/codex-smoke.ts`. */
+const real = (name: string): string[] =>
+  readFileSync(
+    join(import.meta.dir, "fixtures/codex-json/real", `${name}.jsonl`),
+    "utf8",
+  )
+    .split("\n")
+    .filter(Boolean);
+
+const textTurn = real("text-turn");
+const resumed = real("resume");
+const THREAD_ID: string = JSON.parse(textTurn[0] ?? "{}").thread_id;
 
 describe("codex argv", () => {
   test("new turn", () => {
@@ -84,20 +94,21 @@ function interpret(lines: string[]): RuntimeEvent[] {
 
 describe("codex session persistence + events", () => {
   test("clean turn yields session_init, usage turn and result", () => {
-    const events = interpret(cleanLines);
+    const events = interpret(textTurn);
     expect(events[0]).toEqual({ kind: "session_init", sessionId: THREAD_ID });
     expect(events.find((e) => e.kind === "turn")).toMatchObject({
       usage: {
-        input_tokens: 200,
-        cache_read_input_tokens: 1000,
-        output_tokens: 40,
+        input_tokens: 3,
+        cache_read_input_tokens: 0,
+        cache_creation_input_tokens: 10730,
+        output_tokens: 5,
       },
     });
-    expect(events.at(-2)).toMatchObject({ kind: "result", result: "Done." });
+    expect(events.at(-2)).toMatchObject({ kind: "result", result: "ok" });
   });
 
   test("resumed turn re-announces the same thread id", () => {
-    expect(interpret(resumedLines)[0]).toEqual({
+    expect(interpret(resumed)[0]).toEqual({
       kind: "session_init",
       sessionId: THREAD_ID,
     });
@@ -261,7 +272,7 @@ describe("codex events (fixtures)", () => {
           usage: {
             input_tokens: 100,
             cached_input_tokens: 30,
-            cache_creation_input_tokens: 20,
+            cache_write_input_tokens: 20,
             output_tokens: 5,
           },
         }),
@@ -427,9 +438,63 @@ describe("codex events (fixtures)", () => {
   });
 
   test("agent_message sets the result text", () => {
-    const ev = run(createCodexAdapter(), false, cleanLines);
+    const ev = run(createCodexAdapter(), false, textTurn);
     expect(ev.find((e) => e.kind === "result")).toMatchObject({
-      result: "Done.",
+      result: "ok",
     });
+  });
+
+  test("real resume reports only its own share of the cumulative totals", () => {
+    const a = createCodexAdapter();
+    run(a, false, textTurn);
+    const t = turns(run(a, true, resumed));
+    expect(t[0]?.usage).toEqual({
+      input_tokens: 3,
+      output_tokens: 5,
+      cache_read_input_tokens: 10730,
+      cache_creation_input_tokens: 78,
+    });
+  });
+
+  test("real shell turn counts one Bash call and ends on the final answer", () => {
+    const debug = spyOn(console, "debug").mockImplementation(() => {});
+    try {
+      const ev = run(createCodexAdapter(), false, real("shell-command"));
+      const acc = new RunTelemetryAccumulator();
+      for (const e of ev) {
+        if (e.kind === "turn") acc.observeContent(e.content);
+      }
+      // the wrapping `tool_call` item must not count the command twice
+      expect(acc.toolCalls).toBe(1);
+      expect(ev.filter((e) => e.kind === "result").at(-1)).toMatchObject({
+        result: "```text\ncodex-smoke\n```",
+        isError: false,
+      });
+    } finally {
+      debug.mockRestore();
+    }
+  });
+
+  test("real invalid-model failure is permanent", () => {
+    const debug = spyOn(console, "debug").mockImplementation(() => {});
+    try {
+      const a = createCodexAdapter();
+      const results = run(a, false, real("invalid-model")).filter(
+        (e) => e.kind === "result",
+      );
+      const err = a.classifyFailure({
+        exitCode: 1,
+        result: results.at(-1) as never,
+        modelUsage: {},
+        stderr: "",
+        raw: "",
+        telemetry: {} as never,
+      });
+      expect(err).toBeInstanceOf(RunError);
+      expect(err?.message).toContain("does not exist");
+      expect(a.isTransientError(err)).toBe(false);
+    } finally {
+      debug.mockRestore();
+    }
   });
 });

@@ -7,6 +7,8 @@
  */
 import "./test-support/test-env.ts";
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
 import { createRunSupervisor } from "./agent-run/supervisor.ts";
 import {
@@ -18,12 +20,19 @@ import {
 } from "./agent-run/types.ts";
 import { claudeAdapter } from "./claude-adapter.ts";
 import { createCodexAdapter } from "./codex.ts";
-import { lines as claudeCleanLines } from "./fixtures/stream-json/clean-multi-turn.ts";
-import { lines as codexCleanLines } from "./fixtures/codex-json/clean-turn.ts";
 import {
   topLevelPermanent as codexPermanentError,
   turnFailedTransient as codexTransientError,
 } from "./fixtures/codex-json/errors.ts";
+import { lines as claudeCleanLines } from "./fixtures/stream-json/clean-multi-turn.ts";
+
+/** A real recorded Codex turn (`scripts/codex-smoke.ts`). */
+const codexCleanLines: string[] = readFileSync(
+  join(import.meta.dir, "fixtures/codex-json/real/text-turn.jsonl"),
+  "utf8",
+)
+  .split("\n")
+  .filter(Boolean);
 
 // ─── Per-adapter case table ───────────────────────────────────────────────────
 
@@ -109,8 +118,8 @@ const CASES: AdapterCase[] = [
     name: "codex",
     makeAdapter: () => createCodexAdapter(),
     successLines: codexCleanLines,
-    successSessionId: "019a0000-0000-7000-8000-000000000001",
-    successResult: "Done.",
+    successSessionId: JSON.parse(codexCleanLines[0] ?? "{}").thread_id,
+    successResult: "ok",
     partialLines: codexPartial,
     transientFailureLines: (id) => [...codexPartial(id), codexTransientError],
     permanentFailureLines: (id) => [...codexPartial(id), codexPermanentError],
