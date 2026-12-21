@@ -33,7 +33,7 @@
  */
 
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
-import { reportClaudeError } from "./claude.ts";
+import { reportRunError } from "./agent-run/report.ts";
 import type { Clock } from "./clock.ts";
 import type { CronRunReporter } from "./cron-run-reporter.ts";
 
@@ -91,7 +91,7 @@ export async function reportCronFailure(
 
   console.error(`[cron] job ${cronId} failed:`, message);
 
-  reportClaudeError(sentryClient, err);
+  reportRunError(sentryClient, err);
 
   if (isCronRunFailureReported(err)) {
     // A more specific layer (cron-handler.ts / loop-orchestrator.ts) already

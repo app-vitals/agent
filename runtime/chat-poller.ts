@@ -17,7 +17,11 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { wrapUntrusted } from "@app-vitals/agent-lib/untrusted-text";
-import type { ClaudeRunResult, ProgressCallback } from "./claude.ts";
+import {
+  type ProgressCallback,
+  RunAbortedError,
+  type RunResult,
+} from "./agent-run/types.ts";
 import type { ChatServiceClient } from "./http-chat-service-client.ts";
 import { parseMarkers } from "./markers.ts";
 import { safeFilename } from "./safe-filename.ts";
@@ -34,7 +38,7 @@ type ChatRunner = (
   sessionKey?: string,
   onProgress?: ProgressCallback,
   signal?: AbortSignal,
-) => Promise<ClaudeRunResult>;
+) => Promise<RunResult>;
 
 /** DI seam for STT — defaults to `transcribeAudio` from ./voice.ts. */
 export type TranscribeAudioFn = typeof transcribeAudio;
@@ -214,7 +218,9 @@ export function createChatPoller(opts: ChatPollerOptions): ChatPoller {
       // errorKind. A cancel is a deliberate user action, not a stall.
       const name = err instanceof Error ? err.name : "";
       errorKind =
-        cancelRequested || name === "ClaudeAbortedError"
+        cancelRequested ||
+        err instanceof RunAbortedError ||
+        name === "ClaudeAbortedError"
           ? "cancelled"
           : "stalled";
       console.error(
@@ -375,7 +381,7 @@ interface DerivedReply {
  *  - otherwise: the real reply body + usage.
  */
 export function deriveReply(
-  runResult: ClaudeRunResult | undefined,
+  runResult: RunResult | undefined,
   errorKind: string | undefined,
 ): DerivedReply {
   if (errorKind === "cancelled") return { body: "Cancelled.", errorKind };
