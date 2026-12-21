@@ -277,6 +277,51 @@ describe("createRunSupervisor", () => {
     });
   });
 
+  test("accumulated usage with no result cost is priced from the pricing table", async () => {
+    const turn = (model: string) =>
+      JSON.stringify({
+        t: "turn",
+        mid: `m-${model}`,
+        model,
+        usage: { input_tokens: 1_000_000, output_tokens: 1_000_000 },
+      });
+    const unknown = harness([() => finishedProc([turn("m"), ok("hi")])], {
+      adapter: {
+        ...fakeAdapter,
+        interpretLine: (l) => {
+          const e = fakeInterpret(l);
+          const p = JSON.parse(l);
+          return e?.kind === "turn" ? { ...e, model: p.model } : e;
+        },
+      },
+    });
+    const unknownOut = await unknown.run("hello");
+    expect(unknownOut.totalCostUsd).toBe(0);
+    const gpt = harness([() => finishedProc([turn("gpt-5"), ok("hi")])], {
+      adapter: {
+        ...fakeAdapter,
+        interpretLine: (l) => {
+          const e = fakeInterpret(l);
+          const p = JSON.parse(l);
+          return e?.kind === "turn" ? { ...e, model: p.model } : e;
+        },
+      },
+    });
+    const out = await gpt.run("hello");
+    expect(out.totalCostUsd).toBeCloseTo(11.25, 6);
+    expect(out.modelUsage?.["gpt-5"]?.costUSD).toBeCloseTo(11.25, 6);
+    expect(out.usage?.input_tokens).toBe(1_000_000);
+  });
+
+  test("a clean exit with no result event returns streamIncomplete", async () => {
+    const h = harness([
+      () => finishedProc([JSON.stringify({ t: "init", id: "s-cut" })]),
+    ]);
+    const out = await h.run("hello");
+    expect(out.streamIncomplete).toBe(true);
+    expect(out.result).toBe("");
+  });
+
   test("a clean run with no result usage and no turn usage leaves modelUsage undefined", async () => {
     const h = harness([() => finishedProc([ok("hi")])]);
     const out = await h.run("hello");
