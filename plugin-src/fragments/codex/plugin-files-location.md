@@ -1,0 +1,1 @@
+Plugin files live under `{% config_dir %}`, not the

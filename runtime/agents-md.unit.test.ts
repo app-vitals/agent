@@ -1,0 +1,138 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  AGENTS_MD_HEADER,
+  assembleAgentsMd,
+  seedCodexGlobalAgentsMd,
+  writeAgentsMd,
+} from "./agents-md.ts";
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "agents-md-"));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+function put(name: string, content: string): void {
+  writeFileSync(join(dir, name), content);
+}
+
+function seedAll(): void {
+  put("RUNTIME.md", "RUNTIME-BODY\n\n@VOICE.md\n");
+  put("SOUL.md", "SOUL-BODY");
+  put("IDENTITY.md", "IDENTITY-BODY");
+  put("BOOTSTRAP.md", "BOOTSTRAP-BODY");
+  put("SPECIALTY.md", "SPECIALTY-BODY");
+  put("VOICE.md", "VOICE-BODY");
+}
+
+describe("assembleAgentsMd", () => {
+  test("orders RUNTIME, SOUL, IDENTITY, BOOTSTRAP, SPECIALTY, VOICE after the header", () => {
+    seedAll();
+    const out = assembleAgentsMd({ workspaceDir: dir });
+    const at = [
+      AGENTS_MD_HEADER,
+      "RUNTIME-BODY",
+      "SOUL-BODY",
+      "IDENTITY-BODY",
+      "BOOTSTRAP-BODY",
+      "SPECIALTY-BODY",
+      "VOICE-BODY",
+    ].map((s) => out.indexOf(s));
+    expect(at.every((i) => i >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(out.startsWith(AGENTS_MD_HEADER)).toBe(true);
+  });
+
+  test("omits BOOTSTRAP when absent and empty SPECIALTY", () => {
+    seedAll();
+    rmSync(join(dir, "BOOTSTRAP.md"));
+    put("SPECIALTY.md", "");
+    const out = assembleAgentsMd({ workspaceDir: dir });
+    expect(out).not.toContain("BOOTSTRAP-BODY");
+    expect(out).not.toMatch(/\n{3,}/);
+  });
+
+  test("never contains an @ import line", () => {
+    seedAll();
+    put("SOUL.md", "SOUL-BODY\n@IDENTITY.md\n  @BOOTSTRAP.md");
+    const out = assembleAgentsMd({ workspaceDir: dir });
+    expect(out).not.toMatch(/^\s*@\S+\.md\s*$/m);
+    expect(out).toContain("SOUL-BODY");
+  });
+
+  test("header says it is generated each run and what to edit", () => {
+    expect(AGENTS_MD_HEADER).toContain("every run");
+    expect(AGENTS_MD_HEADER).toContain("SOUL.md");
+    expect(AGENTS_MD_HEADER).toContain("$CODEX_HOME");
+  });
+
+  test("runtimeMd overrides the workspace RUNTIME.md", () => {
+    seedAll();
+    const out = assembleAgentsMd({
+      workspaceDir: dir,
+      runtimeMd: "CODEX-RUNTIME",
+    });
+    expect(out).toContain("CODEX-RUNTIME");
+    expect(out).not.toContain("RUNTIME-BODY");
+  });
+});
+
+describe("writeAgentsMd", () => {
+  test("rebuilds each run so a SOUL.md edit applies next run", () => {
+    seedAll();
+    writeAgentsMd({ workspaceDir: dir });
+    expect(readFileSync(join(dir, "AGENTS.md"), "utf8")).toContain("SOUL-BODY");
+    put("SOUL.md", "SOUL-EDITED");
+    writeAgentsMd({ workspaceDir: dir });
+    const out = readFileSync(join(dir, "AGENTS.md"), "utf8");
+    expect(out).toContain("SOUL-EDITED");
+    expect(out).not.toContain("SOUL-BODY");
+  });
+
+  test("does not touch CLAUDE.md", () => {
+    seedAll();
+    put("CLAUDE.md", "@SOUL.md\n");
+    writeAgentsMd({ workspaceDir: dir });
+    expect(readFileSync(join(dir, "CLAUDE.md"), "utf8")).toBe("@SOUL.md\n");
+  });
+
+  test("warns past 80% of project_doc_max_bytes and not below", () => {
+    seedAll();
+    const warnings: string[] = [];
+    const size = writeAgentsMd({
+      workspaceDir: dir,
+      maxBytes: 100000,
+      warn: (m) => warnings.push(m),
+    });
+    expect(warnings).toEqual([]);
+    // Limit chosen so the file sits just above 80%.
+    writeAgentsMd({
+      workspaceDir: dir,
+      maxBytes: Math.floor(size / 0.8) - 1,
+      warn: (m) => warnings.push(m),
+    });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("project_doc_max_bytes");
+    // Exactly at 80% does not warn.
+    writeAgentsMd({
+      workspaceDir: dir,
+      maxBytes: size / 0.8,
+      warn: (m) => warnings.push(m),
+    });
+    expect(warnings).toHaveLength(1);
+  });
+});
+
+describe("seedCodexGlobalAgentsMd", () => {
+  test("seeds an empty file once and never overwrites it", () => {
+    const home = join(dir, "codex-home");
+    seedCodexGlobalAgentsMd(home);
+    expect(readFileSync(join(home, "AGENTS.md"), "utf8")).toBe("");
+    writeFileSync(join(home, "AGENTS.md"), "my notes");
+    seedCodexGlobalAgentsMd(home);
+    expect(readFileSync(join(home, "AGENTS.md"), "utf8")).toBe("my notes");
+  });
+});
