@@ -59,6 +59,10 @@ import {
   setLiveClaudeConfig,
 } from "./claude.ts";
 import { bunExec, detectClaudeCodeVersion } from "./claude-version.ts";
+import {
+  createDispatchingRunner,
+  revertRemovedRuntimeEnv,
+} from "./dispatching-runner.ts";
 import { cleanupAfterDaysRef } from "./cleanup-after-days-ref.ts";
 import { SystemClock } from "./clock.ts";
 import { createConfig } from "./config.ts";
@@ -255,18 +259,22 @@ export async function startAgent(
       signingSecret: process.env.SLACK_SIGNING_SECRET ?? "",
     };
   }
-  const runner = createRunClaude(
-    Bun.spawn,
-    sessions,
-    undefined,
-    config.paths.workspace,
-    process.env.SENTRY_DSN ? Sentry : undefined,
-    undefined,
-    undefined,
-    undefined,
-    config.claude.timeoutMs,
-    config.claude.idleTimeoutMs,
-  );
+  const runner = createDispatchingRunner({
+    runners: {
+      claude: createRunClaude(
+        Bun.spawn,
+        sessions,
+        undefined,
+        config.paths.workspace,
+        process.env.SENTRY_DSN ? Sentry : undefined,
+        undefined,
+        undefined,
+        undefined,
+        config.claude.timeoutMs,
+        config.claude.idleTimeoutMs,
+      ),
+    },
+  });
 
   const cronRunReporter =
     config.shipwright.apiUrl &&
@@ -585,6 +593,7 @@ export async function startAgent(
         bundleVoiceKeys = new Set(
           VOICE_ENV_KEYS.filter((k) => k in effectiveEnv),
         );
+        changed.push(...revertRemovedRuntimeEnv(effectiveEnv));
         if (changed.length > 0) {
           console.log(`[config-sync] updated: ${changed.join(", ")}`);
         }
@@ -1130,18 +1139,22 @@ export async function startAgent(
 
   if (config.chat.serviceUrl && config.chat.serviceToken) {
     const chatSessions = createFileSessionStore(config.paths.chatSessions);
-    const chatRunner = createRunClaude(
-      Bun.spawn,
-      chatSessions,
-      undefined,
-      config.paths.workspace,
-      process.env.SENTRY_DSN ? Sentry : undefined,
-      undefined,
-      undefined,
-      undefined,
-      config.claude.timeoutMs,
-      config.claude.idleTimeoutMs,
-    );
+    const chatRunner = createDispatchingRunner({
+      runners: {
+        claude: createRunClaude(
+          Bun.spawn,
+          chatSessions,
+          undefined,
+          config.paths.workspace,
+          process.env.SENTRY_DSN ? Sentry : undefined,
+          undefined,
+          undefined,
+          undefined,
+          config.claude.timeoutMs,
+          config.claude.idleTimeoutMs,
+        ),
+      },
+    });
     const chatClient = new HttpChatServiceClient({
       baseUrl: config.chat.serviceUrl,
       token: config.chat.serviceToken,

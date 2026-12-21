@@ -17,3 +17,9 @@ describe("DEFAULT_AGENT_ENV", () => {
     expect(DEFAULT_AGENT_ENV.ANTHROPIC_MODEL).toBe("claude-sonnet-5-5");
   });
 });
+
+describe("DEFAULT_AGENT_ENV runtime selector", () => {
+  it("seeds SHIPWRIGHT_AGENT_RUNTIME as claude", () => {
+    expect(DEFAULT_AGENT_ENV.SHIPWRIGHT_AGENT_RUNTIME).toBe("claude");
+  });
+});
