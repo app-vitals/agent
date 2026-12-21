@@ -10,6 +10,7 @@ import { lines as resumeLines } from "./fixtures/codex-json/cumulative-resume.ts
 import * as errs from "./fixtures/codex-json/errors.ts";
 import { lines as itemKindLines } from "./fixtures/codex-json/item-kinds.ts";
 import { lines as resumedLines } from "./fixtures/codex-json/resumed-turn.ts";
+import { RunTelemetryAccumulator } from "./run-telemetry.ts";
 
 const base = { message: "hello world", model: "gpt-x", allowedTools: [] };
 
@@ -299,6 +300,24 @@ describe("codex events (fixtures)", () => {
       cache_read_input_tokens: 100,
       cache_creation_input_tokens: 0,
     });
+  });
+
+  test("item.started emits an early tool_use block sharing the completed item id", () => {
+    const item = { id: "item_0", type: "command_execution" };
+    const evs = run(createCodexAdapter(), false, [
+      JSON.stringify({ type: "item.started", item }),
+      JSON.stringify({ type: "item.completed", item }),
+    ]);
+    expect(evs).toHaveLength(2);
+    expect(evs[0]).toEqual({
+      kind: "turn",
+      content: [{ type: "tool_use", id: "item_0", name: "Bash" }],
+    });
+    const acc = new RunTelemetryAccumulator();
+    for (const e of evs) {
+      if (e.kind === "turn") acc.observeContent(e.content);
+    }
+    expect(acc.toolCalls).toBe(1);
   });
 
   test("warning error items are non-fatal", () => {
