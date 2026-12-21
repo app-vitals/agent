@@ -665,7 +665,7 @@ function classifyHelpAnchors(
 
 /** Workspace template files: runtime/workspace{,-codex}/*.template, agent-types/<type>/templates/*. */
 const TEMPLATE_FILE =
-  /^(?:runtime\/workspace\/[^/]+\.template|agent-types\/[^/]+\/templates\/[^/]+)$/;
+  /^(?:runtime\/workspace(?:-codex)?\/[^/]+\.template|agent-types\/[^/]+\/templates\/[^/]+)$/;
 
 export function isTemplateFile(file: string): boolean {
   return TEMPLATE_FILE.test(file);
