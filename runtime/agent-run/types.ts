@@ -275,6 +275,14 @@ export type RuntimeEvent =
   | RuntimeTurnEvent
   | RuntimeResultEvent;
 
+/**
+ * A per-run line interpreter. May return several events for one line (e.g. a
+ * text block for progress plus the terminal result) or none.
+ */
+export type RuntimeLineInterpreter = (
+  line: string,
+) => RuntimeEvent | readonly RuntimeEvent[] | undefined;
+
 // ---------------------------------------------------------------------------
 // Adapter hook inputs and outputs
 // ---------------------------------------------------------------------------
@@ -378,6 +386,14 @@ export interface RuntimeAdapter {
    * idle timer regardless of what this returns (claude.ts:327).
    */
   interpretLine(line: string): RuntimeEvent | undefined;
+
+  /**
+   * Optional: build a fresh interpreter for ONE run, given that run's argv
+   * (as returned by `buildArgs`). Use it when interpretation needs per-run
+   * state (the Codex adapter tracks the current thread and cumulative usage).
+   * The run loop prefers it over the stateless `interpretLine`.
+   */
+  createLineInterpreter?(args: readonly string[]): RuntimeLineInterpreter;
 
   /**
    * Transient-error predicate: true when a failed attempt should be re-run

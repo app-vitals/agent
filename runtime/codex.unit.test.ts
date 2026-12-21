@@ -1,10 +1,14 @@
-import { describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, spyOn, test } from "bun:test";
 import { RunError, type RuntimeEvent } from "./agent-run/types.ts";
-import { codexAdapter } from "./codex.ts";
+import { codexAdapter, createCodexAdapter } from "./codex.ts";
 import {
   lines as cleanLines,
   THREAD_ID,
 } from "./fixtures/codex-json/clean-turn.ts";
+import { lines as cumulativeLines } from "./fixtures/codex-json/cumulative-turns.ts";
+import { lines as resumeLines } from "./fixtures/codex-json/cumulative-resume.ts";
+import * as errs from "./fixtures/codex-json/errors.ts";
+import { lines as itemKindLines } from "./fixtures/codex-json/item-kinds.ts";
 import { lines as resumedLines } from "./fixtures/codex-json/resumed-turn.ts";
 
 const base = { message: "hello world", model: "gpt-x", allowedTools: [] };
@@ -170,5 +174,150 @@ describe("codex session persistence + events", () => {
       }),
     );
     expect(fn()).toBeUndefined();
+  });
+});
+
+describe("codex events (fixtures)", () => {
+  const run = (
+    adapter: ReturnType<typeof createCodexAdapter>,
+    resume: boolean,
+    lines: string[],
+  ) => {
+    const args = adapter.buildArgs({
+      ...base,
+      resumeSessionId: resume ? THREAD_ID : undefined,
+    });
+    const interp = adapter.createLineInterpreter?.(args);
+    if (!interp) throw new Error("no interpreter");
+    return lines.flatMap((l) => {
+      const o = interp(l);
+      return o === undefined ? [] : Array.isArray(o) ? [...o] : [o];
+    });
+  };
+  const turns = (ev: RuntimeEvent[]) =>
+    ev.filter((e) => e.kind === "turn" && e.messageId) as Extract<
+      RuntimeEvent,
+      { kind: "turn" }
+    >[];
+
+  test("cumulative totals become per-turn deltas with unique message ids", () => {
+    const t = turns(run(createCodexAdapter(), false, cumulativeLines));
+    expect(t).toHaveLength(2);
+    // turn 1: input 1200 incl. 1000 cached; output 40 + reasoning 10
+    expect(t[0]?.usage).toEqual({
+      input_tokens: 200,
+      output_tokens: 50,
+      cache_read_input_tokens: 1000,
+      cache_creation_input_tokens: 0,
+    });
+    // turn 2 delta: input 800 (700 cached), output 60 + reasoning 20
+    expect(t[1]?.usage).toEqual({
+      input_tokens: 100,
+      output_tokens: 80,
+      cache_read_input_tokens: 700,
+      cache_creation_input_tokens: 0,
+    });
+    expect(t[0]?.messageId).not.toBe(t[1]?.messageId);
+  });
+
+  test("resume in the same process reports only its own delta", () => {
+    const a = createCodexAdapter();
+    run(a, false, cumulativeLines);
+    const t = turns(run(a, true, resumeLines));
+    expect(t[0]?.usage).toEqual({
+      input_tokens: 100,
+      output_tokens: 40,
+      cache_read_input_tokens: 500,
+      cache_creation_input_tokens: 0,
+    });
+  });
+
+  test("resume with no remembered baseline reports no usage (documented)", () => {
+    const t = turns(run(createCodexAdapter(), true, resumeLines));
+    expect(t[0]?.usage).toBeUndefined();
+  });
+
+  test("cache-write tokens are split out of input", () => {
+    const t = turns(
+      run(createCodexAdapter(), false, [
+        JSON.stringify({
+          type: "turn.completed",
+          usage: {
+            input_tokens: 100,
+            cached_input_tokens: 30,
+            cache_creation_input_tokens: 20,
+            output_tokens: 5,
+          },
+        }),
+      ]),
+    );
+    expect(t[0]?.usage).toEqual({
+      input_tokens: 50,
+      output_tokens: 5,
+      cache_read_input_tokens: 30,
+      cache_creation_input_tokens: 20,
+    });
+  });
+
+  test("warning error items are non-fatal", () => {
+    expect(run(createCodexAdapter(), false, [errs.warningItem])).toEqual([]);
+  });
+
+  test.each([
+    ["error item", errs.fatalItem, false],
+    ["turn.failed reset", errs.turnFailedTransient, true],
+    ["turn.failed 503", errs.turnFailedOverloaded, true],
+    ["top-level 401", errs.topLevelPermanent, false],
+  ])("fatal %s classifies transient=%p", (_n, line, transient) => {
+    const a = createCodexAdapter();
+    const [ev] = run(a, false, [line]);
+    expect(ev).toMatchObject({ kind: "result", isError: true });
+    const err = a.classifyFailure({
+      exitCode: 1,
+      result: ev as never,
+      modelUsage: {},
+      stderr: "",
+      raw: "",
+      telemetry: {} as never,
+    });
+    expect(err).toBeInstanceOf(RunError);
+    expect(a.isTransientError(err)).toBe(transient);
+  });
+
+  test("truncated stream yields no result event", () => {
+    const ev = run(createCodexAdapter(), false, errs.truncated);
+    expect(ev.some((e) => e.kind === "result")).toBe(false);
+  });
+
+  test("item kinds map to neutral tool blocks without payloads; unknown ignored with debug log", () => {
+    const debug = spyOn(console, "debug").mockImplementation(() => {});
+    const ev = run(createCodexAdapter(), false, itemKindLines);
+    const blocks = ev.flatMap((e) =>
+      e.kind === "turn" && e.content ? e.content : [],
+    );
+    const tools = blocks
+      .filter((b) => b.type === "tool_use")
+      .map((b) => b.name);
+    expect(tools).toEqual([
+      "Bash",
+      "Edit",
+      "mcp__git_hub__list_prs",
+      "WebSearch",
+    ]);
+    expect(blocks.some((b) => b.type === "thinking")).toBe(true);
+    const json = JSON.stringify(ev);
+    for (const secret of ["/etc/secret", "/abs/secret.ts", "private query"]) {
+      expect(json).not.toContain(secret);
+    }
+    expect(json).not.toContain("future");
+    expect(debug).toHaveBeenCalled();
+    debug.mockRestore();
+  });
+
+  test("agent_message sets the result text", () => {
+    const ev = run(createCodexAdapter(), false, cleanLines);
+    expect(ev.find((e) => e.kind === "result")).toMatchObject({
+      result: "Done.",
+    });
   });
 });

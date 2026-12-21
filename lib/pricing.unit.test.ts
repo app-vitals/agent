@@ -220,3 +220,24 @@ describe("CONTEXT_WINDOW", () => {
     expect(CONTEXT_WINDOW["claude-haiku-5-5"]).toBe(1_000_000);
   });
 });
+
+describe("GPT models", () => {
+  test("known GPT models have rates, a context window and non-zero cost", () => {
+    for (const m of ["gpt-5", "gpt-5-codex", "gpt-5-mini"]) {
+      expect(RATES[m]).toBeDefined();
+      expect(CONTEXT_WINDOW[m]).toBeGreaterThan(0);
+      expect(calculateCost(SAMPLE_USAGE, m)).toBeGreaterThan(0);
+    }
+  });
+
+  test("dated snapshots normalize to the base key", () => {
+    expect(normalizeModelToRateKey("gpt-5-codex-2025-09-15")).toBe(
+      "gpt-5-codex",
+    );
+  });
+
+  test("unknown gpt model has no rate key and costs 0", () => {
+    expect(normalizeModelToRateKey("gpt-99-future")).toBeNull();
+    expect(calculateCost(SAMPLE_USAGE, "gpt-99-future")).toBe(0);
+  });
+});
