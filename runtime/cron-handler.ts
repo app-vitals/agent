@@ -12,14 +12,14 @@ import { join, resolve } from "node:path";
 import { buildChildEnv } from "@app-vitals/agent-lib/child-env";
 import type { WebClient } from "@slack/web-api";
 import {
-  ClaudeRunError,
-  type ClaudeRunResult,
-  ClaudeTimeoutError,
   type EarlySessionIdCallback,
   type ModelUsage,
   type ProgressCallback,
+  RunError,
+  type RunResult,
+  RunTimeoutError,
   type TokenUsage,
-} from "./claude.ts";
+} from "./agent-run/types.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 import type { RunContextStamp } from "./context-stamp.ts";
 import { markCronRunFailureReported } from "./cron-failure-reporter.ts";
@@ -126,7 +126,7 @@ type ClaudeRunner = (
   onProgress?: ProgressCallback,
   extraEnv?: Record<string, string>,
   onEarlySessionId?: EarlySessionIdCallback,
-) => Promise<ClaudeRunResult>;
+) => Promise<RunResult>;
 
 /**
  * Debounce window for onProgress → cronRunReporter.recordProgress pushes
@@ -534,7 +534,7 @@ export async function handleCronRequest(
       // Clean process exit, but the stream never emitted a terminal `result`
       // event — treat this the same as a genuine failure rather than letting
       // an empty response masquerade as a completed run (see CSU-1.1 review).
-      throw new ClaudeRunError(
+      throw new RunError(
         "claude stream ended without a terminal result event",
         undefined,
         "stream incomplete — no terminal result event",
@@ -549,7 +549,7 @@ export async function handleCronRequest(
     sessionId = runResult.sessionId;
     telemetry = runResult.telemetry;
   } catch (err) {
-    // Partial-usage-on-failure (CSU-3.2): a ClaudeTimeoutError carries
+    // Partial-usage-on-failure (CSU-3.2): a RunTimeoutError (ClaudeTimeoutError) carries
     // whatever per-model usage was accumulated before the process was
     // killed — attach it as modelBreakdown so a timed-out run's tokens
     // aren't dropped entirely (the direct fix for "unknown model" on
@@ -562,11 +562,11 @@ export async function handleCronRequest(
     // both error types' `partialTelemetry` — it's additive and never changes
     // which error paths forward token totals.
     const partialTelemetry =
-      err instanceof ClaudeTimeoutError || err instanceof ClaudeRunError
+      err instanceof RunTimeoutError || err instanceof RunError
         ? err.partialTelemetry
         : undefined;
     const tokenPayload =
-      err instanceof ClaudeTimeoutError
+      err instanceof RunTimeoutError
         ? buildTokenPayload(
             undefined,
             err.partialModelUsage,
@@ -581,7 +581,7 @@ export async function handleCronRequest(
     // captured one off the leading system/init stream-json line before the
     // failure. Any other error type has no such field, so this is undefined.
     const failureSessionId =
-      err instanceof ClaudeRunError || err instanceof ClaudeTimeoutError
+      err instanceof RunError || err instanceof RunTimeoutError
         ? err.sessionId
         : undefined;
 

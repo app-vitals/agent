@@ -1,5 +1,6 @@
 import { DEFAULT_ANTHROPIC_MODEL } from "@app-vitals/agent-lib/default-agent-env";
 import type { ErrorCapturingClient } from "@app-vitals/agent-lib/sentry";
+import { reportRunError } from "./agent-run/report.ts";
 import {
   createRunSupervisor,
   type RunSessionStore,
@@ -110,15 +111,14 @@ export function reportClaudeError(
   sentryClient: ErrorCapturingClient | undefined,
   err: unknown,
 ): void {
-  if (err instanceof ClaudeTimeoutError && err.reason === "ceiling") {
-    sentryClient?.captureMessage?.(
+  reportRunError(
+    sentryClient,
+    err,
+    (e) =>
       `Claude session hit ceiling timeout after ${
-        err.timeoutMs / 1000
+        e.timeoutMs / 1000
       }s (expected backstop, not a bug)`,
-    );
-    return;
-  }
-  sentryClient?.captureException(err);
+  );
 }
 
 type ClaudeSessionStore = RunSessionStore;

@@ -52,6 +52,7 @@ export interface PeriodicPass {
 /** Everything an extension may need from the runtime to build itself. */
 export interface AgentExtensionContext {
   config: ReturnType<typeof createConfig>["config"];
+  /** Structurally a neutral RunFunction: a runner from any adapter fits (see agent-extension.unit.test.ts). */
   runner: ReturnType<typeof createRunClaude>;
   sessions: ReturnType<typeof createFileSessionStore>;
   cronRunReporter: CronRunReporter | undefined;

@@ -1,6 +1,10 @@
 import { describe, expect, it, spyOn } from "bun:test";
+import { createRunSupervisor } from "./agent-run/supervisor.ts";
+import type { RuntimeAdapter, RuntimeEvent } from "./agent-run/types.ts";
+import { createRunClaude } from "./claude.ts";
 import {
   type AgentExtension,
+  type AgentExtensionContext,
   classifyAllGeneric,
   composeExtensions,
   type ExtensionCronJob,
@@ -135,5 +139,65 @@ describe("composeExtensions", () => {
     expect(planCronSchedule(composed, [job("x")])[0].dispatch).toBe("loop");
     await composed.dispatchLoop?.("x");
     expect(dispatched).toEqual(["x"]);
+  });
+});
+
+describe("AgentExtensionContext.runner", () => {
+  const enc = new TextEncoder();
+  const fakeSpawner = ((cmd: string[]) => {
+    const line =
+      cmd[0] === "claude"
+        ? JSON.stringify({
+            type: "result",
+            result: "from-claude",
+            session_id: "s",
+            is_error: false,
+          })
+        : JSON.stringify({ t: "result", text: "from-stub" });
+    const empty = () =>
+      new ReadableStream<Uint8Array>({ start: (c) => c.close() });
+    return {
+      stdout: new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(enc.encode(`${line}\n`));
+          c.close();
+        },
+      }),
+      stderr: empty(),
+      exited: Promise.resolve(0),
+      kill: () => {},
+    };
+  }) as unknown as typeof Bun.spawn;
+
+  const stubAdapter: RuntimeAdapter = {
+    kind: "codex",
+    binary: "stub-cli",
+    buildArgs: (i) => [i.message],
+    isResumeArgs: () => false,
+    interpretLine: (line): RuntimeEvent | undefined => {
+      const p = JSON.parse(line) as { t?: string; text?: string };
+      return p.t === "result"
+        ? { kind: "result", result: p.text ?? "", isError: false }
+        : undefined;
+    },
+    isTransientError: () => false,
+    classifyFailure: () => undefined,
+    normalizeResult: () => ({}),
+  };
+
+  it("accepts the runner returned by createRunClaude and by another adapter's supervisor", async () => {
+    const claudeRunner: AgentExtensionContext["runner"] =
+      createRunClaude(fakeSpawner);
+    const stubRunner: AgentExtensionContext["runner"] = createRunSupervisor({
+      adapter: stubAdapter,
+      spawner: fakeSpawner,
+      sessions: { get: () => undefined, set: () => {} },
+      workspace: process.cwd(),
+      timeoutMs: 5000,
+      idleTimeoutMs: 5000,
+      resolveArgsConfig: () => ({ model: "m", allowedTools: [] }),
+    });
+    expect((await claudeRunner("hi")).result).toBe("from-claude");
+    expect((await stubRunner("hi")).result).toBe("from-stub");
   });
 });
