@@ -24,6 +24,9 @@ const DOCS = [
   "agent-ops.md",
   "agent-web-ui.md",
   "agent-key-files.md",
+  "agent-runtime.md",
+  "agent-runtime-claude.md",
+  "agent-runtime-codex.md",
   "configuration-agent.md",
   "observability.md",
   "chat-service.md",
@@ -111,4 +114,17 @@ describe("docs relative links", () => {
       expect(problems).toEqual([]);
     });
   }
+});
+
+describe("agent runtime docs", () => {
+  it("agent-runtime-codex.md exists and agent-runtime.md links to it", () => {
+    const codexDoc = join(import.meta.dir, "agent-runtime-codex.md");
+    const runtimeDoc = readFileSync(
+      join(import.meta.dir, "agent-runtime.md"),
+      "utf-8",
+    );
+    expect(
+      existsSync(codexDoc) && runtimeDoc.includes("](./agent-runtime-codex.md"),
+    ).toBe(true);
+  });
 });
