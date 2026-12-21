@@ -346,6 +346,14 @@ export interface RuntimeAdapter {
   buildArgs(input: RuntimeArgsInput): string[];
 
   /**
+   * Optional: feed the prompt on stdin. Given the argv from `buildArgs`,
+   * returns the argv to spawn and the text to write to the child's stdin
+   * (which the run loop then closes). Absent for CLIs that take the prompt as
+   * an argument (Claude).
+   */
+  prepareSpawn?(args: readonly string[]): { args: string[]; stdin: string };
+
+  /**
    * Resume semantics: whether `args` (as returned by `buildArgs`) resume an
    * existing session. Claude: `args.includes("-r")` (claude.ts:619), used to
    * drop the first-turn context baseline from telemetry because a resumed

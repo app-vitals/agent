@@ -20,6 +20,7 @@ import {
   type RuntimeAdapter,
   type RuntimeEvent,
   type RuntimeFailureInput,
+  type TokenUsage,
 } from "./types.ts";
 
 // ─── Fake adapter ─────────────────────────────────────────────────────────────
@@ -37,7 +38,12 @@ function fakeInterpret(line: string): RuntimeEvent | undefined {
     return undefined;
   }
   if (p.t === "init") return { kind: "session_init", sessionId: String(p.id) };
-  if (p.t === "turn") return { kind: "turn", messageId: String(p.mid) };
+  if (p.t === "turn")
+    return {
+      kind: "turn",
+      messageId: String(p.mid),
+      usage: p.usage as TokenUsage | undefined,
+    };
   if (p.t === "result")
     return {
       kind: "result",
@@ -152,6 +158,7 @@ function memorySessions(initial: Record<string, string> = {}) {
 
 interface Harness {
   spawnCalls: string[][];
+  spawnOptions: Record<string, unknown>[];
   messages: string[];
   exceptions: unknown[];
   run: ReturnType<typeof createRunSupervisor>;
@@ -162,6 +169,7 @@ function harness(
   overrides: Partial<RunSupervisorOptions> = {},
 ): Harness {
   const spawnCalls: string[][] = [];
+  const spawnOptions: Record<string, unknown>[] = [];
   const messages: string[] = [];
   const exceptions: unknown[] = [];
   const sentry: ErrorCapturingClient = {
@@ -172,8 +180,9 @@ function harness(
       messages.push(m);
     },
   };
-  const spawner = mock((cmd: string[]) => {
+  const spawner = mock((cmd: string[], opts: Record<string, unknown>) => {
     spawnCalls.push(cmd);
+    spawnOptions.push(opts);
     const next = procs.shift();
     if (!next) throw new Error("unexpected spawn");
     return next();
@@ -189,7 +198,7 @@ function harness(
     resolveArgsConfig: () => ({ model: "m", allowedTools: [] }),
     ...overrides,
   });
-  return { spawnCalls, messages, exceptions, run };
+  return { spawnCalls, spawnOptions, messages, exceptions, run };
 }
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
@@ -201,6 +210,77 @@ describe("createRunSupervisor", () => {
     expect(h.spawnCalls).toEqual([["fake-cli", "hello"]]);
     expect(out.result).toBe("hi");
     expect(out.sessionId).toBe("s-1");
+  });
+
+  test("an adapter with prepareSpawn gets rewritten argv and the prompt on a closed stdin", async () => {
+    const writes: string[] = [];
+    let ended = false;
+    const proc = finishedProc([ok("hi")]) as unknown as Record<string, unknown>;
+    proc.stdin = {
+      write: (d: string) => writes.push(d),
+      end: () => {
+        ended = true;
+      },
+    };
+    const h = harness([() => proc as never], {
+      adapter: {
+        ...fakeAdapter,
+        prepareSpawn: (args) => ({
+          args: [...args.slice(0, -1), "-"],
+          stdin: args.at(-1) ?? "",
+        }),
+      },
+    });
+    await h.run("hello");
+    expect(h.spawnCalls).toEqual([["fake-cli", "-"]]);
+    expect(h.spawnOptions[0]?.stdin).toBe("pipe");
+    expect(writes).toEqual(["hello"]);
+    expect(ended).toBe(true);
+  });
+
+  test("an adapter without prepareSpawn leaves stdin unpiped", async () => {
+    const h = harness([() => finishedProc([ok("hi")])]);
+    await h.run("hello");
+    expect(h.spawnOptions).toHaveLength(1);
+    expect(h.spawnOptions[0]?.stdin).toBeUndefined();
+  });
+
+  test("a result without a session id falls back to the init line's id", async () => {
+    const h = harness([
+      () =>
+        finishedProc([
+          JSON.stringify({ t: "init", id: "s-early" }),
+          JSON.stringify({ t: "result", text: "hi" }),
+        ]),
+    ]);
+    const out = await h.run("hello");
+    expect(out.sessionId).toBe("s-early");
+  });
+
+  test("a clean run whose result carries no usage returns the accumulated turn usage", async () => {
+    const h = harness([
+      () =>
+        finishedProc([
+          JSON.stringify({ t: "init", id: "s-early" }),
+          JSON.stringify({
+            t: "turn",
+            mid: "m-1",
+            usage: { input_tokens: 200, output_tokens: 40 },
+          }),
+          JSON.stringify({ t: "result", text: "hi" }),
+        ]),
+    ]);
+    const out = await h.run("hello");
+    expect(out.streamIncomplete).toBeUndefined();
+    expect(out.modelUsage).toMatchObject({
+      unknown: { inputTokens: 200, outputTokens: 40 },
+    });
+  });
+
+  test("a clean run with no result usage and no turn usage leaves modelUsage undefined", async () => {
+    const h = harness([() => finishedProc([ok("hi")])]);
+    const out = await h.run("hello");
+    expect(out.modelUsage).toBeUndefined();
   });
 
   test("serializes runs on the same session key, but not across keys", async () => {
