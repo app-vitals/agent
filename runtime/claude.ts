@@ -11,6 +11,17 @@ import {
 import { type ContentBlock, phaseForBlock } from "./progress-milestones.ts";
 import { type RunTelemetry, RunTelemetryAccumulator } from "./run-telemetry.ts";
 import { sessionActivity } from "./session-activity.ts";
+import {
+  RunAbortedError as ClaudeAbortedError,
+  RunError as ClaudeRunError,
+  type RunResult as ClaudeRunResult,
+  RunTimeoutError as ClaudeTimeoutError,
+  type RunTimeoutReason as ClaudeTimeoutReason,
+  type EarlySessionIdCallback,
+  type ModelUsage,
+  type ProgressCallback,
+  type TokenUsage,
+} from "./agent-run/types.ts";
 
 export type { RunTelemetry } from "./run-telemetry.ts";
 
@@ -63,93 +74,17 @@ export const FLOOR_TOOLS: readonly string[] = [
   "Skill",
 ];
 
-export interface TokenUsage {
-  input_tokens: number;
-  output_tokens: number;
-  cache_read_input_tokens: number;
-  cache_creation_input_tokens: number;
-}
-
-/**
- * Per-model token usage entry, as emitted by the Claude CLI's `modelUsage`
- * map (camelCase) — distinct from the snake_case top-level `usage` shape.
- */
-interface ModelUsageEntry {
-  inputTokens: number;
-  outputTokens: number;
-  cacheReadInputTokens: number;
-  cacheCreationInputTokens: number;
-  costUSD: number;
-  webSearchRequests?: number;
-  contextWindow?: number;
-  maxOutputTokens?: number;
-}
-
-/** Per-model token usage map: model name → ModelUsageEntry. */
-export type ModelUsage = Record<string, ModelUsageEntry>;
-
-export interface ClaudeRunResult {
-  result: string;
-  sessionId?: string;
-  usage?: TokenUsage;
-  totalCostUsd?: number;
-  modelUsage?: ModelUsage;
-  recoveredFromError?: boolean;
-  /**
-   * True when the stream ended cleanly (no process error) but never emitted a
-   * terminal `result` event. In that case `result` is empty and `modelUsage`
-   * carries whatever per-model usage was accumulated from the `assistant`
-   * lines (costUSD unknown → 0), rather than throwing all of it away.
-   *
-   * Caveat: this accumulated `modelUsage` (and the partial usage attached to
-   * `ClaudeTimeoutError`/`ClaudeRunError`) undercounts `outputTokens`. Each
-   * `assistant` line's `usage.output_tokens` only reflects *visible* output —
-   * extended-thinking tokens are billed as output but often come back with an
-   * empty/redacted `thinking` field, so they never show up in that per-line
-   * total. Only the terminal `result` event's `modelUsage` is authoritative;
-   * treat any partial/incomplete usage as a lower bound, not a true count.
-   * Confirmed against real `claude -p --output-format stream-json --verbose`
-   * captures during CSU-1.1 validation — see anthropics/claude-code#27361 and
-   * #64153.
-   */
-  streamIncomplete?: boolean;
-  /**
-   * Per-run measurement accumulated from the `assistant` stream lines: the
-   * first-turn context baseline, turn/tool-call counts, and per-skill token
-   * attribution (see `run-telemetry.ts`). Present whenever the stream was
-   * consumed at all — including the `streamIncomplete` return shape — and
-   * carried as `partialTelemetry` on the thrown error types. Always a lower
-   * bound on output tokens for the same reason `modelUsage` is (see above).
-   */
-  telemetry?: RunTelemetry;
-}
-
-/**
- * Callback fired as each new assistant turn/message completes (a new distinct
- * `message.id` is observed), receiving the running accumulated per-model total.
- * The passed map is a fresh snapshot — safe to retain without it mutating.
- *
- * The optional second argument is a generic progress phase (see
- * `@app-vitals/agent-lib/progress-phases`) derived from the tool_use/thinking/text
- * blocks in `message.content` — fired whenever the phase changes from the
- * last one fired for this run (see `_consumeStream`'s phase-collapse logic).
- * Purely additive: existing single-arg callbacks keep typechecking unchanged.
- */
-export type ProgressCallback = (
-  modelUsage: ModelUsage,
-  phase?: ProgressPhase,
-) => void;
-
-/**
- * Callback fired the instant a session id is captured off the stream's
- * leading `system`/`init` line — the earliest point in a run a session id is
- * ever available, strictly before any `ProgressCallback` fire (those only
- * happen on later `assistant` lines). Exists so a caller (and `_runClaude`'s
- * own retry gate, see below) can learn "this run now has an id worth
- * resuming with" without waiting for a terminal result or a thrown error to
- * carry it.
- */
-export type EarlySessionIdCallback = (sessionId: string) => void;
+// The run result, usage, callback and error types are defined runtime-
+// neutrally in ./agent-run/types.ts; the Claude names below are aliases of the
+// SAME types and classes (instanceof-compatible), kept so no export is lost.
+export type {
+  EarlySessionIdCallback,
+  ModelUsage,
+  ProgressCallback,
+  TokenUsage,
+} from "./agent-run/types.ts";
+export type { RunResult as ClaudeRunResult } from "./agent-run/types.ts";
+export { ClaudeAbortedError, ClaudeRunError, ClaudeTimeoutError };
 
 /**
  * Returns the model name with the highest outputTokens from the CLI's
@@ -198,22 +133,6 @@ interface ClaudeAssistantEvent {
   parent_tool_use_id?: string | null;
 }
 
-export class ClaudeRunError extends Error {
-  constructor(
-    message: string,
-    readonly apiErrorStatus: number | undefined,
-    readonly resultMessage: string,
-    readonly sessionId: string | undefined,
-    /** Accumulated per-model usage at the point of failure, if any. */
-    readonly modelUsage?: ModelUsage,
-    /** Telemetry accumulated before the failure, if the stream was consumed. */
-    readonly partialTelemetry?: RunTelemetry,
-  ) {
-    super(message);
-    this.name = "ClaudeRunError";
-  }
-}
-
 /**
  * Substring match against the Claude CLI's own error text for a transient
  * network drop between the CLI process and the Anthropic API mid-stream
@@ -231,55 +150,6 @@ function _isConnectionLostMidResponse(err: unknown): err is ClaudeRunError {
     // result text); a TypeError here would mask the original ClaudeRunError.
     err.resultMessage?.includes(CONNECTION_LOST_MID_RESPONSE) === true
   );
-}
-
-/**
- * Thrown when a run is cancelled via its AbortSignal (e.g. a chat cancel
- * request surfaced through the heartbeat tick). Mirrors ClaudeTimeoutError /
- * ClaudeRunError's shape — it carries whatever session id the killed run
- * managed to capture so the session stays resumable (see
- * _saveSessionFromError). An aborted run is NEVER retried.
- */
-export class ClaudeAbortedError extends Error {
-  constructor(
-    /** Session id captured off the leading system/init line, if one arrived. */
-    readonly sessionId?: string,
-    /** Per-model usage accumulated before the process was killed, if any. */
-    readonly partialModelUsage?: ModelUsage,
-    /** Telemetry accumulated before the process was killed, if any. */
-    readonly partialTelemetry?: RunTelemetry,
-  ) {
-    super("Claude session was cancelled");
-    this.name = "ClaudeAbortedError";
-  }
-}
-
-/** Which timer fired: idle-reset (no stdout activity) or the hard ceiling. */
-type ClaudeTimeoutReason = "idle" | "ceiling";
-
-export class ClaudeTimeoutError extends Error {
-  constructor(
-    readonly timeoutMs: number,
-    /** Which limit fired — idle-reset timer or the hard ceiling. */
-    readonly reason: ClaudeTimeoutReason = "ceiling",
-    /**
-     * Per-model usage accumulated before the process was killed, if any.
-     * Always partial by definition — a clean finish never reaches this path.
-     */
-    readonly partialModelUsage?: ModelUsage,
-    /**
-     * The session id captured off the leading `system`/`init` stream-json
-     * line, if one arrived before the timeout fired. A timed-out run never
-     * reaches a terminal `result` event (the only other source of a session
-     * id), so this is the only way a timeout can still carry one.
-     */
-    readonly sessionId?: string,
-    /** Telemetry accumulated before the process was killed, if any. */
-    readonly partialTelemetry?: RunTelemetry,
-  ) {
-    super(`Claude session timed out after ${timeoutMs / 1000}s (${reason})`);
-    this.name = "ClaudeTimeoutError";
-  }
 }
 
 /**
