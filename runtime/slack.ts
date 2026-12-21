@@ -19,6 +19,13 @@ import {
   agentAccountStatusRef,
 } from "./agent-account-status-ref.ts";
 import {
+  type ProgressCallback,
+  RunAbortedError,
+  RunError,
+  type RunResult,
+  RunTimeoutError,
+} from "./agent-run/types.ts";
+import {
   type AgentSlackMembershipRef,
   agentSlackMembershipRef,
 } from "./agent-slack-membership-ref.ts";
@@ -30,14 +37,7 @@ import {
   type ChatTokenReporter,
   NoopChatTokenReporter,
 } from "./chat-token-reporter.ts";
-import {
-  RunAbortedError,
-  RunError,
-  type RunResult,
-  RunTimeoutError,
-  type ProgressCallback,
-} from "./agent-run/types.ts";
-import { reportRunError } from "./agent-run/report.ts";
+import { reportClaudeError } from "./claude.ts";
 import {
   formatPlanLink,
   markdownToBlocks,
@@ -1014,7 +1014,7 @@ export function createSlackApp(
         return;
       }
       console.error("[slack] error:", err);
-      reportRunError(sentryClient, err);
+      reportClaudeError(sentryClient, err);
       // Mark the Thinking Steps card status:"error" (STS2-4.1 AC #1) BEFORE the
       // say() below — a UI-state signal only; reportClaudeError(sentryClient, err)
       // above remains the single log point for this error. Ordering matters: if
@@ -1268,7 +1268,7 @@ export function createSlackApp(
         return;
       }
       console.error("[slack] error:", err);
-      reportRunError(sentryClient, err);
+      reportClaudeError(sentryClient, err);
       // Mark the Thinking Steps card status:"error" (STS2-4.1 AC #1) BEFORE the
       // say() below — a UI-state signal only; reportClaudeError(sentryClient, err)
       // above remains the single log point for this error. Ordering matters: if
