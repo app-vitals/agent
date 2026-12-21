@@ -578,13 +578,12 @@ describeOrSkip("createAgent() — integration (real Postgres)", () => {
         "shipwright",
       ]);
       expect(await prisma.agentCronJob.count({ where: { agentId } })).toBe(0);
-      const envKeys = (
-        await prisma.agentEnv.findMany({ where: { agentId } })
-      ).map((e) => e.key);
-      expect(envKeys).toEqual(["ANTHROPIC_MODEL"]);
-      expect(
-        (await prisma.agentEnv.findMany({ where: { agentId } }))[0]?.source,
-      ).toBe("custom");
+      const envRows = await prisma.agentEnv.findMany({ where: { agentId } });
+      expect(envRows.map((e) => e.key).sort()).toEqual([
+        "ANTHROPIC_MODEL",
+        "SHIPWRIGHT_AGENT_RUNTIME",
+      ]);
+      expect(envRows.every((e) => e.source === "custom")).toBe(true);
 
       // A later reconcile does not touch it.
       const again = await templateReconcile.reconcile(agentId);
