@@ -2,8 +2,10 @@ import { describe, expect, it, spyOn } from "bun:test";
 import {
   createDispatchingRunner,
   type DispatchableRunner,
+  RUNTIME_ENV_KEY,
   resolveRuntime,
   RuntimeUnavailableError,
+  revertRemovedRuntimeEnv,
 } from "./dispatching-runner.ts";
 
 function fake(tag: string): DispatchableRunner {
@@ -29,6 +31,46 @@ describe("resolveRuntime", () => {
     expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
   });
+  it("warns only once for the same unknown value", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    for (let i = 0; i < 3; i++) {
+      expect(resolveRuntime({ SHIPWRIGHT_AGENT_RUNTIME: "warn-once-x" })).toBe(
+        "claude",
+      );
+    }
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+});
+
+describe("revertRemovedRuntimeEnv", () => {
+  it("deletes the key when the bundle drops it and the pod env had none", () => {
+    const env: Record<string, string | undefined> = {
+      [RUNTIME_ENV_KEY]: "codex",
+    };
+    expect(revertRemovedRuntimeEnv(true, {}, {}, env)).toEqual([
+      RUNTIME_ENV_KEY,
+    ]);
+    expect(RUNTIME_ENV_KEY in env).toBe(false);
+    expect(resolveRuntime(env)).toBe("claude");
+  });
+  it("restores the pod baseline when the bundle drops the key", () => {
+    const env: Record<string, string | undefined> = {
+      [RUNTIME_ENV_KEY]: "codex",
+    };
+    revertRemovedRuntimeEnv(true, {}, { [RUNTIME_ENV_KEY]: "claude" }, env);
+    expect(env[RUNTIME_ENV_KEY]).toBe("claude");
+  });
+  it("leaves the key alone when the bundle still has it or never had it", () => {
+    const env: Record<string, string | undefined> = {
+      [RUNTIME_ENV_KEY]: "codex",
+    };
+    expect(
+      revertRemovedRuntimeEnv(true, { [RUNTIME_ENV_KEY]: "codex" }, {}, env),
+    ).toEqual([]);
+    expect(revertRemovedRuntimeEnv(false, {}, {}, env)).toEqual([]);
+    expect(env[RUNTIME_ENV_KEY]).toBe("codex");
+  });
 });
 
 describe("createDispatchingRunner", () => {
@@ -39,5 +81,32 @@ describe("createDispatchingRunner", () => {
     });
     await expect(run("hi")).rejects.toBeInstanceOf(RuntimeUnavailableError);
     await expect(run("hi")).rejects.toThrow(/codex adapter/);
+  });
+  it("passes every runner argument through to the selected adapter", async () => {
+    let received: unknown[] = [];
+    const claude = (async (...args: unknown[]) => {
+      received = args;
+      return { result: "ok" };
+    }) as unknown as DispatchableRunner;
+    const run = createDispatchingRunner({
+      runners: { claude },
+      getEnv: () => ({}),
+    });
+    const onProgress = () => {};
+    const signal = new AbortController().signal;
+    const extraEnv = { FOO: "bar" };
+    const onEarlySessionId = () => {};
+    const args = [
+      "hi",
+      "session-1",
+      onProgress,
+      signal,
+      extraEnv,
+      onEarlySessionId,
+    ] as unknown as Parameters<DispatchableRunner>;
+    await run(...args);
+    expect(received).toHaveLength(6);
+    expect(received).toEqual([...args]);
+    for (let i = 0; i < args.length; i++) expect(received[i]).toBe(args[i]);
   });
 });

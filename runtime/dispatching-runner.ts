@@ -45,6 +45,25 @@ export function resolveRuntime(
   return DEFAULT_RUNTIME;
 }
 
+/**
+ * applyEnvToProcess only ever sets keys, so a runtime setting removed from the
+ * bundle would linger in process.env until restart. When the previous sync's
+ * bundle supplied it and this one does not, restore the pre-sync `baseline`
+ * value (the pod env) or delete it. Returns the key when reverted.
+ */
+export function revertRemovedRuntimeEnv(
+  previouslyInBundle: boolean,
+  bundleEnv: Record<string, string>,
+  baseline: Record<string, string | undefined>,
+  processEnv: Record<string, string | undefined> = process.env,
+): string[] {
+  if (!previouslyInBundle || RUNTIME_ENV_KEY in bundleEnv) return [];
+  const base = baseline[RUNTIME_ENV_KEY];
+  if (base === undefined) delete processEnv[RUNTIME_ENV_KEY];
+  else processEnv[RUNTIME_ENV_KEY] = base;
+  return [RUNTIME_ENV_KEY];
+}
+
 export interface DispatchingRunnerOptions {
   /** Adapter runners by runtime. A runtime with no entry fails when selected. */
   runners: Partial<Record<RuntimeKind, DispatchableRunner>>;
