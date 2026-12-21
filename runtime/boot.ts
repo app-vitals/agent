@@ -58,12 +58,9 @@ import {
   type ProgressCallback,
   setLiveClaudeConfig,
 } from "./claude.ts";
-import { bunExec, detectClaudeCodeVersion } from "./claude-version.ts";
-import {
-  createDispatchingRunner,
-  revertRemovedRuntimeEnv,
-} from "./dispatching-runner.ts";
+import { bunExec } from "./claude-version.ts";
 import { cleanupAfterDaysRef } from "./cleanup-after-days-ref.ts";
+import { detectRuntimeCliVersions } from "./cli-version.ts";
 import { SystemClock } from "./clock.ts";
 import { createConfig } from "./config.ts";
 import { createContextStampReader } from "./context-stamp.ts";
@@ -89,6 +86,10 @@ import {
   NoopCronRunReporter,
 } from "./cron-run-reporter.ts";
 import { reconcileCronTasks, type ScheduledEntry } from "./cron-sync.ts";
+import {
+  createDispatchingRunner,
+  revertRemovedRuntimeEnv,
+} from "./dispatching-runner.ts";
 import { markdownToSlack } from "./format.ts";
 import { applyGhRouting } from "./gh-routing.ts";
 import {
@@ -109,6 +110,7 @@ import {
 } from "./github-installations-reporter.ts";
 import {
   claudeVersionState,
+  cliVersionState,
   DEFAULT_HEALTH_PORT,
   markSlackConnected,
   markSlackDisconnected,
@@ -126,8 +128,8 @@ import {
   createRepoAccessTokenFor,
 } from "./repo-access-probe.ts";
 import {
-  RuntimeCredentialSource,
   createIgnoredBundleCredentialWarner,
+  RuntimeCredentialSource,
   withRuntimeCredentials,
 } from "./runtime-credentials.ts";
 import {
@@ -506,8 +508,14 @@ export async function startAgent(
   const healthPort = Number(
     process.env.SHIPWRIGHT_HEALTH_PORT ?? DEFAULT_HEALTH_PORT,
   );
-  claudeVersionState.version = await detectClaudeCodeVersion(bunExec);
-  console.log(`[agent] claude code version: ${claudeVersionState.version}`);
+  // Probe every CLI: the runtime is re-resolved per run, so a config sync can
+  // switch it live. claudeCodeVersion stays the Claude CLI's version; /health
+  // picks the active runtime's entry at read time.
+  const cliVersions = await detectRuntimeCliVersions(bunExec);
+  cliVersionState.versions = cliVersions;
+  claudeVersionState.version = cliVersions.claude;
+  console.log(`[agent] claude code version: ${cliVersions.claude}`);
+  console.log(`[agent] codex cli version: ${cliVersions.codex}`);
   startHealthServer(healthPort, slackClock);
   console.log(`[agent] health server on port ${healthPort}`);
 

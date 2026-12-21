@@ -1,7 +1,12 @@
 import type { Server } from "bun";
 import { Hono } from "hono";
 import { UNKNOWN_CLAUDE_CODE_VERSION } from "./claude-version.ts";
+import {
+  type RuntimeCliVersions,
+  selectActiveCliVersion,
+} from "./cli-version.ts";
 import { type Clock, SystemClock } from "./clock.ts";
+import { resolveRuntime } from "./dispatching-runner.ts";
 
 export interface SlackState {
   connected: boolean;
@@ -29,6 +34,17 @@ export interface ClaudeVersionState {
 export const claudeVersionState: ClaudeVersionState = {
   version: UNKNOWN_CLAUDE_CODE_VERSION,
 };
+
+export interface CliVersionState {
+  versions: Partial<RuntimeCliVersions>;
+}
+
+/**
+ * Every runtime's CLI version, probed at startup (set by boot.ts). /health
+ * picks the live runtime's entry on each request, so a config-sync runtime
+ * switch reports the right CLI without a restart.
+ */
+export const cliVersionState: CliVersionState = { versions: {} };
 
 /**
  * How long the Slack socket may stay down before /health reports unhealthy (500).
@@ -78,8 +94,8 @@ export function createHealthApp(): Hono {
 /**
  * Start a minimal HTTP health server for K8s liveness probes.
  *
- * GET /health → 200 { ok: true, slack: "connected" | "disconnected", claudeCodeVersion }
- *              → 500 { ok: false, slack: "disconnected", claudeCodeVersion } when
+ * GET /health → 200 { ok: true, slack: "connected" | "disconnected", claudeCodeVersion, runtime, cliVersion }
+ *              → 500 { ok: false, slack: "disconnected", claudeCodeVersion, runtime, cliVersion } when
  *                the socket has been down longer than `graceMs` (sustained wedge)
  * Every other route (including GET/POST /cron) → 404. Cron jobs run through the
  * in-process scheduler and `cron-run-now.ts`, never over HTTP.
@@ -101,6 +117,12 @@ export function startHealthServer(
       const url = new URL(req.url);
 
       if (url.pathname === "/health" && req.method === "GET") {
+        // claudeCodeVersion stays the Claude CLI; runtime + cliVersion follow
+        // the live runtime setting, read per request.
+        const active = selectActiveCliVersion(
+          cliVersionState.versions,
+          resolveRuntime(),
+        );
         const wedged =
           !slackState.connected &&
           slackState.downSince !== null &&
@@ -111,6 +133,8 @@ export function startHealthServer(
               ok: false,
               slack: "disconnected",
               claudeCodeVersion: claudeVersionState.version,
+              runtime: active.runtime,
+              cliVersion: active.version,
             },
             { status: 500 },
           );
@@ -119,6 +143,8 @@ export function startHealthServer(
           ok: true,
           slack: slackState.connected ? "connected" : "disconnected",
           claudeCodeVersion: claudeVersionState.version,
+          runtime: active.runtime,
+          cliVersion: active.version,
         });
       }
 

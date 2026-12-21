@@ -12,6 +12,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -640,6 +641,42 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         // failed: boot wraps the main runner in the dispatching runner.
         await b.waitFor("[boot-test] main runner failed:");
         expect(b.output()).toContain("no codex adapter is available");
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "probes both CLIs at boot and /health reports the active runtime's version",
+    async () => {
+      const stubBin = join(tmpRoot, "stub-bin");
+      mkdirSync(stubBin, { recursive: true });
+      const codexStub = join(stubBin, "codex");
+      writeFileSync(codexStub, '#!/bin/sh\necho "codex-cli 9.9.9"\n');
+      chmodSync(codexStub, 0o755);
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () =>
+          Response.json({
+            ...BUNDLE,
+            env: { ...BUNDLE.env, SHIPWRIGHT_AGENT_RUNTIME: "codex" },
+          }),
+      });
+      const b = bootAgent({
+        ...adminEnv(admin),
+        SHIPWRIGHT_AGENT_RUNTIME: "codex",
+        PATH: `${stubBin}:${process.env.PATH ?? ""}`,
+      });
+      try {
+        await b.waitFor("[agent] health server on port");
+        expect(b.output()).toContain("[agent] codex cli version: 9.9.9");
+        const res = await fetch(`http://127.0.0.1:${b.healthPort}/health`);
+        const body = await res.json();
+        expect(body.runtime).toBe("codex");
+        expect(body.cliVersion).toBe("9.9.9");
       } finally {
         b.proc.kill("SIGKILL");
         await b.exited;

@@ -158,6 +158,8 @@ describe.skipIf(!BASE_IMAGE)("agent base-image contract", () => {
       "psql --version",
       "redis-cli --version",
       "gitleaks version",
+      "claude --version",
+      "codex --version",
     ];
     for (const check of checks) {
       const run = docker([
@@ -266,6 +268,26 @@ describe("runtime Dockerfile", () => {
     );
     expect(dockerfile).toMatch(/^FROM base AS prod-deps$/m);
     expect(dockerfile).toMatch(/bun install --frozen-lockfile --production/);
+  });
+});
+
+describe("runtime Dockerfile CLI pins", () => {
+  const dockerfile = readFileSync(join(import.meta.dir, "Dockerfile"), "utf8");
+
+  test("pins and asserts both the Claude and Codex CLI versions", () => {
+    expect(dockerfile).toMatch(/^ARG CLAUDE_CODE_VERSION=\S+$/m);
+    expect(dockerfile).toMatch(/^ARG CODEX_VERSION=\S+$/m);
+    expect(dockerfile).toMatch(/@openai\/codex@\$\{CODEX_VERSION\}/);
+    expect(dockerfile).toMatch(/codex --version reported/);
+    expect(dockerfile).toMatch(/claude --version reported/);
+  });
+
+  test("Renovate tracks CODEX_VERSION", () => {
+    const renovate = readFileSync(
+      join(import.meta.dir, "..", "renovate.json"),
+      "utf8",
+    );
+    expect(renovate).toContain("ARG CODEX_VERSION=");
   });
 });
 
