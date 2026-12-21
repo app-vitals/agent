@@ -305,8 +305,35 @@ describe("codex events (fixtures)", () => {
     expect(run(createCodexAdapter(), false, [errs.warningItem])).toEqual([]);
   });
 
+  test("error items without a severity are non-fatal and only logged", () => {
+    const debug = spyOn(console, "debug").mockImplementation(() => {});
+    try {
+      expect(run(createCodexAdapter(), false, [errs.plainErrorItem])).toEqual(
+        [],
+      );
+      expect(debug).toHaveBeenCalledWith(
+        "[codex] non-fatal error item: Command failed hard",
+      );
+    } finally {
+      debug.mockRestore();
+    }
+  });
+
+  test("an error item after the final message keeps the run successful", () => {
+    const evs = run(createCodexAdapter(), false, [
+      JSON.stringify({
+        type: "item.completed",
+        item: { id: "item_m", type: "agent_message", text: "done" },
+      }),
+      errs.plainErrorItem,
+    ]);
+    const results = evs.filter((e) => e.kind === "result");
+    expect(results).toEqual([
+      { kind: "result", result: "done", isError: false },
+    ]);
+  });
+
   test.each([
-    ["error item", errs.fatalItem, false],
     ["turn.failed reset", errs.turnFailedTransient, true],
     ["turn.failed 503", errs.turnFailedOverloaded, true],
     [

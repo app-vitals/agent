@@ -11,7 +11,8 @@ export const warningItem: string = JSON.stringify({
   },
 });
 
-export const fatalItem: string = JSON.stringify({
+/** Error item with no severity field: still a non-fatal notice. */
+export const plainErrorItem: string = JSON.stringify({
   type: "item.completed",
   item: { id: "item_e", type: "error", message: "Command failed hard" },
 });

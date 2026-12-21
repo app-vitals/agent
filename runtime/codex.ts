@@ -190,8 +190,6 @@ interface CodexItem {
   type?: string;
   text?: string;
   message?: string;
-  severity?: string;
-  level?: string;
   server?: string;
   tool?: string;
 }
@@ -283,15 +281,11 @@ function _createInterpreter(
               kind: "turn",
               content: [{ type: "thinking", thinking: item.text ?? "" }],
             };
-          case "error": {
-            const message = item.message ?? "Codex error";
-            const severity = item.severity ?? item.level;
-            if (severity === "warning") {
-              _debug(`non-fatal warning: ${message}`);
-              return undefined;
-            }
-            return _errorResult(message);
-          }
+          case "error":
+            // Error items are non-fatal notices. Fatal conditions arrive as
+            // `turn.failed` or a top-level `error` event.
+            _debug(`non-fatal error item: ${item.message ?? "(no message)"}`);
+            return undefined;
           default: {
             const content = toolBlock(item);
             if (content.length > 0) return { kind: "turn", content };
