@@ -515,4 +515,15 @@ describeOrSkip("AgentEnvService source and tombstones (integration)", () => {
       service.patch(agentId, { SHIPWRIGHT_AGENT_RUNTIME: "gpt" }),
     ).rejects.toBeInstanceOf(UnprocessableEntityError);
   });
+
+  it("upsert() rejects a bad runtime and leaves existing vars untouched", async () => {
+    const agentId = await createAgent(prisma);
+    await service.upsert(agentId, { SHIPWRIGHT_AGENT_RUNTIME: "codex" });
+    await expect(
+      service.upsert(agentId, { SHIPWRIGHT_AGENT_RUNTIME: "gpt" }),
+    ).rejects.toBeInstanceOf(UnprocessableEntityError);
+    expect((await service.getByAgentId(agentId))?.env).toEqual({
+      SHIPWRIGHT_AGENT_RUNTIME: "codex",
+    });
+  });
 });

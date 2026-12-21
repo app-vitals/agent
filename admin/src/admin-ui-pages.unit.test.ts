@@ -5827,6 +5827,27 @@ describe("renderAgentDetailPage — Codex runtime", () => {
     expect(html).toContain('<option value="codex" selected>');
   });
 
+  test("shows a Codex model input and a secret Codex API key input", () => {
+    const html = render(
+      { CODEX_MODEL: "codex-model-x", CODEX_API_KEY: "***" },
+      [],
+    );
+    expect(html).toContain(
+      '<input type="hidden" name="key" value="CODEX_MODEL" />\n        <input type="hidden" name="secret" value="false" />',
+    );
+    expect(html).toMatch(
+      /id="agent-codex-model" name="value" type="text"[^>]*value="codex-model-x"/,
+    );
+    expect(html).toContain(
+      '<input type="hidden" name="key" value="CODEX_API_KEY" />\n        <input type="hidden" name="secret" value="true" />',
+    );
+    expect(html).toContain(
+      'id="agent-codex-api-key" name="value" type="password"',
+    );
+    // The masked value is never echoed back into the password input.
+    expect(html).not.toMatch(/id="agent-codex-api-key"[^>]*value="/);
+  });
+
   test("warns for runtime codex with a custom tool row", () => {
     const html = render({ SHIPWRIGHT_AGENT_RUNTIME: "codex" }, [CUSTOM_TOOL]);
     expect(html).toContain('id="codex-tool-rule-warning"');
