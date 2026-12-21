@@ -140,8 +140,10 @@ function fakeSpawner(scripts: Script[]): FakeSpawner {
   const enc = new TextEncoder();
   const spawner = ((cmd: string[]) => {
     const script = scripts[argvs.length];
-    if (!script) throw new Error(`unexpected spawn #${argvs.length + 1}`);
+    // Record before throwing so an unexpected extra spawn (a wrong retry) is
+    // visible in argvs even when the supervisor swallows the throw.
     argvs.push(cmd.slice(1));
+    if (!script) throw new Error(`unexpected spawn #${argvs.length}`);
     let resolveExited!: (code: number) => void;
     const exited = new Promise<number>((r) => {
       resolveExited = r;
@@ -250,6 +252,11 @@ describe.each(CASES)("adapter contract: $name", (c) => {
     expect(out.sessionId).toBe(c.successSessionId);
     expect(out.recoveredFromError).toBeUndefined();
     expect(h.store.get("k1")).toBe(c.successSessionId);
+    // Early init-line write plus the settle-time _saveSession write.
+    expect(h.writes).toEqual([
+      ["k1", c.successSessionId],
+      ["k1", c.successSessionId],
+    ]);
   });
 
   test("resume: a stored session id is resumed", async () => {
@@ -393,6 +400,8 @@ describe.each(CASES)("adapter contract: $name", (c) => {
     ]);
     await rejection(h.run("hi", "k1"));
     expect(h.store.get("k1")).toBe("sess-e");
+    // Two attempts, each: early init-line write plus settle-time error write.
+    expect(h.writes).toHaveLength(4);
   });
 
   test("session persistence: the early session id is written before the run settles", async () => {
