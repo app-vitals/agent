@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { SECRET_ENV_VARS } from "./secret-env-vars.ts";
+import { allSecretEnvVars, SECRET_ENV_VARS } from "./secret-env-vars.ts";
 
 describe("SECRET_ENV_VARS", () => {
   test("is a non-empty array", () => {
@@ -61,5 +61,12 @@ describe("SECRET_ENV_VARS", () => {
   test("has no duplicate entries", () => {
     const uniqueEntries = new Set(SECRET_ENV_VARS);
     expect(uniqueEntries.size).toBe(SECRET_ENV_VARS.length);
+  });
+});
+
+describe("additional secret env vars", () => {
+  test("CODEX_API_KEY is secret and not in the published tuple", () => {
+    expect(allSecretEnvVars()).toContain("CODEX_API_KEY");
+    expect(SECRET_ENV_VARS as readonly string[]).not.toContain("CODEX_API_KEY");
   });
 });

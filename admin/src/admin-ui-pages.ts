@@ -59,6 +59,13 @@ import {
 import type { ManualStep } from "./agent-deletion-checklist.ts";
 import type { GitHubAppPrimary } from "./agent-github-apps.ts";
 import {
+  AGENT_RUNTIMES,
+  CODEX_API_KEY_ENV_KEY,
+  CODEX_MODEL_ENV_KEY,
+  codexToolRuleWarning,
+  RUNTIME_ENV_KEY,
+} from "./agent-runtime-fields.ts";
+import {
   SOURCE_LABEL_CUSTOM,
   SOURCE_LABEL_TEMPLATE,
   sourceLabel,
@@ -2809,8 +2816,53 @@ export function renderAgentDetailPage(
       </div>
     </div>`;
 
-  const toolsSection = `<div class="card">
+  const codexWarning = codexToolRuleWarning(envVars, tools);
+  const runtimeValue =
+    envVars[RUNTIME_ENV_KEY] === "codex" ? "codex" : "claude";
+  const runtimeSection = agent.selfHosted
+    ? ""
+    : `<div class="card" id="agent-runtime">
+      <div class="card-title">Runtime</div>
+      <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/envs" style="margin-bottom:8px">
+        <input type="hidden" name="key" value="${RUNTIME_ENV_KEY}" />
+        <input type="hidden" name="secret" value="false" />
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label" for="agent-runtime-select">Runtime</label>
+            <select id="agent-runtime-select" name="value" class="form-input">
+              ${AGENT_RUNTIMES.map((r) => `<option value="${r}"${r === runtimeValue ? " selected" : ""}>${r}</option>`).join("")}
+            </select>
+          </div>
+          <button type="submit" class="btn btn-primary">Save</button>
+        </div>
+      </form>
+      <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/envs" style="margin-bottom:8px">
+        <input type="hidden" name="key" value="${CODEX_MODEL_ENV_KEY}" />
+        <input type="hidden" name="secret" value="false" />
+        <div class="form-row">
+          <div class="form-group" style="flex:1">
+            <label class="form-label" for="agent-codex-model">Codex model</label>
+            <input id="agent-codex-model" name="value" type="text" class="form-input" value="${escapeHtml(envVars[CODEX_MODEL_ENV_KEY] ?? "")}" placeholder="${CODEX_MODEL_ENV_KEY}" required />
+          </div>
+          <button type="submit" class="btn btn-primary">Save</button>
+        </div>
+      </form>
+      <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/envs" style="margin-bottom:8px">
+        <input type="hidden" name="key" value="${CODEX_API_KEY_ENV_KEY}" />
+        <input type="hidden" name="secret" value="true" />
+        <div class="form-row">
+          <div class="form-group" style="flex:1">
+            <label class="form-label" for="agent-codex-api-key">Codex API key</label>
+            <input id="agent-codex-api-key" name="value" type="password" class="form-input" autocomplete="off" placeholder="${envVars[CODEX_API_KEY_ENV_KEY] ? "Set — enter a new value to replace" : CODEX_API_KEY_ENV_KEY}" required />
+          </div>
+          <button type="submit" class="btn btn-primary">Save</button>
+        </div>
+      </form>
+    </div>`;
+
+  const toolsSection = `${runtimeSection}<div class="card">
       <div class="card-title">Tools</div>
+      ${codexWarning ? `<div class="alert alert-warning" id="codex-tool-rule-warning">${escapeHtml(codexWarning)}</div>` : ""}
       <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/tools" style="margin-bottom:16px">
         <div class="form-row">
           <div class="form-group" style="flex:1">

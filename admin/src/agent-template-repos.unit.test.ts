@@ -5,6 +5,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { AGENT_TEMPLATE_ITEM_KINDS } from "./agent-template-items.ts";
 import { mergeTemplateLayers } from "./agent-template-merge.ts";
 import {
   appliedRepos,
@@ -13,7 +14,6 @@ import {
   repoNameCollides,
   repoSource,
 } from "./agent-template-repos.ts";
-import { AGENT_TEMPLATE_ITEM_KINDS } from "./agent-template-items.ts";
 import { normalizeTemplateItem } from "./agent-templates.ts";
 import { UnprocessableEntityError } from "./errors.ts";
 

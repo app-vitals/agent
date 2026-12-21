@@ -7,6 +7,7 @@
  */
 
 import type { PrismaClient } from "../prisma/client/client.ts";
+import { assertValidRuntimeSelector } from "./agent-runtime-fields.ts";
 import {
   AnthropicCredentialsBlockedError,
   anthropicCredentialKeysIn,
@@ -99,6 +100,7 @@ export class AgentEnvService {
       throw new UnprocessableEntityError("agent not found");
     }
     this.assertNoBlockedCredentials(agent, env);
+    assertValidRuntimeSelector(env);
 
     const now = this.clock.now();
     const keys = Object.keys(env);
@@ -168,6 +170,7 @@ export class AgentEnvService {
       throw new UnprocessableEntityError("agent not found");
     }
     this.assertNoBlockedCredentials(agent, env);
+    assertValidRuntimeSelector(env);
 
     const now = this.clock.now();
     await this.prisma.$transaction(

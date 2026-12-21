@@ -12,9 +12,9 @@ import {
   sealTemplateItemPayload,
 } from "./agent-template-items.ts";
 import {
-  maskMcpServerPayload,
   type McpServerRowFields,
   type McpServerRowState,
+  maskMcpServerPayload,
   mcpServerRowFieldsOf,
   normalizeMcpServerTemplateItem,
   planTemplateMcpServers,

@@ -16,8 +16,8 @@
  */
 
 import { expect, test } from "@playwright/test";
-import { AGENTS, EMAILS } from "./constants.ts";
 import { expectRetiredUrlsRedirect, expectSixTabs } from "./agent-tabs.ts";
+import { AGENTS, EMAILS } from "./constants.ts";
 import { RealHarness } from "./fixture.ts";
 
 test.describe.configure({ mode: "serial" });

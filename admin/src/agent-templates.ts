@@ -25,23 +25,15 @@ import { z } from "zod";
 import type { PrismaClient } from "../prisma/client/client.ts";
 import type { AccountImageService } from "./account-images.ts";
 import { requireSettingAccount } from "./account-scoped-settings.ts";
-import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
-import { getTemplateField } from "./agent-template-fields.ts";
 import { CREDENTIAL_ROUTE_KINDS } from "./agent-credential-routes.ts";
 import { MCP_TRANSPORTS } from "./agent-mcp-server-contract.ts";
+import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import {
   maskCredentialRoutePayload,
   normalizeCredentialRouteTemplateItem,
   sealCredentialRouteLiteralKeepingMasked,
 } from "./agent-template-credential-routes.ts";
-import {
-  MCP_TEMPLATE_AUTH_TYPES,
-  maskMcpServerPayload,
-  normalizeMcpServerTemplateItem,
-  sealMcpCredentialsKeepingMasked,
-} from "./agent-template-mcp-servers.ts";
-import { assertTemplateMemberKey } from "./agent-template-members.ts";
-import { assertTemplateRepoKey } from "./agent-template-repos.ts";
+import { getTemplateField } from "./agent-template-fields.ts";
 import {
   AGENT_TEMPLATE_ITEM_KINDS,
   type AgentTemplateItemKind,
@@ -55,6 +47,14 @@ import {
   TEMPLATE_SETTING_KEYS,
   type TemplateItemPayload,
 } from "./agent-template-items.ts";
+import {
+  MCP_TEMPLATE_AUTH_TYPES,
+  maskMcpServerPayload,
+  normalizeMcpServerTemplateItem,
+  sealMcpCredentialsKeepingMasked,
+} from "./agent-template-mcp-servers.ts";
+import { assertTemplateMemberKey } from "./agent-template-members.ts";
+import { assertTemplateRepoKey } from "./agent-template-repos.ts";
 import type { AgentPhaseMethodologyServiceLike } from "./api.ts";
 import {
   ConflictError,

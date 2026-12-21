@@ -9,8 +9,8 @@
  */
 
 import { expect, test } from "@playwright/test";
-import { ACCOUNTS, AGENTS, AUDIT_EVENTS, EMAILS } from "./constants.ts";
 import { expectRetiredUrlsRedirect, expectSixTabs } from "./agent-tabs.ts";
+import { ACCOUNTS, AGENTS, AUDIT_EVENTS, EMAILS } from "./constants.ts";
 import { RealHarness } from "./fixture.ts";
 
 test.describe.configure({ mode: "serial" });

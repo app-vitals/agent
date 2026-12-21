@@ -18,6 +18,7 @@
 
 import { generateKeyPairSync } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { expectRetiredUrlsRedirect, expectSixTabs } from "./agent-tabs.ts";
 import {
   ACCOUNTS,
   AGENTS,
@@ -27,7 +28,6 @@ import {
   IMAGES,
   THREADS,
 } from "./constants.ts";
-import { expectRetiredUrlsRedirect, expectSixTabs } from "./agent-tabs.ts";
 import { RealHarness } from "./fixture.ts";
 
 test.describe.configure({ mode: "serial" });
