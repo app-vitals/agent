@@ -277,6 +277,114 @@ describe("createRunSupervisor", () => {
     });
   });
 
+  test("accumulated usage with no result cost is priced from the pricing table", async () => {
+    const turn = (model: string) =>
+      JSON.stringify({
+        t: "turn",
+        mid: `m-${model}`,
+        model,
+        usage: { input_tokens: 1_000_000, output_tokens: 1_000_000 },
+      });
+    const unknown = harness([() => finishedProc([turn("m"), ok("hi")])], {
+      adapter: {
+        ...fakeAdapter,
+        interpretLine: (l) => {
+          const e = fakeInterpret(l);
+          const p = JSON.parse(l);
+          return e?.kind === "turn" ? { ...e, model: p.model } : e;
+        },
+      },
+    });
+    const unknownOut = await unknown.run("hello");
+    expect(unknownOut.totalCostUsd).toBe(0);
+    const gpt = harness([() => finishedProc([turn("gpt-5"), ok("hi")])], {
+      adapter: {
+        ...fakeAdapter,
+        interpretLine: (l) => {
+          const e = fakeInterpret(l);
+          const p = JSON.parse(l);
+          return e?.kind === "turn" ? { ...e, model: p.model } : e;
+        },
+      },
+    });
+    const out = await gpt.run("hello");
+    expect(out.totalCostUsd).toBeCloseTo(11.25, 6);
+    expect(out.modelUsage?.["gpt-5"]?.costUSD).toBeCloseTo(11.25, 6);
+    expect(out.usage?.input_tokens).toBe(1_000_000);
+  });
+
+  test("accumulated cache tokens are priced at the read and creation rates", async () => {
+    const h = harness(
+      [
+        () =>
+          finishedProc([
+            JSON.stringify({
+              t: "turn",
+              mid: "m-1",
+              model: "gpt-5",
+              usage: {
+                input_tokens: 1_000_000,
+                output_tokens: 0,
+                cache_read_input_tokens: 1_000_000,
+                cache_creation_input_tokens: 1_000_000,
+              },
+            }),
+            JSON.stringify({ t: "result", text: "hi" }),
+          ]),
+      ],
+      {
+        adapter: {
+          ...fakeAdapter,
+          interpretLine: (l) => {
+            const e = fakeInterpret(l);
+            const p = JSON.parse(l);
+            return e?.kind === "turn" ? { ...e, model: p.model } : e;
+          },
+        },
+      },
+    );
+    const out = await h.run("hello");
+    // input 1.25 + cache read 1.25 * 0.1 + cache creation 1.25 * 1.25
+    expect(out.totalCostUsd).toBeCloseTo(1.25 + 0.125 + 1.5625, 6);
+    expect(out.usage?.cache_read_input_tokens).toBe(1_000_000);
+    expect(out.usage?.cache_creation_input_tokens).toBe(1_000_000);
+  });
+
+  test("a createLineInterpreter adapter gets the built args and its multi-event output is fully consumed", async () => {
+    const received: (readonly string[])[] = [];
+    const interpretLine = mock(() => {
+      throw new Error("stateless interpretLine must not be used");
+    });
+    const h = harness([() => finishedProc(["x"])], {
+      adapter: {
+        ...fakeAdapter,
+        interpretLine,
+        createLineInterpreter: (args) => {
+          received.push(args);
+          return () => [
+            { kind: "turn", messageId: "m-1", model: "gpt-5" },
+            { kind: "result", result: "multi", isError: false },
+          ];
+        },
+      },
+    });
+    const out = await h.run("hello");
+    expect(received).toEqual([["hello"]]);
+    expect(interpretLine).not.toHaveBeenCalled();
+    expect(out.result).toBe("multi");
+    expect(out.streamIncomplete).toBeFalsy();
+    expect(out.modelUsage).toBeUndefined();
+  });
+
+  test("a clean exit with no result event returns streamIncomplete", async () => {
+    const h = harness([
+      () => finishedProc([JSON.stringify({ t: "init", id: "s-cut" })]),
+    ]);
+    const out = await h.run("hello");
+    expect(out.streamIncomplete).toBe(true);
+    expect(out.result).toBe("");
+  });
+
   test("a clean run with no result usage and no turn usage leaves modelUsage undefined", async () => {
     const h = harness([() => finishedProc([ok("hi")])]);
     const out = await h.run("hello");
