@@ -210,6 +210,19 @@ describe("runEntrypoint — happy path", () => {
     expect(appliedEnv.CODEX_HOME).toBe(codexCalls[0].linkPath);
   });
 
+  it("keeps an operator-set CODEX_HOME", async () => {
+    const configClient = new RecordedAgentConfigClient({
+      ...SAMPLE_CONFIG,
+      env: { ...SAMPLE_CONFIG.env, CODEX_HOME: "/custom/codex" },
+    });
+    const { deps, appliedEnv } = makeDeps(configClient);
+    deps.symlinkDotCodex = () => {};
+
+    await runEntrypoint(deps);
+
+    expect(appliedEnv.CODEX_HOME).toBe("/custom/codex");
+  });
+
   it("calls setupGitHubAuth", async () => {
     const configClient = new RecordedAgentConfigClient(SAMPLE_CONFIG);
     const { deps, githubAuthCalled } = makeDeps(configClient);

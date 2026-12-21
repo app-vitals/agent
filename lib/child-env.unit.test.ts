@@ -377,6 +377,19 @@ describe("buildChildEnv runtime scoping", () => {
     PATH: "/bin",
   };
 
+  test.each([["Codex"], [" codex "], ["CODEX"]])(
+    "selector %p is normalized like resolveRuntime",
+    (runtime) => {
+      const child = buildChildEnv({
+        ...base,
+        SHIPWRIGHT_AGENT_RUNTIME: runtime,
+      });
+      expect(child.CODEX_API_KEY).toBe("c");
+      expect(child.CODEX_HOME).toBe("/home/.codex");
+      expect(child.ANTHROPIC_API_KEY).toBeUndefined();
+    },
+  );
+
   test("codex runtime keeps the Codex vars and drops the Anthropic keys", () => {
     const child = buildChildEnv({ ...base, SHIPWRIGHT_AGENT_RUNTIME: "codex" });
     expect(child.CODEX_API_KEY).toBe("c");
