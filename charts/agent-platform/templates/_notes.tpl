@@ -114,9 +114,10 @@ Chat service access:
 
 Provision your first agent:
   No agent exists yet — agents are created at runtime, not by this chart.
-  Open the admin console and create one at /admin/agents/new. Set its Claude
-  credential (ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN) there — this chart
-  does not provision deployment-wide Claude credentials.
+  Open the admin console and create one at /admin/agents/new. Set the
+  credential for its runtime there: ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN
+  for Claude, CODEX_API_KEY for Codex. This chart does not provision
+  deployment-wide runtime credentials.
 {{- end }}
 
 {{- if and .Values.admin.enabled (eq .Values.auth.mode "open") }}

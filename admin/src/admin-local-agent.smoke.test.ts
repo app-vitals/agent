@@ -1107,6 +1107,43 @@ describe("admin UI — new local agent create flow", () => {
     );
   });
 
+  it("agentRuntime=codex stores the runtime, model and a secret Codex key", async () => {
+    const { deps, calls } = makeProvisioningDeps();
+    const res = await postAgent(deps, {
+      name: "codex-agent",
+      type: TYPE,
+      agentRuntime: "codex",
+      codexApiKey: "cx-secret",
+      codexModel: "gpt-x",
+    });
+    expect(res.status).toBe(302);
+    const patch = calls.envPatches[0];
+    expect(patch?.env.SHIPWRIGHT_AGENT_RUNTIME).toBe("codex");
+    expect(patch?.env.CODEX_MODEL).toBe("gpt-x");
+    expect(patch?.env.CODEX_API_KEY).toBe("cx-secret");
+    expect(patch?.secretKeys?.has("CODEX_API_KEY")).toBe(true);
+    expect(res.headers.get("Location") ?? "").not.toContain("cx-secret");
+  });
+
+  it("agentRuntime=claude behaves as today", async () => {
+    const { deps, calls } = makeProvisioningDeps();
+    await postAgent(deps, { name: "c", type: TYPE, agentRuntime: "claude" });
+    expectOnlyDefaultEnv(calls.envPatches);
+  });
+
+  it("an unknown agentRuntime redirects back with an error", async () => {
+    const { deps } = makeProvisioningDeps();
+    const res = await postAgent(deps, {
+      name: "bad",
+      type: TYPE,
+      agentRuntime: "gemini",
+    });
+    expect(res.status).toBe(302);
+    expect(decodeURIComponent(res.headers.get("Location") ?? "")).toContain(
+      "agentRuntime must be one of",
+    );
+  });
+
   it("all-skipped baseline — no Slack/GitHub/Anthropic fields — redirects to detail page exactly as before (regression guard)", async () => {
     const { deps, calls } = makeProvisioningDeps();
     const res = await postAgent(deps, {

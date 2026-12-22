@@ -7816,6 +7816,13 @@ export interface components {
             restrictSlackToMembersRaw?: string;
             claudeCodeOauthToken?: string;
             anthropicApiKey?: string;
+            /**
+             * @example codex
+             * @enum {string}
+             */
+            agentRuntime?: "claude" | "codex";
+            codexApiKey?: string;
+            codexModel?: string;
             /** @example acct_123 */
             accountId?: string;
             /**

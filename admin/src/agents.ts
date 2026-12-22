@@ -30,7 +30,6 @@ import {
   policyIntegerError,
 } from "./agent-policy-validators.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
-import { RUNTIME_ENV_KEY } from "./agent-runtime-fields.ts";
 import { TEMPLATE_MEMBERS_RECORD_KEY } from "./agent-template-members.ts";
 import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import {
@@ -39,6 +38,12 @@ import {
 } from "./agent-template-repos.ts";
 import type { AgentToolService } from "./agent-tools.ts";
 import type { ToolsTokenEnsurer } from "./agent-tools-token.ts";
+import {
+  AGENT_RUNTIMES,
+  CODEX_API_KEY_ENV_KEY,
+  CODEX_MODEL_ENV_KEY,
+  RUNTIME_ENV_KEY,
+} from "./agent-runtime-fields.ts";
 import {
   ANTHROPIC_CREDENTIAL_KEYS,
   ANTHROPIC_CREDENTIALS_BLOCKED_CODE,
@@ -969,6 +974,15 @@ export interface CreateAgentFormInput {
   claudeCodeOauthToken: string | undefined;
   anthropicApiKey: string | undefined;
   /**
+   * Agent runtime (SHIPWRIGHT_AGENT_RUNTIME): `claude` (default) or `codex`.
+   * Distinct from `runtime` above, which is the deployment placement.
+   */
+  agentRuntime?: string;
+  /** Codex API key; stored as the secret CODEX_API_KEY. Only used for `codex`. */
+  codexApiKey?: string;
+  /** Codex model; stored as CODEX_MODEL. Only used for `codex`. */
+  codexModel?: string;
+  /**
    * Owning Account (SSP-4.1). Service-level input only — callers must
    * resolve it from the authenticated principal, never from a request body.
    * When set, the account's status and maxAgents quota are enforced
@@ -1041,6 +1055,7 @@ type CreateAgentErrorCode =
   | "account_required"
   | "member_account_unresolved"
   | "member_not_permitted"
+  | "invalid_agent_runtime"
   | typeof ANTHROPIC_CREDENTIALS_BLOCKED_CODE;
 
 type CreateAgentResult =
@@ -1255,6 +1270,17 @@ export async function createAgent(
   // leaving an agent row with no workload behind it.
   if (inCluster && !deps.provisioner.canProvision) {
     return { ok: false, errorCode: "provisioning_disabled" };
+  }
+
+  if (
+    input.agentRuntime !== undefined &&
+    !AGENT_RUNTIMES.includes(input.agentRuntime)
+  ) {
+    return {
+      ok: false,
+      errorCode: "invalid_agent_runtime",
+      errorMessage: `agentRuntime must be one of: ${AGENT_RUNTIMES.join(", ")}`,
+    };
   }
 
   // WIF-2.1: federated (in-cluster) agents must never carry Anthropic
@@ -1676,6 +1702,13 @@ export async function createAgent(
   }
   if (input.anthropicApiKey) {
     initialEnv.ANTHROPIC_API_KEY = input.anthropicApiKey;
+  }
+  if (input.agentRuntime === "codex") {
+    initialEnv[RUNTIME_ENV_KEY] = "codex";
+    delete initialEnv.ANTHROPIC_MODEL;
+    if (input.codexModel) initialEnv[CODEX_MODEL_ENV_KEY] = input.codexModel;
+    if (input.codexApiKey)
+      initialEnv[CODEX_API_KEY_ENV_KEY] = input.codexApiKey;
   }
   await deps.agentEnvService.patch(
     agent.id,

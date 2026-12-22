@@ -64,6 +64,7 @@ import {
   RUNTIME_DEFINITIONS,
   RUNTIME_ENV_KEY,
   type RuntimeFieldView,
+  runtimeFields,
   runtimeFieldViews,
 } from "./agent-runtime-fields.ts";
 import {
@@ -780,6 +781,34 @@ export function renderNewLocalAgentPage(
             Stored as the agent's <span class="mono">ANTHROPIC_API_KEY</span>.
           </p>
         </div>`;
+  // Agent runtime selector: each runtime's credential fields come from the
+  // per-runtime table and are shown only while that runtime is selected.
+  const runtimeToggle =
+    "document.querySelectorAll('[data-runtime-fields]').forEach(function(e){e.style.display=e.getAttribute('data-runtime-fields')===(document.querySelector('input[name=agentRuntime]:checked')||{}).value?'block':'none'})";
+  const runtimeOptions = RUNTIME_DEFINITIONS.map(
+    (r) =>
+      `<label style="margin-right:16px"><input type="radio" name="agentRuntime" value="${escapeHtml(r.id)}"${r.id === "claude" ? " checked" : ""} onchange="${runtimeToggle}" /> ${escapeHtml(r.label)}</label>`,
+  ).join("");
+  const codexFieldsHtml = runtimeFields("codex")
+    .map((f) => {
+      const name = f.secret ? "codexApiKey" : "codexModel";
+      return `<div class="form-group">
+          <label class="form-label" for="${name}">${escapeHtml(f.label)} (optional)</label>
+          <input id="${name}" name="${name}" type="${f.secret ? "password" : "text"}" class="form-input" placeholder="${escapeHtml(f.placeholder ?? "")}" />
+          <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Stored as the agent's <span class="mono">${escapeHtml(f.key)}</span>.</p>
+        </div>`;
+    })
+    .join("\n");
+  const agentRuntimeFields = `        <div class="form-group">
+          <label class="form-label" for="agentRuntime">Agent runtime</label>
+          <div id="agentRuntime">${runtimeOptions}</div>
+        </div>
+        <div data-runtime-fields="claude">
+${claudeCredentialFields}
+        </div>
+        <div data-runtime-fields="codex" style="display:none">
+${codexFieldsHtml}
+        </div>`;
   // Whether the admin service can actually create cluster resources. When it
   // can't (NoopAgentProvisioner — SHIPWRIGHT_K8S_PROVISIONING unset), offering
   // "in-cluster" would silently produce an agent row with no pod, so the option
@@ -815,7 +844,7 @@ export function renderNewLocalAgentPage(
       <ul style="font-size:13px;color:var(--vos-text-muted);margin-left:20px">
         ${opts?.slackConfigTokenStored ? "" : "<li>A Slack App Configuration Token</li>"}
         <li>A GitHub org with an App, or a personal access token (PAT)</li>
-        <li>A Claude API key or OAuth token</li>
+        <li>A credential for the runtime you pick: a Claude API key or OAuth token, or a Codex API key</li>
       </ul>
     </div>`
     : "";
@@ -955,7 +984,7 @@ export function renderNewLocalAgentPage(
           ></textarea>
           <p style="font-size:12px;color:var(--vos-text-muted);margin-top:4px">Format: <span class="mono">org/repo</span></p>
         </div>
-        ${claudeCredentialFields}
+        ${agentRuntimeFields}
         ${envOverridesHtml}
         </section>
         <section data-form-section="access" aria-labelledby="section-access">

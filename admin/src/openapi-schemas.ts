@@ -247,6 +247,17 @@ export const CreateAgentBodySchema = z
     claudeCodeOauthToken: z.string().optional(),
     anthropicApiKey: z.string().optional(),
     /**
+     * Agent runtime the agent runs on (stored as SHIPWRIGHT_AGENT_RUNTIME).
+     * Distinct from `runtime`, the deployment placement. Defaults to `claude`.
+     */
+    agentRuntime: z.enum(["claude", "codex"]).optional().openapi({
+      example: "codex",
+    }),
+    /** Codex API key (stored encrypted as CODEX_API_KEY, never returned). Used with agentRuntime `codex`. */
+    codexApiKey: z.string().optional(),
+    /** Codex model (stored as CODEX_MODEL). Used with agentRuntime `codex`. */
+    codexModel: z.string().optional(),
+    /**
      * Account for the new agent. Platform admins only: with one account it is
      * used when omitted, with several it must be given. Ignored for account
      * owners, whose agents always go to their own account.
