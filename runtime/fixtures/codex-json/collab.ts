@@ -53,3 +53,43 @@ export const failedSpawn: string[] = [
   init,
   ...spawn("item_1", "Run $shipwright:code-reviewer", "failed"),
 ];
+
+const mcp = (type: string, item: Record<string, unknown>) =>
+  JSON.stringify({
+    type,
+    item: { type: "mcp_tool_call", server: "multi_agent_v1", ...item },
+  });
+
+/**
+ * The same spawn + wait surfaced as `mcp_tool_call` items on the
+ * `multi_agent_v1` server, with the spawn prompt in `arguments`.
+ */
+export const mcpSpawnAndWait: string[] = [
+  init,
+  mcp("item.started", {
+    id: "item_1",
+    tool: "spawn_agent",
+    arguments: { prompt: "Run $shipwright:code-reviewer on this diff" },
+    status: "in_progress",
+  }),
+  mcp("item.completed", {
+    id: "item_1",
+    tool: "spawn_agent",
+    arguments: { prompt: "Run $shipwright:code-reviewer on this diff" },
+    status: "completed",
+  }),
+  mcp("item.started", {
+    id: "item_2",
+    tool: "spawn_agent",
+    arguments: JSON.stringify({ prompt: "Implement the change" }),
+    status: "in_progress",
+  }),
+  mcp("item.completed", {
+    id: "item_2",
+    tool: "spawn_agent",
+    arguments: JSON.stringify({ prompt: "Implement the change" }),
+    status: "completed",
+  }),
+  mcp("item.started", { id: "item_3", tool: "wait", status: "in_progress" }),
+  mcp("item.completed", { id: "item_3", tool: "wait", status: "completed" }),
+];

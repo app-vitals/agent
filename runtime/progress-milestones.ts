@@ -106,15 +106,18 @@ export function neutralToolName(
   server?: string,
   tool?: string,
 ): string | undefined {
+  if (
+    itemType === "collab_tool_call" ||
+    (itemType === "mcp_tool_call" && server === "multi_agent_v1")
+  ) {
+    if (tool === "spawn_agent") return "Agent";
+    if (tool === "wait") return "AgentWait";
+    if (itemType === "collab_tool_call") return undefined;
+  }
   if (itemType === "mcp_tool_call") {
     const part = (v: string | undefined) =>
       (v ?? "unknown").replace(/[^A-Za-z0-9_-]/g, "_");
     return `mcp__${part(server)}__${part(tool)}`;
-  }
-  if (itemType === "collab_tool_call") {
-    if (tool === "spawn_agent") return "Agent";
-    if (tool === "wait") return "AgentWait";
-    return undefined;
   }
   return itemType ? ITEM_TOOL_NAMES[itemType] : undefined;
 }

@@ -216,10 +216,17 @@ describe("neutralToolName", () => {
     ).toBeUndefined();
   });
 
-  test("mcp_tool_call on server multi_agent_v1 keeps its MCP name", () => {
+  test("mcp_tool_call on server multi_agent_v1 maps spawn/wait like collab", () => {
     expect(
       neutralToolName("mcp_tool_call", "multi_agent_v1", "spawn_agent"),
-    ).toBe("mcp__multi_agent_v1__spawn_agent");
+    ).toBe("Agent");
+    expect(neutralToolName("mcp_tool_call", "multi_agent_v1", "wait")).toBe(
+      "AgentWait",
+    );
+    // Other multi_agent_v1 tools keep their MCP name (generic phase).
+    expect(
+      neutralToolName("mcp_tool_call", "multi_agent_v1", "close_agent"),
+    ).toBe("mcp__multi_agent_v1__close_agent");
   });
 
   test("non-tool kinds have no name", () => {

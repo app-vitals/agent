@@ -545,6 +545,21 @@ describe("codex events (fixtures)", () => {
       expect(blocks[0]?.input).toEqual({ subagent_type: "general-purpose" });
     });
 
+    test("multi_agent_v1 MCP spawns and wait map like collab items", () => {
+      const blocks = dispatchBlocks(collab.mcpSpawnAndWait);
+      expect(blocks.map((b) => b.name)).toEqual([
+        "Agent",
+        "Agent",
+        "AgentWait",
+      ]);
+      expect(
+        blocks.map(
+          (b) => (b.input as { subagent_type?: string })?.subagent_type,
+        ),
+      ).toEqual(["shipwright:code-reviewer", "general-purpose", undefined]);
+      expect(JSON.stringify(blocks)).not.toContain("diff");
+    });
+
     test("a failed spawn records no dispatch and the prompt never leaves the adapter", () => {
       expect(dispatchBlocks(collab.failedSpawn)).toEqual([]);
       const json = JSON.stringify(dispatchBlocks(collab.twoSpawns));

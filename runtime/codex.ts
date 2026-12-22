@@ -219,6 +219,8 @@ interface CodexItem {
   tool?: string;
   prompt?: string;
   status?: string;
+  /** MCP call arguments; a `multi_agent_v1` spawn carries its prompt here. */
+  arguments?: unknown;
 }
 
 /** Subagent type used when a spawn prompt names no `$plugin:skill`. */
@@ -232,6 +234,21 @@ const SKILL_MENTION = /\$([A-Za-z0-9_-]+:[A-Za-z0-9_-]+)/;
  */
 function _subagentType(prompt: string | undefined): string {
   return SKILL_MENTION.exec(prompt ?? "")?.[1] ?? DEFAULT_SUBAGENT_TYPE;
+}
+
+/** Spawn prompt: a collab item's `prompt`, or an MCP spawn's `arguments.prompt`. */
+function _spawnPrompt(item: CodexItem): string | undefined {
+  if (typeof item.prompt === "string") return item.prompt;
+  let args = item.arguments;
+  if (typeof args === "string") {
+    try {
+      args = JSON.parse(args);
+    } catch {
+      return undefined;
+    }
+  }
+  const prompt = (args as { prompt?: unknown } | null | undefined)?.prompt;
+  return typeof prompt === "string" ? prompt : undefined;
 }
 
 function _toolName(item: CodexItem): string | undefined {
@@ -268,13 +285,14 @@ function _createInterpreter(
   let threadId = "";
   let turnIndex = 0;
 
-  // A collab item arrives as started then completed; report each id once.
+  // A subagent item arrives as started then completed; report each id once.
   const reportedCollab = new Set<string>();
 
   const toolBlock = (item: CodexItem, completed: boolean): ContentBlock[] => {
     const name = _toolName(item);
     if (!name || !item.id) return [];
-    if (item.type === "collab_tool_call") {
+    // Subagent items (`collab_tool_call`, or an MCP call on `multi_agent_v1`).
+    if (name === "Agent" || name === "AgentWait") {
       const spawn = name === "Agent";
       // A spawn counts when it completes (a failed one never ran); a wait
       // is progress only, so the first sighting is enough.
@@ -287,7 +305,7 @@ function _createInterpreter(
             type: "tool_use",
             id: item.id,
             name,
-            input: { subagent_type: _subagentType(item.prompt) },
+            input: { subagent_type: _subagentType(_spawnPrompt(item)) },
           },
         ];
     }
