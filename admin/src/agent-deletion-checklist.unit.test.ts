@@ -37,6 +37,15 @@ describe("buildManualStepsChecklist — named keys", () => {
     expect(steps[0].key).toBe("CLAUDE_CODE_OAUTH_TOKEN");
     expect(steps[0].message).toContain("claude auth logout");
   });
+
+  it("produces a revoke instruction for CODEX_API_KEY", () => {
+    const steps = buildManualStepsChecklist([
+      { key: "CODEX_API_KEY", secret: true },
+    ]);
+    expect(steps).toHaveLength(1);
+    expect(steps[0].key).toBe("CODEX_API_KEY");
+    expect(steps[0].message).toContain("OpenAI platform API keys page");
+  });
 });
 
 describe("buildManualStepsChecklist — excluded Slack keys", () => {
