@@ -5,6 +5,8 @@ import { join } from "node:path";
 import {
   AGENTS_MD_HEADER,
   assembleAgentsMd,
+  MODEL_TIERS,
+  MODEL_TIERS_SECTION,
   seedCodexGlobalAgentsMd,
   writeAgentsMd,
 } from "./agents-md.ts";
@@ -121,7 +123,33 @@ describe("assembleAgentsMd", () => {
   test("tolerates a missing CLAUDE.md", () => {
     seedAll();
     const out = assembleAgentsMd({ workspaceDir: dir });
-    expect(out.endsWith("VOICE-BODY\n")).toBe(true);
+    expect(out.endsWith(`VOICE-BODY\n\n${MODEL_TIERS_SECTION}\n`)).toBe(true);
+  });
+
+  test("appends the Model tiers section after CLAUDE.md prose", () => {
+    seedAll();
+    put("CLAUDE.md", "CLAUDE-PROSE");
+    const out = assembleAgentsMd({ workspaceDir: dir });
+    expect(out.indexOf("CLAUDE-PROSE")).toBeLessThan(
+      out.indexOf("## Model tiers"),
+    );
+    expect(out.split("## Model tiers").length - 1).toBe(1);
+  });
+
+  test("MODEL_TIERS maps each Claude tier to a Codex slug", () => {
+    expect(MODEL_TIERS).toEqual({
+      haiku: "gpt-6-luna",
+      sonnet: "gpt-6.2-sol",
+      opus: "gpt-6.3-astra",
+    });
+  });
+
+  test("section lists every tier and explains pass-through", () => {
+    for (const [tier, slug] of Object.entries(MODEL_TIERS)) {
+      expect(MODEL_TIERS_SECTION).toContain(`| ${tier} | ${slug} |`);
+    }
+    expect(MODEL_TIERS_SECTION).toContain("passes through unchanged");
+    expect(MODEL_TIERS_SECTION).toContain("looked up in this table");
   });
 
   test("header says it is generated each run and what to edit", () => {
@@ -158,6 +186,24 @@ describe("writeAgentsMd", () => {
     put("CLAUDE.md", "@SOUL.md\n");
     writeAgentsMd({ workspaceDir: dir });
     expect(readFileSync(join(dir, "CLAUDE.md"), "utf8")).toBe("@SOUL.md\n");
+  });
+
+  test("size warning counts the Model tiers section", () => {
+    seedAll();
+    const size = writeAgentsMd({ workspaceDir: dir, maxBytes: 100000 });
+    expect(size).toBe(
+      Buffer.byteLength(assembleAgentsMd({ workspaceDir: dir }), "utf8"),
+    );
+    expect(size).toBeGreaterThan(Buffer.byteLength(MODEL_TIERS_SECTION));
+    const warnings: string[] = [];
+    // Below the limit only because the section is counted.
+    const bare = size - Buffer.byteLength(`\n\n${MODEL_TIERS_SECTION}`);
+    writeAgentsMd({
+      workspaceDir: dir,
+      maxBytes: Math.floor(bare / 0.8) + 1,
+      warn: (m) => warnings.push(m),
+    });
+    expect(warnings).toHaveLength(1);
   });
 
   test("warns past 80% of project_doc_max_bytes and not below", () => {
