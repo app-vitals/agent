@@ -12,7 +12,12 @@
             if not text:
                 continue
             if payload.get('role') == 'user':
-                if initial_prompt is None:
+                # Codex injects AGENTS.md and environment context as user
+                # messages ahead of the real prompt: skip them, and prefer
+                # the cron prompt over any earlier user message.
+                if text.startswith(('<environment_context>', '<user_instructions>', '# AGENTS.md instructions')):
+                    continue
+                if initial_prompt is None or ('[Cron job:' in text and '[Cron job:' not in initial_prompt):
                     initial_prompt = text
             elif payload.get('role') == 'assistant':
                 if '[silent]' in text:

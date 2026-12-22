@@ -65,6 +65,20 @@ describe("agent-platform Codex rendering", () => {
     expect(text).toContain("'response_item'");
   });
 
+  test("investigate-cron initial prompt skips injected context and prefers the cron prompt", () => {
+    const text = read("skills/investigate-cron/SKILL.md");
+    for (const prefix of [
+      "'<environment_context>'",
+      "'<user_instructions>'",
+      "'# AGENTS.md instructions'",
+    ]) {
+      expect(text, prefix).toContain(prefix);
+    }
+    expect(text).toContain(
+      "'[Cron job:' in text and '[Cron job:' not in initial_prompt",
+    );
+  });
+
   test("README installs through the codex CLI", () => {
     expect(read("README.md")).toContain(
       "codex plugin add agent-platform@app-vitals-agent",
