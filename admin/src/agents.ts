@@ -15,6 +15,7 @@ import {
 } from "@app-vitals/agent-lib/github-login";
 import { isOrgRepo } from "@app-vitals/agent-lib/org-repo";
 import { allSecretEnvVars } from "@app-vitals/agent-lib/secret-env-vars";
+import type { RequiredEnvEntry } from "@app-vitals/agent-lib/specialist-type";
 import type { Prisma, PrismaClient } from "../prisma/client/client.ts";
 import type { AgentAnthropicIdentity } from "./agent-anthropic-identity.ts";
 import type { AgentCronJobService } from "./agent-cron-jobs.ts";
@@ -29,6 +30,7 @@ import {
   policyIntegerError,
 } from "./agent-policy-validators.ts";
 import type { AgentProvisioner } from "./agent-provisioner.ts";
+import { RUNTIME_ENV_KEY } from "./agent-runtime-fields.ts";
 import { TEMPLATE_MEMBERS_RECORD_KEY } from "./agent-template-members.ts";
 import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
 import {
@@ -38,6 +40,7 @@ import {
 import type { AgentToolService } from "./agent-tools.ts";
 import type { ToolsTokenEnsurer } from "./agent-tools-token.ts";
 import {
+  ANTHROPIC_CREDENTIAL_KEYS,
   ANTHROPIC_CREDENTIALS_BLOCKED_CODE,
   anthropicCredentialKeysIn,
 } from "./anthropic-credential-guard.ts";
@@ -54,6 +57,7 @@ import {
   type SpecialtyTypeResolver,
   SpecialtyTypes,
 } from "./specialty-types.ts";
+import type { TokenCrypto } from "./token-crypto.ts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -395,6 +399,19 @@ const DETAIL_SELECT = {
 
 // ─── Service ──────────────────────────────────────────────────────────────────
 
+/** Optional deps for the runtime-aware required-env check. */
+export interface AgentServiceOptions {
+  /** Decrypts the SHIPWRIGHT_AGENT_RUNTIME row; without it every agent is treated as `claude`. */
+  crypto?: Pick<TokenCrypto, "decrypt">;
+  /** Shared Anthropic federation is on: non-self-hosted agents are federated. */
+  anthropicFederationEnabled?: boolean;
+}
+
+function isClaudeCredentialEntry(entry: RequiredEnvEntry): boolean {
+  const keys = typeof entry === "string" ? [entry] : entry.anyOf;
+  return keys.some((k) => ANTHROPIC_CREDENTIAL_KEYS.includes(k));
+}
+
 export class AgentService {
   constructor(
     private prisma: PrismaClient,
@@ -403,6 +420,7 @@ export class AgentService {
       AgentMemberService,
       "listByAgentId"
     > = new AgentMemberService(prisma),
+    private options: AgentServiceOptions = {},
   ) {}
 
   /**
@@ -548,17 +566,72 @@ export class AgentService {
     specialty: string,
     client: PrismaTransactionClient = this.prisma,
   ): Promise<string[]> {
-    const requiredKeys = this.specialtyRegistry.getType(specialty).requiredEnv;
+    const type = this.specialtyRegistry.getType(specialty);
+    const hasRuntimeMap = type.requiredEnvByRuntime !== undefined;
 
-    if (requiredKeys.length === 0) return [];
+    if (type.requiredEnv.length === 0 && !hasRuntimeMap) return [];
 
-    // Key names only — never select/decrypt AgentEnv.value here.
+    // Key names only — never select/decrypt AgentEnv.value here, except the
+    // non-secret runtime selector row (read below, only for typed maps).
     const presentEnvRows = await client.agentEnv.findMany({
       where: { agentId, enabled: true },
       select: { key: true },
     });
     const presentKeys = new Set(presentEnvRows.map((r) => r.key));
-    return requiredKeys.filter((key) => !presentKeys.has(key));
+
+    let entries: readonly RequiredEnvEntry[] = type.requiredEnv;
+    if (hasRuntimeMap) {
+      const runtime = await this.readRuntime(agentId, client);
+      entries = type.requiredEnvByRuntime?.[runtime] ?? type.requiredEnv;
+      if (runtime === "claude" && (await this.isFederated(agentId, client))) {
+        // Anthropic workload identity federation authenticates the agent;
+        // Claude credentials are blocked, so never report them missing.
+        entries = entries.filter((e) => !isClaudeCredentialEntry(e));
+      }
+    }
+
+    const missing: string[] = [];
+    for (const entry of entries) {
+      if (typeof entry === "string") {
+        if (!presentKeys.has(entry)) missing.push(entry);
+      } else if (!entry.anyOf.some((k) => presentKeys.has(k))) {
+        missing.push(entry.anyOf.join(" or "));
+      }
+    }
+    return missing;
+  }
+
+  /** The agent's SHIPWRIGHT_AGENT_RUNTIME value; `claude` when unset or unreadable. */
+  private async readRuntime(
+    agentId: string,
+    client: PrismaTransactionClient,
+  ): Promise<string> {
+    if (!this.options.crypto) return "claude";
+    const row = await client.agentEnv.findFirst({
+      where: { agentId, key: RUNTIME_ENV_KEY, enabled: true },
+      select: { value: true },
+    });
+    if (!row) return "claude";
+    try {
+      const value = this.options.crypto.decrypt(row.value).trim().toLowerCase();
+      return value || "claude";
+    } catch {
+      return "claude";
+    }
+  }
+
+  /** Per-agent federation (rule id on the row) or shared federation for a non-self-hosted agent. */
+  private async isFederated(
+    agentId: string,
+    client: PrismaTransactionClient,
+  ): Promise<boolean> {
+    const row = await client.agent.findUnique({
+      where: { id: agentId },
+      select: { anthropicFederationRuleId: true, selfHosted: true },
+    });
+    if (!row) return false;
+    if (row.anthropicFederationRuleId) return true;
+    return Boolean(this.options.anthropicFederationEnabled) && !row.selfHosted;
   }
 
   /**

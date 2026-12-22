@@ -1561,6 +1561,24 @@ describe("renderAgentDetailPage — missingRequiredEnv badge", () => {
     expect(html).toContain("GH_TOKEN");
   });
 
+  test("a Codex agent missing its key names CODEX_API_KEY in the banner and counts one", () => {
+    const html = render(["CODEX_API_KEY"]);
+    expect(html).toContain("Missing required env var:");
+    expect(html).toContain("CODEX_API_KEY");
+    expect(html).not.toContain("CLAUDE_CODE_OAUTH_TOKEN");
+  });
+
+  test("an any-of group renders as one 'A or B' badge and counts once", () => {
+    const html = render(["CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY"]);
+    expect(html).toContain("Missing required env var:");
+    expect(html).not.toContain("Missing required env vars:");
+    expect(html).toContain("CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY");
+  });
+
+  test("a satisfied Claude or Codex agent (empty list) shows no warning", () => {
+    expect(render([])).not.toContain("Missing required env var");
+  });
+
   test("empty missingRequiredEnv renders no badge/callout", () => {
     const html = render([]);
     expect(html).not.toContain('class="badge badge-warning"');

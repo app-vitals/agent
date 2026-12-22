@@ -29,7 +29,7 @@ describe("admin-boot.ts boot sequence", () => {
       "await runMigrations();",
       "createAdminPrismaClient(",
       "makeSecretTokenCrypto()",
-      "new AgentService(prisma)",
+      "new AgentService(prisma,",
       "const provisioner = buildProvisioner(",
       "const resolvedExtensions = resolveAdminExtensions(",
       'root.get("/health"',

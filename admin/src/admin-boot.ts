@@ -280,8 +280,11 @@ export async function startAdmin(
   });
 
   // Construct all services with injected deps
-  const agentService = new AgentService(prisma);
   const anthropicFederationEnabled = isAnthropicFederationEnabled(process.env);
+  const agentService = new AgentService(prisma, undefined, undefined, {
+    crypto,
+    anthropicFederationEnabled,
+  });
   const agentEnvService = new AgentEnvService(
     prisma,
     crypto,
