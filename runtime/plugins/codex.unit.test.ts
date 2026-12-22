@@ -195,6 +195,23 @@ describe("plugin commands", () => {
       version: "2.0.0",
     });
   });
+
+  it("keeps an add result when a later list reports an older version", async () => {
+    const path = join(home, "plugins/cache/mp/foo/2.0.0");
+    responses.set("plugin add", addResult("2.0.0", path));
+    responses.set("plugin list", {
+      stdout: JSON.stringify({
+        installed: [{ pluginId: "foo@mp", version: "1.0.0" }],
+      }),
+      exitCode: 0,
+    });
+    const m = mkManager();
+    await m.installPlugin("foo@mp");
+    await m.primeInstalledState();
+    expect(m.readInstalledState()?.plugins?.["foo@mp"]).toEqual([
+      { installPath: path, version: "2.0.0" },
+    ]);
+  });
 });
 
 describe("stale version pruning", () => {
@@ -254,6 +271,17 @@ describe("marketplace plugin version", () => {
     );
     writeMarketplace(localMp, { name: "foo", version: "3.0.0" });
     expect(mkManager().readMarketplacePluginVersion("foo", "mp")).toBe("3.0.0");
+  });
+
+  it("reads a Git marketplace from its clone under the home", () => {
+    writeConfig(
+      `[marketplaces.mp]\nsource_type = "git"\nsource = "https://github.com/o/r"\n`,
+    );
+    const clone = join(home, ".tmp", "marketplaces", "mp");
+    writeMarketplace(clone, { name: "foo", version: "5.0.0" });
+    const m = mkManager();
+    expect(m.readMarketplaceRegistry().mp?.installLocation).toBe(clone);
+    expect(m.readMarketplacePluginVersion("foo", "mp")).toBe("5.0.0");
   });
 
   it("falls back to the plugin manifest version", () => {
