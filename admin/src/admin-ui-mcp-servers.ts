@@ -385,7 +385,7 @@ function renderRow(
       <td>${badge(builtin ? `built-in ${s.builtin ?? ""}`.trim() : s.transport, "gray")}</td>
       <td class="mono">${escapeHtml(target ?? "")}</td>
       <td class="mono">${s.args.map((a) => escapeHtml(a)).join(" ")}</td>
-      <td class="mono">${s.toolAllowlist.length === 0 ? (builtin ? `<span data-builtin-inert style="color:var(--vos-text-muted)">inert: no tools allowed</span>` : `<span style="color:var(--vos-text-muted)">all tools</span>`) : s.toolAllowlist.map((t) => escapeHtml(t)).join(", ")}</td>
+      <td class="mono">${s.toolAllowlist.length === 0 ? (builtin ? `<span data-builtin-inert style="color:var(--vos-text-muted)">inert: no tools allowed</span>` : `<span data-inert style="color:var(--vos-text-muted)">inert: no tools exposed</span>`) : s.toolAllowlist.map((t) => escapeHtml(t)).join(", ")}</td>
       <td>${credentialsCell(s.credentials)}</td>
       <td>${identityCell(s, !!opts?.oauth)}</td>
       <td>${s.enabled ? badge("enabled", "green") : badge("disabled", "gray")}</td>
@@ -407,7 +407,7 @@ function renderRow(
                 ? builtinSlackFields(s)
                 : `${nameField}
             ${transportFields(s.transport as "stdio" | "http", s)}
-            <textarea name="toolAllowlist" class="form-input mono" rows="2" placeholder="tool allowlist, one per line (blank = all tools)">${escapeHtml(s.toolAllowlist.join("\n"))}</textarea>
+            <textarea name="toolAllowlist" class="form-input mono" rows="2" placeholder="tool allowlist, one per line (required for tools to be exposed)">${escapeHtml(s.toolAllowlist.join("\n"))}</textarea>
             <input name="identityLabel" type="text" class="form-input" placeholder="connected as (e.g. bot account name)" value="${escapeHtml(s.identityLabel ?? "")}" />
             <textarea name="credentials" class="form-input mono" rows="3" placeholder="NAME=value (blank keeps stored credentials)" autocomplete="off"></textarea>
             <p style="font-size:12px;color:var(--vos-text-muted);margin:0">${escapeHtml(CREDENTIAL_HELP_EDIT)}</p>`
@@ -439,7 +439,7 @@ function renderAddForm(agentId: string): string {
         <input type="hidden" name="transport" value="${transport}" />
         <input name="name" type="text" class="form-input mono" placeholder="name (e.g. docs)" required />
         ${transportFields(transport)}
-        <textarea name="toolAllowlist" class="form-input mono" rows="2" placeholder="tool allowlist, one per line (blank = all tools)"></textarea>
+        <textarea name="toolAllowlist" class="form-input mono" rows="2" placeholder="tool allowlist, one per line (required for tools to be exposed)"></textarea>
         <input name="identityLabel" type="text" class="form-input" placeholder="connected as (optional)" />
         <textarea name="credentials" class="form-input mono" rows="2" placeholder="NAME=value" autocomplete="off"></textarea>
         <button type="submit" class="btn btn-primary">Add ${transport} server</button>
