@@ -85,6 +85,27 @@ describe("renderMcpServersCard", () => {
     expect(html).toContain("docs");
   });
 
+  test("a blank allowlist renders as inert for http and stdio, names otherwise", () => {
+    const blankStdio = { ...stdio, toolAllowlist: [] };
+    for (const item of [blankStdio, http]) {
+      const html = renderMcpServersCard("agent-1", [item], true);
+      expect(html).toContain("inert: no tools exposed");
+      expect(html).not.toContain("all tools");
+    }
+    const listed = renderMcpServersCard("agent-1", [stdio], true);
+    expect(listed).toContain("search");
+    expect(listed).not.toContain("inert: no tools exposed");
+  });
+
+  test("add and edit allowlist placeholders say an allowlist is required", () => {
+    const html = renderMcpServersCard("agent-1", [stdio], true);
+    expect(html).not.toContain("blank = all tools");
+    const placeholder =
+      'placeholder="tool allowlist, one per line (required for tools to be exposed)"';
+    // two add forms (stdio, http) plus one edit form
+    expect(html.split(placeholder).length - 1).toBe(3);
+  });
+
   test("empty list shows an empty state and the add forms", () => {
     const html = renderMcpServersCard("agent-1", [], true);
     expect(html).toContain("No MCP servers.");
