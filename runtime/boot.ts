@@ -88,6 +88,7 @@ import {
 import { reconcileCronTasks, type ScheduledEntry } from "./cron-sync.ts";
 import {
   createDispatchingRunner,
+  resolveRuntime,
   revertRemovedRuntimeEnv,
 } from "./dispatching-runner.ts";
 import { markdownToSlack } from "./format.ts";
@@ -121,7 +122,15 @@ import { buildLogPrefix } from "./log-prefix.ts";
 import { rewriteAllowedToolsToProxy } from "./mcp-proxy-namespace.ts";
 import { McpProxySupervisor } from "./mcp-proxy-supervisor.ts";
 import { validatePiperVoice } from "./piper-voice.ts";
-import { createPluginSyncGate, trackExecFailures } from "./plugin-sync-gate.ts";
+import {
+  createPluginSyncGate,
+  pluginSyncDesired,
+  trackExecFailures,
+} from "./plugin-sync-gate.ts";
+import {
+  type PluginManagerFactory,
+  resolvePluginManager,
+} from "./plugins/resolve.ts";
 import { makeProcessNonDumpable, type PrctlFn } from "./process-hardening.ts";
 import {
   createRepoAccessProbe,
@@ -177,6 +186,8 @@ export interface StartAgentOptions {
   prctl?: PrctlFn;
   /** Test seam: platform override for process hardening. */
   platform?: NodeJS.Platform;
+  /** Test seam: builds the plugin manager for the active runtime. */
+  pluginManagerFactory?: PluginManagerFactory;
 }
 
 export async function startAgent(
@@ -526,7 +537,21 @@ export async function startAgent(
   await runMiseStartup(config.paths.home);
   console.log("[agent] mise startup complete");
 
-  await installPlugins();
+  await installPlugins(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    resolvePluginManager(
+      { execFn: defaultExec, cwd: process.cwd() },
+      options.pluginManagerFactory,
+    ),
+  );
   console.log("[agent] default plugin install complete");
 
   // ─── Runtime client ───────────────────────────────────────────────────────────
@@ -629,7 +654,10 @@ export async function startAgent(
         const agentPlugins = bundle.plugins ?? [];
         await pluginSyncGate
           .run(
-            { plugins: agentPlugins, marketplaces: bundle.marketplaces },
+            pluginSyncDesired(resolveRuntime(), {
+              plugins: agentPlugins,
+              marketplaces: bundle.marketplaces,
+            }),
             async () => {
               // installPlugins never throws and only warns on a failed
               // command, so watch the exit codes: a failed run must retry on
@@ -645,6 +673,10 @@ export async function startAgent(
                 undefined,
                 undefined,
                 bundle.marketplaces,
+                resolvePluginManager(
+                  { execFn: tracked.exec, cwd: process.cwd() },
+                  options.pluginManagerFactory,
+                ),
               );
               return !tracked.failed();
             },

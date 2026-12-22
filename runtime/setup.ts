@@ -34,6 +34,7 @@ import {
   type RemoteMarketplace,
   reconcilePlugins,
 } from "./plugins/reconcile.ts";
+import { resolvePluginManager } from "./plugins/resolve.ts";
 import type { PluginExecFn, PluginManager } from "./plugins/types.ts";
 
 // ---------------------------------------------------------------------------
@@ -460,12 +461,18 @@ export async function installPlugins(
   extraMarketplacesRoot: string = BAKED_MARKETPLACES_ROOT,
   env: Record<string, string | undefined> = process.env,
   remoteMarketplaces?: RemoteMarketplace[],
-  manager: PluginManager = createClaudePluginManager({
+  // Defaults to the live runtime's manager (Codex when
+  // SHIPWRIGHT_AGENT_RUNTIME=codex, else Claude).
+  manager: PluginManager = resolvePluginManager({
     execFn,
     cwd,
     manifestPath: pluginManifestPath,
+    env,
   }),
 ): Promise<void> {
+  // Codex reads installed state from its CLI; load it before the reconcile.
+  const primable = manager as { primeInstalledState?: () => Promise<void> };
+  await primable.primeInstalledState?.();
   const shipwrightRepoRoot =
     shipwrightRepoRootOverride ?? resolveShipwrightRepoRoot(env);
   // Explicit list (injected via tests) takes precedence over discovery.
