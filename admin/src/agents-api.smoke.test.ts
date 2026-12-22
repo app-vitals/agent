@@ -6733,6 +6733,33 @@ describe("admin API — Anthropic credential guards (WIF-2.1)", () => {
       expect(blocked.status).toBe(400);
     });
 
+    it("forwards agentRuntime/codexApiKey/codexModel into the agent env", async () => {
+      const patches: Record<string, string>[] = [];
+      const base = makeMockDeps();
+      const app = createAdminApp({
+        ...base,
+        provisioner: new RecordingProvisioner(),
+        agentEnvService: {
+          ...base.agentEnvService,
+          patch: async (_id: string, env: Record<string, string>) => {
+            patches.push(env);
+          },
+        },
+      });
+      const r = await send(app, "POST", "/agents", {
+        name: "Codex Env",
+        specialty: "coding",
+        agentRuntime: "codex",
+        codexApiKey: "cx",
+        codexModel: "gpt-x",
+      });
+      expect(r.status).toBe(200);
+      const env = Object.assign({}, ...patches) as Record<string, string>;
+      expect(env.SHIPWRIGHT_AGENT_RUNTIME).toBe("codex");
+      expect(env.CODEX_API_KEY).toBe("cx");
+      expect(env.CODEX_MODEL).toBe("gpt-x");
+    });
+
     it("agentRuntime claude and no agentRuntime both create (200)", async () => {
       for (const extra of [{ agentRuntime: "claude" }, {}]) {
         const r = await create(undefined, {
