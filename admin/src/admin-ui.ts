@@ -2461,6 +2461,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
     let runtime: string | undefined;
     let claudeCodeOauthToken: string | undefined;
     let anthropicApiKey: string | undefined;
+    let agentRuntime: string | undefined;
+    let codexApiKey: string | undefined;
+    let codexModel: string | undefined;
     let connectSlackRaw: string | undefined;
     let xoxpToken: string | undefined;
     let ghAuthMode: string | undefined;
@@ -2497,6 +2500,11 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         ?.toString()
         ?.trim();
       anthropicApiKey = formData.get("anthropicApiKey")?.toString()?.trim();
+      agentRuntime =
+        formData.get("agentRuntime")?.toString()?.trim() || undefined;
+      codexApiKey =
+        formData.get("codexApiKey")?.toString()?.trim() || undefined;
+      codexModel = formData.get("codexModel")?.toString()?.trim() || undefined;
       connectSlackRaw = formData.get("connectSlack")?.toString();
       xoxpToken = formData.get("xoxpToken")?.toString();
       ghAuthMode = formData.get("ghAuthMode")?.toString()?.trim();
@@ -2597,6 +2605,9 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         restrictSlackToMembersRaw,
         claudeCodeOauthToken,
         anthropicApiKey,
+        ...(agentRuntime !== undefined ? { agentRuntime } : {}),
+        ...(codexApiKey ? { codexApiKey } : {}),
+        ...(codexModel ? { codexModel } : {}),
         ...(targetAccountId !== undefined
           ? { accountId: targetAccountId }
           : {}),

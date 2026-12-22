@@ -6713,6 +6713,46 @@ describe("admin API — Anthropic credential guards (WIF-2.1)", () => {
       expect((await res).status).toBe(400);
     });
 
+    it("agentRuntime codex is accepted under federation for in-cluster agents; Claude keys still blocked", async () => {
+      const ok = await create(true, {
+        name: "Codex Fed",
+        specialty: "coding",
+        runtime: "in-cluster",
+        agentRuntime: "codex",
+        codexApiKey: "cx-secret",
+      }).res;
+      expect(ok.status).toBe(200);
+      expect(await ok.text()).not.toContain("cx-secret");
+      const blocked = await create(true, {
+        name: "Codex Fed 2",
+        specialty: "coding",
+        runtime: "in-cluster",
+        agentRuntime: "codex",
+        anthropicApiKey: "sk-ant-api-secret",
+      }).res;
+      expect(blocked.status).toBe(400);
+    });
+
+    it("agentRuntime claude and no agentRuntime both create (200)", async () => {
+      for (const extra of [{ agentRuntime: "claude" }, {}]) {
+        const r = await create(undefined, {
+          name: "Plain",
+          specialty: "coding",
+          ...extra,
+        }).res;
+        expect(r.status).toBe(200);
+      }
+    });
+
+    it("rejects an unknown agentRuntime (400)", async () => {
+      const r = await create(undefined, {
+        name: "Bad",
+        specialty: "coding",
+        agentRuntime: "gemini",
+      }).res;
+      expect(r.status).toBe(400);
+    });
+
     it("allows credentials for a self-hosted agent under federation", async () => {
       const { res } = create(true, {
         name: "Local Agent",

@@ -8558,6 +8558,18 @@ describe("admin UI — Anthropic federation credential guards (WIF-2.1)", () => 
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).not.toContain('name="claudeCodeOauthToken"');
+    expect(html).toContain('name="codexApiKey"');
+  });
+
+  it("new-agent form renders the runtime selector with Claude and Codex fields", async () => {
+    const app = createAdminUIApp(makeMockDeps());
+    const res = await app.request("/admin/agents/new", {
+      headers: { Cookie: await cookieHeader() },
+    });
+    const html = await res.text();
+    expect(html).toContain('name="agentRuntime"');
+    expect(html).toContain('name="claudeCodeOauthToken"');
+    expect(html).toContain('name="codexApiKey"');
   });
 });
 
