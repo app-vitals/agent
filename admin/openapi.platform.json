@@ -824,6 +824,20 @@
           "anthropicApiKey": {
             "type": "string"
           },
+          "agentRuntime": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "codex"
+            ],
+            "example": "codex"
+          },
+          "codexApiKey": {
+            "type": "string"
+          },
+          "codexModel": {
+            "type": "string"
+          },
           "accountId": {
             "type": "string",
             "minLength": 1,

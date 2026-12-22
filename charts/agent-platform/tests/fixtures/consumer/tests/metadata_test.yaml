@@ -46,7 +46,9 @@ tests:
       - matchRegexRaw:
           pattern: "/admin/agents/new"
       - matchRegexRaw:
-          pattern: "Set its Claude"
+          pattern: "credential for its runtime"
+      - matchRegexRaw:
+          pattern: "CLAUDE_CODE_OAUTH_TOKEN\\s+for Claude, CODEX_API_KEY for Codex"
 
   - it: reports the default networking exposure and auth mode
     asserts:

@@ -4666,6 +4666,34 @@ describe("renderNewLocalAgentPage — Anthropic federation (WIF-2.1)", () => {
     expect(html).toContain('name="anthropicApiKey"');
   });
 
+  test("offers a runtime selector defaulting to claude with Codex fields", () => {
+    const html = renderNewLocalAgentPage(USER_NAME, types);
+    expect(html).toMatch(
+      /<input type="radio" name="agentRuntime" value="claude" checked/,
+    );
+    expect(html).toMatch(
+      /<input type="radio" name="agentRuntime" value="codex"/,
+    );
+    expect(html).toContain('name="codexApiKey"');
+    expect(html).toMatch(/<input[^>]*name="codexApiKey"[^>]*type="password"/);
+    expect(html).toContain('name="codexModel"');
+  });
+
+  test("federation hides Claude fields but keeps the Codex ones", () => {
+    const html = renderNewLocalAgentPage(USER_NAME, types, {
+      anthropicFederationEnabled: true,
+    });
+    expect(html).toContain('name="codexApiKey"');
+  });
+
+  test("prerequisites name the credential for each runtime", () => {
+    const html = renderNewLocalAgentPage(USER_NAME, types, {
+      selfServe: { remaining: 1, max: 2 },
+    });
+    expect(html).toContain("Claude API key or OAuth token");
+    expect(html).toContain("Codex API key");
+  });
+
   test("omits the Claude credential fields when federation is enabled", () => {
     const html = renderNewLocalAgentPage(USER_NAME, types, {
       anthropicFederationEnabled: true,

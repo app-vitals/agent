@@ -2102,6 +2102,73 @@ describe("createAgent()", () => {
     );
   });
 
+  it("agentRuntime codex seeds the runtime, model and key rows and no Claude default", async () => {
+    const { deps, calls } = makeCreateAgentHarness();
+    const result = await createAgent(
+      deps,
+      baseCreateAgentInput({
+        agentRuntime: "codex",
+        codexApiKey: "cx-key",
+        codexModel: "gpt-x",
+      }),
+    );
+    expect(result.ok).toBe(true);
+    const env = calls.envPatched[0]?.env ?? {};
+    expect(env.SHIPWRIGHT_AGENT_RUNTIME).toBe("codex");
+    expect(env.CODEX_API_KEY).toBe("cx-key");
+    expect(env.CODEX_MODEL).toBe("gpt-x");
+    expect(env.ANTHROPIC_MODEL).toBeUndefined();
+  });
+
+  it("agentRuntime claude (or absent) behaves exactly as today", async () => {
+    const { deps, calls } = makeCreateAgentHarness();
+    await createAgent(deps, baseCreateAgentInput({ agentRuntime: "claude" }));
+    expect(calls.envPatched[0]?.env).toEqual({ ...DEFAULT_AGENT_ENV });
+  });
+
+  it("agentRuntime claude ignores Codex fields", async () => {
+    const { deps, calls } = makeCreateAgentHarness();
+    await createAgent(
+      deps,
+      baseCreateAgentInput({ agentRuntime: "claude", codexApiKey: "cx-key" }),
+    );
+    expect(calls.envPatched[0]?.env.CODEX_API_KEY).toBeUndefined();
+  });
+
+  it("rejects an unknown agentRuntime before creating anything", async () => {
+    const { deps } = makeCreateAgentHarness();
+    const result = await createAgent(
+      deps,
+      baseCreateAgentInput({ agentRuntime: "gemini" }),
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("expected failure");
+    expect(result.errorMessage).toContain("claude, codex");
+  });
+
+  it("codex under federation still allows the Codex key for in-cluster agents, Claude credentials stay rejected", async () => {
+    const harness = makeCreateAgentHarness({ canProvision: true });
+    const deps = { ...harness.deps, anthropicFederationEnabled: true };
+    const ok = await createAgent(
+      deps,
+      baseCreateAgentInput({
+        runtime: "in-cluster",
+        agentRuntime: "codex",
+        codexApiKey: "cx-key",
+      }),
+    );
+    expect(ok.ok).toBe(true);
+    const blocked = await createAgent(
+      deps,
+      baseCreateAgentInput({
+        runtime: "in-cluster",
+        agentRuntime: "codex",
+        anthropicApiKey: "k",
+      }),
+    );
+    expect(blocked.ok).toBe(false);
+  });
+
   it("provisions Kubernetes resources when runtime=in-cluster and the provisioner allows it", async () => {
     const { deps, calls } = makeCreateAgentHarness({ canProvision: true });
 

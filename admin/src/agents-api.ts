@@ -3819,6 +3819,11 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
           : {}),
         claudeCodeOauthToken: body.claudeCodeOauthToken,
         anthropicApiKey: body.anthropicApiKey,
+        ...(body.agentRuntime !== undefined
+          ? { agentRuntime: body.agentRuntime }
+          : {}),
+        ...(body.codexApiKey ? { codexApiKey: body.codexApiKey } : {}),
+        ...(body.codexModel ? { codexModel: body.codexModel } : {}),
         memberCreator,
         ...(body.templateDetached ? { templateDetached: true } : {}),
         ...(body.env ? { env: body.env } : {}),
