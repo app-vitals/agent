@@ -5908,6 +5908,15 @@ describe("renderAgentDetailPage — Codex runtime", () => {
     expect(html).toContain('<option value="codex" selected>');
   });
 
+  test("Plugins card carries a runtime caveat on codex but not claude", () => {
+    const codex = render({ SHIPWRIGHT_AGENT_RUNTIME: "codex" }, []);
+    expect(codex).toContain('data-plugin-runtime-caveat="codex"');
+    expect(render({ SHIPWRIGHT_AGENT_RUNTIME: "claude" }, [])).not.toContain(
+      "data-plugin-runtime-caveat",
+    );
+    expect(render({}, [])).not.toContain("data-plugin-runtime-caveat");
+  });
+
   test("shows a Codex model input and a secret Codex API key input", () => {
     const html = render(
       {

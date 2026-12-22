@@ -115,6 +115,7 @@ import {
   DEFAULT_HEALTH_PORT,
   markSlackConnected,
   markSlackDisconnected,
+  pluginHealthState,
   startHealthServer,
 } from "./health.ts";
 import { HttpChatServiceClient } from "./http-chat-service-client.ts";
@@ -357,6 +358,8 @@ export async function startAgent(
     execFn: defaultExec,
     cwd: config.paths.workspace,
   });
+  // /health reports the active runtime's installed plugin versions.
+  pluginHealthState.current = activePlugins.current;
 
   // Always-loaded-context stamp (context-stamp.ts): fingerprints the workspace
   // CLAUDE.md + its imports + no-`paths` rules + the plugin version, read once
@@ -556,6 +559,9 @@ export async function startAgent(
       options.pluginManagerFactory,
     ),
   );
+  // The install ran through its own manager; reload the active one so
+  // /health and plugin lookups see what was installed (Codex holds it in memory).
+  await activePlugins.refresh?.();
   console.log("[agent] default plugin install complete");
 
   // ─── Runtime client ───────────────────────────────────────────────────────────
@@ -682,6 +688,7 @@ export async function startAgent(
                   options.pluginManagerFactory,
                 ),
               );
+              await activePlugins.refresh?.();
               return !tracked.failed();
             },
           )

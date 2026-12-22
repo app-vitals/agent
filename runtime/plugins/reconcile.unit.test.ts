@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createClaudePluginManager } from "./claude.ts";
 import { reconcilePlugins } from "./reconcile.ts";
+import { pluginSyncState } from "./sync-status.ts";
 import {
   type InstalledPluginsState,
   type PluginCommandResult,
@@ -190,6 +191,30 @@ describe("reconcilePlugins (fake manager)", () => {
     );
   });
 
+  it("records the sync outcome: ok when the reconcile finishes, failed when it throws", async () => {
+    pluginSyncState.last = null;
+    const lastSyncStatus = () => pluginSyncState.last?.status;
+    const { manager } = fakeManager({ stateDir: dir });
+    await reconcilePlugins({
+      manager,
+      extraDirs: [],
+      builtinRoot: join(dir, "none"),
+      agentPlugins: rows("a@m"),
+    });
+    expect(lastSyncStatus()).toBe("ok");
+
+    manager.installPlugin = async () => {
+      throw new Error("boom");
+    };
+    await reconcilePlugins({
+      manager,
+      extraDirs: [],
+      builtinRoot: join(dir, "none"),
+      agentPlugins: rows("b@m"),
+    });
+    expect(lastSyncStatus()).toBe("failed");
+  });
+
   it("does not touch the ledger when nothing changed", async () => {
     const { manager } = fakeManager({ stateDir: dir });
     await reconcilePlugins({
@@ -198,6 +223,52 @@ describe("reconcilePlugins (fake manager)", () => {
       builtinRoot: join(dir, "none"),
     });
     expect(existsSync(ledgerFile())).toBe(false);
+  });
+});
+
+describe("reconcilePlugins sync status on command failure", () => {
+  const run = async (failing: string[], extra = {}) => {
+    pluginSyncState.last = null;
+    const { manager } = fakeManager({
+      stateDir: dir,
+      failing: new Set(failing),
+    });
+    await reconcilePlugins({
+      manager,
+      extraDirs: [],
+      builtinRoot: join(dir, "none"),
+      agentPlugins: rows("a@m"),
+      ...extra,
+    });
+    return (pluginSyncState.last as { status: string } | null)?.status;
+  };
+
+  it("records ok when every command exits 0", async () => {
+    expect(await run([])).toBe("ok");
+  });
+
+  it("records failed when an install exits non-zero, without throwing", async () => {
+    expect(await run(["install a@m"])).toBe("failed");
+  });
+
+  it("records failed when an update exits non-zero", async () => {
+    expect(await run(["update a@m"])).toBe("failed");
+  });
+
+  it("records failed when a remote marketplace add exits non-zero", async () => {
+    expect(
+      await run(["mp add owner/r"], {
+        remoteMarketplaces: [{ name: "r", source: "owner/r" }],
+      }),
+    ).toBe("failed");
+  });
+
+  it("records failed when an uninstall of a removed row exits non-zero", async () => {
+    writeFileSync(
+      ledgerFile(),
+      JSON.stringify({ plugins: ["old@m"], marketplaces: [] }),
+    );
+    expect(await run(["uninstall old@m"])).toBe("failed");
   });
 });
 

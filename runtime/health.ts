@@ -7,6 +7,8 @@ import {
 } from "./cli-version.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 import { resolveRuntime } from "./dispatching-runner.ts";
+import { pluginSyncState } from "./plugins/sync-status.ts";
+import type { PluginManager } from "./plugins/types.ts";
 
 export interface SlackState {
   connected: boolean;
@@ -45,6 +47,48 @@ export interface CliVersionState {
  * switch reports the right CLI without a restart.
  */
 export const cliVersionState: CliVersionState = { versions: {} };
+
+export interface PluginHealthState {
+  /** Manager for the live runtime; set at boot. Unset leaves the plugin fields out of /health. */
+  current: (() => PluginManager) | null;
+}
+
+/** Source of the plugin fields in /health (installed versions come from the active runtime's manager). */
+export const pluginHealthState: PluginHealthState = { current: null };
+
+/** Installed plugin versions keyed by `plugin@marketplace`; the newest recorded install wins. */
+function installedPluginVersions(
+  manager: PluginManager,
+): Record<string, string | null> {
+  const out: Record<string, string | null> = {};
+  const plugins = manager.readInstalledState()?.plugins ?? {};
+  for (const [spec, entries] of Object.entries(plugins)) {
+    const version = entries?.[entries.length - 1]?.version;
+    out[spec] = typeof version === "string" && version ? version : null;
+  }
+  return out;
+}
+
+/**
+ * Additive /health fields: the plugin runtime, installed plugin versions and the
+ * last plugin sync outcome. Empty until boot wires `pluginHealthState`, so the
+ * pre-existing response shape is untouched. Never throws.
+ */
+export function pluginHealthFields(): Record<string, unknown> {
+  const current = pluginHealthState.current;
+  if (!current) return {};
+  try {
+    const manager = current();
+    return {
+      pluginRuntime: manager.runtime,
+      plugins: installedPluginVersions(manager),
+      pluginSync: pluginSyncState.last,
+    };
+  } catch (err) {
+    console.warn(`[agent:health] could not read plugin state: ${err}`);
+    return {};
+  }
+}
 
 /**
  * How long the Slack socket may stay down before /health reports unhealthy (500).
@@ -94,7 +138,7 @@ export function createHealthApp(): Hono {
 /**
  * Start a minimal HTTP health server for K8s liveness probes.
  *
- * GET /health → 200 { ok: true, slack: "connected" | "disconnected", claudeCodeVersion, runtime, cliVersion }
+ * GET /health → 200 { ok: true, slack: "connected" | "disconnected", claudeCodeVersion, runtime, cliVersion[, pluginRuntime, plugins, pluginSync] }
  *              → 500 { ok: false, slack: "disconnected", claudeCodeVersion, runtime, cliVersion } when
  *                the socket has been down longer than `graceMs` (sustained wedge)
  * Every other route (including GET/POST /cron) → 404. Cron jobs run through the
@@ -135,6 +179,7 @@ export function startHealthServer(
               claudeCodeVersion: claudeVersionState.version,
               runtime: active.runtime,
               cliVersion: active.version,
+              ...pluginHealthFields(),
             },
             { status: 500 },
           );
@@ -145,6 +190,7 @@ export function startHealthServer(
           claudeCodeVersion: claudeVersionState.version,
           runtime: active.runtime,
           cliVersion: active.version,
+          ...pluginHealthFields(),
         });
       }
 

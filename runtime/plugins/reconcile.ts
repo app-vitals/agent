@@ -6,6 +6,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { githubOwnerOfSource, githubRepoSlugOfSource } from "../gh-helpers.ts";
+import { recordPluginSync } from "./sync-status.ts";
 import type {
   InstalledPluginsState,
   PluginCommandResult,
@@ -177,12 +178,13 @@ async function reconcileRemoteMarketplace(
   manager: PluginManager,
   row: RemoteMarketplace,
   managedLocalNames: Set<string>,
-): Promise<void> {
+): Promise<boolean> {
+  let ok = true;
   if (managedLocalNames.has(row.name)) {
     console.warn(
       `[agent] remote marketplace ${row.name} ignored: a baked marketplace with the same name takes precedence`,
     );
-    return;
+    return ok;
   }
 
   const entry = manager.readMarketplaceRegistry()[row.name];
@@ -199,7 +201,7 @@ async function reconcileRemoteMarketplace(
       console.log(
         `[agent] marketplace ${row.name} is registered with a different source/ref or no marketplace.json — removing before re-adding ${row.source}`,
       );
-      warnIfFailed(await manager.removeMarketplace(row.name));
+      ok = warnIfFailed(await manager.removeMarketplace(row.name)) && ok;
       registered = false;
     }
   }
@@ -216,9 +218,9 @@ async function reconcileRemoteMarketplace(
 
   if (!registered) {
     const spec = row.ref ? `${row.source}#${row.ref}` : row.source;
-    warnIfFailed(await manager.addMarketplace(spec), gh);
+    ok = warnIfFailed(await manager.addMarketplace(spec), gh) && ok;
   }
-  warnIfFailed(await manager.updateMarketplace(row.name), gh);
+  ok = warnIfFailed(await manager.updateMarketplace(row.name), gh) && ok;
 
   // The CLI registers a marketplace under its manifest name, so a mismatch
   // leaves the registry without an entry for the row's name.
@@ -233,6 +235,7 @@ async function reconcileRemoteMarketplace(
       );
     }
   }
+  return ok;
 }
 
 /** Reads the ledger; a missing or unparsable file is an empty ledger. */
@@ -286,17 +289,29 @@ function writePluginLedger(ledgerPath: string, ledger: PluginLedger): void {
  */
 export async function reconcilePlugins(opts: ReconcileOptions): Promise<void> {
   try {
-    await reconcile(opts);
+    const ok = await reconcile(opts);
+    recordPluginSync(ok ? "ok" : "failed");
   } catch (err) {
+    recordPluginSync("failed");
     console.warn(
       `[agent] plugin install failed (non-fatal): ${(err as Error).message}`,
     );
   }
 }
 
-async function reconcile(opts: ReconcileOptions): Promise<void> {
+/** Returns true when every command succeeded; failures warn and continue. */
+async function reconcile(opts: ReconcileOptions): Promise<boolean> {
   const { manager, extraDirs, builtinRoot, agentPlugins, remoteMarketplaces } =
     opts;
+  let allOk = true;
+  const track = (
+    result: PluginCommandResult,
+    o?: Parameters<typeof warnIfFailed>[1],
+  ): boolean => {
+    const ok = warnIfFailed(result, o);
+    if (!ok) allOk = false;
+    return ok;
+  };
 
   // Register extra baked marketplaces BEFORE the built-in one.
   // Idempotent — safe to call on every startup.
@@ -315,9 +330,9 @@ async function reconcile(opts: ReconcileOptions): Promise<void> {
       console.log(
         `[agent] marketplace ${name} is registered at ${registered} with no marketplace.json — removing before re-adding ${dir}`,
       );
-      warnIfFailed(await manager.removeMarketplace(name));
+      track(await manager.removeMarketplace(name));
     }
-    warnIfFailed(await manager.addMarketplace(dir));
+    track(await manager.addMarketplace(dir));
   }
 
   // Register the local (built-in) marketplace so installs can resolve plugins
@@ -334,7 +349,7 @@ async function reconcile(opts: ReconcileOptions): Promise<void> {
     );
   }
   if (hasRepoMarketplace) {
-    warnIfFailed(await manager.addMarketplace(builtinRoot), {
+    track(await manager.addMarketplace(builtinRoot), {
       includeTarget: false,
     });
   }
@@ -363,6 +378,7 @@ async function reconcile(opts: ReconcileOptions): Promise<void> {
       if (result.exitCode === 0) {
         nextLedger.plugins = nextLedger.plugins.filter((x) => x !== spec);
       } else {
+        allOk = false;
         console.warn(
           `[agent] ${result.verb} ${spec} (row removed/disabled) exited ${result.exitCode}: ${result.stdout} — retrying next sync`,
         );
@@ -375,7 +391,7 @@ async function reconcile(opts: ReconcileOptions): Promise<void> {
     const rowNames = new Set(remoteMarketplaces.map((r) => r.name));
     for (const name of ledger.marketplaces) {
       if (rowNames.has(name) || managedLocalNames.has(name)) continue;
-      if (warnIfFailed(await manager.removeMarketplace(name))) {
+      if (track(await manager.removeMarketplace(name))) {
         nextLedger.marketplaces = nextLedger.marketplaces.filter(
           (x) => x !== name,
         );
@@ -384,7 +400,9 @@ async function reconcile(opts: ReconcileOptions): Promise<void> {
   }
 
   for (const row of remoteMarketplaces ?? []) {
-    await reconcileRemoteMarketplace(manager, row, managedLocalNames);
+    if (!(await reconcileRemoteMarketplace(manager, row, managedLocalNames))) {
+      allOk = false;
+    }
     if (
       !managedLocalNames.has(row.name) &&
       !nextLedger.marketplaces.includes(row.name)
@@ -402,7 +420,7 @@ async function reconcile(opts: ReconcileOptions): Promise<void> {
     console.log(
       `[agent] stale plugin path for ${spec} — uninstalling to force reinstall`,
     );
-    if (!warnIfFailed(await manager.uninstallPlugin(spec))) {
+    if (!track(await manager.uninstallPlugin(spec))) {
       failedUninstalls.add(spec);
     }
   }
@@ -413,7 +431,7 @@ async function reconcile(opts: ReconcileOptions): Promise<void> {
   for (const spec of allSpecs) {
     if (failedUninstalls.has(spec)) continue;
     if (
-      warnIfFailed(await manager.installPlugin(spec)) &&
+      track(await manager.installPlugin(spec)) &&
       !nextLedger.plugins.includes(spec)
     ) {
       nextLedger.plugins.push(spec);
@@ -424,7 +442,7 @@ async function reconcile(opts: ReconcileOptions): Promise<void> {
   // Skip specs whose uninstall failed for the same reason as the install loop.
   for (const spec of allSpecs) {
     if (failedUninstalls.has(spec)) continue;
-    if (warnIfFailed(await manager.updatePlugin(spec))) {
+    if (track(await manager.updatePlugin(spec))) {
       warnIfPluginBehindMarketplace(manager, spec);
     }
   }
@@ -435,4 +453,5 @@ async function reconcile(opts: ReconcileOptions): Promise<void> {
   ) {
     writePluginLedger(ledgerPath, nextLedger);
   }
+  return allOk;
 }

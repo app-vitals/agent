@@ -5,7 +5,13 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { createHealthApp } from "./health.ts";
+import {
+  createHealthApp,
+  pluginHealthFields,
+  pluginHealthState,
+} from "./health.ts";
+import { pluginSyncState } from "./plugins/sync-status.ts";
+import type { PluginManager } from "./plugins/types.ts";
 
 // ─── createHealthApp ──────────────────────────────────────────────────────────
 
@@ -36,5 +42,41 @@ describe("unknown routes (createHealthApp)", () => {
     const app = createHealthApp();
     const res = await app.request("/health", { method: "POST" });
     expect(res.status).toBe(404);
+  });
+});
+
+describe("pluginHealthFields", () => {
+  const manager = (state: PluginManager["readInstalledState"]) =>
+    ({ runtime: "codex", readInstalledState: state }) as PluginManager;
+
+  test("is empty until boot wires the plugin manager", () => {
+    pluginHealthState.current = null;
+    expect(pluginHealthFields()).toEqual({});
+  });
+
+  test("reports runtime, installed versions and last sync", () => {
+    pluginSyncState.last = { status: "ok", at: "2026-01-01T00:00:00.000Z" };
+    pluginHealthState.current = () =>
+      manager(() => ({
+        plugins: {
+          "shipwright@shipwright": [{ version: "1.0.0" }, { version: "1.1.0" }],
+          "bare@mkt": [{}],
+        },
+      }));
+    expect(pluginHealthFields()).toEqual({
+      pluginRuntime: "codex",
+      plugins: { "shipwright@shipwright": "1.1.0", "bare@mkt": null },
+      pluginSync: { status: "ok", at: "2026-01-01T00:00:00.000Z" },
+    });
+    pluginHealthState.current = null;
+    pluginSyncState.last = null;
+  });
+
+  test("never throws when the manager does", () => {
+    pluginHealthState.current = () => {
+      throw new Error("boom");
+    };
+    expect(pluginHealthFields()).toEqual({});
+    pluginHealthState.current = null;
   });
 });

@@ -16,6 +16,7 @@ import {
   cliVersionState,
   markSlackConnected,
   markSlackDisconnected,
+  pluginHealthState,
   SLACK_DOWN_GRACE_MS,
   slackState,
   startHealthServer,
@@ -35,6 +36,7 @@ describe("startHealthServer", () => {
     slackState.downSince = null;
     claudeVersionState.version = "unknown";
     cliVersionState.versions = {};
+    pluginHealthState.current = null;
     delete process.env.SHIPWRIGHT_AGENT_RUNTIME;
   });
 
@@ -57,6 +59,25 @@ describe("startHealthServer", () => {
       claudeCodeVersion: "unknown",
       runtime: "claude",
       cliVersion: "unknown",
+    });
+  });
+
+  it("GET /health adds plugin fields once the plugin manager is wired, keeping the rest", async () => {
+    pluginHealthState.current = () =>
+      ({
+        runtime: "claude",
+        readInstalledState: () => ({
+          plugins: { "shipwright@shipwright": [{ version: "2.0.0" }] },
+        }),
+      }) as never;
+    serve(19920);
+    const body = await (await fetch("http://localhost:19920/health")).json();
+    expect(body).toMatchObject({
+      ok: true,
+      slack: "disconnected",
+      runtime: "claude",
+      pluginRuntime: "claude",
+      plugins: { "shipwright@shipwright": "2.0.0" },
     });
   });
 

@@ -134,3 +134,53 @@ describe("createActivePluginManager", () => {
     );
   });
 });
+
+describe("ActivePluginManager.refresh", () => {
+  it("reloads codex installs made through another manager, keeping state on a failed list", async () => {
+    let version = "1.0.0";
+    let listFails = false;
+    const exec: PluginExecFn = async () =>
+      listFails
+        ? { stdout: "", exitCode: 1 }
+        : {
+            stdout: JSON.stringify({
+              installed: [
+                {
+                  pluginId: "shipwright@mp",
+                  version,
+                  installedPath: installPath,
+                },
+              ],
+            }),
+            exitCode: 0,
+          };
+    const active = createActivePluginManager({
+      execFn: exec,
+      cwd: "/",
+      codexHome: join(root, "codex"),
+      resolve: () => "codex",
+    });
+    await active.ready();
+    expect(installedPluginVersion(active.current(), "shipwright")).toBe(
+      "1.0.0",
+    );
+
+    // A reconcile elsewhere upgrades the plugin; ready() alone keeps the snapshot.
+    version = "2.0.0";
+    await active.ready();
+    expect(installedPluginVersion(active.current(), "shipwright")).toBe(
+      "1.0.0",
+    );
+    await active.refresh?.();
+    expect(installedPluginVersion(active.current(), "shipwright")).toBe(
+      "2.0.0",
+    );
+
+    version = "3.0.0";
+    listFails = true;
+    await active.refresh?.();
+    expect(installedPluginVersion(active.current(), "shipwright")).toBe(
+      "2.0.0",
+    );
+  });
+});
