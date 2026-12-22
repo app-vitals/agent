@@ -1032,6 +1032,125 @@ describe("startAgent — failure paths are non-fatal", () => {
   );
 });
 
+/**
+ * A `codex` stub with state that changes mid-run. `plugin list` reports
+ * shipwright@shipwright at 1.0.0 until `mode` flips: "count" flips on the 2nd
+ * list call, "marker" flips once `plugin add` has run.
+ */
+function writeStatefulCodexStub(mode: "count" | "marker"): string {
+  const stubBin = join(tmpRoot, "stub-bin");
+  mkdirSync(stubBin, { recursive: true });
+  const state = join(tmpRoot, "codex-state");
+  mkdirSync(state, { recursive: true });
+  const list = (v: string) =>
+    `echo '{"installed":[{"pluginId":"shipwright@shipwright","version":"${v}","installedPath":"/tmp/x/${v}"}]}'`;
+  const body =
+    mode === "count"
+      ? `if [ "$1 $2" = "plugin list" ]; then
+  echo x >> ${state}/lists
+  if [ "$(wc -l < ${state}/lists)" -ge 2 ]; then ${list("2.0.0")}; else ${list("1.0.0")}; fi
+  exit 0
+fi`
+      : `if [ "$1 $2" = "plugin add" ]; then
+  touch ${state}/added
+  echo '{"name":"shipwright","marketplaceName":"shipwright","version":"2.0.0","installedPath":"/tmp/x/2.0.0"}'
+  exit 0
+fi
+if [ "$1 $2" = "plugin list" ]; then
+  if [ -f ${state}/added ]; then ${list("2.0.0")}; else ${list("1.0.0")}; fi
+  exit 0
+fi`;
+  const stub = join(stubBin, "codex");
+  writeFileSync(
+    stub,
+    `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "codex-cli 9.9.9"; exit 0; fi
+${body}
+echo '{}'
+`,
+  );
+  chmodSync(stub, 0o755);
+  return stubBin;
+}
+
+describe("startAgent — /health plugin fields after install", () => {
+  it(
+    "boot reloads the active codex manager so /health reports the post-install version",
+    async () => {
+      // No admin: only the boot-time install + refresh can populate /health.
+      const stubBin = writeStatefulCodexStub("count");
+      const b = bootAgent({
+        SHIPWRIGHT_AGENT_RUNTIME: "codex",
+        PATH: `${stubBin}:${process.env.PATH ?? ""}`,
+      });
+      try {
+        await b.waitFor("[agent] default plugin install complete");
+        const res = await fetch(`http://127.0.0.1:${b.healthPort}/health`);
+        const body = await res.json();
+        expect(body.pluginRuntime).toBe("codex");
+        expect(body.plugins).toEqual({ "shipwright@shipwright": "2.0.0" });
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "a config-sync plugin install reloads the active manager before /health reads it",
+    async () => {
+      const stubBin = writeStatefulCodexStub("marker");
+      let calls = 0;
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () => {
+          calls++;
+          return Response.json({
+            ...BUNDLE,
+            env: { ...BUNDLE.env, SHIPWRIGHT_AGENT_RUNTIME: "codex" },
+            // Only after the first tick, so boot alone never installs it.
+            plugins:
+              calls > 2
+                ? [{ plugin: "shipwright", marketplace: "shipwright" }]
+                : [],
+          });
+        },
+      });
+      const b = bootAgent(
+        {
+          ...adminEnv(admin),
+          SHIPWRIGHT_AGENT_RUNTIME: "codex",
+          PATH: `${stubBin}:${process.env.PATH ?? ""}`,
+        },
+        { syncIntervalMs: 200 },
+      );
+      try {
+        await b.waitFor("[agent] health server on port");
+        let body: Record<string, unknown> = {};
+        const deadline = Date.now() + 15_000;
+        while (Date.now() < deadline) {
+          const res = await fetch(`http://127.0.0.1:${b.healthPort}/health`);
+          body = await res.json();
+          if (
+            (body.plugins as Record<string, unknown> | undefined)?.[
+              "shipwright@shipwright"
+            ] === "2.0.0"
+          )
+            break;
+          await Bun.sleep(100);
+        }
+        expect(body.pluginRuntime).toBe("codex");
+        expect(body.plugins).toEqual({ "shipwright@shipwright": "2.0.0" });
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+});
+
 describe("startAgent — offline / unwired boot", () => {
   it(
     "without admin credentials skips config sync, reconcile and cron sync, and runs Slack-less",
