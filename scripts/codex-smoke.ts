@@ -2,16 +2,16 @@
  * scripts/codex-smoke.ts
  *
  * Authenticated smoke run of the Codex adapter against the real `codex` CLI.
- * Runs four scenarios (text turn, shell-command turn, resume, forced failure)
- * and records each raw `--json` JSONL stream, scrubbed of secrets and machine
+ * Runs five scenarios (text turn, shell-command turn, resume, forced failure,
+ * subagent dispatch) and records each raw `--json` JSONL stream, scrubbed of secrets and machine
  * paths, under runtime/fixtures/codex-json/real/ with a manifest.
  *
  * Usage: CODEX_API_KEY=... bun scripts/codex-smoke.ts
  *
  * Without CODEX_API_KEY it prints usage and exits 0, so it is safe in CI.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { codexAdapter } from "../runtime/codex.ts";
 
@@ -68,6 +68,82 @@ interface Scenario {
   resumeFrom?: string;
   /** The CLI is expected to exit non-zero for this scenario. */
   expectFailure?: boolean;
+  /** Run in an isolated CODEX_HOME holding the toy skills; assert spawn + wait items. */
+  dispatch?: boolean;
+}
+
+export const CHILD_TOKEN_A: string = "toy-token-alpha";
+export const CHILD_TOKEN_B: string = "toy-token-beta";
+
+/**
+ * Write the toy skills under `<codexHome>/skills`: `toy` (the parent, which
+ * spawns two `$toy:child` subagents, waits for both and reports their tokens)
+ * and `toy-child` (named `toy:child`, replies with the token it was given).
+ */
+export function writeToySkills(codexHome: string): void {
+  const parent = join(codexHome, "skills", "toy");
+  const child = join(codexHome, "skills", "toy-child");
+  mkdirSync(parent, { recursive: true });
+  mkdirSync(child, { recursive: true });
+  writeFileSync(
+    join(parent, "SKILL.md"),
+    `---
+name: toy
+description: Spawn two toy:child subagents, wait for both and report their tokens.
+---
+
+Spawn exactly two subagents with spawn_agent. Tell the first to use $toy:child
+with the token ${CHILD_TOKEN_A}, and the second to use $toy:child with the token
+${CHILD_TOKEN_B}. Then call wait_agent until both have finished, and reply with
+both tokens they returned.
+`,
+  );
+  writeFileSync(
+    join(child, "SKILL.md"),
+    `---
+name: toy:child
+description: Reply with the single token you were given and nothing else.
+---
+
+Reply with only the token given in your instructions.
+`,
+  );
+}
+
+interface DispatchCounts {
+  spawnItems: number;
+  waitItems: number;
+}
+
+/**
+ * Count completed subagent items in a JSONL stream. Both shapes are handled:
+ * `collab_tool_call` and `mcp_tool_call` items whose tool is `spawn_agent`,
+ * or `wait` / `wait_agent`. Failed spawns are not counted.
+ */
+export function countDispatchItems(jsonl: string): DispatchCounts {
+  const counts: DispatchCounts = { spawnItems: 0, waitItems: 0 };
+  for (const line of jsonl.split("\n")) {
+    let ev: {
+      type?: string;
+      item?: { type?: string; tool?: string; status?: string };
+    };
+    try {
+      ev = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const item = ev?.item;
+    if (ev?.type !== "item.completed" || !item) continue;
+    if (item.type !== "collab_tool_call" && item.type !== "mcp_tool_call") {
+      continue;
+    }
+    if (item.tool === "spawn_agent" && item.status !== "failed") {
+      counts.spawnItems++;
+    } else if (item.tool === "wait" || item.tool === "wait_agent") {
+      counts.waitItems++;
+    }
+  }
+  return counts;
 }
 
 export const SCENARIOS: readonly Scenario[] = [
@@ -88,6 +164,12 @@ export const SCENARIOS: readonly Scenario[] = [
     prompt: "Reply with the single word: ok",
     model: "not-a-real-model",
     expectFailure: true,
+  },
+  {
+    name: "dispatch",
+    prompt: `Use $toy to dispatch two $toy:child subagents (tokens ${CHILD_TOKEN_A} and ${CHILD_TOKEN_B}), wait for both with wait_agent, and report both tokens.`,
+    model: "",
+    dispatch: true,
   },
 ];
 
@@ -169,13 +251,30 @@ export async function main(
   mkdirSync(outDir, { recursive: true });
   const threads = new Map<string, string>();
   const recorded: string[] = [];
+  let dispatch:
+    | { cliVersion: string; spawnItems: number; waitItems: number }
+    | undefined;
+  const version = scrub(cliVersion(bin, env), scrubOpts);
   for (const s of SCENARIOS) {
     const resumeId = s.resumeFrom ? threads.get(s.resumeFrom) : undefined;
     if (s.resumeFrom && !resumeId) {
       console.error(`fail ${s.name}: no thread id from ${s.resumeFrom}`);
       return 1;
     }
-    const run = await runScenario(bin, s, resumeId, env);
+    let codexHome: string | undefined;
+    let run: RunResult;
+    try {
+      let runEnv = env;
+      if (s.dispatch) {
+        codexHome = mkdtempSync(join(tmpdir(), "codex-smoke-home-"));
+        writeToySkills(codexHome);
+        runEnv = { ...env, CODEX_HOME: codexHome };
+      }
+      run = await runScenario(bin, s, resumeId, runEnv);
+    } finally {
+      if (codexHome) rmSync(codexHome, { recursive: true, force: true });
+    }
+    if (codexHome) scrubOpts.homes = [...(scrubOpts.homes ?? []), codexHome];
     const failed = run.exitCode !== 0;
     if (failed !== Boolean(s.expectFailure)) {
       // A failed run is not a fixture: an expired key would otherwise
@@ -189,16 +288,23 @@ export async function main(
       return 1;
     }
     const raw = run.stdout;
+    if (s.dispatch) {
+      const counts = countDispatchItems(raw);
+      if (counts.spawnItems === 0 || counts.waitItems === 0) {
+        console.error(
+          `fail ${s.name}: saw ${counts.spawnItems} spawn and ${counts.waitItems} wait items; nothing recorded`,
+        );
+        return 1;
+      }
+      dispatch = { cliVersion: version, ...counts };
+    }
     const tid = threadIdOf(raw);
     if (tid) threads.set(s.name, tid);
     writeFileSync(join(outDir, `${s.name}.jsonl`), scrub(raw, scrubOpts));
     recorded.push(s.name);
     console.log(`recorded ${s.name}`);
   }
-  const manifest = {
-    cliVersion: scrub(cliVersion(bin, env), scrubOpts),
-    scenarios: recorded,
-  };
+  const manifest = { cliVersion: version, scenarios: recorded, dispatch };
   writeFileSync(
     join(outDir, "manifest.json"),
     `${JSON.stringify(manifest, null, 2)}\n`,

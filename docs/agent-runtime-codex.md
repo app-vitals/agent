@@ -77,10 +77,12 @@ The Codex CLI version is pinned by `ARG CODEX_VERSION` in `runtime/Dockerfile`
 (`@openai/codex`). The build runs `codex --version` and fails if the output
 does not contain the pinned version.
 
-`scripts/codex-smoke.ts` runs four scenarios (text turn, shell command, resume,
-invalid model) through `codexAdapter` when `CODEX_API_KEY` is set
+`scripts/codex-smoke.ts` runs five scenarios (text turn, shell command, resume,
+invalid model, subagent dispatch) through `codexAdapter` when `CODEX_API_KEY` is set
 (`CODEX_API_KEY=<key> bun scripts/codex-smoke.ts`) and records them under
-`runtime/fixtures/codex-json/real/`, which the parser unit tests read.
+`runtime/fixtures/codex-json/real/`, which the parser unit tests read. The dispatch
+scenario also counts the spawn and wait items in its stream and writes the totals
+to the manifest.
 Without the key it prints usage and exits 0, so it is safe in CI.
 
 ## Security model
