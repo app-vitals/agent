@@ -224,6 +224,64 @@ export function readBuiltinSlackForm(form: FormData): BuiltinSlackFormFields {
   };
 }
 
+/** The allowlist textarea text for a tool selection: one name per line. */
+export function serializeToolSelection(names: readonly string[]): string {
+  return names.join("\n");
+}
+
+const TOOL_PICKER_EMPTY =
+  "No tool names yet: the agent has not reported this server's tools. Status must report first (see the Status column once the server is saved and enabled), then load tools again.";
+
+/**
+ * MCP setup UX 2.3: a "Load tools" control for the add and edit forms. It lists
+ * the tool names the proxy reported as checkboxes, none selected by default
+ * (read-style tools are never guessed). "Use selected tools" writes the checked
+ * names into the form's allowlist textarea. The checkboxes carry no `name`, so
+ * they are never submitted themselves. With no reported tools it explains that
+ * status must report first instead of showing an empty list.
+ */
+function toolPicker(s?: McpServerItem): string {
+  const tools = s?.backendStatus?.tools ?? [];
+  const body =
+    tools.length === 0
+      ? `<p data-tool-picker-empty style="font-size:12px;color:var(--vos-text-muted);margin:0">${escapeHtml(TOOL_PICKER_EMPTY)}</p>`
+      : `<fieldset style="border:0;padding:0;margin:0"><legend style="font-size:12px;color:var(--vos-text-muted)">Reported tools (none selected)</legend>${tools
+          .map(
+            (t) =>
+              `<label style="font-size:12px;display:block"><input type="checkbox" data-tool-option value="${escapeHtml(t)}" /> <span class="mono">${escapeHtml(t)}</span></label>`,
+          )
+          .join(
+            "",
+          )}</fieldset><button type="button" data-apply-tools class="btn btn-secondary" style="font-size:11px;padding:3px 8px;margin-top:4px">Use selected tools</button>`;
+  return `<div data-tool-picker style="flex-basis:100%">
+          <button type="button" data-load-tools class="btn btn-secondary" style="font-size:11px;padding:3px 8px" aria-expanded="false">Load tools</button>
+          <div data-tool-picker-panel hidden style="margin-top:4px">${body}</div>
+        </div>`;
+}
+
+/** Page script for every picker: toggle the panel, apply the selection. */
+const TOOL_PICKER_JS = `<script>
+      (function() {
+        document.addEventListener('click', function(e) {
+          var t = e.target;
+          if (!(t instanceof Element)) return;
+          var picker = t.closest('[data-tool-picker]');
+          if (!picker) return;
+          var panel = picker.querySelector('[data-tool-picker-panel]');
+          if (t.closest('[data-load-tools]')) {
+            panel.hidden = !panel.hidden;
+            t.closest('[data-load-tools]').setAttribute('aria-expanded', String(!panel.hidden));
+          } else if (t.closest('[data-apply-tools]')) {
+            var names = Array.prototype.map.call(
+              picker.querySelectorAll('[data-tool-option]:checked'),
+              function(c) { return c.value; });
+            var area = picker.closest('form').querySelector('textarea[name="toolAllowlist"]');
+            if (area) area.value = names.join('\\n');
+          }
+        });
+      })();
+    </script>`;
+
 function badge(text: string, kind: string): string {
   return `<span class="badge badge-${kind}">${escapeHtml(text)}</span>`;
 }
@@ -468,6 +526,7 @@ function renderRow(
                 : `${nameField}
             ${transportFields(s.transport as "stdio" | "http", s)}
             <textarea name="toolAllowlist" class="form-input mono" rows="2" placeholder="tool allowlist, one per line (required for tools to be exposed)">${escapeHtml(s.toolAllowlist.join("\n"))}</textarea>
+            ${toolPicker(s)}
             <input name="identityLabel" type="text" class="form-input" placeholder="connected as (e.g. bot account name)" value="${escapeHtml(s.identityLabel ?? "")}" />
             <textarea name="credentials" class="form-input mono" rows="3" placeholder="NAME=value (blank keeps stored credentials)" autocomplete="off"></textarea>
             <p style="font-size:12px;color:var(--vos-text-muted);margin:0">${escapeHtml(CREDENTIAL_HELP_EDIT)}</p>`
@@ -534,6 +593,7 @@ function renderAddForm(agentId: string): string {
         <input name="name" type="text" class="form-input mono" placeholder="name (e.g. docs)" required />
         ${transportFields(transport)}
         <textarea name="toolAllowlist" class="form-input mono" rows="2" placeholder="tool allowlist, one per line (required for tools to be exposed)"></textarea>
+        ${toolPicker()}
         <input name="identityLabel" type="text" class="form-input" placeholder="connected as (optional)" />
         <div style="display:flex;flex-direction:column;gap:2px">
           <label for="${cid}" style="font-size:12px;font-weight:600">${escapeHtml(label)}</label>
@@ -652,6 +712,7 @@ export function renderMcpServersCard(
       ${canManage && opts?.oauth ? renderProbeForm(agentId) : ""}
       ${canManage && opts?.oauth && opts.probe ? renderProbeStep(agentId, opts.probe, opts, servers) : ""}
       ${canManage ? renderAddForm(agentId) : ""}
+      ${canManage ? TOOL_PICKER_JS : ""}
       ${canManage && !hasSlack ? renderAddBuiltinForm(agentId) : ""}
     </div>`;
 }

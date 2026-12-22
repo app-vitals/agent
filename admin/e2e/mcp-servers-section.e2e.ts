@@ -130,3 +130,53 @@ test("adds a stdio and an http server and lists them with masked credentials", a
   // Credential values are write-only: they never reach the page.
   expect(await page.content()).not.toContain(SECRET);
 });
+
+test("loads reported tools, selects some, and saves them as the allowlist", async ({
+  page,
+  context,
+}) => {
+  await loadExtensions(page, context);
+
+  // A server with no reported status: the picker explains instead of listing.
+  const stdio = page
+    .getByRole("group", { name: "Command (stdio)" })
+    .locator("form");
+  await stdio.getByRole("button", { name: "Load tools" }).click();
+  await expect(stdio.locator("[data-tool-picker-empty]")).toContainText(
+    "Status must report first",
+  );
+
+  // Add a server that the test server reports tools for.
+  const http = page
+    .getByRole("group", { name: "HTTP server with token" })
+    .locator("form");
+  await http.locator('input[name="name"]').fill("reported");
+  await http.locator('input[name="url"]').fill("https://reported.example/mcp");
+  await http.getByRole("button", { name: "Add http server" }).click();
+  await page.waitForURL(`${BASE_URL}/admin/agents/${AGENT_ID}/integrations`);
+
+  const row = table(page).locator('tr[data-mcp-server="reported"]');
+  await row.getByText("Edit", { exact: true }).click();
+  const edit = row.locator("form.edit-mcp-server-form");
+  await edit.getByRole("button", { name: "Load tools" }).click();
+
+  // Nothing is selected by default.
+  const options = edit.locator("[data-tool-option]");
+  await expect(options).toHaveCount(3);
+  for (let i = 0; i < 3; i++) {
+    await expect(options.nth(i)).not.toBeChecked();
+  }
+
+  await edit.locator('[data-tool-option][value="search_docs"]').check();
+  await edit.locator('[data-tool-option][value="get_page"]').check();
+  await edit.getByRole("button", { name: "Use selected tools" }).click();
+  await expect(edit.locator('textarea[name="toolAllowlist"]')).toHaveValue(
+    "search_docs\nget_page",
+  );
+
+  await edit.getByRole("button", { name: "Save" }).click();
+  await page.waitForURL(`${BASE_URL}/admin/agents/${AGENT_ID}/integrations`);
+  const saved = table(page).locator('tr[data-mcp-server="reported"]');
+  await expect(saved).toContainText("search_docs, get_page");
+  await expect(saved).not.toContainText("delete_page, ");
+});

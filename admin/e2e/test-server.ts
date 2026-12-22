@@ -557,6 +557,15 @@ function buildMockDeps(chatClient: ChatClient | undefined): AdminUIDeps {
           credentialKeys: Object.keys(v.credentials),
           authorizedBy: null,
           identityLabel: v.identityLabel,
+          // A server named "reported" stands in for one the proxy has reported.
+          backendStatus:
+            v.name === "reported"
+              ? {
+                  state: "connected",
+                  tools: ["search_docs", "get_page", "delete_page"],
+                  reportedAt: new Date(),
+                }
+              : null,
           createdAt: new Date(),
           updatedAt: new Date(),
         };
@@ -569,6 +578,9 @@ function buildMockDeps(chatClient: ChatClient | undefined): AdminUIDeps {
         if (input.enabled !== undefined) row.enabled = input.enabled;
         if (input.identityLabel !== undefined) {
           row.identityLabel = input.identityLabel;
+        }
+        if (input.toolAllowlist !== undefined) {
+          row.toolAllowlist = input.toolAllowlist;
         }
         return row;
       },
