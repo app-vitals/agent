@@ -137,7 +137,7 @@ const codex: PluginTarget = {
     pluginRoot: ".",
     pluginRootFor: pluginRoot,
     configDir: ".codex/shipwright",
-    command: (plugin, name) => `${plugin}:${name}`,
+    command: (plugin, name) => `$${plugin}:${name}`,
     contextFile: "AGENTS.md",
     product: "Codex",
     args: "the arguments the user gave",
