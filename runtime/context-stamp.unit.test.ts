@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   type ContextStampDeps,
   computeContextStamp,
+  createContextStampReader,
   extractImports,
   hasPathsFrontmatter,
   instructionFiles,
@@ -197,5 +198,29 @@ describe("computeContextStamp runtime selection", () => {
     const b = fp({ "/ws/CLAUDE.md": "c", "/ws/AGENTS.md": "2" }, {});
     expect(a).toBe(b);
     expect(fp({ "/ws/CLAUDE.md": "c" }, { runtime: "claude" })).toBe(a);
+  });
+});
+
+describe("createContextStampReader plugin version", () => {
+  const base = { workspace: "/nonexistent-ws", claudeCodeVersion: () => null };
+  test("uses the injected installed-version reader", () => {
+    const stamp = createContextStampReader({
+      ...base,
+      pluginVersion: () => "4.5.6",
+    })();
+    expect(stamp?.pluginVersion).toBe("4.5.6");
+  });
+  test("a throwing version reader is fail-soft (null version, still stamped)", () => {
+    const stamp = createContextStampReader({
+      ...base,
+      pluginVersion: () => {
+        throw new Error("boom");
+      },
+    })();
+    expect(stamp?.pluginVersion).toBeNull();
+    expect(stamp?.contextFingerprint).toHaveLength(12);
+  });
+  test("no version source yields a null version", () => {
+    expect(createContextStampReader(base)()?.pluginVersion).toBeNull();
   });
 });

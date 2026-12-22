@@ -9,6 +9,9 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { WebClient } from "@slack/web-api";
 import {
   ClaudeRunError,
@@ -18,11 +21,15 @@ import {
   type ProgressCallback,
 } from "./claude.ts";
 import type { Clock } from "./clock.ts";
+import { createContextStampReader } from "./context-stamp.ts";
 import { handleCronRequest } from "./cron-handler.ts";
 import type {
   CronRunReporter,
   ModelBreakdownEntry,
 } from "./cron-run-reporter.ts";
+import { createActivePluginManager } from "./plugins/active.ts";
+import { installedPluginVersion } from "./plugins/lookup.ts";
+import type { PluginExecFn } from "./plugins/types.ts";
 
 // ─── Shared fakes ─────────────────────────────────────────────────────────────
 
@@ -611,4 +618,70 @@ describe("cron dispatch on an agent with no Slack credentials", () => {
     expect(channels).toEqual(["C-X"]);
     expect(completeCalls[0]?.outcome).toBe("completed");
   });
+});
+
+// ─── Active-runtime plugin version stamp ─────────────────────────────────────
+
+describe("handleCronRequest + active-runtime plugin version stamp", () => {
+  for (const kind of ["claude", "codex"] as const) {
+    test(`${kind}: the run's pluginVersion is the installed plugin version`, async () => {
+      const root = mkdtempSync(join(tmpdir(), "cron-stamp-"));
+      try {
+        const installPath = join(root, "install");
+        mkdirSync(installPath, { recursive: true });
+        const manifest = join(root, "installed_plugins.json");
+        writeFileSync(
+          manifest,
+          JSON.stringify({
+            version: 2,
+            plugins: { "shipwright@mp": [{ installPath, version: "7.8.9" }] },
+          }),
+        );
+        const exec: PluginExecFn = async () => ({
+          stdout: JSON.stringify({
+            installed: [
+              {
+                pluginId: "shipwright@mp",
+                version: "7.8.9",
+                installedPath: installPath,
+              },
+            ],
+          }),
+          exitCode: 0,
+        });
+        const activePlugins = createActivePluginManager({
+          execFn: exec,
+          cwd: root,
+          claudeManifestPath: manifest,
+          codexHome: join(root, "codex"),
+          resolve: () => kind,
+        });
+        const { reporter, completeCalls } = makeRecordingReporter();
+        await handleCronRequest(
+          { jobId: "stamp-job", prompt: "hello", silent: true },
+          {
+            slack: mockSlack,
+            runner: async () => ({ result: "done [silent]" }),
+            cronRunReporter: reporter,
+            activePlugins,
+            contextStamp: createContextStampReader({
+              workspace: root,
+              runtime: kind,
+              pluginVersion: () =>
+                installedPluginVersion(activePlugins.current(), "shipwright"),
+              claudeCodeVersion: () => null,
+            }),
+            clock: makeMutableClock(new Date("2026-07-20T00:00:00Z")),
+          },
+        );
+        expect(completeCalls).toHaveLength(1);
+        expect(
+          (completeCalls[0]?.opts as { pluginVersion?: string } | undefined)
+            ?.pluginVersion,
+        ).toBe("7.8.9");
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
 });

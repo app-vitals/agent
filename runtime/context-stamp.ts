@@ -215,8 +215,10 @@ interface ContextStampReaderOptions {
   runtime?: StampRuntime;
   /** Codex only: `$CODEX_HOME`. */
   codexHome?: string;
-  /** Path to the shipwright plugin's `plugin.json` (its `version` is the plugin version). */
-  pluginJsonPath: string;
+  /** Path to a plugin.json whose `version` is the plugin version (used when `pluginVersion` is absent). */
+  pluginJsonPath?: string;
+  /** Reads the plugin version (e.g. the active runtime's installed version); wins over `pluginJsonPath`. */
+  pluginVersion?: () => string | null;
   claudeCodeVersion: () => string | null;
 }
 
@@ -236,7 +238,18 @@ export function createContextStampReader(
       readFile: readFileOrNull,
       listRuleFiles: () =>
         listMarkdownRecursive(join(opts.workspace, ".claude", "rules")),
-      pluginVersion: () => readVersionFile(opts.pluginJsonPath),
+      pluginVersion: () => {
+        if (opts.pluginVersion) {
+          try {
+            return opts.pluginVersion();
+          } catch {
+            return null;
+          }
+        }
+        return opts.pluginJsonPath
+          ? readVersionFile(opts.pluginJsonPath)
+          : null;
+      },
       claudeCodeVersion: opts.claudeCodeVersion,
     });
 }

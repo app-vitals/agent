@@ -122,6 +122,8 @@ import { rewriteAllowedToolsToProxy } from "./mcp-proxy-namespace.ts";
 import { McpProxySupervisor } from "./mcp-proxy-supervisor.ts";
 import { validatePiperVoice } from "./piper-voice.ts";
 import { createPluginSyncGate, trackExecFailures } from "./plugin-sync-gate.ts";
+import { createActivePluginManager } from "./plugins/active.ts";
+import { installedPluginVersion } from "./plugins/lookup.ts";
 import { makeProcessNonDumpable, type PrctlFn } from "./process-hardening.ts";
 import {
   createRepoAccessProbe,
@@ -336,27 +338,27 @@ export async function startAgent(
     });
   }
 
+  // The active runtime's plugin manager: the cron preCheck `plugin:script`
+  // lookup and the context stamp's plugin version both read its installed
+  // state, so neither depends on Claude's installed_plugins.json.
+  const activePlugins = createActivePluginManager({
+    execFn: defaultExec,
+    cwd: config.paths.workspace,
+  });
+
   // Always-loaded-context stamp (context-stamp.ts): fingerprints the workspace
   // CLAUDE.md + its imports + no-`paths` rules + the plugin version, read once
   // per run so cron-run rows can be grouped by what the model was given. The
-  // plugin.json path resolves to the in-image copy of the shipwright plugin,
-  // whose version the Dockerfile stamps at build time (sync-version.ts).
+  // plugin version is the active runtime's installed shipwright version.
   const contextStamp = createContextStampReader({
     workspace: config.paths.workspace,
-    pluginJsonPath: join(
-      import.meta.dir,
-      "..",
-      "..",
-      "..",
-      "plugins",
-      "shipwright",
-      ".claude-plugin",
-      "plugin.json",
-    ),
+    pluginVersion: () =>
+      installedPluginVersion(activePlugins.current(), "shipwright"),
     claudeCodeVersion: () => claudeVersionState.version,
   });
 
   const cronDeps: CronHandlerDeps = {
+    activePlugins,
     // SLK-1.1: a getter, not a plain field — Slack may start after boot (see
     // slack-startup.ts's startSlackIfPossible()), so cron dispatch must read
     // the live slackClientRef on every fire rather than closing over a
