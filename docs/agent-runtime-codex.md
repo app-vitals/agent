@@ -7,11 +7,11 @@ built on this branch: what is wired, what is not, and how each piece behaves.
 
 ## Status on this branch
 
-The runtime seam is in place, but the Codex adapter is not registered at boot.
+The Codex runner (`runtime/codex-runner.ts`) is registered at boot beside the Claude runner, for both the main and chat runners, each with its own session file.
 
 | Piece | File | State |
 |---|---|---|
-| Runtime selector, per run | `runtime/dispatching-runner.ts` | Wired. `boot.ts` builds the runner with a `claude` entry only. |
+| Runtime selector, per run | `runtime/dispatching-runner.ts` | Wired. `boot.ts` builds the runner with `claude` and `codex` entries; the live setting picks one per call. |
 | Codex adapter (argv, `--json` events, usage, errors) | `runtime/codex.ts` (`codexAdapter`) | Built and unit-tested. Imported only by `scripts/codex-smoke.ts`. |
 | Codex CLI version probe | `runtime/cli-version.ts` | Wired. Logged at boot as `[agent] codex cli version: ...`. |
 | Codex CLI in the image | `runtime/Dockerfile` (`CODEX_VERSION`) | Built and version-checked at image build. |
@@ -23,7 +23,7 @@ The runtime seam is in place, but the Codex adapter is not registered at boot.
 | Codex rendering of the agent-platform plugin | `plugin-src/agent-platform` (`codex` target), `plugins/agent-platform/codex/`, `plugins/agent-platform/.codex-plugin/plugin.json`, `.agents/plugins/marketplace.json` | Built and baked into the image next to the Claude manifests. |
 | `config.toml` MCP proxy entry | `runtime/codex-config.ts`, `runtime/mcp-proxy-supervisor.ts` | Wired. Written when the MCP proxy registers, once `CODEX_HOME` is set (the entrypoint sets it). |
 | `CODEX_HOME` persisted | `runtime/entrypoint-main.ts`, `runtime/setup.ts` (`ensureDotCodexSymlink`) | Wired. `~/.codex` links to `$AGENT_HOME/dot-codex`, so Codex state survives restarts. An operator-set `CODEX_HOME` wins. |
-| Codex run-error wording | `runtime/run-error-classifier.ts` | Wired in boot. It only classifies a `RunError`, which a Codex run cannot produce until the adapter is registered. |
+| Codex run-error wording | `runtime/run-error-classifier.ts` | Wired in boot. It classifies a `RunError`, which a Codex run can now produce. |
 
 Selecting `codex` today fails every run with
 `SHIPWRIGHT_AGENT_RUNTIME=codex is selected but no codex adapter is available in this build`
@@ -55,7 +55,7 @@ this branch.
 
 | Variable | Kind | Behavior |
 |---|---|---|
-| `CODEX_API_KEY` | Secret env row | Encrypted and masked like other secrets (`lib/secret-env-vars.ts`, `ADDITIONAL_SECRET_ENV_VARS`). It is not one of the runtime-only record names (`runtime-credentials`), so it travels in the env bundle. It is not in `RUNTIME_ONLY_ENV_VARS`. `buildChildEnv` (`lib/child-env.ts`) drops it from a Claude-selected child and keeps it, with `CODEX_HOME`, for a codex-selected one (`RUNTIME_SCOPED_ENV_VARS.codex`). The plugin commands keep it too, so a private marketplace can be reached. The Codex adapter sets no env of its own, and it is not registered yet, so no Codex run exists to receive it on this branch. |
+| `CODEX_API_KEY` | Secret env row | Encrypted and masked like other secrets (`lib/secret-env-vars.ts`, `ADDITIONAL_SECRET_ENV_VARS`). It is not one of the runtime-only record names (`runtime-credentials`), so it travels in the env bundle. It is not in `RUNTIME_ONLY_ENV_VARS`. `buildChildEnv` (`lib/child-env.ts`) drops it from a Claude-selected child and keeps it, with `CODEX_HOME`, for a codex-selected one (`RUNTIME_SCOPED_ENV_VARS.codex`). The plugin commands keep it too, so a private marketplace can be reached. The Codex adapter sets no env of its own. |
 | `CODEX_MODEL` | Plain env row | Admin field only. The runtime does not read it on this branch. A Codex run receives the model the run loop passes to `buildArgs` (`-m`), which is the live Claude model from `ANTHROPIC_MODEL` (`liveClaudeConfig.model`, default `DEFAULT_ANTHROPIC_MODEL`). |
 
 The required-env check is per runtime. For a `codex` agent the specialist type
@@ -294,7 +294,7 @@ in the table prices at 0. `lib/pricing.ts` is the place to add a rate.
 
 | Symptom | Cause and fix |
 |---|---|
-| `SHIPWRIGHT_AGENT_RUNTIME=codex is selected but no codex adapter is available in this build` | Expected on this branch: the Codex adapter is not registered in `boot.ts`. Set `SHIPWRIGHT_AGENT_RUNTIME` back to `claude` (or unset it) on the agent. |
+| `SHIPWRIGHT_AGENT_RUNTIME=codex is selected but no codex adapter is available in this build` | The `codex` CLI is not on the agent's PATH. Install it, or set `SHIPWRIGHT_AGENT_RUNTIME` back to `claude` (or unset it). |
 | `[runtime] unknown SHIPWRIGHT_AGENT_RUNTIME value "..."; using claude` | The value is not `claude` or `codex`. Fix the env row. |
 | Admin rejects the env write with 422 | The selector must be `claude` or `codex`. |
 | `[agent] codex cli version: unknown` at boot | The `codex --version` probe failed or timed out (5 s). The Claude path is unaffected. |

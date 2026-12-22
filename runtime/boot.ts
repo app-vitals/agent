@@ -62,6 +62,7 @@ import { bunExec } from "./claude-version.ts";
 import { cleanupAfterDaysRef } from "./cleanup-after-days-ref.ts";
 import { detectRuntimeCliVersions } from "./cli-version.ts";
 import { SystemClock } from "./clock.ts";
+import { createRunCodex } from "./codex-runner.ts";
 import { createConfig } from "./config.ts";
 import { createContextStampReader } from "./context-stamp.ts";
 import {
@@ -290,6 +291,13 @@ export async function startAgent(
         config.claude.timeoutMs,
         config.claude.idleTimeoutMs,
       ),
+      codex: createRunCodex({
+        sessions,
+        workspace: config.paths.workspace,
+        sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
+        timeoutMs: config.claude.timeoutMs,
+        idleTimeoutMs: config.claude.idleTimeoutMs,
+      }),
     },
   });
 
@@ -1207,6 +1215,13 @@ export async function startAgent(
           config.claude.timeoutMs,
           config.claude.idleTimeoutMs,
         ),
+        codex: createRunCodex({
+          sessions: chatSessions,
+          workspace: config.paths.workspace,
+          sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
+          timeoutMs: config.claude.timeoutMs,
+          idleTimeoutMs: config.claude.idleTimeoutMs,
+        }),
       },
     });
     const chatClient = new HttpChatServiceClient({
