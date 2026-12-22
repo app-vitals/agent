@@ -16,6 +16,17 @@
 /** How often an unchanged bundle is re-installed to pick up plugin updates. */
 export const PLUGIN_REFRESH_INTERVAL_MS = 10 * 60 * 1000;
 
+/**
+ * Gate input that includes the active runtime, so switching runtimes between
+ * ticks changes the key and re-runs the sync.
+ */
+export function pluginSyncDesired<T extends object>(
+  runtime: string,
+  desired: T,
+): T & { runtime: string } {
+  return { ...desired, runtime };
+}
+
 export interface PluginSyncGateOptions {
   refreshIntervalMs?: number;
   now?: () => number;
