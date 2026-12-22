@@ -115,6 +115,63 @@ export interface AuditEntry {
   outcome: AuditOutcome;
 }
 
+// ─── Backend status ───────────────────────────────────────────────────────────
+
+/**
+ * A backend's state as reported to admin. `connected`: exposes at least one
+ * tool. `zero_tools`: connected, but no advertised tool is allowlisted (the
+ * "exposes zero tools" event). `failed`: connecting or listing tools failed.
+ * `needs_reconnect`: the backend answered 401 and recovery did not help.
+ */
+export type BackendState =
+  | "connected"
+  | "zero_tools"
+  | "failed"
+  | "needs_reconnect";
+
+/** One backend's reported status. Names only: never a setting or credential. */
+export interface BackendStatus {
+  name: string;
+  state: BackendState;
+  /** Tool names the backend advertises, before the allowlist filter. */
+  tools: string[];
+}
+
+/** What the latest connect attempt (or call) of a backend found. */
+export type BackendOutcome =
+  | "connected"
+  | "connect_failed"
+  | "list_failed"
+  | "unauthorized";
+
+export interface DeriveBackendStateInput {
+  outcome: BackendOutcome;
+  /** Advertised tool names (connected only). */
+  advertised?: readonly string[];
+  /** The backend's allowlist (connected only). */
+  allowed?: readonly string[];
+  /** The state before this attempt, if any. */
+  previous?: BackendState;
+}
+
+/**
+ * Maps a connect outcome to a state, from the same events the proxy logs.
+ * A backend that needed a reconnect keeps needing one while connecting keeps
+ * failing; a successful connect clears it.
+ */
+export function deriveBackendState(
+  input: DeriveBackendStateInput,
+): BackendState {
+  if (input.outcome === "unauthorized") return "needs_reconnect";
+  if (input.outcome !== "connected") {
+    return input.previous === "needs_reconnect" ? "needs_reconnect" : "failed";
+  }
+  const allowed = new Set(input.allowed ?? []);
+  return (input.advertised ?? []).some((t) => allowed.has(t))
+    ? "connected"
+    : "zero_tools";
+}
+
 export interface McpProxyOptionsServerInfo {
   name: string;
   version: string;
@@ -131,6 +188,8 @@ export interface McpProxyOptions {
   log?: (message: string) => void;
   /** Called after each sync that changed the exposed backends. */
   onToolListChanged?: () => void;
+  /** Called whenever a backend's status changes; see `backendStatus()`. */
+  onStatusChange?: () => void;
   /** Server identity reported to clients. */
   serverInfo?: McpProxyOptionsServerInfo;
 }
@@ -160,9 +219,12 @@ export class McpProxy {
   private readonly audit: (entry: AuditEntry) => void;
   private readonly log: (message: string) => void;
   private readonly onToolListChanged?: () => void;
+  private readonly onStatusChange?: () => void;
   private readonly serverInfo: { name: string; version: string };
 
   private readonly backends = new Map<string, ConnectedBackend>();
+  /** Status of every desired backend, by name. */
+  private readonly statuses = new Map<string, BackendStatus>();
   private readonly servers = new Set<Server>();
   private syncChain: Promise<void> = Promise.resolve();
   /** In-flight 401 recoveries by backend name, so concurrent 401s share one. */
@@ -184,6 +246,7 @@ export class McpProxy {
       ((entry) => write(JSON.stringify({ event: "mcp_proxy_call", ...entry })));
     this.log = options.log ?? ((message) => console.warn(message));
     this.onToolListChanged = options.onToolListChanged;
+    this.onStatusChange = options.onStatusChange;
     this.serverInfo = options.serverInfo ?? {
       name: "agent-mcp-proxy",
       version: "0.0.0",
@@ -241,6 +304,10 @@ export class McpProxy {
 
     let changed = false;
 
+    for (const name of [...this.statuses.keys()]) {
+      if (!desired.has(name)) this.setStatus(name, null);
+    }
+
     // Remove backends that are gone, disabled or reconfigured.
     for (const [name, backend] of this.backends) {
       const next = desired.get(name);
@@ -270,29 +337,83 @@ export class McpProxy {
   private async connectBackend(
     config: BackendConfig,
   ): Promise<ConnectedBackend | null> {
+    const fail = (outcome: BackendOutcome) => {
+      this.setStatus(config.name, {
+        name: config.name,
+        state: deriveBackendState({
+          outcome,
+          previous: this.statuses.get(config.name)?.state,
+        }),
+        tools: [],
+      });
+      return null;
+    };
     let client: BackendClient;
     try {
       client = await this.connector.connect(config);
-    } catch {
+    } catch (err) {
       // The error text may carry connection details; log the name only.
       this.log(`mcp-proxy: backend "${config.name}" failed to connect`);
-      return null;
+      return fail(
+        err instanceof BackendUnauthorizedError
+          ? "unauthorized"
+          : "connect_failed",
+      );
     }
     try {
       const allowed = new Set(config.allowedTools);
       const tools = new Map<string, Tool>();
+      const advertised: string[] = [];
       for (const tool of await client.listTools()) {
+        advertised.push(tool.name);
         if (allowed.has(tool.name)) tools.set(tool.name, tool);
       }
       if (tools.size === 0) {
         this.log(`mcp-proxy: backend "${config.name}" exposes zero tools`);
       }
+      this.setStatus(config.name, {
+        name: config.name,
+        state: deriveBackendState({
+          outcome: "connected",
+          advertised,
+          allowed: config.allowedTools,
+        }),
+        tools: advertised,
+      });
       return { config, key: configKey(config), client, tools };
-    } catch {
+    } catch (err) {
       this.log(`mcp-proxy: backend "${config.name}" failed to list tools`);
       await this.closeClient(config.name, client);
-      return null;
+      return fail(
+        err instanceof BackendUnauthorizedError
+          ? "unauthorized"
+          : "list_failed",
+      );
     }
+  }
+
+  /** Sets (or with null, drops) a backend's status; notifies on a change. */
+  private setStatus(name: string, status: BackendStatus | null): void {
+    const before = this.statuses.get(name);
+    if (status === null) {
+      if (!before) return;
+      this.statuses.delete(name);
+    } else {
+      if (before && JSON.stringify(before) === JSON.stringify(status)) return;
+      this.statuses.set(name, status);
+    }
+    try {
+      this.onStatusChange?.();
+    } catch {
+      this.log("mcp-proxy: onStatusChange threw");
+    }
+  }
+
+  /** Every enabled backend's status, by name. */
+  backendStatus(): BackendStatus[] {
+    return [...this.statuses.values()]
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+      .map((s) => ({ ...s, tools: [...s.tools] }));
   }
 
   private async closeClient(
@@ -362,6 +483,13 @@ export class McpProxy {
     };
     const reconnectNeeded = () => {
       audit("error");
+      if (this.statuses.has(parts.backend)) {
+        this.setStatus(parts.backend, {
+          name: parts.backend,
+          state: "needs_reconnect",
+          tools: this.statuses.get(parts.backend)?.tools ?? [],
+        });
+      }
       return errorResult(
         `Backend "${parts.backend}" needs to be reconnected (authorization failed); ask the owner to reconnect it in the admin app`,
       );
@@ -442,6 +570,7 @@ export class McpProxy {
         await this.closeClient(name, current.client);
       }
       if (!config) {
+        this.setStatus(name, null);
         this.notifyToolListChanged();
         return null;
       }

@@ -256,6 +256,12 @@ describe("filterProxyLogLine", () => {
     expect(filterProxyLogLine("mcp-proxy: onToolListChanged threw")).toBe(
       "[mcp-proxy] onToolListChanged threw",
     );
+    expect(filterProxyLogLine("mcp-proxy: onStatusChange threw")).toBe(
+      "[mcp-proxy] onStatusChange threw",
+    );
+    expect(filterProxyLogLine("mcp-proxy: status report failed")).toBe(
+      "[mcp-proxy] status report failed",
+    );
   });
 
   it("drops the name-only warnings when the name is unsafe", () => {
@@ -279,5 +285,8 @@ describe("filterProxyLogLine", () => {
     expect(filterProxyLogLine("mcp-proxy: onToolListChanged threw x")).toBe(
       null,
     );
+    expect(
+      filterProxyLogLine(`mcp-proxy: status report failed ${SECRET}`),
+    ).toBe(null);
   });
 });

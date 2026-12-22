@@ -43,6 +43,19 @@ export interface McpServerItem {
   source?: "template" | "custom";
   /** CFGUX-10.4: how the server authenticates; absent reads as header. */
   authType?: "none" | "header" | "oauth";
+  /**
+   * MCP setup UX 2.1: the agent's MCP proxy's last report for the server;
+   * null/absent when there is none (never reported, or disabled).
+   */
+  backendStatus?: McpServerItemBackendStatus | null;
+}
+
+/** The reported backend state and advertised tool names of one server. */
+export interface McpServerItemBackendStatus {
+  state: "connected" | "zero_tools" | "failed" | "needs_reconnect";
+  /** Advertised tool names, before the allowlist filter. */
+  tools: string[];
+  reportedAt: string;
 }
 
 /** Result of probing a URL, carried between the probe and the next step. */
@@ -282,6 +295,52 @@ function oauthBadge(s: McpServerItem, oauthEnabled = false): string {
   return "";
 }
 
+function toolCount(n: number): string {
+  return `${n} tool${n === 1 ? "" : "s"}`;
+}
+
+/** Advertised tool names, folded away (they help fill the allowlist). */
+function advertisedTools(tools: readonly string[]): string {
+  if (tools.length === 0) return "";
+  return `<details data-backend-tools style="margin-top:4px"><summary style="cursor:pointer;font-size:12px;color:var(--vos-text-muted)">advertised tools</summary><div class="mono" style="font-size:12px">${tools.map((t) => escapeHtml(t)).join(", ")}</div></details>`;
+}
+
+/**
+ * MCP setup UX 2.1: the backend state the proxy last reported, e.g.
+ * "connected, 12 tools" or "failed to connect". A connected server that
+ * exposes nothing (blank allowlist, or no allowlisted tool advertised) says
+ * so. A disabled server shows nothing.
+ */
+function backendStatusCell(s: McpServerItem): string {
+  if (!s.enabled) return "";
+  const st = s.backendStatus;
+  const muted = (text: string) =>
+    `<div style="font-size:12px;color:var(--vos-text-muted)">${escapeHtml(text)}</div>`;
+  const wrap = (state: string, body: string) =>
+    `<div data-backend-state="${state}"${st ? ` title="reported ${escapeHtml(st.reportedAt)}"` : ""}>${body}</div>`;
+  if (!st) return wrap("unknown", muted("not reported yet"));
+  switch (st.state) {
+    case "connected":
+      return wrap(
+        "connected",
+        `${badge(`connected, ${toolCount(st.tools.length)}`, "green")}${advertisedTools(st.tools)}`,
+      );
+    case "zero_tools":
+      return wrap(
+        "zero_tools",
+        `${badge(`connected, ${toolCount(st.tools.length)}`, "warning")}<div data-backend-pointer style="font-size:12px;color:var(--vos-text-muted)">${escapeHtml(
+          s.toolAllowlist.length === 0
+            ? "no tools exposed: the allowlist is blank"
+            : "no tools exposed: no advertised tool is on the allowlist",
+        )}</div>${advertisedTools(st.tools)}`,
+      );
+    case "needs_reconnect":
+      return wrap("needs_reconnect", badge("needs reconnect", "warning"));
+    default:
+      return wrap("failed", badge("failed to connect", "warning"));
+  }
+}
+
 function identityCell(s: McpServerItem, oauthEnabled = false): string {
   const status = oauthBadge(s, oauthEnabled);
   const connected = s.identityLabel
@@ -388,6 +447,7 @@ function renderRow(
       <td class="mono">${s.toolAllowlist.length === 0 ? (builtin ? `<span data-builtin-inert style="color:var(--vos-text-muted)">inert: no tools allowed</span>` : `<span data-inert style="color:var(--vos-text-muted)">inert: no tools exposed</span>`) : s.toolAllowlist.map((t) => escapeHtml(t)).join(", ")}</td>
       <td>${credentialsCell(s.credentials)}</td>
       <td>${identityCell(s, !!opts?.oauth)}</td>
+      <td data-backend-status>${backendStatusCell(s)}</td>
       <td>${s.enabled ? badge("enabled", "green") : badge("disabled", "gray")}</td>
       <td>${
         canManage
@@ -565,7 +625,7 @@ export function renderMcpServersCard(
   );
   const rows =
     servers.map((s) => renderRow(agentId, s, canManage, opts)).join("\n") ||
-    `<tr><td colspan="9" class="empty-state">No MCP servers.</td></tr>`;
+    `<tr><td colspan="10" class="empty-state">No MCP servers.</td></tr>`;
   return `<div class="card" id="mcp-servers-card">
       <div class="card-title">MCP Servers</div>
       <div class="data-table-wrapper">
@@ -579,6 +639,7 @@ export function renderMcpServersCard(
               <th>Allowlist</th>
               <th>Credentials</th>
               <th>Identity</th>
+              <th>Status</th>
               <th>State</th>
               <th></th>
             </tr>

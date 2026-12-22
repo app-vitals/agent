@@ -84,6 +84,8 @@ interface AgentMcpServerRow {
   source?: string;
   /** MCP-OAUTH-1.1: "header" (default) | "none" | "oauth". */
   authType?: string;
+  /** MCP setup UX 2.1: the related status row, when loaded. */
+  backendStatus?: AgentMcpServerBackendStatusRow | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -96,6 +98,102 @@ export type McpServerRowSource = "template" | "custom";
 
 /** How the proxy authenticates to a server (the row's authType column). */
 export type McpServerAuthType = "none" | "header" | "oauth";
+
+// ─── Backend status (MCP setup UX 2.1) ────────────────────────────────────────
+
+// biome-ignore lint/plugin: literal type kept on purpose: McpServerBackendState derives from it.
+export const MCP_SERVER_BACKEND_STATES = [
+  "connected",
+  "zero_tools",
+  "failed",
+  "needs_reconnect",
+] as const;
+/**
+ * A server's state as the agent's MCP proxy last reported it. `connected`:
+ * exposes at least one allowlisted tool. `zero_tools`: connected, but no
+ * advertised tool is allowlisted (a blank allowlist exposes none). `failed`:
+ * connecting or listing tools failed. `needs_reconnect`: the server answered
+ * 401 and re-resolving did not help.
+ */
+export type McpServerBackendState = (typeof MCP_SERVER_BACKEND_STATES)[number];
+
+/** Most tool names stored per server. */
+export const MAX_REPORTED_MCP_TOOLS: number = 500;
+
+/** MCP tool names: the spec's charset, bounded. */
+const REPORTED_TOOL_RE = /^[A-Za-z0-9_.-]{1,128}$/;
+
+/** One server's entry in a runtime status report. Names only. */
+export interface McpServerStatusReportEntry {
+  name: string;
+  state: McpServerBackendState;
+  /** Tool names the server advertises, before the allowlist filter. */
+  tools: string[];
+}
+
+/** The stored status of one server. Never carries a setting or credential. */
+export interface AgentMcpServerBackendStatus {
+  state: McpServerBackendState;
+  /** Advertised tool names (empty unless connected or zero_tools). */
+  tools: string[];
+  reportedAt: Date;
+}
+
+/** Wire shape of AgentMcpServerBackendStatus. */
+export interface AgentMcpServerBackendStatusWire {
+  state: McpServerBackendState;
+  tools: string[];
+  reportedAt: string;
+}
+
+interface AgentMcpServerBackendStatusRow {
+  state: string;
+  tools: string[];
+  reportedAt: Date;
+}
+
+function isBackendState(value: unknown): value is McpServerBackendState {
+  return (MCP_SERVER_BACKEND_STATES as readonly unknown[]).includes(value);
+}
+
+/**
+ * Validates a runtime status report (422 on an unknown state or an invalid
+ * server name; messages never echo values). Tool names that are not well
+ * formed are dropped, duplicates removed and the list capped; a server that
+ * is not connected keeps no tools. A repeated server name keeps the first.
+ */
+export function validateMcpServerStatusReport(
+  entries: readonly McpServerStatusReportEntry[],
+): McpServerStatusReportEntry[] {
+  const out: McpServerStatusReportEntry[] = [];
+  const seen = new Set<string>();
+  entries.forEach((e, i) => {
+    if (typeof e?.name !== "string" || !NAME_RE.test(e.name)) {
+      fail(`servers[${i}].name is not a valid server name`);
+    }
+    if (!isBackendState(e.state)) {
+      fail(
+        `servers[${i}].state must be one of ${MCP_SERVER_BACKEND_STATES.join(", ")}`,
+      );
+    }
+    if (seen.has(e.name)) return;
+    seen.add(e.name);
+    const connected = e.state === "connected" || e.state === "zero_tools";
+    const tools =
+      connected && Array.isArray(e.tools)
+        ? [
+            ...new Set(
+              e.tools.filter(
+                (t): t is string =>
+                  typeof t === "string" && REPORTED_TOOL_RE.test(t),
+              ),
+            ),
+          ].slice(0, MAX_REPORTED_MCP_TOOLS)
+        : [];
+    out.push({ name: e.name, state: e.state, tools });
+  });
+  return out;
+}
 
 /** Read shape: metadata plus credential names. Never carries values. */
 export interface AgentMcpServerView {
@@ -117,6 +215,11 @@ export interface AgentMcpServerView {
   source?: McpServerRowSource;
   /** CFGUX-10.4: the row's auth type; optional so the shape stays additive. */
   authType?: McpServerAuthType;
+  /**
+   * MCP setup UX 2.1: the proxy's last report for this server; null when
+   * none (never reported, disabled, or not loaded). Optional (additive).
+   */
+  backendStatus?: AgentMcpServerBackendStatus | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -139,6 +242,8 @@ export interface AgentMcpServerWire {
   settings?: SlackBuiltinSettings | null;
   /** CFGUX-10.3: optional so the exported shape stays additive. */
   source?: McpServerRowSource;
+  /** MCP setup UX 2.1: see AgentMcpServerView.backendStatus. */
+  backendStatus?: AgentMcpServerBackendStatusWire | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -346,6 +451,16 @@ export function toAgentMcpServerView(
       row.authType === "oauth" || row.authType === "none"
         ? row.authType
         : "header",
+    backendStatus:
+      row.enabled &&
+      row.backendStatus &&
+      isBackendState(row.backendStatus.state)
+        ? {
+            state: row.backendStatus.state,
+            tools: [...row.backendStatus.tools],
+            reportedAt: row.backendStatus.reportedAt,
+          }
+        : null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -373,6 +488,13 @@ export function serializeAgentMcpServer(
     builtin: view.builtin ?? null,
     settings: view.settings ?? null,
     source: view.source ?? "custom",
+    backendStatus: view.backendStatus
+      ? {
+          state: view.backendStatus.state,
+          tools: [...view.backendStatus.tools],
+          reportedAt: view.backendStatus.reportedAt.toISOString(),
+        }
+      : null,
     createdAt: view.createdAt.toISOString(),
     updatedAt: view.updatedAt.toISOString(),
   };

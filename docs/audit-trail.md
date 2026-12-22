@@ -20,7 +20,7 @@ The middleware runs after the handler has produced its response, so the outcome 
 | Redirect to `/admin/login` (or below it) | nothing | Unauthenticated console submit. |
 | Redirect carrying an `error` parameter | nothing | Rejected console submission. |
 | Any other 4xx | nothing | |
-| `GET`, unmapped or exempt routes | nothing | Exempt routes are `POST /admin/logout`, `POST /principals/lookup` and `POST /account-lookup/by-repos` (`admin/src/audit-route-exempt.ts`). |
+| `GET`, unmapped or exempt routes | nothing | Exempt routes are `POST /admin/logout`, `POST /principals/lookup`, `POST /account-lookup/by-repos` and `PUT /agents/:id/mcp-servers/status` (the runtime's MCP status report, telemetry rather than an admin change) (`admin/src/audit-route-exempt.ts`). |
 
 A 403 from a request with no authenticated caller is recorded with actor kind `system` and name `anonymous`.
 
