@@ -6,6 +6,11 @@
       "target": "claude"
     },
     {
+      "src": "plugin-src/agent-platform",
+      "out": "plugins/agent-platform",
+      "target": "codex"
+    },
+    {
       "src": "plugin-src/workspace",
       "out": "runtime/workspace",
       "target": "claude"

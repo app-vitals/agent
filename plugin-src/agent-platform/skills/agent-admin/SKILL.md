@@ -164,10 +164,10 @@ curl -sf -X POST \
 | Field | Required | Description |
 |---|---|---|
 | `schedule` | Yes | 5-field cron expression (`* * * * *`) |
-| `prompt` | Yes | Prompt sent to Claude (fallback when preCheck is set) |
+| `prompt` | Yes | Prompt sent to {% include product-short %} (fallback when preCheck is set) |
 | `channel` | One of† | Slack channel ID for output |
 | `user` | One of† | Slack user ID (posts as DM) |
-| `silent` | No | `true` = run Claude but post nothing to Slack |
+| `silent` | No | `true` = run {% include product-short %} but post nothing to Slack |
 | `enabled` | No | Default `true`. Patchable via enabled-only or full-content PATCH |
 | `preCheck` | No | `plugin:script` only — stdout becomes the live prompt; non-0 exit skips the tick |
 | `name` | No | Human-readable label (required for system crons) |

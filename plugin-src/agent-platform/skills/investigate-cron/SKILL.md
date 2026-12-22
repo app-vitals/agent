@@ -3,7 +3,7 @@ name: investigate-cron
 description: >
   Diagnose why a cron run behaved unexpectedly. Looks up the exact run via the
   admin cron-runs API (by cron name and approximate time, or by the work item id
-  it was dispatched against), finds the matching Claude Code session transcript
+  it was dispatched against), finds the matching {% product %} session transcript
   using the run's sessionId, reads what the model did and why, cross-checks
   Sentry when configured, and explains it in plain language. Triggers on "why
   did the <name> cron do X", "investigate the cron run at <time>", or
@@ -207,7 +207,7 @@ recorded for that item; report that no dispatch history exists.
 
 ### 1c. From the resolved run to a transcript
 
-Check the run's `sessionId` first. It is the exact Claude session id the run
+Check the run's `sessionId` first. It is the exact {% include product-short %} session id the run
 recorded, not a guess:
 
 ```bash
@@ -218,7 +218,7 @@ SESSION_ID=$(echo "$BEST_RUN" | jq -r '.sessionId // empty')  # or per-entry in 
 transcript path directly from the transcript directory derived in 2b:
 
 ```bash
-TRANSCRIPT_PATH="$TRANSCRIPT_DIR/$SESSION_ID.jsonl"
+{% include transcript-path %}
 if [ -f "$TRANSCRIPT_PATH" ]; then
   echo "Transcript resolved directly via sessionId: $TRANSCRIPT_PATH"
 else
@@ -269,19 +269,7 @@ Steps 1b and 2a are interdependent in name+time mode: run 2a first, then 1b.
 
 ### 2b. Find matching sessions
 
-Claude Code stores session transcripts at `~/.claude/projects/<encoded-cwd>/`.
-The encoding rule: replace every `/` and `.` character with `-`.
-
-```bash
-CWD=$(pwd)
-ENCODED=$(echo "$CWD" | tr '/.' '-')
-TRANSCRIPT_DIR="$HOME/.claude/projects/$ENCODED"
-echo "Transcript directory: $TRANSCRIPT_DIR"
-ls "$TRANSCRIPT_DIR"/*.jsonl 2>/dev/null | head -20
-```
-
-Example: `/data/agent/home/workspace` encodes to `-data-agent-home-workspace`,
-so transcripts live at `~/.claude/projects/-data-agent-home-workspace/`.
+{% include transcript-location %}
 
 If the directory is missing or has no `.jsonl` files, this workspace has no
 session history at this path; verify the CWD is the agent workspace root.
@@ -304,14 +292,14 @@ run_started_epoch = $RUN_STARTED_EPOCH
 window = 300  # 5 minutes
 
 candidates = []
-for path in glob.glob(os.path.join(transcript_dir, '*.jsonl')):
+for path in {% include transcript-glob %}:
     mtime = os.path.getmtime(path)
     if abs(mtime - run_started_epoch) <= window:
         candidates.append((mtime, path))
 
 candidates.sort()
 for mtime, path in candidates:
-    session_id = os.path.basename(path).replace('.jsonl', '')
+    {% include transcript-session-id %}
     print(f'{session_id}  mtime={mtime}  path={path}')
 "
 ```
@@ -349,7 +337,7 @@ cron_name = '$CRON_NAME'.lower()
 needles = [n.lower() for n in ('$TARGET_CRON_ID', '$CRON_NAME') if n]
 
 candidates = []
-for path in glob.glob(os.path.join(transcript_dir, '*.jsonl')):
+for path in {% include transcript-glob %}:
     mtime = os.path.getmtime(path)
     if lower <= mtime <= upper:
         candidates.append((mtime, path))
@@ -372,7 +360,7 @@ for mtime, path in candidates:
                 continue
             lowered = content.lower()
             if '[cron job:' in lowered and any(n in lowered for n in needles):
-                session_id = os.path.basename(path).replace('.jsonl', '')
+                {% include transcript-session-id %}
                 matches.append({'path': path, 'mtime': mtime, 'session_id': session_id,
                                  'prompt_preview': content[:200]})
                 break
@@ -603,7 +591,7 @@ No session found for cron "<name>" around <time> Pacific.
 (or, in item mode: No dispatch history found for item "<item>".)
 
 Possible reasons:
-1. The preCheck script returned non-zero - the cron was suppressed before Claude ran.
+1. The preCheck script returned non-zero - the cron was suppressed before {% include product-short %} ran.
    preCheck failures are logged to stdout via console.error with an "[agent:cron]" prefix
    (runtime/cron-handler.ts) - check the container's stdout/log aggregator around <time>.
 2. The cron was disabled at the time. Verify via:

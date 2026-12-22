@@ -92,6 +92,51 @@ describe("baked marketplace manifests", () => {
   });
 });
 
+describe("Codex manifests", () => {
+  const codexMarketplacePath = join(
+    REPO_ROOT,
+    ".agents",
+    "plugins",
+    "marketplace.json",
+  );
+  const codexMarketplace = JSON.parse(
+    readFileSync(codexMarketplacePath, "utf8"),
+  ) as {
+    name: string;
+    plugins: { name: string; source: { source: string; path: string } }[];
+  };
+
+  test("Codex marketplace sits beside the Claude one with the same name and plugins", () => {
+    expect(codexMarketplace.name).toBe(marketplace.name);
+    expect(codexMarketplace.plugins.map((p) => p.name)).toEqual(
+      marketplace.plugins.map((p) => p.name),
+    );
+    for (const [i, entry] of codexMarketplace.plugins.entries()) {
+      expect(entry.source).toEqual({
+        source: "local",
+        path: marketplace.plugins[i].source,
+      });
+    }
+  });
+
+  test("each Codex plugin.json agrees with the Claude one and points at generated skills", () => {
+    for (const entry of codexMarketplace.plugins) {
+      const root = join(REPO_ROOT, entry.source.path);
+      const codex = JSON.parse(
+        readFileSync(join(root, ".codex-plugin", "plugin.json"), "utf8"),
+      );
+      const claude = JSON.parse(
+        readFileSync(join(root, ".claude-plugin", "plugin.json"), "utf8"),
+      );
+      expect(codex.name).toBe(entry.name);
+      expect(codex.version).toBe(claude.version);
+      expect(codex.description).toBe(claude.description);
+      expect(codex.skills).toBe("./codex/skills/");
+      expect(existsSync(join(root, "codex", "skills")), entry.name).toBe(true);
+    }
+  });
+});
+
 describe("plugin-src generation manifest", () => {
   const genManifest = JSON.parse(
     readFileSync(join(REPO_ROOT, "plugin-src", "plugin-gen.json"), "utf8"),
@@ -109,5 +154,16 @@ describe("plugin-src generation manifest", () => {
       expect(mapping, `${tree} has no mapping`).toBeDefined();
       expect(existsSync(join(REPO_ROOT, mapping?.out ?? "")), tree).toBe(true);
     }
+  });
+
+  test("agent-platform renders for both claude and codex into one out dir", () => {
+    const targets = genManifest.mappings
+      .filter((m) => m.src === "plugin-src/agent-platform")
+      .map((m) => `${m.target}:${m.out}`)
+      .sort();
+    expect(targets).toEqual([
+      "claude:plugins/agent-platform",
+      "codex:plugins/agent-platform",
+    ]);
   });
 });

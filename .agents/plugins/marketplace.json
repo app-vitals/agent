@@ -1,0 +1,20 @@
+{
+  "name": "app-vitals-agent",
+  "interface": {
+    "displayName": "App Vitals Agent"
+  },
+  "plugins": [
+    {
+      "name": "agent-platform",
+      "source": {
+        "source": "local",
+        "path": "./plugins/agent-platform"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

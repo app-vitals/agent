@@ -92,7 +92,7 @@ describe("codex path mapper", () => {
     ["references/r.md", "codex/references/r.md"],
     ["agents/helper.md", "codex/skills/helper/SKILL.md"],
     ["commands/go.md", "codex/skills/go/SKILL.md"],
-    ["README.md", "README.md"],
+    ["README.md", "codex/README.md"],
     ["agents/a/b.md", "agents/a/b.md"],
   ])("%s -> %s", (from, to) => {
     expect(codex.mapPath(from)).toBe(to);
