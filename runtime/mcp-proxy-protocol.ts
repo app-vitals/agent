@@ -100,13 +100,19 @@ export function parseChildEvent(line: string): ChildEvent | null {
   return null;
 }
 
-/** Yields each non-blank line of `stream` (without the newline). */
+/**
+ * Yields each non-blank line of `stream` (without the newline). With
+ * `maxLineLength`, an over-long line is dropped whole (and never buffered
+ * past the cap), so a child that never sends a newline cannot grow memory.
+ */
 export async function* readLines(
   stream: ReadableStream<Uint8Array>,
+  maxLineLength = Number.POSITIVE_INFINITY,
 ): AsyncGenerator<string> {
   const decoder = new TextDecoder();
   const reader = stream.getReader();
   let buf = "";
+  let discarding = false;
   try {
     for (;;) {
       const { value, done } = await reader.read();
@@ -116,12 +122,17 @@ export async function* readLines(
       while (nl >= 0) {
         const line = buf.slice(0, nl).trim();
         buf = buf.slice(nl + 1);
-        if (line !== "") yield line;
+        if (discarding) discarding = false;
+        else if (line !== "" && line.length <= maxLineLength) yield line;
         nl = buf.indexOf("\n");
+      }
+      if (buf.length > maxLineLength) {
+        buf = "";
+        discarding = true;
       }
     }
     const rest = (buf + decoder.decode()).trim();
-    if (rest !== "") yield rest;
+    if (rest !== "" && !discarding && rest.length <= maxLineLength) yield rest;
   } finally {
     reader.releaseLock();
   }
