@@ -349,13 +349,14 @@ jobs:
       - name: Run the plugin manager against the real Codex CLI
         env:
           CODEX_VERSION: "0.179.0" # renovate: datasource=npm depName=@openai/codex
+          NODE_ENV: test
         run: |
           set -euo pipefail
           # Installed outside the repo so the CLI and its native binary stay out of node_modules.
           npm install --global --prefix "$RUNNER_TEMP/codex-cli" "@openai/codex@$CODEX_VERSION"
           export CODEX_BIN="$RUNNER_TEMP/codex-cli/bin/codex"
           echo "Codex CLI: $("$CODEX_BIN" --version)" | tee -a "$GITHUB_STEP_SUMMARY"
-          NODE_ENV=test bun test --config=bunfig.integration.toml runtime/plugins/codex.real-cli.integration.test.ts
+          bun test --config=bunfig.integration.toml runtime/plugins/codex.real-cli.integration.test.ts
 
   # Layer 3: in-process apps against the Postgres service. Skipped when
   # integration (and so unit / gates) fail. Step-level timeout, see unit job.
