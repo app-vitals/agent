@@ -112,6 +112,54 @@ describe("renderMcpServersCard", () => {
     expect(html).toContain('id="add-mcp-stdio-form"');
     expect(html).toContain('id="add-mcp-http-form"');
   });
+
+  test("each add form sits in its own titled group, in order", () => {
+    const oauth = {
+      callbackUrl: (id: string) => `https://app.example/cb/${id}`,
+    };
+    const html = renderMcpServersCard("agent-1", [], true, { oauth });
+    const titles = [
+      "Connect with OAuth",
+      "HTTP server with token",
+      "Command (stdio)",
+      "Built-in Slack",
+    ];
+    const pos = titles.map((t) => html.indexOf(`>${t}</h3>`));
+    for (const p of pos) expect(p).toBeGreaterThan(-1);
+    expect([...pos].sort((a, b) => a - b)).toEqual(pos);
+    expect(html.split('role="group"').length - 1).toBe(4);
+    const forms = [
+      "add-mcp-url-form",
+      "add-mcp-http-form",
+      "add-mcp-stdio-form",
+      "add-mcp-builtin-slack-form",
+    ].map((id) => html.indexOf(`id="${id}"`));
+    expect([...forms].sort((a, b) => a - b)).toEqual(forms);
+    for (let i = 0; i < 4; i++) {
+      expect(forms[i]).toBeGreaterThan(pos[i] as number);
+    }
+  });
+
+  test("OAuth section only with oauth; Slack section only without Slack", () => {
+    const html = renderMcpServersCard("agent-1", [], true);
+    expect(html).not.toContain("Connect with OAuth");
+    expect(html).toContain("HTTP server with token");
+  });
+
+  test("http credentials are labelled with a Bearer example; stdio stays env vars", () => {
+    const html = renderMcpServersCard("agent-1", [], true);
+    const http = html.slice(
+      html.indexOf('id="add-mcp-http-form"'),
+      html.indexOf('id="add-mcp-stdio-form"'),
+    );
+    expect(http).toContain("<label");
+    expect(http).toContain("Bearer ");
+    expect(http).toContain('placeholder="Authorization=Bearer &lt;token&gt;"');
+    const stdioStart = html.indexOf('id="add-mcp-stdio-form"');
+    const stdio = html.slice(stdioStart, html.indexOf("</form>", stdioStart));
+    expect(stdio).toContain("Environment variables");
+    expect(stdio).toContain('placeholder="NAME=value"');
+  });
 });
 
 describe("renderMcpServersCard states and labels (CFGUX-10.4)", () => {

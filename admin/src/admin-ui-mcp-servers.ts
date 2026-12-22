@@ -421,40 +421,84 @@ function renderRow(
     </tr>`;
 }
 
+const PANEL_STYLE =
+  "margin-top:12px;padding:12px;border:1px solid var(--vos-border,#ddd);border-radius:6px";
+
+/** A titled, bordered panel for one add form; findable by role=group + title. */
+function renderAddPanel(
+  id: string,
+  title: string,
+  hint: string,
+  form: string,
+): string {
+  return `
+      <section role="group" id="${id}" aria-labelledby="${id}-title" style="${PANEL_STYLE}">
+        <h3 id="${id}-title" style="font-size:14px;margin:0">${escapeHtml(title)}</h3>
+        <p style="color:var(--vos-text-muted);font-size:12px;margin:2px 0 0">${escapeHtml(hint)}</p>${form}
+      </section>`;
+}
+
 function renderAddBuiltinForm(agentId: string): string {
   const action = `/admin/agents/${escapeHtml(agentId)}/mcp-servers`;
-  return `
+  return renderAddPanel(
+    "add-mcp-builtin-slack-section",
+    "Built-in Slack",
+    "Use the platform's Slack integration; no command or URL needed.",
+    `
       <form method="POST" action="${action}" id="add-mcp-builtin-slack-form" style="display:flex;flex-direction:column;gap:8px;margin-top:12px;max-width:420px">
         <input type="hidden" name="transport" value="builtin" />
         <input type="hidden" name="builtin" value="slack" />
         ${builtinSlackFields()}
         <button type="submit" class="btn btn-primary" style="align-self:flex-start">Add built-in Slack</button>
-      </form>`;
+      </form>`,
+  );
 }
+
+const HTTP_CREDENTIALS_EXAMPLE = "Authorization=Bearer <token>";
+const HTTP_CREDENTIALS_HINT =
+  "One Name=value header per line. Some servers need a 'Bearer ' prefix before the token, e.g. Name=Bearer <token>.";
+const STDIO_CREDENTIALS_HINT =
+  "Environment variables for the command, one NAME=value per line.";
 
 function renderAddForm(agentId: string): string {
   const action = `/admin/agents/${escapeHtml(agentId)}/mcp-servers`;
-  const form = (transport: "stdio" | "http") => `
+  const form = (transport: "stdio" | "http") => {
+    const http = transport === "http";
+    const label = http ? "Headers (credentials)" : "Environment variables";
+    const hint = http ? HTTP_CREDENTIALS_HINT : STDIO_CREDENTIALS_HINT;
+    const placeholder = http ? HTTP_CREDENTIALS_EXAMPLE : "NAME=value";
+    const cid = `add-mcp-${transport}-credentials`;
+    return `
       <form method="POST" action="${action}" id="add-mcp-${transport}-form" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:flex-start">
         <input type="hidden" name="transport" value="${transport}" />
         <input name="name" type="text" class="form-input mono" placeholder="name (e.g. docs)" required />
         ${transportFields(transport)}
         <textarea name="toolAllowlist" class="form-input mono" rows="2" placeholder="tool allowlist, one per line (required for tools to be exposed)"></textarea>
         <input name="identityLabel" type="text" class="form-input" placeholder="connected as (optional)" />
-        <textarea name="credentials" class="form-input mono" rows="2" placeholder="NAME=value" autocomplete="off"></textarea>
+        <div style="display:flex;flex-direction:column;gap:2px">
+          <label for="${cid}" style="font-size:12px;font-weight:600">${escapeHtml(label)}</label>
+          <textarea id="${cid}" name="credentials" class="form-input mono" rows="2" placeholder="${escapeHtml(placeholder)}" autocomplete="off"></textarea>
+          <span style="color:var(--vos-text-muted);font-size:11px">${escapeHtml(hint)}</span>
+        </div>
         <button type="submit" class="btn btn-primary">Add ${transport} server</button>
       </form>`;
-  return `${form("stdio")}${form("http")}
+  };
+  return `${renderAddPanel("add-mcp-http-section", "HTTP server with token", "Use this when the server takes an API key or Bearer header.", form("http"))}${renderAddPanel("add-mcp-stdio-section", "Command (stdio)", "Use this for a local command-line server that the agent runs itself.", form("stdio"))}
       <p style="color:var(--vos-text-muted);font-size:12px;margin-top:8px">${escapeHtml(CREDENTIAL_HELP_ADD)}</p>`;
 }
 
 function renderProbeForm(agentId: string): string {
-  return `
+  return renderAddPanel(
+    "add-mcp-oauth-section",
+    "Connect with OAuth",
+    "Use this when the server signs you in; we check it first.",
+    `
       <form method="POST" action="/admin/agents/${escapeHtml(agentId)}/mcp-servers/probe" id="add-mcp-url-form" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:flex-start">
         <input name="name" type="text" class="form-input mono" placeholder="name (e.g. docs)" required />
         <input name="url" type="text" class="form-input mono" placeholder="https://mcp.example.com/mcp" required />
         <button type="submit" class="btn btn-primary">Check server</button>
-      </form>`;
+      </form>`,
+  );
 }
 
 const SAVE_BUTTON = `<button type="submit" class="btn btn-primary" style="align-self:flex-start;font-size:12px">`;

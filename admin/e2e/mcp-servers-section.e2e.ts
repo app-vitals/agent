@@ -98,7 +98,9 @@ test("adds a stdio and an http server and lists them with masked credentials", a
   await loadExtensions(page, context);
   await expect(table(page)).toContainText("No MCP servers.");
 
-  const stdio = page.locator("#add-mcp-stdio-form");
+  const stdio = page
+    .getByRole("group", { name: "Command (stdio)" })
+    .locator("form");
   await stdio.locator('input[name="name"]').fill("docs");
   await stdio.locator('input[name="command"]').fill("npx");
   await stdio.locator('textarea[name="args"]').fill("-y\ndocs-server");
@@ -106,7 +108,9 @@ test("adds a stdio and an http server and lists them with masked credentials", a
   await stdio.getByRole("button", { name: "Add stdio server" }).click();
   await page.waitForURL(`${BASE_URL}/admin/agents/${AGENT_ID}/integrations`);
 
-  const http = page.locator("#add-mcp-http-form");
+  const http = page
+    .getByRole("group", { name: "HTTP server with token" })
+    .locator("form");
   await http.locator('input[name="name"]').fill("remote");
   await http.locator('input[name="url"]').fill("https://mcp.example.com/mcp");
   await http
