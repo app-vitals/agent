@@ -1,0 +1,1 @@
+glob.glob(os.path.join(transcript_dir, '*.jsonl'))

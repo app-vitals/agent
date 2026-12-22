@@ -1,0 +1,1 @@
+TRANSCRIPT_PATH=$(find "$TRANSCRIPT_DIR" -name "rollout-*-$SESSION_ID.jsonl" 2>/dev/null | head -1)

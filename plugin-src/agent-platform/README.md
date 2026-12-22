@@ -11,5 +11,5 @@ Skills for agents running on the agent platform: inspecting their own configurat
 ## Install
 
 ```
-/plugin install agent-platform --marketplace app-vitals/agent
+{% include install-command %}
 ```
