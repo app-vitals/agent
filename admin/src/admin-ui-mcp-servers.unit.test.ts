@@ -13,6 +13,7 @@ import {
   readBuiltinSlackForm,
   readMcpServerForm,
   renderMcpServersCard,
+  serializeToolSelection,
 } from "./admin-ui-mcp-servers.ts";
 
 const SECRET = "s3cr3t-value-do-not-render";
@@ -300,6 +301,105 @@ describe("renderMcpServersCard states and labels (CFGUX-10.4)", () => {
     expect(html.split('data-source="custom"').length - 1).toBe(2);
     expect(html).toContain(">Template<");
     expect(html).toContain(">Custom<");
+  });
+});
+
+describe("renderMcpServersCard backend status (MCP setup UX 2.1)", () => {
+  const reportedAt = "2026-01-01T00:00:00.000Z";
+  const tools = Array.from({ length: 12 }, (_, i) => `tool_${i}`);
+  const cell = (html: string) =>
+    html.match(/<td data-backend-status[^>]*>([\s\S]*?)<\/td>/)?.[1] ?? "";
+
+  test("shows state and tool count for a connected server", () => {
+    const html = renderMcpServersCard(
+      "agent-1",
+      [{ ...stdio, backendStatus: { state: "connected", tools, reportedAt } }],
+      false,
+    );
+    expect(html).toContain('data-backend-state="connected"');
+    expect(cell(html)).toContain("connected, 12 tools");
+    expect(cell(html)).toContain("tool_11");
+  });
+
+  test("connected with a blank allowlist points out that no tools are exposed", () => {
+    const html = renderMcpServersCard(
+      "agent-1",
+      [
+        {
+          ...stdio,
+          toolAllowlist: [],
+          backendStatus: { state: "zero_tools", tools, reportedAt },
+        },
+      ],
+      false,
+    );
+    expect(html).toContain('data-backend-state="zero_tools"');
+    expect(cell(html)).toContain("connected, 12 tools");
+    expect(cell(html)).toContain("no tools exposed: the allowlist is blank");
+  });
+
+  test("connected but nothing allowlisted is advertised: points at the allowlist", () => {
+    const html = renderMcpServersCard(
+      "agent-1",
+      [
+        {
+          ...stdio,
+          toolAllowlist: ["missing"],
+          backendStatus: { state: "zero_tools", tools: ["other"], reportedAt },
+        },
+      ],
+      false,
+    );
+    expect(cell(html)).toContain("connected, 1 tool");
+    expect(cell(html)).toContain(
+      "no tools exposed: no advertised tool is on the allowlist",
+    );
+  });
+
+  test("shows failed to connect and needs reconnect", () => {
+    const html = renderMcpServersCard(
+      "agent-1",
+      [
+        { ...stdio, backendStatus: { state: "failed", tools: [], reportedAt } },
+        {
+          ...stdio,
+          id: "s3",
+          name: "other",
+          backendStatus: { state: "needs_reconnect", tools: [], reportedAt },
+        },
+      ],
+      false,
+    );
+    expect(html).toContain('data-backend-state="failed"');
+    expect(html).toContain("failed to connect");
+    expect(html).toContain('data-backend-state="needs_reconnect"');
+    expect(html).toContain("needs reconnect");
+  });
+
+  test("an enabled server with no report reads as not reported; a disabled one shows nothing", () => {
+    const html = renderMcpServersCard("agent-1", [stdio], false);
+    expect(html).toContain('data-backend-state="unknown"');
+    expect(html).toContain("not reported yet");
+    const off = renderMcpServersCard("agent-1", [http], false);
+    expect(off).not.toContain("data-backend-state=");
+  });
+
+  test("escapes reported tool names", () => {
+    const html = renderMcpServersCard(
+      "agent-1",
+      [
+        {
+          ...stdio,
+          backendStatus: {
+            state: "connected",
+            tools: ["<script>x</script>"],
+            reportedAt,
+          },
+        },
+      ],
+      false,
+    );
+    expect(html).not.toContain("<script>x</script>");
   });
 });
 
@@ -625,5 +725,77 @@ describe("MCP OAuth connect card (MCP-1.3)", () => {
     });
     expect(buildHeaderCredentials(" ", "k").ok).toBe(false);
     expect(buildHeaderCredentials("X", "").ok).toBe(false);
+  });
+});
+
+describe("load-tools picker", () => {
+  const reported: McpServerItem = {
+    ...stdio,
+    backendStatus: {
+      state: "connected",
+      tools: ["search_docs", "get_page", 'odd"<name'],
+      reportedAt: "2026-12-22T00:00:00.000Z",
+    },
+  };
+  const editForm = (html: string) => {
+    const start = html.indexOf('class="edit-mcp-server-form"');
+    return html.slice(start, html.indexOf("</form>", start));
+  };
+
+  test("edit form lists reported tools as unchecked, unnamed checkboxes", () => {
+    const form = editForm(renderMcpServersCard("agent-1", [reported], true));
+    expect(form).toContain("data-load-tools");
+    expect(form).toContain('value="search_docs"');
+    expect(form).toContain('value="get_page"');
+    expect(form).toContain("data-apply-tools");
+    const boxes = form.match(/<input type="checkbox" data-tool-option[^>]*>/g);
+    expect(boxes).toHaveLength(3);
+    for (const box of boxes ?? []) {
+      expect(box).not.toContain("checked");
+      expect(box).not.toContain("name=");
+    }
+  });
+
+  test("tool names are escaped", () => {
+    const html = renderMcpServersCard("agent-1", [reported], true);
+    expect(html).toContain('value="odd&quot;&lt;name"');
+    expect(html).not.toContain('value="odd"<name"');
+  });
+
+  test("no status yet explains that status must report first", () => {
+    const form = editForm(renderMcpServersCard("agent-1", [stdio], true));
+    expect(form).toContain("data-tool-picker-empty");
+    expect(form).toContain("Status must report first");
+    expect(form).not.toContain("data-tool-option");
+    expect(form).not.toContain("data-apply-tools");
+  });
+
+  test("reported state with no tools also explains instead of listing", () => {
+    const failed: McpServerItem = {
+      ...stdio,
+      backendStatus: { state: "failed", tools: [], reportedAt: "x" },
+    };
+    const html = renderMcpServersCard("agent-1", [failed], true);
+    expect(editForm(html)).toContain("data-tool-picker-empty");
+  });
+
+  test("add forms carry the picker with the explanation", () => {
+    const html = renderMcpServersCard("agent-1", [], true);
+    const add = html.slice(html.indexOf('id="add-mcp-http-form"'));
+    expect(add).toContain("data-load-tools");
+    expect(add).toContain("data-tool-picker-empty");
+  });
+
+  test("read-only card renders no picker or script", () => {
+    const html = renderMcpServersCard("agent-1", [reported], false);
+    expect(html).not.toContain("data-load-tools");
+    expect(html).not.toContain("data-apply-tools");
+  });
+
+  test("selection serializes one name per line, matching the allowlist parser", () => {
+    const text = serializeToolSelection(["a", "b"]);
+    expect(text).toBe("a\nb");
+    expect(parseLines(text, true)).toEqual(["a", "b"]);
+    expect(serializeToolSelection([])).toBe("");
   });
 });

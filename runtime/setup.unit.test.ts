@@ -27,6 +27,9 @@ import {
   resolveShipwrightRepoRoot,
   resolveTemplatesDir,
 } from "./setup.ts";
+import { createClaudePluginManager } from "./plugins/claude.ts";
+import { resolvePluginManager } from "./plugins/resolve.ts";
+import type { PluginManager } from "./plugins/types.ts";
 
 // Explicit empty extra-marketplace list — every call in this describe block
 // must pass this (or an intentional array) instead of omitting the arg.
@@ -171,6 +174,222 @@ describe("discoverBakedMarketplaces", () => {
   it("returns empty array when conventionRoot does not exist", () => {
     const result = discoverBakedMarketplaces("/opt/does-not-exist-xyz987");
     expect(result).toEqual([]);
+  });
+});
+
+describe("discoverBakedMarketplaces — manifest layout", () => {
+  let root: string;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "baked-layout-"));
+    mkdirSync(join(root, "claude-mkt", ".claude-plugin"), { recursive: true });
+    writeFileSync(
+      join(root, "claude-mkt", ".claude-plugin", "marketplace.json"),
+      "{}",
+    );
+    mkdirSync(join(root, "codex-mkt", ".agents", "plugins"), {
+      recursive: true,
+    });
+    writeFileSync(
+      join(root, "codex-mkt", ".agents", "plugins", "marketplace.json"),
+      "{}",
+    );
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  it("defaults to the Claude layout", () => {
+    expect(discoverBakedMarketplaces(root)).toEqual([join(root, "claude-mkt")]);
+  });
+
+  it("uses the given manifest path so a runtime sees only its own layout", () => {
+    expect(
+      discoverBakedMarketplaces(root, (dir) =>
+        join(dir, ".agents", "plugins", "marketplace.json"),
+      ),
+    ).toEqual([join(root, "codex-mkt")]);
+  });
+});
+
+describe("discoverBakedMarketplaces — dual-manifest dir under each runtime", () => {
+  let root: string;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "baked-dual-"));
+    mkdirSync(join(root, "dual", ".claude-plugin"), { recursive: true });
+    writeFileSync(
+      join(root, "dual", ".claude-plugin", "marketplace.json"),
+      "{}",
+    );
+    mkdirSync(join(root, "dual", ".agents", "plugins"), { recursive: true });
+    writeFileSync(
+      join(root, "dual", ".agents", "plugins", "marketplace.json"),
+      "{}",
+    );
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  const exec = async () => ({ stdout: "", exitCode: 0 });
+
+  it("installPlugins registers the dual dir with `claude` under the Claude runtime", async () => {
+    const { calls, exec: rec } = recordCalls();
+    await installPlugins(
+      rec,
+      "/tmp/cwd",
+      [],
+      "/tmp/no-such-repo-root",
+      join(root, "installed_plugins.json"),
+      undefined,
+      root,
+      { SHIPWRIGHT_AGENT_RUNTIME: "claude", HOME: root },
+    );
+    const adds = calls.filter((c) =>
+      c.args.join(" ").includes("marketplace add"),
+    );
+    expect(adds.map((c) => c.cmd)).toEqual(["claude"]);
+    expect(adds[0].args).toContain(join(root, "dual"));
+  });
+
+  it("installPlugins registers the dual dir with `codex` under the Codex runtime", async () => {
+    const { calls, exec: rec } = recordCalls();
+    await installPlugins(
+      rec,
+      "/tmp/cwd",
+      [],
+      "/tmp/no-such-repo-root",
+      join(root, "installed_plugins.json"),
+      undefined,
+      root,
+      { SHIPWRIGHT_AGENT_RUNTIME: "codex", HOME: root },
+    );
+    const adds = calls.filter((c) =>
+      c.args.join(" ").includes("marketplace add"),
+    );
+    expect(adds.map((c) => c.cmd)).toEqual(["codex"]);
+    expect(adds[0].args).toContain(join(root, "dual"));
+  });
+
+  it("each manager's manifest path finds the dual dir", () => {
+    for (const rt of ["claude", "codex"] as const) {
+      const m = resolvePluginManager({
+        execFn: exec,
+        cwd: "/tmp",
+        env: { SHIPWRIGHT_AGENT_RUNTIME: rt, HOME: root },
+      });
+      expect(
+        discoverBakedMarketplaces(root, (d) => m.marketplaceManifestPath(d)),
+      ).toEqual([join(root, "dual")]);
+    }
+  });
+});
+
+describe("installPlugins — manager prime and baked discovery", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "prime-"));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  const baseManager = (
+    exec: ReturnType<typeof recordCalls>["exec"],
+  ): PluginManager =>
+    createClaudePluginManager({
+      execFn: exec,
+      cwd: "/tmp/cwd",
+      manifestPath: join(dir, "installed_plugins.json"),
+    });
+
+  const run = (
+    exec: ReturnType<typeof recordCalls>["exec"],
+    manager: PluginManager,
+    // Set to scan this root instead of passing an explicit (empty) dir list.
+    bakedRoot?: string,
+  ) =>
+    installPlugins(
+      exec,
+      "/tmp/cwd",
+      [{ plugin: "a", marketplace: "m" }],
+      "/tmp/no-such-repo-root",
+      join(dir, "installed_plugins.json"),
+      bakedRoot === undefined ? NO_EXTRA_MARKETPLACES : undefined,
+      bakedRoot,
+      {},
+      undefined,
+      manager,
+    );
+
+  it("primes installed state before the reconcile runs", async () => {
+    const { calls, exec } = recordCalls();
+    const manager = {
+      ...baseManager(exec),
+      primeInstalledState: async () => {
+        calls.push({ cmd: "prime", args: [] });
+      },
+    };
+    await run(exec, manager);
+    expect(calls[0].cmd).toBe("prime");
+    expect(calls.some((c) => c.args[1] === "install")).toBe(true);
+  });
+
+  it("continues to reconcile when the prime rejects (non-fatal)", async () => {
+    const { calls, exec } = recordCalls();
+    const manager = {
+      ...baseManager(exec),
+      primeInstalledState: async () => {
+        throw new Error("codex: command not found");
+      },
+    };
+    await expect(run(exec, manager)).resolves.toBeUndefined();
+    expect(calls.filter((c) => c.args[1] === "install")).toHaveLength(1);
+    expect(calls.find((c) => c.args[1] === "install")?.args[2]).toBe("a@m");
+  });
+
+  it("defaults to the Codex manager when SHIPWRIGHT_AGENT_RUNTIME=codex", async () => {
+    const { calls, exec } = recordCalls();
+    // No manager argument: the entrypoint relies on this default alone.
+    await installPlugins(
+      exec,
+      "/tmp/cwd",
+      [{ plugin: "a", marketplace: "m" }],
+      "/tmp/no-such-repo-root",
+      join(dir, "installed_plugins.json"),
+      NO_EXTRA_MARKETPLACES,
+      undefined,
+      { SHIPWRIGHT_AGENT_RUNTIME: "codex", CODEX_HOME: dir },
+    );
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every((c) => c.cmd === "codex")).toBe(true);
+    expect(
+      calls.some(
+        (c) =>
+          c.args[0] === "plugin" && c.args[1] === "add" && c.args[2] === "a@m",
+      ),
+    ).toBe(true);
+    expect(calls.some((c) => c.args[1] === "install")).toBe(false);
+  });
+
+  it("discovers baked marketplaces with the manager's manifest layout", async () => {
+    const baked = join(dir, "baked");
+    mkdirSync(join(baked, "claude-mkt", ".claude-plugin"), { recursive: true });
+    writeFileSync(
+      join(baked, "claude-mkt", ".claude-plugin", "marketplace.json"),
+      "{}",
+    );
+    mkdirSync(join(baked, "codex-mkt", ".agents", "plugins"), {
+      recursive: true,
+    });
+    writeFileSync(
+      join(baked, "codex-mkt", ".agents", "plugins", "marketplace.json"),
+      "{}",
+    );
+    const { calls, exec } = recordCalls();
+    const manager: PluginManager = {
+      ...baseManager(exec),
+      marketplaceManifestPath: (d) =>
+        join(d, ".agents", "plugins", "marketplace.json"),
+    };
+    await run(exec, manager, baked);
+    const adds = calls
+      .filter((c) => c.args[1] === "marketplace" && c.args[2] === "add")
+      .map((c) => c.args[3]);
+    expect(adds).toEqual([join(baked, "codex-mkt")]);
   });
 });
 

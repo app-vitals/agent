@@ -55,6 +55,8 @@ function pluginRoot(outPath: string): string {
 function mapPath(relPath: string): string {
   if (relPath.startsWith("skills/")) return `codex/${relPath}`;
   if (relPath.startsWith("references/")) return `codex/${relPath}`;
+  // A root README would collide with the claude rendering in a shared out dir.
+  if (relPath === "README.md") return "codex/README.md";
   const single = /^(?:agents|commands)\/([^/]+)\.md$/.exec(relPath);
   if (single) return `codex/skills/${single[1]}/SKILL.md`;
   return relPath;

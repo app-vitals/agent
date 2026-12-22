@@ -15,10 +15,12 @@ import {
   type AgentMcpServerResolved,
   type AgentMcpServerView,
   type CreateAgentMcpServerInput,
+  type McpServerStatusReportEntry,
   type McpTransport,
   toAgentMcpServerView,
   type UpdateAgentMcpServerInput,
   validateMcpServerInput,
+  validateMcpServerStatusReport,
 } from "./agent-mcp-server-contract.ts";
 import { type Clock, SystemClock } from "./clock.ts";
 import {
@@ -128,13 +130,55 @@ export class AgentMcpServerService {
     if (result.count === 0) throw new NotFoundError("MCP server not found");
   }
 
-  /** All of the agent's servers, by name. Masked. */
+  /** All of the agent's servers, by name, with their backend status. Masked. */
   async list(agentId: string): Promise<AgentMcpServerView[]> {
     const rows = await this.prisma.agentMcpServer.findMany({
       where: { agentId },
       orderBy: { name: "asc" },
+      include: { backendStatus: true },
     });
     return rows.map(toAgentMcpServerView);
+  }
+
+  /**
+   * Stores the proxy's status report (MCP setup UX 2.1): each reported server
+   * (matched by name) gets its state and advertised tool names; every other
+   * server of the agent loses its status, since the proxy reports every
+   * server it is trying to run. Unknown names are ignored. Returns how many
+   * servers were updated. Stores names, states and tool names only.
+   */
+  async reportStatus(
+    agentId: string,
+    entries: readonly McpServerStatusReportEntry[],
+  ): Promise<number> {
+    const report = validateMcpServerStatusReport(entries);
+    const now = this.clock.now();
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.agentMcpServer.findMany({
+        where: { agentId, name: { in: report.map((e) => e.name) } },
+        select: { id: true, name: true },
+      });
+      const idByName = new Map(rows.map((r) => [r.name, r.id]));
+      const reported = report.filter((e) => idByName.has(e.name));
+      await tx.agentMcpServerBackendStatus.deleteMany({
+        where: {
+          server: { agentId },
+          serverId: {
+            notIn: reported.map((e) => idByName.get(e.name) as string),
+          },
+        },
+      });
+      for (const e of reported) {
+        const serverId = idByName.get(e.name) as string;
+        const data = { state: e.state, tools: e.tools, reportedAt: now };
+        await tx.agentMcpServerBackendStatus.upsert({
+          where: { serverId },
+          create: { serverId, ...data },
+          update: data,
+        });
+      }
+      return reported.length;
+    });
   }
 
   /** Partial update. 404 when the server does not exist for this agent. */

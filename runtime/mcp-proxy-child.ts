@@ -13,6 +13,8 @@
  *     `ready` with the port;
  *  4. re-fetches the registry on every `refresh` line (sent by the runtime's
  *     config sync), acknowledging with `refreshed`;
+ *  4a. reports each backend's state and advertised tool names to admin
+ *     (mcp-proxy-status-report.ts) on every change and after every refresh;
  *  5. closes everything and returns when stdin closes (the runtime is gone).
  *
  * The protocol is in mcp-proxy-protocol.ts. stdout carries protocol events
@@ -37,6 +39,7 @@ import {
   type ProxyHandoff,
   parseHandoff,
 } from "./mcp-proxy-protocol.ts";
+import { McpStatusReporter } from "./mcp-proxy-status-report.ts";
 
 // ─── Child main loop ──────────────────────────────────────────────────────────
 
@@ -214,6 +217,8 @@ export async function startProxy(
     fetch: options.fetch,
     log,
   });
+  // Set below; the proxy only calls onStatusChange once it is syncing.
+  let reporter: McpStatusReporter | undefined;
   const proxy = new McpProxy({
     registry,
     // Hosts follow the registry, so the connector is built per connect.
@@ -227,9 +232,23 @@ export async function startProxy(
     },
     write,
     log,
+    onStatusChange: () => {
+      void reporter?.report();
+    },
   });
+  reporter = new McpStatusReporter({
+    apiUrl: handoff.apiUrl,
+    agentId: handoff.agentId,
+    apiKey: handoff.apiKey,
+    snapshot: () => proxy.backendStatus(),
+    fetch: options.fetch,
+    log,
+  });
+  const statusReporter = reporter;
   await registry.refresh();
   await proxy.start();
+  // Not awaited: a slow admin must not delay `ready`. Never rejects.
+  void statusReporter.resend();
   const http = serveProxyHttp(proxy, { port: options.port });
   return {
     port: http.port,
@@ -237,6 +256,8 @@ export async function startProxy(
       await registry.refresh();
       // Settles after any sync the change triggered.
       await proxy.sync();
+      // After a config sync admin gets the current state, changed or not.
+      void statusReporter.resend();
     },
     async close() {
       await http.stop();

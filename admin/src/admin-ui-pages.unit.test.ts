@@ -5878,7 +5878,11 @@ describe("renderAgentDetailPage — Codex runtime", () => {
 
   test("shows a Codex model input and a secret Codex API key input", () => {
     const html = render(
-      { CODEX_MODEL: "codex-model-x", CODEX_API_KEY: "***" },
+      {
+        SHIPWRIGHT_AGENT_RUNTIME: "codex",
+        CODEX_MODEL: "codex-model-x",
+        CODEX_API_KEY: "***",
+      },
       [],
     );
     expect(html).toContain(
@@ -5893,8 +5897,72 @@ describe("renderAgentDetailPage — Codex runtime", () => {
     expect(html).toContain(
       'id="agent-codex-api-key" name="value" type="password"',
     );
+    expect(html).toContain("Set \u2014 enter a new value to replace");
     // The masked value is never echoed back into the password input.
     expect(html).not.toMatch(/id="agent-codex-api-key"[^>]*value="/);
+  });
+
+  test("shows the selected runtime's group and tucks the other away", () => {
+    const codex = render({ SHIPWRIGHT_AGENT_RUNTIME: "codex" }, []);
+    expect(codex).toContain(
+      'id="runtime-fields-codex" data-runtime-group="codex" style="display:"',
+    );
+    expect(codex).toContain(
+      'id="runtime-fields-claude" data-runtime-group="claude" style="display:none"',
+    );
+    const claude = render({}, []);
+    expect(claude).toContain(
+      'id="runtime-fields-claude" data-runtime-group="claude" style="display:"',
+    );
+    expect(claude).toContain(
+      'id="runtime-fields-codex" data-runtime-group="codex" style="display:none"',
+    );
+    expect(claude).toContain("data-runtime-group");
+    expect(claude).toMatch(/id="agent-runtime-select"[^>]*onchange=/);
+  });
+
+  test("shows the Claude fields with credentials masked", () => {
+    const html = render(
+      {
+        ANTHROPIC_MODEL: "model-a",
+        ANTHROPIC_FALLBACK_MODEL: "model-b",
+        ANTHROPIC_EFFORT_LEVEL: "high",
+        ANTHROPIC_API_KEY: "***",
+      },
+      [],
+    );
+    expect(html).toMatch(/id="agent-claude-model"[^>]*value="model-a"/);
+    expect(html).toMatch(
+      /id="agent-claude-fallback-model"[^>]*value="model-b"/,
+    );
+    expect(html).toMatch(/id="agent-claude-effort"[^>]*value="high"/);
+    expect(html).toContain(
+      'id="agent-claude-api-key" name="value" type="password"',
+    );
+    expect(html).toContain(
+      'id="agent-claude-oauth-token" name="value" type="password"',
+    );
+    expect(html).not.toMatch(/id="agent-claude-api-key"[^>]*value="/);
+    expect(html).not.toMatch(/id="agent-claude-oauth-token"[^>]*value="/);
+  });
+
+  test("hides the Claude credential fields under federation", () => {
+    const html = renderAgentDetailPage(
+      AGENT,
+      { ANTHROPIC_MODEL: "model-a" },
+      [],
+      [],
+      [],
+      [],
+      [],
+      USER_NAME,
+      true,
+      { timezone: "UTC", anthropicFederationEnabled: true },
+    );
+    expect(html).toContain('id="agent-claude-model"');
+    expect(html).not.toContain('id="agent-claude-api-key"');
+    expect(html).not.toContain('id="agent-claude-oauth-token"');
+    expect(html).toContain('id="agent-codex-api-key"');
   });
 
   test("warns for runtime codex with a custom tool row", () => {

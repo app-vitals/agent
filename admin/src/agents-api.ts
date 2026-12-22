@@ -89,6 +89,7 @@ import {
   mirrorEnvWriteToRuntimeCredentials,
   RUNTIME_CREDENTIAL_NAMES,
 } from "./agent-runtime-credentials.ts";
+import { runtimeEnvFieldsDescription } from "./agent-runtime-fields.ts";
 import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import { AGENT_TEMPLATE_ITEM_KINDS } from "./agent-template-items.ts";
 import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
@@ -221,6 +222,7 @@ import {
   McpOAuthProbeResultSchema,
   McpOAuthStartBodySchema,
   McpOAuthStartResultSchema,
+  McpServerStatusReportResultSchema,
   type ModelBreakdownEntry,
   OkSchema,
   PatchAgentBodySchema,
@@ -231,6 +233,7 @@ import {
   PluginNameQuerySchema,
   PutBakedMarketplacesBodySchema,
   PutGitHubInstallationsBodySchema,
+  PutMcpServerStatusBodySchema,
   ServicesRejectionSchema,
   TokenIdParamSchema,
   ToolIdParamSchema,
@@ -335,6 +338,11 @@ export interface AdminDeps {
     AgentMcpServerService,
     "list" | "create" | "update" | "delete" | "listResolved"
   >;
+  /**
+   * MCP setup UX 2.1: stores the proxy's per-server status report. Optional
+   * (additive); absent means PUT /agents/{id}/mcp-servers/status answers 503.
+   */
+  agentMcpServerStatusService?: Pick<AgentMcpServerService, "reportStatus">;
   /**
    * Per-agent credential routes. Optional (additive); absent means the
    * /agents/{id}/credential-routes routes answer 503.
@@ -1277,8 +1285,7 @@ const upsertEnvsRoute = createRoute({
   method: "post",
   path: "/agents/{id}/envs",
   summary: "Replace all env vars",
-  description:
-    "Bulk-replaces all env vars for the agent atomically. Values are stored encrypted (AES-256-GCM).",
+  description: `Bulk-replaces all env vars for the agent atomically. Values are stored encrypted (AES-256-GCM). ${runtimeEnvFieldsDescription()}`,
   request: {
     params: AgentIdParamSchema,
     body: { content: { "application/json": { schema: AgentEnvBodySchema } } },
@@ -1311,8 +1318,7 @@ const patchEnvsRoute = createRoute({
   method: "patch",
   path: "/agents/{id}/envs",
   summary: "Update specific env vars",
-  description:
-    "Updates only the specified keys, leaving other existing env vars untouched.",
+  description: `Updates only the specified keys, leaving other existing env vars untouched. ${runtimeEnvFieldsDescription()}`,
   request: {
     params: AgentIdParamSchema,
     body: {
@@ -1741,6 +1747,34 @@ const resolvedMcpServersRoute = createRoute({
     },
     403: { description: "Not a runtime-kind token", ...jsonError },
     503: { description: "MCP servers not configured", ...jsonError },
+  },
+});
+
+const putMcpServerStatusRoute = createRoute({
+  method: "put",
+  path: "/agents/{id}/mcp-servers/status",
+  summary: "Report MCP server backend status (runtime only)",
+  description:
+    "Runtime-only report from the agent's MCP proxy: each server's state (`connected`, `zero_tools`, `failed`, `needs_reconnect`) and, when connected, the tool names it advertises before the allowlist filter. Servers are matched by name; unknown names are ignored, and every other server of the agent loses its status. Read back as `backendStatus` on GET /agents/{id}/mcp-servers. Carries names only, never a setting or credential. Accepted only for the agent's own runtime-kind token: tools-kind tokens, other agents' tokens, admin keys and sessions get 403.",
+  request: {
+    params: AgentIdParamSchema,
+    body: {
+      content: {
+        "application/json": { schema: PutMcpServerStatusBodySchema },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "Status stored",
+      content: {
+        "application/json": { schema: McpServerStatusReportResultSchema },
+      },
+    },
+    400: { description: "Bad request", ...jsonError },
+    403: { description: "Not the agent's runtime-kind token", ...jsonError },
+    422: { description: "Invalid state or server name", ...jsonError },
+    503: { description: "MCP server status not configured", ...jsonError },
   },
 });
 
@@ -4644,6 +4678,26 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
     }
     const servers = await mcpServerService().listResolved(agentId);
     return c.json({ servers }, 200);
+  });
+
+  // Runtime-only, like /resolved: the proxy's per-server status report.
+  app.openapi(putMcpServerStatusRoute, async (c) => {
+    const { id: agentId } = c.req.valid("param");
+    const scope = c.get("scope");
+    if (
+      scope?.kind !== "agent" ||
+      scope.agentId !== agentId ||
+      scope.tokenKind !== "runtime"
+    ) {
+      throw new ForbiddenError(
+        "Only the agent's runtime token can report MCP server status",
+      );
+    }
+    const svc = deps.agentMcpServerStatusService;
+    if (!svc) throw new ApiError(503, "MCP server status is not configured");
+    const { servers } = c.req.valid("json");
+    const updated = await svc.reportStatus(agentId, servers);
+    return c.json({ updated }, 200);
   });
 
   app.openapi(updateMcpServerRoute, async (c) => {

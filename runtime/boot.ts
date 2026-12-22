@@ -88,6 +88,7 @@ import {
 import { reconcileCronTasks, type ScheduledEntry } from "./cron-sync.ts";
 import {
   createDispatchingRunner,
+  resolveRuntime,
   revertRemovedRuntimeEnv,
 } from "./dispatching-runner.ts";
 import { markdownToSlack } from "./format.ts";
@@ -121,7 +122,17 @@ import { buildLogPrefix } from "./log-prefix.ts";
 import { rewriteAllowedToolsToProxy } from "./mcp-proxy-namespace.ts";
 import { McpProxySupervisor } from "./mcp-proxy-supervisor.ts";
 import { validatePiperVoice } from "./piper-voice.ts";
-import { createPluginSyncGate, trackExecFailures } from "./plugin-sync-gate.ts";
+import {
+  createPluginSyncGate,
+  pluginSyncDesired,
+  trackExecFailures,
+} from "./plugin-sync-gate.ts";
+import { createActivePluginManager } from "./plugins/active.ts";
+import { installedPluginVersion } from "./plugins/lookup.ts";
+import {
+  type PluginManagerFactory,
+  resolvePluginManager,
+} from "./plugins/resolve.ts";
 import { makeProcessNonDumpable, type PrctlFn } from "./process-hardening.ts";
 import {
   createRepoAccessProbe,
@@ -177,6 +188,8 @@ export interface StartAgentOptions {
   prctl?: PrctlFn;
   /** Test seam: platform override for process hardening. */
   platform?: NodeJS.Platform;
+  /** Test seam: builds the plugin manager for the active runtime. */
+  pluginManagerFactory?: PluginManagerFactory;
 }
 
 export async function startAgent(
@@ -336,27 +349,27 @@ export async function startAgent(
     });
   }
 
+  // The active runtime's plugin manager: the cron preCheck `plugin:script`
+  // lookup and the context stamp's plugin version both read its installed
+  // state, so neither depends on Claude's installed_plugins.json.
+  const activePlugins = createActivePluginManager({
+    execFn: defaultExec,
+    cwd: config.paths.workspace,
+  });
+
   // Always-loaded-context stamp (context-stamp.ts): fingerprints the workspace
   // CLAUDE.md + its imports + no-`paths` rules + the plugin version, read once
   // per run so cron-run rows can be grouped by what the model was given. The
-  // plugin.json path resolves to the in-image copy of the shipwright plugin,
-  // whose version the Dockerfile stamps at build time (sync-version.ts).
+  // plugin version is the active runtime's installed shipwright version.
   const contextStamp = createContextStampReader({
     workspace: config.paths.workspace,
-    pluginJsonPath: join(
-      import.meta.dir,
-      "..",
-      "..",
-      "..",
-      "plugins",
-      "shipwright",
-      ".claude-plugin",
-      "plugin.json",
-    ),
+    pluginVersion: () =>
+      installedPluginVersion(activePlugins.current(), "shipwright"),
     claudeCodeVersion: () => claudeVersionState.version,
   });
 
   const cronDeps: CronHandlerDeps = {
+    activePlugins,
     // SLK-1.1: a getter, not a plain field — Slack may start after boot (see
     // slack-startup.ts's startSlackIfPossible()), so cron dispatch must read
     // the live slackClientRef on every fire rather than closing over a
@@ -526,7 +539,21 @@ export async function startAgent(
   await runMiseStartup(config.paths.home);
   console.log("[agent] mise startup complete");
 
-  await installPlugins();
+  await installPlugins(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    resolvePluginManager(
+      { execFn: defaultExec, cwd: process.cwd() },
+      options.pluginManagerFactory,
+    ),
+  );
   console.log("[agent] default plugin install complete");
 
   // ─── Runtime client ───────────────────────────────────────────────────────────
@@ -629,7 +656,10 @@ export async function startAgent(
         const agentPlugins = bundle.plugins ?? [];
         await pluginSyncGate
           .run(
-            { plugins: agentPlugins, marketplaces: bundle.marketplaces },
+            pluginSyncDesired(resolveRuntime(), {
+              plugins: agentPlugins,
+              marketplaces: bundle.marketplaces,
+            }),
             async () => {
               // installPlugins never throws and only warns on a failed
               // command, so watch the exit codes: a failed run must retry on
@@ -645,6 +675,10 @@ export async function startAgent(
                 undefined,
                 undefined,
                 bundle.marketplaces,
+                resolvePluginManager(
+                  { execFn: tracked.exec, cwd: process.cwd() },
+                  options.pluginManagerFactory,
+                ),
               );
               return !tracked.failed();
             },

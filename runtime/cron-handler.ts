@@ -6,7 +6,7 @@
  * testability.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { buildChildEnv } from "@app-vitals/agent-lib/child-env";
@@ -31,6 +31,10 @@ import type {
 } from "./cron-run-reporter.ts";
 import { markdownToSlack } from "./format.ts";
 import { parseMarkers } from "./markers.ts";
+import type { ActivePluginManager } from "./plugins/active.ts";
+import { createClaudePluginManager } from "./plugins/claude.ts";
+import { resolvePluginScript } from "./plugins/lookup.ts";
+import type { PluginExecFn } from "./plugins/types.ts";
 import type { RunTelemetry } from "./run-telemetry.ts";
 import { sessionActivity } from "./session-activity.ts";
 import { dispatchMarkers, type SynthesizeSpeechFn } from "./slack.ts";
@@ -190,7 +194,14 @@ export interface CronHandlerDeps {
   workspace?: string;
   /** Plugin cache dir — overridable for testing. */
   pluginCacheDir?: string;
+  /** Claude's installed_plugins.json; used when no `activePlugins` is wired. */
   pluginManifestPath?: string;
+  /**
+   * The active runtime's plugin manager; the preCheck `plugin:script` lookup
+   * resolves through its installed state. Absent means the Claude manager
+   * over `pluginManifestPath`.
+   */
+  activePlugins?: ActivePluginManager;
   alertsChannel?: string;
   /** Reports cron run outcomes to the admin API (fire-and-forget). */
   cronRunReporter?: CronRunReporter;
@@ -213,6 +224,9 @@ export interface CronHandlerDeps {
   spawner?: typeof Bun.spawn;
 }
 
+/** Lookups never run plugin commands; a manager built here only reads state. */
+const noopPluginExec: PluginExecFn = async () => ({ stdout: "", exitCode: 1 });
+
 export async function handleCronRequest(
   req: CronRequest,
   deps: CronHandlerDeps,
@@ -229,6 +243,7 @@ export async function handleCronRequest(
     voiceConfig,
     workspace,
     pluginCacheDir,
+    activePlugins,
     pluginManifestPath = join(
       homedir(),
       ".claude",
@@ -241,6 +256,10 @@ export async function handleCronRequest(
     contextStamp,
     spawner = Bun.spawn,
   } = deps;
+
+  // Load the active runtime's installed-plugin state before the preCheck
+  // lookup and the context stamp read it (fail-soft; never throws).
+  await activePlugins?.ready();
 
   const startedAt = clock.now();
 
@@ -297,23 +316,17 @@ export async function handleCronRequest(
         if (existsSync(candidate)) scriptPath = candidate;
       } else {
         try {
-          const manifest = JSON.parse(
-            readFileSync(pluginManifestPath, "utf-8"),
-          ) as {
-            version: number;
-            plugins: Record<string, Array<{ installPath?: string }>>;
-          };
-          const entry = Object.entries(manifest.plugins).find(([k]) =>
-            k.startsWith(`${plugin}@`),
-          );
-          const installPath = entry?.[1]?.[0]?.installPath;
-          if (installPath) {
-            const candidate = join(installPath, "scripts", script);
-            if (existsSync(candidate)) scriptPath = candidate;
-          }
+          const manager =
+            activePlugins?.current() ??
+            createClaudePluginManager({
+              execFn: noopPluginExec,
+              cwd: workspace ?? process.cwd(),
+              manifestPath: pluginManifestPath,
+            });
+          scriptPath = resolvePluginScript(manager, plugin, script);
         } catch (err) {
           console.warn(
-            `[agent:cron] failed to read installed_plugins.json: ${String(err)}`,
+            `[agent:cron] failed to read installed plugins: ${String(err)}`,
           );
         }
       }

@@ -181,6 +181,12 @@ describe("serveProxyHttp", () => {
   });
 });
 
+async function until(check: () => boolean): Promise<void> {
+  for (let i = 0; i < 200 && !check(); i++) {
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
 describe("startProxy", () => {
   function adminFetch(calls: string[], servers: unknown[] = []): typeof fetch {
     return (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -199,15 +205,52 @@ describe("startProxy", () => {
       write: () => {},
     });
     expect(running.port).toBeGreaterThan(0);
-    expect(calls).toEqual([
-      "http://admin.test/agents/a%201/mcp-servers/resolved",
-    ]);
+    const resolved = "http://admin.test/agents/a%201/mcp-servers/resolved";
+    const status = "http://admin.test/agents/a%201/mcp-servers/status";
+    await until(() => calls.length >= 2);
+    // The registry fetch, then the (empty) status report.
+    expect(calls).toEqual([resolved, status]);
     await running.refresh();
-    expect(calls.length).toBe(2);
+    // A config sync re-fetches the registry and resends the status.
+    await until(() => calls.length >= 4);
+    expect(calls).toEqual([resolved, status, resolved, status]);
     const res = await fetch(`http://127.0.0.1:${running.port}/nope`);
     expect(res.status).toBe(404);
     await running.close();
     running = undefined;
+  });
+
+  it("reports each backend's state and advertised tools to admin", async () => {
+    const bodies: unknown[] = [];
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/mcp-servers/status")) {
+        expect(init?.method).toBe("PUT");
+        bodies.push(JSON.parse(String(init?.body)));
+        return Response.json({ updated: 1 });
+      }
+      return Response.json({
+        servers: [
+          {
+            name: "remote",
+            transport: "http",
+            url: "http://127.0.0.1:1/mcp",
+            args: [],
+            toolAllowlist: ["x"],
+            credentials: { Authorization: "Bearer unit-fake-backend-cred" },
+          },
+        ],
+      });
+    }) as unknown as typeof fetch;
+    running = await startProxy(HANDOFF, {
+      fetch: fetchFn,
+      log: () => {},
+      write: () => {},
+    });
+    await until(() => bodies.length >= 1);
+    expect(bodies.at(-1)).toEqual({
+      servers: [{ name: "remote", state: "failed", tools: [] }],
+    });
+    expect(JSON.stringify(bodies)).not.toContain("unit-fake-backend-cred");
   });
 
   it("builds a connector from the registered hosts when a server is registered", async () => {
