@@ -56,6 +56,15 @@ describe("agent-platform Codex rendering", () => {
     expect(text).toContain("sessions/YYYY/MM/DD/rollout-");
   });
 
+  test("investigate-cron parses Codex rollout entries, not Claude's shape", () => {
+    const text = read("skills/investigate-cron/SKILL.md");
+    expect(text).not.toContain("entry.get('type') != 'user'");
+    expect(text).not.toContain("entry.get('message', {})");
+    expect(text).not.toContain("tool_use");
+    expect(text).toContain("entry.get('payload')");
+    expect(text).toContain("'response_item'");
+  });
+
   test("README installs through the codex CLI", () => {
     expect(read("README.md")).toContain(
       "codex plugin add agent-platform@app-vitals-agent",

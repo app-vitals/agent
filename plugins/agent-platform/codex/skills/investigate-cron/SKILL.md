@@ -369,11 +369,14 @@ for mtime, path in candidates:
                 entry = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if entry.get('type') != 'user':
+            payload = entry.get('payload') or {}
+            if (entry.get('type') != 'response_item'
+                    or payload.get('type') != 'message'
+                    or payload.get('role') != 'user'):
                 continue
-            content = entry.get('message', {}).get('content', '')
-            if not isinstance(content, str):
-                continue
+            content = ''.join(
+                b.get('text', '') for b in payload.get('content') or []
+                if isinstance(b, dict) and b.get('type') == 'input_text')
             lowered = content.lower()
             if '[cron job:' in lowered and any(n in lowered for n in needles):
                 session_id = os.path.basename(path).replace('.jsonl', '').split('-', 6)[-1]
@@ -414,30 +417,40 @@ with open(path) as f:
         except json.JSONDecodeError:
             continue
 
-        role = entry.get('type')
-        msg = entry.get('message', {})
-        content = msg.get('content', '')
+        # Rollout lines are {type, payload}; the conversation is in response_item.
+        if entry.get('type') != 'response_item':
+            continue
+        payload = entry.get('payload') or {}
+        ptype = payload.get('type')
 
-        if role == 'user' and isinstance(content, str) and initial_prompt is None:
-            initial_prompt = content
-
-        elif role == 'assistant' and isinstance(content, list):
-            for block in content:
-                btype = block.get('type')
-                if btype == 'text':
-                    text = block.get('text', '').strip()
-                    if text:
-                        if '[silent]' in text:
-                            ended_silently = True
-                        assistant_texts.append(text)
-                elif btype == 'thinking':
-                    pass  # skip thinking blocks
-                elif btype == 'tool_use' and block.get('name') == 'Bash':
-                    inp = block.get('input', {})
-                    cmd = inp.get('command', '')
-                    desc = inp.get('description', '')
-                    if cmd:
-                        bash_commands.append({'command': cmd[:300], 'description': desc})
+        if ptype == 'message':
+            text = ''.join(
+                b.get('text', '') for b in payload.get('content') or []
+                if isinstance(b, dict) and b.get('type') in ('input_text', 'output_text')
+            ).strip()
+            if not text:
+                continue
+            if payload.get('role') == 'user':
+                if initial_prompt is None:
+                    initial_prompt = text
+            elif payload.get('role') == 'assistant':
+                if '[silent]' in text:
+                    ended_silently = True
+                assistant_texts.append(text)
+        elif ptype == 'function_call' and payload.get('name') in ('shell', 'exec_command'):
+            try:
+                args = json.loads(payload.get('arguments') or '{}')
+            except json.JSONDecodeError:
+                continue
+            cmd = args.get('command') or args.get('cmd') or ''
+            if isinstance(cmd, list):
+                cmd = ' '.join(cmd)
+            if cmd:
+                bash_commands.append({'command': cmd[:300], 'description': ''})
+        elif ptype == 'local_shell_call':
+            cmd = (payload.get('action') or {}).get('command') or []
+            if cmd:
+                bash_commands.append({'command': ' '.join(cmd)[:300], 'description': ''})
 
 print('=== INITIAL PROMPT ===')
 print((initial_prompt or '')[:500])

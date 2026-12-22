@@ -353,11 +353,7 @@ for mtime, path in candidates:
                 entry = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if entry.get('type') != 'user':
-                continue
-            content = entry.get('message', {}).get('content', '')
-            if not isinstance(content, str):
-                continue
+{% include transcript-user-text %}
             lowered = content.lower()
             if '[cron job:' in lowered and any(n in lowered for n in needles):
                 {% include transcript-session-id %}
@@ -398,30 +394,7 @@ with open(path) as f:
         except json.JSONDecodeError:
             continue
 
-        role = entry.get('type')
-        msg = entry.get('message', {})
-        content = msg.get('content', '')
-
-        if role == 'user' and isinstance(content, str) and initial_prompt is None:
-            initial_prompt = content
-
-        elif role == 'assistant' and isinstance(content, list):
-            for block in content:
-                btype = block.get('type')
-                if btype == 'text':
-                    text = block.get('text', '').strip()
-                    if text:
-                        if '[silent]' in text:
-                            ended_silently = True
-                        assistant_texts.append(text)
-                elif btype == 'thinking':
-                    pass  # skip thinking blocks
-                elif btype == 'tool_use' and block.get('name') == 'Bash':
-                    inp = block.get('input', {})
-                    cmd = inp.get('command', '')
-                    desc = inp.get('description', '')
-                    if cmd:
-                        bash_commands.append({'command': cmd[:300], 'description': desc})
+{% include transcript-extract %}
 
 print('=== INITIAL PROMPT ===')
 print((initial_prompt or '')[:500])
