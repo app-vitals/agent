@@ -28,6 +28,7 @@ import {
   resolveTemplatesDir,
 } from "./setup.ts";
 import { createClaudePluginManager } from "./plugins/claude.ts";
+import { resolvePluginManager } from "./plugins/resolve.ts";
 import type { PluginManager } from "./plugins/types.ts";
 
 // Explicit empty extra-marketplace list — every call in this describe block
@@ -205,6 +206,77 @@ describe("discoverBakedMarketplaces — manifest layout", () => {
         join(dir, ".agents", "plugins", "marketplace.json"),
       ),
     ).toEqual([join(root, "codex-mkt")]);
+  });
+});
+
+describe("discoverBakedMarketplaces — dual-manifest dir under each runtime", () => {
+  let root: string;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "baked-dual-"));
+    mkdirSync(join(root, "dual", ".claude-plugin"), { recursive: true });
+    writeFileSync(
+      join(root, "dual", ".claude-plugin", "marketplace.json"),
+      "{}",
+    );
+    mkdirSync(join(root, "dual", ".agents", "plugins"), { recursive: true });
+    writeFileSync(
+      join(root, "dual", ".agents", "plugins", "marketplace.json"),
+      "{}",
+    );
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  const exec = async () => ({ stdout: "", exitCode: 0 });
+
+  it("installPlugins registers the dual dir with `claude` under the Claude runtime", async () => {
+    const { calls, exec: rec } = recordCalls();
+    await installPlugins(
+      rec,
+      "/tmp/cwd",
+      [],
+      "/tmp/no-such-repo-root",
+      join(root, "installed_plugins.json"),
+      undefined,
+      root,
+      { SHIPWRIGHT_AGENT_RUNTIME: "claude", HOME: root },
+    );
+    const adds = calls.filter((c) =>
+      c.args.join(" ").includes("marketplace add"),
+    );
+    expect(adds.map((c) => c.cmd)).toEqual(["claude"]);
+    expect(adds[0].args).toContain(join(root, "dual"));
+  });
+
+  it("installPlugins registers the dual dir with `codex` under the Codex runtime", async () => {
+    const { calls, exec: rec } = recordCalls();
+    await installPlugins(
+      rec,
+      "/tmp/cwd",
+      [],
+      "/tmp/no-such-repo-root",
+      join(root, "installed_plugins.json"),
+      undefined,
+      root,
+      { SHIPWRIGHT_AGENT_RUNTIME: "codex", HOME: root },
+    );
+    const adds = calls.filter((c) =>
+      c.args.join(" ").includes("marketplace add"),
+    );
+    expect(adds.map((c) => c.cmd)).toEqual(["codex"]);
+    expect(adds[0].args).toContain(join(root, "dual"));
+  });
+
+  it("each manager's manifest path finds the dual dir", () => {
+    for (const rt of ["claude", "codex"] as const) {
+      const m = resolvePluginManager({
+        execFn: exec,
+        cwd: "/tmp",
+        env: { SHIPWRIGHT_AGENT_RUNTIME: rt, HOME: root },
+      });
+      expect(
+        discoverBakedMarketplaces(root, (d) => m.marketplaceManifestPath(d)),
+      ).toEqual([join(root, "dual")]);
+    }
   });
 });
 

@@ -117,6 +117,55 @@ describe.skipIf(!BASE_IMAGE)("agent base-image contract", () => {
     expect(adds).toContain(`${CONVENTION_ROOT}/${MARKETPLACE_NAME}`);
   }, 60_000);
 
+  test("installPlugins() registers the baked directory with `codex plugin marketplace add` under the Codex runtime", () => {
+    // Recording exec again: the Codex manager's discovery looks for
+    // .agents/plugins/marketplace.json, which the image bakes beside the
+    // Claude manifest. No codex login or network needed.
+    const script = `
+      import { installPlugins } from "/app/runtime/setup.ts";
+      const calls = [];
+      const exec = async (cmd, args) => {
+        calls.push([cmd, ...args]);
+        return { stdout: "", exitCode: 0 };
+      };
+      await installPlugins(exec, "/tmp", [], undefined, "/nonexistent/installed_plugins.json", undefined, undefined, { ...process.env, SHIPWRIGHT_AGENT_RUNTIME: "codex" });
+      console.log("CALLS:" + JSON.stringify(calls));
+    `;
+    const run = docker([
+      "run",
+      "--rm",
+      "--entrypoint",
+      "bun",
+      DERIVED_TAG,
+      "-e",
+      script,
+    ]);
+    expect(run.exitCode, run.stderr).toBe(0);
+    const line = run.stdout.split("\n").find((l) => l.startsWith("CALLS:"));
+    expect(line, run.stdout).toBeDefined();
+    const calls: string[][] = JSON.parse(
+      (line as string).slice("CALLS:".length),
+    );
+    const adds = calls
+      .filter((c) => c.slice(0, 4).join(" ") === "codex plugin marketplace add")
+      .map((c) => c[4]);
+    expect(adds).toContain(`${CONVENTION_ROOT}/app-vitals-agent`);
+  }, 60_000);
+
+  test("image bakes both marketplace manifests and both plugin manifests", () => {
+    const base = `${CONVENTION_ROOT}/app-vitals-agent`;
+    const run = docker([
+      "run",
+      "--rm",
+      "--entrypoint",
+      "bash",
+      DERIVED_TAG,
+      "-c",
+      `test -f ${base}/.claude-plugin/marketplace.json && test -f ${base}/.agents/plugins/marketplace.json && test -f ${base}/plugins/agent-platform/.claude-plugin/plugin.json && test -f ${base}/plugins/agent-platform/.codex-plugin/plugin.json`,
+    ]);
+    expect(run.exitCode, run.stderr).toBe(0);
+  }, 60_000);
+
   test("image bakes the app-vitals-agent marketplace and agent-platform plugin manifests", () => {
     const base = `${CONVENTION_ROOT}/app-vitals-agent`;
     const run = docker([

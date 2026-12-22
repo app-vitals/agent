@@ -292,8 +292,9 @@ COPY agent-types/ ./agent-types/
 # Composition root spawned by runtime/entrypoint.ts (../index.ts).
 COPY index.ts ./index.ts
 COPY scripts/ ./scripts/
-# Baked marketplace (repo-root .claude-plugin/marketplace.json + plugins/<name>/).
+# Baked marketplace (repo-root .claude-plugin/ + .agents/ manifests + plugins/<name>/).
 COPY .claude-plugin/ ./.claude-plugin/
+COPY .agents/ ./.agents/
 COPY plugins/ ./plugins/
 
 # Module-resolution guard: bundle every runtime source file as its own entry
@@ -337,8 +338,12 @@ COPY --from=build --chown=1000:1000 /app/index.ts ./index.ts
 COPY --from=build --chown=1000:1000 /app/scripts ./scripts
 COPY --from=build --chown=1000:1000 /app/package.json ./package.json
 # Baked marketplace: installPlugins() (runtime/setup.ts) registers every
-# /opt/shipwright/marketplaces/<name>/ that has .claude-plugin/marketplace.json.
+# /opt/shipwright/marketplaces/<name>/ that has the active runtime's manifest:
+# .claude-plugin/marketplace.json (Claude) or .agents/plugins/marketplace.json
+# (Codex). Both are baked; plugins/ carries each plugin's .claude-plugin and
+# .codex-plugin manifests.
 COPY --from=build --chown=1000:1000 /app/.claude-plugin /opt/shipwright/marketplaces/app-vitals-agent/.claude-plugin/
+COPY --from=build --chown=1000:1000 /app/.agents /opt/shipwright/marketplaces/app-vitals-agent/.agents/
 COPY --from=build --chown=1000:1000 /app/plugins /opt/shipwright/marketplaces/app-vitals-agent/plugins/
 
 RUN chmod +x /app/scripts/bin/git

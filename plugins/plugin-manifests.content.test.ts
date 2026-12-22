@@ -78,6 +78,14 @@ describe("baked marketplace manifests", () => {
     );
   });
 
+  test("Dockerfile also bakes the Codex marketplace manifest dir", () => {
+    const root = `/opt/shipwright/marketplaces/${marketplace.name}`;
+    expect(DOCKERFILE).toMatch(/^COPY \.agents\/ \.\/\.agents\/$/m);
+    expect(DOCKERFILE).toContain(
+      `COPY --from=build --chown=1000:1000 /app/.agents ${root}/.agents/`,
+    );
+  });
+
   test("agent-platform ships a square PNG icon and a README", () => {
     const root = join(PLUGINS_DIR, "agent-platform");
     const icon = readFileSync(join(root, ".claude-plugin", "icon.png"));
