@@ -17,7 +17,15 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { main, SCENARIOS, scrub, threadIdOf, USAGE } from "./codex-smoke.ts";
+import {
+  countDispatchItems,
+  main,
+  SCENARIOS,
+  scrub,
+  threadIdOf,
+  USAGE,
+  writeToySkills,
+} from "./codex-smoke.ts";
 
 describe("scrub", () => {
   test("removes the exact API key", () => {
@@ -61,6 +69,45 @@ describe("threadIdOf", () => {
   });
 });
 
+describe("writeToySkills", () => {
+  test("writes the parent and the toy:child skill", () => {
+    const d = mkdtempSync(join(tmpdir(), "codex-toy-"));
+    try {
+      writeToySkills(d);
+      const parent = readFileSync(join(d, "skills/toy/SKILL.md"), "utf8");
+      const child = readFileSync(join(d, "skills/toy-child/SKILL.md"), "utf8");
+      expect(parent).toContain("$toy:child");
+      expect(parent).toContain("wait_agent");
+      expect(child).toContain("name: toy:child");
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("countDispatchItems", () => {
+  const line = (type: string, item: Record<string, unknown>) =>
+    JSON.stringify({ type, item });
+
+  test("counts completed spawn and wait items in both shapes", () => {
+    const jsonl = [
+      line("item.started", { type: "collab_tool_call", tool: "spawn_agent" }),
+      line("item.completed", { type: "collab_tool_call", tool: "spawn_agent" }),
+      line("item.completed", { type: "mcp_tool_call", tool: "spawn_agent" }),
+      line("item.completed", {
+        type: "collab_tool_call",
+        tool: "spawn_agent",
+        status: "failed",
+      }),
+      line("item.completed", { type: "mcp_tool_call", tool: "wait_agent" }),
+      line("item.completed", { type: "collab_tool_call", tool: "wait" }),
+      line("item.completed", { type: "command_execution", tool: "wait" }),
+      "junk",
+    ].join("\n");
+    expect(countDispatchItems(jsonl)).toEqual({ spawnItems: 2, waitItems: 2 });
+  });
+});
+
 describe("missing key", () => {
   test("main prints usage, returns 0 and writes nothing", async () => {
     const logs: string[] = [];
@@ -86,15 +133,16 @@ describe("missing key", () => {
 
 // A fake `codex` that echoes the key and $HOME into its JSON stream. Mode is
 // picked by FAKE_CODEX_MODE: "ok" (invalid model fails, others succeed),
+// "no-spawn" (like "ok" but the dispatch run emits no spawn/wait items),
 // "all-fail" (every run exits 1), "all-ok" (even the invalid model succeeds),
 // "no-thread" (like "ok" but never prints a thread.started event).
 const FAKE_CODEX = `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "codex-cli 9.9.9 $HOME"; exit 0; fi
-cat >/dev/null
+input=$(cat)
 mode="\${FAKE_CODEX_MODE:-ok}"
 if [ "$2" = "resume" ]; then echo "$@" > "$HOME/resume-args"; fi
 case " $* " in *" not-a-real-model "*) bad=1;; *) bad=0;; esac
-if [ "$mode" = "all-fail" ] || { [ "$mode" = "ok" ] && [ "$bad" = 1 ]; }; then
+if [ "$mode" = "all-fail" ] || { [ "$mode" != "all-ok" ] && [ "$bad" = 1 ]; }; then
   echo "error: key $CODEX_API_KEY rejected for $HOME" >&2
   echo '{"type":"error","message":"boom"}'
   exit 1
@@ -102,6 +150,16 @@ fi
 if [ "$mode" != "no-thread" ]; then
   echo '{"type":"thread.started","thread_id":"thread-'"$$"'"}'
 fi
+case "$input" in *'$toy:child'*)
+  echo "$CODEX_HOME" > "$HOME/codex-home-seen"
+  ls "$CODEX_HOME/skills" > "$HOME/skills-seen"
+  if [ "$mode" != "no-spawn" ]; then
+    echo '{"type":"item.completed","item":{"id":"i1","type":"collab_tool_call","tool":"spawn_agent","status":"completed"}}'
+    echo '{"type":"item.completed","item":{"id":"i2","type":"mcp_tool_call","server":"multi_agent_v1","tool":"spawn_agent","status":"completed"}}'
+    echo '{"type":"item.completed","item":{"id":"i3","type":"collab_tool_call","tool":"wait","status":"completed"}}'
+  fi
+  echo '{"type":"item.completed","text":"codex_home='"$CODEX_HOME"'"}';;
+esac
 echo '{"type":"item.completed","text":"key='"$CODEX_API_KEY"' home='"$HOME"'/proj"}'
 `;
 
@@ -162,6 +220,37 @@ describe("main with a key", () => {
     );
     expect(manifest.scenarios).toEqual(SCENARIOS.map((s) => s.name));
     expect(manifest.cliVersion).toContain("codex-cli 9.9.9");
+    expect(manifest.dispatch).toEqual({
+      cliVersion: manifest.cliVersion,
+      spawnItems: 2,
+      waitItems: 1,
+    });
+  });
+
+  test("dispatch runs in an isolated CODEX_HOME with the toy skills, scrubbed and cleaned up", async () => {
+    expect(await main(env, out)).toBe(0);
+    const codexHome = readFileSync(
+      join(home, "codex-home-seen"),
+      "utf8",
+    ).trim();
+    expect(codexHome).not.toBe("");
+    expect(codexHome.startsWith(home)).toBe(false);
+    expect(readFileSync(join(home, "skills-seen"), "utf8")).toContain("toy");
+    expect(existsSync(codexHome)).toBe(false);
+    const fixture = readFileSync(join(out, "dispatch.jsonl"), "utf8");
+    expect(fixture).toContain("codex_home=~");
+    expect(fixture).not.toContain(codexHome);
+  });
+
+  test("a dispatch run with no spawn or wait items returns 1 without a fixture or manifest", async () => {
+    env.FAKE_CODEX_MODE = "no-spawn";
+    expect(await main(env, out)).toBe(1);
+    expect(existsSync(join(out, "invalid-model.jsonl"))).toBe(true);
+    expect(existsSync(join(out, "dispatch.jsonl"))).toBe(false);
+    expect(existsSync(join(out, "manifest.json"))).toBe(false);
+    expect(errors.join("\n")).toContain(
+      "fail dispatch: saw 0 spawn and 0 wait",
+    );
   });
 
   test("a failed run returns 1, logs scrubbed stderr and records nothing", async () => {
