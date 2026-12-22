@@ -1565,7 +1565,11 @@ describe("renderAgentDetailPage — missingRequiredEnv badge", () => {
     const html = render(["CODEX_API_KEY"]);
     expect(html).toContain("Missing required env var:");
     expect(html).toContain("CODEX_API_KEY");
-    expect(html).not.toContain("CLAUDE_CODE_OAUTH_TOKEN");
+    // Scope to the alert: the env editor card always carries a Claude token form.
+    const banner =
+      html.match(/<div class="alert alert-warning"[\s\S]*?<\/div>/)?.[0] ?? "";
+    expect(banner).toContain("CODEX_API_KEY");
+    expect(banner).not.toContain("CLAUDE_CODE_OAUTH_TOKEN");
   });
 
   test("an any-of group renders as one 'A or B' badge and counts once", () => {
