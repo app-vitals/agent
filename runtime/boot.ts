@@ -559,6 +559,9 @@ export async function startAgent(
       options.pluginManagerFactory,
     ),
   );
+  // The install ran through its own manager; reload the active one so
+  // /health and plugin lookups see what was installed (Codex holds it in memory).
+  await activePlugins.refresh?.();
   console.log("[agent] default plugin install complete");
 
   // ─── Runtime client ───────────────────────────────────────────────────────────
@@ -685,6 +688,7 @@ export async function startAgent(
                   options.pluginManagerFactory,
                 ),
               );
+              await activePlugins.refresh?.();
               return !tracked.failed();
             },
           )

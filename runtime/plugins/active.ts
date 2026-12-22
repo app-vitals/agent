@@ -19,6 +19,13 @@ export interface ActivePluginManager {
    * installs from the CLI). Never throws.
    */
   ready(): Promise<void>;
+  /**
+   * Re-reads the current runtime's installed state after a plugin reconcile
+   * (Codex keeps it in memory, and installs run through a separate manager).
+   * Builds and primes a fresh manager, then swaps it in only once primed, so a
+   * failed read keeps the previous state. Never throws.
+   */
+  refresh?(): Promise<void>;
 }
 
 export interface ActivePluginManagerOptions {
@@ -43,25 +50,26 @@ export function createActivePluginManager(
   const env = opts.env ?? process.env;
   const resolve = opts.resolve ?? (() => resolveRuntime(env));
   const cache = new Map<RuntimeKind, PluginManager>();
+  const build = (kind: RuntimeKind): PluginManager =>
+    kind === "codex"
+      ? createCodexPluginManager({
+          execFn: opts.execFn,
+          cwd: opts.cwd,
+          codexHome:
+            opts.codexHome ?? env.CODEX_HOME ?? join(homedir(), ".codex"),
+        })
+      : createClaudePluginManager({
+          execFn: opts.execFn,
+          cwd: opts.cwd,
+          manifestPath:
+            opts.claudeManifestPath ??
+            join(homedir(), ".claude", "plugins", "installed_plugins.json"),
+        });
   const current = (): PluginManager => {
     const kind = resolve();
     let manager = cache.get(kind);
     if (!manager) {
-      manager =
-        kind === "codex"
-          ? createCodexPluginManager({
-              execFn: opts.execFn,
-              cwd: opts.cwd,
-              codexHome:
-                opts.codexHome ?? env.CODEX_HOME ?? join(homedir(), ".codex"),
-            })
-          : createClaudePluginManager({
-              execFn: opts.execFn,
-              cwd: opts.cwd,
-              manifestPath:
-                opts.claudeManifestPath ??
-                join(homedir(), ".claude", "plugins", "installed_plugins.json"),
-            });
+      manager = build(kind);
       cache.set(kind, manager);
     }
     return manager;
@@ -76,6 +84,23 @@ export function createActivePluginManager(
         }
       } catch (err) {
         console.warn(`[agent:plugins] could not load installed state: ${err}`);
+      }
+    },
+    refresh: async () => {
+      try {
+        const kind = resolve();
+        const fresh = build(kind);
+        const primable = fresh as Partial<Primable>;
+        if (primable.primeInstalledState) {
+          await primable.primeInstalledState();
+          // A failed list leaves the fresh manager unprimed; keep the old one.
+          if (fresh.readInstalledState() === undefined) return;
+        }
+        cache.set(kind, fresh);
+      } catch (err) {
+        console.warn(
+          `[agent:plugins] could not refresh installed state: ${err}`,
+        );
       }
     },
   };

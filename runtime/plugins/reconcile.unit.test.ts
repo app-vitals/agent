@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createClaudePluginManager } from "./claude.ts";
 import { reconcilePlugins } from "./reconcile.ts";
+import { pluginSyncState } from "./sync-status.ts";
 import {
   type InstalledPluginsState,
   type PluginCommandResult,
@@ -188,6 +189,30 @@ describe("reconcilePlugins (fake manager)", () => {
     expect(warn.mock.calls.join("\n")).toContain(
       "plugin install failed (non-fatal): boom",
     );
+  });
+
+  it("records the sync outcome: ok when the reconcile finishes, failed when it throws", async () => {
+    pluginSyncState.last = null;
+    const lastSyncStatus = () => pluginSyncState.last?.status;
+    const { manager } = fakeManager({ stateDir: dir });
+    await reconcilePlugins({
+      manager,
+      extraDirs: [],
+      builtinRoot: join(dir, "none"),
+      agentPlugins: rows("a@m"),
+    });
+    expect(lastSyncStatus()).toBe("ok");
+
+    manager.installPlugin = async () => {
+      throw new Error("boom");
+    };
+    await reconcilePlugins({
+      manager,
+      extraDirs: [],
+      builtinRoot: join(dir, "none"),
+      agentPlugins: rows("b@m"),
+    });
+    expect(lastSyncStatus()).toBe("failed");
   });
 
   it("does not touch the ledger when nothing changed", async () => {
