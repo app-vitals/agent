@@ -169,9 +169,11 @@ Every invocation of you is a single non-interactive Codex run, not a persistent
 process. When your turn ends the process exits, so nothing keeps waiting for
 you afterwards and nothing can wake you later.
 
-Subagents you request are different: the run waits for them to finish before the
-turn ends, so there is no background-completion pitfall. Ask for the subagents
-you need, and their results arrive before the run completes.
+Subagents you request are not waited for automatically: `codex exec` ends when
+your turn ends and abandons any spawned subagent that has not finished. Wait
+with `wait_agent` on all targets, using a generous `timeout_ms` (default 30000,
+minimum 10000, maximum 3600000; prefer minutes). If it times out, wait again.
+Never end the turn with live subagents.
 
 The shell tool has a practical per-call ceiling of ~10 minutes. If a task needs
 longer than that, chain the wait into a few large in-shell blocking loops, e.g.:
