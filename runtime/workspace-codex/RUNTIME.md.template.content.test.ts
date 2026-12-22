@@ -24,9 +24,14 @@ describe("Codex RUNTIME.md rendering", () => {
     expect(waiting.toLowerCase()).toContain("turn ends");
   });
 
-  it("says requested subagents are waited for, so no background pitfall", () => {
-    expect(waiting.toLowerCase()).toContain("subagents");
-    expect(waiting.toLowerCase()).toContain("waits for them");
+  it("requires wait_agent for subagents and drops the false auto-wait claim", () => {
+    const lower = waiting.toLowerCase();
+    expect(waiting).toContain("wait_agent");
+    expect(waiting).toContain("timeout_ms");
+    expect(waiting).toContain("3600000");
+    expect(lower).toContain("never end the turn with live subagents");
+    expect(lower).not.toContain("waits for them");
+    expect(lower).not.toContain("no background-completion pitfall");
     expect(waiting).not.toContain("run_in_background");
   });
 
