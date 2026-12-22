@@ -179,7 +179,10 @@ ${intervalPatch}${fakeMgrPatch}await startAgent([
       appendFileSync(${JSON.stringify(join(tmpRoot, "runtime-env.log"))}, "RUNTIME=" + (process.env.SHIPWRIGHT_AGENT_RUNTIME ?? "") + "\\n");
       // Probe the main runner only when codex is selected (claude would spawn).
       if (process.env.SHIPWRIGHT_AGENT_RUNTIME === "codex") {
-        ctx.runner("probe").catch((err: Error) => console.error("[boot-test] main runner failed: " + err.message));
+        ctx.runner("probe").then(
+          (r: { result: string }) => console.log("[boot-test] main runner result: " + r.result),
+          (err: Error) => console.error("[boot-test] main runner failed: " + err.message),
+        );
       }
       appendFileSync(${JSON.stringify(join(tmpRoot, "slack-env.log"))}, "SLACK_BOT_TOKEN=" + (process.env.SLACK_BOT_TOKEN ?? "") + "\\n");
       appendFileSync(${JSON.stringify(join(tmpRoot, "voice-env.log"))}, "GROQ_API_KEY=" + (process.env.GROQ_API_KEY ?? "") + "\\n");
@@ -284,6 +287,39 @@ const adminEnv = (admin: FakeAdmin): Record<string, string> => ({
   SHIPWRIGHT_AGENT_API_KEY: API_KEY,
   SHIPWRIGHT_AGENT_ID: AGENT_ID,
 });
+
+/**
+ * Writes a stub `codex` CLI into tmpRoot and returns a PATH that finds it
+ * first. It answers `--version`, logs each run's argv to codex-argv.log, drains
+ * the stdin prompt and prints one `--json` turn whose reply is STUB_CODEX_TEXT.
+ */
+const STUB_CODEX_TEXT = "reply from stub codex";
+function stubCodexPath(): string {
+  const stubBin = join(tmpRoot, "stub-codex-bin");
+  mkdirSync(stubBin, { recursive: true });
+  const stub = join(stubBin, "codex");
+  const lines = [
+    { type: "thread.started", thread_id: "stub-thread-1" },
+    {
+      type: "item.completed",
+      item: { id: "i0", type: "agent_message", text: STUB_CODEX_TEXT },
+    },
+    { type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } },
+  ]
+    .map((l) => `echo '${JSON.stringify(l)}'`)
+    .join("\n");
+  writeFileSync(
+    stub,
+    `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "codex-cli 9.9.9"; exit 0; fi
+echo "$*" >> ${JSON.stringify(join(tmpRoot, "codex-argv.log"))}
+cat > /dev/null
+${lines}
+`,
+  );
+  chmodSync(stub, 0o755);
+  return `${stubBin}:${process.env.PATH ?? ""}`;
+}
 
 // ─── Tests ─────────────────────────────────────────────────────────────────────
 
@@ -637,7 +673,12 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         },
       });
       const b = bootAgent(
-        { ...adminEnv(admin), SHIPWRIGHT_AGENT_RUNTIME: "codex" },
+        {
+          ...adminEnv(admin),
+          SHIPWRIGHT_AGENT_RUNTIME: "codex",
+          CODEX_MODEL: "stub-model",
+          PATH: stubCodexPath(),
+        },
         { syncIntervalMs: 200 },
       );
       const logPath = join(tmpRoot, "runtime-env.log");
@@ -655,10 +696,13 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         expect(seen.length).toBeGreaterThanOrEqual(3);
         expect(seen[0]).toBe("RUNTIME=codex");
         expect(seen.slice(1).every((l) => l === "RUNTIME=")).toBe(true);
-        // While codex was selected, the main runner dispatched to it and
-        // failed: boot wraps the main runner in the dispatching runner.
-        await b.waitFor("[boot-test] main runner failed:");
-        expect(b.output()).toContain("no codex adapter is available");
+        // While codex was selected, the main runner dispatched to the Codex
+        // runner registered at boot, which ran the stub CLI with CODEX_MODEL.
+        await b.waitFor(`[boot-test] main runner result: ${STUB_CODEX_TEXT}`);
+        expect(b.output()).not.toContain("no codex adapter is available");
+        const argv = readFileSync(join(tmpRoot, "codex-argv.log"), "utf8");
+        expect(argv).toContain("exec --json");
+        expect(argv).toContain("-m stub-model");
       } finally {
         b.proc.kill("SIGKILL");
         await b.exited;
@@ -752,7 +796,7 @@ describe("startAgent — startup sequencing (admin wired)", () => {
   );
 
   it(
-    "the chat runner dispatches on the runtime selector (codex fails with no adapter)",
+    "the chat runner dispatches codex to the Codex runner registered at boot, in its own session namespace",
     async () => {
       let replyBody = "";
       const admin = startFakeAdmin({
@@ -775,14 +819,21 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         SHIPWRIGHT_CHAT_SERVICE_URL: admin.url,
         SHIPWRIGHT_CHAT_SERVICE_TOKEN: "chat-token",
         SHIPWRIGHT_CHAT_POLL_INTERVAL_MS: "200",
+        PATH: stubCodexPath(),
       });
       try {
-        await b.waitFor("[chat-poller] runner failed for thread t1");
-        expect(b.output()).toContain(
-          "SHIPWRIGHT_AGENT_RUNTIME=codex is selected but no codex adapter is available",
-        );
         await waitForRequest(admin, "POST /threads/t1/messages/m1/reply");
-        expect(replyBody).toContain("stalled");
+        expect(b.output()).not.toContain("no codex adapter is available");
+        expect(replyBody).toContain(STUB_CODEX_TEXT);
+        // The thread id lands under the codex namespace of chat-sessions.json.
+        const chatSessions = JSON.parse(
+          readFileSync(
+            join(tmpRoot, "agent-home", "chat-sessions.json"),
+            "utf8",
+          ),
+        ) as Record<string, unknown>;
+        expect(Object.keys(chatSessions)).toEqual(["codex:chat:t1"]);
+        expect(JSON.stringify(chatSessions)).toContain("stub-thread-1");
       } finally {
         b.proc.kill("SIGKILL");
         await b.exited;

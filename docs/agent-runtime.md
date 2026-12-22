@@ -18,7 +18,8 @@ run to that runtime's runner. The runtime-neutral supervisor
 (`runtime/agent-run/supervisor.ts`) owns spawning, timers, retries and stream
 consumption; each CLI supplies a `RuntimeAdapter` (`runtime/agent-run/types.ts`).
 The Claude adapter is `runtime/claude-adapter.ts`; the Codex adapter is
-`runtime/codex.ts`, built but not yet registered at boot on this branch.
+`runtime/codex.ts`, and `runtime/codex-runner.ts` registers it at boot beside
+the Claude runner.
 
 Plugins follow the same selector, but on the boot path: `runtime/plugins/` holds
 one manager per CLI (`claude.ts`, `codex.ts`) behind one runtime-neutral

@@ -62,6 +62,7 @@ import { bunExec } from "./claude-version.ts";
 import { cleanupAfterDaysRef } from "./cleanup-after-days-ref.ts";
 import { detectRuntimeCliVersions } from "./cli-version.ts";
 import { SystemClock } from "./clock.ts";
+import { createRunCodex } from "./codex-runner.ts";
 import { createConfig } from "./config.ts";
 import { createContextStampReader } from "./context-stamp.ts";
 import {
@@ -145,6 +146,7 @@ import {
   RuntimeCredentialSource,
   withRuntimeCredentials,
 } from "./runtime-credentials.ts";
+import { threadSessionHooks } from "./runtime-sessions.ts";
 import {
   createFileSessionStore,
   startSessionPruner,
@@ -248,6 +250,9 @@ export async function startAgent(
   // on exit, and this sweep is the backstop for the ones an abrupt process kill
   // strands.
   startSessionPruner(sessions, "sessions.json");
+  // Each runner keeps its own key namespace in this store (runtime-sessions.ts);
+  // callers outside a runner follow the live runtime through this view.
+  const threadSessions = threadSessionHooks(sessions);
 
   // Slack is optional (see Step 7 + startSlackIfPossible in slack-startup.ts).
   // Building a WebClient around an empty token would make every downstream
@@ -290,6 +295,13 @@ export async function startAgent(
         config.claude.timeoutMs,
         config.claude.idleTimeoutMs,
       ),
+      codex: createRunCodex({
+        sessions,
+        workspace: config.paths.workspace,
+        sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
+        timeoutMs: config.claude.timeoutMs,
+        idleTimeoutMs: config.claude.idleTimeoutMs,
+      }),
     },
   });
 
@@ -396,9 +408,7 @@ export async function startAgent(
         onEarlySessionId,
       ),
     formatter: markdownToSlack,
-    onSession: async (channel: string, ts: string, sessionId: string) => {
-      await sessions.set(threadKey(channel, ts), sessionId);
-    },
+    onSession: threadSessions.onSession,
     synthesizeSpeechFn: synthesizeSpeech,
     voiceConfig: config.voice,
     workspace: config.paths.workspace,
@@ -452,7 +462,7 @@ export async function startAgent(
       (userId, client) => resolveDisplayName(userId, client),
       undefined, // botUserId — resolved by Bolt
       undefined, // conversationsRepliesFn — default
-      (key) => sessions.get(key),
+      threadSessions.hasSession,
       undefined, // blocksConverter — default
       chatTokenReporter,
       (userId, client) => resolveUserEmail(userId, client),
@@ -1207,6 +1217,13 @@ export async function startAgent(
           config.claude.timeoutMs,
           config.claude.idleTimeoutMs,
         ),
+        codex: createRunCodex({
+          sessions: chatSessions,
+          workspace: config.paths.workspace,
+          sentryClient: process.env.SENTRY_DSN ? Sentry : undefined,
+          timeoutMs: config.claude.timeoutMs,
+          idleTimeoutMs: config.claude.idleTimeoutMs,
+        }),
       },
     });
     const chatClient = new HttpChatServiceClient({
