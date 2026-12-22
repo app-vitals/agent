@@ -31,7 +31,7 @@ Every external dependency from the inventory, with its local substitute. No test
 | Kubernetes API | Fake `KubernetesClient` interface implementation that records applied manifests | `admin/test-support/fake-kube.ts` |
 | Web push / email | Capture-only fake senders | `admin/test-support/capture-senders.ts` |
 | Internal HTTP services (admin <-> runtime <-> chat) | In-process app instances on ephemeral ports; client interfaces faked for unit | `lib/test-support/serve.ts` |
-| Claude CLI subprocess | Stream-json fixture scripts (clean, truncated, multi-turn) executed as a fake `claude` binary | `runtime/fixtures/stream-json/` |
+| Claude and Codex CLI subprocesses | Claude: stream-json fixture scripts (clean, truncated, multi-turn) executed as a fake `claude` binary. Codex: recorded `--json` JSONL streams (text turn, shell command, resume, invalid model, cumulative turns, errors) fed to the adapter; real-CLI recording is manual via `scripts/codex-smoke.ts` (needs `CODEX_API_KEY`, never run in CI) | `runtime/fixtures/stream-json/`, `runtime/fixtures/codex-json/` |
 | npm registry / GHCR (consumer smoke) | Locally packed tarballs (`--pack`) | `scripts/consumer-smoke.ts` |
 | Filesystem / git / gh | Temp dirs and a local bare repo; `gh` and git credential flows go through the credential broker's unix socket (`runtime/gh-routing.ts`, `credential-broker-gh-socket.ts`) | `runtime/test-support/tmp-workspace.ts` |
 | libc `prctl` (process hardening and MCP proxy lockdown, Linux-only) | Injected `PrctlFn` fake that records `(option, arg2)` and can return failure; real syscall exercised by the Linux-gated smoke test `runtime/process-hardening.smoke.test.ts` | `runtime/process-hardening.ts` (injection seam) |
