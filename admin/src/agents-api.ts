@@ -336,10 +336,12 @@ export interface AdminDeps {
   agentMcpServerService?: Pick<
     AgentMcpServerService,
     "list" | "create" | "update" | "delete" | "listResolved"
-  > &
-    // MCP setup UX 2.1: optional (additive); absent means
-    // PUT /agents/{id}/mcp-servers/status answers 503.
-    Partial<Pick<AgentMcpServerService, "reportStatus">>;
+  >;
+  /**
+   * MCP setup UX 2.1: stores the proxy's per-server status report. Optional
+   * (additive); absent means PUT /agents/{id}/mcp-servers/status answers 503.
+   */
+  agentMcpServerStatusService?: Pick<AgentMcpServerService, "reportStatus">;
   /**
    * Per-agent credential routes. Optional (additive); absent means the
    * /agents/{id}/credential-routes routes answer 503.
@@ -4691,10 +4693,8 @@ export function createAdminApp(deps: AdminDeps): OpenAPIHono<AdminAuthEnv> {
         "Only the agent's runtime token can report MCP server status",
       );
     }
-    const svc = mcpServerService();
-    if (!svc.reportStatus) {
-      throw new ApiError(503, "MCP server status is not configured");
-    }
+    const svc = deps.agentMcpServerStatusService;
+    if (!svc) throw new ApiError(503, "MCP server status is not configured");
     const { servers } = c.req.valid("json");
     const updated = await svc.reportStatus(agentId, servers);
     return c.json({ updated }, 200);

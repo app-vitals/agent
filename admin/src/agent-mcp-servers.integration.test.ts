@@ -71,11 +71,13 @@ describeOrSkip("agent MCP servers", () => {
     otherRuntimeKey = (await tokens.create(otherAgentId, "rt", "runtime"))
       .rawToken;
     otherToolsKey = (await tokens.create(otherAgentId, "tl", "tools")).rawToken;
+    const mcpServers = new AgentMcpServerService(prisma, crypto);
     app = createAdminApp({
       agentService: new AgentService(prisma),
       agentEnvService: new AgentEnvService(prisma, crypto),
       agentTokenService: tokens,
-      agentMcpServerService: new AgentMcpServerService(prisma, crypto),
+      agentMcpServerService: mcpServers,
+      agentMcpServerStatusService: mcpServers,
       sessionSecret: SESSION_SECRET,
       adminApiKeys: parseAdminApiKeys(`admin:${ADMIN_KEY}:*`),
       agentMemberService: {

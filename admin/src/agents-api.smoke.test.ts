@@ -7842,24 +7842,23 @@ describe("admin API — MCP server status report", () => {
         throw new Error("unused");
       },
       delete: async () => false,
-      ...(withReport
-        ? {
-            reportStatus: async (
-              _agentId: string,
-              entries: McpServerStatusReportEntry[],
-            ) => {
-              statuses.clear();
-              for (const e of validateMcpServerStatusReport(entries)) {
-                statuses.set(e.name, { ...e, reportedAt: now });
-              }
-              return statuses.size;
-            },
-          }
-        : {}),
+    };
+    const statusService = {
+      reportStatus: async (
+        _agentId: string,
+        entries: McpServerStatusReportEntry[],
+      ) => {
+        statuses.clear();
+        for (const e of validateMcpServerStatusReport(entries)) {
+          statuses.set(e.name, { ...e, reportedAt: now });
+        }
+        return statuses.size;
+      },
     };
     const deps: AdminDeps = {
       ...base,
       agentMcpServerService: service as AdminDeps["agentMcpServerService"],
+      ...(withReport ? { agentMcpServerStatusService: statusService } : {}),
     };
     return { app: createAdminApp(deps), statuses };
   }
