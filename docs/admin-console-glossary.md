@@ -27,6 +27,8 @@ Where the agent's code actually runs, for example in the platform's own cluster 
 
 Changing the runtime after creation usually means re-provisioning the agent.
 
+This is where the agent runs. Which coding CLI runs its turns, Claude or Codex, is a separate setting: the agent's agent-runtime value (`SHIPWRIGHT_AGENT_RUNTIME`), shown on the Runtime card. Each choice needs its own provider key.
+
 <h4 id="review-author-allowlist">Review author allowlist</h4>
 
 The GitHub usernames whose pull requests the agent will review automatically. Once the list has entries, pull requests from anyone else are skipped unless someone requests this agent as reviewer (see Review on request under [Agent policy](#agent-policy)).
@@ -179,11 +181,11 @@ An unscoped `Bash` rule and the web tools (`WebSearch`, `WebFetch`) are powerful
 
 Bundles of commands, skills, and agents that extend what an agent can do. Installing a plugin makes its commands available to the agent's runs.
 
-Plugins come from a marketplace.
+Plugins come from a marketplace. The same plugin rows install under whichever runtime the agent uses, Claude Code or Codex, so a Codex agent needs a Codex build of the plugin in its marketplace.
 
 <h4 id="marketplaces">Marketplaces</h4>
 
-Catalogues of plugins that an agent can install from. A marketplace is a Git repository listing the plugins it offers.
+Catalogues of plugins that an agent can install from. A marketplace is a Git repository listing the plugins it offers. A marketplace baked into the agent's image is a local directory and is read in place.
 
 Add a marketplace before installing plugins from it.
 

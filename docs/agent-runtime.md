@@ -20,6 +20,11 @@ consumption; each CLI supplies a `RuntimeAdapter` (`runtime/agent-run/types.ts`)
 The Claude adapter is `runtime/claude-adapter.ts`; the Codex adapter is
 `runtime/codex.ts`, built but not yet registered at boot on this branch.
 
+Plugins follow the same selector, but on the boot path: `runtime/plugins/` holds
+one manager per CLI (`claude.ts`, `codex.ts`) behind one runtime-neutral
+reconcile (`reconcile.ts`). The live `SHIPWRIGHT_AGENT_RUNTIME` value picks the
+manager on each call. See [agent-ops.md](./agent-ops.md#runtime-reconcile-order).
+
 - Claude: [agent-runtime-claude.md](./agent-runtime-claude.md)
 - Codex: [agent-runtime-codex.md](./agent-runtime-codex.md), covering the
   selector, credentials and model, the container-as-boundary security model,
@@ -54,7 +59,9 @@ tests pass doubles and production wires real ones in `entrypoint-main.ts`.
 5. GitHub auth (`setup-github-auth.ts`, below).
 6. `runToolCacheStartup` (`tool-cache-env.ts`): pin tool caches and data directories to the volume. Then `runMiseStartup`: put the shims on `PATH`, activate mise in bash and log declared-but-missing tools. Startup never runs `mise install`; a declared tool installs on first use (`mise exec`, or the shell's not-found handler) or with `mise install`.
 7. `installPlugins` with any marketplaces baked into the image under
-   `/opt/shipwright/marketplaces` (`BAKED_MARKETPLACES_ROOT`). Remote marketplaces
+   `/opt/shipwright/marketplaces` (`BAKED_MARKETPLACES_ROOT`). It uses the active
+   runtime's plugin manager (`resolvePluginManager`, `runtime/plugins/resolve.ts`):
+   `claude plugin ...` for Claude, `codex plugin ... --json` for Codex. Remote marketplaces
    from the config bundle are deferred to the boot sequence (step 3 below).
 8. Spawn `bun run index.ts` with inherited stdio.
 
@@ -226,7 +233,13 @@ import a specialty module; only `index.ts` wires one in.
 
 ## Health (`health.ts`)
 
-`GET /health` returns `{ok, slack, claudeCodeVersion}`. It returns 500 only when
+`GET /health` returns `{ok, slack, claudeCodeVersion, runtime, cliVersion}`. Once
+boot wires the plugin state, it also returns `pluginRuntime` (the active runtime),
+`plugins` (installed versions keyed by `plugin@marketplace`) and `pluginSync` (the
+last reconcile's `status` and `at`). `cliVersion` is the active runtime's CLI
+version, and `claudeCodeVersion` stays the Claude CLI's. The plugin fields come
+from `pluginHealthFields()` (`runtime/health.ts`) and are omitted when they are
+unavailable. It returns 500 only when
 the Slack socket has been down longer than `SLACK_DOWN_GRACE_MS` (90 s). That
 is the self-heal path: a sustained wedge trips the liveness probe and the pod
 restarts. Reconnect blips and the not-yet-connected startup window stay 200.
