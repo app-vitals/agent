@@ -269,6 +269,30 @@ describe("installPlugins — manager prime and baked discovery", () => {
     expect(calls.find((c) => c.args[1] === "install")?.args[2]).toBe("a@m");
   });
 
+  it("defaults to the Codex manager when SHIPWRIGHT_AGENT_RUNTIME=codex", async () => {
+    const { calls, exec } = recordCalls();
+    // No manager argument: the entrypoint relies on this default alone.
+    await installPlugins(
+      exec,
+      "/tmp/cwd",
+      [{ plugin: "a", marketplace: "m" }],
+      "/tmp/no-such-repo-root",
+      join(dir, "installed_plugins.json"),
+      NO_EXTRA_MARKETPLACES,
+      undefined,
+      { SHIPWRIGHT_AGENT_RUNTIME: "codex", CODEX_HOME: dir },
+    );
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every((c) => c.cmd === "codex")).toBe(true);
+    expect(
+      calls.some(
+        (c) =>
+          c.args[0] === "plugin" && c.args[1] === "add" && c.args[2] === "a@m",
+      ),
+    ).toBe(true);
+    expect(calls.some((c) => c.args[1] === "install")).toBe(false);
+  });
+
   it("discovers baked marketplaces with the manager's manifest layout", async () => {
     const baked = join(dir, "baked");
     mkdirSync(join(baked, "claude-mkt", ".claude-plugin"), { recursive: true });
