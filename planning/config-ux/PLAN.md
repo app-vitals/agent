@@ -769,7 +769,7 @@ Spec: `SPEC-0010.md` (spec 10; roadmap phase 5, reopened as a docs pass without 
 
 **Accuracy.** Each task's pull request description lists, per section changed, the `docs/platform/*` page or agent source file checked. Where `docs/platform/*` and the code disagree the code wins and the discrepancy is reported in the pull request (not silently resolved). Statements about behavior the docs do not cover are left out rather than inferred.
 
-**Layers/tests.** Docs only: the site's docs tests (`site/tests/docs-admin-console.spec.ts`, the navigation and link checks), the repository's docs content tests and the root `bun test` content tests must pass; a grep for the retired phrases (listed in the spec's success criteria) over the three files returns nothing; the existing reel tests (`scripts/reels.unit.test.ts`) pass unchanged.
+**Layers/tests.** Docs only: the site's docs tests (`site/tests/docs-admin-console.spec.ts`, the navigation and link checks), the repository's docs content tests and the root `bun test` content tests must pass; a grep for the retired phrases (listed in the spec's success criteria) returns nothing, scoped per task to the phrases in the sections that task edits (15.1 to 15.3 edit only the glossary; 15.4 edits the walkthrough and agent web UI doc and runs the full grep over all three files); the existing reel tests (`scripts/reels.unit.test.ts`) pass unchanged.
 
 **Assumptions to flag.**
 - The agent repo is read from the checkout at `repos/agent` on main; behavior that landed after that checkout is verified against `docs/platform/*` instead.
@@ -807,6 +807,6 @@ Spec: `SPEC-0010.md` (spec 10; roadmap phase 5, reopened as a docs pass without 
 
 Safe to deploy standalone: yes for every task (documentation only; anchors kept).
 
-Not carried: none. Success Criteria map to tasks: no retired labels or phrases (15.1 to 15.4, checked by grep in each), Settings and Agents and Templates match the sources with sources listed (15.1, 15.2, 15.3), anchors resolve and docs tests pass (every task), reels unchanged and mismatch noted (15.4). Priorities and Sequence: Settings and System crons, then Agents, then Templates, then walkthrough and agent web UI doc (15.1 to 15.4).
+Not carried: none. Success Criteria map to tasks: no retired labels or phrases (15.1 to 15.3 each grep the glossary sections they edit; 15.4 greps the walkthrough and agent web UI doc and runs the full grep over all three files), Settings and Agents and Templates match the sources with sources listed (15.1, 15.2, 15.3), anchors resolve and docs tests pass (every task), reels unchanged and mismatch noted (15.4). Priorities and Sequence: Settings and System crons, then Agents, then Templates, then walkthrough and agent web UI doc (15.1 to 15.4).
 
 HITL scan: no tasks require human steps (the reel rebuild is explicitly out of scope and noted for a human).
