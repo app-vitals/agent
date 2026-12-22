@@ -38,6 +38,24 @@ export const AGENTS_MD_HEADER: string = `<!-- GENERATED FILE: rebuilt at the sta
 Edit SOUL.md, IDENTITY.md, SPECIALTY.md, VOICE.md or CLAUDE.md in this directory instead.
 For your own persistent instructions, edit AGENTS.md in $CODEX_HOME. -->`;
 
+/** Claude tier names mapped to the full Codex model slugs `spawn_agent` accepts. */
+export const MODEL_TIERS: Readonly<Record<string, string>> = {
+  haiku: "gpt-6-luna",
+  sonnet: "gpt-6.2-sol",
+  opus: "gpt-6.3-astra",
+};
+
+/** The AGENTS.md section that tells Codex how to resolve a model tier name. */
+export const MODEL_TIERS_SECTION: string = [
+  "## Model tiers",
+  "",
+  "| Tier | Codex model slug |",
+  "| --- | --- |",
+  ...Object.entries(MODEL_TIERS).map(([tier, slug]) => `| ${tier} | ${slug} |`),
+  "",
+  "A full model slug passes through unchanged; a tier name is looked up in this table. `spawn_agent` accepts only full slugs and rejects tier names such as sol, astra, opus and sonnet as unknown.",
+].join("\n");
+
 /** A line that is only an `@path.md` import, which Codex would show as literal text. */
 const IMPORT_LINE = /^[ \t]*@(\S+\.md)[ \t]*$/;
 
@@ -98,7 +116,7 @@ function readOrNull(absPath: string): string | null {
   }
 }
 
-/** Builds the AGENTS.md text: header, each present, non-empty part, then CLAUDE.md's prose. */
+/** Builds the AGENTS.md text: header, each present, non-empty part, then CLAUDE.md's prose, then the Model tiers section. */
 export function assembleAgentsMd(opts: AssembleAgentsMdOptions): string {
   const read = opts.readFile ?? readOrNull;
   const sections: string[] = [AGENTS_MD_HEADER];
@@ -117,6 +135,7 @@ export function assembleAgentsMd(opts: AssembleAgentsMdOptions): string {
     const body = inlineImports(claude, opts.workspaceDir, read, seen).trim();
     if (body !== "") sections.push(body);
   }
+  sections.push(MODEL_TIERS_SECTION);
   return `${sections.join("\n\n")}\n`;
 }
 
