@@ -127,6 +127,7 @@ import {
   createRepoAccessProbe,
   createRepoAccessTokenFor,
 } from "./repo-access-probe.ts";
+import { createRunErrorClassifier } from "./run-error-classifier.ts";
 import {
   createIgnoredBundleCredentialWarner,
   RuntimeCredentialSource,
@@ -442,6 +443,7 @@ export async function startAgent(
       agentSlackMembershipRef,
       agentTrialExpiryRef,
       agentAccountStatusRef,
+      createRunErrorClassifier(),
     );
   }
 
