@@ -29,7 +29,7 @@ describe("admin-boot.ts boot sequence", () => {
       "await runMigrations();",
       "createAdminPrismaClient(",
       "makeSecretTokenCrypto()",
-      "new AgentService(prisma)",
+      "new AgentService(prisma,",
       "const provisioner = buildProvisioner(",
       "const resolvedExtensions = resolveAdminExtensions(",
       'root.get("/health"',
@@ -52,6 +52,13 @@ describe("admin-boot.ts boot sequence", () => {
       "void backfillAgentGitHubAppsFromEnv(",
       "void runStartupPolicyReconcile(",
     ]);
+  });
+
+  it("passes crypto and anthropicFederationEnabled in the AgentService options bag", () => {
+    const start = position("new AgentService(prisma,");
+    const call = source.slice(start, source.indexOf("});", start));
+    expect(call).toContain("crypto,");
+    expect(call).toContain("anthropicFederationEnabled,");
   });
 
   it("backfills GitHub Apps from GH_APP_* env after migrations, non-fatal and without blocking serving (multi-github-apps 1.1)", () => {

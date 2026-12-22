@@ -281,7 +281,11 @@ function fakeRegistry(
   return {
     getType(specialty: string): SpecialtyType {
       const required = requiredEnvByType[specialty] ?? [];
-      return { ...SPECIALIST_TYPE, requiredEnv: required };
+      return {
+        ...SPECIALIST_TYPE,
+        requiredEnv: required,
+        requiredEnvByRuntime: undefined,
+      };
     },
     tryGetType(specialty: string): SpecialtyType | undefined {
       if (!(specialty in requiredEnvByType)) return undefined;

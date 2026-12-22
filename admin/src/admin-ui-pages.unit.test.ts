@@ -1561,6 +1561,28 @@ describe("renderAgentDetailPage — missingRequiredEnv badge", () => {
     expect(html).toContain("GH_TOKEN");
   });
 
+  test("a Codex agent missing its key names CODEX_API_KEY in the banner and counts one", () => {
+    const html = render(["CODEX_API_KEY"]);
+    expect(html).toContain("Missing required env var:");
+    expect(html).toContain("CODEX_API_KEY");
+    // Scope to the alert: the env editor card always carries a Claude token form.
+    const banner =
+      html.match(/<div class="alert alert-warning"[\s\S]*?<\/div>/)?.[0] ?? "";
+    expect(banner).toContain("CODEX_API_KEY");
+    expect(banner).not.toContain("CLAUDE_CODE_OAUTH_TOKEN");
+  });
+
+  test("an any-of group renders as one 'A or B' badge and counts once", () => {
+    const html = render(["CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY"]);
+    expect(html).toContain("Missing required env var:");
+    expect(html).not.toContain("Missing required env vars:");
+    expect(html).toContain("CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY");
+  });
+
+  test("a satisfied Claude or Codex agent (empty list) shows no warning", () => {
+    expect(render([])).not.toContain("Missing required env var");
+  });
+
   test("empty missingRequiredEnv renders no badge/callout", () => {
     const html = render([]);
     expect(html).not.toContain('class="badge badge-warning"');
@@ -2743,6 +2765,37 @@ describe("renderAgentDetailPage — stat strip", () => {
       /<div class="stat-tile"[^>]*>[\s\S]*?missing env vars[\s\S]*?<span[^>]*>\s*2\s*<\/span>/,
     );
   });
+
+  test.each([
+    ["codex missing its key", ["CODEX_API_KEY"], 1],
+    [
+      "claude missing the any-of group",
+      ["CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY"],
+      1,
+    ],
+    ["codex or claude satisfied", [], 0],
+  ])(
+    "missing-env-vars count under each runtime: %s",
+    (_name, missing, count) => {
+      const html = renderAgentDetailPage(
+        { ...AGENT, missingRequiredEnv: missing },
+        {},
+        [],
+        [],
+        [],
+        [],
+        [],
+        USER_NAME,
+        true,
+        { timezone: "UTC" },
+      );
+      expect(html).toMatch(
+        new RegExp(
+          `<div class="stat-tile[^"]*"[^>]*>[\\s\\S]*?missing env vars[\\s\\S]*?<span[^>]*>\\s*${count}\\s*</span>`,
+        ),
+      );
+    },
+  );
 
   test("members count equals members array length", () => {
     const html = render();
