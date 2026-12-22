@@ -32,6 +32,30 @@ describe("readLines", () => {
     ).toEqual(['{"a":1}', "refresh", "last"]);
   });
 
+  it("drops an over-long line split across chunks, including its tail", async () => {
+    // The first chunk alone exceeds the cap; the short tail that follows in
+    // the next chunk belongs to the same line and must not be yielded.
+    const out: string[] = [];
+    for await (const line of readLines(
+      streamOf(["aaaaaaaaaaaa", "SECRET\nok\n"]),
+      8,
+    )) {
+      out.push(line);
+    }
+    expect(out).toEqual(["ok"]);
+  });
+
+  it("drops an over-long unterminated line at end of stream", async () => {
+    const out: string[] = [];
+    for await (const line of readLines(
+      streamOf(["ok\n", "aaaaaaaaaaaa", "SECRET"]),
+      8,
+    )) {
+      out.push(line);
+    }
+    expect(out).toEqual(["ok"]);
+  });
+
   it("ends when the stream ends", async () => {
     expect(await collect(streamOf([]))).toEqual([]);
   });

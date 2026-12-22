@@ -81,6 +81,8 @@ export interface HardenedChildProcess {
   readonly pid: number;
   readonly stdin: HardenedChildProcessStdin;
   readonly stdout: ReadableStream<Uint8Array>;
+  /** Present when the child's stderr is piped to the supervisor. */
+  readonly stderr?: ReadableStream<Uint8Array>;
   readonly exited: Promise<number>;
   kill(): void;
 }
@@ -88,17 +90,21 @@ export interface HardenedChildProcess {
 export type SpawnHardenedChild = (
   cmd: string[],
   env: Record<string, string>,
+  forwardStderr?: boolean,
 ) => HardenedChildProcess;
 
 export function spawnHardenedChild(
   cmd: string[],
   env: Record<string, string>,
+  forwardStderr = false,
 ): HardenedChildProcess {
   const proc = Bun.spawn(cmd, {
     env,
     stdin: "pipe",
     stdout: "pipe",
-    stderr: "inherit",
+    // Piped only when the supervisor forwards a filtered view of it;
+    // otherwise inherited so the child's own output stays on the console.
+    stderr: forwardStderr ? "pipe" : "inherit",
   });
   return {
     pid: proc.pid,
@@ -112,6 +118,9 @@ export function spawnHardenedChild(
       },
     },
     stdout: proc.stdout,
+    stderr: forwardStderr
+      ? (proc.stderr as ReadableStream<Uint8Array>)
+      : undefined,
     exited: proc.exited,
     kill: () => proc.kill(),
   };
@@ -140,7 +149,28 @@ export interface HardenedChildSupervisorOptions {
   /** Bound on start-up and on each refresh acknowledgement. */
   timeoutMs?: number;
   log?: (message: string) => void;
+  /**
+   * Turns one child stderr line into the line to log, or null to drop it.
+   * When set, stderr is piped and only what this returns reaches `log`
+   * (rate limited unless it opts out); everything else the child writes is
+   * discarded.
+   */
+  filterStderr?: (line: string) => string | ForwardedStderrLine | null;
+  /** Clock for the stderr rate limit; defaults to Date.now. */
+  now?: () => number;
 }
+
+/** A filtered stderr line, optionally exempt from the rate limit. */
+export interface ForwardedStderrLine {
+  line: string;
+  /** False exempts the line from the per-window cap (e.g. audit records). */
+  rateLimited: boolean;
+}
+
+/** Longest stderr line read, and most forwarded lines per window. */
+export const STDERR_MAX_LINE_LENGTH: number = 512;
+export const STDERR_MAX_LINES_PER_WINDOW: number = 20;
+export const STDERR_WINDOW_MS: number = 10_000;
 
 interface Running {
   child: HardenedChildProcess;
@@ -240,6 +270,49 @@ export class HardenedChildSupervisor {
     await running.child.exited.catch(() => {});
   }
 
+  /** Logs the filtered, rate-limited view of the child's stderr. */
+  private async forwardStderr(stderr: ReadableStream<Uint8Array>) {
+    const filter = this.options.filterStderr;
+    if (!filter) return;
+    const now = this.options.now ?? Date.now;
+    let windowStart = now();
+    let forwarded = 0;
+    let suppressed = 0;
+    const flushSuppressed = () => {
+      if (suppressed > 0) {
+        this.log(
+          `${this.options.logSubject} log lines suppressed (rate limit): ${suppressed}`,
+        );
+        suppressed = 0;
+      }
+    };
+    try {
+      for await (const raw of readLines(stderr, STDERR_MAX_LINE_LENGTH)) {
+        const filtered = filter(raw);
+        if (filtered === null) continue;
+        const line = typeof filtered === "string" ? filtered : filtered.line;
+        if (typeof filtered !== "string" && !filtered.rateLimited) {
+          this.log(line);
+          continue;
+        }
+        if (now() - windowStart >= STDERR_WINDOW_MS) {
+          windowStart = now();
+          forwarded = 0;
+          flushSuppressed();
+        }
+        if (forwarded >= STDERR_MAX_LINES_PER_WINDOW) {
+          suppressed++;
+          continue;
+        }
+        forwarded++;
+        this.log(line);
+      }
+    } catch {
+      // stderr broke: the exit handler reports the child going away.
+    }
+    flushSuppressed();
+  }
+
   private async spawnChild(): Promise<void> {
     const { label } = this.options;
     const cmd = [
@@ -247,7 +320,13 @@ export class HardenedChildSupervisor {
       this.options.entryScript,
     ];
     const env = buildHardenedChildEnv(this.options.parentEnv ?? process.env);
-    const child = (this.options.spawn ?? spawnHardenedChild)(cmd, env);
+    const forwardStderr = this.options.filterStderr !== undefined;
+    const child = (this.options.spawn ?? spawnHardenedChild)(
+      cmd,
+      env,
+      forwardStderr,
+    );
+    if (child.stderr) void this.forwardStderr(child.stderr);
     const isLockedDown =
       this.options.isLockedDown ?? ((pid: number) => isProcessLockedDown(pid));
 

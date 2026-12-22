@@ -37,6 +37,7 @@ import {
   HardenedChildSupervisor,
 } from "./hardened-child-supervisor.ts";
 import { stripNonProxyMcpEntries } from "./mcp-proxy-namespace.ts";
+import { filterProxyLogLine } from "./mcp-proxy-log-forward.ts";
 import { encodeHandoff } from "./mcp-proxy-protocol.ts";
 
 /** The single MCP entry name Claude sees; tools are `mcp__proxy__{backend}__{tool}`. */
@@ -149,6 +150,7 @@ export interface ProxyChildProcess {
   readonly pid: number;
   readonly stdin: ProxyChildProcessStdin;
   readonly stdout: ReadableStream<Uint8Array>;
+  readonly stderr?: ReadableStream<Uint8Array>;
   readonly exited: Promise<number>;
   kill(): void;
 }
@@ -156,6 +158,7 @@ export interface ProxyChildProcess {
 export type SpawnProxyChild = (
   cmd: string[],
   env: Record<string, string>,
+  forwardStderr?: boolean,
 ) => ProxyChildProcess;
 
 const DEFAULT_ENTRY_SCRIPT = fileURLToPath(
@@ -216,6 +219,7 @@ export class McpProxySupervisor {
       bunPath: options.bunPath,
       timeoutMs: options.timeoutMs,
       log: this.log,
+      filterStderr: filterProxyLogLine,
     });
   }
 

@@ -19,13 +19,28 @@ describe.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(
     const dir = join(tmpdir(), `mcp-proxy-smoke-${Date.now()}`);
     let admin: ReturnType<typeof Bun.serve>;
     let sup: McpProxySupervisor;
+    const logs: string[] = [];
 
     beforeAll(async () => {
       mkdirSync(dir, { recursive: true });
       admin = Bun.serve({
         port: 0,
         hostname: "127.0.0.1",
-        fetch: () => Response.json({ servers: [] }),
+        // A backend that cannot connect: its failure reaches the runtime
+        // log through the real piped stderr.
+        fetch: () =>
+          Response.json({
+            servers: [
+              {
+                name: "dead-backend",
+                transport: "http",
+                url: "https://127.0.0.1:1/mcp",
+                args: [],
+                toolAllowlist: ["noop"],
+                credentials: { Authorization: `Bearer ${KEY}` },
+              },
+            ],
+          }),
       });
       sup = new McpProxySupervisor({
         apiUrl: `http://127.0.0.1:${admin.port}`,
@@ -34,7 +49,7 @@ describe.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(
         claudeJsonPath: join(dir, ".claude.json"),
         // The runtime's own env holds the key; the child must not inherit it.
         parentEnv: { ...process.env, SHIPWRIGHT_AGENT_API_KEY: KEY },
-        log: () => {},
+        log: (m) => logs.push(m),
       });
       await sup.start();
     });
@@ -67,6 +82,16 @@ describe.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(
         fd: "EACCES",
         mem: "EACCES",
       });
+    });
+
+    test("the child's operational stderr reaches the runtime log, key-free", async () => {
+      const want = '[mcp-proxy] backend "dead-backend" failed to connect';
+      const deadline = Date.now() + 5_000;
+      while (!logs.includes(want) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      expect(logs).toContain(want);
+      expect(logs.join("\n")).not.toContain(KEY);
     });
 
     test("the runtime key is not in the proxy's argv", () => {
