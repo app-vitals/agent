@@ -149,3 +149,13 @@ describe("docs/configuration-agent.md", () => {
     expect(leaked).toEqual([]);
   });
 });
+
+describe("docs/agent-runtime-codex.md", () => {
+  it("documents the plugin lifecycle", () => {
+    const codexRuntime = readFileSync(
+      join(DOCS_DIR, "agent-runtime-codex.md"),
+      "utf-8",
+    );
+    expect(codexRuntime).toContain("## Plugin lifecycle");
+  });
+});
