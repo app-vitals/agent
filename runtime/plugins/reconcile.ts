@@ -6,6 +6,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { githubOwnerOfSource, githubRepoSlugOfSource } from "../gh-helpers.ts";
+import { recordPluginSync } from "./sync-status.ts";
 import type {
   InstalledPluginsState,
   PluginCommandResult,
@@ -287,7 +288,9 @@ function writePluginLedger(ledgerPath: string, ledger: PluginLedger): void {
 export async function reconcilePlugins(opts: ReconcileOptions): Promise<void> {
   try {
     await reconcile(opts);
+    recordPluginSync("ok");
   } catch (err) {
+    recordPluginSync("failed");
     console.warn(
       `[agent] plugin install failed (non-fatal): ${(err as Error).message}`,
     );

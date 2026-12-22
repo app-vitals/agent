@@ -2283,7 +2283,7 @@ export interface paths {
         put?: never;
         /**
          * Install a plugin
-         * @description Adds a Claude Code marketplace plugin for the agent.
+         * @description Adds a marketplace plugin for the agent. The same plugin rows are installed by whichever runtime (Claude Code or Codex) the agent runs.
          */
         post: {
             parameters: {

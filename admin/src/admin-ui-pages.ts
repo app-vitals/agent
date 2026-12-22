@@ -2961,8 +2961,19 @@ export function renderAgentDetailPage(
       ...bakedMarketplaces,
     ]),
   ];
+  // Plugin rows are runtime-neutral: whichever runtime is active installs the
+  // same rows. A non-default runtime gets a caveat that its installs may differ.
+  const runtimeLabel =
+    RUNTIME_DEFINITIONS.find((r) => r.id === runtimeValue)?.label ??
+    runtimeValue;
+  const pluginRuntimeCaveat =
+    runtimeValue === "claude"
+      ? ""
+      : `<p data-plugin-runtime-caveat="${escapeHtml(runtimeValue)}" style="color:var(--vos-text-muted);font-size:12px;margin:0 0 8px">This agent runs on ${escapeHtml(runtimeLabel)}. These plugins are installed through the ${escapeHtml(runtimeLabel)} CLI and need a ${escapeHtml(runtimeLabel)} build in their marketplace; check /health for the installed versions.</p>
+      `;
   const pluginsSection = `<div class="card">
       <div class="card-title">Plugins${renderHelpTip("plugins", "plugins")}</div>
+      ${pluginRuntimeCaveat}
       <div class="data-table-wrapper">
         <table class="data-table" id="plugins-table">
           <thead>
