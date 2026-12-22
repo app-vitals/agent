@@ -2762,6 +2762,37 @@ describe("renderAgentDetailPage — stat strip", () => {
     );
   });
 
+  test.each([
+    ["codex missing its key", ["CODEX_API_KEY"], 1],
+    [
+      "claude missing the any-of group",
+      ["CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY"],
+      1,
+    ],
+    ["codex or claude satisfied", [], 0],
+  ])(
+    "missing-env-vars count under each runtime: %s",
+    (_name, missing, count) => {
+      const html = renderAgentDetailPage(
+        { ...AGENT, missingRequiredEnv: missing },
+        {},
+        [],
+        [],
+        [],
+        [],
+        [],
+        USER_NAME,
+        true,
+        { timezone: "UTC" },
+      );
+      expect(html).toMatch(
+        new RegExp(
+          `<div class="stat-tile[^"]*"[^>]*>[\\s\\S]*?missing env vars[\\s\\S]*?<span[^>]*>\\s*${count}\\s*</span>`,
+        ),
+      );
+    },
+  );
+
   test("members count equals members array length", () => {
     const html = render();
     // render() passes 1 member
