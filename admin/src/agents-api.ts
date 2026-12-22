@@ -638,8 +638,9 @@ const GetAgentResultSchema = z
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
     /**
-     * Required env keys declared by the agent's type that have no
-     * corresponding AgentEnv row yet — key names only, never values
+     * Required env entries declared by the agent's type that have no
+     * corresponding AgentEnv row yet. Each entry is either an env key or an
+     * `A or B` any-of group — key names only, never values
      * (secrets_in_logs). Always present; informational only (ATS-4.2).
      */
     missingRequiredEnv: z.array(z.string()),
@@ -1073,7 +1074,7 @@ const getAgentRoute = createRoute({
   path: "/agents/{id}",
   summary: "Get an agent",
   description:
-    "Admin or a `platform.read` / `platform.ops` key. Returns the full agent record including `selfHosted`, `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `specialty`, `accountId`, and `missingRequiredEnv` — required env keys declared by the agent's type with no corresponding AgentEnv row yet (informational only).",
+    "Admin or a `platform.read` / `platform.ops` key. Returns the full agent record including `selfHosted`, `repos`, `reviewAuthorAllowlist`, `patchAuthorAllowlist`, `restrictSlackToMembers`, `specialty`, `accountId`, and `missingRequiredEnv` — required env entries declared by the agent's type with no corresponding AgentEnv row yet (informational only); each entry is either an env key or an `A or B` any-of group (e.g. `CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY`) satisfied when any listed key is set.",
   request: { params: AgentIdParamSchema },
   responses: {
     200: {
