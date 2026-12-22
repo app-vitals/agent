@@ -60,10 +60,11 @@ import type { ManualStep } from "./agent-deletion-checklist.ts";
 import type { GitHubAppPrimary } from "./agent-github-apps.ts";
 import {
   AGENT_RUNTIMES,
-  CODEX_API_KEY_ENV_KEY,
-  CODEX_MODEL_ENV_KEY,
   codexToolRuleWarning,
+  RUNTIME_DEFINITIONS,
   RUNTIME_ENV_KEY,
+  type RuntimeFieldView,
+  runtimeFieldViews,
 } from "./agent-runtime-fields.ts";
 import {
   SOURCE_LABEL_CUSTOM,
@@ -1678,6 +1679,8 @@ export interface RenderAgentDetailPageOptionsTemplate {
 }
 
 export interface RenderAgentDetailPageOptions {
+  /** Anthropic federation is enabled: the Runtime card hides the Claude credential fields. */
+  anthropicFederationEnabled?: boolean;
   /**
    * The agent's primary AgentGitHubApp row (multi-github-apps 1.5). When
    * present it, not the env keys, decides whether the agent has an App and
@@ -2817,8 +2820,35 @@ export function renderAgentDetailPage(
     </div>`;
 
   const codexWarning = codexToolRuleWarning(envVars, tools);
-  const runtimeValue =
-    envVars[RUNTIME_ENV_KEY] === "codex" ? "codex" : "claude";
+  const runtimeValue = AGENT_RUNTIMES.includes(envVars[RUNTIME_ENV_KEY] ?? "")
+    ? (envVars[RUNTIME_ENV_KEY] as string)
+    : "claude";
+  // The selector shows its runtime's group and tucks the others away.
+  const runtimeGroupToggle =
+    "var v=this.value;document.querySelectorAll('[data-runtime-group]').forEach(function(g){g.style.display=g.getAttribute('data-runtime-group')===v?'':'none'})";
+  const runtimeFieldForm = (view: RuntimeFieldView): string => `
+      <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/envs" style="margin-bottom:8px">
+        <input type="hidden" name="key" value="${escapeHtml(view.field.key)}" />
+        <input type="hidden" name="secret" value="${view.field.secret}" />
+        <div class="form-row">
+          <div class="form-group" style="flex:1">
+            <label class="form-label" for="${view.field.inputId}">${escapeHtml(view.field.label)}</label>
+            ${
+              view.field.secret
+                ? `<input id="${view.field.inputId}" name="value" type="password" class="form-input" autocomplete="off" placeholder="${escapeHtml(view.placeholder)}" required />`
+                : `<input id="${view.field.inputId}" name="value" type="text" class="form-input" value="${escapeHtml(view.value)}" placeholder="${escapeHtml(view.placeholder)}" required />`
+            }
+          </div>
+          <button type="submit" class="btn btn-primary">Save</button>
+        </div>
+      </form>`;
+  const runtimeGroups = RUNTIME_DEFINITIONS.map((def) => {
+    const views = runtimeFieldViews(def.id, envVars, {
+      anthropicFederationEnabled: opts?.anthropicFederationEnabled,
+    });
+    return `<div id="runtime-fields-${def.id}" data-runtime-group="${def.id}" style="display:${def.id === runtimeValue ? "" : "none"}">${views.map(runtimeFieldForm).join("")}
+      </div>`;
+  }).join("\n      ");
   const runtimeSection = agent.selfHosted
     ? ""
     : `<div class="card" id="agent-runtime">
@@ -2829,35 +2859,14 @@ export function renderAgentDetailPage(
         <div class="form-row">
           <div class="form-group">
             <label class="form-label" for="agent-runtime-select">Runtime</label>
-            <select id="agent-runtime-select" name="value" class="form-input">
+            <select id="agent-runtime-select" name="value" class="form-input" onchange="${runtimeGroupToggle}">
               ${AGENT_RUNTIMES.map((r) => `<option value="${r}"${r === runtimeValue ? " selected" : ""}>${r}</option>`).join("")}
             </select>
           </div>
           <button type="submit" class="btn btn-primary">Save</button>
         </div>
       </form>
-      <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/envs" style="margin-bottom:8px">
-        <input type="hidden" name="key" value="${CODEX_MODEL_ENV_KEY}" />
-        <input type="hidden" name="secret" value="false" />
-        <div class="form-row">
-          <div class="form-group" style="flex:1">
-            <label class="form-label" for="agent-codex-model">Codex model</label>
-            <input id="agent-codex-model" name="value" type="text" class="form-input" value="${escapeHtml(envVars[CODEX_MODEL_ENV_KEY] ?? "")}" placeholder="${CODEX_MODEL_ENV_KEY}" required />
-          </div>
-          <button type="submit" class="btn btn-primary">Save</button>
-        </div>
-      </form>
-      <form method="POST" action="/admin/agents/${escapeHtml(agent.id)}/envs" style="margin-bottom:8px">
-        <input type="hidden" name="key" value="${CODEX_API_KEY_ENV_KEY}" />
-        <input type="hidden" name="secret" value="true" />
-        <div class="form-row">
-          <div class="form-group" style="flex:1">
-            <label class="form-label" for="agent-codex-api-key">Codex API key</label>
-            <input id="agent-codex-api-key" name="value" type="password" class="form-input" autocomplete="off" placeholder="${envVars[CODEX_API_KEY_ENV_KEY] ? "Set — enter a new value to replace" : CODEX_API_KEY_ENV_KEY}" required />
-          </div>
-          <button type="submit" class="btn btn-primary">Save</button>
-        </div>
-      </form>
+      ${runtimeGroups}
     </div>`;
 
   const toolsSection = `${runtimeSection}<div class="card">

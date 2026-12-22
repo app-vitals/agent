@@ -89,6 +89,7 @@ import {
   mirrorEnvWriteToRuntimeCredentials,
   RUNTIME_CREDENTIAL_NAMES,
 } from "./agent-runtime-credentials.ts";
+import { runtimeEnvFieldsDescription } from "./agent-runtime-fields.ts";
 import type { AgentServicesPreparer } from "./agent-services-preparer.ts";
 import { AGENT_TEMPLATE_ITEM_KINDS } from "./agent-template-items.ts";
 import type { AgentTemplateReconcileService } from "./agent-template-reconcile.ts";
@@ -1276,8 +1277,7 @@ const upsertEnvsRoute = createRoute({
   method: "post",
   path: "/agents/{id}/envs",
   summary: "Replace all env vars",
-  description:
-    "Bulk-replaces all env vars for the agent atomically. Values are stored encrypted (AES-256-GCM).",
+  description: `Bulk-replaces all env vars for the agent atomically. Values are stored encrypted (AES-256-GCM). ${runtimeEnvFieldsDescription()}`,
   request: {
     params: AgentIdParamSchema,
     body: { content: { "application/json": { schema: AgentEnvBodySchema } } },
@@ -1310,8 +1310,7 @@ const patchEnvsRoute = createRoute({
   method: "patch",
   path: "/agents/{id}/envs",
   summary: "Update specific env vars",
-  description:
-    "Updates only the specified keys, leaving other existing env vars untouched.",
+  description: `Updates only the specified keys, leaving other existing env vars untouched. ${runtimeEnvFieldsDescription()}`,
   request: {
     params: AgentIdParamSchema,
     body: {
