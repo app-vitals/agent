@@ -302,18 +302,28 @@ export function isNewWorkspace(home: string): boolean {
  */
 export const BAKED_MARKETPLACES_ROOT: string = "/opt/shipwright/marketplaces";
 
+/** Claude Code's marketplace manifest location inside a marketplace dir. */
+const claudeMarketplaceManifestPath = (dir: string): string =>
+  join(dir, ".claude-plugin", "marketplace.json");
+
 /**
- * Scans `conventionRoot` for directories that contain a
- * `.claude-plugin/marketplace.json` file and returns their absolute paths.
+ * Scans `conventionRoot` for directories that contain a marketplace manifest
+ * and returns their absolute paths. `manifestPathFor` maps a directory to its
+ * manifest path; it defaults to the Claude layout
+ * (`.claude-plugin/marketplace.json`). Pass the active plugin manager's
+ * `marketplaceManifestPath` so a runtime only sees dirs in its own layout.
  *
  * Returns an empty array when:
  * - `conventionRoot` is an empty string
  * - `conventionRoot` does not exist on disk
- * - no subdirectory contains `.claude-plugin/marketplace.json`
+ * - no subdirectory contains a manifest
  *
  * Non-throwing — all errors are handled internally.
  */
-export function discoverBakedMarketplaces(conventionRoot: string): string[] {
+export function discoverBakedMarketplaces(
+  conventionRoot: string,
+  manifestPathFor: (dir: string) => string = claudeMarketplaceManifestPath,
+): string[] {
   if (!conventionRoot) return [];
   if (!existsSync(conventionRoot)) return [];
 
@@ -327,8 +337,7 @@ export function discoverBakedMarketplaces(conventionRoot: string): string[] {
   const result: string[] = [];
   for (const entry of entries) {
     const dirPath = join(conventionRoot, entry);
-    const marketplaceJson = join(dirPath, ".claude-plugin", "marketplace.json");
-    if (existsSync(marketplaceJson)) {
+    if (existsSync(manifestPathFor(dirPath))) {
       result.push(dirPath);
     }
   }
@@ -471,15 +480,25 @@ export async function installPlugins(
   }),
 ): Promise<void> {
   // Codex reads installed state from its CLI; load it before the reconcile.
+  // Non-fatal like the reconcile itself: a missing or failing CLI must not
+  // block startup, so warn and continue unprimed.
   const primable = manager as { primeInstalledState?: () => Promise<void> };
-  await primable.primeInstalledState?.();
+  try {
+    await primable.primeInstalledState?.();
+  } catch (err) {
+    console.warn(
+      `[agent] plugin state prime failed (non-fatal): ${(err as Error).message}`,
+    );
+  }
   const shipwrightRepoRoot =
     shipwrightRepoRootOverride ?? resolveShipwrightRepoRoot(env);
   // Explicit list (injected via tests) takes precedence over discovery.
   const extraDirs =
     extraMarketplaceDirs !== undefined
       ? extraMarketplaceDirs
-      : discoverBakedMarketplaces(extraMarketplacesRoot);
+      : discoverBakedMarketplaces(extraMarketplacesRoot, (dir) =>
+          manager.marketplaceManifestPath(dir),
+        );
   await reconcilePlugins({
     manager,
     extraDirs,
