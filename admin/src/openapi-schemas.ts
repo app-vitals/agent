@@ -1135,6 +1135,28 @@ const McpTransportSchema = z.enum(["stdio", "http", "builtin"]).openapi({
 });
 
 /** Read shape: credential values are masked as `***`, never returned. */
+const McpServerBackendStateSchema = z
+  .enum(["connected", "zero_tools", "failed", "needs_reconnect"])
+  .openapi("McpServerBackendState", {
+    description:
+      "`connected`: exposes at least one allowlisted tool. `zero_tools`: connected, but no advertised tool is allowlisted (a blank allowlist exposes none). `failed`: connecting or listing tools failed. `needs_reconnect`: the server answered 401 and re-resolving did not help.",
+  });
+
+export const AgentMcpServerBackendStatusSchema = z
+  .object({
+    state: McpServerBackendStateSchema,
+    tools: z.array(z.string()).openapi({
+      description:
+        "Tool names the server advertises, before the allowlist filter. Empty unless `connected` or `zero_tools`.",
+      example: ["read_file", "search"],
+    }),
+    reportedAt: z
+      .string()
+      .datetime()
+      .openapi({ example: "2026-01-01T00:00:00.000Z" }),
+  })
+  .openapi("AgentMcpServerBackendStatus");
+
 export const AgentMcpServerSchema = z
   .object({
     id: z.string().openapi({ example: "clx1234567890" }),
@@ -1170,6 +1192,12 @@ export const AgentMcpServerSchema = z
       description:
         "`template`: written and tracked by the agent's template. `custom` (every other row, and a disabled tombstone of a deleted template row): never changed by the template. Editing a template row makes it custom.",
     }),
+    backendStatus: AgentMcpServerBackendStatusSchema.nullable()
+      .optional()
+      .openapi({
+        description:
+          "The agent's MCP proxy's last report for this server (state and advertised tool names); null when there is none, including for a disabled server. Never carries a setting or credential.",
+      }),
     createdAt: z
       .string()
       .datetime()
@@ -1316,6 +1344,40 @@ export const AgentMcpServerResolvedSchema = z
     }),
   })
   .openapi("AgentMcpServerResolved");
+
+/** Body of the runtime-only MCP server status report. */
+export const PutMcpServerStatusBodySchema = z
+  .object({
+    servers: z
+      .array(
+        z
+          .object({
+            name: z.string().max(64).openapi({ example: "files" }),
+            state: McpServerBackendStateSchema,
+            tools: z
+              .array(z.string().max(256))
+              .max(1000)
+              .openapi({
+                description:
+                  "Advertised tool names, before the allowlist filter. Malformed names are dropped, the list is capped at 500.",
+                example: ["read_file"],
+              }),
+          })
+          .strict(),
+      )
+      .max(1000),
+  })
+  .strict()
+  .openapi("PutMcpServerStatusBody");
+
+export const McpServerStatusReportResultSchema = z
+  .object({
+    updated: z.number().int().openapi({
+      description: "How many of the agent's servers the report matched.",
+      example: 1,
+    }),
+  })
+  .openapi("McpServerStatusReportResult");
 
 // ─── AgentCredentialRoute ─────────────────────────────────────────────────────
 

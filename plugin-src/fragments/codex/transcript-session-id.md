@@ -1,0 +1,1 @@
+session_id = os.path.basename(path).replace('.jsonl', '').split('-', 6)[-1]

@@ -227,6 +227,12 @@ export const TOOLS_TOKEN_POLICY: readonly ToolsTokenPolicyRule[] = [
     note: "decrypted credentials; runtime-kind token only",
   },
   {
+    method: "PUT",
+    path: "/agents/{id}/mcp-servers/status",
+    decision: D,
+    note: "mcp server status report; runtime-kind token only",
+  },
+  {
     method: "POST",
     path: "/agents/{id}/mcp-servers",
     decision: D,
@@ -673,6 +679,7 @@ export const RUNTIME_TOKEN_POLICY: readonly RoutePolicyRule[] = [
   { method: "PUT", path: "/agents/{id}/github-installations" },
   { method: "PUT", path: "/agents/{id}/baked-marketplaces" },
   { method: "GET", path: "/agents/{id}/mcp-servers/resolved" },
+  { method: "PUT", path: "/agents/{id}/mcp-servers/status" },
   { method: "GET", path: "/agents/{id}/credential-routes" },
   { method: "GET", path: "/agents/{id}/credential-routes/resolved" },
   { method: "GET", path: "/agents/{id}/runtime-credentials/resolved" },

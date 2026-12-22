@@ -3898,6 +3898,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
         c.var.userEmail,
         c.var.isAdmin,
         {
+          anthropicFederationEnabled: deps.anthropicFederationEnabled,
           githubApp,
           settingLinks,
           ...(githubApps ? { githubApps } : {}),
@@ -5803,6 +5804,7 @@ export function createAdminUIApp(deps: AdminUIDeps): Hono<AdminUIEnv> {
           c.var.userEmail,
           c.var.isAdmin,
           {
+            anthropicFederationEnabled: deps.anthropicFederationEnabled,
             githubApp: await primaryGithubApp(agentId),
             section: "access",
             canManage,

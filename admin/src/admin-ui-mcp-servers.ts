@@ -43,6 +43,19 @@ export interface McpServerItem {
   source?: "template" | "custom";
   /** CFGUX-10.4: how the server authenticates; absent reads as header. */
   authType?: "none" | "header" | "oauth";
+  /**
+   * MCP setup UX 2.1: the agent's MCP proxy's last report for the server;
+   * null/absent when there is none (never reported, or disabled).
+   */
+  backendStatus?: McpServerItemBackendStatus | null;
+}
+
+/** The reported backend state and advertised tool names of one server. */
+export interface McpServerItemBackendStatus {
+  state: "connected" | "zero_tools" | "failed" | "needs_reconnect";
+  /** Advertised tool names, before the allowlist filter. */
+  tools: string[];
+  reportedAt: string;
 }
 
 /** Result of probing a URL, carried between the probe and the next step. */
@@ -211,6 +224,64 @@ export function readBuiltinSlackForm(form: FormData): BuiltinSlackFormFields {
   };
 }
 
+/** The allowlist textarea text for a tool selection: one name per line. */
+export function serializeToolSelection(names: readonly string[]): string {
+  return names.join("\n");
+}
+
+const TOOL_PICKER_EMPTY =
+  "No tool names yet: the agent has not reported this server's tools. Status must report first (see the Status column once the server is saved and enabled), then load tools again.";
+
+/**
+ * MCP setup UX 2.3: a "Load tools" control for the add and edit forms. It lists
+ * the tool names the proxy reported as checkboxes, none selected by default
+ * (read-style tools are never guessed). "Use selected tools" writes the checked
+ * names into the form's allowlist textarea. The checkboxes carry no `name`, so
+ * they are never submitted themselves. With no reported tools it explains that
+ * status must report first instead of showing an empty list.
+ */
+function toolPicker(s?: McpServerItem): string {
+  const tools = s?.backendStatus?.tools ?? [];
+  const body =
+    tools.length === 0
+      ? `<p data-tool-picker-empty style="font-size:12px;color:var(--vos-text-muted);margin:0">${escapeHtml(TOOL_PICKER_EMPTY)}</p>`
+      : `<fieldset style="border:0;padding:0;margin:0"><legend style="font-size:12px;color:var(--vos-text-muted)">Reported tools (none selected)</legend>${tools
+          .map(
+            (t) =>
+              `<label style="font-size:12px;display:block"><input type="checkbox" data-tool-option value="${escapeHtml(t)}" /> <span class="mono">${escapeHtml(t)}</span></label>`,
+          )
+          .join(
+            "",
+          )}</fieldset><button type="button" data-apply-tools class="btn btn-secondary" style="font-size:11px;padding:3px 8px;margin-top:4px">Use selected tools</button>`;
+  return `<div data-tool-picker style="flex-basis:100%">
+          <button type="button" data-load-tools class="btn btn-secondary" style="font-size:11px;padding:3px 8px" aria-expanded="false">Load tools</button>
+          <div data-tool-picker-panel hidden style="margin-top:4px">${body}</div>
+        </div>`;
+}
+
+/** Page script for every picker: toggle the panel, apply the selection. */
+const TOOL_PICKER_JS = `<script>
+      (function() {
+        document.addEventListener('click', function(e) {
+          var t = e.target;
+          if (!(t instanceof Element)) return;
+          var picker = t.closest('[data-tool-picker]');
+          if (!picker) return;
+          var panel = picker.querySelector('[data-tool-picker-panel]');
+          if (t.closest('[data-load-tools]')) {
+            panel.hidden = !panel.hidden;
+            t.closest('[data-load-tools]').setAttribute('aria-expanded', String(!panel.hidden));
+          } else if (t.closest('[data-apply-tools]')) {
+            var names = Array.prototype.map.call(
+              picker.querySelectorAll('[data-tool-option]:checked'),
+              function(c) { return c.value; });
+            var area = picker.closest('form').querySelector('textarea[name="toolAllowlist"]');
+            if (area) area.value = names.join('\\n');
+          }
+        });
+      })();
+    </script>`;
+
 function badge(text: string, kind: string): string {
   return `<span class="badge badge-${kind}">${escapeHtml(text)}</span>`;
 }
@@ -280,6 +351,52 @@ function oauthBadge(s: McpServerItem, oauthEnabled = false): string {
     return `<div data-oauth-status="pending">${badge("sign-in pending", "gray")}</div>`;
   }
   return "";
+}
+
+function toolCount(n: number): string {
+  return `${n} tool${n === 1 ? "" : "s"}`;
+}
+
+/** Advertised tool names, folded away (they help fill the allowlist). */
+function advertisedTools(tools: readonly string[]): string {
+  if (tools.length === 0) return "";
+  return `<details data-backend-tools style="margin-top:4px"><summary style="cursor:pointer;font-size:12px;color:var(--vos-text-muted)">advertised tools</summary><div class="mono" style="font-size:12px">${tools.map((t) => escapeHtml(t)).join(", ")}</div></details>`;
+}
+
+/**
+ * MCP setup UX 2.1: the backend state the proxy last reported, e.g.
+ * "connected, 12 tools" or "failed to connect". A connected server that
+ * exposes nothing (blank allowlist, or no allowlisted tool advertised) says
+ * so. A disabled server shows nothing.
+ */
+function backendStatusCell(s: McpServerItem): string {
+  if (!s.enabled) return "";
+  const st = s.backendStatus;
+  const muted = (text: string) =>
+    `<div style="font-size:12px;color:var(--vos-text-muted)">${escapeHtml(text)}</div>`;
+  const wrap = (state: string, body: string) =>
+    `<div data-backend-state="${state}"${st ? ` title="reported ${escapeHtml(st.reportedAt)}"` : ""}>${body}</div>`;
+  if (!st) return wrap("unknown", muted("not reported yet"));
+  switch (st.state) {
+    case "connected":
+      return wrap(
+        "connected",
+        `${badge(`connected, ${toolCount(st.tools.length)}`, "green")}${advertisedTools(st.tools)}`,
+      );
+    case "zero_tools":
+      return wrap(
+        "zero_tools",
+        `${badge(`connected, ${toolCount(st.tools.length)}`, "warning")}<div data-backend-pointer style="font-size:12px;color:var(--vos-text-muted)">${escapeHtml(
+          s.toolAllowlist.length === 0
+            ? "no tools exposed: the allowlist is blank"
+            : "no tools exposed: no advertised tool is on the allowlist",
+        )}</div>${advertisedTools(st.tools)}`,
+      );
+    case "needs_reconnect":
+      return wrap("needs_reconnect", badge("needs reconnect", "warning"));
+    default:
+      return wrap("failed", badge("failed to connect", "warning"));
+  }
 }
 
 function identityCell(s: McpServerItem, oauthEnabled = false): string {
@@ -388,6 +505,7 @@ function renderRow(
       <td class="mono">${s.toolAllowlist.length === 0 ? (builtin ? `<span data-builtin-inert style="color:var(--vos-text-muted)">inert: no tools allowed</span>` : `<span data-inert style="color:var(--vos-text-muted)">inert: no tools exposed</span>`) : s.toolAllowlist.map((t) => escapeHtml(t)).join(", ")}</td>
       <td>${credentialsCell(s.credentials)}</td>
       <td>${identityCell(s, !!opts?.oauth)}</td>
+      <td data-backend-status>${backendStatusCell(s)}</td>
       <td>${s.enabled ? badge("enabled", "green") : badge("disabled", "gray")}</td>
       <td>${
         canManage
@@ -408,6 +526,7 @@ function renderRow(
                 : `${nameField}
             ${transportFields(s.transport as "stdio" | "http", s)}
             <textarea name="toolAllowlist" class="form-input mono" rows="2" placeholder="tool allowlist, one per line (required for tools to be exposed)">${escapeHtml(s.toolAllowlist.join("\n"))}</textarea>
+            ${toolPicker(s)}
             <input name="identityLabel" type="text" class="form-input" placeholder="connected as (e.g. bot account name)" value="${escapeHtml(s.identityLabel ?? "")}" />
             <textarea name="credentials" class="form-input mono" rows="3" placeholder="NAME=value (blank keeps stored credentials)" autocomplete="off"></textarea>
             <p style="font-size:12px;color:var(--vos-text-muted);margin:0">${escapeHtml(CREDENTIAL_HELP_EDIT)}</p>`
@@ -474,6 +593,7 @@ function renderAddForm(agentId: string): string {
         <input name="name" type="text" class="form-input mono" placeholder="name (e.g. docs)" required />
         ${transportFields(transport)}
         <textarea name="toolAllowlist" class="form-input mono" rows="2" placeholder="tool allowlist, one per line (required for tools to be exposed)"></textarea>
+        ${toolPicker()}
         <input name="identityLabel" type="text" class="form-input" placeholder="connected as (optional)" />
         <div style="display:flex;flex-direction:column;gap:2px">
           <label for="${cid}" style="font-size:12px;font-weight:600">${escapeHtml(label)}</label>
@@ -565,7 +685,7 @@ export function renderMcpServersCard(
   );
   const rows =
     servers.map((s) => renderRow(agentId, s, canManage, opts)).join("\n") ||
-    `<tr><td colspan="9" class="empty-state">No MCP servers.</td></tr>`;
+    `<tr><td colspan="10" class="empty-state">No MCP servers.</td></tr>`;
   return `<div class="card" id="mcp-servers-card">
       <div class="card-title">MCP Servers</div>
       <div class="data-table-wrapper">
@@ -579,6 +699,7 @@ export function renderMcpServersCard(
               <th>Allowlist</th>
               <th>Credentials</th>
               <th>Identity</th>
+              <th>Status</th>
               <th>State</th>
               <th></th>
             </tr>
@@ -591,6 +712,7 @@ export function renderMcpServersCard(
       ${canManage && opts?.oauth ? renderProbeForm(agentId) : ""}
       ${canManage && opts?.oauth && opts.probe ? renderProbeStep(agentId, opts.probe, opts, servers) : ""}
       ${canManage ? renderAddForm(agentId) : ""}
+      ${canManage ? TOOL_PICKER_JS : ""}
       ${canManage && !hasSlack ? renderAddBuiltinForm(agentId) : ""}
     </div>`;
 }

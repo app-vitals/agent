@@ -124,6 +124,8 @@ interface BootOptions {
    * sync both use 60_000) so a test can observe later config-sync ticks.
    */
   syncIntervalMs?: number;
+  /** Injects fake plugin managers that log each factory call to plugin-mgr.log. */
+  fakePluginManagers?: boolean;
 }
 
 function bootAgent(
@@ -149,12 +151,28 @@ function bootAgent(
 globalThis.setInterval = ((fn: () => void, ms?: number, ...rest: unknown[]) =>
   realSetInterval(fn, ms === 60_000 ? ${options.syncIntervalMs} : ms, ...rest)) as typeof setInterval;
 `;
+  const fakeMgrPatch = options.fakePluginManagers
+    ? `const pluginManagerFactory = (runtime: string) => {
+  appendFileSync(${JSON.stringify(join(tmpRoot, "plugin-mgr.log"))}, "MGR=" + runtime + "\\n");
+  const ok = async () => ({ verb: "fake", target: "", exitCode: 0, stdout: "" });
+  return {
+    runtime, stateDir: ${JSON.stringify(join(tmpRoot, "plugin-state"))},
+    ledgerFilename: "ledger." + runtime + ".json",
+    marketplaceManifestPath: (d: string) => d + "/marketplace.json",
+    addMarketplace: ok, removeMarketplace: ok, updateMarketplace: ok,
+    installPlugin: ok, uninstallPlugin: ok, updatePlugin: ok,
+    readMarketplaceRegistry: () => ({}), readInstalledState: () => undefined,
+    readMarketplacePluginVersion: () => undefined, childEnv: () => ({}),
+  };
+};
+`
+    : "";
   writeFileSync(
     driver,
     `import { appendFileSync } from "node:fs";
 import { buildChildEnv } from ${JSON.stringify(childEnvPath)};
 import { startAgent } from ${JSON.stringify(bootPath)};
-${intervalPatch}await startAgent([
+${intervalPatch}${fakeMgrPatch}await startAgent([
   (ctx) => ({
     onConfigSync: (bundle: { specialty: string }) => {
       appendFileSync(${JSON.stringify(join(tmpRoot, "ext.log"))}, "onConfigSync:" + bundle.specialty + "\\n");
@@ -169,7 +187,7 @@ ${intervalPatch}await startAgent([
       appendFileSync(${JSON.stringify(join(tmpRoot, "tools-token-env.log"))}, "CHILD_AGENT_KEY=" + (buildChildEnv({ ...process.env }).SHIPWRIGHT_AGENT_API_KEY ?? "") + "\\n");
     },
   }),
-]);
+]${options.fakePluginManagers ? ", { pluginManagerFactory }" : ""});
 `,
   );
 
@@ -641,6 +659,53 @@ describe("startAgent — startup sequencing (admin wired)", () => {
         // failed: boot wraps the main runner in the dispatching runner.
         await b.waitFor("[boot-test] main runner failed:");
         expect(b.output()).toContain("no codex adapter is available");
+      } finally {
+        b.proc.kill("SIGKILL");
+        await b.exited;
+        admin.stop();
+      }
+    },
+    BOOT_TIMEOUT_MS,
+  );
+
+  it(
+    "selects the plugin manager by the live runtime and re-syncs once when it flips",
+    async () => {
+      let configCalls = 0;
+      const admin = startFakeAdmin({
+        [`GET /agents/${AGENT_ID}/config`]: () => {
+          configCalls++;
+          return Response.json(
+            configCalls <= 2
+              ? BUNDLE
+              : {
+                  ...BUNDLE,
+                  env: { ...BUNDLE.env, SHIPWRIGHT_AGENT_RUNTIME: "codex" },
+                },
+          );
+        },
+      });
+      const b = bootAgent(adminEnv(admin), {
+        syncIntervalMs: 200,
+        fakePluginManagers: true,
+      });
+      const logPath = join(tmpRoot, "plugin-mgr.log");
+      const lines = () =>
+        existsSync(logPath)
+          ? readFileSync(logPath, "utf8").split("\n").filter(Boolean)
+          : [];
+      try {
+        const deadline = Date.now() + 15_000;
+        while (!lines().includes("MGR=codex") && Date.now() < deadline) {
+          await Bun.sleep(50);
+        }
+        await Bun.sleep(600); // more unchanged ticks must not re-run the sync
+        const seen = lines();
+        // boot-time baked install + first gated sync use claude; the flip adds
+        // exactly one codex sync despite several later ticks.
+        expect(seen[0]).toBe("MGR=claude");
+        expect(seen.filter((l) => l === "MGR=claude").length).toBe(2);
+        expect(seen.filter((l) => l === "MGR=codex").length).toBe(1);
       } finally {
         b.proc.kill("SIGKILL");
         await b.exited;
