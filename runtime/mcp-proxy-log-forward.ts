@@ -35,7 +35,16 @@ const FIXED_MESSAGES = new Set([
   "registry response is not JSON; keeping current",
   "registry response is malformed; keeping current",
   "backend registry list failed; keeping current backends",
+  "onToolListChanged threw",
 ]);
+
+/** Name-only warnings; the name must match NAME or the line is dropped. */
+const SLACK_SKIPPED = new RegExp(
+  `^mcp-proxy: built-in Slack entry "(${NAME})" skipped: no bot token$`,
+);
+const DUPLICATE_BACKEND = new RegExp(
+  `^mcp-proxy: duplicate backend "(${NAME})"; using the first$`,
+);
 
 const REGISTRY_STATUS =
   /^mcp-proxy: registry fetch returned (\d{3}); keeping current registry$/;
@@ -122,6 +131,13 @@ export function filterProxyLogLine(
 
   const op = BACKEND_LINE.exec(line);
   if (op) return `[mcp-proxy] backend "${op[1]}" ${op[2]}`;
+
+  const slack = SLACK_SKIPPED.exec(line);
+  if (slack) {
+    return `[mcp-proxy] built-in Slack entry "${slack[1]}" skipped: no bot token`;
+  }
+  const dup = DUPLICATE_BACKEND.exec(line);
+  if (dup) return `[mcp-proxy] duplicate backend "${dup[1]}"; using the first`;
 
   if (line.startsWith("mcp-proxy: ")) {
     const rest = line.slice("mcp-proxy: ".length);

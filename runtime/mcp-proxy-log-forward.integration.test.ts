@@ -241,4 +241,43 @@ describe("filterProxyLogLine", () => {
     );
     expect(filterProxyLogLine("boom")).toBe(null);
   });
+
+  it("forwards the name-only warnings when the name is safe", () => {
+    expect(
+      filterProxyLogLine(
+        'mcp-proxy: built-in Slack entry "slack" skipped: no bot token',
+      ),
+    ).toBe('[mcp-proxy] built-in Slack entry "slack" skipped: no bot token');
+    expect(
+      filterProxyLogLine(
+        'mcp-proxy: duplicate backend "alpha"; using the first',
+      ),
+    ).toBe('[mcp-proxy] duplicate backend "alpha"; using the first');
+    expect(filterProxyLogLine("mcp-proxy: onToolListChanged threw")).toBe(
+      "[mcp-proxy] onToolListChanged threw",
+    );
+  });
+
+  it("drops the name-only warnings when the name is unsafe", () => {
+    for (const name of [`a ${SECRET}`, 'a"b', "", "-a", "a\\nb"]) {
+      expect(
+        filterProxyLogLine(
+          `mcp-proxy: built-in Slack entry "${name}" skipped: no bot token`,
+        ),
+      ).toBe(null);
+      expect(
+        filterProxyLogLine(
+          `mcp-proxy: duplicate backend "${name}"; using the first`,
+        ),
+      ).toBe(null);
+    }
+    expect(
+      filterProxyLogLine(
+        'mcp-proxy: duplicate backend "alpha"; using the first x',
+      ),
+    ).toBe(null);
+    expect(filterProxyLogLine("mcp-proxy: onToolListChanged threw x")).toBe(
+      null,
+    );
+  });
 });
