@@ -2,17 +2,17 @@ apiVersion: v1
 entries:
   agent-platform:
   - apiVersion: v2
-    created: "2026-12-19T21:18:00.096821428Z"
+    created: "2026-12-22T13:31:13.245355168Z"
     description: Shared Helm templates for the agent platform (library chart, no installable
       resources)
-    digest: 9629a04f7306ed3f0a9c99cc0932c3c3f3b034652c85b1ed0c83d8cf47fefd49
+    digest: 76950a310513fa598575278cc4250d6e139330ba367d3d69b3ab545072b7845d
     name: agent-platform
     type: library
     urls:
     - https://app-vitals.github.io/agent/agent-platform-0.6.0.tgz
     version: 0.6.0
   - apiVersion: v2
-    created: "2026-12-19T21:18:00.095753066Z"
+    created: "2026-12-22T13:31:13.243641774Z"
     description: Shared Helm templates for the agent platform (library chart, no installable
       resources)
     digest: 26f3d45f960d9c9d0d6557e1650f0e6a586d28ad35cd40581298a0561bd149fd
@@ -22,7 +22,7 @@ entries:
     - https://app-vitals.github.io/agent/agent-platform-0.5.1.tgz
     version: 0.5.1
   - apiVersion: v2
-    created: "2026-12-19T21:18:00.094726632Z"
+    created: "2026-12-22T13:31:13.242009183Z"
     description: Shared Helm templates for the agent platform (library chart, no installable
       resources)
     digest: 9d8e2bccab601a45c926b856d5da885e4edf050c17fdf96b7e6505ea90589489
@@ -32,7 +32,7 @@ entries:
     - https://app-vitals.github.io/agent/agent-platform-0.5.0.tgz
     version: 0.5.0
   - apiVersion: v2
-    created: "2026-12-19T21:18:00.093647651Z"
+    created: "2026-12-22T13:31:13.240367007Z"
     description: Shared Helm templates for the agent platform (library chart, no installable
       resources)
     digest: 19133026442c7c2cf8207121e2c76c2915e5cfb88677de153aba3e1881e16e7b
@@ -42,7 +42,7 @@ entries:
     - https://app-vitals.github.io/agent/agent-platform-0.4.0.tgz
     version: 0.4.0
   - apiVersion: v2
-    created: "2026-12-19T21:18:00.092625675Z"
+    created: "2026-12-22T13:31:13.238755708Z"
     description: Shared Helm templates for the agent platform (library chart, no installable
       resources)
     digest: cef8368311543edd80c273e44869bd511512f1383f6c4d75f205ac9a513f5d3d
@@ -52,7 +52,7 @@ entries:
     - https://app-vitals.github.io/agent/agent-platform-0.3.0.tgz
     version: 0.3.0
   - apiVersion: v2
-    created: "2026-12-19T21:18:00.091855719Z"
+    created: "2026-12-22T13:31:13.237858355Z"
     description: Shared Helm templates for the agent platform (library chart, no installable
       resources)
     digest: 3a919a38592d075d45a0217b3c5b38e6d0f338d65d1985d78cec95861923b60e
@@ -62,7 +62,7 @@ entries:
     - https://app-vitals.github.io/agent/agent-platform-0.2.0.tgz
     version: 0.2.0
   - apiVersion: v2
-    created: "2026-12-19T21:18:00.091646509Z"
+    created: "2026-12-22T13:31:13.237567516Z"
     description: Shared Helm templates for the agent platform (library chart, no installable
       resources)
     digest: a62da675cd96ada182749165d8c468abbce43c887dc88aa5b50374e0184e771b
@@ -71,4 +71,4 @@ entries:
     urls:
     - https://app-vitals.github.io/agent/agent-platform-0.1.0.tgz
     version: 0.1.0
-generated: "2026-12-19T21:18:00.091422281Z"
+generated: "2026-12-22T13:31:13.237156316Z"
