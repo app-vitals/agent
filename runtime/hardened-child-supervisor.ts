@@ -152,11 +152,19 @@ export interface HardenedChildSupervisorOptions {
   /**
    * Turns one child stderr line into the line to log, or null to drop it.
    * When set, stderr is piped and only what this returns reaches `log`
-   * (rate limited); everything else the child writes is discarded.
+   * (rate limited unless it opts out); everything else the child writes is
+   * discarded.
    */
-  filterStderr?: (line: string) => string | null;
+  filterStderr?: (line: string) => string | ForwardedStderrLine | null;
   /** Clock for the stderr rate limit; defaults to Date.now. */
   now?: () => number;
+}
+
+/** A filtered stderr line, optionally exempt from the rate limit. */
+export interface ForwardedStderrLine {
+  line: string;
+  /** False exempts the line from the per-window cap (e.g. audit records). */
+  rateLimited: boolean;
 }
 
 /** Longest stderr line read, and most forwarded lines per window. */
@@ -280,8 +288,13 @@ export class HardenedChildSupervisor {
     };
     try {
       for await (const raw of readLines(stderr, STDERR_MAX_LINE_LENGTH)) {
-        const line = filter(raw);
-        if (line === null) continue;
+        const filtered = filter(raw);
+        if (filtered === null) continue;
+        const line = typeof filtered === "string" ? filtered : filtered.line;
+        if (typeof filtered !== "string" && !filtered.rateLimited) {
+          this.log(line);
+          continue;
+        }
         if (now() - windowStart >= STDERR_WINDOW_MS) {
           windowStart = now();
           forwarded = 0;

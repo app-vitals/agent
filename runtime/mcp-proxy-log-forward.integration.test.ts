@@ -130,7 +130,111 @@ describe("mcp-proxy log forwarding", () => {
   });
 });
 
+describe("mcp-proxy audit and failure lines", () => {
+  it("forwards mcp_proxy_call audit records past the rate limit", async () => {
+    const h = harness();
+    await h.boot();
+    const audit = (tool: string) =>
+      JSON.stringify({
+        event: "mcp_proxy_call",
+        backend: "alpha",
+        tool,
+        outcome: "ok",
+      });
+    const n = STDERR_MAX_LINES_PER_WINDOW + 5;
+    h.stderr(
+      Array.from(
+        { length: n },
+        (_, i) =>
+          `mcp-proxy: backend "alpha" failed to connect\n${audit(`t${i}`)}`,
+      ).join("\n") + "\n",
+    );
+    await tick();
+    const audits = h.logs.filter((l) => l.includes('"mcp_proxy_call"'));
+    expect(audits).toHaveLength(n);
+    expect(JSON.parse(audits[0] as string)).toEqual({
+      event: "mcp_proxy_call",
+      backend: "alpha",
+      tool: "t0",
+      outcome: "ok",
+    });
+    await h.sup.stop();
+  });
+
+  it("forwards the fixed child failure messages", async () => {
+    const h = harness();
+    await h.boot();
+    h.stderr(
+      [
+        'mcp-proxy: backend "alpha" re-resolve failed',
+        'mcp-proxy: backend "alpha" connector refused or failed',
+        "mcp-proxy: registry fetch failed; keeping current registry",
+        "mcp-proxy: registry fetch returned 503; keeping current registry",
+        "mcp-proxy: registry response is malformed; keeping current",
+        "[mcp-proxy] exiting: mcp-proxy: handoff is not valid JSON",
+        `[mcp-proxy] exiting: fetch failed for https://x.test/?token=${SECRET}`,
+      ].join("\n") + "\n",
+    );
+    await tick();
+    expect(h.logs).toEqual(
+      expect.arrayContaining([
+        '[mcp-proxy] backend "alpha" re-resolve failed',
+        '[mcp-proxy] backend "alpha" connector refused or failed',
+        "[mcp-proxy] registry fetch failed; keeping current registry",
+        "[mcp-proxy] registry fetch returned 503; keeping current registry",
+        "[mcp-proxy] registry response is malformed; keeping current",
+        "[mcp-proxy] exiting: mcp-proxy: handoff is not valid JSON",
+        "[mcp-proxy] exiting (reason withheld)",
+      ]),
+    );
+    expect(h.logs.join("\n")).not.toContain(SECRET);
+    await h.sup.stop();
+  });
+});
+
 describe("filterProxyLogLine", () => {
+  it("rebuilds audit records from validated fields only", () => {
+    const rebuilt = (v: unknown) => {
+      const r = filterProxyLogLine(JSON.stringify(v));
+      return r && typeof r !== "string" ? JSON.parse(r.line) : r;
+    };
+    expect(
+      rebuilt({
+        event: "mcp_proxy_call",
+        backend: null,
+        tool: `Bearer ${SECRET} x`,
+        outcome: "denied",
+        extra: SECRET,
+      }),
+    ).toEqual({
+      event: "mcp_proxy_call",
+      backend: null,
+      tool: "<invalid>",
+      outcome: "denied",
+    });
+    expect(
+      rebuilt({
+        event: "mcp_proxy_call",
+        backend: `a ${SECRET}`,
+        tool: "t",
+        outcome: "ok",
+      }),
+    ).toEqual({
+      event: "mcp_proxy_call",
+      backend: "<invalid>",
+      tool: "t",
+      outcome: "ok",
+    });
+    expect(
+      rebuilt({
+        event: "mcp_proxy_call",
+        backend: "a",
+        tool: "t",
+        outcome: SECRET,
+      }),
+    ).toBe(null);
+  });
+
   it("rejects lines that are not exactly an operational message", () => {
     expect(filterProxyLogLine('mcp-proxy: backend "a" failed to close')).toBe(
       null,
