@@ -16,9 +16,9 @@ Diagnose a cron run either by cron name and approximate execution time, or by
 the work item id it was dispatched against.
 
 **Usage:**
-- `agent-platform:investigate-cron <name> <time>` - find the run of cron
+- `$agent-platform:investigate-cron <name> <time>` - find the run of cron
   `<name>` closest to `<time>`
-- `agent-platform:investigate-cron --item <itemId> [--cron <name>]` - find every
+- `$agent-platform:investigate-cron --item <itemId> [--cron <name>]` - find every
   recorded dispatch for a work item id, optionally limited to one cron
 
 Arguments:
@@ -32,8 +32,8 @@ Arguments:
   verbatim on the run record). No time argument is needed or used.
 
 **Examples:**
-- `agent-platform:investigate-cron nightly-report 6pm`
-- `agent-platform:investigate-cron --item ABC-1.2`
+- `$agent-platform:investigate-cron nightly-report 6pm`
+- `$agent-platform:investigate-cron --item ABC-1.2`
 
 ## Environment
 

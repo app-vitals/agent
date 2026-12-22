@@ -40,10 +40,23 @@ describe("codex tags", () => {
 
   test("config_dir, cmd, context_file, product and args", () => {
     expect(render("{% config_dir %}")).toBe(".codex/shipwright");
-    expect(render("{% cmd shipwright:dev-task %}")).toBe("shipwright:dev-task");
+    expect(render("{% cmd shipwright:dev-task %}")).toBe(
+      "$shipwright:dev-task",
+    );
     expect(render("{% context_file %}")).toBe("AGENTS.md");
     expect(render("{% product %}")).toBe("Codex");
     expect(render("{% args %}")).toBe("the arguments the user gave");
+  });
+
+  test("golden: cmd renders $plugin:name for codex and /plugin:name for claude", () => {
+    const sample = "Run {% cmd shipwright:review %}, then {% cmd demo:go %}.";
+    const base = { file: "x.md", fragmentsRoot: "plugin-src" };
+    expect(renderTemplate(sample, { ...base, target: "codex" })).toBe(
+      "Run $shipwright:review, then $demo:go.",
+    );
+    expect(renderTemplate(sample, { ...base, target: "claude" })).toBe(
+      "Run /shipwright:review, then /demo:go.",
+    );
   });
 
   test("plugin_root without an output path throws", () => {
@@ -268,7 +281,7 @@ describe("codex generate over a sample tree", () => {
       "utf8",
     );
     expect(go).toBe(
-      "---\nname: go\ndescription: Go.\n---\nPaths below are relative to this skill's directory.\n\nRun ../../../scripts/a.sh, then demo:next in .codex/shipwright (Codex, AGENTS.md, the arguments the user gave).\n",
+      "---\nname: go\ndescription: Go.\n---\nPaths below are relative to this skill's directory.\n\nRun ../../../scripts/a.sh, then $demo:next in .codex/shipwright (Codex, AGENTS.md, the arguments the user gave).\n",
     );
     // the relative root resolves to the plugin root from the file's directory
     expect(
