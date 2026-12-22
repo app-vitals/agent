@@ -111,7 +111,7 @@ export function neutralToolName(
       (v ?? "unknown").replace(/[^A-Za-z0-9_-]/g, "_");
     return `mcp__${part(server)}__${part(tool)}`;
   }
-  if (itemType === "collab_tool_call" || server === "multi_agent_v1") {
+  if (itemType === "collab_tool_call") {
     if (tool === "spawn_agent") return "Agent";
     if (tool === "wait") return "AgentWait";
     return undefined;
