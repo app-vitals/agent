@@ -7,12 +7,12 @@ built on this branch: what is wired, what is not, and how each piece behaves.
 
 ## Status on this branch
 
-The Codex runner (`runtime/codex-runner.ts`) is registered at boot beside the Claude runner, for both the main and chat runners, each with its own session file.
+The Codex runner (`runtime/codex-runner.ts`) is registered at boot beside the Claude runner, for both the main and chat runners. Each runtime keeps its own session ids: the Codex runner reads and writes `codex:`-prefixed keys in the same store (`runtime/runtime-sessions.ts`), so a live runtime switch never hands a Claude session id to `codex exec resume` or a Codex thread id to `claude -r`.
 
 | Piece | File | State |
 |---|---|---|
 | Runtime selector, per run | `runtime/dispatching-runner.ts` | Wired. `boot.ts` builds the runner with `claude` and `codex` entries; the live setting picks one per call. |
-| Codex adapter (argv, `--json` events, usage, errors) | `runtime/codex.ts` (`codexAdapter`) | Built and unit-tested. Imported only by `scripts/codex-smoke.ts`. |
+| Codex adapter (argv, `--json` events, usage, errors) | `runtime/codex.ts` (`codexAdapter`) | Wired. Driven by the run supervisor through `runtime/codex-runner.ts`; `scripts/codex-smoke.ts` also uses it directly. |
 | Codex CLI version probe | `runtime/cli-version.ts` | Wired. Logged at boot as `[agent] codex cli version: ...`. |
 | Codex CLI in the image | `runtime/Dockerfile` (`CODEX_VERSION`) | Built and version-checked at image build. |
 | `AGENTS.md` assembly | `runtime/agents-md.ts` | Built and unit-tested. No caller in the run path yet. |
@@ -25,12 +25,20 @@ The Codex runner (`runtime/codex-runner.ts`) is registered at boot beside the Cl
 | `CODEX_HOME` persisted | `runtime/entrypoint-main.ts`, `runtime/setup.ts` (`ensureDotCodexSymlink`) | Wired. `~/.codex` links to `$AGENT_HOME/dot-codex`, so Codex state survives restarts. An operator-set `CODEX_HOME` wins. |
 | Codex run-error wording | `runtime/run-error-classifier.ts` | Wired in boot. It classifies a `RunError`, which a Codex run can now produce. |
 
-Selecting `codex` today fails every run with
+Selecting `codex` runs the `codex` CLI. When the CLI is not on the agent's
+`PATH`, the run fails with
 `SHIPWRIGHT_AGENT_RUNTIME=codex is selected but no codex adapter is available in this build`
-(`RuntimeUnavailableError`). Claude runs are unaffected. The sections below
+(`RuntimeUnavailableError`); Claude runs are unaffected. The sections below
 describe the built behavior and mark where a piece is not yet on the run path.
-Plugins are the exception: their Codex path is on the boot and config-sync path
-now, even though no Codex run can start yet.
+
+Session ids are kept per runtime. Claude keeps the bare session key, so
+existing `sessions.json` and `chat-sessions.json` entries stay valid; Codex
+uses `codex:<key>` in the same file, so the TTL pruner covers both. The cron
+result's thread session and the Slack thread-session lookup follow the live
+runtime. After a switch, a thread that only has a session for the other
+runtime starts a fresh one. The extension context still receives the
+unprefixed store, so an extension that clears a key clears only the Claude
+entry; the pruner removes a stranded `codex:` entry after its TTL.
 
 ## Selecting the runtime
 
@@ -56,7 +64,7 @@ this branch.
 | Variable | Kind | Behavior |
 |---|---|---|
 | `CODEX_API_KEY` | Secret env row | Encrypted and masked like other secrets (`lib/secret-env-vars.ts`, `ADDITIONAL_SECRET_ENV_VARS`). It is not one of the runtime-only record names (`runtime-credentials`), so it travels in the env bundle. It is not in `RUNTIME_ONLY_ENV_VARS`. `buildChildEnv` (`lib/child-env.ts`) drops it from a Claude-selected child and keeps it, with `CODEX_HOME`, for a codex-selected one (`RUNTIME_SCOPED_ENV_VARS.codex`). The plugin commands keep it too, so a private marketplace can be reached. The Codex adapter sets no env of its own. |
-| `CODEX_MODEL` | Plain env row | Admin field only. The runtime does not read it on this branch. A Codex run receives the model the run loop passes to `buildArgs` (`-m`), which is the live Claude model from `ANTHROPIC_MODEL` (`liveClaudeConfig.model`, default `DEFAULT_ANTHROPIC_MODEL`). |
+| `CODEX_MODEL` | Plain env row | Read live on every Codex argv build (`runtime/codex-runner.ts`) and passed as `-m`; usage is recorded and priced under it. When unset, no `-m` is passed, the CLI runs its own default model, and the run's usage is recorded under model `unknown` at $0; the runner logs one `[codex] CODEX_MODEL is not set` warning. |
 
 The required-env check is per runtime. For a `codex` agent the specialist type
 reports `CODEX_API_KEY` as missing when it is unset (`requiredEnvByRuntime.codex`

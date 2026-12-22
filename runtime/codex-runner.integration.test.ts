@@ -3,6 +3,7 @@
  * runners over fake spawners, flipped through the live runtime setting.
  */
 import { afterEach, describe, expect, it } from "bun:test";
+import type { RunSessionStore } from "./agent-run/supervisor.ts";
 import { createRunClaude } from "./claude.ts";
 import { createRunCodex } from "./codex-runner.ts";
 import {
@@ -28,9 +29,10 @@ function proc(lines: string[]) {
   };
 }
 
-function spawner(binaries: string[], lines: string[]) {
+function spawner(binaries: string[], lines: string[], argvs?: string[][]) {
   return ((cmd: string[]) => {
     binaries.push(cmd[0] as string);
+    argvs?.push([...cmd]);
     return proc(lines);
   }) as unknown as typeof Bun.spawn;
 }
@@ -64,13 +66,17 @@ afterEach(() => {
   else process.env[RUNTIME_ENV_KEY] = saved;
 });
 
-function build(binaries: string[], hasBinary = () => true) {
-  const sessions = { get: () => undefined, set: () => {} };
+function build(
+  binaries: string[],
+  hasBinary = () => true,
+  sessions: RunSessionStore = { get: () => undefined, set: () => {} },
+  argvs?: string[][],
+) {
   return createDispatchingRunner({
     runners: {
-      claude: createRunClaude(spawner(binaries, claudeLines), sessions),
+      claude: createRunClaude(spawner(binaries, claudeLines, argvs), sessions),
       codex: createRunCodex({
-        spawner: spawner(binaries, codexLines),
+        spawner: spawner(binaries, codexLines, argvs),
         sessions,
         workspace: process.cwd(),
         timeoutMs: 5000,
@@ -104,5 +110,37 @@ describe("codex runner registered beside claude", () => {
     delete process.env[RUNTIME_ENV_KEY];
     await run("y");
     expect(binaries).toEqual(["claude"]);
+  });
+
+  it("keeps each runtime's session id apart when the setting flips on one shared store", async () => {
+    const map = new Map<string, string>();
+    const sessions: RunSessionStore = {
+      get: (k) => map.get(k),
+      set: (k, id) => void map.set(k, id),
+    };
+    const binaries: string[] = [];
+    const argvs: string[][] = [];
+    const run = build(binaries, () => true, sessions, argvs);
+    delete process.env[RUNTIME_ENV_KEY];
+    await run("a", "thread-1");
+    process.env[RUNTIME_ENV_KEY] = "codex";
+    await run("b", "thread-1");
+    await run("c", "thread-1");
+    process.env[RUNTIME_ENV_KEY] = "claude";
+    await run("d", "thread-1");
+    expect(binaries).toEqual(["claude", "codex", "codex", "claude"]);
+    // First codex turn: fresh thread, never handed the claude id.
+    expect(argvs[1]).not.toContain("resume");
+    expect(argvs[1]).not.toContain("c-1");
+    // Second codex turn resumes its own thread.
+    expect(argvs[2]?.slice(0, 3)).toEqual(["codex", "exec", "resume"]);
+    expect(argvs[2]).toContain("t-1");
+    // Back on claude: resumes the claude session, not the codex thread.
+    expect(argvs[3]).toContain("c-1");
+    expect(argvs[3]).not.toContain("t-1");
+    expect(Object.fromEntries(map)).toEqual({
+      "thread-1": "c-1",
+      "codex:thread-1": "t-1",
+    });
   });
 });
