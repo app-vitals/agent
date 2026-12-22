@@ -354,6 +354,14 @@ export interface RuntimeAdapter {
   buildArgs(input: RuntimeArgsInput): string[];
 
   /**
+   * Optional: rewrite how a skill invocation is spelled in a prompt for this
+   * runtime. Claude keeps `/plugin:skill` (identity); Codex expands skills
+   * from `$plugin:skill`. Adapters apply it inside `buildArgs`, so every
+   * prompt path (cron, loop, Slack, chat, resume, preCheck output) is covered.
+   */
+  formatInvocation?(prompt: string): string;
+
+  /**
    * Optional: feed the prompt on stdin. Given the argv from `buildArgs`,
    * returns the argv to spawn and the text to write to the child's stdin
    * (which the run loop then closes). Absent for CLIs that take the prompt as

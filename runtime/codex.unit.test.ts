@@ -498,3 +498,39 @@ describe("codex events (fixtures)", () => {
     }
   });
 });
+
+describe("codex formatInvocation", () => {
+  const fmt = (p: string) => codexAdapter.formatInvocation?.(p) ?? p;
+
+  test("rewrites a leading token", () => {
+    expect(fmt("/shipwright:dev-task abc")).toBe("$shipwright:dev-task abc");
+  });
+  test("rewrites a token after a cron header", () => {
+    expect(
+      fmt("[Cron job: c1] Current time: x\n\n/shipwright:review a/b#1"),
+    ).toBe("[Cron job: c1] Current time: x\n\n$shipwright:review a/b#1");
+  });
+  test("rewrites a token on a later line and mid-sentence", () => {
+    expect(fmt("hi\nplease run /a:b now")).toBe("hi\nplease run $a:b now");
+  });
+  test("rewrites several tokens", () => {
+    expect(fmt("/a:b then /c:d")).toBe("$a:b then $c:d");
+  });
+  test("leaves paths and URLs alone", () => {
+    const s =
+      "see /usr/local/a:b/c and src/x/y:z and https://h.io/p:q /etc/foo";
+    expect(fmt(s)).toBe(s);
+  });
+  test("leaves fenced code blocks alone", () => {
+    const s = "```\n/a:b\n```\n/c:d";
+    expect(fmt(s)).toBe("```\n/a:b\n```\n$c:d");
+  });
+  test("leaves preclaim, header text and existing $ form alone", () => {
+    const s = "[preclaim:id:abc123]\n[Cron job: x]\n$a:b";
+    expect(fmt(s)).toBe(s);
+  });
+  test("buildArgs applies the translation to the prompt", () => {
+    const args = codexAdapter.buildArgs({ ...base, message: "/a:b x" });
+    expect(args[args.length - 1]).toBe("$a:b x");
+  });
+});

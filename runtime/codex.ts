@@ -47,6 +47,30 @@ const THREAD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 /** Marks the stdin prompt placeholder as the final argv element. */
 const STDIN_PROMPT = "-";
 
+/** `/plugin:skill` as a standalone word; not a path (`/a/b:c`) or URL. */
+const SLASH_SKILL = /(^|\s)\/([A-Za-z0-9][\w-]*:[A-Za-z0-9][\w-]*)(?![\w/:-])/g;
+
+/** A fence delimiter line (three or more backticks or tildes). */
+const FENCE_LINE = /^ {0,3}(```|~~~)/;
+
+/**
+ * Codex expands a skill from `$plugin:skill`, never from the slash form.
+ * Rewrites slash tokens that start a word, outside fenced code blocks.
+ */
+export function formatCodexInvocation(prompt: string): string {
+  let inFence = false;
+  return prompt
+    .split("\n")
+    .map((line) => {
+      if (FENCE_LINE.test(line)) {
+        inFence = !inFence;
+        return line;
+      }
+      return inFence ? line : line.replace(SLASH_SKILL, "$1$$$2");
+    })
+    .join("\n");
+}
+
 function _buildArgs(input: RuntimeArgsInput): string[] {
   const threadId = input.resumeSessionId?.trim();
   // A missing or unreadable thread id falls back to a fresh session.
@@ -69,7 +93,7 @@ function _buildArgs(input: RuntimeArgsInput): string[] {
   if (input.model) args.push("-m", input.model);
   if (resume) args.push(threadId);
   // The prompt travels on stdin; `prepareSpawn` swaps the placeholder.
-  args.push(input.message);
+  args.push(formatCodexInvocation(input.message));
   return args;
 }
 
@@ -410,6 +434,7 @@ export function createCodexAdapter(): RuntimeAdapter {
     kind: "codex",
     binary: "codex",
     buildArgs: _buildArgs,
+    formatInvocation: formatCodexInvocation,
     prepareSpawn: _prepareSpawn,
     isResumeArgs: _isResumeArgs,
     interpretLine: (line) => _single(shared(line)),

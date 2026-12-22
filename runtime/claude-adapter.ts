@@ -213,6 +213,7 @@ export const claudeAdapter: RuntimeAdapter = {
   kind: "claude",
   binary: "claude",
   buildArgs: _buildArgs,
+  formatInvocation: (prompt) => prompt,
   isResumeArgs: (args) => args.includes("-r"),
   interpretLine: _interpretLine,
   isTransientError: _isConnectionLostMidResponse,

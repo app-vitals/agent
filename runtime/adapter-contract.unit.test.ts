@@ -471,3 +471,22 @@ describe.each(CASES)("adapter contract: $name", (c) => {
     expect(sumUsage(err.partialModelUsage)).toBeGreaterThan(0);
   });
 });
+
+describe("adapter contract: formatInvocation", () => {
+  for (const c of [
+    { name: "claude", adapter: claudeAdapter, expected: "/a:b run" },
+    { name: "codex", adapter: createCodexAdapter(), expected: "$a:b run" },
+  ]) {
+    test(`${c.name}: formatInvocation is applied to the argv prompt`, () => {
+      const fmt = c.adapter.formatInvocation;
+      expect(fmt).toBeDefined();
+      expect(fmt?.("/a:b run")).toBe(c.expected);
+      const args = c.adapter.buildArgs({
+        message: "/a:b run",
+        model: "m",
+        allowedTools: [],
+      });
+      expect(args[args.length - 1]).toBe(c.expected);
+    });
+  }
+});
