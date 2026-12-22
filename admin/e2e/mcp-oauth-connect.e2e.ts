@@ -96,7 +96,9 @@ async function loadExtensions(page: Page, context: BrowserContext) {
 }
 
 async function probe(page: Page, name: string, url: string) {
-  const form = page.locator("#add-mcp-url-form");
+  const form = page
+    .getByRole("group", { name: "Connect with OAuth" })
+    .locator("form");
   await form.locator('input[name="name"]').fill(name);
   await form.locator('input[name="url"]').fill(url);
   await form.getByRole("button", { name: "Check server" }).click();

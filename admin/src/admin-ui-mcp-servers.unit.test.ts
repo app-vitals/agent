@@ -112,6 +112,80 @@ describe("renderMcpServersCard", () => {
     expect(html).toContain('id="add-mcp-stdio-form"');
     expect(html).toContain('id="add-mcp-http-form"');
   });
+
+  test("each add form sits in its own titled group, in order", () => {
+    const oauth = {
+      callbackUrl: (id: string) => `https://app.example/cb/${id}`,
+    };
+    const html = renderMcpServersCard("agent-1", [], true, { oauth });
+    const titles = [
+      "Connect with OAuth",
+      "HTTP server with token",
+      "Command (stdio)",
+      "Built-in Slack",
+    ];
+    const pos = titles.map((t) => html.indexOf(`>${t}</h3>`));
+    for (const p of pos) expect(p).toBeGreaterThan(-1);
+    expect([...pos].sort((a, b) => a - b)).toEqual(pos);
+    expect(html.split('role="group"').length - 1).toBe(4);
+    const forms = [
+      "add-mcp-url-form",
+      "add-mcp-http-form",
+      "add-mcp-stdio-form",
+      "add-mcp-builtin-slack-form",
+    ].map((id) => html.indexOf(`id="${id}"`));
+    expect([...forms].sort((a, b) => a - b)).toEqual(forms);
+    for (let i = 0; i < 4; i++) {
+      expect(forms[i]).toBeGreaterThan(pos[i] as number);
+    }
+  });
+
+  test("each panel carries its one-line use-this-when hint", () => {
+    const oauth = {
+      callbackUrl: (id: string) => `https://app.example/cb/${id}`,
+    };
+    const html = renderMcpServersCard("agent-1", [], true, { oauth });
+    const panel = (id: string) => {
+      const start = html.indexOf(`id="${id}"`);
+      expect(start).toBeGreaterThan(-1);
+      return html.slice(start, html.indexOf("</section>", start));
+    };
+    expect(panel("add-mcp-oauth-section")).toContain(
+      "Use this when the server signs you in; we check it first.",
+    );
+    expect(panel("add-mcp-http-section")).toContain(
+      "Use this when the server takes an API key or Bearer header.",
+    );
+    expect(panel("add-mcp-stdio-section")).toContain(
+      "Use this for a local command-line server that the agent runs itself.",
+    );
+    expect(panel("add-mcp-builtin-slack-section")).toContain(
+      "no command or URL needed.",
+    );
+  });
+
+  test("OAuth section only with oauth; Slack section only without Slack", () => {
+    const html = renderMcpServersCard("agent-1", [], true);
+    expect(html).not.toContain("Connect with OAuth");
+    expect(html).toContain("HTTP server with token");
+  });
+
+  test("http credentials are labelled with a Bearer example; stdio stays env vars", () => {
+    const html = renderMcpServersCard("agent-1", [], true);
+    const http = html.slice(
+      html.indexOf('id="add-mcp-http-form"'),
+      html.indexOf('id="add-mcp-stdio-form"'),
+    );
+    expect(http).toContain(">Headers (credentials)</label>");
+    expect(http).toContain("Name=Bearer &lt;token&gt;");
+    expect(http).not.toContain("Environment variables");
+    expect(http).toContain('placeholder="Authorization=Bearer &lt;token&gt;"');
+    const stdioStart = html.indexOf('id="add-mcp-stdio-form"');
+    const stdio = html.slice(stdioStart, html.indexOf("</form>", stdioStart));
+    expect(stdio).toContain(">Environment variables</label>");
+    expect(stdio).not.toContain("Headers (credentials)");
+    expect(stdio).toContain('placeholder="NAME=value"');
+  });
 });
 
 describe("renderMcpServersCard states and labels (CFGUX-10.4)", () => {
