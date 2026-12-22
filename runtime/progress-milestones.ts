@@ -50,6 +50,8 @@ const TOOL_PHASE_MAP: Record<string, ProgressPhase> = {
   // Delegating: dispatching work to a subagent.
   Agent: "delegating",
   Task: "delegating",
+  // Waiting on subagents (Codex `wait`), neutral name from `neutralToolName`.
+  AgentWait: "delegating",
   // Planning: todo/plan-mode bookkeeping tools.
   TodoWrite: "planning",
   ExitPlanMode: "planning",
@@ -104,6 +106,14 @@ export function neutralToolName(
   server?: string,
   tool?: string,
 ): string | undefined {
+  if (
+    itemType === "collab_tool_call" ||
+    (itemType === "mcp_tool_call" && server === "multi_agent_v1")
+  ) {
+    if (tool === "spawn_agent") return "Agent";
+    if (tool === "wait") return "AgentWait";
+    if (itemType === "collab_tool_call") return undefined;
+  }
   if (itemType === "mcp_tool_call") {
     const part = (v: string | undefined) =>
       (v ?? "unknown").replace(/[^A-Za-z0-9_-]/g, "_");

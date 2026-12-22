@@ -217,6 +217,38 @@ interface CodexItem {
   message?: string;
   server?: string;
   tool?: string;
+  prompt?: string;
+  status?: string;
+  /** MCP call arguments; a `multi_agent_v1` spawn carries its prompt here. */
+  arguments?: unknown;
+}
+
+/** Subagent type used when a spawn prompt names no `$plugin:skill`. */
+const DEFAULT_SUBAGENT_TYPE = "general-purpose";
+const SKILL_MENTION = /\$([A-Za-z0-9_-]+:[A-Za-z0-9_-]+)/;
+
+/**
+ * Codex spawn events carry no agent type, so the type is the first
+ * `$plugin:skill` mentioned in the spawn prompt. Only that token leaves
+ * here; the prompt itself is never forwarded.
+ */
+function _subagentType(prompt: string | undefined): string {
+  return SKILL_MENTION.exec(prompt ?? "")?.[1] ?? DEFAULT_SUBAGENT_TYPE;
+}
+
+/** Spawn prompt: a collab item's `prompt`, or an MCP spawn's `arguments.prompt`. */
+function _spawnPrompt(item: CodexItem): string | undefined {
+  if (typeof item.prompt === "string") return item.prompt;
+  let args = item.arguments;
+  if (typeof args === "string") {
+    try {
+      args = JSON.parse(args);
+    } catch {
+      return undefined;
+    }
+  }
+  const prompt = (args as { prompt?: unknown } | null | undefined)?.prompt;
+  return typeof prompt === "string" ? prompt : undefined;
 }
 
 function _toolName(item: CodexItem): string | undefined {
@@ -253,9 +285,31 @@ function _createInterpreter(
   let threadId = "";
   let turnIndex = 0;
 
-  const toolBlock = (item: CodexItem): ContentBlock[] => {
+  // A subagent item arrives as started then completed; report each id once.
+  const reportedCollab = new Set<string>();
+
+  const toolBlock = (item: CodexItem, completed: boolean): ContentBlock[] => {
     const name = _toolName(item);
-    return name && item.id ? [{ type: "tool_use", id: item.id, name }] : [];
+    if (!name || !item.id) return [];
+    // Subagent items (`collab_tool_call`, or an MCP call on `multi_agent_v1`).
+    if (name === "Agent" || name === "AgentWait") {
+      const spawn = name === "Agent";
+      // A spawn counts when it completes (a failed one never ran); a wait
+      // is progress only, so the first sighting is enough.
+      if (spawn && (!completed || item.status === "failed")) return [];
+      if (reportedCollab.has(item.id)) return [];
+      reportedCollab.add(item.id);
+      if (spawn)
+        return [
+          {
+            type: "tool_use",
+            id: item.id,
+            name,
+            input: { subagent_type: _subagentType(_spawnPrompt(item)) },
+          },
+        ];
+    }
+    return [{ type: "tool_use", id: item.id, name }];
   };
 
   return (rawLine) => {
@@ -285,7 +339,7 @@ function _createInterpreter(
         return { kind: "session_init", sessionId: event.thread_id };
 
       case "item.started": {
-        const content = event.item ? toolBlock(event.item) : [];
+        const content = event.item ? toolBlock(event.item, false) : [];
         return content.length > 0 ? { kind: "turn", content } : undefined;
       }
 
@@ -312,8 +366,9 @@ function _createInterpreter(
             _debug(`non-fatal error item: ${item.message ?? "(no message)"}`);
             return undefined;
           default: {
-            const content = toolBlock(item);
+            const content = toolBlock(item, true);
             if (content.length > 0) return { kind: "turn", content };
+            if (_toolName(item)) return undefined; // known tool, already reported
             _debug(`ignoring unknown item type: ${item.type ?? "(none)"}`);
             return undefined;
           }

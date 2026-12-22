@@ -6,6 +6,7 @@ import { codexAdapter, createCodexAdapter } from "./codex.ts";
 import { lines as resumeLines } from "./fixtures/codex-json/cumulative-resume.ts";
 import { lines as cumulativeLines } from "./fixtures/codex-json/cumulative-turns.ts";
 import * as errs from "./fixtures/codex-json/errors.ts";
+import * as collab from "./fixtures/codex-json/collab.ts";
 import { lines as itemKindLines } from "./fixtures/codex-json/item-kinds.ts";
 import { RunTelemetryAccumulator } from "./run-telemetry.ts";
 
@@ -496,6 +497,75 @@ describe("codex events (fixtures)", () => {
     } finally {
       debug.mockRestore();
     }
+  });
+
+  describe("codex subagent spawns", () => {
+    const dispatchBlocks = (lines: string[]) =>
+      run(createCodexAdapter(), false, lines).flatMap((e) =>
+        e.kind === "turn" && e.content
+          ? e.content.filter((b: { type: string }) => b.type === "tool_use")
+          : [],
+      );
+
+    const telemetryOf = (lines: string[]) => {
+      const t = new RunTelemetryAccumulator();
+      t.observeContent(dispatchBlocks(lines));
+      return t;
+    };
+
+    test("two spawns record two dispatches typed from the first mention; wait is not a dispatch", () => {
+      const blocks = dispatchBlocks(collab.twoSpawns);
+      expect(blocks.map((b) => b.name)).toEqual([
+        "Agent",
+        "Agent",
+        "AgentWait",
+      ]);
+      expect(
+        blocks.map(
+          (b) => (b.input as { subagent_type?: string })?.subagent_type,
+        ),
+      ).toEqual([
+        "shipwright:spec-compliance-reviewer",
+        "shipwright:docs-refresher",
+        undefined,
+      ]);
+      const tel = telemetryOf(collab.twoSpawns);
+      const agents = tel
+        .snapshot()
+        .skillUsage.filter((b) => b.kind === "agent");
+      expect(agents.map((b) => [b.name, b.invocations]).sort()).toEqual([
+        ["shipwright:docs-refresher", 1],
+        ["shipwright:spec-compliance-reviewer", 1],
+      ]);
+    });
+
+    test("a spawn with no mention is general-purpose; started+completed counts once", () => {
+      const blocks = dispatchBlocks(collab.noMention);
+      expect(blocks).toHaveLength(1);
+      expect(blocks[0]?.input).toEqual({ subagent_type: "general-purpose" });
+    });
+
+    test("multi_agent_v1 MCP spawns and wait map like collab items", () => {
+      const blocks = dispatchBlocks(collab.mcpSpawnAndWait);
+      expect(blocks.map((b) => b.name)).toEqual([
+        "Agent",
+        "Agent",
+        "AgentWait",
+      ]);
+      expect(
+        blocks.map(
+          (b) => (b.input as { subagent_type?: string })?.subagent_type,
+        ),
+      ).toEqual(["shipwright:code-reviewer", "general-purpose", undefined]);
+      expect(JSON.stringify(blocks)).not.toContain("diff");
+    });
+
+    test("a failed spawn records no dispatch and the prompt never leaves the adapter", () => {
+      expect(dispatchBlocks(collab.failedSpawn)).toEqual([]);
+      const json = JSON.stringify(dispatchBlocks(collab.twoSpawns));
+      expect(json).not.toContain("Run $shipwright");
+      expect(json).not.toContain("diff");
+    });
   });
 });
 
