@@ -752,3 +752,61 @@ Safe to deploy standalone: yes for every task given the ordering above (renderin
 Not carried: none. Success Criteria map to tasks: Overview card states and links (13.1); cross-links per role and resolving targets (13.2); inline sentences matching code (13.3); collapsed template page, summaries and open rules (13.4); nothing removed and tests updated (each task's test criterion); end to end (13.5). Priorities and Sequence: summary card then links then help (13.1, 13.2, 13.3), template sections in parallel (13.4) and before the template link (13.2 edge), e2e and docs last (13.5, 13.6).
 
 HITL scan: no tasks require human steps.
+
+## Pass 15 — 2026-12-21 — specs 10
+
+Spec: `SPEC-0010.md` (spec 10; roadmap phase 5, reopened as a docs pass without reels; the settings search it was first drafted as is deferred and kept in the roadmap). Task ids use milestone 15 because the follow-up passes took milestones 3, 7, 9, 11, 12 and the phase 9 plan took 13 and 14 was not used. All work is in `app-vitals/shipwright`. Phases 1 to 9 are shipped.
+
+### Design
+
+**Approach.** Update the three shipwright-owned pages that were last edited on 2026-12-10, section by section, from sources that are already current: the generated `docs/platform/*` pages (refreshed by the platform bump to 14.1.0) and the agent source in the checkout. No new pages, no navigation changes, no reel changes. The glossary is one large file, so its three edits run in order; the walkthrough and the agent web UI doc follow because they link to glossary anchors.
+
+**What changes where.**
+- Task 15.1, glossary "Settings" and "Platform" parts (around the sidebar table and role table) and the "System crons settings" section: the sidebar sections and pages per role (Personal; Account holding Account, Templates, Registries, Images, Allowed services, GitHub Enterprise, Slack config token, System crons and Audit events; Platform holding All accounts only), the rename of Accounts to All accounts, the role table (members: Personal only; owners: manage their own account's registries, images, allowed services and GitHub Enterprise apps, read its audit events, plus Templates, Slack config token, Account and System crons; platform admins: everything and All accounts), "+ New agent" for owners only below their limit, and the "Extending it" rows (the `settingsNavItems` hook names the Account section; owner access to the account API routes is by browser session only).
+- Task 15.2, glossary "Agents" section (new agent form and agent detail): the grouped New Agent form and who can create; the six agent tabs and their cards; the Configured settings card; what members, owners and platform admins can do on an agent; the role-aware cross-link buttons; Built-in, Template and Custom labels and Sync with template; platform-managed routes and identity ids shown to platform admins only; the retired `/configuration` and `/extensions` URLs that redirect; the extension card placements (`header`, `environment`, `integrations`, `access`, `policy`, with `configuration` deprecated) in the "Extending it" table, which today still names the old placements and "five sections".
+- Task 15.3, glossary templates: a new subsection under Settings describing the template page and everything in spec section 4 (layers, what is and is not template-able and why, shared credentials, OAuth MCP servers arriving not connected, how Sync decides).
+- Task 15.4, `admin-console.mdx` and `docs/agent-web-ui.md`: matching updates; keep the anchors other pages link to (for example `#agent-detail--get-adminagentsid` and the Settings anchors); make `site/docs-source-map.json` consistent; the PR description notes the four reels that disagree until rebuilt.
+
+**Accuracy.** Each task's pull request description lists, per section changed, the `docs/platform/*` page or agent source file checked. Where `docs/platform/*` and the code disagree the code wins and the discrepancy is reported in the pull request (not silently resolved). Statements about behavior the docs do not cover are left out rather than inferred.
+
+**Layers/tests.** Docs only: the site's docs tests (`site/tests/docs-admin-console.spec.ts`, the navigation and link checks), the repository's docs content tests and the root `bun test` content tests must pass; a grep for the retired phrases (listed in the spec's success criteria) returns nothing, scoped per task to the phrases in the sections that task edits (15.1 to 15.3 edit only the glossary; 15.4 edits the walkthrough and agent web UI doc and runs the full grep over all three files); the existing reel tests (`scripts/reels.unit.test.ts`) pass unchanged.
+
+**Assumptions to flag.**
+- The agent repo is read from the checkout at `repos/agent` on main; behavior that landed after that checkout is verified against `docs/platform/*` instead.
+- Reels remain out of date until a human rebuilds them on the reference Mac; this pass does not edit reel sources, because editing source without rebuilding leaves the built reel and its audio out of step.
+
+### Breaking Change Safety
+
+- Documentation text only. The renamed labels (Accounts to All accounts, the six agent tab names) are referenced by the three target pages and their tests; the existing anchors (`#agent-detail--get-adminagentsid` and the Settings and Agents section anchors) are kept so inbound links from other pages keep working, and each task's link check proves it. No code, route or generated file changes; `docs/platform/*` is not edited by hand.
+
+### Tasks
+
+| Task | Repo | Depends on | Complexity |
+|---|---|---|---|
+| config-ux-15.1 | shipwright | — | 2 (haiku) |
+| config-ux-15.2 | shipwright | 15.1 | 3 (sonnet) |
+| config-ux-15.3 | shipwright | 15.2 | 3 (sonnet) |
+| config-ux-15.4 | shipwright | 15.3 | 2 (haiku) |
+
+### Dependency Map
+
+```
+[START]
+  └─ config-ux-15.1: glossary Settings, Platform and System crons (no deps)
+        └─ config-ux-15.2: glossary Agents section (needs 15.1)
+              └─ config-ux-15.3: glossary templates (needs 15.2)
+                    └─ config-ux-15.4: walkthrough and agent web UI doc (needs 15.3)
+```
+
+| Task | Depends on | Blocks | HITL |
+|---|---|---|---|
+| config-ux-15.1 | — | 15.2 | |
+| config-ux-15.2 | 15.1 | 15.3 | |
+| config-ux-15.3 | 15.2 | 15.4 | |
+| config-ux-15.4 | 15.3 | — | |
+
+Safe to deploy standalone: yes for every task (documentation only; anchors kept).
+
+Not carried: none. Success Criteria map to tasks: no retired labels or phrases (15.1 to 15.3 each grep the glossary sections they edit; 15.4 greps the walkthrough and agent web UI doc and runs the full grep over all three files), Settings and Agents and Templates match the sources with sources listed (15.1, 15.2, 15.3), anchors resolve and docs tests pass (every task), reels unchanged and mismatch noted (15.4). Priorities and Sequence: Settings and System crons, then Agents, then Templates, then walkthrough and agent web UI doc (15.1 to 15.4).
+
+HITL scan: no tasks require human steps (the reel rebuild is explicitly out of scope and noted for a human).
