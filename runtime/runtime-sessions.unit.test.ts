@@ -4,6 +4,7 @@ import {
   liveRuntimeSessionStore,
   runtimeSessionKey,
   runtimeSessionStore,
+  threadSessionHooks,
 } from "./runtime-sessions.ts";
 
 function memoryStore() {
@@ -57,5 +58,20 @@ describe("liveRuntimeSessionStore", () => {
       ["codex:k", "codex-thread"],
       ["k", "claude-uuid"],
     ]);
+  });
+});
+
+describe("threadSessionHooks", () => {
+  it("writes and looks up thread sessions in the live runtime's namespace", async () => {
+    const store = memoryStore();
+    let runtime: RuntimeKind = "codex";
+    const hooks = threadSessionHooks(store, () => runtime);
+    await hooks.onSession("C1", "1.2", "codex-thread");
+    expect([...store.map.keys()]).toEqual(["codex:C1:1.2"]);
+    expect(await hooks.hasSession("C1:1.2")).toBe("codex-thread");
+    runtime = "claude";
+    expect(await hooks.hasSession("C1:1.2")).toBeUndefined();
+    await hooks.onSession("C1", "1.2", "claude-uuid");
+    expect(store.map.get("C1:1.2")).toBe("claude-uuid");
   });
 });

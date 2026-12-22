@@ -146,7 +146,7 @@ import {
   RuntimeCredentialSource,
   withRuntimeCredentials,
 } from "./runtime-credentials.ts";
-import { liveRuntimeSessionStore } from "./runtime-sessions.ts";
+import { threadSessionHooks } from "./runtime-sessions.ts";
 import {
   createFileSessionStore,
   startSessionPruner,
@@ -252,7 +252,7 @@ export async function startAgent(
   startSessionPruner(sessions, "sessions.json");
   // Each runner keeps its own key namespace in this store (runtime-sessions.ts);
   // callers outside a runner follow the live runtime through this view.
-  const liveSessions = liveRuntimeSessionStore(sessions);
+  const threadSessions = threadSessionHooks(sessions);
 
   // Slack is optional (see Step 7 + startSlackIfPossible in slack-startup.ts).
   // Building a WebClient around an empty token would make every downstream
@@ -408,9 +408,7 @@ export async function startAgent(
         onEarlySessionId,
       ),
     formatter: markdownToSlack,
-    onSession: async (channel: string, ts: string, sessionId: string) => {
-      await liveSessions.set(threadKey(channel, ts), sessionId);
-    },
+    onSession: threadSessions.onSession,
     synthesizeSpeechFn: synthesizeSpeech,
     voiceConfig: config.voice,
     workspace: config.paths.workspace,
@@ -464,7 +462,7 @@ export async function startAgent(
       (userId, client) => resolveDisplayName(userId, client),
       undefined, // botUserId — resolved by Bolt
       undefined, // conversationsRepliesFn — default
-      async (key) => liveSessions.get(key),
+      threadSessions.hasSession,
       undefined, // blocksConverter — default
       chatTokenReporter,
       (userId, client) => resolveUserEmail(userId, client),

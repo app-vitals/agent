@@ -10,6 +10,7 @@
 import type { RunSessionStore } from "./agent-run/supervisor.ts";
 import type { RuntimeKind } from "./agent-run/types.ts";
 import { resolveRuntime } from "./dispatching-runner.ts";
+import { threadKey } from "./sessions.ts";
 
 /** The key `runtime` stores `key` under. */
 export function runtimeSessionKey(runtime: RuntimeKind, key: string): string {
@@ -48,5 +49,24 @@ export function liveRuntimeSessionStore(
     get: (key) => runtimeSessionStore(store, resolve()).get(key),
     set: (key, id) => runtimeSessionStore(store, resolve()).set(key, id),
     clear: (key) => runtimeSessionStore(store, resolve()).clear?.(key),
+  };
+}
+
+/**
+ * The two thread-session hooks boot hands to the cron handler (record the
+ * session a cron result's thread started) and the Slack listener (does this
+ * thread already have a session). Both go through the live-runtime view, so a
+ * Codex thread id never lands in the Claude namespace.
+ */
+export function threadSessionHooks(
+  store: RunSessionStore,
+  resolve?: () => RuntimeKind,
+) {
+  const live = liveRuntimeSessionStore(store, resolve);
+  return {
+    onSession: async (channel: string, ts: string, sessionId: string) => {
+      await live.set(threadKey(channel, ts), sessionId);
+    },
+    hasSession: async (key: string) => live.get(key),
   };
 }
